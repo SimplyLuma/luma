@@ -1,0 +1,557 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sun, 29 Nov 2026 12:00:00 -0600
+Subject: [PATCH] manager: sign in from the login screen for Luma Hop
+
+Luma Hop lets a person reach one of their own machines from another. When
+the target is at the login screen, the viewer's authentication box must
+sign the person in on the target's seat exactly as typing at its keyboard
+would, keyring included (docs/hop/security.md S-2).
+
+gdm exports org.projectluma.GdmHop1.SignIn(username, h secret) at
+/org/projectluma/GdmHop. Only root may call it (bus policy and a
+GetConnectionUnixUser check). The secret arrives through a pipe the caller
+already wrote and closed, so it is never in a D-Bus message body and
+reading it never blocks: a FIFO, 1 to 1024 bytes, no NUL, read into
+locked memory and wiped after use. The account must be a person's (UID
+1000 or above).
+
+gdm then runs a gdm-luma-hop conversation (the same PAM stack as
+gdm-password) on seat0's login window session: the worker's one secret
+query is answered from the pipe, any other query ends the sign-in, and the
+greeter is not told about the conversation. When the session opens, the
+manager starts it without waiting for the greeter, as it does for
+automatic login; the call returns then, or with the PAM error.
+---
+diff --git a/daemon/gdm-manager.c b/daemon/gdm-manager.c
+index 6135884..ab83bbb 100644
+--- a/daemon/gdm-manager.c
++++ b/daemon/gdm-manager.c
+@@ -20,6 +20,7 @@
+ 
+ #include "config.h"
+ 
++#include <errno.h>
+ #include <stdlib.h>
+ #include <stdio.h>
+ #include <fcntl.h>
+@@ -35,6 +36,7 @@
+ #include <glib/gi18n.h>
+ #include <glib/gstdio.h>
+ #include <glib-object.h>
++#include <gio/gunixfdlist.h>
+ 
+ #include <act/act-user-manager.h>
+ 
+@@ -1837,10 +1839,12 @@ on_user_session_opened (GdmSession       *session,
+ {
+         manager->user_sessions = g_list_append (manager->user_sessions,
+                                                       g_object_ref (session));
+-        if (g_strcmp0 (service_name, "gdm-autologin") == 0 &&
+-            !gdm_session_client_is_connected (session)) {
++        if ((g_strcmp0 (service_name, "gdm-autologin") == 0 &&
++             !gdm_session_client_is_connected (session)) ||
++            g_strcmp0 (service_name, GDM_LUMA_HOP_SERVICE) == 0) {
+                 /* If we're auto logging in then don't wait for the go-ahead from a greeter,
+-                 * (since there is no greeter) */
++                 * (since there is no greeter). A Hop sign-in was asked for by root and
++                 * checked by PAM; the greeter is not part of it either. */
+                 g_object_set_data (G_OBJECT (session), "start-when-ready", GINT_TO_POINTER (TRUE));
+         }
+ 
+@@ -2473,6 +2477,195 @@ gdm_manager_start (GdmManager *manager)
+         manager->started = TRUE;
+ }
+ 
++/* Luma Hop (docs/hop/security.md S-2): root asks for a sign-in on seat0's login
++ * screen with a password it already checked; GDM runs its own conversation with it. */
++#define LUMA_HOP_PATH "/org/projectluma/GdmHop"
++
++static const char luma_hop_introspection[] =
++        "<node>"
++        "  <interface name='org.projectluma.GdmHop1'>"
++        "    <method name='SignIn'>"
++        "      <arg type='s' name='username' direction='in'/>"
++        "      <arg type='h' name='secret' direction='in'/>"
++        "    </method>"
++        "  </interface>"
++        "</node>";
++
++static gboolean
++lookup_seat0_login_window (const char *id,
++                           GdmDisplay *display,
++                           gpointer    user_data)
++{
++        g_autofree char *seat_id = NULL;
++        g_autofree char *session_class = NULL;
++
++        if (GDM_IS_REMOTE_DISPLAY (display))
++                return FALSE;
++
++        g_object_get (G_OBJECT (display),
++                      "seat-id", &seat_id,
++                      "session-class", &session_class,
++                      NULL);
++
++        return g_strcmp0 (seat_id, "seat0") == 0 &&
++               g_strcmp0 (session_class, "greeter") == 0 &&
++               gdm_display_get_status (display) == GDM_DISPLAY_MANAGED;
++}
++
++static gboolean
++luma_hop_caller_is_root (GDBusConnection *connection,
++                         const char      *sender)
++{
++        g_autoptr (GVariant) reply = NULL;
++        guint32 uid;
++
++        reply = g_dbus_connection_call_sync (connection,
++                                             "org.freedesktop.DBus",
++                                             "/org/freedesktop/DBus",
++                                             "org.freedesktop.DBus",
++                                             "GetConnectionUnixUser",
++                                             g_variant_new ("(s)", sender),
++                                             G_VARIANT_TYPE ("(u)"),
++                                             G_DBUS_CALL_FLAGS_NONE,
++                                             -1, NULL, NULL);
++        if (reply == NULL)
++                return FALSE;
++
++        g_variant_get (reply, "(u)", &uid);
++        return uid == 0;
++}
++
++/* The secret comes through a pipe the caller already wrote and closed, so it is never in
++ * a D-Bus message and reading it never blocks. */
++static char *
++luma_hop_read_secret (int fd)
++{
++        char *secret;
++        size_t length = 0;
++        struct stat st;
++
++        if (fstat (fd, &st) != 0 || !S_ISFIFO (st.st_mode))
++                return NULL;
++
++        if (fcntl (fd, F_SETFL, fcntl (fd, F_GETFL) | O_NONBLOCK) != 0)
++                return NULL;
++
++        secret = gdm_luma_hop_secret_new ();
++        for (;;) {
++                ssize_t n = read (fd, secret + length, GDM_LUMA_HOP_SECRET_SIZE - 1 - length);
++
++                if (n == 0)
++                        break;
++                if (n < 0 && errno == EINTR)
++                        continue;
++                if (n < 0 || length + n > GDM_LUMA_HOP_SECRET_MAX) {
++                        gdm_luma_hop_secret_free (secret);
++                        return NULL;
++                }
++                length += n;
++        }
++
++        if (length == 0 || strlen (secret) != length) {
++                gdm_luma_hop_secret_free (secret);
++                return NULL;
++        }
++
++        return secret;
++}
++
++static void
++luma_hop_method_call (GDBusConnection       *connection,
++                      const char            *sender,
++                      const char            *object_path,
++                      const char            *interface_name,
++                      const char            *method_name,
++                      GVariant              *parameters,
++                      GDBusMethodInvocation *invocation,
++                      gpointer               user_data)
++{
++        GdmManager *manager = GDM_MANAGER (user_data);
++        GUnixFDList *fd_list;
++        GdmDisplay *display;
++        GdmSession *session;
++        struct passwd *pwent;
++        const char *username;
++        char *secret;
++        gint32 handle;
++        int fd;
++
++        if (!luma_hop_caller_is_root (connection, sender)) {
++                g_dbus_method_invocation_return_dbus_error (invocation,
++                                                            "org.freedesktop.DBus.Error.AccessDenied",
++                                                            "Only root may sign in with Hop");
++                return;
++        }
++
++        g_variant_get (parameters, "(&sh)", &username, &handle);
++
++        pwent = getpwnam (username);
++        if (pwent == NULL || pwent->pw_uid < 1000 || pwent->pw_uid == (uid_t) -2) {
++                g_dbus_method_invocation_return_dbus_error (invocation,
++                                                            "org.freedesktop.DBus.Error.InvalidArgs",
++                                                            "Not a person's account");
++                return;
++        }
++
++        fd_list = g_dbus_message_get_unix_fd_list (g_dbus_method_invocation_get_message (invocation));
++        if (fd_list == NULL || handle < 0 || handle >= g_unix_fd_list_get_length (fd_list) ||
++            (fd = g_unix_fd_list_get (fd_list, handle, NULL)) < 0) {
++                g_dbus_method_invocation_return_dbus_error (invocation,
++                                                            "org.freedesktop.DBus.Error.InvalidArgs",
++                                                            "No secret");
++                return;
++        }
++
++        secret = luma_hop_read_secret (fd);
++        close (fd);
++        if (secret == NULL) {
++                g_dbus_method_invocation_return_dbus_error (invocation,
++                                                            "org.freedesktop.DBus.Error.InvalidArgs",
++                                                            "The secret must be a closed pipe of 1 to 1024 bytes");
++                return;
++        }
++
++        display = gdm_display_store_find (manager->display_store,
++                                          lookup_seat0_login_window,
++                                          NULL);
++        session = get_user_session_for_display (display);
++        if (session == NULL || gdm_session_is_running (session)) {
++                gdm_luma_hop_secret_free (secret);
++                g_dbus_method_invocation_return_dbus_error (invocation,
++                                                            "org.projectluma.GdmHop1.Error.NoLoginScreen",
++                                                            "seat0 is not showing the login screen");
++                return;
++        }
++
++        g_debug ("GdmManager: Hop sign-in for %s", username);
++        if (!gdm_session_start_luma_hop_sign_in (session, username, secret, invocation))
++                g_dbus_method_invocation_return_dbus_error (invocation,
++                                                            "org.projectluma.GdmHop1.Error.Busy",
++                                                            "A Hop sign-in is already running");
++}
++
++static void
++register_luma_hop (GdmManager *manager)
++{
++        static const GDBusInterfaceVTable vtable = { luma_hop_method_call, NULL, NULL };
++        g_autoptr (GDBusNodeInfo) info = NULL;
++        g_autoptr (GError) error = NULL;
++
++        info = g_dbus_node_info_new_for_xml (luma_hop_introspection, &error);
++        if (info == NULL ||
++            g_dbus_connection_register_object (manager->connection,
++                                               LUMA_HOP_PATH,
++                                               info->interfaces[0],
++                                               &vtable,
++                                               manager,
++                                               NULL,
++                                               &error) == 0)
++                g_warning ("GdmManager: Hop sign-in is unavailable: %s", error->message);
++}
++
+ static gboolean
+ register_manager (GdmManager *manager)
+ {
+@@ -2504,6 +2697,8 @@ register_manager (GdmManager *manager)
+                 exit (EXIT_FAILURE);
+         }
+ 
++        register_luma_hop (manager);
++
+         return TRUE;
+ }
+ 
+diff --git a/daemon/gdm-session.c b/daemon/gdm-session.c
+index 0b2666f..4523dd9 100644
+--- a/daemon/gdm-session.c
++++ b/daemon/gdm-session.c
+@@ -27,6 +27,7 @@
+ 
+ #include <stdlib.h>
+ #include <string.h>
++#include <sys/mman.h>
+ #include <sys/resource.h>
+ #include <sys/socket.h>
+ #include <sys/types.h>
+@@ -80,8 +81,12 @@ typedef struct
+         GCancellable          *worker_cancellable;
+         char                  *session_id;
+         guint32                is_stopping : 1;
++        guint32                is_luma_hop : 1;
+ 
+         GPid                   reauth_pid_of_caller;
++
++        char                  *luma_hop_secret;
++        GDBusMethodInvocation *luma_hop_invocation;
+ } GdmSessionConversation;
+ 
+ struct _GdmSession
+@@ -208,14 +213,80 @@ find_conversation_by_name (GdmSession *self,
+         return conversation;
+ }
+ 
++char *
++gdm_luma_hop_secret_new (void)
++{
++        char *secret = g_malloc0 (GDM_LUMA_HOP_SECRET_SIZE);
++
++        mlock (secret, GDM_LUMA_HOP_SECRET_SIZE);
++        return secret;
++}
++
++void
++gdm_luma_hop_secret_free (char *secret)
++{
++        if (secret == NULL)
++                return;
++
++        explicit_bzero (secret, GDM_LUMA_HOP_SECRET_SIZE);
++        munlock (secret, GDM_LUMA_HOP_SECRET_SIZE);
++        g_free (secret);
++}
++
++static gboolean
++is_luma_hop_conversation (GdmSession *self,
++                          const char *service_name)
++{
++        GdmSessionConversation *conversation;
++
++        conversation = g_hash_table_lookup (self->conversations, service_name);
++        return conversation != NULL && conversation->is_luma_hop;
++}
++
++static void
++luma_hop_finish (GdmSessionConversation *conversation,
++                 const char             *error_message)
++{
++        if (conversation->luma_hop_invocation == NULL)
++                return;
++
++        if (error_message == NULL)
++                g_dbus_method_invocation_return_value (conversation->luma_hop_invocation, NULL);
++        else
++                g_dbus_method_invocation_return_dbus_error (conversation->luma_hop_invocation,
++                                                            "org.projectluma.GdmHop1.Error.Failed",
++                                                            error_message);
++        g_clear_object (&conversation->luma_hop_invocation);
++}
++
++static gboolean
++luma_hop_refuse_query (GdmSession            *self,
++                       const char            *service_name,
++                       GDBusMethodInvocation *invocation)
++{
++        if (!is_luma_hop_conversation (self, service_name))
++                return FALSE;
++
++        /* Only the password is answered, and only once; anything else ends the sign-in. */
++        g_dbus_method_invocation_return_dbus_error (invocation,
++                                                    GDM_SESSION_DBUS_ERROR_CANCEL,
++                                                    "Hop sign-in answers only its password");
++        return TRUE;
++}
++
+ static void
+ report_and_stop_conversation (GdmSession *self,
+                               const char *service_name,
+                               GError     *error)
+ {
++        GdmSessionConversation *conversation;
++
+         g_dbus_error_strip_remote_error (error);
+ 
+-        if (self->user_verifier_interface != NULL) {
++        conversation = g_hash_table_lookup (self->conversations, service_name);
++        if (conversation != NULL && conversation->is_luma_hop) {
++                luma_hop_finish (conversation, error->message);
++        } else if (self->user_verifier_interface != NULL) {
+                 if (g_error_matches (error,
+                                      GDM_SESSION_WORKER_ERROR,
+                                      GDM_SESSION_WORKER_ERROR_SERVICE_UNAVAILABLE) ||
+@@ -785,6 +856,9 @@ gdm_session_handle_choice_list_query (GdmDBusWorkerManager  *worker_manager_inte
+ 
+         g_debug ("GdmSession: choice query for service '%s'", service_name);
+ 
++        if (luma_hop_refuse_query (self, service_name, invocation))
++                return TRUE;
++
+         if (self->user_verifier_extensions != NULL)
+                 choice_list_interface = g_hash_table_lookup (self->user_verifier_extensions,
+                                                              gdm_dbus_user_verifier_choice_list_interface_info ()->name);
+@@ -869,6 +943,9 @@ gdm_session_handle_info_query (GdmDBusWorkerManager  *worker_manager_interface,
+ {
+         GdmSessionConversation *conversation;
+ 
++        if (luma_hop_refuse_query (self, service_name, invocation))
++                return TRUE;
++
+         g_return_val_if_fail (self->user_verifier_interface != NULL, FALSE);
+ 
+         conversation = find_conversation_by_name (self, service_name);
+@@ -892,6 +969,20 @@ gdm_session_handle_secret_info_query (GdmDBusWorkerManager  *worker_manager_inte
+ {
+         GdmSessionConversation *conversation;
+ 
++        conversation = g_hash_table_lookup (self->conversations, service_name);
++        if (conversation != NULL && conversation->is_luma_hop) {
++                if (conversation->luma_hop_secret == NULL) {
++                        g_dbus_method_invocation_return_dbus_error (invocation,
++                                                                    GDM_SESSION_DBUS_ERROR_CANCEL,
++                                                                    "Hop sign-in answers its password once");
++                } else {
++                        g_dbus_method_invocation_return_value (invocation,
++                                                               g_variant_new ("(s)", conversation->luma_hop_secret));
++                        g_clear_pointer (&conversation->luma_hop_secret, gdm_luma_hop_secret_free);
++                }
++                return TRUE;
++        }
++
+         g_return_val_if_fail (self->user_verifier_interface != NULL, FALSE);
+ 
+         conversation = find_conversation_by_name (self, service_name);
+@@ -916,7 +1007,8 @@ gdm_session_handle_info (GdmDBusWorkerManager  *worker_manager_interface,
+         gdm_dbus_worker_manager_complete_info (worker_manager_interface,
+                                                invocation);
+ 
+-        if (self->user_verifier_interface != NULL) {
++        if (self->user_verifier_interface != NULL &&
++            !is_luma_hop_conversation (self, service_name)) {
+                 gdm_dbus_user_verifier_emit_info (self->user_verifier_interface,
+                                                   service_name,
+                                                   info);
+@@ -942,7 +1034,8 @@ gdm_session_handle_problem (GdmDBusWorkerManager  *worker_manager_interface,
+         gdm_dbus_worker_manager_complete_problem (worker_manager_interface,
+                                                   invocation);
+ 
+-        if (self->user_verifier_interface != NULL) {
++        if (self->user_verifier_interface != NULL &&
++            !is_luma_hop_conversation (self, service_name)) {
+                 gdm_dbus_user_verifier_emit_problem (self->user_verifier_interface,
+                                                      service_name,
+                                                      problem);
+@@ -983,13 +1076,16 @@ on_opened (GdmDBusWorker *worker,
+ 
+                 g_set_str (&self->session_opened, session_id);
+ 
+-                if (self->user_verifier_interface != NULL) {
++                if (conversation->is_luma_hop) {
++                        /* The manager starts it (gdm-manager.c); the greeter is not asked. */
++                        luma_hop_finish (conversation, NULL);
++                } else if (self->user_verifier_interface != NULL) {
+                         gdm_dbus_user_verifier_emit_verification_complete (self->user_verifier_interface,
+                                                                            service_name);
+                         g_signal_emit (self, signals[VERIFICATION_COMPLETE], 0, service_name);
+                 }
+ 
+-                if (self->greeter_interface != NULL) {
++                if (self->greeter_interface != NULL && !conversation->is_luma_hop) {
+                         gdm_dbus_greeter_emit_session_opened (self->greeter_interface,
+                                                               service_name,
+                                                               session_id);
+@@ -1302,12 +1398,12 @@ register_worker (GdmDBusWorkerManager  *worker_manager_interface,
+         g_debug ("GdmSession: Emitting conversation-started signal");
+         g_signal_emit (self, signals[CONVERSATION_STARTED], 0, conversation->service_name);
+ 
+-        if (self->user_verifier_interface != NULL) {
++        if (self->user_verifier_interface != NULL && !conversation->is_luma_hop) {
+                 gdm_dbus_user_verifier_emit_conversation_started (self->user_verifier_interface,
+                                                                   conversation->service_name);
+         }
+ 
+-        if (conversation->starting_invocation != NULL) {
++        if (conversation->starting_invocation != NULL || conversation->is_luma_hop) {
+                 if (conversation->starting_username != NULL) {
+                         gdm_session_setup_for_user (self, conversation->service_name, conversation->starting_username);
+ 
+@@ -2120,6 +2216,9 @@ free_conversation (GdmSessionConversation *conversation)
+                 g_warning ("Freeing conversation '%s' with active job", conversation->service_name);
+         }
+ 
++        luma_hop_finish (conversation, "Hop sign-in stopped");
++        g_clear_pointer (&conversation->luma_hop_secret, gdm_luma_hop_secret_free);
++
+         g_free (conversation->service_name);
+         g_free (conversation->starting_username);
+         g_free (conversation->session_id);
+@@ -2491,6 +2590,30 @@ gdm_session_start_conversation (GdmSession *self,
+         return TRUE;
+ }
+ 
++gboolean
++gdm_session_start_luma_hop_sign_in (GdmSession            *self,
++                                    const char            *username,
++                                    char                  *secret,
++                                    GDBusMethodInvocation *invocation)
++{
++        GdmSessionConversation *conversation;
++
++        g_return_val_if_fail (GDM_IS_SESSION (self), FALSE);
++
++        if (g_hash_table_lookup (self->conversations, GDM_LUMA_HOP_SERVICE) != NULL ||
++            !gdm_session_start_conversation (self, GDM_LUMA_HOP_SERVICE)) {
++                gdm_luma_hop_secret_free (secret);
++                return FALSE;
++        }
++
++        conversation = g_hash_table_lookup (self->conversations, GDM_LUMA_HOP_SERVICE);
++        conversation->is_luma_hop = TRUE;
++        conversation->starting_username = g_strdup (username);
++        conversation->luma_hop_secret = secret;
++        conversation->luma_hop_invocation = g_object_ref (invocation);
++        return TRUE;
++}
++
+ void
+ gdm_session_stop_conversation (GdmSession *self,
+                                const char *service_name)
+@@ -2545,7 +2668,8 @@ on_initialization_complete_cb (GdmDBusWorker *proxy,
+                 g_variant_unref (ret);
+ 
+         } else {
+-                g_dbus_method_invocation_return_gerror (conversation->starting_invocation, error);
++                if (conversation->starting_invocation != NULL)
++                        g_dbus_method_invocation_return_gerror (conversation->starting_invocation, error);
+                 report_and_stop_conversation (self, service_name, error);
+                 g_error_free (error);
+         }
+diff --git a/daemon/gdm-session.h b/daemon/gdm-session.h
+index 6ff8537..7d003e6 100644
+--- a/daemon/gdm-session.h
++++ b/daemon/gdm-session.h
+@@ -121,6 +121,19 @@ void              gdm_session_set_timed_login_details     (GdmSession *session,
+                                                            int         delay);
+ gboolean          gdm_session_client_is_connected         (GdmSession *session);
+ gboolean          gdm_session_is_running                  (GdmSession *session);
++
++/* Luma Hop: sign a person in from the login screen with a password checked on this
++ * machine (docs/hop/security.md S-2). The secret is GDM_LUMA_HOP_SECRET_SIZE bytes from
++ * gdm_luma_hop_secret_new (); the session owns it from here and wipes it. */
++#define GDM_LUMA_HOP_SERVICE "gdm-luma-hop"
++#define GDM_LUMA_HOP_SECRET_MAX 1024
++#define GDM_LUMA_HOP_SECRET_SIZE (GDM_LUMA_HOP_SECRET_MAX + 2)
++char *            gdm_luma_hop_secret_new                 (void);
++void              gdm_luma_hop_secret_free                (char *secret);
++gboolean          gdm_session_start_luma_hop_sign_in      (GdmSession            *session,
++                                                           const char            *username,
++                                                           char                  *secret,
++                                                           GDBusMethodInvocation *invocation);
+ gboolean          gdm_session_is_frozen                   (GdmSession *session);
+ GPid              gdm_session_get_pid                     (GdmSession *session);
+ 
+diff --git a/data/gdm.conf.in b/data/gdm.conf.in
+index 07d35d1..e9270bb 100644
+--- a/data/gdm.conf.in
++++ b/data/gdm.conf.in
+@@ -23,6 +23,9 @@
+            send_interface="org.freedesktop.DBus.Properties" />
+     <allow send_destination="org.gnome.DisplayManager"
+            send_interface="org.freedesktop.DBus.Introspectable"/>
++    <!-- Luma Hop sign-in: root only (docs/hop/security.md S-2) -->
++    <allow send_destination="org.gnome.DisplayManager"
++           send_interface="org.projectluma.GdmHop1"/>
+ 
+   </policy>
+ 
