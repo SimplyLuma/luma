@@ -1,0 +1,41 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MPL-2.0 -->
+<!-- Stands in for the Cast receiver framework and for the sender's Cast route: messages
+     on urn:x-cast:org.projectluma.beam are relayed to luma-beam-web's WebSocket, exactly
+     as the route relays them over the Cast channel. ?ws=ws://HOST:PORT/beam/ws&code=N -->
+<html><head><meta charset="utf-8"><title>Cast harness</title>
+<style>html,body{margin:0;background:#000}video{width:100vw;height:100vh}</style></head>
+<body>
+<video id="video" autoplay playsinline muted></video>
+<div id="idle"><p id="message"></p></div>
+<script type="module">
+const params = new URLSearchParams(location.search);
+let ws = null;
+const listeners = {};
+const context = {
+  addCustomMessageListener: (ns, fn) => { listeners[ns] = fn; },
+  sendCustomMessage: (ns, senderId, data) => ws.send(JSON.stringify(data)),
+  addEventListener: () => {},
+  getSenders: () => [{ id: 'sender-1' }],
+  start: (options) => { window.castOptions = options; },
+};
+window.cast = { framework: {
+  CastReceiverContext: { getInstance: () => context },
+  CastReceiverOptions: class {},
+  system: { EventType: { SENDER_DISCONNECTED: 'senderdisconnected' }, MessageType: { JSON: 'JSON' } },
+} };
+const deliver = (data) => listeners['urn:x-cast:org.projectluma.beam']?.({ senderId: 'sender-1', data });
+// The route's order: wait for beam-ready, send beam-join, then open the WebSocket to
+// luma-beam-web and relay both ways.
+context.sendCustomMessage = (ns, senderId, data) => {
+  if (data?.t === 'beam-ready') {
+    deliver({ t: 'beam-join', code: params.get('code'), name: 'Build server' });
+    ws = new WebSocket(params.get('ws'));
+    ws.onmessage = (e) => deliver(JSON.parse(e.data));
+  } else {
+    ws?.send(JSON.stringify(data));
+  }
+};
+await import('./cast.mjs');
+</script>
+</body></html>

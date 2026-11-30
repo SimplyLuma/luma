@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MPL-2.0 AND ISC -->
+<!-- Lucide "cast" (lucide-static 0.555.0, ISC) on the Beam accent. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="#4B5BDC" />
+            <corners android:radius="24dp" />
+        </shape>
+    </item>
+    <item android:drawable="@drawable/cast" android:left="20dp" android:top="20dp" android:right="20dp" android:bottom="20dp" />
+</layer-list>
