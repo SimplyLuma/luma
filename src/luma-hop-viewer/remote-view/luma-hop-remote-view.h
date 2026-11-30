@@ -1,6 +1,13 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 /* The remote screen of a Hop session: an RDP client (libfreerdp3) drawn as a GTK widget.
- * The widget owns the protocol and input; the window (luma-hop-window.c) owns chrome, states and the hover bar. */
+ * The widget owns the protocol and input; the window (luma-hop-window.c) owns chrome, states and the hover bar.
+ *
+ * Threading: the RDP connection runs on its own worker thread; nothing here blocks the main thread.
+ * Scrolling: the widget implements GtkScrollable. Put it in a GtkScrolledWindow; in LUMA_HOP_FIT_SCALE the content
+ * equals the page (no scrollbars), in LUMA_HOP_FIT_ACTUAL the content is the shown area in device pixels.
+ * Keyboard: while focused the view takes every key it can map (Tab, Escape, F-keys...), by scancode. Window or
+ * application shortcuts that run in the capture phase still fire first: keep them off while sending shortcuts.
+ * Enum-valued properties (state, fit, input-mode) are plain ints holding the enums below. */
 #pragma once
 
 #include <gtk/gtk.h>
@@ -45,9 +52,13 @@ typedef enum {
 
 LumaHopRemoteView *luma_hop_remote_view_new(void);
 
-/* @address: an absolute unix socket path (Hop) or host:port (tests).
- * @cert_sha256: the host certificate's SHA-256 fingerprint (hex, as luma-hop hands it); any other cert fails with REFUSED.
- * Connects on a worker thread; progress arrives as notify::state. */
+/* @address: an absolute unix socket path (Hop) or host:port (tests; [v6]:port works).
+ * @cert_sha256: the host certificate's SHA-256 fingerprint (64 hex digits, colons optional, as luma-hop hands it);
+ *   any other cert fails with REFUSED. Nothing is prompted and nothing is stored (no known_hosts).
+ * @password: copied, and the copy is wiped once the connection is up or has failed (no auto-reconnect: a new
+ *   connect needs it again). The caller wipes its own buffer.
+ * Connects on a worker thread; progress arrives as notify::state. FALSE (with @error) only for bad arguments or a
+ * view that is already connected; every later failure arrives as "disconnected". */
 gboolean luma_hop_remote_view_connect(LumaHopRemoteView *self, const char *address, const char *user,
                                       const char *password, const char *cert_sha256, GError **error);
 void luma_hop_remote_view_disconnect(LumaHopRemoteView *self);
@@ -79,18 +90,25 @@ gboolean luma_hop_remote_view_get_dynamic_resolution(LumaHopRemoteView *self);
 void luma_hop_remote_view_set_input_mode(LumaHopRemoteView *self, LumaHopInputMode mode);
 LumaHopInputMode luma_hop_remote_view_get_input_mode(LumaHopRemoteView *self);
 
-/* Clipboard sync both ways (cliprdr): text, HTML, images. notify::clipboard-shared. */
+/* Clipboard sync both ways (cliprdr): text, HTML, images; files copied here paste on the host as files. Host data
+ * is fetched only when something here pastes it. Off: nothing is offered either way and the host's data leaves our
+ * clipboard. (Files copied on the host are not offered here.) notify::clipboard-shared. */
 void luma_hop_remote_view_set_clipboard_shared(LumaHopRemoteView *self, gboolean shared);
 gboolean luma_hop_remote_view_get_clipboard_shared(LumaHopRemoteView *self);
 
-/* Offers @files (GFile) on the remote clipboard (FileGroupDescriptorW + FileContents served from here), ready to
- * paste on the host. Also what a drop onto the view does. Emits "files-offered" (guint n_files). */
+/* Offers @files (GFile; folders recurse) on the remote clipboard (FileGroupDescriptorW + FileContents served from
+ * here), ready to paste on the host. Also what a drop onto the view does. An explicit action, so it works with
+ * clipboard sharing off. Emits "files-offered" (guint n_files = the number of items given). */
 void luma_hop_remote_view_send_files(LumaHopRemoteView *self, GListModel *files);
 
 void luma_hop_remote_view_send_keys(LumaHopRemoteView *self, LumaHopSpecialKeys keys);
 
-/* Signals:
- *   "disconnected" (LumaHopEndReason reason, const char *detail)
+/* STALLED: the transport received nothing for 2 s. gnome-remote-desktop sends network auto-detect RTT requests
+ * every 700 ms (70 ms while frames are in flight) whenever the graphics pipeline is active, so a static screen is
+ * never mistaken for a stall.
+ *
+ * Signals:
+ *   "disconnected" (int reason = LumaHopEndReason, const char *detail = FreeRDP's error name and text)
  *   "files-offered" (guint n_files)
  * Properties: state, desktop-width, desktop-height, shown-width, shown-height, n-monitors, focused-monitor, fit,
  *   dynamic-resolution, input-mode, clipboard-shared. */
