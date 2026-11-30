@@ -46,6 +46,7 @@ def step_fit():
     x0, y0, x1, y1, m = b
     f = (x1 - x0) / dw
     fy = (y1 - y0) / dh
+    STATE['marker'] = m / f  # the host's 24 logical px markers in remote pixels (host scale x 24)
     note('fit', abs(f - fy) < 0.01 and x0 >= 0 and y0 >= 0,
          'desktop %dx%d shown at %d,%d %dx%d device px, factor x %.3f y %.3f, marker %d px' %
          (dw, dh, x0, y0, x1 - x0, y1 - y0, f, fy, m))

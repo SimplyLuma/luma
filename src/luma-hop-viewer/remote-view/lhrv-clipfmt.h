@@ -34,6 +34,9 @@ GBytes *lhrv_clip_cfhtml_from_html(const char *html, gsize len);
 /* CF_HTML -> HTML (the StartHTML..EndHTML document, else the fragment; data without a header passes through). */
 char *lhrv_clip_html_from_cfhtml(const guint8 *data, gsize size);
 
+/* The name a format id of ours goes by in the lists we send (NULL for predefined formats). */
+const char *lhrv_clip_format_name(guint32 id);
+
 /* The flags for cliprdr_serialize_file_list_ex(): the file-stream features both sides announced in their general
  * capability sets (we announce CB_STREAM_FILECLIP_ENABLED and CB_HUGE_FILE_SUPPORT_ENABLED). Without
  * CB_STREAM_FILECLIP_ENABLED from the host no file list can be sent. */

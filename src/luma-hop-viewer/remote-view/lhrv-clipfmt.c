@@ -4,6 +4,19 @@
 #include <string.h>
 #include <freerdp/channels/cliprdr.h>
 
+const char *
+lhrv_clip_format_name (guint32 id)
+{
+  switch (id)
+    {
+    case LHRV_CF_HTML: return LHRV_NAME_HTML;
+    case LHRV_CF_PNG: return LHRV_NAME_PNG;
+    case LHRV_CF_PNG_MIME: return LHRV_NAME_PNG_MIME;
+    case LHRV_CF_FILES: return LHRV_NAME_FILES;
+    default: return NULL;
+    }
+}
+
 guint32
 lhrv_clip_file_list_flags (guint32 server_general_flags)
 {

@@ -58,9 +58,10 @@ def step_actual():
     dw, dh = desktop_size()
     # 1:1 = one remote pixel per device pixel: the 24 px markers are 24 device px (clipped ones are smaller)
     full = [s for s in sizes if s is not None and min(s) >= 20]
-    one = full and all(abs(max(s) - 24) <= 1 for s in full)
-    note('actual-size', one, 'state %s -> %s, desktop %dx%d, markers seen (r,g,b,y) %s' % (
-        s0, action_state('actual'), dw, dh, sizes))
+    want = STATE.get('marker', 24)
+    one = full and all(abs(max(s) - want) <= 1.5 for s in full)
+    note('actual-size', one, 'state %s -> %s, desktop %dx%d, markers seen (r,g,b,y) %s, %.1f px each at 1:1' % (
+        s0, action_state('actual'), dw, dh, sizes, want))
     action('actual'); spin(1.0)
 
 @step

@@ -191,6 +191,18 @@ test_file_list (void)
   free (out);
 }
 
+/* PNG goes out as "PNG" (Windows) and as "image/png" (the only PNG name gnome-remote-desktop maps) */
+static void
+test_names (void)
+{
+  g_assert_cmpstr (lhrv_clip_format_name (LHRV_CF_PNG), ==, "PNG");
+  g_assert_cmpstr (lhrv_clip_format_name (LHRV_CF_PNG_MIME), ==, "image/png");
+  g_assert_cmpstr (lhrv_clip_format_name (LHRV_CF_HTML), ==, "HTML Format");
+  g_assert_cmpstr (lhrv_clip_format_name (LHRV_CF_FILES), ==, "FileGroupDescriptorW");
+  g_assert_null (lhrv_clip_format_name (LHRV_CF_UNICODETEXT));
+  g_assert_null (lhrv_clip_format_name (LHRV_CF_DIB));
+}
+
 int
 main (int argc, char **argv)
 {
@@ -199,5 +211,6 @@ main (int argc, char **argv)
   g_test_add_func ("/clipfmt/html", test_html);
   g_test_add_func ("/clipfmt/dib", test_dib);
   g_test_add_func ("/clipfmt/file-list", test_file_list);
+  g_test_add_func ("/clipfmt/names", test_names);
   return g_test_run ();
 }

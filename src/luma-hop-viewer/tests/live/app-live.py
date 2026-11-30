@@ -183,6 +183,8 @@ def rd_up(conn):
     key(42, True); key(42, False)
     # the same for the touchscreen (the seat gains touch with the first touch; that touch goes nowhere)
     touch('down', 0, 2, 2); spin(0.05); touch('up', 0); spin(0.3)
+    # and the pointer: give the seat its pointer before the app maps (else the app's first pointer events go astray)
+    move(4, 4); spin(0.2); move(6, 6); spin(0.2)
 
 def shot(name=None, settle=0.4):
     spin(settle)
@@ -295,6 +297,8 @@ def app_start(cert=None, extra_env=None, args_extra=()):
                LD_LIBRARY_PATH='/opt/lumaui/lib64', LUMA_APPKIT_ICON_PATH='/w/c/icons/symbolic/actions',
                XDG_DATA_DIRS='/w/c/icons-share:/usr/share')
     env.update(extra_env or {})
+    for kv in filter(None, os.environ.get('APP_EXTRA_ENV', '').split(',')):  # debugging: K=V,K=V
+        env[kv.split('=', 1)[0]] = kv.split('=', 1)[1]
     if A.phone:
         env['LUMA_DEVICE_CLASS'] = 'mobile'
     cmd = [A.viewer, '/v:' + os.path.join(W, 'rdp.sock'), '/u:hopper', '/d:', '/from-stdin:force',

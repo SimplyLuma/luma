@@ -625,9 +625,7 @@ clip_send_format_list (LhrvSession *s)
     for (guint i = 0; i < s->local_ids->len && n < G_N_ELEMENTS (fmts); i++)
       {
         guint32 id = g_array_index (s->local_ids, guint32, i);
-        const char *name = id == LHRV_CF_HTML ? LHRV_NAME_HTML : id == LHRV_CF_PNG ? LHRV_NAME_PNG
-                         : id == LHRV_CF_PNG_MIME ? LHRV_NAME_PNG_MIME : NULL;
-        fmts[n++] = (CLIPRDR_FORMAT) { id, (char *) name };
+        fmts[n++] = (CLIPRDR_FORMAT) { id, (char *) lhrv_clip_format_name (id) };
       }
   GString *log = g_string_new (NULL);
   for (UINT32 i = 0; i < n; i++)
