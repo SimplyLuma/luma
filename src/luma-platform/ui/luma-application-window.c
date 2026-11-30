@@ -51,6 +51,10 @@ G_DEFINE_FINAL_TYPE(LumaApplicationWindow, luma_application_window,
                     ADW_TYPE_APPLICATION_WINDOW)
 
 static void add_identity(LumaApplicationWindow *self);
+static void repack_start_slots(LumaApplicationWindow *self);
+static void application_changed(GObject *object, GParamSpec *pspec G_GNUC_UNUSED, gpointer data G_GNUC_UNUSED) {
+  add_identity(LUMA_APPLICATION_WINDOW(object));
+}
 static gboolean tv_back(GtkEventControllerKey *controller, guint key, guint code, GdkModifierType state,
                         LumaApplicationWindow *self);
 
@@ -140,7 +144,9 @@ static void luma_application_window_constructed(GObject *object) {
                                                 g_variant_new_string("auto"));
   g_simple_action_set_enabled(self->status_ink, FALSE);
   g_action_map_add_action(G_ACTION_MAP(self), G_ACTION(self->status_ink));
-  /* The application is set by now (it is a construct property). */
+  /* GtkWindow:application is not a construct property: g_object_new() sets it after constructed(), so the
+   * identity comes when the application does (a window made with one, or given one later). */
+  g_signal_connect(self, "notify::application", G_CALLBACK(application_changed), NULL);
   add_identity(self);
 }
 
@@ -526,7 +532,10 @@ static void add_identity(LumaApplicationWindow *self) {
   if (menu == NULL)
     menu = gtk_application_get_menubar(application);
   self->identity = identity_new(application, GTK_WINDOW(self), menu);
+  gtk_widget_set_visible(self->identity, self->subject == NULL); /* a subject already holds the corner */
   adw_header_bar_pack_start(ADW_HEADER_BAR(self->titlebar), self->identity);
+  if (self->subject != NULL)
+    repack_start_slots(self);
 }
 
 /* The identity libadwaita builds for a title row that had none when the application arrived (an app

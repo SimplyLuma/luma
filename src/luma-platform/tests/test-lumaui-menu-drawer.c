@@ -89,9 +89,16 @@ static GType anchor_button_get_type(void);
 typedef GtkButton AnchorButton;
 typedef GtkButtonClass AnchorButtonClass;
 G_DEFINE_TYPE(AnchorButton, anchor_button, GTK_TYPE_BUTTON)
+static int flips;
+static void flip_activated(GtkWidget *widget G_GNUC_UNUSED, const char *name G_GNUC_UNUSED,
+                           GVariant *param G_GNUC_UNUSED) {
+  flips++;
+}
 static void anchor_button_class_init(AnchorButtonClass *klass) {
   gtk_widget_class_install_action(GTK_WIDGET_CLASS(klass), "anchor.sort", "s",
                                   (GtkWidgetActionActivateFunc)sort_activated);
+  gtk_widget_class_install_action(GTK_WIDGET_CLASS(klass), "anchor.flip", NULL,
+                                  (GtkWidgetActionActivateFunc)flip_activated);
 }
 static void anchor_button_init(AnchorButton *self G_GNUC_UNUSED) {}
 
@@ -318,6 +325,175 @@ static GtkWidget *sized_menu(void) {
   return menu;
 }
 
+
+static GtkWidget *switch_in(GtkWidget *root) {
+  GtkWidget *row = find_class(root, "lumaui-menu-switch-row");
+  g_assert_nonnull(row);
+  GtkWidget *sw = find_class(row, "lumaui-switch");
+  g_assert_true(GTK_IS_SWITCH(sw));
+  return row;
+}
+
+static gboolean switch_on(GtkWidget *row) {
+  GtkWidget *sw = find_class(row, "lumaui-switch");
+  gboolean on = gtk_switch_get_active(GTK_SWITCH(sw));
+  /* the drawn state, the row's state and the switch's own flag agree (high contrast reads the flag) */
+  g_assert_cmpint(gtk_switch_get_state(GTK_SWITCH(sw)), ==, on);
+  g_assert_cmpint(gtk_widget_has_css_class(row, "checked"), ==, on);
+  g_assert_cmpint(!!(gtk_widget_get_state_flags(sw) & GTK_STATE_FLAG_CHECKED), ==, on);
+  gtk_test_accessible_assert_state(row, GTK_ACCESSIBLE_STATE_CHECKED,
+                                   on ? GTK_ACCESSIBLE_TRISTATE_TRUE : GTK_ACCESSIBLE_TRISTATE_FALSE);
+  return on;
+}
+
+/* v70 .mi[role=switch] (Hop's "Send shortcuts to <device>"): words, a quiet line, the kit switch at the end; a
+ * flip activates the action and leaves the menu open; a change made elsewhere is followed. */
+static void test_switch_item(void) {
+  GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  GtkWidget *button = g_object_new(anchor_button_get_type(), "label", "Keys", "halign", GTK_ALIGN_END, NULL);
+  gtk_box_append(GTK_BOX(box), button);
+  GtkWidget *window = window_with(box, 1000);
+  GtkWidget *menu = g_object_ref_sink(luma_floating_menu_new("Keys"));
+  luma_floating_menu_add_item(LUMA_FLOATING_MENU(menu), "Ctrl+Alt+Del", "keyboard", NULL, NULL, "anchor.sort::cad",
+                              FALSE);
+  luma_floating_menu_add_separator(LUMA_FLOATING_MENU(menu));
+  luma_floating_menu_add_switch_item(LUMA_FLOATING_MENU(menu), "Send shortcuts to Studio", NULL,
+                                     "Super+Esc gives shortcuts back to this computer", "anchor.flip", TRUE);
+  GtkWidget *row = switch_in(menu);
+  gtk_test_accessible_assert_role(row, GTK_ACCESSIBLE_ROLE_MENU_ITEM_CHECKBOX);
+  gtk_test_accessible_assert_property(row, GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                      "Send shortcuts to Studio, Super+Esc gives shortcuts back to this computer");
+  GtkWidget *sw = find_class(row, "lumaui-switch");
+  g_assert_false(gtk_widget_get_can_target(sw));
+  g_assert_false(gtk_widget_get_focusable(sw));
+  g_assert_true(gtk_widget_get_focusable(row));
+  g_assert_false(gtk_widget_has_css_class(row, "on")); /* never the chosen-row fill */
+  g_assert_true(gtk_widget_has_css_class(row, "rich"));
+  g_assert_nonnull(find_class(row, "lumaui-menu-description"));
+  g_assert_true(switch_on(row));
+  g_assert_true(luma_floating_menu_get_switch_active(LUMA_FLOATING_MENU(menu), "anchor.flip"));
+  /* a picker's checks never land on a switch */
+  luma_floating_menu_set_picker(LUMA_FLOATING_MENU(menu), TRUE);
+  g_assert_null(find_class(row, "lumaui-menu-check"));
+  luma_floating_menu_set_picker(LUMA_FLOATING_MENU(menu), FALSE);
+
+  flips = 0;
+  luma_floating_menu_popup(LUMA_FLOATING_MENU(menu), button);
+  spin();
+  g_signal_emit_by_name(row, "clicked");
+  g_assert_cmpint(flips, ==, 1);
+  g_assert_false(switch_on(row));
+  g_assert_true(luma_floating_menu_get_is_open(LUMA_FLOATING_MENU(menu)));
+  /* keyboard: Enter and Space are the button's activate; arrows reach the row like any other */
+  g_assert_true(gtk_widget_activate(row));
+  spin(); /* the button's pressed look, then its click */
+  g_assert_cmpint(flips, ==, 2);
+  g_assert_true(switch_on(row));
+  g_assert_true(luma_floating_menu_get_is_open(LUMA_FLOATING_MENU(menu)));
+  /* Super+Esc gave shortcuts back: the app says so; nothing is activated */
+  luma_floating_menu_set_switch_active(LUMA_FLOATING_MENU(menu), "anchor.flip", FALSE);
+  g_assert_false(switch_on(row));
+  g_assert_cmpint(flips, ==, 2);
+  spin();
+
+  /* right to left: the switch is at the row's start side's opposite end, the words before it */
+  graphene_rect_t words, knob;
+  bounds_in(find_class(row, "lumaui-menu-description"), row, &words);
+  bounds_in(sw, row, &knob);
+  g_assert_cmpfloat(knob.origin.x, >, words.origin.x);
+  gtk_widget_set_direction(menu, GTK_TEXT_DIR_RTL);
+  for (GtkWidget *w = gtk_widget_get_first_child(row); w; w = gtk_widget_get_first_child(w))
+    gtk_widget_set_direction(w, GTK_TEXT_DIR_RTL);
+  gtk_widget_set_direction(row, GTK_TEXT_DIR_RTL);
+  spin();
+  bounds_in(find_class(row, "lumaui-menu-description"), row, &words);
+  bounds_in(sw, row, &knob);
+  g_assert_cmpfloat(knob.origin.x, <, words.origin.x);
+  luma_floating_menu_close(LUMA_FLOATING_MENU(menu));
+  g_object_unref(menu);
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
+/* Long words: the label ellipsizes, the description wraps, and the card keeps a menu's width. */
+static void test_switch_item_long(void) {
+  GtkWidget *menu = g_object_ref_sink(luma_floating_menu_new(NULL));
+  luma_floating_menu_add_switch_item(LUMA_FLOATING_MENU(menu),
+      "Send shortcuts to the conference room computer on the third floor of the north building", "keyboard",
+      "Super+Esc gives shortcuts back to this computer, wherever the pointer is and whichever window is in front",
+      NULL, FALSE);
+  GtkWidget *row = switch_in(menu);
+  int nat = 0;
+  gtk_widget_measure(menu, GTK_ORIENTATION_HORIZONTAL, -1, NULL, &nat, NULL, NULL);
+  g_assert_cmpint(nat, <, 560);
+  GtkWidget *detail = find_class(row, "lumaui-menu-description");
+  g_assert_true(gtk_label_get_wrap(GTK_LABEL(detail)));
+  g_assert_cmpint(gtk_label_get_ellipsize(GTK_LABEL(gtk_widget_get_first_child(gtk_widget_get_parent(detail)))), ==,
+                  PANGO_ELLIPSIZE_END);
+  g_signal_emit_by_name(row, "clicked"); /* no action: flips, activates nothing */
+  g_assert_true(switch_on(row));
+  g_object_unref(menu);
+}
+
+/* A phone: the same row in the drawer, and in the grown bar when a bar shows; each flips in place. */
+static void test_switch_item_phone(void) {
+  GtkWidget *button = g_object_new(anchor_button_get_type(), "label", "Keys", NULL);
+  GtkWidget *window = window_with(button, 400);
+  if (gtk_widget_get_width(window) > 639) {
+    g_test_skip("the display did not give a phone-width window");
+    gtk_window_destroy(GTK_WINDOW(window));
+    return;
+  }
+  GtkWidget *menu = g_object_ref_sink(luma_floating_menu_new(NULL));
+  luma_floating_menu_add_switch_item(LUMA_FLOATING_MENU(menu), "Send shortcuts", "keyboard", NULL, "anchor.flip",
+                                     FALSE);
+  flips = 0;
+  luma_floating_menu_popup(LUMA_FLOATING_MENU(menu), button);
+  GtkWidget *card = luma_modal_handle_get_card(luma_layer_host_get_modal(luma_layer_host_window_host(button)));
+  g_assert_true(LUMA_IS_MENU_DRAWER(card));
+  GtkWidget *row = switch_in(card);
+  g_assert_true(gtk_widget_has_css_class(row, "lumaui-menu-row"));
+  gtk_test_accessible_assert_role(row, GTK_ACCESSIBLE_ROLE_MENU_ITEM_CHECKBOX);
+  g_assert_false(switch_on(row));
+  g_signal_emit_by_name(row, "clicked");
+  g_assert_cmpint(flips, ==, 1);
+  g_assert_true(switch_on(row));
+  g_assert_true(luma_floating_menu_get_switch_active(LUMA_FLOATING_MENU(menu), "anchor.flip"));
+  g_assert_true(switch_on(switch_in(menu))); /* the card's own row follows */
+  g_assert_true(luma_floating_menu_get_is_open(LUMA_FLOATING_MENU(menu)));
+  luma_floating_menu_set_switch_active(LUMA_FLOATING_MENU(menu), "anchor.flip", FALSE);
+  g_assert_false(switch_on(row));
+  luma_floating_menu_close(LUMA_FLOATING_MENU(menu));
+  spin();
+  gtk_window_destroy(GTK_WINDOW(window));
+  g_object_unref(menu);
+
+  /* with a bar: the grown panel */
+  button = g_object_new(anchor_button_get_type(), "label", "Keys", NULL);
+  window = window_with(button, 400);
+  LumaActionCenter *center = LUMA_ACTION_CENTER(luma_action_center_new(NULL));
+  luma_action_center_attach(center, button);
+  LumaBarItem *item = luma_bar_item_new_action("plus", "Add", NULL);
+  luma_action_center_show_bar(center, &item, 1, NULL);
+  spin();
+  menu = g_object_ref_sink(luma_floating_menu_new(NULL));
+  luma_floating_menu_add_switch_item(LUMA_FLOATING_MENU(menu), "Send shortcuts", "keyboard", "Super+Esc",
+                                     "anchor.flip", TRUE);
+  luma_floating_menu_popup(LUMA_FLOATING_MENU(menu), button);
+  g_assert_cmpstr(luma_action_center_get_grown(center), ==, "menu");
+  row = switch_in(GTK_WIDGET(center));
+  g_assert_true(gtk_widget_has_css_class(row, "lumaui-panel-row"));
+  g_assert_true(switch_on(row));
+  flips = 0;
+  g_signal_emit_by_name(row, "clicked");
+  g_assert_cmpint(flips, ==, 1);
+  g_assert_false(switch_on(row));
+  g_assert_cmpstr(luma_action_center_get_grown(center), ==, "menu");
+  luma_floating_menu_close(LUMA_FLOATING_MENU(menu));
+  gtk_window_destroy(GTK_WINDOW(window));
+  g_object_unref(menu);
+  g_object_unref(item);
+}
+
 /* A context menu: the corner on the point, flipped at the window's edges, never moved to an edge. */
 static void test_point(void) {
   GtkWidget *canvas = g_object_new(anchor_button_get_type(), "hexpand", TRUE, "vexpand", TRUE, NULL);
@@ -477,5 +653,8 @@ int main(int argc, char **argv) {
   g_test_add_func("/lumaui/menu-drawer/point", test_point);
   g_test_add_func("/lumaui/menu-drawer/submenus", test_submenus);
   g_test_add_func("/lumaui/menu-drawer/submenu-phone", test_submenu_phone);
+  g_test_add_func("/lumaui/menu-drawer/switch-item", test_switch_item);
+  g_test_add_func("/lumaui/menu-drawer/switch-item-long", test_switch_item_long);
+  g_test_add_func("/lumaui/menu-drawer/switch-item-phone", test_switch_item_phone);
   return g_test_run();
 }

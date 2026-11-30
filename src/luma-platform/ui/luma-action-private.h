@@ -43,6 +43,7 @@ typedef enum {
   LUMA_MENU_ROW_HEADING,
   LUMA_MENU_ROW_SEPARATOR,
   LUMA_MENU_ROW_SUBMENU, /* @rows: the submenu's rows */
+  LUMA_MENU_ROW_SWITCH,  /* an on/off setting: @selected is its state, @note its description */
 } LumaMenuRowKind;
 
 typedef struct {
@@ -55,11 +56,18 @@ typedef struct {
   gboolean selected;
   char *shortcut;  /* a leaf's keys ("Ctrl+D"), or NULL */
   GPtrArray *rows; /* LUMA_MENU_ROW_SUBMENU: LumaMenuRow, shared with the submenu */
+  GPtrArray *views; /* LUMA_MENU_ROW_SWITCH: the rows drawn for it (weak), kept in step */
 } LumaMenuRow;
 
 LumaMenuRow *luma_menu_row_new(LumaMenuRowKind kind, const char *label, const char *icon, GIcon *gicon,
                                const char *note, const char *action, gboolean selected);
 void luma_menu_row_free(LumaMenuRow *row);
+
+/* A switch row as drawn in a card, a drawer or a grown bar panel (@css: the surface's row class): words and
+ * description, then the kit switch. A click flips @row (every view of it follows) and activates its action on
+ * @where; the menu stays open. */
+GtkWidget *luma_menu_switch_row_new(LumaMenuRow *row, const char *css, GtkWidget *where);
+void luma_menu_row_set_active(LumaMenuRow *row, gboolean active);
 
 /* MenuDrawer.present_items: @rows (LumaMenuRow) as a drawer over the window
  * @where is in; items' actions are activated on @where. */

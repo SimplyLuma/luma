@@ -3239,6 +3239,8 @@ void luma_action_center_grow_rows(LumaActionCenter *self, const char *key, GPtrA
       gtk_box_append(GTK_BOX(panel), rule);
     } else if (row->kind == LUMA_MENU_ROW_HEADING) {
       luma_bar_panel_add_heading(panel, row->label);
+    } else if (row->kind == LUMA_MENU_ROW_SWITCH) {
+      gtk_box_append(GTK_BOX(panel), luma_menu_switch_row_new(row, "lumaui-panel-row", where != NULL ? where : GTK_WIDGET(self)));
     } else {
       gtk_box_append(GTK_BOX(panel), menu_row_for(row->label, row->icon, row->gicon, row->action,
                                                   where != NULL ? where : GTK_WIDGET(self), FALSE, row->selected));

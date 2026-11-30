@@ -945,6 +945,9 @@ box.lumaui-menu.drawer button.lumaui-menu-item { min-height: calc(var(--lumaui-d
 button.lumaui-menu-item.rich { min-width: 292px; min-height: 44px; }
 button.lumaui-menu-item.rich label.lumaui-menu-description { font-size: 11px; color: @luma_muted; }
 button.lumaui-menu-item:hover { background: @luma_hover; }
+/* A switch row (v70 .mi[role=switch]): the words, a quieter second line, the kit switch at the end. It shows its
+ * state in the switch alone, never the chosen-row fill, on every surface (card, drawer, grown bar). */
+button.lumaui-menu-switch-row label.lumaui-menu-description { font-size: 11px; color: @luma_muted; }
 button.lumaui-menu-item.on { background: @luma_control_fill; font-weight: 600; }
 box.lumaui-menu.picker { min-width: 0; }
 box.lumaui-menu image.lumaui-menu-check { -gtk-icon-size: 15px; color: @luma_frame_ink_secondary; } /* v70 .cfpop: ink-2 (the frame ink-2 in light) */
@@ -1970,6 +1973,7 @@ box.lumaui-menu.lumaui-media button.lumaui-menu-item, .lumaui-media popover.menu
 box.lumaui-menu.lumaui-media button.lumaui-menu-item image, .lumaui-media popover.menu button.luma-menu-row image { color: @luma_media_ink_secondary; }
 box.lumaui-menu.lumaui-media button.lumaui-menu-item:hover, .lumaui-media popover.menu button.luma-menu-row:hover { background: @luma_media_fill; }
 box.lumaui-menu.lumaui-media button.lumaui-menu-item.on { background: @luma_media_fill_strong; }
+box.lumaui-menu.lumaui-media label.lumaui-menu-description { color: @luma_media_muted; }
 .lumaui-modal.lumaui-media { background: @luma_media_pop; color: @luma_media_ink; }
 box.lumaui-menu-drawer.lumaui-media button.lumaui-menu-row { color: @luma_media_ink; }
 box.lumaui-menu-drawer.lumaui-media button.lumaui-menu-row image { color: @luma_media_ink_secondary; }

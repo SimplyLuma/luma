@@ -2,6 +2,7 @@
 /* Twin of structure_drawer.MenuDrawer and action_bubble.FloatingMenu /
  * MenuItem / float_at / rect_in (Python). */
 #include "luma-menu-drawer.h"
+#include "luma-controls.h"
 #include "luma-action-private.h"
 #include "luma-layer-host.h"
 #include "luma-tv-frame-private.h"
@@ -134,6 +135,9 @@ GdkRectangle luma_ui_rect_in(GtkWidget *host, GtkWidget *widget, const GdkRectan
 
 /* ── rows ─────────────────────────────────────────────────────────────── */
 
+static void activate_detailed(GtkWidget *where, const char *detailed);
+static void switch_view_gone(gpointer data, GObject *gone);
+
 LumaMenuRow *luma_menu_row_new(LumaMenuRowKind kind, const char *label, const char *icon, GIcon *gicon,
                                const char *note, const char *action, gboolean selected) {
   LumaMenuRow *row = g_new0(LumaMenuRow, 1);
@@ -157,7 +161,127 @@ void luma_menu_row_free(LumaMenuRow *row) {
   g_free(row->action);
   g_free(row->shortcut);
   g_clear_pointer(&row->rows, g_ptr_array_unref);
+  if (row->views != NULL)
+    for (guint i = 0; i < row->views->len; i++)
+    {
+      GObject *view = g_ptr_array_index(row->views, i);
+      g_object_weak_unref(view, switch_view_gone, row);
+      g_object_set_data(view, "luma-menu-switch-row", NULL);
+    }
+  g_clear_pointer(&row->views, g_ptr_array_unref);
   g_free(row);
+}
+
+static void switch_view_sync(GtkWidget *button, gboolean active) {
+  luma_ui_set_css_class(button, "checked", active);
+  gtk_accessible_update_state(GTK_ACCESSIBLE(button), GTK_ACCESSIBLE_STATE_CHECKED,
+                              active ? GTK_ACCESSIBLE_TRISTATE_TRUE : GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
+  GtkWidget *sw = g_object_get_data(G_OBJECT(button), "luma-menu-switch");
+  if (sw != NULL && gtk_switch_get_active(GTK_SWITCH(sw)) != active) {
+    gtk_switch_set_active(GTK_SWITCH(sw), active);
+    gtk_switch_set_state(GTK_SWITCH(sw), active);
+  }
+}
+
+void luma_menu_row_set_active(LumaMenuRow *row, gboolean active) {
+  g_return_if_fail(row != NULL && row->kind == LUMA_MENU_ROW_SWITCH);
+  row->selected = !!active;
+  if (row->views != NULL)
+    for (guint i = 0; i < row->views->len; i++)
+      switch_view_sync(g_ptr_array_index(row->views, i), row->selected);
+}
+
+static void switch_view_gone(gpointer data, GObject *gone) {
+  LumaMenuRow *row = data;
+  if (row->views != NULL)
+    g_ptr_array_remove_fast(row->views, gone);
+}
+
+static void switch_row_clicked(GtkButton *button, gpointer user_data G_GNUC_UNUSED) {
+  LumaMenuRow *row = g_object_get_data(G_OBJECT(button), "luma-menu-switch-row");
+  if (row == NULL)
+    return;
+  luma_menu_row_set_active(row, !row->selected);
+  GtkWidget *where = g_object_get_data(G_OBJECT(button), "luma-menu-switch-where");
+  if (where != NULL && row->action != NULL)
+    activate_detailed(where, row->action);
+}
+
+static void switch_where_gone(gpointer data, GObject *gone G_GNUC_UNUSED) {
+  g_object_set_data(G_OBJECT(data), "luma-menu-switch-where", NULL);
+}
+
+static void switch_view_dispose(GtkWidget *button, gpointer data G_GNUC_UNUSED) {
+  GtkWidget *where = g_object_get_data(G_OBJECT(button), "luma-menu-switch-where");
+  if (where != NULL)
+    g_object_weak_unref(G_OBJECT(where), switch_where_gone, button);
+  g_object_set_data(G_OBJECT(button), "luma-menu-switch-where", NULL);
+}
+
+
+GtkWidget *luma_menu_switch_row_new(LumaMenuRow *row, const char *css, GtkWidget *where) {
+  g_return_val_if_fail(row != NULL && row->kind == LUMA_MENU_ROW_SWITCH, NULL);
+  /* v70 .mi[role=switch]: the words (a second, quieter line when there is one), the kit switch at the end. In a
+   * menu, assistive technology reads it as a checkable menu item; the drawn switch is the row's own state. */
+  GtkWidget *button = g_object_new(GTK_TYPE_BUTTON, "accessible-role", GTK_ACCESSIBLE_ROLE_MENU_ITEM_CHECKBOX, NULL);
+  gtk_widget_add_css_class(button, css);
+  gtk_widget_add_css_class(button, "lumaui-menu-switch-row");
+  gboolean described = row->note != NULL && *row->note != '\0';
+  if (described)
+    gtk_widget_add_css_class(button, "rich");
+  /* each surface's own line: the card's 10 apart, the drawer's and the bar panel's gaps from their tokens */
+  gboolean card = g_str_equal(css, "lumaui-menu-item");
+  gboolean panel = g_str_equal(css, "lumaui-panel-row");
+  GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, card ? 10 : 0);
+  if (!card)
+    gtk_widget_add_css_class(line, panel ? "lumaui-panel-row-line" : "lumaui-menu-line");
+  if (row->icon != NULL && *row->icon != '\0') {
+    GtkWidget *glyph = luma_ui_icon_image(row->icon, 0);
+    if (!card)
+      gtk_widget_add_css_class(glyph, panel ? "lumaui-ac-panel-icon" : "lumaui-menu-icon");
+    gtk_box_append(GTK_BOX(line), glyph);
+  }
+  GtkWidget *text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+  gtk_widget_set_valign(text, GTK_ALIGN_CENTER);
+  gtk_widget_set_hexpand(text, TRUE);
+  GtkWidget *words = gtk_label_new(row->label);
+  gtk_label_set_xalign(GTK_LABEL(words), 0);
+  gtk_label_set_ellipsize(GTK_LABEL(words), PANGO_ELLIPSIZE_END);
+  gtk_label_set_max_width_chars(GTK_LABEL(words), 40); /* a menu's width, whatever the words */
+  if (!card)
+    gtk_widget_add_css_class(words, panel ? "lumaui-panel-row-title" : "lumaui-menu-label");
+  gtk_box_append(GTK_BOX(text), words);
+  if (described) {
+    GtkWidget *detail = gtk_label_new(row->note);
+    gtk_label_set_xalign(GTK_LABEL(detail), 0);
+    gtk_label_set_wrap(GTK_LABEL(detail), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(detail), 40);
+    gtk_widget_add_css_class(detail, "lumaui-menu-description");
+    gtk_box_append(GTK_BOX(text), detail);
+  }
+  gtk_box_append(GTK_BOX(line), text);
+  GtkWidget *sw = luma_switch_new(FALSE);
+  gtk_widget_set_can_target(sw, FALSE);
+  gtk_widget_set_focusable(sw, FALSE);
+  gtk_accessible_update_state(GTK_ACCESSIBLE(sw), GTK_ACCESSIBLE_STATE_HIDDEN, TRUE, -1);
+  gtk_box_append(GTK_BOX(line), sw);
+  gtk_button_set_child(GTK_BUTTON(button), line);
+  g_object_set_data(G_OBJECT(button), "luma-menu-switch", sw);
+  g_autofree char *name = described ? g_strdup_printf("%s, %s", row->label, row->note) : g_strdup(row->label);
+  luma_ui_set_accessible_label(button, name);
+  if (row->views == NULL)
+    row->views = g_ptr_array_new();
+  g_ptr_array_add(row->views, button);
+  g_object_weak_ref(G_OBJECT(button), switch_view_gone, row);
+  g_object_set_data(G_OBJECT(button), "luma-menu-switch-row", row);
+  if (where != NULL) { /* a card has no fixed place: it activates on the anchor it opened from */
+    g_object_weak_ref(G_OBJECT(where), switch_where_gone, button);
+    g_object_set_data(G_OBJECT(button), "luma-menu-switch-where", where);
+  }
+  g_signal_connect(button, "destroy", G_CALLBACK(switch_view_dispose), NULL);
+  g_signal_connect(button, "clicked", G_CALLBACK(switch_row_clicked), NULL);
+  switch_view_sync(button, row->selected);
+  return button;
 }
 
 /* Activate a detailed action name on @where, as MenuItem.on_activate would. */
@@ -569,6 +693,9 @@ static void items_fill(LumaMenuDrawer *self, GtkWidget *page, GPtrArray *rows, G
       gtk_box_append(GTK_BOX(page), menu_separator());
     } else if (row->kind == LUMA_MENU_ROW_HEADING) {
       gtk_box_append(GTK_BOX(page), menu_heading(row->label));
+    } else if (row->kind == LUMA_MENU_ROW_SWITCH) {
+      /* a switch flips in place; the drawer stays up, as the card does */
+      gtk_box_append(GTK_BOX(page), luma_menu_switch_row_new(row, "lumaui-menu-row", where));
     } else if (row->kind == LUMA_MENU_ROW_SUBMENU) {
       GtkWidget *button = menu_row(row->label, row->icon, row->gicon, row->note, FALSE, TRUE, NULL);
       g_object_set_data_full(G_OBJECT(button), "luma-menu-rows", g_ptr_array_ref(row->rows),
@@ -946,6 +1073,49 @@ void luma_floating_menu_add_rich_item(LumaFloatingMenu *self, const char *label,
   gtk_box_append(GTK_BOX(self), button);
 }
 
+static void switch_item_activated(GtkButton *button, gpointer user_data) {
+  LumaFloatingMenu *self = LUMA_FLOATING_MENU(user_data);
+  LumaMenuRow *row = g_object_get_data(G_OBJECT(button), "luma-menu-row");
+  while (self->parent_menu != NULL)
+    self = self->parent_menu;
+  if (row != NULL && row->action != NULL && self->anchor != NULL)
+    activate_detailed(self->anchor, row->action);
+}
+
+void luma_floating_menu_add_switch_item(LumaFloatingMenu *self, const char *label, const char *icon,
+                                        const char *description, const char *action_name, gboolean active) {
+  g_return_if_fail(LUMA_IS_FLOATING_MENU(self));
+  g_return_if_fail(label != NULL);
+  LumaMenuRow *row = luma_menu_row_new(LUMA_MENU_ROW_SWITCH, label, icon, NULL, description, action_name, active);
+  g_ptr_array_add(self->rows, row);
+  GtkWidget *button = luma_menu_switch_row_new(row, "lumaui-menu-item", NULL);
+  g_object_set_data(G_OBJECT(button), "luma-menu-row", row);
+  g_signal_connect(button, "clicked", G_CALLBACK(switch_item_activated), self);
+  watch_row(self, button);
+  g_ptr_array_add(self->buttons, button);
+  gtk_box_append(GTK_BOX(self), button);
+}
+
+void luma_floating_menu_set_switch_active(LumaFloatingMenu *self, const char *action_name, gboolean active) {
+  g_return_if_fail(LUMA_IS_FLOATING_MENU(self));
+  g_return_if_fail(action_name != NULL);
+  for (guint i = 0; i < self->rows->len; i++) {
+    LumaMenuRow *row = g_ptr_array_index(self->rows, i);
+    if (row->kind == LUMA_MENU_ROW_SWITCH && g_strcmp0(row->action, action_name) == 0)
+      luma_menu_row_set_active(row, active);
+  }
+}
+
+gboolean luma_floating_menu_get_switch_active(LumaFloatingMenu *self, const char *action_name) {
+  g_return_val_if_fail(LUMA_IS_FLOATING_MENU(self), FALSE);
+  for (guint i = 0; i < self->rows->len; i++) {
+    LumaMenuRow *row = g_ptr_array_index(self->rows, i);
+    if (row->kind == LUMA_MENU_ROW_SWITCH && g_strcmp0(row->action, action_name) == 0)
+      return row->selected;
+  }
+  return FALSE;
+}
+
 /* The last item's line (its row of glyph, words, note), for what a variant appends. */
 static GtkWidget *last_line(LumaFloatingMenu *self, GtkWidget **button) {
   *button = g_ptr_array_index(self->buttons, self->buttons->len - 1);
@@ -1009,6 +1179,8 @@ void luma_floating_menu_set_picker(LumaFloatingMenu *self, gboolean picker) {
   luma_ui_set_css_class(GTK_WIDGET(self), "picker", picker);
   for (guint i = 0; i < self->buttons->len; i++) {
     GtkWidget *button = g_ptr_array_index(self->buttons, i);
+    if (g_object_get_data(G_OBJECT(button), "luma-menu-switch") != NULL)
+      continue; /* a switch shows its own state */
     if (picker)
       add_check(button);
     GtkWidget *check = g_object_get_data(G_OBJECT(button), "luma-menu-check");

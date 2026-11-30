@@ -149,6 +149,8 @@ static void on_shortcuts_inhibited(GObject *surface, GParamSpec *pspec, gpointer
     GAction *a = g_action_map_lookup_action(G_ACTION_MAP(w->win), "send-shortcuts");
     g_simple_action_set_state(G_SIMPLE_ACTION(a), g_variant_new_boolean(FALSE));
     w->inhibit_wanted = FALSE;
+    if (w->keys_menu != NULL)
+      luma_floating_menu_set_switch_active(LUMA_FLOATING_MENU(w->keys_menu), "win.send-shortcuts", FALSE);
   }
 }
 
@@ -156,6 +158,8 @@ static void on_send_shortcuts(GSimpleAction *a, GVariant *value, gpointer data) 
   HopWin *w = data;
   g_simple_action_set_state(a, value);
   w->inhibit_wanted = g_variant_get_boolean(value);
+  if (w->keys_menu != NULL)
+    luma_floating_menu_set_switch_active(LUMA_FLOATING_MENU(w->keys_menu), "win.send-shortcuts", w->inhibit_wanted);
   if (w->inhibit_wanted) hop_inhibit_grant();
   update_inhibit(w);
 }
@@ -321,7 +325,7 @@ static void on_again(GSimpleAction *a, GVariant *p, gpointer data) {
 
 static void on_input_mode_changed(gpointer data) {
   HopWin *w = data;
-  const char *sel = luma_segmented_control_get_selected(LUMA_SEGMENTED_CONTROL(w->input_mode));
+  const char *sel = luma_mode_switch_get_current(LUMA_MODE_SWITCH(w->input_mode));
   if (w->remote != NULL)
     luma_hop_remote_view_set_input_mode(LUMA_HOP_REMOTE_VIEW(w->remote), g_strcmp0(sel, "touch") == 0
                                                                               ? LUMA_HOP_INPUT_DIRECT
@@ -619,6 +623,8 @@ static GtkWidget *gap(void) {
 static void build_menus(HopWin *w) {
   w->keys_menu = luma_floating_menu_new("Special keys");
   gtk_widget_set_name(w->keys_menu, "hop-keys-menu");
+  gtk_widget_add_css_class(w->keys_menu, "lumaui-media"); /* the kit's smoke, as the bar it drops from */
+  gtk_widget_add_css_class(w->keys_menu, "hop-menu");
   LumaFloatingMenu *km = LUMA_FLOATING_MENU(w->keys_menu);
   static const char *KEYS[] = {"Ctrl Alt Delete", "Super", "Print Screen", "Ctrl Alt F2"};
   for (int i = 0; i < 4; i++) {
@@ -629,11 +635,13 @@ static void build_menus(HopWin *w) {
     luma_floating_menu_add_separator(km);
     g_autofree char *label = g_strdup_printf("Send shortcuts to %s", w->name);
     g_autofree char *desc = g_strdup_printf("Super+Esc gives shortcuts back to %s", w->me);
-    luma_floating_menu_add_rich_item(km, label, NULL, NULL, NULL, desc, "win.send-shortcuts",
-                                     (w->flags & HOP_VIEW_KEYS) != 0 || w->inhibit_wanted);
+    luma_floating_menu_add_switch_item(km, label, NULL, desc, "win.send-shortcuts",
+                                       (w->flags & HOP_VIEW_KEYS) != 0 || w->inhibit_wanted);
   }
   w->display_menu = luma_floating_menu_new("Display");
   gtk_widget_set_name(w->display_menu, "hop-display-menu");
+  gtk_widget_add_css_class(w->display_menu, "lumaui-media");
+  gtk_widget_add_css_class(w->display_menu, "hop-menu");
   LumaFloatingMenu *dm = LUMA_FLOATING_MENU(w->display_menu);
   luma_floating_menu_add_heading(dm, "Show");
   guint n = w->fixture ? w->screens->len
@@ -753,11 +761,14 @@ static void build_phone(HopWin *w) {
   gtk_box_append(GTK_BOX(head), nm);
   gtk_box_append(GTK_BOX(head), build_route(w));
   gtk_box_append(GTK_BOX(w->drawer), head);
-  w->input_mode = luma_segmented_control_new();
+  /* the kit's segments (.seg.full): glyph and words in equal shares, the chip on the current one */
+  w->input_mode = luma_mode_switch_new("Input");
   gtk_widget_set_name(w->input_mode, "hop-input-mode");
-  luma_segmented_control_append(LUMA_SEGMENTED_CONTROL(w->input_mode), "touch", "Touch");
-  luma_segmented_control_append(LUMA_SEGMENTED_CONTROL(w->input_mode), "pointer", "Pointer");
-  luma_segmented_control_set_selected(LUMA_SEGMENTED_CONTROL(w->input_mode), "pointer");
+  gtk_widget_add_css_class(w->input_mode, "hop-input");
+  luma_mode_switch_add(LUMA_MODE_SWITCH(w->input_mode), "touch", "Touch", "hand");
+  luma_mode_switch_add(LUMA_MODE_SWITCH(w->input_mode), "pointer", "Pointer", "mouse-pointer-2");
+  luma_mode_switch_set_fill(LUMA_MODE_SWITCH(w->input_mode), TRUE);
+  luma_mode_switch_set_current(LUMA_MODE_SWITCH(w->input_mode), "pointer");
   g_signal_connect_swapped(w->input_mode, "changed", G_CALLBACK(on_input_mode_changed), w);
   gtk_box_append(GTK_BOX(w->drawer), w->input_mode);
   GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);

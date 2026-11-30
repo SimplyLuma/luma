@@ -20,6 +20,17 @@ box.hop-bar button.hop-end:hover { background: oklch(0.6 0.2 25); color: #fff; }
 box.hop-bar separator.lumaui-bar-gap { min-width: 1px; margin: 10px 4px; background: rgba(255, 255, 255, .1); }
 box.hop-bar button.drop { padding: 0 9px 0 10px; }
 
+/* its menus: the kit menu in the same smoke (mockup --pop) */
+box.lumaui-menu.lumaui-media.hop-menu { background: rgba(38, 38, 42, .9); }
+box.lumaui-menu.hop-menu#hop-keys-menu { min-width: 320px; }
+box.lumaui-menu.hop-menu#hop-display-menu { min-width: 240px; }
+
+/* the route chip: the kit chip in the smoke (mockup .chip under .hp-bar) */
+box.lumaui-ac-bar.hop-bar box.lumaui-bar-chip.hop-route, box.hop-drawer box.lumaui-bar-chip.hop-route {
+  background: rgba(255, 255, 255, .16); background-image: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1), 0 0 0 1px rgba(0, 0, 0, .3);
+}
+
 /* the route: a dot (amber when relayed or over 50 ms), the route, the round trip */
 box.hop-route { min-height: 36px; padding: 0 12px 0 11px; font-weight: 600; color: #f3f3f2; }
 box.hop-route label.hop-rtt { font-weight: 500; color: rgba(255, 255, 255, .55); font-feature-settings: "tnum"; }
