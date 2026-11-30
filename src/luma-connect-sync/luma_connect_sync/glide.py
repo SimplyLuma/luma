@@ -148,8 +148,11 @@ def unseal(record, name: str, *, account: str, reader: str, private, members: di
     if not wrapped:
         raise CryptoError("this Glide offer was not shared with this device")
     taken = int(record["taken"])
-    key = SUITE.decrypt(unb64(wrapped), private, _info(account, name, reader, taken, domain))
-    payload = json.loads(sodium.decrypt(key, unb64(record["nonce"]), unb64(record["sealed"]), _aad(account, name, writer, taken, domain)))
+    try:
+        key = SUITE.decrypt(unb64(wrapped), private, _info(account, name, reader, taken, domain))
+        payload = json.loads(sodium.decrypt(key, unb64(record["nonce"]), unb64(record["sealed"]), _aad(account, name, writer, taken, domain)))
+    except Exception as error:  # noqa: BLE001 - any failure to open is the same answer (another zone's record, tampering)
+        raise CryptoError("this Glide offer does not open here") from error
     if payload.get("taken") != taken:
         raise CryptoError("a Glide offer that does not match its payload")
     return payload
