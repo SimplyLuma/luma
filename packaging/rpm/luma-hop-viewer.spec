@@ -73,7 +73,7 @@ import json
 from pathlib import Path
 rows = [json.loads(line) for line in Path("%{_vpath_builddir}/meson-logs/testlog.json").read_text().splitlines() if line.strip()]
 names = {row["name"].split(":", 1)[-1] for row in rows}
-expected = {"hop-model", "desktop-file", "metainfo", "app-icon"} | {f"remote-view-{t}" for t in ("geometry", "keys", "clipfmt", "pipeline")}
+expected = {"hop-model", "hop-session", "hop-window", "hop-app", "desktop-file", "metainfo", "app-icon"} | {f"remote-view-{t}" for t in ("geometry", "keys", "clipfmt", "pipeline")}
 assert expected <= names, sorted(expected - names)
 bad = [(row["name"], row["result"]) for row in rows if row["result"] != "OK" or row["returncode"] != 0]
 assert not bad, bad

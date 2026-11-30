@@ -9,6 +9,7 @@ glib_dep = dependency('glib-2.0', version: '>= 2.80')
 gio_dep = dependency('gio-2.0', version: '>= 2.80')
 
 subdir('remote-view')
+subdir('data')
 
 hop_model_lib = static_library('hop-model', 'src/hop-model.c', dependencies: [glib_dep])
 hop_model_dep = declare_dependency(link_with: hop_model_lib, include_directories: include_directories('src'),
@@ -37,8 +38,11 @@ test('hop-window', executable('test-window', 'tests/test-window.c', 'src/hop-win
   env: {'LUMA_HOP_VIEWER_FIXTURE': meson.current_source_dir() / 'tests/fixtures/hop-viewer.json',
         'LUMA_PRESENTATION_MODE': 'windowed', 'GSK_RENDERER': 'cairo'},
   suite: 'viewer', timeout: 120)
-executable('luma-hop-viewer', 'src/main.c', 'src/hop-window.c', hop_resources,
+hop_viewer_exe = executable('luma-hop-viewer', 'src/main.c', 'src/hop-window.c', hop_resources,
   dependencies: viewer_deps,
   c_args: ['-DG_LOG_DOMAIN="luma-hop-viewer"'],
   install: true,
   install_dir: get_option('libexecdir'))
+test('hop-app', executable('test-app', 'tests/test-app.c', dependencies: gio_dep),
+  env: {'LUMA_HOP_VIEWER_BIN': hop_viewer_exe.full_path(), 'GSK_RENDERER': 'cairo'},
+  depends: hop_viewer_exe, suite: 'viewer', timeout: 60)

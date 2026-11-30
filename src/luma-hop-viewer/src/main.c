@@ -44,11 +44,19 @@ static int on_command_line(GApplication *gapp, GApplicationCommandLine *cmdline)
       hop_window_attach_client(app, window_for_session(app, session), &args, session, cmdline);
     }
   } else {
-    GList *wins = gtk_application_get_windows(app);
-    if (wins != NULL) gtk_window_present(wins->data);
+    g_application_activate(gapp);
   }
   hop_args_clear(&args);
   return status;
+}
+
+/* D-Bus activation (the desktop file is DBusActivatable; `--gapplication-service` starts the primary with no
+ * command line): there is no device to open, so bring the newest Hop window forward when one exists. A session is
+ * only ever started with --device or by luma-hop's client spawn. */
+static void on_activate(GApplication *gapp, gpointer data) {
+  (void)data;
+  GtkWindow *win = gtk_application_get_active_window(GTK_APPLICATION(gapp));
+  if (win != NULL) gtk_window_present(win);
 }
 
 static void on_startup(GApplication *app, gpointer data) {
@@ -62,10 +70,13 @@ static void on_startup(GApplication *app, gpointer data) {
 }
 
 int main(int argc, char **argv) {
+  /* X11 WM_CLASS (and the Wayland app id) match the desktop file's StartupWMClass */
+  g_set_prgname("org.projectluma.Hop");
   g_set_application_name("Hop");
   g_autoptr(GtkApplication) app = gtk_application_new("org.projectluma.Hop", G_APPLICATION_HANDLES_COMMAND_LINE |
                                                                                  G_APPLICATION_SEND_ENVIRONMENT);
   g_signal_connect(app, "startup", G_CALLBACK(on_startup), NULL);
   g_signal_connect(app, "command-line", G_CALLBACK(on_command_line), NULL);
+  g_signal_connect(app, "activate", G_CALLBACK(on_activate), NULL);
   return g_application_run(G_APPLICATION(app), argc, argv);
 }
