@@ -40,12 +40,12 @@ Nothing shows until org.projectluma.Nearby1.Hand is on the session bus.
  .../status/luma-nearby-ban-symbolic.svg       |   5 +
  .../luma-nearby-shield-alert-symbolic.svg     |   6 +
  .../luma-nearby-user-round-symbolic.svg       |   5 +
- data/theme/luma-nearby.css                    |  73 ++
+ data/theme/luma-nearby.css                    |  77 ++
  js/js-resources.gresource.xml                 |   1 +
  js/ui/lumaNearby.js                           | 945 ++++++++++++++++++
  js/ui/main.js                                 |  12 +
  js/ui/quickSettings.js                        |   9 +
- 10 files changed, 1060 insertions(+)
+ 10 files changed, 1064 insertions(+)
  create mode 100644 data/icons/scalable/status/luma-nearby-ban-symbolic.svg
  create mode 100644 data/icons/scalable/status/luma-nearby-shield-alert-symbolic.svg
  create mode 100644 data/icons/scalable/status/luma-nearby-user-round-symbolic.svg
@@ -114,10 +114,10 @@ index 0000000..d28dbbc
 +</svg>
 diff --git a/data/theme/luma-nearby.css b/data/theme/luma-nearby.css
 new file mode 100644
-index 0000000..2c5d786
+index 0000000..0540f0a
 --- /dev/null
 +++ b/data/theme/luma-nearby.css
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,77 @@
 +/* Nearby: Quick Options › Nearby, the receive card, progress in the lip.
 + * Logical pixels. Design Center mockups/nearby/ (nearby.css). The card wears
 + * Connect Sync's approval card (luma-shelf.css .luma-sync-appr); progress
@@ -142,6 +142,10 @@ index 0000000..2c5d786
 +.lumaui-compact-options .luma-options-detail.luma-nearby-page .luma-nearby-reach.luma-sheet-row { min-height: 36px; }
 +
 +/* ── The receive card: Connect Sync's approval card ── */
++/* St boxes are content-box: 360 + 2 × 20 px padding = the reference's 400 px card. */
++/* St drops negative margins, so Block's -4 px bottom margin comes off the card's padding. */
++.luma-sync-appr-desktop.luma-nearby-appr { width: 360px; padding-bottom: 14px; }
++.luma-nearby-appr .luma-sync-appr-head { min-height: 40px; }
 +.luma-nearby-src { width: 16px; height: 16px; }
 +.luma-nearby-src-icon { icon-size: 13px; }
 +.luma-sync-appr .luma-nearby-title { height: auto; }
