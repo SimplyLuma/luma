@@ -2,6 +2,7 @@
 import json
 import os
 import pwd
+import subprocess
 import tempfile
 import unittest
 
@@ -56,10 +57,10 @@ class DaemonTest(unittest.TestCase):
         d.owner = lambda: (me.pw_name, me.pw_uid)
         return d
 
-    def verify(self, d, password, device="mac", connection="c1"):
+    def verify(self, d, password, device="mac", connection="c1", pid=None):
         header, secret = daemon.parse_request(request("verify", password.encode(), device=device, name="Mac",
                                                       connection=connection, route="local"))
-        return dict(line.split("=", 1) for line in d.handle(header, secret).decode().splitlines())
+        return dict(line.split("=", 1) for line in d.handle(header, secret, pid).decode().splitlines())
 
     def tearDown(self):
         if hasattr(self, "tmp"):
@@ -83,6 +84,44 @@ class DaemonTest(unittest.TestCase):
         self.assertIn(b"locked=1", d.handle(header, secret))
         audit = [json.loads(line) for line in open(os.path.join(self.tmp.name, "log", "audit.jsonl"))]
         self.assertEqual(audit[-1]["result"], "signed-out")
+
+    def test_host_exit_without_end_relocks(self):
+        d = self.make("locked")
+        host = subprocess.Popen(["sleep", "60"])
+        self.assertEqual(self.verify(d, CANARY, pid=host.pid)["action"], "unlocked")
+        host.kill()
+        host.wait()
+        context = daemon.GLib.MainContext.default()
+        for _ in range(100):
+            if "c1" not in d.connections:
+                break
+            context.iteration(True)
+        self.assertNotIn("c1", d.connections)
+        self.assertEqual(self.target.calls, ["unlock", "lock"])
+        audit = [json.loads(line) for line in open(os.path.join(self.tmp.name, "log", "audit.jsonl"))]
+        self.assertEqual((audit[-1]["result"], audit[-1]["detail"]), ("locked", "by host exit"))
+
+    def test_end_drops_the_host_watch(self):
+        d = self.make("locked")
+        host = subprocess.Popen(["sleep", "60"])
+        self.verify(d, CANARY, pid=host.pid)
+        header, secret = daemon.parse_request(request("end", connection="c1"))
+        self.assertIn(b"locked=1", d.handle(header, secret))
+        host.kill()
+        host.wait()
+        while daemon.GLib.MainContext.default().iteration(False):
+            pass
+        self.assertEqual(self.target.calls, ["unlock", "lock"])
+
+    def test_auth_restart_relocks(self):
+        d = self.make("locked")
+        self.verify(d, CANARY)
+        self.assertTrue(os.path.exists(os.path.join(self.tmp.name, "run", "active")))
+        fresh = daemon.Daemon(*(os.path.join(self.tmp.name, s) for s in ("state", "log", "run")), target=self.target)
+        fresh.config, fresh.owner = d.config, d.owner
+        fresh.relock_after_restart()
+        self.assertEqual(self.target.calls, ["unlock", "lock"])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp.name, "run", "active")))
 
     def test_signed_out_target_signs_in_through_gdm(self):
         d = self.make("signed-out")

@@ -137,10 +137,10 @@ class Daemon:
         return name, entry.pw_uid
 
     # -- socket protocol ---------------------------------------------------
-    def handle(self, header: dict[str, str], secret: memoryview) -> bytes:
+    def handle(self, header: dict[str, str], secret: memoryview, pid: int | None = None) -> bytes:
         op = header.get("op")
         if op == "verify":
-            return self.verify(header, secret)
+            return self.verify(header, secret, pid)
         if op == "state":
             return self.report_state()
         if op == "end":
@@ -155,7 +155,7 @@ class Daemon:
             return format_reply(result="off")
         return format_reply(result="ok", paused=int(self.state.paused), target=self.target.target_state(owner[1]))
 
-    def verify(self, header: dict[str, str], secret: memoryview) -> bytes:
+    def verify(self, header: dict[str, str], secret: memoryview, pid: int | None = None) -> bytes:
         device, connection = header.get("device", ""), header.get("connection", "")
         route = header.get("route", "")
         if not ID_RE.match(device) or not ID_RE.match(connection) or route not in ROUTES:
@@ -211,6 +211,10 @@ class Daemon:
         self._save_state()
         self.connections[connection] = {"device": device, "name": name, "route": route,
                                         "started": int(now * 1_000_000), "action": action}
+        self._mark_active()
+        if pid is not None and not self._watch_host(connection, pid):
+            self.end(connection, "host gone")
+            return format_reply(result="error", detail="host gone")
         self.audit.write("auth-ok", result=action if action != "none" else presence, **ids)
         if action != "none":
             self._signed_in(name, action, now)
@@ -221,6 +225,12 @@ class Daemon:
         entry = self.connections.pop(connection, None)
         if entry is None:
             return format_reply(result="error", detail="unknown connection")
+        source, fd = entry.get("watch", (0, -1))
+        if source:
+            GLib.source_remove(source)
+        if fd >= 0:
+            os.close(fd)
+        self._mark_active()
         owner = self.owner() or (self.config.get("owner"), self.config.get("owner_uid"))
         relocked = ""
         if entry["action"] in ("unlocked", "signed-in") and isinstance(owner[1], int):
@@ -229,6 +239,43 @@ class Daemon:
                          route=entry["route"], result=relocked, detail=f"by {by}")
         self._emit_properties()
         return format_reply(result="ok", locked=int(bool(relocked)))
+
+    def _watch_host(self, connection: str, pid: int) -> bool:
+        """S-3: a host that exits without op=end (crash, kill) still ends its sessions."""
+        try:
+            fd = os.pidfd_open(pid)
+        except OSError:
+            return False
+
+        def gone(_fd, _cond):
+            with self.lock:
+                entry = self.connections.get(connection)
+                if entry and entry.get("watch", (0, -1))[1] == fd:
+                    entry["watch"] = (0, fd)   # this source removes itself
+                    self.end(connection, "host exit")
+            return False
+        self.connections[connection]["watch"] = (GLib.unix_fd_add_full(GLib.PRIORITY_DEFAULT, fd,
+                                                                       GLib.IOCondition.IN, gone), fd)
+        return True
+
+    def _mark_active(self):
+        # Survives a crash of this daemon (RuntimeDirectoryPreserve): the next start relocks.
+        path = os.path.join(self.run_dir, "active")
+        if self.connections:
+            os.makedirs(self.run_dir, mode=0o755, exist_ok=True)
+            with open(path, "w") as handle:
+                handle.write("\n".join(self.connections) + "\n")
+        elif os.path.exists(path):
+            os.unlink(path)
+
+    def relock_after_restart(self):
+        path = os.path.join(self.run_dir, "active")
+        if not os.path.exists(path):
+            return
+        owner = self.owner() or (self.config.get("owner"), self.config.get("owner_uid"))
+        relocked = self.target.lock(owner[1]) if isinstance(owner[1], int) else ""
+        self.audit.write("session-end", result=relocked, detail="by auth restart")
+        os.unlink(path)
 
     def host_audit(self, header: dict[str, str]) -> bytes:
         event = header.get("event", "")
@@ -265,7 +312,7 @@ class Daemon:
         pam.lock_memory(buffer)
         try:
             conn.settimeout(10)
-            uid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[1]
+            pid, uid, _gid = struct.unpack("3i", conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
             if uid not in self.allowed_uids():
                 self.audit.write("caller-refused", detail=f"uid {uid}")
                 return
@@ -281,7 +328,7 @@ class Daemon:
                 return
             with self.lock:
                 self.last_activity = time.monotonic()
-                reply = self.handle(header, secret)
+                reply = self.handle(header, secret, pid)
             conn.sendall(reply)
         except OSError:
             pass
@@ -448,6 +495,8 @@ class Daemon:
 
     def run(self, listener: socket.socket | None) -> int:
         self.audit.prune(time.time())
+        with self.lock:
+            self.relock_after_restart()
         if listener is not None:
             GLib.io_add_watch(listener.fileno(), GLib.IO_IN, lambda _fd, cond: self._on_accept(listener, cond))
         Gio.bus_own_name(Gio.BusType.SYSTEM, BUS_NAME, Gio.BusNameOwnerFlags.NONE, self._on_bus, None,

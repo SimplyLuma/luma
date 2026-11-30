@@ -9,6 +9,7 @@ After=luma-hop-auth.socket
 Type=dbus
 BusName=org.projectluma.HopAuth1
 ExecStart=/usr/libexec/luma-hop-auth
+Restart=on-failure
 StateDirectory=luma-hop
 StateDirectoryMode=0700
 LogsDirectory=luma-hop
