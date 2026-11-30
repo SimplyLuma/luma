@@ -4,6 +4,7 @@
  "about": "gnome-shell 0417 in pixel mode. Native crops come from tests/beam-ui (probe.js logs each part's box). Scored as the approval-card scenarios: Lucide glyphs count as text, out of fill heat, and the mean leaves out text.",
  "spec": {
   "root": "design-center",
+  "accent_hue": "page",
   "url": "mockups/beam/beam.html?state=qo",
   "window": "#stage",
   "ready": "html[data-ready]",

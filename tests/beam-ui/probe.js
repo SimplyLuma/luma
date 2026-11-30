@@ -33,9 +33,21 @@ const calls = async () => JSON.parse((await call(T, 'org.projectluma.Beam1.Test'
 const reset = () => call(T, 'org.projectluma.Beam1.Test', 'Reset');
 const named = (list, method) => list.filter(c => c[1] === method);
 
-// shot(name, actor): the whole stage, and the actor's box for the conform crop
-// (out/TAG.txt "box NAME x y w h").
-async function shot(name, actor = null) {
+// The reference's spot for a desktop part (mockups/beam/beam.html at 1280x800). Its shelf holds
+// fewer apps than the Shell's, so its parts sit further left: Quick Options end at x 900 (right
+// edge on the status island), the Beam panel starts at x 547, the island at x 647. A part is moved
+// there for its shot only, so the same part of the wallpaper is behind its translucent material.
+const SPEC_SPOT = {pop: w => 900 - w, panel: () => 547, island: () => 647};
+
+// shot(name, actor, spot): the whole stage, and the actor's box for the conform crop
+// (out/TAG.txt "box NAME x y w h"). spot = [SPEC_SPOT key, actor to move] on the desktop.
+async function shot(name, actor = null, spot = null) {
+    const root = POSTURE === 'desktop' && spot && actor?.mapped ? spot[1] : null;
+    if (root) {
+        const [ax] = actor.get_transformed_position();
+        root.translation_x = SPEC_SPOT[spot[0]](Math.round(actor.get_transformed_size()[0])) - Math.round(ax);
+        await wait(500);
+    }
     if (actor?.mapped) {
         const [x, y] = actor.get_transformed_position();
         const [w, h] = actor.get_transformed_size();
@@ -49,6 +61,10 @@ async function shot(name, actor = null) {
         stream.close(null);
         log(`shot ${name}`);
     } catch (e) { log(`shot ${name} failed: ${e}`); }
+    if (root) {
+        root.translation_x = 0;
+        await wait(300);
+    }
 }
 function setAppearance() {
     const iface = new Gio.Settings({schema_id: 'org.gnome.desktop.interface'});
@@ -111,6 +127,18 @@ function dumpUp(actor) {
     }
 }
 
+// DUMP=down: the visible tree under an actor (6 levels), boxes relative to it.
+function dumpDown(actor, d, origin = actor.get_transformed_position()) {
+    if (!actor.visible || d > 6)
+        return;
+    const [x, y] = actor.get_transformed_position();
+    const n = actor.get_theme_node?.();
+    const pad = n ? ['top', 'right', 'bottom', 'left'].map(s => n.get_padding(St.Side[s.toUpperCase()])).join(',') : '';
+    log(`DOWN ${' '.repeat(d)}${actor.constructor.name} ${actor.style_class ?? ''} ${Math.round(x - origin[0])},${Math.round(y - origin[1])} ${Math.round(actor.width)}x${Math.round(actor.height)} pad ${pad}${actor.text !== undefined ? ` "${actor.text}"` : ''}`);
+    for (const c of actor.get_children())
+        dumpDown(c, d + 1, origin);
+}
+
 async function openPage() {
     qs().menu.open();
     await wait(400);
@@ -141,19 +169,21 @@ async function sender() {
     check('cloud only on the one over the internet', rowOf(page, 'Surface Pro 11')._net.visible && !rowOf(page, 'Living room TV')._net.visible);
     if (GLib.getenv('DUMP'))
         dumpUp(rowOf(page, 'Living room TV'));
-    await shot('qo', qsBox());
+    if (GLib.getenv('DUMP') === 'down')
+        dumpDown(qsBox(), 0);
+    await shot('qo', qsBox(), ['pop', qs().menu.actor]);
     // pick: modes in place
     rowOf(page, 'Living room TV').activate(null);
     await wait(300);
     const pick = pickOf(page);
     check('pick shows three modes', pick?._box.get_first_child()?.get_n_children() === 3);
-    await shot('pick', qsBox());
+    await shot('pick', qsBox(), ['pop', qs().menu.actor]);
     rowOf(page, 'Den TV').activate(null);
     await wait(300);
     check('media only hint', pickOf(page)?._box.get_first_child()?.text?.startsWith('Start it from'));
     if (GLib.getenv('DUMP'))
         dumpUp(pickOf(page));
-    await shot('pick-media', qsBox());
+    await shot('pick-media', qsBox(), ['pop', qs().menu.actor]);
     // code: Bedroom TV asks for its code
     rowOf(page, 'Bedroom TV').activate(null);
     await wait(300);
@@ -165,7 +195,7 @@ async function sender() {
     await wait(200);
     if (GLib.getenv('DUMP'))
         dumpUp(pickOf(page));
-    await shot('pick-code', qsBox());
+    await shot('pick-code', qsBox(), ['pop', qs().menu.actor]);
     page.typeDigit('1'); page.typeDigit('7');
     await until(() => B().sender?.state === 'active', 3000);
     let c = await calls();
@@ -177,12 +207,15 @@ async function sender() {
     // connecting: held in connecting, the row shows the spinner and Connecting… after 150 ms
     await scene('hold');
     page = await openPage();
-    rowOf(page, 'Office projector').activate(null);   // one mode: starts at once
-    await wait(80);
-    check('no Connecting… before 150 ms', rowOf(page, 'Office projector')._stateLabel.text !== 'Connecting…');
+    // (the spec's: Living room TV, Mirror chosen)
+    rowOf(page, 'Living room TV').activate(null);
     await wait(300);
-    check('Connecting… after 150 ms', rowOf(page, 'Office projector')._stateLabel.text === 'Connecting…');
-    await shot('connecting', qsBox());
+    pickOf(page)._box.get_first_child().get_child_at_index(0).emit('clicked', 0);   // Mirror
+    await wait(80);
+    check('no Connecting… before 150 ms', rowOf(page, 'Living room TV')._stateLabel.text !== 'Connecting…');
+    await wait(300);
+    check('Connecting… after 150 ms', rowOf(page, 'Living room TV')._stateLabel.text === 'Connecting…');
+    await shot('connecting', qsBox(), ['pop', qs().menu.actor]);
     await scene('release');
     await until(() => B().sender?.state === 'active', 3000);
     B().sender.stop();
@@ -200,12 +233,12 @@ async function sender() {
     if (POSTURE === 'desktop') {
         check('island shown while beaming', !!island()?.visible && island()._name.text === 'Living room TV' &&
             island()._line.text === 'Mirroring', `${island()?._name.text}/${island()?._line.text}`);
-        await shot('island', islandBox());
+        await shot('island', islandBox(), ['island', Main.shelf]);
         island().toggleMenu();
         await wait(600);
         const ipage = island().page;
         check('panel above the island has the Now well', ipage._now.actor.visible && !rows(ipage).some(r => r._titleLabel.text === 'Living room TV'));
-        await shot('panel', island()._menu.box);
+        await shot('panel', island()._menu.box, ['panel', island()._menu.actor]);
         const modes = ipage._nowControls._box.get_first_child();
         modes.get_child_at_index(1).emit('clicked', 0);   // Extend
         await until(() => B().sender?.mode === 'extend', 2000);
@@ -218,7 +251,7 @@ async function sender() {
         await until(() => B().sender?.state === 'paused', 2000);
         await wait(300);
         check('paused line', island()._line.text === 'Paused');
-        await shot('paused', islandBox());
+        await shot('paused', islandBox(), ['island', Main.shelf]);
         island()._pause.emit('clicked', 0);
         await until(() => B().sender?.state === 'active', 2000);
     } else if (POSTURE === 'phone') {
@@ -239,7 +272,7 @@ async function sender() {
     check('island folds', !island()?.visible);
     page = await openPage();
     check('ended line once', page._ended.visible && page._endedLabel.text === 'Living room TV ended Beam', page._endedLabel.text);
-    await shot('ended', qsBox());
+    await shot('ended', qsBox(), ['pop', qs().menu.actor]);
     await closeAll();
     page = await openPage();
     check('ended line not said twice', !page._ended.visible);

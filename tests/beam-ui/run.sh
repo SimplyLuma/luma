@@ -7,7 +7,7 @@ set -u
 export XDG_RUNTIME_DIR=/tmp/run; rm -rf $XDG_RUNTIME_DIR; mkdir -m 700 -p $XDG_RUNTIME_DIR
 export HOME=/tmp/home; rm -rf $HOME; mkdir -p $HOME/.config/glib-2.0/settings
 if [ -d /n/schemas ]; then rm -rf /tmp/schemas; cp -r /n/schemas /tmp/schemas; glib-compile-schemas /tmp/schemas; export GSETTINGS_SCHEMA_DIR=/tmp/schemas; fi
-mkdir -p /usr/share/backgrounds/luma; cp -n /w/*.png /usr/share/backgrounds/luma/ 2>/dev/null
+mkdir -p /usr/share/backgrounds/luma; cp -f /w/*.png /usr/share/backgrounds/luma/   # the Design Center wallpapers the reference draws on (the image ships other files under these names)
 { cat /n/luma.d/0* 2>/dev/null; printf '\n[org/gnome/shell]\nwelcome-dialog-last-shown-version='"'"'999'"'"'\n'; } > $HOME/.config/glib-2.0/settings/keyfile
 export GSETTINGS_BACKEND=keyfile LIBGL_ALWAYS_SOFTWARE=1 LUMA_MUTTER_ALLOW_SOFTWARE_BLUR=1
 export XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=wayland GDK_BACKEND=wayland

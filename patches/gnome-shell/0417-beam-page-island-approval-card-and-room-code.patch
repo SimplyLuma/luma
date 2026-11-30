@@ -7,18 +7,18 @@ Subject: [PATCH] Beam: the Beam page, island, approval card and room code
  data/gnome-shell-theme.gresource.xml          |   1 +
  .../status/luma-beam-cast-symbolic.svg        |   7 +
  .../luma-beam-shield-alert-symbolic.svg       |   6 +
- data/theme/luma-beam.css                      | 219 ++++
+ data/theme/luma-beam.css                      | 225 ++++
  js/js-resources.gresource.xml                 |   3 +
  js/ui/lumaBeamApproval.js                     | 473 +++++++++
  js/ui/lumaBeamClient.js                       | 605 +++++++++++
- js/ui/lumaBeamPanel.js                        | 959 ++++++++++++++++++
+ js/ui/lumaBeamPanel.js                        | 957 ++++++++++++++++++
  js/ui/lumaCast.js                             |   4 +-
  js/ui/main.js                                 |   9 +
  js/ui/messageTray.js                          |   2 +-
  js/ui/shelf.js                                |  33 +-
  js/ui/shelfArrangement.js                     |   5 +-
  js/ui/status/cast.js                          |  13 +-
- 14 files changed, 2326 insertions(+), 13 deletions(-)
+ 14 files changed, 2330 insertions(+), 13 deletions(-)
  create mode 100644 data/icons/hicolor/scalable/status/luma-beam-cast-symbolic.svg
  create mode 100644 data/icons/hicolor/scalable/status/luma-beam-shield-alert-symbolic.svg
  create mode 100644 data/theme/luma-beam.css
@@ -65,10 +65,10 @@ index 0000000..1cf8099
 +</svg>
 diff --git a/data/theme/luma-beam.css b/data/theme/luma-beam.css
 new file mode 100644
-index 0000000..acd3d31
+index 0000000..24dbf99
 --- /dev/null
 +++ b/data/theme/luma-beam.css
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,225 @@
 +/* Beam (ADR-060 §4, §6): design-center mockups/beam (README "For the Shell", bm.css).
 +   The page is one more Quick Options page (the Bluetooth page's rows and groups);
 +   only what those parts lack is here. Accent oklch(0.64 0.15 250) = #3690e3,
@@ -233,7 +233,7 @@ index 0000000..acd3d31
 +.lumaui-compact-options #luma-beam .luma-bm-code { margin-left: 54px; }
 +
 +/* the panel above the Beam island: #pop.k-qs, 372 wide, the page without Back */
-+#luma-beam.luma-bm-pop { width: 372px; min-width: 372px; max-width: 372px; padding: 14px; border-radius: 24px; }
++#luma-beam.luma-bm-pop { width: 340px; min-width: 340px; max-width: 340px; padding: 14px 16px; border-radius: 26px; }   /* St: content box, 340 + 2 x 16 = the spec's 372 */
 +#luma-beam .luma-bm-pop-title { padding: 0 12px 0; margin: 0; min-height: 0; font-size: 14.5px; font-weight: 650; color: #e7e9e8; background-color: transparent; }
 +#luma-beam.luma-surface-light .luma-bm-pop-title, #luma-beam.luma-surface-glass .luma-bm-pop-title { color: #16191d; }
 +
@@ -265,6 +265,12 @@ index 0000000..acd3d31
 +
 +/* ── the approval card: Connect Sync's (.luma-sync-appr); the small line verified or not ── */
 +.luma-bm-appr .luma-bm-appr-from-icon { icon-size: 15px; }
++/* Desktop: the spec's 400 x 189 card (bm-appr, border-box). St sizes the content box, so 360 + 2 x 20;
++   the from line 15, head 40 and body 18 as the spec's boxes. Connect Sync's card keeps its own. */
++.luma-sync-appr-desktop.luma-bm-appr { width: 360px; }
++.luma-sync-appr-desktop.luma-bm-appr .luma-sync-appr-from { height: 15px; }
++.luma-sync-appr-desktop.luma-bm-appr .luma-sync-appr-head { min-height: 40px; }
++.luma-sync-appr-desktop.luma-bm-appr .luma-sync-appr-body { height: 18px; }
 +.luma-bm-appr .luma-bm-ver { spacing: 5px; margin-top: 3px; color: rgba(236,238,241,.66); }
 +.luma-bm-appr.luma-sync-light .luma-bm-ver { color: rgba(31,35,40,.62); }
 +.luma-bm-appr .luma-bm-ver-icon { icon-size: 14px; }
@@ -1394,10 +1400,10 @@ index 0000000..413a416
 +}
 diff --git a/js/ui/lumaBeamPanel.js b/js/ui/lumaBeamPanel.js
 new file mode 100644
-index 0000000..b20c706
+index 0000000..7fa3ee2
 --- /dev/null
 +++ b/js/ui/lumaBeamPanel.js
-@@ -0,0 +1,959 @@
+@@ -0,0 +1,957 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +//
 +// Beam (ADR-060 §4, design-center mockups/beam): the sender's side.
@@ -1424,7 +1430,6 @@ index 0000000..b20c706
 +
 +import * as Main from './main.js';
 +import * as PopupMenu from './popupMenu.js';
-+import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
 +import {Spinner} from './animation.js';
 +import {QuickMenuToggle, QuickSheetRow} from './quickSettings.js';
 +import {peekNotificationLip} from './lumaNotificationBeacon.js';
@@ -2212,7 +2217,6 @@ index 0000000..b20c706
 +        this._menu.actor.add_style_class_name('luma-bm-pop-sheet');
 +        Main.uiGroup.add_child(this._menu.actor);
 +        this._menu.actor.hide();
-+        SurfaceMaterials.bindSurface?.(this._menu.box, {backdrop: false});
 +        this._menuManager = new PopupMenu.PopupMenuManager(this);
 +        this._menuManager.addMenu(this._menu);
 +        this._menu.box.name = PAGE_NAME;
@@ -2608,6 +2612,3 @@ index af35c4b..edcb476 100644
              const streaming = session.state === 'streaming';
              this._icon.icon_name = streaming ? 'luma-cast-on-symbolic' : 'luma-cast-symbolic';
              this._label.text = streaming ? session.deviceName
--- 
-2.54.0 (Apple Git-157)
-
