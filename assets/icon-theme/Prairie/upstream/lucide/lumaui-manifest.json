@@ -238,6 +238,14 @@
       "gtk_symbolic_sha256": "ac36f70a9bfa8bfd86d9cefcd9c835d1b1dc4d712e45c994279801b3129cda2e"
     },
     {
+      "lucide": "ban",
+      "icon": "lumaui-ban-symbolic",
+      "source": "upstream/lucide/lumaui/ban.svg",
+      "sha256": "32e3d42a1f24a59f87fe946afab53d9a89b49ea32c8a683fb28f6f2c01daa839",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "44d56416caad4c10a3064f4ac1c0472dcbcb0eb2517d7c78fcfdaccfb5290dfb"
+    },
+    {
       "lucide": "bandage",
       "icon": "lumaui-bandage-symbolic",
       "source": "upstream/lucide/lumaui/bandage.svg",
@@ -452,6 +460,14 @@
       "sha256": "2777757bd5f28d04aa4b6e39de2c84e0ab51f0ea4655c86044b6cb11f70dfe37",
       "upstream_version": "1.48.0",
       "gtk_symbolic_sha256": "91900bdba48ce5ec30aa2adf4becc5b8511236b71114bffac883c1a6ba91cdaf"
+    },
+    {
+      "lucide": "cast",
+      "icon": "lumaui-cast-symbolic",
+      "source": "upstream/lucide/lumaui/cast.svg",
+      "sha256": "e2729f1b516c2adfd961e96e5a030e7438d02d0a357b9cbdbb17c23b43c94bfe",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "8e34259b8b2263ce537a65c6053f8bd958338d8d89be9efa990d26b0f4f88fbe"
     },
     {
       "lucide": "chart-column",
@@ -2740,6 +2756,14 @@
       "sha256": "85a7bfa1e17774901868f15e02ee7c79e713d367e029a2ab3413f4add70f6bcd",
       "upstream_version": "1.48.0",
       "gtk_symbolic_sha256": "02b4ae6a71be1e32296f97c08a0afef36219ab590342e9719aafb21dcc635817"
+    },
+    {
+      "lucide": "user-round",
+      "icon": "lumaui-user-round-symbolic",
+      "source": "upstream/lucide/lumaui/user-round.svg",
+      "sha256": "33b81dbe60c0a9439995e1c29f32489e16ca5c050d95183eb0f5b23706494732",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "3d72f99b9224f9e45ce80d7e4eefc95999dd94f101d57ae73eb9774d29e4d11c"
     },
     {
       "lucide": "users",
