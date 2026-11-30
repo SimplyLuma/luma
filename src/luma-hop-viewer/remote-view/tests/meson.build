@@ -15,3 +15,7 @@ foreach mode : ['headless', 'mirror']
     timeout: 300,
     is_parallel: false)
 endforeach
+# HiDPI: the display-control request is in device pixels with the desktop scale factor
+test('remote-view-live-headless-scale2', find_program('live/run-grd.sh'),
+  args: [test_live, 'headless'], env: ['GDK_SCALE=2'],
+  suite: 'remote-view-live', timeout: 300, is_parallel: false)

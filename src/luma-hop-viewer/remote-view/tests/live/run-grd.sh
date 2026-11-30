@@ -37,8 +37,13 @@ dbus-run-session -- sh -eu -c '
     GS=env
     SCHEMA=org.gnome.desktop.remote-desktop.rdp
     G="grdctl"
-    # user mode keeps credentials in the Secret Service
-    printf "" | gnome-keyring-daemon --unlock --components=secrets >/dev/null
+    # user mode keeps credentials in the Secret Service: an unencrypted login keyring (no prompt), and the daemon
+    # without capabilities (as root with full ones it aborts trying to drop them)
+    mkdir -p $HOME/.cache $XDG_DATA_HOME/keyrings
+    printf "[keyring]\ndisplay-name=login\nctime=0\nmtime=0\nlock-on-idle=false\nlock-after=false\n" \
+      > $XDG_DATA_HOME/keyrings/login.keyring
+    printf login > $XDG_DATA_HOME/keyrings/default
+    setpriv --inh-caps=-all --bounding-set=-all gnome-keyring-daemon --start --components=secrets >/dev/null
     gsettings set org.gnome.desktop.remote-desktop.rdp screen-share-mode mirror-primary
   fi
   $G rdp set-tls-cert $W/tls.crt || { echo "set-tls-cert failed"; openssl x509 -in $W/tls.crt -noout -subject; }
