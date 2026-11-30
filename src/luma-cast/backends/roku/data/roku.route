@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+# Beam route descriptor (docs/beam/routes.md section 1), installed to /usr/share/luma-nearbyd/routes/.
+[Route]
+Name=roku
+BusName=org.projectluma.Beam1.Route.roku
+Exec=/usr/libexec/luma-cast/luma-cast-roku
+Direction=out
+Class=receiver-app
+Priority=20
+Protocols=roku
+Modes=mirror

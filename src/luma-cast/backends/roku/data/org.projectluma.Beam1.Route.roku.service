@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.projectluma.Beam1.Route.roku
+Exec=/usr/libexec/luma-cast/luma-cast-roku
+SystemdService=luma-nearby-route-roku.service
