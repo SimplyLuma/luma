@@ -511,16 +511,6 @@ this <device>" (`continue-share`; off withdraws this device's record through
 `0117-lumaui-sync-clipboard-row.patch`: Settings › Luma account › Sync lists
 Clipboard (ADR-062) after Keyboard, on by default (`SetCategory clipboard`).
 
-`0118-lumaui-live-unlisted-wallpaper.patch`: live Appearance accepts a
-picture that is none of GNOME's listed wallpapers (Connect Sync's files, the
-handheld `luma-prism.png` default). The appearance adapter publishes the file
-`picture-uri` names as the `current-wallpaper` asset; Appearance, Windows,
-Shelf and Notifications draw it, no tile is current, and accent and wallpaper
-picks still write. Before, the preview asked the fixture loader for an empty
-asset ("Unknown fixture asset…") and every pick failed validation ("Choose a
-value within the available range"). Tests: `live-unlisted-wallpaper`,
-`live-handheld-wallpaper` (phone and tablet posture on `luma-prism.png`).
-
 `0119-lumaui-dock-follows-your-devices.patch`: Dash and Home Screen end with a
 "Your devices" group holding one switch, "Use the same dock as your other
 computers" (the words come from `ConnectSync1.GetDock`: computers, phones,
