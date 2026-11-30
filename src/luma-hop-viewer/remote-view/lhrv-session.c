@@ -263,11 +263,11 @@ copy_region (FrameBuf *b, const guint8 *src, gsize src_stride, const cairo_regio
 /* Worker: publish damage @d of the GDI primary surface. Copies only what changed (plus what a recycled buffer
  * missed) outside the lock; the main thread only ever swaps pointers under it. */
 static void
-publish_damage (LhrvSession *s, rdpGdi *gdi, cairo_region_t *d)
+publish_damage (LhrvSession *s, const guint8 *src, int width, int height, gsize src_stride, cairo_region_t *d)
 {
   FrameBuf *b = NULL;
   gboolean fresh = FALSE, need_post = FALSE;
-  cairo_rectangle_int_t full = { 0, 0, (int) gdi->width, (int) gdi->height };
+  cairo_rectangle_int_t full = { 0, 0, width, height };
 
   cairo_region_intersect_rectangle (d, &full);
   if (cairo_region_is_empty (d))
@@ -301,8 +301,8 @@ publish_damage (LhrvSession *s, rdpGdi *gdi, cairo_region_t *d)
       if (fresh)
         {
           b->s = s;
-          b->w = gdi->width;
-          b->h = gdi->height;
+          b->w = width;
+          b->h = height;
           b->stride = (gsize) b->w * 4;
           b->data = g_malloc (b->stride * b->h);
           b->gen = s->gen;
@@ -321,7 +321,7 @@ publish_damage (LhrvSession *s, rdpGdi *gdi, cairo_region_t *d)
   b->writing = TRUE;
   g_mutex_unlock (&s->pool_lock);
 
-  copy_region (b, gdi->primary_buffer, gdi->stride, b->stale);
+  copy_region (b, src, src_stride, b->stale);
 
   g_mutex_lock (&s->pool_lock);
   cairo_region_destroy (b->stale);
@@ -426,7 +426,7 @@ on_end_paint (rdpContext *context)
       cairo_rectangle_int_t r = { hwnd->invalid->x, hwnd->invalid->y, hwnd->invalid->w, hwnd->invalid->h };
       cairo_region_union_rectangle (d, &r);
     }
-  publish_damage (SESSION (context), gdi, d);
+  publish_damage (SESSION (context), gdi->primary_buffer, (int) gdi->width, (int) gdi->height, gdi->stride, d);
   cairo_region_destroy (d);
   hwnd->invalid->null = TRUE;
   hwnd->ninvalid = 0;
@@ -1610,4 +1610,12 @@ lhrv_session_offer_files (LhrvSession *s, GPtrArray *entries)
   NEW_CMD (CMD_FILES);
   c->files = entries;
   push (s, c);
+}
+
+void
+lhrv_session_test_publish (LhrvSession *s, const guint8 *src, int w, int h, gsize stride, const cairo_region_t *damage)
+{
+  cairo_region_t *d = cairo_region_copy (damage);
+  publish_damage (s, src, w, h, stride, d);
+  cairo_region_destroy (d);
 }

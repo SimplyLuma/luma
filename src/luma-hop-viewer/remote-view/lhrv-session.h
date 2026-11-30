@@ -95,7 +95,11 @@ void lhrv_session_clip_fetch(LhrvSession *s, guint32 remote_format_id, guint ser
 void lhrv_session_offer_files(LhrvSession *s, GPtrArray *entries);
 void lhrv_file_entry_free(gpointer entry);
 
-/* Exposed for tests: the transport's last receive time (monotonic us) and the stall threshold. */
+/* Tests: feed the frame pipeline the way the worker does from the GDI surface (call from one thread). */
+void lhrv_session_test_publish(LhrvSession *s, const guint8 *src, int w, int h, gsize stride,
+                               const cairo_region_t *damage);
+
+/* No data from the host for this long: STALLED. */
 #define LHRV_STALL_US (2 * G_USEC_PER_SEC)
 
 G_END_DECLS

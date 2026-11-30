@@ -37,8 +37,10 @@ def activate(app):
 
     motion = Gtk.EventControllerMotion()
     def moved(c, x, y):
-        # window-relative; the window is fullscreen on the only monitor, so these are remote desktop pixels
-        put('pointer', '%.2f %.2f' % (x, y))
+        # window-relative logical pixels; the window is fullscreen on the only monitor, so times the monitor scale
+        # these are remote desktop pixels
+        s = win.get_surface().get_scale() if win.get_surface() else 1
+        put('pointer', '%.2f %.2f' % (x * s, y * s))
     motion.connect('motion', moved)
     motion.connect('enter', moved)  # a pointer that arrives by one jump enters rather than moves
     win.add_controller(motion)
