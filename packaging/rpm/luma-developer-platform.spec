@@ -4,7 +4,7 @@
 
 Name:           luma-developer-platform
 Version:        0.1.0
-Release:        1.luma.163%{?dist}
+Release:        1.luma.164%{?dist}
 Summary:        Adaptive and semantic application platform for Project Luma
 License:        Apache-2.0
 URL:            https://projectluma.org/developers
@@ -387,7 +387,7 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
-* Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.164
 - Prairie: Lucide cast, user-round and ban (Settings Beam and Nearby).
 
 * Fri Nov 27 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.160
