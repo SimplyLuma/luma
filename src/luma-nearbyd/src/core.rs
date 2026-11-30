@@ -122,8 +122,12 @@ impl Core {
         let kind = Kind::detect();
         let (mut settings, settings_path) = Settings::load(&dir, kind)?;
         settings.expire(now());
-        let port = std::env::var("LUMA_NEARBY_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(0);
-        let endpoint = net::endpoint(&keys, port)?;
+        // QUIC on net::PORT, the port the luma-nearby firewalld service opens; when another
+        // daemon holds it (tests, a second session) any free port.
+        let endpoint = match std::env::var("LUMA_NEARBY_PORT").ok().and_then(|p| p.parse().ok()) {
+            Some(port) => net::endpoint(&keys, port)?,
+            None => net::endpoint(&keys, net::PORT).or_else(|_| net::endpoint(&keys, 0))?,
+        };
         let (disc_tx, disc_rx) = mpsc::unbounded_channel();
         let backend = Backend::from_env(disc_tx).await;
         let lan_available = backend.available();

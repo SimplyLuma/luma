@@ -133,6 +133,9 @@ pub fn client_config(keys: &Keys) -> quinn::ClientConfig {
 }
 
 /// One UDP socket, dual-stack, serving and dialling.
+/// UDP port for Hand/1 over QUIC (docs/nearby/bridges.md, Ports and firewall).
+pub const PORT: u16 = 53532;
+
 pub fn endpoint(keys: &Keys, port: u16) -> std::io::Result<quinn::Endpoint> {
     let addr: SocketAddr = format!("[::]:{port}").parse().expect("address");
     let mut ep = quinn::Endpoint::server(server_config(keys), addr)

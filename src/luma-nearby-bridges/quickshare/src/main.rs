@@ -12,6 +12,8 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{broadcast, mpsc};
 
 const MAX_LINE: usize = 1 << 20;
+/// TCP port the bridge listens on (opened by the luma-nearby firewalld service).
+const QS_PORT: u32 = 53533;
 
 #[derive(Clone)]
 struct Peer {
@@ -235,8 +237,17 @@ async fn main() {
                 let name = clamp_name(msg["name"].as_str().unwrap_or(""));
                 rqs_lib::set_device_identity(name, device_type_of(msg["kind"].as_str().unwrap_or("")));
                 let vis = if msg["receive"].as_bool().unwrap_or(false) { Visibility::Visible } else { Visibility::Invisible };
-                let mut r = RQS::new(vis, None, Some(staging.clone()));
-                match r.run().await {
+                // The fixed port is the one the luma-nearby firewalld service opens; a second
+                // bridge on the same host (tests) falls back to any free port.
+                let mut r = RQS::new(vis, Some(QS_PORT), Some(staging.clone()));
+                let mut started = r.run().await;
+                if started.as_ref().is_err_and(|e| {
+                    e.downcast_ref::<std::io::Error>().is_some_and(|e| e.kind() == std::io::ErrorKind::AddrInUse)
+                }) {
+                    r = RQS::new(vis, None, Some(staging.clone()));
+                    started = r.run().await;
+                }
+                match started {
                     Ok((tx, _)) => send_tx = Some(tx),
                     Err(e) => {
                         let _ = out.send(json!({"ev":"error","reason":format!("start failed: {e}")}));
