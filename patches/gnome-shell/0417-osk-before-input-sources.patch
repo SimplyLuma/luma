@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Mon, 30 Nov 2026 20:45:00 +1000
+Subject: [PATCH] keyboard: build the on-screen keyboard before the input
+ sources load
+
+The input sources load asynchronously. On the greeter the first touch
+enables the on-screen keyboard, and if that comes before there is a
+current input source, KeyboardController.getCurrentGroup() read 'id' of
+null: the Keyboard constructor threw, the keyboard never appeared, and
+every later touch failed the same way while the sources were still
+missing. Use the 'us' group (and plain text, not an input method) until
+'current-source-changed' brings the real source, which the keyboard
+already follows through 'group-changed'.
+---
+ js/ui/keyboard.js | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/js/ui/keyboard.js b/js/ui/keyboard.js
+index 85fad9f..cba5eb2 100644
+--- a/js/ui/keyboard.js
++++ b/js/ui/keyboard.js
+@@ -4993,6 +4993,12 @@ class KeyboardController extends Signals.EventEmitter {
+     }
+ 
+     getCurrentGroup() {
++        // The input sources load asynchronously. The greeter can build the
++        // keyboard on its first touch, before there is a current source; use
++        // 'us' until 'current-source-changed' brings the real one.
++        if (!this._currentSource)
++            return 'us';
++
+         // Special case for Korean, if Hangul mode is disabled, use the 'us' keymap
+         if (this._currentSource.id === 'hangul') {
+             const inputSourceManager = InputSourceManager.getInputSourceManager();
+@@ -5042,7 +5048,7 @@ class KeyboardController extends Signals.EventEmitter {
+     // Only an input source that composes text (an IBus engine the person
+     // chose, such as Pinyin) sees on-screen keys; otherwise a tap is text.
+     _completing() {
+-        return this._currentSource.type === InputSourceManager.INPUT_SOURCE_TYPE_IBUS;
++        return this._currentSource?.type === InputSourceManager.INPUT_SOURCE_TYPE_IBUS;
+     }
+ 
+     get completing() {

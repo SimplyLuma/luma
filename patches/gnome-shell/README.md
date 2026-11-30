@@ -1196,3 +1196,10 @@ the display was off. Beam is not sized without a work area. The presentation
 (`src/luma-shell-presentation`: Tablet's side-by-side pair, the TV app
 switcher and quick panel) waits for a monitor in the same way. Tested by
 `tests/gnome-shell/monitor-hotplug/run.sh`.
+
+`0417-osk-before-input-sources.patch`: the on-screen keyboard is built even
+when there is no current input source yet. The sources load asynchronously,
+and the greeter enables the keyboard on its first touch; if that came first,
+`KeyboardController.getCurrentGroup()` read `id` of null, the keyboard was
+never created and every later touch failed the same way. It uses the `us`
+group and plain text until `current-source-changed` brings the real source.
