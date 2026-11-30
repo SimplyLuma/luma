@@ -359,7 +359,7 @@ index b76e747..b260c9d 100644
            /* ('users', ['sync', 'join' | 'remove' DEVICE | 'versions' APP]) */
 diff --git a/shell/cc-luma-view-beam.c b/shell/cc-luma-view-beam.c
 new file mode 100644
-index 0000000..d1a391a
+index 0000000..0a8719e
 --- /dev/null
 +++ b/shell/cc-luma-view-beam.c
 @@ -0,0 +1,173 @@
@@ -398,7 +398,7 @@ index 0000000..d1a391a
 +  json_object_unref (o);
 +}
 +
-+static void forget_confirmed (LumaDestructiveDialog *dialog, GtkWidget *root)
++static void forget_confirmed (LumaDestructiveDialog *dialog, gboolean checked, GtkWidget *root)
 +{
 +  View *v = g_object_get_data (G_OBJECT (root), "cf-view");
 +  if (v) act (v, "beamForget", json_node_init_string (json_node_alloc (), g_object_get_data (G_OBJECT (dialog), "cf-screen")));
