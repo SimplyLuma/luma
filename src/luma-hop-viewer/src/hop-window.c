@@ -495,6 +495,7 @@ static void set_empty(HopWin *w, const char *icon, const char *title, const char
                       gboolean key) {
   AdwStatusPage *page = ADW_STATUS_PAGE(w->empty);
   g_autofree char *icon_name = icon != NULL ? luma_ui_icon_name(icon) : NULL;
+  adw_status_page_set_paintable(page, NULL); /* connecting's spinner goes */
   adw_status_page_set_icon_name(page, icon_name);
   adw_status_page_set_title(page, title);
   adw_status_page_set_description(page, body);
@@ -570,7 +571,9 @@ static void apply(HopWin *w) {
   else if (s == HOP_UI_CONNECTING) {
     g_autofree char *t = g_strdup_printf("Connecting to %s", w->name);
     set_empty(w, NULL, t, "Your password comes next.", "Cancel", FALSE);
-    adw_status_page_set_paintable(ADW_STATUS_PAGE(w->empty), NULL);
+    /* the kit's spinner in the glyph's place (the mockup's .spin) */
+    g_autoptr(AdwSpinnerPaintable) spin = adw_spinner_paintable_new(w->empty);
+    adw_status_page_set_paintable(ADW_STATUS_PAGE(w->empty), GDK_PAINTABLE(spin));
     gtk_widget_add_css_class(w->empty, "busy");
   } else if (s == HOP_UI_LOST) {
     g_autofree char *b = g_strdup_printf("%s stopped answering.", w->name);
@@ -1262,13 +1265,13 @@ static HopWin *build(GtkApplication *app, const char *name, const char *glyph, g
   gtk_widget_add_css_class(w->approve_spinner, "wait");
   gtk_widget_set_halign(w->approve_spinner, GTK_ALIGN_CENTER);
   w->auth_title = gtk_label_new("");
-  luma_ui_apply_type(w->auth_title, "title-2");
+  luma_ui_apply_type(w->auth_title, "sheet-title"); /* lumakit .sheet h2 */
   w->auth_body = gtk_label_new("");
   gtk_label_set_wrap(GTK_LABEL(w->auth_body), TRUE);
   gtk_label_set_justify(GTK_LABEL(w->auth_body), GTK_JUSTIFY_CENTER);
   gtk_label_set_max_width_chars(GTK_LABEL(w->auth_body), 36);
   gtk_widget_add_css_class(w->auth_body, "hop-auth-body");
-  luma_ui_apply_type_full(w->auth_body, "body", TRUE);
+  luma_ui_apply_type(w->auth_body, "sheet-text"); /* lumakit .sheet p */
   /* the kit's .fld: no label over it (the sheet says what it asks), the lock and the go key inside */
   w->password = luma_text_field_new("Password", "password");
   luma_text_field_set_size(LUMA_TEXT_FIELD(w->password), "inline");
@@ -1294,7 +1297,7 @@ static HopWin *build(GtkApplication *app, const char *name, const char *glyph, g
   /* connecting, lost, ended: one kit empty state */
   w->empty = adw_status_page_new();
   gtk_widget_set_name(w->empty, "hop-empty");
-  luma_empty_state_configure(ADW_STATUS_PAGE(w->empty), TRUE);
+  luma_empty_state_configure_inline(ADW_STATUS_PAGE(w->empty)); /* lumakit .empty, on the view */
   gtk_widget_add_css_class(w->empty, "hop-empty");
   gtk_widget_set_halign(w->empty, GTK_ALIGN_CENTER);
   gtk_widget_set_valign(w->empty, GTK_ALIGN_CENTER);

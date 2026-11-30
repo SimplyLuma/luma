@@ -42,13 +42,18 @@ box.hop-bdev { margin: 0 4px 0 8px; font-weight: 600; }
 /* the password sheet: the kit's sheet card, centred, 340 wide (code), 26 24 22 inside */
 box.lumaui-card.sheet.padded.hop-auth { padding: 26px 24px 22px; }
 box.hop-auth .hop-av { margin-bottom: 14px; }
+/* the mockup's .hp-av: the initial at 22/650 (the kit's 56 avatar sets it at 20.16/600) */
+box.hop-auth .hop-av label.lumaui-avatar-initials { font-size: 22px; font-weight: 650; }
 /* the password's dots: 15 at .14em in the ink (mockup .hp-dots) */
 box.hop-pw entry.lumaui-field-input { font-size: 15px; letter-spacing: 2.1px; }
 box.hop-auth .hop-av.wait { min-width: 56px; min-height: 56px; border-radius: 50%; background: alpha(currentColor, .08); }
 box.hop-auth label.hop-auth-body { margin: 6px 0 18px; }
 
-/* empty states: 340 wide */
-.hop-empty { min-width: 340px; }
+/* empty states (the kit's inline empty state): 340 wide, the action 10 under the words (mockup .hp-empty .bt);
+ * connecting: the spinner at 24 with 6 under it (.hp-empty .spin) */
+statuspage.hop-empty { min-width: 340px; }
+statuspage.hop-empty button { margin-top: 10px; }
+statuspage.hop-empty.busy .icon { -gtk-icon-size: 24px; margin-bottom: 6px; }
 
 /* phone and tablet: the handle at the bottom-left; the phone's drawer from the corner */
 button.hop-handle { margin: 0 0 12px 12px; min-width: 52px; min-height: 52px; padding: 4px; border-radius: 16px; }

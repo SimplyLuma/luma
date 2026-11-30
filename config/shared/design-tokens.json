@@ -253,6 +253,19 @@
       "title": 15,
       "description": 11,
       "max_width": 260
+    },
+    "inline": {
+      "_doc": "lumakit .empty: an empty state inside a part (a view, a card): no disc, the glyph faint; padding 28 20, 6 between, 4 under the glyph",
+      "padding_y": 28,
+      "padding_x": 20,
+      "gap": 6,
+      "glyph": 28,
+      "glyph_gap": 4,
+      "title": 14,
+      "title_weight": 600,
+      "description": 12.5,
+      "description_weight": 400,
+      "max_width": 260
     }
   },
   "window_elevation": {
