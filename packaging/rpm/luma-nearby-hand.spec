@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 Name:           luma-nearby-hand
 Version:        0.2.0
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        Hand/1 nearby sharing for Luma Nearby
 License:        Apache-2.0
 URL:            https://projectluma.org
@@ -71,7 +71,7 @@ fi
 %{_prefix}/lib/firewalld/services/luma-nearby.xml
 
 %changelog
-* Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-@RELEASE@
+* Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.2
 - firewalld service luma-nearby, added to the default zone on first install
 
 * Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.1

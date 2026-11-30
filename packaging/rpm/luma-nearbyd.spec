@@ -5,7 +5,7 @@
 
 Name:           luma-nearbyd
 Version:        0.1.0
-Release:        1.luma.3%{?dist}
+Release:        1.luma.4%{?dist}
 Summary:        Nearby trust, discovery and sessions for Nearby sharing and Beam
 # luma-nearbyd: Apache-2.0. Crates linked into the binary (Cargo.lock): mostly
 # MIT OR Apache-2.0; ring Apache-2.0 AND ISC; rustls-webpki and untrusted ISC;
