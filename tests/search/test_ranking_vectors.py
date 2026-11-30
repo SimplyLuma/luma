@@ -81,9 +81,10 @@ class RankingVectors(unittest.TestCase):
             name = f"depot-{i}-backup.tar" if i % 7 == 0 else f"Report {i}.pdf" if i % 5 == 0 else f"note-{i}.md"
             big.append({"path": f"{directory}/{name}", "name": name, "modified": now - i * 60})
         big.append({"path": "/home/ada/depot", "name": "depot"})
-        started = time.monotonic()
+        # CPU time, not wall time: the budget is for the ranking, not for the shared build host's load.
+        started = time.process_time()
         top = R.rank_files(big, ("depot",), limit=20, **CONTEXT)
-        elapsed = time.monotonic() - started
+        elapsed = time.process_time() - started
         self.assertEqual(top[0]["path"], "/home/ada/depot")
         self.assertLess(elapsed, 10.0)
 
