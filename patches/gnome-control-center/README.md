@@ -511,6 +511,16 @@ this <device>" (`continue-share`; off withdraws this device's record through
 `0117-lumaui-sync-clipboard-row.patch`: Settings › Luma account › Sync lists
 Clipboard (ADR-062) after Keyboard, on by default (`SetCategory clipboard`).
 
+`0118-lumaui-live-unlisted-wallpaper.patch`: live Appearance accepts a
+picture that is none of GNOME's listed wallpapers (Connect Sync's files, the
+handheld `luma-prism.png` default). The appearance adapter publishes the file
+`picture-uri` names as the `current-wallpaper` asset; Appearance, Windows,
+Shelf and Notifications draw it, no tile is current, and accent and wallpaper
+picks still write. Before, the preview asked the fixture loader for an empty
+asset ("Unknown fixture asset…") and every pick failed validation ("Choose a
+value within the available range"). Tests: `live-unlisted-wallpaper`,
+`live-handheld-wallpaper` (phone and tablet posture on `luma-prism.png`).
+
 `0119-lumaui-dock-follows-your-devices.patch`: Dash and Home Screen end with a
 "Your devices" group holding one switch, "Use the same dock as your other
 computers" (the words come from `ConnectSync1.GetDock`: computers, phones,
@@ -556,3 +566,19 @@ its owners report still becomes the LumaUI page (`model_changed`), except when
 the panel was opened with parameters (`gnome-control-center system datetime`)
 or shows a subpage past the one Settings opened it on (pushed by the panel or
 the person). Test: `/settings/window/panel-deeper-stays`.
+
+`0124-lumaui-bluetooth-click-during-report.patch`: an owner report bumps the
+view generation at once while the Bluetooth page batches its redraw (100 ms)
+and re-binds retained rows only when rendering, so a click in between was
+dropped. A click on a stale Bluetooth command with a refresh pending renders
+first; a retained, unchanged row then acts, a changed or detached row stays
+inert. Test: `luma-settings-live-bluetooth` (the test now waits on owner
+readback and leaves run-queue wait out of its main-loop gap checks).
+
+`0125-lumaui-appearance-measure-without-width.patch`: asked for a height with
+no width, the phone Light/Dark previews and the wallpaper grid answered with
+their natural-width height as the minimum, above what a phone-width column
+asks, so every fresh render of Appearance at phone width logged GTK
+min-over-natural layout warnings. They now answer the height at the minimum
+width as the minimum. Test: `/settings/view/live-handheld-wallpaper` (a pick
+redraws Appearance at phone width with warnings fatal).

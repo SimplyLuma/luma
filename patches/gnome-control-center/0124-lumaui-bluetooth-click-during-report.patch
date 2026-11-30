@@ -1,0 +1,136 @@
+From: Project Luma
+Subject: [PATCH] lumaui: a Bluetooth click lands while an owner report waits
+
+An owner report bumps the view generation at once, but the Bluetooth page
+batches its redraw on a 100 ms timeout and re-binds retained rows' commands
+only while rendering. A click in that window (for example right after the
+page's own discovery renewal) was dropped as stale. A click on a stale
+Bluetooth command while a refresh is pending now renders first: a retained,
+unchanged row is re-bound and acts; a changed or detached row stays inert.
+Other pages are unchanged.
+Test: luma-settings-live-bluetooth clicks a retained row right after an owner
+report. Its fixed delays wait on owner readback instead, and main-loop gaps
+exclude the thread's run-queue wait (/proc/thread-self/schedstat), so a
+loaded build host no longer fails the stall checks.
+diff --git a/shell/cc-luma-view.c b/shell/cc-luma-view.c
+index 78721d9..b0465ad 100644
+--- a/shell/cc-luma-view.c
++++ b/shell/cc-luma-view.c
+@@ -679,6 +679,17 @@ static void command_clicked (GtkButton *button, GtkWidget *root)
+ {
+   View *v = g_object_get_data (G_OBJECT (root), "cf-view");
+   Command *command = g_object_get_data (G_OBJECT (button), "cf-command");
++  g_autoptr (GtkButton) held = g_object_ref (button);
++  /* Bluetooth delays its redraw to batch owner reports, while a report bumps
++   * the generation at once. A click in that window renders now: a retained,
++   * unchanged row is re-bound and acts; a changed or detached row stays stale. */
++  if (v && command && command->generation != v->generation && v->refresh &&
++      g_str_equal (v->page, "bluetooth") && g_str_equal (command->page, v->page) &&
++      gtk_widget_is_ancestor (GTK_WIDGET (button), root))
++    {
++      g_clear_handle_id (&v->refresh, g_source_remove);
++      refresh_view (v);
++    }
+   if (v && command && gtk_widget_is_ancestor (GTK_WIDGET (button), root) &&
+       command->generation == v->generation && g_str_equal (command->page, v->page))
+     ((void (*) (GtkButton *, View *)) command->callback) (button, v);
+diff --git a/shell/test-luma-live-bluetooth.c b/shell/test-luma-live-bluetooth.c
+index 354bef1..46440b2 100644
+--- a/shell/test-luma-live-bluetooth.c
++++ b/shell/test-luma-live-bluetooth.c
+@@ -8,6 +8,7 @@
+ #include <sys/prctl.h>
+ #include <signal.h>
+ #include <math.h>
++#include <stdio.h>
+ extern const CcLumaAdapter cc_luma_adapter_bluetooth;
+ static gboolean ready;
+ void cc_luma_live_ready (CcLumaFixture *model, const char *adapter) { ready = TRUE; }
+@@ -24,6 +25,8 @@ static const char xml[] =
+ "<interface name='org.freedesktop.hostname1'><property name='PrettyHostname' type='s' access='read'/></interface></node>";
+ typedef struct { GDBusConnection *bus; gboolean powered, airplane, connected, paired, trusted, refuse, removed; guint starts, stops, connects, pairs, extra; gboolean hold_start; GDBusMethodInvocation *delayed_start; char *agent_owner, *agent_path; GDBusMethodInvocation *pair; } Owner;
+ static void spin (guint ms) { gint64 end=g_get_monotonic_time()+ms*1000;do { while(g_main_context_iteration(NULL,FALSE));g_usleep(1000); } while(g_get_monotonic_time()<end); }
++/* Waits on owner readback (up to 5 s) instead of a fixed delay. */
++#define WAIT(cond) for(guint wait_=0;wait_<250&&!(cond);wait_++)spin(20)
+ static GVariant *property (GDBusConnection *bus,const char *sender,const char *path,const char *iface,const char *name,GError **error,gpointer data) {
+  Owner *o=data;gboolean extra=g_str_has_prefix(path,AP "/dev_EXTRA_");gboolean near=g_str_equal(path,NP)||extra;
+  if(extra&&g_str_equal(name,"Address"))return g_variant_new_string(strrchr(path,'/')+1);
+@@ -100,8 +103,11 @@ static GtkWidget *control (GtkWidget *root, const char *id) {
+  if (GTK_IS_BUTTON(root)&&!g_strcmp0(g_object_get_data(G_OBJECT(root),"cf-device"),id))return root;
+  for(GtkWidget *w=gtk_widget_get_first_child(root);w;w=gtk_widget_get_next_sibling(w)){GtkWidget *found=control(w,id);if(found)return found;}return NULL;
+ }
+-typedef struct {guint ticks;gint64 last,max_gap;} Heartbeat;
+-static gboolean heartbeat(gpointer data){Heartbeat *h=data;gint64 now=g_get_monotonic_time();if(h->last)h->max_gap=MAX(h->max_gap,now-h->last);h->last=now;h->ticks++;return G_SOURCE_CONTINUE;}
++/* A gap is the main loop's own stall: time this thread waited on a busy CPU's
++ * run queue (schedstat field 2) is the host's load, not the page's work. */
++static gint64 queued_us(void){g_autofree char *text=NULL;guint64 run=0,wait=0;if(!g_file_get_contents("/proc/thread-self/schedstat",&text,NULL,NULL)||sscanf(text,"%" G_GUINT64_FORMAT " %" G_GUINT64_FORMAT,&run,&wait)!=2)return 0;return (gint64)(wait/1000);}
++typedef struct {guint ticks;gint64 last,queued,max_gap;} Heartbeat;
++static gboolean heartbeat(gpointer data){Heartbeat *h=data;gint64 now=g_get_monotonic_time(),queued=queued_us();if(h->last)h->max_gap=MAX(h->max_gap,(now-h->last)-(queued-h->queued));h->last=now;h->queued=queued;h->ticks++;return G_SOURCE_CONTINUE;}
+ static guint delegates;
+ static gboolean delegated (GtkWidget *root,const char *page,gpointer data){delegates++;return TRUE;}
+ static gboolean flag(CcLumaFixture *m){return json_node_get_boolean(cc_luma_fixture_get(m,"bt"));}
+@@ -137,7 +143,8 @@ int main(int argc,char **argv){
+  for(guint i=0;i<500;i++)change(&o,DP,"org.bluez.Device1","RSSI",g_variant_new_int16(-40-(i%10)));
+  change(&o,"/org/freedesktop/hostname1","org.freedesktop.hostname1","PrettyHostname",g_variant_new_string("Synthetic renamed Settings owner"));
+  GVariantBuilder added;g_variant_builder_init(&added,G_VARIANT_TYPE("a{sa{sv}}"));GDBusInterfaceInfo *device_info=g_dbus_node_info_lookup_interface(info,"org.bluez.Device1");g_variant_builder_add(&added,"{s@a{sv}}",device_info->name,props(&o,AP "/dev_EXTRA_180",device_info));g_assert_true(g_dbus_connection_emit_signal(o.bus,NULL,"/","org.freedesktop.DBus.ObjectManager","InterfacesAdded",g_variant_new("(oa{sa{sv}})",AP "/dev_EXTRA_180",&added),NULL));
+- spin(450);g_source_remove(pulse);g_assert_cmpuint(json_array_get_length(json_object_get_array_member(cc_luma_fixture_get_data(model),"CFNEAR")),==,182);
++ /* Sample at least 10 ticks across the storm; the gap bounds any stall. */
++ spin(450);WAIT(beat.ticks>=10&&json_array_get_length(json_object_get_array_member(cc_luma_fixture_get_data(model),"CFNEAR"))==182);g_source_remove(pulse);g_assert_cmpuint(json_array_get_length(json_object_get_array_member(cc_luma_fixture_get_data(model),"CFNEAR")),==,182);
+  g_assert_true(named(view,"cf-pair-BB")==retained);g_assert_true(gtk_widget_compute_bounds(retained,view,&after));g_assert_cmpfloat(fabs(before.origin.x-after.origin.x),<,2);g_assert_cmpfloat(fabs(before.origin.y-after.origin.y),<,2);
+  g_assert_true(named(view,"cf-pair-BB")==retained);g_assert_true(gtk_root_get_focus(GTK_ROOT(window))==retained);g_assert_cmpfloat(fabs(gtk_adjustment_get_value(adjustment)-scroll),<,2);
+  g_assert_cmpuint(beat.ticks,>=,10);g_assert_cmpint(beat.max_gap,<,200000);g_print("181 devices/500 owner signals: retained row/focus/scroll, ticks=%u max-gap-us=%"G_GINT64_FORMAT"\n",beat.ticks,beat.max_gap);
+@@ -148,13 +155,21 @@ int main(int argc,char **argv){
+  g_dbus_method_invocation_return_dbus_error(o.delayed_start,"org.bluez.Error.Failed","Synthetic older start failed");g_clear_object(&o.delayed_start);spin(100);
+  guint expected_stops=o.stops+1;g_assert_true(cc_luma_fixture_write(model,"CFNEAR.scan",off,&error));spin(100);g_assert_cmpuint(o.stops,==,expected_stops);
+  guint expected_starts=o.starts;
+- GtkWidget *power=named(view,"cf-bt");g_assert_nonnull(power);if(!GTK_IS_SWITCH(power))power=g_object_get_data(G_OBJECT(power),"cf-switch");g_assert_true(GTK_IS_SWITCH(power));gtk_switch_set_active(GTK_SWITCH(power),FALSE);spin(300);g_assert_false(o.powered);g_assert_true(o.airplane);g_assert_false(flag(model));g_assert_cmpuint(o.stops,>=,1);
++ GtkWidget *power=named(view,"cf-bt");g_assert_nonnull(power);if(!GTK_IS_SWITCH(power))power=g_object_get_data(G_OBJECT(power),"cf-switch");g_assert_true(GTK_IS_SWITCH(power));gtk_switch_set_active(GTK_SWITCH(power),FALSE);WAIT(!o.powered&&o.airplane&&!flag(model)&&named(view,"cf-bt-on"));g_assert_false(o.powered);g_assert_true(o.airplane);g_assert_false(flag(model));g_assert_cmpuint(o.stops,>=,1);
+  g_assert_false(cc_luma_fixture_write(model,"CFNEAR.scan",on,&error));g_assert_nonnull(error);g_clear_error(&error);spin(150);g_assert_false(o.powered);g_assert_cmpuint(o.starts,==,expected_starts);
+- g_signal_emit_by_name(named(view,"cf-bt-on"),"clicked");spin(300);g_assert_true(o.powered);g_assert_false(o.airplane);g_assert_true(flag(model));
++ g_signal_emit_by_name(named(view,"cf-bt-on"),"clicked");WAIT(o.powered&&!o.airplane&&flag(model)&&!named(view,"cf-bt-on"));g_assert_true(o.powered);g_assert_false(o.airplane);g_assert_true(flag(model));
+  /* Both native intents precede owner readback: latest On must win. */
+  power=named(view,"cf-bt");if(!GTK_IS_SWITCH(power))power=g_object_get_data(G_OBJECT(power),"cf-switch");
+  gtk_switch_set_active(GTK_SWITCH(power),FALSE);gtk_switch_set_active(GTK_SWITCH(power),TRUE);spin(300);g_assert_true(o.powered);g_assert_false(o.airplane);g_assert_true(flag(model));
+- g_signal_emit_by_name(control(view,"AA"),"clicked");spin(300);g_assert_true(o.connected);g_signal_emit_by_name(control(view,"AA"),"clicked");spin(300);g_assert_false(o.connected);
++ g_signal_emit_by_name(control(view,"AA"),"clicked");
++ for(guint i=0;i<150&&!(o.connected&&GPOINTER_TO_INT(g_object_get_data(G_OBJECT(control(view,"AA")),"cf-connected")));i++)spin(20);
++ g_assert_true(o.connected);g_assert_true(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(control(view,"AA")),"cf-connected")));
++ /* An owner report queued just before a click on a retained, unchanged row
++  * (here a discovery renewal) must not swallow that click until the redraw. */
++ g_signal_emit_by_name(model,"changed");g_signal_emit_by_name(control(view,"AA"),"clicked");
++ for(guint i=0;i<150&&(o.connected||GPOINTER_TO_INT(g_object_get_data(G_OBJECT(control(view,"AA")),"cf-connected")));i++)spin(20);
++ g_assert_false(o.connected);g_assert_false(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(control(view,"AA")),"cf-connected")));
++ g_print("Click on a retained device row acts while an owner report is pending\n");
+  o.refuse=TRUE;g_signal_emit_by_name(control(view,"AA"),"clicked");
+  for(guint i=0;i<150&&!named(view,"cf-bt-error");i++)spin(20);
+  g_assert_nonnull(named(view,"cf-bt-error"));g_assert_false(o.connected);
+@@ -174,22 +189,22 @@ int main(int argc,char **argv){
+  g_assert_cmpstr(json_node_get_string(cc_luma_fixture_get(model,"btError")),==,"");
+  for(guint i=0;i<150&&(!o.connected||named(view,"cf-bt-error")||!GPOINTER_TO_INT(g_object_get_data(G_OBJECT(control(view,"AA")),"cf-connected")));i++)spin(20);
+  g_assert_true(o.connected);g_assert_null(named(view,"cf-bt-error"));g_assert_true(GPOINTER_TO_INT(g_object_get_data(G_OBJECT(control(view,"AA")),"cf-connected")));
+- g_signal_emit_by_name(control(view,"AA"),"clicked");spin(300);g_assert_false(o.connected);
++ g_signal_emit_by_name(control(view,"AA"),"clicked");for(guint i=0;i<150&&(o.connected||GPOINTER_TO_INT(g_object_get_data(G_OBJECT(control(view,"AA")),"cf-connected")));i++)spin(20);g_assert_false(o.connected);
+  /* A retained current command remains usable, but its detached old row
+   * must never dispatch another device operation after owner removal. */
+  GtkWidget *detached=g_object_ref(control(view,"AA"));
+- command(model,"CFBT.forget","AA");spin(300);g_assert_true(o.removed);g_assert_cmpuint(json_array_get_length(json_object_get_array_member(cc_luma_fixture_get_data(model),"CFBT")),==,0);
++ command(model,"CFBT.forget","AA");WAIT(o.removed&&!json_array_get_length(json_object_get_array_member(cc_luma_fixture_get_data(model),"CFBT")));g_assert_true(o.removed);g_assert_cmpuint(json_array_get_length(json_object_get_array_member(cc_luma_fixture_get_data(model),"CFBT")),==,0);
+  guint attempts_before=o.connects;g_signal_emit_by_name(detached,"clicked");spin(100);g_assert_cmpuint(o.connects,==,attempts_before);g_object_unref(detached);
+  g_print("Detached cached device command remains inert after removal\n");
+- g_signal_emit_by_name(named(view,"cf-pair-BB"),"clicked");spin(300);g_assert_false(o.paired);g_assert_nonnull(o.pair);JsonArray *near=json_object_get_array_member(cc_luma_fixture_get_data(model),"CFNEAR");g_assert_true(json_object_get_boolean_member(json_array_get_object_element(near,0),"confirm"));
+- g_signal_emit_by_name(named(view,"cf-bt-pair-cancel"),"clicked");spin(300);g_assert_false(o.paired);g_assert_null(o.pair);
++ g_signal_emit_by_name(named(view,"cf-pair-BB"),"clicked");WAIT(o.pair&&named(view,"cf-bt-pair-cancel"));g_assert_false(o.paired);g_assert_nonnull(o.pair);JsonArray *near=json_object_get_array_member(cc_luma_fixture_get_data(model),"CFNEAR");g_assert_true(json_object_get_boolean_member(json_array_get_object_element(near,0),"confirm"));
++ g_signal_emit_by_name(named(view,"cf-bt-pair-cancel"),"clicked");WAIT(!o.pair&&named(view,"cf-pair-BB")&&!named(view,"cf-bt-pair-cancel"));g_assert_false(o.paired);g_assert_null(o.pair);
+  /* Power-off immediately after Pair cancels a queued RegisterAgent reply.
+   * It must not resume Pair on a now-off adapter or a replacement operation. */
+  guint previous_pairs=o.pairs;g_signal_emit_by_name(named(view,"cf-pair-BB"),"clicked");
+- power=named(view,"cf-bt");if(!GTK_IS_SWITCH(power))power=g_object_get_data(G_OBJECT(power),"cf-switch");gtk_switch_set_active(GTK_SWITCH(power),FALSE);spin(300);
++ power=named(view,"cf-bt");if(!GTK_IS_SWITCH(power))power=g_object_get_data(G_OBJECT(power),"cf-switch");gtk_switch_set_active(GTK_SWITCH(power),FALSE);WAIT(!o.powered&&!flag(model)&&named(view,"cf-bt-on"));spin(300);
+  g_assert_cmpuint(o.pairs,==,previous_pairs);g_assert_null(o.pair);g_assert_false(o.powered);g_assert_false(o.paired);
+- g_signal_emit_by_name(named(view,"cf-bt-on"),"clicked");spin(300);
+- g_signal_emit_by_name(named(view,"cf-pair-BB"),"clicked");spin(300);g_assert_false(o.paired);g_signal_emit_by_name(named(view,"cf-bt-pair-confirm"),"clicked");spin(350);g_assert_true(o.paired);g_assert_true(o.trusted);
++ g_signal_emit_by_name(named(view,"cf-bt-on"),"clicked");WAIT(o.powered&&flag(model)&&named(view,"cf-pair-BB"));
++ g_signal_emit_by_name(named(view,"cf-pair-BB"),"clicked");WAIT(o.pair&&named(view,"cf-bt-pair-confirm"));g_assert_false(o.paired);g_signal_emit_by_name(named(view,"cf-bt-pair-confirm"),"clicked");WAIT(o.paired&&o.trusted);g_assert_true(o.paired);g_assert_true(o.trusted);
+  g_assert_cmpuint(delegates,==,0);gtk_window_destroy(GTK_WINDOW(window));spin(150);
+  cc_luma_adapter_bluetooth.stop(state);spin(100);
+  /* Disposal before startup replies drain is a real async cancellation race. */

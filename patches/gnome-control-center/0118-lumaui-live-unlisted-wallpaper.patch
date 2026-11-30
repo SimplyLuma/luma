@@ -1,0 +1,376 @@
+diff --git a/shell/cc-luma-desktop.c b/shell/cc-luma-desktop.c
+index 4c22d82..e9284ff 100644
+--- a/shell/cc-luma-desktop.c
++++ b/shell/cc-luma-desktop.c
+@@ -226,7 +226,10 @@ gboolean cc_luma_appearance_validate (CcLumaFixture *model)
+ {
+   JsonNode *wall = cc_luma_fixture_get (model, "wall"), *accent = cc_luma_fixture_get (model, "acc"), *tint = cc_luma_fixture_get (model, "tint");
+   /* Live: "tint windows" has no owner on a system without its schema. */
+-  gboolean tint_ok = tint ? JSON_NODE_HOLDS_VALUE (tint) && json_node_get_value_type (tint) == G_TYPE_BOOLEAN : cc_luma_fixture_is_live (model);
++  gboolean live = cc_luma_fixture_is_live (model);
++  gboolean tint_ok = tint ? JSON_NODE_HOLDS_VALUE (tint) && json_node_get_value_type (tint) == G_TYPE_BOOLEAN : live;
++  /* Live: the picture may be none of the listed wallpapers (a synced or chosen file); "wall" is
++   * then "" and no tile is current, and the list is whatever GNOME's background list holds. */
+   if (!wall || json_node_get_value_type (wall) != G_TYPE_STRING || !accent || json_node_get_value_type (accent) != G_TYPE_INT64 || !tint_ok) return FALSE;
+   const char *keys[] = { "CFWALL", "CFACC" };
+   for (guint k = 0; k < G_N_ELEMENTS (keys); k++)
+@@ -248,11 +251,11 @@ gboolean cc_luma_appearance_validate (CcLumaFixture *model)
+               if (json_node_get_value_type (id) != G_TYPE_STRING || !*json_node_get_string (id)) return FALSE;
+               const char *value = json_node_get_string (id);
+               const char *allowed[] = { "prism", "meadow", "blue-fog", "ember", "luma-creatives" };
+-              gboolean legal = FALSE;
++              gboolean legal = live;
+               for (guint a = 0; a < G_N_ELEMENTS (allowed); a++) if (g_str_equal (allowed[a], value)) legal = TRUE;
+               if (!legal) return FALSE;
+               unique = g_strdup (value);
+-              if (g_str_equal (value, json_node_get_string (wall))) found = TRUE;
++              if (live || g_strcmp0 (value, json_node_get_string (wall)) == 0) found = TRUE;
+             }
+           else
+             {
+diff --git a/shell/cc-luma-fixture.h b/shell/cc-luma-fixture.h
+index cef1f69..6b883cc 100644
+--- a/shell/cc-luma-fixture.h
++++ b/shell/cc-luma-fixture.h
+@@ -38,6 +38,8 @@ guint cc_luma_fixture_app_permission_count (CcLumaFixture *self, const char *app
+ const char *cc_luma_fixture_app_permission (CcLumaFixture *self, const char *app, guint index);
+ char *cc_luma_fixture_format_size (gint64 megabytes);
+ char *cc_luma_fixture_asset_path (CcLumaFixture *self, const char *id, GError **error);
++/* Live: the desktop's current picture, published whatever file it is. */
++#define CC_LUMA_CURRENT_WALLPAPER "current-wallpaper"
+ 
+ /* Live models: the same model the pages read, filled by adapters from the
+  * system's own owners. A write goes to the owner first; a key no adapter owns
+diff --git a/shell/cc-luma-live-appearance.c b/shell/cc-luma-live-appearance.c
+index 8a2a512..f0cbcc1 100644
+--- a/shell/cc-luma-live-appearance.c
++++ b/shell/cc-luma-live-appearance.c
+@@ -25,6 +25,7 @@ typedef struct {
+   GCancellable *cancel;
+   guint idle;
+   CcLumaReadyGate *gate;
++  char *current;           /* the file picture-uri names, when it is a local file */
+ } Appearance;
+ 
+ /* A wallpaper's id is its file's name without the extension: the ids the
+@@ -78,16 +79,26 @@ publish (gpointer data)
+   cc_luma_fixture_publish_data (self->model, "CFWALL", list);
+ 
+   g_autofree char *uri = g_settings_get_string (self->background, "picture-uri");
++  /* The picture may be none of the listed wallpapers (Connect Sync's files, a handheld default, a
++   * picture set elsewhere): the pages draw it from its file, and no tile is current. */
++  g_autoptr (GFile) current = uri && *uri ? g_file_new_for_uri (uri) : NULL;
++  g_autofree char *current_path = current ? g_file_get_path (current) : NULL;
++  if (current_path && !g_file_test (current_path, G_FILE_TEST_IS_REGULAR)) g_clear_pointer (&current_path, g_free);
++  gboolean redraw = g_strcmp0 (current_path, self->current) != 0;
++  g_free (self->current);
++  self->current = g_strdup (current_path);
++  cc_luma_fixture_publish_asset (self->model, CC_LUMA_CURRENT_WALLPAPER, current_path);
+   const char *wall = NULL;
+   g_autofree char *id = NULL;
+   for (guint i = 0; i < self->items->len && !wall; i++)
+     if (g_strcmp0 (cc_background_item_get_uri (self->items->pdata[i]), uri) == 0)
+       wall = id = item_id (self->items->pdata[i]);
+-  if (wall) cc_luma_fixture_publish_string (self->model, "wall", wall);
+-  else { g_autoptr (JsonNode) none = json_node_init_null (json_node_alloc ()); cc_luma_fixture_publish (self->model, "wall", none); }
++  /* "" (no tile), not null: a pick replaces a value of the same type. */
++  cc_luma_fixture_publish_string (self->model, "wall", wall);
+ 
+   if (self->policy)
+     cc_luma_fixture_publish_string (self->model, "mode", luma_surface_policy_get_requested (self->policy));
++  if (redraw && !wall) cc_luma_fixture_changed (self->model);
+   return G_SOURCE_REMOVE;
+ }
+ 
+@@ -225,6 +236,7 @@ appearance_stop (gpointer state)
+   g_ptr_array_unref (self->items);
+   g_object_unref (self->cancel);
+   g_object_unref (self->model);
++  g_free (self->current);
+   g_free (self);
+ }
+ 
+diff --git a/shell/cc-luma-view-appearance.c b/shell/cc-luma-view-appearance.c
+index 3fccd18..56d0471 100644
+--- a/shell/cc-luma-view-appearance.c
++++ b/shell/cc-luma-view-appearance.c
+@@ -86,12 +86,12 @@ static void backdrop_measure (GtkWidget *widget, GtkOrientation orientation, int
+ {
+   *minimum = *natural = 0;
+ }
+-static GtkWidget *backdrop (View *v, const char *asset, int width, int height)
++static GtkWidget *backdrop (View *v, int width, int height)
+ {
+   GtkWidget *box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 0);
+   gtk_widget_set_layout_manager (box, gtk_custom_layout_new (NULL, backdrop_measure, tile_allocate));
+   gtk_widget_set_overflow (box, GTK_OVERFLOW_HIDDEN);
+-  gtk_box_append (GTK_BOX (box), cc_luma_view_image (v, asset, width, height));
++  gtk_box_append (GTK_BOX (box), cc_luma_view_wallpaper (v, width, height));
+   return box;
+ }
+ 
+@@ -119,7 +119,7 @@ static GtkWidget *mini_frame (View *v, const char *mode, gboolean fluid)
+   gtk_widget_set_overflow (mini, GTK_OVERFLOW_HIDDEN);
+   if (!fluid) gtk_widget_set_size_request (mini, 210, 128);
+   gtk_widget_set_halign (mini, fluid ? GTK_ALIGN_FILL : GTK_ALIGN_CENTER);
+-  gtk_overlay_set_child (GTK_OVERLAY (mini), backdrop (v, cc_luma_view_text (v, "wall"), 420, 256));
++  gtk_overlay_set_child (GTK_OVERLAY (mini), backdrop (v, 420, 256));
+ 
+   GtkWidget *window = gtk_overlay_new ();
+   GtkWidget *parts = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 5);
+@@ -388,8 +388,10 @@ void cc_luma_view_appearance_render (View *v)
+     { JsonArray *p = json_array_get_array_element (list, i); if (json_array_get_int_element (p, 0) == json_node_get_int (cc_luma_fixture_get (v->model, "acc"))) accent = json_array_get_string_element (p, 1); }
+   for (guint i = 0; i < json_array_get_length (walls); i++)
+     { JsonArray *p = json_array_get_array_element (walls, i); if (g_str_equal (json_array_get_string_element (p, 0), cc_luma_view_text (v, "wall"))) wall = json_array_get_string_element (p, 1); }
+-  g_autofree char *meta = luma_ui_tv_posture () ? g_strdup_printf ("%s accent · %s", accent, wall) :
+-    g_strdup_printf ("%s · %s accent · %s", adw_style_manager_get_dark (adw_style_manager_get_default ()) ? "Dark" : "Light", accent, wall);
++  /* Live, a picture that is none of the listed wallpapers has no name to show. */
++  g_autofree char *named = *wall ? g_strconcat (" · ", wall, NULL) : g_strdup ("");
++  g_autofree char *meta = luma_ui_tv_posture () ? g_strdup_printf ("%s accent%s", accent, named) :
++    g_strdup_printf ("%s · %s accent%s", adw_style_manager_get_dark (adw_style_manager_get_default ()) ? "Dark" : "Light", accent, named);
+   cf_header (v, "Appearance", meta, NULL);
+   /* In TV posture the picture is always dark (the TV's own materials): Light and Dark would change
+    * nothing on the screen, so the choice is the desktop's alone (the mockup's page has none). */
+diff --git a/shell/cc-luma-view-discovery.c b/shell/cc-luma-view-discovery.c
+index 4b57cc8..759151c 100644
+--- a/shell/cc-luma-view-discovery.c
++++ b/shell/cc-luma-view-discovery.c
+@@ -152,7 +152,8 @@ static GtkWidget *notification_preview (View *v)
+   if (dnd) gtk_widget_add_css_class (desk, "dnd");
+   gtk_widget_set_overflow (desk, GTK_OVERFLOW_HIDDEN);
+   const char *wall = cc_luma_view_text (v, "wall");
+-  g_autofree char *wall_path = cc_luma_fixture_is_live (v->model) && *wall ? cc_luma_fixture_asset_path (v->model, wall, NULL) : NULL;
++  if (cc_luma_fixture_is_live (v->model) && !*wall) wall = CC_LUMA_CURRENT_WALLPAPER;
++  g_autofree char *wall_path = cc_luma_fixture_is_live (v->model) ? cc_luma_fixture_asset_path (v->model, wall, NULL) : NULL;
+   gtk_overlay_set_child (GTK_OVERLAY (desk), sized (wall_path ? live_wallpaper (wall_path, 1040, 300)
+                                                               : known_image (v, wall, 1040, 300), -1, -1, FALSE));
+   GtkWidget *lip = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 5);
+diff --git a/shell/cc-luma-view-image.c b/shell/cc-luma-view-image.c
+index bb563c6..032a86b 100644
+--- a/shell/cc-luma-view-image.c
++++ b/shell/cc-luma-view-image.c
+@@ -172,6 +172,16 @@ static void image_decoded (GdkPixbuf *image, const GError *error, gpointer data)
+   if (picture && v->generation == job->generation)
+     gtk_picture_set_paintable (GTK_PICTURE (picture), paintable);
+ }
++/* The desktop's picture. Live, a picture that is none of the listed wallpapers is drawn from the
++ * file the background settings name, and a picture with no file is left blank, not reported. */
++GtkWidget *cc_luma_view_wallpaper (View *v, int width, int height)
++{
++  const char *wall = cc_luma_view_text (v, "wall");
++  if (!cc_luma_fixture_is_live (v->model)) return cc_luma_view_image (v, wall, width, height);
++  const char *asset = *wall ? wall : CC_LUMA_CURRENT_WALLPAPER;
++  g_autofree char *path = cc_luma_fixture_asset_path (v->model, asset, NULL);
++  return path ? cc_luma_view_image (v, asset, width, height) : gtk_picture_new ();
++}
+ GtkWidget *cc_luma_view_image (View *v, const char *asset, int width, int height)
+ {
+   GtkWidget *picture = gtk_picture_new ();
+diff --git a/shell/cc-luma-view-private.h b/shell/cc-luma-view-private.h
+index 00bbaeb..363c724 100644
+--- a/shell/cc-luma-view-private.h
++++ b/shell/cc-luma-view-private.h
+@@ -125,6 +125,7 @@ void cc_luma_view_bluetooth_stop (View *v);
+ void cc_luma_view_bluetooth_render (View *v);
+ 
+ GtkWidget *cc_luma_view_image (View *v, const char *asset, int width, int height);
++GtkWidget *cc_luma_view_wallpaper (View *v, int width, int height);
+ typedef void (*CcLumaDecoded) (GdkPixbuf *image, const GError *error, gpointer data);
+ void cc_luma_decode_image (const char *path, int width, int height, CcLumaDecoded done,
+                            gpointer data, GDestroyNotify destroy);
+diff --git a/shell/cc-luma-view-shelf.c b/shell/cc-luma-view-shelf.c
+index 8a1949e..ac34d31 100644
+--- a/shell/cc-luma-view-shelf.c
++++ b/shell/cc-luma-view-shelf.c
+@@ -230,7 +230,7 @@ static GtkWidget *desk_preview (View *v)
+   GtkWidget *desk = gtk_overlay_new ();
+   gtk_widget_add_css_class (desk, "cf-desk");
+   gtk_widget_set_overflow (desk, GTK_OVERFLOW_HIDDEN);
+-  gtk_overlay_set_child (GTK_OVERLAY (desk), sized (known_image (v, cc_luma_view_text (v, "wall"), 1040, 400), -1, -1, FALSE));
++  gtk_overlay_set_child (GTK_OVERLAY (desk), sized (cc_luma_view_wallpaper (v, 1040, 400), -1, -1, FALSE));
+   if (g_str_equal (preset, "free"))
+     {
+       g_autofree char *c = g_strconcat (cls, " free", NULL);
+diff --git a/shell/cc-luma-view-windows.c b/shell/cc-luma-view-windows.c
+index 2b2439a..b0bbe96 100644
+--- a/shell/cc-luma-view-windows.c
++++ b/shell/cc-luma-view-windows.c
+@@ -156,7 +156,7 @@ static GtkWidget *tiles (View *v)
+   GtkWidget *overlay = gtk_overlay_new ();
+   gtk_widget_add_css_class (overlay, "cf-tiles");
+   gtk_widget_set_overflow (overlay, GTK_OVERFLOW_HIDDEN);
+-  gtk_overlay_set_child (GTK_OVERLAY (overlay), sized (known_image (v, cc_luma_view_text (v, "wall"), 720, 352), -1, -1));
++  gtk_overlay_set_child (GTK_OVERLAY (overlay), sized (cc_luma_view_wallpaper (v, 720, 352), -1, -1));
+   GtkWidget *fixed = gtk_fixed_new ();
+   const char *apps[] = { "write", "viola", "messages" };
+   /* The first window is frontmost in both tiled and overlapping modes. */
+diff --git a/shell/test-luma-view.c b/shell/test-luma-view.c
+index b444cf3..7bbf510 100644
+--- a/shell/test-luma-view.c
++++ b/shell/test-luma-view.c
+@@ -9,6 +9,7 @@
+ #include "cc-luma-discovery.h"
+ #include "cc-luma-search-locations.h"
+ #include "cc-luma-device-options.h"
++#include "cc-luma-desktop.h"
+ 
+ static GtkWidget *find_name (GtkWidget *root, const char *name)
+ {
+@@ -2358,6 +2359,148 @@ static gboolean rejected_write (CcLumaFixture *model, const char *key, JsonNode
+   g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "The setting is locked by policy.");
+   return FALSE;
+ }
++/* Live Appearance with a picture that is none of the listed wallpapers (Connect Sync's file, the
++ * handheld default): the page draws that picture, names no tile, and a pick still writes. */
++static void live_unlisted_wallpaper (void)
++{
++  g_autoptr (JsonParser) parser = json_parser_new ();
++  g_assert_true (json_parser_load_from_file (parser, g_getenv ("LUMA_SETTINGS_TEST_FIXTURE"), NULL));
++  g_autoptr (CcLumaFixture) model = cc_luma_fixture_new_live (json_parser_get_root (parser));
++  TextWrites w = { 0 };
++  RetainedFailure r = { 0 };
++  cc_luma_fixture_set_writer (model, text_writer, &w);
++  cc_luma_fixture_set_page_ready_func (model, always_ready, NULL);
++  cc_luma_fixture_own_key (model, "wall");
++  cc_luma_fixture_verify_key (model, "wall");
++  g_autofree char *dir = g_dir_make_tmp ("luma-wall-XXXXXX", NULL);
++  g_autoptr (GdkPixbuf) pixels = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, 16, 10);
++  gdk_pixbuf_fill (pixels, 0x2050a0ff);
++  const char *ids[] = { "prism", "meadow", "synced" };
++  g_autoptr (JsonArray) walls = json_array_new ();
++  for (guint i = 0; i < G_N_ELEMENTS (ids); i++)
++    {
++      g_autofree char *file = g_strconcat (ids[i], ".png", NULL);
++      g_autofree char *path = g_build_filename (dir, file, NULL);
++      g_assert_true (gdk_pixbuf_save (pixels, path, "png", NULL, NULL));
++      if (i == 2) { cc_luma_fixture_publish_asset (model, CC_LUMA_CURRENT_WALLPAPER, path); continue; }
++      cc_luma_fixture_publish_asset (model, ids[i], path);
++      JsonArray *pair = json_array_new ();
++      json_array_add_string_element (pair, ids[i]);
++      json_array_add_string_element (pair, i == 0 ? "Prism" : "Meadow");
++      json_array_add_array_element (walls, pair);
++    }
++  g_autoptr (JsonNode) list = json_node_init_array (json_node_alloc (), walls);
++  cc_luma_fixture_publish_data (model, "CFWALL", list);
++  g_autoptr (JsonNode) none = json_node_init_string (json_node_alloc (), "");
++  cc_luma_fixture_publish (model, "wall", none);
++  g_assert_true (cc_luma_appearance_validate (model));
++  g_autoptr (GError) error = NULL;
++  GtkWidget *view = cc_luma_view_new (model, "appearance", &error);
++  g_assert_no_error (error);
++  g_object_ref_sink (view);
++  cc_luma_view_set_error_handler (view, retained_error, &r);
++  wait_ms (100);
++  g_assert_nonnull (find_name (view, "cf-wall-meadow"));
++  g_assert_false (gtk_widget_has_css_class (find_name (view, "cf-wall-prism"), "on"));
++  g_signal_emit_by_name (find_name (view, "cf-wall-meadow"), "clicked"); drain ();
++  g_assert_cmpuint (w.writes, ==, 1);
++  g_assert_cmpstr (w.last, ==, "meadow");
++  g_assert_true (gtk_widget_has_css_class (find_name (view, "cf-wall-meadow"), "on"));
++  /* The pick is replaced by another unlisted picture: still no error, and the next pick writes. */
++  cc_luma_fixture_publish (model, "wall", none); wait_ms (50);
++  g_signal_emit_by_name (find_name (view, "cf-wall-prism"), "clicked"); drain ();
++  g_assert_cmpuint (w.writes, ==, 2);
++  g_assert_cmpuint (r.errors, ==, 0);
++  g_assert_null (cc_luma_view_get_error (view));
++  g_object_unref (view); drain ();
++  g_free (w.last);
++  for (guint i = 0; i < G_N_ELEMENTS (ids); i++)
++    { g_autofree char *file = g_strconcat (ids[i], ".png", NULL); g_autofree char *path = g_build_filename (dir, file, NULL); g_remove (path); }
++  g_rmdir (dir);
++}
++/* The phone and tablet default picture (config/mobile/luma-shell-handheld.dconf): picture-uri names
++ * luma-prism.png, which GNOME's background list (prism, meadow, ember) does not hold. At phone and
++ * tablet posture Appearance opens on it without an error, draws that file, names no tile, and a pick
++ * writes. */
++static void live_handheld_wallpaper (void)
++{
++  load_settings_style ();
++  for (guint posture = 0; posture < 2; posture++)
++    {
++      if (posture == 0) g_setenv ("LUMA_FORM_FACTOR", "phone", TRUE);
++      else { g_unsetenv ("LUMA_FORM_FACTOR"); g_setenv ("LUMA_DEVICE_CLASS", "tablet", TRUE); }
++      g_autoptr (JsonParser) parser = json_parser_new ();
++      g_assert_true (json_parser_load_from_file (parser, g_getenv ("LUMA_SETTINGS_TEST_FIXTURE"), NULL));
++      g_autoptr (CcLumaFixture) model = cc_luma_fixture_new_live (json_parser_get_root (parser));
++      TextWrites w = { 0 };
++      RetainedFailure r = { 0 };
++      cc_luma_fixture_set_writer (model, text_writer, &w);
++      cc_luma_fixture_set_page_ready_func (model, always_ready, NULL);
++      cc_luma_fixture_own_key (model, "wall");
++      cc_luma_fixture_verify_key (model, "wall");
++      g_autofree char *dir = g_dir_make_tmp ("luma-wall-XXXXXX", NULL);
++      g_autoptr (GdkPixbuf) pixels = gdk_pixbuf_new (GDK_COLORSPACE_RGB, FALSE, 8, 16, 10);
++      gdk_pixbuf_fill (pixels, 0x2050a0ff);
++      const char *ids[] = { "prism", "meadow", "ember", "luma-prism" };
++      const char *names[] = { "Prism", "Meadow", "Ember" };
++      g_autoptr (JsonArray) walls = json_array_new ();
++      for (guint i = 0; i < G_N_ELEMENTS (ids); i++)
++        {
++          g_autofree char *file = g_strconcat (ids[i], ".png", NULL);
++          g_autofree char *path = g_build_filename (dir, file, NULL);
++          g_assert_true (gdk_pixbuf_save (pixels, path, "png", NULL, NULL));
++          if (i == 3) { cc_luma_fixture_publish_asset (model, CC_LUMA_CURRENT_WALLPAPER, path); continue; }
++          cc_luma_fixture_publish_asset (model, ids[i], path);
++          JsonArray *pair = json_array_new ();
++          json_array_add_string_element (pair, ids[i]);
++          json_array_add_string_element (pair, names[i]);
++          json_array_add_array_element (walls, pair);
++        }
++      g_autoptr (JsonNode) list = json_node_init_array (json_node_alloc (), walls);
++      cc_luma_fixture_publish_data (model, "CFWALL", list);
++      g_autoptr (JsonNode) none = json_node_init_string (json_node_alloc (), "");
++      cc_luma_fixture_publish (model, "wall", none);
++      g_assert_true (cc_luma_appearance_validate (model));
++      g_autofree char *drawn = cc_luma_fixture_asset_path (model, CC_LUMA_CURRENT_WALLPAPER, NULL);
++      g_assert_true (g_str_has_suffix (drawn, "/luma-prism.png"));
++      g_autoptr (GError) error = NULL;
++      GtkWidget *view = cc_luma_view_new (model, "appearance", &error);
++      g_assert_no_error (error);
++      cc_luma_view_set_error_handler (view, retained_error, &r);
++      GtkWidget *window;
++      if (posture == 0) window = phone_window (view);
++      else
++        {
++          window = gtk_window_new ();
++          gtk_window_set_default_size (GTK_WINDOW (window), 1024, 760);
++          gtk_window_set_child (GTK_WINDOW (window), view);
++          /* As phone_window: the first frame is drawn before the window's size applies. */
++          GLogLevelFlags fatal = g_log_set_always_fatal (G_LOG_FATAL_MASK);
++          gtk_window_present (GTK_WINDOW (window)); wait_ms (300);
++          g_log_set_always_fatal (fatal);
++          gtk_widget_queue_resize (view); wait_ms (50);
++        }
++      for (guint i = 0; i < 3; i++)
++        {
++          g_autofree char *tile = g_strconcat ("cf-wall-", ids[i], NULL);
++          g_assert_nonnull (find_name (view, tile));
++          g_assert_false (gtk_widget_has_css_class (find_name (view, tile), "on"));
++        }
++      g_assert_null (cc_luma_view_get_error (view));
++      g_signal_emit_by_name (find_name (view, "cf-wall-ember"), "clicked"); drain ();
++      g_assert_cmpuint (w.writes, ==, 1);
++      g_assert_cmpstr (w.last, ==, "ember");
++      g_assert_cmpuint (r.errors, ==, 0);
++      g_assert_null (cc_luma_view_get_error (view));
++      gtk_window_destroy (GTK_WINDOW (window)); drain ();
++      g_free (w.last);
++      for (guint i = 0; i < G_N_ELEMENTS (ids); i++)
++        { g_autofree char *file = g_strconcat (ids[i], ".png", NULL); g_autofree char *path = g_build_filename (dir, file, NULL); g_remove (path); }
++      g_rmdir (dir);
++    }
++  g_unsetenv ("LUMA_FORM_FACTOR");
++  g_unsetenv ("LUMA_DEVICE_CLASS");
++}
+ static void live_failure_keeps_pane (void)
+ {
+   g_autoptr (JsonParser) parser = json_parser_new ();
+@@ -2411,6 +2554,8 @@ int main (int argc, char **argv)
+   g_test_add_func ("/settings/view/radio-bindings", radio_bindings);
+   g_test_add_func ("/settings/view/live-text-commit", live_text_commit);
+   g_test_add_func ("/settings/view/live-failure-keeps-pane", live_failure_keeps_pane);
++  g_test_add_func ("/settings/view/live-unlisted-wallpaper", live_unlisted_wallpaper);
++  g_test_add_func ("/settings/view/live-handheld-wallpaper", live_handheld_wallpaper);
+   g_test_add_func ("/settings/view/adaptive-padding", adaptive_padding);
+   g_test_add_func ("/settings/view/device-options", device_options_view);
+   g_test_add_func ("/settings/view/keyboard", keyboard_view);
