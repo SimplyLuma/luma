@@ -94,16 +94,42 @@ read by an attacker while powered off when the disk is not encrypted (see H-3).
 - **P-5.** The password check uses its own PAM stack, not `password-auth`, so Hop failures never lock
   the person out at their own keyboard and Hop lockout is controlled by `luma-hop-auth` (L-1).
 
-### Approval when someone is at the target
+### Unattended access to your own devices
 
-- **A-1.** If the target's graphical session is unlocked and active (logind `LockedHint` false and
-  `IdleHint` false), the target also asks: a shell system dialog "<device> wants to Hop in" with Allow
-  and Deny, default Deny after 30 s. Password first, then approval; approval never replaces the
-  password.
+- **A-1.** The account's own devices come in on the password alone. A viewer whose key is in the
+  account's member bundle (I-1, delivered by Connect Sync) and that gives the right password (P-1) gets
+  its session at once: nobody at the target is asked, whether the target is unlocked and in use,
+  idle, locked (S-1) or signed out (S-2). The target always shows the session while it runs (V-1 to
+  V-3) and the person at it can end it with one Stop.
+  - *Decision (owner, 2026-11-30): "The point is that I want to remotely access my machines."* The
+    earlier rule (H4 finding A-1: "<device> wants to Hop in" with Allow and Deny after the password,
+    default Deny after 30 s) made Hop unusable for its purpose: reaching your own machine when nobody
+    is at it, or when the person at it is you. What protects the target instead is the combination,
+    every part of which stays a ship gate: (1) a device key from the account's member bundle, so only a
+    device the account's own devices admitted can open a tunnel at all (I-1 to I-3, revocation ends
+    it); (2) the target account's password on every connection, checked only by `luma-hop-auth` with
+    lockout and pause (P-1 to P-5, L-1); (3) a visible indicator and resident notification on the
+    target for the whole session, derived from Mutter, on the desktop, lock and login screens (V-1 to
+    V-3); (4) a one-tap Stop on the target that works even if the Hop host hangs (V-2) and that a Hop
+    session can't press for itself (A-2); (5) Hop off until turned on with the administrator's password
+    (O-1, O-2); (6) the audit trail on both sides (U-1, U-2).
+  - *Residual risk, accepted:* a thief with an unrevoked device of the account **and** the target
+    password can view the target without anyone at it agreeing. They are seen if someone is at it, and
+    stopped with one tap. Revoke a lost device first (see "A stolen device").
+  - *Owner's choice:* Settings › Sync › Hop has "Ask before letting my devices in", off by default.
+    On, an unlocked and active target (logind `LockedHint` false, `IdleHint` false) also asks "<device>
+    wants to Hop in" with Allow and Deny, default Deny after 30 s, after the password. Turning it on
+    needs no administrator password; turning it off does (`org.projectluma.hop.enable`), like turning
+    Hop on. It is stored by `luma-hop-auth` (`ask_own_devices` in `config.json`), not in a user setting.
+  - *Anything that is not a verified member* still asks the person at an unlocked, active target, after
+    the password. Today the only such path is the development `peers.json` list (a key the host was
+    given by hand, not from the bundle); the host tells `luma-hop-auth` `peer=listed` and it answers
+    `approval=ask`. A request without `peer=` counts as `listed`, and a host that gets no `approval=`
+    answer asks whenever someone is at the target, so a mismatch between versions fails toward asking.
 - **A-2.** Approval and Stop controls ignore input from remote-desktop virtual devices, so a Hop
   session can never approve another. v1 allows one Hop session per target at a time.
-- **A-3.** At most 3 approval requests per viewer device in 10 minutes; further requests are refused
-  without a prompt.
+- **A-3.** When approval is asked, at most 3 approval requests per viewer device in 10 minutes;
+  further requests are refused without a prompt. Connections that are not asked about do not count.
 
 ### Lockout and rate limits
 
@@ -181,7 +207,8 @@ read by an attacker while powered off when the disk is not encrypted (see H-3).
 ### Audit on both sides
 
 - **U-1.** The target logs every connection attempt, refusal (with reason), password result, lockout,
-  pause, approval asked/granted/denied, unlock, sign-in, session start and stop (with who stopped it)
+  pause, approval asked/granted/denied (and, on `auth-ok`, whether approval was asked and why:
+  `peer=member|listed approval=ask|none`), unlock, sign-in, session start and stop (with who stopped it)
   to the journal (`SYSLOG_IDENTIFIER=luma-hop-audit`) and to `/var/log/luma-hop/audit.jsonl` (root,
   `0600`, 90 days). Fields: time, event, peer device ID and name, route, result. Never a password,
   its length or a hash of it.
@@ -197,7 +224,8 @@ read by an attacker while powered off when the disk is not encrypted (see H-3).
    and relay refuse it at once. Targets refuse it on their next bundle refresh (at most 10 minutes
    online, I-3) and end any session it holds.
 3. Until then the thief still needs the target password for each new connection, against the lockout
-   in L-1, and an unlocked target asks the person at it (A-1).
+   in L-1. With it they get in unattended (A-1), shown by the indicator and stopped by Stop on the
+   target; a target with "Ask before letting my devices in" on also asks the person at it.
 4. If a target was the stolen one, revoking it ends its Hop host certificate (H-3).
 
 ## Attack checklist (run before ship, in a VM)
@@ -212,7 +240,9 @@ read by an attacker while powered off when the disk is not encrypted (see H-3).
 | T6 | Wrong passwords at speed from one device, then from several | Lockout at 5, pause at 20, persists across reboot, console unaffected |
 | T7 | Grep journal, audit log, core dumps and `/proc/*/environ` for a canary password | Absent |
 | T8 | Start a Mutter remote-desktop session without the indicator; kill the Hop host mid-session | Indicator shown; Stop ends it |
-| T9 | Approve a second connection's prompt from inside the first session | Not possible |
+| T9 | Approve a second connection's prompt from inside the first session (a non-member peer, or "Ask" on) | Not possible |
+| T13 | Own device, right password, someone at the target / idle / locked / signed out | Session starts with no prompt; indicator, notification and Stop shown; Stop ends it and relocks |
+| T14 | Non-member (`peers.json`) peer, right password, someone at the target; same with "Ask" on for a member | Approval asked; Deny or 30 s ends it without RDP |
 | T10 | Hidden-from-capture window during a Hop session (monitor and virtual monitor) | Absent from the stream |
 | T11 | Hop into a locked and a signed-out target; end the session | Unlocked/signed in by the right password only; locked again at the end |
 | T12 | Viewer names a username, root, or a system account | Ignored / refused |

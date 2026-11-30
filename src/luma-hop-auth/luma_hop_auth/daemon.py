@@ -33,6 +33,9 @@ IDLE_EXIT = 600
 
 ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 ROUTES = ("local", "direct", "relayed")
+# How the host knows the viewer: "member" = its key is in the account's member bundle (Connect Sync, I-1);
+# "listed" = only in the host's hand-written peers.json (development). Missing means "listed".
+PEERS = ("member", "listed")
 HOST_EVENTS = ("tunnel-open", "tunnel-refused", "tunnel-closed", "approval-asked", "approval-granted",
                "approval-denied", "session-start", "session-stop", "route-change")
 
@@ -49,7 +52,9 @@ INTROSPECTION = """
     <property name="Enabled" type="b" access="read"/>
     <property name="Paused" type="b" access="read"/>
     <property name="Owner" type="s" access="read"/>
+    <method name="SetAskOwnDevices"><arg type="b" name="ask" direction="in"/></method>
     <property name="Sessions" type="a(sssx)" access="read"/>
+    <property name="AskOwnDevices" type="b" access="read"/>
     <signal name="SignedIn"><arg type="s" name="device_name"/><arg type="s" name="action"/></signal>
     <signal name="StopRequested"><arg type="s" name="connection"/></signal>
   </interface>
@@ -157,8 +162,8 @@ class Daemon:
 
     def verify(self, header: dict[str, str], secret: memoryview, pid: int | None = None) -> bytes:
         device, connection = header.get("device", ""), header.get("connection", "")
-        route = header.get("route", "")
-        if not ID_RE.match(device) or not ID_RE.match(connection) or route not in ROUTES:
+        route, peer = header.get("route", ""), header.get("peer", "listed")
+        if not ID_RE.match(device) or not ID_RE.match(connection) or route not in ROUTES or peer not in PEERS:
             return format_reply(result="error", detail="bad request")
         name = clean_name(header.get("name", ""))
         ids = {"device": device, "name": name, "route": route, "connection": connection}
@@ -186,13 +191,16 @@ class Daemon:
             return format_reply(result=verdict, retry_after=retry)
 
         self.state.record_success(device)
-        presence, action = "unattended", "none"
+        presence, action, approval = "unattended", "none", "none"
         if before == "attended":
-            if not self.state.allow_approval(device, now):
-                self._save_state()
-                self.audit.write("approval-refused", result="limit", **ids)
-                return format_reply(result="approval-limit")
             presence = "attended"
+            # A-1: the account's own devices come in on the password alone, unless the owner asked to be asked.
+            if peer != "member" or self.config.get("ask_own_devices"):
+                if not self.state.allow_approval(device, now):
+                    self._save_state()
+                    self.audit.write("approval-refused", result="limit", **ids)
+                    return format_reply(result="approval-limit")
+                approval = "ask"
         elif before == "locked":
             if not self.target.unlock(uid):
                 self._save_state()
@@ -209,17 +217,18 @@ class Daemon:
                 return format_reply(result="error", detail="sign-in failed")
             action = "signed-in"
         self._save_state()
-        self.connections[connection] = {"device": device, "name": name, "route": route,
+        self.connections[connection] = {"device": device, "name": name, "route": route, "peer": peer,
                                         "started": int(now * 1_000_000), "action": action}
         self._mark_active()
         if pid is not None and not self._watch_host(connection, pid):
             self.end(connection, "host gone")
             return format_reply(result="error", detail="host gone")
-        self.audit.write("auth-ok", result=action if action != "none" else presence, **ids)
+        self.audit.write("auth-ok", result=action if action != "none" else presence,
+                         detail=f"peer={peer} approval={approval}", **ids)
         if action != "none":
             self._signed_in(name, action, now)
         self._emit_properties()
-        return format_reply(result="ok", action=action, presence=presence)
+        return format_reply(result="ok", action=action, presence=presence, approval=approval)
 
     def end(self, connection: str, by: str) -> bytes:
         entry = self.connections.pop(connection, None)
@@ -367,7 +376,8 @@ class Daemon:
         changed = {"Enabled": GLib.Variant("b", bool(self.config.get("enabled"))),
                    "Paused": GLib.Variant("b", self.state.paused),
                    "Owner": GLib.Variant("s", str(self.config.get("owner") or "")),
-                   "Sessions": self._sessions_variant()}
+                   "Sessions": self._sessions_variant(),
+                   "AskOwnDevices": GLib.Variant("b", bool(self.config.get("ask_own_devices")))}
         args = GLib.Variant("(sa{sv}as)", (BUS_NAME, changed, []))
         GLib.idle_add(lambda: self.bus.emit_signal(None, OBJECT_PATH, "org.freedesktop.DBus.Properties",
                                                    "PropertiesChanged", args) and False)
@@ -386,6 +396,8 @@ class Daemon:
                 return GLib.Variant("s", str(self.config.get("owner") or ""))
             if name == "Sessions":
                 return self._sessions_variant()
+            if name == "AskOwnDevices":
+                return GLib.Variant("b", bool(self.config.get("ask_own_devices")))
         return None
 
     def _authorize(self, sender: str, action: str, then):
@@ -451,6 +463,19 @@ class Daemon:
                 self._emit("StopRequested", GLib.Variant("(s)", (connection,)))
                 invocation.return_value(None)
             self._authorize(sender, "org.projectluma.hop.disable", then)
+        elif method == "SetAskOwnDevices":
+            ask = params.unpack()[0]
+
+            # Asking is stricter (no admin, like turning Hop off); not asking lets devices in unattended (admin).
+            def then(allowed):
+                if not allowed:
+                    return denied()
+                try:
+                    self.set_ask_own_devices(ask)
+                except OSError as error:
+                    return invocation.return_dbus_error("org.projectluma.HopAuth1.Error.Failed", str(error))
+                invocation.return_value(None)
+            self._authorize(sender, "org.projectluma.hop.disable" if ask else "org.projectluma.hop.enable", then)
         elif method == "History":
             limit = params.unpack()[0]
 
@@ -470,7 +495,8 @@ class Daemon:
                 entry = pwd.getpwuid(uid)
                 if uid < 1000 or uid == 65534:
                     raise ValueError("Hop is turned on from a person's account")
-                self.config = {"enabled": True, "owner": entry.pw_name, "owner_uid": uid}
+                self.config = {"enabled": True, "owner": entry.pw_name, "owner_uid": uid,
+                               "ask_own_devices": bool(self.config.get("ask_own_devices"))}
             else:
                 self.config = dict(self.config, enabled=False)
                 for connection in list(self.connections):
@@ -479,6 +505,13 @@ class Daemon:
             self._store("config.json", json.dumps(self.config, sort_keys=True))
             self.audit.write("enabled" if enabled else "disabled", name=self.config.get("owner", ""))
         self.target.set_units(enabled, HOST_UNITS)
+        self._emit_properties()
+
+    def set_ask_own_devices(self, ask: bool):
+        with self.lock:
+            self.config = dict(self.config, ask_own_devices=bool(ask))
+            self._store("config.json", json.dumps(self.config, sort_keys=True))
+            self.audit.write("ask-own-devices", result="on" if ask else "off")
         self._emit_properties()
 
     def _on_bus(self, bus, _name):

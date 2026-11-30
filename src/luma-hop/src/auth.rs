@@ -66,11 +66,13 @@ pub async fn request(header: &[(&str, &str)], secret: Option<String>) -> io::Res
     tokio::task::spawn_blocking(move || exchange(&mut packet)).await.map_err(io::Error::other)?
 }
 
-pub struct Ids<'a> { pub device: &'a str, pub name: &'a str, pub connection: &'a str, pub route: &'a str }
+/// `peer`: `member` when the viewer's key came from the account's member bundle (Connect Sync), else `listed`.
+pub struct Ids<'a> { pub device: &'a str, pub name: &'a str, pub connection: &'a str, pub route: &'a str, pub peer: &'a str }
 
 /// `op=verify`: the password of the account that turned Hop on.
 pub async fn verify(ids: &Ids<'_>, password: String) -> io::Result<Reply> {
-    request(&[("op", "verify"), ("device", ids.device), ("name", ids.name), ("connection", ids.connection), ("route", ids.route)],
+    request(&[("op", "verify"), ("device", ids.device), ("name", ids.name), ("connection", ids.connection), ("route", ids.route),
+              ("peer", ids.peer)],
             Some(password)).await
 }
 
@@ -138,12 +140,12 @@ mod tests {
             got
         });
         std::env::set_var("LUMA_HOP_AUTH_SOCKET", &path);
-        let ids = Ids { device: "abc", name: "Dell\nop=end", connection: "c1", route: "local" };
+        let ids = Ids { device: "abc", name: "Dell\nop=end", connection: "c1", route: "local", peer: "member" };
         let r = verify(&ids, "pw".into()).await.unwrap();
         assert_eq!(r.get("result").map(String::as_str), Some("ok"));
         assert_eq!(r.get("presence").map(String::as_str), Some("attended"));
         let got = t.join().unwrap();
-        assert_eq!(got, b"op=verify\ndevice=abc\nname=Dellop=end\nconnection=c1\nroute=local\n\npw");
+        assert_eq!(got, b"op=verify\ndevice=abc\nname=Dellop=end\nconnection=c1\nroute=local\npeer=member\n\npw");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

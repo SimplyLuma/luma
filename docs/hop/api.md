@@ -52,7 +52,7 @@ may appear; readers ignore them.
 | `SessionChanged(a{sv} session)` | A session started or changed state, route or rtt (rtt changes at most once a second). |
 | `SessionEnded(s id, s reason)` | `stopped` (Stop on either side), `closed`, `auth-failed`, `denied`, `locked-out`, `paused` (the target paused Hop after too many failures), `off` (Hop is off on the target), `busy` (the target already has a Hop session), `error`. |
 | `PeersChanged()` | The result of `Peers()` changed. |
-| `ApprovalRequested(s request, a{sv} who)` | Someone is at this device and another of the account's devices wants in: `device`, `name`. The shell shows "<name> wants to Hop in" with Allow and Deny and calls `Approve`. It comes after the viewer gave the right password. Unanswered for 30 s it lapses as Deny. |
+| `ApprovalRequested(s request, a{sv} who)` | Someone is at this device and a device that must be approved wants in (a peer that is not a verified account member, or any device when the owner turned on "Ask before letting my devices in"; security.md A-1): `device`, `name`. The account's own devices are not asked about. The shell shows "<name> wants to Hop in" with Allow and Deny and calls `Approve`. It comes after the viewer gave the right password. Unanswered for 30 s it lapses as Deny. |
 | `ApprovalWithdrawn(s request)` | The request lapsed or the viewer gave up: close the card. |
 
 Not offered, by design: approval instead of the password (`AskApproval`;
@@ -75,15 +75,28 @@ The host never checks a password itself. For each connection it sends the
 password to luma-hop-auth over `/run/luma-hop/auth.sock` (SOCK_SEQPACKET, one
 request per connection; docs/hop/security.md P-3):
 
-- `op=verify` with `device`, `name`, `connection`, `route` and the password
-  after a blank line. Reply `result=ok|wrong|locked-out|paused|off|approval-limit|error`,
-  plus `presence=attended|unattended` and `action=unlocked|signed-in|none` on ok.
-- `presence=attended`: the host asks for approval as well (A-1), default Deny
-  after 30 s. The password is always asked first.
+- `op=verify` with `device`, `name`, `connection`, `route`, `peer` and the
+  password after a blank line. `peer=member` when the viewer's key came from the
+  account's member bundle (Connect Sync `HopPeers`), `peer=listed` when it came
+  from the development `peers.json` (missing = `listed`). Reply
+  `result=ok|wrong|locked-out|paused|off|approval-limit|error`, plus
+  `presence=attended|unattended`, `action=unlocked|signed-in|none` and
+  `approval=ask|none` on ok.
+- `approval=ask`: the host asks the person at the target as well (A-1), default
+  Deny after 30 s. luma-hop-auth answers `ask` only for an attended target and a
+  `listed` peer, or any peer when the owner turned on "Ask before letting my
+  devices in" (`HopAuth1.AskOwnDevices`). A reply without `approval` (older
+  luma-hop-auth) means ask whenever `presence` is not `unattended`. The password
+  is always asked first.
 - `op=end` with `connection` when a verified connection ends (relock, S-3).
 - `op=audit` with `event` (`tunnel-open`, `tunnel-refused`, `tunnel-closed`,
   `approval-asked`, `approval-granted`, `approval-denied`, `session-start`,
   `session-stop`).
+
+`org.projectluma.HopAuth1` (system bus) carries the owner's choice:
+`AskOwnDevices` (b, read) and `SetAskOwnDevices(b ask)` (polkit
+`org.projectluma.hop.disable` to turn it on, `org.projectluma.hop.enable`, admin,
+to turn it off).
 
 Lockout and pause are luma-hop-auth's (L-1); the host only closes a connection
 after three wrong passwords. No socket means every password is refused (fail closed).
