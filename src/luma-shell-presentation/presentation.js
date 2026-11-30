@@ -78,23 +78,24 @@ function button(name, onClick, styleClass = '') {
 // as its LumaUI (Lucide) glyph, following the indicator's state as it changes.
 class StatusGlyphs {
     constructor() {
-        this._icons = new Map();
-        this._containers = new Map();
+        this._actors = new Map();
     }
 
     watch(actor) {
-        if (this._containers.has(actor) || this._icons.has(actor))
+        if (this._actors.has(actor))
             return;
+        const ids = [actor.connect('destroy', () => this._actors.delete(actor))];
         if (actor instanceof St.Icon) {
             const original = actor.icon_name;
             // Battery sets a themed gicon rather than an icon name.
-            const ids = ['notify::icon-name', 'notify::gicon']
-                .map(signal => actor.connect(signal, () => this._draw(actor)));
-            this._icons.set(actor, {ids, original});
+            for (const signal of ['notify::icon-name', 'notify::gicon'])
+                ids.push(actor.connect(signal, () => this._draw(actor)));
+            this._actors.set(actor, {ids, original});
             this._draw(actor);
             return;
         }
-        this._containers.set(actor, actor.connect('child-added', (_actor, child) => this.watch(child)));
+        ids.push(actor.connect('child-added', (_actor, child) => this.watch(child)));
+        this._actors.set(actor, {ids});
         for (const child of actor.get_children())
             this.watch(child);
     }
@@ -103,20 +104,17 @@ class StatusGlyphs {
         const glyph = statusGlyph(icon.icon_name);
         if (!glyph)
             return;
-        this._icons.get(icon).original = icon.icon_name;
+        this._actors.get(icon).original = icon.icon_name;
         icon.icon_name = glyph;
     }
 
     release() {
-        for (const [icon, {ids, original}] of this._icons) {
-            ids.forEach(id => icon.disconnect(id));
-            if (original && icon.icon_name !== original)
-                icon.icon_name = original;
+        for (const [actor, {ids, original}] of this._actors) {
+            this._actors.delete(actor);
+            ids.forEach(id => actor.disconnect(id));
+            if (original && actor.icon_name !== original)
+                actor.icon_name = original;
         }
-        for (const [container, id] of this._containers)
-            container.disconnect(id);
-        this._icons.clear();
-        this._containers.clear();
     }
 }
 
@@ -670,17 +668,20 @@ export class Presentation {
     _loanStatus() {
         if (this._statusLoans?.size) return;
         this._statusLoans = new Map();
-        this._panelChildren = Main.panel._rightBox.get_children();
-        for (const actor of this._panelChildren) {
-            this._statusLoans.set(actor, {x_expand: actor.x_expand,
-                x_align: actor.x_align, clip_to_allocation: actor.clip_to_allocation});
+        const loans = this._statusLoans;
+        for (const actor of Main.panel._rightBox.get_children()) {
+            const destroyId = actor.connect('destroy', () => loans.delete(actor));
+            loans.set(actor, {destroyId, properties: {x_expand: actor.x_expand,
+                x_align: actor.x_align, clip_to_allocation: actor.clip_to_allocation}});
             // Indicators open on release here, so a drag that starts on them
             // is the status bar's pull rather than a press-time toggle.
             for (const indicator of [actor, actor.child].filter(Boolean)) {
                 const click = indicator._clickGesture;
                 if (click?.get_recognize_on_press?.()) {
                     click.set_recognize_on_press(false);
-                    (this._pressRecognizers ??= []).push(click);
+                    const presses = this._pressRecognizers ??= new Map();
+                    const destroyId = indicator.connect('destroy', () => presses.delete(indicator));
+                    presses.set(indicator, {click, destroyId});
                 }
             }
             move(actor, this._statusRight);
@@ -694,17 +695,30 @@ export class Presentation {
     }
 
     _releaseStatus() {
-        this._statusGlyphs?.release();
-        for (const click of this._pressRecognizers ?? [])
-            click.set_recognize_on_press(true);
-        this._pressRecognizers = [];
-        for (const [actor, properties] of this._statusLoans ?? []) {
-            if (actor.get_parent() === this._statusRight)
-                move(actor, Main.panel._rightBox);
-            Object.assign(actor, properties);
-            actor.set_size(-1, -1);
+        const glyphs = this._statusGlyphs;
+        const presses = this._pressRecognizers;
+        const loans = this._statusLoans;
+        this._statusGlyphs = null;
+        this._pressRecognizers = null;
+        this._statusLoans = null;
+        try {
+            glyphs?.release();
+        } finally {
+            try {
+                for (const [indicator, {click, destroyId}] of presses ?? []) {
+                    indicator.disconnect(destroyId);
+                    click.set_recognize_on_press(true);
+                }
+            } finally {
+                for (const [actor, {destroyId, properties}] of loans ?? []) {
+                    actor.disconnect(destroyId);
+                    if (actor.get_parent() === this._statusRight)
+                        move(actor, Main.panel._rightBox);
+                    Object.assign(actor, properties);
+                    actor.set_size(-1, -1);
+                }
+            }
         }
-        this._statusLoans?.clear();
     }
 
     _leaveHandheld() {
@@ -1005,12 +1019,24 @@ export class Presentation {
                 }
                 for (const window of saved.minimized)
                     if (window.get_compositor_private()) window.minimize();
-                if (saved.home) { this._home.show(); this._home.grab_key_focus(); }
+                const hasVisibleWindow = [...this._windows.keys()].some(window =>
+                    window.get_compositor_private() && !window.minimized &&
+                    window.showing_on_its_workspace());
+                if (saved.home || !hasVisibleWindow) {
+                    this._home.show();
+                    this._home.grab_key_focus();
+                }
             }
         }
         if (this.mode !== 'desktop') {
             if (unlocked) this._loanStatus();
-            else this._releaseStatus();
+            else {
+                try {
+                    this._releaseStatus();
+                } catch (error) {
+                    logError(error, 'Failed to return handheld status actors');
+                }
+            }
         }
         this._status.visible = this.mode !== 'desktop' && unlocked && !this._barsStepAside();
         this._syncGestureVisibility();

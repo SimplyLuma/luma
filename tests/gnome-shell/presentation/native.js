@@ -178,7 +178,7 @@ async function work() {
     check('native status visible', presentation._status.visible && presentation._status.mapped);
     const loans = [...presentation._statusLoans];
     presentation._releaseStatus();
-    check('status returns native indicators and restores their layout', loans.every(([actor, properties]) =>
+    check('status returns native indicators and restores their layout', loans.every(([actor, {properties}]) =>
         actor.get_parent() === Main.panel._rightBox &&
         Object.entries(properties).every(([key, value]) => actor[key] === value)));
     presentation._loanStatus();
@@ -195,7 +195,7 @@ async function work() {
         }
         console.log(`[presentation] pick ${x},${y} ${names.join(' -> ')}`);
     }
-    for (const actor of presentation._panelChildren)
+    for (const [actor] of loans)
         console.log(`[presentation] status ${actor} ${actor.width}x${actor.height} pref=${actor.get_preferred_width(44)}`);
     check('Home contains only real installed apps', presentation._grid.pages.flat().every(item => item.kind === 'app' && presentation._apps.some(app => app.get_id() === item.id)));
     check('four accessible experience choices', presentation._modeButtons.size === 4);

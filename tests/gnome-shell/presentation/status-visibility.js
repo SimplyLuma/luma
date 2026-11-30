@@ -20,7 +20,7 @@ function flush() {
 }
 function fixture(mode = 'mobile') {
     const p = new context.Fixture();
-    Object.assign(p, {mode, _status: {visible: false}, _home: {visible: false, hide() {this.visible = false;}},
+    Object.assign(p, {mode, _status: {visible: false}, _home: {visible: false, hide() {this.visible = false;}, show() {this.visible = true;}, grab_key_focus() {}},
         _windows: new Map(), _handheldOptions: {close() {}}, _editor: {setEditing() {}, syncVisibility() {}},
         _tasks: {setMode() {}}, _syncGestureVisibility() {}, _barsStepAside() {return false;},
         _loanStatus() {this.loaned = true;}, _releaseStatus() {this.loaned = false;},
@@ -42,6 +42,7 @@ function fixture(mode = 'mobile') {
     flush();
     assert.equal(p._status.visible, true, 'final unlock restores the clock/status parent');
     assert.equal(p.loaned, true, 'Quick Options actors return to the handheld status area');
+    assert.equal(p._home.visible, true, 'unlock with no app window showing returns to Home');
     p._queueVisibilitySync(); p._destroyed = true; p._status.visible = false;
     flush(); assert.equal(p._status.visible, false, 'queued work cannot revive a destroyed presentation');
 }
