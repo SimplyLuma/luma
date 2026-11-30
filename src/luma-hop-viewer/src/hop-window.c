@@ -556,8 +556,20 @@ static void place_fixture_scroll(GtkAdjustment *a, double at) {
   double room = gtk_adjustment_get_upper(a) - gtk_adjustment_get_page_size(a);
   if (room > 0) gtk_adjustment_set_value(a, (double)(gint64)(room * at + 0.5));
 }
-static void on_fixture_hadj(GtkAdjustment *a, gpointer data) { place_fixture_scroll(a, 0.3); }
-static void on_fixture_vadj(GtkAdjustment *a, gpointer data) { place_fixture_scroll(a, 0.5); }
+/* the viewport configures its adjustments while it allocates, and a value set then moves the adjustment but not the
+ * picture (the allocation it queues is dropped): place it after the pass, once per change */
+static gboolean place_fixture_scroll_idle(gpointer data) {
+  GtkAdjustment *a = data;
+  g_object_set_data(G_OBJECT(a), "hop-place-pending", NULL);
+  place_fixture_scroll(a, GPOINTER_TO_INT(g_object_get_data(G_OBJECT(a), "hop-place-at")) / 100.0);
+  return G_SOURCE_REMOVE;
+}
+static void on_fixture_adj(GtkAdjustment *a, gpointer at) {
+  g_object_set_data(G_OBJECT(a), "hop-place-at", at);
+  if (g_object_get_data(G_OBJECT(a), "hop-place-pending") != NULL) return;
+  g_object_set_data(G_OBJECT(a), "hop-place-pending", GINT_TO_POINTER(1));
+  g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, place_fixture_scroll_idle, g_object_ref(a), g_object_unref);
+}
 
 static void apply(HopWin *w) {
   HopUiState s = w->state;
@@ -822,6 +834,7 @@ static void build_phone(HopWin *w) {
   gtk_widget_add_css_class(head, "hop-dh");
   GtkWidget *glyph = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_widget_add_css_class(glyph, "hop-dglyph");
+  gtk_widget_set_valign(glyph, GTK_ALIGN_CENTER);
   gtk_box_append(GTK_BOX(glyph), icon(w->icon));
   GtkWidget *nm = gtk_label_new(w->name);
   gtk_widget_set_hexpand(nm, TRUE);
@@ -859,7 +872,17 @@ static void build_phone(HopWin *w) {
         g_str_equal(n, "hop-display") || g_str_equal(n, "hop-size") || g_str_equal(n, "hop-disconnect")) {
       g_object_ref(c);
       gtk_box_remove(GTK_BOX(w->bar), c);
-      if (g_str_equal(n, "hop-disconnect")) {
+      if (g_str_equal(n, "hop-special-keys") || g_str_equal(n, "hop-display")) {
+        /* the drawer's row is keys alone (mockup .hp-drow .ib): no chevron; what they open grows the drawer */
+        gboolean keys = g_str_equal(n, "hop-special-keys"), shown = gtk_widget_get_visible(c);
+        g_object_unref(c);
+        c = keys ? bar_button("hop-special-keys", "keyboard", "Special keys", "win.keys-menu", FALSE)
+                 : bar_button("hop-display", "monitor", "Display", "win.display-menu", FALSE);
+        gtk_accessible_update_property(GTK_ACCESSIBLE(c), GTK_ACCESSIBLE_PROPERTY_HAS_POPUP, TRUE, -1);
+        gtk_widget_set_visible(c, shown);
+        if (!keys) w->display_button = c;
+        gtk_box_append(GTK_BOX(row), c);
+      } else if (g_str_equal(n, "hop-disconnect")) {
         g_object_unref(c);
         c = bar_button("hop-disconnect", "x", "Disconnect", "win.disconnect", FALSE);
         gtk_widget_add_css_class(c, "red");
@@ -1369,6 +1392,8 @@ static HopWin *build(GtkApplication *app, const char *name, const char *glyph, g
   /* full screen: the screen is the view, the remote centred on black (no title row, no gutter) */
   if (!w->phone && !w->tablet && !w->tv)
     luma_application_window_set_immersive_fullscreen(LUMA_APPLICATION_WINDOW(w->win), TRUE);
+  /* phone: the screen is the view, sideways, with no status inset (mockup posture=phone .hp-full) */
+  if (w->phone) luma_application_window_set_phone_bleed(LUMA_APPLICATION_WINDOW(w->win), TRUE);
   g_signal_connect(w->win, "notify::fullscreened", G_CALLBACK(on_fullscreened), w);
   g_signal_connect_swapped(w->win, "notify::is-active", G_CALLBACK(update_inhibit), w);
   g_signal_connect(w->win, "map", G_CALLBACK(on_map), w);
@@ -1597,8 +1622,8 @@ GtkWindow *hop_window_new_fixture(GtkApplication *app, const char *path, const c
     /* the still's picture keeps its place when the window takes focus (a viewport scrolls to its focus child) */
     GtkWidget *port = gtk_scrolled_window_get_child(sw);
     if (GTK_IS_VIEWPORT(port)) gtk_viewport_set_scroll_to_focus(GTK_VIEWPORT(port), FALSE);
-    g_signal_connect(gtk_scrolled_window_get_hadjustment(sw), "changed", G_CALLBACK(on_fixture_hadj), NULL);
-    g_signal_connect(gtk_scrolled_window_get_vadjustment(sw), "changed", G_CALLBACK(on_fixture_vadj), NULL);
+    g_signal_connect(gtk_scrolled_window_get_hadjustment(sw), "changed", G_CALLBACK(on_fixture_adj), GINT_TO_POINTER(30));
+    g_signal_connect(gtk_scrolled_window_get_vadjustment(sw), "changed", G_CALLBACK(on_fixture_adj), GINT_TO_POINTER(50));
   }
   /* a fixture session: busy/attempts come from the defaults (2 tries left, 15 minutes) */
   build_menus(w);

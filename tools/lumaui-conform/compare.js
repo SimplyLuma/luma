@@ -212,7 +212,10 @@ function gtkModel(G) {
     // An opaque fill painted over a gradient at the same box (an island on its window) is the surface seen.
     const top = own.filter(o => o.k === 'fill' && !o.inset && o.color[3] >= 0.99 && (o.op ?? 1) >= 0.99).pop();
     if (top && p.gradient && own.indexOf(top) > own.indexOf(p.gradient)) { delete p.gradient; p.fill = top; }
-    const rc = G.ops.find(o => o.k === 'rclip' && near(B(o.box), b, 1.5)); p.radius = (p.fill && p.fill.radius) || (p.gradient && p.gradient.radius) || (p.border && p.border.radius) || (p.ring && p.ring.radius) || (rc && rc.radius) || null; return p; };
+    const rc = G.ops.find(o => o.k === 'rclip' && near(B(o.box), b, 1.5)); p.radius = (p.fill && p.fill.radius) || (p.gradient && p.gradient.radius) || (p.border && p.border.radius) || (p.ring && p.ring.radius) || (rc && rc.radius) || null;
+    // A passive container's own fill is cut by an ancestor's rounded clip (the island's), not rounded itself: only its own clip counts.
+    if (passive) { const own = G.ops.find(o => o.k === 'rclip' && o.by === w.id && near(B(o.box), b, 1.5)); p.radius = own ? own.radius : null; }
+    return p; };
   const liveOps = G.ops.filter(o => !o.hidden && (o.op ?? 1) > 0.02 && o.k !== 'rclip');
   const shows = c => c.paint.fill || c.paint.gradient || c.paint.border || c.paint.ring || c.paint.rule || c.paint.shadows ? (c.paint.fill || c.paint.gradient || c.paint.border || c.paint.ring || c.paint.rule || c.paint.shadows[0]).op > 0.02 : liveOps.some(o => inside(B(o.box), B(c.w.box)));
   // GtkText inside an entry is the entry's own text area, not a control of its own (its selection is paint).

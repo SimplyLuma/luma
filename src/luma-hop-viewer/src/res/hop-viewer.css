@@ -28,11 +28,11 @@ box.hop-bar separator.lumaui-bar-gap { min-width: 1px; margin: 10px 3px 10px 2px
 box.hop-bar button.drop { padding: 0 9px 0 10px; }
 /* the mockup's bar is lumakit's: a drop button's chevron 13 in ink-3, a lit button lit by its glyph alone in the
  * smoke's accent ink (.ib.lit: no fill); the smoke keeps its dark inks in the light theme too */
-box.hop-bar button.drop image:last-child, box.hop-drawer button.drop image:last-child {
+box.hop-bar button.drop image:last-child {
   -gtk-icon-size: 13px; color: rgba(255, 255, 255, .55);
 }
-box.hop-bar button.lumaui-icon-only.on, box.hop-drawer button.lumaui-icon-only.on { background: none; }
-box.hop-bar button.lumaui-icon-only.on image, box.hop-drawer button.lumaui-icon-only.on image { color: oklch(from @luma_accent 0.82 0.09 h); }
+box.hop-bar button.lumaui-icon-only.on { background: none; }
+box.hop-bar button.lumaui-icon-only.on image { color: oklch(from @luma_accent 0.82 0.09 h); }
 
 /* toasts on the view wear the same smoke in both themes (mockup .hp-view .toast); muted glyphs in its ink-2;
  * TV keeps the kit's TV toast */
@@ -51,7 +51,7 @@ box.lumaui-menu.hop-menu#hop-keys-menu { min-width: 308px; }
 box.lumaui-menu.hop-menu#hop-display-menu { min-width: 228px; }
 
 /* the route chip: the kit's plain .chip (not .on) in the smoke: the faint fill, no edge, 10 round, 12.5 */
-box.lumaui-ac-bar.hop-bar box.lumaui-bar-chip.hop-route, box.hop-drawer box.lumaui-bar-chip.hop-route {
+box.lumaui-ac-bar.hop-bar box.lumaui-bar-chip.hop-route {
   background: rgba(255, 255, 255, .08); background-image: none; box-shadow: none; border-radius: 10px;
   font-size: 12.5px;
 }
@@ -92,18 +92,28 @@ statuspage.hop-empty.busy .icon { -gtk-icon-size: 24px; margin-bottom: 6px; }
 
 /* phone and tablet: the handle at the bottom-left; the phone's drawer from the corner */
 button.hop-handle { margin: 0 0 12px 12px; min-width: 52px; min-height: 52px; padding: 4px; border-radius: 16px; }
-box.hop-drawer { min-width: 400px; padding: 8px 16px 16px; border-radius: 0 28px 0 0; background: #2e3137; color: #f3f3f2; }
-box.hop-grab { min-width: 36px; min-height: 5px; margin-bottom: 8px; border-radius: 3px; background: rgba(255, 255, 255, .22); }
-box.hop-dh { min-height: 40px; margin-bottom: 8px; font-size: 15px; font-weight: 650; }
-box.hop-dglyph { min-width: 32px; min-height: 32px; border-radius: 10px; background: oklch(0.405 0.008 265);
-  box-shadow: inset 0 1px 0 oklch(1 0 0 / .1), 0 0 0 1px rgba(0, 0, 0, .32), 0 1px 2px rgba(0, 0, 0, .35); }
-box.hop-drow { margin-top: 10px; }
-box.hop-drow button { min-height: 48px; min-width: 48px; border-radius: 20px; background: rgba(255, 255, 255, .08); }
-
-/* the phone's drawer in light (mockup [data-mode="light"] .hp-drawer) */
-@media (prefers-color-scheme: light) {
-  box.hop-drawer { background: #fbfbfc; color: oklch(0.2 0.008 265); }
-  box.hop-drawer box.hop-grab { background: oklch(0.2 0.01 265 / .13); }
-  box.hop-drawer box.hop-drow button { background: oklch(0.2 0.01 265 / .05); color: oklch(0.2 0.008 265); }
-  box.hop-drawer box.hop-dglyph { background: #fff; box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgba(20, 22, 26, .11), 0 1px 2px rgba(20, 22, 26, .14); }
+/* the drawer: the theme's bar in either theme (mockup .hp-drawer: --bar, --sh-float; light restates the light
+ * inks), 400 wide with its padding (GTK's min-width is the content box), the kit's fills: --fill-1 the row's
+ * keys and the route, --fill-3 the grab, --chip the glyph */
+box.hop-drawer {
+  min-width: 368px; padding: 8px 16px 16px; border-radius: 0 28px 0 0; background: @luma_bar_surface; color: @luma_ink;
+  box-shadow: 0 0 0 0.5px @luma_float_ring, 0 12px 32px -8px @luma_float_shadow, 0 2px 6px @luma_float_shadow_near;
 }
+box.hop-grab { min-width: 36px; min-height: 5px; margin-bottom: 8px; border-radius: 3px; background: @luma_drawer_handle; }
+box.hop-dh { min-height: 40px; margin-bottom: 8px; font-size: 15px; font-weight: 650; letter-spacing: -0.15px; }
+box.hop-dglyph { min-width: 32px; min-height: 32px; border-radius: 10px; background: @luma_chip; color: @luma_ink;
+  box-shadow: inset 0 1px 0 @luma_chip_highlight, 0 0 0 1px @luma_chip_ring, 0 1px 2px @luma_chip_shadow; }
+box.hop-dglyph image { -gtk-icon-size: 17px; }
+box.hop-drawer box.lumaui-bar-chip.hop-route { min-height: 32px; background: @luma_list_button_fill; color: @luma_ink; }
+/* the input switch: the kit's segments at the drawer's size (.hp-drawer .seg 48 r20, its buttons 42 r17 13.5) */
+box.hop-drawer box.lumaui-modes.hop-input { min-height: 42px; padding: 3px; border-radius: 20px; }
+box.hop-drawer box.lumaui-modes.hop-input button.lumaui-mode { min-height: 42px; border-radius: 17px; font-size: 13.5px; }
+box.hop-drawer box.lumaui-modes.hop-input box.lumaui-modes-indicator { border-radius: 17px; }
+box.hop-drow { margin-top: 10px; }
+box.hop-drawer box.hop-drow > button, box.hop-drawer box.hop-drow > button.lumaui-icon-only.on {
+  min-height: 48px; min-width: 48px; padding: 0; border-radius: 20px; background: @luma_list_button_fill; color: @luma_ink;
+}
+box.hop-drawer box.hop-drow > button image { -gtk-icon-size: 20px; }
+box.hop-drawer box.hop-drow > button.lumaui-icon-only.on image { color: @luma_accent_ink; }
+box.hop-drawer box.hop-drow > button.open { background: @luma_control_fill; }
+box.hop-drawer box.hop-drow > button.red { color: @luma_danger_ink; }

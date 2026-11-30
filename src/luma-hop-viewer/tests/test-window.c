@@ -132,6 +132,11 @@ static void test_state(gconstpointer data) {
     g_assert_cmpfloat(vr, >, 0);
     g_assert_cmpfloat_with_epsilon(gtk_adjustment_get_value(h), hr * 0.3, 0.51);
     g_assert_cmpfloat_with_epsilon(gtk_adjustment_get_value(v), vr * 0.5, 0.51);
+    /* and the picture is drawn there, not only the adjustments moved */
+    graphene_point_t at;
+    g_assert_true(gtk_widget_compute_point(find(GTK_WIDGET(win), "hop-remote"), GTK_WIDGET(sw), &GRAPHENE_POINT_INIT(0, 0), &at));
+    g_assert_cmpfloat_with_epsilon(at.x, -gtk_adjustment_get_value(h), 0.51);
+    g_assert_cmpfloat_with_epsilon(at.y, -gtk_adjustment_get_value(v), 0.51);
   }
   snapshot(win, c->state);
   gtk_window_destroy(win);
