@@ -309,6 +309,14 @@
         "src/luma-openh264/",
         "packaging/rpm/luma-openh264.spec"
       ]
+    },
+    "hop-net": {
+      "recipe": "scripts/packages/build-luma-hop-net.sh",
+      "paths": [
+        "src/luma-hop-net/",
+        "packaging/rpm/luma-hop-net.spec",
+        "scripts/packages/build-luma-hop-net-source.sh"
+      ]
     }
   }
 }
