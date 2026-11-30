@@ -87,6 +87,8 @@ jobs:
         run: |
           python3 -B -m unittest discover -s tests/os -p test_release_at_merge.py
           python3 -B scripts/os/release-at-merge.py check --base HEAD^1 --head HEAD
+      - name: Check the Beam route descriptors
+        run: python3 -B -m unittest tests.unit.test_beam_route_descriptors
       # The interim forge's branch lock ends with its job, whatever the job leaves running.
       - name: Check the interim merge lock
         run: python3 -B -m unittest discover -s tests/interim -p test_run_locked.py
