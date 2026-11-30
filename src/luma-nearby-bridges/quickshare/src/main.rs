@@ -5,6 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+mod ble;
+
 use rqs_lib::channel::{ChannelAction, ChannelDirection, ChannelMessage, TransferType};
 use rqs_lib::{DeviceType, EndpointInfo, OutboundPayload, SendInfo, State, Visibility, RQS};
 use serde_json::{json, Value};
@@ -207,6 +209,7 @@ async fn main() {
     let st = Arc::new(Mutex::new(Shared::default()));
     let mut rqs: Option<RQS> = None;
     let mut send_tx: Option<mpsc::Sender<SendInfo>> = None;
+    let mut fast_init: Option<ble::FastInit> = None;
     let mut lines = BufReader::new(tokio::io::stdin()).lines();
 
     while let Ok(Some(line)) = lines.next_line().await {
@@ -265,7 +268,21 @@ async fn main() {
             "discover" => {
                 let r = rqs.as_mut().unwrap();
                 r.stop_discovery();
-                if msg["on"].as_bool().unwrap_or(false) {
+                let on = msg["on"].as_bool().unwrap_or(false);
+                // BLE fast-init only while discovering, as rqs_lib does with its bluer advertiser.
+                match (on, fast_init.is_some()) {
+                    (true, false) => match ble::FastInit::start().await {
+                        Ok(Some(f)) => {
+                            eprintln!("quickshare: BLE fast-init on {}", f.adapter());
+                            fast_init = Some(f);
+                        }
+                        Ok(None) => eprintln!("quickshare: no powered Bluetooth adapter, mDNS only"),
+                        Err(e) => eprintln!("quickshare: BLE fast-init unavailable: {e}"),
+                    },
+                    (false, true) => fast_init.take().unwrap().stop().await,
+                    _ => {}
+                }
+                if on {
                     let (tx, mut rx) = broadcast::channel::<EndpointInfo>(64);
                     if let Err(e) = r.discovery(tx) {
                         let _ = out.send(json!({"ev":"error","reason":format!("discovery: {e}")}));
@@ -332,6 +349,9 @@ async fn main() {
                 let _ = out.send(json!({"ev":"error","reason":format!("unknown op {other}")}));
             }
         }
+    }
+    if let Some(f) = fast_init.take() {
+        f.stop().await;
     }
     if let Some(mut r) = rqs {
         r.stop().await;
