@@ -151,6 +151,8 @@ async function sender() {
     rowOf(page, 'Den TV').activate(null);
     await wait(300);
     check('media only hint', pickOf(page)?._box.get_first_child()?.text?.startsWith('Start it from'));
+    if (GLib.getenv('DUMP'))
+        dumpUp(pickOf(page));
     await shot('pick-media', qsBox());
     // code: Bedroom TV asks for its code
     rowOf(page, 'Bedroom TV').activate(null);
@@ -161,6 +163,8 @@ async function sender() {
     check('needs-code shows the wells', !!pickOf(page)?._box.get_first_child()?.get_child_at_index(1));
     page.typeDigit('4'); page.typeDigit('8');
     await wait(200);
+    if (GLib.getenv('DUMP'))
+        dumpUp(pickOf(page));
     await shot('pick-code', qsBox());
     page.typeDigit('1'); page.typeDigit('7');
     await until(() => B().sender?.state === 'active', 3000);
@@ -250,6 +254,32 @@ async function sender() {
     void page0;
 }
 
+// TV receiving, staged as the mockup's state: what is beamed here fills the screen under the bar
+// (.tvbeamed: the picture contained on black, the bar's shade over its top 22%) and Stop has focus.
+function beamedStandIn(pill) {
+    if (!pill)
+        return null;
+    const stop = pill.get_children().find(c => c instanceof St.Button);
+    stop?.grab_key_focus();
+    const file = '/h/beamed.jpg';
+    if (!GLib.file_test(file, GLib.FileTest.EXISTS)) {
+        log('no beamed stand-in');
+        return null;
+    }
+    const [sw, sh] = [global.stage.width, global.stage.height];
+    const full = a => a && a.width >= sw && a.height >= sh;
+    let under = pill;
+    while (under.get_parent() && !full(under.get_parent()))
+        under = under.get_parent();
+    const standIn = new St.Widget({x: 0, y: 0, width: sw, height: sh,
+        style: `background-color: #000; background-image: url("file://${file}"); background-size: contain;
+            background-position: center; background-repeat: no-repeat;`});
+    standIn.add_child(new St.Widget({x: 0, y: 0, width: sw, height: Math.round(sh * 0.22),
+        style: 'background-gradient-direction: vertical; background-gradient-start: rgba(0,0,0,0.5); background-gradient-end: rgba(0,0,0,0);'}));
+    under.get_parent()?.insert_child_below(standIn, under);
+    return standIn;
+}
+
 async function receiver() {
     for (const [sceneName, verified] of [['approve', true], ['approve-unverified', false]]) {
         await scene(sceneName);
@@ -265,7 +295,9 @@ async function receiver() {
     await until(() => B().incoming?.state === 'active', 3000);
     await wait(500);
     check('receiving pill', POSTURE === 'tv' ? !!Main.lumaBeam.tvPill : !!Main.lumaBeam._pillKey);
+    const beamed = POSTURE === 'tv' ? beamedStandIn(Main.lumaBeam.tvPill) : null;
     await shot('receiving', POSTURE === 'tv' ? Main.lumaBeam.tvPill : null);
+    beamed?.destroy();
     B().incoming?.stop();
     await until(() => !B().incoming, 3000);
     const c = await calls();
