@@ -2,6 +2,13 @@
 #include "lhrv-clipfmt.h"
 
 #include <string.h>
+#include <freerdp/channels/cliprdr.h>
+
+guint32
+lhrv_clip_file_list_flags (guint32 server_general_flags)
+{
+  return server_general_flags & (CB_STREAM_FILECLIP_ENABLED | CB_HUGE_FILE_SUPPORT_ENABLED);
+}
 
 GBytes *
 lhrv_clip_utf16_from_utf8 (const char *text, gssize len)

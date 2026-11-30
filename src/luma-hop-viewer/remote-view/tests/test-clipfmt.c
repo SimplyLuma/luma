@@ -2,6 +2,8 @@
 #include "lhrv-clipfmt.h"
 
 #include <string.h>
+#include <freerdp/channels/cliprdr.h>
+#include <freerdp/utils/cliprdr_utils.h>
 
 static void
 test_text (void)
@@ -163,6 +165,32 @@ test_dib (void)
   g_object_unref (t);
 }
 
+/* The file list we put on the clipboard serializes with what the host announced (gnome-remote-desktop: stream file
+ * clipboard, no file paths, huge files), and cannot without the host's file-stream support. */
+static void
+test_file_list (void)
+{
+  FILEDESCRIPTORW fd = { 0 };
+  fd.dwFlags = FD_ATTRIBUTES | FD_FILESIZE;
+  fd.nFileSizeLow = 150000;
+  fd.cFileName[0] = 'a';
+  BYTE *out = NULL;
+  UINT32 len = 0;
+  guint32 grd = CB_USE_LONG_FORMAT_NAMES | CB_STREAM_FILECLIP_ENABLED | CB_FILECLIP_NO_FILE_PATHS |
+                CB_HUGE_FILE_SUPPORT_ENABLED;
+  g_assert_cmphex (lhrv_clip_file_list_flags (grd), ==, CB_STREAM_FILECLIP_ENABLED | CB_HUGE_FILE_SUPPORT_ENABLED);
+  g_assert_cmpuint (cliprdr_serialize_file_list_ex (lhrv_clip_file_list_flags (grd), &fd, 1, &out, &len), ==,
+                    CHANNEL_RC_OK);
+  g_assert_cmpuint (len, ==, 4 + sizeof (FILEDESCRIPTORW));
+  free (out);
+  out = NULL;
+  g_assert_cmphex (lhrv_clip_file_list_flags (CB_STREAM_FILECLIP_ENABLED), ==, CB_STREAM_FILECLIP_ENABLED);
+  g_assert_cmphex (lhrv_clip_file_list_flags (CB_USE_LONG_FORMAT_NAMES), ==, 0);
+  g_assert_cmpuint (cliprdr_serialize_file_list_ex (lhrv_clip_file_list_flags (CB_USE_LONG_FORMAT_NAMES), &fd, 1,
+                                                    &out, &len), !=, CHANNEL_RC_OK);
+  free (out);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -170,5 +198,6 @@ main (int argc, char **argv)
   g_test_add_func ("/clipfmt/text", test_text);
   g_test_add_func ("/clipfmt/html", test_html);
   g_test_add_func ("/clipfmt/dib", test_dib);
+  g_test_add_func ("/clipfmt/file-list", test_file_list);
   return g_test_run ();
 }

@@ -31,6 +31,11 @@ GBytes *lhrv_clip_cfhtml_from_html(const char *html, gsize len);
 /* CF_HTML -> HTML (the StartHTML..EndHTML document, else the fragment; data without a header passes through). */
 char *lhrv_clip_html_from_cfhtml(const guint8 *data, gsize size);
 
+/* The flags for cliprdr_serialize_file_list_ex(): the file-stream features both sides announced in their general
+ * capability sets (we announce CB_STREAM_FILECLIP_ENABLED and CB_HUGE_FILE_SUPPORT_ENABLED). Without
+ * CB_STREAM_FILECLIP_ENABLED from the host no file list can be sent. */
+guint32 lhrv_clip_file_list_flags(guint32 server_general_flags);
+
 /* Texture -> CF_DIB (BITMAPINFOHEADER, 32 bpp BI_RGB, bottom-up). */
 GBytes *lhrv_clip_dib_from_texture(GdkTexture *texture);
 /* CF_DIB / CF_DIBV5 (24/32 bpp, BI_RGB or BI_BITFIELDS, either row order) -> texture. NULL when unsupported. */

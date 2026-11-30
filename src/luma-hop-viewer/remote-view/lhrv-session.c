@@ -95,7 +95,8 @@ struct _LhrvSession {
   DispClientContext *disp;
   gboolean disp_ready;
   CliprdrClientContext *cliprdr;
-  gboolean clip_ready, clip_enabled, clip_huge;
+  gboolean clip_ready, clip_enabled;
+  guint32 clip_server_flags; /* the host's general capability flags */
   GArray *local_ids;
   GQueue fetches;   /* pending remote data requests: (serial << 32 | format id) as guint64* */
   gboolean fetch_outstanding;
@@ -642,8 +643,7 @@ clip_server_caps (CliprdrClientContext *c, const CLIPRDR_CAPABILITIES *caps)
     {
       const CLIPRDR_CAPABILITY_SET *set = &caps->capabilitySets[i];
       if (set->capabilitySetType == CB_CAPSTYPE_GENERAL)
-        s->clip_huge = (((const CLIPRDR_GENERAL_CAPABILITY_SET *) set)->generalFlags &
-                        CB_HUGE_FILE_SUPPORT_ENABLED) != 0;
+        s->clip_server_flags = ((const CLIPRDR_GENERAL_CAPABILITY_SET *) set)->generalFlags;
     }
   return CHANNEL_RC_OK;
 }
@@ -739,7 +739,8 @@ clip_respond_files (LhrvSession *s)
       fd[i].nFileSizeLow = e->dir ? 0 : (DWORD) e->size;
       (void) ConvertUtf8ToWChar (e->name, fd[i].cFileName, G_N_ELEMENTS (fd[i].cFileName));
     }
-  UINT rc = cliprdr_serialize_file_list_ex (s->clip_huge ? CB_HUGE_FILE_SUPPORT_ENABLED : 0, fd, n, &out, &out_len);
+  UINT rc = cliprdr_serialize_file_list_ex (lhrv_clip_file_list_flags (s->clip_server_flags), fd, n, &out,
+                                            &out_len);
   g_free (fd);
   clip_respond (s, rc == CHANNEL_RC_OK ? out : NULL, out_len);
   free (out);

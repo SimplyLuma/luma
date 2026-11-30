@@ -360,6 +360,8 @@ static void
 set_cursor (LumaHopRemoteView *self, const LhrvEvent *ev)
 {
   g_clear_object (&self->cursor_tex);
+  g_debug ("cursor %dx%d hot %d,%d image %08x", ev->i1, ev->i2, ev->hx, ev->hy,
+           ev->bytes ? g_bytes_hash (ev->bytes) : 0);
   self->cursor_hidden = ev->i1 == 0 && !ev->bytes;
   if (ev->bytes)
     {
@@ -405,6 +407,11 @@ static void
 on_session_event (gpointer user, const LhrvEvent *ev)
 {
   LumaHopRemoteView *self = user;
+
+  /* G_MESSAGES_DEBUG=luma-hop-remote-view: session events (all but frames after the first) with a monotonic stamp */
+  if (ev->type != LHRV_EV_FRAME || self->frames == 0)
+    g_debug ("event %d %d %d %s at %.1f ms", ev->type, ev->i1, ev->i2, ev->detail ? ev->detail : "",
+             g_get_monotonic_time () / 1000.0);
 
   switch (ev->type)
     {
@@ -853,7 +860,8 @@ on_event (GtkEventControllerLegacy *c, GdkEvent *ev, gpointer data)
       event_point (self, ev, &x, &y);
       pointer_to (self, x, y);
       move_pointer (self);
-      return TRUE;
+      /* motion goes on to the containers too: the window reveals its bar from the pointer over the view */
+      return FALSE;
     case GDK_BUTTON_PRESS:
     case GDK_BUTTON_RELEASE:
       if (gdk_event_get_pointer_emulated (ev))
