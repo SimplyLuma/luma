@@ -390,7 +390,8 @@ done
 * Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
 - LumaUI: window subject (another device's screen in the identity's place), built whenever the window gets its
   application; switch rows in floating menus, drawers and grown bars; a filling mode switch keeps every label;
-  keys toast kind; Lucide screen-share, wifi-off and circle-pause.
+  keys toast kind; Lucide screen-share, wifi-off and circle-pause; inline text field (label hidden but named, a
+  glyph and a go key in the well, error state) and the sheet card shape.
 
 * Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.164
 - Prairie: Lucide cast, user-round and ban (Settings Beam and Nearby).
