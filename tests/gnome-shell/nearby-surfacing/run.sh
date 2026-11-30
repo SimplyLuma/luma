@@ -13,6 +13,14 @@
 #                                     data/icons) instead of the installed Shell
 #   THUMBS=dir run.sh OUTDIR          life-hero-writing.jpg, life-sync-terrace.jpg,
 #                                     life-ari-street.jpg as the offer's thumbnails
+#   BACKDROPS=dir run.sh OUTDIR       prism.png, meadow.png (Design Center wallpapers/)
+#                                     and dell-desk.jpg (mockups/hop/img/): the
+#                                     pictures the reference draws each surface over,
+#                                     so translucent surfaces are captured over the
+#                                     same backdrop (flat colour without it)
+#   PHOTOS_ICON=file run.sh OUTDIR    the Photos app icon (Design Center icons/
+#                                     luma-v4-photos.svg): an image/jpeg handler, so
+#                                     the done banner shows where the photos went
 #
 # Inside a Fedora container with the Luma gnome-shell and mutter RPMs,
 # Figtree and the Prairie icon theme installed (as hop-surfacing).
@@ -22,8 +30,13 @@ out=$1
 posture=${POSTURE:-desktop}
 monitor=1280x800
 [ "$posture" = phone ] && monitor=400x860
-rm -rf "$out/runtime" "$out/config"
-mkdir -p "$out/runtime" "$out/config/glib-2.0/settings"
+rm -rf "$out/runtime" "$out/config" "$out/data"
+mkdir -p "$out/runtime" "$out/config/glib-2.0/settings" "$out/data/applications"
+if [ -n "${PHOTOS_ICON:-}" ]; then
+  printf '[Desktop Entry]\nType=Application\nName=Photos\nExec=true %%U\nIcon=%s\nMimeType=image/jpeg;\n' "$PHOTOS_ICON" \
+    >"$out/data/applications/org.projectluma.Photos.desktop"
+  printf '[Default Applications]\nimage/jpeg=org.projectluma.Photos.desktop\n' >"$out/config/mimeapps.list"
+fi
 chmod 0700 "$out/runtime"
 overlay=()
 [ -n "${OVERLAY:-}" ] && overlay=(G_RESOURCE_OVERLAYS="/org/gnome/shell/ui=$OVERLAY/js/ui:/org/gnome/shell/theme=$OVERLAY/data/theme:/org/gnome/shell/icons=$OVERLAY/data/icons")
@@ -38,6 +51,8 @@ fi
 for mode in ${MODES:-dark light}; do
   scheme=$([ "$mode" = dark ] && echo prefer-dark || echo prefer-light)
   backdrop=$([ "$mode" = dark ] && echo '#0f1218' || echo '#808080')
+  picture=
+  [ -n "${BACKDROPS:-}" ] && picture="file://$BACKDROPS/$([ "$mode" = dark ] && echo prism.png || echo meadow.png)"
   cat >"$out/config/glib-2.0/settings/keyfile" <<KEYFILE
 [org/gnome/shell]
 welcome-dialog-last-shown-version='999'
@@ -49,19 +64,19 @@ color-scheme='$scheme'
 icon-theme='Prairie'
 
 [org/gnome/desktop/background]
-picture-uri=''
-picture-uri-dark=''
-picture-options='none'
+picture-uri='$picture'
+picture-uri-dark='$picture'
+picture-options='$([ -n "$picture" ] && echo zoom || echo none)'
 color-shading-type='solid'
 primary-color='$backdrop'
 KEYFILE
   log="$out/mock-$mode-$posture.log"
   : >"$log"
   env -u DISPLAY -u WAYLAND_DISPLAY "${overlay[@]}" \
-    XDG_RUNTIME_DIR="$out/runtime" XDG_CONFIG_HOME="$out/config" XDG_STATE_HOME="$out/state" \
+    XDG_RUNTIME_DIR="$out/runtime" XDG_CONFIG_HOME="$out/config" XDG_DATA_HOME="$out/data" XDG_STATE_HOME="$out/state" \
     GSETTINGS_BACKEND=keyfile LIBGL_ALWAYS_SOFTWARE=1 LUMA_MUTTER_ALLOW_SOFTWARE_BLUR=1 GTK_A11Y=none NO_AT_BRIDGE=1 \
     NEARBY_OUT="$out" NEARBY_MODE="$mode" NEARBY_POSTURE="$posture" NEARBY_MOCK_LOG="$log" \
-    NEARBY_THUMBS="${THUMBS:-}" \
+    NEARBY_THUMBS="${THUMBS:-}" NEARBY_BACKDROPS="${BACKDROPS:-}" \
     dbus-run-session -- bash -c '
       python3 "$0/mock-hand.py" &
       sleep 1

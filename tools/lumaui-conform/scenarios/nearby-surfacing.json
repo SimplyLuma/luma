@@ -1,7 +1,7 @@
 {
  "app": "nearby-surfacing",
  "title": "Nearby: Shell surfaces (Quick Options page, receive card, lip pill, done banner)",
- "about": "gnome-shell 0418 against design-center mockups/nearby (README Decisions). Pixel mode, 1x pad-0 crops of the Shell actors from tests/gnome-shell/nearby-surfacing (driver writes conform/<variant>/<state>.png). The receive card is Connect Sync's approval card; the Quick Options page sits in the Shell's shared page (one well, 56 px sheet rows for the switch and code rows); the reach heading names the device class, not the model.",
+ "about": "gnome-shell 0418 against design-center mockups/nearby (README Decisions). Pixel mode, 1x pad-0 crops of the Shell actors from tests/gnome-shell/nearby-surfacing (driver writes conform/<variant>/<state>.png). The receive card is Connect Sync's approval card; the Quick Options page sits in the Shell's shared page (one well, 56 px sheet rows for the switch and code rows); the reach heading names the device class, not the model. The driver captures each surface over the reference's own backdrop (run.sh BACKDROPS) at the reference's spot.",
  "spec": {
   "root": "design-center",
   "url": "mockups/nearby/nearby.html",
@@ -93,6 +93,10 @@
   {
    "name": "content",
    "spec": "#stage .cs-from, #stage h3, #stage small, #stage .nb-prev em, #stage .cs-btns button, #stage .nb-block, #stage .q2t b, #stage .q2t small, #stage .pill b, #stage .ban b"
+  },
+  {
+   "name": "avatar",
+   "spec": "#stage .nb-av"
   }
  ],
  "pairs": [],
