@@ -74,15 +74,21 @@ const PaintProbe = GObject.registerClass(class PaintProbe extends Clutter.Effect
     reset() {
         this.views = {};
         this.captures = 0;
+        this.framebuffers = {};
     }
 
     vfunc_paint(node, paintContext, flags) {
-        // A view paint has its stage view; a capture paint
-        // (clutter_stage_paint_to_framebuffer()) has none.
+        // A view paint draws into its view's framebuffer; a capture paint
+        // (clutter_stage_paint_to_framebuffer()/_to_buffer()) into an
+        // offscreen of its own. GJS has no ClutterPaintContext
+        // get_stage_view() or get_paint_flags(), so the framebuffer tells.
         try {
-            const view = paintContext.get_stage_view();
+            const fb = paintContext.get_framebuffer();
+            const kind = `${fb.constructor.name} ${fb.get_width()}x${fb.get_height()}`;
+            this.framebuffers[kind] = (this.framebuffers[kind] ?? 0) + 1;
+            const view = global.stage.peek_stage_views().find(v => v.get_framebuffer() === fb);
             if (view) {
-                const layout = view.get_layout();
+                const layout = view.layout;
                 const key = `${layout.x},${layout.y}`;
                 this.views[key] = (this.views[key] ?? 0) + 1;
             } else {
@@ -113,7 +119,13 @@ async function openClient(title, rgb, hidden) {
     const proc = spawn(argv, `client-${title}`);
     const actor = await findWindow(title);
     const probe = new PaintProbe();
+    // The probe goes first in the effect chain: Luma's WindowCornerMask is an
+    // offscreen effect, and an effect after it sees only its offscreen.
+    const others = actor?.get_effects() ?? [];
+    others.forEach(e => actor.remove_effect(e));
     actor?.add_effect(probe);
+    others.forEach(e => actor.add_effect(e));
+    trace(`${title} effects: ${actor?.get_effects().map(e => e.constructor.name).join(' ')}`);
     await sleep(500);
     return {w: actor?.meta_window, actor, probe, proc, title};
 }
@@ -179,11 +191,16 @@ async function record(label, dmabuf, arrange, windows) {
         await arrange(local, virt);
         await repaint(windows, 600);
         windows.forEach(w => w.probe.reset());
+        trace(`views: ${global.stage.peek_stage_views().map(v => {
+            const fb = v.get_framebuffer(), l = v.layout;
+            return `${l.x},${l.y} ${fb.constructor.name} ${fb.get_width()}x${fb.get_height()}`;
+        }).join('; ')}`);
         hiddenOnVirtual = hiddenIn(virt);
         await repaint(windows, 1500);
     }
     const probes = Object.fromEntries(windows.map(w => [w.title,
-        {views: {...w.probe.views}, captures: w.probe.captures, error: w.probe.error}]));
+        {views: {...w.probe.views}, captures: w.probe.captures,
+            framebuffers: {...w.probe.framebuffers}, error: w.probe.error}]));
     GLib.file_set_contents(stop, '');
     await wait(proc);
     await waitMonitors(1);

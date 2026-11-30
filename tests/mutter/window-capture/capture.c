@@ -149,6 +149,21 @@ sample_layout (GstSample *sample, int *width, int *height, int *stride,
   return TRUE;
 }
 
+/* The rows a frame covers, copied to system memory with memcpy: a DMA-buf
+ * mapping is uncached device memory, where per-byte reads take seconds per
+ * frame. */
+static guint8 *
+copy_rows (GstBuffer *buffer, int stride, int cy, int ch)
+{
+  GstMapInfo map;
+  guint8 *rows;
+
+  gst_buffer_map (buffer, &map, GST_MAP_READ);
+  rows = g_memdup2 (map.data + (gsize) cy * stride, (gsize) ch * stride);
+  gst_buffer_unmap (buffer, &map);
+  return rows;
+}
+
 static void
 parse_colours (char **argv, int argc)
 {
@@ -293,9 +308,10 @@ main (int argc, char **argv)
     {
       GstSample *sample;
       GstBuffer *buffer;
-      GstMapInfo map;
       GstVideoCropMeta *crop;
       int counts[MAX_COLOURS];
+      g_autofree guint8 *rows = NULL;
+      gint64 read_start, read_us;
       int width, height, stride, cx, cy, cw, ch;
       const char *format;
       g_autofree char *head = NULL;
@@ -316,14 +332,15 @@ main (int argc, char **argv)
       cy = crop ? (int) crop->y : 0;
       cw = crop ? (int) crop->width : width;
       ch = crop ? (int) crop->height : height;
-      gst_buffer_map (buffer, &map, GST_MAP_READ);
-      count (map.data + (gsize) cy * stride + cx * 4, stride, cw, ch, counts);
-      gst_buffer_unmap (buffer, &map);
-      head = g_strdup_printf ("\"frame\": %d, \"t_ms\": %d, \"format\": \"%s\", "
-                              "\"width\": %d, \"height\": %d",
+      read_start = g_get_monotonic_time ();
+      rows = copy_rows (buffer, stride, cy, ch);
+      read_us = g_get_monotonic_time () - read_start;
+      count (rows + cx * 4, stride, cw, ch, counts);
+      head = g_strdup_printf ("\"frame\": %d, \"t_ms\": %d, \"read_ms\": %d, "
+                              "\"format\": \"%s\", \"width\": %d, \"height\": %d",
                               frames++,
                               (int) ((g_get_monotonic_time () - started) / 1000),
-                              format, cw, ch);
+                              (int) (read_us / 1000), format, cw, ch);
       print_counts (head, counts);
       if (last)
         gst_sample_unref (last);
@@ -334,8 +351,8 @@ main (int argc, char **argv)
     {
       GstBuffer *buffer = gst_sample_get_buffer (last);
       GstVideoCropMeta *crop = gst_buffer_get_video_crop_meta (buffer);
-      GstMapInfo map;
       g_autofree char *png = g_strdup_printf ("%s-last.png", prefix);
+      g_autofree guint8 *rows = NULL;
       int width, height, stride, cx, cy, cw, ch;
       const char *format;
 
@@ -344,9 +361,8 @@ main (int argc, char **argv)
       cy = crop ? (int) crop->y : 0;
       cw = crop ? (int) crop->width : width;
       ch = crop ? (int) crop->height : height;
-      gst_buffer_map (buffer, &map, GST_MAP_READ);
-      write_png (map.data + (gsize) cy * stride + cx * 4, stride, cw, ch, png);
-      gst_buffer_unmap (buffer, &map);
+      rows = copy_rows (buffer, stride, cy, ch);
+      write_png (rows + cx * 4, stride, cw, ch, png);
       gst_sample_unref (last);
     }
   printf ("{\"final\": true, \"frames\": %d}\n", frames);
