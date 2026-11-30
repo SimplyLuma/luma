@@ -1,0 +1,17 @@
+[Unit]
+Description=Hop: remote access to your own Luma devices
+Documentation=file:///usr/share/doc/luma-hop/README.md
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+Type=dbus
+BusName=org.projectluma.Hop1
+ExecStart=/usr/libexec/luma-hop daemon
+# 75: incoming Hop was switched on while the daemon idled; start again to serve.
+RestartForceExitStatus=75
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

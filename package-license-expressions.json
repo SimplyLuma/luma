@@ -433,6 +433,15 @@
       ]
     },
     {
+      "source_path": "packaging/rpm/luma-hop-net.spec",
+      "package_names": [
+        "luma-hop-net"
+      ],
+      "license_expressions": [
+        "Apache-2.0 AND (MIT OR Apache-2.0) AND MIT AND BSD-3-Clause AND ISC AND MPL-2.0 AND Unicode-3.0 AND (Unlicense OR MIT)"
+      ]
+    },
+    {
       "source_path": "packaging/rpm/luma-nearbyd.spec",
       "package_names": [
         "luma-nearbyd"
@@ -775,6 +784,15 @@
       "license_expressions": [
         "Apache-2.0 AND MPL-2.0",
         "MPL-2.0"
+      ]
+    },
+    {
+      "source_path": "packaging/rpm/luma-hop-auth.spec",
+      "package_names": [
+        "luma-hop-auth"
+      ],
+      "license_expressions": [
+        "Apache-2.0"
       ]
     },
     {

@@ -97,34 +97,39 @@ FORMAT = 1
 
 
 # Domain-separated from camera.py's records: the same record name in another zone never opens here.
-def _info(account: str, name: str, reader: str, taken: int) -> bytes:
-    return lp("luma-glide-key-v1", account, name, reader, taken)
+# Another zone that reuses these offers (hop.py) passes its own domain, so one zone's record never opens in another.
+DOMAIN = "luma-glide"
 
 
-def _aad(account: str, name: str, writer: str, taken: int) -> bytes:
-    return lp("luma-glide-v1", account, name, writer, taken)
+def _info(account: str, name: str, reader: str, taken: int, domain: str = DOMAIN) -> bytes:
+    return lp(f"{domain}-key-v1", account, name, reader, taken)
 
 
-def _signed(account: str, name: str, record: dict) -> bytes:
-    return lp("luma-glide-sig-v1", account, name, canonical({k: v for k, v in record.items() if k != "sig"}))
+def _aad(account: str, name: str, writer: str, taken: int, domain: str = DOMAIN) -> bytes:
+    return lp(f"{domain}-v1", account, name, writer, taken)
+
+
+def _signed(account: str, name: str, record: dict, domain: str = DOMAIN) -> bytes:
+    return lp(f"{domain}-sig-v1", account, name, canonical({k: v for k, v in record.items() if k != "sig"}))
 
 
 def seal(payload: dict, *, name: str, account: str, writer: str, readers: dict[str, bytes], sign, ttl: int = OFFER_TTL,
-         now: int | None = None) -> dict:
+         now: int | None = None, domain: str = DOMAIN) -> dict:
     taken = int(now or time.time())
     payload = {**payload, "taken": taken}
     key = os.urandom(32)
     nonce = os.urandom(24)
-    sealed = sodium.encrypt(key, nonce, json.dumps(payload, separators=(",", ":")).encode(), _aad(account, name, writer, taken))
+    sealed = sodium.encrypt(key, nonce, json.dumps(payload, separators=(",", ":")).encode(), _aad(account, name, writer, taken, domain))
     record = {"v": FORMAT, "kind": "offer", "device": writer, "taken": taken, "expires": taken + ttl,
               "nonce": b64(nonce), "sealed": b64(sealed),
-              "keys": {device: b64(SUITE.encrypt(key, X25519PublicKey.from_public_bytes(pub), _info(account, name, device, taken)))
+              "keys": {device: b64(SUITE.encrypt(key, X25519PublicKey.from_public_bytes(pub), _info(account, name, device, taken, domain)))
                        for device, pub in sorted(readers.items())}}
-    record["sig"] = b64(sign.sign(_signed(account, name, record)))
+    record["sig"] = b64(sign.sign(_signed(account, name, record, domain)))
     return record
 
 
-def unseal(record, name: str, *, account: str, reader: str, private, members: dict, now: float | None = None) -> dict:
+def unseal(record, name: str, *, account: str, reader: str, private, members: dict, now: float | None = None,
+           domain: str = DOMAIN) -> dict:
     """The payload of an offer this device may read, or CryptoError: shape, the writer's own name, membership,
     signature, lifetime, and that it was sealed to ``reader``."""
     if not isinstance(record, dict) or record.get("v") != FORMAT or record.get("kind") != "offer":
@@ -134,7 +139,7 @@ def unseal(record, name: str, *, account: str, reader: str, private, members: di
         raise CryptoError("a Glide offer under another device's name")
     if writer not in members:
         raise CryptoError("a Glide offer from a device that is not a member")
-    if not verify(unb64(members[writer]["sign"]), unb64(record.get("sig", "")), _signed(account, name, record)):
+    if not verify(unb64(members[writer]["sign"]), unb64(record.get("sig", "")), _signed(account, name, record, domain)):
         raise CryptoError("a Glide offer with a bad signature")
     if int(record.get("expires", 0)) < (time.time() if now is None else now):
         raise CryptoError("an expired Glide offer")
@@ -142,14 +147,17 @@ def unseal(record, name: str, *, account: str, reader: str, private, members: di
     if not wrapped:
         raise CryptoError("this Glide offer was not shared with this device")
     taken = int(record["taken"])
-    key = SUITE.decrypt(unb64(wrapped), private, _info(account, name, reader, taken))
-    payload = json.loads(sodium.decrypt(key, unb64(record["nonce"]), unb64(record["sealed"]), _aad(account, name, writer, taken)))
+    key = SUITE.decrypt(unb64(wrapped), private, _info(account, name, reader, taken, domain))
+    payload = json.loads(sodium.decrypt(key, unb64(record["nonce"]), unb64(record["sealed"]), _aad(account, name, writer, taken, domain)))
     if payload.get("taken") != taken:
         raise CryptoError("a Glide offer that does not match its payload")
     return payload
 
 
 class Glide:
+    ZONE = ZONE
+    DOMAIN = DOMAIN
+
     def __init__(self, engine, account, device: str, devices, *, networks=camera.local_networks, name=display_name) -> None:
         self.engine = engine
         self.account = account
@@ -187,19 +195,19 @@ class Glide:
             if self._offered and self._offered[0] == what and self._offered[1] - time.time() > OFFER_TTL / 2 + 30:
                 return "unchanged"
             record = seal(payload, name=offer_name(self.device), account=self.account.account, writer=self.device,
-                          readers=readers, sign=self.account.keys().sign)
-            saved, _now = self.engine.save(ZONE, offer_name(self.device), record)
+                          readers=readers, sign=self.account.keys().sign, domain=self.DOMAIN)
+            saved, _now = self.engine.save(self.ZONE, offer_name(self.device), record)
             if not saved:
-                self.engine.save(ZONE, offer_name(self.device), record)
+                self.engine.save(self.ZONE, offer_name(self.device), record)
             self._offered = (what, record["expires"])
             return "published"
 
     def withdraw(self) -> None:
         with self.lock:
             self._offered = None
-            _version, current = self.engine.get(ZONE, offer_name(self.device))
+            _version, current = self.engine.get(self.ZONE, offer_name(self.device))
             if current:
-                self.engine.save(ZONE, offer_name(self.device), None)
+                self.engine.save(self.ZONE, offer_name(self.device), None)
 
     def peers(self, fetch: bool = True) -> list[dict]:
         """The other devices with a current offer: device, name, class, addresses, port, key (base64), expires, and
@@ -207,11 +215,11 @@ class Glide:
         with self.lock:
             networks = self.networks()
             if fetch:
-                self.engine.fetch(ZONE)
+                self.engine.fetch(self.ZONE)
             listed = self._listed()
             members = self.account.members()
             out = []
-            for name, (_version, record, writer) in self.engine.all(ZONE).items():
+            for name, (_version, record, writer) in self.engine.all(self.ZONE).items():
                 if not name.startswith("offer.") or not isinstance(record, dict):
                     continue
                 device = record.get("device")
@@ -219,7 +227,7 @@ class Glide:
                     continue
                 try:
                     payload = unseal(record, name, account=self.account.account, reader=self.device,
-                                     private=self.account.keys().box, members=members)
+                                     private=self.account.keys().box, members=members, domain=self.DOMAIN)
                 except (CryptoError, ValueError, KeyError):
                     continue
                 if payload.get("device") != device or len(unb64(payload.get("key", ""))) != 32:

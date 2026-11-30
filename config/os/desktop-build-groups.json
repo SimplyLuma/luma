@@ -267,6 +267,12 @@
         "patches/gdm/"
       ]
     },
+    "gnome-remote-desktop": {
+      "recipe": "scripts/packages/build-gnome-remote-desktop.sh",
+      "paths": [
+        "patches/gnome-remote-desktop/"
+      ]
+    },
     "libmanette": {
       "recipe": "scripts/packages/build-libmanette.sh",
       "paths": [
@@ -294,6 +300,22 @@
       "paths": [
         "src/luma-openh264/",
         "packaging/rpm/luma-openh264.spec"
+      ]
+    },
+    "hop": {
+      "recipe": "scripts/packages/build-luma-hop.sh",
+      "paths": [
+        "src/luma-hop/",
+        "packaging/rpm/luma-hop.spec",
+        "scripts/packages/build-luma-hop-source.sh"
+      ]
+    },
+    "hop-net": {
+      "recipe": "scripts/packages/build-luma-hop-net.sh",
+      "paths": [
+        "src/luma-hop-net/",
+        "packaging/rpm/luma-hop-net.spec",
+        "scripts/packages/build-luma-hop-net-source.sh"
       ]
     }
   }

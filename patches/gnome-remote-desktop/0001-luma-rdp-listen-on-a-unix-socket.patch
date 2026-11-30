@@ -1,0 +1,117 @@
+From: Luma <luma@simplyluma.com>
+Subject: [PATCH] rdp: listen on a unix socket when GRD_RDP_LISTEN says so
+
+GRD_RDP_LISTEN=unix:<path> makes the screen-share and headless RDP server
+accept connections only on a unix socket at <path>, created with mode 0600,
+instead of TCP on every interface. A local broker that authenticates peers
+itself carries the connections there, so the RDP port never faces the
+network. The throttler names such peers "unix" instead of assuming an inet
+address.
+---
+diff --git a/src/grd-rdp-server.c b/src/grd-rdp-server.c
+index 2180126..425f592 100644
+--- a/src/grd-rdp-server.c
++++ b/src/grd-rdp-server.c
+@@ -25,6 +25,9 @@
+ #include <freerdp/freerdp.h>
+ #include <freerdp/primitives.h>
+ #include <gio/gio.h>
++#include <gio/gunixsocketaddress.h>
++#include <glib/gstdio.h>
++#include <sys/stat.h>
+ #include <winpr/ssl.h>
+ 
+ #include "grd-context.h"
+@@ -377,6 +380,44 @@ attempt_to_bind_port (gpointer user_data)
+   return G_SOURCE_CONTINUE;
+ }
+ 
++/*
++ * GRD_RDP_LISTEN=unix:<path>: in screen-share and headless mode, accept RDP
++ * only on a unix socket at <path> (mode 0600) instead of TCP on every
++ * interface. A local broker that authenticates peers itself (Luma Hop) carries
++ * the connections there; the RDP port never faces the network.
++ */
++static gboolean
++bind_unix_socket (GrdRdpServer  *rdp_server,
++                  const char    *path,
++                  GError       **error)
++{
++  g_autoptr (GSocketAddress) address = NULL;
++  mode_t old_umask;
++  gboolean bound;
++
++  if (!g_path_is_absolute (path))
++    {
++      g_set_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
++                   "GRD_RDP_LISTEN needs an absolute unix socket path");
++      return FALSE;
++    }
++
++  g_unlink (path);
++  address = g_unix_socket_address_new (path);
++  old_umask = umask (0077);
++  bound = g_socket_listener_add_address (G_SOCKET_LISTENER (rdp_server),
++                                         address,
++                                         G_SOCKET_TYPE_STREAM,
++                                         G_SOCKET_PROTOCOL_DEFAULT,
++                                         NULL, NULL, error);
++  umask (old_umask);
++  if (!bound)
++    return FALSE;
++
++  g_debug ("[RDP] Server bound to unix socket %s", path);
++  return TRUE;
++}
++
+ static gboolean
+ bind_socket (GrdRdpServer  *rdp_server,
+              GError       **error)
+@@ -388,6 +429,7 @@ bind_socket (GrdRdpServer  *rdp_server,
+   int rdp_port = 0;
+   uint16_t selected_rdp_port = 0;
+   gboolean negotiate_port;
++  const char *listen;
+ 
+   g_socket_listener_set_backlog (G_SOCKET_LISTENER (rdp_server),
+                                  RDP_SERVER_SOCKET_BACKLOG_COUNT);
+@@ -407,6 +449,14 @@ bind_socket (GrdRdpServer  *rdp_server,
+     {
+     case GRD_RUNTIME_MODE_SCREEN_SHARE:
+     case GRD_RUNTIME_MODE_HEADLESS:
++      listen = g_getenv ("GRD_RDP_LISTEN");
++      if (listen && g_str_has_prefix (listen, "unix:"))
++        {
++          if (!bind_unix_socket (rdp_server, listen + strlen ("unix:"), error))
++            return FALSE;
++          grd_dbus_remote_desktop_rdp_server_set_port (rdp_server_iface, 0);
++          return TRUE;
++        }
+       g_debug ("[RDP] Trying to bind to TCP socket:");
+       if (!grd_bind_socket (G_SOCKET_LISTENER (rdp_server),
+                             rdp_port,
+diff --git a/src/grd-throttler.c b/src/grd-throttler.c
+index bb5052d..ad2a25b 100644
+--- a/src/grd-throttler.c
++++ b/src/grd-throttler.c
+@@ -430,9 +430,17 @@ grd_throttler_handle_connection (GrdThrottler      *throttler,
+       return;
+     }
+ 
+-  inet_address =
+-    g_inet_socket_address_get_address (G_INET_SOCKET_ADDRESS (remote_address));
+-  peer_name = g_inet_address_to_string (inet_address);
++  if (G_IS_INET_SOCKET_ADDRESS (remote_address))
++    {
++      inet_address =
++        g_inet_socket_address_get_address (G_INET_SOCKET_ADDRESS (remote_address));
++      peer_name = g_inet_address_to_string (inet_address);
++    }
++  else
++    {
++      /* A unix socket (GRD_RDP_LISTEN): the local broker that owns it. */
++      peer_name = g_strdup ("unix");
++    }
+ 
+   g_debug ("[Throttler] New incoming connection from %s", peer_name);
+ 

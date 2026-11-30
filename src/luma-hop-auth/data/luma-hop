@@ -1,0 +1,10 @@
+#%PAM-1.0
+# SPDX-License-Identifier: Apache-2.0
+# Luma Hop password check (docs/hop/security.md P-3, P-5). The local password only,
+# never an empty one (no nullok), with Hop's own lockout in luma-hop-auth, so Hop
+# failures never lock the person out at their keyboard.
+auth       required     pam_faildelay.so delay=2000000
+auth       required     pam_unix.so
+account    required     pam_unix.so
+password   required     pam_deny.so
+session    required     pam_deny.so

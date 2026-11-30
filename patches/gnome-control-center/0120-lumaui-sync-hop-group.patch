@@ -1,0 +1,217 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sun, 29 Nov 2026 13:00:00 -0600
+Subject: [PATCH] Sync: a Hop group to let your devices in
+
+Luma Hop lets the account's other devices view and control this one
+(docs/hop/security.md). It is off by default and device-local, so the
+Sync page gets a Hop group beside Continue on member devices: "Allow my
+devices to Hop in" (org.projectluma.HopAuth1.SetEnabled; turning it on
+asks for the administrator's password through polkit, turning it off does
+not), "Paused after many wrong passwords" with Resume when luma-hop-auth
+paused Hop, and one row per device viewing now with its route and Stop.
+The fixture keeps CFSYNC.hop {enabled, paused, sessions}.
+---
+diff --git a/shell/cc-luma-view-sync.c b/shell/cc-luma-view-sync.c
+index cf4fcba..b98543c 100644
+--- a/shell/cc-luma-view-sync.c
++++ b/shell/cc-luma-view-sync.c
+@@ -2263,6 +2263,189 @@ continue_group (View *v, JsonObject *sync)
+   gtk_box_append (GTK_BOX (gtk_widget_get_parent (GTK_WIDGET (card))), note);
+ }
+ 
++/* ── Hop (docs/hop/security.md O-1, O-2, L-1, V-2): let this account's other devices view and
++ * control this one. Device-local and off by default. Live state is luma-hop-auth's
++ * (org.projectluma.HopAuth1 on the system bus); turning it on asks for the administrator's
++ * password there (polkit org.projectluma.hop.enable), turning it off and Stop do not.
++ * The fixture keeps CFSYNC.hop {enabled, paused, sessions: [{id, name, route}]}. */
++#define HOP_NAME "org.projectluma.HopAuth1"
++#define HOP_PATH "/org/projectluma/HopAuth1"
++#define HOP_NOTE "Each time, your device asks for this computer's password, and this computer shows who is viewing with Stop."
++
++static JsonObject *
++hop_fixture (View *v)
++{
++  JsonObject *sync = sync_of (v);
++  if (!sync) return NULL;
++  if (!json_object_has_member (sync, "hop"))
++    json_object_set_object_member (sync, "hop", json_object_new ());
++  return obj (sync, "hop");
++}
++
++static GVariant *
++hop_property (const char *name)
++{
++  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, NULL);
++  g_autoptr (GVariant) reply = NULL;
++  GVariant *value = NULL;
++  if (!bus) return NULL;
++  reply = g_dbus_connection_call_sync (bus, HOP_NAME, HOP_PATH, "org.freedesktop.DBus.Properties", "Get",
++                                       g_variant_new ("(ss)", HOP_NAME, name), G_VARIANT_TYPE ("(v)"),
++                                       G_DBUS_CALL_FLAGS_NONE, 2000, NULL, NULL);
++  if (reply) g_variant_get (reply, "(v)", &value);
++  return value;
++}
++
++static gboolean
++hop_flag (View *v, const char *key)
++{
++  if (!live (v)) return flag (hop_fixture (v), key, FALSE);
++  g_autoptr (GVariant) value = hop_property (g_str_equal (key, "enabled") ? "Enabled" : "Paused");
++  return value && g_variant_is_of_type (value, G_VARIANT_TYPE_BOOLEAN) && g_variant_get_boolean (value);
++}
++
++static void
++hop_done (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GtkWidget) widget = data;
++  g_autoptr (GVariant) reply = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, NULL);
++  View *v = view_of (widget);
++  /* Refused or cancelled: render the real state again. */
++  if (v) cc_luma_view_queue_refresh (v);
++}
++
++static void
++hop_call (GtkWidget *widget, const char *method, GVariant *params)
++{
++  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SYSTEM, NULL, NULL);
++  if (!bus)
++    {
++      if (params) g_variant_unref (g_variant_ref_sink (params));
++      return;
++    }
++  g_dbus_connection_call (bus, HOP_NAME, HOP_PATH, HOP_NAME, method, params, NULL,
++                          G_DBUS_CALL_FLAGS_ALLOW_INTERACTIVE_AUTHORIZATION, 120000, NULL, hop_done,
++                          g_object_ref (widget));
++}
++
++static void
++flip_hop (View *v, GtkWidget *row, gboolean on)
++{
++  if (!live (v))
++    {
++      json_object_set_boolean_member (hop_fixture (v), "enabled", on);
++      if (!on) json_object_set_array_member (hop_fixture (v), "sessions", json_array_new ());
++      cc_luma_view_queue_refresh (v);
++      return;
++    }
++  hop_call (row, "SetEnabled", g_variant_new ("(b)", on));
++}
++
++static void
++hop_resume (GtkButton *button, gpointer data)
++{
++  View *v = view_of (GTK_WIDGET (button));
++  if (!v) return;
++  if (!live (v))
++    {
++      json_object_set_boolean_member (hop_fixture (v), "paused", FALSE);
++      cc_luma_view_queue_refresh (v);
++      return;
++    }
++  hop_call (GTK_WIDGET (button), "Resume", NULL);
++}
++
++static void
++hop_stop (GtkButton *button, gpointer data)
++{
++  View *v = view_of (GTK_WIDGET (button));
++  const char *id = g_object_get_data (G_OBJECT (button), "cs-hop-session");
++  if (!v || !id) return;
++  if (!live (v))
++    {
++      JsonArray *list = arr (hop_fixture (v), "sessions");
++      for (guint i = 0; list && i < json_array_get_length (list); i++)
++        if (g_strcmp0 (str (json_array_get_object_element (list, i), "id"), id) == 0)
++          {
++            json_array_remove_element (list, i);
++            break;
++          }
++      cc_luma_view_queue_refresh (v);
++      return;
++    }
++  hop_call (GTK_WIDGET (button), "Stop", g_variant_new ("(s)", id));
++}
++
++static const char *
++hop_route (const char *route)
++{
++  if (g_strcmp0 (route, "local") == 0) return "On this network";
++  if (g_strcmp0 (route, "direct") == 0) return "Direct";
++  if (g_strcmp0 (route, "relayed") == 0) return "Relayed, encrypted";
++  return "Connected";
++}
++
++static void
++hop_session_row (GtkBox *card, const char *id, const char *name, const char *route)
++{
++  g_autofree char *line = g_strdup_printf ("Viewing now · %s", hop_route (route));
++  GtkWidget *stop = cf_button ("Stop", "fill", TRUE);
++  gtk_widget_set_name (stop, "cs-hop-stop");
++  g_object_set_data_full (G_OBJECT (stop), "cs-hop-session", g_strdup (id), g_free);
++  g_signal_connect (stop, "clicked", G_CALLBACK (hop_stop), NULL);
++  cf_row (card, cf_lead_icon ("monitor-smartphone"), name, line, stop, FALSE);
++}
++
++static void
++hop_group (View *v, JsonObject *sync)
++{
++  gboolean on = hop_flag (v, "enabled");
++  GtkBox *card = cf_group (v, "Hop", NULL);
++  gtk_widget_add_css_class (gtk_widget_get_parent (GTK_WIDGET (card)), "cs-hop");
++  g_autofree char *title = g_strdup ("Allow my devices to Hop in");
++  GtkWidget *button = switch_button (title, on, flip_hop, "cs-hop-allow");
++  GtkWidget *t = wrap (cf_text (title, "cf-title"));
++  luma_ui_apply_type (t, "row-title");
++  g_autofree char *line = on ? g_strdup_printf ("Your other devices can view and control this %s", device_name (sync))
++                             : g_strdup ("Off: no other device can reach this one");
++  custom_row (card, cf_lead_icon ("monitor-up"), t, sub_label (line), g_object_get_data (G_OBJECT (button), "cf-switch"),
++              button);
++  if (!on) return;
++  if (hop_flag (v, "paused"))
++    {
++      GtkWidget *resume = cf_button ("Resume", "fill", TRUE);
++      gtk_widget_set_name (resume, "cs-hop-resume");
++      g_signal_connect (resume, "clicked", G_CALLBACK (hop_resume), NULL);
++      cf_row (card, cf_lead_icon ("shield-x"), "Paused after many wrong passwords",
++              "Resume if it was you", resume, FALSE);
++    }
++  if (!live (v))
++    {
++      JsonArray *list = arr (hop_fixture (v), "sessions");
++      for (guint i = 0; list && i < json_array_get_length (list); i++)
++        {
++          JsonObject *s = json_array_get_object_element (list, i);
++          hop_session_row (card, str (s, "id"), str (s, "name"), str (s, "route"));
++        }
++    }
++  else
++    {
++      g_autoptr (GVariant) sessions = hop_property ("Sessions");
++      if (sessions && g_variant_is_of_type (sessions, G_VARIANT_TYPE ("a(sssx)")))
++        {
++          GVariantIter iter;
++          const char *id, *name, *route;
++          gint64 started;
++          g_variant_iter_init (&iter, sessions);
++          while (g_variant_iter_next (&iter, "(&s&s&sx)", &id, &name, &route, &started))
++            hop_session_row (card, id, name, route);
++        }
++    }
++  GtkWidget *note = wrap (label (HOP_NOTE, "cs-note"));
++  gtk_widget_add_css_class (note, "cs-hop-note");
++  gtk_box_append (GTK_BOX (gtk_widget_get_parent (GTK_WIDGET (card))), note);
++}
++
+ /* Fixture capture of the hero states (LUMA_SETTINGS_SYNC_STATE=on|off|waiting|removed|newkey, LUMA_SETTINGS_SYNC_HELD=N):
+  * the fixture's own CFSYNC, changed once. */
+ static void
+@@ -2337,6 +2520,8 @@ cc_luma_view_sync_render (View *v)
+     }
+   /* Between What syncs and App data: device-local, so on every member device. */
+   if (member (st)) continue_group (v, sync);
++  /* Hop reaches this device only from the account's member devices (ADR-054 bundle). */
++  if (member (st)) hop_group (v, sync);
+   g_autoptr (GPtrArray) apps = apps_sorted (sync);
+   if (apps->len)
+     {

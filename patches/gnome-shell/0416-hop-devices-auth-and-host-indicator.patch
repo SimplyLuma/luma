@@ -1,0 +1,1762 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sun, 29 Nov 2026 12:00:00 -0600
+Subject: [PATCH] Hop: Devices, Hop in on Glide's card, search, password box,
+ host indicator
+
+luma-hop (org.projectluma.Hop1) opens the screen of one of the person's
+own Luma devices. This draws its part in the Shell:
+
+- Quick Options > Devices: a pill whose page (the phone's drawer page)
+  lists the account's other devices from Connect Sync (ListDevices,
+  GlidePeers), with where each one is (Nearby, Over the internet, Offline
+  and when it was seen). A row opens in place to its verbs, Hop in, Glide
+  and Beam to, each shown only when it can work.
+- Glide's card: a row keeps Glide as its click and Enter; Hop in is the
+  row's end button, reached with Tab or the right arrow. Glide gains
+  glideTo(device) for the Devices page and tells Hop when its peers change.
+- Search: a device's name finds it; activating the result hops in.
+- The authentication box: the target account's password is asked for by
+  the Shell, never by an app, with the words for an open, locked or
+  signed-out target, asking someone at the device instead, wrong-password
+  and lockout states. The field is cleared as the text is sent. On a
+  phone it is a bottom drawer.
+- Host side: "Being viewed from <device>" with Stop rests in the lip and a
+  resident notification says the same with Stop. NotificationLip
+  setStatus() takes an owner and a priority so the indicator outranks
+  Glide's pill and neither replaces the other.
+
+Without luma-hop on the bus nothing changes: no Devices pill, no Hop
+in, no indicator.
+---
+ data/gnome-shell-theme.gresource.xml |   1 +
+ data/theme/luma-hop.css              | 107 +++
+ js/js-resources.gresource.xml        |   2 +
+ js/ui/lumaGlide.js                   | 117 +++-
+ js/ui/lumaHop.js                     | 918 +++++++++++++++++++++++++++
+ js/ui/lumaHopAuth.js                 | 346 ++++++++++
+ js/ui/lumaNotificationBeacon.js      |  16 +-
+ js/ui/main.js                        |  13 +
+ 8 files changed, 1506 insertions(+), 14 deletions(-)
+ create mode 100644 data/theme/luma-hop.css
+ create mode 100644 js/ui/lumaHop.js
+ create mode 100644 js/ui/lumaHopAuth.js
+
+diff --git a/data/gnome-shell-theme.gresource.xml b/data/gnome-shell-theme.gresource.xml
+index 7619490..4d1a1ab 100644
+--- a/data/gnome-shell-theme.gresource.xml
++++ b/data/gnome-shell-theme.gresource.xml
+@@ -12,6 +12,7 @@
+     <file>luma-seal.css</file>
+     <file>luma-share.css</file>
+     <file>luma-glide.css</file>
++    <file>luma-hop.css</file>
+     <file>luma-continue.css</file>
+     <file>luma-cast.css</file>
+     <file>luma-shelf.css</file>
+diff --git a/data/theme/luma-hop.css b/data/theme/luma-hop.css
+new file mode 100644
+index 0000000..cde8177
+--- /dev/null
++++ b/data/theme/luma-hop.css
+@@ -0,0 +1,107 @@
++/* Hop (working name): Quick Options › Devices, Hop in on Glide's card, the
++ * authentication box. Logical pixels. Design Center mockups/hop/ (hop.css).
++ * The host indicator wears Glide's session pill, card and tab (luma-glide.css). */
++
++/* ── Quick Options › Devices: the sheet rows, open in place to the verbs ── */
++.luma-hop-net { icon-size: 15px; color: rgba(231,233,232,.42); }
++.luma-surface-light .luma-hop-net, .luma-surface-glass .luma-hop-net,
++.luma-surface-frost .luma-hop-net { color: rgba(29,31,35,.42); }
++.quick-settings.luma-studio-options .luma-options-detail .luma-hop-device.luma-hop-open {
++  border-radius: 12px 12px 0 0; background-color: rgba(255,255,255,.08); }
++.quick-settings.luma-studio-options.luma-surface-light .luma-options-detail .luma-hop-device.luma-hop-open,
++.quick-settings.luma-studio-options.luma-surface-glass .luma-options-detail .luma-hop-device.luma-hop-open,
++.quick-settings.luma-studio-options.luma-surface-frost .luma-options-detail .luma-hop-device.luma-hop-open {
++  background-color: rgba(20,22,26,.06); }
++/* The row and its verbs read as one block: the list's 4 px between devices
++ * is the rows' own margin (lumaHop.js zeroes the list's spacing). */
++.quick-settings.luma-studio-options .luma-options-detail.luma-hop-page .luma-hop-device { margin-bottom: 4px; }
++.quick-settings.luma-studio-options .luma-options-detail.luma-hop-page .luma-hop-device.luma-hop-open { margin-bottom: 0; }
++.quick-settings.luma-studio-options .luma-options-detail.luma-hop-page .luma-hop-verbs-item { margin-bottom: 4px; }
++.luma-hop-verbs-item, .luma-hop-verbs-item:hover, .luma-hop-verbs-item:focus {
++  padding: 2px 6px 6px; min-height: 0; border-radius: 0 0 12px 12px;
++  background-color: rgba(255,255,255,.08); }
++.luma-surface-light .luma-hop-verbs-item, .luma-surface-glass .luma-hop-verbs-item,
++.luma-surface-frost .luma-hop-verbs-item { background-color: rgba(20,22,26,.06); }
++.luma-hop-verbs { spacing: 6px; }
++.luma-hop-verb {
++  height: 34px; padding: 0 8px; border-radius: 10px; font-family: Figtree; font-size: 12.5px; font-weight: 650;
++  color: #e7e9e8; background-color: rgba(255,255,255,.09); }
++.luma-hop-verb:hover, .luma-hop-verb:focus { background-color: rgba(255,255,255,.14); }
++.luma-hop-verb-box { spacing: 6px; }
++.luma-hop-verb-icon { icon-size: 15px; }
++/* The key is the panel's primary (luma-cast.css .luma-cast-primary). */
++.luma-hop-verb.luma-hop-key { color: #242a30; background-color: #e6e9eb; }
++.luma-hop-verb.luma-hop-key:hover, .luma-hop-verb.luma-hop-key:focus { background-color: #ffffff; }
++.luma-surface-light .luma-hop-verb, .luma-surface-glass .luma-hop-verb,
++.luma-surface-frost .luma-hop-verb { color: #1d1f23; background-color: rgba(20,22,26,.07); }
++.luma-surface-light .luma-hop-verb:hover, .luma-surface-glass .luma-hop-verb:hover,
++.luma-surface-frost .luma-hop-verb:hover { background-color: rgba(20,22,26,.11); }
++.luma-surface-light .luma-hop-verb.luma-hop-key, .luma-surface-glass .luma-hop-verb.luma-hop-key,
++.luma-surface-frost .luma-hop-verb.luma-hop-key { color: #ffffff; background-color: #31373e; }
++.luma-surface-light .luma-hop-verb.luma-hop-key:hover, .luma-surface-glass .luma-hop-verb.luma-hop-key:hover,
++.luma-surface-frost .luma-hop-verb.luma-hop-key:hover, .luma-surface-light .luma-hop-verb.luma-hop-key:focus,
++.luma-surface-glass .luma-hop-verb.luma-hop-key:focus,
++.luma-surface-frost .luma-hop-verb.luma-hop-key:focus { background-color: #252a30; }
++
++/* Phone: the page is the drawer; rows 52 tall, verbs 44 (Beam's phone drawer). */
++.lumaui-compact-options .luma-hop-verbs-item { padding: 4px 10px 10px; border-radius: 0 0 16px 16px; }
++.lumaui-compact-options .luma-hop-verbs { spacing: 8px; }
++.lumaui-compact-options .luma-hop-verb { height: 44px; border-radius: 13px; font-size: 14px; }
++.lumaui-compact-options .luma-hop-device.luma-hop-open { border-radius: 16px 16px 0 0; }
++
++/* ── Glide's card: Hop in at each row's end; the focused row shows the word ── */
++.luma-hop-row-hop {
++  height: 28px; min-width: 28px; padding: 0; margin-right: -6px; border-radius: 9px;
++  color: rgba(231,233,232,.62); }
++.luma-hop-row-hop-box { spacing: 6px; }
++.luma-hop-row-hop-icon { icon-size: 15px; }
++.luma-hop-row-hop-label { font-size: 12px; font-weight: 650; }
++.luma-hop-row-hop.luma-hop-wide { padding: 0 10px 0 8px; color: #e7e9e8; background-color: rgba(255,255,255,.09); }
++.luma-hop-row-hop.luma-hop-wide:focus { background-color: rgba(255,255,255,.18); }
++.luma-glide-card.luma-surface-light .luma-hop-row-hop,
++.luma-glide-card.luma-surface-glass .luma-hop-row-hop { color: rgba(43,48,54,.62); }
++.luma-glide-card.luma-surface-light .luma-hop-row-hop.luma-hop-wide,
++.luma-glide-card.luma-surface-glass .luma-hop-row-hop.luma-hop-wide { color: #2b3036; background-color: rgba(25,27,31,.06); }
++.luma-glide-drawer .luma-hop-row-hop { height: 36px; min-width: 36px; border-radius: 11px; }
++.luma-glide-card.luma-hop-card { width: 330px; }
++
++/* ── The authentication box ── */
++.luma-hop-scrim { background-color: rgba(8,10,14,.46); }
++.luma-hop-auth {
++  padding: 26px 24px 18px; border-radius: 22px; font-family: Figtree; color: #eceef1;
++  background-color: rgba(32,33,36,.72); border: 1px solid rgba(255,255,255,.08);
++  box-shadow: 0 24px 60px -20px rgba(0,0,0,.7); }
++.luma-hop-auth.luma-surface-light, .luma-hop-auth.luma-surface-glass, .luma-hop-auth.luma-surface-frost {
++  background-color: rgba(241,242,243,.86); border-color: rgba(255,255,255,.62); color: #1f2328; }
++.luma-hop-auth-drawer { padding: 10px 20px 30px; border-radius: 28px 28px 0 0; border-width: 1px 0 0 0; }
++.luma-hop-grab { width: 36px; height: 4px; margin-bottom: 16px; border-radius: 2px; background-color: rgba(236,238,241,.25); }
++.luma-surface-light .luma-hop-grab { background-color: rgba(31,35,40,.25); }
++.luma-hop-avatar {
++  width: 64px; height: 64px; margin-bottom: 14px; border-radius: 32px;
++  background-color: #3a84ca; color: #ffffff; font-size: 26px; font-weight: 700; text-align: center; }
++.luma-hop-auth-title { font-size: 17px; font-weight: 700; text-align: center; }
++.luma-hop-auth-body { margin: 6px 0 16px; font-size: 13px; text-align: center; color: rgba(236,238,241,.62); }
++.luma-hop-auth.luma-surface-light .luma-hop-auth-body, .luma-hop-auth.luma-surface-glass .luma-hop-auth-body,
++.luma-hop-auth.luma-surface-frost .luma-hop-auth-body { color: rgba(31,35,40,.62); }
++.luma-hop-field {
++  height: 44px; padding: 0 5px 0 14px; border-radius: 14px; spacing: 6px;
++  background-color: rgba(0,0,0,.25); border: 2px solid #3a84ca; }
++.luma-hop-auth.luma-surface-light .luma-hop-field, .luma-hop-auth.luma-surface-glass .luma-hop-field,
++.luma-hop-auth.luma-surface-frost .luma-hop-field { background-color: rgba(20,22,26,.06); }
++.luma-hop-field:error { border-color: #d4595c; }
++.luma-hop-entry, .luma-hop-entry:focus, .luma-hop-entry:hover {
++  padding: 0; margin: 0; border: 0; box-shadow: none; background-color: transparent;
++  font-size: 16px; color: inherit; caret-color: #73b0ee; selection-background-color: rgba(58,132,202,.5); }
++.luma-hop-entry .hint-text { color: rgba(236,238,241,.42); }
++.luma-hop-auth.luma-surface-light .luma-hop-entry .hint-text { color: rgba(31,35,40,.42); }
++.luma-hop-submit { width: 34px; height: 34px; border-radius: 10px; background-color: #3a84ca; color: #ffffff; }
++.luma-hop-submit:hover, .luma-hop-submit:focus { background-color: #4a91d4; }
++.luma-hop-submit:insensitive { background-color: rgba(58,132,202,.45); color: rgba(255,255,255,.7); }
++.luma-hop-submit-icon { icon-size: 16px; }
++.luma-hop-status { margin-top: 10px; font-size: 12.5px; font-weight: 600; text-align: center; }
++.luma-hop-status-error { color: #e07476; }
++.luma-hop-status-busy { color: rgba(236,238,241,.62); }
++.luma-hop-auth.luma-surface-light .luma-hop-status-busy { color: rgba(31,35,40,.62); }
++.luma-hop-auth.luma-surface-light .luma-hop-status-error { color: #c0393c; }
++.luma-hop-auth-drawer .luma-hop-field { height: 52px; border-radius: 16px; }
++.luma-hop-auth-drawer .luma-hop-submit { width: 42px; height: 42px; border-radius: 12px; }
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+index 6aa14a2..1814e1e 100644
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -133,6 +133,8 @@
+     <file>ui/lumaSealGlyph.js</file>
+     <file>ui/lumaShare.js</file>
+     <file>ui/lumaGlide.js</file>
++    <file>ui/lumaHop.js</file>
++    <file>ui/lumaHopAuth.js</file>
+     <file>ui/lumaConnectSync.js</file>
+     <file>ui/lumaConnectSyncModel.js</file>
+     <file>ui/lumaConnectSyncRestore.js</file>
+diff --git a/js/ui/lumaGlide.js b/js/ui/lumaGlide.js
+index ac4692d..2b4de4c 100644
+--- a/js/ui/lumaGlide.js
++++ b/js/ui/lumaGlide.js
+@@ -93,6 +93,9 @@ const WORDS_MS = 260;
+ 
+ // The card: 300 wide, kept 16 inside the screen, 12 px fillets at the edge.
+ const CARD_WIDTH = 300;
++// With Hop in at each row's end (lumaHop.js), the card is this wide.
++const HOP_CARD_WIDTH = 330;
++let cardWidth = CARD_WIDTH;
+ const CARD_INSET = 16;
+ const FILLET = 12;
+ // The pointer this far from the card closes it.
+@@ -618,7 +621,7 @@ class GlideFillet extends St.DrawingArea {
+ // Where each fillet sits next to a card on `side` (the card is CARD_WIDTH by
+ // height, its box offset by the fillets), and where its circle is cut from.
+ function filletLayout(side, height) {
+-    const w = CARD_WIDTH;
++    const w = cardWidth;
+     switch (side) {
+     case 'right':
+         return {surface: [0, FILLET], fillets: [[w - FILLET, 0, 0, 0], [w - FILLET, FILLET + height, 0, FILLET]]};
+@@ -654,6 +657,13 @@ class Picker {
+         if (last > 0)
+             peers.unshift(...peers.splice(last, 1));
+         this._focusIndex = this._kind === 'phone' || this._kind === 'tablet' ? -1 : 0;
++        // Hop in at the end of each row whose device lets you in (not on a
++        // TV: its list is Hop's own). Tab or → reaches it; Glide stays the
++        // row's click and Enter.
++        this._hopFocus = false;
++        this._hopActions = this._kind === 'tv' ? peers.map(() => null)
++            : peers.map(peer => Main.lumaHop?.hopRowAction?.(peer.device) ?? null);
++        cardWidth = this._hopActions.some(Boolean) ? HOP_CARD_WIDTH : CARD_WIDTH;
+ 
+         const m = this._monitor;
+         this._shade = new St.Widget({
+@@ -690,7 +700,7 @@ class Picker {
+         const side = this._edge.side;
+         this._box = new St.Widget({layout_manager: new Clutter.FixedLayout()});
+         this._surface = new St.BoxLayout({
+-            style_class: `luma-glide-card luma-glide-card-${side}`,
++            style_class: `luma-glide-card luma-glide-card-${side}${cardWidth === HOP_CARD_WIDTH ? ' luma-hop-card' : ''}`,
+             orientation: Clutter.Orientation.VERTICAL,
+             reactive: true,
+         });
+@@ -720,11 +730,11 @@ class Picker {
+         const side = this._edge.side, m = this._monitor;
+         // A fixed size answers the measure with itself: measure the content.
+         this._surface.set_size(-1, -1);
+-        const [, height] = this._surface.get_preferred_height(CARD_WIDTH);
++        const [, height] = this._surface.get_preferred_height(cardWidth);
+         this._height = height;
+         const layout = filletLayout(side, height);
+         this._surface.set_position(...layout.surface);
+-        this._surface.set_size(CARD_WIDTH, height);
++        this._surface.set_size(cardWidth, height);
+         layout.fillets.forEach(([x, y, cx, cy], i) => {
+             const fillet = this._fillets[i];
+             fillet.set_position(x, y);
+@@ -734,18 +744,18 @@ class Picker {
+         });
+         // Centred on the pointer, kept CARD_INSET inside the screen.
+         const vertical = VERTICAL.has(side);
+-        const span = vertical ? height : CARD_WIDTH;
++        const span = vertical ? height : cardWidth;
+         const start = vertical ? m.y : m.x, length = vertical ? m.height : m.width;
+         const lead = clamp(this._along - span / 2, start + CARD_INSET, start + length - CARD_INSET - span);
+         let x, y;
+         switch (side) {
+-        case 'right': x = m.x + m.width - CARD_WIDTH; y = lead - FILLET; break;
++        case 'right': x = m.x + m.width - cardWidth; y = lead - FILLET; break;
+         case 'left': x = m.x; y = lead - FILLET; break;
+         case 'top': x = lead - FILLET; y = m.y; break;
+         default: x = lead - FILLET; y = m.y + m.height - height; break;
+         }
+         this._box.set_position(x - m.x, y - m.y);
+-        const boxWidth = vertical ? CARD_WIDTH : CARD_WIDTH + 2 * FILLET;
++        const boxWidth = vertical ? cardWidth : cardWidth + 2 * FILLET;
+         const boxHeight = vertical ? height + 2 * FILLET : height;
+         this._box.set_size(boxWidth, boxHeight);
+         // The pop and the fold pivot on the pointer, on the edge.
+@@ -761,7 +771,7 @@ class Picker {
+             return;
+         const {D, L} = Bulge.dims(1);
+         const vertical = VERTICAL.has(this._edge.side);
+-        const sx = vertical ? D / CARD_WIDTH : L / CARD_WIDTH;
++        const sx = vertical ? D / cardWidth : L / cardWidth;
+         const sy = vertical ? L / this._height : D / this._height;
+         this._box.set_scale(sx, sy);
+         this._box.ease({scale_x: 1, scale_y: 1, duration: POP_MS, mode: Clutter.AnimationMode.EASE_OUT_BACK});
+@@ -874,6 +884,9 @@ class Picker {
+         box.add_child(tile);
+         box.add_child(name);
+         box.add_child(net);
++        const hop = this._hopActions?.[index] ? this._hopButton(this._hopActions[index]) : null;
++        if (hop)
++            box.add_child(hop.button);
+         const row = new St.Button({
+             style_class: styleClass, child: box, x_expand: true,
+             reactive: true, can_focus: true, track_hover: true,
+@@ -891,15 +904,52 @@ class Picker {
+         });
+         row.connect('clicked', () => this._pick(index));
+         this._list.add_child(row);
+-        this._rows.push({row, box, net, name, peer});
++        this._rows.push({row, box, net, name, peer, hop});
++    }
++
++    _hopButton(action) {
++        const box = new St.BoxLayout({style_class: 'luma-hop-row-hop-box', x_align: Clutter.ActorAlign.CENTER});
++        box.add_child(new St.Icon({gicon: Gio.ThemedIcon.new(action.icon), style_class: 'luma-hop-row-hop-icon',
++            y_align: Clutter.ActorAlign.CENTER}));
++        const label = new St.Label({style_class: 'luma-hop-row-hop-label', text: action.label,
++            y_align: Clutter.ActorAlign.CENTER, visible: false});
++        box.add_child(label);
++        const button = new St.Button({
++            style_class: 'luma-hop-row-hop', child: box, can_focus: false, reactive: true,
++            y_align: Clutter.ActorAlign.CENTER, accessible_name: action.label,
++        });
++        button.connect('clicked', () => this._hop(action));
++        return {button, label, action};
++    }
++
++    _hop(action) {
++        if (this._done)
++            return;
++        this.close();
++        action.activate();
+     }
+ 
+     _syncFocus() {
+-        this._rows.forEach(({row}, i) => {
+-            if (i === this._focusIndex)
++        if (!this._rows[this._focusIndex]?.hop)
++            this._hopFocus = false;
++        this._rows.forEach(({row, hop}, i) => {
++            const focused = i === this._focusIndex;
++            if (focused)
+                 row.add_style_class_name('luma-glide-focused');
+             else
+                 row.remove_style_class_name('luma-glide-focused');
++            if (!hop)
++                return;
++            // The focused row shows the word, the others the glyph.
++            hop.label.visible = focused;
++            if (focused)
++                hop.button.add_style_class_name('luma-hop-wide');
++            else
++                hop.button.remove_style_class_name('luma-hop-wide');
++            if (focused && this._hopFocus)
++                hop.button.add_style_pseudo_class('focus');
++            else
++                hop.button.remove_style_pseudo_class('focus');
+         });
+     }
+ 
+@@ -920,9 +970,20 @@ class Picker {
+             this._syncFocus();
+             return Clutter.EVENT_STOP;
+         }
++        const hop = this._rows[this._focusIndex]?.hop;
++        if (hop && [Clutter.KEY_Right, Clutter.KEY_KP_Right, Clutter.KEY_Tab, Clutter.KEY_Left, Clutter.KEY_KP_Left,
++            Clutter.KEY_ISO_Left_Tab].includes(key)) {
++            const back = [Clutter.KEY_Left, Clutter.KEY_KP_Left, Clutter.KEY_ISO_Left_Tab].includes(key) ||
++                (key === Clutter.KEY_Tab && (event.get_state() & Clutter.ModifierType.SHIFT_MASK));
++            this._hopFocus = !back;
++            this._syncFocus();
++            return Clutter.EVENT_STOP;
++        }
+         if ([Clutter.KEY_Return, Clutter.KEY_KP_Enter, Clutter.KEY_ISO_Enter, Clutter.KEY_space,
+             Clutter.KEY_Select].includes(key)) {
+-            if (this._focusIndex >= 0)
++            if (hop && this._hopFocus)
++                this._hop(hop.action);
++            else if (this._focusIndex >= 0)
+                 this._pick(this._focusIndex);
+             return Clutter.EVENT_STOP;
+         }
+@@ -1262,6 +1323,7 @@ export class Glide {
+         this._refreshId = 0;
+         this._proxy = null;
+         this._peers = [];
++        Main.lumaHop?.glidePeersChanged?.();
+         this._session = {state: 'idle', device: '', name: '', edge: ''};
+         this._picker?.close();
+         this._push?.reset();
+@@ -1283,6 +1345,7 @@ export class Glide {
+                 return;
+             this._peers = peers.map(([device, name, cls]) => ({device, name, cls}));
+             this._options = {use_others: true, ...JSON.parse(options || '{}')};
++            Main.lumaHop?.glidePeersChanged?.();
+             // A StateChanged that came while Status was in flight is newer.
+             const session = JSON.parse(status || '{}');
+             if (serial === this._stateSerial) {
+@@ -1399,6 +1462,35 @@ export class Glide {
+         }
+     }
+ 
++    // The devices Glide can carry the pointer to now (Hop's Devices list).
++    get peers() {
++        return this._proxy && this._open && this._options.use_others ? [...this._peers] : [];
++    }
++
++    // Glide to `device` from somewhere other than an edge (Quick Options ›
++    // Devices): the edge used last if it is still outer, else the right one;
++    // then as a pick would, warp onto it and cross.
++    async glideTo(device) {
++        const peer = this._peers.find(p => p.device === device);
++        if (!peer || !this._open)
++            return;
++        const edges = outerEdges(Main.layoutManager.monitors);
++        const primary = Main.layoutManager.primaryMonitor;
++        const pick = side => edges.filter(e => e.side === side)
++            .sort((x, y) => (y.monitor === primary) - (x.monitor === primary))[0];
++        const edge = pick(this._lastSide ?? 'right') ?? pick('right') ?? edges[0];
++        if (!edge)
++            return;
++        try {
++            await this.start(peer, edge);
++        } catch (e) {
++            log(`could not glide to ${device}: ${e.message}`);
++            return;
++        }
++        const vertical = VERTICAL.has(edge.side);
++        this.enter(edge, vertical ? edge.monitor.y + edge.monitor.height / 2 : edge.monitor.x + edge.monitor.width / 2);
++    }
++
+     pickerClosed(picker) {
+         if (this._picker === picker)
+             this._picker = null;
+@@ -1409,6 +1501,7 @@ export class Glide {
+             throw new Error('luma-glide is not running');
+         await this._proxy.StartAsync(peer.device, edge.side);
+         writeLastDevice(peer.device);
++        this._lastSide = edge.side;
+         // The capture barrier is armed on that side: take ours away before
+         // the nudge, whether or not StateChanged has arrived yet.
+         this._session = {state: 'armed', device: peer.device, name: peer.name, edge: edge.side, cls: peer.cls};
+diff --git a/js/ui/lumaHop.js b/js/ui/lumaHop.js
+new file mode 100644
+index 0000000..9b00540
+--- /dev/null
++++ b/js/ui/lumaHop.js
+@@ -0,0 +1,918 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Hop: open the screen of one of your own Luma devices (working name).
++//
++// luma-hop (org.projectluma.Hop1) carries the screen, the input and the
++// password; this module is what a person sees and touches in the Shell:
++//
++// - Devices: a Quick Options pill whose page lists the account's other
++//   devices (a drawer page on a phone). A row says where the device is
++//   (Nearby, Over the internet, Offline) and opens in place to its verbs, in
++//   this order everywhere: Hop in, Glide (nearby, with a pointer), Beam to.
++// - Glide's card: every row keeps Glide as its click and Enter; Hop in is
++//   the row's end button (lumaGlide.js asks hopRowAction()).
++// - Search: a device's name finds it; Enter hops in.
++// - The authentication box (lumaHopAuth.js): the viewer asks for the target
++//   account's password in the Shell, never in an app, including for a locked
++//   target or one at its sign-in screen.
++// - Host side: while another device views this one, "Being viewed from
++//   <device>" with Stop rests in the lip, ahead of any other status, and a
++//   notification says the same with Stop.
++//
++// Which devices exist comes from Connect Sync (ListDevices: the account's
++// members; GlidePeers: who is on this network now). luma-hop adds whether a
++// device can be reached from anywhere, by which route, and whether it lets
++// you in. Without luma-hop there is no Hop in and no host indicator; the
++// list still offers Glide. Geometry and words: the Design Center reference
++// mockups/hop/ (hop.html ?state=devices|edge|search|auth|host).
++
++import Atk from 'gi://Atk';
++import Clutter from 'gi://Clutter';
++import Gio from 'gi://Gio';
++import GLib from 'gi://GLib';
++import GObject from 'gi://GObject';
++import Pango from 'gi://Pango';
++import St from 'gi://St';
++
++import * as Main from './main.js';
++import * as MessageTray from './messageTray.js';
++import * as PopupMenu from './popupMenu.js';
++import * as Signals from '../misc/signals.js';
++import {QuickMenuToggle, QuickSheetRow, SystemIndicator} from './quickSettings.js';
++import {peekNotificationLip} from './lumaNotificationBeacon.js';
++import {HopAuthDialog} from './lumaHopAuth.js';
++
++const STYLESHEET_URI = 'resource:///org/gnome/shell/theme/luma-hop.css';
++const HOP = {name: 'org.projectluma.Hop1', path: '/org/projectluma/Hop1', iface: 'org.projectluma.Hop1'};
++const SYNC = {
++    name: 'org.projectluma.ConnectSync1', path: '/org/projectluma/ConnectSync1',
++    iface: 'org.projectluma.ConnectSync1',
++};
++const BEAM = {name: 'org.projectluma.Beam1', path: '/org/projectluma/Beam1', iface: 'org.projectluma.Beam1'};
++const CONNECT_ICON = 'org.projectluma.Connect';
++// The host indicator outranks every other status in the lip.
++const HOST_STATUS_PRIORITY = 10;
++// The phone's lip card rests as a tab after this long, as Glide's does.
++const PHONE_CARD_MS = 4000;
++// Bursts of Connect Sync and luma-hop signals are read once.
++const REFRESH_DELAY_MS = 120;
++
++const GLYPHS = {
++    laptop: 'lumaui-laptop-symbolic', tablet: 'lumaui-tablet-symbolic',
++    smartphone: 'lumaui-smartphone-symbolic', tv: 'lumaui-tv-symbolic',
++    hop: 'lumaui-monitor-up-symbolic', glide: 'lumaui-mouse-pointer-2-symbolic',
++    beam: 'luma-cast-symbolic', cloud: 'lumaui-cloud-symbolic', house: 'lumaui-house-symbolic',
++    eye: 'lumaui-eye-symbolic', devices: 'lumaui-monitor-smartphone-symbolic',
++};
++const CLASS_GLYPH = {
++    computer: 'laptop', laptop: 'laptop', tablet: 'tablet', handheld: 'smartphone', phone: 'smartphone', tv: 'tv',
++};
++
++const log = message => console.log(`Luma Hop: ${message}`);
++
++let stylesheetLoaded = false;
++export function loadStylesheet() {
++    if (stylesheetLoaded)
++        return;
++    stylesheetLoaded = true;
++    St.ThemeContext.get_for_stage(global.stage).get_theme()
++        .load_stylesheet(Gio.File.new_for_uri(STYLESHEET_URI));
++}
++
++// desktop | tablet | phone | tv, as Glide reads it.
++export function posture() {
++    if (Main.presentation?._state?.posture?.effective === 'tv')
++        return 'tv';
++    return {mobile: 'phone', tablet: 'tablet'}[Main.presentation?.mode] ?? 'desktop';
++}
++
++export function classGlyph(cls) {
++    return GLYPHS[CLASS_GLYPH[cls] ?? 'laptop'];
++}
++
++function icon(name, styleClass, size = 0) {
++    const params = {gicon: Gio.ThemedIcon.new(name), style_class: styleClass, y_align: Clutter.ActorAlign.CENTER};
++    if (size)
++        params.icon_size = size;
++    return new St.Icon(params);
++}
++
++// "seen today", "seen yesterday", "seen Tuesday", "seen 3 Nov".
++function seen(unixSeconds) {
++    if (!unixSeconds)
++        return '';
++    const then = GLib.DateTime.new_from_unix_local(Math.floor(unixSeconds));
++    const today = GLib.DateTime.new_now_local();
++    const days = Math.round((GLib.DateTime.new_local(today.get_year(), today.get_month(), today.get_day_of_month(), 0, 0, 0)
++        .to_unix() - GLib.DateTime.new_local(then.get_year(), then.get_month(), then.get_day_of_month(), 0, 0, 0)
++        .to_unix()) / 86400);
++    if (days <= 0)
++        return _('seen today');
++    if (days === 1)
++        return _('seen yesterday');
++    if (days < 7)
++        return _('seen %s').format(then.format('%A'));
++    return _('seen %s').format(then.format('%-d %b'));
++}
++
++// The one small line under a device's name.
++export function deviceLine(d) {
++    if (d.near)
++        return _('Nearby');
++    if (d.online) {
++        // The target's own state (locked, signed out) is known only inside an
++        // authenticated tunnel (api.md), so the box says it, not the list.
++        return _('Over the internet');
++    }
++    const when = seen(d.lastSync);
++    // Without luma-hop nobody can say a device far away is offline.
++    if (!d.hopKnown)
++        return when ? when.charAt(0).toUpperCase() + when.slice(1) : _('Not on this network');
++    return when ? `${_('Offline')} · ${when}` : _('Offline');
++}
++
++// The verbs, in this order everywhere. A phone has no pointer to Glide with.
++export function deviceVerbs(d, where = posture()) {
++    if (!d.reachable)
++        return [];
++    const verbs = [];
++    if (d.canHop)
++        verbs.push('hop');
++    if (d.canGlide && where !== 'phone' && where !== 'tv')
++        verbs.push('glide');
++    if (d.canBeam)
++        verbs.push('beam');
++    return verbs;
++}
++
++export const VERB_LABEL = {
++    hop: () => _('Hop in'), glide: () => _('Glide'), beam: () => _('Beam to'),
++};
++
++// ── The devices: Connect Sync, Glide and luma-hop, merged ──────────────────
++
++class Bus {
++    constructor({name, path, iface}, onAppeared, onVanished) {
++        this._name = name;
++        this._path = path;
++        this._iface = iface;
++        this._signals = [];
++        this.present = false;
++        this._watch = Gio.bus_watch_name(Gio.BusType.SESSION, name, Gio.BusNameWatcherFlags.NONE,
++            () => {
++                this.present = true;
++                onAppeared();
++            },
++            () => {
++                this.present = false;
++                onVanished();
++            });
++    }
++
++    subscribe(member, callback) {
++        this._signals.push(Gio.DBus.session.signal_subscribe(this._name, this._iface, member, this._path, null,
++            Gio.DBusSignalFlags.NONE, (_c, _s, _p, _i, _m, params) => callback(...params.recursiveUnpack())));
++    }
++
++    async call(method, params = null, replyType = null) {
++        const reply = await Gio.DBus.session.call(this._name, this._path, this._iface, method, params,
++            replyType ? new GLib.VariantType(replyType) : null, Gio.DBusCallFlags.NO_AUTO_START, 30000, null);
++        return reply?.recursiveUnpack() ?? [];
++    }
++
++    async json(method, params = null) {
++        const [text] = await this.call(method, params, '(s)');
++        return text ? JSON.parse(text) : null;
++    }
++
++    async methods() {
++        try {
++            const reply = await Gio.DBus.session.call(this._name, this._path, 'org.freedesktop.DBus.Introspectable',
++                'Introspect', null, new GLib.VariantType('(s)'), Gio.DBusCallFlags.NO_AUTO_START, 5000, null);
++            const [xml] = reply.deep_unpack();
++            const iface = Gio.DBusNodeInfo.new_for_xml(xml).lookup_interface(this._iface);
++            return new Set((iface?.methods ?? []).map(m => m.name));
++        } catch {
++            return new Set();
++        }
++    }
++
++    async property(name) {
++        const reply = await Gio.DBus.session.call(this._name, this._path, 'org.freedesktop.DBus.Properties', 'Get',
++            new GLib.Variant('(ss)', [this._iface, name]), new GLib.VariantType('(v)'),
++            Gio.DBusCallFlags.NO_AUTO_START, 5000, null);
++        return reply.recursiveUnpack()[0];
++    }
++
++    subscribeProperties(callback) {
++        this._signals.push(Gio.DBus.session.signal_subscribe(this._name, 'org.freedesktop.DBus.Properties',
++            'PropertiesChanged', this._path, this._iface, Gio.DBusSignalFlags.NONE,
++            (_c, _s, _p, _i, _m, params) => callback(params.recursiveUnpack()[1])));
++    }
++
++    destroy() {
++        Gio.bus_unwatch_name(this._watch);
++        this._signals.forEach(id => Gio.DBus.session.signal_unsubscribe(id));
++        this._signals = [];
++    }
++}
++
++export class Hop extends Signals.EventEmitter {
++    constructor() {
++        super();
++        loadStylesheet();
++        this.devices = [];
++        this.hosting = [];
++        this._members = [];
++        this._glidePeers = [];
++        this._hopPeers = null;
++        this._beamTo = false;
++        this._sessions = new Map();
++        this._approvals = new Map();
++        this._dialog = null;
++
++        this._sync = new Bus(SYNC, () => this._queue(), () => {
++            this._members = [];
++            this._glidePeers = [];
++            this._queue();
++        });
++        this._sync.subscribe('StateChanged', () => this._queue());
++        this._sync.subscribe('GlidePeersChanged', () => this._queue());
++
++        this._hop = new Bus(HOP, () => {
++            this._queue();
++            this._readSessions();
++            this._readMethods();
++        }, () => {
++            this._hopPeers = null;
++            this._methods = new Set();
++            this._setHosting([]);
++            for (const id of [...this._sessions.keys()])
++                this._onEnded(id, 'closed');
++            for (const id of [...this._approvals.keys()])
++                this._withdrawApproval(id);
++            this._queue();
++        });
++        this._methods = new Set();
++        this._hop.subscribe('SessionChanged', session => this._onSessionChanged(session));
++        this._hop.subscribe('SessionEnded', (id, reason) => this._onEnded(id, reason));
++        this._hop.subscribe('ApprovalRequested', (request, who) => this._requestApproval(request, who));
++        this._hop.subscribe('ApprovalWithdrawn', request => this._withdrawApproval(request));
++        this._hop.subscribe('PeersChanged', () => this._queue());
++        this._hop.subscribeProperties(changed => {
++            if ('Sessions' in changed)
++                this._readSessions();
++        });
++        // While the Shell is up it draws the host indicator, so luma-hop
++        // raises no notification of its own (docs/hop/api.md).
++        this._indicatorName = Gio.bus_own_name(Gio.BusType.SESSION, 'org.projectluma.HopIndicator',
++            Gio.BusNameOwnerFlags.NONE, null, null, null);
++
++        this._beam = new Bus(BEAM, () => this._queue(), () => {
++            this._beamTo = false;
++            this._queue();
++        });
++
++        // Glide and luma-hop's peers have no change signal everywhere yet:
++        // read again every 30 s (Glide also calls glidePeersChanged()).
++        this._pollId = GLib.timeout_add_seconds(GLib.PRIORITY_LOW, 30, () => {
++            this._queue();
++            return GLib.SOURCE_CONTINUE;
++        });
++
++        this._indicator = new DevicesIndicator(this);
++        Main.panel.statusArea.quickSettings.addExternalIndicator(this._indicator);
++        this._search = new HopSearchProvider(this);
++        Main.lumaSearch?._results?.addProvider(this._search);
++        Main.overview.searchController?.addProvider?.(this._search);
++        Main.sessionMode.connectObject('updated', () => this._syncHostStatus(), this);
++    }
++
++    _queue() {
++        if (this._queueId)
++            return;
++        this._queueId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, REFRESH_DELAY_MS, () => {
++            this._queueId = 0;
++            this._refresh().catch(e => log(`could not read the devices: ${e.message}`));
++            return GLib.SOURCE_REMOVE;
++        });
++    }
++
++    async _readMethods() {
++        this._methods = await this._hop.methods();
++    }
++
++    async _refresh() {
++        const serial = this._serial = (this._serial ?? 0) + 1;
++        const [members, glidePeers, hopPeers, beamTo] = await Promise.all([
++            this._sync.present ? this._sync.json('ListDevices').catch(e => {
++                log(`ListDevices: ${e.message}`);
++                return [];
++            }) : [],
++            this._sync.present ? this._sync.json('GlidePeers').catch(() => []) : [],
++            this._hop.present ? this._hop.call('Peers', null, '(aa{sv})').then(([peers]) => peers).catch(e => {
++                log(`luma-hop Peers: ${e.message}`);
++                return null;
++            }) : null,
++            this._beam.present ? this._beam.methods().then(m => m.has('BeamTo')) : false,
++        ]);
++        if (serial !== this._serial)
++            return;
++        this._members = members ?? [];
++        this._glidePeers = glidePeers ?? [];
++        this._hopPeers = hopPeers;
++        this._beamTo = beamTo;
++        this._merge();
++    }
++
++    // Glide read its peers again (it has no signal; it calls this).
++    glidePeersChanged() {
++        if (this._members.length)
++            this._merge();
++    }
++
++    _merge() {
++        const glide = new Set((Main.lumaGlide?.peers ?? []).map(p => p.device));
++        const near = new Map(this._glidePeers.map(p => [p.device, p.same_network !== false]));
++        // luma-hop's Peers: the devices that offer Hop now (a current offer).
++        const hop = new Map((this._hopPeers ?? []).map(h => [h.device, h]));
++        const hopKnown = this._hopPeers !== null;
++        this.devices = this._members
++            .filter(m => !m.this_device && (m.state ?? 'member') === 'member')
++            .map(m => {
++                const h = hop.get(m.device);
++                const isNear = near.get(m.device) === true || h?.same_network === true;
++                const online = isNear || !!h || near.has(m.device);
++                const d = {
++                    device: m.device, name: m.name || m.device, cls: m.class ?? 'computer',
++                    near: isNear, online, hopKnown, lastSync: m.last_sync ?? 0,
++                    canHop: !!h,
++                    canGlide: glide.has(m.device),
++                    canBeam: this._beamTo && isNear,
++                };
++                d.reachable = d.canHop || d.canGlide || d.canBeam;
++                d.line = deviceLine(d);
++                return d;
++            })
++            // Reachable first, then nearby, then the one seen most recently.
++            .sort((a, b) => (b.reachable - a.reachable) || (b.near - a.near) || (b.lastSync - a.lastSync) ||
++                a.name.localeCompare(b.name));
++        this.emit('changed');
++    }
++
++    get available() {
++        return this._hop.present;
++    }
++
++    find(device) {
++        return this.devices.find(d => d.device === device) ?? null;
++    }
++
++    // ── The verbs ──
++
++    act(verb, device) {
++        const d = this.find(device);
++        if (!d)
++            return;
++        Main.panel.closeQuickSettings();
++        if (verb === 'hop')
++            this.hop(d);
++        else if (verb === 'glide')
++            Main.lumaGlide?.glideTo?.(d.device);
++        else if (verb === 'beam')
++            this._beam.call('BeamTo', new GLib.Variant('(s)', [d.device])).catch(e => log(`BeamTo: ${e.message}`));
++    }
++
++    // For Glide's card: Hop in at the end of a peer's row, or null.
++    hopRowAction(device) {
++        const d = this.find(device);
++        if (!d?.canHop)
++            return null;
++        return {label: VERB_LABEL.hop(), icon: GLYPHS.hop, near: d.near, activate: () => this.hop(d)};
++    }
++
++    async _connect(d) {
++        const [id] = await this._hop.call('Connect', new GLib.Variant('(s)', [d.device]), '(s)');
++        return id;
++    }
++
++    async hop(d) {
++        if (!this._hop.present)
++            return;
++        Main.overview.hide();
++        // One box at a time: a second Hop in replaces the first.
++        this._dialog?.cancel();
++        const dialog = this._dialog = new HopAuthDialog({device: d.device, name: d.name, cls: d.cls,
++            target: '', state: 'connecting'}, {
++            authenticate: async password => {
++                // A session luma-hop ended after a wrong password is opened again.
++                if (!dialog.session)
++                    await this._attach(dialog, d);
++                await this._hop.call('Authenticate', new GLib.Variant('(ss)', [dialog.session, password]));
++            },
++            cancel: () => {
++                if (dialog.session)
++                    this._hop.call('Stop', new GLib.Variant('(s)', [dialog.session])).catch(() => {});
++            },
++            closed: () => {
++                if (this._dialog === dialog)
++                    this._dialog = null;
++            },
++        });
++        try {
++            await this._attach(dialog, d);
++        } catch (e) {
++            log(`Connect ${d.device}: ${e.message}`);
++            dialog.finish(false);
++            this._notifyFailure(d.name, '');
++        }
++    }
++
++    async _attach(dialog, d) {
++        const id = await this._connect(d);
++        dialog.session = id;
++        const early = this._sessions.get(id);
++        if (early)
++            this._onSessionChanged(early);
++    }
++
++    // luma-hop's session dictionary in the box's terms.
++    _onSessionChanged(session) {
++        const id = session.id;
++        if (!id)
++            return;
++        this._sessions.set(id, session);
++        if (session.direction === 'incoming')
++            return;
++        const dialog = this._dialog;
++        if (!dialog || dialog.session !== id)
++            return;
++        if (session.state === 'active') {
++            this._sessions.delete(id);
++            dialog.finish(true);
++            return;
++        }
++        const state = {authenticating: 'auth', 'awaiting-approval': 'approval'}[session.state];
++        if (!state)
++            return;
++        // A password on its way: only luma-hop's answer moves the box on.
++        if (dialog.info.state === 'verifying' && state === 'auth' && !session.error && !(session.retry_after > 0))
++            return;
++        dialog.update({
++            state, name: session.name || dialog.name,
++            ...session.target ? {target: session.target} : {},
++            error: session.retry_after > 0 ? 'auth-locked-out'
++                : session.error === 'wrong-password' ? 'auth-wrong-password'
++                    : session.error ?? (state === 'approval' ? '' : dialog.error),
++            attempts_left: session.attempts_left, retry_after: session.retry_after,
++        });
++    }
++
++    _onEnded(id, reason) {
++        this._sessions.delete(id);
++        const dialog = this._dialog;
++        if (!dialog || dialog.session !== id)
++            return;
++        // A wrong password, a no or a lockout leave the box up to say so;
++        // the next try opens a new session.
++        const error = {'auth-failed': 'auth-wrong-password', denied: 'auth-denied',
++            'locked-out': 'auth-locked-out', paused: 'auth-paused', off: 'auth-off', busy: 'auth-busy'}[reason];
++        if (error) {
++            dialog.session = null;
++            dialog.update({state: 'auth', error, attempts_left: 0});
++            return;
++        }
++        dialog.finish(false);
++        if (reason === 'error')
++            this._notifyFailure(dialog.name, '');
++    }
++
++    _notifyFailure(name, message) {
++        const source = this._source();
++        const notification = new MessageTray.Notification({
++            source, title: _('Couldn’t hop into %s').format(name),
++            body: message || _('It didn’t answer. Make sure it’s on and connected.'),
++            isTransient: true,
++        });
++        source.addNotification(notification);
++    }
++
++    _source() {
++        if (!this._trayed) {
++            this._trayed = new MessageTray.Source({
++                title: _('Hop'), icon: Gio.ThemedIcon.new(CONNECT_ICON),
++                policy: new MessageTray.NotificationGenericPolicy(),
++            });
++            this._trayed.connect('destroy', () => {
++                this._trayed = null;
++            });
++            Main.messageTray.add(this._trayed);
++        }
++        return this._trayed;
++    }
++
++    // ── Host side ──
++
++    async _readSessions() {
++        if (!this._hop.present)
++            return;
++        try {
++            const sessions = await this._hop.property('Sessions') ?? [];
++            for (const s of sessions)
++                this._sessions.set(s.id, s);
++            this._setHosting(sessions.filter(s => s.direction === 'incoming' && s.state === 'active'));
++        } catch (e) {
++            log(`Sessions: ${e.message}`);
++        }
++    }
++
++    _setHosting(list) {
++        const before = new Set(this.hosting.map(h => h.id));
++        this.hosting = list;
++        const now = new Set(list.map(h => h.id));
++        for (const [id, notification] of this._hostNotes ?? []) {
++            if (!now.has(id)) {
++                notification.destroy(MessageTray.NotificationDestroyedReason.SOURCE_CLOSED);
++                this._hostNotes.delete(id);
++            }
++        }
++        for (const h of list) {
++            if (!before.has(h.id))
++                this._notifyHosting(h);
++        }
++        this._syncHostStatus();
++    }
++
++    stopHosting(id) {
++        this._hop.call('Stop', new GLib.Variant('(s)', [id])).catch(e => log(`Stop: ${e.message}`));
++    }
++
++    _notifyHosting(h) {
++        this._hostNotes ??= new Map();
++        const source = this._source();
++        const started = h.started ? GLib.DateTime.new_from_unix_local(Math.floor(h.started / 1e6))
++            : GLib.DateTime.new_now_local();
++        const word = {phone: _('phone'), tablet: _('tablet'), tv: _('TV')}[posture()] ?? _('computer');
++        const notification = new MessageTray.Notification({
++            source, title: _('%s is viewing this screen').format(h.name),
++            body: _('It can see and use this %s. Started %s.').format(word, started.format('%R')),
++            isTransient: false, resident: true, urgency: MessageTray.Urgency.HIGH,
++        });
++        notification.addAction(_('Stop'), () => this.stopHosting(h.id));
++        notification.connect('destroy', () => this._hostNotes?.delete(h.id));
++        this._hostNotes.set(h.id, notification);
++        source.addNotification(notification);
++    }
++
++    // Someone at this device is asked first (luma-hop decides when). Until
++    // the approval card is drawn (H4 A-1) it is a notification with Allow
++    // and Deny; it lapses with ApprovalWithdrawn.
++    _requestApproval(request, who) {
++        const source = this._source();
++        const name = who?.name || _('Another of your devices');
++        const notification = new MessageTray.Notification({
++            source, title: _('%s wants to Hop in').format(name),
++            body: _('It will see and use this screen until you stop it.'),
++            isTransient: false, urgency: MessageTray.Urgency.CRITICAL,
++        });
++        const answer = allow => {
++            this._approvals.delete(request);
++            this._hop.call('Approve', new GLib.Variant('(sb)', [request, allow])).catch(e => log(`Approve: ${e.message}`));
++        };
++        notification.addAction(_('Deny'), () => answer(false));
++        notification.addAction(_('Allow'), () => answer(true));
++        notification.connect('destroy', () => this._approvals.delete(request));
++        this._approvals.set(request, notification);
++        source.addNotification(notification);
++    }
++
++    _withdrawApproval(request) {
++        const notification = this._approvals.get(request);
++        this._approvals.delete(request);
++        notification?.destroy(MessageTray.NotificationDestroyedReason.SOURCE_CLOSED);
++    }
++
++    // The indicator stays while any session is open, on the lock screen
++    // too: nothing can hide that this device is being viewed.
++    _syncHostStatus() {
++        const h = this.hosting[0] ?? null;
++        const where = posture();
++        const key = h ? `${h.id}:${h.name}:${where}:${this.hosting.length}` : null;
++        if (key === this._hostKey)
++            return;
++        this._hostKey = key;
++        if (this._phoneCardId)
++            GLib.source_remove(this._phoneCardId);
++        this._phoneCardId = 0;
++        const lip = peekNotificationLip();
++        if (!lip?.setStatus)
++            return;
++        if (!h) {
++            lip.setStatus(null, 'hop-host');
++            return;
++        }
++        const text = this.hosting.length > 1
++            ? _('Being viewed from %d devices').format(this.hosting.length)
++            : _('Being viewed from %s').format(h.name);
++        const stop = () => this.hosting.forEach(x => this.stopHosting(x.id));
++        const set = (className, build) => lip.setStatus({className, build, priority: HOST_STATUS_PRIORITY}, 'hop-host');
++        if (where === 'phone' || where === 'tablet') {
++            const showCard = () => {
++                set('luma-glide-lip-card', () => hostCard(h, text, stop));
++                if (where !== 'phone')
++                    return;
++                if (this._phoneCardId)
++                    GLib.source_remove(this._phoneCardId);
++                this._phoneCardId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, PHONE_CARD_MS, () => {
++                    this._phoneCardId = 0;
++                    set('luma-glide-lip-tab', () => hostTab(h, text, showCard));
++                    return GLib.SOURCE_REMOVE;
++                });
++            };
++            showCard();
++        } else {
++            set('luma-glide-lip-pill', () => hostPill(text, stop));
++        }
++    }
++
++    destroy() {
++        if (this._queueId)
++            GLib.source_remove(this._queueId);
++        if (this._pollId)
++            GLib.source_remove(this._pollId);
++        if (this._phoneCardId)
++            GLib.source_remove(this._phoneCardId);
++        Gio.bus_unown_name(this._indicatorName);
++        peekNotificationLip()?.setStatus?.(null, 'hop-host');
++        this._dialog?.cancel();
++        Main.sessionMode.disconnectObject(this);
++        this._indicator.destroy();
++        [this._sync, this._hop, this._beam].forEach(bus => bus.destroy());
++    }
++}
++
++// ── The host indicator: Glide's session pill, card and tab ─────────────────
++
++function stopButton(styleClass, name, stop) {
++    const button = new St.Button({
++        style_class: styleClass, label: _('Stop'), can_focus: true, reactive: true,
++        y_align: Clutter.ActorAlign.CENTER, accessible_name: _('Stop %s viewing this').format(name),
++    });
++    button.connect('clicked', stop);
++    return button;
++}
++
++function hostPill(text, stop) {
++    const box = new St.BoxLayout({style_class: 'luma-glide-pill luma-hop-host', reactive: true,
++        accessible_role: Atk.Role.STATUSBAR, accessible_name: text});
++    box.add_child(icon(GLYPHS.eye, 'luma-glide-pill-glyph'));
++    const label = new St.Label({style_class: 'luma-glide-pill-text', text, y_align: Clutter.ActorAlign.CENTER});
++    label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
++    box.add_child(label);
++    box.add_child(stopButton('luma-glide-pill-stop', text, stop));
++    return box;
++}
++
++function hostCard(h, text, stop) {
++    const box = new St.BoxLayout({style_class: 'luma-glide-ban luma-hop-host', reactive: true,
++        accessible_role: Atk.Role.STATUSBAR, accessible_name: text});
++    box.add_child(new St.Bin({style_class: 'luma-glide-ban-tile', y_align: Clutter.ActorAlign.CENTER,
++        child: icon(classGlyph(h.class ?? h.cls), null)}));
++    const label = new St.Label({style_class: 'luma-glide-ban-text', text, x_expand: true,
++        y_align: Clutter.ActorAlign.CENTER});
++    label.clutter_text.ellipsize = Pango.EllipsizeMode.END;
++    box.add_child(label);
++    box.add_child(stopButton('luma-glide-ban-stop', text, stop));
++    return box;
++}
++
++function hostTab(h, text, reopen) {
++    const box = new St.BoxLayout({style_class: 'luma-glide-tab luma-hop-host'});
++    box.add_child(icon(GLYPHS.eye, null));
++    box.add_child(new St.Label({text: h.name, y_align: Clutter.ActorAlign.CENTER}));
++    const button = new St.Button({child: box, reactive: true, can_focus: true, accessible_name: text});
++    button.connect('clicked', reopen);
++    return button;
++}
++
++// ── Quick Options › Devices ────────────────────────────────────────────────
++
++// A device: the sheet row Wi-Fi and Bluetooth use; a tap opens it in place
++// to its verbs, one row of equal buttons with Hop in lit.
++const DeviceItem = GObject.registerClass(
++class DeviceItem extends QuickSheetRow {
++    constructor(toggle) {
++        super({style_class: 'luma-hop-device'});
++        this._toggle = toggle;
++        this._net = icon(GLYPHS.cloud, 'luma-hop-net');
++        this.insert_child_below(this._net, this._dot);
++        this._dot.hide();
++        this.connect('activate', () => this._toggle.openRow(this._open ? null : this.device.device));
++
++        this.verbs = new PopupMenu.PopupBaseMenuItem({
++            style_class: 'luma-hop-verbs-item', reactive: false, can_focus: false,
++        });
++        this._verbs = new St.BoxLayout({style_class: 'luma-hop-verbs', x_expand: true});
++        this._verbs.layout_manager.homogeneous = true;
++        this.verbs.add_child(this._verbs);
++        this.verbs.hide();
++    }
++
++    update(d, open) {
++        this.device = d;
++        this.setIcon(classGlyph(d.cls));
++        this.setTitle(d.name);
++        this.setState(d.line);
++        this._net.visible = d.online && !d.near;
++        this.reactive = this.can_focus = d.reachable;
++        // Not reachable now: dimmed, no verbs.
++        this.opacity = d.reachable ? 255 : 115;
++        this.accessible_name = `${d.name}, ${d.line}`;
++        this._setOpen(open && d.reachable);
++    }
++
++    _setOpen(open) {
++        this._open = open;
++        for (const actor of [this, this.verbs]) {
++            if (open)
++                actor.add_style_class_name('luma-hop-open');
++            else
++                actor.remove_style_class_name('luma-hop-open');
++        }
++        this._verbs.destroy_all_children();
++        this.verbs.visible = open;
++        if (open)
++            this.add_accessible_state(Atk.StateType.EXPANDED);
++        else
++            this.remove_accessible_state(Atk.StateType.EXPANDED);
++        if (!open)
++            return;
++        deviceVerbs(this.device).forEach((verb, i) => {
++            const box = new St.BoxLayout({x_align: Clutter.ActorAlign.CENTER, style_class: 'luma-hop-verb-box'});
++            box.add_child(icon(GLYPHS[verb], 'luma-hop-verb-icon'));
++            box.add_child(new St.Label({text: VERB_LABEL[verb](), y_align: Clutter.ActorAlign.CENTER}));
++            const button = new St.Button({
++                style_class: `luma-hop-verb${i === 0 ? ' luma-hop-key' : ''}`, child: box,
++                can_focus: true, x_expand: true,
++                accessible_name: `${VERB_LABEL[verb]()} ${this.device.name}`,
++            });
++            button.connect('clicked', () => this._toggle.act(verb, this.device.device));
++            this._verbs.add_child(button);
++        });
++    }
++
++    focusFirstVerb() {
++        this._verbs.get_first_child()?.grab_key_focus();
++    }
++});
++
++const DevicesToggle = GObject.registerClass(
++class DevicesToggle extends QuickMenuToggle {
++    constructor(hop) {
++        super({
++            title: _('Devices'),
++            iconName: GLYPHS.devices,
++            toggleMode: false,
++            menuButtonAccessibleName: _('Open Devices'),
++        });
++        this.add_style_class_name('luma-hop-toggle');
++        this._hop = hop;
++        this._items = new Map();
++        this._openDevice = null;
++        this.menu.setHeader(GLYPHS.devices, _('Devices'));
++        this.menu._studioTitle = _('Devices');
++        this.menu.box.add_style_class_name('luma-hop-page');
++        this._section = new PopupMenu.PopupMenuSection();
++        // A row and its verbs are one block: the rows keep their gap as a
++        // margin (luma-hop.css), the list itself none.
++        this._section.actor.style = 'spacing: 0px;';
++        this.menu.addMenuItem(this._section);
++        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
++        this.menu.addSettingsAction(_('Device settings'), 'gnome-users-panel.desktop');
++        this.connect('clicked', () => this.menu.isOpen ? this.menu.close() : this.menu.open());
++        // The page opens on the first device that can be reached, open.
++        this.menu.connect('open-state-changed', (_m, open) => {
++            if (open && this._openDevice === null)
++                this.openRow(this._hop.devices.find(d => d.reachable)?.device ?? null);
++        });
++        hop.connectObject('changed', () => this._sync(), this);
++        this._sync();
++    }
++
++    openRow(device) {
++        this._openDevice = device;
++        this._sync();
++        if (device)
++            this._items.get(device)?.focusFirstVerb();
++    }
++
++    act(verb, device) {
++        this._hop.act(verb, device);
++    }
++
++    _sync() {
++        const devices = this._hop.devices;
++        // Only with luma-hop on the bus: without it nothing here can hop,
++        // and the Shell looks as it did.
++        this.visible = this._hop.available && devices.length > 0;
++        const reachable = devices.filter(d => d.reachable);
++        const near = devices.filter(d => d.near).length;
++        this.subtitle = near ? _('%d nearby').format(near) : reachable.length ? _('%d online').format(reachable.length) : null;
++        if (this._openDevice && !reachable.some(d => d.device === this._openDevice))
++            this._openDevice = null;
++        const keep = new Set(devices.map(d => d.device));
++        for (const [device, item] of this._items) {
++            if (!keep.has(device)) {
++                item.verbs.destroy();
++                item.destroy();
++                this._items.delete(device);
++            }
++        }
++        devices.forEach((d, i) => {
++            let item = this._items.get(d.device);
++            if (!item) {
++                item = new DeviceItem(this);
++                this._items.set(d.device, item);
++                this._section.addMenuItem(item);
++                this._section.addMenuItem(item.verbs);
++            }
++            // Keep the merged order: the row, then its verbs.
++            this._section.moveMenuItem(item, 2 * i);
++            this._section.moveMenuItem(item.verbs, 2 * i + 1);
++            item.update(d, d.device === this._openDevice);
++        });
++    }
++});
++
++const DevicesIndicator = GObject.registerClass(
++class DevicesIndicator extends SystemIndicator {
++    constructor(hop) {
++        super();
++        this.quickSettingsItems.push(new DevicesToggle(hop));
++    }
++});
++
++// ── Search ─────────────────────────────────────────────────────────────────
++
++export class HopSearchProvider {
++    constructor(hop) {
++        this.id = 'luma-hop';
++        this.isRemoteProvider = false;
++        this.canLaunchSearch = false;
++        this.lumaKind = 'device';
++        this.maxResults = 3;
++        this.appInfo = null;
++        this._hop = hop;
++    }
++
++    get enabled() {
++        return true;
++    }
++
++    // A device whose name has a word starting with every term; "hop" alone
++    // lists every device you can hop into.
++    _match(terms) {
++        const words = terms.map(t => t.toLocaleLowerCase()).filter(Boolean);
++        const devices = this._hop.devices.filter(d => d.canHop);
++        if (!words.length)
++            return [];
++        if (words.length === 1 && 'hop'.startsWith(words[0]) && words[0].length >= 2)
++            return devices.map(d => d.device);
++        return devices.filter(d => {
++            const name = d.name.toLocaleLowerCase();
++            const parts = name.split(/[\s\-_.]+/);
++            return words.every(w => w !== 'hop' ? parts.some(p => p.startsWith(w)) || name.startsWith(w) : true);
++        }).map(d => d.device);
++    }
++
++    getInitialResultSet(terms) {
++        return Promise.resolve(this._match(terms));
++    }
++
++    getSubsearchResultSet(_previous, terms) {
++        return this.getInitialResultSet(terms);
++    }
++
++    filterResults(results, max) {
++        return results.slice(0, Math.min(max, this.maxResults));
++    }
++
++    getResultMetas(ids) {
++        return Promise.resolve(ids.map(id => this._hop.find(id)).filter(Boolean).map(d => ({
++            id: d.device,
++            name: d.name,
++            description: `${_('Hop in')} · ${d.line}`,
++            createIcon: size => icon(classGlyph(d.cls), null, size),
++            lumaScore: 0.9,
++            lumaKindLabel: _('Device'),
++            accessibleName: _('Hop into %s').format(d.name),
++        })));
++    }
++
++    activateResult(id) {
++        const d = this._hop.find(id);
++        if (d)
++            this._hop.hop(d);
++    }
++
++    launchSearch() {}
++}
+diff --git a/js/ui/lumaHopAuth.js b/js/ui/lumaHopAuth.js
+new file mode 100644
+index 0000000..28cff8c
+--- /dev/null
++++ b/js/ui/lumaHopAuth.js
+@@ -0,0 +1,346 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Hop's authentication box: the viewer asks for the target account's
++// password. It is drawn by the Shell, a surface no app can draw or read, and
++// the text goes once to luma-hop, which sends it to the target only inside
++// the device-key tunnel; the field is cleared as it is sent.
++//
++// What the target is doing decides the words: an open session ("Hop into
++// <device>"), a locked one ("<device> is locked": the password unlocks it)
++// or the sign-in screen ("Sign in to <device>": the password starts the
++// session there). The password is asked on every connection; when someone
++// is at the target they are asked to allow it as well, after the password
++// (security.md A-1: approval is in addition, never instead). luma-hop-auth
++// counts the tries and locks out; the box says what it says.
++//
++// Desktop: a card over a blurred scrim. Phone: the same card as a bottom
++// drawer. Reference: Design Center mockups/hop/hop.html ?state=auth (&f=out).
++
++import Atk from 'gi://Atk';
++import Clutter from 'gi://Clutter';
++import GLib from 'gi://GLib';
++import GObject from 'gi://GObject';
++import Pango from 'gi://Pango';
++import Shell from 'gi://Shell';
++import St from 'gi://St';
++
++import * as Main from './main.js';
++import * as ModalDialog from './modalDialog.js';
++import * as ShellEntry from './shellEntry.js';
++import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
++
++const CARD_WIDTH = 340;
++const SCREEN_INSET = 16;
++const OPEN_MS = 260;
++const CLOSE_MS = 160;
++
++const reduceMotion = () => !St.Settings.get().enable_animations;
++
++function posture() {
++    return {mobile: 'phone', tablet: 'tablet'}[Main.presentation?.mode] ?? 'desktop';
++}
++
++export function copyFor(state) {
++    const name = state.name || _('the device');
++    switch (state.target) {
++    case 'locked':
++        return {title: _('%s is locked').format(name), body: _('Enter your password to unlock it.'), action: _('Unlock')};
++    case 'login':
++        return {
++            title: _('Sign in to %s').format(name),
++            body: _('Nobody is signed in there. Your password starts your session on it.'),
++            action: _('Sign in'),
++        };
++    default:
++        return {
++            title: _('Hop into %s').format(name),
++            body: _('Enter your password to open its screen here.'),
++            action: _('Hop in'),
++        };
++    }
++}
++
++// The status line: what luma-hop said last, in the box's words.
++export function statusFor(state) {
++    const name = state.name || _('the device');
++    if (state.state === 'connecting')
++        return {kind: 'busy', text: _('Connecting to %s…').format(name)};
++    if (state.state === 'approval')
++        return {kind: 'busy', text: _('Waiting for someone at %s to allow it…').format(name)};
++    if (state.state === 'verifying')
++        return {kind: 'busy', text: _('Checking…')};
++    switch (state.error) {
++    case 'auth-wrong-password': {
++        const left = state.attempts_left;
++        if (typeof left === 'number' && left > 0) {
++            return {kind: 'error', text: left === 1 ? _('Wrong password. 1 try left.')
++                : _('Wrong password. %d tries left.').format(left)};
++        }
++        return {kind: 'error', text: _('Wrong password.')};
++    }
++    case 'auth-locked-out': {
++        if (typeof state.retry_after !== 'number')
++            return {kind: 'error', text: _('Too many tries. Try again later.')};
++        const minutes = Math.max(1, Math.ceil(state.retry_after / 60));
++        return {kind: 'error', text: minutes === 1 ? _('Too many tries. Try again in a minute.')
++            : _('Too many tries. Try again in %d minutes.').format(minutes)};
++    }
++    case 'auth-denied':
++        return {kind: 'error', text: _('Someone at %s said no.').format(name)};
++    case 'auth-paused':
++        return {kind: 'error', text: _('Hop is paused on %s after too many tries.').format(name)};
++    case 'auth-off':
++        return {kind: 'error', text: _('Hop is off on %s.').format(name)};
++    case 'auth-busy':
++        return {kind: 'error', text: _('%s is already being viewed.').format(name)};
++    case undefined: case null: case '':
++        return {kind: 'idle', text: ''};
++    default:
++        return {kind: 'error', text: state.message || _('That didn’t work. Try again.')};
++    }
++}
++
++export const HopAuthDialog = GObject.registerClass(
++class HopAuthDialog extends ModalDialog.ModalDialog {
++    _init(state, handlers) {
++        super._init({styleClass: 'luma-hop-chrome', shellReactive: true, shouldFadeIn: false, shouldFadeOut: false});
++        // luma-hop's session id, once Connect answers; null again after
++        // luma-hop ended it (a wrong password): the next try reconnects.
++        this.session = null;
++        this._handlers = handlers;
++        this._info = {};
++        this._finished = false;
++        this._timeouts = new Set();
++        this._phone = posture() === 'phone';
++        this.dialogLayout.hide();
++        this._build();
++        this.update(state);
++        this.connect('closed', () => this._handlers.closed(this));
++        // A lock while the box is up cancels it: the password belongs to
++        // the person who asked, at this screen.
++        Main.sessionMode.connectObject('updated', () => {
++            if (Main.sessionMode.isLocked)
++                this.cancel();
++        }, this);
++        Main.layoutManager.connectObject('monitors-changed', () => this._place(), this);
++        this._open();
++    }
++
++    _build() {
++        this._scrim = new St.Widget({style_class: 'luma-hop-scrim', opacity: 0, reactive: true});
++        this._scrim.add_constraint(new Clutter.BindConstraint({source: this, coordinate: Clutter.BindCoordinate.SIZE}));
++        if (SurfaceMaterials.backdropBlurEnabled?.()) {
++            this._scrim.add_effect_with_name('luma-hop-blur', new Shell.BlurEffect({
++                mode: Shell.BlurMode.BACKGROUND, radius: 30, brightness: 1,
++            }));
++        }
++        // A tap outside the card is a way out on a touch screen.
++        this._scrim.connect('button-release-event', () => {
++            this.cancel();
++            return Clutter.EVENT_STOP;
++        });
++        this._scrim.connect('touch-event', (_a, event) => {
++            if (event.type() === Clutter.EventType.TOUCH_END)
++                this.cancel();
++            return Clutter.EVENT_STOP;
++        });
++        this.insert_child_below(this._scrim, null);
++
++        this._card = new St.BoxLayout({
++            style_class: `luma-hop-auth${this._phone ? ' luma-hop-auth-drawer' : ''}`,
++            orientation: Clutter.Orientation.VERTICAL,
++            reactive: true, opacity: 0,
++            accessible_role: Atk.Role.DIALOG,
++        });
++        this._card.request_mode = Clutter.RequestMode.HEIGHT_FOR_WIDTH;
++        this.add_child(this._card);
++        this._material = SurfaceMaterials.bindSurface(this._card, {cornerRadii: this._phone ? [28, 28, 0, 0] : 22});
++        this._material.setFloatingRecipe?.({radius: 38, saturation: 1.6});
++        global.focus_manager.add_group(this._card);
++
++        if (this._phone)
++            this._card.add_child(new St.Widget({style_class: 'luma-hop-grab', x_align: Clutter.ActorAlign.CENTER}));
++
++        const name = GLib.get_real_name() || GLib.get_user_name();
++        this._avatar = new St.Label({
++            style_class: 'luma-hop-avatar', text: name.charAt(0).toLocaleUpperCase(),
++            x_align: Clutter.ActorAlign.CENTER,
++        });
++        this._avatar.clutter_text.x_align = Clutter.ActorAlign.CENTER;
++        this._avatar.clutter_text.y_align = Clutter.ActorAlign.CENTER;
++        this._card.add_child(this._avatar);
++
++        this._title = this._label('luma-hop-auth-title');
++        this._body = this._label('luma-hop-auth-body');
++        this._card.add_child(this._title);
++        this._card.add_child(this._body);
++
++        this._field = new St.BoxLayout({style_class: 'luma-hop-field', x_expand: true});
++        this._entry = new St.PasswordEntry({
++            style_class: 'luma-hop-entry', can_focus: true, x_expand: true,
++            y_align: Clutter.ActorAlign.CENTER, show_peek_icon: false,
++            hint_text: _('Password for %s').format(name),
++        });
++        ShellEntry.addContextMenu(this._entry);
++        this._entry.clutter_text.connect('activate', () => this._submit());
++        this._entry.clutter_text.connect('text-changed', () => this._syncSubmit());
++        this._field.add_child(this._entry);
++        this._submitButton = new St.Button({
++            style_class: 'luma-hop-submit', can_focus: true, y_align: Clutter.ActorAlign.CENTER,
++            child: new St.Icon({icon_name: 'lumaui-arrow-right-symbolic', style_class: 'luma-hop-submit-icon'}),
++        });
++        this._submitButton.connect('clicked', () => this._submit());
++        this._field.add_child(this._submitButton);
++        this._card.add_child(this._field);
++        this.setInitialKeyFocus(this._entry);
++
++        this._status = new St.Label({style_class: 'luma-hop-status', x_expand: true, visible: false,
++            accessible_role: Atk.Role.STATUSBAR});
++        this._status.clutter_text.line_wrap = true;
++        this._status.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
++        this._status.clutter_text.line_alignment = Pango.Alignment.CENTER;
++        this._card.add_child(this._status);
++    }
++
++    _label(styleClass) {
++        const label = new St.Label({style_class: styleClass, x_expand: true, x_align: Clutter.ActorAlign.CENTER});
++        label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
++        label.clutter_text.line_wrap = true;
++        label.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
++        label.clutter_text.line_alignment = Pango.Alignment.CENTER;
++        return label;
++    }
++
++    // Not _state: that is ModalDialog's own.
++    get info() {
++        return this._info;
++    }
++
++    get name() {
++        return this._info.name;
++    }
++
++    get error() {
++        return this._info.error;
++    }
++
++    update(state) {
++        if (this._finished)
++            return;
++        this._info = {...this._info, ...state};
++        const s = this._info;
++        const copy = copyFor(s);
++        this._title.text = copy.title;
++        this._body.text = copy.body;
++        this._card.accessible_name = copy.title;
++        this._submitButton.accessible_name = copy.action;
++        const status = statusFor(s);
++        this._status.text = status.text;
++        this._status.visible = !!status.text;
++        for (const kind of ['busy', 'error', 'idle'])
++            this._status.remove_style_class_name(`luma-hop-status-${kind}`);
++        this._status.add_style_class_name(`luma-hop-status-${status.kind}`);
++        if (status.kind === 'error')
++            this._field.add_style_pseudo_class('error');
++        else
++            this._field.remove_style_pseudo_class('error');
++        const lockedOut = s.error === 'auth-locked-out';
++        this._entry.reactive = !lockedOut && s.state !== 'verifying';
++        this._entry.clutter_text.editable = this._entry.reactive;
++        this._syncSubmit();
++        this._place();
++    }
++
++    _syncSubmit() {
++        // After luma-hop ended a session (session null) the next try reconnects.
++        const ready = (this._info.state === 'auth' || (this._info.state === 'connecting' && !this.session &&
++            this._info.error)) && this._entry.reactive && this._entry.text.length > 0;
++        this._submitButton.reactive = ready;
++        if (ready)
++            this._submitButton.remove_style_pseudo_class('insensitive');
++        else
++            this._submitButton.add_style_pseudo_class('insensitive');
++    }
++
++    async _submit() {
++        if (!this._submitButton.reactive)
++            return;
++        const text = this._entry.text;
++        this._entry.text = '';
++        this.update({state: 'verifying', error: ''});
++        try {
++            await this._handlers.authenticate(text);
++        } catch (e) {
++            this.update({state: 'auth', error: 'auth-failed', message: e.message});
++        }
++    }
++
++    _place() {
++        const monitor = Main.layoutManager.focusMonitor ?? Main.layoutManager.primaryMonitor;
++        if (!monitor)
++            return;
++        if (this._phone) {
++            this._card.width = monitor.width;
++            const [, height] = this._card.get_preferred_height(monitor.width);
++            this._card.set_position(monitor.x, monitor.y + monitor.height - height);
++            return;
++        }
++        const width = Math.min(CARD_WIDTH, monitor.width - 2 * SCREEN_INSET);
++        this._card.width = width;
++        const [, height] = this._card.get_preferred_height(width);
++        this._card.set_position(monitor.x + Math.round((monitor.width - width) / 2),
++            monitor.y + Math.max(SCREEN_INSET, Math.round((monitor.height - height) / 2)));
++    }
++
++    _open() {
++        if (!this.open()) {
++            console.log('Luma Hop: the authentication box could not take the keyboard and pointer');
++            this.cancel();
++            return;
++        }
++        this._place();
++        this._entry.grab_key_focus();
++        const duration = reduceMotion() ? 0 : OPEN_MS;
++        this._scrim.ease({opacity: 255, duration, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
++        if (this._phone && duration) {
++            this._card.opacity = 255;
++            this._card.translation_y = this._card.height;
++            this._card.ease({translation_y: 0, duration: 300, mode: Clutter.AnimationMode.EASE_OUT_QUINT});
++            return;
++        }
++        this._card.set_pivot_point(0.5, 0.5);
++        this._card.set({scale_x: duration ? 0.985 : 1, scale_y: duration ? 0.985 : 1});
++        this._card.ease({opacity: 255, scale_x: 1, scale_y: 1, duration, mode: Clutter.AnimationMode.EASE_OUT_QUINT});
++    }
++
++    vfunc_key_press_event(event) {
++        if (event.get_key_symbol() === Clutter.KEY_Escape) {
++            this.cancel();
++            return Clutter.EVENT_STOP;
++        }
++        return super.vfunc_key_press_event(event);
++    }
++
++    cancel() {
++        if (this._finished)
++            return;
++        this._handlers.cancel();
++        this.finish(false);
++    }
++
++    // luma-hop opened the session (the Hop window takes over) or ended it.
++    finish(_opened) {
++        if (this._finished)
++            return;
++        this._finished = true;
++        this._entry.text = '';
++        Main.sessionMode.disconnectObject(this);
++        Main.layoutManager.disconnectObject(this);
++        const duration = reduceMotion() ? 0 : CLOSE_MS;
++        this.popModal();
++        this._scrim.ease({opacity: 0, duration, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
++        this._card.ease({
++            opacity: 0, duration, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
++            onStopped: () => this.close(global.get_current_time()),
++        });
++    }
++});
+diff --git a/js/ui/lumaNotificationBeacon.js b/js/ui/lumaNotificationBeacon.js
+index 2c264bc..77cf63d 100644
+--- a/js/ui/lumaNotificationBeacon.js
++++ b/js/ui/lumaNotificationBeacon.js
+@@ -360,8 +360,20 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
+     // session pill): {className, build: () => actor}. The built actor is kept
+     // while it shows, so hover and focus changes never rebuild it under the
+     // pointer; a card still takes the lip and the status comes back after it.
+-    setStatus(status) {
+-        this._status = status ?? null;
++    //
++    // Each owner (Glide, Hop's host indicator) keeps its own; the lip shows
++    // the one with the highest priority (default 0), the newest among equals.
++    setStatus(status, owner = 'glide') {
++        this._statuses ??= new Map();
++        this._statuses.delete(owner);
++        if (status)
++            this._statuses.set(owner, status);
++        let shown = null;
++        for (const candidate of this._statuses.values()) {
++            if (!shown || (candidate.priority ?? 0) >= (shown.priority ?? 0))
++                shown = candidate;
++        }
++        this._status = shown;
+         this._statusChild = null;
+         this._render();
+     }
+diff --git a/js/ui/main.js b/js/ui/main.js
+index d4fbcd8..ed4c850 100644
+--- a/js/ui/main.js
++++ b/js/ui/main.js
+@@ -44,6 +44,7 @@ import * as LumaAppPermissions from './lumaAppPermissions.js';
+ import * as LumaLayerShell from './lumaLayerShell.js';
+ import * as LumaConnectSync from './lumaConnectSync.js';
+ import * as LumaGlide from './lumaGlide.js';
++import * as LumaHop from './lumaHop.js';
+ import * as NotificationDaemon from './notificationDaemon.js';
+ import * as WindowAttentionHandler from './windowAttentionHandler.js';
+ import * as Screenshot from './screenshot.js';
+@@ -83,6 +84,7 @@ export let lumaSession = null;
+ export let lumaShare = null;
+ export let lumaConnectSync = null;
+ export let lumaGlide = null;
++export let lumaHop = null;
+ export let runDialog = null;
+ export let lookingGlass = null;
+ export let welcomeDialog = null;
+@@ -417,6 +419,17 @@ async function _initializeUI() {
+         }
+     }
+ 
++    // Hop: Quick Options › Devices, Hop in on Glide's card, search, the
++    // authentication box and the host indicator. Devices come from Connect
++    // Sync; Hop in and the indicator wait for luma-hop on the bus.
++    if (sessionMode.hasOverview && !sessionMode.isGreeter) {
++        try {
++            lumaHop = new LumaHop.Hop();
++        } catch (e) {
++            logError(e, 'Luma Hop could not be started');
++        }
++    }
++
+     // The login screen builds no Presentation, which owns the handheld power
+     // button, so a short press there did nothing. Give the greeter its own:
+     // it blanks and wakes the display (nothing to lock before a login).

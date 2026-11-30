@@ -1196,3 +1196,35 @@ the display was off. Beam is not sized without a work area. The presentation
 (`src/luma-shell-presentation`: Tablet's side-by-side pair, the TV app
 switcher and quick panel) waits for a monitor in the same way. Tested by
 `tests/gnome-shell/monitor-hotplug/run.sh`.
+
+`0416-hop-devices-auth-and-host-indicator.patch` (Hop, working name): the
+Shell's part of opening the screen of one of the person's own devices
+(luma-hop, `org.projectluma.Hop1`, docs/hop/api.md and docs/hop/shell.md).
+Quick Options gains a Devices pill whose page lists the account's other
+devices from Connect Sync, each with where it is and, opened in place, its
+verbs: Hop in, Glide and Beam to, each only when it can work. Glide's card
+gets Hop in at each row's end (Tab or the right arrow; the row stays Glide),
+search finds a device by name, the password for the target account is asked
+for in a Shell box (open, locked and signed-out targets; asking someone at
+the device; wrong password and lockout; a bottom drawer on a phone), and the
+host shows "Being viewed from <device>" with Stop in the lip, ahead of
+Glide's pill, plus a resident notification. `NotificationLip.setStatus()`
+takes an owner and a priority. Nothing shows until luma-hop is on the bus.
+tests/gnome-shell/hop-surfacing runs every
+surface in a headless Shell against stand-ins for Connect Sync, Glide and
+luma-hop and checks what each service received.
++
++`0418-nearby-quick-options-receive-card-and-progress.patch` (Nearby, ADR-059,
++working name Hand): the Shell's part of sending to and receiving from devices
++nearby (luma-nearbyd, `org.projectluma.Nearby1.Hand`). Quick Options gains a
++Nearby control labelled with the current reach; its page holds the one choice
++(Nobody, My devices, Contacts, Everyone for 10 minutes with its countdown), Ask
++before receiving, Use a code and the Settings link. An incoming offer is Connect
++Sync's approval card (sender, what and how much, verified or not, preview,
++Decline/Accept, Block): top centre on a desktop, a bottom sheet on a phone, x1.5
++at the right on a TV. A transfer shows in the lip as Glide's pill with a ring
++(the lip card and tab on a phone); done is a banner with Show. Quick Options now
++keeps toggles added after its surface is laid out (they were dropped by a
++refused insert) and makes them round controls (`OptionsSurface.adoptToggle`).
++Nothing shows until the service is on the bus. tests/gnome-shell/nearby-surfacing
++runs every surface in a headless Shell against a stand-in for the service.
