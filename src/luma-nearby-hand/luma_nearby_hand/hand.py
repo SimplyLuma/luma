@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -22,6 +23,7 @@ REACHES = ("nobody", "my-devices", "contacts", "everyone")
 EVERYONE_SECONDS = 600
 RESUME_SECONDS = 24 * 3600
 CHUNK = 256 * 1024
+BYE_SECONDS = 5
 
 
 def default_state_dir() -> Path:
@@ -259,8 +261,27 @@ class Receiver:
         s.send({"t": "answer", "offer": oid, "decision": "accept", "resume": resume})
         if not asked:
             self.on_accepted(oid, offer, peer)
-        reader = threading.Thread(target=self.read_control, args=(s, oid), daemon=True)
+        reader = threading.Thread(target=self.read_control, args=(s, oid, st), daemon=True)
         reader.start()
+        try:
+            self.run_offer(s, oid, st, items, total, pdir)
+        finally:
+            self.stop_reader(s, reader, st)
+
+    @staticmethod
+    def stop_reader(s: Stream, reader: threading.Thread, st: dict):
+        """End the control reader before the stream is closed. Closing under a blocked reader frees the fd
+        number; the next open() reuses it and the reader's TLS read takes a record header from that file."""
+        if st["event"].is_set() and not st["cancelled"]:
+            reader.join(BYE_SECONDS)  # the sender's bye ends it
+        if reader.is_alive():
+            try:
+                s.sock.shutdown(socket.SHUT_RDWR)  # wakes the reader; the fd stays open until it returns
+            except OSError:
+                pass
+            reader.join()
+
+    def run_offer(self, s: Stream, oid: str, st: dict, items: list, total: int, pdir: Path):
         last = 0.0
         while not st["event"].wait(0.25):
             if st["cancel_local"]:
@@ -312,19 +333,17 @@ class Receiver:
         st["cancel_local"] = True
         return True
 
-    def read_control(self, s: Stream, oid: str):
+    def read_control(self, s: Stream, oid: str, st: dict):
         try:
             while True:
                 f = s.recv()
                 if f.get("t") == "cancel" and f.get("offer") == oid:
-                    st = self.offers[oid]
                     st["reason"], st["cancelled"] = "cancel", True
                     return
                 if f.get("t") == "bye":
                     return
         except Exception:  # noqa: BLE001
-            st = self.offers.get(oid)
-            if st and not st["event"].is_set():
+            if not st["event"].is_set():
                 st["reason"] = st["reason"] or "peer closed"
                 st["cancelled"] = True
 
