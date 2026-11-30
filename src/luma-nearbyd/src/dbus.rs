@@ -144,11 +144,12 @@ impl Nearby {
         l.insert("scanning".to_string(), ov(lan && scanning));
         l.insert("reason".to_string(), ov(if lan { "" } else { "no-network" }));
         m.insert("lan".to_string(), l);
+        let (ble, ble_adv, ble_scan) = self.core.ble_state().await;
         let mut b = HashMap::new();
-        b.insert("available".to_string(), ov(false));
-        b.insert("advertising".to_string(), ov(false));
-        b.insert("scanning".to_string(), ov(false));
-        b.insert("reason".to_string(), ov("no-adapter"));
+        b.insert("available".to_string(), ov(ble));
+        b.insert("advertising".to_string(), ov(ble && ble_adv));
+        b.insert("scanning".to_string(), ov(ble && ble_scan));
+        b.insert("reason".to_string(), ov(if ble { "" } else { "no-adapter" }));
         m.insert("ble".to_string(), b);
         m
     }

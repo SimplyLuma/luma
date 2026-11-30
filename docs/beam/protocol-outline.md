@@ -32,10 +32,13 @@ epoch, SRV port = the QUIC port, TXT:
 `f=<flags, hex>`. No names, no ids.
 
 **BLE.** Legacy advertising (31 bytes), non-connectable, service data for the Luma
-128-bit UUID `4c756d61-4e65-6172-6279-000000000001`: `version` (1 byte) ‖ `flags`
-(1 byte) ‖ `token` (first 8 bytes). The advertising address is a resolvable-or-random
-private address rotated with the token every epoch. BLE gives presence; the
-connection goes over the LAN (DNS-SD) in version 1, Wi-Fi Direct later (ADR-059 §4).
+128-bit UUID `4c756d61-4e65-6172-6279-000000000001`: `version << 4 | slot` (1 byte; slot
+0 = `t0`, 1 = `t1`, 2 = `t2`) ‖ `flags` (1 byte) ‖ `token` (first 8 bytes), one
+advertisement per slot the reach admits. The advertising address is a resolvable-or-random
+private address rotated with the token every epoch (BlueZ broadcast advertisements: a
+non-resolvable private address per registration). Scanners filter on the UUID and treat a
+device's slots as one record. BLE gives presence; the connection goes over the LAN (DNS-SD)
+in version 1, Wi-Fi Direct later (ADR-059 §4).
 
 **Flags:** bit 0 hand, bit 1 beam-in, bit 2 beam-out, bit 3 room mode, bit 4 room code
 required, bit 5 everyone-visible, bits 6–7 device class (0 computer, 1 handheld, 2 tablet, 3 tv).
