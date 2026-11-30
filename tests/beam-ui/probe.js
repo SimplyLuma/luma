@@ -257,7 +257,7 @@ async function receiver() {
         await wait(500);
         const card = Main.lumaBeam.card;
         check(`card shown (${sceneName})`, !!card && card._title.text === 'Beam from Priya’s Pixel?');
-        await shot(sceneName, card);
+        await shot(sceneName, card?.actor);
         card.buttons[verified ? 1 : 0].emit('clicked', 0);
         await wait(500);
         check(`card gone after answer (${sceneName})`, !Main.lumaBeam.card);
@@ -275,7 +275,7 @@ async function receiver() {
         await until(() => Main.lumaBeam.roomSheet, 3000);
         await wait(500);
         check('room code sheet', Main.lumaBeam.roomSheet?.code === '4817');
-        await shot('room', Main.lumaBeam.roomSheet);
+        await shot('room', Main.lumaBeam.roomSheet?.actor);
         await scene('receiver-off');
         await wait(300);
         check('room sheet leaves', !Main.lumaBeam.roomSheet);
