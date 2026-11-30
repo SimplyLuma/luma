@@ -86,7 +86,10 @@ printf '%s' "$record" | vm bash -c 'cat > ~/interim/ci.json'
 vm bash -c 'rm -rf ~/interim/toolkit && mkdir -p ~/interim/toolkit'
 cohort=$("${SSH[@]}" "git -C /srv/dev-storage/git/luma.git show '$commit:config/os/desktop-toolkit-cohort.json'" 2>/dev/null \
   | python3 -c 'import json,sys; print((json.load(sys.stdin).get("interim") or {}).get("commit", ""))' 2>/dev/null || true)
-if [ -n "$cohort" ]; then
+# A toolkit run itself admits only the pinned providers (--providers-only), never an interim cohort,
+# and its predecessor may lack an aarch64 half when several toolkit merges land before an ARM run.
+kind=$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get("kind") or "")' <<< "$record")
+if [ -n "$cohort" ] && [ "$kind" != toolkit ]; then
   "${SSH[@]}" "cd $ART/$cohort && tar -c ci.json toolkit-cohort-aarch64.json desktop-toolkit-aarch64" | vm bash -c "mkdir -p ~/interim/toolkit/$cohort && tar -C ~/interim/toolkit/$cohort -x"
   say "interim toolkit cohort ${cohort:0:8} (aarch64) copied to the VM"
 fi
