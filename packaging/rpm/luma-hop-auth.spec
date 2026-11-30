@@ -16,6 +16,7 @@ BuildRequires:  python3-devel >= 3.11
 BuildRequires:  python3-gobject-base
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  pam
+%selinux_requires_min
 Requires:       python3 >= 3.11
 Requires:       python3-gobject-base
 Requires:       pam
@@ -49,6 +50,13 @@ ln -s ../luma-hop-auth.socket %{buildroot}%{_unitdir}/sockets.target.wants/luma-
 %check
 PYTHONPATH=$PWD %{python3} -m unittest discover -s tests -p "test_*.py" -v
 
+%post
+# dbus-broker and GDM receive the sign-in password pipe (data/luma_hop_auth.cil).
+%selinux_modules_install -s targeted %{_datadir}/selinux/packages/luma_hop_auth.cil
+
+%postun
+%selinux_modules_uninstall -s targeted luma_hop_auth
+
 %files
 %license LICENSE.md
 %{_libexecdir}/luma-hop-auth
@@ -61,6 +69,7 @@ PYTHONPATH=$PWD %{python3} -m unittest discover -s tests -p "test_*.py" -v
 %{_datadir}/dbus-1/system.d/org.projectluma.HopAuth1.conf
 %{_datadir}/polkit-1/actions/org.projectluma.hop.policy
 %config(noreplace) %{_sysconfdir}/pam.d/luma-hop
+%{_datadir}/selinux/packages/luma_hop_auth.cil
 
 %changelog
 * Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.1

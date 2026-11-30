@@ -51,7 +51,7 @@ install -m 0644 "$repo_root/packaging/rpm/luma-hop-auth.spec" "$rpmbuild_dir/SPE
     # nested checkout. Everything here is resolved from the working directory
     # the runner already places us in: <build root>/packages/<pkg>.work.X/rpmbuild
     dnf5 -q -y install --allowerasing \
-      meson ninja-build python3-devel python3-gobject-base pam rpm-build systemd-rpm-macros
+      meson ninja-build python3-devel python3-gobject-base pam rpm-build selinux-policy-devel systemd systemd-rpm-macros
     rpmbuild -ba --define \"_topdir \$PWD\" SPECS/luma-hop-auth.spec
   "
 

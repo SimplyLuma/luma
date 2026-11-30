@@ -1,0 +1,14 @@
+; SPDX-License-Identifier: Apache-2.0
+; luma-hop-auth (unconfined_service_t) signs the owner in from the login
+; screen with org.projectluma.GdmHop1.SignIn, passing the password as the
+; read end of a pipe. A pipe carries its creator's label, and the base policy
+; lets dbus-broker and GDM receive pipes from unconfined_t but not from
+; unconfined_service_t. The refusal is dontaudited, so it is silent: the
+; kernel drops the descriptor, dbus-broker disconnects luma-hop-auth and the
+; sign-in never reaches GDM.
+;
+; Only pipes are added, only for the two receivers, and only the access the
+; password read needs. Both could already be handed sockets by any
+; unconfined service; an unconfined service gains nothing over them.
+(allow system_dbusd_t unconfined_service_t (fifo_file (read)))
+(allow xdm_t unconfined_service_t (fifo_file (getattr read)))

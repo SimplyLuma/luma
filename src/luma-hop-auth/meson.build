@@ -12,3 +12,4 @@ install_data('data/org.projectluma.HopAuth1.service', install_dir: get_option('d
 install_data('data/org.projectluma.HopAuth1.conf', install_dir: get_option('datadir') / 'dbus-1/system.d')
 install_data('data/org.projectluma.hop.policy', install_dir: get_option('datadir') / 'polkit-1/actions')
 install_data('data/luma-hop', install_dir: get_option('sysconfdir') / 'pam.d')
+install_data('data/luma_hop_auth.cil', install_dir: get_option('datadir') / 'selinux/packages')
