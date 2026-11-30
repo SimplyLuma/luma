@@ -112,6 +112,10 @@ class Package:
     group: str | None = None   # config/os/desktop-build-groups.json group
     binaries: set[str] = field(default_factory=set)
     version: str | None = None
+    # src/<dir>/ or patches/<dir>/ a build script copies only part of: a source
+    # there counts unless another package copies it by name (shadowed).
+    fallback: list[str] = field(default_factory=list)
+    shadowed: list[str] = field(default_factory=list)
 
 
 def _field(text: str, key: str, series: bool) -> re.Match | None:
@@ -179,8 +183,10 @@ def packages(tree: Tree) -> dict[str, Package]:
     - each build group (config/os/desktop-build-groups.json) with a spec;
     - luma-developer-platform (src/luma-platform/);
     - every other packaging/rpm spec: the spec, the scripts/packages/build-*.sh
-      that name it and the src/ and patches/ folders those scripts copy, unless
-      a package above owns the folder.
+      that name it and the src/ and patches/ files and folders those scripts
+      copy, unless a package above owns the folder. A script that copies part
+      of src/<dir>/ (src/luma-cast/backends/dial) owns that part; the rest of
+      src/<dir>/ is its fallback, shared with the other scripts copying from it.
     """
     found: dict[str, Package] = {}
     groups = json.loads(tree.read('config/os/desktop-build-groups.json') or '{"groups": {}}')['groups']
@@ -217,23 +223,62 @@ def packages(tree: Tree) -> dict[str, Package]:
     for spec in tree.files('packaging/rpm/'):
         if not spec.endswith('.spec') or spec in claimed:
             continue
-        paths = [spec]
+        paths, fallback = [spec], []
         for script, body in sorted(scripts.items()):
+            body = _named(body)
             # A script that builds several specs is no one package's source.
             if spec in body and len(set(re.findall(r'packaging/rpm/[A-Za-z0-9._+-]+\.spec', body))) == 1:
                 paths.append(script)
-                for folder in re.findall(r'\$\{?repo_root\}?/((?:src|patches)/[A-Za-z0-9._+-]+)', body):
-                    folder += '/'
-                    if folder not in owned and folder not in paths and \
-                            not (folder.startswith('patches/') and tree.read(folder + '0000-luma-fedora-spec.patch')):
-                        paths.append(folder)
+                for copied in re.findall(r'\$\{?repo_root\}?/((?:src|patches)/[A-Za-z0-9._+/-]+)', body):
+                    folder = '/'.join(copied.split('/')[:2]) + '/'
+                    if folder in owned or \
+                            (folder.startswith('patches/') and tree.read(folder + '0000-luma-fedora-spec.patch')):
+                        continue
+                    source = _copied_path(tree, copied) or folder
+                    if source not in paths:
+                        paths.append(source)
+                    if source != folder and folder not in fallback:
+                        fallback.append(folder)
         package = _spec_package(tree, spec, paths)
         if package:
+            package.fallback = [f for f in fallback if f not in paths]
             found.setdefault(package.name, package)
+    named = {p: package.name for package in found.values() for p in package.paths}
+    for package in found.values():
+        package.shadowed = sorted(p for p, owner in named.items() if owner != package.name and
+                                  any(p.startswith(f) for f in package.fallback))
     for package in found.values():
         if package.series:
             package.binaries = {package.name}
     return found
+
+
+def _named(body: str) -> str:
+    """A build script with its name=<package> variable written out, so
+    packaging/rpm/$name.spec names the spec."""
+    match = re.search(r'^name=([A-Za-z0-9._+-]+)$', body, re.M)
+    return body.replace('${name}', match.group(1)).replace('$name', match.group(1)) if match else body
+
+
+def _copied_path(tree: Tree, copied: str) -> str | None:
+    """The file, or the folder with a trailing slash, a build script copies.
+    A path cut short by a glob or a variable falls back to the nearest folder
+    that exists."""
+    path = copied.rstrip('/')
+    while path.endswith('/.'):
+        path = path[:-2].rstrip('/')
+    while path.count('/') >= 1:
+        names = tree.files(path)
+        if path in names:
+            return path
+        if any(name.startswith(path + '/') for name in names):
+            return path + '/'
+        path = path.rsplit('/', 1)[0]
+    return None
+
+
+def _covers(paths: list[str], path: str) -> bool:
+    return any(path == s or (s.endswith('/') and path.startswith(s)) for s in paths)
 
 
 def _spec_package(tree: Tree, spec: str, paths: list[str]) -> Package | None:
@@ -266,7 +311,8 @@ def normal(text: str | None, series: bool) -> str | None:
 
 def sources_changed(package: Package, base: Tree, head: Tree, changed: list[str]) -> list[str]:
     hits = [p for p in changed if p != package.release_file and counts_as_source(p) and
-            any(p == s or (s.endswith('/') and p.startswith(s)) for s in package.paths)]
+            (_covers(package.paths, p) or
+             (_covers(package.fallback, p) and not _covers(package.shadowed, p)))]
     if package.release_file in changed and normal(base.read(package.release_file), package.series) != \
             normal(head.read(package.release_file), package.series):
         hits.insert(0, package.release_file)
