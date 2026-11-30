@@ -30,6 +30,13 @@ The `allow-wifi-direct` GSetting is applied by the core: it passes
 `wifi-direct: false` to `StartDiscovery`, and the backend then reports no P2P
 endpoints.
 
+## Beam routes
+
+The backend answers only the luma-cast core, so luma-nearbyd reaches it through
+the core: the package installs the routes `miracast` and `ms-mice`
+(`data/*.route`), each served by `luma_cast_backend.coreroute` from
+luma-cast-backend-common (docs/architecture/luma-cast-backends.md section 2b).
+
 ## End codes
 
 | NetworkManager, MS-MICE or RTSP event | Code |

@@ -226,7 +226,7 @@ failed probe still yields a route. It caches results for 24 hours (60 s after a
 failure) in `$XDG_STATE_HOME/luma-cast/probes.json`, keyed by backend and
 endpoint and invalidated when the endpoint's id, host, model or addresses
 change, and reports them per device in `GetDevices` / `DevicesChanged` as
-`routes` (`aa{sv}`: the keys above plus `protocol` and `backend`, best first in
+`routes` (`aa{sv}`: the keys above plus `protocol`, `backend` and `endpoint`, best first in
 ADR-060 order: Beam, real-time mirroring, a Luma receiver app, buffered
 mirroring, media only) and `modes` (`as`). `luma-cast probe` prints both.
 
@@ -246,6 +246,18 @@ package installs `/usr/share/luma-nearbyd/routes/<name>.route`, a D-Bus
 activation file for the route name with
 `SystemdService=luma-nearby-route-<name>.service`, and that unit name as a
 symlink to its `luma-cast-backend-<name>.service`.
+
+luma-cast-miracast is C and answers only the core, so its routes `miracast`
+(Wi-Fi Direct) and `ms-mice` are served through the core instead
+(`luma_cast_backend.coreroute`, one process per route,
+`/usr/libexec/luma-cast/luma-cast-route-<protocol>`): screens are the core's
+`GetDevices` routes with that backend and protocol (the route `endpoint` key
+names the endpoint), `Probe` answers with the core's route, discovery is the
+core's `StartDiscovery` (renewed before its 180 s limit), `miracast` is
+available while the core's `WifiDirectAvailable` is true, and casts are the same
+core `Connect` calls. Media casts are refused. Their units
+(`luma-nearby-route-<protocol>.service`) carry the routes.md section 5 sandbox
+with `AF_UNIX` only.
 
 ## 3. Backend session `org.projectluma.Cast1.BackendSession`
 
