@@ -901,9 +901,9 @@
     {
       "id": "connect-sync-card-names",
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
-      "apps": ["settings-connect-sync", "continue-settings-sync", "settings-beam"],
+      "apps": ["settings-connect-sync", "continue-settings-sync", "settings-beam", "settings-nearby"],
       "reason": "settings.html draws switch rows as plain divs, so a card takes its first row's words as its name; in Settings that row is a switch named the same, and the comparator pairs the card with it. The card itself is drawn at the reference's size.",
-      "subject": "^card \"(Apps installed|Offer windows from my other devices|Kiln|Off: each device keeps its own|On: your devices share one wallpaper|Let others beam here)\"$",
+      "subject": "^card \"(Apps installed|Offer windows from my other devices|Kiln|Off: each device keeps its own|On: your devices share one wallpaper|Let others beam here|Nobody|Ask before receiving|Phones and computers that aren’t Luma)\"$",
       "prop": "^(size|position)$",
       "max_count": 4
     },
@@ -956,7 +956,7 @@
     {
       "id": "connect-sync-page-material",
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
-      "apps": ["settings-connect-sync", "continue-settings-sync", "settings-beam"],
+      "apps": ["settings-connect-sync", "continue-settings-sync", "settings-beam", "settings-nearby"],
       "reason": "Review 1: Settings' material is canonical. settings.html (daccee5) draws the Sync pages on a flat page with its own card fill; Settings has its page wash and LumaUI's group cards. The cards' fill, and the fill of the tiles and tags on them (fill-1 over that material), only.",
       "subject": "^(card|box) \"[^\"]+\"$",
       "prop": "^(background|surface colour)$"
@@ -975,9 +975,9 @@
     {
       "id": "connect-sync-switch-rows",
       "doc": "lumaui-deviations.md: Connect Sync (connect-sync-*)",
-      "apps": ["settings-connect-sync", "continue-settings-sync", "settings-beam"],
+      "apps": ["settings-connect-sync", "continue-settings-sync", "settings-beam", "settings-nearby"],
       "reason": "settings.html draws switch rows, navigation rows and choice rows as plain divs; in Settings a row with a switch is a switch and a row that opens a page, a confirm or picks a choice is a button, named for the row. Those controls only.",
-      "subject": "^(switch \"[^\"]+\"|button \"(All [0-9]+ apps|App data|Delete synced data|Your devices|Your contacts|Everyone)\")$",
+      "subject": "^(switch \"[^\"]+\"|button \"(All [0-9]+ apps|App data|Delete synced data|Your devices|Your contacts|Everyone|Nobody|My devices|Contacts|Everyone for 10 minutes|Save received files to|Use a code|Blocked)\")$",
       "prop": "^extra$"
     },
     {
