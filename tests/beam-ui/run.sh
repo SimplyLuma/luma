@@ -11,7 +11,9 @@ mkdir -p /usr/share/backgrounds/luma; cp -n /w/*.png /usr/share/backgrounds/luma
 { cat /n/luma.d/0* 2>/dev/null; printf '\n[org/gnome/shell]\nwelcome-dialog-last-shown-version='"'"'999'"'"'\n'; } > $HOME/.config/glib-2.0/settings/keyfile
 export GSETTINGS_BACKEND=keyfile LIBGL_ALWAYS_SOFTWARE=1 LUMA_MUTTER_ALLOW_SOFTWARE_BLUR=1
 export XDG_CURRENT_DESKTOP=GNOME XDG_SESSION_TYPE=wayland GDK_BACKEND=wayland
-export OUT=${OUT:-/out}; mkdir -p "$OUT"
+# The run writes inside the container and copies to $OUT at the end: the mock writes its call
+# log before each reply, so a slow $OUT disk would delay the replies the probe times.
+DEST=${OUT:-/out}; export OUT=/tmp/beam-out; rm -rf "$OUT"; mkdir -p "$OUT" "$DEST"
 export G_RESOURCE_OVERLAYS="/org/gnome/shell/ui=/ov/ui:/org/gnome/shell/theme=/ov/theme"
 [ -d /ov/icons ] && cp /ov/icons/*.svg /usr/share/icons/hicolor/scalable/status/ && gtk-update-icon-cache -q /usr/share/icons/hicolor 2>/dev/null
 mkdir -p /run/dbus; [ -S /run/dbus/system_bus_socket ] || dbus-daemon --system --fork 2>/dev/null
@@ -19,4 +21,5 @@ rm -rf /run/systemd/seats
 timeout ${TIMEOUT:-240} dbus-run-session -- bash -c "
   python3 /h/mock_beam1.py --xml /xml/org.projectluma.Beam1.xml --log $OUT/$TAG-calls.json > $OUT/$TAG-mock.log 2>&1 &
   exec gnome-shell --force-animations --headless --no-x11 --virtual-monitor ${MONITOR:-1280x800} --automation-script=/h/probe.js" > "$OUT/shell-$TAG.log" 2>&1
-echo "exit $?"; tail -1 "$OUT/$TAG.txt" 2>/dev/null
+rc=$?; cp -a "$OUT"/. "$DEST"/
+echo "exit $rc"; tail -1 "$DEST/$TAG.txt" 2>/dev/null
