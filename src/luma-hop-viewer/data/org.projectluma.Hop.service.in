@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=org.projectluma.Hop
+Exec=@libexecdir@/luma-hop-viewer --gapplication-service

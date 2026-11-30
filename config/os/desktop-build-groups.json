@@ -135,6 +135,14 @@
         "scripts/packages/build-luma-hop-source.sh"
         ]
       },
+    "hop-viewer": {
+      "recipe": "scripts/packages/build-luma-hop-viewer.sh",
+      "paths": [
+        "src/luma-hop-viewer/",
+        "packaging/rpm/luma-hop-viewer.spec",
+        "scripts/packages/build-luma-hop-viewer.sh"
+      ]
+    },
     "nearby-hand": {
       "recipe": "scripts/packages/build-luma-nearby-hand.sh",
       "paths": [
