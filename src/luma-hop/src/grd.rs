@@ -56,10 +56,12 @@ async fn certificate() -> std::io::Result<(PathBuf, PathBuf, String)> {
     Ok((crt, key, hex))
 }
 
+/// The user name is an argument and only the password is read from stdin: grdctl reads each prompt through a new
+/// buffered stream, so a second line on the same pipe is lost and grdctl crashes on the missing password.
 pub async fn set_credentials(user: &str, password: &str) -> std::io::Result<()> {
-    let mut child = Command::new("grdctl").args(["rdp", "set-credentials"])
+    let mut child = Command::new("grdctl").args(["rdp", "set-credentials", user])
         .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;
-    child.stdin.take().unwrap().write_all(format!("{user}\n{password}\n").as_bytes()).await?;
+    child.stdin.take().unwrap().write_all(format!("{password}\n").as_bytes()).await?;
     let out = child.wait_with_output().await?;
     if !out.status.success() { return Err(std::io::Error::other(format!("grdctl set-credentials: {}", String::from_utf8_lossy(&out.stderr).trim()))); }
     Ok(())
@@ -87,11 +89,15 @@ pub async fn start() -> std::io::Result<String> {
     run("grdctl", &["rdp", "set-tls-cert", crt.to_str().unwrap()]).await?;
     run("grdctl", &["rdp", "set-tls-key", key.to_str().unwrap()]).await?;
     run("grdctl", &["rdp", "disable-view-only"]).await?;
+    // Mirror the real monitor: mutter hides capture-hidden windows (ADR-053) from monitor streams, but a virtual
+    // monitor (screen-share-mode extend) is a stage view of its own and its stream carries them.
+    run("gsettings", &["set", "org.gnome.desktop.remote-desktop.rdp", "screen-share-mode", "mirror-primary"]).await?;
     rotate().await?;
     run("grdctl", &["rdp", "enable"]).await?;
     let _ = std::fs::remove_file(socket());
     run("systemctl", &["--user", "restart", UNIT]).await?;
-    for _ in 0..50 {
+    // grd brings up its graphics stack before it listens; on a VM without a GPU that takes ~10 s.
+    for _ in 0..300 {
         if socket().exists() { return Ok(fp); }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
