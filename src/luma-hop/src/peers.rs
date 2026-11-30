@@ -8,6 +8,10 @@
 //! account member, so the host keeps asking someone at it before letting it in (security.md A-1).
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// How often a key not on the list may make the host read Connect Sync again.
+pub const UNKNOWN_RELOAD_GAP: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Peer {
@@ -56,6 +60,21 @@ impl Directory {
         self.list().into_iter().find(|p| p.device == device || p.name.eq_ignore_ascii_case(device))
     }
     pub fn by_key(&self, key: &[u8; 32]) -> Option<Peer> { self.list().into_iter().find(|p| &p.key == key) }
+
+    /// The host's handshake check: a key on the list gets in. Any other is refused and wakes `reload`, at most once
+    /// per UNKNOWN_RELOAD_GAP: a device that restarted may have an offer this list hasn't read yet.
+    pub fn admit(&self, reload: Arc<tokio::sync::Notify>) -> impl Fn(&[u8; 32]) -> bool + Send + Sync + 'static {
+        let (dir, last) = (self.clone(), Mutex::new(None::<tokio::time::Instant>));
+        move |k| {
+            if dir.by_key(k).is_some() { return true; }
+            let mut last = last.lock().unwrap();
+            if last.map_or(true, |t| t.elapsed() >= UNKNOWN_RELOAD_GAP) {
+                *last = Some(tokio::time::Instant::now());
+                reload.notify_one();
+            }
+            false
+        }
+    }
 
     /// Connect Sync's offers, else the hand-written file. Called at start and whenever Connect says the zone changed.
     /// Falling back is logged every time, with the reason: a silent fallback once hid a Connect Sync bug.
@@ -140,5 +159,29 @@ mod tests {
         assert_eq!(p[0].key, [7u8; 32]);
         assert!(!p[0].member, "a hand-written peer is not a verified member");
         assert!(super::from_connect("{not json").is_err(), "a broken HopPeers reply is an error, not an empty list");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unknown_key_reads_again_once() {
+        use std::{sync::Arc, time::Duration};
+        let woken = |n: &Arc<tokio::sync::Notify>| {
+            let n = n.clone();
+            async move { tokio::time::timeout(Duration::from_millis(1), n.notified()).await.is_ok() }
+        };
+        let d = super::Directory::default();
+        d.set(vec![super::Peer { device: "d1".into(), name: "Surface".into(), class: "computer".into(), addrs: vec![],
+                                 key: [1; 32], same_network: true, member: true }]);
+        let reload = Arc::new(tokio::sync::Notify::new());
+        let admit = d.admit(reload.clone());
+        assert!(admit(&[1; 32]));
+        assert!(!woken(&reload).await, "a known key reads nothing");
+        assert!(!admit(&[2; 32]) && !admit(&[3; 32]));
+        assert!(woken(&reload).await, "an unknown key reads the list again");
+        assert!(!woken(&reload).await, "once for a burst of knocks");
+        tokio::time::advance(super::UNKNOWN_RELOAD_GAP).await;
+        assert!(!admit(&[2; 32]));
+        assert!(woken(&reload).await, "and again after the gap");
+        d.set(vec![]);
+        assert!(!admit(&[1; 32]), "the list is read at each handshake");
     }
 }
