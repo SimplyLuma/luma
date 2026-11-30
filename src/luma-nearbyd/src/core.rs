@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use tokio::sync::{mpsc, Mutex};
 
-use crate::discovery::{self, flags, Advert, Backend, Record};
+use crate::discovery::{self, flags, Advert, Radios, Record};
 use crate::keys::{self, Keys};
 use crate::net::{self, close};
 use crate::pairing;
@@ -81,13 +81,28 @@ pub struct State {
 pub struct Core {
     pub state: Mutex<State>,
     pub endpoint: quinn::Endpoint,
-    discovery: Mutex<Backend>,
+    discovery: Mutex<Radios>,
     pub lan_available: bool,
     notices: mpsc::UnboundedSender<Notice>,
 }
 
 pub fn now() -> i64 {
     token::now() as i64
+}
+
+/// The radios a device is heard on: `ble` for `ble-` instances, `lan` for DNS-SD ones.
+fn radios_of(instances: &HashMap<String, String>, id: &str) -> Vec<String> {
+    let (mut lan, mut ble) = (false, false);
+    for (instance, d) in instances {
+        if d == id {
+            if instance.starts_with("ble-") {
+                ble = true;
+            } else {
+                lan = true;
+            }
+        }
+    }
+    [("lan", lan), ("ble", ble)].iter().filter(|(_, on)| *on).map(|(r, _)| r.to_string()).collect()
 }
 
 fn services_from_flags(f: u8) -> Vec<String> {
@@ -137,8 +152,8 @@ impl Core {
         let port = std::env::var("LUMA_NEARBY_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(0);
         let endpoint = net::endpoint(&keys, port)?;
         let (disc_tx, disc_rx) = mpsc::unbounded_channel();
-        let backend = Backend::from_env(disc_tx).await;
-        let lan_available = backend.available();
+        let backend = Radios::from_env(disc_tx).await;
+        let lan_available = backend.lan.available();
         let core = Arc::new(Core {
             state: Mutex::new(State {
                 keys,
@@ -310,6 +325,11 @@ impl Core {
         }
     }
 
+    /// (available, advertising, scanning) of BLE.
+    pub async fn ble_state(&self) -> (bool, bool, bool) {
+        self.discovery.lock().await.ble_state()
+    }
+
     pub async fn discovering(&self) -> bool {
         !self.state.lock().await.discovery_refs.is_empty()
     }
@@ -322,15 +342,16 @@ impl Core {
                     tokio::spawn(async move { core.found(rec).await });
                 }
                 discovery::Event::Lost(instance) => {
-                    let removed = {
-                        let mut s = core.state.lock().await;
-                        match s.instances.remove(&instance) {
-                            Some(id) if !s.instances.values().any(|v| *v == id) => s.devices.remove(&id).map(|_| id),
-                            _ => None,
-                        }
+                    let (changed, removed) = {
+                        let mut guard = core.state.lock().await;
+                        let s = &mut *guard;
+                        lose(&mut s.instances, &mut s.devices, &instance)
                     };
                     if let Some(id) = removed {
                         core.notify(Notice::DevicesChanged { changed: vec![], removed: vec![id] });
+                    }
+                    if let Some(d) = changed {
+                        core.notify(Notice::DevicesChanged { changed: vec![d], removed: vec![] });
                     }
                 }
             }
@@ -351,7 +372,11 @@ impl Core {
             return;
         }
         let f = rec.flags();
-        let device = if let Some(peer) = matched {
+        if rec.addrs.is_empty() && matched.is_none() {
+            // BLE presence of a device that does not know us: nothing to probe.
+            return;
+        }
+        let mut device = if let Some(peer) = matched {
             Device {
                 id: peer.id(),
                 name: peer.name.clone(),
@@ -398,7 +423,14 @@ impl Core {
         let changed = {
             let mut s = self.state.lock().await;
             s.instances.insert(rec.instance.clone(), device.id.clone());
-            let changed = s.devices.get(&device.id).map(|d| d.name != device.name || d.addrs != device.addrs || d.services != device.services).unwrap_or(true);
+            device.radios = radios_of(&s.instances, &device.id);
+            if device.addrs.is_empty() {
+                // BLE gives presence only: keep the LAN addresses.
+                if let Some(old) = s.devices.get(&device.id) {
+                    device.addrs = old.addrs.clone();
+                }
+            }
+            let changed = s.devices.get(&device.id).map(|d| d.name != device.name || d.addrs != device.addrs || d.services != device.services || d.radios != device.radios).unwrap_or(true);
             s.devices.insert(device.id.clone(), device.clone());
             changed
         };
@@ -755,5 +787,56 @@ impl Core {
             self.notify(Notice::DevicesChanged { changed: vec![], removed: vec![id] });
         }
         Ok(())
+    }
+}
+
+/// Forget `instance`: (the device, updated, when other instances still map to it; its id when none do).
+fn lose(instances: &mut HashMap<String, String>, devices: &mut BTreeMap<String, Device>, instance: &str) -> (Option<Device>, Option<String>) {
+    let Some(id) = instances.remove(instance) else { return (None, None) };
+    if !instances.values().any(|v| *v == id) {
+        return (None, devices.remove(&id).map(|_| id));
+    }
+    let radios = radios_of(instances, &id);
+    match devices.get_mut(&id) {
+        Some(d) if d.radios != radios => {
+            if !radios.iter().any(|r| r == "lan") {
+                d.addrs.clear();
+            }
+            d.radios = radios;
+            (Some(d.clone()), None)
+        }
+        _ => (None, None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn radios_union_and_loss_keeps_or_drops_lan() {
+        let dev = |radios: Vec<&str>| Device {
+            id: "d1".into(),
+            name: "n".into(),
+            verified: true,
+            trust: Trust::Everyone,
+            contact: String::new(),
+            kind: "computer".into(),
+            services: vec![],
+            radios: radios.into_iter().map(String::from).collect(),
+            last_seen: 0,
+            addrs: vec!["192.0.2.1:5".parse().unwrap()],
+            key: None,
+        };
+        let mut instances: HashMap<String, String> =
+            HashMap::from([("0a1b2c3d4e5f".into(), "d1".into()), ("ble-aa:bb:cc:dd:ee:ff".into(), "d1".into())]);
+        assert_eq!(radios_of(&instances, "d1"), vec!["lan", "ble"]);
+        let mut devices = BTreeMap::from([("d1".to_string(), dev(vec!["lan", "ble"]))]);
+        let (changed, removed) = lose(&mut instances, &mut devices, "0a1b2c3d4e5f");
+        let d = changed.unwrap();
+        assert_eq!((d.radios.clone(), d.addrs.len(), removed), (vec!["ble".to_string()], 0, None));
+        assert_eq!(lose(&mut instances, &mut devices, "ble-aa:bb:cc:dd:ee:ff"), (None, Some("d1".into())));
+        assert!(devices.is_empty());
+        assert_eq!(lose(&mut instances, &mut devices, "gone"), (None, None));
     }
 }

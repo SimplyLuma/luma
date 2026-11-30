@@ -29,6 +29,7 @@ BuildRequires:  dbus-daemon
 Requires:       avahi
 # My devices come from offers in Luma Connect Sync.
 Recommends:     luma-connect-sync
+Recommends:     bluez
 
 %description
 The luma-nearbyd session service (ADR-059, ADR-060). It keeps this device's

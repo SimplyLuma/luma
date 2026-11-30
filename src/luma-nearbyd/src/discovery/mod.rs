@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! LAN discovery: DNS-SD `_luma-nearby._udp` (protocol-outline §1). Backends: Avahi (the OS), a
-//! directory of record files (tests: two daemons on one host), or none.
+//! Discovery (protocol-outline §1). LAN: DNS-SD `_luma-nearby._udp` through Avahi (the OS), a
+//! directory of record files (tests: two daemons on one host), or none. BLE: BlueZ (`ble`).
 
 pub mod avahi;
+pub mod ble;
 pub mod dir;
 
 use std::collections::BTreeMap;
@@ -131,5 +132,60 @@ impl Backend {
         if let Err(e) = result {
             eprintln!("luma-nearbyd: browsing failed: {e}");
         }
+    }
+}
+
+/// The LAN backend plus BLE when BlueZ is there. `$LUMA_NEARBY_BLE`: `1` on, `0` off; by default
+/// on unless `$LUMA_NEARBY_DISCOVERY` is `dir:` or `none` (tests).
+pub struct Radios {
+    pub lan: Backend,
+    pub ble: Option<ble::Ble>,
+}
+
+fn ble_wanted() -> bool {
+    match std::env::var("LUMA_NEARBY_BLE").as_deref() {
+        Ok("1") => true,
+        Ok("0") => false,
+        _ => !std::env::var("LUMA_NEARBY_DISCOVERY").map(|d| d.starts_with("dir:") || d == "none").unwrap_or(false),
+    }
+}
+
+impl Radios {
+    pub async fn from_env(events: mpsc::UnboundedSender<Event>) -> Radios {
+        let ble = if ble_wanted() {
+            match ble::Ble::new(events.clone()).await {
+                Ok(b) => Some(b),
+                Err(e) => {
+                    eprintln!("luma-nearbyd: BLE unavailable: {e}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        Radios { lan: Backend::from_env(events).await, ble }
+    }
+
+    pub async fn publish(&mut self, advert: Option<&Advert>) {
+        self.lan.publish(advert).await;
+        if let Some(b) = self.ble.as_mut() {
+            if let Err(e) = b.publish(advert).await {
+                eprintln!("luma-nearbyd: BLE advertising failed: {e}");
+            }
+        }
+    }
+
+    pub async fn browse(&mut self, on: bool) {
+        self.lan.browse(on).await;
+        if let Some(b) = self.ble.as_mut() {
+            if let Err(e) = b.browse(on).await {
+                eprintln!("luma-nearbyd: BLE scanning failed: {e}");
+            }
+        }
+    }
+
+    /// (available, advertising, scanning) of BLE.
+    pub fn ble_state(&self) -> (bool, bool, bool) {
+        self.ble.as_ref().map(|b| (b.available(), b.advertising(), b.scanning())).unwrap_or((false, false, false))
     }
 }
