@@ -289,8 +289,9 @@ mod tests {
     }
 
     /// Runs `authenticate` with `input` as --password-stdin against a host that answers every password with
-    /// Retry (or Ready for `good`); returns the passwords the host received and how the client ended.
-    async fn exchange(input: &'static [u8], good: Option<&str>) -> (Vec<String>, Result<(String, String, String), String>) {
+    /// Retry, or for `good` with Ready (after asking the person there when `approval`: own devices come in
+    /// without it unless that is on); returns the passwords the host received and how the client ended.
+    async fn exchange(input: &'static [u8], good: Option<&str>, approval: bool) -> (Vec<String>, Result<(String, String, String), String>) {
         let (client, host) = tokio::io::duplex(4096);
         let viewer = tokio::spawn(async move {
             let mut io = tokio::io::BufReader::new(client);
@@ -304,6 +305,10 @@ mod tests {
             let ok = good == Some(password.as_str());
             got.push(password);
             left -= 1;
+            if ok && approval {
+                send(&mut host, &Msg::Auth { method: "approval".into(), user: "nick".into(), target: String::new() }).await.unwrap();
+                send(&mut host, &Msg::Approved).await.unwrap();
+            }
             let reply = if ok { Msg::Ready { rdp_user: "u".into(), rdp_password: "p".into(), cert_sha256: "c".into() } } else { Msg::Retry { left } };
             send(&mut host, &reply).await.unwrap();
         }
@@ -312,25 +317,28 @@ mod tests {
 
     #[tokio::test]
     async fn one_send_per_attempt_and_a_closed_stdin_ends() {
-        let (got, r) = exchange(b"wrong\n", None).await;
+        let (got, r) = exchange(b"wrong\n", None, false).await;
         assert_eq!(got, ["wrong"], "one wrong password costs one attempt");
         assert_eq!(r.unwrap_err(), "no password given");
-        let (got, r) = exchange(b"one\r\ntwo\n", None).await;
+        let (got, r) = exchange(b"one\r\ntwo\n", None, false).await;
         assert_eq!(got, ["one", "two"]);
         assert!(r.is_err());
-        let (got, r) = exchange(b"", None).await;
+        let (got, r) = exchange(b"", None, false).await;
         assert!(got.is_empty() && r.is_err(), "no input, nothing sent");
-        let (got, r) = exchange(b"\nright\n", Some("right")).await;
+        let (got, r) = exchange(b"\nright\n", Some("right"), false).await;
         assert!(got.is_empty() && r.is_err(), "an empty line is never sent");
     }
 
     #[tokio::test]
     async fn the_entered_password_is_sent_once() {
-        let (got, r) = exchange(b"bad\nright\nextra\n", Some("right")).await;
+        let (got, r) = exchange(b"bad\nright\nextra\n", Some("right"), false).await;
         assert_eq!(got, ["bad", "right"]);
         assert_eq!(r.unwrap(), ("u".into(), "p".into(), "c".into()));
-        let (got, r) = exchange(b"right", Some("right")).await;
+        let (got, r) = exchange(b"right", Some("right"), false).await;
         assert_eq!(got, ["right"], "a last line without a newline still counts once");
+        assert!(r.is_ok());
+        let (got, r) = exchange(b"right\n", Some("right"), true).await;
+        assert_eq!(got, ["right"], "approval asks nothing more of the viewer");
         assert!(r.is_ok());
     }
 
