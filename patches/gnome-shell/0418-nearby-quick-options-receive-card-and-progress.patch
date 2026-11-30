@@ -68,13 +68,13 @@ index 167e1d2..b6e2444 100644
      <file preprocess="xml-stripblanks">scalable/status/luma-sync-cloud-off-symbolic.svg</file>
      <file preprocess="xml-stripblanks">scalable/status/luma-sync-cloud-alert-symbolic.svg</file>
 diff --git a/data/gnome-shell-theme.gresource.xml b/data/gnome-shell-theme.gresource.xml
-index 7619490..2c27629 100644
+index 4d1a1ab..76c24ec 100644
 --- a/data/gnome-shell-theme.gresource.xml
 +++ b/data/gnome-shell-theme.gresource.xml
-@@ -12,6 +12,7 @@
-     <file>luma-seal.css</file>
+@@ -13,6 +13,7 @@
      <file>luma-share.css</file>
      <file>luma-glide.css</file>
+     <file>luma-hop.css</file>
 +    <file>luma-nearby.css</file>
      <file>luma-continue.css</file>
      <file>luma-cast.css</file>
@@ -197,13 +197,13 @@ index 0000000..24dfbf6
 +.luma-nearby-ban-ring { width: 20px; height: 20px; }
 +.luma-nearby-tab-ring { width: 14px; height: 14px; }
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
-index 6aa14a2..2b06e0b 100644
+index 1814e1e..140cca2 100644
 --- a/js/js-resources.gresource.xml
 +++ b/js/js-resources.gresource.xml
-@@ -133,6 +133,7 @@
-     <file>ui/lumaSealGlyph.js</file>
-     <file>ui/lumaShare.js</file>
+@@ -135,6 +135,7 @@
      <file>ui/lumaGlide.js</file>
+     <file>ui/lumaHop.js</file>
+     <file>ui/lumaHopAuth.js</file>
 +    <file>ui/lumaNearby.js</file>
      <file>ui/lumaConnectSync.js</file>
      <file>ui/lumaConnectSyncModel.js</file>
@@ -1213,10 +1213,10 @@ index 0000000..970a4fe
 +    }
 +});
 diff --git a/js/ui/lumaNotificationBeacon.js b/js/ui/lumaNotificationBeacon.js
-index 2c264bc..ad30312 100644
+index 77cf63d..f5619a9 100644
 --- a/js/ui/lumaNotificationBeacon.js
 +++ b/js/ui/lumaNotificationBeacon.js
-@@ -365,6 +365,11 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
+@@ -377,6 +377,11 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
          this._statusChild = null;
          this._render();
      }
@@ -1229,26 +1229,26 @@ index 2c264bc..ad30312 100644
          return !!this._statusChild && this._surface.child === this._statusChild;
      }
 diff --git a/js/ui/main.js b/js/ui/main.js
-index d4fbcd8..588af6f 100644
+index ed4c850..c8f00b1 100644
 --- a/js/ui/main.js
 +++ b/js/ui/main.js
-@@ -44,6 +44,7 @@ import * as LumaAppPermissions from './lumaAppPermissions.js';
- import * as LumaLayerShell from './lumaLayerShell.js';
+@@ -45,6 +45,7 @@ import * as LumaLayerShell from './lumaLayerShell.js';
  import * as LumaConnectSync from './lumaConnectSync.js';
  import * as LumaGlide from './lumaGlide.js';
+ import * as LumaHop from './lumaHop.js';
 +import * as LumaNearby from './lumaNearby.js';
  import * as NotificationDaemon from './notificationDaemon.js';
  import * as WindowAttentionHandler from './windowAttentionHandler.js';
  import * as Screenshot from './screenshot.js';
-@@ -83,6 +84,7 @@ export let lumaSession = null;
- export let lumaShare = null;
+@@ -85,6 +86,7 @@ export let lumaShare = null;
  export let lumaConnectSync = null;
  export let lumaGlide = null;
+ export let lumaHop = null;
 +export let lumaNearby = null;
  export let runDialog = null;
  export let lookingGlass = null;
  export let welcomeDialog = null;
-@@ -417,6 +419,16 @@ async function _initializeUI() {
+@@ -430,6 +432,16 @@ async function _initializeUI() {
          }
      }
  
