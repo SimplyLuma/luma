@@ -31,7 +31,12 @@
         "x86_64": "8b8ce49d005e3437c332fc7401107ff87fd431d962b54e80e9af9b49face2eb0"
       },
       "source_sha256": "e3c68fa7ec68973f64a7a17b638feec938d2231eb1938524824b6adf90f21a17",
-      "version": "50.2.2.77"
+      "version": "50.2.2.77",
+      "pending": {
+        "reason": "Filer 50.2.2.78 Nearby share target (0163); rebuild and reseal after merge",
+        "expires": "2026-12-04",
+        "source_sha256": "5b564d01c996ea3405b62e8bffa135824f8e53130ee67b090e6d0360b0b2a633"
+      }
     },
     "org.projectluma.Ari": {
       "commits": {
