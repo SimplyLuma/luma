@@ -5,7 +5,7 @@
 
 Name:           luma-beam
 Version:        0.1.0
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        Beam screen casting protocol and media pipeline
 # luma-beam: Apache-2.0. Crates linked into the binary (Cargo.lock): mostly
 # MIT OR Apache-2.0; MIT; Unicode-3.0 (ICU); ring Apache-2.0 AND ISC; rustls
@@ -87,7 +87,7 @@ fi
 %{_libexecdir}/luma-beam-engine
 
 %changelog
-* Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.2
 - luma-beam-engine: casts for luma-nearbyd over the engine socket; media
   mode and the input back-channel; capture of a monitor or window the Shell
   chose through mutter's ScreenCast without a second dialog
