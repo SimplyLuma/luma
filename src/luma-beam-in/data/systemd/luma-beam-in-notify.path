@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=Watch Beam cast-in bridge events
+PartOf=graphical-session.target
+
+[Path]
+PathChanged=%t/luma-beam-in/events
+MakeDirectory=yes
+DirectoryMode=0700
+
+[Install]
+WantedBy=graphical-session.target

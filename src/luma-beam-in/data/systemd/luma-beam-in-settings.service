@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=Apply Beam receiver settings to the cast-in bridges
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/luma-beam-in/luma-beam-in reconcile
