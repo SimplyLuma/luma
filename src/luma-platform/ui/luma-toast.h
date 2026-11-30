@@ -17,7 +17,7 @@ G_BEGIN_DECLS
  * Kinds (unknown kinds are refused, the table is action_toast.TOAST_KINDS):
  * "done", "added", "saved", "sent", "place", "favourite", "unfavourite",
  * "copied", "deleted", "archived", "downloaded", "notified", "signed-out",
- * "paused", "undone", "opening", "warning", "error".
+ * "paused", "undone", "opening", "keys", "warning", "error".
  *
  * Emits #LumaToast::undo when Undo is pressed.
  */

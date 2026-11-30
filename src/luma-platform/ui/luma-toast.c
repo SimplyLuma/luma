@@ -25,6 +25,7 @@ static const struct {
   {"paused", "pause", "muted"},
   {"undone", "undo-2", "muted"},
   {"opening", "square-arrow-out-up-right", "good"},
+  {"keys", "keyboard", "muted"},
   {"warning", "triangle-alert", "warning"},
   {"error", "circle-alert", "danger"},
 };
