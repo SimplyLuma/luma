@@ -11,6 +11,10 @@
 #   POSTURE=phone run.sh OUTDIR       phone 400x860 (needs the logind stand-in)
 #   OVERLAY=dir run.sh OUTDIR         G_RESOURCE_OVERLAYS root (js/ui, data/theme)
 #                                     instead of the installed Shell
+#   BACKDROPS=dir run.sh OUTDIR       prism.png, meadow.png (Design Center wallpapers/)
+#                                     and surface-desk.jpg (mockups/hop/img/): the
+#                                     pictures the reference draws each surface over
+#                                     (flat colour without it)
 #
 # Inside a Fedora container with the Luma gnome-shell and mutter RPMs,
 # Figtree and the Prairie icon theme installed.
@@ -40,6 +44,8 @@ fi
 for mode in ${MODES:-dark light}; do
   scheme=$([ "$mode" = dark ] && echo prefer-dark || echo prefer-light)
   backdrop=$([ "$mode" = dark ] && echo '#0f1218' || echo '#808080')
+  picture=
+  [ -n "${BACKDROPS:-}" ] && picture="file://$BACKDROPS/$([ "$mode" = dark ] && echo prism.png || echo meadow.png)"
   cat >"$out/config/glib-2.0/settings/keyfile" <<KEYFILE
 [org/gnome/shell]
 welcome-dialog-last-shown-version='999'
@@ -51,9 +57,9 @@ color-scheme='$scheme'
 icon-theme='Prairie'
 
 [org/gnome/desktop/background]
-picture-uri=''
-picture-uri-dark=''
-picture-options='none'
+picture-uri='$picture'
+picture-uri-dark='$picture'
+picture-options='$([ -n "$picture" ] && echo zoom || echo none)'
 color-shading-type='solid'
 primary-color='$backdrop'
 KEYFILE
@@ -62,9 +68,9 @@ KEYFILE
   env -u DISPLAY -u WAYLAND_DISPLAY "${overlay[@]}" \
     XDG_RUNTIME_DIR="$out/runtime" XDG_CONFIG_HOME="$out/config" XDG_STATE_HOME="$out/state" \
     GSETTINGS_BACKEND=keyfile LIBGL_ALWAYS_SOFTWARE=1 LUMA_MUTTER_ALLOW_SOFTWARE_BLUR=1 GTK_A11Y=none NO_AT_BRIDGE=1 \
-    HOP_OUT="$out" HOP_MODE="$mode" HOP_POSTURE="$posture" HOP_MOCK_LOG="$log" \
+    HOP_OUT="$out" HOP_MODE="$mode" HOP_POSTURE="$posture" HOP_MOCK_LOG="$log" HOP_BACKDROPS="${BACKDROPS:-}" \
     dbus-run-session -- bash -c '
-      python3 "$0/mock-services.py" sync glide hop &
+      python3 "$0/mock-services.py" sync glide hop beam &
       sleep 1
       timeout 200 gnome-shell --headless --virtual-monitor "$1" --automation-script="$0/driver.js"' \
       "$here" "$monitor" >"$out/shell-$mode-$posture.log" 2>&1 || :

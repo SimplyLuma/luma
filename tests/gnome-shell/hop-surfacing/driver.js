@@ -21,6 +21,7 @@ const out = GLib.getenv('HOP_OUT');
 const mode = GLib.getenv('HOP_MODE') || 'dark';
 const posture = GLib.getenv('HOP_POSTURE') || 'desktop';
 const mockLog = GLib.getenv('HOP_MOCK_LOG');
+const backdrops = GLib.getenv('HOP_BACKDROPS') || '';
 const checks = [];
 const geometry = [];
 const sleep = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
@@ -59,9 +60,53 @@ async function shot(path, x0, y0, x1, y1) {
     stream.close(null);
 }
 
+// The reference draws each surface over a picture (hop.css .hp-scr, cover =
+// 'zoom'): the host's pill and banner over hop/img/surface-desk.jpg, everything
+// else over the mode's wallpaper (run.sh sets that one first). Translucent
+// surfaces only compare over the same backdrop.
+async function backdrop(file) {
+    if (!backdrops)
+        return;
+    const settings = new Gio.Settings({schema_id: 'org.gnome.desktop.background'});
+    const uri = Gio.File.new_for_path(`${backdrops}/${file}`).get_uri();
+    if (settings.get_string('picture-uri') === uri)
+        return;
+    const manager = Main.layoutManager._bgManagers[0];
+    let id = 0;
+    const changed = new Promise(resolve => (id = manager.connect('changed', resolve)));
+    settings.delay();
+    settings.set_string('picture-uri', uri);
+    settings.set_string('picture-uri-dark', uri);
+    settings.apply();
+    const swapped = await Promise.race([changed.then(() => true), sleep(8000).then(() => false)]);
+    manager.disconnect(id);
+    check(`backdrop: ${file}`, swapped);
+    await sleep(500);
+}
+
+// The reference's spot for a state's surface where it differs from the Shell's
+// (only for the conform crop, so the same part of the backdrop is behind it):
+// Quick Options at right/bottom 16 px (hop.css .hp-qs), the auth box centred
+// (viewer.css .lk .hp-auth), the banner centred at the top (.hp-ban).
+function specSpot(state, w, h) {
+    const mon = Main.layoutManager.primaryMonitor;
+    if (posture === 'phone')
+        return null;
+    if (state === 'devices')
+        return [mon.width - 16 - w, mon.height - 16 - h];
+    if (state.startsWith('auth'))
+        return [Math.round((mon.width - w) / 2), Math.round((mon.height - h) / 2)];
+    if (state === 'host-banner')
+        return [Math.round(mon.width / 2) - 196, 0];
+    // Glide's card at the right edge, centred on the pointer's y (430) within 16 px (gl.js cardTop).
+    if (state === 'edge')
+        return [mon.width - w, Math.max(16, Math.min(mon.height - 16 - h, Math.round(430 - h / 2)))];
+    return null;
+}
+
 // <name>-<mode>-<posture>.png with a margin; with state, also the actor's own box at 1x as
 // conform/<mode>[-phone]/<state>.png for lumaui-conform pixel mode (scenario hop-surfacing).
-async function capture(name, actor, pad = 24, state = null, part = actor) {
+async function capture(name, actor, pad = 24, state = null, part = actor, root = actor) {
     await sleep(700);
     if (!actor?.visible) {
         check(`${name}: visible`, false, 'no actor');
@@ -75,11 +120,23 @@ async function capture(name, actor, pad = 24, state = null, part = actor) {
         Math.min(stage.width, Math.ceil(x + w + pad)), Math.min(stage.height, Math.ceil(y + h + pad)));
     if (!state || !part?.visible)
         return;
-    const [px, py] = part.get_transformed_position();
+    let [px, py] = part.get_transformed_position();
     const [pw, ph] = part.get_transformed_size();
+    const spot = specSpot(state, Math.round(pw), Math.round(ph));
+    if (spot) {
+        root.translation_x = spot[0] - Math.round(px);
+        root.translation_y = spot[1] - Math.round(py);
+        await sleep(500);
+        [px, py] = part.get_transformed_position();
+    }
     const dir = `${out}/conform/${mode}${posture === 'phone' ? '-phone' : ''}`;
     GLib.mkdir_with_parents(dir, 0o755);
     await shot(`${dir}/${state}.png`, Math.round(px), Math.round(py), Math.round(px + pw), Math.round(py + ph));
+    if (spot) {
+        root.translation_x = 0;
+        root.translation_y = 0;
+        await sleep(300);
+    }
 }
 
 function mockCalls(method) {
@@ -162,10 +219,8 @@ async function devices(hop) {
     check('page: first reachable row opens', surface?._open === true);
     const verbs = surface?._verbs.get_children().map(b => b.accessible_name) ?? [];
     const expected = posture === 'phone' ? ['Hop in Surface Pro 11', 'Beam to Surface Pro 11']
-        : ['Hop in Surface Pro 11', 'Glide Surface Pro 11'];
-    // Beam to shows only once Beam1 offers BeamTo (not mocked here).
-    check('page: verbs in order', JSON.stringify(verbs) === JSON.stringify(expected.filter(v => !v.startsWith('Beam'))),
-        verbs.join(' | '));
+        : ['Hop in Surface Pro 11', 'Glide Surface Pro 11', 'Beam to Surface Pro 11'];
+    check('page: verbs in order', JSON.stringify(verbs) === JSON.stringify(expected), verbs.join(' | '));
     const fold = toggle._items.get('fold');
     check('page: remote line', fold?.device.line === 'Over the internet', fold?.device.line);
     check('page: remote cloud glyph', fold?._net.visible === true);
@@ -435,9 +490,16 @@ async function main() {
         check('hop: started', !!hop);
         await waitFor('hop: devices merged', () => hop.devices.length === 4 && hop.devices.some(d => d.canHop));
         await devices(hop);
+        hop.beamTo(hop.devices.find(d => d.device === 'surface'));
+        await waitFor('beam: Cast to the Surface\'s screen', () => mockCalls('Cast').length === 1);
+        check('beam: Cast(screen, mirror)', JSON.stringify(mockCalls('Cast')[0]?.args.slice(0, 2)) ===
+            '["scr-0000000000000001","mirror"]', JSON.stringify(mockCalls('Cast')[0]?.args));
         await auth(hop);
         await conformAuth(hop);
+        if (posture === 'desktop')
+            await backdrop('surface-desk.jpg');
         await host(hop);
+        await backdrop(mode === 'dark' ? 'prism.png' : 'meadow.png');
         if (posture === 'desktop') {
             await search(hop);
             await glide(hop);

@@ -1,7 +1,7 @@
 {
  "app": "hop-surfacing",
  "title": "Hop: Shell surfaces (Devices, Glide card, auth box, host pill and banner)",
- "about": "gnome-shell 0423 against design-center mockups/hop (README Decisions). Pixel mode, 1x pad-0 crops of the Shell actors from tests/gnome-shell/hop-surfacing (driver writes conform/<variant>/<state>.png). Auth states drop the mockup ask button (Ask someone at the Surface instead): security.md A-1 makes approval an addition after the password, never instead, and api.md offers no AskApproval.",
+ "about": "gnome-shell 0423 against design-center mockups/hop (README Decisions). Pixel mode, 1x pad-0 crops of the Shell actors from tests/gnome-shell/hop-surfacing (driver writes conform/<variant>/<state>.png). Auth states drop the mockup ask button (Ask someone at the Surface instead): security.md A-1 makes approval an addition after the password, never instead, and api.md offers no AskApproval. The edge state drops the mockup's pointer (a headless Shell draws none; it is not part of the card).",
  "spec": {
   "root": "design-center",
   "url": "mockups/hop/hop.html",
@@ -36,6 +36,10 @@
     {
      "eval": "(async () => { Q.set('state','edge'); Q.delete('f'); delete document.documentElement.dataset.ready; const s=document.createElement('script'); s.src='hop.js?r='+Date.now(); document.body.append(s); await new Promise(r => { const t=setInterval(() => { if (document.documentElement.dataset.ready) { clearInterval(t); r(); } }, 50); }); })()",
      "wait": 600
+    },
+    {
+     "eval": "(() => { document.querySelectorAll('#stage .gl-cur').forEach(e => e.remove()); })()",
+     "wait": 200
     }
    ]
   },

@@ -3,7 +3,7 @@
 gnome-shell patch 0423 draws Hop's surfaces: Quick Options › Devices, Hop in on
 Glide's card, search, the authentication box and the host indicator. It reads
 `org.projectluma.Hop1` as docs/hop/api.md describes it, Connect Sync
-(`ListDevices`, `GlidePeers`) and Glide (`Peers`). Reference: Design Center
+(`ListDevices`, `GlidePeers`), Glide (`Peers`) and Beam (`GetScreens`, `Cast`). Reference: Design Center
 `mockups/hop/hop.html`.
 
 ## What the Shell uses from api.md
@@ -23,6 +23,7 @@ Glide's card, search, the authentication box and the host indicator. It reads
 | Someone at this device asked | `ApprovalRequested` (only for a non-member peer, or with "Ask before letting my devices in" on) → notification with Allow / Deny → `Approve`; `ApprovalWithdrawn` closes it |
 
 | Devices refresh | `PeersChanged`, plus Connect Sync's signals |
+| Beam to | a nearby device that is also a Beam screen of yours (`org.projectluma.Beam1` `GetScreens`: `trust` `mine`, `verified`, `available`, same name); `Cast(id, default_mode, {})`; `ScreensChanged` refreshes |
 
 Approval never replaces the password (security.md A-1): there is no "ask
 someone instead" in the box. The account's own devices come in on the right

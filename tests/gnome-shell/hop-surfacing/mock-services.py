@@ -58,6 +58,19 @@ GLIDE_XML = """<node><interface name="org.projectluma.Glide1">
 <signal name="StateChanged"><arg type="s"/><arg type="s"/><arg type="s"/><arg type="s"/></signal>
 <signal name="Crossed"><arg type="s"/><arg type="d"/><arg type="d"/></signal>
 </interface></node>"""
+# Beam1's screens (docs/beam/api.md 5.1): the nearby devices of yours are Beam screens too.
+BEAM_SCREENS = [
+    {"id": "scr-0000000000000001", "name": "Surface Pro 11", "kind": "tablet", "trust": "mine", "verified": True,
+     "available": True, "default_mode": "mirror"},
+    {"id": "scr-0000000000000002", "name": "Living room TV", "kind": "tv", "trust": "mine", "verified": True,
+     "available": True, "default_mode": "mirror"},
+]
+BEAM_XML = """<node><interface name="org.projectluma.Beam1">
+<method name="GetScreens"><arg name="screens" type="aa{sv}" direction="out"/></method>
+<method name="Cast"><arg name="screen_id" type="s" direction="in"/><arg name="mode" type="s" direction="in"/>
+<arg name="options" type="a{sv}" direction="in"/><arg name="session" type="o" direction="out"/></method>
+<signal name="ScreensChanged"><arg name="changed" type="aa{sv}"/><arg name="removed" type="as"/></signal>
+</interface></node>"""
 HOP_XML = """<node><interface name="org.projectluma.Hop1">
 <property name="Allowed" type="b" access="read"/>
 <property name="Listening" type="b" access="read"/>
@@ -138,6 +151,14 @@ class Mock:
             self.glide_state = {"state": "idle", "device": "", "name": "", "edge": ""}
             self.emit("/org/projectluma/Glide1", "org.projectluma.Glide1", "StateChanged", "(ssss)", ("idle", "", "", ""))
             return None
+
+    def beam(self, inv, method, params):
+        log(service="beam", method=method, args=list(params.unpack()) if params else [])
+        if method == "GetScreens":
+            return GLib.Variant("(aa{sv})", ([vardict(s) for s in BEAM_SCREENS],))
+        if method == "Cast":
+            return GLib.Variant("(o)", ("/org/projectluma/Beam1/sessions/1",))
+        raise ValueError(method)
 
     def hop_property(self, name):
         if name == "Sessions":
@@ -248,6 +269,7 @@ def main():
         "sync": (SYNC_XML, "/org/projectluma/ConnectSync1", "org.projectluma.ConnectSync1", mock.sync),
         "glide": (GLIDE_XML, "/org/projectluma/Glide1", "org.projectluma.Glide1", mock.glide),
         "hop": (HOP_XML, "/org/projectluma/Hop1", "org.projectluma.Hop1", mock.hop),
+        "beam": (BEAM_XML, "/org/projectluma/Beam1", "org.projectluma.Beam1", mock.beam),
     }
     for name in services:
         xml, path, bus_name, handler = table[name]
