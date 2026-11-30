@@ -632,16 +632,17 @@ index a737d9c..6aac39c 100644
    { "home-screen", "Home Screen", "layout-grid" },
    { "shelf", "Dash", "panel-bottom" },
 diff --git a/shell/luma-settings-devices.css b/shell/luma-settings-devices.css
-index 6fb40ea..29f7d3b 100644
+index 6fb40ea..6cd5e04 100644
 --- a/shell/luma-settings-devices.css
 +++ b/shell/luma-settings-devices.css
-@@ -128,3 +128,8 @@ button.cf-keys.edit { padding: 0 12px; background: alpha(@luma_accent, 0.2); col
+@@ -128,3 +128,9 @@ button.cf-keys.edit { padding: 0 12px; background: alpha(@luma_accent, 0.2); col
  button.bm-pin { min-width: 28px; min-height: 28px; padding: 0; border-radius: 8px; color: @luma_muted; }
  button.bm-pin image { -gtk-icon-size: 16px; }
  button.bm-pin.on { background: none; color: oklch(from @luma_accent 0.72 0.12 h); }
 +
 +/* Settings › Nearby (design-center mockups/nearby/settings.html .cfc .pk, .val) */
-+.nb-check { min-width: 16px; min-height: 16px; -gtk-icon-size: 16px; color: oklch(from @luma_accent 0.74 0.11 h); }
++.nb-check { min-width: 16px; min-height: 16px; -gtk-icon-size: 16px; color: oklch(from @luma_accent 0.55 0.13 h); }
++.luma-treatment-dark .nb-check { color: oklch(from @luma_accent 0.74 0.11 h); }
 +.nb-val { font-size: 12.5px; color: @luma_ink; opacity: 0.62; margin-right: 4px; }
 +.nb-go { -gtk-icon-size: 16px; color: @luma_ink; opacity: 0.5; }
 diff --git a/shell/luma-settings-structure.json b/shell/luma-settings-structure.json
