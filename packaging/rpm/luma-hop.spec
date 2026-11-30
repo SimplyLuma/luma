@@ -73,6 +73,9 @@ rc=0
 env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR=$PWD/no-runtime timeout 20 target/release/luma-hop daemon >daemon.log 2>&1 || rc=$?
 [ "$rc" -eq 1 ] || { echo "luma-hop daemon without a bus: exit $rc" >&2; cat daemon.log >&2; exit 1; }
 
+%post
+systemctl --no-reload --global preset luma-hop.service >/dev/null 2>&1 || :
+
 %files
 %license LICENSE.md licenses
 %doc README.md
