@@ -13,8 +13,8 @@
 # deployment's rpmdb. Keep the shared pins in step with inputs.env.
 
 # Shell, window manager and settings (replace Fedora base packages)
-gnome-control-center-50.4-1.luma.90.fc44.x86_64
-gnome-control-center-filesystem-50.4-1.luma.90.fc44.noarch
+gnome-control-center-50.4-1.luma.91.fc44.x86_64
+gnome-control-center-filesystem-50.4-1.luma.91.fc44.noarch
 gnome-shell-50.3-1.luma.232.fc44.x86_64
 gdm-1:50.3-1.luma.4.fc44.x86_64
 gnome-shell-common-50.3-1.luma.232.fc44.noarch
@@ -125,7 +125,7 @@ luma-connect-sync-0.2.1-1.luma.32.fc44.noarch
 luma-media-bridge-0.1.0-1.luma.3.fc44.noarch
 luma-portal-0.1.0-1.luma.14.fc44.noarch
 luma-wifi-guard-0.1.0-1.luma.1.fc44.noarch
-luma-hop-auth-0.1.0-1.luma.1.fc44.noarch
+luma-hop-auth-0.1.0-1.luma.2.fc44.noarch
 python3-authlib-1.7.2-0.1.luma.experiment.fc44.noarch
 python3-joserfc-1.7.5-0.1.luma.experiment.fc44.noarch
 
