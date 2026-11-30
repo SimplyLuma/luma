@@ -4,7 +4,8 @@
 //! Source of truth is Luma Connect Sync (`hop` zone): offers sealed to every member and signed with the writer's
 //! identity key, read through `org.projectluma.ConnectSync1.HopPeers`; each carries the device's Hop key, port
 //! and LAN addresses. For bring-up without Connect, `$XDG_CONFIG_HOME/luma-hop/peers.json` lists peers by hand
-//! (development only; it holds public keys, nothing secret).
+//! (development only; it holds public keys, nothing secret). A device found only there is not known to be an
+//! account member, so the host keeps asking someone at it before letting it in (security.md A-1).
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
@@ -16,6 +17,8 @@ pub struct Peer {
     pub addrs: Vec<SocketAddr>,
     pub key: [u8; 32],
     pub same_network: bool,
+    /// The key came from the account's member bundle through Connect Sync (I-1), not from peers.json.
+    pub member: bool,
 }
 
 pub fn hex(b: &[u8]) -> String { b.iter().map(|x| format!("{x:02x}")).collect() }
@@ -55,36 +58,54 @@ impl Directory {
     pub fn by_key(&self, key: &[u8; 32]) -> Option<Peer> { self.list().into_iter().find(|p| &p.key == key) }
 
     /// Connect Sync's offers, else the hand-written file. Called at start and whenever Connect says the zone changed.
+    /// Falling back is logged every time, with the reason: a silent fallback once hid a Connect Sync bug.
     pub async fn refresh(&self, bus: Option<&zbus::Connection>) {
-        if let Some(bus) = bus {
-            if let Ok(reply) = bus.call_method(Some("org.projectluma.ConnectSync1"), "/org/projectluma/ConnectSync1",
+        let why = match bus {
+            None => "no session bus".to_string(),
+            Some(bus) => match bus.call_method(Some("org.projectluma.ConnectSync1"), "/org/projectluma/ConnectSync1",
                                                Some("org.projectluma.ConnectSync1"), "HopPeers", &()).await {
-                if let Ok(json) = reply.body().deserialize::<String>() {
-                    self.set(from_connect(&json));
-                    return;
-                }
+                Err(e) => format!("HopPeers call failed: {e}"),
+                Ok(reply) => match reply.body().deserialize::<String>() {
+                    Err(e) => format!("HopPeers reply is not a string: {e}"),
+                    Ok(json) => match from_connect(&json) {
+                        Ok(peers) => { self.set(peers); return; }
+                        Err(e) => format!("HopPeers reply does not parse: {e}"),
+                    },
+                },
+            },
+        };
+        let file = config_dir().join("peers.json");
+        match std::fs::read_to_string(&file) {
+            Ok(text) => {
+                let peers = from_file(&text);
+                eprintln!("luma-hop: WARNING: Connect Sync peers unavailable ({why}); using {} peer(s) from {} instead. \
+                           They are not verified account members: when someone is at this device, they must approve each one.",
+                          peers.len(), file.display());
+                self.set(peers);
             }
-        }
-        if let Ok(text) = std::fs::read_to_string(config_dir().join("peers.json")) {
-            self.set(from_file(&text));
+            Err(e) => {
+                eprintln!("luma-hop: WARNING: Connect Sync peers unavailable ({why}) and no {} ({e}); no device can Hop \
+                           in or be hopped to until Connect Sync answers.", file.display());
+                self.set(vec![]);
+            }
         }
     }
 }
 
 /// Offers as Connect Sync's HopPeers returns them.
-pub fn from_connect(json: &str) -> Vec<Peer> {
+pub fn from_connect(json: &str) -> Result<Vec<Peer>, serde_json::Error> {
     #[derive(serde::Deserialize)]
     struct P { device: String, name: String, #[serde(default)] class: String, addresses: Vec<String>, port: u16, key: String,
                #[serde(default = "yes")] same_network: bool }
     fn yes() -> bool { true }
-    let Ok(list) = serde_json::from_str::<Vec<P>>(json) else { return vec![] };
-    list.into_iter().filter_map(|p| {
+    let list = serde_json::from_str::<Vec<P>>(json)?;
+    Ok(list.into_iter().filter_map(|p| {
         let key: [u8; 32] = b64(&p.key)?.try_into().ok()?;
         let addrs: Vec<SocketAddr> = p.addresses.iter().filter_map(|a| a.parse::<std::net::IpAddr>().ok())
             .map(|ip| SocketAddr::new(ip, p.port)).collect();
         Some(Peer { device: p.device, name: p.name, class: if p.class.is_empty() { "computer".into() } else { p.class },
-                    addrs, key, same_network: p.same_network })
-    }).collect()
+                    addrs, key, same_network: p.same_network, member: true })
+    }).collect())
 }
 
 /// `{"peers":[{"device","name","addr":"ip:port","key":"<hex>"}]}`
@@ -96,7 +117,7 @@ pub fn from_file(text: &str) -> Vec<Peer> {
     let Ok(f) = serde_json::from_str::<F>(text) else { return vec![] };
     f.peers.into_iter().filter_map(|p| Some(Peer {
         addrs: vec![p.addr.parse().ok()?], key: unhex(&p.key)?.try_into().ok()?, device: p.device, name: p.name,
-        class: if p.class.is_empty() { "computer".into() } else { p.class }, same_network: true,
+        class: if p.class.is_empty() { "computer".into() } else { p.class }, same_network: true, member: false,
     })).collect()
 }
 
@@ -106,8 +127,9 @@ mod tests {
     fn connect_and_file() {
         let j = r#"[{"device":"d1","name":"Surface","class":"computer","addresses":["192.168.1.71","fe80::1"],"port":47130,
                     "key":"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=","expires":1,"same_network":false}]"#;
-        let p = super::from_connect(j);
+        let p = super::from_connect(j).unwrap();
         assert_eq!(p.len(), 1);
+        assert!(p[0].member, "Connect Sync offers are account members");
         assert_eq!(p[0].key.to_vec(), (0u8..32).collect::<Vec<_>>());
         assert_eq!(p[0].addrs[0].to_string(), "192.168.1.71:47130");
         assert!(!p[0].same_network);
@@ -116,5 +138,7 @@ mod tests {
         let p = super::from_file(&f);
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].key, [7u8; 32]);
+        assert!(!p[0].member, "a hand-written peer is not a verified member");
+        assert!(super::from_connect("{not json").is_err(), "a broken HopPeers reply is an error, not an empty list");
     }
 }
