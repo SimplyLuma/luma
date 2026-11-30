@@ -519,3 +519,11 @@ tablets or TVs), bound through the live adapter `docksync`
 `dockSyncAsk`, `dockSyncKeep`) to `SetDock`. Turning it back on while the docks
 differ (`Error.DockChoice`) asks in place: Keep this one or Use theirs. Without
 Connect Sync the group is left out; fixtures carry no dock keys.
+
+`0120-lumaui-sync-hop-group.patch`: Settings › Luma account › Sync gets a Hop
+group after Continue on member devices (docs/hop/security.md): "Allow my
+devices to Hop in" (`org.projectluma.HopAuth1.SetEnabled` on the system bus;
+polkit asks for the administrator's password to turn it on, not to turn it
+off), "Paused after many wrong passwords" with Resume, and one row per device
+viewing now with its route and Stop. Without luma-hop-auth the switch shows
+off. Fixtures: `CFSYNC.hop {enabled, paused, sessions: [{id, name, route}]}`.
