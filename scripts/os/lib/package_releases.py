@@ -372,6 +372,9 @@ def rewrite_pins(text: str, assigned: dict[str, str], found: dict[str, Package],
         return None
 
     def owner(name: str, version: str, release: str, variable: str | None) -> str | None:
+        # A variable prefix stands in only for a name no other package builds: LUMA_HOP_VIEWER_NEVRA pins
+        # luma-hop-viewer, never luma-hop.
+        builders = {p.name for p in found.values() if name in p.binaries}
         for package_name in moves:
             package = found[package_name]
             if moved(package_name, release) is None:
@@ -379,7 +382,7 @@ def rewrite_pins(text: str, assigned: dict[str, str], found: dict[str, Package],
             if package.version and version.split(':')[-1] != package.version:
                 continue
             if name in package.binaries or (package.series and name.startswith(package.name + '-')) or \
-                    (variable and variable.startswith(stem(package_name) + '_')):
+                    (variable and variable.startswith(stem(package_name) + '_') and builders <= {package_name}):
                 return package_name
         return None
 

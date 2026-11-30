@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<component type="desktop-application">
+  <id>org.projectluma.Hop</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <name>Hop</name>
+  <summary>See and use your other devices from this one</summary>
+  <description>
+    <p>Hop opens another of your Luma devices in a window: its screen, keyboard and pointer, the clipboard both ways and files sent across. The window keeps the other screen's shape when you resize it and can go full screen.</p>
+    <p>Hop only reaches devices signed in to your account. Each connection asks for that device's password, and the connection is encrypted end to end.</p>
+  </description>
+  <launchable type="desktop-id">org.projectluma.Hop.desktop</launchable>
+  <developer id="org.projectluma"><name>Project Luma</name></developer>
+  <url type="homepage">https://projectluma.org</url>
+  <provides>
+    <dbus type="user">org.projectluma.Hop</dbus>
+  </provides>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+    <control>touch</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-11-30"/>
+  </releases>
+</component>
