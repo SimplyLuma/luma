@@ -195,3 +195,120 @@ pub async fn serve<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Sen
     state.end(&id, reason);
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex as StdMutex;
+
+    /// A stand-in luma-hop-auth on a SOCK_SEQPACKET socket: `op=state` says `attended`, each `op=verify` takes the
+    /// next verdict, everything else is ok. Returns the ops it saw, in order.
+    fn fake_auth(verdicts: Vec<&'static str>) -> (std::path::PathBuf, Arc<StdMutex<Vec<String>>>) {
+        let dir = std::env::temp_dir().join(format!("hop-host-test-{}-{}", std::process::id(), session_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("auth.sock");
+        let fd = unsafe {
+            let fd = libc::socket(libc::AF_UNIX, libc::SOCK_SEQPACKET, 0);
+            let mut addr: libc::sockaddr_un = std::mem::zeroed();
+            addr.sun_family = libc::AF_UNIX as _;
+            for (i, b) in path.to_str().unwrap().bytes().enumerate() { addr.sun_path[i] = b as _; }
+            assert_eq!(libc::bind(fd, &addr as *const _ as *const libc::sockaddr, std::mem::size_of::<libc::sockaddr_un>() as _), 0);
+            assert_eq!(libc::listen(fd, 8), 0);
+            fd
+        };
+        let seen = Arc::new(StdMutex::new(Vec::new()));
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            let mut verdicts = verdicts.into_iter();
+            loop {
+                let c = unsafe { libc::accept(fd, std::ptr::null_mut(), std::ptr::null_mut()) };
+                if c < 0 { return; }
+                let mut buf = [0u8; 4096];
+                let n = unsafe { libc::recv(c, buf.as_mut_ptr() as *mut libc::c_void, buf.len(), 0) };
+                let text = String::from_utf8_lossy(&buf[..n.max(0) as usize]).into_owned();
+                let header = text.split("\n\n").next().unwrap_or("");
+                let op = header.lines().find_map(|l| l.strip_prefix("op=")).unwrap_or("").to_string();
+                let event = header.lines().find_map(|l| l.strip_prefix("event=")).map(|e| format!(":{e}")).unwrap_or_default();
+                let reply = match op.as_str() {
+                    "state" => "result=ok\ntarget=attended\n".to_string(),
+                    "verify" => {
+                        let secret = text.split_once("\n\n").map(|x| x.1).unwrap_or("");
+                        log.lock().unwrap().push(format!("verify:{secret}"));
+                        match verdicts.next().unwrap_or("error") {
+                            "ok" => "result=ok\naction=none\npresence=attended\n".into(),
+                            v => format!("result={v}\nretry-after=900\n"),
+                        }
+                    }
+                    _ => "result=ok\n".into(),
+                };
+                if op != "verify" { log.lock().unwrap().push(format!("{op}{event}")); }
+                unsafe { libc::send(c, reply.as_ptr() as *const libc::c_void, reply.len(), 0); libc::close(c); }
+            }
+        });
+        (path, seen)
+    }
+
+    fn peer() -> crate::peers::Peer {
+        crate::peers::Peer { device: "dev1".into(), name: "Viewer".into(), class: String::new(), addrs: vec![], key: [7; 32], same_network: true }
+    }
+
+    async fn approval_sender(state: &State, id_wait: Duration) -> Option<oneshot::Sender<bool>> {
+        let end = tokio::time::Instant::now() + id_wait;
+        while tokio::time::Instant::now() < end {
+            let k = state.approvals.lock().unwrap().keys().next().cloned();
+            if let Some(k) = k { return state.approvals.lock().unwrap().remove(&k); }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        None
+    }
+
+    /// P-1/A-1 (H4-1): someone at the host never replaces the password. The host asks for the password first,
+    /// counts wrong ones, asks for approval only after luma-hop-auth said ok, and a refusal ends the session
+    /// without RDP credentials and relocks through op=end.
+    #[tokio::test]
+    async fn attended_host_needs_password_then_approval() {
+        let _env = crate::auth::TEST_SOCKET.lock().await;
+        let (path, seen) = fake_auth(vec!["wrong", "ok"]);
+        std::env::set_var("LUMA_HOP_AUTH_SOCKET", &path);
+        let state = Arc::new(State::default());
+        let (viewer, host) = tokio::io::duplex(1 << 16);
+        let task = tokio::spawn(serve(state.clone(), peer(), Route::Local, host, None));
+        let mut v = tokio::io::BufReader::new(viewer);
+        send(&mut v, &Msg::Hello { v: 1, name: "Viewer".into() }).await.unwrap();
+        assert!(matches!(recv(&mut v).await.unwrap(), Msg::Auth { method, .. } if method == "password"));
+        // Skipping the password is not a way in: approval is never offered before it.
+        assert!(state.approvals.lock().unwrap().is_empty());
+        send(&mut v, &Msg::Password { password: "nope".into() }).await.unwrap();
+        assert_eq!(recv(&mut v).await.unwrap(), Msg::Retry { left: 2 });
+        assert!(state.approvals.lock().unwrap().is_empty(), "no approval after a wrong password");
+        send(&mut v, &Msg::Password { password: "right".into() }).await.unwrap();
+        assert!(matches!(recv(&mut v).await.unwrap(), Msg::Auth { method, .. } if method == "approval"));
+        approval_sender(&state, Duration::from_secs(5)).await.expect("approval asked").send(false).unwrap();
+        assert_eq!(recv(&mut v).await.unwrap(), Msg::End { reason: "denied".into() });
+        task.await.unwrap();
+        let ops = seen.lock().unwrap().clone();
+        let at = |op: &str| ops.iter().position(|o| o == op).unwrap_or_else(|| panic!("{op} missing from {ops:?}"));
+        assert!(at("verify:nope") < at("verify:right") && at("verify:right") < at("audit:approval-asked"), "{ops:?}");
+        assert!(ops.contains(&"end".to_string()), "a verified connection is ended at luma-hop-auth: {ops:?}");
+        assert!(state.list().is_empty());
+    }
+
+    /// L-1 (H4-4): luma-hop-auth's lockout is final for the connection; the host keeps no count of its own.
+    #[tokio::test]
+    async fn locked_out_ends_without_approval_or_rdp() {
+        let _env = crate::auth::TEST_SOCKET.lock().await;
+        let (path, seen) = fake_auth(vec!["locked-out"]);
+        std::env::set_var("LUMA_HOP_AUTH_SOCKET", &path);
+        let state = Arc::new(State::default());
+        let (viewer, host) = tokio::io::duplex(1 << 16);
+        let task = tokio::spawn(serve(state.clone(), peer(), Route::Direct, host, None));
+        let mut v = tokio::io::BufReader::new(viewer);
+        send(&mut v, &Msg::Hello { v: 1, name: "Viewer".into() }).await.unwrap();
+        let _ = recv(&mut v).await.unwrap();
+        send(&mut v, &Msg::Password { password: "guess".into() }).await.unwrap();
+        assert_eq!(recv(&mut v).await.unwrap(), Msg::End { reason: "locked-out".into() });
+        task.await.unwrap();
+        let ops = seen.lock().unwrap().clone();
+        assert!(!ops.iter().any(|o| o.contains("approval") || o == "end"), "{ops:?}");
+    }
+}
