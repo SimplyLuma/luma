@@ -359,10 +359,10 @@ index b76e747..b260c9d 100644
            /* ('users', ['sync', 'join' | 'remove' DEVICE | 'versions' APP]) */
 diff --git a/shell/cc-luma-view-beam.c b/shell/cc-luma-view-beam.c
 new file mode 100644
-index 0000000..1141730
+index 0000000..d1a391a
 --- /dev/null
 +++ b/shell/cc-luma-view-beam.c
-@@ -0,0 +1,172 @@
+@@ -0,0 +1,173 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Settings › Displays › Beam (ADR-060; design-center mockups/beam/settings.html): this device as a
 + * screen (receiving, who can beam, room mode and its code), the remembered screens (pin, Forget)
@@ -446,6 +446,7 @@ index 0000000..1141730
 +  gtk_widget_add_css_class (box, "bm-code");
 +  gtk_widget_set_hexpand (box, TRUE);
 +  gtk_widget_set_halign (box, GTK_ALIGN_START);
++  gtk_widget_set_valign (box, GTK_ALIGN_CENTER);
 +  for (const char *c = code; c && *c; c = g_utf8_next_char (c))
 +    {
 +      g_autofree char *digit = g_utf8_substring (c, 0, 1);
@@ -508,7 +509,7 @@ index 0000000..1141730
 +          GtkWidget *pin = luma_icon_button_new ("pin", pinned ? "Unpin" : "Pin");
 +          gtk_widget_add_css_class (pin, "bm-pin");
 +          if (pinned) gtk_widget_add_css_class (pin, "on");
-+          gtk_widget_set_tooltip_text (pin, pinned ? "Pinned: first in the list" : "Pin");
++          gtk_widget_set_tooltip_text (pin, pinned ? "Unpin" : "Pin");
 +          gtk_widget_set_valign (pin, GTK_ALIGN_CENTER);
 +          g_object_set_data_full (G_OBJECT (pin), "cf-screen", g_strdup (id), g_free);
 +          g_object_set_data (G_OBJECT (pin), "cf-pinned", GINT_TO_POINTER (pinned));
@@ -595,10 +596,10 @@ index 87711c2..c2bffb1 100644
    if (g_str_equal (page, "overlay-apps")) return TRUE; /* drawn from whatever CFLAYER holds, or none */
    if (g_str_equal (page, "sync") || g_str_equal (page, "sync-apps") || g_str_equal (page, "sync-versions")) return TRUE; /* drawn from whatever CFSYNC holds, or none */
 diff --git a/shell/luma-settings-devices.css b/shell/luma-settings-devices.css
-index 6ec32c8..243b10f 100644
+index 6ec32c8..edec4af 100644
 --- a/shell/luma-settings-devices.css
 +++ b/shell/luma-settings-devices.css
-@@ -117,3 +117,13 @@ button.cf-keys.edit { padding: 0 12px; background: alpha(@luma_accent, 0.2); col
+@@ -117,3 +117,14 @@ button.cf-keys.edit { padding: 0 12px; background: alpha(@luma_accent, 0.2); col
  .cf-badge image { -gtk-icon-size: 26px; color: @luma_ink_secondary; }
  .cf-dot { min-width: 7px; min-height: 7px; border-radius: 999px; background: @luma_good; box-shadow: 0 0 8px @luma_good; }
  .cf-toner { margin-top: 10px; font-size: 11.5px; letter-spacing: 0.115px; color: @luma_muted; }
@@ -610,7 +611,8 @@ index 6ec32c8..243b10f 100644
 +.bm-code label.cs-well { min-width: 34px; margin-right: 6px; padding: 7px 0; border-radius: 10px; font-family: "IBM Plex Mono", monospace; font-size: 20px; font-weight: 600; line-height: 20px;
 +  background: @luma_well; box-shadow: inset 0 0 0 1px @luma_well_ring, inset 0 1px 2px @luma_well_shade, 0 1px 0 @luma_well_lip; }
 +.bm-code label.cs-well:last-child { margin-right: 0; }
-+button.bm-pin { min-width: 28px; padding-left: 0; padding-right: 0; color: alpha(@luma_ink, 0.45); }
++button.bm-pin { min-width: 28px; min-height: 28px; padding: 0; color: @luma_muted; }
++button.bm-pin image { -gtk-icon-size: 16px; }
 +button.bm-pin.on { color: oklch(from @luma_accent 0.72 0.12 h); }
 diff --git a/shell/luma-settings-structure.json b/shell/luma-settings-structure.json
 index 25860b5..abde8a8 100644
