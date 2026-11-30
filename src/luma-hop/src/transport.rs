@@ -32,6 +32,7 @@ impl Dialer for Lan {
                 match tokio::time::timeout(std::time::Duration::from_secs(4), tokio::net::TcpStream::connect(addr)).await {
                     Ok(Ok(s)) => {
                         s.set_nodelay(true)?;
+                        dead_peer_timeout(std::os::fd::AsRawFd::as_raw_fd(&s));
                         let fd = Some(std::os::fd::AsRawFd::as_raw_fd(&s));
                         return Ok(Link { stream: Box::new(s), route: Route::Local, remote: Some(*addr), fd });
                     }
@@ -55,6 +56,23 @@ pub async fn listen(port: u16) -> std::io::Result<tokio::net::TcpListener> {
     sock.bind(SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, port)))?;
     sock.listen(16)
 }
+
+/// A peer that vanishes (network gone, sleep) errors the socket within ~20 s instead of the
+/// kernel's ~15 min retransmit/persist limit, so the host ends the session and relocks (S-3).
+#[cfg(target_os = "linux")]
+pub fn dead_peer_timeout(fd: std::os::fd::RawFd) {
+    let set = |level: libc::c_int, name: libc::c_int, value: libc::c_int| {
+        // SAFETY: setsockopt on a socket the caller owns, with a c_int option value.
+        unsafe { libc::setsockopt(fd, level, name, &value as *const _ as *const libc::c_void, 4) };
+    };
+    set(libc::SOL_SOCKET, libc::SO_KEEPALIVE, 1);
+    set(libc::IPPROTO_TCP, libc::TCP_KEEPIDLE, 5);
+    set(libc::IPPROTO_TCP, libc::TCP_KEEPINTVL, 5);
+    set(libc::IPPROTO_TCP, libc::TCP_KEEPCNT, 3);
+    set(libc::IPPROTO_TCP, libc::TCP_USER_TIMEOUT, 20_000);
+}
+#[cfg(not(target_os = "linux"))]
+pub fn dead_peer_timeout(_fd: std::os::fd::RawFd) {}
 
 /// Smoothed round trip of a TCP socket in milliseconds (the kernel's tcpi_rtt).
 #[cfg(target_os = "linux")]

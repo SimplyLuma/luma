@@ -127,6 +127,7 @@ async fn daemon() -> i32 {
                 let Ok((tcp, addr)) = r else { continue };
                 let _ = tcp.set_nodelay(true);
                 let fd = std::os::fd::AsRawFd::as_raw_fd(&tcp);
+                transport::dead_peer_timeout(fd);
                 let (acceptor, dir, state) = (acceptor.clone(), dir.clone(), state.clone());
                 tokio::spawn(async move {
                     let Ok(Ok(tls)) = tokio::time::timeout(std::time::Duration::from_secs(10), acceptor.accept(tcp)).await else {
