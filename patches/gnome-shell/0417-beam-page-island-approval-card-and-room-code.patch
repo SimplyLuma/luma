@@ -65,7 +65,7 @@ index 0000000..1cf8099
 +</svg>
 diff --git a/data/theme/luma-beam.css b/data/theme/luma-beam.css
 new file mode 100644
-index 0000000..0b13e59
+index 0000000..acd3d31
 --- /dev/null
 +++ b/data/theme/luma-beam.css
 @@ -0,0 +1,219 @@
@@ -243,7 +243,7 @@ index 0000000..0b13e59
 +.luma-bm-hit:hover { background-color: rgba(255,255,255,.075); }
 +.luma-bm-hit:active { background-color: rgba(255,255,255,.13); }
 +.luma-bm-hit-box { spacing: 10px; }
-+.luma-bm-tile { width: 45px; height: 45px; border-radius: 11px; background-color: #3690e3; color: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition-duration: 200ms; }
++.luma-bm-tile { width: 40px; height: 40px; border-radius: 11px; background-color: #3690e3; color: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition-duration: 200ms; }
 +.luma-bm-tile-icon { icon-size: 20px; color: #fff; }
 +.luma-bm-paused .luma-bm-tile { background-color: rgba(255,255,255,.1); box-shadow: none; }
 +.luma-bm-paused .luma-bm-tile-icon { color: rgba(231,233,232,.62); }
