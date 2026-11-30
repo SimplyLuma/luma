@@ -19,12 +19,16 @@ may appear; readers ignore them.
 | `route` | s | `local`, `direct`, `relayed` |
 | `rtt_ms` | d | Last measured round trip in the tunnel, 0 when unknown |
 | `started` | x | When the tunnel came up |
+| `target` | s | Outgoing: the target's state when the password is asked: `unlocked`, `locked`, `login`, or empty when unknown |
+| `error` | s | Outgoing: `wrong-password` while a retry is open, else empty |
+| `attempts_left` | i | Outgoing: tries left on this connection after a wrong password |
+| `retry_after` | i | Seconds before luma-hop-auth takes another password from this device, 0 when not locked out |
 
 ## Properties
 
 | Name | Type | Access | Meaning |
 |---|---|---|---|
-| `Allowed` | b | read | "Allow my devices to Hop in" is on (GSettings `org.projectluma.hop` `allow-incoming`, default false; the Settings switch writes it) |
+| `Allowed` | b | read | "Allow my devices to Hop in" is on for this account (`org.projectluma.HopAuth1.Enabled` and `Owner` on the system bus; the Settings switch drives it through polkit) |
 | `Listening` | b | read | Incoming connections are accepted now (Allowed and the host side came up) |
 | `Sessions` | aa{sv} | read | Every current session, both directions |
 
@@ -38,16 +42,23 @@ may appear; readers ignore them.
 | `StopAll()` | End every session. |
 | `Approve(s request, b allow)` | Answer an `ApprovalRequested` signal. Only the first answer counts; a late one is ignored. |
 | `Peers() → aa{sv}` | The account's devices that offer Hop: `device` s, `name` s, `class` s (`computer`, `handheld`, `tv`), `same_network` b. |
-| `Connect(s device) → s id` | Open an outgoing session (the viewer). Returns at once; progress arrives as `SessionChanged`. |
+| `Connect(s device) → s id` | Open an outgoing session. luma-hop runs it: it dials, then waits in `authenticating` for `Authenticate`. Returns at once; progress arrives as `SessionChanged`. Once in, it starts the RDP client window and the session turns `active`. |
+| `Authenticate(s id, s password)` | The target account's password for an outgoing session in `authenticating`, from the Shell's auth box. It goes only into the tunnel, and on the target only to luma-hop-auth. A wrong one keeps the session in `authenticating` with `error` and `attempts_left`; the third wrong one ends it with `auth-failed`. Fails for an unknown id or when no password is being asked for. |
 
 ## Signals
 
 | Signal | Meaning |
 |---|---|
 | `SessionChanged(a{sv} session)` | A session started or changed state, route or rtt (rtt changes at most once a second). |
-| `SessionEnded(s id, s reason)` | `stopped` (Stop on either side), `closed`, `auth-failed`, `denied`, `locked-out`, `error`. |
-| `ApprovalRequested(s request, a{sv} who)` | Someone is at this device and another of the account's devices wants in: `device`, `name`. The shell shows "<name> wants to Hop in" with Allow and Deny and calls `Approve`. Unanswered for 30 s it lapses and the viewer is asked for the password instead. |
+| `SessionEnded(s id, s reason)` | `stopped` (Stop on either side), `closed`, `auth-failed`, `denied`, `locked-out`, `paused` (the target paused Hop after too many failures), `off` (Hop is off on the target), `busy` (the target already has a Hop session), `error`. |
+| `PeersChanged()` | The result of `Peers()` changed. |
+| `ApprovalRequested(s request, a{sv} who)` | Someone is at this device and another of the account's devices wants in: `device`, `name`. The shell shows "<name> wants to Hop in" with Allow and Deny and calls `Approve`. It comes after the viewer gave the right password. Unanswered for 30 s it lapses as Deny. |
 | `ApprovalWithdrawn(s request)` | The request lapsed or the viewer gave up: close the card. |
+
+Not offered, by design: approval instead of the password (`AskApproval`;
+security.md A-1: approval is in addition, never instead), and the target state
+in `Peers()` (it is known only inside an authenticated tunnel, so it arrives as
+the session's `target`).
 
 ## Host indicator contract
 
@@ -58,17 +69,21 @@ action itself; it does that only when no process owns
 `org.projectluma.HopIndicator` on the session bus. The shell claims that name to
 take over.
 
-## Authentication hook (stream H4)
+## Authentication (stream H4)
 
-The password check runs on the target, inside the tunnel, through an external
-helper so the PAM flow is replaceable:
+The host never checks a password itself. For each connection it sends the
+password to luma-hop-auth over `/run/luma-hop/auth.sock` (SOCK_SEQPACKET, one
+request per connection; docs/hop/security.md P-3):
 
-- Path: `/usr/libexec/luma-hop-auth` (override for tests: `LUMA_HOP_AUTH_HELPER`).
-- Invoked as the session user with argument `--user <name>`; the password is
-  written to stdin followed by a newline, then stdin is closed.
-- Exit 0: accepted. Exit 1: wrong password. Exit 2: account locked. Any other
-  exit, a signal or no reply in 15 s: refused.
-- The helper never logs the password. luma-hop applies its own limit on top: five
-  failures from one device in 15 minutes lock that device out for 15 minutes.
+- `op=verify` with `device`, `name`, `connection`, `route` and the password
+  after a blank line. Reply `result=ok|wrong|locked-out|paused|off|approval-limit|error`,
+  plus `presence=attended|unattended` and `action=unlocked|signed-in|none` on ok.
+- `presence=attended`: the host asks for approval as well (A-1), default Deny
+  after 30 s. The password is always asked first.
+- `op=end` with `connection` when a verified connection ends (relock, S-3).
+- `op=audit` with `event` (`tunnel-open`, `tunnel-refused`, `tunnel-closed`,
+  `approval-asked`, `approval-granted`, `approval-denied`, `session-start`,
+  `session-stop`).
 
-No helper installed means every password is refused (fail closed).
+Lockout and pause are luma-hop-auth's (L-1); the host only closes a connection
+after three wrong passwords. No socket means every password is refused (fail closed).

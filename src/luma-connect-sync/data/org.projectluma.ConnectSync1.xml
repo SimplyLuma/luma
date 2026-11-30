@@ -218,5 +218,11 @@
     <method name="GlidePeers"><arg name="json" type="s" direction="out"/></method>
     <!-- Another device's Glide offer changed: ask GlidePeers again. -->
     <signal name="GlidePeersChanged"/>
+    <!-- Hop (docs/hop): luma-hop offers its port and transport key (Ed25519, 32 bytes) while it serves. -->
+    <method name="PublishHopOffer"><arg name="port" type="u" direction="in"/><arg name="key" type="ay" direction="in"/><arg name="status" type="s" direction="out"/></method>
+    <method name="WithdrawHopOffer"/>
+    <!-- HopPeers: the same shape as GlidePeers, from the hop zone. -->
+    <method name="HopPeers"><arg name="json" type="s" direction="out"/></method>
+    <signal name="HopPeersChanged"/>
   </interface>
 </node>
