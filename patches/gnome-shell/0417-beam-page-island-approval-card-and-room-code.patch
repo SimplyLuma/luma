@@ -9,7 +9,7 @@ Subject: [PATCH] Beam: the Beam page, island, approval card and room code
  .../luma-beam-shield-alert-symbolic.svg       |   6 +
  data/theme/luma-beam.css                      | 219 ++++
  js/js-resources.gresource.xml                 |   3 +
- js/ui/lumaBeamApproval.js                     | 467 +++++++++
+ js/ui/lumaBeamApproval.js                     | 471 +++++++++
  js/ui/lumaBeamClient.js                       | 605 +++++++++++
  js/ui/lumaBeamPanel.js                        | 959 ++++++++++++++++++
  js/ui/lumaCast.js                             |   4 +-
@@ -18,7 +18,7 @@ Subject: [PATCH] Beam: the Beam page, island, approval card and room code
  js/ui/shelf.js                                |  33 +-
  js/ui/shelfArrangement.js                     |   5 +-
  js/ui/status/cast.js                          |  13 +-
- 14 files changed, 2320 insertions(+), 13 deletions(-)
+ 14 files changed, 2324 insertions(+), 13 deletions(-)
  create mode 100644 data/icons/hicolor/scalable/status/luma-beam-cast-symbolic.svg
  create mode 100644 data/icons/hicolor/scalable/status/luma-beam-shield-alert-symbolic.svg
  create mode 100644 data/theme/luma-beam.css
@@ -65,7 +65,7 @@ index 0000000..1cf8099
 +</svg>
 diff --git a/data/theme/luma-beam.css b/data/theme/luma-beam.css
 new file mode 100644
-index 0000000..d95bddb
+index 0000000..8fe48ce
 --- /dev/null
 +++ b/data/theme/luma-beam.css
 @@ -0,0 +1,219 @@
@@ -275,7 +275,7 @@ index 0000000..d95bddb
 +.luma-bm-tv-dim { background-color: rgba(0,0,0,.45); }
 +
 +/* ── TV: the room code sheet (bottom left of the home) ── */
-+.luma-bm-room { background-color: rgba(36,38,42,.97); box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 0 0 1.5px rgba(255,255,255,.06); color: #eceef1; }
++.luma-bm-room { background-color: rgba(36,38,42,.97); color: #eceef1; }
 +.luma-bm-room-title { font-weight: 700; color: #eceef1; }
 +.luma-bm-room-body { color: rgba(236,238,241,.66); }
 +.luma-bm-room-digit { text-align: center; font-family: "IBM Plex Mono", monospace; font-weight: 600; background-color: rgba(255,255,255,.08); color: #eceef1; }
@@ -304,10 +304,10 @@ index 9b9cc82..92afaaa 100644
      <file>ui/lumaCastSheet.js</file>
 diff --git a/js/ui/lumaBeamApproval.js b/js/ui/lumaBeamApproval.js
 new file mode 100644
-index 0000000..cc2f22f
+index 0000000..6089006
 --- /dev/null
 +++ b/js/ui/lumaBeamApproval.js
-@@ -0,0 +1,467 @@
+@@ -0,0 +1,471 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +//
 +// Beam (ADR-060 §4, §6, design-center mockups/beam): the receiver's side and
@@ -336,6 +336,7 @@ index 0000000..cc2f22f
 +import {peekNotificationLip} from './lumaNotificationBeacon.js';
 +import {peekCast, containsSecretEntry, PaintHold} from './lumaCast.js';
 +import {getBeam} from './lumaBeamClient.js';
++import {tv as TV_TOKENS} from './lumaPresentation/tvTokens.js';
 +import {BeamSenderLip, CAST_ICON, loadStylesheet, posture} from './lumaBeamPanel.js';
 +
 +const SENDER_KIND_ICON = {
@@ -492,7 +493,10 @@ index 0000000..cc2f22f
 +        this._u = u;
 +        this.actor = new St.BoxLayout({style_class: 'luma-bm-room', orientation: Clutter.Orientation.VERTICAL,
 +            accessible_role: Atk.Role.STATUSBAR,
-+            style: `padding: ${px(34)} ${px(40)} ${px(30)}; border-radius: ${px(36)};`});
++            // The TV bar edge (lumaui-tv.css --bar-edge) as St paints it: one rim, one drop.
++            style: `padding: ${px(34)} ${px(40)} ${px(30)}; border-radius: ${px(36)};
++                border: ${px(1.5)} solid ${TV_TOKENS.materials.bar_rim};
++                box-shadow: 0 ${px(18)} ${px(44)} ${px(-10)} ${TV_TOKENS.materials.bar_drop};`});
 +        this._title = new St.Label({style_class: 'luma-bm-room-title', text: _('Beam to %s').format(name),
 +            style: `font-size: ${px(30)};`});
 +        this.actor.add_child(this._title);
