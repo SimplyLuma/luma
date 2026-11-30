@@ -192,6 +192,27 @@ export class OptionsSurface {
         roundControl(item);
     }
 
+    // A toggle from outside the core set (Nearby, Hop's Devices): a round
+    // control in a slot of its own, packed with the rest from the left.
+    adoptToggle(item) {
+        if (!item || item._lumaSurfaceSlot) return;
+        item.get_parent()?.remove_child(item);
+        const slot = new St.Bin({x_expand: true});
+        item._lumaSurfaceSlot = slot;
+        slot.set_child(item);
+        roundControl(item);
+        this._utilitySlots.push(slot);
+        if (this._utilitySlots.length > this._utilityRows.length * 4) {
+            const row = new St.BoxLayout({style_class: 'lumaui-toggle-row', x_expand: true});
+            row.layout_manager.homogeneous = true;
+            this.menu._studioUtilities.insert_child_below(row, this._utilityParking);
+            this._utilityRows.push(row);
+        }
+        this._utilityParking.add_child(slot);
+        slot.connectObject('notify::child', () => this._watchUtility(slot), this.menu.box);
+        this._watchUtility(slot);
+    }
+
     adoptTiling(item) {
         const wrapper = item._lumaStudioRow;
         if (wrapper && item.get_parent() === wrapper) {
