@@ -14,10 +14,12 @@ BuildRequires:  python3dist(cryptography)
 BuildRequires:  python3-gobject-base
 BuildRequires:  dbus-daemon
 BuildRequires:  systemd-rpm-macros
+BuildRequires:  firewalld-filesystem
 Requires:       python3
 Requires:       python3dist(cryptography)
 Requires:       python3-gobject-base
 Requires:       systemd
+Requires:       firewalld-filesystem
 Recommends:     luma-nearby-bridge-localsend
 Recommends:     luma-nearby-bridge-quickshare
 
@@ -43,12 +45,19 @@ install -D -m 0644 data/dbus/org.projectluma.Nearby1.Hand.xml %{buildroot}%{_dat
 install -D -m 0644 data/luma-nearby-hand.service %{buildroot}%{_userunitdir}/luma-nearby-hand.service
 install -D -m 0644 data/85-luma-nearby-hand.preset %{buildroot}%{_userpresetdir}/85-luma-nearby-hand.preset
 install -D -m 0644 data/org.projectluma.Nearby1.Hand.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.Nearby1.Hand.service
+install -D -m 0644 data/firewalld/luma-nearby.xml %{buildroot}%{_prefix}/lib/firewalld/services/luma-nearby.xml
 
 %check
 %{__python3} -m pytest -q -p no:cacheprovider tests
 
 %post
 systemctl --no-reload --global preset luma-nearby-hand.service >/dev/null 2>&1 || :
+# Open Nearby in the default zone once, on first install (image build or package install);
+# a person's later zone changes are kept.
+if [ "$1" -eq 1 ] && command -v firewall-offline-cmd >/dev/null 2>&1; then
+  firewall-offline-cmd --add-service=luma-nearby >/dev/null 2>&1 || :
+  %{?firewalld_reload}
+fi
 
 %files
 %license LICENSE.md
@@ -59,8 +68,12 @@ systemctl --no-reload --global preset luma-nearby-hand.service >/dev/null 2>&1 |
 %{_datadir}/dbus-1/services/org.projectluma.Nearby1.Hand.service
 %{_userunitdir}/luma-nearby-hand.service
 %{_userpresetdir}/85-luma-nearby-hand.preset
+%{_prefix}/lib/firewalld/services/luma-nearby.xml
 
 %changelog
+* Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-@RELEASE@
+- firewalld service luma-nearby, added to the default zone on first install
+
 * Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.1
 - luma-nearby-hand daemon serves org.projectluma.Nearby1.Hand (user unit, session start)
 - Bridge/1 supervisor for the Quick Share and LocalSend bridges; one merged peer list

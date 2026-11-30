@@ -20,6 +20,14 @@ after its provenance review in `provenance/<name>.md` passes.
 - stdin/stdout carry bridge/1 messages: one JSON object per line, UTF-8, at most 1 MiB per line. stderr is the log.
 - The bridge exits on EOF on stdin. The host restarts a crashed bridge at most 3 times per 10 minutes.
 
+## Ports and firewall
+
+The firewalld service `luma-nearby` (shipped by luma-nearby-hand, added to the default zone on first
+install) opens what Nearby listens on: mDNS 5353/udp, Hand/1 discovery 53531/udp, luma-nearbyd QUIC 53532/udp and the Hand/1
+TLS stand-in 53532/tcp (luma-nearbyd falls back to a free port when 53532 is taken),
+the Quick Share bridge 53533/tcp (it falls back to any free port when 53533 is taken, which the firewall
+then blocks), and the LocalSend bridge 53317/tcp+udp.
+
 ## Reach
 
 | Host reach | quickshare | localsend | airdrop |

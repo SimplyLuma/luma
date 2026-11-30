@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<service>
+  <short>Luma Nearby</short>
+  <description>Nearby sharing between devices on the same network: DNS-SD/mDNS discovery, Hand/1 discovery (UDP 53531) and sessions (QUIC on UDP 53532, the TLS stand-in on TCP 53532), the Quick Share bridge (TCP 53533) and the LocalSend bridge (TCP and UDP 53317).</description>
+  <include service="mdns"/>
+  <port protocol="udp" port="53531"/>
+  <port protocol="udp" port="53532"/>
+  <port protocol="tcp" port="53532"/>
+  <port protocol="tcp" port="53533"/>
+  <port protocol="tcp" port="53317"/>
+  <port protocol="udp" port="53317"/>
+</service>
