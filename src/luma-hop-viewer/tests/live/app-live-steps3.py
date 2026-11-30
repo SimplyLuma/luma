@@ -73,9 +73,16 @@ def step_touch():
     for i in range(1, 7):
         touch('move', 0, cx + 10 * i, cy + 5 * i); spin(0.03)
     touch('up', 0); spin(0.6)
-    ev = [e for t, e in host_events(t0)]
+    ev = [e for t, e in host_events(t0) if e[:3] in ('tb ', 'tu ', 'te ', 'tc ')]
     rdpei = [e for e in events(7)]
-    note('direct-touch', any(e.startswith('tb') for e in ev),
-         'host offers RDPEI %s; touch at %d,%d (remote %.0f,%.0f) moved +60,+30; host saw %s' % (
-             rdpei[-1][1] if rdpei else 'no event', cx, cy, *to_remote(b, cx, cy), ' | '.join(ev[:8])))
+    pts = [(e[:2], *map(float, e.split()[1:3])) for e in ev]
+    ex, ey = to_remote(b, cx + 60, cy + 30)
+    moved = {(round(x), round(y)) for k, x, y in pts if k == 'tu'}
+    # the host must see the drag move, not only its ends: updates on the way and the lift where the finger left
+    note('direct-touch', [p[0] for p in pts[:1]] == ['tb'] and [p[0] for p in pts[-1:]] == ['te']
+         and len(moved) >= 3 and abs(pts[-1][1] - ex) <= 2 and abs(pts[-1][2] - ey) <= 2,
+         'host offers RDPEI %s; touch at %d,%d (remote %.0f,%.0f) moved +60,+30 (remote end %.0f,%.0f); '
+         'host saw %d events, %d distinct update points, %s' % (
+             rdpei[-1][1] if rdpei else 'no event', cx, cy, *to_remote(b, cx, cy), ex, ey, len(ev), len(moved),
+             ' | '.join(ev[:1] + ev[-1:])))
     shot('touch')

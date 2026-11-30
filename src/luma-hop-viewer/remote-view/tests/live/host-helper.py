@@ -83,18 +83,21 @@ def activate(app):
             log('%s %d %.1f %.1f' % (kind, g.get_current_button(), x * scale(), y * scale()))
     click.connect('pressed', lambda g, n, x, y: pointer_button(g, x, y, 'bp'))
     click.connect('released', lambda g, n, x, y: pointer_button(g, x, y, 'br'))
-    tdrag = Gtk.GestureDrag(touch_only=True)
-    tdrag.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
-    tstart = [0, 0]
-    def tbegin(g, x, y):
-        tstart[:] = [x, y]
-        log('tb %.1f %.1f' % (x * scale(), y * scale()))
-    tdrag.connect('drag-begin', tbegin)
-    tdrag.connect('drag-update', lambda g, dx, dy: log('tu %.1f %.1f' % ((tstart[0] + dx) * scale(),
-                                                                        (tstart[1] + dy) * scale())))
-    tdrag.connect('drag-end', lambda g, dx, dy: log('te %.1f %.1f' % ((tstart[0] + dx) * scale(),
-                                                                     (tstart[1] + dy) * scale())))
-    win.add_controller(tdrag)
+    # Raw touch events, not a gesture: the Gtk.Text claims touch sequences that start on it, which ends a
+    # window gesture at its first point and hides the motion.
+    tkinds = {Gdk.EventType.TOUCH_BEGIN: 'tb', Gdk.EventType.TOUCH_UPDATE: 'tu',
+              Gdk.EventType.TOUCH_END: 'te', Gdk.EventType.TOUCH_CANCEL: 'tc'}
+    traw = Gtk.EventControllerLegacy()
+    traw.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    def touched(c, _):
+        e = c.get_current_event()
+        kind = tkinds.get(e.get_event_type()) if e else None
+        if kind:
+            _, x, y = e.get_position()
+            log('%s %.1f %.1f' % (kind, x * scale(), y * scale()))
+        return False
+    traw.connect('event', touched)
+    win.add_controller(traw)
 
     clip = win.get_clipboard()
     def got(cb, res):
