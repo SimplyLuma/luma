@@ -756,6 +756,7 @@ static void build_bar(HopWin *w) {
   gtk_box_append(GTK_BOX(w->bar), build_route(w, 0));
   gtk_box_append(GTK_BOX(w->bar), gap());
   w->clip_button = bar_button("hop-clipboard", "clipboard", "Clipboard is shared", "win.clipboard", FALSE);
+  luma_icon_button_set_active(GTK_BUTTON(w->clip_button), TRUE); /* win.clipboard starts on: shared, lit */
   gtk_box_append(GTK_BOX(w->bar), w->clip_button);
   gtk_box_append(GTK_BOX(w->bar), bar_button("hop-send-files", "paperclip", "Send files", "win.send-files", FALSE));
   gtk_box_append(GTK_BOX(w->bar), bar_button("hop-special-keys", "keyboard", "Special keys", "win.keys-menu", TRUE));
@@ -1487,6 +1488,8 @@ GtkWindow *hop_window_attach_client(GtkApplication *app, GtkWindow *window, cons
   }
   w->state = HOP_UI_CONNECTING;
   g_set_object(&w->cmdline, cmdline);
+  /* through the action, so the bar's clipboard button shows it too */
+  g_action_group_change_action_state(G_ACTION_GROUP(w->win), "clipboard", g_variant_new_boolean(args->clipboard));
   luma_hop_remote_view_set_clipboard_shared(LUMA_HOP_REMOTE_VIEW(w->remote), args->clipboard);
   GInputStream *in = g_application_command_line_get_stdin(cmdline);
   g_clear_object(&w->input);

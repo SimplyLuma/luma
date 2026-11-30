@@ -23,7 +23,8 @@ box.lumaui-ac-bar.hop-bar, button.hop-handle {
 box.hop-bar button { color: rgba(255, 255, 255, .8); }
 box.hop-bar button:hover, box.hop-bar button.open { background: rgba(255, 255, 255, .14); color: #f3f3f2; }
 box.hop-bar button.hop-end:hover { background: oklch(0.6 0.2 25); color: #fff; }
-box.hop-bar separator.lumaui-bar-gap { min-width: 1px; margin: 10px 4px; background: rgba(255, 255, 255, .1); }
+/* lumakit .fbar .gap: 14 from control to control with the bar's spacing (measured spec 6.5 a side) */
+box.hop-bar separator.lumaui-bar-gap { min-width: 1px; margin: 10px 3px 10px 2px; background: rgba(255, 255, 255, .1); }
 box.hop-bar button.drop { padding: 0 9px 0 10px; }
 /* the mockup's bar is lumakit's: a drop button's chevron 13 in ink-3, a lit button lit by its glyph alone in the
  * smoke's accent ink (.ib.lit: no fill); the smoke keeps its dark inks in the light theme too */
@@ -46,7 +47,7 @@ box.lumaui-ac-bar.hop-bar box.lumaui-bar-chip.hop-route, box.hop-drawer box.luma
 }
 
 /* the route: a dot (amber when relayed or over 50 ms), the route, the round trip */
-box.hop-route { min-height: 36px; padding: 0 12px 0 11px; border-spacing: 0; font-weight: 600; color: #f3f3f2; }
+box.hop-route { min-height: 36px; margin-right: 0; padding: 0 12px 0 11px; border-spacing: 0; font-weight: 600; color: #f3f3f2; }
 /* (the box's own 7 px is the mockup's gap; GTK adds a box's CSS border-spacing to it, the kit chip's 8) */
 box.hop-route label.hop-rtt { font-weight: 500; color: rgba(255, 255, 255, .55); font-feature-settings: "tnum"; }
 box.hop-dot { min-width: 7px; min-height: 7px; border-radius: 50%; background: oklch(0.76 0.15 150); }
