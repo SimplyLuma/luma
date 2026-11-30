@@ -578,6 +578,15 @@
       ]
     },
     {
+      "source_path": "packaging/rpm/luma-nearby-bridge-quickshare.spec",
+      "package_names": [
+        "luma-nearby-bridge-quickshare"
+      ],
+      "license_expressions": [
+        "GPL-3.0-or-later AND GPL-3.0-only AND Apache-2.0 AND BSD-3-Clause AND MIT AND MPL-2.0 AND (MIT OR Apache-2.0) AND (Unlicense OR MIT) AND (MIT OR BSD-3-Clause) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT) AND Unicode-3.0 AND (BSD-2-Clause OR Apache-2.0 OR MIT)"
+      ]
+    },
+    {
       "source_path": "packaging/rpm/luma-mod-recovery-drill.spec",
       "package_names": [
         "luma-mod-recovery-drill"
