@@ -1,0 +1,22 @@
+diff --git a/gnome-remote-desktop.spec b/gnome-remote-desktop.spec
+--- a/gnome-remote-desktop.spec
++++ b/gnome-remote-desktop.spec
+@@ -23,7 +23,7 @@
+ 
+ Name:           gnome-remote-desktop
+ Version:        50.2
+-Release:        %autorelease
++Release:        2.luma.1%{?dist}
+ Summary:        GNOME Remote Desktop screen share service
+ 
+ License:        GPL-2.0-or-later
+@@ -35,6 +35,9 @@
+ # Adds encryption support (requires patched LibVNCServer)
+ Patch1:         gnutls-anontls.patch
+ 
++# Luma: RDP on a unix socket only, for Hop (patches/gnome-remote-desktop).
++Patch2:         0001-luma-rdp-listen-on-a-unix-socket.patch
++
+ BuildRequires:  asciidoc
+ BuildRequires:  gcc
+ BuildRequires:  meson >= 0.47.0
