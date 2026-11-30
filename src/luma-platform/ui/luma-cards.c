@@ -291,8 +291,10 @@ void luma_card_set_recessed(LumaCard *self, gboolean recessed) {
 
 void luma_card_set_shape(LumaCard *self, const char *shape) {
   g_return_if_fail(LUMA_IS_CARD(self));
-  g_return_if_fail(g_strcmp0(shape, "regular") == 0 || g_strcmp0(shape, "stat") == 0);
+  g_return_if_fail(g_strcmp0(shape, "regular") == 0 || g_strcmp0(shape, "stat") == 0 ||
+                   g_strcmp0(shape, "sheet") == 0);
   luma_ui_set_css_class(GTK_WIDGET(self), "stat", g_str_equal(shape, "stat"));
+  luma_ui_set_css_class(GTK_WIDGET(self), "sheet", g_str_equal(shape, "sheet"));
 }
 
 struct _LumaContentLitCard {

@@ -28,7 +28,9 @@ GtkWidget *luma_text_field_new(const char *label, const char *purpose);
 /**
  * luma_text_field_set_size:
  * @self: a field
- * @size: "regular" (38px well) or "panel" (48px well in a grown action panel)
+ * @size: "regular" (38px well), "panel" (48px well in a grown action panel) or
+ *   "inline" (the kit's .fld: a 36px well, a glyph and a go key inside it, the
+ *   hint 6 under it)
  */
 void luma_text_field_set_size(LumaTextField *self, const char *size);
 const char *luma_text_field_get_size(LumaTextField *self);
@@ -46,6 +48,61 @@ void luma_text_field_set_placeholder(LumaTextField *self, const char *placeholde
  * @hint: (nullable): the line under the well
  */
 void luma_text_field_set_hint(LumaTextField *self, const char *hint);
+/**
+ * luma_text_field_set_label_visible:
+ * @self: a field
+ * @visible: whether the label shows over the well
+ *
+ * A field whose sheet already says what it asks for (a password box under
+ * "Enter your password") hides its label; the label stays the well's
+ * accessible name.
+ */
+void luma_text_field_set_label_visible(LumaTextField *self, gboolean visible);
+/**
+ * luma_text_field_set_glyph:
+ * @self: a field
+ * @icon: (nullable): a Lucide glyph drawn inside the well before the text
+ *   ("lock"); %NULL removes it
+ *
+ * Decorative: hidden from assistive technology. A click on it focuses the text.
+ */
+void luma_text_field_set_glyph(LumaTextField *self, const char *icon);
+/**
+ * luma_text_field_set_go_key:
+ * @self: a field
+ * @icon: (nullable): the key's Lucide glyph; %NULL is "arrow-right"
+ * @label: (nullable): what the key does ("Unlock"): its accessible name and
+ *   tooltip; %NULL removes the key
+ *
+ * A key inside the well at its end (the kit's .fld .bt.key.sm). Pressing it is
+ * Enter in the well: #LumaTextField::activate.
+ *
+ * Returns: (transfer none) (nullable): the key, to make it insensitive while
+ *   the answer is checked
+ */
+GtkWidget *luma_text_field_set_go_key(LumaTextField *self, const char *icon, const char *label);
+/**
+ * luma_text_field_set_error:
+ * @self: a field
+ * @message: (nullable): what is wrong, shown in the hint's place in the danger
+ *   ink with the well ringed; %NULL clears it (and the hint)
+ */
+void luma_text_field_set_error(LumaTextField *self, const char *message);
+/**
+ * luma_text_field_get_well:
+ * @self: a field
+ *
+ * Returns: (transfer none): the recessed well (the entry, or the box holding
+ *   the glyph, the entry and the go key)
+ */
+GtkWidget *luma_text_field_get_well(LumaTextField *self);
+/**
+ * luma_text_field_get_hint_label:
+ * @self: a field
+ *
+ * Returns: (transfer none): the line under the well (hint or error)
+ */
+GtkWidget *luma_text_field_get_hint_label(LumaTextField *self);
 
 /**
  * LumaHeroTitleField:

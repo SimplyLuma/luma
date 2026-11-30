@@ -47,8 +47,8 @@ class TextField(Gtk.Box):
     def __init__(self, label: str, *, value: str = "", placeholder: str | None = None, hint: str | None = None,
                  purpose: str = "text", on_changed: Callable[[str], None] | None = None,
                  on_activate: Callable[[str], None] | None = None, size: str = "regular") -> None:
-        if size not in ("regular", "panel"):
-            raise ValueError("field size must be regular or panel")
+        if size not in ("regular", "panel", "inline"):
+            raise ValueError("field size must be regular, panel or inline")
         if purpose not in FIELD_PURPOSES:
             raise ValueError(f"a field's purpose is one of {', '.join(FIELD_PURPOSES)}")
         if not label.strip():
@@ -64,6 +64,10 @@ class TextField(Gtk.Box):
         if placeholder:
             self.entry.set_placeholder_text(placeholder)
         self.entry.add_css_class("lumaui-field-well")
+        self.well = self.entry
+        self.glyph: Gtk.Widget | None = None
+        self.key: Gtk.Button | None = None
+        self._on_activate = on_activate
         self.entry.update_relation([Gtk.AccessibleRelation.LABELLED_BY], [Gtk.AccessibleList.new_from_list([self.label])])
         self.append(self.entry)
         self.hint = Gtk.Label(xalign=0, wrap=True, visible=False)
@@ -76,11 +80,83 @@ class TextField(Gtk.Box):
             self.entry.connect("activate", lambda e: on_activate(e.get_text()))
 
     def set_size(self, size: str) -> None:
-        """Use the 48px touch field in a grown action panel, or the regular 38px well."""
-        if size not in ("regular", "panel"):
-            raise ValueError("field size must be regular or panel")
+        """The regular 38px well, the 48px touch field in a grown action panel, or inline (the kit's .fld)."""
+        if size not in ("regular", "panel", "inline"):
+            raise ValueError("field size must be regular, panel or inline")
         self.size = size
         (self.add_css_class if size == "panel" else self.remove_css_class)("panel")
+        (self.add_css_class if size == "inline" else self.remove_css_class)("inline")
+
+    def set_label_visible(self, visible: bool) -> None:
+        """Hide the label over the well; it stays the well's accessible name."""
+        self.label.set_visible(visible)
+        if visible:
+            self.entry.reset_property(Gtk.AccessibleProperty.LABEL)
+        else:
+            self.entry.update_property([Gtk.AccessibleProperty.LABEL], [self.label.get_text()])
+
+    def _adorn(self) -> None:
+        if self.well is not self.entry:
+            return
+        self.well = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        self.well.add_css_class("lumaui-field-well")
+        self.well.add_css_class("adorned")
+        self.insert_child_after(self.well, self.entry)
+        self.remove(self.entry)
+        self.entry.remove_css_class("lumaui-field-well")
+        self.entry.add_css_class("lumaui-field-input")
+        self.entry.set_hexpand(True)
+        self.entry.set_valign(Gtk.Align.CENTER)
+        self.well.append(self.entry)
+        click = Gtk.GestureClick()
+        click.connect("pressed", self._well_pressed)
+        self.well.add_controller(click)
+
+    def _well_pressed(self, gesture, _n, x, y) -> None:
+        hit = self.well.pick(x, y, Gtk.PickFlags.DEFAULT)
+        if self.key is not None and hit is not None and (hit is self.key or hit.is_ancestor(self.key)):
+            return
+        self.entry.grab_focus()
+
+    def set_glyph(self, icon: str | None) -> None:
+        """A decorative Lucide glyph inside the well before the text; None removes it."""
+        if self.glyph is not None:
+            self.well.remove(self.glyph)
+            self.glyph = None
+        if not icon:
+            return
+        from .icons import image
+        self._adorn()
+        self.glyph = image(icon)
+        self.glyph.add_css_class("lumaui-field-glyph")
+        self.glyph.set_can_target(False)
+        self.glyph.update_state([Gtk.AccessibleState.HIDDEN], [True])
+        self.well.prepend(self.glyph)
+
+    def set_go_key(self, label: str | None, icon: str | None = None) -> Gtk.Button | None:
+        """A key inside the well at its end; pressing it is Enter in the well. None removes it."""
+        if self.key is not None:
+            self.well.remove(self.key)
+            self.key = None
+            self.well.remove_css_class("keyed")
+        if not label:
+            return None
+        from .structure_adapt import icon_button
+        self._adorn()
+        self.key = icon_button(icon or "arrow-right", label, "lumaui-field-key")
+        self.key.add_css_class("key")
+        self.key.set_focusable(False)  # Enter in the well is the key: Tab passes it by
+        self.key.connect("clicked", lambda _b: self.entry.emit("activate"))
+        self.well.append(self.key)
+        self.well.add_css_class("keyed")
+        return self.key
+
+    def set_error(self, message: str | None) -> None:
+        """What is wrong, in the hint's place in the danger ink, the well ringed; None clears it."""
+        (self.add_css_class if message else self.remove_css_class)("error")
+        self.set_hint(message)
+        self.entry.update_state([Gtk.AccessibleState.INVALID],
+                                [int(Gtk.AccessibleInvalidState.TRUE if message else Gtk.AccessibleInvalidState.FALSE)])
 
     @property
     def text(self) -> str:

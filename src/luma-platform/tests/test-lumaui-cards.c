@@ -168,11 +168,45 @@ static void test_lit_header(void) {
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+/* The sheet card (lumakit .sheet): 22/22/18 inside, 20 round, the float surface, not the chip edge. */
+static void test_sheet_card(void) {
+  GtkWidget *child = gtk_label_new("Sign in to Surface");
+  GtkWidget *card = luma_card_new(child, TRUE);
+  luma_card_set_shape(LUMA_CARD(card), "sheet");
+  g_assert_true(gtk_widget_has_css_class(card, "sheet"));
+  g_assert_false(gtk_widget_has_css_class(card, "stat"));
+  GtkWidget *window = gtk_window_new();
+  gtk_widget_set_halign(card, GTK_ALIGN_CENTER);
+  gtk_widget_set_valign(card, GTK_ALIGN_CENTER);
+  GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  gtk_box_append(GTK_BOX(outer), card);
+  gtk_window_set_child(GTK_WINDOW(window), outer);
+  gtk_window_set_default_size(GTK_WINDOW(window), 500, 300);
+  gtk_window_present(GTK_WINDOW(window));
+  spin();
+  graphene_rect_t c, k;
+  /* widget coordinates start at the content box: measure both in the outer box's */
+  g_assert_true(gtk_widget_compute_bounds(child, outer, &c));
+  g_assert_true(gtk_widget_compute_bounds(card, outer, &k));
+  g_assert_cmpfloat(c.origin.x - k.origin.x, ==, 22);
+  g_assert_cmpfloat(c.origin.y - k.origin.y, ==, 22);
+  g_assert_cmpfloat((k.origin.x + k.size.width) - (c.origin.x + c.size.width), ==, 22);
+  g_assert_cmpfloat((k.origin.y + k.size.height) - (c.origin.y + c.size.height), ==, 18);
+  luma_card_set_shape(LUMA_CARD(card), "regular");
+  g_assert_false(gtk_widget_has_css_class(card, "sheet"));
+  spin();
+  g_assert_true(gtk_widget_compute_bounds(child, outer, &c));
+  g_assert_true(gtk_widget_compute_bounds(card, outer, &k));
+  g_assert_cmpfloat(c.origin.y - k.origin.y, ==, 12); /* back to the plain card's 12/14/14 */
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 int main(int argc, char **argv) {
   g_test_init(&argc, &argv, NULL);
   if (!gtk_init_check())
     return 77;
   g_test_add_func("/lumaui/cards/card", test_card);
+  g_test_add_func("/lumaui/cards/sheet-card", test_sheet_card);
   g_test_add_func("/lumaui/cards/avatar", test_avatar);
   g_test_add_func("/lumaui/cards/account-card", test_account_card);
   g_test_add_func("/lumaui/cards/lit-header", test_lit_header);

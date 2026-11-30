@@ -1137,6 +1137,14 @@ box.lumaui-card.recessed > label.lumaui-t-label:first-child { margin: 0 2px var(
 box.lumaui-card.padded, box.lumaui-lit-card.padded {
   padding: var(--lumaui-card-padding-top) var(--lumaui-card-padding-x) var(--lumaui-card-padding-bottom);
 }
+/* The sheet card (lumakit .sheet): a question or a sign-in floating over the content. */
+box.lumaui-card.sheet {
+  border-radius: var(--lumaui-card-sheet-radius); background: @luma_float_surface; color: @luma_ink;
+  box-shadow: 0 0 0 1px @luma_float_ring, 0 12px 32px -8px @luma_float_shadow, 0 2px 6px @luma_float_shadow_near, inset 0 1px 0 @luma_float_highlight;
+}
+box.lumaui-card.sheet.padded {
+  padding: var(--lumaui-card-sheet-padding-top) var(--lumaui-card-sheet-padding-x) var(--lumaui-card-sheet-padding-bottom);
+}
 box.lumaui-lit-card label, window.luma-app-window box.lumaui-lit-card label { color: @luma_sky_card_ink; }
 box.lumaui-lit-card label.lumaui-t-caption, box.lumaui-lit-card label.lumaui-t-label,
 box.lumaui-lit-card label.lumaui-t-body, box.lumaui-lit-card .lumaui-t-unit,
@@ -1195,6 +1203,46 @@ label.lumaui-field-hint {
   margin-top: 2px; font-size: var(--lumaui-t-caption-size); font-weight: var(--lumaui-t-caption-weight);
   letter-spacing: var(--lumaui-t-caption-tracking); color: @luma_muted;
 }
+/* An adorned well (a glyph or a go key inside it): the box is the well, the entry inside it is bare. */
+box.lumaui-field-well {
+  min-height: var(--lumaui-field-height); padding: 0 var(--lumaui-field-padding-x); border-radius: var(--lumaui-field-radius);
+  border-spacing: var(--lumaui-field-inline-gap); background: @luma_well; color: @luma_muted; font-size: var(--lumaui-field-font-size);
+  box-shadow: inset 0 0 0 1px @luma_well_ring, inset 0 1px 2px @luma_well_shade, 0 1px 0 @luma_well_lip;
+}
+box.lumaui-field-well:focus-within { box-shadow: inset 0 0 0 1px @luma_well_ring, inset 0 1px 2px @luma_well_shade, 0 0 0 2px @luma_focus_ring; }
+box.lumaui-field-well > entry.lumaui-field-input {
+  min-height: 0; padding: 0; margin: 0; border: none; border-radius: 0; background: none; box-shadow: none; outline: 0 solid transparent;
+  color: @luma_ink; font-size: inherit;
+}
+box.lumaui-field-well > entry.lumaui-field-input > text > placeholder { color: @luma_muted; opacity: 1; }
+box.lumaui-field-well > image.lumaui-field-glyph { -gtk-icon-size: var(--lumaui-field-inline-glyph); color: @luma_muted; }
+box.lumaui-field-well.keyed:dir(ltr) { padding-right: var(--lumaui-field-inline-end-padding); }
+box.lumaui-field-well.keyed:dir(rtl) { padding-left: var(--lumaui-field-inline-end-padding); }
+box.lumaui-field-well > button.lumaui-field-key {
+  min-width: var(--lumaui-field-inline-key); min-height: var(--lumaui-field-inline-key); padding: 0; margin: 0;
+  border-radius: var(--lumaui-field-inline-key-radius); color: @luma_key_ink;
+  background: @luma_key; background-image: linear-gradient(to bottom, @luma_key, @luma_key_end);
+  box-shadow: inset 0 1px 0 @luma_key_highlight, 0 0 0 1px @luma_key_ring, 0 1px 3px @luma_key_shadow;
+}
+box.lumaui-field-well > button.lumaui-field-key image { -gtk-icon-size: var(--lumaui-field-inline-key-glyph); }
+box.lumaui-field-well > button.lumaui-field-key:hover { filter: brightness(1.04); }
+box.lumaui-field-well > button.lumaui-field-key:active { filter: brightness(.96); }
+box.lumaui-field-well > button.lumaui-field-key:disabled { filter: none; opacity: .5; }
+/* inline: the kit's .fld, no label over it */
+box.lumaui-field.inline { margin-top: 0; }
+box.lumaui-field.inline entry.lumaui-field-well, box.lumaui-field.inline box.lumaui-field-well {
+  min-height: var(--lumaui-field-inline-well-height); padding: 0 var(--lumaui-field-inline-padding-x);
+  border-radius: var(--lumaui-field-inline-radius); font-size: var(--lumaui-field-inline-font-size);
+}
+box.lumaui-field.inline box.lumaui-field-well.keyed:dir(ltr) { padding-right: var(--lumaui-field-inline-end-padding); }
+box.lumaui-field.inline box.lumaui-field-well.keyed:dir(rtl) { padding-left: var(--lumaui-field-inline-end-padding); }
+box.lumaui-field.inline label.lumaui-field-hint { margin: calc(var(--lumaui-field-inline-hint-gap) - var(--lumaui-field-gap)) var(--lumaui-field-inline-hint-inset) 0; }
+/* a wrong answer: the well ringed and the hint in the danger ink */
+box.lumaui-field.error entry.lumaui-field-well, box.lumaui-field.error box.lumaui-field-well {
+  box-shadow: inset 0 0 0 1px @luma_well_ring, inset 0 1px 2px @luma_well_shade, 0 0 0 1.5px @luma_danger_ink;
+}
+box.lumaui-field.error label.lumaui-field-hint { color: @luma_danger_ink; }
+box.lumaui-field:disabled entry.lumaui-field-well, box.lumaui-field:disabled box.lumaui-field-well { opacity: .45; }
 
 /* LumaUI: Message bubble */
 box.lumaui-message {
