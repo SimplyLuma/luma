@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.projectluma.Nearby1.Hand
+Exec=/usr/bin/luma-nearby-hand daemon
+SystemdService=luma-nearby-hand.service

@@ -3,18 +3,20 @@
 <!-- SPDX-License-Identifier: Apache-2.0 -->
 <node>
   <!--
-    org.projectluma.Nearby1.Hand: sharing (ADR-059 §5), on luma-nearbyd's object /org/projectluma/Nearby1.
+    org.projectluma.Nearby1.Hand: sharing (ADR-059 §5). Bus name org.projectluma.Nearby1.Hand, object
+    /org/projectluma/Nearby1 (the Shell and the share sheet watch this name and never auto-start it).
 
-    luma-nearbyd serves this interface by hosting Hand over its sessions (Reach/AskFirst mirror
-    org.projectluma.Nearby1). Until then the reference implementation (`luma-nearby-hand serve`)
-    runs Hand/1 on the stand-in transport without D-Bus. Wire protocol: docs/nearby/protocol.md. Bridges:
-    docs/nearby/bridges.md.
+    Served by `luma-nearby-hand daemon` (user unit luma-nearby-hand.service, started with the graphical session):
+    Hand/1 on the stand-in transport plus the bridge/1 supervisor, with its own reach and trust store. When
+    luma-nearbyd hosts Hand over its sessions it takes over the same name and object. Wire protocol:
+    docs/nearby/protocol.md. Bridges: docs/nearby/bridges.md.
 
     Peer dictionary: "id" s, "name" s, "kind" s (phone|tablet|computer|tv|unknown), "trust" s
     (my-device|contact|everyone), "verified" b, "route" s (hand|quickshare|localsend|airdrop),
     "routes" as.
-    Offer dictionary: "id" s, "peer" a{sv}, "items" aa{sv} ("name" s, "mime" s, "size" t),
-    "total" t, "preview" s, "count" u.
+    Offer dictionary: "id" s, "peer" a{sv}, "items" aa{sv} ("name" s, "mime" s, "size" t, "kind" s:
+    file|text|link), "total" t, "preview" s, "count" u, "accepted" b (already accepted: no card, progress follows).
+    Bridged offer ids are "<bridge>:<id>"; a peer id from any route of a merged device reaches it.
     Item dictionary for Send: "path" s | "text" s | "uri" s; optional "name" s, "mime" s.
   -->
   <interface name="org.projectluma.Nearby1.Hand">
@@ -63,7 +65,8 @@
       <arg name="done" type="t"/>
       <arg name="total" type="t"/>
     </signal>
-    <!-- outcome: sent | received | declined | cancelled | failed; receipt: "paths" as, "landed" s, "reason" s -->
+    <!-- outcome: sent | received | declined | cancelled | failed; receipt: "paths" as, "landed" s, "reason" s,
+         "texts" as (text and links received) -->
     <signal name="Finished">
       <arg name="id" type="s"/>
       <arg name="outcome" type="s"/>

@@ -59,6 +59,10 @@ def listen_peers(seconds: float):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv[:1] == ["daemon"]:
+        from .daemon import main as daemon_main
+        return daemon_main(argv[1:])
     ap = argparse.ArgumentParser(prog="luma-nearby-hand")
     ap.add_argument("--state", type=Path, default=default_state_dir())
     ap.add_argument("--form-factor", default="computer", choices=["phone", "tablet", "computer", "tv"])
