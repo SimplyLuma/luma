@@ -7,6 +7,9 @@
 # screenshots come from its ScreenCast stream, so the app gets real compositor input. The app runs in client mode
 # as luma-hop spawns it (FreeRDP-style args, password then status lines on stdin). Results: <out>/results.txt,
 # screenshots <out>/*.png, app trace <out>/app.log (G_MESSAGES_DEBUG=luma-hop-remote-view).
+# Needs (Fedora 44): gnome-remote-desktop, mutter, pipewire, wireplumber, gnome-keyring, socat, openssl, Xvfb, xprop,
+# xwininfo, pipewire-gstreamer, gstreamer1-plugins-base, python3-gobject, python3-numpy; /dev/fuse for grd's file
+# clipboard. Run from the build tree: app-live.py _b/luma-hop-viewer <out> --mode mirror --scale 2
 import argparse, hashlib, os, re, shutil, signal, struct, subprocess, sys, tempfile, threading, time, zlib
 import numpy as np
 import gi
@@ -178,6 +181,8 @@ def rd_up(conn):
     # the client compositor gives its new virtual keyboard focus on that device's first key and drops the press:
     # spend it before the app runs
     key(42, True); key(42, False)
+    # the same for the touchscreen (the seat gains touch with the first touch; that touch goes nowhere)
+    touch('down', 0, 2, 2); spin(0.05); touch('up', 0); spin(0.3)
 
 def shot(name=None, settle=0.4):
     spin(settle)
@@ -223,7 +228,7 @@ def corners(arr):
 
 def remote_box(arr):
     b = corners(arr)
-    if any(x is None for x in b):
+    if b[0] is None or b[3] is None:  # top-left and bottom-right give the box (a drawer may cover another)
         return None, b
     return (b[0][0], b[0][1], b[3][2] + 1, b[3][3] + 1, b[0][2] - b[0][0] + 1), b
 

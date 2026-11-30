@@ -164,7 +164,7 @@ def activate(app):
                 Gdk.ContentProvider.new_for_bytes('text/plain;charset=utf-8', GLib.Bytes.new(b'html plain'))]))
         p = fresh('clip-in-png')
         if p:
-            clip.set_texture(Gdk.Texture.new_from_filename(p))
+            clip.set_content(Gdk.ContentProvider.new_for_bytes('image/png', GLib.Bytes.new(open(p, 'rb').read())))
         return True
     GLib.timeout_add(100, check_clip_in)
     win.fullscreen()

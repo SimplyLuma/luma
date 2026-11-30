@@ -16,9 +16,12 @@ G_BEGIN_DECLS
 #define LHRV_CF_HTML        0xD010u
 #define LHRV_CF_PNG         0xD011u
 #define LHRV_CF_FILES       0xD012u
+#define LHRV_CF_PNG_MIME    0xD013u
 
 #define LHRV_NAME_HTML  "HTML Format"
 #define LHRV_NAME_PNG   "PNG"
+/* the same PNG under the name gnome-remote-desktop maps to image/png (it takes no "PNG") */
+#define LHRV_NAME_PNG_MIME "image/png"
 #define LHRV_NAME_FILES "FileGroupDescriptorW"
 
 /* UTF-8 (LF) -> UTF-16LE (CRLF), NUL-terminated. */

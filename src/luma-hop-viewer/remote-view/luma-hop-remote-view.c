@@ -1120,12 +1120,18 @@ static void
 offer_local_clipboard (LumaHopRemoteView *self)
 {
   GdkContentFormats *f;
-  guint32 ids[4];
+  guint32 ids[5];
   guint n = 0;
 
   if (!connected (self) || !self->clipboard || !self->clip_shared || clipboard_is_ours (self))
     return;
   f = gdk_clipboard_get_formats (self->clipboard);
+  if (g_log_writer_default_would_drop (G_LOG_LEVEL_DEBUG, G_LOG_DOMAIN) == FALSE)
+    {
+      char *str = gdk_content_formats_to_string (f);
+      g_debug ("clipboard: local formats %s", str);
+      g_free (str);
+    }
   if (gdk_content_formats_contain_gtype (f, GDK_TYPE_FILE_LIST))
     {
       /* files copied here paste on the host as files */
@@ -1140,6 +1146,7 @@ offer_local_clipboard (LumaHopRemoteView *self)
   if (gdk_content_formats_contain_gtype (f, GDK_TYPE_TEXTURE) || gdk_content_formats_contain_mime_type (f, "image/png"))
     {
       ids[n++] = LHRV_CF_PNG;
+      ids[n++] = LHRV_CF_PNG_MIME;
       ids[n++] = LHRV_CF_DIB;
     }
   lhrv_session_clip_local_formats (self->session, ids, n);
@@ -1242,6 +1249,7 @@ clip_local_request (LumaHopRemoteView *self, guint32 id)
         break;
       }
     case LHRV_CF_PNG:
+    case LHRV_CF_PNG_MIME:
     case LHRV_CF_DIB:
       g_object_set_data (G_OBJECT (self), "lhrv-want", GUINT_TO_POINTER (id));
       gdk_clipboard_read_texture_async (self->clipboard, NULL, got_texture, g_object_ref (self));

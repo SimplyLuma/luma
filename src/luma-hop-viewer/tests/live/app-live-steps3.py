@@ -6,7 +6,7 @@ def fit_report(name):
     arr = shot(name)
     b, parts = remote_box(arr)
     dw, dh = desktop_size()
-    if not b:
+    if not b or None in parts:
         return False, 'corners %s (desktop %dx%d): not all visible' % (parts, dw, dh)
     x0, y0, x1, y1, m = b
     fx, fy = (x1 - x0) / dw, (y1 - y0) / dh
@@ -24,7 +24,7 @@ def step_resize():
     ok_all = True
     for name, keys in (('default', None), ('maximized', 103), ('tiled-left', 105), ('restored', 108)):
         if keys == 108:
-            super_key(105)  # untile first (toggle)
+            super_key(105); spin(0.5); super_key(108)  # untile (back to maximized), then unmaximize
         elif keys:
             super_key(keys)
         ok, d = fit_report('size-' + name)
@@ -72,8 +72,9 @@ def step_touch():
     for i in range(1, 7):
         touch('move', 0, cx + 10 * i, cy + 5 * i); spin(0.03)
     touch('up', 0); spin(0.6)
-    ev = [e.split()[0] for t, e in host_events(t0)]
+    ev = [e for t, e in host_events(t0)]
     rdpei = [e for e in events(7)]
-    note('direct-touch', ev, 'host offers RDPEI %s; host saw %s' % (rdpei[-1][1] if rdpei else 'no event',
-                                                                  ' '.join(ev[:12])))
+    note('direct-touch', any(e.startswith('tb') for e in ev),
+         'host offers RDPEI %s; touch at %d,%d (remote %.0f,%.0f) moved +60,+30; host saw %s' % (
+             rdpei[-1][1] if rdpei else 'no event', cx, cy, *to_remote(b, cx, cy), ' | '.join(ev[:8])))
     shot('touch')

@@ -78,7 +78,7 @@ def activate(app):
                         Gdk.ContentProvider.new_for_bytes('text/html', GLib.Bytes.new(data)),
                         Gdk.ContentProvider.new_for_bytes('text/plain;charset=utf-8', GLib.Bytes.new(b'html plain'))]))
                 else:
-                    clip.set_texture(Gdk.Texture.new_from_bytes(GLib.Bytes.new(data)))
+                    clip.set_content(Gdk.ContentProvider.new_for_bytes('image/png', GLib.Bytes.new(data)))
                 put('set-done', kind)
                 return
         GLib.timeout_add(300, read_all)

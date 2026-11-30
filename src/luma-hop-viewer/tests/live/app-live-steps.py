@@ -87,7 +87,6 @@ def helper_box():
 
 def focus_helper():
     m = helper_box()
-    print('helper at', m, flush=True)
     if not m:
         return None
     click((m[0] + m[2]) / 2, m[1] + 8)

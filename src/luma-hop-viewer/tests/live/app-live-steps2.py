@@ -16,6 +16,7 @@ def here_to_host(kind, data, host_name, want, timeout=4):
         f.write(data)
     try: os.unlink(os.path.join(CDIR, 'set-done'))
     except OSError: pass
+    focus_view()  # the helper acts when it becomes active: make sure it is not already
     focus_helper()
     wait_for(lambda: cfile('set-done'), 3)
     t0 = time.monotonic()
@@ -69,7 +70,8 @@ def step_clipboard():
          'state %s -> %s, here->host %r, host->here %r' % (s0, s1, got, r.get('got-text')))
     action('clipboard'); spin(0.5)
     got, t = here_to_host('text', ('on ' + tag).encode(), 'clip-out', lambda s: ('on ' + tag) in s)
-    note('clip-on-again', got, 'state %s, %r' % (action_state('clipboard'), got))
+    note('clip-on-again', got, 'state %s, %r in %.2f s (host clip-out %r)' % (action_state('clipboard'), got, t,
+                                                                         host_file('clip-out')))
 
 def make_file(name, size):
     p = os.path.join(W, 'files', name)
@@ -108,7 +110,7 @@ def step_files():
     if not m or not b:
         note('files-drop', False, 'helper %s view %s not both visible' % (m, b)); return
     sx, sy = (m[0] + m[2]) / 2, m[1] + 10
-    tx, ty = center(b)
+    tx, ty = b[0] + (b[2] - b[0]) * 0.15, (b[1] + b[3]) / 2  # left of the raised helper
     move(sx, sy); spin(0.2); button(272, True); spin(0.2)
     for i in range(1, 21):
         move(sx + (tx - sx) * i / 20, sy + (ty - sy) * i / 20); spin(0.05)
