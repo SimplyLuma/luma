@@ -984,6 +984,18 @@ def render_media_row_js() -> str:
             "export const mediaRow = Object.freeze(" + json.dumps(value, sort_keys=True) + ");\n")
 
 
+MATERIAL_JS_OUTPUT = ROOT / "src/luma-shell-presentation/materialTokens.js"
+
+
+def render_material_js() -> str:
+    """Shell frost materials (blur in CSS px, CSS saturate) for ShellBlurEffect."""
+    tokens = load_document()["lumaui"]["shell_material"]
+    value = {key: group for key, group in tokens.items() if not key.startswith("_")}
+    return ("// SPDX-License-Identifier: Apache-2.0\n"
+            "// Generated from config/shared/design-tokens.d/shell-materials.json; do not edit.\n"
+            "export const shellMaterial = Object.freeze(" + json.dumps(value, sort_keys=True) + ");\n")
+
+
 def render_keycap_js() -> str:
     tokens = load_document()["keycap"]
     value = {key: {k: v for k, v in tokens[key].items() if not k.startswith("_")}
@@ -1024,6 +1036,7 @@ def main() -> int:
     expected_keycap_js = render_keycap_js()
     expected_tv_js = render_tv_js()
     expected_media_row_js = render_media_row_js()
+    expected_material_js = render_material_js()
     expected_icons = render_icon_tokens()
     expected = render("light")
     expected_dark = render("dark")
@@ -1045,6 +1058,7 @@ def main() -> int:
                     (KEYCAP_JS_OUTPUT, expected_keycap_js),
                     (TV_JS_OUTPUT, expected_tv_js),
                     (MEDIA_ROW_JS_OUTPUT, expected_media_row_js),
+                    (MATERIAL_JS_OUTPUT, expected_material_js),
                     (ICON_OUTPUT, expected_icons),
                     (OUTPUT, expected),
                     (DARK_OUTPUT, expected_dark),
@@ -1076,6 +1090,7 @@ def main() -> int:
     KEYCAP_JS_OUTPUT.write_text(expected_keycap_js, encoding="utf-8")
     TV_JS_OUTPUT.write_text(expected_tv_js, encoding="utf-8")
     MEDIA_ROW_JS_OUTPUT.write_text(expected_media_row_js, encoding="utf-8")
+    MATERIAL_JS_OUTPUT.write_text(expected_material_js, encoding="utf-8")
     ICON_OUTPUT.write_text(expected_icons, encoding="utf-8")
     OUTPUT.write_text(expected, encoding="utf-8")
     DARK_OUTPUT.write_text(expected_dark, encoding="utf-8")
