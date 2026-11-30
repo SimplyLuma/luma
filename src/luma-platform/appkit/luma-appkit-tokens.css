@@ -3493,6 +3493,8 @@
   --lumaui-message-run-wider-slack: 3px;
   --lumaui-shell-material-pop-blur: 28px;
   --lumaui-shell-material-pop-saturate-scale: 1.5;
+  --lumaui-shell-material-island-blur: 24px;
+  --lumaui-shell-material-island-saturate-scale: 1.5;
   --lumaui-inset-padding: 8px;
   --lumaui-inset-radius: 20px;
   --lumaui-inset-card-padding: 16px;

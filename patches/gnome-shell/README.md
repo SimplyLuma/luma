@@ -1219,3 +1219,8 @@ one device pixel of anti-aliasing). Shadow slices wholly inside the border box
 are not drawn. Inset shadows are unchanged. Tested by
 `tests/gnome-shell/st-box-shadow/run.sh` against a browser render of the same
 CSS.
+The dark Quick Options and floating island fills had been lowered to make up
+for the shadow underneath; with it gone they take the kit's values again
+(`src/luma-shell-presentation/optionsSurface.css`: `.86` and `.78`, held to
+`shell_material.*.fill_dark` in `config/shared/design-tokens.d/shell-materials.json`
+by `tests/unit/test_shell_material_fill.py`).

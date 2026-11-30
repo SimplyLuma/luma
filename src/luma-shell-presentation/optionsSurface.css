@@ -2,7 +2,7 @@
 /* LumaUI floating controls, dark appearance. Grouping actors have no fill. */
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options {
     width: 338px; padding: 18px 16px 14px; border-radius: 26px;
-    background-color: rgba(32,33,36,.78);
+    background-color: rgba(32,33,36,.86);
     background-gradient-direction: none;
     border: 1px solid rgba(255,255,255,.06); color: #eef0f4; font-family: Figtree;
     box-shadow: 0 24px 60px -24px rgba(0,0,0,.5);
@@ -138,7 +138,7 @@
 /* The role exists only on the binding's one primary paint actor. */
 .lumaui-floating-material.luma-surface-dark,
 .lumaui-floating-material.luma-surface-frost {
-    background-color: rgba(32,33,36,.65); background-gradient-direction: none;
+    background-color: rgba(32,33,36,.78); background-gradient-direction: none;
 }
 .luma-dockf-surface.lumaui-floating-material.luma-surface-dark,
 .luma-dockf-surface.lumaui-floating-material.luma-surface-frost,
