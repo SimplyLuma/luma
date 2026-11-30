@@ -8,6 +8,9 @@
 pub mod audio;
 pub mod codecs;
 pub mod marks;
+pub mod mutter;
+pub mod navigation;
+pub mod player;
 pub mod portal;
 pub mod video_recv;
 pub mod video_send;
@@ -49,6 +52,11 @@ pub fn now_us() -> u64 {
     // SAFETY: valid pointer to a timespec; CLOCK_MONOTONIC always exists.
     unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
     ts.tv_sec as u64 * 1_000_000 + ts.tv_nsec as u64 / 1000
+}
+
+/// Whether a GStreamer element factory is installed.
+pub fn has_element(factory: &str) -> bool {
+    gst::ElementFactory::find(factory).is_some()
 }
 
 pub(crate) fn make(factory: &str) -> Result<gst::Element> {

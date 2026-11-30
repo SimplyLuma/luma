@@ -33,9 +33,14 @@ pub struct ReceiverOptions {
     pub input_wanted: u64,
     /// Send synthetic input (pointer circle, a key) to exercise the back-channel.
     pub synthetic_input: bool,
+    /// Accept media mode (the receiver plays a sender's URL).
+    pub media: bool,
+    /// Let media mode open file:// URLs (tests only).
+    pub media_files: bool,
     pub verbose: bool,
     /// Seconds of start-up excluded from latency figures.
     pub warmup: Duration,
+    pub hooks: super::Hooks,
 }
 
 struct Assembly {
@@ -106,6 +111,16 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
     let mut errors_rx: Option<tokio::sync::watch::Receiver<Option<String>>> = None;
     let closed = conn.closed();
     tokio::pin!(closed);
+    let stop = super::Hooks::stopped(opts.hooks.stop.clone());
+    tokio::pin!(stop);
+    let policy = super::media::MediaPolicy {
+        allow: opts.media,
+        allow_files: opts.media_files,
+        sink: if opts.sink == Sink::Fake { beam_media::player::PlayerSink::Fake } else { beam_media::player::PlayerSink::Auto },
+    };
+    let mut playback: Option<super::media::Playback> = None;
+    let mut media_events: Option<tokio::sync::mpsc::UnboundedReceiver<beam_media::player::PlayerEvent>> = None;
+    let mut nav_rx: Option<tokio::sync::mpsc::UnboundedReceiver<beam_media::navigation::NavEvent>> = None;
 
     macro_rules! request_keyframe {
         () => {
@@ -146,6 +161,12 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
         tokio::select! {
             inc = incoming.recv() => {
                 let Some(inc) = inc else { break };
+                if super::media::handle_receiver(&inc.msg, &policy, &mut playback, &mut ctl, opts.verbose).await? {
+                    if matches!(inc.msg, Message::RemotePlaybackStartRequest { .. }) {
+                        media_events = playback.as_mut().map(|p| std::mem::replace(&mut p.player.events, tokio::sync::mpsc::unbounded_channel().1));
+                    }
+                    continue;
+                }
                 match inc.msg {
                     Message::AgentInfoRequest { request_id } => {
                         ctl.send(&Message::AgentInfoResponse { request_id, info: super::sender::agent_info(&opts.name, true) }).await?;
@@ -221,6 +242,9 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
                         report.sink = rv.sink_name.clone();
                         decoded_rx = Some(std::mem::replace(&mut rv.decoded, tokio::sync::mpsc::unbounded_channel().1));
                         errors_rx = Some(rv.errors.clone());
+                        if opts.sink != Sink::Fake && opts.input_wanted != 0 {
+                            nav_rx = Some(rv.navigation());
+                        }
                         video = Some(rv);
                         let audio_offer = offers.iter().find_map(|o| o.audio.iter().find(|a| a.codec_name == "opus").map(|a| a.encoding_id));
                         let audio_id = match (audio_offer, opts.audio_sink.as_deref()) {
@@ -243,6 +267,7 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
                         }
                         started = Some(Instant::now());
                     }
+                    Message::VideoFrame { .. } | Message::VideoFragment(_) | Message::AudioFrame { .. } if opts.hooks.paused() => {}
                     Message::VideoFrame { sequence_number: seq, depends_on, start_time, payload, .. } => {
                         on_frame!(seq, start_time, depends_on.is_empty(), payload, inc.at_us);
                     }
@@ -282,7 +307,11 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
                     Message::ClockSyncRequest { request_id, t0_us } => {
                         ctl.send(&Message::ClockSyncResponse { request_id, t0_us, t1_us: inc.at_us, t2_us: now_us() }).await?;
                     }
-                    Message::EndEvent { .. } | Message::StreamingSessionTerminateEvent { .. } => break,
+                    Message::EndEvent { reason, .. } => {
+                        report.end_reason = Some(reason);
+                        break;
+                    }
+                    Message::StreamingSessionTerminateEvent { .. } => break,
                     Message::StreamingSessionTerminateRequest { request_id, .. } => {
                         ctl.send(&Message::StreamingSessionTerminateResponse { request_id }).await?;
                         break;
@@ -384,11 +413,35 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
                 iv_owd.clear();
                 let _ = send_unordered(&conn, &msg, i32::MAX - 2).await;
             }
+            ev = async { match media_events.as_mut() { Some(r) => r.recv().await, None => std::future::pending().await } } => {
+                match ev {
+                    Some(ev) => {
+                        super::media::on_player_event(ev, &mut playback, &mut ctl).await?;
+                        if let Some(p) = playback.as_ref() { opts.hooks.media(&p.state()); }
+                    }
+                    None => media_events = None,
+                }
+                if playback.is_none() { media_events = None; }
+            }
+            ev = async { match nav_rx.as_mut() { Some(r) => r.recv().await, None => std::future::pending().await } } => {
+                let Some(ev) = ev else { nav_rx = None; continue };
+                let inputs = crate::input::from_nav(&ev, granted);
+                let motion_only = inputs.len() == 1 && matches!(inputs[0], Input::PointerMotion { .. } | Input::Touch { phase: 1, .. });
+                for input in inputs {
+                    let msg = Message::InputEvent { session_id, time_us: now_us(), input };
+                    if motion_only {
+                        let _ = send_unordered(&conn, &msg, i32::MAX - 3).await;
+                    } else {
+                        ctl.send(&msg).await?;
+                    }
+                }
+            }
             _ = input_tick.tick(), if opts.synthetic_input && granted & input_class::POINTER != 0 => {
                 input_phase += 1;
                 let a = input_phase as f64 / 30.0;
-                let input = if input_phase % 120 == 0 && granted & input_class::KEYBOARD != 0 {
-                    Input::Key { keycode: 30, pressed: true }
+                // A key press every 2 s, released on the next tick.
+                let input = if input_phase % 120 < 2 && granted & input_class::KEYBOARD != 0 {
+                    Input::Key { keycode: 30, pressed: input_phase % 120 == 0 }
                 } else {
                     Input::PointerMotion { x: (32768.0 + 16000.0 * a.cos()) as u64, y: (32768.0 + 16000.0 * a.sin()) as u64 }
                 };
@@ -417,6 +470,23 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
                         }],
                     }).await;
                 }
+                if let Some(p) = playback.as_ref() {
+                    let st = p.state();
+                    if st.paused == Some(false) {
+                        let _ = ctl.send(&Message::RemotePlaybackStateEvent { remote_playback_id: p.id, state: st }).await;
+                    }
+                }
+                if started.is_some() {
+                    let f = |v: Option<f64>| v.unwrap_or(-1.0);
+                    opts.hooks.stats(vec![
+                        ("fps", sec_decoded as f64),
+                        ("frames_received", report.frames_received as f64),
+                        ("frames_lost", report.frames_lost as f64),
+                        ("latency_ms", f(sec_lat.pct(50.0))),
+                        ("latency_p95_ms", f(sec_lat.pct(95.0))),
+                        ("rtt_ms", conn.stats().rtt.as_secs_f64() * 1000.0),
+                    ]);
+                }
                 sec_decoded = 0;
                 sec_lat.clear();
             }
@@ -429,6 +499,12 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
                 }
             }
             _ = &mut closed => break,
+            _ = &mut stop => {
+                report.end_reason = Some(end_reason::RECEIVER_STOPPED);
+                let _ = ctl.send(&Message::EndEvent { session_id, reason: end_reason::RECEIVER_STOPPED, message: None }).await;
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                break;
+            }
         }
     }
     // Let the decoder drain what it holds before reporting.
@@ -442,6 +518,7 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
         }
     }
     report.seconds = started.map(|s| s.elapsed().as_secs_f64()).unwrap_or(0.0);
+    drop(playback);
     drop(video);
     drop(audio);
     conn.close(code::DONE, "done");

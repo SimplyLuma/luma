@@ -19,6 +19,9 @@ use crate::rate::{RateController, Signals};
 pub enum SourceSpec {
     Test { marks: bool },
     Portal(CaptureKind),
+    /// A monitor or window the Shell already chose: mutter's ScreenCast
+    /// directly (no second dialog), the portal if that fails.
+    Chosen(beam_media::mutter::Target),
 }
 
 /// How video frames travel (protocol.md "Video carriage").
@@ -32,6 +35,8 @@ pub enum Carriage {
 
 pub trait InputSink: Send {
     fn input(&mut self, input: &Input);
+    /// The grant shrank: release anything held down.
+    fn revoked(&mut self) {}
 }
 
 pub struct SenderOptions {
@@ -56,6 +61,10 @@ pub struct SenderOptions {
     pub max_inflight: usize,
     pub deadline: Duration,
     pub input_offered: u64,
+    /// The sender's live permission for input (a class mask); granted input
+    /// is offered & wanted & allowed by the portal & this. None = offered.
+    pub input_control: Option<tokio::sync::watch::Receiver<u64>>,
+    pub hooks: super::Hooks,
     pub verbose: bool,
 }
 
@@ -177,7 +186,7 @@ async fn run_inner<C: Connection>(
         input_offered: opts.input_offered,
     })
     .await?;
-    let granted = match wait_for(&mut incoming, &mut ctl, Duration::from_secs(120), |m| {
+    let wanted = match wait_for(&mut incoming, &mut ctl, Duration::from_secs(120), |m| {
         matches!(m, Message::BeamStartResponse { request_id, .. } if *request_id == rid)
     })
     .await?
@@ -194,6 +203,10 @@ async fn run_inner<C: Connection>(
         }
         _ => unreachable!(),
     };
+    // Input the portal session allows; a test source injects nowhere real.
+    let mut portal_allowed = if matches!(opts.source, SourceSpec::Test { .. }) { u64::MAX } else { 0 };
+    let permitted = |c: &Option<tokio::sync::watch::Receiver<u64>>| c.as_ref().map(|r| *r.borrow()).unwrap_or(u64::MAX);
+    let mut granted = wanted & portal_allowed & permitted(&opts.input_control);
     if granted != 0 {
         ctl.send(&Message::InputGrantEvent { session_id: SESSION, granted }).await?;
     }
@@ -251,10 +264,33 @@ async fn run_inner<C: Connection>(
     let mut _capture = None;
     let source = match &opts.source {
         SourceSpec::Test { marks } => VideoSource::Test { marks: *marks },
-        SourceSpec::Portal(kind) => {
-            let mut c = Capture::start(*kind, None).await.context("screen capture")?;
+        SourceSpec::Portal(_) | SourceSpec::Chosen(_) => {
+            let devices = crate::input::devices_for(wanted);
+            let mut c = match &opts.source {
+                SourceSpec::Chosen(target) => match Capture::mutter(target, devices).await {
+                    Ok(c) => c,
+                    Err(e) => {
+                        log::warn!("{e}; asking through the portal");
+                        let kind = match target {
+                            beam_media::mutter::Target::Monitor(_) => CaptureKind::Monitor,
+                            beam_media::mutter::Target::Window(_) => CaptureKind::Window,
+                        };
+                        Capture::start(kind, None, devices).await.context("screen capture")?
+                    }
+                },
+                SourceSpec::Portal(kind) => Capture::start(*kind, None, devices).await.context("screen capture")?,
+                SourceSpec::Test { .. } => unreachable!(),
+            };
             let fd = c.fd.take().expect("fresh capture has a fd");
             let node_id = c.node_id;
+            if let Some(remote) = c.remote.take() {
+                portal_allowed = crate::input::classes_for(remote.devices);
+                input_sink = Some(Box::new(crate::input::PortalInput::spawn(remote, opts.mode, (opts.width, opts.height))));
+                granted = wanted & portal_allowed & permitted(&opts.input_control);
+                if granted != 0 {
+                    ctl.send(&Message::InputGrantEvent { session_id: SESSION, granted }).await?;
+                }
+            }
             _capture = Some(c);
             VideoSource::PipeWire { fd, node_id }
         }
@@ -339,19 +375,43 @@ async fn run_inner<C: Connection>(
     let mut encode_us_sum = 0u64;
     let mut min_rtt = Duration::MAX;
     let mut video_errors = video.errors.clone();
+    let stop = opts.hooks.stop.clone();
     let end = async {
-        match opts.duration {
-            Some(d) => tokio::time::sleep(d).await,
-            None => std::future::pending().await,
+        let timer = async {
+            match opts.duration {
+                Some(d) => tokio::time::sleep(d).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            _ = timer => {}
+            _ = super::Hooks::stopped(stop) => {}
         }
     };
     tokio::pin!(end);
     let closed = conn.closed();
     tokio::pin!(closed);
+    let mut control = opts.input_control.clone();
 
     loop {
         tokio::select! {
+            changed = async { match control.as_mut() { Some(r) => r.changed().await, None => std::future::pending().await } } => {
+                if changed.is_err() { control = None; continue; }
+                let now = wanted & portal_allowed & permitted(&control);
+                if now != granted {
+                    if granted & !now != 0 {
+                        if let Some(s) = input_sink.as_mut() { s.revoked(); }
+                    }
+                    granted = now;
+                    ctl.send(&Message::InputGrantEvent { session_id: SESSION, granted }).await?;
+                }
+            }
             Some(frame) = async { match first_frame.take() { Some(f) => Some(f), None => video.frames.recv().await } } => {
+                if opts.hooks.paused() {
+                    // Restart from a keyframe on resume.
+                    skipping = true;
+                    continue;
+                }
                 let s = stale.load(Ordering::Relaxed);
                 if s != seen_stale {
                     report.frames_stale += s - seen_stale;
@@ -429,6 +489,7 @@ async fn run_inner<C: Connection>(
                 });
             }
             Some(pkt) = async { match audio_rx.as_mut() { Some(r) => r.recv().await, None => std::future::pending().await } } => {
+                if opts.hooks.paused() { continue; }
                 let msg = Message::AudioFrame {
                     encoding_id: AUDIO_ENCODING,
                     start_time: pkt.capture_us.saturating_sub(epoch) * 48 / 1000,
@@ -505,6 +566,15 @@ async fn run_inner<C: Connection>(
                         inflight.load(Ordering::Relaxed), report.frames_dropped, report.frames_stale,
                         st.rtt.as_secs_f64() * 1000.0, st.lost_packets);
                 }
+                let st = conn.stats();
+                opts.hooks.stats(vec![
+                    ("fps", sent_this_sec as f64),
+                    ("bitrate", rate.target() as f64),
+                    ("rtt_ms", st.rtt.as_secs_f64() * 1000.0),
+                    ("encode_ms", encode_us_sum as f64 / 1000.0 / sent_this_sec.max(1) as f64),
+                    ("frames_sent", report.frames_sent as f64),
+                    ("frames_dropped", report.frames_dropped as f64),
+                ]);
                 sent_this_sec = 0;
                 encode_us_sum = 0;
             }

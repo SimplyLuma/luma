@@ -24,10 +24,11 @@ BuildRequires:  gcc
 BuildRequires:  pkgconfig(gstreamer-1.0)
 BuildRequires:  pkgconfig(gstreamer-app-1.0)
 BuildRequires:  pkgconfig(gstreamer-video-1.0)
-# %%check: videotestsrc, appsrc/appsink, parsers, fakevideosink, openh264.
+# %%check: videotestsrc, appsrc/appsink, parsers, fakevideosink, openh264; wavparse for media mode.
 BuildRequires:  gstreamer1-plugins-base
 BuildRequires:  gstreamer1-plugins-bad-free
 BuildRequires:  gstreamer1-plugin-openh264
+BuildRequires:  gstreamer1-plugins-good
 Requires:       gstreamer1-plugins-base
 # h264parse/h265parse, va (VA-API), v4l2codecs (stateless V4L2), fakevideosink.
 Requires:       gstreamer1-plugins-bad-free
@@ -42,10 +43,12 @@ Recommends:     gstreamer1-plugin-libav
 Beam (ADR-060) sends a screen, a virtual monitor or a window to another Luma
 device and receives one: the W3C Open Screen Network Protocol with the Luma
 mirroring extension over QUIC (docs/beam/protocol.md). Capture goes through
-the xdg-desktop-portal ScreenCast, so windows hidden from capture stay hidden;
+mutter's ScreenCast for the screen the Shell chose, or the xdg-desktop-portal
+ScreenCast, so windows hidden from capture stay hidden;
 H.264 and HEVC are encoded and decoded in hardware where the device has it
 (VA-API, V4L2 stateful and stateless), with software fallback, and audio is
-Opus. luma-beam probe, send, receive and bench run and measure sessions.
+Opus. luma-beam probe, send, receive and bench run and measure sessions;
+luma-nearbyd runs each cast in luma-beam-engine.
 
 %prep
 %autosetup -n luma-beam
@@ -56,6 +59,7 @@ cargo build --release --offline --locked
 
 %install
 install -D -m 0755 target/release/luma-beam %{buildroot}%{_bindir}/luma-beam
+install -D -m 0755 target/release/luma-beam-engine %{buildroot}%{_libexecdir}/luma-beam-engine
 # Licence texts of every vendored crate, by crate.
 (cd vendor && find . -mindepth 2 -maxdepth 2 -type f \( -iname 'LICENSE*' -o -iname 'COPYING*' -o -iname 'NOTICE*' -o -iname 'UNLICENSE*' \) -print0 |
   while IFS= read -r -d '' file; do install -D -m 0644 "$file" "../licenses/vendor/$file"; done)
@@ -69,7 +73,7 @@ export CARGO_HOME=$PWD/.cargo-home
 cargo test --release --offline --locked --workspace 2>&1 | tee cargo-test.log
 passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' cargo-test.log | awk '{s+=$1} END {print s+0}')
 failed=$(grep -c '^test result: FAILED' cargo-test.log || true)
-[ "$failed" -eq 0 ] && [ "$passed" -ge 25 ] || { echo "cargo test: $passed passed, $failed failed runs; expected at least 25" >&2; exit 1; }
+[ "$failed" -eq 0 ] && [ "$passed" -ge 40 ] || { echo "cargo test: $passed passed, $failed failed runs; expected at least 40" >&2; exit 1; }
 # A real session over loopback QUIC when the build root can encode and decode.
 if target/release/luma-beam probe | grep -q openh264dec; then
   timeout 60 target/release/luma-beam bench --codecs h264 --sw-only --sink fake --size 1280x720 --fps 30 --duration 3 -q >bench.log 2>&1
@@ -80,8 +84,14 @@ fi
 %license LICENSE.md licenses
 %doc README.md
 %{_bindir}/luma-beam
+%{_libexecdir}/luma-beam-engine
 
 %changelog
+* Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- luma-beam-engine: casts for luma-nearbyd over the engine socket; media
+  mode and the input back-channel; capture of a monitor or window the Shell
+  chose through mutter's ScreenCast without a second dialog
+
 * Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.1
 - First release: Beam protocol (OSP messages and the Luma mirroring extension),
   QUIC transport, portal capture, VA-API/V4L2/software H.264 and HEVC, Opus,

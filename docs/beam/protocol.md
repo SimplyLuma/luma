@@ -45,8 +45,18 @@ is a 1-byte channel and a payload.
 | 4 reliable | keyframes as `video-frame` when the datagram carriage is used (§5.2) |
 | 0x80 local | luma-nearbyd path statistics; feeds rate control (§7) |
 
-Each payload on any channel is exactly one message (type key + body), so the channel only
-sets reliability and priority.
+Each payload on an unreliable channel is exactly one message (type key + body). A
+reliable channel is an ordered byte stream of self-delimiting messages: a message larger
+than one packet (a 4K keyframe exceeds a Unix socket's packet limit) continues in the
+following packets of the same channel, and luma-nearbyd forwards reliable-channel bytes
+without adding framing of its own. A stream takes its channel from its first message:
+`video-frame` 4, `input-event` 3, all else 0; over the engine socket the sender uses the
+datagram carriage.
+
+The 0x80 payload is a CBOR map with text keys and unsigned values: `rtt_us`,
+`bandwidth_bps`, `lost` (packets) and `max_datagram` (bytes the QUIC path takes for a
+DATAGRAM frame, channel byte included); luma-nearbyd sends it about every 500 ms. The
+engine is `/usr/libexec/luma-beam-engine` (`src/luma-beam/src/engine.rs`).
 
 ### 2.2 Direct QUIC (tests, bring-up, other implementations)
 
@@ -331,6 +341,15 @@ once a second while playing and on every change. A local file is offered through
 HTTP(S) URL the sender serves to this receiver only; a byte-range channel over channel 4
 (outline §6) is reserved for version 2.
 
+Media mode needs no `beam-start-request` or streaming session: the connection carries
+remote playback only. Receivers open `http`, `https`, `rtsp` and `rtsps` URLs and refuse
+every other scheme and any loopback or unspecified host, so a sender can never make a
+receiver read its own files or local services. A refused start is answered with a
+`remote-playback-start-response` without a state, followed by
+`remote-playback-termination-event` reason 10. Termination reasons: 1 sender ended,
+2 receiver ended, 3 media ended, 10 refused, 255 playback error. `loading` in the state is
+the HTML media ready state (0 nothing yet, 4 playable).
+
 ## 9. Input back-channel
 
 The sender decides which input classes it accepts (`beam-start-request` key 6); the
@@ -340,6 +359,28 @@ granted are dropped by the sender. Coordinates are absolute over the video frame
 sender maps them to the captured monitor or window. Keyboard and button events are
 reliable and ordered; motion may use datagrams (latest wins). On Luma the sender injects
 through the RemoteDesktop portal, so the compositor applies its own policy.
+
+**Grant.** On Luma the grant is the intersection of four things: the classes the sender
+offers, the classes the receiver wants, the devices the person allowed in the portal
+dialog, and the sender's live permission (the Beam panel's input switch). The screen cast
+runs inside the RemoteDesktop session when any input is offered, so one dialog covers
+picture and input. When the grant shrinks, or the session ends, the sender releases every
+key, button and touch point the receiver left down.
+
+**Sender mapping.** `pointer-motion` and `touch` map from 0..65535 to the stream's logical
+size. `key` and `pointer-button` are evdev codes, injected as they are. `remote-key` maps
+to evdev keys (arrows, Enter, Escape, media keys); in Stage, next and previous become Page
+Down and Page Up and play-pause becomes B (blank), which presentation apps share. `text`
+is injected as keysyms, one press and release per character (at most 256 per event).
+
+**Receiver capture.** A receiver in a window takes pointer, wheel, touch and keys from
+the window over the picture (on Luma: the video sink's navigation events, already in
+picture coordinates). A click carries a reliable `pointer-motion` to the click position
+just before the button, so it never lands where an older motion datagram left the
+pointer. Keys go out as `key` when keyboard input is granted, else as `remote-key` for the
+keys a remote has (arrows, Enter = select, Escape and Backspace = back, space and media
+keys = play-pause, Page Down/Up = next/previous). A receiver on a bare console (no window)
+captures nothing.
 
 ## 10. Audio
 

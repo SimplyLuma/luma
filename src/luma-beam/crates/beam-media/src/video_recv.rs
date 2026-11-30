@@ -45,9 +45,10 @@ pub struct VideoReceiver {
     pub decoded: mpsc::UnboundedReceiver<Decoded>,
     pub errors: tokio::sync::watch::Receiver<Option<String>>,
     pub sink_name: String,
+    sink: gst::Element,
 }
 
-fn auto_sink() -> Result<(gst::Element, String)> {
+pub(crate) fn auto_sink() -> Result<(gst::Element, String)> {
     let (name, e) = if std::env::var_os("WAYLAND_DISPLAY").is_some() {
         let e = make("waylandsink")?;
         codecs::set_str(&e, "fullscreen", "true");
@@ -152,7 +153,7 @@ impl VideoReceiver {
         codecs::set_str(&sink, "sync", "false");
         codecs::set_str(&sink, "async", "false");
         codecs::set_str(&sink, "qos", "false");
-        chain.push(sink);
+        chain.push(sink.clone());
         pipeline.add_many(&chain)?;
         gst::Element::link_many(&chain)?;
 
@@ -187,7 +188,12 @@ impl VideoReceiver {
         });
 
         let errors = crate::watch_bus(&pipeline, "beam-recv");
-        Ok(Self { pipeline, src, spec, decoded: rx, errors, sink_name })
+        Ok(Self { pipeline, src, spec, decoded: rx, errors, sink_name, sink })
+    }
+
+    /// Pointer, touch and key events over the picture (window sinks only).
+    pub fn navigation(&self) -> mpsc::UnboundedReceiver<crate::navigation::NavEvent> {
+        crate::navigation::watch(&self.sink)
     }
 
     pub fn decoder_name(&self) -> &'static str {

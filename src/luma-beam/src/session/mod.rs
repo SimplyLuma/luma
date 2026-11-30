@@ -1,5 +1,6 @@
 //! Beam sessions over any `Connection`: framing, control stream, dispatch.
 
+pub mod media;
 pub mod receiver;
 pub mod sender;
 pub mod stats;
@@ -125,4 +126,44 @@ pub async fn send_unordered<C: Connection>(conn: &C, msg: &Message, priority: i3
     s.set_priority(priority);
     s.write_all(&wire).await?;
     s.finish()
+}
+
+/// Live hooks for an embedding session runner (luma-beam-engine): stop and
+/// pause from outside, figures once a second, media playback states.
+#[derive(Clone, Default)]
+pub struct Hooks {
+    pub stop: Option<tokio::sync::watch::Receiver<bool>>,
+    pub paused: Option<tokio::sync::watch::Receiver<bool>>,
+    pub stats: Option<mpsc::UnboundedSender<Vec<(&'static str, f64)>>>,
+    pub media: Option<mpsc::UnboundedSender<beam_proto::PlaybackState>>,
+}
+
+impl Hooks {
+    pub fn paused(&self) -> bool {
+        self.paused.as_ref().is_some_and(|p| *p.borrow())
+    }
+
+    pub fn stats(&self, figures: Vec<(&'static str, f64)>) {
+        if let Some(s) = &self.stats {
+            let _ = s.send(figures);
+        }
+    }
+
+    pub fn media(&self, state: &beam_proto::PlaybackState) {
+        if let Some(s) = &self.media {
+            let _ = s.send(state.clone());
+        }
+    }
+
+    /// Resolves once stop is asked; never when there is no stop hook.
+    pub async fn stopped(stop: Option<tokio::sync::watch::Receiver<bool>>) {
+        match stop {
+            Some(mut s) => {
+                if s.wait_for(|v| *v).await.is_err() {
+                    std::future::pending::<()>().await
+                }
+            }
+            None => std::future::pending().await,
+        }
+    }
 }
