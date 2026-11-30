@@ -82,6 +82,8 @@ pub struct ReceiverReport {
     pub clock_rtt_us: Option<u64>,
     pub width: u64,
     pub height: u64,
+    /// The EndEvent reason that ended the session, when one did.
+    pub end_reason: Option<u64>,
 }
 
 impl ReceiverReport {

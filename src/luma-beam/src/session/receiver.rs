@@ -40,6 +40,7 @@ pub struct ReceiverOptions {
     pub verbose: bool,
     /// Seconds of start-up excluded from latency figures.
     pub warmup: Duration,
+    pub hooks: super::Hooks,
 }
 
 struct Assembly {
@@ -110,6 +111,8 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
     let mut errors_rx: Option<tokio::sync::watch::Receiver<Option<String>>> = None;
     let closed = conn.closed();
     tokio::pin!(closed);
+    let stop = super::Hooks::stopped(opts.hooks.stop.clone());
+    tokio::pin!(stop);
     let policy = super::media::MediaPolicy {
         allow: opts.media,
         allow_files: opts.media_files,
@@ -264,6 +267,7 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
                         }
                         started = Some(Instant::now());
                     }
+                    Message::VideoFrame { .. } | Message::VideoFragment(_) | Message::AudioFrame { .. } if opts.hooks.paused() => {}
                     Message::VideoFrame { sequence_number: seq, depends_on, start_time, payload, .. } => {
                         on_frame!(seq, start_time, depends_on.is_empty(), payload, inc.at_us);
                     }
@@ -303,7 +307,11 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
                     Message::ClockSyncRequest { request_id, t0_us } => {
                         ctl.send(&Message::ClockSyncResponse { request_id, t0_us, t1_us: inc.at_us, t2_us: now_us() }).await?;
                     }
-                    Message::EndEvent { .. } | Message::StreamingSessionTerminateEvent { .. } => break,
+                    Message::EndEvent { reason, .. } => {
+                        report.end_reason = Some(reason);
+                        break;
+                    }
+                    Message::StreamingSessionTerminateEvent { .. } => break,
                     Message::StreamingSessionTerminateRequest { request_id, .. } => {
                         ctl.send(&Message::StreamingSessionTerminateResponse { request_id }).await?;
                         break;
@@ -407,7 +415,10 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
             }
             ev = async { match media_events.as_mut() { Some(r) => r.recv().await, None => std::future::pending().await } } => {
                 match ev {
-                    Some(ev) => super::media::on_player_event(ev, &mut playback, &mut ctl).await?,
+                    Some(ev) => {
+                        super::media::on_player_event(ev, &mut playback, &mut ctl).await?;
+                        if let Some(p) = playback.as_ref() { opts.hooks.media(&p.state()); }
+                    }
                     None => media_events = None,
                 }
                 if playback.is_none() { media_events = None; }
@@ -465,6 +476,17 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
                         let _ = ctl.send(&Message::RemotePlaybackStateEvent { remote_playback_id: p.id, state: st }).await;
                     }
                 }
+                if started.is_some() {
+                    let f = |v: Option<f64>| v.unwrap_or(-1.0);
+                    opts.hooks.stats(vec![
+                        ("fps", sec_decoded as f64),
+                        ("frames_received", report.frames_received as f64),
+                        ("frames_lost", report.frames_lost as f64),
+                        ("latency_ms", f(sec_lat.pct(50.0))),
+                        ("latency_p95_ms", f(sec_lat.pct(95.0))),
+                        ("rtt_ms", conn.stats().rtt.as_secs_f64() * 1000.0),
+                    ]);
+                }
                 sec_decoded = 0;
                 sec_lat.clear();
             }
@@ -477,6 +499,12 @@ async fn run_inner<C: Connection>(conn: C, opts: ReceiverOptions) -> anyhow::Res
                 }
             }
             _ = &mut closed => break,
+            _ = &mut stop => {
+                report.end_reason = Some(end_reason::RECEIVER_STOPPED);
+                let _ = ctl.send(&Message::EndEvent { session_id, reason: end_reason::RECEIVER_STOPPED, message: None }).await;
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                break;
+            }
         }
     }
     // Let the decoder drain what it holds before reporting.

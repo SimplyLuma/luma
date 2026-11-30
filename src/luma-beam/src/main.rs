@@ -24,7 +24,7 @@ const USAGE: &str = "usage:
       one STATE line per receiver state on stdout
   luma-beam bench [SENDER OPTIONS] [--sink ...] [--decoder NAME]
 sender options:
-  --source test|monitor|window|virtual  --mode mirror|extend|window|stage  --codecs hevc,h264
+  --source test|monitor|window|virtual|monitor:CONNECTOR|window:ID  --mode mirror|extend|window|stage  --codecs hevc,h264
   --encoder NAME  --sw-only|--hw-only  --size WxH  --fps N  --bitrate N[k|M]  --fixed-bitrate
   --audio test|system|none  --duration SECONDS  --carriage streams|datagrams  --max-inflight N  --deadline-ms N  --allow-input  -q
   with --allow-input, stdin lines 'input off' / 'input on' withdraw and restore the grant
@@ -109,7 +109,11 @@ fn sender_options(a: &mut Args) -> anyhow::Result<(SenderOptions, f64)> {
         "monitor" => SourceSpec::Portal(CaptureKind::Monitor),
         "window" => SourceSpec::Portal(CaptureKind::Window),
         "virtual" => SourceSpec::Portal(CaptureKind::Virtual),
-        s => bail!("unknown source {s}"),
+        s => match s.split_once(':') {
+            Some(("monitor", c)) => SourceSpec::Chosen(beam_media::mutter::Target::Monitor(c.into())),
+            Some(("window", id)) => SourceSpec::Chosen(beam_media::mutter::Target::Window(id.parse()?)),
+            _ => bail!("unknown source {s}"),
+        },
     };
     // A screen capture adds the sender's own scanout to glass-to-glass.
     let sender_refresh_ms = if source == "test" { 0.0 } else { 1000.0 / 60.0 };
@@ -153,6 +157,7 @@ fn sender_options(a: &mut Args) -> anyhow::Result<(SenderOptions, f64)> {
         } else {
             0
         },
+        hooks: Default::default(),
         verbose: !a.flag("-q"),
     };
     Ok((opts, sender_refresh_ms))
@@ -183,6 +188,7 @@ fn receiver_options(a: &mut Args) -> anyhow::Result<ReceiverOptions> {
         synthetic_input: a.flag("--input-test"),
         media: !a.flag("--no-media"),
         media_files: false,
+        hooks: Default::default(),
         verbose: !a.flag("-q"),
         warmup: Duration::from_secs(1),
     })

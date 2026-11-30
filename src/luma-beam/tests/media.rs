@@ -24,6 +24,7 @@ fn receiver_opts(media: bool) -> ReceiverOptions {
         synthetic_input: false,
         media,
         media_files: true,
+        hooks: Default::default(),
         verbose: false,
         warmup: Duration::from_millis(0),
     }

@@ -84,8 +84,7 @@ pub enum Action {
 /// Input injection into a started RemoteDesktop session. The compositor
 /// applies its own policy; the person granted the devices in the portal dialog.
 pub struct Remote {
-    proxy: RemoteDesktop<'static>,
-    session: Session<'static, RemoteDesktop<'static>>,
+    backend: Backend,
     /// PipeWire node of the stream absolute coordinates refer to.
     pub stream: u32,
     /// Logical size of that stream (absolute coordinates run over it).
@@ -94,11 +93,19 @@ pub struct Remote {
     pub devices: Devices,
 }
 
+enum Backend {
+    Portal { proxy: RemoteDesktop<'static>, session: Session<'static, RemoteDesktop<'static>> },
+    Mutter(crate::mutter::RemoteSession),
+}
+
 impl Remote {
     pub async fn apply(&self, a: Action) -> Result<()> {
         let err = |e: ashpd::Error| Error::Portal(e.to_string());
         let st = |p: bool| if p { KeyState::Pressed } else { KeyState::Released };
-        let (p, s) = (&self.proxy, &self.session);
+        let (p, s) = match &self.backend {
+            Backend::Portal { proxy, session } => (proxy, session),
+            Backend::Mutter(m) => return m.apply(a).await,
+        };
         match a {
             Action::Key { code, pressed } => p.notify_keyboard_keycode(s, code, st(pressed)).await,
             Action::Keysym { keysym, pressed } => p.notify_keyboard_keysym(s, keysym, st(pressed)).await,
@@ -116,7 +123,12 @@ impl Remote {
     }
 
     pub async fn close(&self) {
-        let _ = self.session.close().await;
+        match &self.backend {
+            Backend::Portal { session, .. } => {
+                let _ = session.close().await;
+            }
+            Backend::Mutter(m) => m.close().await,
+        }
     }
 }
 
@@ -130,7 +142,8 @@ pub struct Capture {
     pub remote: Option<Remote>,
     /// The screen cast session; with input, the Remote owns the session.
     _session: Option<Session<'static, Screencast<'static>>>,
-    _proxy: Screencast<'static>,
+    _proxy: Option<Screencast<'static>>,
+    _mutter: Option<crate::mutter::Started>,
 }
 
 impl Capture {
@@ -164,8 +177,8 @@ impl Capture {
             let restore_token = started.restore_token().map(str::to_owned);
             let allowed = Devices::from_flags(started.devices());
             let fd = proxy.open_pipe_wire_remote(&session).await.map_err(err)?;
-            let remote = Remote { proxy: rd, session, stream: node_id, size, devices: allowed };
-            return Ok(Self { fd: Some(fd), node_id, size, restore_token, remote: Some(remote), _session: None, _proxy: proxy });
+            let remote = Remote { backend: Backend::Portal { proxy: rd, session }, stream: node_id, size, devices: allowed };
+            return Ok(Self { fd: Some(fd), node_id, size, restore_token, remote: Some(remote), _session: None, _proxy: Some(proxy), _mutter: None });
         }
 
         let session = proxy.create_session().await.map_err(err)?;
@@ -179,6 +192,16 @@ impl Capture {
         let size = stream.size();
         let restore_token = streams.restore_token().map(str::to_owned);
         let fd = proxy.open_pipe_wire_remote(&session).await.map_err(err)?;
-        Ok(Self { fd: Some(fd), node_id, size, restore_token, remote: None, _session: Some(session), _proxy: proxy })
+        Ok(Self { fd: Some(fd), node_id, size, restore_token, remote: None, _session: Some(session), _proxy: Some(proxy), _mutter: None })
+    }
+
+    /// Capture a monitor or window the Shell already chose, through mutter
+    /// directly: no portal dialog (see mutter.rs).
+    pub async fn mutter(target: &crate::mutter::Target, devices: Devices) -> Result<Self> {
+        let mut m = crate::mutter::start(target, devices).await?;
+        let fd = m.fd.try_clone().map_err(|e| Error::Portal(e.to_string()))?;
+        let (node_id, size) = (m.node_id, m.size);
+        let remote = m.remote.take().map(|(r, allowed)| Remote { backend: Backend::Mutter(r), stream: node_id, size, devices: allowed });
+        Ok(Self { fd: Some(fd), node_id, size, restore_token: None, remote, _session: None, _proxy: None, _mutter: Some(m) })
     }
 }

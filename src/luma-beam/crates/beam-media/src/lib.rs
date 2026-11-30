@@ -8,6 +8,7 @@
 pub mod audio;
 pub mod codecs;
 pub mod marks;
+pub mod mutter;
 pub mod navigation;
 pub mod player;
 pub mod portal;
