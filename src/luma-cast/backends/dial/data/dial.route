@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+# Beam route descriptor (docs/beam/routes.md section 1), installed to /usr/share/luma-nearbyd/routes/.
+[Route]
+Name=dial
+BusName=org.projectluma.Beam1.Route.dial
+Exec=/usr/libexec/luma-cast/luma-cast-dial
+Direction=out
+Class=receiver-app
+Priority=30
+Protocols=dial
+Modes=mirror

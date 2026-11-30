@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.projectluma.Beam1.Route.dial
+Exec=/usr/libexec/luma-cast/luma-cast-dial
+SystemdService=luma-nearby-route-dial.service
