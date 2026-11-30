@@ -35,18 +35,18 @@ icons; Prairie has no equivalents yet.
 
 Nothing shows until org.projectluma.Nearby1.Hand is on the session bus.
 ---
- data/gnome-shell-icons.gresource.xml          |   3 +
- data/gnome-shell-theme.gresource.xml          |   1 +
- .../status/luma-nearby-ban-symbolic.svg       |   5 +
- .../luma-nearby-shield-alert-symbolic.svg     |   6 +
- .../luma-nearby-user-round-symbolic.svg       |   5 +
- data/theme/luma-nearby.css                    |  77 ++
- js/js-resources.gresource.xml                 |   1 +
- js/ui/lumaNearby.js                           | 998 ++++++++++++++++++
- js/ui/lumaNotificationBeacon.js               |   5 +
- js/ui/main.js                                 |  12 +
- js/ui/quickSettings.js                        |   9 +
- 11 files changed, 1122 insertions(+)
+ data/gnome-shell-icons.gresource.xml          |    3 +
+ data/gnome-shell-theme.gresource.xml          |    1 +
+ .../status/luma-nearby-ban-symbolic.svg       |    5 +
+ .../luma-nearby-shield-alert-symbolic.svg     |    6 +
+ .../luma-nearby-user-round-symbolic.svg       |    5 +
+ data/theme/luma-nearby.css                    |  102 ++
+ js/js-resources.gresource.xml                 |    1 +
+ js/ui/lumaNearby.js                           | 1014 +++++++++++++++++
+ js/ui/lumaNotificationBeacon.js               |    5 +
+ js/ui/main.js                                 |   12 +
+ js/ui/quickSettings.js                        |    9 +
+ 11 files changed, 1163 insertions(+)
  create mode 100644 data/icons/scalable/status/luma-nearby-ban-symbolic.svg
  create mode 100644 data/icons/scalable/status/luma-nearby-shield-alert-symbolic.svg
  create mode 100644 data/icons/scalable/status/luma-nearby-user-round-symbolic.svg
@@ -115,10 +115,10 @@ index 0000000..d28dbbc
 +</svg>
 diff --git a/data/theme/luma-nearby.css b/data/theme/luma-nearby.css
 new file mode 100644
-index 0000000..24dfbf6
+index 0000000..0347cb8
 --- /dev/null
 +++ b/data/theme/luma-nearby.css
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,102 @@
 +/* Nearby: Quick Options › Nearby, the receive card, progress in the lip.
 + * Logical pixels. Design Center mockups/nearby/ (nearby.css). The card wears
 + * Connect Sync's approval card (luma-shelf.css .luma-sync-appr); progress
@@ -141,6 +141,31 @@ index 0000000..24dfbf6
 +.luma-surface-light .luma-nearby-radio-dot, .luma-surface-glass .luma-nearby-radio-dot,
 +.luma-surface-frost .luma-nearby-radio-dot { background-color: #16191d; }
 +.lumaui-compact-options .luma-options-detail.luma-nearby-page .luma-nearby-reach.luma-sheet-row { min-height: 36px; }
++
++/* The page is the kit's Quick Options page (desktop/shell.css .k-qs .q2): the header 30 tall
++ * hangs 6 px left of the page's parts and 4 px above, the reach list has no well (40 px rows,
++ * 2 apart), Ask and Use a code sit in their own wells (4 px in, 44 px rows), 18 px between groups.
++ * St drops negative margins, so the surface's padding carries the hang. */
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open { padding: 13px 13px 11px 9px; width: 348px; min-width: 348px; max-width: 348px; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-page { spacing: 0; padding: 0; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-page-header { margin: 0; padding: 0; spacing: 6px; min-height: 30px; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-back { width: 30px; height: 30px; padding: 0; border-width: 0; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-page-scroll { margin: 0 2px 0 6px; padding: 0; border-radius: 0; background-color: transparent; -st-vfade-offset: 0; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-pages,
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-detail.luma-nearby-page { padding: 0; spacing: 0; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-detail .luma-options-nearby { min-height: 0; padding: 20px 0 0 6px; margin: 0; font-size: 12px; font-weight: 650; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-detail > .popup-menu-section.luma-nearby-choices { margin-top: 11px; padding: 0; spacing: 2px; border: 0; border-radius: 0; background-color: transparent; box-shadow: none; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-detail .luma-nearby-reach.luma-sheet-row { height: 30px; min-height: 0; padding: 5px 10px 5px 5px; margin: 0; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-detail .luma-sheet-row-copy { spacing: 0; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-detail .luma-sheet-row-title { font-size: 13px; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-detail .luma-sheet-row-state { font-size: 11.5px; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-detail > .popup-menu-section.luma-nearby-well { margin-top: 18px; padding: 3px; spacing: 0; border: 1px solid rgba(255,255,255,.035); border-radius: 16px; background-color: rgba(0,0,0,.2); box-shadow: inset 0 1px 2px rgba(0,0,0,.35); }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open.luma-surface-light .luma-options-detail > .popup-menu-section.luma-nearby-well,
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open.luma-surface-glass .luma-options-detail > .popup-menu-section.luma-nearby-well { border-color: rgba(25,27,31,.04); background-color: rgba(25,27,31,.055); box-shadow: inset 0 1px 2px rgba(25,27,31,.1); }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-nearby-well .luma-sheet-row { height: 34px; min-height: 0; padding: 5px 10px 5px 5px; margin: 0; spacing: 10px; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-nearby-well .luma-sheet-row .luma-sheet-row-icon { width: 34px; height: 34px; icon-size: 17px; padding: 0; margin: 0; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-page-foot { margin-top: 14px; padding: 0 0 0 4px; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-nearby-open .luma-options-page-foot .luma-sheet-link { height: 28px; padding: 0 8px; margin: 0; font-size: 12px; font-weight: 600; }
 +
 +/* ── The receive card: Connect Sync's approval card ── */
 +/* St boxes are content-box: 360 + 2 × 20 px padding = the reference's 400 px card. */
@@ -210,10 +235,10 @@ index 6aa14a2..2b06e0b 100644
      <file>ui/lumaConnectSyncRestore.js</file>
 diff --git a/js/ui/lumaNearby.js b/js/ui/lumaNearby.js
 new file mode 100644
-index 0000000..970a4fe
+index 0000000..a4820ef
 --- /dev/null
 +++ b/js/ui/lumaNearby.js
-@@ -0,0 +1,998 @@
+@@ -0,0 +1,1014 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +//
 +// Nearby (ADR-059, working name Hand): the Shell's side of sending to and
@@ -1107,6 +1132,10 @@ index 0000000..970a4fe
 +        this.menu.setHeader(GLYPH.nearby, _('Nearby'));
 +        this.menu._studioTitle = _('Nearby');
 +        this.menu.box.add_style_class_name('luma-nearby-page');
++        // The page is the kit's Quick Options page (.q2): the surface takes its
++        // rhythm while the page is shown (luma-nearby.css).
++        this.menu._lumaPageOpened = () => this._markSurface(true);
++        this.menu._lumaPageClosed = () => this._markSurface(false);
 +
 +        const heading = new PopupMenu.PopupBaseMenuItem({reactive: false, style_class: 'luma-options-nearby'});
 +        heading.add_child(new St.Label({text: _('Who can see this device'), x_expand: true}));
@@ -1121,6 +1150,7 @@ index 0000000..970a4fe
 +        this.menu.addMenuItem(this._choices);
 +
 +        const ask = new PopupMenu.PopupMenuSection();
++        ask.actor.add_style_class_name('luma-nearby-well');
 +        this._ask = new PopupMenu.PopupSwitchMenuItem(_('Ask before receiving'), false);
 +        this._askNote = decorateStudioSwitchRow(this._ask, GLYPH.user, '');
 +        this._ask.connect('toggled', (_item, on) => {
@@ -1136,6 +1166,7 @@ index 0000000..970a4fe
 +        this.menu.addMenuItem(ask);
 +
 +        const code = new PopupMenu.PopupMenuSection();
++        code.actor.add_style_class_name('luma-nearby-well');
 +        this._code = new QuickSheetRow({style_class: 'luma-nearby-code'});
 +        this._code.setIcon(GLYPH.hash);
 +        this._code.setTitle(_('Use a code'));
@@ -1159,6 +1190,16 @@ index 0000000..970a4fe
 +    _choose(reach) {
 +        if (reach !== this._nearby.reach)
 +            this._nearby.setReach(reach);
++    }
++
++    _markSurface(open) {
++        let surface = this.menu.box.get_parent();
++        while (surface && !surface.has_style_class_name?.('luma-studio-options'))
++            surface = surface.get_parent();
++        if (open)
++            surface?.add_style_class_name('luma-nearby-open');
++        else
++            surface?.remove_style_class_name('luma-nearby-open');
 +    }
 +
 +    async _showCode() {
@@ -1292,3 +1333,6 @@ index 7297673..632181f 100644
      }
  
      getFirstItem() {
+-- 
+2.54.0 (Apple Git-157)
+
