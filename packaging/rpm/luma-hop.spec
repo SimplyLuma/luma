@@ -5,7 +5,7 @@
 
 Name:           luma-hop
 Version:        0.1.0
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        Remote access to a person's own Luma devices
 # luma-hop: Apache-2.0. Crates linked into the binary (Cargo.lock): mostly
 # MIT OR Apache-2.0; ring Apache-2.0 AND ISC; rustls-webpki ISC; untrusted ISC;
@@ -72,6 +72,9 @@ failed=$(grep -c '^test result: FAILED' cargo-test.log || true)
 rc=0
 env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR=$PWD/no-runtime timeout 20 target/release/luma-hop daemon >daemon.log 2>&1 || rc=$?
 [ "$rc" -eq 1 ] || { echo "luma-hop daemon without a bus: exit $rc" >&2; cat daemon.log >&2; exit 1; }
+
+%post
+systemctl --no-reload --global preset luma-hop.service >/dev/null 2>&1 || :
 
 %files
 %license LICENSE.md licenses
