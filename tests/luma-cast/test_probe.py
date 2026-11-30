@@ -87,6 +87,8 @@ class RoutesTest(unittest.TestCase):
         routes = probe.routes_for(endpoints, cache, {})
         self.assertEqual([r["protocol"] for r in routes], ["googlecast", "roku", "dlna"])
         self.assertEqual(routes[0]["backend"], "googlecast")
+        self.assertEqual([r["endpoint"] for r in routes], ["abc", "r", "u"])
+        self.assertEqual(probe.route_variant_types()["endpoint"], "s")
         self.assertEqual(probe.modes_for(routes), ["mirror", "extend", "window", "media"])
 
     def test_registry_reports_routes_and_modes(self):

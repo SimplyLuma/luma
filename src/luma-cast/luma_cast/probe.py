@@ -207,6 +207,7 @@ def routes_for(endpoints: list, cache: ProbeCache, capabilities: dict[str, dict]
         probed = cache.get(endpoint.backend, endpoint.endpoint_id)
         route = overlay(base, probed) if probed else base
         route["backend"] = endpoint.backend
+        route["endpoint"] = endpoint.endpoint_id
         routes.append(route)
     return sorted(routes, key=route_rank)
 
@@ -218,4 +219,4 @@ def modes_for(routes: list[dict]) -> list[str]:
 
 
 def route_variant_types() -> dict:
-    return dict(PROBE_TYPES, backend="s")
+    return dict(PROBE_TYPES, backend="s", endpoint="s")

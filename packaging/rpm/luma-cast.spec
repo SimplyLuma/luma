@@ -108,6 +108,10 @@ test "$(readlink -f %{buildroot}%{_userunitdir}/luma-cast-.service.d/10-luma-per
 %{_datadir}/dbus-1/services/org.projectluma.Cast1.Backend.Loopback.service
 
 %changelog
+* Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Each device route names its endpoint (`endpoint`), so a Beam route can
+  find its screens in GetDevices
+
 * Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.6
 - luma-cast.service and the backend units (luma-cast-.service.d) replace Luma's
   person-session drop-in: Cast runs in GDM's first-boot setup session again
