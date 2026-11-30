@@ -16,16 +16,20 @@ spec's CDDL appendix and are fixed in protocol.md.
 `e = floor(unix_time / 900)` (15 minutes). Scanners also test `e-1` and `e+1`.
 `k` per reach audience:
 
-- *my devices*: the device's own token key (32 random bytes), published to the account's
-  other devices in its Nearby offer through Connect Sync (§2). A scanner tests every
-  member's key; one key per device lets a removed device drop out without rotating the rest.
-- *contacts*: a per-contact pair key agreed when the contact was saved.
-- *everyone*: random bytes per epoch; only the flags are meaningful.
+- *my devices* (`t0`): the device's *mine* token key (32 random bytes), published to the
+  account's other devices in its Nearby offer through Connect Sync (§2). A scanner tests
+  every member's key; one key per device lets a removed device drop out without rotating
+  the rest.
+- *contacts* (`t1`, reach `contacts` or `everyone`): the device's *contacts* token key,
+  given to each device that pairs with it and saves it (sent in the pairing confirmation).
+  A scanner tests the key of every contact and saved device it holds.
+- *everyone* (`t2`, reach `everyone`): random bytes per epoch; only the flags are
+  meaningful, and a scanner learns who it is from `hello` over a session.
 
 **DNS-SD.** `_luma-nearby._udp`, instance name 12 random hex characters re-drawn every
 epoch, SRV port = the QUIC port, TXT:
-`v=1`, `t=<token, first 16 bytes, base64url>` (one `t` per audience the reach admits,
-up to 4), `f=<flags, hex>`. No names, no ids.
+`v=1`, `t0`…`t3` = tokens (first 16 bytes, base64url; one per audience the reach admits),
+`f=<flags, hex>`. No names, no ids.
 
 **BLE.** Legacy advertising (31 bytes), non-connectable, service data for the Luma
 128-bit UUID `4c756d61-4e65-6172-6279-000000000001`: `version` (1 byte) ‖ `flags`
@@ -61,7 +65,7 @@ peer key against trust for the device it expects; unexpected keys are allowed on
 | Type | Stream | Content |
 | --- | --- | --- |
 | `0x01` | control (bidi, first) | `hello` {v, name, kind, services, reach}; `bye` {reason} |
-| `0x02` | pairing (bidi) | SPAKE2 (RFC 9382, P-256, identities = the two transport keys) `pake-a`, `pake-b`, `confirm-a`, `confirm-b`; the code is 6 digits; the confirmation keys are bound to the TLS exporter so the code authenticates this QUIC connection |
+| `0x02` | pairing (bidi) | SPAKE2 over the Ed25519 group (the RFC 9382 construction as the RustCrypto `spake2` crate implements it; identities A = dialler's, B = listener's transport key) `pake-a`, `pake-b`, `confirm-a`, `confirm-b`; the code is 6 digits; the confirmation keys are bound to the TLS exporter so the code authenticates this QUIC connection |
 | `0x10` | beam control (bidi, one per cast) | `cast_id` u32, then Beam control messages (§4, §5) |
 | `0x11` | beam reliable channel (uni) | `cast_id` u32, `channel` u8, then length-delimited payloads |
 | `0x20` | hand (reserved) | Hand offers and transfers |

@@ -1,0 +1,747 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The daemon's state: keys, trust, settings, the device table, incoming and outgoing sessions,
+//! and one-time code pairing.
+
+use std::collections::{BTreeMap, HashMap};
+use std::net::SocketAddr;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use tokio::sync::{mpsc, Mutex};
+
+use crate::discovery::{self, flags, Advert, Backend, Record};
+use crate::keys::{self, Keys};
+use crate::net::{self, close};
+use crate::pairing;
+use crate::proto::{self, Msg};
+use crate::settings::{Kind, Settings};
+use crate::store;
+use crate::token;
+use crate::trust::{Peer, Reach, Trust, TrustStore};
+
+/// What the D-Bus side is told about; the dbus module turns these into signals.
+#[derive(Debug, Clone)]
+pub enum Notice {
+    DevicesChanged { changed: Vec<Device>, removed: Vec<String> },
+    PairingCodeShown { pairing_id: String, peer: Device, code: String },
+    PairingFinished { pairing_id: String, outcome: String, device_id: String },
+    SettingsChanged,
+    DiscoveringChanged,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    pub verified: bool,
+    pub trust: Trust,
+    pub contact: String,
+    pub kind: String,
+    pub services: Vec<String>,
+    pub radios: Vec<String>,
+    pub last_seen: i64,
+    pub addrs: Vec<SocketAddr>,
+    pub key: Option<[u8; 32]>,
+}
+
+struct PendingTrust {
+    key: [u8; 32],
+    name: String,
+    kind: String,
+    token_key: Option<[u8; 32]>,
+}
+
+/// A pairing on the side that types the code, waiting for SubmitPairingCode.
+struct PairingA {
+    device_id: String,
+    conn: quinn::Connection,
+    send: quinn::SendStream,
+    recv: quinn::RecvStream,
+    msg_b: Vec<u8>,
+    peer_key: [u8; 32],
+    peer_name: String,
+    peer_kind: String,
+}
+
+pub struct State {
+    pub keys: Keys,
+    pub trust: TrustStore,
+    pub settings: Settings,
+    settings_path: PathBuf,
+    pub kind: Kind,
+    pub devices: BTreeMap<String, Device>,
+    instances: HashMap<String, String>,
+    pending_trust: HashMap<String, PendingTrust>,
+    pairings: HashMap<String, PairingA>,
+    discovery_refs: HashMap<String, u32>,
+    advert: Option<Advert>,
+    advert_epoch: u64,
+}
+
+pub struct Core {
+    pub state: Mutex<State>,
+    pub endpoint: quinn::Endpoint,
+    discovery: Mutex<Backend>,
+    pub lan_available: bool,
+    notices: mpsc::UnboundedSender<Notice>,
+}
+
+pub fn now() -> i64 {
+    token::now() as i64
+}
+
+fn services_from_flags(f: u8) -> Vec<String> {
+    let mut s = vec![];
+    if f & flags::HAND != 0 {
+        s.push("hand".into());
+    }
+    if f & flags::BEAM_IN != 0 {
+        s.push("beam-in".into());
+    }
+    if f & flags::BEAM_OUT != 0 {
+        s.push("beam-out".into());
+    }
+    s
+}
+
+#[derive(Debug)]
+pub enum CoreError {
+    NotFound(String),
+    InvalidArgs(String),
+    Unavailable(String),
+    Busy(String),
+    Failed(String),
+}
+
+impl Core {
+    pub async fn start(notices: mpsc::UnboundedSender<Notice>) -> std::io::Result<Arc<Core>> {
+        let dir = store::state_dir();
+        std::fs::create_dir_all(&dir)?;
+        let keys = Keys::load_or_create(&dir)?;
+        let trust = TrustStore::load(&dir)?;
+        let kind = Kind::detect();
+        let (mut settings, settings_path) = Settings::load(&dir, kind)?;
+        settings.expire(now());
+        let port = std::env::var("LUMA_NEARBY_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(0);
+        let endpoint = net::endpoint(&keys, port)?;
+        let (disc_tx, disc_rx) = mpsc::unbounded_channel();
+        let backend = Backend::from_env(disc_tx).await;
+        let lan_available = backend.available();
+        let core = Arc::new(Core {
+            state: Mutex::new(State {
+                keys,
+                trust,
+                settings,
+                settings_path,
+                kind,
+                devices: BTreeMap::new(),
+                instances: HashMap::new(),
+                pending_trust: HashMap::new(),
+                pairings: HashMap::new(),
+                discovery_refs: HashMap::new(),
+                advert: None,
+                advert_epoch: 0,
+            }),
+            endpoint,
+            discovery: Mutex::new(backend),
+            lan_available,
+            notices,
+        });
+        core.republish().await;
+        tokio::spawn(Core::discovery_loop(core.clone(), disc_rx));
+        tokio::spawn(Core::accept_loop(core.clone()));
+        tokio::spawn(Core::tick_loop(core.clone()));
+        Ok(core)
+    }
+
+    fn notify(&self, n: Notice) {
+        let _ = self.notices.send(n);
+    }
+
+    pub fn port(&self) -> u16 {
+        self.endpoint.local_addr().map(|a| a.port()).unwrap_or(0)
+    }
+
+    // ---- settings ----
+
+    pub async fn set_reach(&self, reach: Reach) -> std::io::Result<()> {
+        {
+            let mut s = self.state.lock().await;
+            let kind = s.kind;
+            s.settings.set_reach(reach, kind, now());
+            s.settings.save(&s.settings_path)?;
+        }
+        self.republish().await;
+        self.notify(Notice::SettingsChanged);
+        Ok(())
+    }
+
+    pub async fn update_settings(&self, f: impl FnOnce(&mut Settings)) -> std::io::Result<()> {
+        {
+            let mut s = self.state.lock().await;
+            f(&mut s.settings);
+            s.settings.save(&s.settings_path)?;
+        }
+        self.republish().await;
+        self.notify(Notice::SettingsChanged);
+        Ok(())
+    }
+
+    // ---- advertising ----
+
+    fn build_advert(s: &State, port: u16) -> Option<Advert> {
+        if s.settings.reach == Reach::Nobody {
+            return None;
+        }
+        let e = token::epoch(token::now());
+        let mut txt = BTreeMap::new();
+        txt.insert("v".into(), "1".into());
+        txt.insert("t0".into(), store::b64(&token::short(&s.keys.mine_token, e, 16)));
+        if matches!(s.settings.reach, Reach::Contacts | Reach::Everyone) {
+            txt.insert("t1".into(), store::b64(&token::short(&s.keys.contacts_token, e, 16)));
+        }
+        let mut f = flags::BEAM_OUT | flags::class(s.kind.as_str());
+        if s.settings.receiver_enabled {
+            f |= flags::BEAM_IN;
+        }
+        if s.settings.reach == Reach::Everyone {
+            f |= flags::EVERYONE;
+            let mut random = [0u8; 32];
+            rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut random);
+            txt.insert("t2".into(), store::b64(&random[..16]));
+        }
+        if s.settings.room_mode {
+            f |= flags::ROOM_MODE;
+            if s.settings.room_code_required {
+                f |= flags::ROOM_CODE;
+            }
+        }
+        txt.insert("f".into(), format!("{f:02x}"));
+        Some(Advert { instance: discovery::random_instance(), port, txt })
+    }
+
+    /// Publish the current advertisement with a fresh instance name and tokens.
+    pub async fn republish(&self) {
+        let advert = {
+            let mut s = self.state.lock().await;
+            let a = Core::build_advert(&s, self.port());
+            s.advert = a.clone();
+            s.advert_epoch = token::epoch(token::now());
+            a
+        };
+        self.discovery.lock().await.publish(advert.as_ref()).await;
+    }
+
+    async fn tick_loop(core: Arc<Core>) {
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(5));
+        loop {
+            tick.tick().await;
+            let (expired, rotate) = {
+                let mut s = core.state.lock().await;
+                let expired = s.settings.expire(now());
+                if expired {
+                    let _ = s.settings.save(&s.settings_path);
+                }
+                (expired, s.advert_epoch != token::epoch(token::now()))
+            };
+            if expired || rotate {
+                core.republish().await;
+            }
+            if expired {
+                core.notify(Notice::SettingsChanged);
+            }
+        }
+    }
+
+    // ---- discovery ----
+
+    pub async fn start_discovery(&self, caller: &str) -> bool {
+        let first = {
+            let mut s = self.state.lock().await;
+            let was = !s.discovery_refs.is_empty();
+            *s.discovery_refs.entry(caller.to_string()).or_default() += 1;
+            !was
+        };
+        if first {
+            self.discovery.lock().await.browse(true).await;
+            self.notify(Notice::DiscoveringChanged);
+        }
+        first
+    }
+
+    /// Drop one reference of `caller` (all of them with `all`).
+    pub async fn stop_discovery(&self, caller: &str, all: bool) {
+        let last = {
+            let mut s = self.state.lock().await;
+            let had = !s.discovery_refs.is_empty();
+            if let Some(n) = s.discovery_refs.get_mut(caller) {
+                *n = if all { 0 } else { n.saturating_sub(1) };
+                if *n == 0 {
+                    s.discovery_refs.remove(caller);
+                }
+            }
+            had && s.discovery_refs.is_empty()
+        };
+        if last {
+            self.discovery.lock().await.browse(false).await;
+            let removed: Vec<String> = {
+                let mut s = self.state.lock().await;
+                s.instances.clear();
+                let ids = s.devices.keys().cloned().collect();
+                s.devices.clear();
+                ids
+            };
+            if !removed.is_empty() {
+                self.notify(Notice::DevicesChanged { changed: vec![], removed });
+            }
+            self.notify(Notice::DiscoveringChanged);
+        }
+    }
+
+    pub async fn discovering(&self) -> bool {
+        !self.state.lock().await.discovery_refs.is_empty()
+    }
+
+    async fn discovery_loop(core: Arc<Core>, mut rx: mpsc::UnboundedReceiver<discovery::Event>) {
+        while let Some(ev) = rx.recv().await {
+            match ev {
+                discovery::Event::Found(rec) => {
+                    let core = core.clone();
+                    tokio::spawn(async move { core.found(rec).await });
+                }
+                discovery::Event::Lost(instance) => {
+                    let removed = {
+                        let mut s = core.state.lock().await;
+                        match s.instances.remove(&instance) {
+                            Some(id) if !s.instances.values().any(|v| *v == id) => s.devices.remove(&id).map(|_| id),
+                            _ => None,
+                        }
+                    };
+                    if let Some(id) = removed {
+                        core.notify(Notice::DevicesChanged { changed: vec![], removed: vec![id] });
+                    }
+                }
+            }
+        }
+    }
+
+    /// A record appeared: match its tokens against the keys we hold; ask an *everyone* device who it is.
+    async fn found(&self, rec: Record) {
+        let (own, matched) = {
+            let s = self.state.lock().await;
+            let own = s.advert.as_ref().map(|a| a.instance == rec.instance).unwrap_or(false);
+            let t = token::now();
+            let tokens = rec.tokens();
+            let matched = s.trust.peers().find(|p| p.trust != Trust::Blocked && p.token_keys().iter().any(|k| tokens.iter().any(|seen| token::matches(k, seen, t)))).cloned();
+            (own, matched)
+        };
+        if own {
+            return;
+        }
+        let f = rec.flags();
+        let device = if let Some(peer) = matched {
+            Device {
+                id: peer.id(),
+                name: peer.name.clone(),
+                verified: true,
+                trust: peer.trust,
+                contact: peer.contact.clone(),
+                kind: if peer.kind.is_empty() { flags::kind(f).to_string() } else { peer.kind.clone() },
+                services: services_from_flags(f),
+                radios: vec!["lan".into()],
+                last_seen: now(),
+                addrs: rec.addrs.clone(),
+                key: peer.public(),
+            }
+        } else if f & flags::EVERYONE != 0 {
+            match self.hello_probe(&rec.addrs).await {
+                Some((key, name, kind)) => {
+                    let s = self.state.lock().await;
+                    let known = s.trust.by_key(&key).cloned();
+                    if key == s.keys.public() {
+                        return;
+                    }
+                    Device {
+                        id: keys::device_id(&key),
+                        name: known.as_ref().map(|p| p.name.clone()).unwrap_or(name),
+                        verified: known.as_ref().map(|p| p.trust != Trust::Blocked).unwrap_or(false),
+                        trust: known.as_ref().map(|p| p.trust).unwrap_or(Trust::Everyone),
+                        contact: known.map(|p| p.contact).unwrap_or_default(),
+                        kind,
+                        services: services_from_flags(f),
+                        radios: vec!["lan".into()],
+                        last_seen: now(),
+                        addrs: rec.addrs.clone(),
+                        key: Some(key),
+                    }
+                }
+                None => return,
+            }
+        } else {
+            return;
+        };
+        if device.trust == Trust::Blocked {
+            return;
+        }
+        let changed = {
+            let mut s = self.state.lock().await;
+            s.instances.insert(rec.instance.clone(), device.id.clone());
+            let changed = s.devices.get(&device.id).map(|d| d.name != device.name || d.addrs != device.addrs || d.services != device.services).unwrap_or(true);
+            s.devices.insert(device.id.clone(), device.clone());
+            changed
+        };
+        if changed {
+            self.notify(Notice::DevicesChanged { changed: vec![device], removed: vec![] });
+        }
+    }
+
+    async fn hello_probe(&self, addrs: &[SocketAddr]) -> Option<([u8; 32], String, String)> {
+        for addr in addrs {
+            if let Ok((conn, key)) = net::connect(&self.endpoint, *addr, None).await {
+                let hello = self.exchange_hello(&conn).await;
+                conn.close(close::BYE.into(), b"");
+                if let Ok(Msg::Hello { name, kind, .. }) = hello {
+                    return Some((key, name, kind));
+                }
+            }
+        }
+        None
+    }
+
+    async fn own_hello(&self) -> Msg {
+        let s = self.state.lock().await;
+        let mut services = vec!["beam-out".to_string()];
+        if s.settings.receiver_enabled {
+            services.push("beam-in".into());
+        }
+        Msg::Hello { v: 1, name: s.settings.name.clone(), kind: s.kind.as_str().into(), services }
+    }
+
+    /// Dialler side of the control stream.
+    async fn exchange_hello(&self, conn: &quinn::Connection) -> Result<Msg, String> {
+        let (mut send, mut recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
+        send.write_all(&[proto::STREAM_CONTROL]).await.map_err(|e| e.to_string())?;
+        proto::send(&mut send, &self.own_hello().await).await.map_err(|e| e.to_string())?;
+        let reply = tokio::time::timeout(std::time::Duration::from_secs(5), proto::recv(&mut recv))
+            .await
+            .map_err(|_| "hello timed out".to_string())?
+            .map_err(|e| e.to_string())?;
+        match reply {
+            m @ Msg::Hello { .. } => Ok(m),
+            other => Err(format!("expected hello, got {other:?}")),
+        }
+    }
+
+    /// Open an authenticated session to a device from the table.
+    pub async fn open_session(&self, device_id: &str) -> Result<(quinn::Connection, [u8; 32], Msg), CoreError> {
+        let device = self.state.lock().await.devices.get(device_id).cloned().ok_or_else(|| CoreError::NotFound(device_id.into()))?;
+        let expect = if device.verified { device.key } else { None };
+        let mut last = String::from("no address");
+        for addr in &device.addrs {
+            match net::connect(&self.endpoint, *addr, expect).await {
+                Ok((conn, key)) => {
+                    if device.key.map(|k| k != key).unwrap_or(false) {
+                        conn.close(close::WRONG_KEY.into(), b"");
+                        return Err(CoreError::Failed("the device's key changed".into()));
+                    }
+                    let hello = self.exchange_hello(&conn).await.map_err(CoreError::Failed)?;
+                    return Ok((conn, key, hello));
+                }
+                Err(e) => last = e,
+            }
+        }
+        Err(CoreError::Unavailable(last))
+    }
+
+    // ---- incoming ----
+
+    async fn accept_loop(core: Arc<Core>) {
+        while let Some(incoming) = core.endpoint.accept().await {
+            let core = core.clone();
+            tokio::spawn(async move {
+                let Ok(conn) = incoming.await else { return };
+                core.serve(conn).await;
+            });
+        }
+    }
+
+    async fn serve(&self, conn: quinn::Connection) {
+        let Some(key) = net::peer_key(&conn) else {
+            conn.close(close::PROTOCOL.into(), b"no key");
+            return;
+        };
+        let (trust, reach) = {
+            let s = self.state.lock().await;
+            (s.trust.trust_of(&key), s.settings.reach)
+        };
+        if trust == Trust::Blocked {
+            conn.close(close::BLOCKED.into(), b"blocked");
+            return;
+        }
+        if !reach.admits(trust) {
+            conn.close(close::REACH_DENIED.into(), b"reach");
+            return;
+        }
+        let mut peer_hello: Option<Msg> = None;
+        loop {
+            let Ok((mut send, mut recv)) = conn.accept_bi().await else { return };
+            let mut kind = [0u8; 1];
+            if recv.read_exact(&mut kind).await.is_err() {
+                continue;
+            }
+            match kind[0] {
+                proto::STREAM_CONTROL => {
+                    if let Ok(m @ Msg::Hello { .. }) = proto::recv(&mut recv).await {
+                        peer_hello = Some(m);
+                        let _ = proto::send(&mut send, &self.own_hello().await).await;
+                    }
+                }
+                proto::STREAM_PAIRING => {
+                    let (name, kind) = match &peer_hello {
+                        Some(Msg::Hello { name, kind, .. }) => (name.clone(), kind.clone()),
+                        _ => (String::new(), String::new()),
+                    };
+                    self.pair_as_b(&conn, key, name, kind, send, recv).await;
+                }
+                _ => {
+                    let _ = send.reset(0u32.into());
+                }
+            }
+        }
+    }
+
+    // ---- pairing ----
+
+    /// The side that shows the code.
+    async fn pair_as_b(&self, conn: &quinn::Connection, peer_key: [u8; 32], name: String, kind: String, mut send: quinn::SendStream, mut recv: quinn::RecvStream) {
+        if !matches!(proto::recv(&mut recv).await, Ok(Msg::PairRequest {})) {
+            return;
+        }
+        let Some(exporter) = pairing::exporter(conn) else { return };
+        let code = pairing::new_code();
+        let pairing_id = format!("pair-{}", discovery::random_instance());
+        let device_id = keys::device_id(&peer_key);
+        let (own_key, contacts_token) = {
+            let s = self.state.lock().await;
+            (s.keys.public(), s.keys.contacts_token)
+        };
+        let peer = Device {
+            id: device_id.clone(),
+            name: name.clone(),
+            verified: false,
+            trust: Trust::Everyone,
+            contact: String::new(),
+            kind: kind.clone(),
+            services: vec![],
+            radios: vec!["lan".into()],
+            last_seen: now(),
+            addrs: vec![conn.remote_address()],
+            key: Some(peer_key),
+        };
+        self.notify(Notice::PairingCodeShown { pairing_id: pairing_id.clone(), peer, code: code.clone() });
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(pairing::TIMEOUT_SECONDS);
+        let mut outcome = "failed".to_string();
+        for attempt in 1..=pairing::MAX_ATTEMPTS {
+            let (side, msg_b) = pairing::start_b(&code, &peer_key, &own_key);
+            if proto::send(&mut send, &Msg::PakeB { msg: msg_b, attempt }).await.is_err() {
+                outcome = "cancelled".into();
+                break;
+            }
+            let reply = match tokio::time::timeout_at(deadline, proto::recv(&mut recv)).await {
+                Err(_) => {
+                    outcome = "timeout".into();
+                    break;
+                }
+                Ok(Err(_)) => {
+                    outcome = "cancelled".into();
+                    break;
+                }
+                Ok(Ok(m)) => m,
+            };
+            let Msg::PakeA { msg, confirm, token_key } = reply else { break };
+            let ok = side.finish(&msg).map(|k| (pairing::confirm_ok(&pairing::confirm(&k, &exporter, "a"), &confirm), k));
+            match ok {
+                Some((true, k)) => {
+                    let _ = proto::send(&mut send, &Msg::ConfirmB { confirm: pairing::confirm(&k, &exporter, "b"), token_key: contacts_token.to_vec() }).await;
+                    let _ = send.finish();
+                    let mut s = self.state.lock().await;
+                    s.pending_trust.insert(device_id.clone(), PendingTrust { key: peer_key, name: name.clone(), kind: kind.clone(), token_key: token_key.try_into().ok() });
+                    outcome = "paired".into();
+                    break;
+                }
+                _ => {
+                    outcome = "wrong-code".into();
+                    let _ = proto::send(&mut send, &Msg::PairResult { outcome: "wrong-code".into() }).await;
+                }
+            }
+        }
+        if outcome != "paired" && outcome != "wrong-code" {
+            let _ = proto::send(&mut send, &Msg::PairResult { outcome: outcome.clone() }).await;
+        }
+        self.notify(Notice::PairingFinished { pairing_id, outcome, device_id });
+    }
+
+    /// The side that types the code: connect and wait for the peer's first SPAKE2 message.
+    pub async fn start_pairing(&self, device_id: &str) -> Result<String, CoreError> {
+        let (conn, peer_key, hello) = self.open_session(device_id).await?;
+        let (mut send, mut recv) = conn.open_bi().await.map_err(|e| CoreError::Failed(e.to_string()))?;
+        send.write_all(&[proto::STREAM_PAIRING]).await.map_err(|e| CoreError::Failed(e.to_string()))?;
+        proto::send(&mut send, &Msg::PairRequest {}).await.map_err(|e| CoreError::Failed(e.to_string()))?;
+        let msg_b = match tokio::time::timeout(std::time::Duration::from_secs(10), proto::recv(&mut recv)).await {
+            Ok(Ok(Msg::PakeB { msg, .. })) => msg,
+            _ => return Err(CoreError::Failed("the device did not start pairing".into())),
+        };
+        let (peer_name, peer_kind) = match hello {
+            Msg::Hello { name, kind, .. } => (name, kind),
+            _ => (String::new(), String::new()),
+        };
+        let pairing_id = format!("pair-{}", discovery::random_instance());
+        let mut s = self.state.lock().await;
+        if s.pairings.values().any(|p| p.device_id == device_id) {
+            return Err(CoreError::Busy("a pairing with that device is running".into()));
+        }
+        s.pairings.insert(pairing_id.clone(), PairingA { device_id: device_id.into(), conn, send, recv, msg_b, peer_key, peer_name, peer_kind });
+        Ok(pairing_id)
+    }
+
+    pub async fn submit_code(self: &Arc<Self>, pairing_id: &str, code: &str) -> Result<(), CoreError> {
+        if !pairing::valid_code(code) {
+            return Err(CoreError::InvalidArgs("the code is six digits".into()));
+        }
+        let mut p = self.state.lock().await.pairings.remove(pairing_id).ok_or_else(|| CoreError::NotFound(pairing_id.into()))?;
+        let core = self.clone();
+        let code = code.to_string();
+        let pairing_id = pairing_id.to_string();
+        tokio::spawn(async move {
+            let (own_key, contacts_token) = {
+                let s = core.state.lock().await;
+                (s.keys.public(), s.keys.contacts_token)
+            };
+            let Some(exporter) = pairing::exporter(&p.conn) else { return };
+            let (side, msg_a) = pairing::start_a(&code, &own_key, &p.peer_key);
+            let key = side.finish(&p.msg_b);
+            let confirm = key.as_ref().map(|k| pairing::confirm(k, &exporter, "a")).unwrap_or_else(|| vec![0; 32]);
+            let mut outcome = "failed".to_string();
+            if proto::send(&mut p.send, &Msg::PakeA { msg: msg_a, confirm, token_key: contacts_token.to_vec() }).await.is_ok() {
+                match tokio::time::timeout(std::time::Duration::from_secs(10), proto::recv(&mut p.recv)).await {
+                    Ok(Ok(Msg::ConfirmB { confirm, token_key })) => {
+                        if key.map(|k| pairing::confirm_ok(&pairing::confirm(&k, &exporter, "b"), &confirm)).unwrap_or(false) {
+                            outcome = "paired".into();
+                            core.state.lock().await.pending_trust.insert(
+                                p.device_id.clone(),
+                                PendingTrust { key: p.peer_key, name: p.peer_name.clone(), kind: p.peer_kind.clone(), token_key: token_key.try_into().ok() },
+                            );
+                        }
+                    }
+                    Ok(Ok(Msg::PairResult { outcome: o })) if o == "wrong-code" => {
+                        // The peer allows another attempt with a fresh SPAKE2 message.
+                        if let Ok(Ok(Msg::PakeB { msg, .. })) = tokio::time::timeout(std::time::Duration::from_secs(5), proto::recv(&mut p.recv)).await {
+                            p.msg_b = msg;
+                            core.state.lock().await.pairings.insert(pairing_id.clone(), p);
+                            core.notify(Notice::PairingFinished { pairing_id, outcome: "wrong-code".into(), device_id: String::new() });
+                            return;
+                        }
+                        outcome = "wrong-code".into();
+                    }
+                    Ok(Ok(Msg::PairResult { outcome: o })) => outcome = o,
+                    _ => {}
+                }
+            }
+            p.conn.close(close::BYE.into(), b"");
+            core.notify(Notice::PairingFinished { pairing_id, outcome, device_id: p.device_id });
+        });
+        Ok(())
+    }
+
+    pub async fn cancel_pairing(&self, pairing_id: &str) -> Result<(), CoreError> {
+        let p = self.state.lock().await.pairings.remove(pairing_id).ok_or_else(|| CoreError::NotFound(pairing_id.into()))?;
+        p.conn.close(close::BYE.into(), b"cancelled");
+        self.notify(Notice::PairingFinished { pairing_id: pairing_id.into(), outcome: "cancelled".into(), device_id: p.device_id });
+        Ok(())
+    }
+
+    // ---- trust ----
+
+    /// Save a paired device (or change a saved one) as "device" (known) or "contact".
+    pub async fn trust(&self, device_id: &str, as_: &str, contact: &str) -> Result<(), CoreError> {
+        let level = match as_ {
+            "device" => Trust::Known,
+            "contact" => Trust::Contact,
+            _ => return Err(CoreError::InvalidArgs(format!("unknown trust {as_:?}"))),
+        };
+        let changed = {
+            let mut s = self.state.lock().await;
+            let peer = if let Some(p) = s.pending_trust.remove(device_id) {
+                Peer {
+                    key: store::b64(&p.key),
+                    name: p.name,
+                    trust: level,
+                    contact: contact.into(),
+                    kind: p.kind,
+                    token_keys: p.token_key.map(|k| vec![store::b64(&k)]).unwrap_or_default(),
+                    source: "saved".into(),
+                }
+            } else if let Some(existing) = s.trust.get(device_id).cloned() {
+                if existing.trust == Trust::Mine {
+                    return Err(CoreError::InvalidArgs("my devices come from the account".into()));
+                }
+                Peer { trust: level, contact: contact.into(), ..existing }
+            } else {
+                return Err(CoreError::NotFound("pair with the device first".into()));
+            };
+            s.trust.put(peer.clone()).map_err(|e| CoreError::Failed(e.to_string()))?;
+            match s.devices.get_mut(device_id) {
+                Some(d) => {
+                    d.verified = true;
+                    d.trust = level;
+                    d.contact = contact.into();
+                    d.name = peer.name.clone();
+                    Some(d.clone())
+                }
+                None => None,
+            }
+        };
+        if let Some(d) = changed {
+            self.notify(Notice::DevicesChanged { changed: vec![d], removed: vec![] });
+        }
+        Ok(())
+    }
+
+    pub async fn forget(&self, device_id: &str) -> Result<(), CoreError> {
+        let removed = {
+            let mut s = self.state.lock().await;
+            if s.trust.get(device_id).map(|p| p.trust == Trust::Mine).unwrap_or(false) {
+                return Err(CoreError::InvalidArgs("my devices come from the account".into()));
+            }
+            s.pending_trust.remove(device_id);
+            s.trust.remove(device_id).map_err(|e| CoreError::Failed(e.to_string()))?
+        };
+        if !removed {
+            return Err(CoreError::NotFound(device_id.into()));
+        }
+        Ok(())
+    }
+
+    pub async fn block(&self, device_id: &str, blocked: bool) -> Result<(), CoreError> {
+        let removed = {
+            let mut s = self.state.lock().await;
+            if blocked {
+                let known = s.trust.get(device_id).cloned();
+                let key = known.as_ref().and_then(|p| p.public()).or_else(|| s.devices.get(device_id).and_then(|d| d.key)).ok_or_else(|| CoreError::NotFound(device_id.into()))?;
+                let name = known.as_ref().map(|p| p.name.clone()).or_else(|| s.devices.get(device_id).map(|d| d.name.clone())).unwrap_or_default();
+                let peer = Peer { key: store::b64(&key), name, trust: Trust::Blocked, contact: String::new(), kind: String::new(), token_keys: vec![], source: "saved".into() };
+                s.trust.put(peer).map_err(|e| CoreError::Failed(e.to_string()))?;
+                s.devices.remove(device_id).map(|_| device_id.to_string())
+            } else {
+                if s.trust.get(device_id).map(|p| p.trust == Trust::Blocked).unwrap_or(false) {
+                    s.trust.remove(device_id).map_err(|e| CoreError::Failed(e.to_string()))?;
+                }
+                None
+            }
+        };
+        if let Some(id) = removed {
+            self.notify(Notice::DevicesChanged { changed: vec![], removed: vec![id] });
+        }
+        Ok(())
+    }
+}

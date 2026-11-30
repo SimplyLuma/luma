@@ -1,0 +1,2 @@
+# Nearby runs with the session so this device's own devices and contacts can reach it, within its reach setting.
+enable luma-nearbyd.service
