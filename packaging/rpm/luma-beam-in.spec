@@ -3,7 +3,7 @@
 
 Name:           luma-beam-in
 Version:        0.1.0
-Release:        1.luma.2%{?dist}
+Release:        1.luma.3%{?dist}
 Summary:        Beam cast-in bridges: receive from other ecosystems
 
 # Luma-original runtime (ADR-060 section 3, In). The bridges run third-party
@@ -147,7 +147,7 @@ done
 %{_userunitdir}/luma-beam-in.target.wants/luma-beam-in@jellyfin.service
 
 %changelog
-* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.3
 - Jellyfin cast target bridge (Quick Connect sign-in, mpv).
 
 * Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.2
