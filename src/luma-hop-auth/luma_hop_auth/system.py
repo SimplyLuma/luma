@@ -80,13 +80,35 @@ def unlock(uid: int, timeout: float = 5.0) -> bool:
     return False
 
 
-def lock(uid: int) -> bool:
+def lock(uid: int, timeout: float = 20.0) -> str:
+    """Lock the owner's session: "locked" once GNOME Shell's shield sets LockedHint.
+
+    logind's Lock is only a signal, and a shell that is still starting misses it, so it is sent
+    again until LockedHint is set. A session that is still open after ``timeout`` is ended:
+    the screen is never left open after Hop (S-3). Returns "locked", "signed-out" or "".
+    """
     bus = _bus()
     found = owner_session(uid, bus)
     if found is None:
-        return False
-    _call(bus, LOGIN1, found[0], "org.freedesktop.login1.Session", "Lock")
-    return True
+        return ""
+    path = found[0]
+    deadline = time.monotonic() + timeout
+    resend = 0.0
+    try:
+        while time.monotonic() < deadline:
+            if time.monotonic() >= resend:
+                _call(bus, LOGIN1, path, "org.freedesktop.login1.Session", "Lock")
+                resend = time.monotonic() + 2.0
+            if _props(bus, path).get("LockedHint"):
+                return "locked"
+            time.sleep(0.1)
+    except GLib.Error:
+        pass
+    try:
+        _call(bus, LOGIN1, path, "org.freedesktop.login1.Session", "Terminate")
+    except GLib.Error:
+        pass
+    return "signed-out" if owner_session(uid, bus) is None else ""
 
 
 def gdm_sign_in(username: str, password: memoryview, timeout: float = 60.0) -> str | None:

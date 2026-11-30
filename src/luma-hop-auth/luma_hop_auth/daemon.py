@@ -222,13 +222,13 @@ class Daemon:
         if entry is None:
             return format_reply(result="error", detail="unknown connection")
         owner = self.owner() or (self.config.get("owner"), self.config.get("owner_uid"))
-        relocked = False
+        relocked = ""
         if entry["action"] in ("unlocked", "signed-in") and isinstance(owner[1], int):
-            relocked = self.target.lock(owner[1])   # S-3
+            relocked = self.target.lock(owner[1])   # S-3: "locked", or "signed-out" if it would not lock
         self.audit.write("session-end", connection=connection, device=entry["device"], name=entry["name"],
-                         route=entry["route"], result="locked" if relocked else "", detail=f"by {by}")
+                         route=entry["route"], result=relocked, detail=f"by {by}")
         self._emit_properties()
-        return format_reply(result="ok", locked=int(relocked))
+        return format_reply(result="ok", locked=int(bool(relocked)))
 
     def host_audit(self, header: dict[str, str]) -> bytes:
         event = header.get("event", "")

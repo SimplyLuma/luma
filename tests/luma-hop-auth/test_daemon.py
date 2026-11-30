@@ -12,7 +12,7 @@ CANARY = "canary-Pa55-hop"
 
 class FakeTarget:
     def __init__(self, state):
-        self.state, self.calls = state, []
+        self.state, self.calls, self.lock_result = state, [], "locked"
 
     def target_state(self, uid):
         return self.state
@@ -24,7 +24,7 @@ class FakeTarget:
 
     def lock(self, uid):
         self.calls.append("lock")
-        return True
+        return self.lock_result
 
     def gdm_sign_in(self, user, secret):
         self.calls.append(("sign-in", user, bytes(secret)))
@@ -74,6 +74,15 @@ class DaemonTest(unittest.TestCase):
         header, secret = daemon.parse_request(request("end", connection="c1"))
         self.assertIn(b"locked=1", d.handle(header, secret))
         self.assertEqual(self.target.calls, ["unlock", "lock"])
+
+    def test_session_that_will_not_lock_is_ended(self):
+        d = self.make("locked")
+        self.verify(d, CANARY)
+        self.target.lock_result = "signed-out"
+        header, secret = daemon.parse_request(request("end", connection="c1"))
+        self.assertIn(b"locked=1", d.handle(header, secret))
+        audit = [json.loads(line) for line in open(os.path.join(self.tmp.name, "log", "audit.jsonl"))]
+        self.assertEqual(audit[-1]["result"], "signed-out")
 
     def test_signed_out_target_signs_in_through_gdm(self):
         d = self.make("signed-out")
