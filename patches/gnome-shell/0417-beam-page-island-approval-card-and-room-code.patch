@@ -9,7 +9,7 @@ Subject: [PATCH] Beam: the Beam page, island, approval card and room code
  .../luma-beam-shield-alert-symbolic.svg       |   6 +
  data/theme/luma-beam.css                      | 219 ++++
  js/js-resources.gresource.xml                 |   3 +
- js/ui/lumaBeamApproval.js                     | 471 +++++++++
+ js/ui/lumaBeamApproval.js                     | 473 +++++++++
  js/ui/lumaBeamClient.js                       | 605 +++++++++++
  js/ui/lumaBeamPanel.js                        | 959 ++++++++++++++++++
  js/ui/lumaCast.js                             |   4 +-
@@ -18,7 +18,7 @@ Subject: [PATCH] Beam: the Beam page, island, approval card and room code
  js/ui/shelf.js                                |  33 +-
  js/ui/shelfArrangement.js                     |   5 +-
  js/ui/status/cast.js                          |  13 +-
- 14 files changed, 2324 insertions(+), 13 deletions(-)
+ 14 files changed, 2326 insertions(+), 13 deletions(-)
  create mode 100644 data/icons/hicolor/scalable/status/luma-beam-cast-symbolic.svg
  create mode 100644 data/icons/hicolor/scalable/status/luma-beam-shield-alert-symbolic.svg
  create mode 100644 data/theme/luma-beam.css
@@ -304,10 +304,10 @@ index 9b9cc82..92afaaa 100644
      <file>ui/lumaCastSheet.js</file>
 diff --git a/js/ui/lumaBeamApproval.js b/js/ui/lumaBeamApproval.js
 new file mode 100644
-index 0000000..6089006
+index 0000000..be994d1
 --- /dev/null
 +++ b/js/ui/lumaBeamApproval.js
-@@ -0,0 +1,471 @@
+@@ -0,0 +1,473 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +//
 +// Beam (ADR-060 §4, §6, design-center mockups/beam): the receiver's side and
@@ -546,7 +546,9 @@ index 0000000..6089006
 +    const box = new St.BoxLayout({
 +        style_class: 'luma-bm-tv-pill', y_align: Clutter.ActorAlign.CENTER,
 +        accessible_role: Atk.Role.STATUSBAR, accessible_name: text,
-+        style: `height: ${px(74)}; padding: 0 ${px(9)} 0 ${px(26)}; spacing: ${px(16)};
++        // St draws a border outside the content box; the spec's rim is an inset shadow,
++        // so heights and paddings give up the 1.5 px rim to keep the 74 px outer box.
++        style: `height: ${px(74 - 3)}; padding: 0 ${px(9 - 1.5)} 0 ${px(26 - 1.5)}; spacing: ${px(16)};
 +            border-radius: ${px(25)}; background-color: ${m('bar')};
 +            border: ${px(1.5)} solid ${m('bar_rim')};`,
 +    });
@@ -557,7 +559,7 @@ index 0000000..6089006
 +        style: `${tv._font(24, 600)} color: ${m('ink')};`}));
 +    const button = new St.Button({style_class: 'luma-bm-tv-stop', label: _('Stop'), can_focus: true,
 +        y_align: Clutter.ActorAlign.CENTER, accessible_name: _('Stop')});
-+    button.style = `height: ${px(56)}; padding: 0 ${px(26)}; border-radius: ${px(16)};
++    button.style = `height: ${px(56 - 3)}; padding: 0 ${px(26 - 1.5)}; border-radius: ${px(16)};
 +        ${tv._font(24, 650)} color: ${m('ink')}; background-color: ${m('chip')};
 +        border: ${px(1.5)} solid ${m('chip_rim')};`;
 +    button.connect('key-focus-in', () => {
