@@ -1,0 +1,27 @@
+{
+  "user": "Nick",
+  "route": "local",
+  "rtt_ms": 3,
+  "desktop": {
+    "me": "Dell XPS 14", "device": "Surface Pro 11", "icon": "tablet",
+    "screens": [
+      { "name": "Built-in display", "size": "2880 × 1920", "img": "surface-filer.jpg", "w": 1440, "h": 960 },
+      { "name": "External display", "size": "1920 × 1080", "img": "display2.jpg", "w": 1920, "h": 1080 }
+    ]
+  },
+  "tablet": {
+    "me": "Surface Pro 11", "device": "Dell XPS 14", "icon": "laptop",
+    "screens": [ { "name": "Built-in display", "img": "dell-desk.jpg", "w": 1600, "h": 1000 } ]
+  },
+  "phone": {
+    "me": "Pixel 9 Pro Fold", "device": "Dell XPS 14", "icon": "laptop",
+    "screens": [ { "name": "Built-in display", "img": "dell-desk.jpg", "w": 1600, "h": 1000 } ]
+  },
+  "tv": {
+    "me": "Living room TV", "device": "Surface Pro 11", "icon": "tablet",
+    "screens": [
+      { "name": "Built-in display", "size": "2880 × 1920", "img": "surface-filer.jpg", "w": 1440, "h": 960 },
+      { "name": "External display", "size": "1920 × 1080", "img": "display2.jpg", "w": 1920, "h": 1080 }
+    ]
+  }
+}

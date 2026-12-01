@@ -185,11 +185,14 @@ function gtkModel(G) {
   const decor = ws.filter(w => vis(w) && !w.text && /indicator/.test((w.classes || []).join(' ')));
   // Containers that draw nothing of their own (a scroller, an overlay, a stack, a picture) never take the paint of
   // an ancestor with the same box: the island's fill, radius and shadow stay the island's.
-  const PASSIVE = new Set(['scrolledwindow', 'viewport', 'overlay', 'stack', 'picture', 'revealer']);
+  const PASSIVE = new Set(['scrolledwindow', 'viewport', 'overlay', 'stack', 'picture', 'revealer', 'aspectframe']);
   const ancestorAt = (w, b) => { for (let a = byId.get(w.parent), n = 0; a && n < 6; a = byId.get(a.parent), n++) if (near(B(a.box), b, 1.5)) return true; return false; };
+  // When the capture names each op's widget ("by", GTK_DEBUG=snapshot), a passive container that does paint
+  // its own box (Hop's view: black under the remote) keeps that paint, and only its own.
   const paintOf = w => { const b = B(w.box); if (!decor.includes(w) && decor.some(d => d !== w && near(B(d.box), b, 1.5))) return {};
-    if (PASSIVE.has(w.css) && ancestorAt(w, b)) return {};
-    let own = paintOps.filter(o => near(B(o.box), b, 1.5));
+    const passive = PASSIVE.has(w.css) && ancestorAt(w, b);
+    if (passive && !paintOps.some(o => o.by === w.id && near(B(o.box), b, 1.5))) return {};
+    let own = paintOps.filter(o => near(B(o.box), b, 1.5) && (!passive || o.by === w.id));
     // An edge (a border, an inset ring) at a box an ancestor exactly fills is the ancestor's: a square row
     // filling its 16-round card does not wear the card's ring (Settings' single-row .cfcard). A fill there
     // still stands for the child too (a button filling its painted well).
@@ -209,7 +212,10 @@ function gtkModel(G) {
     // An opaque fill painted over a gradient at the same box (an island on its window) is the surface seen.
     const top = own.filter(o => o.k === 'fill' && !o.inset && o.color[3] >= 0.99 && (o.op ?? 1) >= 0.99).pop();
     if (top && p.gradient && own.indexOf(top) > own.indexOf(p.gradient)) { delete p.gradient; p.fill = top; }
-    const rc = G.ops.find(o => o.k === 'rclip' && near(B(o.box), b, 1.5)); p.radius = (p.fill && p.fill.radius) || (p.gradient && p.gradient.radius) || (p.border && p.border.radius) || (p.ring && p.ring.radius) || (rc && rc.radius) || null; return p; };
+    const rc = G.ops.find(o => o.k === 'rclip' && near(B(o.box), b, 1.5)); p.radius = (p.fill && p.fill.radius) || (p.gradient && p.gradient.radius) || (p.border && p.border.radius) || (p.ring && p.ring.radius) || (rc && rc.radius) || null;
+    // A passive container's own fill is cut by an ancestor's rounded clip (the island's), not rounded itself: only its own clip counts.
+    if (passive) { const own = G.ops.find(o => o.k === 'rclip' && o.by === w.id && near(B(o.box), b, 1.5)); p.radius = own ? own.radius : null; }
+    return p; };
   const liveOps = G.ops.filter(o => !o.hidden && (o.op ?? 1) > 0.02 && o.k !== 'rclip');
   const shows = c => c.paint.fill || c.paint.gradient || c.paint.border || c.paint.ring || c.paint.rule || c.paint.shadows ? (c.paint.fill || c.paint.gradient || c.paint.border || c.paint.ring || c.paint.rule || c.paint.shadows[0]).op > 0.02 : liveOps.some(o => inside(B(o.box), B(c.w.box)));
   // GtkText inside an entry is the entry's own text area, not a control of its own (its selection is paint).

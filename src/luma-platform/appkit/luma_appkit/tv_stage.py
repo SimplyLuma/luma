@@ -176,6 +176,19 @@ def _sheet(opaque: bool) -> str:
 .tv-ab-item.tv-key {{ color: {m('key_ink')}; }}
 .tv-ab-divider {{ min-width: {ab['divider_width']}tv; min-height: {ab['divider_height']}tv; margin: 0 {ab['divider_margin']}tv;
   background-color: {m('divider')}; opacity: 0.4; }}
+.tv-ab-item.on {{ background-color: {m('chip')}; color: {m('ink')};
+  box-shadow: inset 0 1.5tv 0 {m('chip_glint')}, 0 0 0 1.5tv {m('chip_rim')}, 0 2tv 5tv {m('chip_drop')}; }}
+.tv-ab-item.on.tv-key {{ color: {m('key_ink')}; }}
+/* a full-screen activity's bar (TvActionBar(transport=True), the mockups' .tv-ab.transport): near opaque, as there is no
+   live blur over a moving picture; a heading row over the items, grown rows under them */
+.tv-ab.transport {{ min-height: 0; min-width: 960tv; border-spacing: 0; background-color: rgba(34, 36, 40, {1 if opaque else 0.95}); }}
+.tv-ab-row {{ border-spacing: {ab['gap']}tv; }}
+.tv-ab-row.top {{ min-height: 76tv; padding: 0 18tv 10tv; margin-bottom: 10tv; border-spacing: 20tv;
+  border-bottom: 1.5tv solid rgba(255, 255, 255, 0.1); }}
+.tv-ab-row.top image {{ -gtk-icon-size: 30tv; color: {m('ink_2')}; }}
+.tv-ab-title {{ font-size: 26tv; font-weight: 700; color: {m('ink')}; }}
+.tv-ab-time {{ font-size: 22tv; font-weight: 650; color: {m('ink_2')}; font-feature-settings: "tnum"; }}
+.tv-ab-note {{ font-size: 22tv; font-weight: 600; color: {m('ink_3')}; }}
 """
 
 

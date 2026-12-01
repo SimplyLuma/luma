@@ -12,6 +12,8 @@ gboolean luma_tv_frame_is_active(GtkWindow *window);
 /* The page laid out again (luma-island.c): what it drew is fitted to the TV page on the next idle. */
 void luma_tv_frame_page_changed(GtkWindow *window);
 void luma_tv_room_load(GtkWidget *room);
+/* A TV sheet (@materials@, NNtv lengths) as CSS for @unit; @opaque turns the surfaces opaque. */
+char *luma_tv_sheet_css(const char *sheet, double unit, gboolean opaque);
 /* Tests: the remote key @keyval as the frame takes it; TRUE when the frame handled it. */
 gboolean luma_tv_frame_key(GtkWindow *window, guint keyval);
 /* A press without its release: pressed again, it is the key repeating (tests). */

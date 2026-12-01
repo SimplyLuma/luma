@@ -315,6 +315,20 @@ class ToolkitAdmission(unittest.TestCase):
         self.assertEqual(pr.toolkit_differences(repo.root, source, {}), ([], []))
 
 
+class PinOwners(unittest.TestCase):
+    def test_a_prefix_package_moves_without_taking_the_longer_names_pin(self):
+        found = {n: pr.Package(n, f'packaging/rpm/{n}.spec', False, [], binaries={n}, version='0.1.0')
+                 for n in ('luma-hop', 'luma-hop-viewer')}
+        text = ('LUMA_HOP_NEVRA=luma-hop-0.1.0-1.luma.4.fc44.x86_64\n'
+                'LUMA_HOP_VIEWER_NEVRA=luma-hop-viewer-0.1.0-1.luma.4.fc44.x86_64\n')
+        out = pr.rewrite_pins(text, {'luma-hop': '1.luma.5%{?dist}'}, found,
+                              {'luma-hop': '1.luma.4', 'luma-hop-viewer': '1.luma.4'})
+        self.assertEqual(out, text.replace('luma-hop-0.1.0-1.luma.4', 'luma-hop-0.1.0-1.luma.5'))
+        both = pr.rewrite_pins(text, {'luma-hop': '1.luma.5%{?dist}', 'luma-hop-viewer': '1.luma.5%{?dist}'}, found,
+                               {'luma-hop': '1.luma.4', 'luma-hop-viewer': '1.luma.4'})
+        self.assertEqual(both, text.replace('1.luma.4', '1.luma.5'))
+
+
 class Range(unittest.TestCase):
     def setUp(self):
         self.repo = Repo()

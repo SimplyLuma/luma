@@ -107,6 +107,33 @@ static void test_show(void) {
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+/* A toast over a picture: on the top line, or in the middle; back at the foot on request. */
+static void test_place(void) {
+  GtkWidget *button = gtk_button_new_with_label("Picture");
+  gtk_widget_set_vexpand(button, TRUE);
+  GtkWidget *window = window_with(button, 1000);
+  LumaToast *toast = luma_toast_show(button, "3 files ready", "done");
+  g_assert_nonnull(toast);
+  GtkWidget *host = GTK_WIDGET(luma_layer_host_for_widget(button));
+  luma_toast_set_place(toast, LUMA_TOAST_PLACE_TOP, 16);
+  spin();
+  graphene_rect_t r;
+  g_assert_true(gtk_widget_compute_bounds(GTK_WIDGET(toast), host, &r));
+  g_assert_cmpfloat_with_epsilon(r.origin.y, 16, 0.5);
+  g_assert_cmpfloat_with_epsilon(r.origin.x + r.size.width / 2, gtk_widget_get_width(host) / 2.0, 1);
+  luma_toast_set_place(toast, LUMA_TOAST_PLACE_CENTER, 0);
+  spin();
+  g_assert_true(gtk_widget_compute_bounds(GTK_WIDGET(toast), host, &r));
+  g_assert_cmpfloat_with_epsilon(r.origin.y + r.size.height / 2, gtk_widget_get_height(host) / 2.0, 1);
+  luma_toast_set_place(toast, LUMA_TOAST_PLACE_BOTTOM, 0);
+  g_assert_cmpint(gtk_widget_get_valign(GTK_WIDGET(toast)), ==, GTK_ALIGN_END);
+  g_assert_cmpint(gtk_widget_get_margin_top(GTK_WIDGET(toast)), ==, 0);
+  g_assert_cmpint(gtk_widget_get_margin_bottom(GTK_WIDGET(toast)), ==, 18);
+  luma_toast_dismiss(toast);
+  spin();
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 static void test_expire(void) {
   GtkWidget *button = gtk_button_new_with_label("Save");
   GtkWidget *window = window_with(button, 1000);
@@ -117,6 +144,23 @@ static void test_expire(void) {
   g_assert_null(gtk_widget_get_parent(GTK_WIDGET(toast)));
   g_object_unref(toast);
   g_assert_nonnull(host);
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
+/* held: a still keeps its toast past the timeout, until dismissed or replaced */
+static void test_hold(void) {
+  GtkWidget *button = gtk_button_new_with_label("Save");
+  GtkWidget *window = window_with(button, 1000);
+  LumaToast *toast = luma_toast_show(button, "Saved", "saved");
+  g_object_ref(toast);
+  luma_toast_hold(toast);
+  spin_ms(2400 + 500);
+  g_assert_nonnull(gtk_widget_get_parent(GTK_WIDGET(toast)));
+  g_assert_true(gtk_widget_get_mapped(GTK_WIDGET(toast)));
+  luma_toast_dismiss(toast);
+  spin_ms(500);
+  g_assert_null(gtk_widget_get_parent(GTK_WIDGET(toast)));
+  g_object_unref(toast);
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
@@ -142,7 +186,9 @@ int main(int argc, char **argv) {
   g_test_add_func("/lumaui/toast/kinds", test_kinds);
   g_test_add_func("/lumaui/toast/card", test_card);
   g_test_add_func("/lumaui/toast/show", test_show);
+  g_test_add_func("/lumaui/toast/place", test_place);
   g_test_add_func("/lumaui/toast/expire", test_expire);
+  g_test_add_func("/lumaui/toast/hold", test_hold);
   g_test_add_func("/lumaui/toast/phone", test_phone);
   return g_test_run();
 }

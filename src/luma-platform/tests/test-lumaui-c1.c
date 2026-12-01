@@ -465,6 +465,183 @@ static void test_identity_icon_22(void) {
   g_object_unref(app);
 }
 
+
+static int count_named_c1(GtkWidget *root, const char *name) {
+  int n = g_strcmp0(gtk_widget_get_name(root), name) == 0;
+  for (GtkWidget *child = gtk_widget_get_first_child(root); child != NULL; child = gtk_widget_get_next_sibling(child))
+    n += count_named_c1(child, name);
+  return n;
+}
+
+static GtkWidget *named_c1(GtkWidget *root, const char *name) {
+  if (g_strcmp0(gtk_widget_get_name(root), name) == 0)
+    return root;
+  for (GtkWidget *child = gtk_widget_get_first_child(root); child != NULL; child = gtk_widget_get_next_sibling(child)) {
+    GtkWidget *found = named_c1(child, name);
+    if (found != NULL)
+      return found;
+  }
+  return NULL;
+}
+
+static gboolean any_focusable(GtkWidget *root) {
+  if (gtk_widget_get_focusable(root))
+    return TRUE;
+  for (GtkWidget *child = gtk_widget_get_first_child(root); child != NULL; child = gtk_widget_get_next_sibling(child))
+    if (any_focusable(child))
+      return TRUE;
+  return FALSE;
+}
+
+/* A window about one subject from elsewhere (Hop: another device's screen): the subject's glyph and name in the
+ * identity's place, the application's name as meta, the window title "<name> — <application>"; NULL restores. */
+/* Immersive full screen: while full screen the island is the screen (no title row, gutter, corner, shadow); leaving
+ * full screen brings the frame back. Needs a window manager that grants full screen (mutter --headless); skips on a
+ * bare X server. */
+static gboolean wait_fullscreen(GtkWindow *window, gboolean want) {
+  for (int i = 0; i < 20 && gtk_window_is_fullscreen(window) != want; i++) pump(); /* 5 s */
+  pump(); /* the new size laid out */
+  return gtk_window_is_fullscreen(window) == want;
+}
+
+static void test_immersive_fullscreen(void) {
+  GtkApplication *app = gtk_application_new("org.projectluma.C1Immersive", G_APPLICATION_NON_UNIQUE);
+  g_assert_true(g_application_register(G_APPLICATION(app), NULL, NULL));
+  GtkWidget *window = luma_application_window_new(app, NULL);
+  GtkWidget *island = luma_island_new(GTK_ORIENTATION_VERTICAL);
+  gtk_widget_set_vexpand(island, TRUE);
+  luma_application_window_set_frame(LUMA_APPLICATION_WINDOW(window), NULL, island);
+  gtk_window_set_default_size(GTK_WINDOW(window), 1032, 700);
+  luma_application_window_set_immersive_fullscreen(LUMA_APPLICATION_WINDOW(window), TRUE);
+  g_assert_true(luma_application_window_get_immersive_fullscreen(LUMA_APPLICATION_WINDOW(window)));
+  gtk_window_present(GTK_WINDOW(window));
+  pump();
+  GtkWidget *bar = luma_application_window_get_title_bar(LUMA_APPLICATION_WINDOW(window));
+  /* windowed: the frame stays */
+  g_assert_false(gtk_widget_has_css_class(window, "lumaui-immersive"));
+  g_assert_true(gtk_widget_get_visible(bar));
+  gtk_window_fullscreen(GTK_WINDOW(window));
+  if (!wait_fullscreen(GTK_WINDOW(window), TRUE)) {
+    gtk_window_destroy(GTK_WINDOW(window));
+    g_object_unref(app);
+    g_test_skip("no window manager granted full screen");
+    return;
+  }
+  g_assert_true(gtk_widget_has_css_class(window, "lumaui-immersive"));
+  g_assert_false(gtk_widget_get_visible(bar));
+  /* the island fills the window: no gutter */
+  graphene_rect_t r;
+  g_assert_true(gtk_widget_compute_bounds(island, window, &r));
+  g_assert_cmpfloat(r.origin.x, ==, 0);
+  g_assert_cmpfloat(r.origin.y, ==, 0);
+  g_assert_cmpint(gtk_widget_get_width(island), ==, gtk_widget_get_width(window));
+  g_assert_cmpint(gtk_widget_get_height(island), ==, gtk_widget_get_height(window));
+  /* leaving full screen brings the title row (the close control) and the gutter back */
+  gtk_window_unfullscreen(GTK_WINDOW(window));
+  g_assert_true(wait_fullscreen(GTK_WINDOW(window), FALSE));
+  g_assert_false(gtk_widget_has_css_class(window, "lumaui-immersive"));
+  g_assert_true(gtk_widget_get_visible(bar));
+  g_assert_true(gtk_widget_compute_bounds(island, window, &r));
+  g_assert_cmpfloat(r.origin.x, >, 0);
+  /* off: full screen keeps the frame */
+  luma_application_window_set_immersive_fullscreen(LUMA_APPLICATION_WINDOW(window), FALSE);
+  gtk_window_fullscreen(GTK_WINDOW(window));
+  g_assert_true(wait_fullscreen(GTK_WINDOW(window), TRUE));
+  g_assert_false(gtk_widget_has_css_class(window, "lumaui-immersive"));
+  g_assert_true(gtk_widget_get_visible(bar));
+  gtk_window_destroy(GTK_WINDOW(window));
+  g_object_unref(app);
+}
+
+static void test_subject(void) {
+  const char *appname = g_get_application_name();
+  g_assert_nonnull(appname);
+  g_autofree char *expected = g_strdup_printf("Studio — %s", appname);
+  GtkApplication *app = gtk_application_new("org.projectluma.C1Subject", G_APPLICATION_NON_UNIQUE);
+  g_assert_true(g_application_register(G_APPLICATION(app), NULL, NULL));
+  GtkWidget *window = luma_application_window_new(app, NULL);
+  luma_application_window_set_frame(LUMA_APPLICATION_WINDOW(window), NULL, luma_island_new(GTK_ORIENTATION_VERTICAL));
+  gtk_window_set_default_size(GTK_WINDOW(window), 1032, 700);
+  gtk_window_present(GTK_WINDOW(window));
+  pump();
+  GtkWidget *bar = window; /* the title bar's parts, wherever the frame packs them */
+  GtkWidget *identity = find_class_c1(bar, "luma-identity-content");
+  g_assert_nonnull(identity);
+  g_assert_null(named_c1(bar, "lumaui-subject"));
+
+  luma_application_window_set_subject(LUMA_APPLICATION_WINDOW(window), "monitor", "Studio");
+  pump();
+  g_assert_cmpstr(gtk_window_get_title(GTK_WINDOW(window)), ==, expected);
+  GtkWidget *subject = named_c1(bar, "lumaui-subject");
+  g_assert_nonnull(subject);
+  g_assert_true(gtk_widget_get_mapped(subject));
+  g_assert_false(gtk_widget_is_visible(identity));
+  GtkWidget *glyph = named_c1(subject, "lumaui-subject-glyph");
+  GtkWidget *name = named_c1(subject, "lumaui-subject-name");
+  GtkWidget *meta = named_c1(subject, "lumaui-subject-meta");
+  g_assert_nonnull(glyph);
+  g_assert_cmpstr(gtk_label_get_label(GTK_LABEL(name)), ==, "Studio");
+  g_assert_cmpstr(gtk_label_get_label(GTK_LABEL(meta)), ==, appname);
+  g_assert_cmpint(gtk_widget_get_width(glyph), ==, 22); /* the identity tile */
+  g_assert_cmpint(gtk_widget_get_height(glyph), ==, 22);
+  for (GtkWidget *image = gtk_widget_get_first_child(glyph); image != NULL; image = gtk_widget_get_next_sibling(image))
+    if (GTK_IS_IMAGE(image))
+      g_assert_cmpint(gtk_image_get_pixel_size(GTK_IMAGE(image)), ==, 14);
+  /* keyboard: the subject is a name, not a control; focus never stops on it */
+  g_assert_false(any_focusable(subject));
+  /* assistive technology: the name (the window title carries the application) */
+  gtk_test_accessible_assert_property(subject, GTK_ACCESSIBLE_PROPERTY_LABEL, "Studio");
+  /* reading order and placement: glyph, name, meta, left to right at the bar's start */
+  graphene_rect_t g, n, m;
+  g_assert_true(gtk_widget_compute_bounds(glyph, bar, &g));
+  g_assert_true(gtk_widget_compute_bounds(name, bar, &n));
+  g_assert_true(gtk_widget_compute_bounds(meta, bar, &m));
+  g_assert_cmpfloat(g.origin.x, <, n.origin.x);
+  g_assert_cmpfloat(n.origin.x, <, m.origin.x);
+  g_assert_cmpfloat(g.origin.x, <, gtk_widget_get_width(window) / 2.0);
+
+  /* a long name ellipsizes and keeps the bar's height */
+  GtkWidget *header = gtk_widget_get_ancestor(subject, ADW_TYPE_HEADER_BAR);
+  g_assert_nonnull(header);
+  int before = gtk_widget_get_height(header);
+  luma_application_window_set_subject(LUMA_APPLICATION_WINDOW(window), "monitor",
+      "The conference room computer on the third floor of the north building, by the window");
+  pump();
+  subject = named_c1(bar, "lumaui-subject");
+  name = named_c1(subject, "lumaui-subject-name");
+  g_assert_cmpint(gtk_label_get_ellipsize(GTK_LABEL(name)), ==, PANGO_ELLIPSIZE_END);
+  g_assert_cmpint(gtk_widget_get_height(header), ==, before);
+  /* it ellipsized: far narrower than the whole name, and the window kept its controls */
+  GtkWidget *whole = g_object_ref_sink(gtk_label_new(gtk_label_get_label(GTK_LABEL(name))));
+  int whole_width = 0;
+  gtk_widget_measure(whole, GTK_ORIENTATION_HORIZONTAL, -1, NULL, &whole_width, NULL, NULL);
+  g_object_unref(whole);
+  g_assert_cmpint(gtk_widget_get_width(name), <, whole_width * 2 / 3);
+  g_assert_true(gtk_widget_get_mapped(find_class_c1(window, "lumaui-window-controls")));
+  g_assert_cmpint(count_named_c1(bar, "lumaui-subject"), ==, 1); /* replaced, not stacked */
+
+  /* right to left: the subject sits at the bar's start, mirrored */
+  gtk_widget_set_default_direction(GTK_TEXT_DIR_RTL);
+  luma_application_window_set_subject(LUMA_APPLICATION_WINDOW(window), "monitor", "Studio");
+  pump();
+  subject = named_c1(bar, "lumaui-subject");
+  glyph = named_c1(subject, "lumaui-subject-glyph");
+  name = named_c1(subject, "lumaui-subject-name");
+  g_assert_true(gtk_widget_compute_bounds(glyph, bar, &g));
+  g_assert_true(gtk_widget_compute_bounds(name, bar, &n));
+  g_assert_cmpfloat(g.origin.x, >, n.origin.x);
+  g_assert_cmpfloat(g.origin.x, >, gtk_widget_get_width(window) / 2.0);
+  gtk_widget_set_default_direction(GTK_TEXT_DIR_LTR);
+
+  luma_application_window_set_subject(LUMA_APPLICATION_WINDOW(window), NULL, NULL);
+  pump();
+  g_assert_null(named_c1(bar, "lumaui-subject"));
+  g_assert_true(gtk_widget_is_visible(identity));
+  g_assert_cmpstr(gtk_window_get_title(GTK_WINDOW(window)), ==, appname);
+  gtk_window_destroy(GTK_WINDOW(window));
+  g_object_unref(app);
+}
+
 /* A phone folds the window controls at phone width; a desktop window that narrow keeps them. */
 static void controls_at(const char *form_factor, gboolean expect_visible) {
   static guint serial = 0;
@@ -521,6 +698,8 @@ int main(int argc, char **argv) {
   g_test_add_func("/c1/composed-handheld-identity", test_composed_handheld_identity);
   g_test_add_func("/c1/settings-frame", test_settings_frame);
   g_test_add_func("/c1/identity-icon-22", test_identity_icon_22);
+  g_test_add_func("/c1/subject", test_subject);
+  g_test_add_func("/c1/immersive-fullscreen", test_immersive_fullscreen);
   g_test_add_func("/c1/dialog-centred-on-window", test_dialog_centred_on_window);
   g_test_add_func("/c1/role-line-height", test_role_line_height);
   g_test_add_func("/c1/adopt-live-window", test_adopt_live_window);

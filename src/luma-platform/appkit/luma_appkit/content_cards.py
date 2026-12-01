@@ -160,10 +160,11 @@ class Card(Gtk.Box):
             self.append(child)
 
     def set_shape(self, shape: str) -> None:
-        """Use the regular card or a compact statistic well."""
-        if shape not in ("regular", "stat"):
-            raise ValueError("card shape must be regular or stat")
+        """Use the regular card, a compact statistic well, or the sheet card (lumakit .sheet)."""
+        if shape not in ("regular", "stat", "sheet"):
+            raise ValueError("card shape must be regular, stat or sheet")
         (self.add_css_class if shape == "stat" else self.remove_css_class)("stat")
+        (self.add_css_class if shape == "sheet" else self.remove_css_class)("sheet")
 
 
 class ContentLitCard(Card):

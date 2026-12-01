@@ -18,12 +18,14 @@ host=${LUMAUI_HOST:-nick@192.168.1.143}
 # The software renderer is the same on every machine; the ThinkPad's GPU is not.
 # The spec variant's phone flag also pins the native device capability; width
 # alone cannot distinguish a handset from a narrow tiled desktop window.
+# gtk.phone_monitor sets the phone variant's virtual monitor: "WxH", or "window" for
+# the spec's phone window size (a full-screen-by-posture app fills the monitor).
 node -e '
 const fs = require("fs"), [scn, out, theme] = process.argv.slice(1), s = JSON.parse(fs.readFileSync(scn)), m = JSON.parse(fs.readFileSync(out + "/spec-meta.json"));
 const want = new Set(m.states.map(x => x.name)), win = m.states[0].window;
 const appId = s.gtk.app_id || (/^[a-z_]+$/.test(s.gtk.module || "") && s.gtk.module !== "gallery" ? "org.projectluma." + s.gtk.module[0].toUpperCase() + s.gtk.module.slice(1) : "");
 fs.writeFileSync(out + "/gtk-plan.json", JSON.stringify({ module: s.gtk.module || "", binary: s.gtk.binary || "", args: s.gtk.args || [], app_id: appId, pythonpath: s.gtk.pythonpath || [], theme, phone: m.phone === true, size: `${Math.round(win.w)}x${Math.round(win.h)}`, env: s.gtk.env || {},
-  font: s.gtk.font || "Figtree 11", renderer: process.env.LUMAUI_CONFORM_RENDERER || "cairo", monitor: s.gtk.monitor || "1920x1200",
+  font: s.gtk.font || "Figtree 11", renderer: process.env.LUMAUI_CONFORM_RENDERER || "cairo", monitor: (m.phone === true && s.gtk.phone_monitor === "window") ? `${Math.round(win.w)}x${Math.round(win.h)}` : (m.phone === true && s.gtk.phone_monitor) || s.gtk.monitor || "1920x1200",
   states: s.states.filter(x => want.has(x.name)).map(x => { const w = (m.states.find(y => y.name === x.name) || {}).window || win;
     return { name: x.name, size: `${Math.round(w.w)}x${Math.round(w.h)}`, actions: (m.phone === true && x.gtk_phone) || x.gtk || [] }; }) }, null, 1));' "$scenario" "$out" "$theme"
 

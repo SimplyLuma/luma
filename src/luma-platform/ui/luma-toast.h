@@ -17,7 +17,7 @@ G_BEGIN_DECLS
  * Kinds (unknown kinds are refused, the table is action_toast.TOAST_KINDS):
  * "done", "added", "saved", "sent", "place", "favourite", "unfavourite",
  * "copied", "deleted", "archived", "downloaded", "notified", "signed-out",
- * "paused", "undone", "opening", "warning", "error".
+ * "paused", "undone", "opening", "keys", "warning", "error".
  *
  * Emits #LumaToast::undo when Undo is pressed.
  */
@@ -68,6 +68,33 @@ LumaToast *luma_toast_show_with_undo(GtkWidget *where, const char *message, cons
  */
 LumaToast *luma_toast_show_busy(GtkWidget *where, const char *message);
 void luma_toast_dismiss(LumaToast *self);
+/**
+ * LumaToastPlace:
+ * @LUMA_TOAST_PLACE_BOTTOM: the kit's place, above the window's foot and its bars
+ * @LUMA_TOAST_PLACE_TOP: over a picture whose foot belongs to the picture (a remote screen): @inset under the
+ *   top edge, on the line of the bar floating there
+ * @LUMA_TOAST_PLACE_CENTER: in the middle (a busy toast over a stalled picture)
+ */
+typedef enum {
+  LUMA_TOAST_PLACE_BOTTOM,
+  LUMA_TOAST_PLACE_TOP,
+  LUMA_TOAST_PLACE_CENTER,
+} LumaToastPlace;
+/**
+ * luma_toast_set_place:
+ * @self: a shown toast
+ * @place: where it sits in its window
+ * @inset: for %LUMA_TOAST_PLACE_TOP, its distance from the top edge
+ */
+void luma_toast_set_place(LumaToast *self, LumaToastPlace place, int inset);
+/**
+ * luma_toast_hold:
+ * @self: a shown toast
+ *
+ * Keeps the toast on screen until luma_toast_dismiss() or the next toast: for a still of a state (an app's fixture,
+ * a design review), never for a notice that must be read (give that an action or a sheet).
+ */
+void luma_toast_hold(LumaToast *self);
 /**
  * luma_toast_get_timeout_ms:
  * @self: a toast

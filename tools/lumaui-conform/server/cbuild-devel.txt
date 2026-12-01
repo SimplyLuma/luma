@@ -15,6 +15,7 @@ colord-gtk-devel
 cups-devel
 dbus-devel
 fontconfig-devel
+freerdp-devel
 freetype-devel
 fribidi-devel
 gcr-devel

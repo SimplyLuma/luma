@@ -1230,6 +1230,18 @@
   --lumaui-t-button-small-tracking: 0.12px;
   --lumaui-t-button-small-unit-size: 4.8px;
   --lumaui-t-button-small-unit-gap: 1.44px;
+  --lumaui-t-sheet-title-size: 16px;
+  --lumaui-t-sheet-title-weight: 650;
+  --lumaui-t-sheet-title-line-height: 21.6px;
+  --lumaui-t-sheet-title-tracking: -0.16px;
+  --lumaui-t-sheet-title-unit-size: 6.4px;
+  --lumaui-t-sheet-title-unit-gap: 1.92px;
+  --lumaui-t-sheet-text-size: 13.5px;
+  --lumaui-t-sheet-text-weight: 400;
+  --lumaui-t-sheet-text-line-height: 20.25px;
+  --lumaui-t-sheet-text-tracking: -0.081px;
+  --lumaui-t-sheet-text-unit-size: 5.4px;
+  --lumaui-t-sheet-text-unit-gap: 1.62px;
   --lumaui-t-weather-location-size: 11.5px;
   --lumaui-t-weather-location-weight: 700;
   --lumaui-t-weather-location-line-height: 16.68px;
@@ -1802,6 +1814,10 @@
   --lumaui-card-padding-top: 12px;
   --lumaui-card-padding-x: 14px;
   --lumaui-card-padding-bottom: 14px;
+  --lumaui-card-sheet-radius: 20px;
+  --lumaui-card-sheet-padding-top: 22px;
+  --lumaui-card-sheet-padding-x: 22px;
+  --lumaui-card-sheet-padding-bottom: 18px;
   --lumaui-card-stat-radius: 20px;
   --lumaui-card-stat-padding-top: 12px;
   --lumaui-card-stat-padding-x: 12px;
@@ -1830,6 +1846,18 @@
   --lumaui-field-panel-padding-x: 14px;
   --lumaui-field-panel-font-size: 16px;
   --lumaui-field-panel-label-padding-x: 4px;
+  --lumaui-field-inline-well-height: 36px;
+  --lumaui-field-inline-radius: 12px;
+  --lumaui-field-inline-padding-x: 12px;
+  --lumaui-field-inline-gap: 8px;
+  --lumaui-field-inline-font-size: 13px;
+  --lumaui-field-inline-glyph: 15px;
+  --lumaui-field-inline-key: 30px;
+  --lumaui-field-inline-key-radius: 9px;
+  --lumaui-field-inline-key-glyph: 14px;
+  --lumaui-field-inline-end-padding: 3px;
+  --lumaui-field-inline-hint-gap: 6px;
+  --lumaui-field-inline-hint-inset: 2px;
   --lumaui-msg-radius: 18px;
   --lumaui-msg-join: 6px;
   --lumaui-msg-padding-top: 9px;
@@ -3804,6 +3832,8 @@
 .lumaui-t-row-subtitle, window.luma-app-window label.lumaui-t-row-subtitle { font-size: var(--lumaui-t-row-subtitle-size); font-weight: var(--lumaui-t-row-subtitle-weight); line-height: 16px; letter-spacing: 0.12px; color: @luma_muted; }
 .lumaui-t-group-heading, window.luma-app-window label.lumaui-t-group-heading { font-size: var(--lumaui-t-group-heading-size); font-weight: var(--lumaui-t-group-heading-weight); line-height: 16px; letter-spacing: 0.12px; }
 .lumaui-t-button-small, window.luma-app-window label.lumaui-t-button-small { font-size: var(--lumaui-t-button-small-size); font-weight: var(--lumaui-t-button-small-weight); line-height: 16px; letter-spacing: 0.12px; }
+.lumaui-t-sheet-title, window.luma-app-window label.lumaui-t-sheet-title { font-size: var(--lumaui-t-sheet-title-size); font-weight: var(--lumaui-t-sheet-title-weight); line-height: 22px; letter-spacing: -0.16px; }
+.lumaui-t-sheet-text, window.luma-app-window label.lumaui-t-sheet-text { font-size: var(--lumaui-t-sheet-text-size); font-weight: var(--lumaui-t-sheet-text-weight); line-height: 20px; letter-spacing: -0.081px; color: @luma_ink_secondary; }
 .lumaui-t-weather-location, window.luma-app-window label.lumaui-t-weather-location { font-size: var(--lumaui-t-weather-location-size); font-weight: var(--lumaui-t-weather-location-weight); line-height: 17px; letter-spacing: 0.575px; }
 .lumaui-t-weather-city, window.luma-app-window label.lumaui-t-weather-city { font-size: var(--lumaui-t-weather-city-size); font-weight: var(--lumaui-t-weather-city-weight); line-height: 44px; letter-spacing: -0.3px; }
 .lumaui-t-weather-temperature, window.luma-app-window label.lumaui-t-weather-temperature { font-size: var(--lumaui-t-weather-temperature-size); font-weight: var(--lumaui-t-weather-temperature-weight); line-height: 91px; letter-spacing: -3.84px; }

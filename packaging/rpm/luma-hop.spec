@@ -25,8 +25,8 @@ BuildRequires:  gcc
 BuildRequires:  systemd-rpm-macros
 # The RDP host, patched to listen on a unix socket (patches/gnome-remote-desktop 0001).
 Requires:       gnome-remote-desktop >= 50.2-2.luma.1
-# The viewer's RDP client (sdl-freerdp, Wayland native).
-Requires:       freerdp
+# The Hop window and its RDP client (libfreerdp3); `luma-hop view` and Hop1.Connect run it.
+Requires:       luma-hop-viewer
 Requires:       openssl
 Requires:       libsecret
 # Password checks, lockout, unlock and the admin-gated switch (docs/hop/security.md P-3).

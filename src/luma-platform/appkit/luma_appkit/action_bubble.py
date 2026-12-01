@@ -36,7 +36,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 gi.require_version("Graphene", "1.0")
-from gi.repository import Gdk, GLib, Graphene, Gtk  # noqa: E402
+from gi.repository import Gdk, GLib, GObject, Graphene, Gtk  # noqa: E402
 
 from . import lumaui  # noqa: E402
 from . import lumaui_tokens as tokens  # noqa: E402
@@ -370,13 +370,14 @@ class MenuItem:
     def __init__(self, label: str, *, icon: str | None = None, gicon: object | None = None,
                  note: str | None = None, on_activate: Callable[[], None] | None = None,
                  selected: bool = False, danger: bool = False, shortcut: str | None = None,
-                 submenu: Sequence[object] | None = None) -> None:
+                 submenu: Sequence[object] | None = None, description: str | None = None) -> None:
         if submenu is not None and (on_activate is not None or shortcut is not None):
             raise ValueError("a row that opens a submenu has no action or shortcut of its own")
         self.label, self.icon, self.gicon, self.note = label, icon, gicon, note
         self.on_activate, self.selected, self.danger = on_activate, selected, danger
         self.shortcut = shortcut
         self.submenu = list(submenu) if submenu is not None else None
+        self.description = description or None  # a second line under the words (lumakit .mi > span > small)
 
 
 def _shortcut_widget(shortcut: str) -> Gtk.Widget:
@@ -430,6 +431,10 @@ class FloatingMenu(Gtk.Box):
         self._hovered: tuple[Gtk.Button, MenuItem | None] | None = None
         self._pointer: list[tuple[float, float]] = []  # the last pointer points, host coordinates
         self._switch_id = 0
+        #: The chosen row ends in a check (lumakit .mi.on .ck), as C's set_check_chosen.
+        self.check_chosen = False
+        self._grow_host: tuple[Gtk.Box, int] | None = None
+        self._grown: Gtk.Grid | None = None
         self.handle_bar = Gtk.Box(halign=Gtk.Align.CENTER, visible=False)
         self.handle_bar.add_css_class("lumaui-drawer-handle")
         self.append(self.handle_bar)
@@ -519,7 +524,13 @@ class FloatingMenu(Gtk.Box):
         self._return = anchor
         # A menu from inside a media context keeps its palette, though it floats at window level.
         lumaui.set_css_class(self, "lumaui-media", lumaui.in_media_context(anchor))
-        if lumaui.is_phone_width(host) or lumaui.mobile_form_factor():
+        phone = lumaui.is_phone_width(host) or lumaui.mobile_form_factor()
+        if phone and self._grow_host is not None and self._grow_host[0].get_mapped() and \
+                not any(isinstance(r, MenuItem) and r.submenu is not None for r in self._rows):
+            # the app's own drawer grows in place (Hop's .hp-grow) rather than the shared drawer covering it
+            self.grow(anchor, *self._grow_host)
+            return self
+        if phone:
             # v71: on a phone every menu rises from the bar's place (the bar's frame), not a drawer.
             from .bar_frame import BarFrame
             self._drawer = BarFrame.present(anchor, self._phone_page(self._rows), kind="menu",
@@ -694,6 +705,18 @@ class FloatingMenu(Gtk.Box):
     def close(self) -> None:
         self._cancel_switch()
         self.close_submenu()
+        if self._grown is not None:
+            grown, self._grown = self._grown, None
+            host = grown.get_parent()
+            had_focus = grown.get_focus_child() is not None
+            if host is not None and getattr(host, "_luma_menu_grown", None) is self:
+                host._luma_menu_grown = None
+            if isinstance(host, Gtk.Box):
+                host.remove(grown)
+            self._mark_anchor(False)
+            if had_focus and self._return is not None and self._return.get_mapped():
+                self._return.grab_focus()
+            return
         if self._drawer is not None:
             drawer, self._drawer = self._drawer, None
             drawer.close()
@@ -723,7 +746,108 @@ class FloatingMenu(Gtk.Box):
 
     @property
     def is_open(self) -> bool:
-        return self._host is not None or self._handle is not None or self._drawer is not None
+        return self._host is not None or self._handle is not None or self._drawer is not None or \
+            self._grown is not None
+
+    # ── grown in an app's own drawer ────────────────────────────────────
+
+    def set_grow_host(self, host: Gtk.Box | None, columns: int = 2) -> None:
+        """On a phone, popup() grows `host` (grow()) while it is showing, in place of the shared drawer
+        that would cover it. Away from a phone the menu floats as ever."""
+        if columns < 1:
+            raise ValueError("a grown menu has one choice to a line at least")
+        self._grow_host = (host, columns) if host is not None else None
+
+    def _mark_anchor(self, open_: bool) -> None:
+        if self._return is None:
+            return
+        lumaui.set_css_class(self._return, "open", open_)
+        self._return.update_state([Gtk.AccessibleState.EXPANDED], [GObject.Value(GObject.TYPE_INT, int(open_))])
+
+    def grow(self, anchor: Gtk.Widget, host: Gtk.Box, columns: int = 2) -> Gtk.Grid:
+        """The bar grows in place (the action bar is the action centre): the rows go at `host`'s end under
+        a hairline, `columns` to a line, at touch size (Hop's phone drawer, .hp-grow). Headings and
+        separators take a whole line. A row folds the rows, then runs; Esc, close() or another menu growing
+        in the same host folds them too. Returns the grown rows."""
+        if columns < 1:
+            raise ValueError("a grown menu has one choice to a line at least")
+        if any(isinstance(r, MenuItem) and r.submenu is not None for r in self._rows):
+            raise ValueError("a menu with submenus drills in the drawer; it does not grow")
+        if self.is_open:
+            self.close()
+        other = getattr(host, "_luma_menu_grown", None)
+        if other is not None and other is not self:
+            other.close()  # one menu grows a drawer at a time
+        from . import icons
+        self._return = anchor
+        self._mark_anchor(True)
+        grid = Gtk.Grid(accessible_role=Gtk.AccessibleRole.MENU, column_homogeneous=True)
+        grid.add_css_class("lumaui-menu-grow")
+        grid.update_property([Gtk.AccessibleProperty.LABEL], [self._label])
+        line = column = 0
+        first = None
+        for row in self._rows:
+            whole = True
+            if row is None:
+                cell = Gtk.Box()
+                cell.add_css_class("lumaui-menu-grow-rule")
+            elif isinstance(row, str):
+                cell = Gtk.Label(label=row, xalign=0)
+                cell.add_css_class("lumaui-menu-grow-heading")
+            else:
+                whole = False
+                cell = Gtk.Button(accessible_role=Gtk.AccessibleRole.MENU_ITEM)
+                cell.add_css_class("lumaui-menu-grow-row")
+                if row.selected:
+                    cell.add_css_class("on")
+                box = Gtk.Box(spacing=10)
+                if row.gicon is not None:
+                    image = Gtk.Image.new_from_gicon(row.gicon)
+                    image.add_css_class("lumaui-app-icon")
+                    box.append(image)
+                elif row.icon:
+                    box.append(icons.image(row.icon))
+                words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
+                words.append(Gtk.Label(label=row.label, xalign=0, ellipsize=3))
+                if row.description:
+                    detail = Gtk.Label(label=row.description, xalign=0, ellipsize=3)
+                    detail.add_css_class("lumaui-menu-description")
+                    words.append(detail)
+                box.append(words)
+                if row.note:
+                    note = Gtk.Label(label=row.note)
+                    note.add_css_class("lumaui-menu-note")
+                    box.append(note)
+                if row.selected and self.check_chosen:
+                    check = icons.image("check")
+                    check.add_css_class("lumaui-menu-check")
+                    box.append(check)
+                cell.set_child(box)
+                extra = row.description or row.note
+                cell.update_property([Gtk.AccessibleProperty.LABEL], [f"{row.label}, {extra}" if extra else row.label])
+                cell.connect("clicked", lambda _b, r=row: self._grown_chosen(r))
+                first = first or cell
+            if whole and column > 0:
+                line, column = line + 1, 0
+            grid.attach(cell, column, line, columns if whole else 1, 1)
+            column += 1
+            if whole or column == columns:
+                line, column = line + 1, 0
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", lambda _c, keyval, _code, _state:
+                     keyval == Gdk.KEY_Escape and (self.close() or True))
+        grid.add_controller(keys)
+        host.append(grid)
+        self._grown = grid
+        host._luma_menu_grown = self
+        if first is not None and anchor.has_focus():
+            first.grab_focus()
+        return grid
+
+    def _grown_chosen(self, row: MenuItem) -> None:
+        self.close()  # the rows fold, then the action runs
+        if row.on_activate is not None:
+            row.on_activate()
 
     def _activated(self, button: Gtk.Button, row: MenuItem) -> None:
         if getattr(row, "submenu", None) is not None:

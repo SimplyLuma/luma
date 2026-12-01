@@ -1,0 +1,681 @@
+{
+  "app": "hop-viewer",
+  "title": "Hop viewer",
+  "about": "The Hop window (org.projectluma.Hop, src/luma-hop-viewer) against design-center mockups/hop/hop.html: the LumaUI window (frame, title row with the device's glyph and name, window controls, the island) holding the remote screen at its own aspect, and every state of a session (viewer.js HopViewer.STATES; README Decisions). The spec switches states in place with hopShow(<state>); the GTK side runs the fixture state of the same name. Phone = full screen sideways (860 x 400) with the bar as a corner drawer. Tablet and TV postures are references in the mockup (posture=tablet|tv) until the harness has those postures.",
+  "spec": {
+    "root": "design-center",
+    "url": "mockups/hop/hop.html?state=connected",
+    "window": "#stage .hp-window, #stage .hp-full",
+    "ready": "html[data-ready]",
+    "viewport": {
+      "width": 1280,
+      "height": 800
+    },
+    "phone_url": "mockups/hop/hop.html?state=connected&posture=phone",
+    "phone_viewport": {
+      "width": 860,
+      "height": 400
+    },
+    "init_script": "if (matchMedia('(prefers-color-scheme: light)').matches && !/[?&]mode=/.test(location.search)) history.replaceState(null, '', location.pathname + (location.search ? location.search + '&' : '?') + 'mode=light');",
+    "exclude": [
+      ".gl-cur",
+      ".hp-touch"
+    ]
+  },
+  "gtk": {
+    "build": {
+      "source": "src/luma-hop-viewer"
+    },
+    "binary": "libexec/luma-hop-viewer",
+    "monitor": "1280x800",
+    "phone_monitor": "window",
+    "fixtures": [
+      "src/luma-hop-viewer/tests/fixtures/hop-viewer.json",
+      "src/luma-hop-viewer/tests/fixtures/surface-filer.jpg",
+      "src/luma-hop-viewer/tests/fixtures/display2.jpg",
+      "src/luma-hop-viewer/tests/fixtures/dell-desk.jpg"
+    ],
+    "env": {
+      "LUMA_HOP_VIEWER_FIXTURE": "{run}/fixtures/hop-viewer.json"
+    }
+  },
+  "frame": true,
+  "frame_note": "frame: compare the window's own radius, shadow layers and rim, and the frame colour at frame_probes (window coordinates; negative counts from the right or bottom edge). The window is 1048 x 742 for the 3:2 remote (island 1032 x 688), 1056 x 639 for 16:9.",
+  "frame_probes": [
+    {
+      "name": "title row",
+      "x": 420,
+      "y": 6,
+      "w": 240,
+      "h": 34
+    },
+    {
+      "name": "right gutter",
+      "x": -8,
+      "y": 200,
+      "w": 8,
+      "h": 240
+    },
+    {
+      "name": "bottom gutter",
+      "x": 420,
+      "y": -8,
+      "w": 300,
+      "h": 8
+    }
+  ],
+  "states": [
+    {
+      "name": "connecting",
+      "about": "Window first: the window is up and Connect is running; spinner, Cancel",
+      "spec": [
+        {
+          "eval": "hopShow('connecting')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "connecting"
+          }
+        }
+      ]
+    },
+    {
+      "name": "auth-locked",
+      "about": "SessionChanged authenticating, target locked: the password sheet over the blurred screen",
+      "spec": [
+        {
+          "eval": "hopShow('auth-locked')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "auth-locked"
+          }
+        }
+      ]
+    },
+    {
+      "name": "auth-out",
+      "about": "authenticating, target login (nobody signed in): Sign in to <device>",
+      "spec": [
+        {
+          "eval": "hopShow('auth-out')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "auth-out"
+          }
+        }
+      ]
+    },
+    {
+      "name": "auth-wrong",
+      "about": "error wrong-password, attempts_left 2: the field cleared, the danger ring and one line",
+      "spec": [
+        {
+          "eval": "hopShow('auth-wrong')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "auth-wrong"
+          }
+        }
+      ]
+    },
+    {
+      "name": "auth-lockout",
+      "about": "retry_after > 0: the field disabled, \"Try again in 15 minutes\"",
+      "spec": [
+        {
+          "eval": "hopShow('auth-lockout')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "auth-lockout"
+          }
+        }
+      ]
+    },
+    {
+      "name": "auth-approve",
+      "about": "awaiting-approval: Waiting for <device>, spinner, Cancel",
+      "spec": [
+        {
+          "eval": "hopShow('auth-approve')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "auth-approve"
+          }
+        }
+      ]
+    },
+    {
+      "name": "connected",
+      "about": "active, the hover bar hidden: the remote screen fills the island at its aspect",
+      "spec": [
+        {
+          "eval": "hopShow('connected')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "connected"
+          }
+        }
+      ]
+    },
+    {
+      "name": "bar",
+      "about": "active, the hover bar shown (pointer in the top 8 px)",
+      "spec": [
+        {
+          "eval": "hopShow('bar')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "bar"
+          }
+        }
+      ]
+    },
+    {
+      "name": "keys",
+      "about": "Special keys open: four keys, then the Send shortcuts to <device> switch with its way out",
+      "spec": [
+        {
+          "eval": "hopShow('keys')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "keys"
+          }
+        }
+      ]
+    },
+    {
+      "name": "shortcuts",
+      "about": "The one-time toast on the first shortcut inhibit",
+      "spec": [
+        {
+          "eval": "hopShow('shortcuts')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "shortcuts"
+          }
+        }
+      ]
+    },
+    {
+      "name": "reconnecting",
+      "about": "The view stalled: last frame dimmed, spinner toast",
+      "spec": [
+        {
+          "eval": "hopShow('reconnecting')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "reconnecting"
+          }
+        }
+      ]
+    },
+    {
+      "name": "lost",
+      "about": "SessionEnded closed or error: Connection lost, Reconnect",
+      "spec": [
+        {
+          "eval": "hopShow('lost')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "lost"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ended-here",
+      "about": "SessionEnded stopped, Stop called here",
+      "spec": [
+        {
+          "eval": "hopShow('ended-here')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "ended-here"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ended-there",
+      "about": "SessionEnded stopped from the target",
+      "spec": [
+        {
+          "eval": "hopShow('ended-there')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "ended-there"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ended-denied",
+      "about": "SessionEnded denied",
+      "spec": [
+        {
+          "eval": "hopShow('ended-denied')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "ended-denied"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ended-off",
+      "about": "SessionEnded off",
+      "spec": [
+        {
+          "eval": "hopShow('ended-off')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "ended-off"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ended-busy",
+      "about": "SessionEnded busy",
+      "spec": [
+        {
+          "eval": "hopShow('ended-busy')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "ended-busy"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ended-paused",
+      "about": "SessionEnded paused",
+      "spec": [
+        {
+          "eval": "hopShow('ended-paused')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "ended-paused"
+          }
+        }
+      ]
+    },
+    {
+      "name": "ended-auth-failed",
+      "about": "SessionEnded auth-failed (third wrong password)",
+      "spec": [
+        {
+          "eval": "hopShow('ended-auth-failed')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "ended-auth-failed"
+          }
+        }
+      ]
+    },
+    {
+      "name": "fullscreen",
+      "about": "Full screen: no frame, the remote centred on black at its aspect, the bar starts with the device",
+      "spec": [
+        {
+          "eval": "hopShow('fullscreen')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "fullscreen"
+          }
+        }
+      ]
+    },
+    {
+      "name": "actual",
+      "about": "Actual size (1:1): the view scrolls, the size control lit",
+      "spec": [
+        {
+          "eval": "hopShow('actual')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "actual"
+          }
+        }
+      ]
+    },
+    {
+      "name": "monitors",
+      "about": "A remote with two displays: the display menu open",
+      "spec": [
+        {
+          "eval": "hopShow('monitors')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "monitors"
+          }
+        }
+      ]
+    },
+    {
+      "name": "monitor-2",
+      "about": "The second display shown: the window takes its 16:9 aspect",
+      "spec": [
+        {
+          "eval": "hopShow('monitor-2')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "monitor-2"
+          }
+        }
+      ]
+    },
+    {
+      "name": "files",
+      "about": "Files sent: the toast \"3 files ready to paste on <device>\"",
+      "spec": [
+        {
+          "eval": "hopShow('files')",
+          "wait": 400
+        }
+      ],
+      "gtk": [
+        {
+          "env": {
+            "LUMA_HOP_VIEWER_FIXTURE_STATE": "files"
+          }
+        }
+      ]
+    }
+  ],
+  "phone_states": [
+    "connecting",
+    "auth-locked",
+    "auth-out",
+    "auth-wrong",
+    "auth-lockout",
+    "auth-approve",
+    "connected",
+    "bar",
+    "keys",
+    "reconnecting",
+    "lost",
+    "ended-here",
+    "ended-there",
+    "ended-denied",
+    "ended-off",
+    "ended-busy",
+    "ended-paused",
+    "ended-auth-failed",
+    "actual",
+    "monitors",
+    "monitor-2",
+    "files"
+  ],
+  "groups": [
+    {
+      "name": "window controls",
+      "spec": ".hp-wctl",
+      "info_only": true
+    },
+    {
+      "name": "title row",
+      "spec": ".hp-title"
+    },
+    {
+      "name": "remote view",
+      "spec": ".hp-view"
+    },
+    {
+      "name": "hover bar",
+      "spec": ".hp-bar"
+    },
+    {
+      "name": "menu",
+      "spec": ".hp-menu"
+    },
+    {
+      "name": "auth",
+      "spec": ".hp-auth"
+    },
+    {
+      "name": "empty",
+      "spec": ".hp-empty"
+    },
+    {
+      "name": "toast",
+      "spec": ".hp-toast"
+    },
+    {
+      "name": "drawer",
+      "spec": ".hp-drawer"
+    },
+    {
+      "name": "handle",
+      "spec": ".hp-handle"
+    }
+  ],
+  "pairs": [
+    {
+      "spec": ".hp-title",
+      "gtk": "lumaui-title-row",
+      "name": "title row"
+    },
+    {
+      "spec": ".hp-ident",
+      "gtk": "lumaui-subject-glyph",
+      "name": "identity glyph"
+    },
+    {
+      "spec": ".hp-wctl",
+      "gtk": "lumaui-window-controls",
+      "name": "window controls"
+    },
+    {
+      "spec": ".hp-isle",
+      "gtk": "hop-island",
+      "name": "island"
+    },
+    {
+      "spec": ".hp-view",
+      "gtk": "hop-view",
+      "name": "remote view"
+    },
+    {
+      "spec": ".hp-remote",
+      "gtk": "hop-remote",
+      "name": "remote picture"
+    },
+    {
+      "spec": ".hp-bar",
+      "gtk": "hop-bar",
+      "name": "hover bar"
+    },
+    {
+      "spec": ".hp-route",
+      "gtk": "hop-route",
+      "name": "route"
+    },
+    {
+      "spec": ".hp-clip",
+      "gtk": "hop-clipboard",
+      "name": "clipboard"
+    },
+    {
+      "spec": ".hp-files",
+      "gtk": "hop-send-files",
+      "name": "send files"
+    },
+    {
+      "spec": ".hp-keys",
+      "gtk": "hop-special-keys",
+      "name": "special keys"
+    },
+    {
+      "spec": ".hp-mon",
+      "gtk": "hop-display",
+      "name": "display"
+    },
+    {
+      "spec": ".hp-size",
+      "gtk": "hop-size",
+      "name": "fit / actual size"
+    },
+    {
+      "spec": ".hp-fs",
+      "gtk": "hop-fullscreen",
+      "name": "full screen"
+    },
+    {
+      "spec": ".hp-end",
+      "gtk": "hop-disconnect",
+      "name": "disconnect"
+    },
+    {
+      "spec": ".hp-bdev",
+      "gtk": "hop-bar-device",
+      "name": "bar device"
+    },
+    {
+      "spec": ".hp-keysmenu",
+      "gtk": "hop-keys-menu",
+      "name": "special keys menu"
+    },
+    {
+      "spec": ".hp-inhibit",
+      "gtk": "hop-send-shortcuts",
+      "name": "send shortcuts"
+    },
+    {
+      "spec": ".hp-monmenu",
+      "gtk": "hop-display-menu",
+      "name": "display menu"
+    },
+    {
+      "spec": ".hp-auth",
+      "gtk": "hop-auth",
+      "name": "auth sheet"
+    },
+    {
+      "spec": ".hp-pw",
+      "gtk": "hop-password",
+      "name": "password field"
+    },
+    {
+      "spec": ".hp-auth .fhelp",
+      "gtk": "hop-password-help",
+      "name": "password help"
+    },
+    {
+      "spec": ".hp-empty",
+      "gtk": "hop-empty",
+      "name": "empty state"
+    },
+    {
+      "spec": ".hp-toast",
+      "gtk": "hop-toast",
+      "name": "toast"
+    },
+    {
+      "spec": ".hp-drawer",
+      "gtk": "hop-drawer",
+      "name": "phone drawer"
+    },
+    {
+      "spec": ".hp-input",
+      "gtk": "hop-input-mode",
+      "name": "touch / pointer"
+    },
+    {
+      "spec": ".hp-handle",
+      "gtk": "hop-handle",
+      "name": "handle"
+    }
+  ]
+}

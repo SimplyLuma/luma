@@ -1,0 +1,119 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+/* Hop's placement of kit parts (design-center mockups/hop/viewer.css). Everything else is the kit's. */
+
+/* the view: the remote screen at its own aspect on black; idle states sit on the island */
+overlay.hop-view { background: #000; }
+/* idle (connecting, the sheet, an end): the island's own colour (mockup .hp-view.idle --isle); on a full screen of
+ * its own (full screen, phone, TV) black (.hp-full .hp-view.idle) */
+overlay.hop-view.idle { background: @luma_content; }
+window.lumaui-immersive overlay.hop-view.idle, window.lumaui-phone-device overlay.hop-view.idle,
+window.lumaui-tv overlay.hop-view.idle { background: #000; }
+/* the remote's picture on black (.hp-remote), as the letterbox around it */
+#hop-remote { background-color: #000; }
+scrolledwindow.hop-scroll.stalled { filter: brightness(.45) saturate(.6); }
+picture.hop-lockbg { filter: blur(30px) brightness(.55) saturate(1.2); }
+
+/* the hover bar: the kit's floating bar in the smoke every bar over a picture wears, 16 from the view's edge */
+revealer.hop-bar-top { margin-top: 16px; }
+revealer.hop-bar-foot { margin-bottom: 16px; }
+box.lumaui-ac-bar.hop-bar, button.hop-handle {
+  background: rgba(38, 38, 42, .78); color: #f3f3f2;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 0 0 1px rgba(0, 0, 0, .6), 0 12px 32px -8px rgba(0, 0, 0, .6);
+}
+box.hop-bar button { color: rgba(255, 255, 255, .8); }
+box.hop-bar button:hover, box.hop-bar button.open { background: rgba(255, 255, 255, .14); color: #f3f3f2; }
+box.hop-bar button.hop-end:hover { background: oklch(0.6 0.2 25); color: #fff; }
+/* lumakit .fbar .gap: 14 from control to control with the bar's spacing (measured spec 6.5 a side) */
+box.hop-bar separator.lumaui-bar-gap { min-width: 1px; margin: 10px 3px 10px 2px; background: rgba(255, 255, 255, .1); }
+box.hop-bar button.drop { padding: 0 9px 0 10px; }
+/* the mockup's bar is lumakit's: a drop button's chevron 13 in ink-3, a lit button lit by its glyph alone in the
+ * smoke's accent ink (.ib.lit: no fill); the smoke keeps its dark inks in the light theme too */
+box.hop-bar button.drop image:last-child {
+  -gtk-icon-size: 13px; color: rgba(255, 255, 255, .55);
+}
+box.hop-bar button.lumaui-icon-only.on { background: none; }
+box.hop-bar button.lumaui-icon-only.on image { color: oklch(from @luma_accent 0.82 0.09 h); }
+
+/* toasts on the view wear the same smoke in both themes (mockup .hp-view .toast); muted glyphs in its ink-2;
+ * TV keeps the kit's TV toast */
+window:not(.lumaui-tv) box.lumaui-toast#hop-toast {
+  background: rgba(38, 38, 42, .78); color: #f3f3f2;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 0 0 1px rgba(0, 0, 0, .6), 0 12px 32px -8px rgba(0, 0, 0, .6);
+}
+window:not(.lumaui-tv) box.lumaui-toast#hop-toast.muted .lumaui-toast-icon,
+window:not(.lumaui-tv) box.lumaui-toast#hop-toast .lumaui-toast-spinner { color: rgba(255, 255, 255, .8); }
+/* its menus: the kit menu in the same smoke (mockup --pop) */
+box.lumaui-menu.lumaui-media.hop-menu { background: rgba(38, 38, 42, .9); }
+/* its chosen check in the smoke's accent ink (mockup .hp-menu .mi svg.ck, the smoke's --acc-ink), as the lit glyphs */
+box.lumaui-menu.lumaui-media.hop-menu button.lumaui-menu-item image.lumaui-menu-check.chosen { color: oklch(from @luma_accent 0.82 0.09 h); }
+/* 320 and 240 outside (mockup .hp-keysmenu, .hp-monmenu): GTK's min-width is the content box, inside the menu's 6 */
+box.lumaui-menu.hop-menu#hop-keys-menu { min-width: 308px; }
+box.lumaui-menu.hop-menu#hop-display-menu { min-width: 228px; }
+
+/* the route chip: the kit's plain .chip (not .on) in the smoke: the faint fill, no edge, 10 round, 12.5 */
+box.lumaui-ac-bar.hop-bar box.lumaui-bar-chip.hop-route {
+  background: rgba(255, 255, 255, .08); background-image: none; box-shadow: none; border-radius: 10px;
+  font-size: 12.5px;
+}
+
+/* the route: a dot (amber when relayed or over 50 ms), the route, the round trip */
+box.hop-route { min-height: 36px; margin-right: 0; padding: 0 12px 0 11px; border-spacing: 0; font-weight: 600; color: #f3f3f2; }
+/* (the box's own 7 px is the mockup's gap; GTK adds a box's CSS border-spacing to it, the kit chip's 8) */
+box.hop-route label.hop-rtt { font-weight: 500; color: rgba(255, 255, 255, .55); font-feature-settings: "tnum"; }
+box.hop-dot { min-width: 7px; min-height: 7px; border-radius: 50%; background: oklch(0.76 0.15 150); }
+box.hop-route.slow box.hop-dot { background: oklch(0.8 0.14 75); }
+/* full screen's device: the kit's context chip in the smoke (mockup .hp-bar --chip, --chip-edge), the glyph in ink-2 */
+box.lumaui-ac-bar.hop-bar box.lumaui-bar-chip.hop-bdev {
+  margin-right: 0; background: rgba(255, 255, 255, .16); background-image: none;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1), 0 0 0 1px rgba(0, 0, 0, .3); color: #f3f3f2;
+}
+box.hop-bdev image { color: rgba(255, 255, 255, .8); }
+
+/* the password sheet: the kit's sheet card, centred, 340 wide (code), 26 24 22 inside */
+box.lumaui-card.sheet.padded.hop-auth { padding: 26px 24px 22px; }
+box.hop-auth .hop-av { margin-bottom: 14px; }
+/* the mockup's .hp-av: the initial at 22 (luma_person_avatar_set_initials_size) and 650 (the kit's is 600) */
+box.hop-auth .hop-av label.lumaui-avatar-initials { font-weight: 650; }
+/* the password's dots: 15 at .14em in the ink (mockup .hp-dots) */
+box.hop-pw entry.lumaui-field-input { font-size: 15px; letter-spacing: 2.1px; }
+box.hop-auth .hop-av.wait { min-width: 56px; min-height: 56px; border-radius: 50%; background: alpha(currentColor, .08); }
+box.hop-auth label.hop-auth-body { margin: 6px 0 18px; }
+
+/* empty states (the kit's inline empty state): 340 wide, the action 10 under the words (mockup .hp-empty .bt);
+ * connecting: the spinner at 24 with 6 under it (.hp-empty .spin) */
+statuspage.hop-empty { min-width: 340px; }
+/* on black (full screen, phone, TV) the empty state reads in the light inks (.hp-full .hp-empty) in either theme */
+window.lumaui-immersive statuspage.hop-empty, window.lumaui-phone-device statuspage.hop-empty,
+window.lumaui-tv statuspage.hop-empty { color: #f3f3f2; }
+window.lumaui-immersive statuspage.hop-empty .description, window.lumaui-phone-device statuspage.hop-empty .description,
+window.lumaui-tv statuspage.hop-empty .description { color: rgba(255, 255, 255, .8); }
+statuspage.hop-empty button { margin-top: 10px; }
+statuspage.hop-empty.busy .icon { -gtk-icon-size: 24px; margin-bottom: 6px; }
+
+/* phone and tablet: the handle at the bottom-left; the phone's drawer from the corner */
+button.hop-handle { margin: 0 0 12px 12px; min-width: 52px; min-height: 52px; padding: 4px; border-radius: 16px; }
+/* the drawer: the theme's bar in either theme (mockup .hp-drawer: --bar, --sh-float; light restates the light
+ * inks), 400 wide with its padding (GTK's min-width is the content box), the kit's fills: --fill-1 the row's
+ * keys and the route, --fill-3 the grab, --chip the glyph */
+box.hop-drawer {
+  min-width: 368px; padding: 8px 16px 16px; border-radius: 0 28px 0 0; background: @luma_bar_surface; color: @luma_ink;
+  box-shadow: 0 0 0 0.5px @luma_float_ring, 0 12px 32px -8px @luma_float_shadow, 0 2px 6px @luma_float_shadow_near;
+}
+box.hop-grab { min-width: 36px; min-height: 5px; margin-bottom: 8px; border-radius: 3px; background: @luma_drawer_handle; }
+box.hop-dh { min-height: 40px; margin-bottom: 8px; font-size: 15px; font-weight: 650; letter-spacing: -0.15px; }
+box.hop-dglyph { min-width: 32px; min-height: 32px; border-radius: 10px; background: @luma_chip; color: @luma_ink;
+  box-shadow: inset 0 1px 0 @luma_chip_highlight, 0 0 0 1px @luma_chip_ring, 0 1px 2px @luma_chip_shadow; }
+box.hop-dglyph image { -gtk-icon-size: 17px; }
+box.hop-drawer box.lumaui-bar-chip.hop-route { min-height: 32px; background: @luma_list_button_fill; color: @luma_ink; }
+/* the input switch: the kit's segments at the drawer's size (.hp-drawer .seg 48 r20, its buttons 42 r17 13.5) */
+box.hop-drawer box.lumaui-modes.hop-input { min-height: 42px; padding: 3px; border-radius: 20px; }
+box.hop-drawer box.lumaui-modes.hop-input button.lumaui-mode { min-height: 42px; border-radius: 17px; font-size: 13.5px; }
+box.hop-drawer box.lumaui-modes.hop-input box.lumaui-modes-indicator { border-radius: 17px; }
+box.hop-drow { margin-top: 10px; }
+box.hop-drawer box.hop-drow > button, box.hop-drawer box.hop-drow > button.lumaui-icon-only.on {
+  min-height: 48px; min-width: 48px; padding: 0; border-radius: 20px; background: @luma_list_button_fill; color: @luma_ink;
+}
+box.hop-drawer box.hop-drow > button image { -gtk-icon-size: 20px; }
+box.hop-drawer box.hop-drow > button.lumaui-icon-only.on image { color: @luma_accent_ink; }
+box.hop-drawer box.hop-drow > button.open { background: @luma_control_fill; }
+box.hop-drawer box.hop-drow > button.red { color: @luma_danger_ink; }

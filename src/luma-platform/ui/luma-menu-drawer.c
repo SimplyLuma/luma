@@ -2,6 +2,7 @@
 /* Twin of structure_drawer.MenuDrawer and action_bubble.FloatingMenu /
  * MenuItem / float_at / rect_in (Python). */
 #include "luma-menu-drawer.h"
+#include "luma-controls.h"
 #include "luma-action-private.h"
 #include "luma-layer-host.h"
 #include "luma-tv-frame-private.h"
@@ -134,6 +135,9 @@ GdkRectangle luma_ui_rect_in(GtkWidget *host, GtkWidget *widget, const GdkRectan
 
 /* ── rows ─────────────────────────────────────────────────────────────── */
 
+static void activate_detailed(GtkWidget *where, const char *detailed);
+static void switch_view_gone(gpointer data, GObject *gone);
+
 LumaMenuRow *luma_menu_row_new(LumaMenuRowKind kind, const char *label, const char *icon, GIcon *gicon,
                                const char *note, const char *action, gboolean selected) {
   LumaMenuRow *row = g_new0(LumaMenuRow, 1);
@@ -154,10 +158,131 @@ void luma_menu_row_free(LumaMenuRow *row) {
   g_free(row->icon);
   g_clear_object(&row->gicon);
   g_free(row->note);
+  g_free(row->description);
   g_free(row->action);
   g_free(row->shortcut);
   g_clear_pointer(&row->rows, g_ptr_array_unref);
+  if (row->views != NULL)
+    for (guint i = 0; i < row->views->len; i++)
+    {
+      GObject *view = g_ptr_array_index(row->views, i);
+      g_object_weak_unref(view, switch_view_gone, row);
+      g_object_set_data(view, "luma-menu-switch-row", NULL);
+    }
+  g_clear_pointer(&row->views, g_ptr_array_unref);
   g_free(row);
+}
+
+static void switch_view_sync(GtkWidget *button, gboolean active) {
+  luma_ui_set_css_class(button, "checked", active);
+  gtk_accessible_update_state(GTK_ACCESSIBLE(button), GTK_ACCESSIBLE_STATE_CHECKED,
+                              active ? GTK_ACCESSIBLE_TRISTATE_TRUE : GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
+  GtkWidget *sw = g_object_get_data(G_OBJECT(button), "luma-menu-switch");
+  if (sw != NULL && gtk_switch_get_active(GTK_SWITCH(sw)) != active) {
+    gtk_switch_set_active(GTK_SWITCH(sw), active);
+    gtk_switch_set_state(GTK_SWITCH(sw), active);
+  }
+}
+
+void luma_menu_row_set_active(LumaMenuRow *row, gboolean active) {
+  g_return_if_fail(row != NULL && row->kind == LUMA_MENU_ROW_SWITCH);
+  row->selected = !!active;
+  if (row->views != NULL)
+    for (guint i = 0; i < row->views->len; i++)
+      switch_view_sync(g_ptr_array_index(row->views, i), row->selected);
+}
+
+static void switch_view_gone(gpointer data, GObject *gone) {
+  LumaMenuRow *row = data;
+  if (row->views != NULL)
+    g_ptr_array_remove_fast(row->views, gone);
+}
+
+static void switch_row_clicked(GtkButton *button, gpointer user_data G_GNUC_UNUSED) {
+  LumaMenuRow *row = g_object_get_data(G_OBJECT(button), "luma-menu-switch-row");
+  if (row == NULL)
+    return;
+  luma_menu_row_set_active(row, !row->selected);
+  GtkWidget *where = g_object_get_data(G_OBJECT(button), "luma-menu-switch-where");
+  if (where != NULL && row->action != NULL)
+    activate_detailed(where, row->action);
+}
+
+static void switch_where_gone(gpointer data, GObject *gone G_GNUC_UNUSED) {
+  g_object_set_data(G_OBJECT(data), "luma-menu-switch-where", NULL);
+}
+
+static void switch_view_dispose(GtkWidget *button, gpointer data G_GNUC_UNUSED) {
+  GtkWidget *where = g_object_get_data(G_OBJECT(button), "luma-menu-switch-where");
+  if (where != NULL)
+    g_object_weak_unref(G_OBJECT(where), switch_where_gone, button);
+  g_object_set_data(G_OBJECT(button), "luma-menu-switch-where", NULL);
+}
+
+
+GtkWidget *luma_menu_switch_row_new(LumaMenuRow *row, const char *css, GtkWidget *where) {
+  g_return_val_if_fail(row != NULL && row->kind == LUMA_MENU_ROW_SWITCH, NULL);
+  /* v70 .mi[role=switch]: the words (a second, quieter line when there is one), the kit switch at the end. In a
+   * menu, assistive technology reads it as a checkable menu item; the drawn switch is the row's own state. */
+  GtkWidget *button = g_object_new(GTK_TYPE_BUTTON, "accessible-role", GTK_ACCESSIBLE_ROLE_MENU_ITEM_CHECKBOX, NULL);
+  gtk_widget_add_css_class(button, css);
+  gtk_widget_add_css_class(button, "lumaui-menu-switch-row");
+  gboolean described = row->note != NULL && *row->note != '\0';
+  if (described)
+    gtk_widget_add_css_class(button, "rich");
+  /* each surface's own line: the card's 10 apart, the drawer's and the bar panel's gaps from their tokens */
+  gboolean card = g_str_equal(css, "lumaui-menu-item");
+  gboolean panel = g_str_equal(css, "lumaui-panel-row");
+  GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, card ? 10 : 0);
+  if (!card)
+    gtk_widget_add_css_class(line, panel ? "lumaui-panel-row-line" : "lumaui-menu-line");
+  if (row->icon != NULL && *row->icon != '\0') {
+    GtkWidget *glyph = luma_ui_icon_image(row->icon, 0);
+    if (!card)
+      gtk_widget_add_css_class(glyph, panel ? "lumaui-ac-panel-icon" : "lumaui-menu-icon");
+    gtk_box_append(GTK_BOX(line), glyph);
+  }
+  GtkWidget *text = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+  gtk_widget_set_valign(text, GTK_ALIGN_CENTER);
+  gtk_widget_set_hexpand(text, TRUE);
+  GtkWidget *words = gtk_label_new(row->label);
+  gtk_label_set_xalign(GTK_LABEL(words), 0);
+  gtk_label_set_ellipsize(GTK_LABEL(words), PANGO_ELLIPSIZE_END);
+  gtk_label_set_max_width_chars(GTK_LABEL(words), 40); /* a menu's width, whatever the words */
+  if (!card)
+    gtk_widget_add_css_class(words, panel ? "lumaui-panel-row-title" : "lumaui-menu-label");
+  gtk_box_append(GTK_BOX(text), words);
+  if (described) {
+    GtkWidget *detail = gtk_label_new(row->note);
+    gtk_label_set_xalign(GTK_LABEL(detail), 0);
+    gtk_label_set_wrap(GTK_LABEL(detail), TRUE);
+    gtk_label_set_max_width_chars(GTK_LABEL(detail), 40);
+    gtk_widget_add_css_class(detail, "lumaui-menu-description");
+    gtk_box_append(GTK_BOX(text), detail);
+  }
+  gtk_box_append(GTK_BOX(line), text);
+  GtkWidget *sw = luma_switch_new(FALSE);
+  gtk_widget_set_can_target(sw, FALSE);
+  gtk_widget_set_focusable(sw, FALSE);
+  gtk_accessible_update_state(GTK_ACCESSIBLE(sw), GTK_ACCESSIBLE_STATE_HIDDEN, TRUE, -1);
+  gtk_box_append(GTK_BOX(line), sw);
+  gtk_button_set_child(GTK_BUTTON(button), line);
+  g_object_set_data(G_OBJECT(button), "luma-menu-switch", sw);
+  g_autofree char *name = described ? g_strdup_printf("%s, %s", row->label, row->note) : g_strdup(row->label);
+  luma_ui_set_accessible_label(button, name);
+  if (row->views == NULL)
+    row->views = g_ptr_array_new();
+  g_ptr_array_add(row->views, button);
+  g_object_weak_ref(G_OBJECT(button), switch_view_gone, row);
+  g_object_set_data(G_OBJECT(button), "luma-menu-switch-row", row);
+  if (where != NULL) { /* a card has no fixed place: it activates on the anchor it opened from */
+    g_object_weak_ref(G_OBJECT(where), switch_where_gone, button);
+    g_object_set_data(G_OBJECT(button), "luma-menu-switch-where", where);
+  }
+  g_signal_connect(button, "destroy", G_CALLBACK(switch_view_dispose), NULL);
+  g_signal_connect(button, "clicked", G_CALLBACK(switch_row_clicked), NULL);
+  switch_view_sync(button, row->selected);
+  return button;
 }
 
 /* Activate a detailed action name on @where, as MenuItem.on_activate would. */
@@ -569,6 +694,9 @@ static void items_fill(LumaMenuDrawer *self, GtkWidget *page, GPtrArray *rows, G
       gtk_box_append(GTK_BOX(page), menu_separator());
     } else if (row->kind == LUMA_MENU_ROW_HEADING) {
       gtk_box_append(GTK_BOX(page), menu_heading(row->label));
+    } else if (row->kind == LUMA_MENU_ROW_SWITCH) {
+      /* a switch flips in place; the drawer stays up, as the card does */
+      gtk_box_append(GTK_BOX(page), luma_menu_switch_row_new(row, "lumaui-menu-row", where));
     } else if (row->kind == LUMA_MENU_ROW_SUBMENU) {
       GtkWidget *button = menu_row(row->label, row->icon, row->gicon, row->note, FALSE, TRUE, NULL);
       g_object_set_data_full(G_OBJECT(button), "luma-menu-rows", g_ptr_array_ref(row->rows),
@@ -579,10 +707,12 @@ static void items_fill(LumaMenuDrawer *self, GtkWidget *page, GPtrArray *rows, G
     } else {
       GtkWidget *button = menu_row(row->label, row->icon, row->gicon, row->note, row->selected, FALSE, NULL);
       /* A picker's drawer marks the chosen value too (v70 .cfpop in its phone drawer). */
-      if (row->selected && g_object_get_data(G_OBJECT(where), "luma-menu-picker") != NULL) {
+      gboolean picker = g_object_get_data(G_OBJECT(where), "luma-menu-picker") != NULL;
+      if (row->selected && (picker || g_object_get_data(G_OBJECT(where), "luma-menu-check-chosen") != NULL)) {
         GtkWidget *check = luma_ui_icon_image("check", 0);
         gtk_widget_add_css_class(check, "lumaui-menu-check");
-        gtk_widget_add_css_class(check, "picker");
+        if (picker)
+          gtk_widget_add_css_class(check, "picker");
         gtk_box_append(GTK_BOX(gtk_button_get_child(GTK_BUTTON(button))), check);
       }
       if (row->action != NULL)
@@ -623,6 +753,9 @@ struct _LumaFloatingMenu {
   LumaMenuDrawer *drawer; /* weak */
   LumaActionCenter *grown_center; /* weak, menu holds itself until this panel closes */
   gulong grown_handler;
+  GtkWidget *grow_host;  /* weak: an app's own drawer the menu grows on a phone (set_grow_host) */
+  int grow_columns;
+  GtkWidget *grown;      /* weak: the rows grown in their host (luma_floating_menu_grow) while open */
   GtkWidget *catcher;
   GtkWidget *host;       /* weak */
   GtkWidget *anchor;     /* weak: focus returns and actions go here */
@@ -630,6 +763,7 @@ struct _LumaFloatingMenu {
   GtkWidget *keys_root; /* weak */
   gboolean held;        /* a reference held while open */
   gboolean picker;      /* v70 .cfpop: the chosen item carries a check; as wide as its anchor, 200 at least */
+  gboolean check_chosen; /* lumakit .mi.on .ck: the chosen row ends in a check in an ordinary menu */
   /* Opened at a point (popup_at), in the anchor's coordinates. */
   gboolean at_point;
   double point_x, point_y;
@@ -649,8 +783,18 @@ static void submenu_close(LumaFloatingMenu *self);
 
 G_DEFINE_FINAL_TYPE(LumaFloatingMenu, luma_floating_menu, GTK_TYPE_BOX)
 
+/* The control a menu drops from shows that it is open (v70 .bt.open, aria-expanded) while the menu is up. */
+static void mark_anchor(LumaFloatingMenu *self, gboolean open) {
+  if (self->at_point || self->anchor == NULL)
+    return;
+  if (open) gtk_widget_add_css_class(self->anchor, "open");
+  else gtk_widget_remove_css_class(self->anchor, "open");
+  gtk_accessible_update_state(GTK_ACCESSIBLE(self->anchor), GTK_ACCESSIBLE_STATE_EXPANDED, open, -1);
+}
+
 static void menu_release(LumaFloatingMenu *self) {
   if (self->held) {
+    mark_anchor(self, FALSE);
     self->held = FALSE;
     g_object_unref(self);
   }
@@ -690,6 +834,10 @@ static void luma_floating_menu_dispose(GObject *object) {
   g_clear_weak_pointer(&self->keys_root);
   g_clear_weak_pointer(&self->drawer);
   g_clear_weak_pointer(&self->host);
+  g_clear_weak_pointer(&self->grow_host);
+  if (self->grown != NULL && GTK_IS_BOX(gtk_widget_get_parent(self->grown)))
+    gtk_box_remove(GTK_BOX(gtk_widget_get_parent(self->grown)), self->grown);
+  g_clear_weak_pointer(&self->grown);
   g_clear_weak_pointer(&self->anchor);
   G_OBJECT_CLASS(luma_floating_menu_parent_class)->dispose(object);
 }
@@ -864,6 +1012,7 @@ static void luma_floating_menu_init(LumaFloatingMenu *self) {
 GtkWidget *luma_floating_menu_new(const char *label) {
   GtkWidget *self = g_object_new(LUMA_TYPE_FLOATING_MENU, NULL);
   luma_ui_set_accessible_label(self, label != NULL ? label : "Menu");
+  g_object_set_data_full(G_OBJECT(self), "luma-menu-label", g_strdup(label != NULL ? label : "Menu"), g_free);
   return self;
 }
 
@@ -885,6 +1034,13 @@ static void item_activated(GtkButton *button, gpointer user_data) {
 }
 
 static void add_check(GtkWidget *button);
+/* a row added after set_picker / set_check_chosen gets its check as the rows before it did */
+static void mark_chosen(LumaFloatingMenu *self, GtkWidget *button) {
+  if (!self->picker && !self->check_chosen)
+    return;
+  add_check(button);
+  luma_ui_set_css_class(g_object_get_data(G_OBJECT(button), "luma-menu-check"), "chosen", !self->picker);
+}
 
 void luma_floating_menu_add_item(LumaFloatingMenu *self, const char *label, const char *icon, GIcon *gicon,
                                  const char *note, const char *action_name, gboolean selected) {
@@ -898,6 +1054,7 @@ void luma_floating_menu_add_rich_item(LumaFloatingMenu *self, const char *label,
   g_return_if_fail(label != NULL);
   g_return_if_fail(gicon == NULL || G_IS_ICON(gicon));
   LumaMenuRow *row = luma_menu_row_new(LUMA_MENU_ROW_ITEM, label, icon, gicon, note, action_name, selected);
+  row->description = description != NULL && *description != '\0' ? g_strdup(description) : NULL;
   g_ptr_array_add(self->rows, row);
   GtkWidget *button = g_object_new(GTK_TYPE_BUTTON, "accessible-role", GTK_ACCESSIBLE_ROLE_MENU_ITEM, NULL);
   gtk_widget_add_css_class(button, "lumaui-menu-item");
@@ -913,37 +1070,86 @@ void luma_floating_menu_add_rich_item(LumaFloatingMenu *self, const char *label,
   } else if (icon != NULL && *icon != '\0') {
     gtk_box_append(GTK_BOX(line), luma_ui_icon_image(icon, 0));
   }
-  GtkWidget *text = gtk_label_new(label);
-  gtk_label_set_xalign(GTK_LABEL(text), 0);
-  gtk_widget_set_hexpand(text, TRUE);
-  gtk_box_append(GTK_BOX(line), text);
-  if (note != NULL && *note != '\0') {
-    GtkWidget *quiet = gtk_label_new(note);
-    gtk_widget_add_css_class(quiet, "lumaui-menu-note");
-    gtk_box_append(GTK_BOX(line), quiet);
-  }
+  /* lumakit .mi: the glyph, then the words (a second line under them, lumakit .mi > span > small), then a picker's
+   * check at the end of the row */
+  GtkWidget *words = line;
   if (description != NULL && *description != '\0') {
-    GtkWidget *content = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
-    gtk_box_append(GTK_BOX(content), line);
+    GtkWidget *column = gtk_box_new(GTK_ORIENTATION_VERTICAL, 1);
+    gtk_widget_set_hexpand(column, TRUE);
+    gtk_widget_set_valign(column, GTK_ALIGN_CENTER);
+    words = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+    gtk_box_append(GTK_BOX(column), words);
     GtkWidget *detail = gtk_label_new(description);
     gtk_label_set_xalign(GTK_LABEL(detail), 0);
     gtk_label_set_ellipsize(GTK_LABEL(detail), PANGO_ELLIPSIZE_END);
     gtk_widget_add_css_class(detail, "lumaui-menu-description");
-    gtk_box_append(GTK_BOX(content), detail);
-    gtk_button_set_child(GTK_BUTTON(button), content);
-  } else {
-    gtk_button_set_child(GTK_BUTTON(button), line);
+    gtk_box_append(GTK_BOX(column), detail);
+    gtk_box_append(GTK_BOX(line), column);
   }
+  GtkWidget *text = gtk_label_new(label);
+  gtk_label_set_xalign(GTK_LABEL(text), 0);
+  gtk_widget_set_hexpand(text, TRUE);
+  gtk_box_append(GTK_BOX(words), text);
+  if (note != NULL && *note != '\0') {
+    GtkWidget *quiet = gtk_label_new(note);
+    gtk_widget_add_css_class(quiet, "lumaui-menu-note");
+    gtk_box_append(GTK_BOX(words), quiet);
+  }
+  gtk_button_set_child(GTK_BUTTON(button), line);
   g_autofree char *name = description != NULL && *description != '\0'
                              ? g_strdup_printf("%s, %s, %s", label, note != NULL ? note : "", description)
                              : note != NULL && *note != '\0' ? g_strdup_printf("%s, %s", label, note) : g_strdup(label);
-  if (self->picker) add_check(button);
+  mark_chosen(self, button);
   luma_ui_set_accessible_label(button, name);
   g_object_set_data(G_OBJECT(button), "luma-menu-row", row);
   g_signal_connect(button, "clicked", G_CALLBACK(item_activated), self);
   watch_row(self, button);
   g_ptr_array_add(self->buttons, button);
   gtk_box_append(GTK_BOX(self), button);
+}
+
+static void switch_item_activated(GtkButton *button, gpointer user_data) {
+  LumaFloatingMenu *self = LUMA_FLOATING_MENU(user_data);
+  LumaMenuRow *row = g_object_get_data(G_OBJECT(button), "luma-menu-row");
+  while (self->parent_menu != NULL)
+    self = self->parent_menu;
+  if (row != NULL && row->action != NULL && self->anchor != NULL)
+    activate_detailed(self->anchor, row->action);
+}
+
+GtkWidget *luma_floating_menu_add_switch_item(LumaFloatingMenu *self, const char *label, const char *icon,
+                                               const char *description, const char *action_name, gboolean active) {
+  g_return_val_if_fail(LUMA_IS_FLOATING_MENU(self), NULL);
+  g_return_val_if_fail(label != NULL, NULL);
+  LumaMenuRow *row = luma_menu_row_new(LUMA_MENU_ROW_SWITCH, label, icon, NULL, description, action_name, active);
+  g_ptr_array_add(self->rows, row);
+  GtkWidget *button = luma_menu_switch_row_new(row, "lumaui-menu-item", NULL);
+  g_object_set_data(G_OBJECT(button), "luma-menu-row", row);
+  g_signal_connect(button, "clicked", G_CALLBACK(switch_item_activated), self);
+  watch_row(self, button);
+  g_ptr_array_add(self->buttons, button);
+  gtk_box_append(GTK_BOX(self), button);
+  return button;
+}
+
+void luma_floating_menu_set_switch_active(LumaFloatingMenu *self, const char *action_name, gboolean active) {
+  g_return_if_fail(LUMA_IS_FLOATING_MENU(self));
+  g_return_if_fail(action_name != NULL);
+  for (guint i = 0; i < self->rows->len; i++) {
+    LumaMenuRow *row = g_ptr_array_index(self->rows, i);
+    if (row->kind == LUMA_MENU_ROW_SWITCH && g_strcmp0(row->action, action_name) == 0)
+      luma_menu_row_set_active(row, active);
+  }
+}
+
+gboolean luma_floating_menu_get_switch_active(LumaFloatingMenu *self, const char *action_name) {
+  g_return_val_if_fail(LUMA_IS_FLOATING_MENU(self), FALSE);
+  for (guint i = 0; i < self->rows->len; i++) {
+    LumaMenuRow *row = g_ptr_array_index(self->rows, i);
+    if (row->kind == LUMA_MENU_ROW_SWITCH && g_strcmp0(row->action, action_name) == 0)
+      return row->selected;
+  }
+  return FALSE;
 }
 
 /* The last item's line (its row of glyph, words, note), for what a variant appends. */
@@ -1003,18 +1209,32 @@ static void add_check(GtkWidget *button) {
   g_object_set_data(G_OBJECT(button), "luma-menu-check", check);
 }
 
+static void update_checks(LumaFloatingMenu *self) {
+  for (guint i = 0; i < self->buttons->len; i++) {
+    GtkWidget *button = g_ptr_array_index(self->buttons, i);
+    if (g_object_get_data(G_OBJECT(button), "luma-menu-switch") != NULL)
+      continue; /* a switch shows its own state */
+    if (self->picker || self->check_chosen)
+      add_check(button);
+    GtkWidget *check = g_object_get_data(G_OBJECT(button), "luma-menu-check");
+    if (check != NULL) {
+      gtk_widget_set_visible(check, (self->picker || self->check_chosen) && gtk_widget_has_css_class(button, "on"));
+      luma_ui_set_css_class(check, "chosen", !self->picker && self->check_chosen);
+    }
+  }
+}
+
 void luma_floating_menu_set_picker(LumaFloatingMenu *self, gboolean picker) {
   g_return_if_fail(LUMA_IS_FLOATING_MENU(self));
   self->picker = picker;
   luma_ui_set_css_class(GTK_WIDGET(self), "picker", picker);
-  for (guint i = 0; i < self->buttons->len; i++) {
-    GtkWidget *button = g_ptr_array_index(self->buttons, i);
-    if (picker)
-      add_check(button);
-    GtkWidget *check = g_object_get_data(G_OBJECT(button), "luma-menu-check");
-    if (check != NULL)
-      gtk_widget_set_visible(check, picker && gtk_widget_has_css_class(button, "on"));
-  }
+  update_checks(self);
+}
+
+void luma_floating_menu_set_check_chosen(LumaFloatingMenu *self, gboolean check_chosen) {
+  g_return_if_fail(LUMA_IS_FLOATING_MENU(self));
+  self->check_chosen = check_chosen;
+  update_checks(self);
 }
 
 void luma_floating_menu_add_heading(LumaFloatingMenu *self, const char *heading) {
@@ -1136,6 +1356,15 @@ static void popup_from(LumaFloatingMenu *self, GtkWidget *anchor) {
   /* The open menu keeps itself alive; an app that reuses it keeps a reference. */
   g_object_ref_sink(self);
   self->held = TRUE;
+  mark_anchor(self, TRUE);
+  if ((luma_ui_mobile_form_factor() || luma_ui_is_phone(host)) && self->grow_host != NULL &&
+      gtk_widget_get_mapped(self->grow_host) && !has_submenus(self)) {
+    /* the app's own drawer grows in place (Hop's .hp-grow) rather than the shared drawer covering it */
+    self->held = FALSE; /* luma_floating_menu_grow takes the hold (its own reference) */
+    luma_floating_menu_grow(self, anchor, self->grow_host, self->grow_columns);
+    g_object_unref(self);
+    return;
+  }
   if (luma_ui_mobile_form_factor() || luma_ui_is_phone(host)) {
     /* v71: on a phone every menu rises from the bar, as its grown panel, when a bar is showing;
      * otherwise it is the drawer in the bar's frame (16 gutter, 34 up, 26 corners). */
@@ -1150,6 +1379,7 @@ static void popup_from(LumaFloatingMenu *self, GtkWidget *anchor) {
       return;
     }
     g_object_set_data(G_OBJECT(anchor), "luma-menu-picker", GINT_TO_POINTER(self->picker));
+    g_object_set_data(G_OBJECT(anchor), "luma-menu-check-chosen", GINT_TO_POINTER(self->check_chosen));
     LumaMenuDrawer *drawer = luma_menu_drawer_present_items(anchor, self->rows, NULL);
     if (drawer == NULL) {
       menu_release(self);
@@ -1216,6 +1446,20 @@ void luma_floating_menu_close(LumaFloatingMenu *self) {
     g_object_unref(self);
     return;
   }
+  if (self->grown != NULL) {
+    GtkWidget *grown = self->grown;
+    g_clear_weak_pointer(&self->grown);
+    GtkWidget *parent = gtk_widget_get_parent(grown);
+    gboolean had_focus = gtk_widget_get_focus_child(grown) != NULL;
+    if (parent != NULL && g_object_get_data(G_OBJECT(parent), "luma-menu-grown") == self)
+      g_object_set_data(G_OBJECT(parent), "luma-menu-grown", NULL);
+    if (GTK_IS_BOX(parent))
+      gtk_box_remove(GTK_BOX(parent), grown);
+    if (had_focus && self->anchor != NULL && gtk_widget_get_mapped(self->anchor))
+      gtk_widget_grab_focus(self->anchor);
+    menu_release(self);
+    return;
+  }
   if (self->drawer != NULL) {
     LumaMenuDrawer *drawer = self->drawer;
     g_clear_weak_pointer(&self->drawer);
@@ -1247,11 +1491,151 @@ void luma_floating_menu_close(LumaFloatingMenu *self) {
 
 gboolean luma_floating_menu_get_is_open(LumaFloatingMenu *self) {
   g_return_val_if_fail(LUMA_IS_FLOATING_MENU(self), FALSE);
-  return self->host != NULL || self->drawer != NULL || self->grown_center != NULL;
+  return self->host != NULL || self->drawer != NULL || self->grown_center != NULL || self->grown != NULL;
 }
 void luma_floating_menu_set_align(LumaFloatingMenu *self, LumaFloatAlign align) {
   g_return_if_fail(LUMA_IS_FLOATING_MENU(self));
   g_return_if_fail(align == LUMA_FLOAT_ALIGN_START || align == LUMA_FLOAT_ALIGN_CENTER ||
                    align == LUMA_FLOAT_ALIGN_END);
   self->align = align;
+}
+
+/* ── Grown in an app's own drawer ─────────────────────────────────────── */
+
+static void grow_row_clicked(GtkButton *button, gpointer user_data) {
+  LumaFloatingMenu *self = LUMA_FLOATING_MENU(user_data);
+  LumaMenuRow *row = g_object_get_data(G_OBJECT(button), "luma-menu-row");
+  GtkWidget *anchor = self->anchor != NULL ? g_object_ref(self->anchor) : NULL;
+  g_autofree char *action = row != NULL ? g_strdup(row->action) : NULL;
+  luma_floating_menu_close(self); /* the rows fold, then the action runs where the menu was asked */
+  if (anchor != NULL && action != NULL)
+    activate_detailed(anchor, action);
+  g_clear_object(&anchor);
+}
+
+static gboolean grow_key(GtkEventControllerKey *controller G_GNUC_UNUSED, guint keyval, guint code G_GNUC_UNUSED,
+                         GdkModifierType state G_GNUC_UNUSED, gpointer user_data) {
+  if (keyval != GDK_KEY_Escape)
+    return FALSE;
+  luma_floating_menu_close(LUMA_FLOATING_MENU(user_data));
+  return TRUE;
+}
+
+/* lumakit .mi at the drawer's size: the glyph, the words (a second line under them), the chosen check at the end */
+static GtkWidget *grow_row(LumaFloatingMenu *self, LumaMenuRow *row) {
+  GtkWidget *button = g_object_new(GTK_TYPE_BUTTON, "accessible-role", GTK_ACCESSIBLE_ROLE_MENU_ITEM, NULL);
+  gtk_widget_add_css_class(button, "lumaui-menu-grow-row");
+  if (row->selected)
+    gtk_widget_add_css_class(button, "on");
+  GtkWidget *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
+  if (row->gicon != NULL) {
+    GtkWidget *image = gtk_image_new_from_gicon(row->gicon);
+    gtk_widget_add_css_class(image, "lumaui-app-icon");
+    gtk_box_append(GTK_BOX(line), image);
+  } else if (row->icon != NULL && *row->icon != '\0') {
+    gtk_box_append(GTK_BOX(line), luma_ui_icon_image(row->icon, 0));
+  }
+  GtkWidget *column = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  gtk_widget_set_hexpand(column, TRUE);
+  gtk_widget_set_valign(column, GTK_ALIGN_CENTER);
+  GtkWidget *words = gtk_label_new(row->label);
+  gtk_label_set_xalign(GTK_LABEL(words), 0);
+  gtk_label_set_ellipsize(GTK_LABEL(words), PANGO_ELLIPSIZE_END);
+  gtk_box_append(GTK_BOX(column), words);
+  if (row->description != NULL) {
+    GtkWidget *detail = gtk_label_new(row->description);
+    gtk_label_set_xalign(GTK_LABEL(detail), 0);
+    gtk_label_set_ellipsize(GTK_LABEL(detail), PANGO_ELLIPSIZE_END);
+    gtk_widget_add_css_class(detail, "lumaui-menu-description");
+    gtk_box_append(GTK_BOX(column), detail);
+  }
+  gtk_box_append(GTK_BOX(line), column);
+  if (row->note != NULL && *row->note != '\0') {
+    GtkWidget *quiet = gtk_label_new(row->note);
+    gtk_widget_add_css_class(quiet, "lumaui-menu-note");
+    gtk_box_append(GTK_BOX(line), quiet);
+  }
+  if (row->selected && (self->picker || self->check_chosen)) {
+    GtkWidget *check = luma_ui_icon_image("check", 0);
+    gtk_widget_add_css_class(check, "lumaui-menu-check");
+    gtk_box_append(GTK_BOX(line), check);
+  }
+  gtk_button_set_child(GTK_BUTTON(button), line);
+  g_autofree char *name = row->description != NULL ? g_strdup_printf("%s, %s", row->label, row->description)
+                          : row->note != NULL && *row->note != '\0' ? g_strdup_printf("%s, %s", row->label, row->note)
+                                                                     : g_strdup(row->label);
+  luma_ui_set_accessible_label(button, name);
+  g_object_set_data(G_OBJECT(button), "luma-menu-row", row);
+  g_signal_connect(button, "clicked", G_CALLBACK(grow_row_clicked), self);
+  return button;
+}
+
+GtkWidget *luma_floating_menu_grow(LumaFloatingMenu *self, GtkWidget *anchor, GtkWidget *host, int columns) {
+  g_return_val_if_fail(LUMA_IS_FLOATING_MENU(self), NULL);
+  g_return_val_if_fail(GTK_IS_WIDGET(anchor), NULL);
+  g_return_val_if_fail(GTK_IS_BOX(host), NULL);
+  g_return_val_if_fail(columns >= 1, NULL);
+  g_return_val_if_fail(!has_submenus(self), NULL);
+  if (luma_floating_menu_get_is_open(self))
+    luma_floating_menu_close(self);
+  LumaFloatingMenu *other = g_object_get_data(G_OBJECT(host), "luma-menu-grown");
+  if (other != NULL && other != self)
+    luma_floating_menu_close(other); /* one menu grows a drawer at a time */
+  g_set_weak_pointer(&self->anchor, anchor);
+  self->at_point = FALSE;
+  g_object_ref_sink(self); /* the open menu keeps itself alive, as a floating one does */
+  self->held = TRUE;
+  mark_anchor(self, TRUE);
+  GtkWidget *grid = g_object_new(GTK_TYPE_GRID, "accessible-role", GTK_ACCESSIBLE_ROLE_MENU, NULL);
+  gtk_widget_add_css_class(grid, "lumaui-menu-grow");
+  gtk_grid_set_column_homogeneous(GTK_GRID(grid), TRUE);
+  luma_ui_set_accessible_label(grid, g_object_get_data(G_OBJECT(self), "luma-menu-label"));
+  int line = 0, column = 0;
+  GtkWidget *first = NULL;
+  for (guint i = 0; i < self->rows->len; i++) {
+    LumaMenuRow *row = g_ptr_array_index(self->rows, i);
+    GtkWidget *cell;
+    gboolean whole = TRUE;
+    if (row->kind == LUMA_MENU_ROW_SEPARATOR) {
+      cell = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+      gtk_widget_add_css_class(cell, "lumaui-menu-grow-rule");
+    } else if (row->kind == LUMA_MENU_ROW_HEADING) {
+      cell = gtk_label_new(row->label);
+      gtk_label_set_xalign(GTK_LABEL(cell), 0);
+      gtk_widget_add_css_class(cell, "lumaui-menu-grow-heading");
+    } else if (row->kind == LUMA_MENU_ROW_SWITCH) {
+      cell = luma_menu_switch_row_new(row, "lumaui-menu-grow-row", anchor);
+    } else {
+      cell = grow_row(self, row);
+      whole = FALSE;
+    }
+    if (whole && column > 0) {
+      line++;
+      column = 0;
+    }
+    gtk_grid_attach(GTK_GRID(grid), cell, column, line, whole ? columns : 1, 1);
+    if (first == NULL && GTK_IS_BUTTON(cell))
+      first = cell;
+    if (whole || ++column == columns) {
+      line++;
+      column = 0;
+    }
+  }
+  GtkEventController *keys = gtk_event_controller_key_new();
+  g_signal_connect_object(keys, "key-pressed", G_CALLBACK(grow_key), self, 0);
+  gtk_widget_add_controller(grid, keys);
+  gtk_box_append(GTK_BOX(host), grid);
+  g_set_weak_pointer(&self->grown, grid);
+  g_object_set_data(G_OBJECT(host), "luma-menu-grown", self);
+  if (first != NULL && gtk_widget_has_focus(anchor))
+    gtk_widget_grab_focus(first);
+  return grid;
+}
+
+void luma_floating_menu_set_grow_host(LumaFloatingMenu *self, GtkWidget *host, int columns) {
+  g_return_if_fail(LUMA_IS_FLOATING_MENU(self));
+  g_return_if_fail(host == NULL || GTK_IS_BOX(host));
+  g_return_if_fail(columns >= 1);
+  g_set_weak_pointer(&self->grow_host, host);
+  self->grow_columns = columns;
 }

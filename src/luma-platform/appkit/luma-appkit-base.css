@@ -942,16 +942,38 @@ button.lumaui-menu-item {
   background: none; box-shadow: none; color: @luma_ink; font-size: 13px; font-weight: 400; outline: 0 solid transparent;
 }
 box.lumaui-menu.drawer button.lumaui-menu-item { min-height: calc(var(--lumaui-drawer-row-min-height) - 10px); }
-button.lumaui-menu-item.rich { min-width: 292px; min-height: 44px; }
+/* a row with a second line (lumakit .mi > span > small): 44 tall with its padding; its width is the menu's */
+button.lumaui-menu-item.rich { min-height: 34px; }
 button.lumaui-menu-item.rich label.lumaui-menu-description { font-size: 11px; color: @luma_muted; }
 button.lumaui-menu-item:hover { background: @luma_hover; }
+/* A switch row (v70 .mi[role=switch]): the words, a quieter second line, the kit switch at the end. It shows its
+ * state in the switch alone, never the chosen-row fill, on every surface (card, drawer, grown bar). */
+button.lumaui-menu-switch-row label.lumaui-menu-description { font-size: 11px; color: @luma_muted; }
 button.lumaui-menu-item.on { background: @luma_control_fill; font-weight: 600; }
 box.lumaui-menu.picker { min-width: 0; }
 box.lumaui-menu image.lumaui-menu-check { -gtk-icon-size: 15px; color: @luma_frame_ink_secondary; } /* v70 .cfpop: ink-2 (the frame ink-2 in light) */
+box.lumaui-menu image.lumaui-menu-check.chosen { color: @luma_accent_ink; } /* lumakit .mi .ck: a choice in an ordinary menu */
+box.lumaui-menu.lumaui-media button.lumaui-menu-item image.lumaui-menu-check.chosen { color: @luma_media_accent_ink; } /* on media, either theme */
 button.lumaui-menu-item:focus-visible { outline: 2px solid @luma_focus_ring; outline-offset: -2px; }
 button.lumaui-menu-item image { -gtk-icon-size: 16px; color: @luma_bar_ink_secondary; }   /* on float material */
 button.lumaui-menu-item image.lumaui-app-icon { -gtk-icon-size: var(--lumaui-open-in-menu-icon); }
 label.lumaui-menu-note { font-size: 11px; letter-spacing: 0.11px; color: @luma_muted; }
+/* A menu grown in an app's own drawer (luma_floating_menu_grow; Hop's phone .hp-grow): under a hairline, the
+ * choices two to a line (2 apart, 6 between), lumakit .mi at touch size: 44 tall, 14 round, 14 words, the chosen one
+ * filled at 600 with its check (15, accent) at the end. */
+grid.lumaui-menu-grow { margin-top: 8px; padding-top: 8px; border-top: 1px solid @luma_line; border-spacing: 6px 2px; }
+button.lumaui-menu-grow-row {
+  min-height: 34px; padding: 5px 10px; margin: 0; border: none; border-radius: 14px;
+  background: none; box-shadow: none; color: @luma_ink; font-size: 14px; font-weight: 400; outline: 0 solid transparent;
+}
+button.lumaui-menu-grow-row:hover { background: @luma_hover; }
+button.lumaui-menu-grow-row.on { background: @luma_control_fill; font-weight: 600; }
+button.lumaui-menu-grow-row:focus-visible { outline: 2px solid @luma_focus_ring; outline-offset: -2px; }
+button.lumaui-menu-grow-row image { -gtk-icon-size: 16px; color: @luma_bar_ink_secondary; }
+button.lumaui-menu-grow-row image.lumaui-menu-check { -gtk-icon-size: 15px; color: @luma_accent_ink; }
+button.lumaui-menu-grow-row label.lumaui-menu-description { font-size: 11px; font-weight: 400; color: @luma_bar_muted; }
+label.lumaui-menu-grow-heading { padding: 0 10px; font-size: 12px; font-weight: 650; color: @luma_bar_muted; }
+box.lumaui-menu-grow-rule { min-height: 1px; margin: 4px 10px; background: @luma_line; }
 /* A leaf row's shortcut as keycaps, and the chevron of a row that opens a submenu (open while it shows). */
 box.lumaui-menu-shortcut { border-spacing: 2px; }
 label.lumaui-menu-keycap {
@@ -1134,6 +1156,14 @@ box.lumaui-card.recessed > label.lumaui-t-label:first-child { margin: 0 2px var(
 box.lumaui-card.padded, box.lumaui-lit-card.padded {
   padding: var(--lumaui-card-padding-top) var(--lumaui-card-padding-x) var(--lumaui-card-padding-bottom);
 }
+/* The sheet card (lumakit .sheet): a question or a sign-in floating over the content. */
+box.lumaui-card.sheet {
+  border-radius: var(--lumaui-card-sheet-radius); background: @luma_float_surface; color: @luma_ink;
+  box-shadow: 0 0 0 1px @luma_float_ring, 0 12px 32px -8px @luma_float_shadow, 0 2px 6px @luma_float_shadow_near, inset 0 1px 0 @luma_float_highlight;
+}
+box.lumaui-card.sheet.padded {
+  padding: var(--lumaui-card-sheet-padding-top) var(--lumaui-card-sheet-padding-x) var(--lumaui-card-sheet-padding-bottom);
+}
 box.lumaui-lit-card label, window.luma-app-window box.lumaui-lit-card label { color: @luma_sky_card_ink; }
 box.lumaui-lit-card label.lumaui-t-caption, box.lumaui-lit-card label.lumaui-t-label,
 box.lumaui-lit-card label.lumaui-t-body, box.lumaui-lit-card .lumaui-t-unit,
@@ -1192,6 +1222,46 @@ label.lumaui-field-hint {
   margin-top: 2px; font-size: var(--lumaui-t-caption-size); font-weight: var(--lumaui-t-caption-weight);
   letter-spacing: var(--lumaui-t-caption-tracking); color: @luma_muted;
 }
+/* An adorned well (a glyph or a go key inside it): the box is the well, the entry inside it is bare. */
+box.lumaui-field-well {
+  min-height: var(--lumaui-field-height); padding: 0 var(--lumaui-field-padding-x); border-radius: var(--lumaui-field-radius);
+  border-spacing: var(--lumaui-field-inline-gap); background: @luma_well; color: @luma_muted; font-size: var(--lumaui-field-font-size);
+  box-shadow: inset 0 0 0 1px @luma_well_ring, inset 0 1px 2px @luma_well_shade, 0 1px 0 @luma_well_lip;
+}
+box.lumaui-field-well:focus-within { box-shadow: inset 0 0 0 1px @luma_well_ring, inset 0 1px 2px @luma_well_shade, 0 0 0 2px @luma_focus_ring; }
+box.lumaui-field-well > entry.lumaui-field-input {
+  min-height: 0; padding: 0; margin: 0; border: none; border-radius: 0; background: none; box-shadow: none; outline: 0 solid transparent;
+  color: @luma_ink; font-size: inherit;
+}
+box.lumaui-field-well > entry.lumaui-field-input > text > placeholder { color: @luma_muted; opacity: 1; }
+box.lumaui-field-well > image.lumaui-field-glyph { -gtk-icon-size: var(--lumaui-field-inline-glyph); color: @luma_muted; }
+box.lumaui-field-well.keyed:dir(ltr) { padding-right: var(--lumaui-field-inline-end-padding); }
+box.lumaui-field-well.keyed:dir(rtl) { padding-left: var(--lumaui-field-inline-end-padding); }
+box.lumaui-field-well > button.lumaui-field-key {
+  min-width: var(--lumaui-field-inline-key); min-height: var(--lumaui-field-inline-key); padding: 0; margin: 0;
+  border-radius: var(--lumaui-field-inline-key-radius); color: @luma_key_ink;
+  background: @luma_key; background-image: linear-gradient(to bottom, @luma_key, @luma_key_end);
+  box-shadow: inset 0 1px 0 @luma_key_highlight, 0 0 0 1px @luma_key_ring, 0 1px 3px @luma_key_shadow;
+}
+box.lumaui-field-well > button.lumaui-field-key image { -gtk-icon-size: var(--lumaui-field-inline-key-glyph); }
+box.lumaui-field-well > button.lumaui-field-key:hover { filter: brightness(1.04); }
+box.lumaui-field-well > button.lumaui-field-key:active { filter: brightness(.96); }
+box.lumaui-field-well > button.lumaui-field-key:disabled { filter: none; opacity: .5; }
+/* inline: the kit's .fld, no label over it */
+box.lumaui-field.inline { margin-top: 0; }
+box.lumaui-field.inline entry.lumaui-field-well, box.lumaui-field.inline box.lumaui-field-well {
+  min-height: var(--lumaui-field-inline-well-height); padding: 0 var(--lumaui-field-inline-padding-x);
+  border-radius: var(--lumaui-field-inline-radius); font-size: var(--lumaui-field-inline-font-size);
+}
+box.lumaui-field.inline box.lumaui-field-well.keyed:dir(ltr) { padding-right: var(--lumaui-field-inline-end-padding); }
+box.lumaui-field.inline box.lumaui-field-well.keyed:dir(rtl) { padding-left: var(--lumaui-field-inline-end-padding); }
+box.lumaui-field.inline label.lumaui-field-hint { margin: calc(var(--lumaui-field-inline-hint-gap) - var(--lumaui-field-gap)) var(--lumaui-field-inline-hint-inset) 0; font-weight: 400; } /* lumakit .fhelp: the body weight */
+/* a wrong answer: the well ringed and the hint in the danger ink */
+box.lumaui-field.error entry.lumaui-field-well, box.lumaui-field.error box.lumaui-field-well {
+  box-shadow: inset 0 0 0 1px @luma_well_ring, inset 0 1px 2px @luma_well_shade, 0 0 0 1.5px @luma_danger_ink;
+}
+box.lumaui-field.error label.lumaui-field-hint { color: @luma_danger_ink; }
+box.lumaui-field:disabled entry.lumaui-field-well, box.lumaui-field:disabled box.lumaui-field-well { opacity: .45; }
 
 /* LumaUI: Message bubble */
 box.lumaui-message {
@@ -1970,6 +2040,7 @@ box.lumaui-menu.lumaui-media button.lumaui-menu-item, .lumaui-media popover.menu
 box.lumaui-menu.lumaui-media button.lumaui-menu-item image, .lumaui-media popover.menu button.luma-menu-row image { color: @luma_media_ink_secondary; }
 box.lumaui-menu.lumaui-media button.lumaui-menu-item:hover, .lumaui-media popover.menu button.luma-menu-row:hover { background: @luma_media_fill; }
 box.lumaui-menu.lumaui-media button.lumaui-menu-item.on { background: @luma_media_fill_strong; }
+box.lumaui-menu.lumaui-media label.lumaui-menu-description { color: @luma_media_muted; }
 .lumaui-modal.lumaui-media { background: @luma_media_pop; color: @luma_media_ink; }
 box.lumaui-menu-drawer.lumaui-media button.lumaui-menu-row { color: @luma_media_ink; }
 box.lumaui-menu-drawer.lumaui-media button.lumaui-menu-row image { color: @luma_media_ink_secondary; }
