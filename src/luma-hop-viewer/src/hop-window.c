@@ -133,6 +133,21 @@ static void update_route(HopWin *w) {
   }
 }
 
+/* The middle is the view's, not the layer host's: the host also spans the island's foot gutter. The view
+ * may not be allocated when the toast is shown, so this waits for a frame where it is. */
+static gboolean centre_toast_on_view(GtkWidget *toast, GdkFrameClock *clock, gpointer data) {
+  (void)clock;
+  HopWin *w = data;
+  GtkWidget *host = gtk_widget_get_parent(toast);
+  graphene_rect_t view;
+  if (host == NULL || !gtk_widget_compute_bounds(w->view, host, &view) || view.size.height <= 0 ||
+      gtk_widget_get_height(host) <= 0)
+    return G_SOURCE_CONTINUE;
+  gtk_widget_set_margin_top(toast, MAX(0, (int)view.origin.y));
+  gtk_widget_set_margin_bottom(toast, MAX(0, gtk_widget_get_height(host) - (int)(view.origin.y + view.size.height)));
+  return G_SOURCE_REMOVE;
+}
+
 /* A toast on the view: on the bar's line at the top (the remote screen's foot is the remote's own), the
  * reconnecting one in the middle; one at a time, held weakly. */
 static void hop_toast(HopWin *w, const char *msg, const char *kind, gboolean busy) {
@@ -140,6 +155,7 @@ static void hop_toast(HopWin *w, const char *msg, const char *kind, gboolean bus
   if (t == NULL) return;
   gtk_widget_set_name(GTK_WIDGET(t), "hop-toast");
   if (busy || !w->tv) luma_toast_set_place(t, busy ? LUMA_TOAST_PLACE_CENTER : LUMA_TOAST_PLACE_TOP, 16);
+  if (busy) gtk_widget_add_tick_callback(GTK_WIDGET(t), centre_toast_on_view, w, NULL);
   /* a fixture is a still of its state: the toast stays */
   if (w->fixture) luma_toast_hold(t);
   g_clear_weak_pointer(&w->toast);
@@ -873,6 +889,7 @@ static void build_phone(HopWin *w) {
   GtkWidget *glyph = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_widget_add_css_class(glyph, "hop-dglyph");
   gtk_widget_set_valign(glyph, GTK_ALIGN_CENTER);
+  gtk_widget_set_hexpand(glyph, FALSE); /* the chip stays 32: the icon's hexpand must not propagate */
   GtkWidget *glyph_icon = icon(w->icon);
   gtk_widget_set_hexpand(glyph_icon, TRUE); /* centred in the 32 chip (.hp-dglyph place-items: center) */
   gtk_widget_set_halign(glyph_icon, GTK_ALIGN_CENTER);

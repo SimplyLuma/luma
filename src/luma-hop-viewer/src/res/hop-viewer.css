@@ -85,7 +85,7 @@ box.lumaui-ac-bar.hop-bar box.lumaui-bar-chip.hop-bdev {
   margin-right: 0; background: rgba(255, 255, 255, .16); background-image: none;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .1), 0 0 0 1px rgba(0, 0, 0, .3); color: #f3f3f2;
 }
-box.hop-bdev image { color: rgba(255, 255, 255, .8); }
+box.hop-bdev image { color: rgba(255, 255, 255, .8); -gtk-icon-size: 15px; } /* .fbar .ctxc svg.i 15 */
 
 /* the password sheet: the kit's sheet card, centred, 340 wide (code), 26 24 22 inside */
 box.lumaui-card.sheet.padded.hop-auth { padding: 26px 24px 22px; }
@@ -124,7 +124,8 @@ box.hop-drawer box.lumaui-bar-chip.hop-route { min-height: 32px; background: @lu
 /* the input switch: the kit's segments at the drawer's size (.hp-drawer .seg 48 r20, its buttons 42 r17 13.5) */
 box.hop-drawer box.lumaui-modes.hop-input { min-height: 42px; padding: 3px; border-radius: 20px; }
 box.hop-drawer box.lumaui-modes.hop-input button.lumaui-mode { min-height: 42px; border-radius: 17px; font-size: 13.5px; }
-box.hop-drawer box.lumaui-modes.hop-input box.lumaui-modes-indicator { border-radius: 17px; }
+box.hop-drawer box.lumaui-modes.hop-input box.lumaui-modes-indicator { border-radius: 17px;
+  box-shadow: inset 0 1px 0 @luma_chip_highlight, 0 0 0 1px @luma_chip_ring, 0 1px 2px @luma_chip_shadow; } /* the drawer's --chip-edge has no drop */
 box.hop-drow { margin-top: 10px; }
 box.hop-drawer box.hop-drow > button, box.hop-drawer box.hop-drow > button.lumaui-icon-only.on {
   min-height: 48px; min-width: 48px; padding: 0; border-radius: 20px; background: @luma_list_button_fill; color: @luma_ink;
