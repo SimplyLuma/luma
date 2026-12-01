@@ -84,6 +84,57 @@ int main(int argc, char **argv) {
   g_assert_cmpint((int)(title.origin.y - (bounds.origin.y + bounds.size.height) + .5f), ==, 4 + 6);
   g_assert_true(gtk_widget_compute_bounds(find_class(page, "description"), page, &bounds));
   g_assert_cmpint((int)bounds.size.width, <=, 260);
+  /* on media (a picture, a remote screen's black): the media's inks in either theme; a key keeps its own */
+  GtkWidget *plain = luma_text_button_new("Cancel", NULL, "fill");
+  adw_status_page_set_child(ADW_STATUS_PAGE(page), plain);
+  for (int dark = 0; dark < 2; dark++) {
+    adw_style_manager_set_color_scheme(adw_style_manager_get_default(),
+        dark ? ADW_COLOR_SCHEME_FORCE_DARK : ADW_COLOR_SCHEME_FORCE_LIGHT);
+    luma_empty_state_set_on_media(ADW_STATUS_PAGE(page), TRUE);
+    luma_empty_state_configure_inline(ADW_STATUS_PAGE(page)); /* configuring keeps it */
+    settle();
+    g_assert_true(gtk_widget_has_css_class(page, "on-media"));
+    GdkRGBA ink;
+    gtk_widget_get_color(find_class(page, "title"), &ink);
+    g_assert_cmpfloat_with_epsilon(ink.red, 0xf3 / 255.0, .01);
+    g_assert_cmpfloat_with_epsilon(ink.blue, 0xf2 / 255.0, .01);
+    gtk_widget_get_color(plain, &ink);
+    g_assert_cmpfloat_with_epsilon(ink.red, 0xf3 / 255.0, .01);
+    gtk_widget_get_color(find_class(page, "description"), &ink);
+    g_assert_cmpfloat_with_epsilon(ink.red, 1, .01);
+    g_assert_cmpfloat_with_epsilon(ink.alpha, .55, .01);
+    gtk_widget_get_color(find_class(page, "icon"), &ink);
+    g_assert_cmpfloat_with_epsilon(ink.alpha, .4, .01);
+    gtk_widget_remove_css_class(plain, "fill");
+    gtk_widget_add_css_class(plain, "key");
+    settle();
+    GdkRGBA key_on, key_off;
+    gtk_widget_get_color(plain, &key_on);
+    luma_empty_state_set_on_media(ADW_STATUS_PAGE(page), FALSE);
+    settle();
+    gtk_widget_get_color(plain, &key_off);
+    g_assert_true(gdk_rgba_equal(&key_on, &key_off));
+    luma_empty_state_set_on_media(ADW_STATUS_PAGE(page), TRUE);
+    gtk_widget_remove_css_class(plain, "key");
+    gtk_widget_add_css_class(plain, "fill");
+  }
+  /* working: Adw's spinner paintable at 24 with 6 under it */
+  AdwSpinnerPaintable *spin = adw_spinner_paintable_new(page);
+  adw_status_page_set_paintable(ADW_STATUS_PAGE(page), GDK_PAINTABLE(spin));
+  g_object_unref(spin);
+  settle();
+  g_assert_true(gtk_widget_compute_bounds(find_class(page, "icon"), page, &bounds));
+  g_assert_cmpint((int)(bounds.size.height + .5f), ==, 24);
+  g_assert_true(gtk_widget_compute_bounds(find_class(page, "title"), page, &title));
+  g_assert_cmpint((int)(title.origin.y - (bounds.origin.y + bounds.size.height) + .5f), ==, 6 + 6);
+  adw_status_page_set_paintable(ADW_STATUS_PAGE(page), NULL);
+  adw_style_manager_set_color_scheme(adw_style_manager_get_default(), ADW_COLOR_SCHEME_FORCE_LIGHT);
+  luma_empty_state_set_on_media(ADW_STATUS_PAGE(page), FALSE);
+  settle();
+  g_assert_false(gtk_widget_has_css_class(page, "on-media"));
+  GdkRGBA ink;
+  gtk_widget_get_color(find_class(page, "title"), &ink);
+  g_assert_cmpfloat(ink.red, <, .5); /* the light theme's ink again */
   luma_empty_state_configure(ADW_STATUS_PAGE(page), FALSE);
   g_assert_false(gtk_widget_has_css_class(page, "inline"));
   gtk_window_destroy(GTK_WINDOW(window));

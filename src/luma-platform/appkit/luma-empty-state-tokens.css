@@ -24,3 +24,9 @@ statuspage.luma-native-empty.inline > scrolledwindow > viewport > box > clamp > 
 statuspage.luma-native-empty.inline .icon { -gtk-icon-size: 28px; padding: 0; margin: 0 0 4px; background: none; color: @luma_faint; }
 statuspage.luma-native-empty.inline .title { font-size: 14px; font-weight: 600; }
 statuspage.luma-native-empty.inline .description { font-size: 12.5px; font-weight: 400; color: @luma_muted; }
+statuspage.luma-native-empty.inline.spinner .icon { -gtk-icon-size: 24px; margin: 0 0 6px; }
+/* On media (luma_empty_state_set_on_media): the media's inks whatever the theme; a key keeps its own. */
+statuspage.luma-native-empty.on-media .title,
+statuspage.luma-native-empty.on-media button.lumaui-text-button:not(.key) { color: #f3f3f2; }
+statuspage.luma-native-empty.on-media .description { color: rgba(255, 255, 255, 0.55); }
+statuspage.luma-native-empty.on-media .icon { color: rgba(255, 255, 255, 0.4); }

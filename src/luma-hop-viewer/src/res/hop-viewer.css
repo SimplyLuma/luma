@@ -63,6 +63,9 @@ box.lumaui-menu.lumaui-media.hop-menu button.lumaui-menu-item image.lumaui-menu-
 /* 320 and 240 outside (mockup .hp-keysmenu, .hp-monmenu): GTK's min-width is the content box, inside the menu's 6 */
 box.lumaui-menu.hop-menu#hop-keys-menu { min-width: 308px; }
 box.lumaui-menu.hop-menu#hop-display-menu { min-width: 228px; }
+/* a rich row's second line at lumakit's .mi small (11 px, 14.84 tall under the name): GTK's body line is 16, and the
+ * kit's 1 px between the lines stays, so 14 (1.0606 of the font's 13.2 line) keeps the row at the mockup's 44.7 */
+box.lumaui-menu.hop-menu button.lumaui-menu-item.rich label.lumaui-menu-description { line-height: 1.0606; }
 
 /* the route chip: the kit's plain .chip (not .on) in the smoke: the faint fill, no edge, 10 round, 12.5 */
 box.lumaui-ac-bar.hop-bar box.lumaui-bar-chip.hop-route {
@@ -93,17 +96,14 @@ box.hop-auth .hop-av label.lumaui-avatar-initials { font-weight: 650; }
 box.hop-pw entry.lumaui-field-input { font-size: 15px; letter-spacing: 2.1px; }
 box.hop-auth .hop-av.wait { min-width: 56px; min-height: 56px; border-radius: 50%; background: alpha(currentColor, .08); }
 box.hop-auth label.hop-auth-body { margin: 6px 0 18px; }
+/* Hop is drawn on lumakit v73: a plain text button is .bt at --r-ctl 12. The kit's text button keeps v70's 10,
+ * which the other apps' references (luma-next-70) still measure, so Hop's sheet says it here. */
+box.hop-auth button.lumaui-text-button.fill { border-radius: 12px; }
 
 /* empty states (the kit's inline empty state): 340 wide, the action 10 under the words (mockup .hp-empty .bt);
- * connecting: the spinner at 24 with 6 under it (.hp-empty .spin) */
+ * connecting: the kit's working state, the spinner at 24 with 6 under it (.hp-empty .spin) */
 statuspage.hop-empty { min-width: 340px; }
-/* on black (full screen, phone, TV) the empty state reads in the light inks (.hp-full .hp-empty) in either theme */
-window.lumaui-immersive statuspage.hop-empty, window.lumaui-phone-device statuspage.hop-empty,
-window.lumaui-tv statuspage.hop-empty { color: #f3f3f2; }
-window.lumaui-immersive statuspage.hop-empty .description, window.lumaui-phone-device statuspage.hop-empty .description,
-window.lumaui-tv statuspage.hop-empty .description { color: rgba(255, 255, 255, .8); }
 statuspage.hop-empty button { margin-top: 10px; }
-statuspage.hop-empty.busy .icon { -gtk-icon-size: 24px; margin-bottom: 6px; }
 
 /* phone and tablet: the handle at the bottom-left; the phone's drawer from the corner */
 /* 52 outside with its 4 inside (GTK's min size is the content box), 20 round */
@@ -133,3 +133,19 @@ box.hop-drawer box.hop-drow > button image { -gtk-icon-size: 20px; }
 box.hop-drawer box.hop-drow > button.lumaui-icon-only.on image { color: @luma_accent_ink; }
 box.hop-drawer box.hop-drow > button.open { background: @luma_control_fill; }
 box.hop-drawer box.hop-drow > button.red { color: @luma_danger_ink; }
+/* the drawer restates its inks (.hp-drawer --ink-2, --ink-3, --fill-2): ink-2 the keys' and the grown rows' glyphs
+ * (.ib, .mi svg.i), ink-3 the round trip, the quiet segments and the rows' second lines (.mi small), fill-2 an
+ * open key and the chosen row. Light: the theme's secondary and muted inks; .dark (the app follows the style
+ * manager): white alphas on the bar. */
+box.hop-drawer box.hop-route { color: @luma_ink; }
+box.hop-drawer box.hop-route label.hop-rtt { color: @luma_muted; }
+box.hop-drawer box.hop-drow > button.lumaui-icon-only:not(.on):not(.red) image,
+box.hop-drawer button.lumaui-menu-grow-row image:not(.lumaui-menu-check) { color: @luma_ink_secondary; }
+box.hop-drawer button.lumaui-menu-grow-row label.lumaui-menu-description { color: @luma_muted; }
+box.hop-drawer.dark box.hop-route { color: #f3f3f2; }
+box.hop-drawer.dark box.hop-route label.hop-rtt,
+box.hop-drawer.dark box.lumaui-modes.hop-input button.lumaui-mode:not(.on):not(:checked):not(:hover),
+box.hop-drawer.dark button.lumaui-menu-grow-row label.lumaui-menu-description { color: rgba(255, 255, 255, .55); }
+box.hop-drawer.dark box.hop-drow > button.lumaui-icon-only:not(.on):not(.red) image,
+box.hop-drawer.dark button.lumaui-menu-grow-row image:not(.lumaui-menu-check) { color: rgba(255, 255, 255, .8); }
+box.hop-drawer.dark box.hop-drow > button.open, box.hop-drawer.dark button.lumaui-menu-grow-row.on { background: rgba(255, 255, 255, .14); }
