@@ -5,7 +5,7 @@
 
 Name:           luma-beam
 Version:        0.1.0
-Release:        1.luma.2%{?dist}
+Release:        1.luma.4%{?dist}
 Summary:        Beam screen casting protocol and media pipeline
 # luma-beam: Apache-2.0. Crates linked into the binary (Cargo.lock): mostly
 # MIT OR Apache-2.0; MIT; Unicode-3.0 (ICU); ring Apache-2.0 AND ISC; rustls
@@ -29,6 +29,10 @@ BuildRequires:  gstreamer1-plugins-base
 BuildRequires:  gstreamer1-plugins-bad-free
 BuildRequires:  gstreamer1-plugin-openh264
 BuildRequires:  gstreamer1-plugins-good
+# %%check: window mode composes on GL (headless: Mesa llvmpipe, surfaceless EGL).
+BuildRequires:  mesa-dri-drivers
+BuildRequires:  mesa-libEGL
+# opengl (glshader, glvideomixer) for window mode.
 Requires:       gstreamer1-plugins-base
 # h264parse/h265parse, va (VA-API), v4l2codecs (stateless V4L2), fakevideosink.
 Requires:       gstreamer1-plugins-bad-free
@@ -68,6 +72,10 @@ found=$(find licenses/vendor -type f | wc -l)
 
 %check
 export CARGO_HOME=$PWD/.cargo-home
+# Window-mode composition tests fail instead of skipping when GL is missing;
+# the build root has no display, so GL runs on surfaceless EGL.
+export LUMA_BEAM_REQUIRE_GL=1
+export GST_GL_WINDOW=surfaceless GST_GL_PLATFORM=egl
 # Every test binary must run tests; "0 passed" from a runner that reached
 # nothing is a failure. proto 10, transport 3, media 3, luma-beam 6, loopback 3.
 cargo test --release --offline --locked --workspace 2>&1 | tee cargo-test.log

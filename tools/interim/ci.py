@@ -56,7 +56,12 @@ REPO = Path(os.environ.get('LUMA_INTERIM_REPO', '/srv/dev-storage/git/luma.git')
 ARTIFACTS = Path(os.environ.get('LUMA_INTERIM_ARTIFACTS', '/srv/dev-storage/projects/luma-interim/artifacts'))
 WORK = Path(os.environ.get('LUMA_INTERIM_WORK', '/srv/ssd-build/interim-ci'))
 GH_CACHE = Path(os.environ.get('LUMA_INTERIM_GH_CACHE', '/srv/dev-storage/projects/luma-interim/cache/gh'))
-DNF_CACHE = WORK / 'dnf-cache'
+# Shared dnf5 cache seed. Jobs never mount it: each gets a private reflinked copy (seed_dnf_cache), and a
+# passed job publishes its copy back (publish_dnf_cache). Mounting one cache into concurrent jobs let one
+# job's transaction delete packages another job was still verifying (keepcache=0).
+DNF_CACHE = WORK / 'dnf-seed'
+DNF_KEEP_DAYS = 30
+DNF_PACKAGES_CAP = 10 << 30
 HERE = Path(__file__).resolve().parent
 CHECK_IMAGE = 'localhost/luma-interim-ci:2'
 NCPUS = os.environ.get('LUMA_INTERIM_NCPUS', '8')
@@ -763,8 +768,11 @@ def job_script(job):
     """The job as one bash script, run in the checkout inside its container."""
     lines = ['#!/bin/bash', 'set -uo pipefail', 'export LANG=C.UTF-8', 'cd "$JOB_SRC"',
              'git config --global --add safe.directory "*"', 'export PATH=/opt/interim-gh:$PATH']
+    # The job's dnf cache is its own copy: keep what it downloads, so publish_dnf_cache can seed the next job.
+    lines.append("{ mkdir -p /etc/dnf/libdnf5.conf.d && printf '[main]\\nkeepcache=True\\n' "
+                 "> /etc/dnf/libdnf5.conf.d/90-interim-ci.conf; } 2>/dev/null")
     if job['kind'] == 'build':
-        lines.append(f'dnf5 -y -q --setopt=keepcache=true install {TOOLS} >/dev/null || exit 90')
+        lines.append(f'dnf5 -y -q install {TOOLS} >/dev/null || exit 90')
     for i, step in enumerate(job['steps']):
         lines += [f'echo "::step {i} {step["name"]}"', '(set -e', step['run'], ')',
                   'rc=$?', f'echo "::result {i} $rc"', '[ $rc = 0 ] || exit $rc']
@@ -795,6 +803,67 @@ def collect(src, job, dest):
     return found
 
 
+def dnf_lock(seed, mode):
+    """Readers copy the seed under LOCK_SH; publish swaps it under LOCK_EX."""
+    import fcntl
+    seed.parent.mkdir(parents=True, exist_ok=True)
+    handle = open(seed.with_name(seed.name + '.lock'), 'a')
+    fcntl.flock(handle, mode)
+    return handle
+
+
+def seed_dnf_cache(dest, seed=None):
+    """dest = a private copy of the shared dnf cache (reflinks on XFS: no data copied)."""
+    import fcntl
+    seed = seed or DNF_CACHE
+    shutil.rmtree(dest, ignore_errors=True)
+    with dnf_lock(seed, fcntl.LOCK_SH):
+        if seed.is_dir():
+            subprocess.run(['cp', '-a', '--reflink=auto', str(seed), str(dest)], check=True)
+    dest.mkdir(parents=True, exist_ok=True)
+
+
+def prune_dnf_cache(cache, keep_days=None, cap=None):
+    """Drop packages older than keep_days (mtime is the download) and partial files; all packages past cap."""
+    keep_days = DNF_KEEP_DAYS if keep_days is None else keep_days
+    cap = DNF_PACKAGES_CAP if cap is None else cap
+    cutoff = time.time() - keep_days * 86400
+    kept = []
+    for path in cache.glob('*/packages/*'):
+        if not path.is_file() or path.is_symlink() or not path.name.endswith('.rpm') or path.stat().st_mtime < cutoff:
+            path.unlink()
+        else:
+            kept.append(path)
+    if sum(path.stat().st_size for path in kept) > cap:
+        for path in kept:
+            path.unlink()
+
+
+def publish_dnf_cache(cache, seed=None):
+    """Make a passed job's dnf cache the new seed, keeping the seed's other packages; cache is consumed."""
+    import fcntl
+    seed = seed or DNF_CACHE
+    incoming = seed.with_name(f'{seed.name}.in-{os.getpid()}')
+    shutil.rmtree(incoming, ignore_errors=True)
+    try:
+        cache.rename(incoming)
+    except OSError:  # another filesystem (exec-job's --work)
+        subprocess.run(['cp', '-a', '--reflink=auto', str(cache), str(incoming)], check=True)
+        shutil.rmtree(cache, ignore_errors=True)
+    old = seed.with_name(f'{seed.name}.old-{os.getpid()}')
+    with dnf_lock(seed, fcntl.LOCK_EX):
+        if seed.is_dir():
+            for rpm in seed.glob('*/packages/*.rpm'):
+                target = incoming / rpm.relative_to(seed)
+                if target.parent.is_dir() and not target.exists():
+                    os.link(rpm, target)  # nothing writes the seed or this copy's links: jobs get reflinks
+        prune_dnf_cache(incoming)
+        if seed.is_dir():
+            seed.rename(old)
+        incoming.rename(seed)
+    shutil.rmtree(old, ignore_errors=True)
+
+
 def run_job(job, commit, origin, workdir, out):
     """Fresh checkout, the job's script in its image, artifacts into out."""
     jobdir = workdir / re.sub(r'[^A-Za-z0-9_.-]', '_', job['name'])
@@ -813,10 +882,11 @@ def run_job(job, commit, origin, workdir, out):
                 'log': str(log.relative_to(out))}
     script = jobdir / 'job.sh'
     script.write_text(job_script(job))
-    DNF_CACHE.mkdir(parents=True, exist_ok=True)
+    dnf_cache = jobdir / 'dnf-cache'
+    seed_dnf_cache(dnf_cache)
     cmd = ['podman', 'run', '--rm', '--security-opt', 'label=disable', '--pull=never',
            '--name', f'interim-ci-{commit[:8]}-{os.getpid()}',
-           '-v', f'{jobdir}:{jobdir}', '-v', f'{DNF_CACHE}:/var/cache/libdnf5',
+           '-v', f'{jobdir}:{jobdir}', '-v', f'{dnf_cache}:/var/cache/libdnf5',
            '-v', f'{HERE}/gh:/opt/interim-gh/gh:ro', '-v', f'{HERE}/sync-noop:/opt/interim-gh/sync:ro',
            '-v', f'{GH_CACHE}:/opt/interim-gh/cache:ro',
            '-e', f'JOB_SRC={src}', '-e', 'LUMA_INTERIM_GH_CACHE=/opt/interim-gh/cache']
@@ -840,6 +910,11 @@ def run_job(job, commit, origin, workdir, out):
         rc = subprocess.run(cmd, stdout=handle, stderr=subprocess.STDOUT, env=env).returncode
     result = {'status': 'pass' if rc == 0 else 'fail', 'rc': rc, 'started': started, 'finished': now(),
               'log': str(log.relative_to(out))}
+    if rc == 0:
+        try:
+            publish_dnf_cache(dnf_cache)
+        except (OSError, subprocess.CalledProcessError) as error:  # a cache miss next time, not a failed job
+            result['dnf_cache'] = f'not published: {error}'
     if rc == 0 and job['kind'] == 'build':
         for dep in job.get('deps', []):  # the staged pinned RPMs are inputs, not this job's upload
             shutil.rmtree(src / 'build/packages' / dep['dir'], ignore_errors=True)

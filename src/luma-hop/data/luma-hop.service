@@ -8,8 +8,6 @@ PartOf=graphical-session.target
 Type=dbus
 BusName=org.projectluma.Hop1
 ExecStart=/usr/libexec/luma-hop daemon
-# 75: incoming Hop was switched on while the daemon idled; start again to serve.
-RestartForceExitStatus=75
 Restart=on-failure
 RestartSec=2
 

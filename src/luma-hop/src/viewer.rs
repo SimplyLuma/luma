@@ -106,14 +106,26 @@ pub fn start(state: Arc<State>, peer: crate::peers::Peer) -> String {
     let opts = Options { password_stdin: false, client: None, extra: vec![], no_client: false };
     tokio::spawn(async move {
         let (state, id) = (ctl.state.clone(), ctl.id.clone());
-        let reason = match session(peer, opts, Some(ctl)).await { Ok(()) => "closed", Err(e) => reason_of(&e) };
+        let reason = match session(peer.clone(), opts, Some(ctl)).await { Ok(()) => "closed", Err(e) => failed(&peer, &e) };
         state.end(&id, reason);
     });
     id
 }
 
+/// Every failed Hop is logged: which device, the addresses it offers, what went wrong. "stopped" is the person's own.
+fn failed(peer: &crate::peers::Peer, e: &str) -> &'static str {
+    let reason = reason_of(e);
+    if e != "stopped" {
+        let offered = peer.addrs.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(", ");
+        eprintln!("luma-hop: Hop into {} ({}) failed [{reason}]: {e} (offered: {})", peer.name, peer.device,
+                  if offered.is_empty() { "no address" } else { &offered });
+    }
+    reason
+}
+
 /// SessionEnded reasons (api.md); anything else is `error`.
 fn reason_of(e: &str) -> &'static str {
+    if e.starts_with("cannot reach ") { return "unreachable"; }
     let tail = e.rsplit(": ").next().unwrap_or(e);
     ["stopped", "closed", "auth-failed", "denied", "locked-out", "paused", "off", "busy"].into_iter().find(|r| *r == tail).unwrap_or("error")
 }
@@ -123,7 +135,7 @@ pub async fn run(device: &str, opts: Options) -> Result<(), String> {
     let dir = crate::peers::Directory::default();
     dir.refresh(bus.as_ref()).await;
     let peer = dir.find(device).ok_or_else(|| format!("{device} does not offer Hop (luma-hop peers lists who does)"))?;
-    session(peer, opts, None).await
+    session(peer.clone(), opts, None).await.inspect_err(|e| { failed(&peer, e); })
 }
 
 async fn password(ctl: &mut Option<Ctl>, prompt: &str, ask: &mut impl FnMut(&str) -> Result<String, String>) -> Result<String, String> {
@@ -136,18 +148,27 @@ async fn password(ctl: &mut Option<Ctl>, prompt: &str, ask: &mut impl FnMut(&str
     }
 }
 
+/// How a password exchange ended short of Ready: the link dropped (dial again), or the session is over.
+enum AuthEnd { Lost(String), Over(String) }
+
+impl AuthEnd {
+    fn text(self) -> String { match self { AuthEnd::Lost(e) | AuthEnd::Over(e) => e } }
+}
+
 /// Hello sent; answer Auth and Retry until the host is Ready. Each attempt asks once and sends that answer once;
-/// when there is no answer the session ends without sending anything.
+/// when there is no answer the session ends without sending anything. `resend`: the password last sent, which a
+/// redialled link's first ask gets without asking the person twice; never kept past Ready.
 async fn authenticate<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     io: &mut tokio::io::BufReader<S>, peer: &str, ctl: &mut Option<Ctl>, ask: &mut impl FnMut(&str) -> Result<String, String>,
-) -> Result<(String, String, String), String> {
+    resend: &mut Option<String>,
+) -> Result<(String, String, String), AuthEnd> {
     loop {
         let stop = ctl.as_ref().map(|c| c.stop.clone());
         let m = match &stop {
-            Some(n) => tokio::select! { m = recv(io) => m, _ = n.notified() => return Err("stopped".into()) },
+            Some(n) => tokio::select! { m = recv(io) => m, _ = n.notified() => return Err(AuthEnd::Over("stopped".into())) },
             None => recv(io).await,
         };
-        let prompt = match m.map_err(|e| format!("{peer} closed the connection: {e}"))? {
+        let pw = match m.map_err(|e| AuthEnd::Lost(e.to_string()))? {
             Msg::Auth { method, .. } if method == "approval" => {
                 match &ctl {
                     Some(c) => c.set(|s| { s.state = "awaiting-approval"; s.auth.error.clear(); }),
@@ -158,37 +179,84 @@ async fn authenticate<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
             Msg::Approved => { if ctl.is_none() { eprintln!("Allowed on {peer}.") } continue; }
             Msg::Auth { user, target, .. } => {
                 if let Some(c) = &ctl { c.set(|s| { s.state = "authenticating"; s.auth.target = target.clone(); }); }
-                format!("Password for {user} on {peer}: ")
+                match resend.take() {
+                    Some(pw) => pw,
+                    None => password(ctl, &format!("Password for {user} on {peer}: "), ask).await.map_err(AuthEnd::Over)?,
+                }
             }
             Msg::Retry { left } => {
                 if let Some(c) = &ctl { c.set(|s| { s.auth.error = "wrong-password".into(); s.auth.attempts_left = left as i32; }); }
-                format!("Wrong password, {left} tries left: ")
+                password(ctl, &format!("Wrong password, {left} tries left: "), ask).await.map_err(AuthEnd::Over)?
             }
-            Msg::Ready { rdp_user, rdp_password, cert_sha256 } => return Ok((rdp_user, rdp_password, cert_sha256)),
-            Msg::End { reason } => return Err(format!("{peer}: {reason}")),
-            _ => return Err("unexpected message".into()),
+            Msg::Ready { rdp_user, rdp_password, cert_sha256 } => { resend.take(); return Ok((rdp_user, rdp_password, cert_sha256)); }
+            Msg::End { reason } => return Err(AuthEnd::Over(format!("{peer}: {reason}"))),
+            _ => return Err(AuthEnd::Over("unexpected message".into())),
         };
-        let pw = password(ctl, &prompt, ask).await?;
-        send(io, &Msg::Password { password: pw }).await.map_err(|e| e.to_string())?;
+        *resend = Some(pw.clone());
+        send(io, &Msg::Password { password: pw }).await.map_err(|e| AuthEnd::Lost(e.to_string()))?;
     }
 }
 
+type Tunnel = tokio::io::BufReader<tokio_rustls::client::TlsStream<Box<dyn crate::transport::Stream>>>;
+
+/// Every address the device offers, raced; each attempt must finish the TLS handshake against the device's pinned
+/// key to win. `last`: the address of a link that just dropped, tried after the others.
+async fn dial(peer: &crate::peers::Peer, key: &Arc<crate::keys::DeviceKey>, last: Option<std::net::SocketAddr>)
+    -> Result<(Tunnel, std::net::SocketAddr, Option<std::os::fd::RawFd>, crate::transport::Route), String> {
+    let mut addrs = peer.addrs.clone();
+    if let Some(l) = last { addrs.sort_by_key(|a| *a == l); }
+    let (key, pinned) = (key.clone(), peer.key);
+    let won = crate::transport::race(&addrs, crate::transport::STAGGER, move |a| {
+        let con = tokio_rustls::TlsConnector::from(crate::tls::client(&key, pinned));
+        async move {
+            let link = crate::transport::dial(a).await?;
+            let name = rustls::pki_types::ServerName::try_from("hop.invalid").unwrap();
+            let tls = tokio::time::timeout(Duration::from_secs(10), con.connect(name, link.stream)).await
+                .map_err(|_| "the handshake timed out".to_string())?
+                .map_err(|e| format!("not the device it claims to be, or it refused this one: {e}"))?;
+            Ok((tokio::io::BufReader::new(tls), link.fd, link.route))
+        }
+    }).await;
+    match won {
+        Ok((a, (io, fd, route))) => {
+            if addrs.len() > 1 { eprintln!("luma-hop: Hop into {}: reached via {a}", peer.name); }
+            Ok((io, a, fd, route))
+        }
+        Err(failed) => Err(format!("cannot reach {} ({})", peer.name, crate::transport::tried(&failed))),
+    }
+}
+
+/// Times a dropped link is dialled again, over any route, before the password exchange gives up.
+const REDIALS: u32 = 2;
+
 async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>) -> Result<(), String> {
-    let (key, _) = crate::keys::load_or_create().await;
+    let key = Arc::new(crate::keys::load_or_create().await.0);
     let t0 = Instant::now();
-    let link = crate::transport::Dialer::dial(&crate::transport::Lan, &peer).await.map_err(|e| format!("cannot reach {}: {e}", peer.name))?;
-    let (rtt_fd, route) = (link.fd, link.route);
-    if let Some(c) = &ctl { c.set(|s| s.route = route); }
-    let con = tokio_rustls::TlsConnector::from(crate::tls::client(&key, peer.key));
-    let name = rustls::pki_types::ServerName::try_from("hop.invalid").unwrap();
-    let tls = tokio::time::timeout(Duration::from_secs(10), con.connect(name, link.stream)).await
-        .map_err(|_| "the handshake timed out".to_string())?.map_err(|e| format!("{} is not the device it claims to be, or refused this one: {e}", peer.name))?;
-    let shake = t0.elapsed();
-    let mut io = tokio::io::BufReader::new(tls);
     let me = crate::host::user_name();
-    send(&mut io, &Msg::Hello { v: 1, name: me }).await.map_err(|e| e.to_string())?;
-    let from_stdin = opts.password_stdin;
-    let creds = authenticate(&mut io, &peer.name, &mut ctl, &mut |p: &str| read_password(p, from_stdin)).await?;
+    // A link that drops mid-exchange is dialled again and the device asks again (authenticate's `resend`).
+    let mut resend: Option<String> = None;
+    let (mut via, mut redials) = (None, 0);
+    let (io, rtt_fd, route, shake, creds) = 'dial: loop {
+        let (mut io, addr, rtt_fd, route) = dial(&peer, &key, via).await?;
+        if let Some(old) = via { eprintln!("luma-hop: Hop into {}: link via {old} dropped; continuing via {addr}", peer.name); }
+        via = Some(addr);
+        let shake = t0.elapsed();
+        if let Some(c) = &ctl { c.set(|s| s.route = route); }
+        macro_rules! lost {
+            ($e:expr) => {{
+                let e = $e;
+                if redials < REDIALS { redials += 1; eprintln!("luma-hop: Hop into {}: link via {addr} lost ({e}); dialling again", peer.name); continue 'dial; }
+                return Err(format!("{} stopped answering via {addr}: {e}", peer.name));
+            }};
+        }
+        if let Err(e) = send(&mut io, &Msg::Hello { v: 1, name: me.clone() }).await { lost!(e) }
+        let mut ask = |p: &str| read_password(p, opts.password_stdin);
+        match authenticate(&mut io, &peer.name, &mut ctl, &mut ask, &mut resend).await {
+            Ok(creds) => break (io, rtt_fd, route, shake, creds),
+            Err(AuthEnd::Lost(e)) => lost!(e),
+            Err(AuthEnd::Over(e)) => return Err(e),
+        }
+    };
     let rtt = rtt_fd.and_then(crate::transport::tcp_rtt);
     if let Some(c) = &ctl { c.state.passwords.lock().unwrap().remove(&c.id); c.set(|s| { s.auth.error.clear(); s.rtt_ms = rtt.unwrap_or(0.0); }); }
     eprintln!("Hop into {}: route {}, handshake {} ms, rtt {}", peer.name, route.as_str(), shake.as_millis(),
@@ -233,10 +301,10 @@ async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>) 
     tokio::pin!(pump);
     let mut tick = tokio::time::interval(Duration::from_secs(if ctl.is_some() || status.is_some() { 1 } else { 5 }));
     let stop = ctl.as_ref().map(|c| c.stop.clone()).unwrap_or_default();
-    let mut stopped = false;
+    let (mut stopped, mut lost) = (false, None);
     loop {
         tokio::select! {
-            r = &mut pump => { let _ = r; break; }
+            r = &mut pump => { if let Err(e) = r { lost = Some(e); } break; }
             _ = stop.notified() => { stopped = true; break; }
             _ = tick.tick() => {
                 let r = rtt_fd.and_then(crate::transport::tcp_rtt);
@@ -257,7 +325,7 @@ async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>) 
     }
     if stopped { if let Some(c) = child.as_mut() { let _ = c.kill().await; } return Err("stopped".into()); }
     if let Some(mut c) = child { let _ = c.wait().await; }
-    Ok(())
+    match lost { Some(e) => Err(format!("{} stopped answering via {}: {e}", peer.name, via.map(|a| a.to_string()).unwrap_or_default())), None => Ok(()) }
 }
 
 #[cfg(test)]
@@ -330,7 +398,7 @@ mod tests {
         let viewer = tokio::spawn(async move {
             let mut io = tokio::io::BufReader::new(client);
             let mut stdin = std::io::Cursor::new(input);
-            authenticate(&mut io, "Surface", &mut None, &mut |_: &str| password_line(&mut stdin)).await
+            authenticate(&mut io, "Surface", &mut None, &mut |_: &str| password_line(&mut stdin), &mut None).await.map_err(AuthEnd::text)
         });
         let mut host = tokio::io::BufReader::new(host);
         send(&mut host, &Msg::Auth { method: "password".into(), user: "nick".into(), target: "unlocked".into() }).await.unwrap();
@@ -376,10 +444,44 @@ mod tests {
         assert!(r.is_ok());
     }
 
+    #[tokio::test]
+    async fn a_redialled_link_gets_the_last_password_without_asking() {
+        let (client, host) = tokio::io::duplex(4096);
+        let viewer = tokio::spawn(async move {
+            let mut io = tokio::io::BufReader::new(client);
+            let mut resend = Some("right".to_string());
+            let r = authenticate(&mut io, "Surface", &mut None, &mut |_: &str| Err("asked".into()), &mut resend).await;
+            (r.map_err(AuthEnd::text), resend)
+        });
+        let mut host = tokio::io::BufReader::new(host);
+        send(&mut host, &Msg::Auth { method: "password".into(), user: "nick".into(), target: "unlocked".into() }).await.unwrap();
+        match recv(&mut host).await.unwrap() { Msg::Password { password } => assert_eq!(password, "right"), _ => panic!("no password") }
+        send(&mut host, &Msg::Ready { rdp_user: "u".into(), rdp_password: "p".into(), cert_sha256: "c".into() }).await.unwrap();
+        let (r, resend) = viewer.await.unwrap();
+        assert!(r.is_ok());
+        assert!(resend.is_none(), "not kept past Ready");
+    }
+
+    #[tokio::test]
+    async fn a_dropped_link_is_lost_not_over() {
+        let (client, host) = tokio::io::duplex(4096);
+        drop(host);
+        let mut io = tokio::io::BufReader::new(client);
+        let r = authenticate(&mut io, "Surface", &mut None, &mut |_: &str| Err("asked".into()), &mut None).await;
+        assert!(matches!(r, Err(AuthEnd::Lost(_))));
+    }
+
     #[test]
     fn end_reasons() {
         assert_eq!(reason_of("Surface: busy"), "busy");
         assert_eq!(reason_of("stopped"), "stopped");
-        assert_eq!(reason_of("cannot reach Surface: refused"), "error");
+        assert_eq!(reason_of("cannot reach Surface: refused"), "unreachable");
+    }
+
+    #[test]
+    fn dial_failures_end_as_unreachable() {
+        assert_eq!(reason_of("cannot reach Fairphone (192.168.11.42:47130: no answer in 4 s)"), "unreachable");
+        assert_eq!(reason_of("Fairphone: denied"), "denied");
+        assert_eq!(reason_of("Fairphone stopped answering via 192.168.11.42:47130: broken pipe"), "error");
     }
 }

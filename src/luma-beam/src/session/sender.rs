@@ -261,6 +261,11 @@ async fn run_inner<C: Connection>(
         }
     }
 
+    // Window mode is composed on the sender's wallpaper, as luma-cast does.
+    let window = match opts.mode {
+        Mode::Window => Some(beam_media::compose::Settings::current().await),
+        _ => None,
+    };
     let mut _capture = None;
     let source = match &opts.source {
         SourceSpec::Test { marks } => VideoSource::Test { marks: *marks },
@@ -285,7 +290,7 @@ async fn run_inner<C: Connection>(
             let node_id = c.node_id;
             if let Some(remote) = c.remote.take() {
                 portal_allowed = crate::input::classes_for(remote.devices);
-                input_sink = Some(Box::new(crate::input::PortalInput::spawn(remote, opts.mode, (opts.width, opts.height))));
+                input_sink = Some(Box::new(crate::input::PortalInput::spawn(remote, opts.mode, (opts.width, opts.height), window.as_ref().map(|w| w.view.clone()))));
                 granted = wanted & portal_allowed & permitted(&opts.input_control);
                 if granted != 0 {
                     ctl.send(&Message::InputGrantEvent { session_id: SESSION, granted }).await?;
@@ -305,6 +310,7 @@ async fn run_inner<C: Connection>(
         fps: opts.fps,
         bitrate: opts.bitrate,
         screen: !matches!(opts.source, SourceSpec::Test { .. }),
+        window,
     };
     // Some drivers accept a pipeline and then fail every frame without an
     // error message: an encoder that yields nothing in 3 s is replaced by the

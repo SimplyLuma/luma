@@ -24,6 +24,7 @@ BuildRequires:  pkgconfig(winpr3) >= 3.10
 # LumaUI-1 (luma-ui-1.pc) with the window subject the Hop window puts in the identity's place.
 BuildRequires:  luma-developer-platform-devel >= 0.1.0-@RELEASE:luma-developer-platform@
 BuildRequires:  pkgconfig(luma-ui-1)
+BuildRequires:  pkgconfig(json-glib-1.0)
 # %%check: data validation, and the GTK tests on a virtual display with their own session bus.
 BuildRequires:  desktop-file-utils
 BuildRequires:  appstream

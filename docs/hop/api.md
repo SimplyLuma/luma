@@ -50,7 +50,7 @@ may appear; readers ignore them.
 | Signal | Meaning |
 |---|---|
 | `SessionChanged(a{sv} session)` | A session started or changed state, route or rtt (rtt changes at most once a second). |
-| `SessionEnded(s id, s reason)` | `stopped` (Stop on either side), `closed`, `auth-failed`, `denied`, `locked-out`, `paused` (the target paused Hop after too many failures), `off` (Hop is off on the target), `busy` (the target already has a Hop session), `error`. |
+| `SessionEnded(s id, s reason)` | `stopped` (Stop on either side), `closed`, `auth-failed`, `denied`, `locked-out`, `paused` (the target paused Hop after too many failures), `off` (Hop is off on the target), `busy` (the target already has a Hop session), `unreachable` (no address the target offers answered), `error`. |
 | `PeersChanged()` | The result of `Peers()` changed. |
 | `ApprovalRequested(s request, a{sv} who)` | Someone is at this device and a device that must be approved wants in (a peer that is not a verified account member, or any device when the owner turned on "Ask before letting my devices in"; security.md A-1): `device`, `name`. The account's own devices are not asked about. The shell shows "<name> wants to Hop in" with Allow and Deny and calls `Approve`. It comes after the viewer gave the right password. Unanswered for 30 s it lapses as Deny. |
 | `ApprovalWithdrawn(s request)` | The request lapsed or the viewer gave up: close the card. |

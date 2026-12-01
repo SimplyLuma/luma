@@ -21,7 +21,7 @@ const ok = (name, value) => check(name, Boolean(value), true);
 
 // ------------------------------------------------------------ vocabulary
 // The dock's folders are an id of their own only where that patch is in.
-const CORE_IDS = ['dock', 'live', 'live2', 'media', 'well', 'quick-options', 'clock', 'notifications'];
+const CORE_IDS = ['dock', 'live', 'live2', 'media', 'beam', 'well', 'quick-options', 'clock', 'notifications'];
 const HAS_FOLDERS = A.ISLAND_IDS.includes('folders');
 check('ids', A.ISLAND_IDS.filter(id => id !== 'folders'), CORE_IDS);
 check('the dock comes first', A.ISLAND_IDS[0], 'dock');
@@ -40,8 +40,8 @@ const luma = A.defaultArrangement({edge: 'bottom', groupLayout: 'luma'});
 // the live tiles and the status island; notifications drop from the top lip.
 check('luma preset is one centred row', [luma[0].anchor, luma[0].islands],
     ['center', HAS_FOLDERS
-        ? ['dock', 'folders', 'live', 'live2', 'media', 'well', 'quick-options', 'clock']
-        : ['dock', 'live', 'live2', 'media', 'well', 'quick-options', 'clock']]);
+        ? ['dock', 'folders', 'live', 'live2', 'media', 'beam', 'well', 'quick-options', 'clock']
+        : ['dock', 'live', 'live2', 'media', 'beam', 'well', 'quick-options', 'clock']]);
 check('luma notifications arrive at the top lip', [luma.length, luma[1].edge, luma[1].anchor, luma[1].islands],
     [2, 'top', 'center', ['notifications']]);
 const split = A.defaultArrangement({edge: 'top', groupLayout: 'split-ends', dockAnchor: 'start', actionsAnchor: 'end'});
@@ -49,8 +49,8 @@ check('split-ends: the dock (with its folders) at start', [split[0].anchor, spli
     ['start', HAS_FOLDERS ? ['dock', 'folders'] : ['dock']]);
 const spanning = A.defaultArrangement({edge: 'bottom', spanSplit: true});
 check('a spanning shelf of separate islands: dock at the start, the rest at the end',
-    spanning.map(g => [g.anchor, g.islands.length]), [['start', HAS_FOLDERS ? 2 : 1], ['end', 7]]);
-check('split-ends: the rest at end', [split[1].anchor, split[1].islands.length], ['end', 7]);
+    spanning.map(g => [g.anchor, g.islands.length]), [['start', HAS_FOLDERS ? 2 : 1], ['end', 8]]);
+check('split-ends: the rest at end', [split[1].anchor, split[1].islands.length], ['end', 8]);
 
 // --------------------------------------------------------- normalisation
 check('empty means default', A.normalizeArrangement([], {edge: 'bottom'}).isDefault, true);
@@ -133,9 +133,9 @@ check('a centred dock with wide neighbours keeps the centre line', s[1].start + 
         {edge: 'bottom', anchor: 'center', islands: ['dock', 'media']},
         {edge: 'top', anchor: 'end', islands: ['live', 'clock']},
     ], {}, A.DEFAULT_ORDER).groups;
-    check('live family joined at the first member', n[0].islands.filter(id => A.LIVE_FAMILY.includes(id)), ['live', 'live2', 'media']);
+    check('live family joined at the first member', n[0].islands.filter(id => A.LIVE_FAMILY.includes(id)), ['live', 'live2', 'media', 'beam']);
     check('live family leaves the other group', n[1].islands.includes('live'), false);
-    check('familyOf live', A.familyOf('media'), ['live', 'live2', 'media']);
+    check('familyOf live', A.familyOf('media'), ['live', 'live2', 'media', 'beam']);
 }
 // Free placement: exact, with soft snaps only.
 {

@@ -209,23 +209,40 @@ pub async fn bridge(seq: OwnedFd, conn: quinn::Connection) {
         let (seq, conn) = (seq.clone(), conn.clone());
         async move {
             let mut buf = vec![0u8; 256 * 1024];
-            let mut streams: HashMap<u8, quinn::SendStream> = HashMap::new();
+            // One writer task per reliable channel, so a keyframe waiting on flow control
+            // never holds back datagrams, control or input queued behind it.
+            // Bounded: a stream the path cannot drain pushes back on the engine.
+            let mut streams: HashMap<u8, mpsc::Sender<bytes::Bytes>> = HashMap::new();
+            let mut writers = tokio::task::JoinSet::new();
             loop {
-                let n = match seq.recv(&mut buf).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => n,
+                let n = tokio::select! {
+                    r = seq.recv(&mut buf) => match r {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => n,
+                    },
+                    Some(_) = writers.join_next() => break,
                 };
                 let ch = buf[0];
                 if reliable(ch) {
-                    if !streams.contains_key(&ch) {
-                        let Ok(mut s) = conn.open_uni().await else { break };
-                        if s.write_all(&[STREAM_BEAM_RELIABLE, ch]).await.is_err() {
-                            break;
-                        }
-                        let _ = s.set_priority(if ch == 3 { 2 } else if ch == 0 { 1 } else { 0 });
-                        streams.insert(ch, s);
-                    }
-                    if streams.get_mut(&ch).unwrap().write_all(&buf[1..n]).await.is_err() {
+                    let tx = streams.entry(ch).or_insert_with(|| {
+                        let (tx, mut rx) = mpsc::channel::<bytes::Bytes>(16);
+                        let conn = conn.clone();
+                        writers.spawn(async move {
+                            let Ok(mut s) = conn.open_uni().await else { return };
+                            if s.write_all(&[STREAM_BEAM_RELIABLE, ch]).await.is_err() {
+                                return;
+                            }
+                            let _ = s.set_priority(if ch == 3 { 2 } else if ch == 0 { 1 } else { 0 });
+                            while let Some(b) = rx.recv().await {
+                                if s.write_all(&b).await.is_err() {
+                                    return;
+                                }
+                            }
+                            let _ = s.finish();
+                        });
+                        tx
+                    });
+                    if tx.send(bytes::Bytes::copy_from_slice(&buf[1..n])).await.is_err() {
                         break;
                     }
                 } else if ch == 1 || ch == 2 {
@@ -233,9 +250,8 @@ pub async fn bridge(seq: OwnedFd, conn: quinn::Connection) {
                     let _ = conn.send_datagram(bytes::Bytes::copy_from_slice(&buf[..n]));
                 }
             }
-            for (_, mut s) in streams {
-                let _ = s.finish();
-            }
+            drop(streams);
+            while writers.join_next().await.is_some() {}
         }
     };
 

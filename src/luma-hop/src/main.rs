@@ -93,8 +93,7 @@ async fn daemon() -> i32 {
     let state = Arc::new(host::State::default());
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     *state.events.lock().unwrap() = Some(tx);
-    let allow = allowed().await;
-    let iface = service::Hop { state: state.clone(), dir: dir.clone(), allowed: allow, listening: false };
+    let iface = service::Hop { state: state.clone(), dir: dir.clone(), allowed: false, listening: false };
     if let Err(e) = bus.object_server().at(service::PATH, iface).await { eprintln!("luma-hop: {e}"); return 1; }
     if let Err(e) = bus.request_name(service::NAME).await { eprintln!("luma-hop: {} is taken: {e}", service::NAME); return 1; }
     tokio::spawn(service::pump(bus.clone(), rx));
@@ -123,17 +122,67 @@ async fn daemon() -> i32 {
             }
         });
     }
-    let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
-    if !allow {
-        eprintln!("luma-hop: incoming Hop is off (Settings › Sync › Hop, org.projectluma.HopAuth1.Enabled)");
-        tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {}, _ = wait_allowed() => { return 75; } }
-        return 0;
+    let (quit_tx, quit) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
+        tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
+        let _ = quit_tx.send(true);
+    });
+    let ctx = Ctx { bus, key, dir, state, reload, quit };
+    let on = allowed().await;
+    cycle(on, || serve(&ctx), || idle(&ctx)).await
+}
+
+/// How a serving run ended.
+#[derive(Debug, PartialEq)]
+enum Ended { Quit, Off, Failed(i32) }
+
+/// The daemon's whole life: serve while incoming Hop is on, idle while it is off, until the session ends. Switching
+/// off never ends the process: it keeps Hop in (this device viewing others) working, and switching back on (from
+/// Settings or straight through HopAuth1.SetEnabled) serves and offers Hop again within seconds, with nothing
+/// having to start the unit. `idle` returns true when the switch turns on, false to quit.
+async fn cycle<S, SF, I, IF>(mut on: bool, mut serve: S, mut idle: I) -> i32
+where S: FnMut() -> SF, SF: std::future::Future<Output = Ended>, I: FnMut() -> IF, IF: std::future::Future<Output = bool> {
+    loop {
+        if on {
+            match serve().await { Ended::Quit => return 0, Ended::Failed(code) => return code, Ended::Off => on = false }
+        } else {
+            if !idle().await { return 0; }
+            on = true;
+        }
     }
+}
+
+struct Ctx {
+    bus: zbus::Connection, key: Arc<keys::DeviceKey>, dir: peers::Directory, state: Arc<host::State>,
+    reload: Arc<tokio::sync::Notify>, quit: tokio::sync::watch::Receiver<bool>,
+}
+
+async fn quitting(ctx: &Ctx) { let mut q = ctx.quit.clone(); let _ = q.wait_for(|q| *q).await; }
+
+/// Hop1.Allowed and Hop1.Listening, with PropertiesChanged.
+async fn flags(bus: &zbus::Connection, allowed: bool, listening: bool) {
+    let Ok(i) = bus.object_server().interface::<_, service::Hop>(service::PATH).await else { return };
+    let (was_allowed, was_listening) = { let h = i.get().await; (h.allowed, h.listening) };
+    { let mut h = i.get_mut().await; h.allowed = allowed; h.listening = listening; }
+    let h = i.get().await;
+    if was_allowed != allowed { let _ = h.allowed_changed(i.signal_emitter()).await; }
+    if was_listening != listening { let _ = h.listening_changed(i.signal_emitter()).await; }
+}
+
+async fn idle(ctx: &Ctx) -> bool {
+    flags(&ctx.bus, false, false).await;
+    eprintln!("luma-hop: incoming Hop is off (Settings › Sync › Hop, org.projectluma.HopAuth1.Enabled)");
+    tokio::select! { _ = quitting(ctx) => false, _ = wait_allowed() => { eprintln!("luma-hop: incoming Hop switched on"); true } }
+}
+
+async fn serve(ctx: &Ctx) -> Ended {
+    let (bus, key, dir, state) = (&ctx.bus, &ctx.key, &ctx.dir, &ctx.state);
     match grd::start().await {
         Ok(fp) => *state.cert_sha256.lock().unwrap() = fp,
-        Err(e) => { eprintln!("luma-hop: RDP host: {e}"); grd::stop().await; return 1; }
+        Err(e) => { eprintln!("luma-hop: RDP host: {e}"); grd::stop().await; return Ended::Failed(1); }
     }
-    let listener = match transport::listen(transport::PORT).await { Ok(l) => l, Err(e) => { eprintln!("luma-hop: listen: {e}"); grd::stop().await; return 1; } };
+    let listener = match transport::listen(transport::PORT).await { Ok(l) => l, Err(e) => { eprintln!("luma-hop: listen: {e}"); grd::stop().await; return Ended::Failed(1); } };
     let offering = tokio::spawn({
         let (bus, public) = (bus.clone(), key.public.to_vec());
         let said = Arc::new(std::sync::Mutex::new(String::new()));
@@ -146,18 +195,14 @@ async fn daemon() -> i32 {
             }
         }, offer::address_changes())
     });
-    if let Ok(i) = bus.object_server().interface::<_, service::Hop>(service::PATH).await {
-        i.get_mut().await.listening = true;
-        let _ = i.get().await.listening_changed(i.signal_emitter()).await;
-    }
+    flags(bus, true, true).await;
     eprintln!("luma-hop: listening on port {} with key {}", transport::PORT, peers::hex(&key.public));
-    let acceptor = tokio_rustls::TlsAcceptor::from(tls::server(&key, Arc::new(dir.admit(reload.clone()))));
+    let acceptor = tokio_rustls::TlsAcceptor::from(tls::server(key, Arc::new(dir.admit(ctx.reload.clone()))));
     let mut off = Box::pin(wait_disallowed());
-    let code = loop {
+    let ended = loop {
         tokio::select! {
-            _ = term.recv() => break 0,
-            _ = tokio::signal::ctrl_c() => break 0,
-            _ = &mut off => break 0,
+            _ = quitting(ctx) => break Ended::Quit,
+            _ = &mut off => break Ended::Off,
             r = listener.accept() => {
                 let Ok((tcp, addr)) = r else { continue };
                 let _ = tcp.set_nodelay(true);
@@ -177,10 +222,12 @@ async fn daemon() -> i32 {
         }
     };
     offering.abort();
-    for s in state.list() { state.stop(&s.id); }
-    withdraw(&bus).await;
+    drop(listener);
+    for s in state.list() { if s.direction == "incoming" { state.stop(&s.id); } }
+    withdraw(bus).await;
     grd::stop().await;
-    code
+    if ended == Ended::Off { eprintln!("luma-hop: incoming Hop switched off: offer withdrawn, RDP host stopped"); }
+    ended
 }
 
 /// Connect Sync's answer ("unchanged" when it had nothing new to write), or the error.
@@ -210,6 +257,8 @@ async fn watch(want: bool) {
     };
     let mut tick = tokio::time::interval(std::time::Duration::from_secs(30));
     tick.tick().await;
+    // A flip between the caller's last read and this subscription would otherwise wait for the 30 s poll.
+    if auth::enabled(system.as_ref()).await == want { return; }
     loop {
         let ended = match &mut changes {
             Some(s) => tokio::select! { r = s.next() => r.is_none(), _ = tick.tick() => false },
@@ -224,7 +273,29 @@ async fn wait_disallowed() { watch(false).await }
 
 #[cfg(test)]
 mod tests {
-    use super::window_first;
+    use super::*;
+    use std::cell::RefCell;
+
+    /// Off, on, off, on again, then the session ends: the daemon serves after every "on" and never quits on "off"
+    /// (it used to exit 0 on "off", which Restart=on-failure left down until something D-Bus-activated it).
+    #[tokio::test]
+    async fn switching_off_and_on_serves_again_without_exiting() {
+        let served = RefCell::new(Vec::new());
+        let runs = RefCell::new(vec![Ended::Quit, Ended::Off, Ended::Off]);
+        let idles = RefCell::new(0);
+        let code = cycle(false,
+            || { let e = runs.borrow_mut().pop().unwrap(); served.borrow_mut().push(format!("{e:?}")); async move { e } },
+            || { *idles.borrow_mut() += 1; async { true } }).await;
+        assert_eq!(code, 0);
+        assert_eq!(*served.borrow(), ["Off", "Off", "Quit"]);
+        assert_eq!(*idles.borrow(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_failed_host_start_exits_with_its_code_and_quit_while_off_exits_cleanly() {
+        assert_eq!(cycle(true, || async { Ended::Failed(1) }, || async { true }).await, 1);
+        assert_eq!(cycle(false, || async { Ended::Quit }, || async { false }).await, 0);
+    }
 
     #[test]
     fn view_opens_the_window_only_without_terminal_options() {

@@ -1197,6 +1197,38 @@ the display was off. Beam is not sized without a work area. The presentation
 switcher and quick panel) waits for a monitor in the same way. Tested by
 `tests/gnome-shell/monitor-hotplug/run.sh`.
 
+`0418-nearby-quick-options-receive-card-and-progress.patch` (Nearby, ADR-059,
+working name Hand): the Shell's part of sending to and receiving from devices
+nearby (luma-nearbyd, `org.projectluma.Nearby1.Hand`). Quick Options gains a
+Nearby control labelled with the current reach; its page holds the one choice
+(Nobody, My devices, Contacts, Everyone for 10 minutes with its countdown), Ask
+before receiving, Use a code and the Settings link. An incoming offer is Connect
+Sync's approval card (sender, what and how much, verified or not, preview,
+Decline/Accept, Block): top centre on a desktop, a bottom sheet on a phone, x1.5
+at the right on a TV. A transfer shows in the lip as Glide's pill with a ring
+(the lip card and tab on a phone); done is a banner with Show. Quick Options now
+keeps toggles added after its surface is laid out (they were dropped by a
+refused insert) and makes them round controls (`OptionsSurface.adoptToggle`).
+Nothing shows until the service is on the bus. tests/gnome-shell/nearby-surfacing
+runs every surface in a headless Shell against a stand-in for the service.
+
+`0417-beam-page-island-approval-card-and-room-code.patch`: the Beam UI
+(ADR-060 §4, §6) on `org.projectluma.Beam1` (luma-nearbyd). Quick Options'
+Beam tile opens the Beam page: your devices first, then Nearby, one row per
+screen with its modes or "Media only"; choosing a screen opens its modes in
+place, One app lists the windows (never a window hidden from capture), and a
+screen that asks for its code shows the code wells. While beaming the page
+starts with the Now well (the modes without reconnecting, Sound, Stop), the
+Shelf shows the Beam island (Pause, Stop; its name opens the page above it)
+and the phone shows the lip card for 4 s, then the resting tab. The page
+holds discovery only while it is open. A receiver gets the approval card
+(Connect Sync's card; verified or not), the TV its room code sheet and the
+bar pill while something is beamed to it; notifications are silenced while
+beaming, and a password prompt pauses the session. The Cast tile and
+indicator hide while Beam1 is on the bus. Tested by `tests/beam-ui/run.sh`
+against a mock Beam1; lumaui-conform scenarios `beam-shell` and
+`beam-shell-tv`.
+
 `0419-blur-radius-is-the-css-blur-length.patch`: `ShellBlurEffect:radius` is
 CSS `blur()`'s length, the Gaussian's standard deviation in actor pixels. The
 Shell halved it, so radius 28 blurred like CSS `blur(14px)` and LumaUI spec
@@ -1239,3 +1271,21 @@ for both ends, the device that does not have the pointer hides it: on
 the session ends. A lock or luma-glide leaving the bus shows it at once. The
 same module runs on desktops, phones and TVs. Tested by
 `tests/gnome-shell/glide-pointer-policy.js` in `%check`.
+`0423-hop-devices-auth-and-host-indicator.patch` (Hop, working name): the
+Shell's part of opening the screen of one of the person's own devices
+(luma-hop, `org.projectluma.Hop1`, docs/hop/api.md and docs/hop/shell.md).
+Quick Options gains a Devices pill whose page (on a phone, Continue's bottom
+drawer as 0417 opens Beam's page there, so 0423 follows 0417) lists the
+account's other devices from Connect Sync, each with where it is and, opened in place, its
+verbs: Hop in, Glide and Beam to, each only when it can work. Glide's card
+gets Hop in at each row's end (Tab or the right arrow; the row stays Glide),
+search finds a device by name, Hop in starts the viewer
+(`luma-hop-viewer --device <id>`, which connects and asks for the password),
+and the host shows "Being viewed from <device>" with Stop in the lip, ahead of
+Glide's pill, plus a resident notification. `NotificationLip.setStatus()`
+takes an owner and a priority. Nothing shows until luma-hop is on the bus.
+The Hop in glyph is Lucide's screen-share (ISC, `vendor/lucide-shell-hop`) as
+`luma-hop-screen-share-symbolic`.
+tests/gnome-shell/hop-surfacing runs every
+surface in a headless Shell against stand-ins for Connect Sync, Glide and
+luma-hop and checks what each service received.
