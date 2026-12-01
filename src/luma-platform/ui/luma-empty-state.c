@@ -39,3 +39,9 @@ void luma_empty_state_configure_inline(AdwStatusPage *page) {
   adw_clamp_set_maximum_size(clamp, LUMA_EMPTY_INLINE_MAX_WIDTH);
   adw_clamp_set_tightening_threshold(clamp, LUMA_EMPTY_INLINE_MAX_WIDTH);
 }
+
+void luma_empty_state_set_on_media(AdwStatusPage *page, gboolean on_media) {
+  g_return_if_fail(ADW_IS_STATUS_PAGE(page));
+  if (on_media) gtk_widget_add_css_class(GTK_WIDGET(page), "on-media");
+  else gtk_widget_remove_css_class(GTK_WIDGET(page), "on-media");
+}

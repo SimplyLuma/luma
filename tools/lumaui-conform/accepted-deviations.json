@@ -1071,6 +1071,26 @@
       "max_count": 3
     },
     {
+      "id": "hop-viewer-password-entry",
+      "doc": "lumaui-deviations.md: Hop viewer (hop-viewer)",
+      "apps": ["hop-viewer"],
+      "states": ["auth-locked", "auth-out", "auth-wrong"],
+      "reason": "The password is a real GtkPasswordEntry (input, focus, the platform's masking and the accessibility role), where the mockup draws a span of eight dots (.hp-dots, 15 px at .14em). So GTK has a textbox the spec does not, and its masked dots are GTK's own glyph run, a few px narrower than the span's text.",
+      "subject": "^(textbox|text) \"\u2022+\"$",
+      "prop": "^(extra|width)$",
+      "max_delta": 4
+    },
+    {
+      "id": "hop-viewer-no-backdrop-blur",
+      "doc": "lumaui-deviations.md: Hop viewer (hop-viewer)",
+      "apps": ["hop-viewer"],
+      "phone": false,
+      "reason": "no-backdrop-blur for Hop's smoke over the remote picture: the full-screen route chip, the frame's title row (the smoke bar), the open special-keys key and the display chip sit on backdrop-filter: saturate(1.7) blur in the mockup; GTK paints the same smoke tokens without the blur, so the sampled surface differs a little.",
+      "subject": "^(route|frame title row|special keys|display)$",
+      "prop": "surface colour",
+      "max_delta": 8
+    },
+    {
       "id": "hop-viewer-empty-rewrap",
       "doc": "lumaui-deviations.md: Hop viewer (hop-viewer)",
       "apps": ["hop-viewer"],

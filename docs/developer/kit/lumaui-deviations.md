@@ -250,4 +250,6 @@ Settings › Sound › Volume mixer (`settings-volume-mixer`) against the Design
 
 The Hop window (`src/luma-hop-viewer`) against design-center `mockups/hop/hop.html`:
 
+- `hop-viewer-password-entry`: the password is a real password entry (input, focus, masking and the accessibility role come from GTK's `GtkPasswordEntry`), where the mockup draws a span of eight dots (`.hp-dots`, 15 px at .14em). GTK has a textbox the reference does not, and its dots are a few px narrower. The auth states' password textbox and dots only.
+- `hop-viewer-no-backdrop-blur`: `no-backdrop-blur` for Hop's smoke over the remote picture on a computer: the route chip, the frame's title row, the open Special keys key and the display chip sit on `backdrop-filter: saturate(1.7) blur` in the mockup; GTK paints the smoke tokens without it. Surface colour within ΔE 8 only.
 - `hop-viewer-empty-rewrap`: the inline empty state's 260 px measure (lumakit `.empty p`, the kit's inline clamp). Chromium just fits the first lines of the ended-off, ended-busy and ended-paused bodies (256.9 to 259.6 px); hinted Figtree advances (2 to 2.5% wider) carry the last word to the second line, so the centred first line is about 43 px shorter. Those paragraphs' width and position only. (The view's and the picture's own fills are measured since the capture names each paint op's widget, `GTK_DEBUG=snapshot`.)

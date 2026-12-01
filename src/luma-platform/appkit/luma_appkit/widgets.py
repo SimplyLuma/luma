@@ -630,6 +630,54 @@ class ListEmptyState(Gtk.Label):
         self.add_css_class("luma-list-empty")
 
 
+def _status_page_clamp(widget: Gtk.Widget) -> Adw.Clamp | None:
+    if isinstance(widget, Adw.Clamp):
+        return widget
+    child = widget.get_first_child()
+    while child is not None:
+        found = _status_page_clamp(child)
+        if found is not None:
+            return found
+        child = child.get_next_sibling()
+    return None
+
+
+def _clamp_status_page(page: Adw.StatusPage, width: int) -> None:
+    clamp = _status_page_clamp(page)
+    if clamp is None:
+        raise ValueError("an Adw.StatusPage without its text clamp")
+    clamp.set_maximum_size(width)
+    clamp.set_tightening_threshold(width)
+
+
+def empty_state_configure(page: Adw.StatusPage, compact: bool = False) -> None:
+    """The shared empty-state look on the application's own status page (C luma_empty_state_configure).
+
+    The page keeps its title, description, child action, accessibility and state.
+    """
+    page.add_css_class("luma-native-empty")
+    page.remove_css_class("inline")
+    (page.add_css_class if compact else page.remove_css_class)("compact")
+    tokens = lumaui_tokens.EMPTY_STATE
+    _clamp_status_page(page, tokens["compact"]["max_width"] if compact else tokens["max_width"])
+
+
+def empty_state_configure_inline(page: Adw.StatusPage) -> None:
+    """The empty state inside a part, lumakit `.empty` (C luma_empty_state_configure_inline): no disc,
+    the glyph faint at 28, a 14/600 title and a 12.5 muted line at most 260 wide, padding 28 20."""
+    page.add_css_class("luma-native-empty")
+    page.remove_css_class("compact")
+    page.add_css_class("inline")
+    _clamp_status_page(page, lumaui_tokens.EMPTY_STATE["inline"]["max_width"])
+
+
+def empty_state_set_on_media(page: Adw.StatusPage, on_media: bool) -> None:
+    """The state sits on media: a picture, a video, a remote screen's black (C luma_empty_state_set_on_media,
+    API level 20). It reads in the media's inks in either theme: the title and a plain action in the media
+    ink, the line and the glyph in its white alphas; a key action keeps its own."""
+    (page.add_css_class if on_media else page.remove_css_class)("on-media")
+
+
 # The four identity tones. A person keeps the same one everywhere they appear —
 # a row in Contacts, a thread in Messages, a caller on Phone — so the tone is
 # derived from the name rather than stored, and every application derives it the

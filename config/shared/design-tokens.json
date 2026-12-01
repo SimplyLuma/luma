@@ -255,7 +255,7 @@
       "max_width": 260
     },
     "inline": {
-      "_doc": "lumakit .empty: an empty state inside a part (a view, a card): no disc, the glyph faint; padding 28 20, 6 between, 4 under the glyph",
+      "_doc": "lumakit .empty: an empty state inside a part (a view, a card): no disc, the glyph faint; padding 28 20, 6 between, 4 under the glyph; working (Adw's spinner paintable), the spinner at spinner with spinner_gap under it (mockups/hop .hp-empty .spin)",
       "padding_y": 28,
       "padding_x": 20,
       "gap": 6,
@@ -265,7 +265,15 @@
       "title_weight": 600,
       "description": 12.5,
       "description_weight": 400,
-      "max_width": 260
+      "max_width": 260,
+      "spinner": 24,
+      "spinner_gap": 6
+    },
+    "on_media": {
+      "_doc": "lumakit .empty on media (a picture, a video, a remote screen's black; mockups/hop .hp-full .hp-empty): the title and a plain action in ink, the line in body_alpha white, the glyph in glyph_alpha white, in either theme",
+      "ink": "#f3f3f2",
+      "body_alpha": 0.55,
+      "glyph_alpha": 0.4
     }
   },
   "window_elevation": {

@@ -63,7 +63,9 @@ from . import lumaui_tokens as tokens  # noqa: E402
 # 16: ActionEditor(target=) (C luma_action_editor_set_target): an editor bound to the content it edits.
 # 17: TvActionBar(transport=), set_heading, grow, get_grown, fold, back, item.set_on (C LumaTvActionBar,
 #     LumaTvActionBarItem; the C level catches up with Python's).
-LUMAUI_API_LEVEL = 19
+# 20: the status-page empty state adapter for Python (empty_state_configure, empty_state_configure_inline)
+#     and on media (empty_state_set_on_media; C luma_empty_state_set_on_media).
+LUMAUI_API_LEVEL = 20
 
 _PACKAGE = Path(__file__).resolve().parent
 _portable_installed: set[int] = set()

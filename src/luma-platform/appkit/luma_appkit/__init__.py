@@ -48,6 +48,9 @@ __all__ = [
     "command_menu_model", "command_popover", "point_rectangle",
     "EmptyState",
     "ListEmptyState",
+    "empty_state_configure",
+    "empty_state_configure_inline",
+    "empty_state_set_on_media",
     "FieldRow",
     "IconButton",
     "InlineRenameField",
@@ -397,7 +400,7 @@ def __getattr__(name: str):
         return TransactionCard
     if name in {
         "AppWindow", "add_style_sheet", "add_style_builder", "command_menu_model", "evaluate_number", "NumericField", "AlignCluster", "AVATAR_TONES", "AVATAR_GLYPHS", "Avatar", "avatar_initials", "avatar_kind", "avatar_tone", "ConnectedButtonGroup",
-        "ColorSwatch", "EmptyState", "ListEmptyState", "FieldRow", "IconButton",
+        "ColorSwatch", "EmptyState", "ListEmptyState", "empty_state_configure", "empty_state_configure_inline", "empty_state_set_on_media", "FieldRow", "IconButton",
         "InlineRenameField", "Island", "MobileHeader", "IslandSplitView", "IslandOverlaySplitView", "motion_duration",
         "NavigationRow", "NavigationSidebar", "NavigationList", "SaveStatus", "ScrollView", "SectionLabel",
         "StatusBar", "Toolbar", "centre_controls", "install_appkit",

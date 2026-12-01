@@ -519,6 +519,8 @@ static void set_empty(HopWin *w, const char *icon, const char *title, const char
   adw_status_page_set_icon_name(page, icon_name);
   adw_status_page_set_title(page, title);
   adw_status_page_set_description(page, body);
+  /* full screen, phone, tablet, TV: on the remote's black (.hp-full .hp-empty), the media inks in either theme */
+  luma_empty_state_set_on_media(page, !w->windowed || w->phone || w->tablet || w->tv);
   gtk_widget_set_visible(w->empty_action, action != NULL);
   if (action != NULL) {
     gtk_button_set_label(GTK_BUTTON(w->empty_action), action);
@@ -832,6 +834,12 @@ static void build_bar(HopWin *w) {
   gtk_widget_add_controller(w->bar, fc);
 }
 
+static void drawer_follow_dark(AdwStyleManager *style, GParamSpec *pspec, GtkWidget *drawer) {
+  (void)pspec;
+  if (adw_style_manager_get_dark(style)) gtk_widget_add_css_class(drawer, "dark");
+  else gtk_widget_remove_css_class(drawer, "dark");
+}
+
 static void build_phone(HopWin *w) {
   /* phone: the bar is a drawer from the bottom-left corner; at rest a handle brings it */
   w->handle = gtk_button_new();
@@ -848,6 +856,10 @@ static void build_phone(HopWin *w) {
   w->drawer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   gtk_widget_set_name(w->drawer, "hop-drawer");
   gtk_widget_add_css_class(w->drawer, "hop-drawer");
+  /* the drawer restates its inks per theme (.hp-drawer): dark takes white alphas on the bar */
+  AdwStyleManager *style = adw_style_manager_get_default();
+  g_signal_connect_object(style, "notify::dark", G_CALLBACK(drawer_follow_dark), w->drawer, 0);
+  drawer_follow_dark(style, NULL, w->drawer);
   gtk_widget_set_halign(w->drawer, GTK_ALIGN_START);
   gtk_widget_set_valign(w->drawer, GTK_ALIGN_END);
   GtkWidget *grab = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
