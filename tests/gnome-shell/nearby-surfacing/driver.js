@@ -94,6 +94,30 @@ function specSpot(state, w, h) {
     return null;
 }
 
+// The phone reference draws its surfaces over the bare wallpaper (nearby.css
+// .nb-scr.phone: no status bar, no home): for the conform crop only, every
+// actor beside the surface's ancestors and the background goes transparent
+// (opacity, so nothing is laid out again).
+function wallpaperOnly(root) {
+    const bg = Main.layoutManager._backgroundGroup;
+    const keep = new Set();
+    for (const leaf of [root, bg])
+        for (let a = leaf; a; a = a.get_parent())
+            keep.add(a);
+    const faded = [];
+    for (const a of keep) {
+        if (a === root || a === bg)
+            continue;
+        for (const c of a.get_children()) {
+            if (!keep.has(c) && c.opacity > 0) {
+                faded.push([c, c.opacity]);
+                c.opacity = 0;
+            }
+        }
+    }
+    return () => faded.forEach(([c, o]) => (c.opacity = o));
+}
+
 async function capture(name, actor, pad = 24, state = null, part = actor, root = actor) {
     await sleep(700);
     if (!actor?.visible) {
@@ -117,9 +141,13 @@ async function capture(name, actor, pad = 24, state = null, part = actor, root =
         await sleep(500);
         [px, py] = part.get_transformed_position();
     }
+    const restore = posture === 'phone' ? wallpaperOnly(root) : null;
+    if (restore)
+        await sleep(300);
     const dir = `${out}/conform/${mode}${posture === 'phone' ? '-phone' : ''}`;
     GLib.mkdir_with_parents(dir, 0o755);
     await shot(`${dir}/${state}.png`, Math.round(px), Math.round(py), Math.round(px + pw), Math.round(py + ph));
+    restore?.();
     if (spot) {
         root.translation_x = 0;
         root.translation_y = 0;
@@ -283,6 +311,12 @@ async function progress(nearby) {
     if (posture !== 'phone')
         check('progress: time left', /^\d+ s$/.test(nearby._status.left.text), nearby._status.left.text);
     await waitFor('progress: shown in the lip', () => lip._statusShown, 15000);
+    if (posture === 'phone') {
+        await sleep(700);
+        const [lx, ly] = lip.get_transformed_position();
+        const [lw] = lip.get_transformed_size();
+        check('progress: phone lip card 338 at x 31, top 0', lx === 31 && ly === 0 && lw === 338, `${lx},${ly} ${lw}`);
+    }
     await capture('progress', lip, 30, 'progress', lip._statusChild ?? lip);
     if (posture === 'phone') {
         await waitFor('progress: rests as the tab', () => lip._status?.className === 'luma-glide-lip-tab', 6000);
