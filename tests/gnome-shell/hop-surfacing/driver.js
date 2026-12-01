@@ -374,7 +374,8 @@ async function glide(hop) {
     const hops = picker?._rows.map(r => !!r.hop) ?? [];
     check('glide card: Hop in on every row that allows it', JSON.stringify(hops) === '[true,true]', JSON.stringify(hops));
     check('glide card: wider for Hop in', picker?._surface.width === 330, picker?._surface.width);
-    await capture('edge', picker._box ?? picker._surface, 30, P('edge'));
+    // The conform crop is the card itself (gl.css .gl-card); its fillets sit outside it, as the reference's.
+    await capture('edge', picker._box ?? picker._surface, 30, P('edge'), picker._surface);
     picker._onKey(key(Clutter.KEY_Right));
     check('glide card: → reaches Hop in', picker._hopFocus === true);
     await capture('edge-hop', picker._box ?? picker._surface, 30);
@@ -399,9 +400,13 @@ async function glide(hop) {
 async function main() {
     try {
         if (posture === 'phone') {
+            // The phone posture holds for the whole run: a later snapshot from the
+            // rig's presentation service (no real device behind it) says desktop.
             const p = Main.presentation;
-            p._snapshot({...(p._state ?? {}), presentation: {...(p._state?.presentation ?? {}),
+            const snapshot = p._snapshot.bind(p);
+            p._snapshot = state => snapshot({...(state ?? {}), presentation: {...(state?.presentation ?? {}),
                 effective: 'mobile', selected: 'mobile'}});
+            p._snapshot(p._state);
             await sleep(1500);
             check('phone: presentation', p.mode === 'mobile', p.mode);
         }

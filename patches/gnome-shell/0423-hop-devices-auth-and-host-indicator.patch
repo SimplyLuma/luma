@@ -27,13 +27,13 @@ Without luma-hop on the bus nothing changes: no Devices pill, no Hop
 in, no indicator.
 ---
  data/gnome-shell-theme.gresource.xml |   1 +
- data/theme/luma-hop.css              |  66 +++
+ data/theme/luma-hop.css              | 118 ++++
  js/js-resources.gresource.xml        |   1 +
  js/ui/lumaGlide.js                   | 117 +++-
- js/ui/lumaHop.js                     | 835 +++++++++++++++++++++++++++
+ js/ui/lumaHop.js                     | 850 +++++++++++++++++++++++++++
  js/ui/lumaNotificationBeacon.js      |  16 +-
  js/ui/main.js                        |  13 +
- 7 files changed, 1035 insertions(+), 14 deletions(-)
+ 7 files changed, 1102 insertions(+), 14 deletions(-)
  create mode 100644 data/theme/luma-hop.css
  create mode 100644 js/ui/lumaHop.js
 
@@ -51,10 +51,10 @@ index 7619490..d66e3f8 100644
      <file>gnome-shell-start.svg</file>
 diff --git a/data/theme/luma-hop.css b/data/theme/luma-hop.css
 new file mode 100644
-index 0000000..f44117f
+index 0000000..03d90ae
 --- /dev/null
 +++ b/data/theme/luma-hop.css
-@@ -0,0 +1,66 @@
+@@ -0,0 +1,118 @@
 +/* Hop (working name): Quick Options › Devices, Hop in on Glide's card.
 + * Logical pixels. Design Center mockups/hop/ (hop.css).
 + * The host indicator wears Glide's session pill, card and tab (luma-glide.css). */
@@ -100,6 +100,55 @@ index 0000000..f44117f
 +.luma-surface-glass .luma-hop-verb.luma-hop-key:focus,
 +.luma-surface-frost .luma-hop-verb.luma-hop-key:focus { background-color: #252a30; }
 +
++/* Desktop: the page is the kit's Quick Options page (desktop/shell.css .k-qs .q2; as
++ * luma-nearby.css): header 30 tall at 10,14; one well at 16,62 (3 px in, 1 px rim);
++ * rows 44 tall, 1 px apart, the open row and its verbs one block of 86; the link
++ * 14 below the well. Spec: mockups/hop hop.html?state=devices. */
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open { padding: 13px 13px 11px 9px; width: 348px; min-width: 348px; max-width: 348px; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-page { spacing: 0; padding: 0; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-page-header { margin: 0; padding: 0; spacing: 6px; min-height: 30px; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-back { width: 30px; height: 30px; padding: 0; border-width: 0; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-page-scroll { margin: 0 2px 0 6px; padding: 0; border-radius: 0; background-color: transparent; -st-vfade-offset: 0; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-pages,
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-detail.luma-hop-page { padding: 0; spacing: 0; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-detail > .popup-menu-section.luma-hop-well { margin-top: 18px; padding: 3px; border: 1px solid rgba(255,255,255,.035); border-radius: 16px; background-color: rgba(0,0,0,.2); box-shadow: inset 0 1px 2px rgba(0,0,0,.35); }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-light .luma-options-detail > .popup-menu-section.luma-hop-well,
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-glass .luma-options-detail > .popup-menu-section.luma-hop-well { border-color: rgba(25,27,31,.04); background-color: rgba(25,27,31,.055); box-shadow: inset 0 1px 2px rgba(25,27,31,.1); }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-detail.luma-hop-page .luma-hop-device { height: 34px; min-height: 0; padding: 5px 10px 5px 5px; margin: 1px 0 0; spacing: 10px; border-radius: 12px; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-detail.luma-hop-page .luma-hop-device:first-child { margin-top: 0; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-detail.luma-hop-page .luma-hop-device.luma-hop-open { border-radius: 12px 12px 0 0; background-color: rgba(255,255,255,.075); }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-hop-device .luma-sheet-row-icon { width: 34px; height: 34px; icon-size: 17px; padding: 0; margin: 0; color: rgba(231,233,232,.62); }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-hop-device.luma-hop-open .luma-sheet-row-icon { color: #e7e9e8; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-hop-device .luma-sheet-row-copy { spacing: 0; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-hop-device .luma-sheet-row-title { font-size: 13px; font-weight: 650; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-hop-device .luma-sheet-row-state { font-size: 11.5px; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-detail.luma-hop-page .luma-hop-verbs-item { margin: 0; padding: 2px 6px 6px; background-color: rgba(255,255,255,.075); }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-hop-verb { background-color: #353a42; box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 1px 2px rgba(0,0,0,.3); }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-hop-verb.luma-hop-key { color: #ffffff; background-color: #3a84ca; box-shadow: none; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-hop-verb.luma-hop-key:hover, .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-hop-verb.luma-hop-key:focus { background-color: #4690d6; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-page-foot { margin-top: 14px; padding: 0 0 0 4px; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-page-foot .luma-sheet-link { height: 28px; padding: 0 8px; margin: 0; font-size: 12px; font-weight: 600; }
++
++/* Light: the light page keeps the light keys and tints. */
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-light .luma-hop-verb,
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-glass .luma-hop-verb,
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-frost .luma-hop-verb { background-color: rgba(20,22,26,.07); box-shadow: none; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-light .luma-hop-verb.luma-hop-key,
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-glass .luma-hop-verb.luma-hop-key,
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-frost .luma-hop-verb.luma-hop-key { color: #ffffff; background-color: #31373e; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-light .luma-options-detail.luma-hop-page .luma-hop-device.luma-hop-open,
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-glass .luma-options-detail.luma-hop-page .luma-hop-device.luma-hop-open,
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-frost .luma-options-detail.luma-hop-page .luma-hop-device.luma-hop-open,
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-light .luma-options-detail.luma-hop-page .luma-hop-verbs-item,
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-glass .luma-options-detail.luma-hop-page .luma-hop-verbs-item,
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-frost .luma-options-detail.luma-hop-page .luma-hop-verbs-item { background-color: rgba(20,22,26,.06); }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-light .luma-hop-device .luma-sheet-row-icon,
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-glass .luma-hop-device .luma-sheet-row-icon,
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-frost .luma-hop-device .luma-sheet-row-icon { color: rgba(29,31,35,.62); }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-light .luma-hop-device.luma-hop-open .luma-sheet-row-icon,
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-glass .luma-hop-device.luma-hop-open .luma-sheet-row-icon,
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-frost .luma-hop-device.luma-hop-open .luma-sheet-row-icon { color: #1d1f23; }
++
 +/* Phone: the page is the drawer; rows 52 tall, verbs 44 (Beam's phone drawer). */
 +.lumaui-compact-options .luma-hop-verbs-item { padding: 4px 10px 10px; border-radius: 0 0 16px 16px; }
 +.lumaui-compact-options .luma-hop-verbs { spacing: 8px; }
@@ -120,7 +169,10 @@ index 0000000..f44117f
 +.luma-glide-card.luma-surface-light .luma-hop-row-hop.luma-hop-wide,
 +.luma-glide-card.luma-surface-glass .luma-hop-row-hop.luma-hop-wide { color: #2b3036; background-color: rgba(25,27,31,.06); }
 +.luma-glide-drawer .luma-hop-row-hop { height: 36px; min-width: 36px; border-radius: 11px; }
-+.luma-glide-card.luma-hop-card { width: 330px; }
++/* The reference draws the card's rim as an inset shadow (gl.css .gl-card): St lays
++ * out the 1 px border, so padding and title give it back. Rows at 6, 38 and 84. */
++.luma-glide-card.luma-hop-card { width: 330px; padding: 0 5px 5px; }
++.luma-glide-card.luma-hop-card .luma-glide-title { padding: 13px 10px 7px; }
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
 index 2c26971..1608bef 100644
 --- a/js/js-resources.gresource.xml
@@ -374,10 +426,10 @@ index 6409c05..50c49c3 100644
          this._session = {state: 'armed', device: peer.device, name: peer.name, edge: edge.side, cls: peer.cls};
 diff --git a/js/ui/lumaHop.js b/js/ui/lumaHop.js
 new file mode 100644
-index 0000000..cc8942f
+index 0000000..f0f69e7
 --- /dev/null
 +++ b/js/ui/lumaHop.js
-@@ -0,0 +1,835 @@
+@@ -0,0 +1,850 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Hop: open the screen of one of your own Luma devices (working name).
 +//
@@ -1078,12 +1130,16 @@ index 0000000..cc8942f
 +        this.menu.setHeader(GLYPHS.devices, _('Devices'));
 +        this.menu._studioTitle = _('Devices');
 +        this.menu.box.add_style_class_name('luma-hop-page');
++        // The page is the kit's Quick Options page (.q2): the surface takes its
++        // rhythm while the page is shown, the list sits in one well (luma-hop.css).
++        this.menu._lumaPageOpened = () => this._markSurface(true);
++        this.menu._lumaPageClosed = () => this._markSurface(false);
 +        this._section = new PopupMenu.PopupMenuSection();
++        this._section.actor.add_style_class_name('luma-hop-well');
 +        // A row and its verbs are one block: the rows keep their gap as a
 +        // margin (luma-hop.css), the list itself none.
 +        this._section.actor.style = 'spacing: 0px;';
 +        this.menu.addMenuItem(this._section);
-+        this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 +        this.menu.addSettingsAction(_('Device settings'), 'gnome-users-panel.desktop');
 +        this.connect('clicked', () => this.menu.isOpen ? this.menu.close() : this.menu.open());
 +        // The page opens on the first device that can be reached, open.
@@ -1104,6 +1160,17 @@ index 0000000..cc8942f
 +
 +    act(verb, device) {
 +        this._hop.act(verb, device);
++    }
++
++    _markSurface(open) {
++        let surface = this.menu.box.get_parent();
++        while (surface && !surface.has_style_class_name?.('luma-studio-options'))
++            surface = surface.get_parent();
++        // The phone's drawer page keeps its own rhythm.
++        if (open && !surface?.has_style_class_name('lumaui-compact-options'))
++            surface?.add_style_class_name('luma-hop-page-open');
++        else
++            surface?.remove_style_class_name('luma-hop-page-open');
 +    }
 +
 +    _sync() {
