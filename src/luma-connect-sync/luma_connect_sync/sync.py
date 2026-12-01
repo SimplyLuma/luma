@@ -367,6 +367,7 @@ class Sync:
             finally:
                 self.engine.listing_fresh = False
             if only_app is None:
+                self._peers_changed(listing)
                 self._listing = listing
                 # Our own writes raised the sequence; the next cycle sees them once and is then idle.
                 self.local.put("cycle_seq", seq_at_start)
@@ -380,15 +381,7 @@ class Sync:
             return self._record("up_to_date", "", seconds=round(time.time() - started, 2), requests=requests)
 
     def _light(self, *, listing: dict, seq: int, started: float, requests_at_start: int) -> dict:
-        glide_zone = self.engine.zone_id(glide.ZONE)
-        if self._listing is not None and listing.get(glide_zone) != self._listing.get(glide_zone):
-            self.emit("GlidePeersChanged")     # luma-glide reads the offers itself (GlidePeers)
-        hop_zone = self.engine.zone_id(hop.ZONE)
-        if self._listing is not None and listing.get(hop_zone) != self._listing.get(hop_zone):
-            self.emit("HopPeersChanged")       # luma-hop reads the offers itself (HopPeers)
-        nearby_zone = self.engine.zone_id(nearby.ZONE)
-        if self._listing is not None and listing.get(nearby_zone) != self._listing.get(nearby_zone):
-            self.emit("NearbyPeersChanged")    # luma-nearbyd reads the offers itself (NearbyPeers)
+        self._peers_changed(listing)
         self.engine.listing_fresh = True
         try:
             self.sessions.refresh()
@@ -406,6 +399,17 @@ class Sync:
         self._listing = listing
         return self._record("up_to_date", "", seconds=round(time.time() - started, 2),
                             requests=self.hub.requests - requests_at_start)
+
+    def _peers_changed(self, listing: dict) -> None:
+        """Glide, Hop and Nearby read the offers themselves (GlidePeers, HopPeers, NearbyPeers): tell each one whose
+        zone moved since the last finished cycle, light or full (a device's restart brings a full cycle)."""
+        if self._listing is None:
+            return
+        for zone, signal in ((glide.ZONE, "GlidePeersChanged"), (hop.ZONE, "HopPeersChanged"),
+                             (nearby.ZONE, "NearbyPeersChanged")):
+            zone_id = self.engine.zone_id(zone)
+            if listing.get(zone_id) != self._listing.get(zone_id):
+                self.emit(signal)
 
     def _only_light_zones_changed(self) -> bool:
         """Every zone with something new since this device last read it is the Continue, Glide, Hop or Nearby zone or a settings zone,

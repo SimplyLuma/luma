@@ -13,11 +13,11 @@
 # deployment's rpmdb. Keep the shared pins in step with inputs.env.
 
 # Shell, window manager and settings (replace Fedora base packages)
-gnome-control-center-50.4-1.luma.91.fc44.x86_64
-gnome-control-center-filesystem-50.4-1.luma.91.fc44.noarch
-gnome-shell-50.3-1.luma.232.fc44.x86_64
+gnome-control-center-50.4-1.luma.92.fc44.x86_64
+gnome-control-center-filesystem-50.4-1.luma.92.fc44.noarch
+gnome-shell-50.3-1.luma.233.fc44.x86_64
 gdm-1:50.3-1.luma.4.fc44.x86_64
-gnome-shell-common-50.3-1.luma.232.fc44.noarch
+gnome-shell-common-50.3-1.luma.233.fc44.noarch
 gnome-settings-daemon-50.1-1.luma.3.fc44.x86_64
 gnome-shell-extension-luma-tiling-toggle-0.1.0-1.luma.15.fc44.noarch
 gnome-shell-extension-tiling-shell-17.3-1.luma.30.fc44.noarch
@@ -33,8 +33,8 @@ ibus-gtk4-1.5.34-4.luma.2.fc44.x86_64
 ibus-libs-1.5.34-4.luma.2.fc44.x86_64
 ibus-setup-1.5.34-4.luma.2.fc44.noarch
 python3-ibus-1.5.34-4.luma.2.fc44.x86_64
-nautilus-50.2.2-1.luma.80.fc44.x86_64
-nautilus-extensions-50.2.2-1.luma.80.fc44.x86_64
+nautilus-50.2.2-1.luma.81.fc44.x86_64
+nautilus-extensions-50.2.2-1.luma.81.fc44.x86_64
 
 # Toolkit design system (replace Fedora base packages)
 gtk3-3.24.52-2.luma.10.fc44.x86_64
@@ -121,7 +121,7 @@ luma-calls-0.1.0-1.luma.3.fc44.noarch
 luma-charlie-0.2.14-1.luma.7.creator20261118.1.fc44.noarch
 luma-continuity-0.1.0-0.71.experiment.fc44.noarch
 # Connect Sync (ADR-054): off until the person turns it on; no Hub contact before that.
-luma-connect-sync-0.2.1-1.luma.32.fc44.noarch
+luma-connect-sync-0.2.1-1.luma.33.fc44.noarch
 luma-media-bridge-0.1.0-1.luma.3.fc44.noarch
 luma-portal-0.1.0-1.luma.14.fc44.noarch
 luma-wifi-guard-0.1.0-1.luma.1.fc44.noarch

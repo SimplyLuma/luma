@@ -215,6 +215,52 @@ class ListedWakeTests(unittest.TestCase):
             s.cycle(remote_seq=43)
 
 
+class PeersChangedTests(ListedWakeTests):
+    """Every finished cycle, light or full, tells Glide, Hop and Nearby when their zone moved. A device that restarts
+    writes its offers in a full cycle: luma-hop kept the old key and refused that device until its own reload."""
+
+    def full(self, before: dict, after: dict) -> list:
+        s = self.make()
+        s.engine.zone_id = lambda label: "z-" + label
+        s.engine._zones = {zone: {"seq": seq} for zone, seq in after.items()}
+        s._listing = dict(before)
+        s._only_light_zones_changed = lambda: False
+        s.account.refresh.return_value = "member"
+        s.account.state.return_value = {"seq": 50}
+        s.local.get.return_value = time.time()
+        s.apps_cycle = None
+        s._joins = s._cameras = s._publish_profile = lambda: None
+        s._setting_categories = lambda: set()
+        s._parts = lambda: []
+        s.clipboard_on = lambda: False
+        s.settings = lambda: {"enabled": True, "categories": {"apps": False, "app_data": False}}
+        self.assertEqual(s.cycle(remote_seq=50)["state"], "up_to_date")
+        self.assertEqual(s._listing, after)
+        return [name for name, _args in s.events]
+
+    def test_a_full_cycle_signals_the_zones_that_moved(self) -> None:
+        from luma_connect_sync import glide, hop, nearby
+        z = {"glide": "z-" + glide.ZONE, "hop": "z-" + hop.ZONE, "nearby": "z-" + nearby.ZONE}
+        before = {z["glide"]: 1, z["hop"]: 1, z["nearby"]: 1, "z-apps": 1}
+        self.assertEqual(self.full(before, {**before, z["hop"]: 2, "z-apps": 2}), ["HopPeersChanged"])
+        self.assertEqual(self.full(before, {**before, z["glide"]: 2}), ["GlidePeersChanged"])
+        self.assertEqual(self.full(before, {**before, z["nearby"]: 3}), ["NearbyPeersChanged"])
+        self.assertEqual(self.full(before, {**before, "z-apps": 2}), [], "other zones say nothing to the peer services")
+        gone = dict(before)
+        del gone[z["hop"]]
+        self.assertEqual(self.full(before, gone), ["HopPeersChanged"], "a zone that went away moved too")
+
+    def test_the_light_path_still_signals(self) -> None:
+        from luma_connect_sync import hop
+        s = self.make()
+        s.engine.zone_id = lambda label: "z-" + label
+        s._listing = {"z-" + hop.ZONE: 1}
+        s.engine._zones = {"z-" + hop.ZONE: {"seq": 2}}
+        s.list_zones(42)
+        s.cycle(remote_seq=42)
+        self.assertEqual([name for name, _args in s.events], ["HopPeersChanged"])
+
+
 class KeptConnectionTests(unittest.TestCase):
     """Requests on one thread share a connection; one the Hub closed while idle is replaced once, unseen."""
 

@@ -5,7 +5,7 @@
 
 Name:           luma-hop
 Version:        0.1.0
-Release:        1.luma.3%{?dist}
+Release:        1.luma.5%{?dist}
 Summary:        Remote access to a person's own Luma devices
 # luma-hop: Apache-2.0. Crates linked into the binary (Cargo.lock): mostly
 # MIT OR Apache-2.0; ring Apache-2.0 AND ISC; rustls-webpki ISC; untrusted ISC;
@@ -63,15 +63,18 @@ found=$(find licenses/vendor -type f | wc -l)
 
 %check
 export CARGO_HOME=$PWD/.cargo-home
-# keys 1, tls 1, peers 1, proto 1, auth 1, host 2.
+# keys 1, tls 1, peers 2, proto 1, auth 1, host 6, offer 2.
 cargo test --release --offline --locked 2>&1 | tee cargo-test.log
 passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' cargo-test.log | awk '{s+=$1} END {print s+0}')
 failed=$(grep -c '^test result: FAILED' cargo-test.log || true)
-[ "$failed" -eq 0 ] && [ "$passed" -ge 7 ] || { echo "cargo test: $passed passed, $failed failed runs; expected at least 7" >&2; exit 1; }
+[ "$failed" -eq 0 ] && [ "$passed" -ge 14 ] || { echo "cargo test: $passed passed, $failed failed runs; expected at least 14" >&2; exit 1; }
 # Without a session bus the daemon fails with an error, not a panic or a hang.
 rc=0
 env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR=$PWD/no-runtime timeout 20 target/release/luma-hop daemon >daemon.log 2>&1 || rc=$?
 [ "$rc" -eq 1 ] || { echo "luma-hop daemon without a bus: exit $rc" >&2; cat daemon.log >&2; exit 1; }
+
+%post
+systemctl --no-reload --global preset luma-hop.service >/dev/null 2>&1 || :
 
 %files
 %license LICENSE.md licenses
