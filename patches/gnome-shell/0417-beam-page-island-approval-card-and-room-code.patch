@@ -9,7 +9,7 @@ Subject: [PATCH] Beam: the Beam page, island, approval card and room code
  .../luma-beam-shield-alert-symbolic.svg       |    6 +
  .../status/luma-beam-smartphone-symbolic.svg  |    5 +
  .../scalable/status/luma-beam-tv-symbolic.svg |    5 +
- data/theme/luma-beam.css                      |  295 +++++
+ data/theme/luma-beam.css                      |  296 +++++
  data/theme/luma-cast.css                      |  609 +---------
  data/theme/luma-glide.css                     |    6 +-
  js/js-resources.gresource.xml                 |    4 +-
@@ -26,12 +26,12 @@ Subject: [PATCH] Beam: the Beam page, island, approval card and room code
  js/ui/messageTray.js                          |    2 +-
  js/ui/panel.js                                |    1 -
  js/ui/popupMenu.js                            |    5 +
- js/ui/quickSettings.js                        |    6 +-
+ js/ui/quickSettings.js                        |    7 +-
  js/ui/sessionMode.js                          |    2 +-
  js/ui/shelf.js                                |   34 +-
  js/ui/shelfArrangement.js                     |    5 +-
  js/ui/status/cast.js                          |  243 +---
- 27 files changed, 2626 insertions(+), 2083 deletions(-)
+ 27 files changed, 2628 insertions(+), 2083 deletions(-)
  create mode 100644 data/icons/hicolor/scalable/status/luma-beam-cast-symbolic.svg
  create mode 100644 data/icons/hicolor/scalable/status/luma-beam-shield-alert-symbolic.svg
  create mode 100644 data/icons/hicolor/scalable/status/luma-beam-smartphone-symbolic.svg
@@ -103,10 +103,10 @@ index 0000000..7771361
 +</svg>
 diff --git a/data/theme/luma-beam.css b/data/theme/luma-beam.css
 new file mode 100644
-index 0000000..b2f37b1
+index 0000000..e69ae28
 --- /dev/null
 +++ b/data/theme/luma-beam.css
-@@ -0,0 +1,295 @@
+@@ -0,0 +1,296 @@
 +/* Beam (ADR-060 §4, §6): design-center mockups/beam (README "For the Shell", bm.css).
 +   The page is one more Quick Options page (the Bluetooth page's rows and groups);
 +   only what those parts lack is here. Accent oklch(0.64 0.15 250) = #3690e3,
@@ -259,14 +259,15 @@ index 0000000..b2f37b1
 +.luma-surface-glass #luma-beam .luma-bm-button:hover, #luma-beam.luma-surface-glass .luma-bm-button:hover { background-color: rgba(20,22,26,.09); }
 +.luma-surface-light #luma-beam .luma-bm-code-digit, #luma-beam.luma-surface-light .luma-bm-code-digit,
 +.luma-surface-glass #luma-beam .luma-bm-code-digit, #luma-beam.luma-surface-glass .luma-bm-code-digit { background-color: rgba(25,27,31,.055); box-shadow: inset 0 1px 2px rgba(25,27,31,.1); }
++/* Paper and light veils carry the treatment ink, not white (verify-treatment-ink.py). */
 +.luma-surface-light #luma-beam .luma-bm-button:checked, #luma-beam.luma-surface-light .luma-bm-button:checked,
 +.luma-surface-glass #luma-beam .luma-bm-button:checked, #luma-beam.luma-surface-glass .luma-bm-button:checked,
 +.luma-surface-light #luma-beam .luma-bm-code-digit.typed, #luma-beam.luma-surface-light .luma-bm-code-digit.typed,
-+.luma-surface-glass #luma-beam .luma-bm-code-digit.typed, #luma-beam.luma-surface-glass .luma-bm-code-digit.typed { background-color: #2a74c4; color: #ffffff; box-shadow: none; }
++.luma-surface-glass #luma-beam .luma-bm-code-digit.typed, #luma-beam.luma-surface-glass .luma-bm-code-digit.typed { background-color: #3690e3; color: #16191d; box-shadow: none; }
 +.luma-surface-light #luma-beam .luma-bm-button.luma-bm-stop, #luma-beam.luma-surface-light .luma-bm-button.luma-bm-stop,
 +.luma-surface-glass #luma-beam .luma-bm-button.luma-bm-stop, #luma-beam.luma-surface-glass .luma-bm-button.luma-bm-stop { color: #b8403b; }
 +.luma-surface-light #luma-beam .luma-bm-button.luma-bm-stop:hover, #luma-beam.luma-surface-light .luma-bm-button.luma-bm-stop:hover,
-+.luma-surface-glass #luma-beam .luma-bm-button.luma-bm-stop:hover, #luma-beam.luma-surface-glass .luma-bm-button.luma-bm-stop:hover { background-color: #d12f30; color: #ffffff; }
++.luma-surface-glass #luma-beam .luma-bm-button.luma-bm-stop:hover, #luma-beam.luma-surface-glass .luma-bm-button.luma-bm-stop:hover { background-color: #de3b3d; color: #16191d; }
 +.luma-surface-light #luma-beam .luma-bm-now .luma-bm-row, #luma-beam.luma-surface-light .luma-bm-now .luma-bm-row,
 +.luma-surface-glass #luma-beam .luma-bm-now .luma-bm-row, #luma-beam.luma-surface-glass .luma-bm-now .luma-bm-row,
 +.luma-surface-light #luma-beam .luma-bm-heading, #luma-beam.luma-surface-light .luma-bm-heading,
@@ -4806,10 +4807,10 @@ index f70a91f..7adfae6 100644
          global.focus_manager.add_group(this.actor);
          this.actor.reactive = true;
 diff --git a/js/ui/quickSettings.js b/js/ui/quickSettings.js
-index 7297673..ffc8a81 100644
+index 7297673..79f81b2 100644
 --- a/js/ui/quickSettings.js
 +++ b/js/ui/quickSettings.js
-@@ -1645,8 +1645,10 @@ export const QuickSettingsMenu = class extends PopupMenu.PopupMenu {
+@@ -1645,8 +1645,11 @@ export const QuickSettingsMenu = class extends PopupMenu.PopupMenu {
              // A plain page (_lumaPlainPage: the Sound page) is not a list in a
              // well: it grows up from its anchor to the work area less the
              // surface's margins, and fits itself into that (its own list scrolls).
@@ -4817,11 +4818,12 @@ index 7297673..ffc8a81 100644
 +            // in place) takes the same height and scrolls past it.
              const tallest = (workArea?.height ?? 600) / scale - 160;
 -            const maxHeight = Math.max(96, (menu._lumaPlainPage ? tallest : Math.min(420, tallest)) - foot);
-+            const maxHeight = Math.max(96, (menu._lumaPlainPage || menu._lumaTallPage ? tallest : Math.min(420, tallest)) - foot);
++            const pageHeight = Math.max(96, (menu._lumaPlainPage ? tallest : Math.min(420, tallest)) - foot);
++            const maxHeight = menu._lumaTallPage ? Math.max(96, tallest - foot) : pageHeight;
              // A compact (phone) page is the whole drawer, which scrolls itself.
              this._pageScroll.set_style(compact ? null : `max-height: ${maxHeight}px;`);
              const setPlain = plain => {
-@@ -1661,8 +1663,10 @@ export const QuickSettingsMenu = class extends PopupMenu.PopupMenu {
+@@ -1661,8 +1664,10 @@ export const QuickSettingsMenu = class extends PopupMenu.PopupMenu {
              setPlain(!!menu._lumaPlainPage);
              this._pageMeta.hide();
              this._pageHeading.text = menu._studioTitle ?? item.title ?? menu._titleLabel.text;
