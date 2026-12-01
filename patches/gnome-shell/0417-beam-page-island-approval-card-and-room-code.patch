@@ -262,11 +262,11 @@ index 0000000..b2f37b1
 +.luma-surface-light #luma-beam .luma-bm-button:checked, #luma-beam.luma-surface-light .luma-bm-button:checked,
 +.luma-surface-glass #luma-beam .luma-bm-button:checked, #luma-beam.luma-surface-glass .luma-bm-button:checked,
 +.luma-surface-light #luma-beam .luma-bm-code-digit.typed, #luma-beam.luma-surface-light .luma-bm-code-digit.typed,
-+.luma-surface-glass #luma-beam .luma-bm-code-digit.typed, #luma-beam.luma-surface-glass .luma-bm-code-digit.typed { background-color: #3690e3; color: #ffffff; box-shadow: none; }
++.luma-surface-glass #luma-beam .luma-bm-code-digit.typed, #luma-beam.luma-surface-glass .luma-bm-code-digit.typed { background-color: #2a74c4; color: #ffffff; box-shadow: none; }
 +.luma-surface-light #luma-beam .luma-bm-button.luma-bm-stop, #luma-beam.luma-surface-light .luma-bm-button.luma-bm-stop,
 +.luma-surface-glass #luma-beam .luma-bm-button.luma-bm-stop, #luma-beam.luma-surface-glass .luma-bm-button.luma-bm-stop { color: #b8403b; }
 +.luma-surface-light #luma-beam .luma-bm-button.luma-bm-stop:hover, #luma-beam.luma-surface-light .luma-bm-button.luma-bm-stop:hover,
-+.luma-surface-glass #luma-beam .luma-bm-button.luma-bm-stop:hover, #luma-beam.luma-surface-glass .luma-bm-button.luma-bm-stop:hover { background-color: #de3b3d; color: #ffffff; }
++.luma-surface-glass #luma-beam .luma-bm-button.luma-bm-stop:hover, #luma-beam.luma-surface-glass .luma-bm-button.luma-bm-stop:hover { background-color: #d12f30; color: #ffffff; }
 +.luma-surface-light #luma-beam .luma-bm-now .luma-bm-row, #luma-beam.luma-surface-light .luma-bm-now .luma-bm-row,
 +.luma-surface-glass #luma-beam .luma-bm-now .luma-bm-row, #luma-beam.luma-surface-glass .luma-bm-now .luma-bm-row,
 +.luma-surface-light #luma-beam .luma-bm-heading, #luma-beam.luma-surface-light .luma-bm-heading,
