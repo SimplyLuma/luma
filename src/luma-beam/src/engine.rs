@@ -405,7 +405,9 @@ async fn run_cast(cfg: Config, transport: OwnedFd, hooks: Hooks, input: watch::R
                 _ => None,
             },
             duration: None,
-            carriage: Carriage::Datagrams,
+            // Every frame reliable and in order on one stream: Wi-Fi loses and reorders
+            // packets, and a datagram frame missing one fragment cost a keyframe each time.
+            carriage: Carriage::Streams,
             max_inflight: 6,
             deadline: Duration::from_millis(250),
             input_offered: INPUT_ALL,
