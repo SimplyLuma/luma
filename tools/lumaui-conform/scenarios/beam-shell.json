@@ -1,0 +1,206 @@
+{
+ "app": "beam-shell",
+ "title": "Beam in the Shell: the Beam page, island, approval card (design-center 199562a, mockups/beam/beam.html)",
+ "about": "gnome-shell 0417 in pixel mode. Native crops come from tests/beam-ui (probe.js logs each part's box). Scored as the approval-card scenarios: Lucide glyphs count as text, out of fill heat, and the mean leaves out text.",
+ "spec": {
+  "root": "design-center",
+  "accent_hue": "page",
+  "url": "mockups/beam/beam.html?state=qo",
+  "window": "#stage",
+  "ready": "html[data-ready]",
+  "viewport": {
+   "width": 1280,
+   "height": 800
+  },
+  "init_script": "if (matchMedia('(prefers-color-scheme: light)').matches && !/[?&]mode=/.test(location.search)) history.replaceState(null, '', location.pathname + (location.search ? location.search + '&' : '?') + 'mode=light');",
+  "phone_url": "mockups/beam/beam.html?posture=phone&state=panel",
+  "phone_viewport": {
+   "width": 400,
+   "height": 860
+  }
+ },
+ "states": [
+  {
+   "name": "qo",
+   "about": "Quick Options › Beam: Your devices, then Nearby",
+   "window": "#pop",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').outerHTML = screen(S('qo', null)); BM.place(document.getElementById('stage'), W); })()",
+     "wait": 700
+    }
+   ]
+  },
+  {
+   "name": "pick",
+   "about": "a chosen screen: its modes in place",
+   "window": "#pop",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').outerHTML = screen(S('pick', null)); BM.place(document.getElementById('stage'), W); })()",
+     "wait": 700
+    }
+   ]
+  },
+  {
+   "name": "pick-code",
+   "about": "a screen that asks for its code: the wells, two typed",
+   "window": "#pop",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').outerHTML = screen(S('pick', 'code')); BM.place(document.getElementById('stage'), W); })()",
+     "wait": 700
+    }
+   ]
+  },
+  {
+   "name": "pick-media",
+   "about": "a media-only screen: the hint",
+   "window": "#pop",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').outerHTML = screen(S('pick', 'media')); BM.place(document.getElementById('stage'), W); })()",
+     "wait": 700
+    }
+   ]
+  },
+  {
+   "name": "connecting",
+   "about": "Connecting… on the row after 150 ms",
+   "window": "#pop",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').outerHTML = screen(S('connecting', null)); BM.place(document.getElementById('stage'), W); })()",
+     "wait": 700
+    }
+   ]
+  },
+  {
+   "name": "ended",
+   "about": "the receiver ended it: said once at the top",
+   "window": "#pop",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').outerHTML = screen(S('ended', null)); BM.place(document.getElementById('stage'), W); })()",
+     "wait": 700
+    }
+   ]
+  },
+  {
+   "name": "panel",
+   "about": "the panel above the island: the Now well first",
+   "window": "#pop",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').outerHTML = screen(S('panel', null)); BM.place(document.getElementById('stage'), W); })()",
+     "wait": 700
+    }
+   ]
+  },
+  {
+   "name": "island",
+   "about": "the Beam island while beaming",
+   "window": "#stage .island.lbeam",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').outerHTML = screen(S('island', null)); BM.place(document.getElementById('stage'), W); })()",
+     "wait": 700
+    }
+   ]
+  },
+  {
+   "name": "paused",
+   "about": "the Beam island paused",
+   "window": "#stage .island.lbeam",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').outerHTML = screen(S('paused', null)); BM.place(document.getElementById('stage'), W); })()",
+     "wait": 700
+    }
+   ]
+  },
+  {
+   "name": "approve",
+   "about": "the receiver's approval card, verified",
+   "window": "#stage .bm-appr",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').outerHTML = screen(S('approve', null)); BM.place(document.getElementById('stage'), W); })()",
+     "wait": 700
+    }
+   ]
+  },
+  {
+   "name": "approve-unverified",
+   "about": "the approval card, not verified",
+   "window": "#stage .bm-appr",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').outerHTML = screen(S('approve', 'unverified')); BM.place(document.getElementById('stage'), W); })()",
+     "wait": 700
+    }
+   ]
+  },
+  {
+   "name": "phone-panel",
+   "about": "phone: Quick Options' drawer on the Beam page while beaming",
+   "window": "#stage .bm-drawer",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').outerHTML = screen(S('panel', null)); BM.place(document.getElementById('stage'), W); })()",
+     "wait": 700
+    }
+   ],
+   "phone_only": true
+  },
+  {
+   "name": "phone-island",
+   "about": "phone: the lip card while beaming (4 s)",
+   "window": "#stage .bm-ban",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').outerHTML = screen(S('island', null)); BM.place(document.getElementById('stage'), W); })()",
+     "wait": 700
+    }
+   ],
+   "phone_only": true
+  },
+  {
+   "name": "phone-approve",
+   "about": "phone: the approval card as the bottom sheet",
+   "window": "#stage .cs-appr",
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').outerHTML = screen(S('approve', null)); BM.place(document.getElementById('stage'), W); })()",
+     "wait": 700
+    }
+   ],
+   "phone_only": true
+  }
+ ],
+ "phone_states": [
+  "phone-panel",
+  "phone-island",
+  "phone-approve"
+ ],
+ "groups": [
+  {
+   "name": "fills",
+   "spec": "#stage .q2l, #stage .bm-pick, #stage .bm-modes button, #stage .bm-seg button, #stage .bm-tile, #stage .cs-appr, #stage .cs-btns button, #stage .dg i"
+  },
+  {
+   "name": "content",
+   "spec": "#stage .q2lab, #stage .q2r b, #stage .q2r small, #stage .lcopy b, #stage .lcopy small, #stage .cs-appr h3, #stage .cs-appr small"
+  }
+ ],
+ "pairs": [],
+ "text_aliases": {},
+ "pixel": {
+  "max_mean": 4.0,
+  "max_over10": 1.0,
+  "fills": "fills",
+  "max_fill_over10": 0.005,
+  "glyphs_as_text": true,
+  "mean_without_text": true
+ }
+}

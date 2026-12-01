@@ -1,0 +1,18 @@
+{
+  "upstream": "lucide-static 1.48.0",
+  "license": "ISC",
+  "source": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/",
+  "conversion": "assets/icon-theme/tools/adapt-lucide-symbolic.py at stroke-width 1.6; GTK symbolic stroke classes, geometry unchanged",
+  "icons": [
+    {
+      "source": "cast.svg",
+      "sha256": "e2729f1b516c2adfd961e96e5a030e7438d02d0a357b9cbdbb17c23b43c94bfe",
+      "output": "luma-beam-cast-symbolic.svg"
+    },
+    {
+      "source": "shield-alert.svg",
+      "sha256": "2a0fa481132761533f800b4e324f1109704ba71627821d23b30f212095b513f7",
+      "output": "luma-beam-shield-alert-symbolic.svg"
+    }
+  ]
+}

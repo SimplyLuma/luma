@@ -1197,6 +1197,23 @@ the display was off. Beam is not sized without a work area. The presentation
 switcher and quick panel) waits for a monitor in the same way. Tested by
 `tests/gnome-shell/monitor-hotplug/run.sh`.
 
+`0417-beam-page-island-approval-card-and-room-code.patch`: the Beam UI
+(ADR-060 §4, §6) on `org.projectluma.Beam1` (luma-nearbyd). Quick Options'
+Beam tile opens the Beam page: your devices first, then Nearby, one row per
+screen with its modes or "Media only"; choosing a screen opens its modes in
+place, One app lists the windows (never a window hidden from capture), and a
+screen that asks for its code shows the code wells. While beaming the page
+starts with the Now well (the modes without reconnecting, Sound, Stop), the
+Shelf shows the Beam island (Pause, Stop; its name opens the page above it)
+and the phone shows the lip card for 4 s, then the resting tab. The page
+holds discovery only while it is open. A receiver gets the approval card
+(Connect Sync's card; verified or not), the TV its room code sheet and the
+bar pill while something is beamed to it; notifications are silenced while
+beaming, and a password prompt pauses the session. The Cast tile and
+indicator hide while Beam1 is on the bus. Tested by `tests/beam-ui/run.sh`
+against a mock Beam1; lumaui-conform scenarios `beam-shell` and
+`beam-shell-tv`.
+
 `0419-blur-radius-is-the-css-blur-length.patch`: `ShellBlurEffect:radius` is
 CSS `blur()`'s length, the Gaussian's standard deviation in actor pixels. The
 Shell halved it, so radius 28 blurred like CSS `blur(14px)` and LumaUI spec
