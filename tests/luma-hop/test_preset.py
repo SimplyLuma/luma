@@ -16,6 +16,12 @@ class PresetTest(unittest.TestCase):
         self.assertIn(["enable", "luma-hop.service"], rules)
         self.assertNotIn(["disable", "luma-hop.service"], rules)
 
+    def test_package_applies_the_preset(self):
+        # Without a --global preset in %post the image gets no graphical-session.target.wants link.
+        spec = (ROOT / "packaging/rpm/luma-hop.spec").read_text()
+        post = spec[spec.index("\n%post\n"):spec.index("\n%files\n")]
+        self.assertIn("systemctl --no-reload --global preset luma-hop.service", post)
+
     def test_unit_starts_with_the_session_and_restarts_to_serve(self):
         unit = configparser.ConfigParser(strict=False, interpolation=None)
         unit.optionxform = str

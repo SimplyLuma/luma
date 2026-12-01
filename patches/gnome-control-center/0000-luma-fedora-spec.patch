@@ -1,11 +1,11 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,149 @@
+@@ -28,14 +28,152 @@
  
  Name:           gnome-control-center
  Version:        50.4
 -Release:        %autorelease
-+Release:        1.luma.91%{?dist}
++Release:        1.luma.92%{?dist}
  Summary:        Utilities to configure the GNOME desktop
  
  License:        GPL-2.0-or-later AND CC0-1.0
@@ -133,11 +133,14 @@
 +Patch1114:      0115-lumaui-sync-continue-group.patch
 +Patch1115:      0116-lumaui-app-page-windows-group.patch
 +Patch1116:      0117-lumaui-sync-clipboard-row.patch
++Patch1117:      0118-lumaui-live-unlisted-wallpaper.patch
 +Patch1118:      0119-lumaui-dock-follows-your-devices.patch
 +Patch1119:      0120-lumaui-sync-hop-group.patch
 +Patch1120:      0121-lumaui-displays-beam-page.patch
 +Patch1121:      0122-lumaui-nearby-page.patch
 +Patch1122:      0123-lumaui-panel-deeper-stays.patch
++Patch1123:      0124-lumaui-bluetooth-click-during-report.patch
++Patch1124:      0125-lumaui-appearance-measure-without-width.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.150
@@ -151,7 +154,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +220,14 @@
+@@ -85,6 +223,14 @@
  %endif
  
  # Versioned library deps
@@ -166,7 +169,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -170,16 +313,10 @@
+@@ -170,16 +316,10 @@
  
  %build
  %meson \
@@ -185,7 +188,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +337,56 @@
+@@ -200,6 +340,58 @@
  
  %find_lang %{name} --all-name --with-gnome
  
@@ -220,6 +223,8 @@
 +# Native Wi-Fi confirmation, failure/readback and scan-refresh input preservation.
 +xvfb-run -a --server-args="-screen 0 1920x1080x24" env GSK_RENDERER=cairo GIO_USE_VFS=local meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs luma-settings-live-network
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/live-failure-keeps-pane
++xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/live-unlisted-wallpaper
++xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/live-handheld-wallpaper
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/scroll-speed
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/nearby-in-place
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GSETTINGS_BACKEND=memory LUMA_SETTINGS_TEST_FIXTURE=%{SOURCE1004} %{_vpath_builddir}/shell/test-luma-view --tap -p /settings/view/tv-leave

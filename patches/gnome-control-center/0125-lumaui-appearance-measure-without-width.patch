@@ -1,0 +1,33 @@
+diff --git a/shell/cc-luma-view-appearance.c b/shell/cc-luma-view-appearance.c
+index 56d0471..76ff0bf 100644
+--- a/shell/cc-luma-view-appearance.c
++++ b/shell/cc-luma-view-appearance.c
+@@ -101,7 +101,10 @@ static void aspect_measure (GtkWidget *widget, GtkOrientation orientation, int f
+ {
+   *minimum_baseline = *natural_baseline = -1;
+   if (orientation == GTK_ORIENTATION_HORIZONTAL) { *minimum = 0; *natural = 210; return; }
+-  *minimum = *natural = (int) ((for_size > 0 ? for_size : 210) * 128.0 / 210.0 + .5);
++  /* Asked without a width: the height at the minimum width (none) and at the natural width, so
++   * the minimum never exceeds the height a narrower column asks for. */
++  if (for_size <= 0) { *minimum = 0; *natural = 128; return; }
++  *minimum = *natural = (int) (for_size * 128.0 / 210.0 + .5);
+ }
+ static GtkSizeRequestMode aspect_mode (GtkWidget *widget) { return GTK_SIZE_REQUEST_HEIGHT_FOR_WIDTH; }
+ static void aspect_allocate (GtkWidget *widget, int width, int height, int baseline)
+@@ -313,7 +316,15 @@ static void walls_measure (GtkWidget *widget, GtkOrientation orientation, int fo
+    * (a resize follows the first allocation at a new width). */
+   int width = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (widget), "cf-width"));
+   if (width <= 0) width = for_size;
+-  double column = ((width > 0 ? width : 6 * 89 + 50) - 50) / 6.0;
++  if (width <= 0)
++    {
++      /* Not yet allocated and asked without a width: the height at the minimum width and at the
++       * natural width, so the minimum never exceeds the height a narrower row asks for. */
++      *minimum = (int) (rows * 16 * 10 / 16.0 + (rows - 1) * 10 + .5);
++      *natural = (int) (rows * 89 * 10 / 16.0 + (rows - 1) * 10 + .5);
++      return;
++    }
++  double column = (width - 50) / 6.0;
+   *minimum = *natural = (int) (rows * column * 10 / 16 + (rows - 1) * 10 + .5);
+ }
+ static gboolean walls_resize (gpointer widget)
