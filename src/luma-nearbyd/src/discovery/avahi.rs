@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! DNS-SD through Avahi on the system bus (org.freedesktop.Avahi, API 0.8: ServiceBrowserPrepare).
+//! DNS-SD through Avahi on the system bus (org.freedesktop.Avahi.Server2, API 0.8: ServiceBrowserPrepare is not on Server).
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, SocketAddr, SocketAddrV6};
@@ -13,7 +13,7 @@ use super::{Advert, Event, Record, SERVICE};
 const IF_UNSPEC: i32 = -1;
 const PROTO_UNSPEC: i32 = -1;
 
-#[zbus::proxy(interface = "org.freedesktop.Avahi.Server", default_service = "org.freedesktop.Avahi", default_path = "/")]
+#[zbus::proxy(interface = "org.freedesktop.Avahi.Server2", default_service = "org.freedesktop.Avahi", default_path = "/")]
 trait Server {
     fn entry_group_new(&self) -> zbus::Result<OwnedObjectPath>;
     fn service_browser_prepare(&self, interface: i32, protocol: i32, kind: &str, domain: &str, flags: u32) -> zbus::Result<OwnedObjectPath>;
