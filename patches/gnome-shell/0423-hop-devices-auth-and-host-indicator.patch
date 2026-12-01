@@ -6,10 +6,10 @@ Subject: [PATCH] Hop: Devices, Hop in on Glide's card, search, host indicator
 luma-hop (org.projectluma.Hop1) opens the screen of one of the person's
 own Luma devices. This draws its part in the Shell:
 
-- Quick Options > Devices: a pill whose page (the phone's drawer page)
-  lists the account's other devices from Connect Sync (ListDevices,
-  GlidePeers), with where each one is (Nearby, Over the internet, Offline
-  and when it was seen). A row opens in place to its verbs, Hop in, Glide
+- Quick Options > Devices: a pill whose page (on a phone, Continue's
+  bottom drawer, as Beam's page) lists the account's other devices from
+  Connect Sync (ListDevices, GlidePeers), with where each one is (Nearby,
+  Over the internet, Offline and when it was seen). A row opens in place to its verbs, Hop in, Glide
   and Beam to, each shown only when it can work.
 - Glide's card: a row keeps Glide as its click and Enter; Hop in is the
   row's end button, reached with Tab or the right arrow. Glide gains
@@ -26,35 +26,51 @@ own Luma devices. This draws its part in the Shell:
 Without luma-hop on the bus nothing changes: no Devices pill, no Hop
 in, no indicator.
 ---
- data/gnome-shell-theme.gresource.xml |   1 +
- data/theme/luma-hop.css              | 124 ++++
- js/js-resources.gresource.xml        |   1 +
- js/ui/lumaGlide.js                   | 117 +++-
- js/ui/lumaHop.js                     | 850 +++++++++++++++++++++++++++
- js/ui/lumaNotificationBeacon.js      |  16 +-
- js/ui/main.js                        |  13 +
- 7 files changed, 1108 insertions(+), 14 deletions(-)
+ data/gnome-shell-theme.gresource.xml          |   1 +
+ .../status/luma-hop-screen-share-symbolic.svg |   8 +
+ data/theme/luma-hop.css                       | 161 +++
+ js/js-resources.gresource.xml                 |   1 +
+ js/ui/lumaGlide.js                            | 117 ++-
+ js/ui/lumaHop.js                              | 939 ++++++++++++++++++
+ js/ui/lumaNotificationBeacon.js               |  16 +-
+ js/ui/main.js                                 |  13 +
+ 8 files changed, 1242 insertions(+), 14 deletions(-)
+ create mode 100644 data/icons/hicolor/scalable/status/luma-hop-screen-share-symbolic.svg
  create mode 100644 data/theme/luma-hop.css
  create mode 100644 js/ui/lumaHop.js
 
 diff --git a/data/gnome-shell-theme.gresource.xml b/data/gnome-shell-theme.gresource.xml
-index 7619490..d66e3f8 100644
+index c8d9bb2..c4b0db0 100644
 --- a/data/gnome-shell-theme.gresource.xml
 +++ b/data/gnome-shell-theme.gresource.xml
-@@ -16,6 +16,7 @@
-     <file>luma-cast.css</file>
-     <file>luma-shelf.css</file>
-     <file>luma-presentation.css</file>
+@@ -8,6 +8,7 @@
+     <file>gnome-shell-dark.css</file>
+     <file>gnome-shell-light.css</file>
+     <file>gnome-shell-high-contrast.css</file>
 +    <file>luma-hop.css</file>
-     <file>luma-dock-applications.svg</file>
-     <file>luma-dock-downloads.svg</file>
-     <file>gnome-shell-start.svg</file>
+     <file>luma-capture.css</file>
+     <file>luma-seal.css</file>
+     <file>luma-share.css</file>
+diff --git a/data/icons/hicolor/scalable/status/luma-hop-screen-share-symbolic.svg b/data/icons/hicolor/scalable/status/luma-hop-screen-share-symbolic.svg
+new file mode 100644
+index 0000000..9239bd1
+--- /dev/null
++++ b/data/icons/hicolor/scalable/status/luma-hop-screen-share-symbolic.svg
+@@ -0,0 +1,8 @@
++<!-- Lucide geometry, ISC; adapted to GTK 4.20+ symbolic stroke classes. -->
++<svg xmlns="http://www.w3.org/2000/svg" class="lucide lucide-screen-share" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
++  <path d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="M8 21h8" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="M12 17v4" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="m17 8 5-5" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++  <path d="M17 3h5v5" class="transparent-fill foreground-stroke" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
++</svg>
 diff --git a/data/theme/luma-hop.css b/data/theme/luma-hop.css
 new file mode 100644
-index 0000000..e3828ed
+index 0000000..aca6c1d
 --- /dev/null
 +++ b/data/theme/luma-hop.css
-@@ -0,0 +1,124 @@
+@@ -0,0 +1,161 @@
 +/* Hop (working name): Quick Options › Devices, Hop in on Glide's card.
 + * Logical pixels. Design Center mockups/hop/ (hop.css).
 + * The host indicator wears Glide's session pill, card and tab (luma-glide.css). */
@@ -134,7 +150,7 @@ index 0000000..e3828ed
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-light .luma-hop-verb,
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-glass .luma-hop-verb { color: #2b3036; background-color: #ffffff; box-shadow: 0 0 0 1px rgba(25,27,31,.08); }
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-light .luma-hop-verb.luma-hop-key,
-+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-glass .luma-hop-verb.luma-hop-key { color: #ffffff; background-color: #2b7ec9; box-shadow: none; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-glass .luma-hop-verb.luma-hop-key { color: #ffffff; background-color: #2a75ba; box-shadow: none; }
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-light .luma-options-detail.luma-hop-page .luma-hop-device.luma-hop-open,
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-glass .luma-options-detail.luma-hop-page .luma-hop-device.luma-hop-open,
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-frost .luma-options-detail.luma-hop-page .luma-hop-device.luma-hop-open,
@@ -148,11 +164,48 @@ index 0000000..e3828ed
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-glass .luma-hop-device.luma-hop-open .luma-sheet-row-icon,
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-frost .luma-hop-device.luma-hop-open .luma-sheet-row-icon { color: #1d1f23; }
 +
-+/* Phone: the page is the drawer; rows 52 tall, verbs 44 (Beam's phone drawer). */
++/* Tablet: the page in compact Quick Options; rows 52 tall, verbs 44 (Beam's phone drawer). */
 +.lumaui-compact-options .luma-hop-verbs-item { padding: 4px 10px 10px; border-radius: 0 0 16px 16px; }
 +.lumaui-compact-options .luma-hop-verbs { spacing: 8px; }
 +.lumaui-compact-options .luma-hop-verb { height: 44px; border-radius: 13px; font-size: 14px; }
 +.lumaui-compact-options .luma-hop-device.luma-hop-open { border-radius: 16px 16px 0 0; }
++
++/* Phone: the list in Continue's drawer (hop.css .hp-drawer, .hp-prow: in cn.css .cn-drawer, 14 below the
++ * title, rows 4 apart): rows 52 (tile 36, 11 round, glyph 18; name 15, line 12.5 at .62), the open row and its
++ * verbs one block (16 round, verbs 44, 8 apart, 10 in and under). */
++.luma-hop-drawer-scroll { margin-top: 14px; }
++.luma-hop-drawer-list .luma-hop-device, .luma-hop-drawer-list .luma-hop-device:hover,
++.luma-hop-drawer-list .luma-hop-device:focus, .luma-hop-drawer-list .luma-hop-device:active {
++  height: 36px; min-height: 0; padding: 8px 12px 8px 8px; margin: 0 0 4px; spacing: 12px; border-radius: 16px;
++  color: #eceef1; background-color: transparent; }
++.luma-hop-drawer-list .luma-hop-device.luma-hop-open { margin-bottom: 0; border-radius: 16px 16px 0 0; background-color: rgba(255,255,255,.06); }
++.luma-hop-drawer-list .luma-hop-device .luma-sheet-row-icon { width: 36px; height: 36px; icon-size: 18px; padding: 0; margin: 0;
++  border-radius: 11px; color: #eceef1; background-color: rgba(255,255,255,.08); }
++.luma-hop-drawer-list .luma-hop-device .luma-sheet-row-copy { spacing: 1px; }
++.luma-hop-drawer-list .luma-hop-device .luma-sheet-row-title { font-size: 15px; font-weight: 650; color: #eceef1; }
++.luma-hop-drawer-list .luma-hop-device .luma-sheet-row-state { font-size: 12.5px; color: rgba(236,238,241,.62); }
++.luma-hop-drawer-list .luma-hop-net { icon-size: 16px; color: rgba(236,238,241,.55); }
++.luma-hop-drawer-list .luma-hop-verbs-item, .luma-hop-drawer-list .luma-hop-verbs-item:hover,
++.luma-hop-drawer-list .luma-hop-verbs-item:focus { margin: 0 0 4px; padding: 4px 10px 10px; min-height: 0;
++  border-radius: 0 0 16px 16px; background-color: rgba(255,255,255,.06); }
++.luma-hop-drawer-list .luma-hop-verbs { spacing: 8px; }
++.luma-hop-drawer-list .luma-hop-verb { height: 44px; padding: 0 8px; border-radius: 13px; font-size: 14px; font-weight: 650;
++  color: #eceef1; background-color: rgba(255,255,255,.09); box-shadow: none; }
++.luma-hop-drawer-list .luma-hop-verb:hover, .luma-hop-drawer-list .luma-hop-verb:focus { background-color: rgba(255,255,255,.14); }
++.luma-hop-drawer-list .luma-hop-verb.luma-hop-key { color: #ffffff; background-color: #3a84ca; }
++.luma-hop-drawer-list .luma-hop-verb.luma-hop-key:hover, .luma-hop-drawer-list .luma-hop-verb.luma-hop-key:focus { background-color: #4690d6; }
++/* Paper (Light, Frost, Glass) */
++.luma-hop-drawer-list.luma-surface-light .luma-hop-device { color: #1f2328; }
++.luma-hop-drawer-list.luma-surface-light .luma-hop-device.luma-hop-open,
++.luma-hop-drawer-list.luma-surface-light .luma-hop-verbs-item { background-color: rgba(20,22,26,.05); }
++.luma-hop-drawer-list.luma-surface-light .luma-hop-device .luma-sheet-row-icon { color: #1f2328; background-color: rgba(20,22,26,.06); }
++.luma-hop-drawer-list.luma-surface-light .luma-hop-device .luma-sheet-row-title { color: #1f2328; }
++.luma-hop-drawer-list.luma-surface-light .luma-hop-device .luma-sheet-row-state { color: rgba(31,35,40,.62); }
++.luma-hop-drawer-list.luma-surface-light .luma-hop-net { color: rgba(31,35,40,.55); }
++.luma-hop-drawer-list.luma-surface-light .luma-hop-verb { color: #1f2328; background-color: rgba(20,22,26,.07); }
++.luma-hop-drawer-list.luma-surface-light .luma-hop-verb:hover, .luma-hop-drawer-list.luma-surface-light .luma-hop-verb:focus { background-color: rgba(20,22,26,.11); }
++.luma-hop-drawer-list.luma-surface-light .luma-hop-verb.luma-hop-key { color: #ffffff; background-color: #2a75ba; }
++.luma-hop-drawer-list.luma-surface-light .luma-hop-verb.luma-hop-key:hover, .luma-hop-drawer-list.luma-surface-light .luma-hop-verb.luma-hop-key:focus { background-color: #4690d6; }
 +
 +/* ── Glide's card: Hop in at each row's end; the focused row shows the word ── */
 +.luma-hop-row-hop {
@@ -180,10 +233,10 @@ index 0000000..e3828ed
 +.luma-glide-card.luma-hop-card .luma-glide-row { padding-right: 6px; }
 +.luma-glide-card.luma-hop-card .luma-glide-title { padding: 13px 10px 7px; }
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
-index 2c26971..1608bef 100644
+index 4e660b0..894b929 100644
 --- a/js/js-resources.gresource.xml
 +++ b/js/js-resources.gresource.xml
-@@ -137,6 +137,7 @@
+@@ -139,6 +139,7 @@
      <file>ui/lumaConnectSync.js</file>
      <file>ui/lumaConnectSyncModel.js</file>
      <file>ui/lumaConnectSyncRestore.js</file>
@@ -432,10 +485,10 @@ index 6409c05..50c49c3 100644
          this._session = {state: 'armed', device: peer.device, name: peer.name, edge: edge.side, cls: peer.cls};
 diff --git a/js/ui/lumaHop.js b/js/ui/lumaHop.js
 new file mode 100644
-index 0000000..83075f2
+index 0000000..ad03e65
 --- /dev/null
 +++ b/js/ui/lumaHop.js
-@@ -0,0 +1,850 @@
+@@ -0,0 +1,939 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Hop: open the screen of one of your own Luma devices (working name).
 +//
@@ -443,7 +496,7 @@ index 0000000..83075f2
 +// password; this module is what a person sees and touches in the Shell:
 +//
 +// - Devices: a Quick Options pill whose page lists the account's other
-+//   devices (a drawer page on a phone). A row says where the device is
++//   devices (on a phone, Continue's bottom drawer, as Beam's page). A row says where the device is
 +//   (Nearby, Over the internet, Offline) and opens in place to its verbs, in
 +//   this order everywhere: Hop in, Glide (nearby, with a pointer), Beam to.
 +// - Glide's card: every row keeps Glide as its click and Enter; Hop in is
@@ -476,6 +529,7 @@ index 0000000..83075f2
 +import * as Signals from '../misc/signals.js';
 +import {QuickMenuToggle, QuickSheetRow, SystemIndicator} from './quickSettings.js';
 +import {peekNotificationLip} from './lumaNotificationBeacon.js';
++import {ContinueDrawer} from './lumaContinue.js';
 +import * as Util from '../misc/util.js';
 +
 +const STYLESHEET_URI = 'resource:///org/gnome/shell/theme/luma-hop.css';
@@ -496,7 +550,7 @@ index 0000000..83075f2
 +const GLYPHS = {
 +    laptop: 'lumaui-laptop-symbolic', tablet: 'lumaui-tablet-symbolic',
 +    smartphone: 'lumaui-smartphone-symbolic', tv: 'lumaui-tv-symbolic',
-+    hop: 'lumaui-screen-share-symbolic', glide: 'lumaui-mouse-pointer-2-symbolic',
++    hop: 'luma-hop-screen-share-symbolic', glide: 'lumaui-mouse-pointer-2-symbolic',
 +    beam: 'luma-cast-symbolic', cloud: 'lumaui-cloud-symbolic', house: 'lumaui-house-symbolic',
 +    eye: 'lumaui-eye-symbolic', devices: 'lumaui-monitor-smartphone-symbolic',
 +};
@@ -1120,6 +1174,39 @@ index 0000000..83075f2
 +    }
 +});
 +
++// One list of the devices: the Quick Options page's, or the phone drawer's.
++class DeviceList {
++    constructor(toggle, section) {
++        this._toggle = toggle;
++        this.section = section;
++        this.items = new Map();
++    }
++
++    sync(devices, openDevice) {
++        const keep = new Set(devices.map(d => d.device));
++        for (const [device, item] of this.items) {
++            if (!keep.has(device)) {
++                item.verbs.destroy();
++                item.destroy();
++                this.items.delete(device);
++            }
++        }
++        devices.forEach((d, i) => {
++            let item = this.items.get(d.device);
++            if (!item) {
++                item = new DeviceItem(this._toggle);
++                this.items.set(d.device, item);
++                this.section.addMenuItem(item);
++                this.section.addMenuItem(item.verbs);
++            }
++            // Keep the merged order: the row, then its verbs.
++            this.section.moveMenuItem(item, 2 * i);
++            this.section.moveMenuItem(item.verbs, 2 * i + 1);
++            item.update(d, d.device === openDevice);
++        });
++    }
++}
++
 +const DevicesToggle = GObject.registerClass(
 +class DevicesToggle extends QuickMenuToggle {
 +    constructor(hop) {
@@ -1131,30 +1218,103 @@ index 0000000..83075f2
 +        });
 +        this.add_style_class_name('luma-hop-toggle');
 +        this._hop = hop;
-+        this._items = new Map();
 +        this._openDevice = null;
++        this._drawer = null;
++        this._drawerList = null;
 +        this.menu.setHeader(GLYPHS.devices, _('Devices'));
 +        this.menu._studioTitle = _('Devices');
 +        this.menu.box.add_style_class_name('luma-hop-page');
 +        // The page is the kit's Quick Options page (.q2): the surface takes its
 +        // rhythm while the page is shown, the list sits in one well (luma-hop.css).
-+        this.menu._lumaPageOpened = () => this._markSurface(true);
++        this.menu._lumaPageOpened = ({compact, setBackIconSize}) => {
++            this._markSurface(true);
++            // the spec's Back (.q): 30 px, glyph 15 (as Beam's page)
++            if (!compact)
++                setBackIconSize?.(15);
++        };
 +        this.menu._lumaPageClosed = () => this._markSurface(false);
-+        this._section = new PopupMenu.PopupMenuSection();
-+        this._section.actor.add_style_class_name('luma-hop-well');
++        const section = new PopupMenu.PopupMenuSection();
++        section.actor.add_style_class_name('luma-hop-well');
 +        // A row and its verbs are one block: the rows keep their gap as a
 +        // margin (luma-hop.css), the list itself none.
-+        this._section.actor.style = 'spacing: 0px;';
-+        this.menu.addMenuItem(this._section);
++        section.actor.style = 'spacing: 0px;';
++        this._list = new DeviceList(this, section);
++        this.menu.addMenuItem(section);
 +        this.menu.addSettingsAction(_('Device settings'), 'gnome-users-panel.desktop');
++        // Phone: the list is not a Quick Options page but Continue's drawer,
++        // as Beam's page (mockups/hop "Phone drawer: ../continue/cn.css"):
++        // Quick Options closes and the drawer holds a list of its own.
++        const menuOpen = this.menu.open.bind(this.menu);
++        const menuClose = this.menu.close.bind(this.menu);
++        this.menu.open = animate => {
++            if (posture() === 'phone')
++                this._openDrawer();
++            else
++                menuOpen(animate);
++        };
++        this.menu.close = animate => {
++            this._closeDrawer();
++            menuClose(animate);
++        };
 +        this.connect('clicked', () => this.menu.isOpen ? this.menu.close() : this.menu.open());
 +        // The page opens on the first device that can be reached, open.
 +        this.menu.connect('open-state-changed', (_m, open) => {
-+            if (open && this._openDevice === null)
-+                this.openRow(this._hop.devices.find(d => d.reachable)?.device ?? null);
++            if (open)
++                this._openFirst();
 +        });
++        this.connect('destroy', () => this._closeDrawer());
 +        hop.connectObject('changed', () => this._sync(), this);
 +        this._sync();
++    }
++
++    // The rows on screen: the drawer's while it is open.
++    get _items() {
++        return (this._drawerList ?? this._list).items;
++    }
++
++    get drawer() {
++        return this._drawer;
++    }
++
++    _openFirst() {
++        if (this._openDevice === null)
++            this.openRow(this._hop.devices.find(d => d.reachable)?.device ?? null);
++    }
++
++    _openDrawer() {
++        this._closeDrawer();
++        Main.panel.closeQuickSettings();
++        const section = new PopupMenu.PopupMenuSection();
++        section.box.add_style_class_name('luma-hop-drawer-list');
++        section.box.style = 'spacing: 0px;';
++        const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
++        const monitor = Main.layoutManager.primaryMonitor;
++        const workArea = monitor ? Main.layoutManager.getWorkAreaForMonitor(monitor.index) : null;
++        // Taller than the screen allows, the list scrolls under the title.
++        const maxHeight = Math.max(200, (workArea?.height ?? 800) / scale - 160);
++        const scroll = new St.ScrollView({style_class: 'luma-hop-drawer-scroll', x_expand: true,
++            overlay_scrollbars: true, clip_to_allocation: true,
++            hscrollbar_policy: St.PolicyType.NEVER, vscrollbar_policy: St.PolicyType.AUTOMATIC,
++            style: `max-height: ${maxHeight}px;`});
++        scroll.child = section.box;
++        this._drawerList = new DeviceList(this, section);
++        this._drawer = new ContinueDrawer();
++        this._drawer.open({title: _('Your devices'), content: scroll, done: false, onDone: () => this._closeDrawer()});
++        // Continue's drawer is dark only in Dark and paper otherwise.
++        if (!this._drawer.actor.has_style_class_name('luma-surface-dark'))
++            section.box.add_style_class_name('luma-surface-light');
++        this._sync();
++        this._openFirst();
++    }
++
++    _closeDrawer() {
++        if (!this._drawer)
++            return;
++        const drawer = this._drawer;
++        this._drawer = null;
++        this._drawerList.section.destroy();
++        this._drawerList = null;
++        drawer.close();
 +    }
 +
 +    openRow(device) {
@@ -1165,6 +1325,7 @@ index 0000000..83075f2
 +    }
 +
 +    act(verb, device) {
++        this._closeDrawer();
 +        this._hop.act(verb, device);
 +    }
 +
@@ -1172,7 +1333,7 @@ index 0000000..83075f2
 +        let surface = this.menu.box.get_parent();
 +        while (surface && !surface.has_style_class_name?.('luma-studio-options'))
 +            surface = surface.get_parent();
-+        // The phone's drawer page keeps its own rhythm.
++        // A compact surface (tablet) keeps its own page rhythm.
 +        if (open && !surface?.has_style_class_name('lumaui-compact-options'))
 +            surface?.add_style_class_name('luma-hop-page-open');
 +        else
@@ -1189,27 +1350,8 @@ index 0000000..83075f2
 +        this.subtitle = near ? _('%d nearby').format(near) : reachable.length ? _('%d online').format(reachable.length) : null;
 +        if (this._openDevice && !reachable.some(d => d.device === this._openDevice))
 +            this._openDevice = null;
-+        const keep = new Set(devices.map(d => d.device));
-+        for (const [device, item] of this._items) {
-+            if (!keep.has(device)) {
-+                item.verbs.destroy();
-+                item.destroy();
-+                this._items.delete(device);
-+            }
-+        }
-+        devices.forEach((d, i) => {
-+            let item = this._items.get(d.device);
-+            if (!item) {
-+                item = new DeviceItem(this);
-+                this._items.set(d.device, item);
-+                this._section.addMenuItem(item);
-+                this._section.addMenuItem(item.verbs);
-+            }
-+            // Keep the merged order: the row, then its verbs.
-+            this._section.moveMenuItem(item, 2 * i);
-+            this._section.moveMenuItem(item.verbs, 2 * i + 1);
-+            item.update(d, d.device === this._openDevice);
-+        });
++        this._list.sync(devices, this._openDevice);
++        this._drawerList?.sync(devices, this._openDevice);
 +    }
 +});
 +
@@ -1287,10 +1429,10 @@ index 0000000..83075f2
 +    launchSearch() {}
 +}
 diff --git a/js/ui/lumaNotificationBeacon.js b/js/ui/lumaNotificationBeacon.js
-index 2c264bc..77cf63d 100644
+index afc9ed1..5100be9 100644
 --- a/js/ui/lumaNotificationBeacon.js
 +++ b/js/ui/lumaNotificationBeacon.js
-@@ -360,8 +360,20 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
+@@ -367,8 +367,20 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
      // session pill): {className, build: () => actor}. The built actor is kept
      // while it shows, so hover and focus changes never rebuild it under the
      // pointer; a card still takes the lip and the status comes back after it.
@@ -1314,26 +1456,26 @@ index 2c264bc..77cf63d 100644
          this._render();
      }
 diff --git a/js/ui/main.js b/js/ui/main.js
-index d4fbcd8..ce0aa03 100644
+index f06eb4c..f981c85 100644
 --- a/js/ui/main.js
 +++ b/js/ui/main.js
-@@ -38,6 +38,7 @@ import * as LookingGlass from './lookingGlass.js';
+@@ -35,6 +35,7 @@ import * as WelcomeDialog from './welcomeDialog.js';
+ import * as Layout from './layout.js';
+ import * as LoginManager from '../misc/loginManager.js';
+ import * as LookingGlass from './lookingGlass.js';
++import * as LumaHop from './lumaHop.js';
  import * as LumaSearch from './lumaSearch.js';
  import * as LumaWindowCorners from './lumaWindowCorners.js';
  import * as LumaWindowWatch from './lumaWindowWatch.js';
-+import * as LumaHop from './lumaHop.js';
- import * as LumaSession from './lumaSession.js';
- import * as LumaShare from './lumaShare.js';
- import * as LumaAppPermissions from './lumaAppPermissions.js';
-@@ -79,6 +80,7 @@ export let overview = null;
+@@ -77,6 +78,7 @@ let tvGreeter = null;
+ export let stickyDock = null;
+ export let stickyDockManager = null;
+ export let overview = null;
++export let lumaHop = null;
  export let lumaSearch = null;
  export let lumaWindowCorners = null;
  export let lumaWindowWatch = null;
-+export let lumaHop = null;
- export let lumaSession = null;
- export let lumaShare = null;
- export let lumaConnectSync = null;
-@@ -435,6 +437,17 @@ async function _initializeUI() {
+@@ -444,6 +446,17 @@ async function _initializeUI() {
          }
      }
  

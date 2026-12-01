@@ -74,6 +74,10 @@ BEAM_SCREENS = [
     {"id": "scr-0000000000000002", "name": "Living room TV", "kind": "tv", "trust": "mine", "verified": True,
      "available": True, "default_mode": "mirror"},
 ]
+# A phone: the Dell is a Beam screen too (hop.js PHONE: the open Dell row has Hop in and Beam to).
+if os.environ.get("HOP_POSTURE") == "phone":
+    BEAM_SCREENS = [{"id": "scr-0000000000000003", "name": "Dell XPS 14", "kind": "computer", "trust": "mine",
+                     "verified": True, "available": True, "default_mode": "mirror"}] + BEAM_SCREENS
 BEAM_XML = """<node><interface name="org.projectluma.Beam1">
 <method name="GetScreens"><arg name="screens" type="aa{sv}" direction="out"/></method>
 <method name="Cast"><arg name="screen_id" type="s" direction="in"/><arg name="mode" type="s" direction="in"/>

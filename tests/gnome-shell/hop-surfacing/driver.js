@@ -171,7 +171,9 @@ async function tap(actor) {
     const [w, h] = actor.get_transformed_size();
     const [cx, cy] = [x + w / 2, y + h / 2];
     const t = () => GLib.get_monotonic_time();
-    const grabbed = Main.panel.menuManager.activeMenu?.actor ?? global.stage;
+    // The phone drawer's modal grab is on its shade (the sheet's parent), not on a menu.
+    const drawer = Main.lumaHop?._indicator?.quickSettingsItems[0]?.drawer;
+    const grabbed = drawer?.actor?.get_parent() ?? Main.panel.menuManager.activeMenu?.actor ?? global.stage;
     let target = null;
     const seen = grabbed.connect('captured-event', (_s, e) => {
         if (e.type() === Clutter.EventType.TOUCH_BEGIN)

@@ -1252,6 +1252,8 @@ search finds a device by name, Hop in starts the viewer
 and the host shows "Being viewed from <device>" with Stop in the lip, ahead of
 Glide's pill, plus a resident notification. `NotificationLip.setStatus()`
 takes an owner and a priority. Nothing shows until luma-hop is on the bus.
+The Hop in glyph is Lucide's screen-share (ISC, `vendor/lucide-shell-hop`) as
+`luma-hop-screen-share-symbolic`.
 tests/gnome-shell/hop-surfacing runs every
 surface in a headless Shell against stand-ins for Connect Sync, Glide and
 luma-hop and checks what each service received.

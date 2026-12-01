@@ -1,0 +1,13 @@
+{
+  "upstream": "lucide-static 1.48.0",
+  "license": "ISC",
+  "source": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/",
+  "conversion": "assets/icon-theme/tools/adapt-lucide-symbolic.py at stroke-width 1.6; GTK symbolic stroke classes, geometry unchanged",
+  "icons": [
+    {
+      "source": "screen-share.svg",
+      "sha256": "4a5004d0e118c87e97c3940109a7cc75e09f84c051c408e5a4b35fa543881fef",
+      "output": "luma-hop-screen-share-symbolic.svg"
+    }
+  ]
+}
