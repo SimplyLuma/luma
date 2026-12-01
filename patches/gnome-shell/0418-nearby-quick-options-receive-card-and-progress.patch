@@ -68,17 +68,17 @@ index 167e1d2..b6e2444 100644
      <file preprocess="xml-stripblanks">scalable/status/luma-sync-cloud-off-symbolic.svg</file>
      <file preprocess="xml-stripblanks">scalable/status/luma-sync-cloud-alert-symbolic.svg</file>
 diff --git a/data/gnome-shell-theme.gresource.xml b/data/gnome-shell-theme.gresource.xml
-index 7619490..2c27629 100644
+index 7619490..927441c 100644
 --- a/data/gnome-shell-theme.gresource.xml
 +++ b/data/gnome-shell-theme.gresource.xml
-@@ -12,6 +12,7 @@
-     <file>luma-seal.css</file>
-     <file>luma-share.css</file>
-     <file>luma-glide.css</file>
-+    <file>luma-nearby.css</file>
-     <file>luma-continue.css</file>
+@@ -16,6 +16,7 @@
      <file>luma-cast.css</file>
      <file>luma-shelf.css</file>
+     <file>luma-presentation.css</file>
++    <file>luma-nearby.css</file>
+     <file>luma-dock-applications.svg</file>
+     <file>luma-dock-downloads.svg</file>
+     <file>gnome-shell-start.svg</file>
 diff --git a/data/icons/scalable/status/luma-nearby-ban-symbolic.svg b/data/icons/scalable/status/luma-nearby-ban-symbolic.svg
 new file mode 100644
 index 0000000..d485fb3
@@ -1258,42 +1258,42 @@ index 0000000..f630b49
 +    }
 +});
 diff --git a/js/ui/lumaNotificationBeacon.js b/js/ui/lumaNotificationBeacon.js
-index 2c264bc..ad30312 100644
+index 2c264bc..8a04a38 100644
 --- a/js/ui/lumaNotificationBeacon.js
 +++ b/js/ui/lumaNotificationBeacon.js
-@@ -365,6 +365,11 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
-         this._statusChild = null;
-         this._render();
+@@ -368,6 +368,11 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
+     get _statusShown() {
+         return !!this._statusChild && this._surface.child === this._statusChild;
      }
 +    // The shown status changed its natural size (new words, time left):
 +    // measure it again, outside the layout pass.
 +    statusResized() {
 +        if (this._statusShown && this._state === 'pill') this._queuePlace();
 +    }
-     get _statusShown() {
-         return !!this._statusChild && this._surface.child === this._statusChild;
-     }
+     _setContent(actor) {
+         const old = this._surface.child;
+         this._surface.child = null;
 diff --git a/js/ui/main.js b/js/ui/main.js
-index d4fbcd8..588af6f 100644
+index d4fbcd8..e55a478 100644
 --- a/js/ui/main.js
 +++ b/js/ui/main.js
-@@ -44,6 +44,7 @@ import * as LumaAppPermissions from './lumaAppPermissions.js';
- import * as LumaLayerShell from './lumaLayerShell.js';
- import * as LumaConnectSync from './lumaConnectSync.js';
- import * as LumaGlide from './lumaGlide.js';
+@@ -39,6 +39,7 @@ import * as LumaSearch from './lumaSearch.js';
+ import * as LumaWindowCorners from './lumaWindowCorners.js';
+ import * as LumaWindowWatch from './lumaWindowWatch.js';
+ import * as LumaSession from './lumaSession.js';
 +import * as LumaNearby from './lumaNearby.js';
- import * as NotificationDaemon from './notificationDaemon.js';
- import * as WindowAttentionHandler from './windowAttentionHandler.js';
- import * as Screenshot from './screenshot.js';
-@@ -83,6 +84,7 @@ export let lumaSession = null;
+ import * as LumaShare from './lumaShare.js';
+ import * as LumaAppPermissions from './lumaAppPermissions.js';
+ import * as LumaLayerShell from './lumaLayerShell.js';
+@@ -80,6 +81,7 @@ export let lumaSearch = null;
+ export let lumaWindowCorners = null;
+ export let lumaWindowWatch = null;
+ export let lumaSession = null;
++export let lumaNearby = null;
  export let lumaShare = null;
  export let lumaConnectSync = null;
  export let lumaGlide = null;
-+export let lumaNearby = null;
- export let runDialog = null;
- export let lookingGlass = null;
- export let welcomeDialog = null;
-@@ -417,6 +419,16 @@ async function _initializeUI() {
+@@ -435,6 +437,16 @@ async function _initializeUI() {
          }
      }
  
@@ -1307,9 +1307,9 @@ index d4fbcd8..588af6f 100644
 +        }
 +    }
 +
-     // The login screen builds no Presentation, which owns the handheld power
-     // button, so a short press there did nothing. Give the greeter its own:
-     // it blanks and wakes the display (nothing to lock before a login).
+     new PointerA11yTimeout.PointerA11yTimeout();
+ 
+     global.connect('locate-pointer', () => {
 diff --git a/js/ui/quickSettings.js b/js/ui/quickSettings.js
 index 7297673..632181f 100644
 --- a/js/ui/quickSettings.js
