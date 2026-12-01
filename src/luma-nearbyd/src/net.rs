@@ -97,8 +97,37 @@ fn transport() -> Arc<quinn::TransportConfig> {
     let mut t = quinn::TransportConfig::default();
     t.keep_alive_interval(Some(Duration::from_secs(5)));
     t.max_idle_timeout(Some(Duration::from_secs(30).try_into().expect("idle timeout")));
+    // Beam video: a keyframe is hundreds of kilobytes on one stream.
+    t.stream_receive_window((16u32 << 20).into());
     t.datagram_receive_buffer_size(Some(4 << 20));
+    // Wi-Fi reorders packets by more than 3 (aggregation, multi-link). With the default
+    // packet threshold every reordering counts as a loss and halves the congestion
+    // window, which starves a Beam cast; losses are found by time instead.
+    t.packet_threshold(PACKET_THRESHOLD);
+    t.time_threshold(TIME_THRESHOLD);
     Arc::new(t)
+}
+
+/// Loss by packet count only past this much reordering (RFC 9002 allows any value >= 3).
+pub const PACKET_THRESHOLD: u32 = 1000;
+/// Loss by time: 5/4 of the RTT (RFC 9002: 9/8) tolerates Wi-Fi jitter.
+pub const TIME_THRESHOLD: f32 = 1.25;
+
+/// Socket buffers: a 1080p keyframe arrives as a burst of several hundred packets,
+/// more than the 208 KiB default holds (UDP RcvbufErrors/SndbufErrors on real devices).
+const SOCKET_BUFFER: libc::c_int = 4 << 20;
+
+fn udp_socket(addr: SocketAddr) -> std::io::Result<std::net::UdpSocket> {
+    use std::os::fd::AsRawFd;
+    let socket = std::net::UdpSocket::bind(addr)?;
+    for opt in [libc::SO_RCVBUF, libc::SO_SNDBUF] {
+        // SAFETY: setsockopt on a socket we own with a correctly sized int; the kernel caps it at
+        // net.core.{r,w}mem_max, and failure only leaves the default size.
+        unsafe {
+            libc::setsockopt(socket.as_raw_fd(), libc::SOL_SOCKET, opt, (&SOCKET_BUFFER as *const libc::c_int).cast(), std::mem::size_of::<libc::c_int>() as libc::socklen_t);
+        }
+    }
+    Ok(socket)
 }
 
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
@@ -138,8 +167,9 @@ pub const PORT: u16 = 53532;
 
 pub fn endpoint(keys: &Keys, port: u16) -> std::io::Result<quinn::Endpoint> {
     let addr: SocketAddr = format!("[::]:{port}").parse().expect("address");
-    let mut ep = quinn::Endpoint::server(server_config(keys), addr)
-        .or_else(|_| quinn::Endpoint::server(server_config(keys), format!("0.0.0.0:{port}").parse().expect("address")))?;
+    let socket = udp_socket(addr).or_else(|_| udp_socket(format!("0.0.0.0:{port}").parse().expect("address")))?;
+    let runtime = quinn::default_runtime().ok_or_else(|| std::io::Error::other("no async runtime"))?;
+    let mut ep = quinn::Endpoint::new(quinn::EndpointConfig::default(), Some(server_config(keys)), socket, runtime)?;
     ep.set_default_client_config(client_config(keys));
     Ok(ep)
 }
