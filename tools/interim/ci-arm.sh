@@ -68,9 +68,42 @@ say "${#jobs[@]} aarch64 job(s) for ${commit:0:8}: ${jobs[*]}"
 free=$(vm df -BG --output=avail / | tail -1 | tr -dc 0-9)
 [ "$free" -ge "$MIN_GIB" ] || { say "REFUSED: $VM has ${free} GiB free, needs $MIN_GIB (free VM disk or set LUMA_INTERIM_ARM_MIN_GIB)"; exit 3; }
 
+# One run at a time in the VM: the bare repo, tools, gh cache and check image under ~/interim are
+# shared, so a run holds ~/interim/.lock (flock in the VM) from here until it exits. The holder is a
+# shell in the VM reading a pipe that stays open while this script lives (bash 3.2 on macOS: no
+# coproc) and that the EXIT trap closes at once; the lock ends with the holder's session. Nothing
+# else gets the pipe, so a persisting ssh mux master cannot keep the lock. Nested runs ("$0" on the
+# cohort pin) inherit the lock. Each run keeps work, out, ci.json and toolkit in its own
+# ~/interim/runs/ID and removes only that.
+holder= lockout=
+cleanup() {
+  [ -z "${run:-}" ] || vm bash -c "podman unshare rm -rf ~/$run" || true
+  [ -z "$holder" ] || kill "$holder" 2>/dev/null || true
+  [ -z "$lockout" ] || rm -f "$lockout"
+}
+trap cleanup EXIT
+trap 'exit 143' TERM INT HUP
+if [ -z "${LUMA_INTERIM_ARM_LOCKED:-}" ]; then
+  lockout=$(mktemp -t ci-arm-lock)
+  { while kill -0 $$ 2>/dev/null; do sleep 5; done; } | limactl shell "$VM" -- bash -c 'mkdir -p ~/interim && exec 9> ~/interim/.lock
+    flock -n 9 || { echo WAIT; flock 9; }; echo LOCKED; exec cat > /dev/null' > "$lockout" 2>&1 &
+  holder=$!
+  waited=
+  until grep -qx LOCKED "$lockout"; do
+    kill -0 "$holder" 2>/dev/null || { say "REFUSED: could not lock ~/interim in $VM: $(tail -n2 "$lockout")"; exit 3; }
+    if [ -z "$waited" ] && grep -qx WAIT "$lockout"; then say "waiting: another run holds ~/interim/.lock in $VM"; waited=1; fi
+    sleep 1
+  done
+  [ -z "$waited" ] || say "lock taken"
+  export LUMA_INTERIM_ARM_LOCKED=1
+  # Leftovers of killed runs (and of the shared layout before per-run directories).
+  vm bash -c 'podman unshare rm -rf ~/interim/runs ~/interim/work ~/interim/out ~/interim/ci.json ~/interim/toolkit'
+fi
+run=interim/runs/$(date -u +%Y%m%dT%H%M%SZ)-$$
+
 # Source: push the commit into a bare repo in the VM (incremental after the first run).
 git fetch -q interim "$commit"
-vm bash -c 'test -d ~/interim/luma.git || git init -q --bare ~/interim/luma.git; mkdir -p ~/interim/tools ~/interim/gh-cache ~/interim/work ~/interim/out'
+vm bash -c "test -d ~/interim/luma.git || git init -q --bare ~/interim/luma.git; mkdir -p ~/interim/tools ~/interim/gh-cache ~/$run/work ~/$run/out ~/$run/toolkit"
 GIT_SSH_COMMAND="ssh -F $HOME/.lima/$VM/ssh.config" git push -q -f "lima-$VM:interim/luma.git" "$commit:refs/heads/ci"
 # Tools and the offline gh cache (the aarch64 toolkit archive, not the x86 one).
 "${SSH[@]}" "tar -C $TOOLS -c ci.py gh sync-noop" | vm bash -c 'tar -C ~/interim/tools -x'
@@ -80,17 +113,16 @@ skip=set()
 for f in glob.glob(\"*_actions_artifacts_[0-9]*\"):
     if not f.endswith(\"_zip\") and json.load(open(f)).get(\"name\")==\"desktop-toolkit-x86_64\": skip.add(f+\"_zip\")
 print(\"\\n\".join(sorted(set(os.listdir(\".\"))-skip)))' | tar -c -T -" | vm bash -c 'tar -C ~/interim/gh-cache -x'
-printf '%s' "$record" | vm bash -c 'cat > ~/interim/ci.json'
+printf '%s' "$record" | vm bash -c "cat > ~/$run/ci.json"
 # An interim toolkit cohort the commit pins (config/os/desktop-toolkit-cohort.json "interim"): its
 # aarch64 run directory, read-only in the jobs as on luma-build, for the admission to verify.
-vm bash -c 'rm -rf ~/interim/toolkit && mkdir -p ~/interim/toolkit'
 cohort=$("${SSH[@]}" "git -C /srv/dev-storage/git/luma.git show '$commit:config/os/desktop-toolkit-cohort.json'" 2>/dev/null \
   | python3 -c 'import json,sys; print((json.load(sys.stdin).get("interim") or {}).get("commit", ""))' 2>/dev/null || true)
 # A toolkit run itself admits only the pinned providers (--providers-only), never an interim cohort,
 # and its predecessor may lack an aarch64 half when several toolkit merges land before an ARM run.
 kind=$(python3 -c 'import json,sys; print(json.loads(sys.stdin.read()).get("kind") or "")' <<< "$record")
 if [ -n "$cohort" ] && [ "$kind" != toolkit ]; then
-  "${SSH[@]}" "cd $ART/$cohort && tar -c ci.json toolkit-cohort-aarch64.json desktop-toolkit-aarch64" | vm bash -c "mkdir -p ~/interim/toolkit/$cohort && tar -C ~/interim/toolkit/$cohort -x"
+  "${SSH[@]}" "cd $ART/$cohort && tar -c ci.json toolkit-cohort-aarch64.json desktop-toolkit-aarch64" | vm bash -c "mkdir -p ~/$run/toolkit/$cohort && tar -C ~/$run/toolkit/$cohort -x"
   say "interim toolkit cohort ${cohort:0:8} (aarch64) copied to the VM"
 fi
 
@@ -120,17 +152,17 @@ for job in "${jobs[@]}"; do
   free=$(vm df -BG --output=avail / | tail -1 | tr -dc 0-9)
   [ "$free" -ge "$MIN_GIB" ] || { say "STOPPED: $VM down to ${free} GiB free before $job"; rc=3; break; }
   say "$job ..."
-  vm bash -c "rm -rf ~/interim/out/* && cd ~ && LUMA_INTERIM_WORK=~/interim/work LUMA_INTERIM_GH_CACHE=~/interim/gh-cache LUMA_INTERIM_ARTIFACTS=~/interim/toolkit \
-    python3 -I ~/interim/tools/ci.py exec-job --record ~/interim/ci.json --job '$job' \
-    --origin ~/interim/luma.git --work ~/interim/work --out ~/interim/out" || rc=1
-  vm bash -c 'tar -C ~/interim/out -c .' | "${SSH[@]}" "mkdir -p $ART/$commit/.arm-in && tar -C $ART/$commit/.arm-in -x"
+  vm bash -c "podman unshare rm -rf ~/$run/out/* && cd ~ && LUMA_INTERIM_WORK=~/$run/work LUMA_INTERIM_GH_CACHE=~/interim/gh-cache LUMA_INTERIM_ARTIFACTS=~/$run/toolkit \
+    python3 -I ~/interim/tools/ci.py exec-job --record ~/$run/ci.json --job '$job' \
+    --origin ~/interim/luma.git --work ~/$run/work --out ~/$run/out" || rc=1
+  vm bash -c "tar -C ~/$run/out -c ." |"${SSH[@]}" "mkdir -p $ART/$commit/.arm-in && tar -C $ART/$commit/.arm-in -x"
   joblog=$(printf '%s' "$job" | tr -c 'A-Za-z0-9_.-' '_').log
   # A job whose script never started (podman or VM trouble) stays pending instead of failing CI.
   "${SSH[@]}" "cd $ART/$commit && mv .arm-in/result.json .arm-result.json && cp -a .arm-in/. . && rm -rf .arm-in && \
     if grep -q '^::step' logs/$joblog; then \
       python3 -I $TOOLS/ci.py record --commit $commit --job '$job' --result .arm-result.json --by 'ci-arm.sh ($VM)' | tail -1; \
     else echo 'INFRA: job script never started; left pending'; tail -3 logs/$joblog; fi; rm -f .arm-result.json"
-  vm bash -c 'podman unshare rm -rf ~/interim/out/* ~/interim/work/*'
+  vm bash -c "podman unshare rm -rf ~/$run/out/* ~/$run/work/*"
   say "$job done"
 done
 vm podman image prune -f > /dev/null 2>&1 || true
