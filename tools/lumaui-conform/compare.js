@@ -549,8 +549,12 @@ function frameChecks(S, G, add, samples) {
   // Probes: sampled frame colour at fixed places (negative x/y count from the right/bottom edge).
   for (const pr of scenario.frame_probes || []) {
     const box = { x: pr.x < 0 ? W.w + pr.x : pr.x, y: pr.y < 0 ? W.h + pr.y : pr.y, w: pr.w, h: pr.h };
-    const cs = samples.spec(box), cg = samples.gtk(box); if (!cs || !cg) continue; const d = dE00(cs, cg);
-    if (d > TOL.dE) add(d > TOL.majorDE ? 'major' : 'minor', box, `frame ${pr.name}`, 'surface colour', hex(cs), hex(cg), `frame ${pr.name}: ${hex(cs)} in spec, ${hex(cg)} in GTK (ΔE ${f1(d)})`, { mag: d });
+    const cs = samples.spec(box), cg = samples.gtk(box); if (!cs || !cg) continue;
+    // A probe over a picture (no colour covers a quarter of it: a wallpaper's gradient) has no surface whose mode
+    // could be compared: 5-bit bins over a gradient flip on a one-unit difference. Compare the two averages there.
+    const picture = Math.min(cs.share ?? 1, cg.share ?? 1) < 0.25, d = picture ? dE00(cs.mean, cg.mean) : dE00(cs, cg);
+    const vs = picture ? cs.mean : cs, vg = picture ? cg.mean : cg;
+    if (d > TOL.dE) add(d > TOL.majorDE ? 'major' : 'minor', box, `frame ${pr.name}`, 'surface colour', hex(vs), hex(vg), `frame ${pr.name}: ${hex(vs)} in spec, ${hex(vg)} in GTK (ΔE ${f1(d)})`, { mag: d });
   }
 }
 
@@ -593,9 +597,10 @@ async function sampleAll(page, reqs) { // mode colour of a box, per image; reqs:
     const inner = (x, y) => edge && x >= x0 + 2 && x < x1 - 2 && y >= y0 + 2 && y < y1 - 2;
     const bins = new Map(); for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { if (inner(x, y)) continue; const i = (y * W + x) * 4; const a = D[i + 3] / 255; const r = D[i] * a, g = D[i + 1] * a, bb = D[i + 2] * a;
       const k = (r >> 3) << 10 | (g >> 3) << 5 | (bb >> 3); const e = bins.get(k) || [0, 0, 0, 0]; e[0]++; e[1] += r; e[2] += g; e[3] += bb; bins.set(k, e); }
-    let best = null, next = null; for (const e of bins.values()) { if (!best || e[0] > best[0]) { next = best; best = e; } else if (!next || e[0] > next[0]) next = e; }
+    let best = null, next = null, n = 0, sr = 0, sg = 0, sb = 0; for (const e of bins.values()) { n += e[0]; sr += e[1]; sg += e[2]; sb += e[3]; if (!best || e[0] > best[0]) { next = best; best = e; } else if (!next || e[0] > next[0]) next = e; }
     if (!best) return null;
-    const out = { r: best[1] / best[0], g: best[2] / best[0], b: best[3] / best[0], a: 1 };
+    // share: how much of the box the mode covers; mean: the box's average, for a box with no one surface (a picture)
+    const out = { r: best[1] / best[0], g: best[2] / best[0], b: best[3] / best[0], a: 1, share: best[0] / n, mean: { r: sr / n, g: sg / n, b: sb / n, a: 1 } };
     // A near tie (a meter half full) keeps the runner-up: either colour is the box's mode.
     if (next && next[0] >= best[0] * 0.9) out.alt = { r: next[1] / next[0], g: next[2] / next[0], b: next[3] / next[0], a: 1 };
     return out; }); }, reqs);
