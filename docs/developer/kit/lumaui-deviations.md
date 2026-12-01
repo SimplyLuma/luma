@@ -223,6 +223,10 @@ Luma account › Sync's sheets (`settings-connect-sync-sheet`) against design-ce
 
 - continue-banner-text-wrap: the Continue banner's body is set by Pango in the shell and by Chromium in the reference, and the two break and antialias it differently. At the 314 px line Chromium carries "2 apps" of the partial result to its second line, where the shell keeps it on the first, and the continued notice's dark-on-light text differs by its antialiasing alone. Conform lets these two light states' fill heat reach 0.75 %; their mean ΔE and every other state, light and dark, are judged as built.
 
+## Beam TV receiving pill (whole-pixel shell text)
+
+- beam-tv-receiving-whole-px-text: Beam ships with this one miss (ruling of 30 November 2026). St sets text on whole-pixel glyph advances (Pango's default `round_glyph_positions`) and ClutterText ceils a label's width, where Chromium keeps fractions: the TV pill's "Priya’s Pixel is beaming" is 250.00 px against 248.95 and Stop 52.00 against 52.27, so the pill is 449 px wide against 448.22 and the Stop key's left column and the pill's corners land up to 1 px off. Conform lets the dark TV receiving state's fill heat reach 0.69 % (measured 0.689 %, limit 0.5 %); its mean ΔE and every other Beam state are judged as built. Follow-up: fractional text metrics shell-wide (Pango unrounded glyph positions, fractional Clutter/St text allocation), then re-run every conform baseline and remove this exception.
+
 ## App permissions (ADR-052 step 3)
 
 Pixel mode at 2x (`spec.scale`) against design-center `mockups/app-perms` (review 3: 2659aed; the banner at 42e7cbf); VM captures at 2x with `LUMA_MUTTER_ALLOW_SOFTWARE_BLUR=1`. App artwork (Valet's and Settings' tiles, the offer's tile) is left out of every score (`exclude_groups`). Text and glyph strokes (Lucide at LumaUI's 1.6) count as text: heat there is allowed and the verdict's mean leaves them out (`glyphs_as_text`, `mean_without_text`).

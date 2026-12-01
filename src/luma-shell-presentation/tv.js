@@ -864,10 +864,12 @@ export class TvPresentation {
         const {bar, layout} = TOKENS;
         const [, width] = this._now.get_preferred_width(-1);
         const [, height] = this._now.get_preferred_height(-1);
-        // The cluster is a bar item with a key's padding; its text stays
-        // exactly where the clock is on every TV screen.
-        const pad = TOKENS.quick_panel.cluster_padding_x * this._u;
-        const x = monitor.width - layout.safe_x * this._u - width + pad;
+        // The cluster is a bar item with a key's padding and border; its text
+        // stays exactly where the clock is on every TV screen, its right edge
+        // on the side safe line.
+        const node = this._now.get_theme_node();
+        const inset = node.get_padding(St.Side.RIGHT) + node.get_border_width(St.Side.RIGHT);
+        const x = monitor.width - layout.safe_x * this._u - width + inset;
         const middle = (bar.top + bar.height / 2) * this._u;
         this._now.set_position(x, middle - height / 2);
         if (!this._status) return;

@@ -246,8 +246,10 @@ function dump({ winSel, groups, exclude, pairSels }) {
       await page.locator(st.window || scenario.spec.window).first().scrollIntoViewIfNeeded();
       for (const sel of [].concat(scenario.spec.wait_for || [], st.wait_for || [])) await waitFor('wait_for', sel);
       // One accent for every scenario: Studio tints --acc with the wallpaper in light (168); v70's :root
-      // --acc is 250, Luma blue, the kit's accent in both modes. A scenario may name another (spec.accent_hue).
-      await page.evaluate(([sel, hue]) => { for (const e of [document.documentElement, document.body, ...document.querySelectorAll(sel)]) e.style.setProperty('--acc', String(hue)); },
+      // --acc is 250, Luma blue, the kit's accent in both modes. A scenario may name another (spec.accent_hue),
+      // or "page" for a Design Center page whose --acc is already a colour (desktop/shell.css): a bare hue there
+      // makes every var(--acc) invalid, so links fall back to the ink and borders drop.
+      if (scenario.spec.accent_hue !== 'page') await page.evaluate(([sel, hue]) => { for (const e of [document.documentElement, document.body, ...document.querySelectorAll(sel)]) e.style.setProperty('--acc', String(hue)); },
         [st.window || scenario.spec.window, scenario.spec.accent_hue ?? 250]);
       if (!pointer) await page.mouse.move(2, 2);
       await page.waitForTimeout(700);
