@@ -187,6 +187,7 @@ HopUiState hop_state_from_end(const char *reason, gboolean stopped_here, int vie
     if (g_str_equal(reason, "paused")) return HOP_UI_ENDED_PAUSED;
     if (g_str_equal(reason, "off")) return HOP_UI_ENDED_OFF;
     if (g_str_equal(reason, "busy")) return HOP_UI_ENDED_BUSY;
+    /* "unreachable": no address the device offers answered; it shows as lost, with Reconnect. */
     /* "closed": the tunnel closed. A clean RDP close from the host means it was stopped there. */
     if (g_str_equal(reason, "closed") && view_end == VIEW_END_CLOSED) return HOP_UI_ENDED_THERE;
     return HOP_UI_LOST;

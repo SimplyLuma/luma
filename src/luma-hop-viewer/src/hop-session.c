@@ -132,7 +132,9 @@ static void connect_done(GObject *source, GAsyncResult *res, gpointer data) {
   HopSession *self = data;
   if (ret == NULL) {
     g_message("Hop1.Connect: %s", error->message);
-    end_with(self, "error");
+    /* InvalidArgs: the device has no current Hop offer. That ends as "off" (no Reconnect button: calling Connect
+     * again cannot work until the device offers Hop again); anything else is a lost connection. */
+    end_with(self, g_error_matches(error, G_DBUS_ERROR, G_DBUS_ERROR_INVALID_ARGS) ? "off" : "error");
     return;
   }
   g_variant_get(ret, "(s)", &self->id);
