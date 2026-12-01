@@ -1,0 +1,107 @@
+diff --git a/shell/cc-luma-view-bluetooth.c b/shell/cc-luma-view-bluetooth.c
+index c07627b..0e9b370 100644
+--- a/shell/cc-luma-view-bluetooth.c
++++ b/shell/cc-luma-view-bluetooth.c
+@@ -3,25 +3,85 @@
+ #include "cc-luma-rows.h"
+ #include "cc-luma-bluetooth.h"
+ 
++static void scan_release (View *v)
++{
++  if (!v->scan_held) return;
++  v->scan_held = FALSE;
++  g_autoptr (JsonNode) off = json_node_init_boolean (json_node_alloc (), FALSE);
++  cc_luma_fixture_write (v->model, "CFNEAR.scan", off, NULL);
++}
++static void scan_unwatch (View *v)
++{
++  if (v->scan_surface)
++    {
++      g_clear_signal_handler (&v->scan_state_id, v->scan_surface);
++      g_clear_signal_handler (&v->scan_mapped_id, v->scan_surface);
++    }
++  v->scan_state_id = v->scan_mapped_id = 0;
++  g_clear_weak_pointer (&v->scan_surface);
++}
+ void cc_luma_view_bluetooth_stop (View *v)
+ {
+   if (v->scan_timer) { g_source_remove (v->scan_timer); v->scan_timer = 0; }
+   if (v->pair_timer) { g_source_remove (v->pair_timer); v->pair_timer = 0; }
++  scan_release (v);
++  scan_unwatch (v);
+   g_clear_pointer (&v->pairing, g_free);
+   v->near_count = 0;
+ }
++static gboolean scan_next (gpointer data);
++/* Inquiry shares the radio with every connected device: on a phone it
++ * starves A2DP into stop/start audio. Settings left in the background must
++ * not keep searching, so discovery only runs while the window is shown
++ * (not hidden, minimized or suspended by the compositor because nothing of
++ * it is visible) and resumes when it is shown again. */
++static gboolean scan_shown (GdkSurface *surface)
++{
++  GdkToplevelState state = GDK_IS_TOPLEVEL (surface) ? gdk_toplevel_get_state (GDK_TOPLEVEL (surface)) : 0;
++  return gdk_surface_get_mapped (surface) &&
++         !(state & (GDK_TOPLEVEL_STATE_MINIMIZED | GDK_TOPLEVEL_STATE_SUSPENDED));
++}
++static void scan_surface_changed (GdkSurface *surface, GParamSpec *spec, View *v)
++{
++  if (scan_shown (surface))
++    { if (!v->scan_timer) v->scan_timer = g_idle_add (scan_next, v); }
++  else
++    {
++      g_clear_handle_id (&v->scan_timer, g_source_remove);
++      scan_release (v);
++    }
++}
++static gboolean scan_foreground (View *v)
++{
++  GtkRoot *root = v->root ? gtk_widget_get_root (v->root) : NULL;
++  GdkSurface *surface = GTK_IS_NATIVE (root) ? gtk_native_get_surface (GTK_NATIVE (root)) : NULL;
++  if (!surface) return TRUE;
++  if (v->scan_surface != surface)
++    {
++      scan_unwatch (v);
++      g_set_weak_pointer (&v->scan_surface, surface);
++      v->scan_state_id = g_signal_connect (surface, "notify::state", G_CALLBACK (scan_surface_changed), v);
++      v->scan_mapped_id = g_signal_connect (surface, "notify::mapped", G_CALLBACK (scan_surface_changed), v);
++    }
++  return scan_shown (surface);
++}
+ static gboolean scan_next (gpointer data)
+ {
+   View *v = data;
+   v->scan_timer = 0;
+-  if (!g_str_equal (v->page, "bluetooth") || !cc_luma_view_flag (v, "bt")) return G_SOURCE_REMOVE;
++  if (!g_str_equal (v->page, "bluetooth") || !cc_luma_view_flag (v, "bt")) { scan_release (v); return G_SOURCE_REMOVE; }
+   if (cc_luma_fixture_is_live (v->model))
+     {
+-      /* Live: renew the owner's discovery lease while this page is open. */
++      /* Live: renew the owner's discovery lease while this page is open
++       * and shown; in the background, give it up until it is shown again. */
++      if (!scan_foreground (v)) { scan_release (v); return G_SOURCE_REMOVE; }
+       g_autoptr (JsonNode) on = json_node_init_boolean (json_node_alloc (), TRUE);
+       g_autoptr (GError) error = NULL;
+       if (cc_luma_fixture_write (v->model, "CFNEAR.scan", on, &error))
+-        v->scan_timer = g_timeout_add_seconds (10, scan_next, v);
++        {
++          v->scan_held = TRUE;
++          v->scan_timer = g_timeout_add_seconds (10, scan_next, v);
++        }
+       return G_SOURCE_REMOVE;
+     }
+   JsonArray *near = json_object_get_array_member (cc_luma_fixture_get_data (v->model), "CFNEAR");
+diff --git a/shell/cc-luma-view-private.h b/shell/cc-luma-view-private.h
+index d593d17..33b2c15 100644
+--- a/shell/cc-luma-view-private.h
++++ b/shell/cc-luma-view-private.h
+@@ -36,6 +36,9 @@ typedef struct {
+   char *variant;
+   guint variant_tick;
+   guint scan_timer;
++  gboolean scan_held;     /* live: this page holds the owner's discovery lease */
++  GdkSurface *scan_surface; /* weak: the window surface whose state gates discovery */
++  gulong scan_state_id, scan_mapped_id;
+   guint near_count;
+   guint pair_timer;
+   char *pairing;
