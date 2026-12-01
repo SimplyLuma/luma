@@ -6,8 +6,8 @@ Subject: [PATCH] Nearby: Quick Options page, receive card, progress in the lip
 luma-nearbyd's org.projectluma.Nearby1.Hand (ADR-059) sends files,
 links and text between devices nearby. This draws its part in the Shell:
 
-- Quick Options > Nearby: a round control whose words are the current
-  reach (Everyone counts down under it); its page holds the one choice
+- Quick Options > Nearby: a round control titled Nearby with the
+  current reach under it (Everyone counts down there); its page holds the one choice
   (Nobody, My devices, Contacts, Everyone for 10 minutes, with "9:41
   left, then back to Contacts"), Ask before receiving (always on for
   everyone), Use a code (ShowCode, shown in place) and Nearby settings.
@@ -40,13 +40,13 @@ Nothing shows until org.projectluma.Nearby1.Hand is on the session bus.
  .../status/luma-nearby-ban-symbolic.svg       |    5 +
  .../luma-nearby-shield-alert-symbolic.svg     |    6 +
  .../luma-nearby-user-round-symbolic.svg       |    5 +
- data/theme/luma-nearby.css                    |  102 ++
+ data/theme/luma-nearby.css                    |  106 ++
  js/js-resources.gresource.xml                 |    1 +
  js/ui/lumaNearby.js                           | 1014 +++++++++++++++++
  js/ui/lumaNotificationBeacon.js               |    5 +
  js/ui/main.js                                 |   12 +
  js/ui/quickSettings.js                        |    9 +
- 11 files changed, 1163 insertions(+)
+ 11 files changed, 1167 insertions(+)
  create mode 100644 data/icons/scalable/status/luma-nearby-ban-symbolic.svg
  create mode 100644 data/icons/scalable/status/luma-nearby-shield-alert-symbolic.svg
  create mode 100644 data/icons/scalable/status/luma-nearby-user-round-symbolic.svg
@@ -115,10 +115,10 @@ index 0000000..d28dbbc
 +</svg>
 diff --git a/data/theme/luma-nearby.css b/data/theme/luma-nearby.css
 new file mode 100644
-index 0000000..0347cb8
+index 0000000..043fbba
 --- /dev/null
 +++ b/data/theme/luma-nearby.css
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,106 @@
 +/* Nearby: Quick Options › Nearby, the receive card, progress in the lip.
 + * Logical pixels. Design Center mockups/nearby/ (nearby.css). The card wears
 + * Connect Sync's approval card (luma-shelf.css .luma-sync-appr); progress
@@ -171,6 +171,7 @@ index 0000000..0347cb8
 +/* St boxes are content-box: 360 + 2 × 20 px padding = the reference's 400 px card. */
 +/* St drops negative margins, so Block's -4 px bottom margin comes off the card's padding. */
 +.luma-sync-appr-desktop.luma-nearby-appr { width: 360px; padding-bottom: 14px; }
++.luma-sync-appr-phone.luma-nearby-appr { padding-bottom: 26px; }
 +.luma-nearby-appr .luma-sync-appr-head { min-height: 40px; }
 +.luma-nearby-src { width: 16px; height: 16px; }
 +.luma-nearby-src-icon { icon-size: 13px; }
@@ -220,6 +221,9 @@ index 0000000..0347cb8
 +.luma-nearby-pill-left { font-size: 12px; font-feature-settings: "tnum"; color: rgba(231,233,232,.62); }
 +.luma-notification-lip.luma-surface-light .luma-nearby-pill-left { color: rgba(43,48,54,.62); }
 +.luma-nearby-ban-ring { width: 20px; height: 20px; }
++/* Glide's banner (gl.css .gl-ban): 13 px around the 30 px line, the tile out of the flow,
++ * so 56 tall; St lays the 34 px tile out, so 11 px. */
++.luma-glide-ban.luma-nearby-ban { padding-top: 11px; padding-bottom: 11px; }
 +.luma-nearby-tab-ring { width: 14px; height: 14px; }
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
 index 6aa14a2..2b06e0b 100644
@@ -235,7 +239,7 @@ index 6aa14a2..2b06e0b 100644
      <file>ui/lumaConnectSyncRestore.js</file>
 diff --git a/js/ui/lumaNearby.js b/js/ui/lumaNearby.js
 new file mode 100644
-index 0000000..a4820ef
+index 0000000..f630b49
 --- /dev/null
 +++ b/js/ui/lumaNearby.js
 @@ -0,0 +1,1014 @@
@@ -1120,9 +1124,9 @@ index 0000000..a4820ef
 +const NearbyToggle = GObject.registerClass(
 +class NearbyToggle extends QuickMenuToggle {
 +    constructor(nearby) {
-+        // The tile's words are the reach (Wi-Fi's are the network).
++        // The tile says Nearby, the reach under it (Wi-Fi: its name, the network).
 +        super({
-+            title: _('Contacts'),
++            title: _('Nearby'),
 +            iconName: GLYPH.nearby,
 +            toggleMode: false,
 +            menuButtonAccessibleName: _('Open Nearby'),
@@ -1220,9 +1224,9 @@ index 0000000..a4820ef
 +        const everyone = reach === 'everyone';
 +        const left = everyone && n.revertsAt ? countdown(n.revertsAt) : '';
 +        this.checked = reach !== 'nobody';
-+        // Everyone counts down under its name.
-+        this.title = left ? `${REACH_TILE[reach]()}\n${left}` : REACH_TILE[reach]();
-+        this.subtitle = null;
++        // Everyone counts down after its name.
++        this.title = _('Nearby');
++        this.subtitle = left ? `${REACH_TILE[reach]()} · ${left}` : REACH_TILE[reach]();
 +        this.accessible_name = left ? _('Nearby: everyone, %s left').format(left)
 +            : _('Nearby: %s').format(REACH_TILE[reach]());
 +        for (const item of this._reachItems) {
@@ -1333,6 +1337,3 @@ index 7297673..632181f 100644
      }
  
      getFirstItem() {
--- 
-2.54.0 (Apple Git-157)
-
