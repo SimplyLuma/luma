@@ -12,8 +12,9 @@
 //!
 //! A stream the session opens takes its channel from its first message:
 //! `video-frame` goes to 4, `input-event` to 3, everything else to 0. Several
-//! streams on one channel share it in write order, so senders use the
-//! datagram carriage (protocol.md §5.2) here.
+//! streams on one channel share it, one whole message at a time, with no reset:
+//! a write past a sender's deadline still completes. The engine sends every
+//! frame on 4 (stream carriage); the receiver puts them back in order.
 
 use std::collections::HashMap;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
@@ -123,12 +124,19 @@ impl SeqpacketConnection {
     }
 
     async fn send_reliable(&self, ch: u8, data: &[u8]) -> Result<()> {
-        // One writer at a time keeps a split message's packets together.
-        let _g = self.0.write.lock().await;
-        for part in data.chunks(MAX_PACKET) {
-            self.send_packet(ch, part).await?;
-        }
-        Ok(())
+        // A reliable channel is a byte stream without framing of its own: a message cut
+        // short (a sender's deadline dropping this future) would corrupt every later one.
+        // The packets go out from a task of their own, which finishes the message even if
+        // the caller stops waiting; one writer at a time keeps its packets together.
+        let (conn, data) = (self.clone(), data.to_vec());
+        let task = tokio::spawn(async move {
+            let _g = conn.0.write.lock().await;
+            for part in data.chunks(MAX_PACKET) {
+                conn.send_packet(ch, part).await?;
+            }
+            Ok(())
+        });
+        task.await.map_err(|e| Error::Other(e.to_string()))?
     }
 
     fn fail(&self, why: &str) {
@@ -311,5 +319,37 @@ impl Connection for SeqpacketConnection {
                 return "engine socket closed".into();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A reliable write the caller gives up on (a sender's frame deadline) still puts the
+    /// whole message on the channel, so the byte stream stays parseable.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelled_reliable_write_completes() {
+        let (ours, theirs) = pair().unwrap();
+        let conn = SeqpacketConnection::new(ours, 1400).unwrap();
+        let msg: Vec<u8> = (0..1_000_000u32).map(|i| (i % 251) as u8).collect();
+        let mut s = conn.open_uni().await.unwrap();
+        // Nobody reads yet: the socket fills and the write cannot finish in time.
+        assert!(tokio::time::timeout(Duration::from_millis(20), s.write_all(&msg)).await.is_err());
+        let got = tokio::task::spawn_blocking(move || {
+            let mut got = Vec::new();
+            let mut buf = vec![0u8; MAX_PACKET + 1];
+            while got.len() < 1_000_000 {
+                // SAFETY: blocking recv into a buffer we own on a socket we own.
+                let n = unsafe { libc::recv(theirs.as_raw_fd(), buf.as_mut_ptr().cast(), buf.len(), 0) };
+                assert!(n > 1, "socket closed after {} bytes", got.len());
+                assert_eq!(buf[0], channel::CONTROL);
+                got.extend_from_slice(&buf[1..n as usize]);
+            }
+            got
+        })
+        .await
+        .unwrap();
+        assert!(got == msg, "message changed on the way ({} bytes)", got.len());
     }
 }
