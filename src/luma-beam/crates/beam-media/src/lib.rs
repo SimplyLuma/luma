@@ -7,6 +7,7 @@
 
 pub mod audio;
 pub mod codecs;
+pub mod compose;
 pub mod marks;
 pub mod mutter;
 pub mod navigation;

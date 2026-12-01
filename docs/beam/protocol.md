@@ -321,9 +321,13 @@ stream size) and streams it.
 
 ### 8.3 Window
 
-One window, followed across workspaces by the compositor. `window-event` reports size and
-title changes; the receiver letterboxes. When the window closes, the sender ends with
-reason 4.
+One window, followed across workspaces by the compositor. The sender composes the picture
+it sends: the window on the sender's wallpaper, fitted with an even margin, with the
+window's corners and elevation shadow, the same presentation as every other route (on
+Luma, the luma-cast window geometry, tokens and shader). `window-event` reports size and
+title changes; the receiver shows the picture as it shows a mirror. Receiver input
+coordinates are on the sent picture; the sender maps them onto the window. When the
+window closes, the sender ends with reason 4.
 
 ### 8.4 Stage
 
