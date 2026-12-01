@@ -408,7 +408,7 @@
     },
     {
       "name": "actual",
-      "about": "Actual size (1:1): the view scrolls, the size control lit",
+      "about": "Actual size (1:1): the view scrolls, the size control lit. GTK waits 2.6 s: the fixture's placement scroll shows the overlay scroll indicators, which GTK hides 2 s after the last scroll; the spec is the view at rest",
       "spec": [
         {
           "eval": "hopShow('actual')",
@@ -420,6 +420,9 @@
           "env": {
             "LUMA_HOP_VIEWER_FIXTURE_STATE": "actual"
           }
+        },
+        {
+          "wait": 2600
         }
       ]
     },
