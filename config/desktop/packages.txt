@@ -99,8 +99,8 @@ luma-cast-backend-common-0.1.0-1.luma.3.fc44.noarch
 luma-cast-dlna-0.1.0-1.luma.3.fc44.noarch
 luma-cast-googlecast-0.1.0-1.luma.6.fc44.x86_64
 luma-cast-miracast-0.1.0-1.luma.2.fc44.x86_64
-luma-developer-platform-0.1.0-1.luma.165.fc44.x86_64
-luma-developer-platform-sdk-0.1.0-1.luma.165.fc44.noarch
+luma-developer-platform-0.1.0-1.luma.165.p4.fc44.x86_64
+luma-developer-platform-sdk-0.1.0-1.luma.165.p4.fc44.noarch
 luma-mods-0.1.0-1.luma.25.fc44.noarch
 luma-monitor-0.1.0-1.luma.22.fc44.noarch
 luma-notification-policy-0.1.0-1.luma.1~preview.20260905.1.fc44.noarch
@@ -128,6 +128,7 @@ luma-wifi-guard-0.1.0-1.luma.1.fc44.noarch
 luma-hop-auth-0.1.0-1.luma.2.fc44.noarch
 # Hop (docs/hop): serves nothing until "Allow my devices to Hop in" is on (luma-hop-auth).
 luma-hop-0.1.0-1.luma.5.p4.fc44.x86_64
+luma-hop-viewer-0.1.0-1.luma.1.fc44.x86_64
 # RDP on a unix socket for Hop only (patches/gnome-remote-desktop 0001); unchanged otherwise.
 gnome-remote-desktop-50.2-2.luma.1.fc44.x86_64
 python3-authlib-1.7.2-0.1.luma.experiment.fc44.noarch
