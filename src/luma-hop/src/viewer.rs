@@ -116,7 +116,10 @@ async fn dial(peer: &crate::peers::Peer, key: &Arc<crate::keys::DeviceKey>, last
         }
     }).await;
     match won {
-        Ok((a, (io, fd, route))) => Ok((io, a, fd, route)),
+        Ok((a, (io, fd, route))) => {
+            if addrs.len() > 1 { eprintln!("luma-hop: Hop into {}: reached via {a}", peer.name); }
+            Ok((io, a, fd, route))
+        }
         Err(failed) => Err(format!("cannot reach {} ({})", peer.name, crate::transport::tried(&failed))),
     }
 }
