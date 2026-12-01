@@ -1,0 +1,79 @@
+{
+ "app": "beam-shell-tv",
+ "title": "Beam on a TV: the approval card, the room code and the bar pill (design-center 199562a, mockups/beam/beam.html?posture=tv)",
+ "about": "gnome-shell 0417 in the TV presentation, pixel mode, dark only. Native crops from tests/beam-ui with POSTURE=tv.",
+ "spec": {
+  "root": "design-center",
+  "url": "mockups/beam/beam.html?posture=tv&state=approve", "init_script": "(() => { const R = Date, T = new R(2026, 10, 30, 18, 23).getTime(); class D extends R { constructor(...a) { if (a.length) super(...a); else super(T); } static now() { return T; } } window.Date = D; })();",
+  "window": "#stage",
+  "ready": "html[data-ready]",
+  "viewport": {
+   "width": 1920,
+   "height": 1080
+  }
+ },
+ "states": [
+  {
+   "name": "tv-approve",
+   "about": "TV: the approval card x1.5, focus on Decline",
+   "window": "#stage .bm-appr",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').innerHTML = S('approve', null); })()",
+     "wait": 900
+    }
+   ]
+  },
+  {
+   "name": "tv-room",
+   "about": "TV: the room code sheet",
+   "window": "#stage .bm-room",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').innerHTML = S('room', null); })()",
+     "wait": 900
+    }
+   ]
+  },
+  {
+   "name": "tv-receiving",
+   "about": "TV: the bar pill while something is beamed here (clock.js reloads after the stage swap, as beam.html does on load, so the bar shows its time)",
+   "window": "#stage .gl-tvpill",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "(() => { document.getElementById('stage').innerHTML = S('island', null); const s = document.createElement('script'); s.src = '../tv/clock.js'; document.body.append(s); })()",
+     "wait": 900
+    }
+   ]
+  }
+ ],
+ "groups": [
+  {
+   "name": "fills",
+   "spec": "#stage .cs-appr, #stage .cs-btns button, #stage .bm-room, #stage .bm-tvcode span, #stage .gl-tvpill"
+  },
+  {
+   "name": "content",
+   "spec": "#stage h3, #stage small, #stage .tv-h2, #stage .tv-body"
+  }
+ ],
+ "pairs": [],
+ "text_aliases": {},
+ "pixel": {
+  "max_mean": 4.0,
+  "max_over10": 1.0,
+  "fills": "fills",
+  "max_fill_over10": 0.005,
+  "glyphs_as_text": true,
+  "mean_without_text": true
+ }
+}

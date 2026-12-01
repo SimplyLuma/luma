@@ -744,6 +744,16 @@
       "reason": "Chromium and Pango break and antialias the banner's body differently: at the 314 px line Chromium carries \"2 apps\" of the partial result to its second line, where the shell keeps it on the first, and the continued notice's dark-on-light text differs by its antialiasing. Only these two light states' fill heat may reach 0.75 %; their mean and every other state are judged as built."
     },
     {
+      "id": "beam-tv-receiving-whole-px-text",
+      "mode": "pixel",
+      "doc": "lumaui-deviations.md: Beam TV receiving pill (whole-pixel shell text)",
+      "apps": ["beam-shell-tv"],
+      "variants": ["dark"],
+      "states": "^tv-receiving$",
+      "max_fill_over10": 0.0069,
+      "reason": "Beam ships with this miss (ruling of 30 November 2026). St lays text on whole-pixel glyph advances (Pango's default round_glyph_positions) and ClutterText ceils its width: the pill label measures 250.00 and Stop 52.00 px where Chromium keeps 248.95 and 52.27, so the pill is 449 px against the reference's 448.22 and the Stop key's left column and the pill's corners land up to 1 px off. Only this state's fill heat may reach 0.69 % (measured 0.689 %); its mean and every other state are judged as built. Remove when the shell's text metrics are fractional (Pango unrounded positions and fractional Clutter/St text allocation) and the conform baselines are re-run."
+    },
+    {
       "id": "valet-keeps-its-header",
       "doc": "lumaui-deviations.md: App permissions (ADR-052 step 3)",
       "reason": "Spec section 1: the install sheet's header (icon, name, kind, publisher) stays as Valet has it, and so does the main column's surface (its recessed card under the app's lit header wash, as the targets show); the reference page draws its own header on a flat window fill. The sheet is compared over its permission blocks: the headings, the three cards, the chips, the device request, the Never line and the review strip (on a phone and a TV: the facts, headings and lists).",
