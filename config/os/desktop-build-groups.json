@@ -137,6 +137,7 @@
       },
     "hop-viewer": {
       "recipe": "scripts/packages/build-luma-hop-viewer.sh",
+      "toolkit": true,
       "paths": [
         "src/luma-hop-viewer/",
         "packaging/rpm/luma-hop-viewer.spec",
