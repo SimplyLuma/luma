@@ -54,7 +54,7 @@ Nothing shows until org.projectluma.Nearby1.Hand is on the session bus.
  create mode 100644 js/ui/lumaNearby.js
 
 diff --git a/data/gnome-shell-icons.gresource.xml b/data/gnome-shell-icons.gresource.xml
-index 167e1d2..b6e2444 100644
+index 167e1d266bd7..b6e24444ac4e 100644
 --- a/data/gnome-shell-icons.gresource.xml
 +++ b/data/gnome-shell-icons.gresource.xml
 @@ -52,6 +52,9 @@
@@ -68,7 +68,7 @@ index 167e1d2..b6e2444 100644
      <file preprocess="xml-stripblanks">scalable/status/luma-sync-cloud-off-symbolic.svg</file>
      <file preprocess="xml-stripblanks">scalable/status/luma-sync-cloud-alert-symbolic.svg</file>
 diff --git a/data/gnome-shell-theme.gresource.xml b/data/gnome-shell-theme.gresource.xml
-index 7619490..2c27629 100644
+index c8d9bb2212a9..95fbe6028ed0 100644
 --- a/data/gnome-shell-theme.gresource.xml
 +++ b/data/gnome-shell-theme.gresource.xml
 @@ -12,6 +12,7 @@
@@ -77,11 +77,11 @@ index 7619490..2c27629 100644
      <file>luma-glide.css</file>
 +    <file>luma-nearby.css</file>
      <file>luma-continue.css</file>
+     <file>luma-beam.css</file>
      <file>luma-cast.css</file>
-     <file>luma-shelf.css</file>
 diff --git a/data/icons/scalable/status/luma-nearby-ban-symbolic.svg b/data/icons/scalable/status/luma-nearby-ban-symbolic.svg
 new file mode 100644
-index 0000000..d485fb3
+index 000000000000..d485fb3ebf22
 --- /dev/null
 +++ b/data/icons/scalable/status/luma-nearby-ban-symbolic.svg
 @@ -0,0 +1,5 @@
@@ -92,7 +92,7 @@ index 0000000..d485fb3
 +</svg>
 diff --git a/data/icons/scalable/status/luma-nearby-shield-alert-symbolic.svg b/data/icons/scalable/status/luma-nearby-shield-alert-symbolic.svg
 new file mode 100644
-index 0000000..1cf8099
+index 000000000000..1cf8099aa3f9
 --- /dev/null
 +++ b/data/icons/scalable/status/luma-nearby-shield-alert-symbolic.svg
 @@ -0,0 +1,6 @@
@@ -104,7 +104,7 @@ index 0000000..1cf8099
 +</svg>
 diff --git a/data/icons/scalable/status/luma-nearby-user-round-symbolic.svg b/data/icons/scalable/status/luma-nearby-user-round-symbolic.svg
 new file mode 100644
-index 0000000..d28dbbc
+index 000000000000..d28dbbc69c92
 --- /dev/null
 +++ b/data/icons/scalable/status/luma-nearby-user-round-symbolic.svg
 @@ -0,0 +1,5 @@
@@ -115,7 +115,7 @@ index 0000000..d28dbbc
 +</svg>
 diff --git a/data/theme/luma-nearby.css b/data/theme/luma-nearby.css
 new file mode 100644
-index 0000000..043fbba
+index 000000000000..043fbba9c9a8
 --- /dev/null
 +++ b/data/theme/luma-nearby.css
 @@ -0,0 +1,106 @@
@@ -226,10 +226,10 @@ index 0000000..043fbba
 +.luma-glide-ban.luma-nearby-ban { padding-top: 11px; padding-bottom: 11px; }
 +.luma-nearby-tab-ring { width: 14px; height: 14px; }
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
-index 6aa14a2..2b06e0b 100644
+index afbbfb8a7985..9a63ee1584f3 100644
 --- a/js/js-resources.gresource.xml
 +++ b/js/js-resources.gresource.xml
-@@ -133,6 +133,7 @@
+@@ -135,6 +135,7 @@
      <file>ui/lumaSealGlyph.js</file>
      <file>ui/lumaShare.js</file>
      <file>ui/lumaGlide.js</file>
@@ -239,7 +239,7 @@ index 6aa14a2..2b06e0b 100644
      <file>ui/lumaConnectSyncRestore.js</file>
 diff --git a/js/ui/lumaNearby.js b/js/ui/lumaNearby.js
 new file mode 100644
-index 0000000..f630b49
+index 000000000000..f630b491dc2f
 --- /dev/null
 +++ b/js/ui/lumaNearby.js
 @@ -0,0 +1,1014 @@
@@ -1258,12 +1258,12 @@ index 0000000..f630b49
 +    }
 +});
 diff --git a/js/ui/lumaNotificationBeacon.js b/js/ui/lumaNotificationBeacon.js
-index 2c264bc..ad30312 100644
+index afc9ed15437d..385ad44ad4ec 100644
 --- a/js/ui/lumaNotificationBeacon.js
 +++ b/js/ui/lumaNotificationBeacon.js
-@@ -365,6 +365,11 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
-         this._statusChild = null;
-         this._render();
+@@ -384,6 +384,11 @@ export const NotificationLip = GObject.registerClass(class NotificationLip exten
+         else if (had) this._material?.setCornerRadii(this._bottomAnchored ? [22, 22, 0, 0] : [0, 0, 22, 22]);
+         this._material?.setEnabled(!mobile || !!m);
      }
 +    // The shown status changed its natural size (new words, time left):
 +    // measure it again, outside the layout pass.
@@ -1274,26 +1274,26 @@ index 2c264bc..ad30312 100644
          return !!this._statusChild && this._surface.child === this._statusChild;
      }
 diff --git a/js/ui/main.js b/js/ui/main.js
-index d4fbcd8..588af6f 100644
+index f06eb4ca724c..f039e83d4908 100644
 --- a/js/ui/main.js
 +++ b/js/ui/main.js
-@@ -44,6 +44,7 @@ import * as LumaAppPermissions from './lumaAppPermissions.js';
- import * as LumaLayerShell from './lumaLayerShell.js';
+@@ -45,6 +45,7 @@ import * as LumaLayerShell from './lumaLayerShell.js';
  import * as LumaConnectSync from './lumaConnectSync.js';
  import * as LumaGlide from './lumaGlide.js';
+ import * as LumaBeam from './lumaBeamApproval.js';
 +import * as LumaNearby from './lumaNearby.js';
  import * as NotificationDaemon from './notificationDaemon.js';
  import * as WindowAttentionHandler from './windowAttentionHandler.js';
  import * as Screenshot from './screenshot.js';
-@@ -83,6 +84,7 @@ export let lumaSession = null;
- export let lumaShare = null;
+@@ -85,6 +86,7 @@ export let lumaShare = null;
  export let lumaConnectSync = null;
  export let lumaGlide = null;
+ export let lumaBeam = null;
 +export let lumaNearby = null;
  export let runDialog = null;
  export let lookingGlass = null;
  export let welcomeDialog = null;
-@@ -417,6 +419,16 @@ async function _initializeUI() {
+@@ -426,6 +428,16 @@ async function _initializeUI() {
          }
      }
  
@@ -1311,10 +1311,10 @@ index d4fbcd8..588af6f 100644
      // button, so a short press there did nothing. Give the greeter its own:
      // it blanks and wakes the display (nothing to lock before a login).
 diff --git a/js/ui/quickSettings.js b/js/ui/quickSettings.js
-index 7297673..632181f 100644
+index ffc8a814756d..2319acb58839 100644
 --- a/js/ui/quickSettings.js
 +++ b/js/ui/quickSettings.js
-@@ -1753,6 +1753,10 @@ export const QuickSettingsMenu = class extends PopupMenu.PopupMenu {
+@@ -1757,6 +1757,10 @@ export const QuickSettingsMenu = class extends PopupMenu.PopupMenu {
      }
  
      insertItemBefore(item, sibling, colSpan = 1) {
@@ -1325,7 +1325,7 @@ index 7297673..632181f 100644
          this._grid.insert_child_below(item, sibling);
          this._completeAddItem(item, colSpan);
      }
-@@ -1784,6 +1788,11 @@ export const QuickSettingsMenu = class extends PopupMenu.PopupMenu {
+@@ -1788,6 +1792,11 @@ export const QuickSettingsMenu = class extends PopupMenu.PopupMenu {
              });
          }
          this._adoptStudioTiling(item);
