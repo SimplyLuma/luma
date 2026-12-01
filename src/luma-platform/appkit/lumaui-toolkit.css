@@ -2424,7 +2424,7 @@ window.luma-app-window headerbar.luma-titlebar box.luma-identity-subject {
 }
 window.luma-app-window headerbar.luma-titlebar .luma-subject-glyph {
   background-color: @luma_chip;
-  box-shadow: inset 0 1px 0 @luma_chip_highlight, 0 0 0 1px @luma_chip_ring;
+  box-shadow: inset 0 1px 0 @luma_chip_highlight, 0 0 0 1px @luma_chip_ring, 0 1px 2px @luma_chip_shadow, 0 3px 8px -3px @luma_chip_drop; /* the kit's chip edge (v73 --chip-edge) */
   color: @luma_ink_secondary; /* v73 title row --ink-2: no v70 Solid frame inks behind a subject */
 }
 window.luma-app-window headerbar.luma-titlebar .luma-subject-glyph > image {

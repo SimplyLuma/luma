@@ -83,6 +83,10 @@
 /* v70 body: text runs at 1.45 unless a type role sets its own (the generated role rules also name
  * window.luma-app-window label.lumaui-t-<role>, so a role wins inside a Luma window). */
 window.luma-app-window label, box.lumaui-menu label { line-height: var(--lumaui-text-line-height); } /* a kit menu keeps it in any window */
+/* LumaUI's root type (v73 .lk): every word in a LumaUI window at the body tracking unless its part sets its own;
+ * a control's words (a button, a field: the web's own controls do not inherit it) at the face's own spacing */
+window.luma-app-window { letter-spacing: var(--lumaui-t-body-tracking); }
+window.luma-app-window button, window.luma-app-window entry, window.luma-app-window textview { letter-spacing: 0; }
 
 /* ── Buttons ───────────────────────────────────────────────────────────── */
 

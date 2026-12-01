@@ -202,6 +202,35 @@ static void test_floating(void) {
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+/* A menu from a control on a floating bar drops 8 from the bar's edge, not the control's (lumakit .fbar). */
+static void test_floating_bar(void) {
+  GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_widget_add_css_class(bar, "lumaui-ac-bar");
+  gtk_widget_set_halign(bar, GTK_ALIGN_CENTER);
+  gtk_widget_set_margin_top(bar, 16);
+  GtkWidget *button = g_object_new(anchor_button_get_type(), "label", "Keys", "valign", GTK_ALIGN_CENTER,
+                                   "margin-top", 4, "margin-bottom", 4, NULL);
+  gtk_box_append(GTK_BOX(bar), button);
+  gtk_box_append(GTK_BOX(box), bar);
+  GtkWidget *window = window_with(box, 1000);
+  spin();
+  GtkWidget *menu = g_object_ref_sink(luma_floating_menu_new("Keys"));
+  luma_floating_menu_add_item(LUMA_FLOATING_MENU(menu), "Files", "folder", NULL, NULL, "anchor.sort::files", FALSE);
+  luma_floating_menu_set_align(LUMA_FLOATING_MENU(menu), LUMA_FLOAT_ALIGN_START);
+  luma_floating_menu_popup(LUMA_FLOATING_MENU(menu), button);
+  LumaLayerHost *host = luma_layer_host_window_host(button);
+  graphene_rect_t b, k;
+  g_assert_true(gtk_widget_compute_bounds(bar, GTK_WIDGET(host), &b));
+  g_assert_true(gtk_widget_compute_bounds(button, GTK_WIDGET(host), &k));
+  g_assert_cmpfloat(k.origin.y + k.size.height, <, b.origin.y + b.size.height);
+  g_assert_cmpint(gtk_widget_get_margin_top(menu), ==, (int)(b.origin.y + b.size.height + 0.5) + 8);
+  g_assert_cmpint(gtk_widget_get_margin_start(menu), ==, (int)(k.origin.x + 0.5));
+  luma_floating_menu_close(LUMA_FLOATING_MENU(menu));
+  g_object_unref(menu);
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 /* Settings' metered picker (v70 .cfpop): 36 px rows, the chosen one ending in a check, 200 wide at least. */
 static void test_picker(void) {
   GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
@@ -842,6 +871,7 @@ int main(int argc, char **argv) {
   g_test_add_func("/lumaui/menu-drawer/grow-host", test_grow_host);
   g_test_add_func("/lumaui/menu-drawer/model", test_model);
   g_test_add_func("/lumaui/menu-drawer/floating", test_floating);
+  g_test_add_func("/lumaui/menu-drawer/floating-bar", test_floating_bar);
   g_test_add_func("/lumaui/menu-drawer/floating-phone", test_floating_phone);
   g_test_add_func("/lumaui/menu-drawer/picker", test_picker);
   g_test_add_func("/lumaui/menu-drawer/rich-check-chosen", test_rich_check_chosen);

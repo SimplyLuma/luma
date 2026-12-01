@@ -237,7 +237,10 @@ function gtkModel(G) {
   const firstIcon = labelMap(icons.map(i => [i.w.id, i.name]), id => byId.get(id)?.parent, id => compIds.has(id));
   const comps = cands
     .map(c => ({ ...c, label: norm(c.w.a11y_label || shortcutless(c.w.tooltip) || c.w.button_label || firstText.get(c.w.id) || (c.w.placeholder || '') || (firstIcon.get(c.w.id) ? 'icon:' + firstIcon.get(c.w.id) : '')), box: box(c.w), full: B(c.w.box), name: c.w.name }));
-  return { texts, icons, comps, paintOf, widgets: ws, byName: new Map(ws.filter(w => w.name && !w.name.startsWith('Gtk')).map(w => [w.name, w])), window: G.window, notes: G.notes || [], overflow: G.overflow || [], ops: G.ops };
+  // The sliding indicator's paint at a control's box (decor above), for a spec that paints the chosen control itself
+  // (v73 .seg button.on: no separate i.ind to pair the indicator with).
+  const decorPaint = w => { const d = decor.find(d => d !== w && near(B(d.box), B(w.box), 1.5)); return d ? paintOf(d) : null; };
+  return { texts, icons, comps, paintOf, decorPaint, widgets: ws, byName: new Map(ws.filter(w => w.name && !w.name.startsWith('Gtk')).map(w => [w.name, w])), window: G.window, notes: G.notes || [], overflow: G.overflow || [], ops: G.ops };
 }
 
 // ── checks ────────────────────────────────────────────────────────────────
@@ -350,7 +353,12 @@ function compareState(st, S, G, samples) {
     pairedS.add(s.el); pairedG.add(w);
   }
   const compRes = greedy(S.comps.filter(c => c.label && !pairedS.has(c.el)), G.comps.filter(c => c.label && !pairedG.has(c.w)), c => c.label.toLowerCase(), (a, b) => dist(a.full, b.full) + (roleOf(a.role) === b.role ? 0 : 40), 600);
-  for (const [s, g] of compRes.pairs) checkPair(s, g, `${rolesTxt(s)} "${s.label}"`);
+  // A chosen segment the spec paints itself (no indicator element of its own) is drawn in GTK by the switch's
+  // sliding indicator at the segment's box: that paint is the segment's.
+  const ownPaint = (s, g) => { const sp = s.paint || {}; if (!(sp.background || sp.backgroundImage || sp.boxShadow)) return g;
+    if (g.paint && (g.paint.fill || g.paint.gradient || g.paint.border || g.paint.ring || g.paint.shadows)) return g;
+    const d = G.decorPaint(g.w); return d && (d.fill || d.gradient || d.shadows) ? { ...g, paint: d } : g; };
+  for (const [s, g] of compRes.pairs) checkPair(s, ownPaint(s, g), `${rolesTxt(s)} "${s.label}"`);
   const takenG = new Set(compRes.pairs.map(p => p[1]));
   const near3 = (a, b) => Math.abs(a.x - b.x) <= 3 && Math.abs(a.y - b.y) <= 3 && Math.abs(a.w - b.w) <= 3 && Math.abs(a.h - b.h) <= 3;
   const lonelyS = [];

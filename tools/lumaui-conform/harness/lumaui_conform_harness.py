@@ -155,6 +155,14 @@ def _add_icon_dirs() -> None:
         opened(manager, manager.get_default_display())
 
 
+class _PxRect:
+    """A Pango rectangle in Pango units as pixels (fractional), for the label's logical extent."""
+
+    def __init__(self, rect) -> None:
+        self.x, self.y = rect.x / 1024.0, rect.y / 1024.0
+        self.width, self.height = rect.width / 1024.0, rect.height / 1024.0
+
+
 def _tight_path_bounds(path):
     """A path's ink geometry without its stroke. gsk_path_get_bounds includes curve control
     points (an arc drawn as cubics grows by ~10%), so evaluate each segment of the path's own
@@ -722,7 +730,10 @@ class Capture:
             pass
         if isinstance(widget, Gtk.Label):
             layout = widget.get_layout()
-            ink, logical = layout.get_pixel_extents()
+            # The run's own extent in Pango units: get_pixel_extents rounds the logical rect outwards (floor of its
+            # start, ceiling of its end), so a centred run at a fractional offset read up to 2 px wider than it draws.
+            ink, logical = layout.get_extents()
+            logical = _PxRect(logical)
             # A label drawn under a transform (a focused button lifted by scale) shows its words at that scale.
             # Its own border box against its box on the window: get_width() is the content box, which a padded
             # label (a count pill) would otherwise read as a scale.

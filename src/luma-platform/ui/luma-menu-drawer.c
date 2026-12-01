@@ -1419,6 +1419,15 @@ static void popup_from(LumaFloatingMenu *self, GtkWidget *anchor) {
       point = GRAPHENE_POINT_INIT((float)self->point_x, (float)self->point_y);
     luma_ui_float_at_point(host, GTK_WIDGET(self), point.x, point.y, 8);
   } else {
+  /* A menu from a control on a floating bar clears the bar: 8 from the bar's edge, not the control's (lumakit
+   * .fbar's menus); its start or end still lines up with the control. */
+  for (GtkWidget *a = gtk_widget_get_parent(anchor); a != NULL && a != host; a = gtk_widget_get_parent(a))
+    if (gtk_widget_has_css_class(a, "lumaui-ac-bar")) {
+      GdkRectangle bar = luma_ui_rect_in(host, a, NULL);
+      rect.y = bar.y;
+      rect.height = bar.height;
+      break;
+    }
   LumaFloatSide prefer = rect.y > gtk_widget_get_height(host) * 0.5 ? LUMA_FLOAT_ABOVE : LUMA_FLOAT_BELOW;
   /* A picker is at least as wide as what it picks for (200 at least) and sits 6 from it (v70 cfPop). */
   int width = self->picker ? MAX(200, rect.width) : 0;

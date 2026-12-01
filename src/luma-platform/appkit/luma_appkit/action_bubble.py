@@ -551,6 +551,15 @@ class FloatingMenu(Gtk.Box):
             float_at_point(host, self, px, py)
         else:
             rect = rect_in(host, anchor)
+            # A menu from a control on a floating bar clears the bar: 8 from the bar's edge, not the control's
+            # (lumakit .fbar's menus); its start or end still lines up with the control.
+            a = anchor.get_parent()
+            while a is not None and a is not host:
+                if a.has_css_class("lumaui-ac-bar"):
+                    bar = rect_in(host, a)
+                    rect.y, rect.height = bar.y, bar.height
+                    break
+                a = a.get_parent()
             prefer = side or ("above" if rect.y > host.get_height() * 0.5 else "below")
             float_at(host, self, rect, prefer=prefer, align=align, offset=8, edge=8, flip=side is None)
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)

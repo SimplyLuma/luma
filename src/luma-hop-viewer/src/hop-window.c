@@ -566,6 +566,15 @@ static void apply_auth(HopWin *w) {
   if (!approve && !lock && !busy) gtk_widget_grab_focus(w->password);
 }
 
+/* the blurred screen reaches 40 past the view on every side (mockup .hp-lockbg inset -40), so the blur does not fade
+ * to the edges; the view clips it */
+static gboolean place_lockbg(GtkOverlay *view, GtkWidget *child, GdkRectangle *alloc, gpointer data) {
+  HopWin *w = data;
+  if (child != w->lockbg) return FALSE;
+  *alloc = (GdkRectangle){-40, -40, gtk_widget_get_width(GTK_WIDGET(view)) + 80, gtk_widget_get_height(GTK_WIDGET(view)) + 80};
+  return TRUE;
+}
+
 /* A fixture of actual size is a still of a scrolled picture: the mockup's place, 30% across and halfway down */
 static void place_fixture_scroll(GtkAdjustment *a, double at) {
   double room = gtk_adjustment_get_upper(a) - gtk_adjustment_get_page_size(a);
@@ -1332,6 +1341,7 @@ static HopWin *build(GtkApplication *app, const char *name, const char *glyph, g
   gtk_widget_add_css_class(w->lockbg, "hop-lockbg");
   gtk_widget_set_can_target(w->lockbg, FALSE);
   gtk_overlay_add_overlay(GTK_OVERLAY(w->view), w->lockbg);
+  g_signal_connect(w->view, "get-child-position", G_CALLBACK(place_lockbg), w);
   /* the kit's sheet card (lumakit .sheet), 340 wide */
   w->auth = luma_card_new(NULL, TRUE);
   luma_card_set_shape(LUMA_CARD(w->auth), "sheet");

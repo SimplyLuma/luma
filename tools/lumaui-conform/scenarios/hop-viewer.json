@@ -36,7 +36,8 @@
       "src/luma-hop-viewer/tests/fixtures/dell-desk.jpg"
     ],
     "env": {
-      "LUMA_HOP_VIEWER_FIXTURE": "{run}/fixtures/hop-viewer.json"
+      "LUMA_HOP_VIEWER_FIXTURE": "{run}/fixtures/hop-viewer.json",
+      "LUMA_APPKIT_ICON_PATH": "{run}/preview/python/icons"
     }
   },
   "frame": true,
