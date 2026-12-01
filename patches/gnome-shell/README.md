@@ -1287,3 +1287,18 @@ for both ends, the device that does not have the pointer hides it: on
 the session ends. A lock or luma-glide leaving the bus shows it at once. The
 same module runs on desktops, phones and TVs. Tested by
 `tests/gnome-shell/glide-pointer-policy.js` in `%check`.
+`0423-hop-devices-auth-and-host-indicator.patch` (Hop, working name): the
+Shell's part of opening the screen of one of the person's own devices
+(luma-hop, `org.projectluma.Hop1`, docs/hop/api.md and docs/hop/shell.md).
+Quick Options gains a Devices pill whose page lists the account's other
+devices from Connect Sync, each with where it is and, opened in place, its
+verbs: Hop in, Glide and Beam to, each only when it can work. Glide's card
+gets Hop in at each row's end (Tab or the right arrow; the row stays Glide),
+search finds a device by name, Hop in starts the viewer
+(`luma-hop-viewer --device <id>`, which connects and asks for the password),
+and the host shows "Being viewed from <device>" with Stop in the lip, ahead of
+Glide's pill, plus a resident notification. `NotificationLip.setStatus()`
+takes an owner and a priority. Nothing shows until luma-hop is on the bus.
+tests/gnome-shell/hop-surfacing runs every
+surface in a headless Shell against stand-ins for Connect Sync, Glide and
+luma-hop and checks what each service received.
