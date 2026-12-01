@@ -168,7 +168,8 @@ async function quickOptions(nearby) {
     const qs = Main.panel.statusArea.quickSettings;
     const toggle = nearby._indicator.quickSettingsItems[0];
     check('tile: visible with the service', toggle.visible);
-    check('tile: says the reach', toggle.title === 'Contacts', toggle.title);
+    check('tile: says Nearby, the reach under it', toggle.title === 'Nearby' && toggle.subtitle === 'Contacts',
+        `${toggle.title} / ${toggle.subtitle}`);
     
     check('tile: lit unless Nobody', toggle.checked === true);
     qs.menu.open();
@@ -185,7 +186,7 @@ async function quickOptions(nearby) {
     await capture('qo', qs.menu.box, 16, 'qo', qs.menu.box, qs.menu.actor);
 
     rows[3].activate(null);
-    await waitFor('page: Everyone chosen', () => /^Everyone\n9:4\d$/.test(toggle.title));
+    await waitFor('page: Everyone chosen', () => toggle.title === 'Nearby' && /^Everyone · 9:4\d$/.test(toggle.subtitle));
     check('page: SetReach everyone', calls('SetReach').at(-1)?.args[0] === 'everyone');
     check('page: countdown line', /^9:4\d left · then back to Contacts$/.test(rows[3]._stateLabel.text),
         rows[3]._stateLabel.text);
@@ -196,7 +197,7 @@ async function quickOptions(nearby) {
     await capture('qo-everyone', qs.menu.box, 16, 'qo-everyone', qs.menu.box, qs.menu.actor);
 
     rows[2].activate(null);
-    await waitFor('page: back to Contacts', () => toggle.title === 'Contacts');
+    await waitFor('page: back to Contacts', () => toggle.subtitle === 'Contacts');
     toggle._ask.toggle();
     await waitFor('page: SetAskFirst false', () => calls('SetAskFirst').at(-1)?.args[0] === false);
     toggle._ask.toggle();
