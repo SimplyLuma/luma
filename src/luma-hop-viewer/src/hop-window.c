@@ -844,7 +844,9 @@ static void build_phone(HopWin *w) {
   /* phone: the bar is a drawer from the bottom-left corner; at rest a handle brings it */
   w->handle = gtk_button_new();
   gtk_widget_set_name(w->handle, "hop-handle");
-  gtk_button_set_child(GTK_BUTTON(w->handle), icon(w->icon));
+  GtkWidget *handle_icon = icon(w->icon);
+  gtk_image_set_pixel_size(GTK_IMAGE(handle_icon), 19); /* the handle's glyph is 19 (.hp-handle svg.i) */
+  gtk_button_set_child(GTK_BUTTON(w->handle), handle_icon);
   gtk_widget_add_css_class(w->handle, "hop-handle");
   gtk_widget_add_css_class(w->handle, "lumaui-ac-bar");
   g_autofree char *label = g_strdup_printf("Hop: %s", w->name);
@@ -871,7 +873,10 @@ static void build_phone(HopWin *w) {
   GtkWidget *glyph = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_widget_add_css_class(glyph, "hop-dglyph");
   gtk_widget_set_valign(glyph, GTK_ALIGN_CENTER);
-  gtk_box_append(GTK_BOX(glyph), icon(w->icon));
+  GtkWidget *glyph_icon = icon(w->icon);
+  gtk_widget_set_hexpand(glyph_icon, TRUE); /* centred in the 32 chip (.hp-dglyph place-items: center) */
+  gtk_widget_set_halign(glyph_icon, GTK_ALIGN_CENTER);
+  gtk_box_append(GTK_BOX(glyph), glyph_icon);
   GtkWidget *nm = gtk_label_new(w->name);
   gtk_widget_set_hexpand(nm, TRUE);
   gtk_label_set_xalign(GTK_LABEL(nm), 0);
