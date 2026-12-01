@@ -253,6 +253,19 @@
       "title": 15,
       "description": 11,
       "max_width": 260
+    },
+    "inline": {
+      "_doc": "lumakit .empty: an empty state inside a part (a view, a card): no disc, the glyph faint; padding 28 20, 6 between, 4 under the glyph",
+      "padding_y": 28,
+      "padding_x": 20,
+      "gap": 6,
+      "glyph": 28,
+      "glyph_gap": 4,
+      "title": 14,
+      "title_weight": 600,
+      "description": 12.5,
+      "description_weight": 400,
+      "max_width": 260
     }
   },
   "window_elevation": {
@@ -1549,7 +1562,12 @@
       "row_gap": 11,
       "padding_top": 12,
       "padding_x": 14,
-      "padding_bottom": 14
+      "padding_bottom": 14,
+      "_sheet_doc": "lumakit .sheet: the float surface at the sheet's 20, its float shadow, hair ring and top light; 22/22/18 inside when padded.",
+      "sheet_radius": 20,
+      "sheet_padding_top": 22,
+      "sheet_padding_x": 22,
+      "sheet_padding_bottom": 18
     },
     "place_search": {
       "_doc": "v70 .lsug/.lsugi: the list 6 above the field, 14 round, 4 padding, rows 42 at 10; at most five places.",
@@ -1579,7 +1597,20 @@
       "panel_radius": 16,
       "panel_padding_x": 14,
       "panel_font_size": 16,
-      "panel_label_padding_x": 4
+      "panel_label_padding_x": 4,
+      "_inline_doc": "lumakit .fld (no label over it): a 36-tall well at 12, 12 in, 8 between the 15 glyph and the 13 text; the go key (.bt.key.sm) 30 square at 9 with a 14 glyph, 3 from the well's end; the hint 6 under it, 2 in.",
+      "inline_well_height": 36,
+      "inline_radius": 12,
+      "inline_padding_x": 12,
+      "inline_gap": 8,
+      "inline_font_size": 13,
+      "inline_glyph": 15,
+      "inline_key": 30,
+      "inline_key_radius": 9,
+      "inline_key_glyph": 14,
+      "inline_end_padding": 3,
+      "inline_hint_gap": 6,
+      "inline_hint_inset": 2
     },
     "message_bubble": {
       "_doc": "v70 --lbub-*: 18 round, 6 where one sender's run joins, 9/13/10 padding, 14/1.45 text.",

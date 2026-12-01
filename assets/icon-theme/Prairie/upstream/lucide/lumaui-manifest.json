@@ -582,6 +582,15 @@
       "gtk_symbolic_sha256": "c3a6ff518e8b74a6ad936a48eccb6b19f134ff366cdb1a0bed18884a7e6518ea"
     },
     {
+      "lucide": "circle-pause",
+      "icon": "lumaui-circle-pause-symbolic",
+      "source": "upstream/lucide/lumaui/circle-pause.svg",
+      "sha256": "f0935141bd0f0295946e6404fd403e67bb52be8c87a435975df7ae63e42c28a2",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "12a4d3e4b9acabf9cb278dca4c951764fcdadb0141f94b85af027f1b2fb447f6",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/circle-pause.svg"
+    },
+    {
       "lucide": "circle-x",
       "icon": "lumaui-circle-x-symbolic",
       "source": "upstream/lucide/lumaui/circle-x.svg",
@@ -2157,6 +2166,15 @@
       "gtk_symbolic_sha256": "81442fa9f5a4b2073c3a7e1d010dffaa55c126d77378384b0644f02114fefb23"
     },
     {
+      "lucide": "screen-share",
+      "icon": "lumaui-screen-share-symbolic",
+      "source": "upstream/lucide/lumaui/screen-share.svg",
+      "sha256": "4a5004d0e118c87e97c3940109a7cc75e09f84c051c408e5a4b35fa543881fef",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "744b60b105afd274c2c6b4358369f1f5530f38e4f51041dcf6a573027b82957c",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/screen-share.svg"
+    },
+    {
       "lucide": "search",
       "icon": "lumaui-search-symbolic",
       "source": "upstream/lucide/lumaui/search.svg",
@@ -2900,6 +2918,15 @@
       "sha256": "9bf604e87a97af8aaae7410832c881fb7c0ec1b8c26368e0d1200425b6576ea3",
       "upstream_version": "1.48.0",
       "gtk_symbolic_sha256": "41ca2ea1c9cd9d8ac7785250b777438b360209caedc45b69ff79a8d4179ef84a"
+    },
+    {
+      "lucide": "wifi-off",
+      "icon": "lumaui-wifi-off-symbolic",
+      "source": "upstream/lucide/lumaui/wifi-off.svg",
+      "sha256": "fe728df7413f4830b61908cace85fd827089f701bd095065a386ab961756e64a",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "784cfe22dbd12e624a7abfce136d57da737687e65f13fe865c8409dcdbcfbe2d",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/wifi-off.svg"
     },
     {
       "lucide": "wind",

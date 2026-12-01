@@ -28,7 +28,7 @@ from typing import Sequence
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import GLib, Gio, Gtk  # noqa: E402
+from gi.repository import GLib, Gio, Gtk, Pango  # noqa: E402
 
 from . import icons  # noqa: E402
 from . import lumaui_tokens as tokens  # noqa: E402
@@ -398,6 +398,14 @@ class TvActionBar(Gtk.Box):
         focus.add(bar.add_item("New session", icon="plus"), on_activate=new_session)
         bar.add_divider()
         focus.add(bar.add_item(icon="arrow-up", label_for="Up"), on_activate=up)
+
+    `transport=True` is a full-screen activity's bar (`.tv-ab.transport`: a
+    remote screen, a photograph): a heading row (`set_heading`: what it is and a
+    quiet figure such as the route and round trip) over the row of items, at
+    least 960 wide. `grow()` adds a row under the items (special keys, a choice
+    of display) that `add_item` fills until `fold()`; `item.set_on(True)` marks
+    the item whose row is open (the chip). `back()` folds a grown row first
+    (register it as the scope's `on_back`). C: LumaTvActionBar.
     """
 
     __gtype_name__ = "LumaUITvActionBar"
@@ -405,14 +413,45 @@ class TvActionBar(Gtk.Box):
     #: Where every TV screen pins its action bar (TvStage.place(bar, **TvActionBar.PIN)).
     PIN = {"bottom": TV["action_bar"]["bottom"], "center_x": True, "height": TV["action_bar"]["height"]}
 
-    def __init__(self, label: str = "") -> None:
-        super().__init__(valign=Gtk.Align.CENTER, accessible_role=Gtk.AccessibleRole.TOOLBAR)
-        for name in ("tv-ab", "tv-bar"):
+    def __init__(self, label: str = "", *, transport: bool = False) -> None:
+        super().__init__(valign=Gtk.Align.CENTER, accessible_role=Gtk.AccessibleRole.TOOLBAR,
+                         orientation=Gtk.Orientation.VERTICAL if transport else Gtk.Orientation.HORIZONTAL)
+        for name in ("tv-ab", "tv-bar") + (("transport",) if transport else ()):
             self.add_css_class(name)
         if label:
             self.update_property([Gtk.AccessibleProperty.LABEL], [label])
+        self.transport = transport
+        self.top = self.acts = None
+        if transport:
+            self.top = Gtk.Box(visible=False)
+            for name in ("tv-ab-row", "top"):
+                self.top.add_css_class(name)
+            self._lead = Gtk.Image(accessible_role=Gtk.AccessibleRole.PRESENTATION, visible=False)
+            self._title = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END, max_width_chars=40)
+            self._time = Gtk.Label(visible=False)
+            self._note = Gtk.Label(visible=False)
+            for widget, name in ((self._title, "tv-ab-title"), (self._time, "tv-ab-time"), (self._note, "tv-ab-note")):
+                widget.add_css_class(name)
+            for widget in (self._lead, self._title, self._time, self._note):
+                self.top.append(widget)
+            self.append(self.top)
+            self.acts = self._row()
         self.connect("realize", lambda *_a: self._dock(True))
         self.connect("unrealize", lambda *_a: self._dock(False))
+
+    def _row(self, grown: bool = False) -> Gtk.Box:
+        row = Gtk.Box(halign=Gtk.Align.CENTER)
+        for name in ("tv-ab-row", "acts") + (("grown",) if grown else ()):
+            row.add_css_class(name)
+        self.append(row)
+        return row
+
+    def _current(self) -> Gtk.Box:
+        """Where add_item and add_divider append: the newest grown row, the items' row, or the bar."""
+        if not self.transport:
+            return self
+        last = self.get_last_child()
+        return last if last is not None and last.has_css_class("grown") else self.acts
 
     def _dock(self, on: bool) -> None:
         stage = self.get_parent()
@@ -422,6 +461,19 @@ class TvActionBar(Gtk.Box):
             stage.docked = "action-bar"
         elif not on and stage.docked == "action-bar":
             stage.docked = ""
+
+    def set_heading(self, title: str, *, icon: str | None = None, time: str = "", note: str = "") -> None:
+        """A transport bar's heading row: the lead glyph, the title, a figure (`time`) and a quiet `note`."""
+        if not self.transport:
+            raise ValueError("set_heading needs TvActionBar(transport=True)")
+        self._lead.set_from_icon_name(icons.icon_name(icon) if icon else None)
+        self._lead.set_visible(bool(icon))
+        self._title.set_label(title or "")
+        self._time.set_label(time or "")
+        self._time.set_visible(bool(time))
+        self._note.set_label(note or "")
+        self._note.set_visible(bool(note))
+        self.top.set_visible(bool(title or time or note or icon))
 
     def add_item(self, label: str = "", *, icon: str | None = None, label_for: str = "",
                  mono: bool = False) -> Gtk.Box:
@@ -441,19 +493,58 @@ class TvActionBar(Gtk.Box):
         item.append(inner)
         item.update_property([Gtk.AccessibleProperty.LABEL], [label or label_for])
         item.set_tv_focus = lambda on, i=item: _set(i, "tv-key", on)
-        self.append(item)
+
+        def set_on(on: bool, i=item) -> None:
+            _set(i, "on", on)
+            i.update_state([Gtk.AccessibleState.PRESSED],
+                           [int(Gtk.AccessibleTristate.TRUE if on else Gtk.AccessibleTristate.FALSE)])
+
+        item.set_on = set_on
+        self._current().append(item)
         return item
 
     def add_divider(self) -> Gtk.Widget:
         divider = Gtk.Box(valign=Gtk.Align.CENTER, accessible_role=Gtk.AccessibleRole.SEPARATOR)
         divider.add_css_class("tv-ab-divider")
-        self.append(divider)
+        self._current().append(divider)
         return divider
 
+    def grow(self) -> Gtk.Box:
+        """A row under the items (a transport bar's); add_item fills it until fold()."""
+        if not self.transport:
+            raise ValueError("grow needs TvActionBar(transport=True)")
+        return self._row(grown=True)
+
+    def get_grown(self) -> Gtk.Box | None:
+        """The newest grown row, or None."""
+        return self._current() if self.transport and self._current() is not self.acts else None
+
+    def fold(self) -> None:
+        """Take every grown row away."""
+        while (row := self.get_grown()) is not None:
+            self.remove(row)
+
+    def back(self) -> bool:
+        """Back in the bar: a grown row folds (True); otherwise nothing here (False)."""
+        if self.get_grown() is None:
+            return False
+        self.fold()
+        return True
+
     def items(self) -> list[Gtk.Widget]:
+        found = []
+        rows = [self] if not self.transport else [r for r in self._children() if r.has_css_class("acts")]
+        for row in rows:
+            child = row.get_first_child()
+            while child is not None:
+                if child.has_css_class("tv-ab-item"):
+                    found.append(child)
+                child = child.get_next_sibling()
+        return found
+
+    def _children(self) -> list[Gtk.Widget]:
         found, child = [], self.get_first_child()
         while child is not None:
-            if child.has_css_class("tv-ab-item"):
-                found.append(child)
+            found.append(child)
             child = child.get_next_sibling()
         return found

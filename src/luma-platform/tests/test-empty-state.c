@@ -59,5 +59,33 @@ int main(int argc, char **argv) {
       }
     }
   }
+  /* inline (lumakit .empty): no disc, a 28 glyph with 4 under it, padding 28 20, text at most 260 wide */
+  GtkWidget *window = gtk_window_new();
+  GtkWidget *page = adw_status_page_new();
+  adw_status_page_set_icon_name(ADW_STATUS_PAGE(page), "folder-symbolic");
+  adw_status_page_set_title(ADW_STATUS_PAGE(page), "Connection lost");
+  adw_status_page_set_description(ADW_STATUS_PAGE(page),
+                                  "Surface Pro 11 stopped answering. It may be asleep, or off the network.");
+  luma_empty_state_configure(ADW_STATUS_PAGE(page), TRUE);
+  luma_empty_state_configure_inline(ADW_STATUS_PAGE(page));
+  g_assert_false(gtk_widget_has_css_class(page, "compact"));
+  gtk_widget_set_halign(page, GTK_ALIGN_CENTER);
+  gtk_widget_set_valign(page, GTK_ALIGN_CENTER);
+  gtk_window_set_child(GTK_WINDOW(window), page);
+  gtk_window_set_default_size(GTK_WINDOW(window), 800, 600);
+  gtk_window_present(GTK_WINDOW(window));
+  settle();
+  GtkWidget *icon = find_class(page, "icon");
+  graphene_rect_t bounds, title;
+  g_assert_true(gtk_widget_compute_bounds(icon, page, &bounds));
+  g_assert_cmpint((int)(bounds.size.height + .5f), ==, 28);
+  g_assert_cmpint((int)(bounds.origin.y + .5f), ==, 28);
+  g_assert_true(gtk_widget_compute_bounds(find_class(page, "title"), page, &title));
+  g_assert_cmpint((int)(title.origin.y - (bounds.origin.y + bounds.size.height) + .5f), ==, 4 + 6);
+  g_assert_true(gtk_widget_compute_bounds(find_class(page, "description"), page, &bounds));
+  g_assert_cmpint((int)bounds.size.width, <=, 260);
+  luma_empty_state_configure(ADW_STATUS_PAGE(page), FALSE);
+  g_assert_false(gtk_widget_has_css_class(page, "inline"));
+  gtk_window_destroy(GTK_WINDOW(window));
   return 0;
 }

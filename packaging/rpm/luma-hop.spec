@@ -5,7 +5,7 @@
 
 Name:           luma-hop
 Version:        0.1.0
-Release:        1.luma.4.p4%{?dist}
+Release:        1.luma.5.p4%{?dist}
 Summary:        Remote access to a person's own Luma devices
 # luma-hop: Apache-2.0. Crates linked into the binary (Cargo.lock): mostly
 # MIT OR Apache-2.0; ring Apache-2.0 AND ISC; rustls-webpki ISC; untrusted ISC;
@@ -25,8 +25,8 @@ BuildRequires:  gcc
 BuildRequires:  systemd-rpm-macros
 # The RDP host, patched to listen on a unix socket (patches/gnome-remote-desktop 0001).
 Requires:       gnome-remote-desktop >= 50.2-2.luma.1
-# The viewer's RDP client (sdl-freerdp, Wayland native).
-Requires:       freerdp
+# The Hop window and its RDP client (libfreerdp3); `luma-hop view` and Hop1.Connect run it.
+Requires:       luma-hop-viewer
 Requires:       openssl
 Requires:       libsecret
 # Password checks, lockout, unlock and the admin-gated switch (docs/hop/security.md P-3).

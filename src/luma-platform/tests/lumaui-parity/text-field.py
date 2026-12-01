@@ -13,6 +13,27 @@ def _field(C, label, purpose=None, placeholder=None, hint=None, value=None):
     return field
 
 
+def _inline_c(C, error=None):
+    field = C.TextField.new("Password", "password")
+    field.set_size("inline")
+    field.set_label_visible(False)
+    field.set_glyph("lock")
+    field.set_go_key(None, "Unlock")
+    if error:
+        field.set_error(error)
+    return field
+
+
+def _inline_py(K, error=None):
+    field = K.TextField("Password", purpose="password", size="inline")
+    field.set_label_visible(False)
+    field.set_glyph("lock")
+    field.set_go_key("Unlock")
+    if error:
+        field.set_error(error)
+    return field
+
+
 def _hero(C, text, editable=True):
     field = C.HeroTitleField.new(text, None)
     field.set_editable_title(editable)
@@ -24,6 +45,9 @@ CASES = [
      lambda K, Gtk: K.TextField("Server address", placeholder="music.example.com", purpose="url")),
     ("field-hint", lambda C, Gtk: _field(C, "Username", None, hint="The password isn't kept.", value="nick"),
      lambda K, Gtk: K.TextField("Username", value="nick", hint="The password isn't kept.")),
+    ("field-inline", lambda C, Gtk: _inline_c(C), lambda K, Gtk: _inline_py(K)),
+    ("field-inline-error", lambda C, Gtk: _inline_c(C, "Wrong password. 2 tries left."),
+     lambda K, Gtk: _inline_py(K, "Wrong password. 2 tries left.")),
     ("hero", lambda C, Gtk: _hero(C, "Priya Raman"), lambda K, Gtk: K.HeroTitleField("Priya Raman")),
     ("hero-fixed", lambda C, Gtk: _hero(C, "Priya Raman", False),
      lambda K, Gtk: K.HeroTitleField("Priya Raman", editable=False)),

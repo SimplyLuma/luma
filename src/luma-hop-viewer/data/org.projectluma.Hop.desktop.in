@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Hop
+GenericName=Remote Access
+Comment=See and use your other devices from this one
+Exec=@libexecdir@/luma-hop-viewer
+Icon=org.projectluma.Hop
+Terminal=false
+Categories=Network;RemoteAccess;GTK;
+Keywords=Remote;Desktop;RDP;Device;Screen;Control;
+StartupNotify=true
+StartupWMClass=org.projectluma.Hop
+DBusActivatable=true
+NoDisplay=true
+X-Purism-FormFactor=Workstation;Mobile;

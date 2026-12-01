@@ -281,8 +281,10 @@ static void mode_toggled(GtkToggleButton *button, gpointer user_data) {
 
 static void width_changed(GtkWidget *widget, int width, gpointer data G_GNUC_UNUSED) {
   LumaModeSwitch *self = LUMA_MODE_SWITCH(widget);
+  /* A switch that fills its width gives each mode an equal share, so every mode keeps its words (v71 Hop's
+   * Touch | Pointer in the phone drawer); only a switch sized by its content folds them. */
   gboolean narrow = width > 0 && width <= LUMA_UI_STRUCTURE_MODES_NARROW_MAX_WIDTH &&
-                   !gtk_widget_has_css_class(widget, "labels-only");
+                   !gtk_widget_has_css_class(widget, "labels-only") && !self->fill;
   if (narrow != self->narrow) {
     self->narrow = narrow;
     luma_ui_set_css_class(widget, "narrow", narrow);
@@ -449,6 +451,7 @@ void luma_mode_switch_set_fill(LumaModeSwitch *self, gboolean fill) {
   gtk_widget_set_hexpand(GTK_WIDGET(self), fill && self->stop_width == 0);
   gtk_widget_set_hexpand(self->row, fill && self->stop_width == 0);
   gtk_widget_queue_resize(self->row);
+  width_changed(GTK_WIDGET(self), luma_ui_window_width(GTK_WIDGET(self)), NULL); /* fill keeps every label */
   schedule_place(self, FALSE);
 }
 

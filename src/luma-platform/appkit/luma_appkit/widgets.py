@@ -383,6 +383,8 @@ class Island(Gtk.Box):
         root = self.get_root()
         if isinstance(root, Gtk.Widget) and root.has_css_class("lumaui-phone-device"):
             return  # the phone screen has no desktop island rim, including below its status padding
+        if isinstance(root, Gtk.Widget) and root.has_css_class("lumaui-immersive"):
+            return  # immersive full screen: the island is the screen
         if isinstance(root, Gtk.Widget) and root.has_css_class("lumaui-tv") and \
                 self.get_parent() is not None and self.get_parent().has_css_class("lumaui-tv-frame"):
             return  # on a TV the page has no island rim
@@ -2106,6 +2108,31 @@ class AppWindow(Adw.ApplicationWindow):
         to the bezel); the page insets itself by `status_inset`. No effect on a computer."""
         (self.add_css_class if bleed else self.remove_css_class)("lumaui-bleed")
 
+    def set_immersive_fullscreen(self, enabled: bool = True) -> None:
+        """Full screen, the content is the whole screen (a remote desktop, a video): no title
+        row, no gutter, no window or island corner or shadow (API level 18). Followed live:
+        leaving full screen brings the frame back, and with it the close control. The app keeps
+        its own way out of full screen on screen or on Escape. Desktop only."""
+        enabled = bool(enabled)
+        if getattr(self, "_immersive_fullscreen", False) == enabled:
+            return
+        if enabled:
+            self._immersive_handler = self.connect("notify::fullscreened", lambda *_a: self._immersive_update())
+        else:
+            self.disconnect(self._immersive_handler)
+        self._immersive_fullscreen = enabled
+        self._immersive_update()
+
+    def get_immersive_fullscreen(self) -> bool:
+        return getattr(self, "_immersive_fullscreen", False)
+
+    def _immersive_update(self) -> None:
+        on = getattr(self, "_immersive_fullscreen", False) and self.is_fullscreen()
+        if on == self.has_css_class("lumaui-immersive"):
+            return
+        (self.add_css_class if on else self.remove_css_class)("lumaui-immersive")
+        self.title_bar.set_visible(self.get_decorated() and not on)
+
     def set_edge_to_edge(self, enabled: bool = True) -> None:
         """Paint through Tablet system areas; inset interactive UI explicitly.
 
@@ -2244,6 +2271,8 @@ class AppWindow(Adw.ApplicationWindow):
             decorated=self.get_decorated(),
         ):
             return
+        if self.has_css_class("lumaui-immersive"):
+            return  # full screen by choice: the app keeps its own way out (set_immersive_fullscreen)
         if self.title_bar.get_visible():
             return
         self.title_bar.set_visible(True)

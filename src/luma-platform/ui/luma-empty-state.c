@@ -18,6 +18,7 @@ void luma_empty_state_configure(AdwStatusPage *page, gboolean compact) {
   g_return_if_fail(ADW_IS_STATUS_PAGE(page));
   luma_init();
   gtk_widget_add_css_class(GTK_WIDGET(page), "luma-native-empty");
+  gtk_widget_remove_css_class(GTK_WIDGET(page), "inline");
   if (compact) gtk_widget_add_css_class(GTK_WIDGET(page), "compact");
   else gtk_widget_remove_css_class(GTK_WIDGET(page), "compact");
   AdwClamp *clamp = find_clamp(GTK_WIDGET(page));
@@ -25,4 +26,16 @@ void luma_empty_state_configure(AdwStatusPage *page, gboolean compact) {
   int width = compact ? LUMA_EMPTY_COMPACT_MAX_WIDTH : LUMA_EMPTY_MAX_WIDTH;
   adw_clamp_set_maximum_size(clamp, width);
   adw_clamp_set_tightening_threshold(clamp, width);
+}
+
+void luma_empty_state_configure_inline(AdwStatusPage *page) {
+  g_return_if_fail(ADW_IS_STATUS_PAGE(page));
+  luma_init();
+  gtk_widget_add_css_class(GTK_WIDGET(page), "luma-native-empty");
+  gtk_widget_remove_css_class(GTK_WIDGET(page), "compact");
+  gtk_widget_add_css_class(GTK_WIDGET(page), "inline");
+  AdwClamp *clamp = find_clamp(GTK_WIDGET(page));
+  g_return_if_fail(clamp != NULL);
+  adw_clamp_set_maximum_size(clamp, LUMA_EMPTY_INLINE_MAX_WIDTH);
+  adw_clamp_set_tightening_threshold(clamp, LUMA_EMPTY_INLINE_MAX_WIDTH);
 }

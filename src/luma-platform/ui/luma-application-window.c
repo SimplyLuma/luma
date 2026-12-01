@@ -38,18 +38,24 @@ struct _LumaApplicationWindow {
   GtkWidget *layer_host;
   GtkWidget *body;
   GtkWidget *identity;
+  GtkWidget *subject;
   GtkWidget *title_leading;
   GtkWidget *title_content;
   GtkWidget *title_trailing;
   gboolean title_centred;
   LumaSurfaceBackdrop *backdrop;
   GSimpleAction *status_ink;
+  gboolean immersive_fullscreen;
 };
 
 G_DEFINE_FINAL_TYPE(LumaApplicationWindow, luma_application_window,
                     ADW_TYPE_APPLICATION_WINDOW)
 
 static void add_identity(LumaApplicationWindow *self);
+static void repack_start_slots(LumaApplicationWindow *self);
+static void application_changed(GObject *object, GParamSpec *pspec G_GNUC_UNUSED, gpointer data G_GNUC_UNUSED) {
+  add_identity(LUMA_APPLICATION_WINDOW(object));
+}
 static gboolean tv_back(GtkEventControllerKey *controller, guint key, guint code, GdkModifierType state,
                         LumaApplicationWindow *self);
 
@@ -75,8 +81,11 @@ static void apply_window_context(GtkWindow *window, GtkWidget *titlebar,
   else
     gtk_widget_add_css_class(GTK_WIDGET(window), "lumaui-phone-device");
   gtk_window_set_decorated(window, decorated);
-  gtk_widget_set_visible(titlebar, decorated);
-  gtk_widget_set_can_target(titlebar, decorated);
+  /* set_immersive_fullscreen: while full screen the content is the whole screen, the title row comes back with the
+   * window */
+  const gboolean titled = decorated && !gtk_widget_has_css_class(GTK_WIDGET(window), "lumaui-immersive");
+  gtk_widget_set_visible(titlebar, titled);
+  gtk_widget_set_can_target(titlebar, titled);
   if (luma_context_get_touch_targets(context))
     gtk_widget_add_css_class(GTK_WIDGET(window), "luma-touch");
   else
@@ -139,7 +148,9 @@ static void luma_application_window_constructed(GObject *object) {
                                                 g_variant_new_string("auto"));
   g_simple_action_set_enabled(self->status_ink, FALSE);
   g_action_map_add_action(G_ACTION_MAP(self), G_ACTION(self->status_ink));
-  /* The application is set by now (it is a construct property). */
+  /* GtkWindow:application is not a construct property: g_object_new() sets it after constructed(), so the
+   * identity comes when the application does (a window made with one, or given one later). */
+  g_signal_connect(self, "notify::application", G_CALLBACK(application_changed), NULL);
   add_identity(self);
 }
 
@@ -154,6 +165,7 @@ static void luma_application_window_dispose(GObject *object) {
   self->body_pad = NULL;
   self->body = NULL;
   self->identity = NULL;
+  self->subject = NULL;
   self->title_leading = NULL;
   self->title_content = NULL;
   self->title_trailing = NULL;
@@ -524,7 +536,10 @@ static void add_identity(LumaApplicationWindow *self) {
   if (menu == NULL)
     menu = gtk_application_get_menubar(application);
   self->identity = identity_new(application, GTK_WINDOW(self), menu);
+  gtk_widget_set_visible(self->identity, self->subject == NULL); /* a subject already holds the corner */
   adw_header_bar_pack_start(ADW_HEADER_BAR(self->titlebar), self->identity);
+  if (self->subject != NULL)
+    repack_start_slots(self);
 }
 
 /* The identity libadwaita builds for a title row that had none when the application arrived (an app
@@ -532,7 +547,8 @@ static void add_identity(LumaApplicationWindow *self) {
  * Its images are brought to the kit's size when the window maps. */
 static void identity_icons_to_size(GtkWidget *node) {
   for (GtkWidget *child = gtk_widget_get_first_child(node); child != NULL; child = gtk_widget_get_next_sibling(child)) {
-    if (GTK_IS_IMAGE(child) && gtk_widget_has_css_class(node, "luma-identity-icon"))
+    if (GTK_IS_IMAGE(child) && gtk_widget_has_css_class(node, "luma-identity-icon") &&
+        !gtk_widget_has_css_class(node, "luma-subject-glyph")) /* a subject's glyph stays 14 */
       gtk_image_set_pixel_size(GTK_IMAGE(child), LUMA_UI_WINDOW_IDENTITY_ICON);
     identity_icons_to_size(child);
   }
@@ -561,6 +577,8 @@ static void luma_application_window_init(LumaApplicationWindow *self) {
   self->titlebar = adw_header_bar_new();
   gtk_widget_add_css_class(self->titlebar, "luma-titlebar");
   gtk_widget_set_name(self->titlebar, "lumaui-title-row");
+  /* The kit builds the identity (or a subject) itself: Luma's libadwaita must not add its automatic one. */
+  gtk_widget_add_css_class(self->titlebar, "luma-no-automatic-identity");
   adw_header_bar_set_show_title(ADW_HEADER_BAR(self->titlebar), FALSE);
   adw_header_bar_set_show_start_title_buttons(ADW_HEADER_BAR(self->titlebar), FALSE);
   adw_header_bar_set_show_end_title_buttons(ADW_HEADER_BAR(self->titlebar), FALSE);
@@ -620,6 +638,36 @@ void luma_application_window_set_phone_bleed(LumaApplicationWindow *self, gboole
 void luma_application_window_set_edge_to_edge(LumaApplicationWindow *self, gboolean enabled) {
   g_return_if_fail(LUMA_IS_APPLICATION_WINDOW(self));
   luma_ui_set_css_class(GTK_WIDGET(self), "lumaui-edge-to-edge", enabled);
+}
+
+static void immersive_update(LumaApplicationWindow *self) {
+  const gboolean on = self->immersive_fullscreen && gtk_window_is_fullscreen(GTK_WINDOW(self));
+  if (on == gtk_widget_has_css_class(GTK_WIDGET(self), "lumaui-immersive"))
+    return;
+  luma_ui_set_css_class(GTK_WIDGET(self), "lumaui-immersive", on);
+  apply_context(self);
+}
+
+static void immersive_fullscreened(GObject *object, GParamSpec *pspec G_GNUC_UNUSED, gpointer data G_GNUC_UNUSED) {
+  immersive_update(LUMA_APPLICATION_WINDOW(object));
+}
+
+void luma_application_window_set_immersive_fullscreen(LumaApplicationWindow *self, gboolean enabled) {
+  g_return_if_fail(LUMA_IS_APPLICATION_WINDOW(self));
+  enabled = !!enabled;
+  if (self->immersive_fullscreen == enabled)
+    return;
+  if (!self->immersive_fullscreen)
+    g_signal_connect(self, "notify::fullscreened", G_CALLBACK(immersive_fullscreened), NULL);
+  else
+    g_signal_handlers_disconnect_by_func(self, immersive_fullscreened, NULL);
+  self->immersive_fullscreen = enabled;
+  immersive_update(self);
+}
+
+gboolean luma_application_window_get_immersive_fullscreen(LumaApplicationWindow *self) {
+  g_return_val_if_fail(LUMA_IS_APPLICATION_WINDOW(self), FALSE);
+  return self->immersive_fullscreen;
 }
 
 void luma_application_window_set_status_bar_style(LumaApplicationWindow *self, const char *ink) {
@@ -763,6 +811,62 @@ void luma_application_window_set_identity(LumaApplicationWindow *self,
   } else {
     gtk_window_set_title(GTK_WINDOW(self), title != NULL ? title : "");
   }
+}
+
+static GtkWidget *subject_new(const char *icon_name, const char *name) {
+  /* The identity's parts (tile 22 r6, name, 9 apart), not a menu: the subject is what the window shows. */
+  GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 9);
+  gtk_widget_add_css_class(box, "luma-identity-button");
+  gtk_widget_add_css_class(box, "luma-identity-subject");
+  gtk_widget_set_name(box, "lumaui-subject");
+  gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
+  GtkWidget *tile = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_widget_add_css_class(tile, "luma-identity-icon");
+  gtk_widget_add_css_class(tile, "luma-subject-glyph");
+  gtk_widget_set_name(tile, "lumaui-subject-glyph");
+  gtk_widget_set_size_request(tile, 22, 22);
+  gtk_widget_set_valign(tile, GTK_ALIGN_CENTER);
+  /* A Lucide name (the kit's glyphs) or a full icon name; the glyph is 14 on the 22 tile. */
+  GtkWidget *glyph = luma_ui_icon_image(icon_name != NULL ? icon_name : "computer-symbolic", 14);
+  gtk_widget_set_hexpand(glyph, TRUE);
+  gtk_widget_set_halign(glyph, GTK_ALIGN_CENTER);
+  gtk_box_append(GTK_BOX(tile), glyph);
+  gtk_box_append(GTK_BOX(box), tile);
+  GtkWidget *label = gtk_label_new(name);
+  gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
+  gtk_label_set_max_width_chars(GTK_LABEL(label), 32);
+  gtk_widget_add_css_class(label, "luma-identity-label");
+  gtk_widget_set_name(label, "lumaui-subject-name");
+  gtk_box_append(GTK_BOX(box), label);
+  const char *app = g_get_application_name();
+  GtkWidget *meta = gtk_label_new(app != NULL ? app : "");
+  gtk_widget_add_css_class(meta, "luma-identity-meta");
+  gtk_widget_set_name(meta, "lumaui-subject-meta");
+  gtk_box_append(GTK_BOX(box), meta);
+  gtk_accessible_update_property(GTK_ACCESSIBLE(box), GTK_ACCESSIBLE_PROPERTY_LABEL, name, -1);
+  return box;
+}
+
+void luma_application_window_set_subject(LumaApplicationWindow *self,
+                                         const char *icon_name,
+                                         const char *name) {
+  g_return_if_fail(LUMA_IS_APPLICATION_WINDOW(self));
+  if (self->subject != NULL) {
+    adw_header_bar_remove(ADW_HEADER_BAR(self->titlebar), self->subject);
+    self->subject = NULL;
+  }
+  if (self->identity != NULL)
+    gtk_widget_set_visible(self->identity, name == NULL);
+  if (name == NULL) {
+    gtk_window_set_title(GTK_WINDOW(self), g_get_application_name());
+    return;
+  }
+  const char *app = g_get_application_name();
+  g_autofree char *title = g_strdup_printf("%s — %s", name, app != NULL ? app : "");
+  gtk_window_set_title(GTK_WINDOW(self), title);
+  self->subject = subject_new(icon_name, name);
+  adw_header_bar_pack_start(ADW_HEADER_BAR(self->titlebar), self->subject);
+  repack_start_slots(self);
 }
 
 void luma_application_window_set_menu_model(LumaApplicationWindow *self,

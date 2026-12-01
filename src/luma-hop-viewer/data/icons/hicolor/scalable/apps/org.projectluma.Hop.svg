@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1024 1024" width="1024" height="1024">
+<!-- Hop. Object traced from Lucide monitor-up (ISC, lucide-static 1.48.0): 24-unit grid at 25 px, centre (12,12) at (512,500), the 2-unit stroke kept as the body. -->
+<defs>
+<linearGradient id="hop-pl" x1="0.2" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#a68bff"/><stop offset="1" stop-color="#5b3ee8"/></linearGradient>
+<radialGradient id="hop-plh" cx="0.26" cy="0.12" r="0.8"><stop offset="0" stop-color="#fff" stop-opacity="0.2"/><stop offset="0.55" stop-color="#fff" stop-opacity="0.05"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<clipPath id="hop-clip"><rect x="82" y="82" width="860" height="860" rx="202"/></clipPath>
+<filter id="hop-amb" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="56"/></filter>
+<filter id="hop-sh" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="24"/></filter>
+<filter id="hop-hsoft" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="2.25"/></filter>
+<filter id="hop-glow" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="16"/></filter>
+<g id="hop-body">
+<path d="M312 250H712A75 75 0 0 1 787 325V575A75 75 0 0 1 712 650H312A75 75 0 0 1 237 575V325A75 75 0 0 1 312 250Z"/>
+<rect x="487" y="640" width="50" height="80"/>
+<rect x="387" y="700" width="250" height="50" rx="25"/>
+</g>
+<mask id="hop-hl" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+<use xlink:href="#hop-body" fill="#fff"/><use xlink:href="#hop-body" transform="translate(9 10.8)" fill="#000"/>
+</mask>
+<mask id="hop-lo" maskUnits="userSpaceOnUse" x="0" y="0" width="1024" height="1024">
+<use xlink:href="#hop-body" fill="#fff"/><use xlink:href="#hop-body" transform="translate(-9 -10.8)" fill="#000"/>
+</mask>
+<linearGradient id="hop-face" x1="0.1" y1="0.05" x2="0.9" y2="0.95"><stop offset="0" stop-color="#ffffff"/><stop offset="0.6" stop-color="#f6f3fd"/><stop offset="1" stop-color="#e4def3"/></linearGradient>
+<linearGradient id="hop-glass" x1="0.15" y1="0" x2="0.85" y2="1"><stop offset="0" stop-color="#34306a"/><stop offset="1" stop-color="#17143a"/></linearGradient>
+<linearGradient id="hop-sheen" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity="0.16"/><stop offset="0.5" stop-color="#fff" stop-opacity="0.03"/><stop offset="0.5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+</defs>
+<g id="dock-size" transform="translate(512 512) scale(1.12) translate(-512 -512)">
+<g id="plate">
+<rect x="82" y="82" width="860" height="860" rx="202" fill="url(#hop-pl)"/>
+<rect x="82" y="82" width="860" height="860" rx="202" fill="url(#hop-plh)"/>
+</g>
+<g id="ambient-shadow" clip-path="url(#hop-clip)">
+<ellipse cx="520" cy="740" rx="300" ry="130" fill="#24127a" opacity="0.18" filter="url(#hop-amb)"/>
+</g>
+<g opacity="0.4" filter="url(#hop-sh)"><use xlink:href="#hop-body" transform="translate(12 28)" fill="#24127a"/></g>
+<g id="object-main">
+<use xlink:href="#hop-body" transform="translate(0 13)" fill="#c9bfe6"/>
+<use xlink:href="#hop-body" fill="url(#hop-face)"/>
+<g filter="url(#hop-hsoft)">
+<rect x="0" y="0" width="1024" height="1024" fill="#7a6aa8" opacity="0.22" mask="url(#hop-lo)"/>
+<rect x="0" y="0" width="1024" height="1024" fill="#fff" opacity="1" mask="url(#hop-hl)"/>
+</g>
+<rect x="287" y="300" width="450" height="300" rx="25" fill="url(#hop-glass)"/>
+<rect x="287" y="300" width="450" height="300" rx="25" fill="url(#hop-sheen)"/>
+<g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="50">
+<path d="M437 450 512 375 587 450M512 525V375" stroke="#a68bff" opacity="0.75" filter="url(#hop-glow)"/>
+<path d="M437 450 512 375 587 450M512 525V375" stroke="#f1ecff"/>
+</g>
+</g>
+</g>
+</svg>

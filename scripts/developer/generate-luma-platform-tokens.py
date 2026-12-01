@@ -649,6 +649,7 @@ def render_frame_tokens() -> str:
 def render_empty_states() -> str:
     t = load_document()["empty_state"]
     c = t["compact"]
+    i = t["inline"]
     return f"""/* Generated from config/shared/design-tokens.json. */
 .luma-empty-state {{ padding: {t['padding']}px; }}
 .luma-empty-actions > flowboxchild {{ padding: 0; background: transparent; }}
@@ -670,6 +671,11 @@ statuspage.luma-native-empty .description {{ font-size: {t['description']}px; fo
 statuspage.luma-native-empty.compact .icon {{ -gtk-icon-size: {c['glyph']}px; padding: {(c['disc']-c['glyph'])//2}px; }}
 statuspage.luma-native-empty.compact .title {{ font-size: {c['title']}px; }}
 statuspage.luma-native-empty.compact .description {{ font-size: {c['description']}px; }}
+statuspage.luma-native-empty.inline > scrolledwindow > viewport > box {{ padding: {i['padding_y']}px {i['padding_x']}px; border-spacing: {i['gap']}px; }}
+statuspage.luma-native-empty.inline > scrolledwindow > viewport > box > clamp > box {{ border-spacing: {i['gap']}px; }}
+statuspage.luma-native-empty.inline .icon {{ -gtk-icon-size: {i['glyph']}px; padding: 0; margin: 0 0 {i['glyph_gap']}px; background: none; color: @luma_faint; }}
+statuspage.luma-native-empty.inline .title {{ font-size: {i['title']}px; font-weight: {i['title_weight']}; }}
+statuspage.luma-native-empty.inline .description {{ font-size: {i['description']}px; font-weight: {i['description_weight']}; color: @luma_muted; }}
 """
 
 
@@ -1026,7 +1032,8 @@ def main() -> int:
     t = load_document()["empty_state"]
     expected_empty_header = ("/* Generated from config/shared/design-tokens.json. */\n#pragma once\n"
         f"#define LUMA_EMPTY_MAX_WIDTH {t['max_width']}\n"
-        f"#define LUMA_EMPTY_COMPACT_MAX_WIDTH {t['compact']['max_width']}\n")
+        f"#define LUMA_EMPTY_COMPACT_MAX_WIDTH {t['compact']['max_width']}\n"
+        f"#define LUMA_EMPTY_INLINE_MAX_WIDTH {t['inline']['max_width']}\n")
     frame_js = ROOT / 'src/luma-shell-presentation/frameTokens.js'
     expected_frame_js = ('// SPDX-License-Identifier: Apache-2.0\n'
         '// Generated from shared tablet_frame tokens; do not edit.\n'

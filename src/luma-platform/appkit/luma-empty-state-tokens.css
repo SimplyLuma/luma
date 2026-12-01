@@ -19,3 +19,8 @@ statuspage.luma-native-empty .description { font-size: 13px; font-weight: 500; c
 statuspage.luma-native-empty.compact .icon { -gtk-icon-size: 24px; padding: 12px; }
 statuspage.luma-native-empty.compact .title { font-size: 15px; }
 statuspage.luma-native-empty.compact .description { font-size: 11px; }
+statuspage.luma-native-empty.inline > scrolledwindow > viewport > box { padding: 28px 20px; border-spacing: 6px; }
+statuspage.luma-native-empty.inline > scrolledwindow > viewport > box > clamp > box { border-spacing: 6px; }
+statuspage.luma-native-empty.inline .icon { -gtk-icon-size: 28px; padding: 0; margin: 0 0 4px; background: none; color: @luma_faint; }
+statuspage.luma-native-empty.inline .title { font-size: 14px; font-weight: 600; }
+statuspage.luma-native-empty.inline .description { font-size: 12.5px; font-weight: 400; color: @luma_muted; }
