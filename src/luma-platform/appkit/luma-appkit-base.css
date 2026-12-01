@@ -958,6 +958,22 @@ button.lumaui-menu-item:focus-visible { outline: 2px solid @luma_focus_ring; out
 button.lumaui-menu-item image { -gtk-icon-size: 16px; color: @luma_bar_ink_secondary; }   /* on float material */
 button.lumaui-menu-item image.lumaui-app-icon { -gtk-icon-size: var(--lumaui-open-in-menu-icon); }
 label.lumaui-menu-note { font-size: 11px; letter-spacing: 0.11px; color: @luma_muted; }
+/* A menu grown in an app's own drawer (luma_floating_menu_grow; Hop's phone .hp-grow): under a hairline, the
+ * choices two to a line (2 apart, 6 between), lumakit .mi at touch size: 44 tall, 14 round, 14 words, the chosen one
+ * filled at 600 with its check (15, accent) at the end. */
+grid.lumaui-menu-grow { margin-top: 8px; padding-top: 8px; border-top: 1px solid @luma_line; border-spacing: 6px 2px; }
+button.lumaui-menu-grow-row {
+  min-height: 34px; padding: 5px 10px; margin: 0; border: none; border-radius: 14px;
+  background: none; box-shadow: none; color: @luma_ink; font-size: 14px; font-weight: 400; outline: 0 solid transparent;
+}
+button.lumaui-menu-grow-row:hover { background: @luma_hover; }
+button.lumaui-menu-grow-row.on { background: @luma_control_fill; font-weight: 600; }
+button.lumaui-menu-grow-row:focus-visible { outline: 2px solid @luma_focus_ring; outline-offset: -2px; }
+button.lumaui-menu-grow-row image { -gtk-icon-size: 16px; color: @luma_bar_ink_secondary; }
+button.lumaui-menu-grow-row image.lumaui-menu-check { -gtk-icon-size: 15px; color: @luma_accent_ink; }
+button.lumaui-menu-grow-row label.lumaui-menu-description { font-size: 11px; font-weight: 400; color: @luma_bar_muted; }
+label.lumaui-menu-grow-heading { padding: 0 10px; font-size: 12px; font-weight: 650; color: @luma_bar_muted; }
+box.lumaui-menu-grow-rule { min-height: 1px; margin: 4px 10px; background: @luma_line; }
 /* A leaf row's shortcut as keycaps, and the chevron of a row that opens a submenu (open while it shows). */
 box.lumaui-menu-shortcut { border-spacing: 2px; }
 label.lumaui-menu-keycap {

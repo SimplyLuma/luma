@@ -52,6 +52,7 @@ typedef struct {
   char *icon;
   GIcon *gicon;
   char *note;
+  char *description; /* a rich item's second line (lumakit .mi > span > small), or NULL */
   char *action;
   gboolean selected;
   char *shortcut;  /* a leaf's keys ("Ctrl+D"), or NULL */

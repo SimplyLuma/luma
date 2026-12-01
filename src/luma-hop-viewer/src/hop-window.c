@@ -235,11 +235,26 @@ static void on_view_motion(GtkEventControllerMotion *c, double x, double y, gpoi
 
 static void build_display_menu(HopWin *w);
 
+static GtkWidget *find_named(GtkWidget *root, const char *name) {
+  if (g_strcmp0(gtk_widget_get_name(root), name) == 0) return root;
+  for (GtkWidget *c = gtk_widget_get_first_child(root); c; c = gtk_widget_get_next_sibling(c)) {
+    GtkWidget *found = find_named(c, name);
+    if (found) return found;
+  }
+  return NULL;
+}
+
+/* a menu drops from its button (the bar's, or the phone drawer's row); its button again folds it */
 static void open_menu(HopWin *w, GtkWidget *menu, const char *button) {
-  GtkWidget *anchor = NULL;
-  for (GtkWidget *c = gtk_widget_get_first_child(w->bar); c && !anchor; c = gtk_widget_get_next_sibling(c))
-    if (g_strcmp0(gtk_widget_get_name(c), button) == 0) anchor = c;
-  luma_floating_menu_popup(LUMA_FLOATING_MENU(menu), anchor != NULL ? anchor : w->bar);
+  LumaFloatingMenu *m = LUMA_FLOATING_MENU(menu);
+  if (luma_floating_menu_get_is_open(m)) {
+    luma_floating_menu_close(m);
+    return;
+  }
+  GtkWidget *anchor = find_named(w->phone ? w->drawer : w->bar, button);
+  /* phone: the drawer grows in place with the choices, two to a line (mockup .hp-grow), not the shared drawer */
+  luma_floating_menu_set_grow_host(m, w->phone ? w->drawer : NULL, 2);
+  luma_floating_menu_popup(m, anchor != NULL ? anchor : w->bar);
 }
 
 static void on_keys_menu(GSimpleAction *a, GVariant *p, gpointer data) {
@@ -693,7 +708,7 @@ static void build_display_menu(HopWin *w) {
   gtk_widget_add_css_class(w->display_menu, "hop-menu");
   LumaFloatingMenu *dm = LUMA_FLOATING_MENU(w->display_menu);
   luma_floating_menu_set_align(dm, LUMA_FLOAT_ALIGN_START); /* drops from its button, left edges lined up */
-  luma_floating_menu_add_heading(dm, "Show");
+  if (!w->phone) luma_floating_menu_add_heading(dm, "Show"); /* the phone's grown drawer has no heading (.hp-grow) */
   guint n = w->fixture ? w->screens->len
                        : (w->remote ? luma_hop_remote_view_get_n_monitors(LUMA_HOP_REMOTE_VIEW(w->remote)) : 0);
   for (guint i = 0; i < n; i++) {
@@ -1195,6 +1210,9 @@ static gboolean open_fixture_menus(gpointer data) {
   if (menu && !w->phone && gtk_widget_get_visible(w->bar_revealer) &&
       (!gtk_revealer_get_child_revealed(GTK_REVEALER(w->bar_revealer)) || gtk_widget_get_width(w->bar) <= 0) &&
       w->fixture_waits++ < 50)
+    return G_SOURCE_CONTINUE;
+  /* phone: the drawer grows only once it is showing */
+  if (menu && w->phone && !gtk_widget_get_mapped(w->drawer) && w->fixture_waits++ < 50)
     return G_SOURCE_CONTINUE;
   w->fixture_menus_id = 0;
   if (w->tv) {

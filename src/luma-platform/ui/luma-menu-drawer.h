@@ -172,6 +172,31 @@ void luma_floating_menu_add_shortcut_item(LumaFloatingMenu *self, const char *la
  */
 void luma_floating_menu_add_submenu(LumaFloatingMenu *self, const char *label, const char *icon,
                                     LumaFloatingMenu *submenu);
+/**
+ * luma_floating_menu_grow:
+ * @self: a menu without submenus
+ * @anchor: the control it grows from (its actions are activated there; it shows the menu open)
+ * @host: a vertical #GtkBox: the app's own drawer or panel the control sits in
+ * @columns: choices to a line, 1 or more
+ *
+ * The bar grows in place (the action bar is the action centre): the menu's rows go at @host's end under a
+ * hairline, @columns to a line, at touch size (Hop's phone drawer, .hp-grow). Headings, separators and switches
+ * take a whole line. A row's action folds the rows and then runs; Esc, luma_floating_menu_close() or another menu
+ * growing in the same host folds them too.
+ *
+ * Returns: (transfer none): the grown rows, valid until they fold
+ */
+GtkWidget *luma_floating_menu_grow(LumaFloatingMenu *self, GtkWidget *anchor, GtkWidget *host, int columns);
+/**
+ * luma_floating_menu_set_grow_host:
+ * @self: a menu without submenus
+ * @host: (nullable): the vertical #GtkBox its control sits in on a phone; %NULL: the shared drawer
+ * @columns: choices to a line, 1 or more
+ *
+ * On a phone, luma_floating_menu_popup() grows @host (luma_floating_menu_grow()) while @host is showing, in place
+ * of the shared #LumaMenuDrawer that would cover it. Away from a phone the menu floats as ever.
+ */
+void luma_floating_menu_set_grow_host(LumaFloatingMenu *self, GtkWidget *host, int columns);
 void luma_floating_menu_close(LumaFloatingMenu *self);
 gboolean luma_floating_menu_get_is_open(LumaFloatingMenu *self);
 

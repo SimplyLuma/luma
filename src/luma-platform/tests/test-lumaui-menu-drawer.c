@@ -688,12 +688,158 @@ static void test_submenu_phone(void) {
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+
+/* The words of a grown row: the first label under its button. */
+static GtkWidget *grown_labelled(GtkWidget *root, const char *text) {
+  if (GTK_IS_LABEL(root) && g_strcmp0(gtk_label_get_label(GTK_LABEL(root)), text) == 0) {
+    GtkWidget *button = gtk_widget_get_ancestor(root, GTK_TYPE_BUTTON);
+    return button != NULL ? button : root;
+  }
+  for (GtkWidget *child = gtk_widget_get_first_child(root); child; child = gtk_widget_get_next_sibling(child)) {
+    GtkWidget *found = grown_labelled(child, text);
+    if (found)
+      return found;
+  }
+  return NULL;
+}
+
+static GtkWidget *displays_menu(void) {
+  GtkWidget *menu = luma_floating_menu_new("Display");
+  LumaFloatingMenu *m = LUMA_FLOATING_MENU(menu);
+  luma_floating_menu_add_heading(m, "Show");
+  luma_floating_menu_add_rich_item(m, "Built-in display", "monitor", NULL, NULL, "2880 × 1920", "anchor.sort::one", TRUE);
+  luma_floating_menu_add_rich_item(m, "External display", "monitor", NULL, NULL, "1920 × 1080", "anchor.sort::two", FALSE);
+  luma_floating_menu_add_item(m, "Third", NULL, NULL, NULL, "anchor.sort::three", FALSE);
+  luma_floating_menu_add_separator(m);
+  luma_floating_menu_add_item(m, "Arrange…", NULL, NULL, NULL, "anchor.sort::arrange", FALSE);
+  luma_floating_menu_set_check_chosen(m, TRUE);
+  return menu;
+}
+
+/* Hop's phone drawer (.hp-grow): the menu grows the app's own drawer in place, two choices to a line under a
+ * hairline at touch size; a choice folds it, then runs; Esc folds it; one menu grows a drawer at a time. */
+static void test_grow(void) {
+  GtkWidget *host = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  gtk_widget_set_size_request(host, 368, -1);
+  gtk_widget_set_halign(host, GTK_ALIGN_START);
+  gtk_widget_set_valign(host, GTK_ALIGN_END);
+  GtkWidget *anchor = g_object_new(anchor_button_get_type(), "label", "Display", NULL);
+  gtk_box_append(GTK_BOX(host), anchor);
+  GtkWidget *window = window_with(host, 860);
+  GtkWidget *menu = g_object_ref_sink(displays_menu());
+  GtkWidget *grid = luma_floating_menu_grow(LUMA_FLOATING_MENU(menu), anchor, host, 2);
+  g_assert_true(GTK_IS_GRID(grid));
+  g_assert_true(gtk_widget_get_parent(grid) == host);
+  g_assert_true(gtk_widget_get_prev_sibling(grid) == anchor);
+  g_assert_true(luma_floating_menu_get_is_open(LUMA_FLOATING_MENU(menu)));
+  g_assert_true(gtk_widget_has_css_class(anchor, "open"));
+  g_assert_true(gtk_widget_has_css_class(grid, "lumaui-menu-grow"));
+  /* the heading and the rule take a whole line; the choices go two to a line */
+  int c, r, w, h;
+  GtkWidget *one = grown_labelled(grid, "Built-in display"), *two = grown_labelled(grid, "External display");
+  GtkWidget *three = grown_labelled(grid, "Third"), *arrange = grown_labelled(grid, "Arrange…");
+  gtk_grid_query_child(GTK_GRID(grid), grown_labelled(grid, "Show"), &c, &r, &w, &h);
+  g_assert_cmpint(c, ==, 0); g_assert_cmpint(r, ==, 0); g_assert_cmpint(w, ==, 2);
+  gtk_grid_query_child(GTK_GRID(grid), one, &c, &r, &w, &h);
+  g_assert_cmpint(c, ==, 0); g_assert_cmpint(r, ==, 1); g_assert_cmpint(w, ==, 1);
+  gtk_grid_query_child(GTK_GRID(grid), two, &c, &r, &w, &h);
+  g_assert_cmpint(c, ==, 1); g_assert_cmpint(r, ==, 1);
+  gtk_grid_query_child(GTK_GRID(grid), three, &c, &r, &w, &h);
+  g_assert_cmpint(c, ==, 0); g_assert_cmpint(r, ==, 2);
+  gtk_grid_query_child(GTK_GRID(grid), find_class(grid, "lumaui-menu-grow-rule"), &c, &r, &w, &h);
+  g_assert_cmpint(r, ==, 3); g_assert_cmpint(w, ==, 2);
+  gtk_grid_query_child(GTK_GRID(grid), arrange, &c, &r, &w, &h);
+  g_assert_cmpint(c, ==, 0); g_assert_cmpint(r, ==, 4);
+  /* the chosen one: filled, its second line, its check */
+  g_assert_true(gtk_widget_has_css_class(one, "on"));
+  g_assert_nonnull(find_class(one, "lumaui-menu-check"));
+  g_assert_null(find_class(two, "lumaui-menu-check"));
+  g_assert_nonnull(grown_labelled(one, "2880 × 1920"));
+  spin();
+  /* touch size: 44 at least (two lines grow it), equal shares 6 apart, 2 between lines, 8 + 1 + 8 above */
+  graphene_rect_t a, b, d, g;
+  bounds_in(one, host, &a);
+  bounds_in(two, host, &b);
+  bounds_in(three, host, &d);
+  bounds_in(grid, host, &g);
+  /* (bounds are the border box: GTK's own height is the content box) */
+  g_assert_cmpfloat(d.size.height, ==, 44);
+  g_assert_cmpfloat(a.size.height, >, d.size.height);
+  g_assert_cmpfloat_with_epsilon(a.size.width, b.size.width, 0.5);
+  g_assert_cmpfloat_with_epsilon(b.origin.x - (a.origin.x + a.size.width), 6, 0.5);
+  g_assert_cmpfloat_with_epsilon(d.origin.y - (a.origin.y + a.size.height), 2, 0.5);
+  g_assert_cmpfloat_with_epsilon(a.size.width * 2 + 6, 368, 0.5);
+  /* a choice folds the rows, then runs where the menu was asked */
+  g_clear_pointer(&last_sort, g_free);
+  g_signal_emit_by_name(two, "clicked");
+  g_assert_false(luma_floating_menu_get_is_open(LUMA_FLOATING_MENU(menu)));
+  g_assert_null(gtk_widget_get_next_sibling(anchor));
+  g_assert_false(gtk_widget_has_css_class(anchor, "open"));
+  g_assert_cmpstr(last_sort, ==, "two");
+  /* Esc folds it */
+  grid = luma_floating_menu_grow(LUMA_FLOATING_MENU(menu), anchor, host, 2);
+  g_autoptr(GListModel) controllers = gtk_widget_observe_controllers(grid);
+  gboolean handled = FALSE;
+  for (guint i = 0; i < g_list_model_get_n_items(controllers); i++) {
+    g_autoptr(GObject) controller = g_list_model_get_item(controllers, i);
+    if (GTK_IS_EVENT_CONTROLLER_KEY(controller))
+      g_signal_emit_by_name(controller, "key-pressed", GDK_KEY_Escape, 0, 0, &handled);
+  }
+  g_assert_true(handled);
+  g_assert_false(luma_floating_menu_get_is_open(LUMA_FLOATING_MENU(menu)));
+  /* one menu grows a drawer at a time */
+  GtkWidget *keys = luma_floating_menu_new("Special keys");
+  luma_floating_menu_add_item(LUMA_FLOATING_MENU(keys), "Super", NULL, NULL, NULL, "anchor.sort::super", FALSE);
+  g_object_add_weak_pointer(G_OBJECT(keys), (gpointer *)&keys);
+  luma_floating_menu_grow(LUMA_FLOATING_MENU(menu), anchor, host, 2);
+  luma_floating_menu_grow(LUMA_FLOATING_MENU(keys), anchor, host, 2); /* not kept: open, it keeps itself */
+  g_assert_false(luma_floating_menu_get_is_open(LUMA_FLOATING_MENU(menu)));
+  g_assert_true(luma_floating_menu_get_is_open(LUMA_FLOATING_MENU(keys)));
+  g_assert_nonnull(grown_labelled(host, "Super"));
+  g_assert_null(grown_labelled(host, "Built-in display"));
+  luma_floating_menu_close(LUMA_FLOATING_MENU(keys));
+  g_assert_null(keys); /* folded, it goes */
+  g_object_unref(menu);
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
+/* With a grow host, a phone's popup grows the host instead of the shared drawer; away from a phone it floats. */
+static void test_grow_host(void) {
+  GtkWidget *host = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  GtkWidget *anchor = g_object_new(anchor_button_get_type(), "label", "Display", NULL);
+  gtk_box_append(GTK_BOX(host), anchor);
+  GtkWidget *window = window_with(host, 400);
+  if (gtk_widget_get_width(window) > 639) {
+    g_test_skip("the display did not give a phone-width window");
+    gtk_window_destroy(GTK_WINDOW(window));
+    return;
+  }
+  GtkWidget *menu = g_object_ref_sink(displays_menu());
+  luma_floating_menu_set_grow_host(LUMA_FLOATING_MENU(menu), host, 2);
+  luma_floating_menu_popup(LUMA_FLOATING_MENU(menu), anchor);
+  g_assert_true(luma_floating_menu_get_is_open(LUMA_FLOATING_MENU(menu)));
+  g_assert_nonnull(find_class(host, "lumaui-menu-grow"));
+  g_assert_null(luma_layer_host_get_modal(luma_layer_host_window_host(anchor)));
+  luma_floating_menu_close(LUMA_FLOATING_MENU(menu));
+  g_assert_null(find_class(host, "lumaui-menu-grow"));
+  /* no host: the shared drawer */
+  luma_floating_menu_set_grow_host(LUMA_FLOATING_MENU(menu), NULL, 2);
+  luma_floating_menu_popup(LUMA_FLOATING_MENU(menu), anchor);
+  g_assert_null(find_class(host, "lumaui-menu-grow"));
+  g_assert_true(LUMA_IS_MENU_DRAWER(luma_modal_handle_get_card(luma_layer_host_get_modal(luma_layer_host_window_host(anchor)))));
+  luma_floating_menu_close(LUMA_FLOATING_MENU(menu));
+  g_object_unref(menu);
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 int main(int argc, char **argv) {
   g_test_init(&argc, &argv, NULL);
   if (!gtk_init_check())
     return 77;
   luma_ui_install();
   g_test_add_func("/lumaui/menu-drawer/grown-menu", test_grown_menu);
+  g_test_add_func("/lumaui/menu-drawer/grow", test_grow);
+  g_test_add_func("/lumaui/menu-drawer/grow-host", test_grow_host);
   g_test_add_func("/lumaui/menu-drawer/model", test_model);
   g_test_add_func("/lumaui/menu-drawer/floating", test_floating);
   g_test_add_func("/lumaui/menu-drawer/floating-phone", test_floating_phone);

@@ -143,6 +143,60 @@ static void test_state(gconstpointer data) {
   settle(50);
 }
 
+static GtkWidget *find_class(GtkWidget *root, const char *css) {
+  if (gtk_widget_has_css_class(root, css)) return root;
+  for (GtkWidget *c = gtk_widget_get_first_child(root); c; c = gtk_widget_get_next_sibling(c)) {
+    GtkWidget *found = find_class(c, css);
+    if (found) return found;
+  }
+  return NULL;
+}
+
+static GtkWidget *find_label(GtkWidget *root, const char *text) {
+  if (GTK_IS_LABEL(root) && g_strcmp0(gtk_label_get_label(GTK_LABEL(root)), text) == 0) return root;
+  for (GtkWidget *c = gtk_widget_get_first_child(root); c; c = gtk_widget_get_next_sibling(c)) {
+    GtkWidget *found = find_label(c, text);
+    if (found) return found;
+  }
+  return NULL;
+}
+
+/* phone (mockup drawer): Special keys and Display grow the drawer in place, two to a line under a hairline; the
+ * drawer's header, input switch and keys stay in view; the button again folds it */
+static void test_phone_grow(gconstpointer data) {
+  const char *state = data;
+  g_autoptr(GError) error = NULL;
+  GtkWindow *win = hop_window_new_fixture(app, fixture, state, &error);
+  g_assert_no_error(error);
+  settle(600);
+  GtkWidget *drawer = find(GTK_WIDGET(win), "hop-drawer");
+  g_assert_true(gtk_widget_get_mapped(drawer));
+  GtkWidget *grow = find_class(drawer, "lumaui-menu-grow");
+  g_assert_nonnull(grow);
+  g_assert_true(gtk_widget_get_parent(grow) == drawer);
+  gboolean keys = g_str_equal(state, "keys");
+  GtkWidget *button = find(drawer, keys ? "hop-special-keys" : "hop-display");
+  g_assert_true(gtk_widget_has_css_class(button, "open"));
+  if (keys) {
+    g_assert_nonnull(find_label(grow, "Ctrl Alt Delete"));
+    g_assert_nonnull(find_label(grow, "Ctrl Alt F2"));
+  } else {
+    g_assert_nonnull(find_label(grow, "2880 × 1920"));
+    g_assert_nonnull(find_class(grow, "lumaui-menu-check"));
+    g_assert_null(find_label(grow, "Show"));
+  }
+  /* the header and the input switch are still there to see */
+  g_assert_true(gtk_widget_get_mapped(find(drawer, "hop-input-mode")));
+  g_assert_true(gtk_widget_get_mapped(find_class(drawer, "hop-dh")));
+  gtk_widget_activate_action(button, keys ? "win.keys-menu" : "win.display-menu", NULL);
+  settle(100);
+  g_assert_null(find_class(drawer, "lumaui-menu-grow"));
+  g_assert_false(gtk_widget_has_css_class(button, "open"));
+  snapshot(win, state);
+  gtk_window_destroy(win);
+  settle(50);
+}
+
 int main(int argc, char **argv) {
   g_test_init(&argc, &argv, NULL);
   g_set_application_name("Hop");
@@ -157,6 +211,11 @@ int main(int argc, char **argv) {
   gtk_css_provider_load_from_resource(css, "/org/projectluma/Hop/hop-viewer.css");
   gtk_style_context_add_provider_for_display(gdk_display_get_default(), GTK_STYLE_PROVIDER(css),
                                              GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
+  if (g_strcmp0(g_getenv("LUMA_DEVICE_CLASS"), "handheld") == 0) {
+    g_test_add_data_func("/hop/window/phone/keys", "keys", test_phone_grow);
+    g_test_add_data_func("/hop/window/phone/monitors", "monitors", test_phone_grow);
+    return g_test_run();
+  }
   for (gsize i = 0; i < G_N_ELEMENTS(CASES); i++) {
     g_autofree char *path = g_strdup_printf("/hop/window/%s", CASES[i].state);
     g_test_add_data_func(path, &CASES[i], test_state);

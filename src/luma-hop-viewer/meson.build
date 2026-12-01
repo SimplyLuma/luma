@@ -33,10 +33,16 @@ viewer_deps = [hop_session_dep, luma_hop_remote_view_dep,
   dependency('luma-ui-1'),
   dependency('json-glib-1.0'),
   meson.get_compiler('c').find_library('m', required: false)]
-test('hop-window', executable('test-window', 'tests/test-window.c', 'src/hop-window.c', hop_resources,
-    dependencies: viewer_deps),
+test_window = executable('test-window', 'tests/test-window.c', 'src/hop-window.c', hop_resources,
+  dependencies: viewer_deps)
+test('hop-window', test_window,
   env: {'LUMA_HOP_VIEWER_FIXTURE': meson.current_source_dir() / 'tests/fixtures/hop-viewer.json',
         'LUMA_PRESENTATION_MODE': 'windowed', 'GSK_RENDERER': 'cairo'},
+  suite: 'viewer', timeout: 120)
+# phone: the drawer grows with Special keys and Display (mockup .hp-grow)
+test('hop-window-phone', test_window,
+  env: {'LUMA_HOP_VIEWER_FIXTURE': meson.current_source_dir() / 'tests/fixtures/hop-viewer.json',
+        'LUMA_DEVICE_CLASS': 'handheld', 'GSK_RENDERER': 'cairo'},
   suite: 'viewer', timeout: 120)
 test('hop-tv', executable('test-tv', 'tests/test-tv.c', 'src/hop-window.c', hop_resources,
     dependencies: viewer_deps),

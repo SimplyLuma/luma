@@ -2,6 +2,9 @@
 /* Live test against a real RDP host (run by run-grd.sh): certificate pinning, frames over TCP and a unix socket,
  * display control, keys, pointer, buttons, scroll, clipboard both ways, stall detection, local disconnect.
  * Prints one "measure:" line per number. */
+#include <math.h>
+#include <string.h>
+#include <stdlib.h>
 #include "luma-hop-remote-view.h"
 #include "luma-hop-remote-view-private.h"
 
@@ -158,6 +161,52 @@ send_text_keys (void)
   lhrv_view_key (view, 50, FALSE);
 }
 
+/* an n x n block of @t at (x, y) as RGBA bytes; FALSE when it does not fit */
+static gboolean
+texture_block (GdkTexture *t, int x, int y, int n, guint8 *out)
+{
+  if (t == NULL || x < 0 || y < 0 || x + n > gdk_texture_get_width (t) || y + n > gdk_texture_get_height (t))
+    return FALSE;
+  GdkTextureDownloader *d = gdk_texture_downloader_new (t);
+  gdk_texture_downloader_set_format (d, GDK_MEMORY_R8G8B8A8);
+  gsize stride;
+  GBytes *bytes = gdk_texture_downloader_download_bytes (d, &stride);
+  const guint8 *p = g_bytes_get_data (bytes, NULL);
+  for (int r = 0; r < n; r++)
+    memcpy (out + (gsize) r * n * 4, p + (gsize) (y + r) * stride + (gsize) x * 4, (gsize) n * 4);
+  g_bytes_unref (bytes);
+  gdk_texture_downloader_free (d);
+  return TRUE;
+}
+
+/* mean absolute RGB difference of two blocks, 0..255 */
+static double
+block_diff (const guint8 *a, const guint8 *b, int n)
+{
+  double sum = 0;
+  for (int i = 0; i < n * n * 4; i++)
+    if (i % 4 != 3)
+      sum += abs ((int) a[i] - (int) b[i]);
+  return sum / (n * n * 3);
+}
+
+/* what the view draws now, as a texture at logical size */
+static GdkTexture *
+render_view (void)
+{
+  int w = gtk_widget_get_width (GTK_WIDGET (view)), h = gtk_widget_get_height (GTK_WIDGET (view));
+  GdkPaintable *paintable = gtk_widget_paintable_new (GTK_WIDGET (view));
+  GtkSnapshot *snap = gtk_snapshot_new ();
+  gdk_paintable_snapshot (paintable, snap, w, h);
+  GskRenderNode *node = gtk_snapshot_free_to_node (snap);
+  GdkTexture *shot = node ? gsk_renderer_render_texture (gtk_native_get_renderer (GTK_NATIVE (win)), node,
+                                                         &GRAPHENE_RECT_INIT (0, 0, w, h))
+                          : NULL;
+  g_clear_pointer (&node, gsk_render_node_unref);
+  g_object_unref (paintable);
+  return shot;
+}
+
 static void
 session_checks (const char *label, gboolean full)
 {
@@ -246,6 +295,54 @@ session_checks (const char *label, gboolean full)
   CHECK (landed, "%s: pointer lands on remote pixel %s (host saw %s)", label, want, got_ptr);
   g_free (got_ptr);
   g_free (want);
+
+  /* 1:1 (actual size) scrolls: the picture pans with the adjustments and input follows it. Mirror only: in extend
+   * the desktop follows the view, so there is nothing to scroll. */
+  if (!headless)
+    {
+      GtkAdjustment *hadj = gtk_scrollable_get_hadjustment (GTK_SCROLLABLE (view));
+      GtkAdjustment *vadj = gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (view));
+      luma_hop_remote_view_set_fit (view, LUMA_HOP_FIT_ACTUAL);
+      spin (300);
+      double hroom = gtk_adjustment_get_upper (hadj) - gtk_adjustment_get_page_size (hadj);
+      double vroom = gtk_adjustment_get_upper (vadj) - gtk_adjustment_get_page_size (vadj);
+      CHECK (hroom > 0 && vroom > 0, "%s: actual size scrolls (room %.0f x %.0f)", label, hroom, vroom);
+      double s1 = gdk_surface_get_scale (gtk_native_get_surface (GTK_NATIVE (win)));
+      int sx = (int) floor (hroom * 0.5), sy = (int) floor (vroom * 0.5);
+      gtk_adjustment_set_value (hadj, sx);
+      gtk_adjustment_set_value (vadj, sy);
+      spin (300);
+      int ax, ay;
+      lhrv_view_to_remote (view, 10.5, 10.5, &ax, &ay);
+      int ex = (int) floor ((sx + 10.5) * s1), ey = (int) floor ((sy + 10.5) * s1);
+      CHECK (ax == ex && ay == ey, "%s: actual size scrolled to %d,%d maps (10.5,10.5) to %d,%d (want %d,%d)", label,
+             sx, sy, ax, ay, ex, ey);
+      if (s1 == 1)
+        {
+          /* drawn: the view's top-left block is the frame's block at the scroll, not at the origin */
+          enum { N = 48 };
+          guint8 drawn[N * N * 4], there[N * N * 4], origin[N * N * 4];
+          GdkTexture *shot = render_view ();
+          GdkTexture *frame = lhrv_view_get_texture (view);
+          gboolean got = texture_block (shot, 0, 0, N, drawn) && texture_block (frame, sx, sy, N, there) &&
+                         texture_block (frame, 0, 0, N, origin);
+          CHECK (got, "%s: actual size: blocks read", label);
+          if (got)
+            {
+              double d_there = block_diff (drawn, there, N), d_origin = block_diff (drawn, origin, N);
+              g_print ("measure: %s actual_scroll=%d,%d diff_at_scroll=%.2f diff_at_origin=%.2f\n", label, sx, sy,
+                       d_there, d_origin);
+              CHECK (d_there < 1.0, "%s: actual size draws the scrolled place (diff %.2f)", label, d_there);
+              if (block_diff (there, origin, N) < 1.0)
+                g_print ("note: %s: frame uniform at both places, the drawn check does not tell them apart\n", label);
+            }
+          g_clear_object (&shot);
+        }
+      luma_hop_remote_view_set_fit (view, LUMA_HOP_FIT_SCALE);
+      gtk_adjustment_set_value (hadj, 0);
+      gtk_adjustment_set_value (vadj, 0);
+      spin (300);
+    }
 
   /* buttons: right click arrives as button 3, middle as 2 */
   luma_hop_remote_view_press_button (view, 3, TRUE);
