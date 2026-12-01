@@ -1246,10 +1246,9 @@ Quick Options gains a Devices pill whose page lists the account's other
 devices from Connect Sync, each with where it is and, opened in place, its
 verbs: Hop in, Glide and Beam to, each only when it can work. Glide's card
 gets Hop in at each row's end (Tab or the right arrow; the row stays Glide),
-search finds a device by name, the password for the target account is asked
-for in a Shell box (open, locked and signed-out targets; asking someone at
-the device; wrong password and lockout; a bottom drawer on a phone), and the
-host shows "Being viewed from <device>" with Stop in the lip, ahead of
+search finds a device by name, Hop in starts the viewer
+(`luma-hop-viewer --device <id>`, which connects and asks for the password),
+and the host shows "Being viewed from <device>" with Stop in the lip, ahead of
 Glide's pill, plus a resident notification. `NotificationLip.setStatus()`
 takes an owner and a priority. Nothing shows until luma-hop is on the bus.
 tests/gnome-shell/hop-surfacing runs every

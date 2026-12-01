@@ -1,8 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Project Luma <engineering@projectluma.org>
 Date: Sun, 29 Nov 2026 12:00:00 -0600
-Subject: [PATCH] Hop: Devices, Hop in on Glide's card, search, password box,
- host indicator
+Subject: [PATCH] Hop: Devices, Hop in on Glide's card, search, host indicator
 
 luma-hop (org.projectluma.Hop1) opens the screen of one of the person's
 own Luma devices. This draws its part in the Shell:
@@ -16,11 +15,9 @@ own Luma devices. This draws its part in the Shell:
   row's end button, reached with Tab or the right arrow. Glide gains
   glideTo(device) for the Devices page and tells Hop when its peers change.
 - Search: a device's name finds it; activating the result hops in.
-- The authentication box: the target account's password is asked for by
-  the Shell, never by an app, with the words for an open, locked or
-  signed-out target, asking someone at the device instead, wrong-password
-  and lockout states. The field is cleared as the text is sent. On a
-  phone it is a bottom drawer.
+- Hop in: every entry point (the Devices verb, Glide's card, search)
+  starts luma-hop-viewer --device <id>. The viewer connects and asks for
+  the target's password itself.
 - Host side: "Being viewed from <device>" with Stop rests in the lip and a
   resident notification says the same with Stop. NotificationLip
   setStatus() takes an owner and a priority so the indicator outranks
@@ -30,17 +27,15 @@ Without luma-hop on the bus nothing changes: no Devices pill, no Hop
 in, no indicator.
 ---
  data/gnome-shell-theme.gresource.xml |   1 +
- data/theme/luma-hop.css              | 107 ++++
- js/js-resources.gresource.xml        |   2 +
+ data/theme/luma-hop.css              |  66 +++
+ js/js-resources.gresource.xml        |   1 +
  js/ui/lumaGlide.js                   | 117 +++-
- js/ui/lumaHop.js                     | 924 +++++++++++++++++++++++++++
- js/ui/lumaHopAuth.js                 | 346 ++++++++++
+ js/ui/lumaHop.js                     | 835 +++++++++++++++++++++++++++
  js/ui/lumaNotificationBeacon.js      |  16 +-
  js/ui/main.js                        |  13 +
- 8 files changed, 1512 insertions(+), 14 deletions(-)
+ 7 files changed, 1035 insertions(+), 14 deletions(-)
  create mode 100644 data/theme/luma-hop.css
  create mode 100644 js/ui/lumaHop.js
- create mode 100644 js/ui/lumaHopAuth.js
 
 diff --git a/data/gnome-shell-theme.gresource.xml b/data/gnome-shell-theme.gresource.xml
 index 7619490..d66e3f8 100644
@@ -56,12 +51,12 @@ index 7619490..d66e3f8 100644
      <file>gnome-shell-start.svg</file>
 diff --git a/data/theme/luma-hop.css b/data/theme/luma-hop.css
 new file mode 100644
-index 0000000..250ae33
+index 0000000..f44117f
 --- /dev/null
 +++ b/data/theme/luma-hop.css
-@@ -0,0 +1,107 @@
-+/* Hop (working name): Quick Options › Devices, Hop in on Glide's card, the
-+ * authentication box. Logical pixels. Design Center mockups/hop/ (hop.css).
+@@ -0,0 +1,66 @@
++/* Hop (working name): Quick Options › Devices, Hop in on Glide's card.
++ * Logical pixels. Design Center mockups/hop/ (hop.css).
 + * The host indicator wears Glide's session pill, card and tab (luma-glide.css). */
 +
 +/* ── Quick Options › Devices: the sheet rows, open in place to the verbs ── */
@@ -126,65 +121,23 @@ index 0000000..250ae33
 +.luma-glide-card.luma-surface-glass .luma-hop-row-hop.luma-hop-wide { color: #2b3036; background-color: rgba(25,27,31,.06); }
 +.luma-glide-drawer .luma-hop-row-hop { height: 36px; min-width: 36px; border-radius: 11px; }
 +.luma-glide-card.luma-hop-card { width: 330px; }
-+
-+/* ── The authentication box ── */
-+.luma-hop-scrim { background-color: rgba(8,10,14,.46); }
-+.luma-hop-auth {
-+  padding: 26px 24px 18px; border-radius: 22px; font-family: Figtree; color: #eceef1;
-+  background-color: rgba(32,33,36,.72); border: 1px solid rgba(255,255,255,.08);
-+  box-shadow: 0 24px 60px -20px rgba(0,0,0,.7); }
-+.luma-hop-auth.luma-surface-light, .luma-hop-auth.luma-surface-glass, .luma-hop-auth.luma-surface-frost {
-+  background-color: rgba(241,242,243,.86); border-color: rgba(255,255,255,.62); color: #1f2328; }
-+.luma-hop-auth-drawer { padding: 10px 20px 30px; border-radius: 28px 28px 0 0; border-width: 1px 0 0 0; }
-+.luma-hop-grab { width: 36px; height: 4px; margin-bottom: 16px; border-radius: 2px; background-color: rgba(236,238,241,.25); }
-+.luma-surface-light .luma-hop-grab { background-color: rgba(31,35,40,.25); }
-+.luma-hop-avatar {
-+  width: 64px; height: 64px; margin-bottom: 14px; border-radius: 32px;
-+  background-color: #3a84ca; color: #ffffff; font-size: 26px; font-weight: 700; text-align: center; }
-+.luma-hop-auth-title { font-size: 17px; font-weight: 700; text-align: center; }
-+.luma-hop-auth-body { margin: 6px 0 16px; font-size: 13px; text-align: center; color: rgba(236,238,241,.62); }
-+.luma-hop-auth.luma-surface-light .luma-hop-auth-body, .luma-hop-auth.luma-surface-glass .luma-hop-auth-body,
-+.luma-hop-auth.luma-surface-frost .luma-hop-auth-body { color: rgba(31,35,40,.62); }
-+.luma-hop-field {
-+  height: 44px; padding: 0 5px 0 14px; border-radius: 14px; spacing: 6px;
-+  background-color: rgba(0,0,0,.25); border: 2px solid #3a84ca; }
-+.luma-hop-auth.luma-surface-light .luma-hop-field, .luma-hop-auth.luma-surface-glass .luma-hop-field,
-+.luma-hop-auth.luma-surface-frost .luma-hop-field { background-color: rgba(20,22,26,.06); }
-+.luma-hop-field:error { border-color: #d4595c; }
-+.luma-hop-entry, .luma-hop-entry:focus, .luma-hop-entry:hover {
-+  padding: 0; margin: 0; border: 0; box-shadow: none; background-color: transparent;
-+  font-size: 16px; color: inherit; caret-color: #73b0ee; selection-background-color: rgba(58,132,202,.5); }
-+.luma-hop-entry .hint-text { color: rgba(236,238,241,.42); }
-+.luma-hop-auth.luma-surface-light .luma-hop-entry .hint-text { color: rgba(31,35,40,.42); }
-+.luma-hop-submit { width: 34px; height: 34px; border-radius: 10px; background-color: #3a84ca; color: #ffffff; }
-+.luma-hop-submit:hover, .luma-hop-submit:focus { background-color: #4a91d4; }
-+.luma-hop-submit:insensitive { background-color: rgba(58,132,202,.45); color: rgba(255,255,255,.7); }
-+.luma-hop-submit-icon { icon-size: 16px; }
-+.luma-hop-status { margin-top: 10px; font-size: 12.5px; font-weight: 600; text-align: center; }
-+.luma-hop-status-error { color: #e07476; }
-+.luma-hop-status-busy { color: rgba(236,238,241,.62); }
-+.luma-hop-auth.luma-surface-light .luma-hop-status-busy { color: rgba(31,35,40,.62); }
-+.luma-hop-auth.luma-surface-light .luma-hop-status-error { color: #c0393c; }
-+.luma-hop-auth-drawer .luma-hop-field { height: 52px; border-radius: 16px; }
-+.luma-hop-auth-drawer .luma-hop-submit { width: 42px; height: 42px; border-radius: 12px; }
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
-index ddbc937..d4ea0bf 100644
+index 2c26971..1608bef 100644
 --- a/js/js-resources.gresource.xml
 +++ b/js/js-resources.gresource.xml
-@@ -136,6 +136,8 @@
+@@ -137,6 +137,7 @@
      <file>ui/lumaConnectSync.js</file>
      <file>ui/lumaConnectSyncModel.js</file>
      <file>ui/lumaConnectSyncRestore.js</file>
 +    <file>ui/lumaHop.js</file>
-+    <file>ui/lumaHopAuth.js</file>
      <file>ui/lumaPermissionOffer.js</file>
      <file>ui/lumaAppPermissions.js</file>
      <file>ui/lumaAppPermissionsModel.js</file>
 diff --git a/js/ui/lumaGlide.js b/js/ui/lumaGlide.js
-index ac4692d..2b4de4c 100644
+index 6409c05..50c49c3 100644
 --- a/js/ui/lumaGlide.js
 +++ b/js/ui/lumaGlide.js
-@@ -93,6 +93,9 @@ const WORDS_MS = 260;
+@@ -96,6 +96,9 @@ const WORDS_MS = 260;
  
  // The card: 300 wide, kept 16 inside the screen, 12 px fillets at the edge.
  const CARD_WIDTH = 300;
@@ -194,7 +147,7 @@ index ac4692d..2b4de4c 100644
  const CARD_INSET = 16;
  const FILLET = 12;
  // The pointer this far from the card closes it.
-@@ -618,7 +621,7 @@ class GlideFillet extends St.DrawingArea {
+@@ -621,7 +624,7 @@ class GlideFillet extends St.DrawingArea {
  // Where each fillet sits next to a card on `side` (the card is CARD_WIDTH by
  // height, its box offset by the fillets), and where its circle is cut from.
  function filletLayout(side, height) {
@@ -203,7 +156,7 @@ index ac4692d..2b4de4c 100644
      switch (side) {
      case 'right':
          return {surface: [0, FILLET], fillets: [[w - FILLET, 0, 0, 0], [w - FILLET, FILLET + height, 0, FILLET]]};
-@@ -654,6 +657,13 @@ class Picker {
+@@ -657,6 +660,13 @@ class Picker {
          if (last > 0)
              peers.unshift(...peers.splice(last, 1));
          this._focusIndex = this._kind === 'phone' || this._kind === 'tablet' ? -1 : 0;
@@ -217,7 +170,7 @@ index ac4692d..2b4de4c 100644
  
          const m = this._monitor;
          this._shade = new St.Widget({
-@@ -690,7 +700,7 @@ class Picker {
+@@ -693,7 +703,7 @@ class Picker {
          const side = this._edge.side;
          this._box = new St.Widget({layout_manager: new Clutter.FixedLayout()});
          this._surface = new St.BoxLayout({
@@ -226,7 +179,7 @@ index ac4692d..2b4de4c 100644
              orientation: Clutter.Orientation.VERTICAL,
              reactive: true,
          });
-@@ -720,11 +730,11 @@ class Picker {
+@@ -723,11 +733,11 @@ class Picker {
          const side = this._edge.side, m = this._monitor;
          // A fixed size answers the measure with itself: measure the content.
          this._surface.set_size(-1, -1);
@@ -240,7 +193,7 @@ index ac4692d..2b4de4c 100644
          layout.fillets.forEach(([x, y, cx, cy], i) => {
              const fillet = this._fillets[i];
              fillet.set_position(x, y);
-@@ -734,18 +744,18 @@ class Picker {
+@@ -737,18 +747,18 @@ class Picker {
          });
          // Centred on the pointer, kept CARD_INSET inside the screen.
          const vertical = VERTICAL.has(side);
@@ -262,7 +215,7 @@ index ac4692d..2b4de4c 100644
          const boxHeight = vertical ? height + 2 * FILLET : height;
          this._box.set_size(boxWidth, boxHeight);
          // The pop and the fold pivot on the pointer, on the edge.
-@@ -761,7 +771,7 @@ class Picker {
+@@ -764,7 +774,7 @@ class Picker {
              return;
          const {D, L} = Bulge.dims(1);
          const vertical = VERTICAL.has(this._edge.side);
@@ -271,7 +224,7 @@ index ac4692d..2b4de4c 100644
          const sy = vertical ? L / this._height : D / this._height;
          this._box.set_scale(sx, sy);
          this._box.ease({scale_x: 1, scale_y: 1, duration: POP_MS, mode: Clutter.AnimationMode.EASE_OUT_BACK});
-@@ -874,6 +884,9 @@ class Picker {
+@@ -877,6 +887,9 @@ class Picker {
          box.add_child(tile);
          box.add_child(name);
          box.add_child(net);
@@ -281,7 +234,7 @@ index ac4692d..2b4de4c 100644
          const row = new St.Button({
              style_class: styleClass, child: box, x_expand: true,
              reactive: true, can_focus: true, track_hover: true,
-@@ -891,15 +904,52 @@ class Picker {
+@@ -894,15 +907,52 @@ class Picker {
          });
          row.connect('clicked', () => this._pick(index));
          this._list.add_child(row);
@@ -337,7 +290,7 @@ index ac4692d..2b4de4c 100644
          });
      }
  
-@@ -920,9 +970,20 @@ class Picker {
+@@ -923,9 +973,20 @@ class Picker {
              this._syncFocus();
              return Clutter.EVENT_STOP;
          }
@@ -359,7 +312,7 @@ index ac4692d..2b4de4c 100644
                  this._pick(this._focusIndex);
              return Clutter.EVENT_STOP;
          }
-@@ -1262,6 +1323,7 @@ export class Glide {
+@@ -1267,6 +1328,7 @@ export class Glide {
          this._refreshId = 0;
          this._proxy = null;
          this._peers = [];
@@ -367,7 +320,7 @@ index ac4692d..2b4de4c 100644
          this._session = {state: 'idle', device: '', name: '', edge: ''};
          this._picker?.close();
          this._push?.reset();
-@@ -1283,6 +1345,7 @@ export class Glide {
+@@ -1289,6 +1351,7 @@ export class Glide {
                  return;
              this._peers = peers.map(([device, name, cls]) => ({device, name, cls}));
              this._options = {use_others: true, ...JSON.parse(options || '{}')};
@@ -375,7 +328,7 @@ index ac4692d..2b4de4c 100644
              // A StateChanged that came while Status was in flight is newer.
              const session = JSON.parse(status || '{}');
              if (serial === this._stateSerial) {
-@@ -1399,6 +1462,35 @@ export class Glide {
+@@ -1426,6 +1489,35 @@ export class Glide {
          }
      }
  
@@ -411,7 +364,7 @@ index ac4692d..2b4de4c 100644
      pickerClosed(picker) {
          if (this._picker === picker)
              this._picker = null;
-@@ -1409,6 +1501,7 @@ export class Glide {
+@@ -1436,6 +1528,7 @@ export class Glide {
              throw new Error('luma-glide is not running');
          await this._proxy.StartAsync(peer.device, edge.side);
          writeLastDevice(peer.device);
@@ -421,10 +374,10 @@ index ac4692d..2b4de4c 100644
          this._session = {state: 'armed', device: peer.device, name: peer.name, edge: edge.side, cls: peer.cls};
 diff --git a/js/ui/lumaHop.js b/js/ui/lumaHop.js
 new file mode 100644
-index 0000000..8cfc481
+index 0000000..cc8942f
 --- /dev/null
 +++ b/js/ui/lumaHop.js
-@@ -0,0 +1,924 @@
+@@ -0,0 +1,835 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Hop: open the screen of one of your own Luma devices (working name).
 +//
@@ -438,9 +391,8 @@ index 0000000..8cfc481
 +// - Glide's card: every row keeps Glide as its click and Enter; Hop in is
 +//   the row's end button (lumaGlide.js asks hopRowAction()).
 +// - Search: a device's name finds it; Enter hops in.
-+// - The authentication box (lumaHopAuth.js): the viewer asks for the target
-+//   account's password in the Shell, never in an app, including for a locked
-+//   target or one at its sign-in screen.
++// - Hop in opens the viewer (luma-hop-viewer --device <id>): it connects,
++//   asks for the target's password when one is needed and shows the screen.
 +// - Host side: while another device views this one, "Being viewed from
 +//   <device>" with Stop rests in the lip, ahead of any other status, and a
 +//   notification says the same with Stop.
@@ -466,7 +418,7 @@ index 0000000..8cfc481
 +import * as Signals from '../misc/signals.js';
 +import {QuickMenuToggle, QuickSheetRow, SystemIndicator} from './quickSettings.js';
 +import {peekNotificationLip} from './lumaNotificationBeacon.js';
-+import {HopAuthDialog} from './lumaHopAuth.js';
++import * as Util from '../misc/util.js';
 +
 +const STYLESHEET_URI = 'resource:///org/gnome/shell/theme/luma-hop.css';
 +const HOP = {name: 'org.projectluma.Hop1', path: '/org/projectluma/Hop1', iface: 'org.projectluma.Hop1'};
@@ -652,10 +604,8 @@ index 0000000..8cfc481
 +        this._members = [];
 +        this._glidePeers = [];
 +        this._hopPeers = null;
-+        this._beamTo = false;
-+        this._sessions = new Map();
++        this._screens = new Map();
 +        this._approvals = new Map();
-+        this._dialog = null;
 +
 +        this._sync = new Bus(SYNC, () => this._queue(), () => {
 +            this._members = [];
@@ -673,15 +623,11 @@ index 0000000..8cfc481
 +            this._hopPeers = null;
 +            this._methods = new Set();
 +            this._setHosting([]);
-+            for (const id of [...this._sessions.keys()])
-+                this._onEnded(id, 'closed');
 +            for (const id of [...this._approvals.keys()])
 +                this._withdrawApproval(id);
 +            this._queue();
 +        });
 +        this._methods = new Set();
-+        this._hop.subscribe('SessionChanged', session => this._onSessionChanged(session));
-+        this._hop.subscribe('SessionEnded', (id, reason) => this._onEnded(id, reason));
 +        this._hop.subscribe('ApprovalRequested', (request, who) => this._requestApproval(request, who));
 +        this._hop.subscribe('ApprovalWithdrawn', request => this._withdrawApproval(request));
 +        this._hop.subscribe('PeersChanged', () => this._queue());
@@ -694,10 +640,13 @@ index 0000000..8cfc481
 +        this._indicatorName = Gio.bus_own_name(Gio.BusType.SESSION, 'org.projectluma.HopIndicator',
 +            Gio.BusNameOwnerFlags.NONE, null, null, null);
 +
++        // Beam to: one of your devices as a Beam screen (docs/beam/api.md 5.1:
++        // trust "mine", verified, under the device's verified name).
 +        this._beam = new Bus(BEAM, () => this._queue(), () => {
-+            this._beamTo = false;
++            this._screens = new Map();
 +            this._queue();
 +        });
++        this._beam.subscribe('ScreensChanged', () => this._queue());
 +
 +        // Glide and luma-hop's peers have no change signal everywhere yet:
 +        // read again every 30 s (Glide also calls glidePeersChanged()).
@@ -730,7 +679,7 @@ index 0000000..8cfc481
 +
 +    async _refresh() {
 +        const serial = this._serial = (this._serial ?? 0) + 1;
-+        const [members, glidePeers, hopPeers, beamTo] = await Promise.all([
++        const [members, glidePeers, hopPeers, screens] = await Promise.all([
 +            this._sync.present ? this._sync.json('ListDevices').catch(e => {
 +                log(`ListDevices: ${e.message}`);
 +                return [];
@@ -740,14 +689,19 @@ index 0000000..8cfc481
 +                log(`luma-hop Peers: ${e.message}`);
 +                return null;
 +            }) : null,
-+            this._beam.present ? this._beam.methods().then(m => m.has('BeamTo')) : false,
++            this._beam.present ? this._beam.call('GetScreens', null, '(aa{sv})').then(([screens]) => screens).catch(e => {
++                log(`Beam1 GetScreens: ${e.message}`);
++                return [];
++            }) : [],
 +        ]);
 +        if (serial !== this._serial)
 +            return;
 +        this._members = members ?? [];
 +        this._glidePeers = glidePeers ?? [];
 +        this._hopPeers = hopPeers;
-+        this._beamTo = beamTo;
++        this._screens = new Map((screens ?? [])
++            .filter(s => s.trust === 'mine' && s.verified && s.available !== false && s.id)
++            .map(s => [s.name, s]));
 +        this._merge();
 +    }
 +
@@ -774,7 +728,7 @@ index 0000000..8cfc481
 +                    near: isNear, online, hopKnown, lastSync: m.last_sync ?? 0,
 +                    canHop: !!h,
 +                    canGlide: glide.has(m.device),
-+                    canBeam: this._beamTo && isNear,
++                    canBeam: isNear && this._screens.has(m.name || m.device),
 +                };
 +                d.reachable = d.canHop || d.canGlide || d.canBeam;
 +                d.line = deviceLine(d);
@@ -806,7 +760,7 @@ index 0000000..8cfc481
 +        else if (verb === 'glide')
 +            Main.lumaGlide?.glideTo?.(d.device);
 +        else if (verb === 'beam')
-+            this._beam.call('BeamTo', new GLib.Variant('(s)', [d.device])).catch(e => log(`BeamTo: ${e.message}`));
++            this.beamTo(d);
 +    }
 +
 +    // For Glide's card: Hop in at the end of a peer's row, or null.
@@ -817,110 +771,23 @@ index 0000000..8cfc481
 +        return {label: VERB_LABEL.hop(), icon: GLYPHS.hop, near: d.near, activate: () => this.hop(d)};
 +    }
 +
-+    async _connect(d) {
-+        const [id] = await this._hop.call('Connect', new GLib.Variant('(s)', [d.device]), '(s)');
-+        return id;
++    // Beam's own panel and island take the session from here (Beam1.Sessions).
++    beamTo(d) {
++        const screen = this._screens.get(d.name);
++        if (!screen)
++            return;
++        this._beam.call('Cast', new GLib.Variant('(ssa{sv})', [screen.id, screen.default_mode || 'mirror', {}]))
++            .catch(e => log(`Beam1 Cast: ${e.message}`));
 +    }
 +
-+    async hop(d) {
++    // The viewer is a unique application: a second Hop in raises or opens
++    // that device's window in the running one, which connects and asks for
++    // the password itself.
++    hop(d) {
 +        if (!this._hop.present)
 +            return;
 +        Main.overview.hide();
-+        // One box at a time: a second Hop in replaces the first.
-+        this._dialog?.cancel();
-+        const dialog = this._dialog = new HopAuthDialog({device: d.device, name: d.name, cls: d.cls,
-+            target: '', state: 'connecting'}, {
-+            authenticate: async password => {
-+                // A session luma-hop ended after a wrong password is opened again.
-+                if (!dialog.session)
-+                    await this._attach(dialog, d);
-+                await this._hop.call('Authenticate', new GLib.Variant('(ss)', [dialog.session, password]));
-+            },
-+            cancel: () => {
-+                if (dialog.session)
-+                    this._hop.call('Stop', new GLib.Variant('(s)', [dialog.session])).catch(() => {});
-+            },
-+            closed: () => {
-+                if (this._dialog === dialog)
-+                    this._dialog = null;
-+            },
-+        });
-+        try {
-+            await this._attach(dialog, d);
-+        } catch (e) {
-+            log(`Connect ${d.device}: ${e.message}`);
-+            dialog.finish(false);
-+            this._notifyFailure(d.name, '');
-+        }
-+    }
-+
-+    async _attach(dialog, d) {
-+        const id = await this._connect(d);
-+        dialog.session = id;
-+        const early = this._sessions.get(id);
-+        if (early)
-+            this._onSessionChanged(early);
-+    }
-+
-+    // luma-hop's session dictionary in the box's terms.
-+    _onSessionChanged(session) {
-+        const id = session.id;
-+        if (!id)
-+            return;
-+        this._sessions.set(id, session);
-+        if (session.direction === 'incoming')
-+            return;
-+        const dialog = this._dialog;
-+        if (!dialog || dialog.session !== id)
-+            return;
-+        if (session.state === 'active') {
-+            this._sessions.delete(id);
-+            dialog.finish(true);
-+            return;
-+        }
-+        const state = {authenticating: 'auth', 'awaiting-approval': 'approval'}[session.state];
-+        if (!state)
-+            return;
-+        // A password on its way: only luma-hop's answer moves the box on.
-+        if (dialog.info.state === 'verifying' && state === 'auth' && !session.error && !(session.retry_after > 0))
-+            return;
-+        dialog.update({
-+            state, name: session.name || dialog.name,
-+            ...session.target ? {target: session.target} : {},
-+            error: session.retry_after > 0 ? 'auth-locked-out'
-+                : session.error === 'wrong-password' ? 'auth-wrong-password'
-+                    : session.error ?? (state === 'approval' ? '' : dialog.error),
-+            attempts_left: session.attempts_left, retry_after: session.retry_after,
-+        });
-+    }
-+
-+    _onEnded(id, reason) {
-+        this._sessions.delete(id);
-+        const dialog = this._dialog;
-+        if (!dialog || dialog.session !== id)
-+            return;
-+        // A wrong password, a no or a lockout leave the box up to say so;
-+        // the next try opens a new session.
-+        const error = {'auth-failed': 'auth-wrong-password', denied: 'auth-denied',
-+            'locked-out': 'auth-locked-out', paused: 'auth-paused', off: 'auth-off', busy: 'auth-busy'}[reason];
-+        if (error) {
-+            dialog.session = null;
-+            dialog.update({state: 'auth', error, attempts_left: 0});
-+            return;
-+        }
-+        dialog.finish(false);
-+        if (reason === 'error')
-+            this._notifyFailure(dialog.name, '');
-+    }
-+
-+    _notifyFailure(name, message) {
-+        const source = this._source();
-+        const notification = new MessageTray.Notification({
-+            source, title: _('Couldn’t hop into %s').format(name),
-+            body: message || _('It didn’t answer. Make sure it’s on and connected.'),
-+            isTransient: true,
-+        });
-+        source.addNotification(notification);
++        Util.spawn(['/usr/libexec/luma-hop-viewer', '--device', d.device]);
 +    }
 +
 +    _source() {
@@ -944,8 +811,6 @@ index 0000000..8cfc481
 +            return;
 +        try {
 +            const sessions = await this._hop.property('Sessions') ?? [];
-+            for (const s of sessions)
-+                this._sessions.set(s.id, s);
 +            this._setHosting(sessions.filter(s => s.direction === 'incoming' && s.state === 'active'));
 +        } catch (e) {
 +            log(`Sessions: ${e.message}`);
@@ -1070,7 +935,6 @@ index 0000000..8cfc481
 +            GLib.source_remove(this._phoneCardId);
 +        Gio.bus_unown_name(this._indicatorName);
 +        peekNotificationLip()?.setStatus?.(null, 'hop-host');
-+        this._dialog?.cancel();
 +        Main.sessionMode.disconnectObject(this);
 +        this._indicator.destroy();
 +        [this._sync, this._hop, this._beam].forEach(bus => bus.destroy());
@@ -1349,358 +1213,6 @@ index 0000000..8cfc481
 +
 +    launchSearch() {}
 +}
-diff --git a/js/ui/lumaHopAuth.js b/js/ui/lumaHopAuth.js
-new file mode 100644
-index 0000000..28cff8c
---- /dev/null
-+++ b/js/ui/lumaHopAuth.js
-@@ -0,0 +1,346 @@
-+// SPDX-License-Identifier: GPL-2.0-or-later
-+// Hop's authentication box: the viewer asks for the target account's
-+// password. It is drawn by the Shell, a surface no app can draw or read, and
-+// the text goes once to luma-hop, which sends it to the target only inside
-+// the device-key tunnel; the field is cleared as it is sent.
-+//
-+// What the target is doing decides the words: an open session ("Hop into
-+// <device>"), a locked one ("<device> is locked": the password unlocks it)
-+// or the sign-in screen ("Sign in to <device>": the password starts the
-+// session there). The password is asked on every connection; when someone
-+// is at the target they are asked to allow it as well, after the password
-+// (security.md A-1: approval is in addition, never instead). luma-hop-auth
-+// counts the tries and locks out; the box says what it says.
-+//
-+// Desktop: a card over a blurred scrim. Phone: the same card as a bottom
-+// drawer. Reference: Design Center mockups/hop/hop.html ?state=auth (&f=out).
-+
-+import Atk from 'gi://Atk';
-+import Clutter from 'gi://Clutter';
-+import GLib from 'gi://GLib';
-+import GObject from 'gi://GObject';
-+import Pango from 'gi://Pango';
-+import Shell from 'gi://Shell';
-+import St from 'gi://St';
-+
-+import * as Main from './main.js';
-+import * as ModalDialog from './modalDialog.js';
-+import * as ShellEntry from './shellEntry.js';
-+import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
-+
-+const CARD_WIDTH = 340;
-+const SCREEN_INSET = 16;
-+const OPEN_MS = 260;
-+const CLOSE_MS = 160;
-+
-+const reduceMotion = () => !St.Settings.get().enable_animations;
-+
-+function posture() {
-+    return {mobile: 'phone', tablet: 'tablet'}[Main.presentation?.mode] ?? 'desktop';
-+}
-+
-+export function copyFor(state) {
-+    const name = state.name || _('the device');
-+    switch (state.target) {
-+    case 'locked':
-+        return {title: _('%s is locked').format(name), body: _('Enter your password to unlock it.'), action: _('Unlock')};
-+    case 'login':
-+        return {
-+            title: _('Sign in to %s').format(name),
-+            body: _('Nobody is signed in there. Your password starts your session on it.'),
-+            action: _('Sign in'),
-+        };
-+    default:
-+        return {
-+            title: _('Hop into %s').format(name),
-+            body: _('Enter your password to open its screen here.'),
-+            action: _('Hop in'),
-+        };
-+    }
-+}
-+
-+// The status line: what luma-hop said last, in the box's words.
-+export function statusFor(state) {
-+    const name = state.name || _('the device');
-+    if (state.state === 'connecting')
-+        return {kind: 'busy', text: _('Connecting to %s…').format(name)};
-+    if (state.state === 'approval')
-+        return {kind: 'busy', text: _('Waiting for someone at %s to allow it…').format(name)};
-+    if (state.state === 'verifying')
-+        return {kind: 'busy', text: _('Checking…')};
-+    switch (state.error) {
-+    case 'auth-wrong-password': {
-+        const left = state.attempts_left;
-+        if (typeof left === 'number' && left > 0) {
-+            return {kind: 'error', text: left === 1 ? _('Wrong password. 1 try left.')
-+                : _('Wrong password. %d tries left.').format(left)};
-+        }
-+        return {kind: 'error', text: _('Wrong password.')};
-+    }
-+    case 'auth-locked-out': {
-+        if (typeof state.retry_after !== 'number')
-+            return {kind: 'error', text: _('Too many tries. Try again later.')};
-+        const minutes = Math.max(1, Math.ceil(state.retry_after / 60));
-+        return {kind: 'error', text: minutes === 1 ? _('Too many tries. Try again in a minute.')
-+            : _('Too many tries. Try again in %d minutes.').format(minutes)};
-+    }
-+    case 'auth-denied':
-+        return {kind: 'error', text: _('Someone at %s said no.').format(name)};
-+    case 'auth-paused':
-+        return {kind: 'error', text: _('Hop is paused on %s after too many tries.').format(name)};
-+    case 'auth-off':
-+        return {kind: 'error', text: _('Hop is off on %s.').format(name)};
-+    case 'auth-busy':
-+        return {kind: 'error', text: _('%s is already being viewed.').format(name)};
-+    case undefined: case null: case '':
-+        return {kind: 'idle', text: ''};
-+    default:
-+        return {kind: 'error', text: state.message || _('That didn’t work. Try again.')};
-+    }
-+}
-+
-+export const HopAuthDialog = GObject.registerClass(
-+class HopAuthDialog extends ModalDialog.ModalDialog {
-+    _init(state, handlers) {
-+        super._init({styleClass: 'luma-hop-chrome', shellReactive: true, shouldFadeIn: false, shouldFadeOut: false});
-+        // luma-hop's session id, once Connect answers; null again after
-+        // luma-hop ended it (a wrong password): the next try reconnects.
-+        this.session = null;
-+        this._handlers = handlers;
-+        this._info = {};
-+        this._finished = false;
-+        this._timeouts = new Set();
-+        this._phone = posture() === 'phone';
-+        this.dialogLayout.hide();
-+        this._build();
-+        this.update(state);
-+        this.connect('closed', () => this._handlers.closed(this));
-+        // A lock while the box is up cancels it: the password belongs to
-+        // the person who asked, at this screen.
-+        Main.sessionMode.connectObject('updated', () => {
-+            if (Main.sessionMode.isLocked)
-+                this.cancel();
-+        }, this);
-+        Main.layoutManager.connectObject('monitors-changed', () => this._place(), this);
-+        this._open();
-+    }
-+
-+    _build() {
-+        this._scrim = new St.Widget({style_class: 'luma-hop-scrim', opacity: 0, reactive: true});
-+        this._scrim.add_constraint(new Clutter.BindConstraint({source: this, coordinate: Clutter.BindCoordinate.SIZE}));
-+        if (SurfaceMaterials.backdropBlurEnabled?.()) {
-+            this._scrim.add_effect_with_name('luma-hop-blur', new Shell.BlurEffect({
-+                mode: Shell.BlurMode.BACKGROUND, radius: 30, brightness: 1,
-+            }));
-+        }
-+        // A tap outside the card is a way out on a touch screen.
-+        this._scrim.connect('button-release-event', () => {
-+            this.cancel();
-+            return Clutter.EVENT_STOP;
-+        });
-+        this._scrim.connect('touch-event', (_a, event) => {
-+            if (event.type() === Clutter.EventType.TOUCH_END)
-+                this.cancel();
-+            return Clutter.EVENT_STOP;
-+        });
-+        this.insert_child_below(this._scrim, null);
-+
-+        this._card = new St.BoxLayout({
-+            style_class: `luma-hop-auth${this._phone ? ' luma-hop-auth-drawer' : ''}`,
-+            orientation: Clutter.Orientation.VERTICAL,
-+            reactive: true, opacity: 0,
-+            accessible_role: Atk.Role.DIALOG,
-+        });
-+        this._card.request_mode = Clutter.RequestMode.HEIGHT_FOR_WIDTH;
-+        this.add_child(this._card);
-+        this._material = SurfaceMaterials.bindSurface(this._card, {cornerRadii: this._phone ? [28, 28, 0, 0] : 22});
-+        this._material.setFloatingRecipe?.({radius: 38, saturation: 1.6});
-+        global.focus_manager.add_group(this._card);
-+
-+        if (this._phone)
-+            this._card.add_child(new St.Widget({style_class: 'luma-hop-grab', x_align: Clutter.ActorAlign.CENTER}));
-+
-+        const name = GLib.get_real_name() || GLib.get_user_name();
-+        this._avatar = new St.Label({
-+            style_class: 'luma-hop-avatar', text: name.charAt(0).toLocaleUpperCase(),
-+            x_align: Clutter.ActorAlign.CENTER,
-+        });
-+        this._avatar.clutter_text.x_align = Clutter.ActorAlign.CENTER;
-+        this._avatar.clutter_text.y_align = Clutter.ActorAlign.CENTER;
-+        this._card.add_child(this._avatar);
-+
-+        this._title = this._label('luma-hop-auth-title');
-+        this._body = this._label('luma-hop-auth-body');
-+        this._card.add_child(this._title);
-+        this._card.add_child(this._body);
-+
-+        this._field = new St.BoxLayout({style_class: 'luma-hop-field', x_expand: true});
-+        this._entry = new St.PasswordEntry({
-+            style_class: 'luma-hop-entry', can_focus: true, x_expand: true,
-+            y_align: Clutter.ActorAlign.CENTER, show_peek_icon: false,
-+            hint_text: _('Password for %s').format(name),
-+        });
-+        ShellEntry.addContextMenu(this._entry);
-+        this._entry.clutter_text.connect('activate', () => this._submit());
-+        this._entry.clutter_text.connect('text-changed', () => this._syncSubmit());
-+        this._field.add_child(this._entry);
-+        this._submitButton = new St.Button({
-+            style_class: 'luma-hop-submit', can_focus: true, y_align: Clutter.ActorAlign.CENTER,
-+            child: new St.Icon({icon_name: 'lumaui-arrow-right-symbolic', style_class: 'luma-hop-submit-icon'}),
-+        });
-+        this._submitButton.connect('clicked', () => this._submit());
-+        this._field.add_child(this._submitButton);
-+        this._card.add_child(this._field);
-+        this.setInitialKeyFocus(this._entry);
-+
-+        this._status = new St.Label({style_class: 'luma-hop-status', x_expand: true, visible: false,
-+            accessible_role: Atk.Role.STATUSBAR});
-+        this._status.clutter_text.line_wrap = true;
-+        this._status.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
-+        this._status.clutter_text.line_alignment = Pango.Alignment.CENTER;
-+        this._card.add_child(this._status);
-+    }
-+
-+    _label(styleClass) {
-+        const label = new St.Label({style_class: styleClass, x_expand: true, x_align: Clutter.ActorAlign.CENTER});
-+        label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
-+        label.clutter_text.line_wrap = true;
-+        label.clutter_text.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
-+        label.clutter_text.line_alignment = Pango.Alignment.CENTER;
-+        return label;
-+    }
-+
-+    // Not _state: that is ModalDialog's own.
-+    get info() {
-+        return this._info;
-+    }
-+
-+    get name() {
-+        return this._info.name;
-+    }
-+
-+    get error() {
-+        return this._info.error;
-+    }
-+
-+    update(state) {
-+        if (this._finished)
-+            return;
-+        this._info = {...this._info, ...state};
-+        const s = this._info;
-+        const copy = copyFor(s);
-+        this._title.text = copy.title;
-+        this._body.text = copy.body;
-+        this._card.accessible_name = copy.title;
-+        this._submitButton.accessible_name = copy.action;
-+        const status = statusFor(s);
-+        this._status.text = status.text;
-+        this._status.visible = !!status.text;
-+        for (const kind of ['busy', 'error', 'idle'])
-+            this._status.remove_style_class_name(`luma-hop-status-${kind}`);
-+        this._status.add_style_class_name(`luma-hop-status-${status.kind}`);
-+        if (status.kind === 'error')
-+            this._field.add_style_pseudo_class('error');
-+        else
-+            this._field.remove_style_pseudo_class('error');
-+        const lockedOut = s.error === 'auth-locked-out';
-+        this._entry.reactive = !lockedOut && s.state !== 'verifying';
-+        this._entry.clutter_text.editable = this._entry.reactive;
-+        this._syncSubmit();
-+        this._place();
-+    }
-+
-+    _syncSubmit() {
-+        // After luma-hop ended a session (session null) the next try reconnects.
-+        const ready = (this._info.state === 'auth' || (this._info.state === 'connecting' && !this.session &&
-+            this._info.error)) && this._entry.reactive && this._entry.text.length > 0;
-+        this._submitButton.reactive = ready;
-+        if (ready)
-+            this._submitButton.remove_style_pseudo_class('insensitive');
-+        else
-+            this._submitButton.add_style_pseudo_class('insensitive');
-+    }
-+
-+    async _submit() {
-+        if (!this._submitButton.reactive)
-+            return;
-+        const text = this._entry.text;
-+        this._entry.text = '';
-+        this.update({state: 'verifying', error: ''});
-+        try {
-+            await this._handlers.authenticate(text);
-+        } catch (e) {
-+            this.update({state: 'auth', error: 'auth-failed', message: e.message});
-+        }
-+    }
-+
-+    _place() {
-+        const monitor = Main.layoutManager.focusMonitor ?? Main.layoutManager.primaryMonitor;
-+        if (!monitor)
-+            return;
-+        if (this._phone) {
-+            this._card.width = monitor.width;
-+            const [, height] = this._card.get_preferred_height(monitor.width);
-+            this._card.set_position(monitor.x, monitor.y + monitor.height - height);
-+            return;
-+        }
-+        const width = Math.min(CARD_WIDTH, monitor.width - 2 * SCREEN_INSET);
-+        this._card.width = width;
-+        const [, height] = this._card.get_preferred_height(width);
-+        this._card.set_position(monitor.x + Math.round((monitor.width - width) / 2),
-+            monitor.y + Math.max(SCREEN_INSET, Math.round((monitor.height - height) / 2)));
-+    }
-+
-+    _open() {
-+        if (!this.open()) {
-+            console.log('Luma Hop: the authentication box could not take the keyboard and pointer');
-+            this.cancel();
-+            return;
-+        }
-+        this._place();
-+        this._entry.grab_key_focus();
-+        const duration = reduceMotion() ? 0 : OPEN_MS;
-+        this._scrim.ease({opacity: 255, duration, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
-+        if (this._phone && duration) {
-+            this._card.opacity = 255;
-+            this._card.translation_y = this._card.height;
-+            this._card.ease({translation_y: 0, duration: 300, mode: Clutter.AnimationMode.EASE_OUT_QUINT});
-+            return;
-+        }
-+        this._card.set_pivot_point(0.5, 0.5);
-+        this._card.set({scale_x: duration ? 0.985 : 1, scale_y: duration ? 0.985 : 1});
-+        this._card.ease({opacity: 255, scale_x: 1, scale_y: 1, duration, mode: Clutter.AnimationMode.EASE_OUT_QUINT});
-+    }
-+
-+    vfunc_key_press_event(event) {
-+        if (event.get_key_symbol() === Clutter.KEY_Escape) {
-+            this.cancel();
-+            return Clutter.EVENT_STOP;
-+        }
-+        return super.vfunc_key_press_event(event);
-+    }
-+
-+    cancel() {
-+        if (this._finished)
-+            return;
-+        this._handlers.cancel();
-+        this.finish(false);
-+    }
-+
-+    // luma-hop opened the session (the Hop window takes over) or ended it.
-+    finish(_opened) {
-+        if (this._finished)
-+            return;
-+        this._finished = true;
-+        this._entry.text = '';
-+        Main.sessionMode.disconnectObject(this);
-+        Main.layoutManager.disconnectObject(this);
-+        const duration = reduceMotion() ? 0 : CLOSE_MS;
-+        this.popModal();
-+        this._scrim.ease({opacity: 0, duration, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
-+        this._card.ease({
-+            opacity: 0, duration, mode: Clutter.AnimationMode.EASE_OUT_QUAD,
-+            onStopped: () => this.close(global.get_current_time()),
-+        });
-+    }
-+});
 diff --git a/js/ui/lumaNotificationBeacon.js b/js/ui/lumaNotificationBeacon.js
 index 2c264bc..77cf63d 100644
 --- a/js/ui/lumaNotificationBeacon.js
@@ -1729,7 +1241,7 @@ index 2c264bc..77cf63d 100644
          this._render();
      }
 diff --git a/js/ui/main.js b/js/ui/main.js
-index d4fbcd8..eeec279 100644
+index d4fbcd8..ce0aa03 100644
 --- a/js/ui/main.js
 +++ b/js/ui/main.js
 @@ -38,6 +38,7 @@ import * as LookingGlass from './lookingGlass.js';
@@ -1752,9 +1264,9 @@ index d4fbcd8..eeec279 100644
          }
      }
  
-+    // Hop: Quick Options › Devices, Hop in on Glide's card, search, the
-+    // authentication box and the host indicator. Devices come from Connect
-+    // Sync; Hop in and the indicator wait for luma-hop on the bus.
++    // Hop: Quick Options › Devices, Hop in on Glide's card, search and the
++    // host indicator. Devices come from Connect Sync; Hop in and the
++    // indicator wait for luma-hop on the bus.
 +    if (sessionMode.hasOverview && !sessionMode.isGreeter) {
 +        try {
 +            lumaHop = new LumaHop.Hop();
