@@ -2157,6 +2157,15 @@
       "gtk_symbolic_sha256": "81442fa9f5a4b2073c3a7e1d010dffaa55c126d77378384b0644f02114fefb23"
     },
     {
+      "lucide": "screen-share",
+      "icon": "lumaui-screen-share-symbolic",
+      "source": "upstream/lucide/lumaui/screen-share.svg",
+      "sha256": "4a5004d0e118c87e97c3940109a7cc75e09f84c051c408e5a4b35fa543881fef",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "744b60b105afd274c2c6b4358369f1f5530f38e4f51041dcf6a573027b82957c",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/screen-share.svg"
+    },
+    {
       "lucide": "search",
       "icon": "lumaui-search-symbolic",
       "source": "upstream/lucide/lumaui/search.svg",

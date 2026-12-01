@@ -27,13 +27,13 @@ Without luma-hop on the bus nothing changes: no Devices pill, no Hop
 in, no indicator.
 ---
  data/gnome-shell-theme.gresource.xml |   1 +
- data/theme/luma-hop.css              | 118 ++++
+ data/theme/luma-hop.css              | 124 ++++
  js/js-resources.gresource.xml        |   1 +
  js/ui/lumaGlide.js                   | 117 +++-
  js/ui/lumaHop.js                     | 850 +++++++++++++++++++++++++++
  js/ui/lumaNotificationBeacon.js      |  16 +-
  js/ui/main.js                        |  13 +
- 7 files changed, 1102 insertions(+), 14 deletions(-)
+ 7 files changed, 1108 insertions(+), 14 deletions(-)
  create mode 100644 data/theme/luma-hop.css
  create mode 100644 js/ui/lumaHop.js
 
@@ -51,10 +51,10 @@ index 7619490..d66e3f8 100644
      <file>gnome-shell-start.svg</file>
 diff --git a/data/theme/luma-hop.css b/data/theme/luma-hop.css
 new file mode 100644
-index 0000000..03d90ae
+index 0000000..e3828ed
 --- /dev/null
 +++ b/data/theme/luma-hop.css
-@@ -0,0 +1,118 @@
+@@ -0,0 +1,124 @@
 +/* Hop (working name): Quick Options › Devices, Hop in on Glide's card.
 + * Logical pixels. Design Center mockups/hop/ (hop.css).
 + * The host indicator wears Glide's session pill, card and tab (luma-glide.css). */
@@ -111,9 +111,10 @@ index 0000000..03d90ae
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-page-scroll { margin: 0 2px 0 6px; padding: 0; border-radius: 0; background-color: transparent; -st-vfade-offset: 0; }
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-pages,
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-detail.luma-hop-page { padding: 0; spacing: 0; }
-+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-detail > .popup-menu-section.luma-hop-well { margin-top: 18px; padding: 3px; border: 1px solid rgba(255,255,255,.035); border-radius: 16px; background-color: rgba(0,0,0,.2); box-shadow: inset 0 1px 2px rgba(0,0,0,.35); }
++/* The well: the kit's .035 inset ring is left out (St lays a border outside the fill). */
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-detail > .popup-menu-section.luma-hop-well { margin-top: 18px; padding: 4px; border-radius: 16px; background-color: rgba(0,0,0,.2); box-shadow: inset 0 1px 2px rgba(0,0,0,.35); }
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-light .luma-options-detail > .popup-menu-section.luma-hop-well,
-+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-glass .luma-options-detail > .popup-menu-section.luma-hop-well { border-color: rgba(25,27,31,.04); background-color: rgba(25,27,31,.055); box-shadow: inset 0 1px 2px rgba(25,27,31,.1); }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-glass .luma-options-detail > .popup-menu-section.luma-hop-well { background-color: rgba(25,27,31,.055); box-shadow: inset 0 1px 2px rgba(25,27,31,.1); }
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-detail.luma-hop-page .luma-hop-device { height: 34px; min-height: 0; padding: 5px 10px 5px 5px; margin: 1px 0 0; spacing: 10px; border-radius: 12px; }
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-detail.luma-hop-page .luma-hop-device:first-child { margin-top: 0; }
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-detail.luma-hop-page .luma-hop-device.luma-hop-open { border-radius: 12px 12px 0 0; background-color: rgba(255,255,255,.075); }
@@ -123,19 +124,17 @@ index 0000000..03d90ae
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-hop-device .luma-sheet-row-title { font-size: 13px; font-weight: 650; }
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-hop-device .luma-sheet-row-state { font-size: 11.5px; }
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-detail.luma-hop-page .luma-hop-verbs-item { margin: 0; padding: 2px 6px 6px; background-color: rgba(255,255,255,.075); }
-+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-hop-verb { background-color: #353a42; box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 1px 2px rgba(0,0,0,.3); }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-hop-verb { background-color: #353a42; box-shadow: 0 0 0 1px rgba(0,0,0,.25); }
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-hop-verb.luma-hop-key { color: #ffffff; background-color: #3a84ca; box-shadow: none; }
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-hop-verb.luma-hop-key:hover, .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-hop-verb.luma-hop-key:focus { background-color: #4690d6; }
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-page-foot { margin-top: 14px; padding: 0 0 0 4px; }
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open .luma-options-page-foot .luma-sheet-link { height: 28px; padding: 0 8px; margin: 0; font-size: 12px; font-weight: 600; }
 +
-+/* Light: the light page keeps the light keys and tints. */
++/* Light: the kit chip (white, 1 px ring) and the light accent key. */
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-light .luma-hop-verb,
-+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-glass .luma-hop-verb,
-+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-frost .luma-hop-verb { background-color: rgba(20,22,26,.07); box-shadow: none; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-glass .luma-hop-verb { color: #2b3036; background-color: #ffffff; box-shadow: 0 0 0 1px rgba(25,27,31,.08); }
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-light .luma-hop-verb.luma-hop-key,
-+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-glass .luma-hop-verb.luma-hop-key,
-+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-frost .luma-hop-verb.luma-hop-key { color: #ffffff; background-color: #31373e; }
++.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-glass .luma-hop-verb.luma-hop-key { color: #ffffff; background-color: #2b7ec9; box-shadow: none; }
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-light .luma-options-detail.luma-hop-page .luma-hop-device.luma-hop-open,
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-glass .luma-options-detail.luma-hop-page .luma-hop-device.luma-hop-open,
 +.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-hop-page-open.luma-surface-frost .luma-options-detail.luma-hop-page .luma-hop-device.luma-hop-open,
@@ -157,21 +156,28 @@ index 0000000..03d90ae
 +
 +/* ── Glide's card: Hop in at each row's end; the focused row shows the word ── */
 +.luma-hop-row-hop {
-+  height: 28px; min-width: 28px; padding: 0; margin-right: -6px; border-radius: 9px;
++  height: 28px; min-width: 28px; padding: 0; border-radius: 9px;
 +  color: rgba(231,233,232,.62); }
 +.luma-hop-row-hop-box { spacing: 6px; }
 +.luma-hop-row-hop-icon { icon-size: 15px; }
 +.luma-hop-row-hop-label { font-size: 12px; font-weight: 650; }
-+.luma-hop-row-hop.luma-hop-wide { padding: 0 10px 0 8px; color: #e7e9e8; background-color: rgba(255,255,255,.09); }
-+.luma-hop-row-hop.luma-hop-wide:focus { background-color: rgba(255,255,255,.18); }
++.luma-hop-row-hop.luma-hop-wide { padding: 0 10px 0 8px; color: #e7e9e8; background-color: #353a42; box-shadow: 0 0 0 1px rgba(0,0,0,.25); }
++.luma-hop-row-hop.luma-hop-wide:focus { background-color: #3e444d; }
 +.luma-glide-card.luma-surface-light .luma-hop-row-hop,
 +.luma-glide-card.luma-surface-glass .luma-hop-row-hop { color: rgba(43,48,54,.62); }
 +.luma-glide-card.luma-surface-light .luma-hop-row-hop.luma-hop-wide,
-+.luma-glide-card.luma-surface-glass .luma-hop-row-hop.luma-hop-wide { color: #2b3036; background-color: rgba(25,27,31,.06); }
++.luma-glide-card.luma-surface-glass .luma-hop-row-hop.luma-hop-wide { color: #2b3036; background-color: #ffffff; box-shadow: 0 0 0 1px rgba(25,27,31,.08); }
 +.luma-glide-drawer .luma-hop-row-hop { height: 36px; min-width: 36px; border-radius: 11px; }
 +/* The reference draws the card's rim as an inset shadow (gl.css .gl-card): St lays
-+ * out the 1 px border, so padding and title give it back. Rows at 6, 38 and 84. */
++ * out the 1 px border, so padding and title give it back; the screen-edge side has
++ * no border and keeps the full 6. Rows at 6, 38 and 84. */
 +.luma-glide-card.luma-hop-card { width: 330px; padding: 0 5px 5px; }
++.luma-glide-card.luma-hop-card.luma-glide-card-right { padding-right: 6px; }
++.luma-glide-card.luma-hop-card.luma-glide-card-left { padding-left: 6px; }
++.luma-glide-card.luma-hop-card.luma-glide-card-bottom { padding-bottom: 6px; }
++/* gl.css pulls the button 6 into the row's 12 px end (margin-right -6); St drops a
++ * negative margin, so the row's end is 6. */
++.luma-glide-card.luma-hop-card .luma-glide-row { padding-right: 6px; }
 +.luma-glide-card.luma-hop-card .luma-glide-title { padding: 13px 10px 7px; }
 diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
 index 2c26971..1608bef 100644
@@ -426,7 +432,7 @@ index 6409c05..50c49c3 100644
          this._session = {state: 'armed', device: peer.device, name: peer.name, edge: edge.side, cls: peer.cls};
 diff --git a/js/ui/lumaHop.js b/js/ui/lumaHop.js
 new file mode 100644
-index 0000000..f0f69e7
+index 0000000..83075f2
 --- /dev/null
 +++ b/js/ui/lumaHop.js
 @@ -0,0 +1,850 @@
@@ -490,7 +496,7 @@ index 0000000..f0f69e7
 +const GLYPHS = {
 +    laptop: 'lumaui-laptop-symbolic', tablet: 'lumaui-tablet-symbolic',
 +    smartphone: 'lumaui-smartphone-symbolic', tv: 'lumaui-tv-symbolic',
-+    hop: 'lumaui-monitor-up-symbolic', glide: 'lumaui-mouse-pointer-2-symbolic',
++    hop: 'lumaui-screen-share-symbolic', glide: 'lumaui-mouse-pointer-2-symbolic',
 +    beam: 'luma-cast-symbolic', cloud: 'lumaui-cloud-symbolic', house: 'lumaui-house-symbolic',
 +    eye: 'lumaui-eye-symbolic', devices: 'lumaui-monitor-smartphone-symbolic',
 +};

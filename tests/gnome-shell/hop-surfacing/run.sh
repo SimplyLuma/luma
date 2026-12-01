@@ -45,6 +45,11 @@ with open(os.environ.get("HOP_MOCK_LOG", "/tmp/hop-mock.log"), "a") as f:
 VIEWER
   chmod 0755 /usr/libexec/luma-hop-viewer
 fi
+# Prairie icons this change adds, for an image built before them (container root only).
+if [ -f /run/.containerenv ] && [ "$(id -u)" = 0 ] && [ -d "${OVERLAY:-}/icons" ]; then
+  cp "$OVERLAY"/icons/*.svg /usr/share/icons/Prairie/symbolic/actions/
+  gtk-update-icon-cache -qf /usr/share/icons/Prairie 2>/dev/null || rm -f /usr/share/icons/Prairie/icon-theme.cache
+fi
 logind=
 if [ "$posture" != desktop ]; then
   mkdir -p /run/systemd/seats
