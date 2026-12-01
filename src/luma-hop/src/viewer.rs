@@ -73,6 +73,7 @@ fn failed(peer: &crate::peers::Peer, e: &str) -> &'static str {
 
 /// SessionEnded reasons (api.md); anything else is `error`.
 fn reason_of(e: &str) -> &'static str {
+    if e.starts_with("cannot reach ") { return "unreachable"; }
     let tail = e.rsplit(": ").next().unwrap_or(e);
     ["stopped", "closed", "auth-failed", "denied", "locked-out", "paused", "off", "busy"].into_iter().find(|r| *r == tail).unwrap_or("error")
 }
@@ -240,3 +241,13 @@ async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>) 
     match lost { Some(e) => Err(format!("{} stopped answering via {}: {e}", peer.name, via.map(|a| a.to_string()).unwrap_or_default())), None => Ok(()) }
 }
 
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn dial_failures_end_as_unreachable() {
+        assert_eq!(super::reason_of("cannot reach Fairphone (192.168.11.42:47130: no answer in 4 s)"), "unreachable");
+        assert_eq!(super::reason_of("Fairphone: denied"), "denied");
+        assert_eq!(super::reason_of("Fairphone stopped answering via 192.168.11.42:47130: broken pipe"), "error");
+    }
+}
