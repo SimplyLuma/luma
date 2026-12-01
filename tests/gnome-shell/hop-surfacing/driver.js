@@ -210,13 +210,19 @@ async function devices(hop) {
     await sleep(600);
     toggle.menu.open();
     await sleep(600);
+    // A phone's list is Continue's drawer (hop.js PHONE: the Dell open, no TV); Quick Options closes.
+    const phone = posture === 'phone';
+    const open = () => phone ? !!toggle.drawer?.actor : qs.menu.isOpen && toggle.menu.isOpen;
+    const openWhat = () => phone ? `drawer ${!!toggle.drawer} qs ${qs.menu.isOpen}` : `qs ${qs.menu.isOpen} page ${toggle.menu.isOpen}`;
+    if (phone)
+        check('phone: the list is the drawer', !!toggle.drawer?.actor && !qs.menu.isOpen && !toggle.menu.isOpen, openWhat());
     const items = [...toggle._items.values()];
     check('page: four devices (revoked and this one left out)', items.length === 4,
         items.map(i => i.device.name).join(', '));
-    const surface = toggle._items.get('surface');
-    check('page: first reachable row opens', surface?._open === true);
-    const verbs = surface?._verbs.get_children().map(b => b.accessible_name) ?? [];
-    const expected = posture === 'phone' ? ['Hop in Surface Pro 11', 'Beam to Surface Pro 11']
+    const first = toggle._items.get(phone ? 'dell' : 'surface');
+    check('page: first reachable row opens', first?._open === true);
+    const verbs = first?._verbs.get_children().map(b => b.accessible_name) ?? [];
+    const expected = phone ? ['Hop in Dell XPS 14', 'Beam to Dell XPS 14']
         : ['Hop in Surface Pro 11', 'Glide Surface Pro 11', 'Beam to Surface Pro 11'];
     check('page: verbs in order', JSON.stringify(verbs) === JSON.stringify(expected), verbs.join(' | '));
     const fold = toggle._items.get('fold');
@@ -225,11 +231,13 @@ async function devices(hop) {
     const thinkpad = toggle._items.get('thinkpad');
     check('page: offline line', thinkpad?.device.line === 'Offline · seen yesterday', thinkpad?.device.line);
     check('page: offline row dimmed, not reactive', thinkpad?.opacity === 115 && !thinkpad?.reactive);
-    await capture('devices', qs.menu.box, 16, P('devices'));
+    const surfaceOf = () => phone ? toggle.drawer?.actor : qs.menu.box;
+    await capture('devices', surfaceOf(), 16, P('devices'));
     toggle.openRow('fold');
-    await capture('devices-fold', qs.menu.box, 16);
-    check('page: one row open at a time', surface?._open === false && fold?._open === true);
+    await capture('devices-fold', surfaceOf(), 16);
+    check('page: one row open at a time', first?._open === false && fold?._open === true);
     toggle.openRow('surface');
+    const surface = toggle._items.get('surface');
     await sleep(400);
 
     // Who closes what, while the taps run (a stack in the failing check's detail).
@@ -246,17 +254,15 @@ async function devices(hop) {
     // Taps, as a person makes them: another row opens in place and the page stays; tapping the open row closes
     // it and the page stays; a verb runs (Glide here) and closes Quick Options.
     await tap(fold);
-    check('tap: page stays open after tapping another row', qs.menu.isOpen && toggle.menu.isOpen,
-        `qs ${qs.menu.isOpen} page ${toggle.menu.isOpen}`);
+    check('tap: page stays open after tapping another row', open(), openWhat());
     check('tap: tapped row opens, the other closes', fold?._open === true && surface?._open === false,
         `fold ${fold?._open} surface ${surface?._open}`);
     await tap(fold);
-    check('tap: page stays open after closing the row', qs.menu.isOpen && toggle.menu.isOpen,
-        `qs ${qs.menu.isOpen} page ${toggle.menu.isOpen}`);
+    check('tap: page stays open after closing the row', open(), openWhat());
     check('tap: open row closes again', fold?._open === false, `fold ${fold?._open}`);
     await tap(surface);
-    check('tap: page stays open after tapping a third time', qs.menu.isOpen && toggle.menu.isOpen && surface?._open === true,
-        `qs ${qs.menu.isOpen} page ${toggle.menu.isOpen} surface ${surface?._open}`);
+    check('tap: page stays open after tapping a third time', open() && surface?._open === true,
+        `${openWhat()} surface ${surface?._open}`);
     // The verb: recorded on its way to Hop's act(), which then runs it as usual.
     const acted = [];
     const act = toggle.act;
@@ -275,7 +281,15 @@ async function devices(hop) {
         check('tap: verb runs (Glide to the open device)', JSON.stringify(acted) === '["glide:surface"]', JSON.stringify(acted));
         check('tap: verb closes Quick Options', !qs.menu.isOpen, `qs ${qs.menu.isOpen}`);
     } else {
-        check('tap: verb button present', posture === 'phone', 'no Glide verb');
+        check('tap: verb button present', phone, 'no Glide verb');
+        // A phone's verb (Beam to here) closes the drawer.
+        const beamButton = surface?._verbs.get_children().find(b => b.accessible_name.startsWith('Beam to'));
+        const beamTo = toggle._hop.beamTo;
+        toggle._hop.beamTo = () => {};
+        await tap(beamButton);
+        toggle._hop.beamTo = beamTo;
+        check('tap: verb runs (Beam to the open device)', JSON.stringify(acted) === '["beam:surface"]', JSON.stringify(acted));
+        check('tap: verb closes the drawer', !toggle.drawer, openWhat());
     }
     toggle.act = act;
     if (glider)

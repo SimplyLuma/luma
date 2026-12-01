@@ -4,7 +4,9 @@ gnome-shell patch 0423 draws Hop's surfaces: Quick Options › Devices, Hop in o
 Glide's card, search and the host indicator. It reads
 `org.projectluma.Hop1` as docs/hop/api.md describes it, Connect Sync
 (`ListDevices`, `GlidePeers`), Glide (`Peers`) and Beam (`GetScreens`, `Cast`). Reference: Design Center
-`mockups/hop/hop.html`.
+`mockups/hop/hop.html`. On a phone the Devices list is Continue's bottom
+drawer ("Your devices"), the drawer Beam's page uses (`ContinueDrawer` with
+its own content, gnome-shell 0417).
 
 ## What the Shell uses from api.md
 

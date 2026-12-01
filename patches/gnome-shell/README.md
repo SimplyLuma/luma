@@ -1242,8 +1242,9 @@ same module runs on desktops, phones and TVs. Tested by
 `0423-hop-devices-auth-and-host-indicator.patch` (Hop, working name): the
 Shell's part of opening the screen of one of the person's own devices
 (luma-hop, `org.projectluma.Hop1`, docs/hop/api.md and docs/hop/shell.md).
-Quick Options gains a Devices pill whose page lists the account's other
-devices from Connect Sync, each with where it is and, opened in place, its
+Quick Options gains a Devices pill whose page (on a phone, Continue's bottom
+drawer as 0417 opens Beam's page there, so 0423 follows 0417) lists the
+account's other devices from Connect Sync, each with where it is and, opened in place, its
 verbs: Hop in, Glide and Beam to, each only when it can work. Glide's card
 gets Hop in at each row's end (Tab or the right arrow; the row stays Glide),
 search finds a device by name, Hop in starts the viewer

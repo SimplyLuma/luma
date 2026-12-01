@@ -35,6 +35,15 @@ HOP_PEERS = [
     {"device": "fold", "name": "Pixel 9 Pro Fold", "class": "handheld", "same_network": False},
 ]
 TARGETS = {"surface": "unlocked", "tv": "unlocked", "fold": "locked"}
+# A phone (hop.js PHONE): the Dell is one of your devices, nearby; no TV in the list.
+if os.environ.get("HOP_POSTURE") == "phone":
+    MEMBERS = [{"device": "pixel", "name": "Pixel 9 Pro", "class": "handheld", "state": "member", "this_device": True,
+                "last_sync": NOW},
+               {**MEMBERS[0], "this_device": False, "last_sync": NOW - 30}] + [m for m in MEMBERS[1:] if m["device"] != "tv"]
+    DELL = {"device": "dell", "name": "Dell XPS 14", "class": "computer", "same_network": True}
+    GLIDE_PEERS = [DELL] + [p for p in GLIDE_PEERS if p["device"] != "tv"]
+    HOP_PEERS = [DELL] + [p for p in HOP_PEERS if p["device"] != "tv"]
+    TARGETS["dell"] = "unlocked"
 # Someone is at these: the right password is followed by awaiting-approval (A-1).
 ATTENDED = {"tv"}
 # luma-hop-auth locks a device out after this many wrong passwords (L-1, mocked).
