@@ -68,7 +68,7 @@ assert(/has_style_class_name\('lumaui-muted-level'\)/.test(fillSlider), 'FillSli
 // A page's settings link is pinned under the scrolled list.
 assert(/_pinPageLink\(menu\) \{/.test(quickSettings) && /this\._pinPageLink\(menu\);/.test(quickSettings) &&
     /this\._pinPageLink\(null\);/.test(quickSettings), 'a page pins its settings link while open');
-assert(/\(menu\._lumaPlainPage \? tallest : Math\.min\(420, tallest\)\) - foot/.test(quickSettings),
+assert(/\(menu\._lumaPlainPage(?: \|\| menu\._lumaTallPage)? \? tallest : Math\.min\(420, tallest\)\) - foot/.test(quickSettings),
     'a list page stops at 420 px; a plain page may use the work area');
 
 print('app-mixer-policy: PASS');
