@@ -199,7 +199,7 @@ class NativeMatrix(unittest.TestCase):
                 ('NETWORKMANAGER_LUMA_RELEASE', {'networkmanager'}),
                 ('WPA_SUPPLICANT_LUMA_RELEASE', {'wpa-supplicant'}),
                 ('LUMA_APPLICATION_INSTALLER_RELEASE', {'application-installer', 'ari'}),
-                ('LUMA_DEVELOPER_PLATFORM_RELEASE', {'application-installer', 'ari'})]:
+                ('LUMA_DEVELOPER_PLATFORM_RELEASE', {'application-installer', 'ari', 'hop-viewer'})]:
             previous = {**values, key: 'prior'}
             rows = matrix.matrix(ROOT, {'config/desktop/inputs.env'}, previous_inputs=previous)['include']
             with self.subTest(key=key):
