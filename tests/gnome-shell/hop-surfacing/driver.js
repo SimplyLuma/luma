@@ -318,8 +318,14 @@ async function host(hop) {
     const note = [...hop._hostNotes?.values() ?? []][0];
     check('host: notification words', note?.title === 'Dell XPS 14 is viewing this screen', note?.title);
     check('host: notification Stop', note?.actions?.some?.(a => a.label === 'Stop'));
+    if (tab) {
+        // A tap on the tab brings the card back (the phone's reference state).
+        status.emit('clicked', 1);
+        await waitFor('host: a tap on the tab shows the card', () => lip._status?.className === 'luma-glide-lip-card');
+        await sleep(300);
+    }
     await capture('host', lip, 30, P('host'), lip._statusChild ?? lip);
-    check('host: Stop in the indicator', tab || !!measure(status).find(p => p.text === 'Stop'));
+    check('host: Stop in the indicator', !!measure(lip._statusChild).find(p => p.text === 'Stop'));
     // Glide's own status underneath does not hide it.
     lip.setStatus({className: 'luma-glide-lip-pill', build: () => new Clutter.Actor()});
     check('host: outranks Glide', lip._status?.priority === 10);
