@@ -794,6 +794,7 @@ static void test_grow(void) {
   /* (bounds are the border box: GTK's own height is the content box) */
   g_assert_cmpfloat(d.size.height, ==, 44);
   g_assert_cmpfloat(a.size.height, >, d.size.height);
+  g_assert_cmpfloat(a.size.height, ==, 46); /* whole-pixel line boxes: 5 + 20 + 1 + 15 + 5 in any face */
   g_assert_cmpfloat_with_epsilon(a.size.width, b.size.width, 0.5);
   g_assert_cmpfloat_with_epsilon(b.origin.x - (a.origin.x + a.size.width), 6, 0.5);
   g_assert_cmpfloat_with_epsilon(d.origin.y - (a.origin.y + a.size.height), 2, 0.5);
