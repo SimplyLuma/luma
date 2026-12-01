@@ -302,8 +302,19 @@ session_checks (const char *label, gboolean full)
     {
       GtkAdjustment *hadj = gtk_scrollable_get_hadjustment (GTK_SCROLLABLE (view));
       GtkAdjustment *vadj = gtk_scrollable_get_vadjustment (GTK_SCROLLABLE (view));
+      /* the view takes the window's size here (not its natural size, which is the desktop at 1:1), and the window
+       * shrinks below the desktop so there is something to scroll */
+      int win_w = 0, win_h = 0;
+      gtk_window_get_default_size (GTK_WINDOW (win), &win_w, &win_h);
+      gtk_widget_set_size_request (GTK_WIDGET (view), 320, 200);
+      gtk_widget_set_halign (GTK_WIDGET (view), GTK_ALIGN_FILL);
+      gtk_widget_set_valign (GTK_WIDGET (view), GTK_ALIGN_FILL);
+      gtk_window_set_default_size (GTK_WINDOW (win), 320, 200);
       luma_hop_remote_view_set_fit (view, LUMA_HOP_FIT_ACTUAL);
-      spin (300);
+      spin (800);
+      g_print ("measure: %s actual_view=%dx%d desktop=%dx%d\n", label, gtk_widget_get_width (GTK_WIDGET (view)),
+               gtk_widget_get_height (GTK_WIDGET (view)), luma_hop_remote_view_get_desktop_width (view),
+               luma_hop_remote_view_get_desktop_height (view));
       double hroom = gtk_adjustment_get_upper (hadj) - gtk_adjustment_get_page_size (hadj);
       double vroom = gtk_adjustment_get_upper (vadj) - gtk_adjustment_get_page_size (vadj);
       CHECK (hroom > 0 && vroom > 0, "%s: actual size scrolls (room %.0f x %.0f)", label, hroom, vroom);
@@ -341,7 +352,11 @@ session_checks (const char *label, gboolean full)
       luma_hop_remote_view_set_fit (view, LUMA_HOP_FIT_SCALE);
       gtk_adjustment_set_value (hadj, 0);
       gtk_adjustment_set_value (vadj, 0);
-      spin (300);
+      gtk_widget_set_size_request (GTK_WIDGET (view), 640, 400);
+      gtk_widget_set_halign (GTK_WIDGET (view), GTK_ALIGN_START);
+      gtk_widget_set_valign (GTK_WIDGET (view), GTK_ALIGN_START);
+      gtk_window_set_default_size (GTK_WINDOW (win), win_w > 0 ? win_w : 1400, win_h > 0 ? win_h : 1000);
+      spin (800);
     }
 
   /* buttons: right click arrives as button 3, middle as 2 */
