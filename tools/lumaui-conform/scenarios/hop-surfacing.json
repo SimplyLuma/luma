@@ -1,0 +1,137 @@
+{
+ "app": "hop-surfacing",
+ "title": "Hop: Shell surfaces (Devices, Glide card, auth box, host pill and banner)",
+ "about": "gnome-shell 0423 against design-center mockups/hop (README Decisions). Pixel mode, 1x pad-0 crops of the Shell actors from tests/gnome-shell/hop-surfacing (driver writes conform/<variant>/<state>.png). Auth states drop the mockup ask button (Ask someone at the Surface instead): security.md A-1 makes approval an addition after the password, never instead, and api.md offers no AskApproval.",
+ "spec": {
+  "root": "design-center",
+  "url": "mockups/hop/hop.html",
+  "phone_url": "mockups/hop/hop.html?posture=phone",
+  "window": "#stage",
+  "ready": "html[data-ready]",
+  "viewport": {
+   "width": 1280,
+   "height": 800
+  },
+  "phone_viewport": {
+   "width": 400,
+   "height": 860
+  },
+  "init_script": "if (matchMedia('(prefers-color-scheme: light)').matches && !/[?&]mode=/.test(location.search)) history.replaceState(null, '', location.pathname + (location.search ? location.search + '&' : '?') + 'mode=light');"
+ },
+ "states": [
+  {
+   "name": "devices",
+   "window": "#stage .hp-qs",
+   "spec": [
+    {
+     "eval": "(async () => { Q.set('state','devices'); Q.delete('f'); delete document.documentElement.dataset.ready; const s=document.createElement('script'); s.src='hop.js?r='+Date.now(); document.body.append(s); await new Promise(r => { const t=setInterval(() => { if (document.documentElement.dataset.ready) { clearInterval(t); r(); } }, 50); }); })()",
+     "wait": 600
+    }
+   ]
+  },
+  {
+   "name": "edge",
+   "window": "#stage .hp-card",
+   "spec": [
+    {
+     "eval": "(async () => { Q.set('state','edge'); Q.delete('f'); delete document.documentElement.dataset.ready; const s=document.createElement('script'); s.src='hop.js?r='+Date.now(); document.body.append(s); await new Promise(r => { const t=setInterval(() => { if (document.documentElement.dataset.ready) { clearInterval(t); r(); } }, 50); }); })()",
+     "wait": 600
+    }
+   ]
+  },
+  {
+   "name": "auth-locked",
+   "window": "#stage .hp-auth",
+   "spec": [
+    {
+     "eval": "(async () => { Q.set('state','auth'); Q.set('f','locked'); delete document.documentElement.dataset.ready; const s=document.createElement('script'); s.src='hop.js?r='+Date.now(); document.body.append(s); await new Promise(r => { const t=setInterval(() => { if (document.documentElement.dataset.ready) { clearInterval(t); r(); } }, 50); }); })()",
+     "wait": 600
+    },
+    {
+     "eval": "(() => { document.querySelectorAll('#stage .hp-ask').forEach(e => e.remove()); })()",
+     "wait": 200
+    }
+   ]
+  },
+  {
+   "name": "auth-out",
+   "window": "#stage .hp-auth",
+   "spec": [
+    {
+     "eval": "(async () => { Q.set('state','auth'); Q.set('f','out'); delete document.documentElement.dataset.ready; const s=document.createElement('script'); s.src='hop.js?r='+Date.now(); document.body.append(s); await new Promise(r => { const t=setInterval(() => { if (document.documentElement.dataset.ready) { clearInterval(t); r(); } }, 50); }); })()",
+     "wait": 600
+    },
+    {
+     "eval": "(() => { document.querySelectorAll('#stage .hp-ask').forEach(e => e.remove()); })()",
+     "wait": 200
+    }
+   ]
+  },
+  {
+   "name": "host",
+   "window": "#stage .hp-host",
+   "spec": [
+    {
+     "eval": "(async () => { Q.set('state','host'); Q.delete('f'); delete document.documentElement.dataset.ready; const s=document.createElement('script'); s.src='hop.js?r='+Date.now(); document.body.append(s); await new Promise(r => { const t=setInterval(() => { if (document.documentElement.dataset.ready) { clearInterval(t); r(); } }, 50); }); })()",
+     "wait": 600
+    }
+   ]
+  },
+  {
+   "name": "host-banner",
+   "window": "#stage .hp-ban",
+   "spec": [
+    {
+     "eval": "(async () => { Q.set('state','host'); Q.set('f','banner'); delete document.documentElement.dataset.ready; const s=document.createElement('script'); s.src='hop.js?r='+Date.now(); document.body.append(s); await new Promise(r => { const t=setInterval(() => { if (document.documentElement.dataset.ready) { clearInterval(t); r(); } }, 50); }); })()",
+     "wait": 600
+    }
+   ]
+  },
+  {
+   "name": "phone-host",
+   "window": "#stage .hp-pban",
+   "spec": [
+    {
+     "eval": "(async () => { Q.set('state','host'); Q.delete('f'); delete document.documentElement.dataset.ready; const s=document.createElement('script'); s.src='hop.js?r='+Date.now(); document.body.append(s); await new Promise(r => { const t=setInterval(() => { if (document.documentElement.dataset.ready) { clearInterval(t); r(); } }, 50); }); })()",
+     "wait": 600
+    }
+   ],
+   "phone_only": true
+  },
+  {
+   "name": "phone-devices",
+   "window": "#stage .hp-drawer",
+   "spec": [
+    {
+     "eval": "(async () => { Q.set('state','devices'); Q.delete('f'); delete document.documentElement.dataset.ready; const s=document.createElement('script'); s.src='hop.js?r='+Date.now(); document.body.append(s); await new Promise(r => { const t=setInterval(() => { if (document.documentElement.dataset.ready) { clearInterval(t); r(); } }, 50); }); })()",
+     "wait": 600
+    }
+   ],
+   "phone_only": true
+  }
+ ],
+ "phone_states": [
+  "phone-host",
+  "phone-devices"
+ ],
+ "groups": [
+  {
+   "name": "fills",
+   "spec": "#stage .hp-qs, #stage .hp-dev.open, #stage .hp-act, #stage .hp-card, #stage .gl-row.on, #stage .hp-auth, #stage .hp-pw, #stage .hp-pw button, #stage .hp-av, #stage .hp-host, #stage .hp-host button, #stage .hp-ban, #stage .hp-ban .bn-i, #stage .hp-ban button, #stage .hp-pban, #stage .hp-pban button, #stage .hp-drawer"
+  },
+  {
+   "name": "content",
+   "spec": "#stage .q2h, #stage .q2t, #stage .q2i, #stage .hp-act, #stage .q2more, #stage .gl-row, #stage .gl-card h4, #stage .hp-auth h3, #stage .hp-auth p, #stage .hp-pw, #stage .hp-ask, #stage .hp-host b, #stage .hp-host button, #stage .hp-ban .bn-src, #stage .hp-ban .bn-sum, #stage .hp-ban .bn-body, #stage .hp-ban button, #stage .hp-pban b, #stage .hp-pban button, #stage .hp-prow"
+  }
+ ],
+ "pairs": [],
+ "text_aliases": {},
+ "pixel": {
+  "max_mean": 4.0,
+  "max_over10": 1.0,
+  "fills": "fills",
+  "max_fill_over10": 0.005,
+  "glyphs_as_text": true,
+  "mean_without_text": true
+ }
+}
