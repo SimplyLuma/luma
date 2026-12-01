@@ -5,7 +5,7 @@
 
 Name:           luma-beam
 Version:        0.1.0
-Release:        1.luma.2%{?dist}
+Release:        1.luma.3%{?dist}
 Summary:        Beam screen casting protocol and media pipeline
 # luma-beam: Apache-2.0. Crates linked into the binary (Cargo.lock): mostly
 # MIT OR Apache-2.0; MIT; Unicode-3.0 (ICU); ring Apache-2.0 AND ISC; rustls
