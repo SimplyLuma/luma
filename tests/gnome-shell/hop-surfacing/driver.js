@@ -315,6 +315,31 @@ async function hopIn(hop) {
     check('hop in: no box in the Shell', !('_dialog' in hop) && !Main.modalCount, Main.modalCount);
 }
 
+// The phone card's pixel pass: only the card and the background show (no home
+// widgets, no status bar), as the spec's bare phone screen (continue-banner's isolate). Returns undo.
+function isolate(card) {
+    const keep = new Set();
+    for (const end of [card, Main.layoutManager._backgroundGroup]) {
+        for (let a = end; a; a = a.get_parent())
+            keep.add(a);
+    }
+    const hidden = [];
+    const walk = actor => {
+        for (const child of actor.get_children()) {
+            if (child === card || child === Main.layoutManager._backgroundGroup)
+                continue;
+            if (keep.has(child)) {
+                walk(child);
+            } else if (child.visible) {
+                child.hide();
+                hidden.push(child);
+            }
+        }
+    };
+    walk(global.stage);
+    return () => hidden.forEach(actor => actor.show());
+}
+
 async function host(hop) {
     const since = Math.floor(Date.now() / 1000) - 60;
     await hopCall('MockSetHosting', '(s)', [JSON.stringify([{id: 'h1', direction: 'incoming', device: 'dell',
@@ -340,7 +365,9 @@ async function host(hop) {
         await waitFor('host: a tap on the tab shows the card', () => lip._status?.className === 'luma-glide-lip-card');
         await sleep(300);
     }
+    const undo = posture === 'phone' ? isolate(lip) : null;
     await capture('host', lip, 30, P('host'), lip._statusChild ?? lip);
+    undo?.();
     check('host: Stop in the indicator', !!measure(lip._statusChild).find(p => p.text === 'Stop'));
     // Glide's own status underneath does not hide it.
     lip.setStatus({className: 'luma-glide-lip-pill', build: () => new Clutter.Actor()});

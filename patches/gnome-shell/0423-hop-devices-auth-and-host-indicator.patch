@@ -28,13 +28,13 @@ in, no indicator.
 ---
  data/gnome-shell-theme.gresource.xml          |   1 +
  .../status/luma-hop-screen-share-symbolic.svg |   8 +
- data/theme/luma-hop.css                       | 161 +++
+ data/theme/luma-hop.css                       | 162 +++
  js/js-resources.gresource.xml                 |   1 +
  js/ui/lumaGlide.js                            | 117 ++-
- js/ui/lumaHop.js                              | 939 ++++++++++++++++++
+ js/ui/lumaHop.js                              | 949 ++++++++++++++++++
  js/ui/lumaNotificationBeacon.js               |  16 +-
  js/ui/main.js                                 |  13 +
- 8 files changed, 1242 insertions(+), 14 deletions(-)
+ 8 files changed, 1253 insertions(+), 14 deletions(-)
  create mode 100644 data/icons/hicolor/scalable/status/luma-hop-screen-share-symbolic.svg
  create mode 100644 data/theme/luma-hop.css
  create mode 100644 js/ui/lumaHop.js
@@ -67,10 +67,10 @@ index 0000000..9239bd1
 +</svg>
 diff --git a/data/theme/luma-hop.css b/data/theme/luma-hop.css
 new file mode 100644
-index 0000000..aca6c1d
+index 0000000..827f4f6
 --- /dev/null
 +++ b/data/theme/luma-hop.css
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,162 @@
 +/* Hop (working name): Quick Options › Devices, Hop in on Glide's card.
 + * Logical pixels. Design Center mockups/hop/ (hop.css).
 + * The host indicator wears Glide's session pill, card and tab (luma-glide.css). */
@@ -188,6 +188,7 @@ index 0000000..aca6c1d
 +.luma-hop-drawer-list .luma-hop-verbs-item, .luma-hop-drawer-list .luma-hop-verbs-item:hover,
 +.luma-hop-drawer-list .luma-hop-verbs-item:focus { margin: 0 0 4px; padding: 4px 10px 10px; min-height: 0;
 +  border-radius: 0 0 16px 16px; background-color: rgba(255,255,255,.06); }
++.luma-hop-drawer-list .luma-hop-device.luma-hop-last, .luma-hop-drawer-list .luma-hop-verbs-item.luma-hop-last { margin-bottom: 0; }
 +.luma-hop-drawer-list .luma-hop-verbs { spacing: 8px; }
 +.luma-hop-drawer-list .luma-hop-verb { height: 44px; padding: 0 8px; border-radius: 13px; font-size: 14px; font-weight: 650;
 +  color: #eceef1; background-color: rgba(255,255,255,.09); box-shadow: none; }
@@ -485,10 +486,10 @@ index 6409c05..50c49c3 100644
          this._session = {state: 'armed', device: peer.device, name: peer.name, edge: edge.side, cls: peer.cls};
 diff --git a/js/ui/lumaHop.js b/js/ui/lumaHop.js
 new file mode 100644
-index 0000000..ad03e65
+index 0000000..b44484e
 --- /dev/null
 +++ b/js/ui/lumaHop.js
-@@ -0,0 +1,939 @@
+@@ -0,0 +1,949 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Hop: open the screen of one of your own Luma devices (working name).
 +//
@@ -1203,6 +1204,14 @@ index 0000000..ad03e65
 +            this.section.moveMenuItem(item, 2 * i);
 +            this.section.moveMenuItem(item.verbs, 2 * i + 1);
 +            item.update(d, d.device === openDevice);
++            // The last row (or its open verbs) ends the list: no gap under it.
++            const last = i === devices.length - 1;
++            for (const actor of [item, item.verbs]) {
++                if (last)
++                    actor.add_style_class_name('luma-hop-last');
++                else
++                    actor.remove_style_class_name('luma-hop-last');
++            }
 +        });
 +    }
 +}
@@ -1278,7 +1287,7 @@ index 0000000..ad03e65
 +
 +    _openFirst() {
 +        if (this._openDevice === null)
-+            this.openRow(this._hop.devices.find(d => d.reachable)?.device ?? null);
++            this.openRow(this._hop.devices.find(d => d.reachable)?.device ?? null, false);
 +    }
 +
 +    _openDrawer() {
@@ -1317,10 +1326,12 @@ index 0000000..ad03e65
 +        drawer.close();
 +    }
 +
-+    openRow(device) {
++    // Opening the first row with the page or drawer leaves key focus where it
++    // is; a row the user opens takes it to its first verb.
++    openRow(device, focus = true) {
 +        this._openDevice = device;
 +        this._sync();
-+        if (device)
++        if (device && focus)
 +            this._items.get(device)?.focusFirstVerb();
 +    }
 +
