@@ -464,8 +464,8 @@ def forget(app_id: str, *, installed: bool | None = None, runner=subprocess.run)
     Its override goes back to the person's own, narrowed to what the bundle
     declares, while a copy of it is still installed (another installation or
     branch); with the application gone there is nothing to keep it for, and
-    Luma's override is deleted. Then the backup, Luma's state and any guard
-    lock-down record go."""
+    Luma's override is deleted. Then the backup and Luma's state go, and the
+    guard's record of its own lines once no copy is left."""
     if not _APP_ID.fullmatch(app_id):
         return
     root = _data_home()
@@ -487,6 +487,9 @@ def forget(app_id: str, *, installed: bool | None = None, runner=subprocess.run)
             override.unlink(missing_ok=True)
     elif not installed:
         override.unlink(missing_ok=True)
-    for path in (backup_path, _state_path(app_id),
-                 root / "luma/installer/flatpak-guard/locked" / f"{app_id}.json"):
+    for path in (backup_path, _state_path(app_id)):
         path.unlink(missing_ok=True)
+    if not installed:
+        # While a copy stays, so do the guard's lines: its record stays with them, so its next run
+        # can still withdraw the ones that no longer apply.
+        (root / "luma/installer/flatpak-guard/locked" / f"{app_id}.json").unlink(missing_ok=True)

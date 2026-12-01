@@ -937,64 +937,134 @@ def _write_cancellations(app: str, places: list[str], names: list[str], data_hom
 
 
 def _locked_state(data_home: Path, app: str) -> Path:
+    """The record of what the guard itself wrote into the application's override (every run, and
+    lock-downs), with what each line hid, so a later run can judge the application as if its own
+    lines were not there and withdraw the ones that no longer apply."""
     return data_home / "luma/installer/flatpak-guard/locked" / f"{app}.json"
+
+
+def _read_added(data_home: Path, app: str) -> dict[str, dict]:
+    """{"places": {place: [hidden items]}, "ro": {item: [hidden items]}, "names": {name: hidden value}};
+    a list (the old lock-down record) hid nothing that is known."""
+    try:
+        record = json.loads(_locked_state(data_home, app).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        record = {}
+    if not isinstance(record, dict):
+        record = {}
+    added: dict[str, dict] = {}
+    for key in ("places", "ro", "names"):
+        value = record.get(key) or {}
+        if isinstance(value, list):
+            value = {item: (None if key == "names" else []) for item in value if isinstance(item, str)}
+        added[key] = value if isinstance(value, dict) else {}
+    return added
+
+
+def _write_added(data_home: Path, app: str, added: dict[str, dict]) -> None:
+    state = _locked_state(data_home, app)
+    if not any(added.values()):
+        state.unlink(missing_ok=True)
+        return
+    state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    state.write_text(json.dumps(added, sort_keys=True), encoding="utf-8")
+
+
+def _held(added: dict[str, dict], override: Path) -> dict[str, dict]:
+    """The recorded lines still in the override as the guard wrote them; one the person changed or
+    removed is theirs from then on."""
+    present = set(current(override))
+    policy = _bus_policy(override)
+    return {"places": {k: v for k, v in added["places"].items() if f"!{k}" in present},
+            "ro": {k: v for k, v in added["ro"].items() if k in present},
+            "names": {k: v for k, v in added["names"].items() if policy.get(k) == "none"}}
+
+
+def _restored(parser: configparser.ConfigParser, held: dict[str, dict]) -> configparser.ConfigParser:
+    """The permissions as flatpak would give them without the guard's own lines (what they hid
+    put back): judged by these, a line the guard wrote is not its own reason to stay."""
+    items = [item for hidden in (*held["places"].values(), *held["ro"].values()) for item in hidden or ()]
+    names = {name: value for name, value in held["names"].items() if value}
+    if not items and not names:
+        return parser
+    copy = configparser.ConfigParser(interpolation=None, strict=False, delimiters=("=",))
+    copy.optionxform = str  # type: ignore[assignment]
+    copy.read_dict({section: dict(parser.items(section)) for section in parser.sections()})
+    if items:
+        if not copy.has_section("Context"):
+            copy.add_section("Context")
+        listed = _list(copy, "filesystems")
+        copy.set("Context", "filesystems", ";".join([*listed, *[i for i in items if i not in listed]]) + ";")
+    if names:
+        if not copy.has_section("Session Bus Policy"):
+            copy.add_section("Session Bus Policy")
+        for name, value in names.items():
+            if not copy.has_option("Session Bus Policy", name):
+                copy.set("Session Bus Policy", name, value)
+    return copy
+
+
+def _withdraw(app: str, data_home: Path, held: dict[str, dict], keep: set[str]) -> dict[str, dict]:
+    """The guard's own lines that the guard no longer needs go; the person's lines are never
+    touched. The held lines that stay are returned."""
+    drop_places = {f"!{place}" for place in held["places"] if place not in keep}
+    drop_ro = {item for item in held["ro"] if item not in keep}
+    drop_names = [name for name in held["names"] if name not in keep]
+    if drop_places or drop_ro or drop_names:
+        from .flatpak_permissions import _keyfile, _write_atomically
+        override = data_home / "flatpak" / "overrides" / app
+        try:
+            parser = _keyfile(override.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, configparser.Error):
+            parser = None
+        if parser is not None:
+            if parser.has_section("Context"):
+                items = [item for item in parser.get("Context", "filesystems", fallback="").split(";") if item]
+                parser.set("Context", "filesystems",
+                           ";".join(item for item in items if item not in drop_places | drop_ro) + ";")
+            if parser.has_section("Session Bus Policy"):
+                for name in drop_names:
+                    if parser.get("Session Bus Policy", name, fallback="") == "none":
+                        parser.remove_option("Session Bus Policy", name)
+            from io import StringIO
+            stream = StringIO()
+            parser.write(stream, space_around_delimiters=False)
+            _write_atomically(override, stream.getvalue())
+    return {"places": {k: v for k, v in held["places"].items() if k in keep},
+            "ro": {k: v for k, v in held["ro"].items() if k in keep},
+            "names": {k: v for k, v in held["names"].items() if k in keep}}
+
+
+def _record(added: dict[str, dict], written: list[str], names: list[str], before: list[str],
+            policy: dict[str, str], seen: list[str], values: dict[str, str]) -> dict[str, dict]:
+    """``written`` (by ``_write_cancellations``; ``names`` are its bus names) joins the record, with
+    what each line hides; a line the override already had is the person's (or Luma's settings')
+    and is never recorded."""
+    present = set(before)
+    for item in written:
+        if item in names:
+            if policy.get(item) != "none":
+                added["names"].setdefault(item, values.get(item))
+        elif item.endswith(":ro"):
+            if item not in present:
+                added["ro"].setdefault(item, [i for i in seen if _base(i) == item[:-3] and i != item])
+        elif f"!{item}" not in present:
+            added["places"].setdefault(item, [i for i in seen if _base(i) == item])
+    return added
 
 
 def lock_down(app: str, data_home: Path, *, runner=subprocess.run, reason: str = "") -> list[str]:
     """Everything guarded taken away from ``app`` until a later run can read it again: every
-    guarded place, the covers, the store names, user-dirs read-only. What this adds is kept,
-    so that the run that verifies the application gives back exactly that."""
+    guarded place, the covers, the store names, user-dirs read-only. What this adds is recorded,
+    so that the run that verifies the application gives back exactly what it no longer needs."""
     warn(f"{app}: {reason or 'its permissions could not be read'}; locked down until they can be")
     override = data_home / "flatpak" / "overrides" / app
-    before_places = set(current(override))
-    before_names = _bus_policy(override)
+    before, policy = current(override), _bus_policy(override)
     written = _write_cancellations(app, list(dict.fromkeys([*guarded(), *CORE])), list(STORE_NAMES), data_home,
                                    runner=runner, locks=list(LOCKED_FILES))
-    state = _locked_state(data_home, app)
-    try:
-        previous = json.loads(state.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        previous = {}
-    added = {"places": sorted({*previous.get("places", []),
-                               *[item for item in written if "/" in item and not item.endswith(":ro")
-                                 and f"!{item}" not in before_places]}),
-             "ro": sorted({*previous.get("ro", []), *[item for item in written if item.endswith(":ro")
-                                                     and item not in before_places]}),
-             "names": sorted({*previous.get("names", []), *[item for item in written if "/" not in item
-                                                           and before_names.get(item) != "none"]})}
-    state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    state.write_text(json.dumps(added), encoding="utf-8")
+    _write_added(data_home, app, _record(_read_added(data_home, app), written, list(STORE_NAMES),
+                                          before, policy, [], {}))
     return written
-
-
-def _release_lock(app: str, data_home: Path, keep: set[str]) -> None:
-    """A verified run: what a lock-down added and the verified guard does not need goes again."""
-    state = _locked_state(data_home, app)
-    try:
-        added = json.loads(state.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return
-    from .flatpak_permissions import _keyfile, _write_atomically
-    override = data_home / "flatpak" / "overrides" / app
-    try:
-        parser = _keyfile(override.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, configparser.Error):
-        parser = None
-    if parser is not None:
-        drop = {f"!{place}" for place in added.get("places", []) if place not in keep} | \
-               {item for item in added.get("ro", []) if item not in keep}
-        if parser.has_section("Context"):
-            items = [item for item in parser.get("Context", "filesystems", fallback="").split(";") if item]
-            parser.set("Context", "filesystems", ";".join(item for item in items if item not in drop) + ";")
-        if parser.has_section("Session Bus Policy"):
-            for name in added.get("names", []):
-                if name not in keep and parser.has_option("Session Bus Policy", name):
-                    parser.remove_option("Session Bus Policy", name)
-        from io import StringIO
-        stream = StringIO()
-        parser.write(stream, space_around_delimiters=False)
-        _write_atomically(override, stream.getvalue())
-    state.unlink(missing_ok=True)
 
 
 def _bus_policy(path: Path) -> dict[str, str]:
@@ -1015,8 +1085,10 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
     names (then the ID is the ref). Read as flatpak merges and spells it, so no
     spelling, escape, runtime or branch hides a place. A ref flatpak cannot
     describe (an error, a timeout) locks the application down (``lock_down``)
-    and raises, so the run is retried; a later run that reads it gives back
-    what the lock-down added."""
+    and raises, so the run is retried. Every line the guard writes is recorded,
+    and every run withdraws the recorded ones it no longer needs (a lock-down's,
+    or a squat taken from a copy that is now Luma's own); lines it did not
+    write are never touched."""
     data_home = data_home or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
     places: list[str] = []
     names: list[str] = []
@@ -1024,6 +1096,10 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
     control = False  # disclosed as full control (store flag)
     escape = False   # the guard keeps only its covers
     squats: list[str] = []  # reserved names it may not own or Luma services it may not reach
+    override = data_home / "flatpak" / "overrides" / app
+    held = _held(_read_added(data_home, app), override)
+    seen: list[str] = []  # what the guard's lines may hide, recorded with them
+    values: dict[str, str] = {}
     for entry in installations:
         ref, installation = entry if isinstance(entry, tuple) else (app, entry)
         try:
@@ -1031,6 +1107,13 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
         except (OSError, configparser.Error, subprocess.SubprocessError) as error:
             lock_down(app, data_home, runner=runner, reason=f"{ref}: {error}")
             raise OSError(f"{app}: locked down: {error}") from error
+        # Judged without the guard's own earlier lines: what made it write one may no longer hold
+        # (a same-named copy for the person removed, a declaration dropped).
+        parser = _restored(parser, held)
+        seen += _list(parser, "filesystems")
+        if parser.has_section("Session Bus Policy"):
+            values.update({name: value for name, value in parser.items("Session Bus Policy")
+                           if value.strip() != "none" and name not in values})
         first = luma_origin(app, data_home)
         taken = squatted(app, parser, first_party=first)
         squats += taken
@@ -1064,8 +1147,11 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
         names = []
     names += squats  # even for an application that escapes: no reserved name answers for it
     places, names, locks = list(dict.fromkeys(places)), list(dict.fromkeys(names)), list(dict.fromkeys(locks))
-    _release_lock(app, data_home, {*places, *names, *[f"{name}:ro" for name in locks]})
-    return _write_cancellations(app, places, names, data_home, runner=runner, locks=locks)
+    kept = _withdraw(app, data_home, held, {*places, *names, *[f"{name}:ro" for name in locks]})
+    before, policy = current(override), _bus_policy(override)
+    written = _write_cancellations(app, places, names, data_home, runner=runner, locks=locks)
+    _write_added(data_home, app, _record(kept, written, names, before, policy, seen, values))
+    return written
 
 
 def assert_applications(*, runner=subprocess.run, data_home: Path | None = None, store=None) -> dict[str, list[str]]:
