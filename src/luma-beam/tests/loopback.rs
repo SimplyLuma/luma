@@ -173,3 +173,36 @@ async fn mirror_over_engine_socket_and_input_revoke() {
     let after = inputs.load(std::sync::atomic::Ordering::Relaxed) - at_revoke;
     assert_eq!(after, 0, "no input is injected after the grant is withdrawn");
 }
+
+/// Window mode through the sender session: the window is composed on the
+/// wallpaper at the sender (crates/beam-media/tests/window_compose.rs checks
+/// the picture); here every composed frame reaches the receiver with its mark.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn window_mode_over_loopback_quic() {
+    let Some(codec) = software_pair() else {
+        eprintln!("skipped: no software encoder and decoder pair");
+        return;
+    };
+    if !beam_media::compose::available() {
+        assert!(std::env::var_os("LUMA_BEAM_REQUIRE_GL").is_none(), "LUMA_BEAM_REQUIRE_GL is set but GL compositing is missing");
+        eprintln!("skipped: no GL compositor");
+        return;
+    }
+    let server = quic::Server::bind("127.0.0.1:0".parse().unwrap(), beam_proto::ALPN).unwrap();
+    let addr = server.local_addr();
+    let fp = server.fingerprint();
+    let rx = tokio::spawn(async move {
+        let conn = server.accept().await.unwrap();
+        receiver::run(conn, receiver_opts(codec, false)).await
+    });
+    let conn = quic::connect(addr, beam_proto::ALPN, Some(fp)).await.unwrap();
+    let mut opts = sender_opts(codec, 3.0, false);
+    opts.mode = Mode::Window;
+    let s = sender::run(conn, opts, None).await.unwrap();
+    let r = rx.await.unwrap().unwrap();
+    eprintln!("{}", r.summary("window", 0.0));
+    assert!(s.frames_sent >= 60, "sent {}", s.frames_sent);
+    assert!(r.frames_decoded as f64 >= s.frames_sent as f64 * 0.9, "decoded {} of {}", r.frames_decoded, s.frames_sent);
+    assert_eq!(r.marks.invalid, 0);
+    assert!(r.marks.valid >= 60);
+}

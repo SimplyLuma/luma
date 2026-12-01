@@ -2,7 +2,9 @@
 //! sender injection of `Input` through the RemoteDesktop portal.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
+use beam_media::compose::View;
 use beam_media::navigation::{Command, NavEvent, TouchPhase};
 use beam_media::portal::{Action, Devices, Remote};
 use beam_proto::{input_class, remote_key, Input, Mode};
@@ -375,6 +377,23 @@ impl Held {
     }
 }
 
+/// Receiver coordinates are on the sent picture; with a composed window,
+/// move them onto the window stream.
+pub fn on_window(input: Input, view: Option<&View>) -> Input {
+    let Some(view) = view else { return input };
+    match input {
+        Input::PointerMotion { x, y } => {
+            let (x, y) = view.map(x, y);
+            Input::PointerMotion { x, y }
+        }
+        Input::Touch { id, phase, x, y } => {
+            let (x, y) = view.map(x, y);
+            Input::Touch { id, phase, x, y }
+        }
+        other => other,
+    }
+}
+
 enum Cmd {
     Input(Input),
     Release,
@@ -386,8 +405,9 @@ pub struct PortalInput {
 }
 
 impl PortalInput {
-    /// `fallback` is the stream size to use when the portal reports none.
-    pub fn spawn(remote: Remote, mode: Mode, fallback: (u32, u32)) -> Self {
+    /// `fallback` is the stream size to use when the portal reports none;
+    /// `view` places a composed window in the sent picture (window mode).
+    pub fn spawn(remote: Remote, mode: Mode, fallback: (u32, u32), view: Option<Arc<View>>) -> Self {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let size = remote.size.map(|(w, h)| (w as f64, h as f64)).unwrap_or((fallback.0 as f64, fallback.1 as f64));
         tokio::spawn(async move {
@@ -395,7 +415,7 @@ impl PortalInput {
             let mut failed = 0u64;
             while let Some(cmd) = rx.recv().await {
                 let actions = match cmd {
-                    Cmd::Input(i) => to_actions(&i, size, mode),
+                    Cmd::Input(i) => to_actions(&on_window(i, view.as_deref()), size, mode),
                     Cmd::Release => held.release_all(),
                 };
                 for a in actions {

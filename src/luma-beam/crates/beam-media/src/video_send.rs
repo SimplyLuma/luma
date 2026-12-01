@@ -8,6 +8,7 @@ use gst::prelude::*;
 use tokio::sync::mpsc;
 
 use crate::codecs::{self, Codec, EncoderSpec};
+use crate::compose::{self, Compositor};
 use crate::{make, marks, now_us, Error, Result};
 
 pub enum VideoSource {
@@ -30,7 +31,16 @@ pub struct VideoConfig {
     pub bitrate: u32,
     /// Screen content (tunes software encoders).
     pub screen: bool,
+    /// Window mode: compose the window on the wallpaper (crate::compose).
+    pub window: Option<compose::Settings>,
 }
+
+/// The window a test source paints in window mode, and its transparent
+/// client-side shadow margin: the stream is the window plus the margin.
+pub const TEST_WINDOW: (u32, u32) = (1200, 800);
+pub const TEST_WINDOW_MARGIN: u32 = 24;
+/// The test window's colour (straight RGB).
+pub const TEST_WINDOW_RGB: [u8; 3] = [0x3c, 0xb4, 0x4b];
 
 pub struct EncodedFrame {
     pub data: Vec<u8>,
@@ -56,6 +66,7 @@ pub struct VideoSender {
     pub frames: mpsc::Receiver<EncodedFrame>,
     pub counters: Arc<SendCounters>,
     pub errors: tokio::sync::watch::Receiver<Option<String>>,
+    compositor: Option<Compositor>,
     _fd: Option<OwnedFd>,
 }
 
@@ -83,8 +94,59 @@ impl VideoSender {
 
         let mut chain: Vec<gst::Element> = Vec::new();
         let mut fd_keep = None;
+        // Window mode composes on the GPU; without GL the window is sent as it is.
+        let window = cfg.window.as_ref().filter(|_| {
+            let ok = compose::available();
+            if !ok {
+                log::warn!("window mode: no GL compositor elements; sending the window uncomposed");
+            }
+            ok
+        });
+        let compositor = match window {
+            Some(settings) => Some(Compositor::new(settings, cfg.width, cfg.height, cfg.fps)?),
+            None => None,
+        };
         let marker;
         match source {
+            VideoSource::Test { marks: with_marks } if compositor.is_some() => {
+                // A window: one colour inside a client-side shadow margin
+                // (translucent next to the window, transparent beyond).
+                let src = make("videotestsrc")?;
+                codecs::set_str(&src, "is-live", "true");
+                codecs::set_str(&src, "pattern", "solid-color");
+                let [r, g, b] = TEST_WINDOW_RGB;
+                src.set_property("foreground-color", 0xff00_0000u32 | (r as u32) << 16 | (g as u32) << 8 | b as u32);
+                let m = TEST_WINDOW_MARGIN as usize;
+                let (sw, sh) = (TEST_WINDOW.0 as usize + 2 * m, TEST_WINDOW.1 as usize + 2 * m);
+                let caps = make("capsfilter")?;
+                caps.set_property(
+                    "caps",
+                    gst::Caps::builder("video/x-raw")
+                        .field("format", "RGBA")
+                        .field("width", sw as i32)
+                        .field("height", sh as i32)
+                        .field("framerate", gst::Fraction::new(cfg.fps as i32, 1))
+                        .build(),
+                );
+                caps.static_pad("src").expect("capsfilter src").add_probe(gst::PadProbeType::BUFFER, move |_, probe| {
+                    if let Some(gst::PadProbeData::Buffer(ref mut buffer)) = probe.data {
+                        if let Ok(mut map) = buffer.make_mut().map_writable() {
+                            let data = map.as_mut_slice();
+                            for y in 0..sh {
+                                for x in 0..sw {
+                                    let d = (m as isize - x as isize).max(x as isize - (sw - m - 1) as isize).max(m as isize - y as isize).max(y as isize - (sh - m - 1) as isize);
+                                    if d > 0 && y * sw * 4 + x * 4 + 3 < data.len() {
+                                        data[(y * sw + x) * 4 + 3] = if d <= 8 { 60 } else { 0 };
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    gst::PadProbeReturn::Ok
+                });
+                chain.extend([src, caps]);
+                marker = Some((make("identity")?, with_marks && marks::fits(cfg.width as usize, cfg.height as usize)));
+            }
             VideoSource::Test { marks: with_marks } => {
                 let src = make("videotestsrc")?;
                 codecs::set_str(&src, "is-live", "true");
@@ -104,9 +166,7 @@ impl VideoSender {
                 );
                 chain.push(src);
                 chain.push(caps);
-                let id = make("identity")?;
-                marker = Some((id.clone(), with_marks && marks::fits(cfg.width as usize, cfg.height as usize)));
-                chain.push(id);
+                marker = Some((make("identity")?, with_marks && marks::fits(cfg.width as usize, cfg.height as usize)));
             }
             VideoSource::PipeWire { fd, node_id } => {
                 let src = make("pipewiresrc")?;
@@ -117,22 +177,36 @@ impl VideoSender {
                 // Screen casts send frames on damage; repeat the last one so a
                 // still screen keeps the stream and the decoder warm.
                 codecs::set_str(&src, "keepalive-time", "250");
-                // Ask the compositor for the receiver's size and rate (a virtual
-                // monitor takes this size).
                 let caps = make("capsfilter")?;
                 caps.set_property(
                     "caps",
-                    gst::Caps::builder("video/x-raw")
-                        .field("framerate", gst::FractionRange::new(gst::Fraction::new(0, 1), gst::Fraction::new(cfg.fps as i32, 1)))
-                        .build(),
+                    if compositor.is_some() {
+                        // The window's alpha tells it from its client-side shadow
+                        // and the stream padding (luma-cast asks the same).
+                        gst::Caps::builder("video/x-raw")
+                            .field("format", gst::List::new(["BGRA", "RGBA"]))
+                            .field("max-framerate", gst::Fraction::new(cfg.fps as i32, 1))
+                            .build()
+                    } else {
+                        // Ask the compositor for the receiver's size and rate (a virtual
+                        // monitor takes this size).
+                        gst::Caps::builder("video/x-raw")
+                            .field("framerate", gst::FractionRange::new(gst::Fraction::new(0, 1), gst::Fraction::new(cfg.fps as i32, 1)))
+                            .build()
+                    },
                 );
                 chain.push(src);
                 chain.push(caps);
-                let id = make("identity")?;
-                marker = Some((id.clone(), false));
-                chain.push(id);
+                marker = Some((make("identity")?, false));
                 fd_keep = Some(fd);
             }
+        }
+        if let Some(c) = &compositor {
+            chain.push(c.bin.clone().upcast());
+        }
+        // Capture stamp (and test marks) on the picture that is encoded.
+        if let Some((id, _)) = &marker {
+            chain.push(id.clone());
         }
 
         let queue = make("queue")?;
@@ -244,7 +318,7 @@ impl VideoSender {
         );
 
         let errors = crate::watch_bus(&pipeline, "beam-send");
-        Ok(Self { pipeline, encoder, spec, sink, frames: rx, counters, errors, _fd: fd_keep })
+        Ok(Self { pipeline, encoder, spec, sink, frames: rx, counters, errors, compositor, _fd: fd_keep })
     }
 
     pub fn encoder_name(&self) -> &'static str {
@@ -257,6 +331,9 @@ impl VideoSender {
 
     pub fn start(&self) -> Result<()> {
         self.pipeline.set_state(gst::State::Playing)?;
+        if let Some(c) = &self.compositor {
+            c.push_background();
+        }
         Ok(())
     }
 
