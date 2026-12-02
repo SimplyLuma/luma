@@ -351,7 +351,9 @@ fi
 # is-system-running leaves "starting").
 settle_deadline=$((SECONDS + 1200))
 while [ "$SECONDS" -lt "$settle_deadline" ]; do
-  state=$(guest 'systemctl is-system-running' 2>/dev/null | tr -d '\r')
+  # is-system-running exits non-zero for every state but "running"; under set -e that ended the whole verification
+  # silently on a "degraded" or "starting" first boot instead of recording the state and going on to the checks.
+  state=$(guest 'systemctl is-system-running' 2>/dev/null | tr -d '\r') || true
   case "$state" in starting|initializing|'') sleep 10 ;; *) break ;; esac
 done
 guest 'systemctl list-jobs --no-pager' >"$out/first-boot-jobs.txt" 2>&1 || true
