@@ -153,6 +153,30 @@ static void test_narrow(void) {
   gtk_window_destroy(GTK_WINDOW(window));
 }
 
+/* A switch that fills its width (Hop's Touch | Pointer in the phone drawer) keeps every mode's glyph and words at
+ * phone width; turning fill off folds them again. */
+static void test_fill_keeps_words(void) {
+  GtkWidget *window = gtk_window_new();
+  gtk_window_set_default_size(GTK_WINDOW(window), 390, 500);
+  GtkWidget *modes = three();
+  luma_mode_switch_set_fill(LUMA_MODE_SWITCH(modes), TRUE);
+  gtk_window_set_child(GTK_WINDOW(window), modes);
+  gtk_window_present(GTK_WINDOW(window));
+  settle();
+  g_assert_false(gtk_widget_has_css_class(modes, "narrow"));
+  for (int i = 0; i < 3; i++)
+    g_assert_true(gtk_widget_get_visible(label_of(button_at(modes, i))));
+  luma_mode_switch_set_fill(LUMA_MODE_SWITCH(modes), FALSE);
+  settle();
+  g_assert_true(gtk_widget_has_css_class(modes, "narrow"));
+  g_assert_false(gtk_widget_get_visible(label_of(button_at(modes, 1))));
+  luma_mode_switch_set_fill(LUMA_MODE_SWITCH(modes), TRUE);
+  settle();
+  g_assert_false(gtk_widget_has_css_class(modes, "narrow"));
+  g_assert_true(gtk_widget_get_visible(label_of(button_at(modes, 1))));
+  gtk_window_destroy(GTK_WINDOW(window));
+}
+
 static void test_icon_only(void) {
   GtkWidget *modes = g_object_ref_sink(three());
   g_assert_true(gtk_widget_get_visible(label_of(button_at(modes, 0))));
@@ -244,6 +268,7 @@ int main(int argc, char **argv) {
   g_test_add_func("/lumaui/mode-switch/refusals", test_refusals);
   g_test_add_func("/lumaui/mode-switch/fill", test_fill);
   g_test_add_func("/lumaui/mode-switch/narrow", test_narrow);
+  g_test_add_func("/lumaui/mode-switch/fill-keeps-words", test_fill_keeps_words);
   g_test_add_func("/lumaui/mode-switch/icon-only", test_icon_only);
   g_test_add_func("/lumaui/mode-switch/compact-words", test_compact_words);
   return g_test_run();

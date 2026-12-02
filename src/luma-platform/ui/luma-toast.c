@@ -25,6 +25,8 @@ static const struct {
   {"paused", "pause", "muted"},
   {"undone", "undo-2", "muted"},
   {"opening", "square-arrow-out-up-right", "good"},
+  {"keys", "keyboard", "muted"},
+  {"remote", "screen-share", "muted"},
   {"warning", "triangle-alert", "warning"},
   {"error", "circle-alert", "danger"},
 };
@@ -161,6 +163,11 @@ GtkWidget *luma_toast_new(const char *message, const char *kind, gboolean undo, 
   return widget;
 }
 
+void luma_toast_hold(LumaToast *self) {
+  g_return_if_fail(LUMA_IS_TOAST(self));
+  g_clear_handle_id(&self->timeout, g_source_remove);
+}
+
 guint luma_toast_get_timeout_ms(LumaToast *self) {
   g_return_val_if_fail(LUMA_IS_TOAST(self), 0);
   if (self->busy)
@@ -212,16 +219,31 @@ static void place(LumaToast *self, GtkWidget *host) {
       bottom = MAX(bottom, (int)(height - point.y) + LUMA_UI_TOAST_ABOVE_BAR);
   }
   /* TV posture: the shared TV toast's place, the 56 safe line (the keyboard, when up, has already
-   * lifted the page's bottom edge above it; luma-tv-frame.c). */
+   * lifted the page's bottom edge above it; luma-tv-frame.c), or above a TV action bar that is up. */
   GtkRoot *root = gtk_widget_get_root(host);
   if (root != NULL && gtk_widget_has_css_class(GTK_WIDGET(root), "lumaui-tv"))
-    bottom = (int)(56 * luma_ui_tv_unit(gtk_widget_get_width(GTK_WIDGET(root)), gtk_widget_get_height(GTK_WIDGET(root))) + 0.5);
+    bottom = MAX((int)(56 * luma_ui_tv_unit(gtk_widget_get_width(GTK_WIDGET(root)), gtk_widget_get_height(GTK_WIDGET(root))) + 0.5),
+                 luma_tv_action_bar_toast_bottom(GTK_WIDGET(root))); /* over a TV action bar, as tv.toast.above_action_bar */
   gtk_widget_set_margin_bottom(GTK_WIDGET(self), bottom);
   if (luma_ui_is_phone(host)) {
     gtk_widget_set_margin_start(GTK_WIDGET(self), LUMA_UI_TOAST_PHONE_MARGIN);
     gtk_widget_set_margin_end(GTK_WIDGET(self), LUMA_UI_TOAST_PHONE_MARGIN);
     gtk_widget_add_css_class(GTK_WIDGET(self), "phone");
   }
+}
+
+void luma_toast_set_place(LumaToast *self, LumaToastPlace where, int inset) {
+  g_return_if_fail(LUMA_IS_TOAST(self));
+  GtkWidget *toast = GTK_WIDGET(self);
+  if (where == LUMA_TOAST_PLACE_BOTTOM) {
+    gtk_widget_set_valign(toast, GTK_ALIGN_END);
+    gtk_widget_set_margin_top(toast, 0);
+    if (self->host != NULL) place(self, self->host);
+    return;
+  }
+  gtk_widget_set_valign(toast, where == LUMA_TOAST_PLACE_TOP ? GTK_ALIGN_START : GTK_ALIGN_CENTER);
+  gtk_widget_set_margin_top(toast, where == LUMA_TOAST_PLACE_TOP ? MAX(0, inset) : 0);
+  gtk_widget_set_margin_bottom(toast, 0);
 }
 
 static gboolean shown(gpointer user_data) {

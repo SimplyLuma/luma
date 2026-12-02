@@ -17,6 +17,8 @@ CASES = [
     ("card", lambda C, Gtk: C.Card.new(Gtk.Label(label="x"), True), lambda K, Gtk: K.Card(Gtk.Label(label="x"))),
     ("card-recessed", lambda C, Gtk: _then(C.Card.new(None, False), ("set_recessed", True)),
      lambda K, Gtk: K.Card(padded=False, recessed=True)),
+    ("card-sheet", lambda C, Gtk: _then(C.Card.new(Gtk.Label(label="x"), True), ("set_shape", "sheet")),
+     lambda K, Gtk: _then(K.Card(Gtk.Label(label="x")), ("set_shape", "sheet"))),
     ("lit-card", lambda C, Gtk: C.ContentLitCard.new(Gtk.Label(label="x"), True),
      lambda K, Gtk: K.ContentLitCard(Gtk.Label(label="x"))),
     ("avatar", lambda C, Gtk: C.PersonAvatar.new("Priya Raman", 44), lambda K, Gtk: K.PersonAvatar("Priya Raman", 44)),

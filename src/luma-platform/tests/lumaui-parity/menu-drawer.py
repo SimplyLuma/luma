@@ -57,10 +57,50 @@ def py_menu():
     ], label="Open in")
 
 
+def grown(menu, host_anchor):
+    host, button = host_anchor
+    grid = menu.grow(button, host, 2)
+    host.remove(grid)
+    return grid
+
+
+def grow_host():
+    from gi.repository import Gtk as G
+    host = G.Box(orientation=G.Orientation.VERTICAL)
+    button = G.Button(label="Display")
+    host.append(button)
+    return host, button
+
+
+def c_grow_menu(C):
+    menu = C.FloatingMenu.new("Display")
+    menu.add_heading("Show")
+    menu.add_rich_item("Built-in display", "monitor", None, None, "2880 × 1920", "win.show::one", True)
+    menu.add_item("External display", "monitor", None, None, "win.show::two", False)
+    menu.add_separator()
+    menu.add_item("Arrange…", None, None, None, None, False)
+    menu.set_check_chosen(True)
+    return menu
+
+
+def py_grow_menu():
+    Item = action_bubble.MenuItem
+    menu = action_bubble.FloatingMenu([
+        "Show",
+        Item("Built-in display", icon="monitor", description="2880 × 1920", selected=True),
+        Item("External display", icon="monitor"),
+        None,
+        Item("Arrange…"),
+    ], label="Display")
+    menu.check_chosen = True
+    return menu
+
+
 CASES = [
     ("model", lambda C, Gtk: taken(C.MenuDrawer.present_model(anchor(), model(), "View")),
      lambda K, Gtk: taken(K.MenuDrawer.present_model(anchor(), model(), title="View"))),
     ("model-untitled", lambda C, Gtk: taken(C.MenuDrawer.present_model(anchor(), model(), None)),
      lambda K, Gtk: taken(K.MenuDrawer.present_model(anchor(), model()))),
     ("floating-menu", lambda C, Gtk: c_menu(C), lambda K, Gtk: py_menu()),
+    ("grown-menu", lambda C, Gtk: grown(c_grow_menu(C), grow_host()), lambda K, Gtk: grown(py_grow_menu(), grow_host())),
 ]

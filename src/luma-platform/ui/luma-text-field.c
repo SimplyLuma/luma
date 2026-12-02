@@ -24,6 +24,9 @@ struct _LumaTextField {
   GtkWidget *label;
   GtkWidget *entry;
   GtkWidget *hint;
+  GtkWidget *well;  /* the entry, or the box around glyph, entry and key once adorned */
+  GtkWidget *glyph;
+  GtkWidget *key;
 };
 
 G_DEFINE_FINAL_TYPE(LumaTextField, luma_text_field, GTK_TYPE_BOX)
@@ -91,6 +94,8 @@ GtkWidget *luma_text_field_new(const char *label, const char *purpose) {
   gboolean secret = g_str_equal(purpose, "password") || g_str_equal(purpose, "pin");
   self->entry = g_object_new(GTK_TYPE_ENTRY, "input-purpose", field_purposes[found].purpose, "visibility", !secret,
                              NULL);
+  /* A secret's characters show as the kit's dots (v70 "••••", U+2022), not GTK's larger circle. */
+  if (secret) gtk_entry_set_invisible_char(GTK_ENTRY(self->entry), 0x2022);
   gtk_widget_add_css_class(self->entry, "lumaui-field-well");
   gtk_accessible_update_relation(GTK_ACCESSIBLE(self->entry), GTK_ACCESSIBLE_RELATION_LABELLED_BY, self->label, NULL,
                                  -1);
@@ -101,20 +106,130 @@ GtkWidget *luma_text_field_new(const char *label, const char *purpose) {
   gtk_widget_set_visible(self->hint, FALSE);
   gtk_widget_add_css_class(self->hint, "lumaui-field-hint");
   gtk_box_append(GTK_BOX(self), self->hint);
+  self->well = self->entry;
   g_signal_connect(self->entry, "changed", G_CALLBACK(field_entry_changed), self);
   g_signal_connect(self->entry, "activate", G_CALLBACK(field_entry_activate), self);
   return GTK_WIDGET(self);
 }
 
+static void well_pressed(GtkGestureClick *gesture, int n_press G_GNUC_UNUSED, double x, double y,
+                         gpointer user_data) {
+  LumaTextField *self = user_data;
+  GtkWidget *well = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+  GtkWidget *hit = gtk_widget_pick(well, x, y, GTK_PICK_DEFAULT);
+  if (self->key != NULL && hit != NULL && (hit == self->key || gtk_widget_is_ancestor(hit, self->key)))
+    return;
+  gtk_widget_grab_focus(self->entry);
+}
+
+/* A glyph or a key goes inside the well: the well becomes a box around the
+ * entry, which keeps the text, the focus and the accessible name. */
+static void adorn(LumaTextField *self) {
+  if (self->well != self->entry)
+    return;
+  self->well = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  gtk_widget_add_css_class(self->well, "lumaui-field-well");
+  gtk_widget_add_css_class(self->well, "adorned");
+  gtk_widget_insert_after(self->well, GTK_WIDGET(self), self->entry);
+  g_object_ref(self->entry);
+  gtk_box_remove(GTK_BOX(self), self->entry);
+  gtk_widget_remove_css_class(self->entry, "lumaui-field-well");
+  gtk_widget_add_css_class(self->entry, "lumaui-field-input");
+  gtk_widget_set_hexpand(self->entry, TRUE);
+  gtk_widget_set_valign(self->entry, GTK_ALIGN_CENTER);
+  gtk_box_append(GTK_BOX(self->well), self->entry);
+  g_object_unref(self->entry);
+  GtkGesture *click = gtk_gesture_click_new();
+  gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(click), GTK_PHASE_BUBBLE);
+  g_signal_connect(click, "pressed", G_CALLBACK(well_pressed), self);
+  gtk_widget_add_controller(self->well, GTK_EVENT_CONTROLLER(click));
+}
+
+void luma_text_field_set_label_visible(LumaTextField *self, gboolean visible) {
+  g_return_if_fail(LUMA_IS_TEXT_FIELD(self));
+  gtk_widget_set_visible(self->label, visible);
+  /* A hidden label names nothing on every AT bridge: say the name outright. */
+  if (visible)
+    gtk_accessible_reset_property(GTK_ACCESSIBLE(self->entry), GTK_ACCESSIBLE_PROPERTY_LABEL);
+  else
+    gtk_accessible_update_property(GTK_ACCESSIBLE(self->entry), GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                   gtk_label_get_text(GTK_LABEL(self->label)), -1);
+}
+
+void luma_text_field_set_glyph(LumaTextField *self, const char *icon) {
+  g_return_if_fail(LUMA_IS_TEXT_FIELD(self));
+  if (self->glyph != NULL) {
+    gtk_box_remove(GTK_BOX(self->well), self->glyph);
+    self->glyph = NULL;
+  }
+  if (icon == NULL || icon[0] == '\0')
+    return;
+  adorn(self);
+  self->glyph = luma_ui_icon_image(icon, 0);
+  gtk_widget_add_css_class(self->glyph, "lumaui-field-glyph");
+  gtk_widget_set_can_target(self->glyph, FALSE);
+  gtk_accessible_update_state(GTK_ACCESSIBLE(self->glyph), GTK_ACCESSIBLE_STATE_HIDDEN, TRUE, -1);
+  gtk_box_prepend(GTK_BOX(self->well), self->glyph);
+}
+
+static void key_clicked(GtkButton *button G_GNUC_UNUSED, gpointer user_data) {
+  LumaTextField *self = user_data;
+  g_signal_emit(self, field_signals[FIELD_ACTIVATE], 0, gtk_editable_get_text(GTK_EDITABLE(self->entry)));
+}
+
+GtkWidget *luma_text_field_set_go_key(LumaTextField *self, const char *icon, const char *label) {
+  g_return_val_if_fail(LUMA_IS_TEXT_FIELD(self), NULL);
+  if (self->key != NULL) {
+    gtk_box_remove(GTK_BOX(self->well), self->key);
+    self->key = NULL;
+    gtk_widget_remove_css_class(self->well, "keyed");
+  }
+  if (label == NULL || label[0] == '\0')
+    return NULL;
+  adorn(self);
+  self->key = luma_ui_icon_button(icon != NULL && icon[0] ? icon : "arrow-right", label, "lumaui-field-key", FALSE, NULL);
+  gtk_widget_add_css_class(self->key, "key");
+  gtk_widget_set_valign(self->key, GTK_ALIGN_CENTER);
+  /* Enter in the well is the key: Tab passes it by. */
+  gtk_widget_set_focusable(self->key, FALSE);
+  g_signal_connect(self->key, "clicked", G_CALLBACK(key_clicked), self);
+  gtk_box_append(GTK_BOX(self->well), self->key);
+  gtk_widget_add_css_class(self->well, "keyed");
+  return self->key;
+}
+
+void luma_text_field_set_error(LumaTextField *self, const char *message) {
+  g_return_if_fail(LUMA_IS_TEXT_FIELD(self));
+  gboolean has = message != NULL && message[0] != '\0';
+  luma_ui_set_css_class(GTK_WIDGET(self), "error", has);
+  luma_text_field_set_hint(self, has ? message : NULL);
+  gtk_accessible_update_state(GTK_ACCESSIBLE(self->entry), GTK_ACCESSIBLE_STATE_INVALID,
+                              has ? GTK_ACCESSIBLE_INVALID_TRUE : GTK_ACCESSIBLE_INVALID_FALSE, -1);
+}
+
+GtkWidget *luma_text_field_get_well(LumaTextField *self) {
+  g_return_val_if_fail(LUMA_IS_TEXT_FIELD(self), NULL);
+  return self->well;
+}
+
+GtkWidget *luma_text_field_get_hint_label(LumaTextField *self) {
+  g_return_val_if_fail(LUMA_IS_TEXT_FIELD(self), NULL);
+  return self->hint;
+}
+
 void luma_text_field_set_size(LumaTextField *self, const char *size) {
   g_return_if_fail(LUMA_IS_TEXT_FIELD(self));
-  g_return_if_fail(g_strcmp0(size, "regular") == 0 || g_strcmp0(size, "panel") == 0);
+  g_return_if_fail(g_strcmp0(size, "regular") == 0 || g_strcmp0(size, "panel") == 0 ||
+                   g_strcmp0(size, "inline") == 0);
   luma_ui_set_css_class(GTK_WIDGET(self), "panel", g_str_equal(size, "panel"));
+  luma_ui_set_css_class(GTK_WIDGET(self), "inline", g_str_equal(size, "inline"));
 }
 
 const char *luma_text_field_get_size(LumaTextField *self) {
   g_return_val_if_fail(LUMA_IS_TEXT_FIELD(self), "regular");
-  return gtk_widget_has_css_class(GTK_WIDGET(self), "panel") ? "panel" : "regular";
+  if (gtk_widget_has_css_class(GTK_WIDGET(self), "panel"))
+    return "panel";
+  return gtk_widget_has_css_class(GTK_WIDGET(self), "inline") ? "inline" : "regular";
 }
 
 const char *luma_text_field_get_text(LumaTextField *self) {

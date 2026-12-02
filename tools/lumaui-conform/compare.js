@@ -185,11 +185,14 @@ function gtkModel(G) {
   const decor = ws.filter(w => vis(w) && !w.text && /indicator/.test((w.classes || []).join(' ')));
   // Containers that draw nothing of their own (a scroller, an overlay, a stack, a picture) never take the paint of
   // an ancestor with the same box: the island's fill, radius and shadow stay the island's.
-  const PASSIVE = new Set(['scrolledwindow', 'viewport', 'overlay', 'stack', 'picture', 'revealer']);
+  const PASSIVE = new Set(['scrolledwindow', 'viewport', 'overlay', 'stack', 'picture', 'revealer', 'aspectframe']);
   const ancestorAt = (w, b) => { for (let a = byId.get(w.parent), n = 0; a && n < 6; a = byId.get(a.parent), n++) if (near(B(a.box), b, 1.5)) return true; return false; };
+  // When the capture names each op's widget ("by", GTK_DEBUG=snapshot), a passive container that does paint
+  // its own box (Hop's view: black under the remote) keeps that paint, and only its own.
   const paintOf = w => { const b = B(w.box); if (!decor.includes(w) && decor.some(d => d !== w && near(B(d.box), b, 1.5))) return {};
-    if (PASSIVE.has(w.css) && ancestorAt(w, b)) return {};
-    let own = paintOps.filter(o => near(B(o.box), b, 1.5));
+    const passive = PASSIVE.has(w.css) && ancestorAt(w, b);
+    if (passive && !paintOps.some(o => o.by === w.id && near(B(o.box), b, 1.5))) return {};
+    let own = paintOps.filter(o => near(B(o.box), b, 1.5) && (!passive || o.by === w.id));
     // An edge (a border, an inset ring) at a box an ancestor exactly fills is the ancestor's: a square row
     // filling its 16-round card does not wear the card's ring (Settings' single-row .cfcard). A fill there
     // still stands for the child too (a button filling its painted well).
@@ -209,7 +212,10 @@ function gtkModel(G) {
     // An opaque fill painted over a gradient at the same box (an island on its window) is the surface seen.
     const top = own.filter(o => o.k === 'fill' && !o.inset && o.color[3] >= 0.99 && (o.op ?? 1) >= 0.99).pop();
     if (top && p.gradient && own.indexOf(top) > own.indexOf(p.gradient)) { delete p.gradient; p.fill = top; }
-    const rc = G.ops.find(o => o.k === 'rclip' && near(B(o.box), b, 1.5)); p.radius = (p.fill && p.fill.radius) || (p.gradient && p.gradient.radius) || (p.border && p.border.radius) || (p.ring && p.ring.radius) || (rc && rc.radius) || null; return p; };
+    const rc = G.ops.find(o => o.k === 'rclip' && near(B(o.box), b, 1.5)); p.radius = (p.fill && p.fill.radius) || (p.gradient && p.gradient.radius) || (p.border && p.border.radius) || (p.ring && p.ring.radius) || (rc && rc.radius) || null;
+    // A passive container's own fill is cut by an ancestor's rounded clip (the island's), not rounded itself: only its own clip counts.
+    if (passive) { const own = G.ops.find(o => o.k === 'rclip' && o.by === w.id && near(B(o.box), b, 1.5)); p.radius = own ? own.radius : null; }
+    return p; };
   const liveOps = G.ops.filter(o => !o.hidden && (o.op ?? 1) > 0.02 && o.k !== 'rclip');
   const shows = c => c.paint.fill || c.paint.gradient || c.paint.border || c.paint.ring || c.paint.rule || c.paint.shadows ? (c.paint.fill || c.paint.gradient || c.paint.border || c.paint.ring || c.paint.rule || c.paint.shadows[0]).op > 0.02 : liveOps.some(o => inside(B(o.box), B(c.w.box)));
   // GtkText inside an entry is the entry's own text area, not a control of its own (its selection is paint).
@@ -231,7 +237,10 @@ function gtkModel(G) {
   const firstIcon = labelMap(icons.map(i => [i.w.id, i.name]), id => byId.get(id)?.parent, id => compIds.has(id));
   const comps = cands
     .map(c => ({ ...c, label: norm(c.w.a11y_label || shortcutless(c.w.tooltip) || c.w.button_label || firstText.get(c.w.id) || (c.w.placeholder || '') || (firstIcon.get(c.w.id) ? 'icon:' + firstIcon.get(c.w.id) : '')), box: box(c.w), full: B(c.w.box), name: c.w.name }));
-  return { texts, icons, comps, paintOf, widgets: ws, byName: new Map(ws.filter(w => w.name && !w.name.startsWith('Gtk')).map(w => [w.name, w])), window: G.window, notes: G.notes || [], overflow: G.overflow || [], ops: G.ops };
+  // The sliding indicator's paint at a control's box (decor above), for a spec that paints the chosen control itself
+  // (v73 .seg button.on: no separate i.ind to pair the indicator with).
+  const decorPaint = w => { const d = decor.find(d => d !== w && near(B(d.box), B(w.box), 1.5)); return d ? paintOf(d) : null; };
+  return { texts, icons, comps, paintOf, decorPaint, widgets: ws, byName: new Map(ws.filter(w => w.name && !w.name.startsWith('Gtk')).map(w => [w.name, w])), window: G.window, notes: G.notes || [], overflow: G.overflow || [], ops: G.ops };
 }
 
 // ── checks ────────────────────────────────────────────────────────────────
@@ -344,7 +353,12 @@ function compareState(st, S, G, samples) {
     pairedS.add(s.el); pairedG.add(w);
   }
   const compRes = greedy(S.comps.filter(c => c.label && !pairedS.has(c.el)), G.comps.filter(c => c.label && !pairedG.has(c.w)), c => c.label.toLowerCase(), (a, b) => dist(a.full, b.full) + (roleOf(a.role) === b.role ? 0 : 40), 600);
-  for (const [s, g] of compRes.pairs) checkPair(s, g, `${rolesTxt(s)} "${s.label}"`);
+  // A chosen segment the spec paints itself (no indicator element of its own) is drawn in GTK by the switch's
+  // sliding indicator at the segment's box: that paint is the segment's.
+  const ownPaint = (s, g) => { const sp = s.paint || {}; if (!(sp.background || sp.backgroundImage || sp.boxShadow)) return g;
+    if (g.paint && (g.paint.fill || g.paint.gradient || g.paint.border || g.paint.ring || g.paint.shadows)) return g;
+    const d = G.decorPaint(g.w); return d && (d.fill || d.gradient || d.shadows) ? { ...g, paint: d } : g; };
+  for (const [s, g] of compRes.pairs) checkPair(s, ownPaint(s, g), `${rolesTxt(s)} "${s.label}"`);
   const takenG = new Set(compRes.pairs.map(p => p[1]));
   const near3 = (a, b) => Math.abs(a.x - b.x) <= 3 && Math.abs(a.y - b.y) <= 3 && Math.abs(a.w - b.w) <= 3 && Math.abs(a.h - b.h) <= 3;
   const lonelyS = [];
@@ -535,8 +549,12 @@ function frameChecks(S, G, add, samples) {
   // Probes: sampled frame colour at fixed places (negative x/y count from the right/bottom edge).
   for (const pr of scenario.frame_probes || []) {
     const box = { x: pr.x < 0 ? W.w + pr.x : pr.x, y: pr.y < 0 ? W.h + pr.y : pr.y, w: pr.w, h: pr.h };
-    const cs = samples.spec(box), cg = samples.gtk(box); if (!cs || !cg) continue; const d = dE00(cs, cg);
-    if (d > TOL.dE) add(d > TOL.majorDE ? 'major' : 'minor', box, `frame ${pr.name}`, 'surface colour', hex(cs), hex(cg), `frame ${pr.name}: ${hex(cs)} in spec, ${hex(cg)} in GTK (ΔE ${f1(d)})`, { mag: d });
+    const cs = samples.spec(box), cg = samples.gtk(box); if (!cs || !cg) continue;
+    // A probe over a picture (no colour covers a quarter of it: a wallpaper's gradient) has no surface whose mode
+    // could be compared: 5-bit bins over a gradient flip on a one-unit difference. Compare the two averages there.
+    const picture = Math.min(cs.share ?? 1, cg.share ?? 1) < 0.25, d = picture ? dE00(cs.mean, cg.mean) : dE00(cs, cg);
+    const vs = picture ? cs.mean : cs, vg = picture ? cg.mean : cg;
+    if (d > TOL.dE) add(d > TOL.majorDE ? 'major' : 'minor', box, `frame ${pr.name}`, 'surface colour', hex(vs), hex(vg), `frame ${pr.name}: ${hex(vs)} in spec, ${hex(vg)} in GTK (ΔE ${f1(d)})`, { mag: d });
   }
 }
 
@@ -579,9 +597,10 @@ async function sampleAll(page, reqs) { // mode colour of a box, per image; reqs:
     const inner = (x, y) => edge && x >= x0 + 2 && x < x1 - 2 && y >= y0 + 2 && y < y1 - 2;
     const bins = new Map(); for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { if (inner(x, y)) continue; const i = (y * W + x) * 4; const a = D[i + 3] / 255; const r = D[i] * a, g = D[i + 1] * a, bb = D[i + 2] * a;
       const k = (r >> 3) << 10 | (g >> 3) << 5 | (bb >> 3); const e = bins.get(k) || [0, 0, 0, 0]; e[0]++; e[1] += r; e[2] += g; e[3] += bb; bins.set(k, e); }
-    let best = null, next = null; for (const e of bins.values()) { if (!best || e[0] > best[0]) { next = best; best = e; } else if (!next || e[0] > next[0]) next = e; }
+    let best = null, next = null, n = 0, sr = 0, sg = 0, sb = 0; for (const e of bins.values()) { n += e[0]; sr += e[1]; sg += e[2]; sb += e[3]; if (!best || e[0] > best[0]) { next = best; best = e; } else if (!next || e[0] > next[0]) next = e; }
     if (!best) return null;
-    const out = { r: best[1] / best[0], g: best[2] / best[0], b: best[3] / best[0], a: 1 };
+    // share: how much of the box the mode covers; mean: the box's average, for a box with no one surface (a picture)
+    const out = { r: best[1] / best[0], g: best[2] / best[0], b: best[3] / best[0], a: 1, share: best[0] / n, mean: { r: sr / n, g: sg / n, b: sb / n, a: 1 } };
     // A near tie (a meter half full) keeps the runner-up: either colour is the box's mode.
     if (next && next[0] >= best[0] * 0.9) out.alt = { r: next[1] / next[0], g: next[2] / next[0], b: next[3] / next[0], a: 1 };
     return out; }); }, reqs);

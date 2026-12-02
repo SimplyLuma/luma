@@ -440,6 +440,7 @@ def render_lumaui_python(document: dict | None = None) -> str:
         f"CARD = {_plain(t['card'])!r}",
         f"MESSAGE_BUBBLE = {_plain(t['message_bubble'])!r}",
         f"TV = {tv_tokens()!r}",
+        f"EMPTY_STATE = {_plain_deep((document or load_document())['empty_state'])!r}",
     ]
     # Family fragments: each new group as its own constant, e.g. ROWS, BAR, CREATIVE.
     lines += [f"{name.upper()} = {_plain_deep(t[name])!r}" for name in fragment_groups()
@@ -649,6 +650,8 @@ def render_frame_tokens() -> str:
 def render_empty_states() -> str:
     t = load_document()["empty_state"]
     c = t["compact"]
+    i = t["inline"]
+    m = t["on_media"]
     return f"""/* Generated from config/shared/design-tokens.json. */
 .luma-empty-state {{ padding: {t['padding']}px; }}
 .luma-empty-actions > flowboxchild {{ padding: 0; background: transparent; }}
@@ -670,6 +673,17 @@ statuspage.luma-native-empty .description {{ font-size: {t['description']}px; fo
 statuspage.luma-native-empty.compact .icon {{ -gtk-icon-size: {c['glyph']}px; padding: {(c['disc']-c['glyph'])//2}px; }}
 statuspage.luma-native-empty.compact .title {{ font-size: {c['title']}px; }}
 statuspage.luma-native-empty.compact .description {{ font-size: {c['description']}px; }}
+statuspage.luma-native-empty.inline > scrolledwindow > viewport > box {{ padding: {i['padding_y']}px {i['padding_x']}px; border-spacing: {i['gap']}px; }}
+statuspage.luma-native-empty.inline > scrolledwindow > viewport > box > clamp > box {{ border-spacing: {i['gap']}px; }}
+statuspage.luma-native-empty.inline .icon {{ -gtk-icon-size: {i['glyph']}px; padding: 0; margin: 0 0 {i['glyph_gap']}px; background: none; color: @luma_faint; }}
+statuspage.luma-native-empty.inline .title {{ font-size: {i['title']}px; font-weight: {i['title_weight']}; }}
+statuspage.luma-native-empty.inline .description {{ font-size: {i['description']}px; font-weight: {i['description_weight']}; color: @luma_muted; }}
+statuspage.luma-native-empty.inline.spinner .icon {{ -gtk-icon-size: {i['spinner']}px; margin: 0 0 {i['spinner_gap']}px; }}
+/* On media (luma_empty_state_set_on_media): the media's inks whatever the theme; a key keeps its own. */
+statuspage.luma-native-empty.on-media .title,
+statuspage.luma-native-empty.on-media button.lumaui-text-button:not(.key) {{ color: {m['ink']}; }}
+statuspage.luma-native-empty.on-media .description {{ color: rgba(255, 255, 255, {m['body_alpha']}); }}
+statuspage.luma-native-empty.on-media .icon {{ color: rgba(255, 255, 255, {m['glyph_alpha']}); }}
 """
 
 
@@ -1026,7 +1040,8 @@ def main() -> int:
     t = load_document()["empty_state"]
     expected_empty_header = ("/* Generated from config/shared/design-tokens.json. */\n#pragma once\n"
         f"#define LUMA_EMPTY_MAX_WIDTH {t['max_width']}\n"
-        f"#define LUMA_EMPTY_COMPACT_MAX_WIDTH {t['compact']['max_width']}\n")
+        f"#define LUMA_EMPTY_COMPACT_MAX_WIDTH {t['compact']['max_width']}\n"
+        f"#define LUMA_EMPTY_INLINE_MAX_WIDTH {t['inline']['max_width']}\n")
     frame_js = ROOT / 'src/luma-shell-presentation/frameTokens.js'
     expected_frame_js = ('// SPDX-License-Identifier: Apache-2.0\n'
         '// Generated from shared tablet_frame tokens; do not edit.\n'

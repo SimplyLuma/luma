@@ -383,6 +383,8 @@ class Island(Gtk.Box):
         root = self.get_root()
         if isinstance(root, Gtk.Widget) and root.has_css_class("lumaui-phone-device"):
             return  # the phone screen has no desktop island rim, including below its status padding
+        if isinstance(root, Gtk.Widget) and root.has_css_class("lumaui-immersive"):
+            return  # immersive full screen: the island is the screen
         if isinstance(root, Gtk.Widget) and root.has_css_class("lumaui-tv") and \
                 self.get_parent() is not None and self.get_parent().has_css_class("lumaui-tv-frame"):
             return  # on a TV the page has no island rim
@@ -626,6 +628,54 @@ class ListEmptyState(Gtk.Label):
                          wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR,
                          valign=Gtk.Align.START, hexpand=True)
         self.add_css_class("luma-list-empty")
+
+
+def _status_page_clamp(widget: Gtk.Widget) -> Adw.Clamp | None:
+    if isinstance(widget, Adw.Clamp):
+        return widget
+    child = widget.get_first_child()
+    while child is not None:
+        found = _status_page_clamp(child)
+        if found is not None:
+            return found
+        child = child.get_next_sibling()
+    return None
+
+
+def _clamp_status_page(page: Adw.StatusPage, width: int) -> None:
+    clamp = _status_page_clamp(page)
+    if clamp is None:
+        raise ValueError("an Adw.StatusPage without its text clamp")
+    clamp.set_maximum_size(width)
+    clamp.set_tightening_threshold(width)
+
+
+def empty_state_configure(page: Adw.StatusPage, compact: bool = False) -> None:
+    """The shared empty-state look on the application's own status page (C luma_empty_state_configure).
+
+    The page keeps its title, description, child action, accessibility and state.
+    """
+    page.add_css_class("luma-native-empty")
+    page.remove_css_class("inline")
+    (page.add_css_class if compact else page.remove_css_class)("compact")
+    tokens = lumaui_tokens.EMPTY_STATE
+    _clamp_status_page(page, tokens["compact"]["max_width"] if compact else tokens["max_width"])
+
+
+def empty_state_configure_inline(page: Adw.StatusPage) -> None:
+    """The empty state inside a part, lumakit `.empty` (C luma_empty_state_configure_inline): no disc,
+    the glyph faint at 28, a 14/600 title and a 12.5 muted line at most 260 wide, padding 28 20."""
+    page.add_css_class("luma-native-empty")
+    page.remove_css_class("compact")
+    page.add_css_class("inline")
+    _clamp_status_page(page, lumaui_tokens.EMPTY_STATE["inline"]["max_width"])
+
+
+def empty_state_set_on_media(page: Adw.StatusPage, on_media: bool) -> None:
+    """The state sits on media: a picture, a video, a remote screen's black (C luma_empty_state_set_on_media,
+    API level 20). It reads in the media's inks in either theme: the title and a plain action in the media
+    ink, the line and the glyph in its white alphas; a key action keeps its own."""
+    (page.add_css_class if on_media else page.remove_css_class)("on-media")
 
 
 # The four identity tones. A person keeps the same one everywhere they appear —
@@ -2106,6 +2156,31 @@ class AppWindow(Adw.ApplicationWindow):
         to the bezel); the page insets itself by `status_inset`. No effect on a computer."""
         (self.add_css_class if bleed else self.remove_css_class)("lumaui-bleed")
 
+    def set_immersive_fullscreen(self, enabled: bool = True) -> None:
+        """Full screen, the content is the whole screen (a remote desktop, a video): no title
+        row, no gutter, no window or island corner or shadow (API level 18). Followed live:
+        leaving full screen brings the frame back, and with it the close control. The app keeps
+        its own way out of full screen on screen or on Escape. Desktop only."""
+        enabled = bool(enabled)
+        if getattr(self, "_immersive_fullscreen", False) == enabled:
+            return
+        if enabled:
+            self._immersive_handler = self.connect("notify::fullscreened", lambda *_a: self._immersive_update())
+        else:
+            self.disconnect(self._immersive_handler)
+        self._immersive_fullscreen = enabled
+        self._immersive_update()
+
+    def get_immersive_fullscreen(self) -> bool:
+        return getattr(self, "_immersive_fullscreen", False)
+
+    def _immersive_update(self) -> None:
+        on = getattr(self, "_immersive_fullscreen", False) and self.is_fullscreen()
+        if on == self.has_css_class("lumaui-immersive"):
+            return
+        (self.add_css_class if on else self.remove_css_class)("lumaui-immersive")
+        self.title_bar.set_visible(self.get_decorated() and not on)
+
     def set_edge_to_edge(self, enabled: bool = True) -> None:
         """Paint through Tablet system areas; inset interactive UI explicitly.
 
@@ -2244,6 +2319,8 @@ class AppWindow(Adw.ApplicationWindow):
             decorated=self.get_decorated(),
         ):
             return
+        if self.has_css_class("lumaui-immersive"):
+            return  # full screen by choice: the app keeps its own way out (set_immersive_fullscreen)
         if self.title_bar.get_visible():
             return
         self.title_bar.set_visible(True)

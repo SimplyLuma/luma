@@ -84,6 +84,33 @@ void luma_floating_menu_add_item(LumaFloatingMenu *self, const char *label, cons
 void luma_floating_menu_add_rich_item(LumaFloatingMenu *self, const char *label, const char *icon, GIcon *gicon,
                                       const char *note, const char *description, const char *action_name,
                                       gboolean selected);
+/**
+ * luma_floating_menu_add_switch_item:
+ * @self: a menu
+ * @label: the setting ("Send shortcuts to Studio")
+ * @icon: (nullable): a Lucide glyph
+ * @description: (nullable): a second, quieter line ("Super+Esc gives shortcuts back")
+ * @action_name: (nullable): the detailed #GAction name a flip activates
+ * @active: whether it is on
+ *
+ * An on/off setting with the kit switch at the row's end (v70 .mi[role=switch]). A click, Enter or Space flips
+ * it and activates @action_name; the menu stays open. On a phone it is the same row in the drawer or the grown
+ * bar. Assistive technology reads a checkable menu item.
+ *
+ * Returns: (transfer none): the row (to name it, or to watch it)
+ */
+GtkWidget *luma_floating_menu_add_switch_item(LumaFloatingMenu *self, const char *label, const char *icon,
+                                               const char *description, const char *action_name, gboolean active);
+/**
+ * luma_floating_menu_set_switch_active:
+ * @self: a menu
+ * @action_name: the switch row's action
+ * @active: its new state
+ *
+ * Follow a change made elsewhere (a shortcut); open or not, every drawing of the row follows. Activates nothing.
+ */
+void luma_floating_menu_set_switch_active(LumaFloatingMenu *self, const char *action_name, gboolean active);
+gboolean luma_floating_menu_get_switch_active(LumaFloatingMenu *self, const char *action_name);
 void luma_floating_menu_add_heading(LumaFloatingMenu *self, const char *heading);
 void luma_floating_menu_add_separator(LumaFloatingMenu *self);
 /**
@@ -99,6 +126,13 @@ void luma_floating_menu_add_separator(LumaFloatingMenu *self);
  *   and the menu is as wide as its anchor, 200 at least, 6 below it
  */
 void luma_floating_menu_set_picker(LumaFloatingMenu *self, gboolean picker);
+/**
+ * luma_floating_menu_set_check_chosen:
+ * @self: a menu
+ * @check_chosen: %TRUE for a choice in an ordinary menu (Hop's displays): the chosen row ends in a check as well as
+ *   its fill (lumakit .mi.on .ck); the menu keeps its own width and place, unlike a picker
+ */
+void luma_floating_menu_set_check_chosen(LumaFloatingMenu *self, gboolean check_chosen);
 void luma_floating_menu_popup(LumaFloatingMenu *self, GtkWidget *anchor);
 /**
  * luma_floating_menu_popup_at:
@@ -138,6 +172,31 @@ void luma_floating_menu_add_shortcut_item(LumaFloatingMenu *self, const char *la
  */
 void luma_floating_menu_add_submenu(LumaFloatingMenu *self, const char *label, const char *icon,
                                     LumaFloatingMenu *submenu);
+/**
+ * luma_floating_menu_grow:
+ * @self: a menu without submenus
+ * @anchor: the control it grows from (its actions are activated there; it shows the menu open)
+ * @host: a vertical #GtkBox: the app's own drawer or panel the control sits in
+ * @columns: choices to a line, 1 or more
+ *
+ * The bar grows in place (the action bar is the action centre): the menu's rows go at @host's end under a
+ * hairline, @columns to a line, at touch size (Hop's phone drawer, .hp-grow). Headings, separators and switches
+ * take a whole line. A row's action folds the rows and then runs; Esc, luma_floating_menu_close() or another menu
+ * growing in the same host folds them too.
+ *
+ * Returns: (transfer none): the grown rows, valid until they fold
+ */
+GtkWidget *luma_floating_menu_grow(LumaFloatingMenu *self, GtkWidget *anchor, GtkWidget *host, int columns);
+/**
+ * luma_floating_menu_set_grow_host:
+ * @self: a menu without submenus
+ * @host: (nullable): the vertical #GtkBox its control sits in on a phone; %NULL: the shared drawer
+ * @columns: choices to a line, 1 or more
+ *
+ * On a phone, luma_floating_menu_popup() grows @host (luma_floating_menu_grow()) while @host is showing, in place
+ * of the shared #LumaMenuDrawer that would cover it. Away from a phone the menu floats as ever.
+ */
+void luma_floating_menu_set_grow_host(LumaFloatingMenu *self, GtkWidget *host, int columns);
 void luma_floating_menu_close(LumaFloatingMenu *self);
 gboolean luma_floating_menu_get_is_open(LumaFloatingMenu *self);
 

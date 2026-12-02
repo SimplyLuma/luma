@@ -234,6 +234,18 @@ TvIdle(focus, seconds=20, on_idle=show_glance, on_wake=hide_glance)
   with `TvFocus`), groups split by `add_divider()`. While it is placed the
   stage is docked `"action-bar"`, so a toast rises above it. An `Island`
   placed on a TV stage draws no card: it sits on the room.
+  In C, `LumaTvActionBar` (`luma-tv-action-bar.h`, API level 17):
+  `luma_tv_action_bar_new(label)` or `_new_transport(label)` (a full-screen
+  activity's bar: `set_heading(title, icon, time, note)` over the items),
+  `add_item(label, icon, label_for, mono)` returns a `GtkActionable`
+  (`set_on()` for an open row or a mode), `add_divider()`, `grow()` /
+  `fold()` for a row under the items. The bar pins and styles itself, with or
+  without the TV frame. Back in the bar folds a grown row, then emits
+  `::back`: hide the bar there. A window with no sidebar has no TV frame: on
+  a TV it is a full-screen activity, black edge to edge, with the TV toast.
+  Hop is the reference: Back (Escape) is the only key it takes from the
+  picture and brings the transport bar; arrows move the remote pointer, OK
+  is its button, Type passes every key but Back to the remote.
 - **TvField**: a recessed field around a real `Gtk.Text`; `action=` labels the
   TV keyboard's action key (see "Typing").
 - **TvToast**: lead, kicker, title, value, sub, tint, ms; one at a time.

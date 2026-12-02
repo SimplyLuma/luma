@@ -56,6 +56,7 @@
 #include "luma-place-search.h"
 #include "luma-message-bubble.h"
 #include "luma-type-label.h"
+#include "luma-tv-action-bar.h"
 #include "luma-media-transport-lcd.h"
 #include "luma-creative-workspace.h"
 #include "luma-timeline.h"

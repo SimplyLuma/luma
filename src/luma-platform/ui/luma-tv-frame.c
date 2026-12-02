@@ -33,6 +33,7 @@
 #include "luma-navigation-sidebar.h"
 #include "luma-action-center.h"
 #include "luma-layer-host.h"
+#include "luma-tv-action-bar.h"
 #include <adwaita.h>
 #include <math.h>
 #include <string.h>
@@ -316,6 +317,16 @@ typedef struct {
   GtkWidget *app_focus;  /* what the app had focused when the frame took the window (weak) */
   guint restore_id;
 } TvFrame;
+
+/* the toast: the shared TV toast (tv/toast.js): bar material, 76 tall, one thing said (the frame's sheet and a
+ * frameless TV window's) */
+#define TV_TOAST_SHEET \
+"window.lumaui-tv .lumaui-toast { min-height: 76tv; padding: 12tv 30tv 12tv 16tv; border-radius: 28tv; border: none; border-spacing: 18tv;\n" \
+"  background-color: rgba(44, 46, 52, 0.94); background-image: none; color: @ink@;\n" \
+"  box-shadow: inset 0 1.5tv 0 @bar_glint@, 0 0 0 1.5tv @bar_rim@, 0 18tv 44tv -10tv @bar_drop@; }\n" \
+"window.lumaui-tv .lumaui-toast .lumaui-toast-text, window.lumaui-tv .lumaui-toast label { font-family: Figtree, sans-serif; font-size: 25tv; font-weight: 650; color: @ink@; }\n" \
+"window.lumaui-tv .lumaui-toast .lumaui-toast-icon { min-width: 52tv; min-height: 52tv; border-radius: 16tv; -gtk-icon-size: 28tv;\n" \
+"  background-color: alpha(white, 0.08); color: @ink@; }\n"
 
 static const char *const tv_sheet =
 "window.lumaui-tv { background-color: #05060a; color: @ink@; }\n"
@@ -714,13 +725,7 @@ static const char *const tv_sheet =
 "  box-shadow: 0 0 0 4tv white, 0 3tv 10tv @key_drop@; }\n"
 ".lumaui-tv-frame > .luma-island .lumaui-part-row button:focus-visible switch,\n"
 ".lumaui-tv-frame > .luma-island button.lumaui-part-row:focus-visible switch { box-shadow: none; }\n"
-/* the toast: the shared TV toast (tv/toast.js): bar material, 76 tall, one thing said */
-"window.lumaui-tv .lumaui-toast { min-height: 76tv; padding: 12tv 30tv 12tv 16tv; border-radius: 28tv; border: none; border-spacing: 18tv;\n"
-"  background-color: rgba(44, 46, 52, 0.94); background-image: none; color: @ink@;\n"
-"  box-shadow: inset 0 1.5tv 0 @bar_glint@, 0 0 0 1.5tv @bar_rim@, 0 18tv 44tv -10tv @bar_drop@; }\n"
-"window.lumaui-tv .lumaui-toast .lumaui-toast-text, window.lumaui-tv .lumaui-toast label { font-family: Figtree, sans-serif; font-size: 25tv; font-weight: 650; color: @ink@; }\n"
-"window.lumaui-tv .lumaui-toast .lumaui-toast-icon { min-width: 52tv; min-height: 52tv; border-radius: 16tv; -gtk-icon-size: 28tv;\n"
-"  background-color: alpha(white, 0.08); color: @ink@; }\n"
+TV_TOAST_SHEET
 /* a question over the page (LumaUI's dialog, libadwaita's dialogs): a TV sheet, TV type and buttons */
 "window.lumaui-tv .lumaui-dialog, window.lumaui-tv dialog > .dialog-contents, window.lumaui-tv dialog.alert > widget {\n"
 "  min-width: 760tv; padding: 40tv; border-radius: 36tv; border: none; border-spacing: 18tv;\n"
@@ -986,9 +991,9 @@ static char *in_pixels(const char *css, double unit) {
   return g_string_free(out, FALSE);
 }
 
-static void tv_css(TvFrame *f) {
-  if (f->provider == NULL || f->unit <= 0)
-    return;
+/* A TV sheet as CSS: its @materials@ (opaque surfaces under Reduce Transparency and High Contrast)
+ * and its NNtv lengths in pixels for @unit (luma-tv-frame-private.h). */
+char *luma_tv_sheet_css(const char *sheet, double unit, gboolean opaque) {
   const struct { const char *name, *value; } colours[] = {
     {"@ink@", LUMA_UI_TV_MATERIALS_INK}, {"@ink_2@", LUMA_UI_TV_MATERIALS_INK_2}, {"@ink_3@", LUMA_UI_TV_MATERIALS_INK_3},
     {"@well@", LUMA_UI_TV_MATERIALS_WELL}, {"@well_rim@", LUMA_UI_TV_MATERIALS_WELL_RIM},
@@ -1010,18 +1015,27 @@ static void tv_css(TvFrame *f) {
     /* a filled accent surface (a hero's tile, a switch that is on, a slider's fill): the mockup's oklch(0.62 0.15 250) */
     {"@accent_fill@", LUMA_UI_TV_MATERIALS_ACCENT_FOCUS_LOW},
     {"@divider@", "rgba(255, 255, 255, 0.08)"},
+    {"@tv_divider@", LUMA_UI_TV_MATERIALS_DIVIDER},
+    /* the transport bar: @bar_solid@, and a surface (opaque under Reduce Transparency) */
+    {"@ab_solid@", "rgba(34, 36, 40, 0.95)"},
   };
   /* Reduce Transparency and High Contrast make the surfaces opaque (as the TV home). */
-  static const char *const surfaces[] = {"@well@", "@chip@", "@bar@", "@sheet@", NULL};
-  GString *css = g_string_new(tv_sheet);
-  g_string_append(css, tv_parts_sheet);
-  g_string_append(css, tv_key_sheet);
+  static const char *const surfaces[] = {"@well@", "@chip@", "@bar@", "@sheet@", "@ab_solid@", NULL};
+  GString *css = g_string_new(sheet);
   for (guint i = 0; i < G_N_ELEMENTS(colours); i++) {
-    g_autofree char *value = material(colours[i].value, f->opaque && g_strv_contains(surfaces, colours[i].name));
+    g_autofree char *value = material(colours[i].value, opaque && g_strv_contains(surfaces, colours[i].name));
     g_string_replace(css, colours[i].name, value, 0);
   }
-  g_autofree char *pixels = in_pixels(css->str, f->unit);
+  char *pixels = in_pixels(css->str, unit);
   g_string_free(css, TRUE);
+  return pixels;
+}
+
+static void tv_css(TvFrame *f) {
+  if (f->provider == NULL || f->unit <= 0)
+    return;
+  g_autofree char *sheet = g_strconcat(tv_sheet, tv_parts_sheet, tv_key_sheet, NULL);
+  g_autofree char *pixels = luma_tv_sheet_css(sheet, f->unit, f->opaque);
   if (g_strcmp0(g_getenv("LUMA_TV_DEBUG"), "noshadow") == 0) {
     /* profiling aid: the same sheet without any shadow, to weigh what shadows cost a frame */
     GString *flat = g_string_new(NULL);
@@ -2630,6 +2644,12 @@ static GtkWidget *hold_modal(TvFrame *f) {
   return modal;
 }
 
+/* Back while the remote is in a TV action bar is the bar's first (luma_tv_action_bar_back). */
+static gboolean bar_back(GtkWidget *focus) {
+  GtkWidget *bar = focus != NULL ? gtk_widget_get_ancestor(focus, LUMA_TYPE_TV_ACTION_BAR) : NULL;
+  return bar != NULL && luma_tv_action_bar_back(LUMA_TV_ACTION_BAR(bar));
+}
+
 static gboolean modal_key(TvFrame *f, GtkWidget *modal, guint key) {
   GtkDirectionType dir;
   switch (key) {
@@ -2638,6 +2658,8 @@ static gboolean modal_key(TvFrame *f, GtkWidget *modal, guint key) {
   case GDK_KEY_Left: case GDK_KEY_KP_Left: dir = GTK_DIR_LEFT; break;
   case GDK_KEY_Right: case GDK_KEY_KP_Right: dir = GTK_DIR_RIGHT; break;
   default:
+    if ((key == GDK_KEY_Escape || key == GDK_KEY_Back) && bar_back(focus_of(f)))
+      return GDK_EVENT_STOP; /* a TV action bar: a grown row folds, then the app puts it away */
     if ((key == GDK_KEY_Escape || key == GDK_KEY_Back) && LUMA_IS_ACTION_CENTER(modal)) {
       /* the bar on demand: a grown row folds first, then the bar gives the remote back */
       LumaActionCenter *center = LUMA_ACTION_CENTER(modal);
@@ -2834,6 +2856,8 @@ static gboolean key_handled(GtkEventControllerKey *controller, guint key, guint 
   if (is_back(key)) {
     if (text && key == GDK_KEY_BackSpace)
       return GDK_EVENT_PROPAGATE;
+    if (bar_back(focus))
+      return GDK_EVENT_STOP;
     /* In what a row grew (a network's actions or its password): back to the row itself first. */
     GtkWidget *row = part_row_of(f, focus);
     GtkWidget *head = row != NULL && gtk_widget_has_css_class(row, "vertical") ? gtk_widget_get_first_child(row) : NULL;
@@ -3201,6 +3225,8 @@ static void leave(TvFrame *f) {
   gtk_widget_remove_css_class(f->frame, "lumaui-tv-solo");
 }
 
+static void frameless_set(GtkWindow *window, gboolean on);
+
 static void frame_free(TvFrame *f) {
   g_clear_handle_id(&f->restore_id, g_source_remove);
   if (f->active && f->window != NULL) {
@@ -3238,8 +3264,12 @@ void luma_tv_frame_attach(GtkWindow *window, GtkWidget *content, GtkWidget *fram
   if (old != NULL && old->active)
     leave(old);
   g_object_set_data(G_OBJECT(window), "luma-tv-frame", NULL);
-  if (sidebar == NULL)
-    return; /* no sidebar, no island: the window's TV treatment is the title row's alone */
+  if (sidebar == NULL) {
+    /* no sidebar: no frame; on a TV the window is a full-screen activity (frameless_sheet) */
+    frameless_set(window, gtk_widget_has_css_class(GTK_WIDGET(window), "lumaui-tv"));
+    return;
+  }
+  frameless_set(window, FALSE);
   TvFrame *f = g_new0(TvFrame, 1);
   f->path = g_array_new(FALSE, FALSE, sizeof(int));
   f->window = window;
@@ -3257,9 +3287,84 @@ void luma_tv_frame_attach(GtkWindow *window, GtkWidget *content, GtkWidget *fram
   g_object_set_data_full(G_OBJECT(window), "luma-tv-frame", f, (GDestroyNotify)frame_free);
 }
 
+/* ── a TV window without the frame (no sidebar: a full-screen activity, Hop's remote screen) ──
+ * The room's black edge to edge, no window gutter or island card, and the shared TV toast: one provider per display at
+ * the newest such window's TV unit, followed as its surface is laid out (as luma-tv-action-bar.c's own sheet). */
+static const char *const frameless_sheet =
+"window.lumaui-tv.lumaui-tv-frameless { background-color: #000; color: @ink@; }\n"
+"window.lumaui-tv.lumaui-tv-frameless .luma-window-toolbar-view, window.lumaui-tv.lumaui-tv-frameless .luma-native-work-surface,\n"
+"window.lumaui-tv.lumaui-tv-frameless .luma-window-body, window.lumaui-tv.lumaui-tv-frameless .luma-island {\n"
+"  background: none; box-shadow: none; border: none; border-radius: 0; padding: 0; margin: 0; }\n"
+TV_TOAST_SHEET;
+
+typedef struct {
+  GtkCssProvider *provider;
+  double unit;
+} FramelessStyle;
+
+static void frameless_restyle(GtkWindow *window) {
+  if (!gtk_widget_has_css_class(GTK_WIDGET(window), "lumaui-tv-frameless"))
+    return;
+  double unit = luma_ui_tv_unit(gtk_widget_get_width(GTK_WIDGET(window)), gtk_widget_get_height(GTK_WIDGET(window)));
+  if (unit <= 0)
+    return;
+  GdkDisplay *display = gtk_widget_get_display(GTK_WIDGET(window));
+  FramelessStyle *style = g_object_get_data(G_OBJECT(display), "lumaui-tv-frameless-style");
+  if (style == NULL) {
+    style = g_new0(FramelessStyle, 1);
+    style->provider = gtk_css_provider_new();
+    /* over an app's own user-level rules, as the frame's sheet */
+    gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(style->provider),
+                                               GTK_STYLE_PROVIDER_PRIORITY_USER + 10U);
+    g_object_set_data(G_OBJECT(display), "lumaui-tv-frameless-style", style);
+  }
+  if (style->unit == unit)
+    return;
+  style->unit = unit;
+  g_autofree char *css = luma_tv_sheet_css(frameless_sheet, unit, FALSE);
+  gtk_css_provider_load_from_string(style->provider, css);
+}
+
+static gboolean frameless_idle(gpointer data) {
+  GtkWindow *window = data;
+  g_object_set_data(G_OBJECT(window), "lumaui-tv-frameless-idle", NULL);
+  frameless_restyle(window);
+  g_object_unref(window);
+  return G_SOURCE_REMOVE;
+}
+
+static void frameless_layout(GdkSurface *surface, int width, int height, GtkWindow *window) {
+  (void)surface; (void)width; (void)height;
+  if (g_object_get_data(G_OBJECT(window), "lumaui-tv-frameless-idle") != NULL)
+    return;
+  g_object_set_data(G_OBJECT(window), "lumaui-tv-frameless-idle", GINT_TO_POINTER(1));
+  g_idle_add(frameless_idle, g_object_ref(window)); /* not inside the layout pass */
+}
+
+static void frameless_realize(GtkWidget *window) {
+  GdkSurface *surface = gtk_native_get_surface(GTK_NATIVE(window));
+  if (surface != NULL)
+    g_signal_connect_object(surface, "layout", G_CALLBACK(frameless_layout), window, 0);
+  frameless_restyle(GTK_WINDOW(window));
+}
+
+static void frameless_set(GtkWindow *window, gboolean on) {
+  luma_ui_set_css_class(GTK_WIDGET(window), "lumaui-tv-frameless", on);
+  if (!on || g_object_get_data(G_OBJECT(window), "lumaui-tv-frameless-hooked") != NULL)
+    return;
+  g_object_set_data(G_OBJECT(window), "lumaui-tv-frameless-hooked", GINT_TO_POINTER(1));
+  g_signal_connect(window, "realize", G_CALLBACK(frameless_realize), NULL);
+  if (gtk_widget_get_realized(GTK_WIDGET(window)))
+    frameless_realize(GTK_WIDGET(window));
+}
+
 void luma_tv_frame_set_active(GtkWindow *window, gboolean tv) {
   TvFrame *f = g_object_get_data(G_OBJECT(window), "luma-tv-frame");
-  if (f == NULL || f->active == tv)
+  if (f == NULL) {
+    frameless_set(window, tv);
+    return;
+  }
+  if (f->active == tv)
     return;
   if (tv) enter(f);
   else leave(f);
