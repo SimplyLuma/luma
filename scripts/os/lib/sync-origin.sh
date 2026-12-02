@@ -38,6 +38,12 @@ rs=(rsync --recursive --links --times --omit-dir-times --perms --chmod=D0755,F06
     --partial-dir=.rsync-partial --timeout=600 -e "$ssh_cmd")
 fetch=("${rs[@]}")   # reads from the origin; never a dry run
 [ "$apply" = 1 ] || rs+=(--dry-run --itemize-changes)
+# rsync 3.2.8 on the origin (Ubuntu update, 2026-12-02) refuses --partial-dir together with --delay-updates
+# ("Unable to create partial-dir ... discarding completed file"), so summaries and graphs were never renamed into
+# place. --delay-updates stages in its own .~tmp~ directory; those calls drop --partial-dir.
+delayed=()
+for arg in "${rs[@]}"; do [ "$arg" = --partial-dir=.rsync-partial ] || delayed+=("$arg"); done
+delayed+=(--delay-updates)
 log() { printf '%s sync-origin: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 
 work=$(mktemp -d)
@@ -142,7 +148,7 @@ sync_repo() {
   for file in summaries summary.idx summary.idx.sig summary summary.sig; do
     [ -e "$source/$file" ] && last+=("$file")
   done
-  [ "${#last[@]}" -eq 0 ] || (cd "$source" && "${rs[@]}" --delay-updates --relative "${last[@]}" "$DL_RSYNC_DEST:$destination/")
+  [ "${#last[@]}" -eq 0 ] || (cd "$source" && "${delayed[@]}" --relative "${last[@]}" "$DL_RSYNC_DEST:$destination/")
   log "$prefix: uploaded"
 }
 
@@ -163,7 +169,7 @@ for part in $parts; do
     graph)
       [ -d "$generation/os/graph" ] || continue
       # Signatures first, then the graphs they sign, renamed together.
-      (cd "$generation/os/graph" && "${rs[@]}" --delay-updates ./ "$DL_RSYNC_DEST:os/graph/")
+      (cd "$generation/os/graph" && "${delayed[@]}" ./ "$DL_RSYNC_DEST:os/graph/")
       log 'os/graph: uploaded' ;;
     keys)
       "${rs[@]}" "$generation/os/keys/" "$DL_RSYNC_DEST:os/keys/"
@@ -176,7 +182,7 @@ for part in $parts; do
         dir=preview-media
         grep -Fxq 'channel=stable' "$file.release" 2>/dev/null && dir=media
         "${rs[@]}" --ignore-existing "$file" "$DL_RSYNC_DEST:$dir/"
-        "${rs[@]}" --delay-updates "$file.sha256" "$DL_RSYNC_DEST:$dir/"
+        "${delayed[@]}" "$file.sha256" "$DL_RSYNC_DEST:$dir/"
         log "$dir: $(basename "$file") uploaded"
       done ;;
     media-tree)
@@ -192,7 +198,7 @@ for part in $parts; do
         kind=$(basename "$(dirname "$kind_dir")") channel=$(basename "$kind_dir")
         prefix=$MEDIA_PUBLIC_PREFIX
         [ "$kind" = staff ] && prefix=$MEDIA_STAFF_PREFIX
-        "${rs[@]}" --hard-links --delay-updates "$kind_dir/" "$DL_RSYNC_DEST:$prefix/$channel/"
+        "${delayed[@]}" --hard-links "$kind_dir/" "$DL_RSYNC_DEST:$prefix/$channel/"
         "${rs[@]}" --existing --ignore-existing --delete-after --exclude .rsync-partial/ "$kind_dir/" "$DL_RSYNC_DEST:$prefix/$channel/"
         log "$prefix/$channel: $kind media uploaded"
       done
