@@ -32,8 +32,28 @@ impl DeviceKey {
 
 const ATTRS: [&str; 4] = ["xdg:schema", "org.projectluma.Hop.DeviceKey", "key", "hop-transport"];
 
-/// The stored key, or a new one stored now. `None` from the keyring: an in-memory key for this run.
+/// The login keyring is there and open: the Secret Service has a default collection and it is unlocked. Asked over
+/// D-Bus, which never prompts; secret-tool would create a missing collection or unlock a locked one, and both ask the
+/// person for a password (a keyring dialog at every automatic sign-in, from a service nobody started by hand).
+async fn keyring_open() -> bool {
+    let Ok(bus) = zbus::Connection::session().await else { return false };
+    let ask = async {
+        let reply = bus
+            .call_method(Some("org.freedesktop.secrets"), "/org/freedesktop/secrets",
+                Some("org.freedesktop.Secret.Service"), "ReadAlias", &("default",))
+            .await.ok()?;
+        let path: zbus::zvariant::OwnedObjectPath = reply.body().deserialize().ok()?;
+        if path.as_str() == "/" { return None; }
+        let collection = zbus::Proxy::new(&bus, "org.freedesktop.secrets", path.as_str(), "org.freedesktop.Secret.Collection")
+            .await.ok()?;
+        collection.get_property::<bool>("Locked").await.ok()
+    };
+    matches!(tokio::time::timeout(std::time::Duration::from_secs(5), ask).await, Ok(Some(false)))
+}
+
+/// The stored key, or a new one stored now. Without an open keyring: an in-memory key for this run, and no prompt.
 pub async fn load_or_create() -> (DeviceKey, bool) {
+    if !keyring_open().await { return (DeviceKey::generate(), false); }
     if let Ok(out) = tokio::process::Command::new("secret-tool").arg("lookup").args(ATTRS).output().await {
         if out.status.success() {
             if let Some(k) = crate::peers::unhex(String::from_utf8_lossy(&out.stdout).trim()).and_then(DeviceKey::from_pkcs8) {

@@ -86,7 +86,7 @@ async fn allowed() -> bool {
 async fn daemon() -> i32 {
     let bus = match zbus::Connection::session().await { Ok(b) => b, Err(e) => { eprintln!("luma-hop: no session bus: {e}"); return 1; } };
     let (key, stored) = keys::load_or_create().await;
-    if !stored { eprintln!("luma-hop: no Secret Service; this run's Hop key is in memory only"); }
+    if !stored { eprintln!("luma-hop: no open login keyring; this run's Hop key is in memory only"); }
     let key = Arc::new(key);
     let dir = peers::Directory::default();
     dir.refresh(Some(&bus)).await;
