@@ -13,3 +13,18 @@ from the SRPM pinned in `config/desktop/inputs.env` (desktop-components group
   (0.8 s). Luma-specific for now; drop it if upstream adopts a floor.
 - `0000-luma-fedora-spec.patch`: adds the patch, the `luma.N` release and a
   `%check` running the upstream integration tests (`-Dtests=true`).
+- `0002-buffered-vector-compass.patch`: opt-in, tilt-compensated magnetic
+  heading using a labeled IIO magnetometer and the proxy-owned buffered
+  accelerometer. The selected magnetometer must have
+  `LUMA_COMPASS_MAGNETOMETER` set to its exact IIO label. Set
+  `LUMA_COMPASS_ACCEL=1` on the matching accelerometer only when its
+  mounted axes and CLOCK_BOOTTIME timestamps match the magnetic stream.
+  Install the device-owned rule under `/usr/lib/udev/rules.d/` from the
+  device integration, or under `/etc/udev/rules.d/` for a bench override.
+  The kernel must expose both the label and timestamp scan elements.
+  When absent, the optional `/etc/iio-sensor-proxy/compass-bias.conf`
+  means no hard-iron correction. When present, it must contain exactly
+  three whitespace-separated finite decimal numbers for X Y Z in gauss,
+  already in the device frame after the mount matrix. Own the directory
+  and file as root, modes 0755 and 0644. Recalibrate when changing
+  the selected physical magnetometer.
