@@ -8,14 +8,14 @@ Installing Luma **erases everything on the phone**.
 ## What works
 
 The screen (120 Hz), touch (double-tap to wake), buttons, graphics
-acceleration, CPU frequency scaling with thermal limits, the battery level,
-charging from USB, vibration, the speakers and microphones, the sensors
-(motion, compass, pressure, light, proximity), Bluetooth and Wi-Fi scanning
-(with the phone's own MAC address and its region's settings) work, and the
-phone boots to Luma's desktop and runs Android apps. Joining a Wi-Fi network
-is untested.
-Not yet: the modem, cameras, fingerprint, suspend, USB host (OTG) and fast
-charging.
+acceleration, CPU frequency scaling with thermal limits, battery reporting,
+vibration, speakers and microphones work. Motion, pressure, ambient light
+and proximity sensors work. Wi-Fi scans and joins networks. Luma boots to
+the desktop with SELinux enforcing and can run Android apps.
+
+USB charging works, including fixed USB Power Delivery at 9 V. USB-C
+host mode (OTG) works with a tested keyboard. The phone advertises 5 V /
+900 mA as a USB power source.
 
 Wi-Fi, Bluetooth, audio, sensors and vibration need firmware that Google
 does not allow others to redistribute. It is on the phone's vendor
@@ -25,6 +25,21 @@ Graphics acceleration needs Mesa 26.3 or newer (the Mali-G715 is not in
 older releases). Until Luma's Mesa is that new, build a private copy with
 `scripts/mobile/husky/mesa/build-mesa.sh`; its README explains how it is
 installed and switched off.
+
+## Known issues
+
+- Suspend uses s2idle only. Sensors resume after sleep, but standby drain
+  is high (about 86 mA in an overnight test). Deep suspend is unavailable.
+- Bluetooth headphones can pair and play audio. Playback may stutter
+  while Bluetooth discovery is active. Close Settings after pairing.
+  A Settings fix is in progress.
+- Bluetooth Low Energy devices are not found yet. Classic Bluetooth
+  devices, such as most headphones, pair and work.
+- The screen may stay dim after the first login. A fix is in progress.
+- Compass heading is not available yet. It needs kernel and userspace
+  changes and calibration on each phone.
+- Calls, SMS and mobile data are unsupported. Cameras, fingerprint
+  unlock, GPS/GNSS and programmable USB-PD charging (PPS) are unsupported.
 
 ## Before you start
 
