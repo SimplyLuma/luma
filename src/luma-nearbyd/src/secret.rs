@@ -33,7 +33,13 @@ impl SecretService {
     pub async fn connect(dir: &Path) -> Result<SecretService, String> {
         let open = async {
             let service = oo7::dbus::Service::new().await.map_err(|e| e.to_string())?;
-            let collection = service.default_collection().await.map_err(|e| e.to_string())?;
+            // with_alias, not default_collection: that one creates the collection when there is none, and
+            // creating it asks the person for a new keyring password (a dialog at every automatic sign-in).
+            let collection = service
+                .with_alias(oo7::dbus::Service::DEFAULT_COLLECTION)
+                .await
+                .map_err(|e| e.to_string())?
+                .ok_or_else(|| "no default collection".to_string())?;
             if collection.is_locked().await.map_err(|e| e.to_string())? {
                 return Err("default collection is locked".to_string());
             }
