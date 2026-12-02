@@ -66,10 +66,24 @@ store = "/usr/lib/firmware"
 [install]
 guide = "INSTALL.md"
 method = "fastboot"
-# Partitions the install must never erase or write: modem, radio calibration
-# and identity (IMEI) data, and everything Google's factory image needs to
-# restore the phone.
-preserve = ["efs", "efs_backup", "modem_userdata", "persist", "devinfo", "vbmeta_a", "vbmeta_b", "dtbo_a", "dtbo_b", "vendor_boot_a", "vendor_boot_b", "init_boot_a", "init_boot_b", "super"]
+# Every partition on the phone except userdata, as listed by its GPT on
+# the CP4A firmware. The install only writes userdata and starts the boot
+# image from RAM; nothing else may ever be erased or written: modem,
+# radio calibration and identity (IMEI) data, the bootloader chain, and
+# everything Google's factory image needs to restore the phone.
+preserve = [
+  "abl_a", "abl_b", "bl1_a", "bl1_b", "bl2_a", "bl2_b", "bl31_a", "bl31_b",
+  "blenv", "boot_a", "boot_b", "devinfo", "dpm_a", "dpm_b", "dram_train_a",
+  "dram_train_b", "dtbo_a", "dtbo_b", "efs", "efs_backup", "fips", "frp",
+  "gcf_a", "gcf_b", "gsa_a", "gsa_b", "gsa_bl1_a", "gsa_bl1_b",
+  "init_boot_a", "init_boot_b", "klog", "ldfw_a", "ldfw_b", "metadata",
+  "mfg_data", "misc", "modem_a", "modem_b", "modem_userdata", "pbl_a",
+  "pbl_b", "persist", "pinfo", "pvmfw_a", "pvmfw_b", "super",
+  "trusty_persist", "trusty_userdata", "tzsw_a", "tzsw_b", "ufs_internal",
+  "vbmeta_a", "vbmeta_b", "vbmeta_system_a", "vbmeta_system_b",
+  "vbmeta_vendor_a", "vbmeta_vendor_b", "vendor_boot_a", "vendor_boot_b",
+  "vendor_kernel_boot_a", "vendor_kernel_boot_b",
+]
 
 [updates]
 # The one ARM OS commit, unchanged.

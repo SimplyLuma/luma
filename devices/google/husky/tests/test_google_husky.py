@@ -10,6 +10,18 @@ ROOT = DEVICE.parents[2]
 
 IDENTITY = {"efs", "efs_backup", "modem_userdata", "persist", "devinfo"}
 
+# The phone's GPT partition names (CP4A firmware), from /sys/class/block.
+PARTITIONS = set("""
+abl_a abl_b bl1_a bl1_b bl2_a bl2_b bl31_a bl31_b blenv boot_a boot_b devinfo
+dpm_a dpm_b dram_train_a dram_train_b dtbo_a dtbo_b efs efs_backup fips frp
+gcf_a gcf_b gsa_a gsa_b gsa_bl1_a gsa_bl1_b init_boot_a init_boot_b klog
+ldfw_a ldfw_b metadata mfg_data misc modem_a modem_b modem_userdata pbl_a pbl_b
+persist pinfo pvmfw_a pvmfw_b super trusty_persist trusty_userdata tzsw_a
+tzsw_b ufs_internal userdata vbmeta_a vbmeta_b vbmeta_system_a vbmeta_system_b
+vbmeta_vendor_a vbmeta_vendor_b vendor_boot_a vendor_boot_b
+vendor_kernel_boot_a vendor_kernel_boot_b
+""".split())
+
 
 def load(name):
     return tomllib.loads((DEVICE / name).read_text())
@@ -64,6 +76,11 @@ class HuskyProfile(unittest.TestCase):
     def test_identity_partitions_are_preserved(self):
         preserve = set(load("device.toml")["install"]["preserve"])
         self.assertTrue(IDENTITY <= preserve)
+
+    def test_every_partition_but_userdata_is_preserved(self):
+        preserve = load("device.toml")["install"]["preserve"]
+        self.assertEqual(len(preserve), len(set(preserve)))
+        self.assertEqual(set(preserve), PARTITIONS - {"userdata"})
 
     def test_only_userdata_is_written(self):
         device = load("device.toml")
