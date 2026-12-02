@@ -6,7 +6,7 @@
 
 Name:           luma-nearby-bridge-quickshare
 Version:        0.1.0
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        Quick Share bridge for Luma Nearby
 # Bridge GPL-3.0-or-later, rqs_lib GPL-3.0-only, Google Nearby protos
 # Apache-2.0, Chromium wire_format.proto BSD-3-Clause. Vendored crates
@@ -61,7 +61,7 @@ failed=$(grep -c '^test result: FAILED' cargo-test.log || true)
 %{_libexecdir}/luma-nearby-bridge-quickshare
 
 %changelog
-* Wed Dec 02 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Wed Dec 02 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.2
 - Listen on 53533/tcp (the luma-nearby firewalld service); BLE fast-init advertisement while discovering
 
 * Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.1
