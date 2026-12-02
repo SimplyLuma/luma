@@ -210,6 +210,16 @@ def cohort_record_arches(src, base, changed):
     return {arch for arch in before.keys() | after.keys() if before.get(arch) != after.get(arch)}
 
 
+def owed_base_jobs(base_record, arches):
+    """The jobs of these CPUs that the base commit's CI still owes (not passed). Before its cohort
+    record for a CPU is pinned, the base's builds of that CPU cannot pass admission, so ci-arm.sh
+    skips them there in favour of the commit that pins the record; that commit runs them."""
+    return [dict({k: v for k, v in job.items() if k != 'result'}, carried_from=base_record['commit'])
+            for job in base_record.get('jobs', [])
+            if job['arch'] in arches and job['kind'] not in ('skip', 'fail')
+            and job.get('result', {}).get('status') != 'pass']
+
+
 def package_jobs(src, base, changed, full=False):
     """The package jobs GitHub would run. By default narrowed for the interim: a change to
     config/desktop/inputs.env makes GitHub rebuild every component on both CPUs; here only
@@ -1006,6 +1016,10 @@ def cmd_run(args):
         if arches is not None:  # builds of the other CPUs cannot change: their cohort record did not
             jobs = [job for job in jobs if job['arch'] in arches or
                     (job['kind'] in ('check', 'skip') and not job['name'].startswith('package-check/'))]
+            base_ci = ARTIFACTS / base / 'ci.json'
+            if base_ci.exists():
+                names = {job['name'] for job in jobs}
+                jobs += [job for job in owed_base_jobs(json.loads(base_ci.read_text()), arches) if job['name'] not in names]
             record['cohort_records_only'] = sorted(arches)
         record['jobs'] = jobs
         record['new_pins'] = new_pins(src, base, commit)
