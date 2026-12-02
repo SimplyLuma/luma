@@ -23,11 +23,12 @@
 
 Name:           kernel-modules-luma-husky
 Version:        7.2.15
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        Kernel modules for the Pixel 8 Pro kernel
-License:        GPL-2.0-only
+License:        GPL-2.0-only AND Apache-2.0
 URL:            https://gitlab.com/simplyluma/linux/-/tree/zuma
 Source0:        husky-kernel-modules.tar
+Source1:        79-luma-husky-compass.rules
 ExclusiveArch:  aarch64
 AutoReqProv:    no
 
@@ -45,6 +46,7 @@ test -f usr/lib/modules/%{kver}/modules.dep
 %install
 install -d %{buildroot}/usr/lib/modules
 cp -a usr/lib/modules/%{kver} %{buildroot}/usr/lib/modules/
+install -D -m 0644 %{SOURCE1} %{buildroot}/usr/lib/udev/rules.d/79-luma-husky-compass.rules
 # cp -a and install -d keep the build host's setgid bits and ACL masks; ship 0755/0644
 # (00755: GNU chmod keeps a directory's setgid bit for 0755).
 find %{buildroot} -type d -exec chmod 00755 {} +
@@ -76,6 +78,8 @@ tail -c 28 $m/kernel/drivers/soc/google/aoc.ko | grep -q 'Module signature appen
 %dir /usr/lib/modules/%{kver}
 /usr/lib/modules/%{kver}/kernel/
 /usr/lib/modules/%{kver}/modules.*
+
+/usr/lib/udev/rules.d/79-luma-husky-compass.rules
 
 %changelog
 * Mon Nov 23 2026 Joshndroid <fmxjoshiewah@gmail.com> - 7.2.15-1.luma.1

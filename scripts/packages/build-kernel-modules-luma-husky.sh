@@ -35,6 +35,7 @@ cp -a "$tree" "$work_dir/tree/usr/lib/modules/$kver"
 rm -f "$work_dir/tree/usr/lib/modules/$kver"/{build,source}
 tar -C "$work_dir/tree" --sort=name --owner=0 --group=0 --numeric-owner \
   -cf "$rpmbuild_dir/SOURCES/husky-kernel-modules.tar" usr
+install -m 0644 "$repo_root/scripts/mobile/husky/79-luma-husky-compass.rules" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$spec" "$rpmbuild_dir/SPECS/"
 # Nothing is compiled: the aarch64 package is assembled on any host.
 rpmbuild -ba --target aarch64 --define "_topdir $rpmbuild_dir" \

@@ -101,6 +101,14 @@ partitions (`efs`, `efs_backup`, `persist`, `modem_userdata`, `devinfo`), the
 bootloader, `boot`, `vbmeta`, `dtbo`, `vendor_boot`, `init_boot` and `super`
 are never written, so Google's factory image restores the phone fully.
 
+### Compass
+
+The compass rule ships in the kernel companion RPM
+(`scripts/packages/build-kernel-modules-luma-husky.sh --build BUILD_DIR`,
+layered with `rpm-ostree install`). It needs a kernel with the IIO
+magnetometer labels and an iio-sensor-proxy with the vector compass backend,
+and each handset needs its own magnetometer calibration.
+
 ## If something goes wrong
 
 - Hold **Power** and **Volume Down** to return to the Fastboot screen.

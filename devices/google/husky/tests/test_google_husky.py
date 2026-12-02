@@ -73,6 +73,22 @@ class HuskyProfile(unittest.TestCase):
         self.assertNotIn("llvm-strip", build)
         self.assertIn("Module signature appended", build)
 
+    def test_compass_rule_is_shipped_by_the_kernel_companion_package(self):
+        rule = "79-luma-husky-compass.rules"
+        mag, accel = [line for line in (ROOT / "scripts/mobile/husky" / rule).read_text().splitlines()
+                      if line and not line.startswith("#")]
+        self.assertIn('ATTR{label}=="MMC56X3X Magnetometer 1"', mag)
+        self.assertIn('ENV{LUMA_COMPASS_MAGNETOMETER}="MMC56X3X Magnetometer 1"', mag)
+        self.assertIn('ATTR{name}=="usf_accel"', accel)
+        self.assertIn('ENV{LUMA_COMPASS_ACCEL}="1"', accel)
+        spec = (ROOT / "packaging/rpm/kernel-modules-luma-husky.spec").read_text()
+        target = f"/usr/lib/udev/rules.d/{rule}"
+        self.assertIn(f"Source1:        {rule}", spec)
+        self.assertIn(f"install -D -m 0644 %{{SOURCE1}} %{{buildroot}}{target}", spec)
+        self.assertIn(target, spec.split("%files", 1)[1].split("%changelog", 1)[0].splitlines())
+        builder = (ROOT / "scripts/packages/build-kernel-modules-luma-husky.sh").read_text()
+        self.assertIn(f'scripts/mobile/husky/{rule}" "$rpmbuild_dir/SOURCES/"', builder)
+
     def test_identity_partitions_are_preserved(self):
         preserve = set(load("device.toml")["install"]["preserve"])
         self.assertTrue(IDENTITY <= preserve)
