@@ -4,7 +4,7 @@
 
 Name:           luma-developer-platform
 Version:        0.1.0
-Release:        1.luma.165%{?dist}
+Release:        1.luma.166%{?dist}
 Summary:        Adaptive and semantic application platform for Project Luma
 License:        Apache-2.0
 URL:            https://projectluma.org/developers
@@ -387,7 +387,7 @@ done
 %{python3_sitelib}/luma_sdk/
 
 %changelog
-* Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Mon Nov 30 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.166
 - LumaUI: window subject (another device's screen in the identity's place), built whenever the window gets its
   application; switch rows in floating menus, drawers and grown bars; a filling mode switch keeps every label;
   keys toast kind; Lucide screen-share, wifi-off and circle-pause; inline text field (label hidden but named, a

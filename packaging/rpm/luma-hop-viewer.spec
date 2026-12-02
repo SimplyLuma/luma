@@ -22,7 +22,7 @@ BuildRequires:  pkgconfig(freerdp3) >= 3.10
 BuildRequires:  pkgconfig(freerdp-client3) >= 3.10
 BuildRequires:  pkgconfig(winpr3) >= 3.10
 # LumaUI-1 (luma-ui-1.pc) with the window subject the Hop window puts in the identity's place.
-BuildRequires:  luma-developer-platform-devel >= 0.1.0-@RELEASE:luma-developer-platform@
+BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.166
 BuildRequires:  pkgconfig(luma-ui-1)
 BuildRequires:  pkgconfig(json-glib-1.0)
 # %%check: data validation, and the GTK tests on a virtual display with their own session bus.
@@ -32,7 +32,7 @@ BuildRequires:  python3
 BuildRequires:  dbus-daemon
 BuildRequires:  xorg-x11-server-Xvfb
 BuildRequires:  xorg-x11-xauth
-Requires:       luma-developer-platform%{?_isa} >= 0.1.0-@RELEASE:luma-developer-platform@
+Requires:       luma-developer-platform%{?_isa} >= 0.1.0-1.luma.166
 Requires:       hicolor-icon-theme
 # Sessions come from the Hop service (org.projectluma.Hop1).
 Recommends:     luma-hop
