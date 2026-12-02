@@ -1,7 +1,7 @@
 ---
 type: feature
 component: Hop
-packages: [luma-hop, luma-hop-viewer, gnome-remote-desktop, gdm, gnome-control-center, gnome-control-center-filesystem]
+packages: [luma-hop, luma-hop-viewer, luma-hop-auth, gnome-remote-desktop, gdm, gnome-control-center, gnome-control-center-filesystem]
 highlight: true
 ---
 Summary: Hop to your other devices
