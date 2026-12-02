@@ -61,5 +61,8 @@ failed=$(grep -c '^test result: FAILED' cargo-test.log || true)
 %{_libexecdir}/luma-nearby-bridge-quickshare
 
 %changelog
+* Wed Dec 02 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Listen on 53533/tcp (the luma-nearby firewalld service); BLE fast-init advertisement while discovering
+
 * Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.1
 - Quick Share bridge (bridge/1) over rqs_lib 378d8ae9: LAN mDNS discovery, files both ways, decline and refusal reporting.
