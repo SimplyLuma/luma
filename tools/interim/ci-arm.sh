@@ -53,7 +53,7 @@ if [ -n "$pinned" ] && [ ${#jobs[@]} -gt 0 ]; then
   rest=()
   for job in "${jobs[@]}"; do
     if grep -qxF "$job" <<< "$names"; then
-      "${SSH[@]}" "python3 -I $TOOLS/ci.py record --commit $commit --job '$job' --status skip --reason 'runs on aarch64 cohort pin ${pinned:0:12}' --by 'ci-arm.sh ($VM)'" | tail -n1
+      "${SSH[@]}" "python3 -I $TOOLS/ci.py record --commit $commit --job '$job' --status skip --reason 'runs on aarch64 cohort pin ${pinned:0:12}' --by 'ci-arm.sh ($VM)'; rc=\$?; [ \$rc = 2 ] || exit \$rc" | tail -n1
     else rest+=("$job"); fi
   done
   jobs=(${rest[@]+"${rest[@]}"})
