@@ -5,7 +5,7 @@
 
 Name:           luma-hop
 Version:        0.1.0
-Release:        1.luma.9%{?dist}
+Release:        1.luma.10%{?dist}
 Summary:        Remote access to a person's own Luma devices
 # luma-hop and luma-hop-net: Apache-2.0. Crates linked into the binary
 # (Cargo.lock): mostly MIT OR Apache-2.0; ring Apache-2.0 AND ISC; rustls-webpki
