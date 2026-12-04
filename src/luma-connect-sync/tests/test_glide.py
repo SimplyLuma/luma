@@ -104,7 +104,7 @@ class GlideZone(Base):
         self.assertEqual(len(self.dell.glide.peers()), 1)
         members = dict(self.dell.account.members())
         members.pop(self.surface.hub.device)
-        self.dell.account.members = lambda: members
+        self.dell.account.members = lambda **_: members
         self.assertEqual(self.dell.glide.peers(), [], "an offer from a device that is no longer a member is ignored")
 
     def test_same_network_flag(self) -> None:

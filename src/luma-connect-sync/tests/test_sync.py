@@ -316,6 +316,34 @@ class DataTests(Base):
         (folder / "data/app.lock").write_text("1")
         os.symlink("documents/recipe.txt", folder / "data/latest")
 
+    def test_own_writes_wake_nothing_and_reads_trust_a_current_listing(self) -> None:
+        """The long-poll answers every change, this device's own included (a Continue snapshot every 15 s while windows
+        move). A write on top of a current listing moves the listing with it: its answer wakes nothing, and reading
+        the zone costs no request. A change from another device in between is never taken for one's own."""
+        engine, label = self.b.engine, "continue-test"
+        self.a.engine.save(label, "seed", {"v": 0})
+        engine.zone(label)
+        seq = self.b.account.state()["seq"]
+        engine.refresh_zones()
+        self.assertFalse(engine.heard(seq), "a new sequence is news")
+        engine.listed_for = seq                     # as Sync.list_zones after that answer
+        engine.fetch(label)
+        engine.save(label, "mine", {"v": 1})
+        seq = self.b.account.state()["seq"]
+        self.assertTrue(engine.heard(seq), "its own write wakes nothing")
+        requests = self.b.hub.requests
+        self.assertEqual(engine.fetch(label), [])
+        self.assertEqual(self.b.hub.requests, requests, "nothing newer to read: no request")
+
+        self.a.engine.save(label, "theirs", {"v": 2})
+        engine.save(label, "mine", {"v": 3})        # after the other device's change: not right after the listing
+        seq = self.b.account.state()["seq"]
+        self.assertFalse(engine.heard(seq), "another device's change in between is news")
+        self.assertFalse(engine.listing_current())
+        engine.refresh_zones()
+        engine.listed_for = seq
+        self.assertIn("theirs", [name for name, _value, _writer in engine.fetch(label)])
+
     def test_closed_app_state_round_trip_and_canary(self) -> None:
         ta, tb = self.a.target("org.example.Kiln"), self.b.target("org.example.Kiln")
         self.fill(ta.folder)

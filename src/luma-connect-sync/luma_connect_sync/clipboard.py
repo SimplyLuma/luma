@@ -169,7 +169,7 @@ class Clipboard:
         devices = self.devices()
         classes = {d["device"]: d.get("class", "computer") for d in devices if d.get("state") == "member"}
         self._names = {d["device"]: d.get("name", "") for d in devices}
-        readers = {device: unb64(keys["box"]) for device, keys in self.account.members().items()
+        readers = {device: unb64(keys["box"]) for device, keys in self.account.members(cached=True).items()
                    if device != self.device and classes.get(device) in ELIGIBLE}
         self._readers = (time.monotonic(), readers)
         return readers
@@ -301,7 +301,7 @@ class Clipboard:
         """The account's members, read at most every READERS_FOR seconds (each read asks the Hub for the log)."""
         at, ids = getattr(self, "_ids", (0.0, set()))
         if not ids or time.monotonic() - at >= READERS_FOR:
-            ids = set(self.account.members())
+            ids = set(self.account.members(cached=True))
             self._ids = (time.monotonic(), ids)
         return ids
 

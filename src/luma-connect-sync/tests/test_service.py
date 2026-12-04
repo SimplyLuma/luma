@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -182,6 +183,57 @@ class ServiceTests(unittest.TestCase):
         _out, errors = child.communicate(timeout=30)
         self.assertNotIn("Traceback", errors)
         self.assertNotIn("Exception in thread", errors)
+
+    def test_reads_and_snapshots_cost_no_hub_requests_and_a_pause_keeps_the_lists(self) -> None:
+        """The Shell's Devices (every 30 s), Glide, Hop and Nearby read the devices and offers often, and a Continue
+        snapshot is written every few seconds while windows move: none of it may cost Hub requests while nothing
+        changed on the Hub (the Dell, 4 Dec: ~1 request a second, then a paused hour). Paused, the lists stay."""
+        a, a_id = self.device("Desktop")
+        words, check = self.call(a, "BeginSetup", None, "(asai)")
+        self.call(a, "FinishSetup", GLib.Variant("(a{is})", ({i: words[i - 1] for i in check},)))
+
+        def settled() -> int:
+            """This device's Hub requests once none came for 2 s."""
+            last = -1
+            while self.fake.by_device.get(a_id, 0) != last:
+                last = self.fake.by_device.get(a_id, 0)
+                time.sleep(2)
+            return last
+
+        mine = [("Desktop", True)]
+        self.call(a, "SyncNow")
+        before = settled()
+        snapshot = self.root / "Desktop/.local/state/luma/session/current.json"
+        snapshot.parent.mkdir(parents=True, exist_ok=True)
+        for n in range(20):
+            for method in ("ListDevices", "GlidePeers", "HopPeers", "NearbyPeers", "GetState"):
+                self.call(a, method, None, "(s)")
+            if n % 5 == 0:
+                snapshot.write_text(json.dumps({"taken": n + 1, "windows": [], "reason": "periodic"}))
+                self.call(a, "SyncNow")
+        devices = json.loads(self.call(a, "ListDevices", None, "(s)")[0])
+        self.assertEqual([(d["name"], d["this_device"]) for d in devices], mine)
+        used = settled() - before
+        kinds = Counter(f"{method} {path.split('?')[0].split('/api/sync/v1/')[-1].split('/')[0]}"
+                        for device, method, path in self.fake.calls[-used:] if device == a_id) if used else {}
+        self.assertLessEqual(used, 4, f"100 reads and 4 snapshots took {used} Hub requests: {dict(kinds)}")
+
+        # Paused by the Hub, with something new there: the lists stay, and GetState says why Sync waits.
+        self.fake.paused[a_id] = time.time() + 120
+        with self.fake.lock:
+            self.fake.bump(self.fake.accounts["owner"])
+        deadline = time.monotonic() + 30
+        state = {}
+        while time.monotonic() < deadline and state.get("reason") != "rate_limited":
+            self.call(a, "SyncNow")
+            time.sleep(0.5)
+            state = json.loads(self.call(a, "GetState", None, "(s)")[0])
+        self.assertEqual(state.get("reason"), "rate_limited", state)
+        self.assertIn("Sync paused until", state["detail"])
+        for method in ("GlidePeers", "HopPeers", "NearbyPeers"):
+            self.assertEqual(json.loads(self.call(a, method, None, "(s)")[0]), [], method)
+        devices = json.loads(self.call(a, "ListDevices", None, "(s)")[0])
+        self.assertEqual([(d["name"], d["this_device"]) for d in devices], mine, "the list stays while Sync is paused")
 
     def test_turn_on_join_and_lists(self) -> None:
         a, a_id = self.device("Desktop")

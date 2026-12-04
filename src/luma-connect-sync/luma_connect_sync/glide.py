@@ -178,7 +178,7 @@ class Glide:
 
     def _readers(self) -> dict[str, bytes]:
         listed = self._listed()
-        return {device: unb64(keys["box"]) for device, keys in self.account.members().items()
+        return {device: unb64(keys["box"]) for device, keys in self.account.members(cached=True).items()
                 if device != self.device and device in listed}
 
     def publish(self, port: int, key: bytes, **extra: bytes) -> str:
@@ -225,7 +225,7 @@ class Glide:
             if fetch:
                 self.engine.fetch(self.ZONE)
             listed = self._listed()
-            members = self.account.members()
+            members = self.account.members(cached=True)
             out = []
             for name, (_version, record, writer) in self.engine.all(self.ZONE).items():
                 if not name.startswith("offer.") or not isinstance(record, dict):

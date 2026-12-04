@@ -106,6 +106,11 @@ class Engine:
         self._zones: dict[str, dict] = {}
         self._keys: dict[tuple[str, int, int], bytes] = {}
         self.listing_fresh = False          # set by a cycle that listed the zones at its start, for its length
+        # The service's long-poll keeps the listing current between cycles: hub_seq is the newest account sequence
+        # it heard of, listed_for the sequence the zones were last listed for (Sync.list_zones, Sync.cycle).
+        self.hub_seq: int | None = None
+        self.listed_for: int | None = None
+        self._seq_lock = threading.Lock()
 
     # ------------------------------------------------------------ zones
     def bundle(self):
@@ -128,12 +133,46 @@ class Engine:
             self.local.put("zone_generations", {**seen, **grown})
         return self._zones
 
+    def listing_current(self) -> bool:
+        """The zones were listed for the newest sequence the long-poll heard of: a zone whose listed sequence this
+        device has read has nothing newer on the Hub (another device's change wakes the poll and a new listing first)."""
+        return self.hub_seq is not None and self.listed_for == self.hub_seq
+
+    def heard(self, seq: int) -> bool:
+        """The long-poll answered ``seq``. True when the listing already covers it (every change up to it is this
+        device's own, written on top of a current listing: nothing to look at); otherwise it is the newest heard of."""
+        with self._seq_lock:
+            if self.listing_current() and seq <= self.hub_seq:
+                return True
+            if self.hub_seq is None or seq > self.hub_seq:
+                self.hub_seq = seq
+            return False
+
+    def _wrote(self, zone: str, seqs: list, mirrored: bool) -> None:
+        """This device's write was saved at ``seqs``. When they follow the current listing directly (the Hub numbers
+        every change of the account in turn), nothing else happened in between: the listing, the zone's read position
+        and the sequence move on with it, so the long-poll's answer for it wakes nothing and costs no listing. The read
+        position moves only for a write the caller keeps in the mirror (``mirrored``: save, the batch write)."""
+        seqs = sorted({seq for seq in seqs if isinstance(seq, int)})
+        with self._seq_lock:
+            if not seqs or not self.listing_current() or seqs != list(range(self.hub_seq + 1, self.hub_seq + 1 + len(seqs))):
+                return
+            info = self._zones.get(zone)
+            if info is None or not isinstance(info.get("seq"), int):
+                return
+            if mirrored and self.local.token(zone) >= info["seq"]:
+                self.local.set_token(zone, seqs[-1])
+            info["seq"] = seqs[-1]
+            self.hub_seq = self.listed_for = seqs[-1]
+
     def known(self, label: str) -> dict | None:
         """The zone as last listed, without asking the Hub."""
         return self._zones.get(self.zone_id(label))
 
     def zone(self, label: str, create: bool = True, owner: str | None = None) -> dict | None:
         zone = self.zone_id(label)
+        if zone not in self._zones and not create and self.listing_current():
+            return None         # not in a current listing: there is no such zone yet (no request to find that out again)
         if zone not in self._zones:
             self.refresh_zones()
         if zone not in self._zones and create:
@@ -216,8 +255,8 @@ class Engine:
         zone = info["zone"]
         changed = []
         after = self.local.token(zone)
-        if self.listing_fresh and isinstance(info.get("seq"), int) and after >= info["seq"]:
-            return changed      # nothing newer in the zone as listed at the start of this cycle
+        if (self.listing_fresh or self.listing_current()) and isinstance(info.get("seq"), int) and after >= info["seq"]:
+            return changed      # nothing newer in the zone as listed at the start of this cycle, or since the last wake
         while True:
             page = self.hub.get(f"zones/{zone}/changes?after={after}&limit=200")
             for row in page["records"]:
@@ -244,14 +283,15 @@ class Engine:
         info = self.zone(label, owner=owner)
         zone = info["zone"]  # type: ignore[index]
         base, _ = self.local.mirror(zone, name)
-        saved, version, now, writer, updated = self.write(zone, name, value, base)
+        saved, version, now, writer, updated = self.write(zone, name, value, base, mirrored=True)
         if saved:
             self.local.set_mirror(zone, name, version, value, self.hub.device, int(time.time() * 1000))
             return True, value
         self.local.set_mirror(zone, name, version, now, writer, updated)
         return False, now
 
-    def write(self, zone: str, name: str, value, base: int, *, pad: bool = False) -> tuple[bool, int, object | None, str, int]:
+    def write(self, zone: str, name: str, value, base: int, *, pad: bool = False,
+              mirrored: bool = False) -> tuple[bool, int, object | None, str, int]:
         """Write one record of a zone (by id) over version ``base``, without touching the mirror.
 
         (True, new version, value, this device, now) when saved; (False, current version, current value or None,
@@ -271,6 +311,7 @@ class Engine:
             entry["deleted"] = True
         answer = self.hub.post(f"zones/{zone}/records", {"records": [entry]})
         if answer["saved"]:
+            self._wrote(zone, [answer["saved"][0].get("seq")], mirrored)
             return True, answer["saved"][0]["version"], value, self.hub.device, int(time.time() * 1000)
         current = answer["conflicts"][0]
         now, writer = None, current.get("writer", "")
@@ -325,6 +366,7 @@ class Engine:
                 entries.append(entry)
                 by_hash[hashed] = name
             answer = self.hub.post(f"zones/{zone}/records", {"records": entries})
+            self._wrote(zone, [row.get("seq") for row in answer.get("saved", [])], True)
             now_ms = int(time.time() * 1000)
             for row in answer.get("saved", []):
                 name = by_hash.get(row.get("name"))

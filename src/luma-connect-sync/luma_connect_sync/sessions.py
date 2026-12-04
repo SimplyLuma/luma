@@ -212,7 +212,7 @@ class Sessions:
 
     def _readers(self, eligible=ELIGIBLE) -> dict[str, bytes]:
         classes = {d["device"]: d.get("class", "computer") for d in self.devices() if d.get("state") == "member"}
-        members = self.account.members()
+        members = self.account.members(cached=True)
         return {device: unb64(keys["box"]) for device, keys in members.items()
                 if device != self.device and classes.get(device) in eligible}
 
@@ -304,7 +304,7 @@ class Sessions:
             self._fetch()
         now = time.time()
         try:
-            members = set(self.account.members())
+            members = set(self.account.members(cached=True))
         except Offline:
             if fetch:
                 raise
