@@ -5,7 +5,7 @@
 
 Name:           luma-hop-net
 Version:        0.1.0
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        Peer-to-peer QUIC between a person's own Luma devices
 # luma-hop-net: Apache-2.0. Crates linked into the binaries (Cargo.lock): mostly MIT OR Apache-2.0;
 # ring Apache-2.0 AND ISC; rustls-webpki ISC; untrusted ISC; curve25519-dalek, subtle BSD-3-Clause;
