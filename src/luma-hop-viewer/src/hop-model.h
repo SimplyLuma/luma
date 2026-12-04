@@ -70,6 +70,8 @@ typedef enum {
   HOP_UI_ENDED_BUSY,
   HOP_UI_ENDED_PAUSED,
   HOP_UI_ENDED_AUTH_FAILED,
+  HOP_UI_ENDED_UNREACHABLE,  /* never connected: the device didn't answer */
+  HOP_UI_ENDED_NO_ROUTE,     /* never connected: it answered, but no direct path between the two networks */
   HOP_UI_N_STATES
 } HopUiState;
 

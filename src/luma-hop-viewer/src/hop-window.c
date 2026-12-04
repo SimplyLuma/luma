@@ -525,6 +525,8 @@ static const struct { const char *icon, *title, *body, *action; } ENDED[] = {
   [HOP_UI_ENDED_BUSY] = {"users", "Already in use", "Another of your devices is viewing %s.", "Try again"},
   [HOP_UI_ENDED_PAUSED] = {"circle-pause", "Hop is paused", "Too many wrong passwords. Sign in on %s to resume it.", NULL},
   [HOP_UI_ENDED_AUTH_FAILED] = {"lock", "Wrong password", "That was the third wrong try.", "Try again"},
+  [HOP_UI_ENDED_UNREACHABLE] = {"wifi-off", "Can't connect", "%s didn't answer.", "Try again"},
+  [HOP_UI_ENDED_NO_ROUTE] = {"wifi-off", "Can't connect", "Can't reach %s directly from this network.", "Try again"},
 };
 
 static void set_empty(HopWin *w, const char *icon, const char *title, const char *body, const char *action,

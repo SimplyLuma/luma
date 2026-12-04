@@ -117,6 +117,8 @@ static void test_end_states(void) {
   g_assert_cmpint(hop_state_from_end("denied", FALSE, -1), ==, HOP_UI_ENDED_DENIED);
   g_assert_cmpint(hop_state_from_end("locked-out", FALSE, -1), ==, HOP_UI_AUTH_LOCKOUT);
   g_assert_cmpint(hop_state_from_end("paused", FALSE, -1), ==, HOP_UI_ENDED_PAUSED);
+  g_assert_cmpint(hop_state_from_end("unreachable", FALSE, -1), ==, HOP_UI_ENDED_UNREACHABLE);
+  g_assert_cmpint(hop_state_from_end("no-direct-route", FALSE, -1), ==, HOP_UI_ENDED_NO_ROUTE);
   g_assert_cmpint(hop_state_from_end("off", FALSE, -1), ==, HOP_UI_ENDED_OFF);
   g_assert_cmpint(hop_state_from_end("busy", FALSE, -1), ==, HOP_UI_ENDED_BUSY);
   g_assert_cmpint(hop_state_from_end(NULL, FALSE, 3), ==, HOP_UI_ENDED_HERE);
