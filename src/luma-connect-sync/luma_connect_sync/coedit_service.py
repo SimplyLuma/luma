@@ -21,7 +21,9 @@ Signals, to the app that joined only:
 
 Who may call: Notes and Viola in their Flatpak sandboxes (the app id from the
 caller's ``.flatpak-info``, as portals read it) or one of them run from the host
-(``LUMA_COEDIT_HOST_APP``, a preview). Rooms are per app id.
+(``LUMA_COEDIT_HOST_APP``, a preview). Rooms are per app id. luma-hop
+(/usr/libexec/luma-hop on the host) has one room, ``signals``, for its
+connection offers: Join answers at once (no durable copy), Commit is refused.
 """
 from __future__ import annotations
 
@@ -74,9 +76,13 @@ def caller_app(connection: Gio.DBusConnection, sender: str) -> str:
     try:
         text = info.read_text()
     except FileNotFoundError:
-        # Not sandboxed: a program of this user on the host, which can read the keystore anyway. Only a preview
-        # that says which app it is gets rooms, under that app's id.
-        return os.environ.get("LUMA_COEDIT_HOST_APP", "")
+        # Not sandboxed: a program of this user on the host, which can read the keystore anyway. luma-hop gets its
+        # signals room; otherwise only a preview that says which app it is gets rooms, under that app's id.
+        try:
+            app = coedit.host_app(os.readlink(f"/proc/{pid}/exe"))
+        except OSError:
+            app = ""
+        return app or os.environ.get("LUMA_COEDIT_HOST_APP", "")
     except OSError:
         return ""
     parser = configparser.ConfigParser(interpolation=None)
@@ -315,6 +321,11 @@ class Service:
         self._busy()
         if new:
             self.relay.send({"t": "join", "r": room.room}) if self.relay.open else self.relay.ensure()
+        if app == coedit.HOP_APP:
+            reg = self.keys.registration
+            answer = {"room": room.room, "device": reg.device, "name": reg.name, "channel": json.loads(self.state)["state"],
+                      "peers": sorted(room.peers)}
+            return invocation.return_value(GLib.Variant("(s)", (json.dumps(answer),)))
 
         def fetch():
             try:
@@ -349,6 +360,8 @@ class Service:
 
     def send(self, app: str, doc: str, message: bytes) -> None:
         room = self._room(app, doc)
+        if app == coedit.HOP_APP and len(message) > coedit.HOP_MAX_SIGNAL:
+            raise ValueError("A Hop signal is too large.")
         bundle = self.keys.bundle()
         payload = coedit.seal_frame(bundle, app, doc, "u", self.keys.registration.device, message)
         if len(payload) > coedit.MAX_FRAME:
@@ -378,6 +391,8 @@ class Service:
 
     def commit(self, app: str, doc: str, state: bytes, invocation) -> None:
         self._room(app, doc)
+        if app == coedit.HOP_APP:
+            raise ValueError("Hop keeps no copy.")
 
         def write():
             try:
