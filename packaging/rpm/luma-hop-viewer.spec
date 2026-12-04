@@ -3,7 +3,7 @@
 # view (libfreerdp3) of the other device. luma-hop starts it and feeds it the session on stdin.
 Name:           luma-hop-viewer
 Version:        0.1.0
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        The Hop window: see and use your other devices
 # The program: Apache-2.0. The app icon (data/icons): Luma icon-family artwork, CC-BY-SA-4.0, drawn on Lucide
 # monitor-up geometry, ISC.
