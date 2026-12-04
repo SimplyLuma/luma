@@ -113,6 +113,10 @@ def recovery_notice(replaced: dict) -> dict:
     return {"reason": "new_recovery_key", "at": replaced.get("at"), "why": why,
             "detail": detail + "Write down the new one; the old words no longer work."}
 
+# How old the Hub's device list may be when something asks for it (Sync.devices).
+DEVICES_MAX_AGE = 300.0
+
+
 class Sync:
     def __init__(self, apps=None) -> None:
         registration = load_registration()
@@ -235,11 +239,6 @@ class Sync:
                 parts.append(app + json.dumps(appdata.quick_state(target.folder, self.appdata.patterns_for(target)), sort_keys=True))
                 parts.append(json.dumps(portal_secrets._stamp(target.app)))   # sign-ins change without the synced folder changing
         try:
-            # A new session snapshot is a local change too (Continue publishes it).
-            parts.append(str(sessions.snapshot_path().stat().st_mtime_ns))
-        except OSError:
-            pass
-        try:
             parts.append(self.system_settings.fingerprint(self._setting_categories()))
         except Exception:  # noqa: BLE001 - no GSettings (a test or a broken session): nothing to compare
             pass
@@ -272,10 +271,10 @@ class Sync:
         a light cycle for that sequence use this listing instead of each asking again."""
         if self.account.activated() and self.last.get("state") == "up_to_date":
             self.engine.refresh_zones()
-            self.listed_seq = seq
+            self.listed_seq = self.engine.listed_for = seq
 
     def _listed_for(self, seq: int | None) -> bool:
-        return seq is not None and self.listed_seq == seq
+        return seq is not None and self.engine.listed_for == seq
 
     def cycle(self, *, only_app: str | None = None, remote_seq: int | None = None) -> dict:
         settings = self.settings()
@@ -298,7 +297,7 @@ class Sync:
                     # One listing, after the sequence above: a zone whose newest change this device has already read
                     # is not asked again (engine.fetch); a change after it raises the sequence and wakes another cycle.
                     self.engine.refresh_zones()
-                    self.listed_seq = seq_at_start
+                    self.listed_seq = self.engine.listed_for = seq_at_start
             except Offline as error:
                 return self._offline(error)
             except HubError as error:
@@ -1075,7 +1074,9 @@ class Sync:
         if attention and shown == "up_to_date":
             shown = "attention"
         mine = next((d for d in hub.get("devices", []) if d.get("device") == self.hub.device), None)
-        return {"state": shown, "detail": last.get("detail", ""), "attention": attention, "last_sync": last.get("last_sync"),
+        # Why Sync is waiting, for a line in the Shell: the Hub paused this device ("Sync paused until 14:29."), or offline.
+        reason = "rate_limited" if last.get("code") == "rate_limited" else "offline" if state == "offline" else None
+        return {"state": shown, "detail": last.get("detail", ""), "reason": reason, "attention": attention, "last_sync": last.get("last_sync"),
                 # For Settings: turning Sync on sets the account up (no epoch yet) or asks to join it.
                 "set_up": bool(hub.get("epoch")) or state == "revoked", "member": bool(mine and mine.get("state") == "member") and state != "revoked",
                 "device_name": self.hub.registration.name,
@@ -1097,9 +1098,17 @@ class Sync:
         return [c for c in self.local.get("conflicts", []) if time.time() - c.get("at", 0) < 86400]
 
     def devices(self, fresh: bool = True) -> list[dict]:
+        """The account's devices. Asked often (the Shell's Devices, Glide, Hop, Nearby, Settings): the Hub's list from
+        the last DEVICES_MAX_AGE will do, since a device joining or leaving moves the sequence and the full cycle that
+        follows fetches it again. When the Hub can't answer (offline, paused), the last list it gave."""
         if not self.account.activated():
             return []
-        hub = self.account.state(fresh=fresh)
+        try:
+            hub = self.account.state(fresh=fresh, max_age=DEVICES_MAX_AGE)
+        except (Offline, HubError):
+            hub = self.account.known_state()
+            if hub is None:
+                raise
         return [{"device": d["device"], "name": d["name"], "class": d.get("class", "computer"), "state": d["state"],
                  "this_device": d["device"] == self.hub.device, "last_sync": (d.get("last_seen_at") or 0) // 1000 or None}
                 for d in hub["devices"] if d["state"] != "revoked"]

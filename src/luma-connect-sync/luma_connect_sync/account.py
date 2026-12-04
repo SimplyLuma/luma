@@ -80,6 +80,8 @@ class Account:
         self._keys: DeviceKeys | None = None
         self._bundle: Bundle | None = None
         self._state: dict | None = None
+        self._state_at = 0.0            # monotonic time of the last account fetch
+        self._log: tuple[object, list[dict]] | None = None   # (the membership it was fetched for, the log)
 
     # ------------------------------------------------------------ local keys
     def keys(self) -> DeviceKeys:
@@ -117,10 +119,21 @@ class Account:
         self._bundle = None
 
     # ------------------------------------------------------------ the Hub's view
-    def state(self, fresh: bool = True) -> dict:
-        if fresh or self._state is None:
+    def state(self, fresh: bool = True, max_age: float | None = None) -> dict:
+        """The Hub's account view. ``max_age``: the copy from a fetch at most this many seconds ago will do."""
+        stale = max_age is None or time.monotonic() - self._state_at > max_age
+        if (fresh and stale) or self._state is None:
             self._state = self.hub.get("account")
+            self._state_at = time.monotonic()
         return self._state
+
+    def known_state(self) -> dict | None:
+        """The account as last fetched, without asking the Hub (None before the first fetch)."""
+        return self._state
+
+    def _members_moved(self) -> None:
+        """This device just changed who is in the account: the next read that would take a recent copy asks again."""
+        self._state_at = 0.0
 
     @property
     def account(self) -> str:
@@ -152,16 +165,34 @@ class Account:
         return self.me(self.state())  # type: ignore[return-value]
 
     # ------------------------------------------------------------ who is a member (signed, never the Hub's list)
-    def membership_log(self) -> list[dict]:
+    def membership_log(self, cached: bool = False) -> list[dict]:
+        """The signed membership statements. ``cached``: the log fetched for the same epoch and the same devices and
+        states as the account view now known will do (a join adds a device, a removal starts an epoch)."""
+        known = self._membership_key()
+        if cached and self._log is not None and known is not None and self._log[0] == known:
+            return self._log[1]
         try:
-            return self.hub.get("membership")["statements"]
+            log = self.hub.get("membership")["statements"]
         except HubError as error:
             if error.status == 404:
-                return []
-            raise
+                log = []
+            elif cached and self._log is not None and error.status != 401:
+                return self._log[1]     # offline or paused: the log as last read
+            else:
+                raise
+        self._log = (known, log)
+        return log
 
-    def members(self, bundle: Bundle | None = None, log: list[dict] | None = None, keep_removed: bool = False) -> dict[str, dict[str, str]]:
-        """The members of the bundle's epoch: the bundle's own list, plus devices added during it by a signed statement."""
+    def _membership_key(self) -> object:
+        state = self._state
+        if not state:
+            return None
+        return (state.get("epoch"), tuple(sorted((str(d.get("device")), str(d.get("state"))) for d in state.get("devices", []))))
+
+    def members(self, bundle: Bundle | None = None, log: list[dict] | None = None, keep_removed: bool = False,
+                cached: bool = False) -> dict[str, dict[str, str]]:
+        """The members of the bundle's epoch: the bundle's own list, plus devices added during it by a signed statement.
+        ``cached``: for readers asked often (Continue, clipboard, Glide, Hop, Nearby, cameras): see membership_log."""
         bundle = bundle or self.bundle()
         if bundle is None:
             return {}
@@ -172,7 +203,7 @@ class Account:
         # Devices this device already counted as members of the epoch stay members even when their approver is
         # removed later; a statement a removed device signs after that is ignored.
         known = set(seen.get("members", [])) if current and seen.get("epoch") == bundle.epoch else set()
-        for row in log if log is not None else self.membership_log():
+        for row in log if log is not None else self.membership_log(cached=cached):
             try:
                 statement = json.loads(unb64(row["statement"]))
             except (ValueError, KeyError):
@@ -247,6 +278,7 @@ class Account:
             "recovery": b64(crypto.wrap_recovery(bundle)), "recovery_auth_pub": b64(recovery.auth_pub),
             "certs": {self.device: b64(bundle.cert(self.device, keys.sign_pub, keys.box_pub))},
         })
+        self._members_moved()
         self._keep(bundle)
         # Only the device that made the key keeps the words (review H3, M6), sealed to this user.
         self.keystore.put(self.device, "recovery", " ".join(crypto.recovery_words(entropy)).encode())
@@ -395,6 +427,7 @@ class Account:
             body["recovery_auth_pub"] = b64(recovery.auth_pub)
         try:
             self.hub.post("keys/epoch", body)
+            self._members_moved()
         except HubError as error:
             if error.code == "epoch_conflict":   # another device replaced it first; adopt it only if it passes every check
                 self._take_envelope(bundle)
@@ -591,6 +624,7 @@ class Account:
                 "signature": b64(keys.sign.sign(crypto.envelope_message(bundle.account, self.device, bundle.epoch, mine))),
                 "statement": b64(crypto.canonical(statement)),
                 "statement_signature": b64(recovery.auth.sign(crypto.statement_bytes(statement)))})
+            self._members_moved()
         except HubError as error:
             if error.code == "approval_required":
                 raise SyncStateError("approval_required", "This device was removed from Sync before. Approve it on one of your devices instead.") from None
@@ -702,9 +736,11 @@ class Account:
             "signature": b64(keys.sign.sign(crypto.envelope_message(bundle.account, row["device"], bundle.epoch, envelope))),
             "statement": b64(crypto.canonical(statement)),
             "statement_signature": b64(keys.sign.sign(crypto.statement_bytes(statement)))})
+        self._members_moved()
 
     def deny(self, join_id: str) -> None:
         self.hub.post(f"joins/{join_id}/deny", {})
+        self._members_moved()
 
     def delete_everything(self, words: list[str]) -> None:
         """Delete synced data for the whole account: the Hub wants the recovery key for this (review C2.4)."""

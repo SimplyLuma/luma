@@ -74,6 +74,9 @@ class FakeHub:
         self.accounts: dict[str, dict] = {}
         self.quota = quota
         self.requests = 0
+        self.by_device: dict[str, int] = {}       # /api/sync/v1/ requests per device
+        self.paused: dict[str, float] = {}        # device -> time.time() until which the Hub answers 429, as the real one does
+        self.calls: list[tuple[str, str, str]] = []   # (device, method, path) of each /api/sync/v1/ request
         self.verify = True
         self.admitted: set[str] | None = None      # the Hub's sync.accounts gate: None is "all"
         self.rewrite_join = None        # (asking device, join row) -> the row it is shown
@@ -149,6 +152,12 @@ class FakeHub:
                 raise Refused(403, "not_enabled", "Sync isn’t open to this account yet.")
             a = self.acct(who["account"])
             device = who["device"]
+            if path.startswith("/api/sync/v1/"):
+                self.by_device[device] = self.by_device.get(device, 0) + 1
+                self.calls.append((device, method, path))
+                left = self.paused.get(device, 0) - time.time()
+                if left > 0:
+                    raise Refused(429, "rate_limited", "Sync is busy on this device. It will try again shortly.", retry_after=int(left) + 1)
             revoke = path.startswith("/api/hub/sync/devices/") and path.endswith("/revoke")
             if revoke:
                 target = path.split("/")[5]

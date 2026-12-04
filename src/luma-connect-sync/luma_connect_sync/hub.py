@@ -98,6 +98,15 @@ def load_registration(path: Path | None = None) -> Registration | None:
     return Registration(str(data["device_id"]), str(data["token"]), hub, str(data.get("name") or ""))
 
 
+def request_kind(method: str, path: str) -> str:
+    """A request's kind for the rate log: the method and the path without ids or query ("GET zones/*/changes")."""
+    path = path.split("?", 1)[0]
+    if path.startswith(PREFIX):
+        path = path[len(PREFIX):]
+    shown = ["*" if len(part) >= 16 or any(c.isdigit() for c in part) else part for part in path.strip("/").split("/")]
+    return f"{method} {'/'.join(shown)}"
+
+
 def paused_message(seconds: float) -> str:
     return "Sync paused until " + time.strftime("%H:%M", time.localtime(time.time() + seconds + 59)) + "."
 
@@ -108,6 +117,7 @@ class Hub:
         self.timeout = timeout
         self.requests = 0
         self._recent: deque[float] = deque()    # monotonic times of this process's requests in the last hour
+        self._kinds: dict[str, int] = {}         # requests by kind since take_kinds (the rate log's breakdown)
         self._recent_lock = threading.Lock()
         # Each thread keeps its connection to the Hub open between requests (the long-poll, the settings pass, the
         # cycle, D-Bus calls): a request then costs a round trip, not a new TCP + TLS handshake (~150 ms each).
@@ -140,6 +150,8 @@ class Hub:
         self.requests += 1
         with self._recent_lock:
             self._recent.append(time.monotonic())
+            kind = request_kind(method, path)
+            self._kinds[kind] = self._kinds.get(kind, 0) + 1
         status, raw, answer_headers = self._exchange(method, url, data, headers, timeout or self.timeout)
         if 200 <= status < 300:
             if len(raw) > MAX_RESPONSE:
@@ -236,6 +248,12 @@ class Hub:
                 return
             self._warned[kind] = now
         log.warning("Hub %s failed: %s", kind, reason)
+
+    def take_kinds(self) -> dict[str, int]:
+        """Requests by kind since the last call (request_kind), and start counting again."""
+        with self._recent_lock:
+            kinds, self._kinds = self._kinds, {}
+        return kinds
 
     def last_hour(self) -> int:
         """Requests this process made in the last hour."""

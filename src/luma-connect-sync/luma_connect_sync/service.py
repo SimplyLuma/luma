@@ -82,6 +82,7 @@ class Service(OverviewMethods):
             self.apps[0].offer = self._offer
         self.loop = GLib.MainLoop()
         self.wake = threading.Event()
+        self.poll_wake = threading.Event()  # set once Sync is on here: the long-poll starts
         self.stop = threading.Event()
         self.pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="dbus")
         self.connection: Gio.DBusConnection | None = None
@@ -166,13 +167,17 @@ class Service(OverviewMethods):
             self._flush_events()
 
     def _log_rate(self) -> None:
-        """Hub requests in the last 10 minutes, every 10 minutes (the Hub allows 3600 an hour per device)."""
+        """Hub requests in the last 10 minutes, every 10 minutes, with the busiest kinds (the Hub allows 3600 an hour
+        per device)."""
         if self.sync is None:
             return
         now = time.monotonic()
         if now - self._rate_at >= 600:
+            kinds = self.sync.hub.take_kinds()
             if self._rate_at:
-                log.info("Hub requests: %d in %.0f min", self.sync.hub.requests - self._rate_count, (now - self._rate_at) / 60)
+                busiest = ", ".join(f"{kind} {count}" for kind, count in sorted(kinds.items(), key=lambda item: -item[1])[:8])
+                log.info("Hub requests: %d in %.0f min (%s)", self.sync.hub.requests - self._rate_count,
+                         (now - self._rate_at) / 60, busiest or "none")
             self._rate_at, self._rate_count = now, self.sync.hub.requests
 
     def worker(self) -> None:
@@ -193,6 +198,8 @@ class Service(OverviewMethods):
                 self.portal.flush()
             except Exception:  # noqa: BLE001 - the sync thread outlives any one pass
                 log.exception("Sending sync signals failed")
+            if self.sync is not None and self.sync.account.activated():
+                self.poll_wake.set()        # Sync is on: the long-poll starts now, not up to 30 s later
             # Woken by the Hub (another device changed something), an app closing,
             # an install or removal here, or a D-Bus call; otherwise a local look every 5 minutes.
             # Couldn't reach the Hub: try again soon, further apart each time (10 s, 20 s ... 5 min, with jitter),
@@ -200,6 +207,8 @@ class Service(OverviewMethods):
             offline = offline + 1 if self.sync is not None and self.sync.last.get("state") == "offline" else 0
             woke = self.wake.wait(min(300.0, 10.0 * 2 ** min(offline - 1, 5)) * random.uniform(0.8, 1.2) if offline else 300)
             self.wake.clear()
+            if not woke:
+                self._continue_look()
             if woke:
                 deadline = time.monotonic() + BURST_MAX
                 while not self.stop.is_set() and self.wake.wait(max(0.0, min(BURST_SETTLE, deadline - time.monotonic()))):
@@ -207,11 +216,25 @@ class Service(OverviewMethods):
                     if time.monotonic() >= deadline:
                         break
 
+    def _continue_look(self) -> None:
+        """Every 5 minutes: a Continue snapshot SnapshotTaken didn't bring out (missed, or the service started after
+        it) goes out now. Publishing reads the snapshot file and sends nothing when it went out already."""
+        if not self._continue_ready():
+            return
+        try:
+            self.sync.sessions.publish()
+        except (Offline, HubError):
+            pass                            # the next snapshot or look tries again
+        except Exception:  # noqa: BLE001 - logged; the next look tries again
+            log.exception("continue: the 5-minute look failed")
+
     def poller(self) -> None:
         attempt = 0
         while not self.stop.is_set():
             if self.sync is None or not self.sync.account.activated():
-                self.stop.wait(30)          # nothing to wait for on the Hub until Sync is turned on here
+                # Nothing to wait for on the Hub until Sync is turned on here (the sync thread says when it is).
+                self.poll_wake.wait(30)
+                self.poll_wake.clear()
                 continue
             try:
                 registry = self.apps[0].registry.version if self.apps[0] is not None else -1
@@ -222,15 +245,19 @@ class Service(OverviewMethods):
                 if isinstance(hinted, int) and self.apps[1] is not None and hinted != registry:
                     self.apps[1].hint = hinted          # the registry changed: fetch it now, not in 6 hours (§10.3)
                     self.wake.set()
+                if self.sync.engine.heard(seq):
+                    self.seq = max(self.seq, seq)       # only this device's own writes since the last listing
+                    continue
                 if seq != self.seq:
                     first = self.seq == 0
                     self.seq = seq
+                    # One zone listing for this sequence, shared by the settings pass, the light cycle below and every
+                    # read until the next change (Engine.listing_current).
+                    try:
+                        self.sync.list_zones(seq)
+                    except (Offline, HubError):
+                        pass                            # each pass then lists for itself
                     if not first:
-                        # One zone listing for this sequence, shared by the settings pass and the light cycle below.
-                        try:
-                            self.sync.list_zones(seq)
-                        except (Offline, HubError):
-                            pass                        # each pass then lists for itself
                         self._settings_changed(None)    # another device's settings apply before the full cycle runs
                     self.clipboard_wake.set()           # after the listing, so the clipboard reads it
                     self.wake.set()
@@ -770,7 +797,7 @@ class Service(OverviewMethods):
         return None
 
     def m_GlidePeers(self, _sender):
-        return self._json(self.sync.glide.peers())
+        return self._json(self._peers(self.sync.glide))
 
     # Hop (hop.py): luma-hop offers its transport key while it serves and reads which devices may connect.
     def m_PublishHopOffer(self, _sender, port, key):
@@ -781,7 +808,7 @@ class Service(OverviewMethods):
         return None
 
     def m_HopPeers(self, _sender):
-        return self._json(self.sync.hop.peers())
+        return self._json(self._peers(self.sync.hop))
 
     # Nearby (nearby.py, ADR-059/060): luma-nearbyd offers its transport and token keys and reads which devices are
     # "mine". Same gate as Glide.
@@ -793,7 +820,18 @@ class Service(OverviewMethods):
         return None
 
     def m_NearbyPeers(self, _sender):
-        return self._json(self.sync.nearby.peers())
+        return self._json(self._peers(self.sync.nearby))
+
+    @staticmethod
+    def _peers(offers) -> list[dict]:
+        """The offers as last read when the Hub can't answer now (offline, paused): Hop, Glide and Nearby keep the
+        devices they know instead of losing them for the pause."""
+        try:
+            return offers.peers()
+        except (Offline, HubError) as error:
+            if error.status == 401:
+                raise
+            return offers.peers(fetch=False)
 
     # Continuity Camera (camera.py)
     def _cameras_changed(self) -> None:

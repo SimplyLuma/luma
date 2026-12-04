@@ -265,7 +265,7 @@ class Cameras:
         return {d["device"]: d.get("class", "computer") for d in self.devices() if d.get("state") == "member"}
 
     def _members(self) -> dict:
-        return self.account.members()
+        return self.account.members(cached=True)
 
     def _readers(self, only: set[str] | None = None) -> dict[str, bytes]:
         classes = self._classes()
