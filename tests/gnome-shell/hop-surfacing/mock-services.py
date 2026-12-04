@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Stand-ins for the session services the Shell's Hop surfaces read.
 
-org.projectluma.ConnectSync1  ListDevices, GlidePeers (+ StateChanged, GlidePeersChanged)
+org.projectluma.ConnectSync1  ListDevices, GlidePeers, GetState (+ StateChanged, GlidePeersChanged); MockSyncPaused plays
+                              the Hub pausing this device (the reads fail with RateLimited)
 org.projectluma.Glide1        Peers, Status, GetOptions, Start, Stop (+ StateChanged, Crossed)
 org.projectluma.Hop1          docs/hop/api.md (Authenticate, session target/error/attempts_left/retry_after, PeersChanged), and Mock* methods
                               the test driver uses to play the host side
@@ -49,6 +50,11 @@ ATTENDED = {"tv"}
 # luma-hop-auth locks a device out after this many wrong passwords (L-1, mocked).
 LOCKOUT_AFTER = 3
 
+class DBusError(Exception):
+    def __init__(self, name, message):
+        super().__init__(message)
+        self.name = name
+
 def log(**entry):
     with open(LOG, "a") as f:
         f.write(json.dumps(entry) + "\n")
@@ -56,6 +62,8 @@ def log(**entry):
 SYNC_XML = """<node><interface name="org.projectluma.ConnectSync1">
 <method name="ListDevices"><arg type="s" direction="out"/></method>
 <method name="GlidePeers"><arg type="s" direction="out"/></method>
+<method name="GetState"><arg type="s" direction="out"/></method>
+<method name="MockSyncPaused"><arg type="b" direction="in"/></method>
 <signal name="StateChanged"/><signal name="GlidePeersChanged"/>
 </interface></node>"""
 GLIDE_XML = """<node><interface name="org.projectluma.Glide1">
@@ -140,6 +148,17 @@ class Mock:
 
     def sync(self, inv, method, params):
         log(service="sync", method=method)
+        paused = getattr(self, "sync_paused", False)
+        if method == "MockSyncPaused":
+            self.sync_paused = params.unpack()[0]
+            self.emit("/org/projectluma/ConnectSync1", "org.projectluma.ConnectSync1", "StateChanged")
+            return None
+        if method == "GetState":
+            state = {"state": "syncing", "detail": "Sync paused until 14:29.", "reason": "rate_limited"} if paused \
+                else {"state": "up_to_date", "detail": "", "reason": None}
+            return GLib.Variant("(s)", (json.dumps(state),))
+        if paused and method in ("ListDevices", "GlidePeers"):
+            raise DBusError("org.projectluma.ConnectSync1.Error.RateLimited", "Sync paused until 14:29.")
         if method == "ListDevices":
             return GLib.Variant("(s)", (json.dumps(MEMBERS),))
         if method == "GlidePeers":
@@ -270,7 +289,7 @@ def serve(bus, xml, path, handler, prop=None):
             inv.return_value(handler(inv, method, params))
         except Exception as e:  # noqa: BLE001 - surface every failure to the caller
             log(error=str(e), method=method)
-            inv.return_dbus_error("org.projectluma.Mock.Error", str(e))
+            inv.return_dbus_error(getattr(e, "name", "org.projectluma.Mock.Error"), str(e))
     get = (lambda conn, sender, obj, iface, name: prop(name)) if prop else None
     bus.register_object(path, info, call, get, None)
 

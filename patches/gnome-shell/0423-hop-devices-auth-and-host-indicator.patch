@@ -31,10 +31,10 @@ in, no indicator.
  data/theme/luma-hop.css                       | 162 +++
  js/js-resources.gresource.xml                 |   1 +
  js/ui/lumaGlide.js                            | 117 ++-
- js/ui/lumaHop.js                              | 949 ++++++++++++++++++
+ js/ui/lumaHop.js                              | 967 ++++++++++++++++++
  js/ui/lumaNotificationBeacon.js               |  16 +-
  js/ui/main.js                                 |  13 +
- 8 files changed, 1253 insertions(+), 14 deletions(-)
+ 8 files changed, 1271 insertions(+), 14 deletions(-)
  create mode 100644 data/icons/hicolor/scalable/status/luma-hop-screen-share-symbolic.svg
  create mode 100644 data/theme/luma-hop.css
  create mode 100644 js/ui/lumaHop.js
@@ -489,7 +489,7 @@ new file mode 100644
 index 0000000..b44484e
 --- /dev/null
 +++ b/js/ui/lumaHop.js
-@@ -0,0 +1,949 @@
+@@ -0,0 +1,967 @@
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +// Hop: open the screen of one of your own Luma devices (working name).
 +//
@@ -708,6 +708,15 @@ index 0000000..b44484e
 +    }
 +}
 +
++// What Devices says while Connect Sync waits, from its GetState.
++function syncNote(state) {
++    if (state?.reason === 'rate_limited' && state.detail)
++        return state.detail.replace(/\.$/, '');
++    if (state?.reason === 'offline')
++        return _('Offline');
++    return null;
++}
++
 +export class Hop extends Signals.EventEmitter {
 +    constructor() {
 +        super();
@@ -718,6 +727,8 @@ index 0000000..b44484e
 +        this._glidePeers = [];
 +        this._hopPeers = null;
 +        this._screens = new Map();
++        // Why Connect Sync waits ("Sync paused until 14:29", "Offline"), or null.
++        this.syncNote = null;
 +        this._approvals = new Map();
 +
 +        this._sync = new Bus(SYNC, () => this._queue(), () => {
@@ -792,12 +803,12 @@ index 0000000..b44484e
 +
 +    async _refresh() {
 +        const serial = this._serial = (this._serial ?? 0) + 1;
-+        const [members, glidePeers, hopPeers, screens] = await Promise.all([
++        const [members, glidePeers, hopPeers, screens, state] = await Promise.all([
 +            this._sync.present ? this._sync.json('ListDevices').catch(e => {
 +                log(`ListDevices: ${e.message}`);
-+                return [];
++                return null;
 +            }) : [],
-+            this._sync.present ? this._sync.json('GlidePeers').catch(() => []) : [],
++            this._sync.present ? this._sync.json('GlidePeers').catch(() => null) : [],
 +            this._hop.present ? this._hop.call('Peers', null, '(aa{sv})').then(([peers]) => peers).catch(e => {
 +                log(`luma-hop Peers: ${e.message}`);
 +                return null;
@@ -806,11 +817,17 @@ index 0000000..b44484e
 +                log(`Beam1 GetScreens: ${e.message}`);
 +                return [];
 +            }) : [],
++            this._sync.present ? this._sync.json('GetState').catch(() => null) : null,
 +        ]);
 +        if (serial !== this._serial)
 +            return;
-+        this._members = members ?? [];
-+        this._glidePeers = glidePeers ?? [];
++        // A read Connect Sync could not answer (paused by the Hub, offline)
++        // keeps the devices last read: Devices never disappears for a pause.
++        if (members)
++            this._members = members;
++        if (glidePeers)
++            this._glidePeers = glidePeers;
++        this.syncNote = syncNote(state);
 +        this._hopPeers = hopPeers;
 +        this._screens = new Map((screens ?? [])
 +            .filter(s => s.trust === 'mine' && s.verified && s.available !== false && s.id)
@@ -1358,7 +1375,8 @@ index 0000000..b44484e
 +        this.visible = this._hop.available && devices.length > 0;
 +        const reachable = devices.filter(d => d.reachable);
 +        const near = devices.filter(d => d.near).length;
-+        this.subtitle = near ? _('%d nearby').format(near) : reachable.length ? _('%d online').format(reachable.length) : null;
++        this.subtitle = this._hop.syncNote ??
++            (near ? _('%d nearby').format(near) : reachable.length ? _('%d online').format(reachable.length) : null);
 +        if (this._openDevice && !reachable.some(d => d.device === this._openDevice))
 +            this._openDevice = null;
 +        this._list.sync(devices, this._openDevice);
