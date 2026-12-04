@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "connector": "DSI-1",
+  "nativeWidth": 1080,
+  "nativeHeight": 2400,
+  "cutouts": [
+    {"x": 0, "y": 0, "width": 253, "height": 108},
+    {"x": 987, "y": 0, "width": 93, "height": 93},
+    {"x": 0, "y": 2307, "width": 93, "height": 93},
+    {"x": 987, "y": 2307, "width": 93, "height": 93}
+  ],
+  "provenance": "Vendor cutout geometry from the stock Android display config: a top-left 253x108 pill in portrait and a 93px corner radius on the 1080x2400 panel. The pill covers the top-left corner square. Calibrate visually once the port boots."
+}
