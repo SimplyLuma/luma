@@ -446,6 +446,23 @@ async function glide(hop) {
         'Stop', null, null, Gio.DBusCallFlags.NONE, 5000, null);
 }
 
+function syncCall(method, sig, args) {
+    return Gio.DBus.session.call('org.projectluma.ConnectSync1', '/org/projectluma/ConnectSync1',
+        'org.projectluma.ConnectSync1', method, new GLib.Variant(sig, args), null, Gio.DBusCallFlags.NONE, 5000, null);
+}
+
+// The Hub paused this device (the Dell, 4 Dec): ListDevices and GlidePeers
+// fail with RateLimited. Devices keeps its list and says why Sync waits.
+async function paused(hop) {
+    const toggle = hop._indicator.quickSettingsItems[0];
+    await syncCall('MockSyncPaused', '(b)', [true]);
+    await waitFor('paused: Devices says Sync waits', () => toggle.subtitle === 'Sync paused until 14:29');
+    check('paused: Devices keeps its list', toggle.visible && hop.devices.length === 4,
+        `visible ${toggle.visible}, ${hop.devices.length} devices`);
+    await syncCall('MockSyncPaused', '(b)', [false]);
+    await waitFor('paused: back to the usual line', () => toggle.subtitle === '2 nearby');
+}
+
 async function main() {
     try {
         if (posture === 'phone') {
@@ -463,6 +480,7 @@ async function main() {
         check('hop: started', !!hop);
         await waitFor('hop: devices merged', () => hop.devices.length === 4 && hop.devices.some(d => d.canHop));
         await devices(hop);
+        await paused(hop);
         hop.beamTo(hop.devices.find(d => d.device === 'surface'));
         await waitFor('beam: Cast to the Surface\'s screen', () => mockCalls('Cast').length === 1);
         check('beam: Cast(screen, mirror)', JSON.stringify(mockCalls('Cast')[0]?.args.slice(0, 2)) ===
