@@ -11,6 +11,9 @@
 # cgnat (port-restricted home router behind a port-restricted carrier NAT in 100.64.0.0/10).
 # Scenarios: lan, <typeA>-<typeB>, v6, migrate, sym-sym-norelay. DELAY_MS adds one-way delay on each
 # router's WAN (netem) so RTTs look like a real path.
+# SIGNALS=external runs Hop's production configuration: the rendezvous only reflects (--reflector-only),
+# there is no relay, and offers travel over another channel (FIFOs here; the account's Hop room on
+# Connect Sync's live relay in luma-hop).
 set -euo pipefail
 bin=$1
 scenario=$2
@@ -144,25 +147,35 @@ acct=$(printf '%064d' 7)
 for d in a b; do "$bin/luma-hop-net" key --key "$work/$d.key" >"$work/$d.pub"; done
 printf '%s %s\n%s %s\n' "$acct" "$(cat "$work/a.pub")" "$acct" "$(cat "$work/b.pub")" >"$work/admit"
 cat "$work/a.pub" "$work/b.pub" >"$work/trust"
-ns rv "$bin/luma-hop-rendezvous" --listen 0.0.0.0:3478 --admit "$work/admit" >"$work/rv.log" 2>&1 &
+if [ "${SIGNALS:-}" = external ]; then
+  ns rv "$bin/luma-hop-rendezvous" --listen 0.0.0.0:3478 --reflector-only >"$work/rv.log" 2>&1 &
+  mkfifo "$work/ab" "$work/ba"
+  common=(--trust "$work/trust" --reflector 203.0.113.10:3478 --account "$acct" --no-port-mapping --no-relay)
+  sig_b=(--signal-in "$work/ab" --signal-out "$work/ba"); sig_a=(--signal-in "$work/ba" --signal-out "$work/ab")
+else
+  ns rv "$bin/luma-hop-rendezvous" --listen 0.0.0.0:3478 --admit "$work/admit" >"$work/rv.log" 2>&1 &
+  common=(--trust "$work/trust" --rendezvous 203.0.113.10:3478 --account "$acct" --no-port-mapping)
+  [ "$relay" = 1 ] || common+=(--no-relay)
+  sig_b=(); sig_a=()
+fi
 sleep 0.3
-common=(--trust "$work/trust" --rendezvous 203.0.113.10:3478 --account "$acct" --no-port-mapping)
-[ "$relay" = 1 ] || common+=(--no-relay)
-RUST_LOG=${RUST_LOG:-info} ns b "$bin/luma-hop-net" serve --key "$work/b.key" "${common[@]}" >"$work/b.log" 2>&1 &
+RUST_LOG=${RUST_LOG:-info} ns b "$bin/luma-hop-net" serve --key "$work/b.key" "${common[@]}" ${sig_b[@]+"${sig_b[@]}"} >"$work/b.log" 2>&1 &
 sleep 0.5
 watch=0; [ "$migrate" = 1 ] && watch=24
 if [ "$migrate" = 1 ]; then
   ( sleep 9; ns b ip link del eth1; sleep 9; link b eth1 ra b-l3; ns ra ip link set b-l3 master br0; ns b ip addr add 10.1.0.9/24 dev eth1 ) &
 fi
 set +e
-RUST_LOG=${RUST_LOG:-info} ns a "$bin/luma-hop-net" dial --key "$work/a.key" --peer "$(cat "$work/b.pub")" --pings 50 --watch "$watch" "${common[@]}" 2>"$work/a.log" >"$work/a.out"
+t0=$(date +%s%N)
+RUST_LOG=${RUST_LOG:-info} ns a "$bin/luma-hop-net" dial --key "$work/a.key" --peer "$(cat "$work/b.pub")" --pings 50 --watch "$watch" "${common[@]}" ${sig_a[@]+"${sig_a[@]}"} 2>"$work/a.log" >"$work/a.out"
 rc=$?
+dial_ms=$(( ($(date +%s%N) - t0) / 1000000 ))
 set -e
 if [ "$migrate" = 1 ]; then
   head -1 "$work/a.out" | jq -c --arg s "$scenario" '{scenario:$s, ok, setup_ms, route:.route.route}'
   tail -n +2 "$work/a.out" | jq -c '{t:(.t_s|floor), ok:.echo_ok, echo_ms:(.echo_ms*10|round/10), route, remote}'
 else
-  jq -c --arg s "$scenario" --arg d "$delay" '{scenario:$s, wan_delay_ms:($d|tonumber), ok, setup_ms:(.setup_ms // null), route:(.route.route // null), remote:(.route.remote // null), rtt_median_ms:(.rtt.median_ms // null), rtt_p95_ms:(.rtt.p95_ms // null), mapping:(.local.mapping // null), error:(.error // null)}' "$work/a.out"
+  jq -c --arg s "$scenario" --arg d "$delay" --arg t "$dial_ms" '{scenario:$s, wan_delay_ms:($d|tonumber), dial_ms:($t|tonumber), ok, setup_ms:(.setup_ms // null), route:(.route.route // null), remote:(.route.remote // null), rtt_median_ms:(.rtt.median_ms // null), rtt_p95_ms:(.rtt.p95_ms // null), mapping:(.local.mapping // null), error:(.error // null)}' "$work/a.out"
 fi
 if [ -n "${KEEP_LOGS:-}" ]; then mkdir -p "$KEEP_LOGS/$scenario"; cp "$work"/*.log "$work/a.out" "$KEEP_LOGS/$scenario/"; fi
 rm -rf "$work"

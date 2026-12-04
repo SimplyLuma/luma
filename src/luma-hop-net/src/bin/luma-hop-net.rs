@@ -252,6 +252,8 @@ async fn main() {
                     tokio::time::sleep(Duration::from_millis(1000)).await;
                 }
             }
+            // The --signal-in reader blocks in a read; don't wait for it.
+            std::process::exit(0);
         }
         "forward" => {
             let n = node(&a).await;
