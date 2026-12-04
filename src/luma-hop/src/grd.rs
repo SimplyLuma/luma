@@ -89,9 +89,6 @@ pub async fn start() -> std::io::Result<String> {
     run("grdctl", &["rdp", "set-tls-cert", crt.to_str().unwrap()]).await?;
     run("grdctl", &["rdp", "set-tls-key", key.to_str().unwrap()]).await?;
     run("grdctl", &["rdp", "disable-view-only"]).await?;
-    // Mirror the real monitor: mutter hides capture-hidden windows (ADR-053) from monitor streams, but a virtual
-    // monitor (screen-share-mode extend) is a stage view of its own and its stream carries them.
-    run("gsettings", &["set", "org.gnome.desktop.remote-desktop.rdp", "screen-share-mode", "mirror-primary"]).await?;
     rotate().await?;
     run("grdctl", &["rdp", "enable"]).await?;
     let _ = std::fs::remove_file(socket());
@@ -102,6 +99,55 @@ pub async fn start() -> std::io::Result<String> {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     Err(std::io::Error::other("gnome-remote-desktop did not open the Hop socket (is the GRD_RDP_LISTEN patch installed?)"))
+}
+
+/// How the next RDP session shows this device: mirror the primary monitor while mutter drives a screen, else a
+/// virtual monitor at the viewer's size (grd `extend`, RecordVirtual; the viewer's display control sizes it). A TV box
+/// with the TV off, or a closed laptop on a dock that went away, has no monitor, and mirroring then fails ("Unknown
+/// monitor"). Since mutter 0057 a virtual monitor's stream leaves capture-hidden windows out as monitor streams do.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ShareMode { Mirror, Extend }
+impl ShareMode {
+    pub fn for_screens(active: Option<usize>) -> ShareMode { if active.unwrap_or(0) > 0 { ShareMode::Mirror } else { ShareMode::Extend } }
+    pub fn setting(self) -> &'static str { match self { ShareMode::Mirror => "mirror-primary", ShareMode::Extend => "extend" } }
+}
+
+const DISPLAY_CONFIG: &str = "org.gnome.Mutter.DisplayConfig";
+type Mode = (String, i32, i32, f64, f64, Vec<f64>, std::collections::HashMap<String, zbus::zvariant::OwnedValue>);
+type Monitor = ((String, String, String, String), Vec<Mode>, std::collections::HashMap<String, zbus::zvariant::OwnedValue>);
+type Logical = (i32, i32, f64, u32, bool, Vec<(String, String, String, String)>, std::collections::HashMap<String, zbus::zvariant::OwnedValue>);
+
+/// Screens mutter shows the desktop on right now (logical monitors), or None when it can't be asked.
+pub async fn active_screens(bus: &zbus::Connection) -> Option<usize> {
+    let reply = bus.call_method(Some(DISPLAY_CONFIG), "/org/gnome/Mutter/DisplayConfig", Some(DISPLAY_CONFIG), "GetCurrentState", &()).await.ok()?;
+    let (_serial, _monitors, logical, _props): (u32, Vec<Monitor>, Vec<Logical>, std::collections::HashMap<String, zbus::zvariant::OwnedValue>) =
+        reply.body().deserialize().ok()?;
+    Some(logical.iter().filter(|l| !l.5.is_empty()).count())
+}
+
+/// Choose the share mode for the session about to start and tell grd (it reads the setting per session).
+pub async fn prepare_session(bus: Option<&zbus::Connection>) -> ShareMode {
+    let screens = match bus { Some(b) => active_screens(b).await, None => None };
+    let mode = ShareMode::for_screens(screens);
+    if let Err(e) = run("gsettings", &["set", "org.gnome.desktop.remote-desktop.rdp", "screen-share-mode", mode.setting()]).await {
+        eprintln!("luma-hop: screen-share-mode: {e}");
+    }
+    eprintln!("luma-hop: {} screen(s) on: {}", screens.map(|n| n.to_string()).unwrap_or_else(|| "unknown".into()), mode.setting());
+    mode
+}
+
+/// Resolves when the last screen goes away (mirroring has nothing left to show); pending forever without a bus.
+pub async fn screens_gone(bus: Option<zbus::Connection>) {
+    use futures_util::StreamExt;
+    let Some(bus) = bus else { return std::future::pending().await };
+    let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface(DISPLAY_CONFIG)
+        .and_then(|b| b.member("MonitorsChanged")).map(|b| b.build());
+    let Ok(rule) = rule else { return std::future::pending().await };
+    let Ok(mut changes) = zbus::MessageStream::for_match_rule(rule, &bus, None).await else { return std::future::pending().await };
+    while changes.next().await.is_some() {
+        if active_screens(&bus).await == Some(0) { return; }
+    }
+    std::future::pending().await
 }
 
 pub async fn stop() {
