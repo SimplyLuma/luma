@@ -7,11 +7,13 @@ Name:           luma-hop
 Version:        0.1.0
 Release:        1.luma.8%{?dist}
 Summary:        Remote access to a person's own Luma devices
-# luma-hop: Apache-2.0. Crates linked into the binary (Cargo.lock): mostly
-# MIT OR Apache-2.0; ring Apache-2.0 AND ISC; rustls-webpki ISC; untrusted ISC;
-# unicode-ident with Unicode-3.0; memchr Unlicense OR MIT; zerocopy
-# BSD-2-Clause OR Apache-2.0 OR MIT.
-License:        Apache-2.0 AND (MIT OR Apache-2.0) AND MIT AND ISC AND Unicode-3.0 AND (Unlicense OR MIT) AND (BSD-2-Clause OR Apache-2.0 OR MIT)
+# luma-hop and luma-hop-net: Apache-2.0. Crates linked into the binary
+# (Cargo.lock): mostly MIT OR Apache-2.0; ring Apache-2.0 AND ISC; rustls-webpki
+# ISC; untrusted ISC; unicode-ident with Unicode-3.0; memchr Unlicense OR MIT;
+# zerocopy BSD-2-Clause OR Apache-2.0 OR MIT; ed25519-dalek, x25519-dalek,
+# curve25519-dalek and subtle BSD-3-Clause; attohttpc (UPnP, via igd-next)
+# MPL-2.0 (as in luma-hop-net.spec).
+License:        Apache-2.0 AND (MIT OR Apache-2.0) AND MIT AND BSD-3-Clause AND ISC AND MPL-2.0 AND Unicode-3.0 AND (Unlicense OR MIT) AND (BSD-2-Clause OR Apache-2.0 OR MIT)
 URL:            https://gitlab.com/simplyluma/luma
 ExclusiveArch:  x86_64 aarch64
 # scripts/packages/build-luma-hop-source.sh: the crate with every dependency
@@ -43,6 +45,7 @@ unix socket only. It serves org.projectluma.Hop1 on the session bus. Nothing is
 served until "Allow my devices to Hop in" is on.
 
 %prep
+# luma-hop-net sits beside luma-hop in the archive (Cargo.toml: path = "../luma-hop-net").
 %autosetup -n luma-hop
 
 %build

@@ -35,7 +35,15 @@ from dataclasses import dataclass, field
 from . import crypto
 from .crypto import CryptoError
 
-APPS = {"org.projectluma.Notes", "com.rhyme.viola"}   # who may open rooms, by Flatpak app id (Viola: its open tabs)
+APPS = {"org.projectluma.Notes", "com.rhyme.viola", "org.projectluma.Hop"}   # who may open rooms (Viola: its open tabs)
+# Hop (docs/hop/connectivity.md): luma-hop's connection offers, already sealed to the recipient device and signed
+# (security.md N-1), in one room per account. Nothing is stored and nothing is fetched.
+HOP_APP = "org.projectluma.Hop"
+HOP_DOC = "signals"
+HOP_MAX_SIGNAL = 8 * 1024
+# Programs on the host that get rooms under their own app id, by executable (a host program of this user can read
+# the device keys anyway; this only names it).
+HOST_APPS = {"/usr/libexec/luma-hop": HOP_APP}
 DOC_ID = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 KINDS = {"u": "update", "p": "presence"}
 MAX_FRAME = 48 * 1024                     # sealed payload, base64url, under the relay's 64 KiB frame
@@ -59,6 +67,13 @@ def check_doc(app: str, doc: str) -> None:
         raise PermissionError(f"{app or 'This program'} can't open live documents.")
     if not DOC_ID.match(doc or ""):
         raise ValueError("That is not a document id.")
+    if app == HOP_APP and doc != HOP_DOC:
+        raise ValueError("Hop has one room, for its signals.")
+
+
+def host_app(exe: str) -> str:
+    """The app id of a host program by its executable ("" for any other)."""
+    return HOST_APPS.get(exe.removesuffix(" (deleted)"), "")
 
 
 def room_id(bundle, app: str, doc: str) -> str:

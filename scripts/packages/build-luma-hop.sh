@@ -18,7 +18,7 @@ trap 'rm -rf "$work_dir"' EXIT INT TERM
 rpmbuild_dir="$work_dir/rpmbuild"
 mkdir -p "$rpmbuild_dir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
 mkdir -p "$rpmbuild_dir/source-repo/src" "$rpmbuild_dir/source-repo/scripts/packages"
-cp -R "$repo_root/src/luma-hop" "$rpmbuild_dir/source-repo/src/"
+cp -R "$repo_root/src/luma-hop" "$repo_root/src/luma-hop-net" "$rpmbuild_dir/source-repo/src/"
 install -m 0755 "$repo_root/scripts/packages/build-luma-hop-source.sh" \
   "$rpmbuild_dir/source-repo/scripts/packages/"
 install -m 0644 "$repo_root/packaging/rpm/luma-hop.spec" "$rpmbuild_dir/SPECS/"

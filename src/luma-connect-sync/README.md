@@ -54,7 +54,8 @@ A durable copy of each document is a record of the zone `coedit:<app id>`.
 Callers: Notes and Viola in their Flatpak sandboxes (app id from
 `.flatpak-info`); rooms are per app id. Viola sends its own state CRDT deltas
 (not Yjs) in room `tabs`, and commits the durable copy a few seconds after the
-last change.
+last change. luma-hop (on the host, known by its executable) has one room,
+`signals`, for Hop's sealed connection offers; nothing in it is stored.
 
 ## Keys
 

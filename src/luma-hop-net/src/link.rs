@@ -23,6 +23,10 @@ impl Link {
     pub fn route_kind(&self) -> RouteKind {
         self.route().map(|r| r.route).unwrap_or(RouteKind::Lan)
     }
+    /// The stream and the connection under it (for the live route and RTT once the stream has moved on).
+    pub fn into_parts(self) -> (tokio::io::Join<quinn::RecvStream, quinn::SendStream>, Conn) {
+        (self.stream, self.conn)
+    }
 }
 
 /// Opens a link to `peer` over the best route.

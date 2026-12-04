@@ -99,6 +99,11 @@ impl Identity {
             Err(e) => Err(e),
         }
     }
+    /// The key from an Ed25519 PKCS#8 document (v1, or v2 with the public key, as ring writes it).
+    pub fn from_pkcs8(der: &[u8]) -> Option<Self> {
+        use ed25519_dalek::pkcs8::DecodePrivateKey;
+        SigningKey::from_pkcs8_der(der).ok().map(|signing| Identity { signing })
+    }
     pub fn public(&self) -> PeerKey {
         PeerKey(self.signing.verifying_key().to_bytes())
     }

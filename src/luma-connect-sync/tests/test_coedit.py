@@ -90,6 +90,15 @@ class Devices(unittest.TestCase):
             with self.assertRaises(ValueError):
                 coedit.check_doc(APP, bad)
 
+    def test_hop_has_one_signals_room_for_the_host_program(self):
+        coedit.check_doc(coedit.HOP_APP, coedit.HOP_DOC)
+        with self.assertRaises(ValueError):
+            coedit.check_doc(coedit.HOP_APP, "6407837d")
+        self.assertEqual(coedit.host_app("/usr/libexec/luma-hop"), coedit.HOP_APP)
+        self.assertEqual(coedit.host_app("/usr/libexec/luma-hop (deleted)"), coedit.HOP_APP)
+        for other in ("/usr/bin/python3", "/tmp/luma-hop", "/usr/libexec/luma-hop-viewer", ""):
+            self.assertEqual(coedit.host_app(other), "")
+
     def test_durable_copy_refuses_a_stale_write(self):
         da, db = coedit.Durable(self.a.engine), coedit.Durable(self.b.engine)
         self.assertEqual(da.fetch(APP, "note-1"), (0, None))
