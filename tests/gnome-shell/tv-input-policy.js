@@ -135,6 +135,12 @@ assert(M.POINTER_IDLE_MS === 3000, 'three seconds of rest');
 assert(M.pointerAction('KEY_PRESS') === 'hide' && M.pointerAction('MOTION') === 'show' &&
     M.pointerAction('BUTTON_PRESS') === 'show' && M.pointerAction('SCROLL') === 'show' &&
     M.pointerAction('KEY_RELEASE') === null && M.pointerAction('TOUCH_BEGIN') === null, 'what hides and shows it');
+// The home's wallpaper follows the monitor's geometry, not only its index:
+// a remote session's virtual monitor is resized in place.
+assert(/const wallpaperKey = `\$\{Main\.layoutManager\.primaryIndex\} \$\{monitor\.x\},\$\{monitor\.y\} ` \+\s*`\$\{monitor\.width\}x\$\{monitor\.height\}@\$\{monitor\.geometry_scale\}`;\s*if \(this\._wallpaperKey !== wallpaperKey\)/.test(home),
+    'a new wallpaper whenever the primary monitor moves or resizes');
+assert(/_placeGreeting\(\) \{[\s\S]*?this\._greeting\.ensure_style\(\);[\s\S]*?get_baseline\(\)/.test(home),
+    'the greeting is measured in its new font');
 assert(/this\._pointer = new TvPointer\(\)/.test(home) && /_leave\(\) \{[\s\S]*?this\._pointer\?\.destroy\(\)/.test(home),
     'only in TV posture');
 if (pointer) {
@@ -145,7 +151,10 @@ if (pointer) {
     assert(/if \(!this\._hidden\) this\._tracker\.inhibit_cursor_visibility\(\)/.test(pointer) &&
         /if \(this\._hidden\) this\._tracker\.uninhibit_cursor_visibility\(\);\s*this\._hidden = false;/.test(pointer),
         'inhibits paired: one in, one out');
-    assert(/event_add_filter\(global\.stage[\s\S]*?return Clutter\.EVENT_PROPAGATE;/.test(pointer), 'it watches every event and takes none');
+    assert(/event_add_filter\(null,[\s\S]*?return Clutter\.EVENT_PROPAGATE;/.test(pointer), 'it watches every event and takes none');
+    // Hidden, Mutter stops picking for the pointer: motion has no actor, and a
+    // filter scoped to the stage is skipped for it (the pointer never came back).
+    assert(!/event_add_filter\(global\.stage/.test(pointer), 'not scoped to the stage');
     assert(/FLAG_SYNTHETIC\) return Clutter\.EVENT_PROPAGATE/.test(pointer), "Mutter's made-up motion is no hand");
     assert(/timeout_add\(GLib\.PRIORITY_DEFAULT, POINTER_IDLE_MS/.test(pointer), 'hidden after resting');
 }

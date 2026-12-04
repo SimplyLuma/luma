@@ -300,7 +300,7 @@ export class TvPresentation {
         if (this._home) {
             this._wallpaper?.destroy();
             this._wallpaper = null;
-            this._wallpaperMonitor = null;
+            this._wallpaperKey = null;
             this._home.destroy();
             this._home = null;
         }
@@ -543,14 +543,20 @@ export class TvPresentation {
         this._home.set_position(monitor.x, monitor.y);
         this._home.set_size(monitor.width, monitor.height);
         this._backdrop.set_size(monitor.width, monitor.height);
-        if (this._wallpaperMonitor !== Main.layoutManager.primaryIndex) {
+        // A BackgroundManager's actor keeps the monitor geometry it was made
+        // for (layout.js rebuilds its own on every change), so a new one comes
+        // whenever the primary monitor moves or resizes too: a remote session's
+        // virtual monitor is resized in place, under the same index.
+        const wallpaperKey = `${Main.layoutManager.primaryIndex} ${monitor.x},${monitor.y} ` +
+            `${monitor.width}x${monitor.height}@${monitor.geometry_scale}`;
+        if (this._wallpaperKey !== wallpaperKey) {
             this._wallpaper?.destroy();
-            this._wallpaperMonitor = Main.layoutManager.primaryIndex;
+            this._wallpaperKey = wallpaperKey;
             // controlPosition puts each new wallpaper under the old one,
             // which the manager then fades out; it places them in stage
             // coordinates, so the group sits at the stage origin.
             this._wallpaper = new Background.BackgroundManager({container: this._wallpaperGroup,
-                monitorIndex: this._wallpaperMonitor});
+                monitorIndex: Main.layoutManager.primaryIndex});
         }
         this._wallpaperGroup.set_position(-monitor.x, -monitor.y);
         this._wallpaperBlur.radius = Math.round(2 * BACKDROP_SIGMA * monitor.width);
@@ -849,6 +855,9 @@ export class TvPresentation {
         const monitor = Main.layoutManager.primaryMonitor;
         if (!monitor || !this._greeting) return;
         const {layout, home} = TOKENS;
+        // The style just set (_restyle) reaches the text's font only once St
+        // recomputes it; measure with that font, not the one before it.
+        this._greeting.ensure_style();
         const baseline = this._greeting.clutter_text.get_layout().get_baseline() / Pango.SCALE;
         const [, labelHeight] = this._greeting.get_preferred_height(-1);
         const textHeight = this._greeting.clutter_text.get_layout().get_pixel_extents()[1].height;

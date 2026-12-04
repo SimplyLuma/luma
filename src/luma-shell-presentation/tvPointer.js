@@ -19,7 +19,11 @@ export class TvPointer {
         this._hidden = false;
         this._timer = 0;
         // Every event, a window's too, before anything handles it; never consumed.
-        this._filter = Clutter.event_add_filter(global.stage, event => {
+        // Not scoped to the stage: Clutter checks a scoped filter against the
+        // event actor's stage, and while the cursor is hidden Mutter stops
+        // picking for the pointer (no unfocus inhibit), so motion arrives with
+        // no actor and a scoped filter never sees the hand that should show it.
+        this._filter = Clutter.event_add_filter(null, event => {
             // Motion Mutter makes up (a repick as the scene changes under a resting pointer) is no hand.
             if (event.get_flags() & Clutter.EventFlags.FLAG_SYNTHETIC) return Clutter.EVENT_PROPAGATE;
             const action = pointerAction(EVENT_NAMES[event.type()] ?? '');
