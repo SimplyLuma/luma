@@ -176,6 +176,8 @@ pub async fn serve<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Sen
         Err(e) => { audit(&format!("grd credentials: {e}")); let _ = send(&mut io, &Msg::End { reason: "error".into() }).await; crate::auth::end(&id).await; state.end(&id, "error"); return; }
     };
     let cert = state.cert_sha256.lock().unwrap().clone();
+    let bus = zbus::Connection::session().await.ok();
+    let mode = crate::grd::prepare_session(bus.as_ref()).await;
     let mut grd = match tokio::net::UnixStream::connect(crate::grd::socket()).await {
         Ok(s) => s,
         Err(e) => { audit(&format!("grd socket: {e}")); let _ = send(&mut io, &Msg::End { reason: "error".into() }).await; crate::auth::end(&id).await; state.end(&id, "error"); return; }
@@ -193,10 +195,15 @@ pub async fn serve<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Sen
         let pump = tokio::io::copy_bidirectional(&mut tls, &mut grd);
         tokio::pin!(pump);
         let mut tick = tokio::time::interval(Duration::from_secs(1));
+        // A mirrored screen that goes away (the TV switched off) leaves grd nothing to stream: end the session at
+        // once rather than leave a frozen picture; Hop in again gets a virtual monitor.
+        let gone = async { if mode == crate::grd::ShareMode::Mirror { crate::grd::screens_gone(bus).await } else { std::future::pending().await } };
+        tokio::pin!(gone);
         loop {
             tokio::select! {
                 r = &mut pump => { r?; return Ok::<_, std::io::Error>("closed"); }
                 _ = stop.notified() => return Ok("stopped"),
+                _ = &mut gone => { audit("the mirrored screen went away: session ended"); return Ok("closed"); }
                 _ = tick.tick() => if let Some(ms) = rtt.as_ref().and_then(|f| f()) { state.update(&id, |s| s.rtt_ms = ms); },
             }
         }
@@ -213,6 +220,15 @@ pub async fn serve<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Sen
 mod tests {
     use super::*;
     use std::sync::Mutex as StdMutex;
+
+    #[test]
+    fn no_screen_means_a_virtual_monitor() {
+        use crate::grd::ShareMode;
+        assert_eq!(ShareMode::for_screens(Some(1)), ShareMode::Mirror);
+        assert_eq!(ShareMode::for_screens(Some(0)), ShareMode::Extend);
+        assert_eq!(ShareMode::for_screens(None), ShareMode::Extend);
+        assert_eq!(ShareMode::Extend.setting(), "extend");
+    }
 
     /// A stand-in luma-hop-auth on a SOCK_SEQPACKET socket: `op=state` says `attended`, each `op=verify` takes the
     /// next verdict, everything else is ok. Returns the ops it saw, in order.

@@ -63,6 +63,12 @@ async fn main() {
                 println!("{}\t{}\t{}\t{}", p.device, p.name, p.addrs.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(","), peers::hex(&p.key));
             }
         }
+        // Which screen-share mode a Hop into this device would use now (diagnostics and tests).
+        Some("share-mode") => {
+            let bus = zbus::Connection::session().await.ok();
+            let screens = match &bus { Some(b) => grd::active_screens(b).await, None => None };
+            println!("{}\t{}", screens.map(|n| n.to_string()).unwrap_or_else(|| "unknown".into()), grd::ShareMode::for_screens(screens).setting());
+        }
         Some("key") => { let (k, stored) = keys::load_or_create().await; println!("{}{}", peers::hex(&k.public), if stored { "" } else { "\t(not stored: no Secret Service)" }); }
         _ => usage(),
     }
