@@ -440,6 +440,7 @@ class FloatingMenu(Gtk.Box):
         self.append(self.handle_bar)
         from . import icons
         for row in rows:
+            target: Gtk.Widget | None = None  # the row's own widget, for hover (submenus open on hover)
             if row is None:
                 sep = Gtk.Box()
                 sep.add_css_class("lumaui-menu-separator")
@@ -452,6 +453,8 @@ class FloatingMenu(Gtk.Box):
                 widget = row.menu_widget(self.close)
                 self.append(widget)
                 self.buttons.extend(getattr(widget, "menu_buttons", []))
+                if isinstance(row, MenuItem):
+                    target = widget
             else:
                 button = Gtk.Button(accessible_role=Gtk.AccessibleRole.MENU_ITEM)
                 button.add_css_class("lumaui-menu-item")
@@ -486,11 +489,12 @@ class FloatingMenu(Gtk.Box):
                 button.connect("clicked", self._activated, row)
                 self.buttons.append(button)
                 self.append(button)
-            if row is None or isinstance(row, str) or not isinstance(row, MenuItem):
+                target = button
+            if target is None:
                 continue
             hover = Gtk.EventControllerMotion()
-            hover.connect("enter", lambda _c, _x, _y, b=button, r=row: self._hover(b, r))
-            button.add_controller(hover)
+            hover.connect("enter", lambda _c, _x, _y, b=target, r=row: self._hover(b, r))
+            target.add_controller(hover)
         motion = Gtk.EventControllerMotion()
         motion.connect("motion", self._motion)
         self.add_controller(motion)
