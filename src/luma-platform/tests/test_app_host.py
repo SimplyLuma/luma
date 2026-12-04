@@ -222,6 +222,42 @@ connection.close();os.close(cwd)
         self.host = None
 
 
+class IdleSpareTests(unittest.TestCase):
+    def test_an_idle_spare_keeps_its_main_loop_running_and_answers_pings(self):
+        # The spare waits for its launch inside a GLib main loop, so GDK keeps reading the display while
+        # it is idle (a blocking recv let the compositor drop the connection after hours: EPROTO).
+        script = r'''
+import json, os, socket, sys
+from gi.repository import GLib
+from luma_appkit import apphost
+host, spare = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+ticks = []
+GLib.timeout_add(10, lambda: (ticks.append(1), len(ticks) < 5)[1])
+def ping():
+    apphost._send(host, {'ping': True})
+    return False
+def launch():
+    r, w = os.pipe()
+    apphost._send(host, {'argv': ['x']}, [r, w, r, w])
+    return False
+GLib.timeout_add(80, ping)
+GLib.timeout_add(160, launch)
+request, fds = apphost._wait_for_launch(spare)
+answer, _ = apphost._receive(host)
+print(json.dumps({'ticks': len(ticks), 'answer': answer, 'request': request, 'fds': len(fds)}))
+'''
+        environment = dict(os.environ, PYTHONPATH=str(KIT))
+        environment.pop('WAYLAND_DISPLAY', None)
+        environment.pop('DISPLAY', None)
+        result = subprocess.run([sys.executable, '-c', script], env=environment, capture_output=True, text=True,
+                                timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        state = json.loads(result.stdout)
+        self.assertEqual(state['ticks'], 5, 'the main loop ran while the spare waited')
+        self.assertEqual(state['answer'], {'alive': False}, 'no display here: a ping says so')
+        self.assertEqual((state['request'], state['fds']), ({'argv': ['x']}, 4))
+
+
 @unittest.skipUnless(CLIENT and os.environ.get('LUMA_APP_HOST_RUNTIME'), 'private GTK display required')
 class DisplayHostTests(AppHostTests):
     # Reuse setup and cleanup, but not the basic protocol cases.
@@ -282,6 +318,7 @@ raise SystemExit(23)
 
 def load_tests(loader, suite, pattern):
     tests = loader.loadTestsFromTestCase(AppHostTests)
+    tests.addTests(loader.loadTestsFromTestCase(IdleSpareTests))
     for name in ('test_display_spare_draws_real_window_and_exits',
                  'test_display_environment_mismatch_uses_fresh_process'):
         tests.addTest(DisplayHostTests(name))
