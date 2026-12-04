@@ -10,8 +10,8 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk  # noqa: E402
 
-from luma_appkit import (BarWidget, Button, Changelog, Confirm, Disclosure, Inset, RichMenuItem, Switch,
-                         Tooltip, icons)
+from luma_appkit import (BarWidget, Button, Changelog, Confirm, Disclosure, Inset, MenuSection, ProgressLine,
+                         RichMenuItem, Switch, Tooltip, icons)
 from luma_appkit.menus import bar_menu
 
 from ..assets import data_file, wallpaper
@@ -44,6 +44,9 @@ class UpdatesPage(Page):
         #: Whether this window has asked the remotes about app updates: unchecked · checking · checked · failed.
         #: Until a check comes back the page never says the apps are up to date.
         self.apps = "unchecked" if getattr(shell.store, "installer", None) is not None else "checked"
+        #: The progress line of each card updating now, moved in place as the update reports.
+        self._progress_lines: dict = {}
+        shell.store.on_progress = self._progress
 
     @property
     def channel(self) -> str:
@@ -108,6 +111,7 @@ class UpdatesPage(Page):
 
     def build(self) -> Gtk.Widget:
         shell, world = self.shell, self.world
+        self._progress_lines = {}
         if self.apps == "unchecked":
             self.apps = "checking"
             from gi.repository import GLib
@@ -124,7 +128,9 @@ class UpdatesPage(Page):
         if not world.pending and up_to_date and status != "current":
             line = STATUS[status][1]
         lead = intro("Updates", line)
-        channel = Button(dict((k, n) for k, n, _f in rules.CHANNELS)[self.channel], icon="git-branch", menu=True)
+        # The channel the update service says this computer follows; "No channel" when it follows none.
+        channel = Button(dict((k, n) for k, n, _f in rules.CHANNELS).get(self.channel, "No channel"),
+                         icon="git-branch", menu=True)
         channel.set_name("dq-chanmenu")
         channel.set_halign(Gtk.Align.START if compact else Gtk.Align.END)
         channel.set_valign(Gtk.Align.START)
@@ -278,11 +284,32 @@ class UpdatesPage(Page):
     # ── the release channel (11.3) ────────────────────────────────────────
 
     def _channel_menu(self, button: Gtk.Widget) -> None:
-        rows: list = ["Get Luma updates from"]
-        for key, name, fact in rules.CHANNELS:
-            rows.append(RichMenuItem(name, subtitle=fact, radio="channel", checked=key == self.channel,
-                                     on_activate=lambda k=key: self._ask_channel(k)))
+        if self.channel:
+            rows: list = ["Get Luma updates from"]
+            for key, name, fact in rules.CHANNELS:
+                rows.append(RichMenuItem(name, subtitle=fact, radio="channel", checked=key == self.channel,
+                                         on_activate=lambda k=key: self._ask_channel(k)))
+        else:
+            # Following no channel (booted from another source): say so, and offer one only where the
+            # update service can move this computer onto it (AdoptChannel).
+            can, words = self.shell.store.adoption()
+            note = Gtk.Label(label=words or "This computer doesn\u2019t follow a release channel.", xalign=0,
+                             wrap=True, max_width_chars=34)
+            note.add_css_class("lumaui-menu-subtitle")
+            note.add_css_class("dq-chan-note")
+            rows = ["Start following a channel" if can else "No release channel", MenuSection(note)]
+            if can:
+                for key, name, fact in rules.CHANNELS:
+                    rows.append(RichMenuItem(name, subtitle=fact, radio="channel",
+                                             on_activate=lambda k=key: self._ask_adopt(k)))
         bar_menu(button, rows, label="Release channel")
+
+    def _ask_adopt(self, target: str) -> None:
+        decision = rules.adopt_decision(target)
+        Confirm.ask(self.shell, title=decision.title, body=decision.body, action=decision.action,
+                    icon="git-branch", destructive=False,
+                    on_confirm=lambda _checked: self.shell.store.adopt_channel(target, self.shell.done),
+                    on_cancel=lambda: self.shell.refresh_body())
 
     def _ask_channel(self, target: str) -> None:
         if target == self.channel:
@@ -314,26 +341,28 @@ class UpdatesPage(Page):
         meta.add_css_class("dq-ucard-meta")
         version = Gtk.Box(valign=Gtk.Align.CENTER)
         version.add_css_class("dq-ver")
-        version.append(label(f"{pending.from_version} → {pending.to_version}"))
+        version.append(label(pending.change))
         meta.append(version)
         meta.append(label(pending.size, "dq-ucard-size"))
         words.append(meta)
         head.append(words)
 
-        def update() -> None:
-            if shell.store.held(item.id):
-                opener(shell, "app", item.id)()  # it asks for more: review it on its page
-                return
-            shell.store.update(item, (world.here,) if here else pending.devices, shell.done)
-
+        devices = (world.here,) if here else pending.devices
         run = shell.app_update_run()
-        if run is not None and here and run.busy(item.id):
-            # The background update has it: no second update of the same app.
-            head.append(Button("Updating…", variant=Button.FILL, size=Button.SM, sensitive=False))
+        updating = item.id in shell.store.busy
+        if updating or (run is not None and here and run.busy(item.id)):
+            # Updating now (here, or the background run has it): no second update of the same app.
+            button = Button("Updating…", variant=Button.FILL, size=Button.SM, sensitive=False)
         else:
-            head.append(Button("Update", variant=Button.FILL if here else Button.PLAIN, size=Button.SM,
-                               on_click=update))
+            button = Button("Update", variant=Button.FILL if here else Button.PLAIN, size=Button.SM,
+                            on_click=lambda: self.update_app(item, devices, button))
+        head.append(button)
         card.append(head)
+        if updating:
+            line = ProgressLine(shell.store.progress.get(item.id, 0.0), label=f"Updating {item.name}")
+            line.add_css_class("dq-ucard-progress")
+            card.append(line)
+            self._progress_lines[item.id] = line
         notes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         notes.add_css_class("dq-unotes")
         for note in pending.notes:
@@ -353,6 +382,32 @@ class UpdatesPage(Page):
         open_item.connect("released", lambda *_a: opener(shell, "app", item.id)())
         words.add_controller(open_item)
         return card
+
+    def update_app(self, item, devices: tuple[str, ...], anchor: Gtk.Widget | None = None) -> None:
+        """Update now, right here. An update that asks for more grows the bar to ask first; it never
+        sends the person to the app's page."""
+        if self.shell.store.held(item.id):
+            self._ask_approval(item, devices, anchor)
+            return
+        self.shell.store.update(item, devices, self.shell.done)
+
+    def _ask_approval(self, item, devices: tuple[str, ...], anchor: Gtk.Widget | None) -> None:
+        """The update asks for more: the bar grows to show what, and Allow & update updates right here."""
+        from ..parts.grow_panels import update_approval_panel
+        shell = self.shell
+
+        def confirm() -> None:
+            shell.store.update(item, devices, shell.done, approve=True)
+
+        shell.center.grow(f"approve:{item.id}",
+                          lambda: update_approval_panel(item, shell.store.permission_changes(item.id),
+                                                        on_cancel=shell.center.fold_panel, on_confirm=confirm),
+                          anchor=anchor)
+
+    def _progress(self, app_id: str, fraction: float) -> None:
+        line = self._progress_lines.get(app_id)
+        if line is not None and line.get_root() is not None:
+            line.set_fraction(fraction)
 
     # ── folds (11.7) ──────────────────────────────────────────────────────
 

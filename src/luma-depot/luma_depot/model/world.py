@@ -118,6 +118,13 @@ class PendingUpdate:
     size: str
     notes: tuple[str, ...] = ()
 
+    @property
+    def change(self) -> str:
+        """The version line: "1.2 → 1.3", or "1.2 · New build" when the new build names no newer version."""
+        if self.to_version and self.to_version != self.from_version:
+            return f"{self.from_version} → {self.to_version}" if self.from_version else self.to_version
+        return f"{self.from_version} · New build" if self.from_version else "New build"
+
 
 @dataclass(frozen=True)
 class Done:

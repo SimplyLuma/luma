@@ -88,7 +88,7 @@ def bar_for(item: Item, world: World, *, trying: bool = False) -> BarPlan:
     pending = world.pending_for(item.id) if item.kind == "app" else None
     if pending is not None and me in pending.devices:
         return BarPlan((BarButton("update", "Update", "refresh-cw", "key",
-                                  f"{pending.from_version} → {pending.to_version} · {pending.size}"),
+                                  " · ".join(x for x in (pending.change, pending.size) if x)),
                         BarButton("open", "Open"), *install_on, share, *uninstall))
     away = tuple(d for d in pending.devices if d != me) if pending is not None else ()
     update_on = ((BarButton("update-on", f"Update on {len(away)}", "refresh-cw",
@@ -264,6 +264,15 @@ def channel_decision(current: str, target: str, running: str) -> ChannelDecision
             "releases only.")
     return ChannelDecision(f"Leave {name[current]}?", body, f"Switch to {name[target]}",
                            f"This computer now gets {name[target]} updates")
+
+
+def adopt_decision(target: str) -> ChannelDecision:
+    """The words that ask first when a computer that follows no channel starts following one."""
+    name = dict((k, n) for k, n, _f in CHANNELS)[target]
+    body = (f"Luma gets the newest {name} release ready as this computer\u2019s system. Your files, apps and "
+            "settings stay as they are. Nothing changes until you restart, and the system you\u2019re running "
+            "now is kept, so you can go back to it.")
+    return ChannelDecision(f"Start following {name}?", body, "Start following", f"Getting Luma {name} ready")
 
 
 def devices_line(world: World, devices: tuple[str, ...]) -> str:

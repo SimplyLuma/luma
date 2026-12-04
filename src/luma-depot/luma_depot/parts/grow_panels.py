@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
-"""What the item page's bar grows into (8.8, 8.9): Install on… and the Uninstall confirmation.
+"""What the bar grows into (8.8, 8.9): Install on…, the Uninstall confirmation, and an update that asks
+for more (approved where it is, on the Updates page or the app's page).
 
 No sheets, no dialogs: the bar grows upward into these, its buttons stay under them, and Escape, ×
 or the same button folds them back.
@@ -13,12 +14,12 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk  # noqa: E402
 
-from luma_appkit import Button, Checkbox, IconOnlyButton, Switch, icons, lumaui
+from luma_appkit import Button, Checkbox, IconOnlyButton, PermissionList, Switch, from_keys, icons, lumaui
 
 from ..model.world import Item, World
 from ..pages.base import label
 
-__all__ = ["app_data_panel", "install_on_panel", "install_word", "uninstall_panel"]
+__all__ = ["app_data_panel", "install_on_panel", "install_word", "uninstall_panel", "update_approval_panel"]
 
 
 def install_word(count: int) -> str:
@@ -109,6 +110,34 @@ def uninstall_panel(item: Item, device_name: str, *, on_cancel: Callable[[], Non
     cancel = Button("Cancel", variant=Button.FILL, size=Button.LG, on_click=on_cancel)
     buttons.append(cancel)
     buttons.append(Button("Uninstall", variant=Button.DANGER, size=Button.LG, icon="trash-2", on_click=on_confirm))
+    panel.append(buttons)
+    return panel
+
+
+def update_approval_panel(item: Item, changes: tuple, *, on_cancel: Callable[[], None],
+                          on_confirm: Callable[[], None]) -> Gtk.Widget:
+    """An update that asks for more, approved in place: what it adds or widens, then Allow & update."""
+    panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, accessible_role=Gtk.AccessibleRole.ALERT_DIALOG)
+    panel.add_css_class("dq-gunin")
+    panel.add_css_class("dq-gask")
+    more = [c for c in changes if c.change in ("added", "widened")]
+    title = f"Update {item.name}?"
+    body = "This update asks for more:" if more else "This update changes what it can reach."
+    panel.append(label(title, "dq-gunin-title", wrap=True))
+    panel.append(label(body, "dq-gunin-body", wrap=True))
+    grants = from_keys(more)
+    if grants:
+        panel.append(PermissionList(grants))
+    else:  # words the vocabulary has no glyph for: the installer's own titles
+        for change in more:
+            panel.append(label(change.title, "dq-gask-line", wrap=True))
+    panel.update_property([Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.DESCRIPTION],
+                          [title, body + " " + ", ".join(c.title for c in more)])
+    buttons = Gtk.Box(homogeneous=True)
+    buttons.add_css_class("dq-gunin-buttons")
+    buttons.append(Button("Not now", variant=Button.FILL, size=Button.LG, on_click=on_cancel))
+    buttons.append(Button("Allow & update", variant=Button.KEY, size=Button.LG, icon="refresh-cw",
+                          on_click=on_confirm))
     panel.append(buttons)
     return panel
 

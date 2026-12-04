@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime
+import re
 from pathlib import Path
 from typing import Callable
 
@@ -141,9 +142,25 @@ def _system(state) -> SystemUpdate | None:
     waiting = bool(state.available_version or state.staged_version)
     name = (state.staged_name if state.staged_version else state.available_name) if waiting else state.booted_name
     return SystemUpdate(name=name or state.booted_version, size=_size(state.download_bytes),
-                        channel=(state.channel or "stable").capitalize(), notes=(),
+                        channel=state.channel.capitalize(), notes=(),
                         running=state.booted_name or state.booted_version, checked=_when(state.last_check),
                         up_to_date=not waiting)
+
+
+#: A Flatpak commit id or its 12-character prefix (an older host labelled versionless updates so).
+_COMMIT = re.compile(r"(?=[0-9]*[a-f])[0-9a-f]{12}(?:[0-9a-f]{52})?")
+
+
+def update_label(installed: str, offered: str) -> str:
+    """The version an update names, or "" when it names none Depot can say: never a commit id, and never
+    a version older than the one installed (an older label is a stale catalogue's, not this build's)."""
+    offered = (offered or "").strip()
+    if not offered or offered == "new" or _COMMIT.fullmatch(offered):
+        return ""
+    from luma_installer.depot_app_history import newer
+    if newer(installed, offered):
+        return ""
+    return offered
 
 
 def _merge(provider: App, listing: App) -> App:
@@ -187,7 +204,7 @@ def world_from(catalogue: Catalogue | None, installed: dict[str, InstalledApp], 
             runs = (*runs, "tv")
         apps.append(replace(app, category_key=_category(app), package_kind=_package_kind(app),
                             size_label=app.size_label or _size(app.download_bytes), runs=runs))
-    pending = tuple(PendingUpdate(app_id, ("here",), record.version, record.update_version,
+    pending = tuple(PendingUpdate(app_id, ("here",), record.version, update_label(record.version, record.update_version),
                                   _size(record.update_bytes),
                                   (record.update_summary,) if record.update_summary else ())
                     for app_id, record in installed.items() if record.has_update)
@@ -218,6 +235,8 @@ class LiveStore(Store):
         self.catalogue: Catalogue | None = None
         self.installed: dict[str, InstalledApp] = {}
         self.busy: set[str] = set()
+        self.progress: dict[str, float] = {}
+        self.on_progress = None
         self.listings = None
         self.curated: tuple[str, ...] = ()
         from .catalogue_v1 import MediaCache
@@ -354,9 +373,21 @@ class LiveStore(Store):
                 done(self.world, f"{item.name} asks for more. Review it on its page")
                 return
         self.busy.add(item.id)
-        self.installer.update(item.id, lambda _p: None,
-                              self._finished(done, f"{item.name} was updated on {self.world.this_device.name}", item,
-                                             f"Couldn't update {item.name}. Try again", "update"),
+        self.progress[item.id] = 0.0
+        finished = self._finished(done, f"{item.name} was updated on {self.world.this_device.name}", item,
+                                  f"Couldn't update {item.name}. Try again", "update")
+
+        def moved(progress) -> None:
+            self.progress[item.id] = progress.fraction
+            if self.on_progress is not None:
+                self.on_progress(item.id, progress.fraction)
+
+        def ended(result) -> None:
+            self.progress.pop(item.id, None)
+            finished(result)
+
+        done(self.world, "")  # the card reads Updating… with its progress while it runs
+        self.installer.update(item.id, moved, ended,
                               None, expected_commit=record.update_commit, expected_installed_commit=record.commit,
                               **extra)
 
@@ -392,8 +423,33 @@ class LiveStore(Store):
 
     @property
     def channel(self) -> str:
+        """The release channel the update service says this computer follows, or "" when it follows
+        none (booted from another source, or no service): never a guess."""
         state = self.system.state if self.system else None
-        return (state.channel if state and state.channel else "stable").lower()
+        if state is None or not getattr(state, "service", True) or not getattr(state, "managed", True):
+            return ""
+        return (state.channel or "").lower()
+
+    def adoption(self) -> tuple[bool, str]:
+        state = self.system.state if self.system else None
+        if state is None or not getattr(state, "service", True):
+            return False, "Luma\u2019s update service isn\u2019t on this computer, so it can\u2019t follow a release channel."
+        if state.managed:
+            return False, ""
+        from luma_installer.depot_system_update import unmanaged_text
+        what, then = unmanaged_text(state.unmanaged_reason)
+        if self.system.busy == "AdoptChannel":
+            return False, "Getting the channel ready\u2026"
+        return (True, what) if state.adoptable else (False, f"{what} {then}")
+
+    def adopt_channel(self, channel: str, done: Done) -> None:
+        if self.system is None:
+            return
+        name = channel.capitalize()
+        self.system.call("AdoptChannel", channel,
+                         then=lambda: done(self.world, f"Getting Luma {name} ready. Restart when it\u2019s downloaded"),
+                         failed=lambda words: done(self.world, words))
+        done(self.world, "")  # the button reads the service's busy state while it works
 
     def download_system(self, done: Done) -> None:
         if self.system is not None:
