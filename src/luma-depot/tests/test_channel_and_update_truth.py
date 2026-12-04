@@ -197,8 +197,9 @@ class ApproveInPlace(unittest.TestCase):
         self.assertEqual(self.updated, [])
         key, build = self.grown[0]
         self.assertEqual(key, "approve:org.projectluma.Notes")
-        from gi.repository import Gtk
-        if not Gtk.init_check():
+        from gi.repository import Gdk, Gtk
+        # init_check() answers True without a display; widgets then crash in the package build.
+        if not Gtk.init_check() or Gdk.Display.get_default() is None:
             return  # no display: the panel itself is checked where there is one
         panel = build()
         buttons = []
