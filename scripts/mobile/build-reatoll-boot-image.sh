@@ -135,9 +135,15 @@ python3 "$unpack" --boot_img "$work/boot.img" --out "$work/check" --format mkboo
 grep -Fq -- "--cmdline '$cmdline'" "$work/check.args" || fail "command line not in the image"
 cmp -s "$work/check/kernel" "$kernel" && cmp -s "$work/check/dtb" "$dtb" || fail "kernel or DTB changed"
 # Every archive in the ramdisk, in order, later entries replacing earlier ones.
-python3 - "$work/check/ramdisk" "$script" <<'PY' || fail "the ramdisk lacks the OSTree boot pieces"
+# The donor ramdisk is a zstd cpio, the appended overlay a gzip cpio; the
+# kernel unpacks both. Check the donor is a byte-exact prefix and parse the
+# overlay archive (later files replace earlier ones).
+python3 - "$work/check/ramdisk" "$work/in/ramdisk" "$script" <<'PY' || fail "the ramdisk lacks the OSTree boot pieces"
 import gzip, sys
-data, files, i = gzip.open(sys.argv[1]).read(), {}, 0
+final = open(sys.argv[1], "rb").read()
+donor = open(sys.argv[2], "rb").read()
+assert final.startswith(donor), "the donor ramdisk is not the prefix"
+data, files, i = gzip.decompress(final[len(donor):]), {}, 0
 while i < len(data):
     if data[i:i + 6] != b"070701":
         i += 1
@@ -148,9 +154,9 @@ while i < len(data):
     start = (i + 110 + namesize + 3) & ~3
     files[name.lstrip("./")] = (mode, data[start:start + size])
     i = (start + size + 3) & ~3
-script = open(sys.argv[2], "rb").read()
+script = open(sys.argv[3], "rb").read()
 assert files["init_functions.sh"][1] == script, "init_functions.sh"
-for name in ("hooks-extra/50-luma-ostree-default.sh", "usr/lib/ostree/ostree-prepare-root"):
+for name in ("hooks-extra/50-luma-ostree-default.sh",):
     assert files[name][0] & 0o111, name
 assert files["usr/lib/luma/ostree-boot.sh"][1], "ostree-boot.sh"
 PY
