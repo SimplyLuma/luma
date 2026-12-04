@@ -125,6 +125,7 @@ fn failed(peer: &crate::peers::Peer, e: &str) -> &'static str {
 
 /// SessionEnded reasons (api.md); anything else is `error`.
 fn reason_of(e: &str) -> &'static str {
+    if e.starts_with("cannot reach ") && e.contains(" directly from this network") { return "no-direct-route"; }
     if e.starts_with("cannot reach ") { return "unreachable"; }
     let tail = e.rsplit(": ").next().unwrap_or(e);
     ["stopped", "closed", "auth-failed", "denied", "locked-out", "paused", "off", "busy"].into_iter().find(|r| *r == tail).unwrap_or("error")
@@ -135,6 +136,10 @@ pub async fn run(device: &str, opts: Options) -> Result<(), String> {
     let dir = crate::peers::Directory::default();
     dir.refresh(bus.as_ref()).await;
     let peer = dir.find(device).ok_or_else(|| format!("{device} does not offer Hop (luma-hop peers lists who does)"))?;
+    if let Some(bus) = &bus {
+        let key = crate::keys::load_or_create().await.0;
+        if let Err(e) = crate::p2p::start(bus, &key, dir.admit(Arc::new(Notify::new()))).await { eprintln!("luma-hop: LAN only: {e}"); }
+    }
     session(peer.clone(), opts, None).await.inspect_err(|e| { failed(&peer, e); })
 }
 
@@ -199,31 +204,85 @@ async fn authenticate<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
 
 type Tunnel = tokio::io::BufReader<tokio_rustls::client::TlsStream<Box<dyn crate::transport::Stream>>>;
 
-/// Every address the device offers, raced; each attempt must finish the TLS handshake against the device's pinned
-/// key to win. `last`: the address of a link that just dropped, tried after the others.
+/// Where a tunnel's round trip comes from: the kernel's TCP estimate, or the QUIC path under a link.
+#[derive(Clone)]
+enum Rtt { Tcp(std::os::fd::RawFd), Quic(luma_hop_net::Conn) }
+impl Rtt {
+    fn get(&self) -> Option<f64> {
+        match self { Rtt::Tcp(fd) => crate::transport::tcp_rtt(*fd), Rtt::Quic(c) => crate::p2p::rtt_of(c) }
+    }
+}
+
+/// Hop's TLS over `stream`, against the device's pinned key.
+async fn handshake(key: &Arc<crate::keys::DeviceKey>, pinned: [u8; 32], stream: Box<dyn crate::transport::Stream>) -> Result<Tunnel, String> {
+    let con = tokio_rustls::TlsConnector::from(crate::tls::client(key, pinned));
+    let name = rustls::pki_types::ServerName::try_from("hop.invalid").unwrap();
+    let tls = tokio::time::timeout(Duration::from_secs(10), con.connect(name, stream)).await
+        .map_err(|_| "the handshake timed out".to_string())?
+        .map_err(|e| format!("not the device it claims to be, or it refused this one: {e}"))?;
+    Ok(tokio::io::BufReader::new(tls))
+}
+
+/// How a dial ended without a link: "cannot reach <name> (…)" (reason unreachable) or, when the device answered
+/// across networks but no direct path works, "cannot reach <name> directly from this network (…)" (no-direct-route).
+fn unreachable_text(name: &str, lan: &[(std::net::SocketAddr, String)], p2p: Option<&crate::p2p::DialError>) -> String {
+    let mut tried = crate::transport::tried(lan);
+    if let Some(e) = p2p { tried = format!("{tried}; across networks: {e}"); }
+    match p2p {
+        Some(crate::p2p::DialError::NoDirectRoute) => format!("cannot reach {name} directly from this network ({tried})"),
+        _ => format!("cannot reach {name} ({tried})"),
+    }
+}
+
+/// Every address the device offers, raced over TCP, and from STAGGER on a link across networks (luma-hop-net:
+/// LAN, IPv6, hole-punched IPv4, with offers through the account's Hop room). Each attempt must finish the TLS
+/// handshake against the device's pinned key to win. `last`: the address of a link that just dropped, tried after
+/// the others.
 async fn dial(peer: &crate::peers::Peer, key: &Arc<crate::keys::DeviceKey>, last: Option<std::net::SocketAddr>)
-    -> Result<(Tunnel, std::net::SocketAddr, Option<std::os::fd::RawFd>, crate::transport::Route), String> {
+    -> Result<(Tunnel, std::net::SocketAddr, Option<Rtt>, crate::transport::Route), String> {
     let mut addrs = peer.addrs.clone();
     if let Some(l) = last { addrs.sort_by_key(|a| *a == l); }
-    let (key, pinned) = (key.clone(), peer.key);
-    let won = crate::transport::race(&addrs, crate::transport::STAGGER, move |a| {
-        let con = tokio_rustls::TlsConnector::from(crate::tls::client(&key, pinned));
+    let pinned = peer.key;
+    let lan = {
+        let key = key.clone();
+        crate::transport::race(&addrs, crate::transport::STAGGER, move |a| {
+            let key = key.clone();
+            async move {
+                let link = crate::transport::dial(a).await?;
+                let fd = link.fd;
+                let io = handshake(&key, pinned, link.stream).await?;
+                Ok((io, fd.map(Rtt::Tcp), link.route))
+            }
+        })
+    };
+    let (net, no_lan) = (crate::p2p::get(), addrs.is_empty());
+    let across = {
+        let (key, net) = (key.clone(), net.clone());
         async move {
-            let link = crate::transport::dial(a).await?;
-            let name = rustls::pki_types::ServerName::try_from("hop.invalid").unwrap();
-            let tls = tokio::time::timeout(Duration::from_secs(10), con.connect(name, link.stream)).await
-                .map_err(|_| "the handshake timed out".to_string())?
-                .map_err(|e| format!("not the device it claims to be, or it refused this one: {e}"))?;
-            Ok((tokio::io::BufReader::new(tls), link.fd, link.route))
+            let Some(net) = net else { return Err(crate::p2p::DialError::Other("Connect Sync's live channel isn't available".into())) };
+            if !no_lan { tokio::time::sleep(crate::transport::STAGGER).await; }
+            let (l, remote) = crate::p2p::dial(&net, pinned).await?;
+            let (stream, conn) = l.into_parts();
+            crate::p2p::adopt(&net, &conn);
+            let route = crate::p2p::route_of(&conn);
+            let io = handshake(&key, pinned, Box::new(stream)).await.map_err(crate::p2p::DialError::Other)?;
+            Ok((remote, (io, Some(Rtt::Quic(conn)), route)))
         }
-    }).await;
-    match won {
-        Ok((a, (io, fd, route))) => {
-            if addrs.len() > 1 { eprintln!("luma-hop: Hop into {}: reached via {a}", peer.name); }
-            Ok((io, a, fd, route))
+    };
+    tokio::pin!(lan, across);
+    let (mut lan_err, mut p2p_err) = (None, None);
+    let won = loop {
+        tokio::select! {
+            r = &mut lan, if lan_err.is_none() => match r { Ok(w) => break w, Err(f) => lan_err = Some(f) },
+            r = &mut across, if p2p_err.is_none() => match r { Ok(w) => break w, Err(e) => p2p_err = Some(e) },
         }
-        Err(failed) => Err(format!("cannot reach {} ({})", peer.name, crate::transport::tried(&failed))),
-    }
+        if lan_err.is_some() && p2p_err.is_some() {
+            return Err(unreachable_text(&peer.name, lan_err.as_deref().unwrap_or(&[]), p2p_err.as_ref()));
+        }
+    };
+    let (a, (io, rtt, route)) = won;
+    eprintln!("luma-hop: Hop into {}: reached via {a} ({})", peer.name, route.as_str());
+    Ok((io, a, rtt, route))
 }
 
 /// Times a dropped link is dialled again, over any route, before the password exchange gives up.
@@ -257,7 +316,7 @@ async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>) 
             Err(AuthEnd::Over(e)) => return Err(e),
         }
     };
-    let rtt = rtt_fd.and_then(crate::transport::tcp_rtt);
+    let rtt = rtt_fd.as_ref().and_then(Rtt::get);
     if let Some(c) = &ctl { c.state.passwords.lock().unwrap().remove(&c.id); c.set(|s| { s.auth.error.clear(); s.rtt_ms = rtt.unwrap_or(0.0); }); }
     eprintln!("Hop into {}: route {}, handshake {} ms, rtt {}", peer.name, route.as_str(), shake.as_millis(),
               rtt.map(|r| format!("{r:.1} ms")).unwrap_or_else(|| "?".into()));
@@ -307,7 +366,7 @@ async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>) 
             r = &mut pump => { if let Err(e) = r { lost = Some(e); } break; }
             _ = stop.notified() => { stopped = true; break; }
             _ = tick.tick() => {
-                let r = rtt_fd.and_then(crate::transport::tcp_rtt);
+                let r = rtt_fd.as_ref().and_then(Rtt::get);
                 if let Some(w) = status.as_mut() {
                     if w.write_all(status_line(route.as_str(), r).as_bytes()).await.is_err() { status = None; }
                 }
@@ -483,5 +542,17 @@ mod tests {
         assert_eq!(reason_of("cannot reach Fairphone (192.168.11.42:47130: no answer in 4 s)"), "unreachable");
         assert_eq!(reason_of("Fairphone: denied"), "denied");
         assert_eq!(reason_of("Fairphone stopped answering via 192.168.11.42:47130: broken pipe"), "error");
+    }
+
+    #[test]
+    fn no_direct_path_across_networks_has_its_own_reason() {
+        use crate::p2p::DialError;
+        let lan = [("192.168.1.228:47130".parse().unwrap(), "no answer in 4 s".to_string())];
+        let t = unreachable_text("nicks-luma", &lan, Some(&DialError::NoDirectRoute));
+        assert_eq!(t, "cannot reach nicks-luma directly from this network (192.168.1.228:47130: no answer in 4 s; across networks: no direct path between the two networks)");
+        assert_eq!(reason_of(&t), "no-direct-route");
+        let t = unreachable_text("nicks-luma", &lan, Some(&DialError::NoAnswer));
+        assert_eq!(reason_of(&t), "unreachable");
+        assert_eq!(reason_of(&unreachable_text("nicks-luma", &[], None)), "unreachable");
     }
 }

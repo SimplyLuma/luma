@@ -42,6 +42,18 @@ Connection offers (candidates, sealed to the recipient's key and signed: securit
 another channel: Connect Sync's live relay in production (`Node::signal_channel` /
 `Node::handle_signal`), or `--signal-in`/`--signal-out` in the CLI.
 
+## In luma-hop
+
+The daemon binds one node at start (`src/luma-hop/src/p2p.rs`), keyed with the device's Hop key, so
+the device QUIC admits is the device Hop's TLS pins. Its signals ride the account's Hop room on
+luma-coeditd (`org.projectluma.Coedit1`, document `signals`; the room id is an HMAC under the
+account's naming key, and the signals' account tag is derived from it). While incoming Hop is on,
+links across networks are served like LAN TCP connections; while it is off they are refused. A Hop
+dial races the offered LAN addresses over TCP and, 250 ms later, a link across networks; the first
+that finishes Hop's TLS handshake wins. When both fail and the device answered the offer, the
+session ends `no-direct-route` and the viewer says "Can't reach <device> directly from this
+network."; when it never answered, `unreachable` and "<device> didn't answer."
+
 ## Measured across real networks (29 Nov 2026)
 
 Dialer: the Mac at the office (192.168.10.156, seen as 136.39.1.170). Server: luma-build at home

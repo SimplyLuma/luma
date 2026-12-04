@@ -11,6 +11,7 @@ mod host;
 mod keys;
 mod netwatch;
 mod offer;
+mod p2p;
 mod peers;
 mod proto;
 mod service;
@@ -128,9 +129,24 @@ async fn daemon() -> i32 {
         tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
         let _ = quit_tx.send(true);
     });
+    tokio::spawn(start_p2p(bus.clone(), key.clone(), dir.clone(), reload.clone()));
     let ctx = Ctx { bus, key, dir, state, reload, quit };
     let on = allowed().await;
     cycle(on, || serve(&ctx), || idle(&ctx)).await
+}
+
+/// Hop across networks (p2p.rs), tried again every minute until Sync's live channel is there.
+async fn start_p2p(bus: zbus::Connection, key: Arc<keys::DeviceKey>, dir: peers::Directory, reload: Arc<tokio::sync::Notify>) {
+    let mut said = String::new();
+    loop {
+        match p2p::start(&bus, &key, dir.admit(reload.clone())).await {
+            Ok(_) => return,
+            Err(e) => {
+                if e != said { eprintln!("luma-hop: Hop across networks is waiting: {e}"); said = e; }
+                tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            }
+        }
+    }
 }
 
 /// How a serving run ended.
@@ -198,6 +214,14 @@ async fn serve(ctx: &Ctx) -> Ended {
     flags(bus, true, true).await;
     eprintln!("luma-hop: listening on port {} with key {}", transport::PORT, peers::hex(&key.public));
     let acceptor = tokio_rustls::TlsAcceptor::from(tls::server(key, Arc::new(dir.admit(ctx.reload.clone()))));
+    let host: p2p::Host = (acceptor.clone(), dir.clone(), state.clone());
+    // Links across networks are served while this run lasts; the node may come up later (start_p2p).
+    let across = tokio::spawn(async move {
+        loop {
+            if let Some(n) = p2p::get() { p2p::serve(&n, Some(host)); return; }
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+    });
     let mut off = Box::pin(wait_disallowed());
     let ended = loop {
         tokio::select! {
@@ -222,6 +246,8 @@ async fn serve(ctx: &Ctx) -> Ended {
         }
     };
     offering.abort();
+    across.abort();
+    if let Some(n) = p2p::get() { p2p::serve(&n, None); }
     drop(listener);
     for s in state.list() { if s.direction == "incoming" { state.stop(&s.id); } }
     withdraw(bus).await;

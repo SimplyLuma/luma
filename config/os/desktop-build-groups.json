@@ -131,6 +131,7 @@
       "recipe": "scripts/packages/build-luma-hop.sh",
       "paths": [
         "src/luma-hop/",
+        "src/luma-hop-net/",
         "packaging/rpm/luma-hop.spec",
         "scripts/packages/build-luma-hop-source.sh"
         ]

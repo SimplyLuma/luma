@@ -15,6 +15,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libc = "0.2"
 futures-util = { version = "0.3", default-features = false }
+# Hop across networks (docs/hop/connectivity.md).
+luma-hop-net = { path = "../luma-hop-net" }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["test-util"] }
