@@ -1,0 +1,160 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Fri, 4 Dec 2026 16:30:00 -0600
+Subject: [PATCH] Glide: offer nothing while another device has Hopped in
+
+Glide's barriers and picker ignored luma-hop. With a device Hopped into
+this one (an active incoming session in Hop1.Sessions), the viewer's
+pointer reaching a screen edge popped "What are we connecting to?" here,
+and the list offered the viewer itself: luma-glide's Peers and the Hop
+session carry the same Connect device id.
+
+offeredPeers() (lumaGlidePointer.js, no gi imports) is now the single
+rule for what Glide offers: nothing while locked, with use_others off,
+or while Hop hosts a session. Glide.peers, the barriers, the picker and
+glideTo() all go through it, so the Devices page loses its Glide verb
+too and the viewer's input is never carried on to another device.
+lumaHop.js calls Glide.hostingChanged() when its incoming sessions
+change; an open picker closes and the barriers are dropped, and they
+come back when the last session ends.
+---
+ js/ui/lumaGlide.js        | 39 +++++++++++++++++++++++++++++++--------
+ js/ui/lumaGlidePointer.js | 19 +++++++++++++++++--
+ js/ui/lumaHop.js          |  1 +
+ 3 files changed, 49 insertions(+), 10 deletions(-)
+
+diff --git a/js/ui/lumaGlide.js b/js/ui/lumaGlide.js
+index 50c49c3..7b86c0c 100644
+--- a/js/ui/lumaGlide.js
++++ b/js/ui/lumaGlide.js
+@@ -23,6 +23,10 @@
+ //   going away, and it shows again there. The controlled device hides the
+ //   pointer Glide moved there once it has left again, until it comes back
+ //   or this device's own pointer moves (lumaGlidePointer.js).
++// - While another device has Hopped in (an incoming luma-hop session),
++//   Glide offers nothing: no barriers, no picker, no Glide verb. The edges
++//   are the viewer's window edges, and the viewer's input is not carried on
++//   to other devices.
+ //
+ // Without the daemon on the bus nothing here exists: no barriers, no pills,
+ // no errors. The edge luma-glide has armed keeps no barrier of ours: Mutter's
+@@ -46,7 +50,7 @@ import St from 'gi://St';
+ import * as Main from './main.js';
+ import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
+ import {peekNotificationLip} from './lumaNotificationBeacon.js';
+-import {PointerPolicy} from './lumaGlidePointer.js';
++import {PointerPolicy, offeredPeers} from './lumaGlidePointer.js';
+ 
+ const STYLESHEET_URI = 'resource:///org/gnome/shell/theme/luma-glide.css';
+ const BUS_NAME = 'org.projectluma.Glide1';
+@@ -1443,7 +1447,7 @@ export class Glide {
+         for (const {barrier} of this._barriers)
+             barrier.destroy();
+         this._barriers = [];
+-        if (!this._proxy || !this._peers.length || !this._open || !this._options.use_others)
++        if (!this.peers.length)
+             return;
+         const armed = this._armedSide();
+         for (const edge of outerEdges(Main.layoutManager.monitors)) {
+@@ -1479,27 +1483,46 @@ export class Glide {
+     // ── The picker ──
+ 
+     _pop(edge, along) {
+-        if (this._picker || !this._open || !this._peers.length)
++        const peers = this.peers;
++        if (this._picker || !peers.length)
+             return;
+         try {
+-            this._picker = new Picker(this, edge, along, [...this._peers], readLastDevice());
++            this._picker = new Picker(this, edge, along, peers, readLastDevice());
+         } catch (e) {
+             logError(e, 'Luma Glide: the picker could not be shown');
+             this._picker = null;
+         }
+     }
+ 
+-    // The devices Glide can carry the pointer to now (Hop's Devices list).
++    // The devices Glide can carry the pointer to now (the picker, the
++    // barriers, Hop's Devices list).
+     get peers() {
+-        return this._proxy && this._open && this._options.use_others ? [...this._peers] : [];
++        if (!this._proxy)
++            return [];
++        return offeredPeers(this._peers, {open: this._open, useOthers: this._options.use_others,
++            hosting: Main.lumaHop?.hosting ?? []});
++    }
++
++    // luma-hop's incoming sessions changed (lumaHop.js calls this).
++    hostingChanged() {
++        const key = (Main.lumaHop?.hosting ?? []).map(h => h.id).sort().join(' ');
++        if (key === (this._hostingKey ?? ''))
++            return;
++        this._hostingKey = key;
++        if (key) {
++            this._picker?.close();
++            this._push?.reset();
++        }
++        this._syncBarriers();
++        Main.lumaHop?.glidePeersChanged?.();
+     }
+ 
+     // Glide to `device` from somewhere other than an edge (Quick Options ›
+     // Devices): the edge used last if it is still outer, else the right one;
+     // then as a pick would, warp onto it and cross.
+     async glideTo(device) {
+-        const peer = this._peers.find(p => p.device === device);
+-        if (!peer || !this._open)
++        const peer = this.peers.find(p => p.device === device);
++        if (!peer)
+             return;
+         const edges = outerEdges(Main.layoutManager.monitors);
+         const primary = Main.layoutManager.primaryMonitor;
+diff --git a/js/ui/lumaGlidePointer.js b/js/ui/lumaGlidePointer.js
+index 3554773..ff0a103 100644
+--- a/js/ui/lumaGlidePointer.js
++++ b/js/ui/lumaGlidePointer.js
+@@ -13,8 +13,13 @@
+ //   It shows again when the pointer comes back ("in") or when this device's
+ //   own mouse or touchpad moves it, also after the session has ended.
+ //
+-// The daemon going away and a lock show it at once. Plain JavaScript, no gi
+-// imports: tests/gnome-shell/glide-pointer-policy.js runs it under gjs.
++// The daemon going away and a lock show it at once.
++//
++// offeredPeers() is which devices Glide offers: none while locked, with
++// "Use my other devices" off, or while another device has Hopped in.
++//
++// Plain JavaScript, no gi imports: tests/gnome-shell/glide-pointer-policy.js
++// runs it under gjs.
+ 
+ // luma-glide's last injected move can reach Mutter just after the "out"
+ // that follows it; motion this soon after "out" is still Glide's own.
+@@ -68,3 +73,13 @@ export class PointerPolicy {
+         return state === 'away' || this._leftAt !== null;
+     }
+ }
++
++// The devices Glide offers at the edges, in the picker and in Hop's Devices
++// list. `hosting` is luma-hop's active incoming sessions (lumaHop.js): while
++// one runs, the pointer and keys here are the viewer's, and Glide must not
++// carry them on, so nothing is offered, least of all the viewer itself.
++export function offeredPeers(peers, {open, useOthers, hosting}) {
++    if (!open || !useOthers || hosting?.length)
++        return [];
++    return [...peers];
++}
+diff --git a/js/ui/lumaHop.js b/js/ui/lumaHop.js
+index b44484e..caa119e 100644
+--- a/js/ui/lumaHop.js
++++ b/js/ui/lumaHop.js
+@@ -452,6 +452,7 @@ export class Hop extends Signals.EventEmitter {
+             if (!before.has(h.id))
+                 this._notifyHosting(h);
+         }
++        Main.lumaGlide?.hostingChanged?.();
+         this._syncHostStatus();
+     }
+ 
+-- 
+2.54.0
+

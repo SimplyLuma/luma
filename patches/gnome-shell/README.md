@@ -1296,3 +1296,13 @@ The Hop in glyph is Lucide's screen-share (ISC, `vendor/lucide-shell-hop`) as
 tests/gnome-shell/hop-surfacing runs every
 surface in a headless Shell against stand-ins for Connect Sync, Glide and
 luma-hop and checks what each service received.
+`0424-glide-offers-nothing-while-hop-hosts.patch`: Glide offers no device
+while another device has Hopped in (an active incoming session in luma-hop's
+`Sessions`). Before, the viewer's pointer at an edge of the hosted screen
+popped Glide's picker there, listing the viewer itself (Glide's peers and
+Hop's sessions share the Connect device id). `offeredPeers()` in
+`lumaGlidePointer.js` is the one rule behind `Glide.peers`, the barriers, the
+picker and `glideTo()`; `lumaHop.js` calls `Glide.hostingChanged()` when its
+incoming sessions change, which closes an open picker and drops the barriers.
+Tested by `tests/gnome-shell/glide-pointer-policy.js` in `%check` and the
+hosting checks in `tests/gnome-shell/hop-surfacing`.

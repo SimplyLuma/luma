@@ -444,6 +444,40 @@ async function glide(hop) {
         JSON.stringify(mockCalls('Start')[0]?.args));
     await Gio.DBus.session.call('org.projectluma.Glide1', '/org/projectluma/Glide1', 'org.projectluma.Glide1',
         'Stop', null, null, Gio.DBusCallFlags.NONE, 5000, null);
+    await waitFor('glide: idle again', () => g._session.state === 'idle' && g._barriers.length > 0);
+    await glideWhileHosting(hop, g);
+}
+
+// One of the Glide peers has Hopped into this device (patch 0424): its pointer
+// at an edge here must not pop Glide's picker, nor be offered back to it.
+async function glideWhileHosting(hop, g) {
+    const right = g._barriers.find(b => b.edge.side === 'right')?.edge;
+    g._pop(right, right.from + (right.to - right.from) / 2);
+    await sleep(300);
+    check('hosting: a picker is open before the session', !!g._picker);
+    const starts = mockCalls('Start').length;
+    await hopCall('MockSetHosting', '(s)', [JSON.stringify([{id: 'h2', direction: 'incoming', device: 'surface',
+        name: 'Surface Pro 11', state: 'active', route: 'local', started: Date.now() * 1000}])]);
+    await waitFor('hosting: Hop reports the viewer', () => hop.hosting.length === 1);
+    await sleep(300);
+    check('hosting: the open picker closes', !g._picker);
+    check('hosting: no edge barriers', g._barriers.length === 0, g._barriers.length);
+    check('hosting: Glide offers no device', g.peers.length === 0, JSON.stringify(g.peers.map(p => p.device)));
+    g._pop(right, right.from + (right.to - right.from) / 2);
+    await sleep(300);
+    check('hosting: the edge push pops nothing', !g._picker);
+    check('hosting: no Glide verb for the viewer', hop.find('surface')?.canGlide === false,
+        String(hop.find('surface')?.canGlide));
+    await g.glideTo('surface');
+    await sleep(300);
+    check('hosting: Glide to the viewer does not start', mockCalls('Start').length === starts,
+        mockCalls('Start').length);
+    await hopCall('MockSetHosting', '(s)', ['[]']);
+    await waitFor('hosting: ended', () => hop.hosting.length === 0);
+    await sleep(300);
+    check('hosting over: barriers back', g._barriers.length > 0, g._barriers.length);
+    check('hosting over: peers back', g.peers.length === 2, g.peers.length);
+    check('hosting over: Glide verb back', hop.find('surface')?.canGlide === true);
 }
 
 async function main() {
