@@ -130,7 +130,7 @@ gboolean hop_line_parse(const char *line, HopLine *out) {
 static const char *const state_names[HOP_UI_N_STATES] = {
   "connecting", "auth-locked", "auth-out", "auth-wrong", "auth-lockout", "auth-approve", "connected",
   "reconnecting", "lost", "ended-here", "ended-there", "ended-denied", "ended-off", "ended-busy", "ended-paused",
-  "ended-auth-failed",
+  "ended-auth-failed", "ended-unreachable", "ended-no-route",
 };
 
 const char *hop_ui_state_name(HopUiState state) {
@@ -187,7 +187,9 @@ HopUiState hop_state_from_end(const char *reason, gboolean stopped_here, int vie
     if (g_str_equal(reason, "paused")) return HOP_UI_ENDED_PAUSED;
     if (g_str_equal(reason, "off")) return HOP_UI_ENDED_OFF;
     if (g_str_equal(reason, "busy")) return HOP_UI_ENDED_BUSY;
-    /* "unreachable": no address the device offers answered; it shows as lost, with Reconnect. */
+    /* Hop never connected: nothing was lost. */
+    if (g_str_equal(reason, "unreachable")) return HOP_UI_ENDED_UNREACHABLE;
+    if (g_str_equal(reason, "no-direct-route")) return HOP_UI_ENDED_NO_ROUTE;
     /* "closed": the tunnel closed. A clean RDP close from the host means it was stopped there. */
     if (g_str_equal(reason, "closed") && view_end == VIEW_END_CLOSED) return HOP_UI_ENDED_THERE;
     return HOP_UI_LOST;
