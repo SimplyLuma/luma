@@ -48,6 +48,8 @@ jobs:
         run: gjs -m tests/gnome-shell/presentation/client-fullscreen-bars.js
       - name: Mobile windows sit below the status bar
         run: gjs -m tests/gnome-shell/presentation/mobile-work-area.js
+      - name: Quick Options' Experience picker stays footer text
+        run: gjs -m tests/gnome-shell/presentation/options-mode-picker.js
   public-source-contracts:
     strategy:
       fail-fast: false
