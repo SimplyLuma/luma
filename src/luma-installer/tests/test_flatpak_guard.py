@@ -407,6 +407,66 @@ class Declarations(FakeFlatpak, unittest.TestCase):
                                  {"org.projectluma.Phone": ["xdg-data/luma/phone"]})
 
 
+class Withdraw(FakeFlatpak, unittest.TestCase):
+    """The guard withdraws its own lines once they no longer apply, and never the person's."""
+
+    def test_a_same_named_copy_s_squats_go_when_only_luma_s_own_copy_is_left(self):
+        app = "org.gnome.Nautilus"
+        bus = "\n[Session Bus Policy]\norg.projectluma.Nearby1.Hand=talk\norg.projectluma.Nearby1=talk\n"
+        with Session() as session:
+            data, system = session.home / ".local/share", session.home / "system"
+            self.install(system, app, "xdg-download;", origin="luma", extra=bus)
+            self.install(data / "flatpak", app, "xdg-download;", extra=bus)  # a copy for the person too
+            overrides = data / "flatpak/overrides"
+            overrides.mkdir(parents=True)
+            # The person's own lines: never the guard's to take back.
+            (overrides / app).write_text("[Context]\nfilesystems=!xdg-pictures;\n\n"
+                                         "[Session Bus Policy]\norg.example.Mine=none\n")
+            runner, _calls = self.fake_flatpak(data, system)
+            with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system), \
+                    mock.patch.object(flatpak_guard, "luma_remote_pinned", return_value=True):
+                for _ in range(2):  # not Luma's origin while the copy is there; nothing flaps
+                    flatpak_guard.assert_applications(runner=runner, data_home=data)
+                    policy = flatpak_guard._bus_policy(overrides / app)
+                    self.assertEqual(policy.get("org.projectluma.Nearby1.Hand"), "none")
+                    self.assertEqual(policy.get("org.projectluma.Nearby1"), "none")
+                shutil.rmtree(data / "flatpak/app" / app)  # the copy goes; Luma's own stays
+                self.assertTrue(flatpak_guard.luma_origin(app, data))
+                for _ in range(2):
+                    flatpak_guard.assert_applications(runner=runner, data_home=data)
+                    policy = flatpak_guard._bus_policy(overrides / app)
+                    self.assertNotIn("org.projectluma.Nearby1.Hand", policy)
+                    self.assertNotIn("org.projectluma.Nearby1", policy)
+                    self.assertEqual(policy.get("org.example.Mine"), "none")
+                    self.assertEqual(policy.get("org.freedesktop.impl.portal.PermissionStore"), "none")
+                    self.assertIn("!xdg-pictures", flatpak_guard.current(overrides / app))
+            added = flatpak_guard._read_added(data, app)
+            self.assertNotIn("org.projectluma.Nearby1.Hand", added["names"])
+            self.assertNotIn("org.example.Mine", added["names"])
+
+    def test_its_own_place_cover_stays_while_the_declaration_does(self):
+        # The cover hides the place it covers; judged without it, it is still needed, so it never flaps.
+        with Session() as session:
+            data, system = session.home / ".local/share", session.home / "system"
+            self.install(data / "flatpak", "org.example.Reach", "xdg-data/luma/x;xdg-documents;")
+            runner, _calls = self.fake_flatpak(data, system)
+            override = data / "flatpak/overrides/org.example.Reach"
+            with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system):
+                for _ in range(3):
+                    flatpak_guard.assert_applications(runner=runner, data_home=data)
+                    self.assertIn("!xdg-data/luma/x", flatpak_guard.current(override))
+            self.assertEqual(flatpak_guard._read_added(data, "org.example.Reach")["places"],
+                             {"xdg-data/luma/x": ["xdg-data/luma/x"]})
+            # A line the person changed is theirs from then on: neither withdrawn nor recorded.
+            override.write_text(override.read_text().replace("!xdg-data/luma/x;", ""))
+            (data / "flatpak/app/org.example.Reach/current/active/metadata").write_text(
+                "[Application]\nname=org.example.Reach\n\n[Context]\nfilesystems=xdg-documents;\n")
+            with mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", system):
+                flatpak_guard.assert_applications(runner=runner, data_home=data)
+            self.assertNotIn("!xdg-data/luma/x", flatpak_guard.current(override))
+            self.assertEqual(flatpak_guard._read_added(data, "org.example.Reach")["places"], {})
+
+
 class FailClosed(FakeFlatpak, unittest.TestCase):
     """Any query that fails locks the application down until a later run reads it again."""
 
@@ -441,7 +501,10 @@ class FailClosed(FakeFlatpak, unittest.TestCase):
             self.assertNotIn("xdg-config/user-dirs.dirs:ro", override)
             self.assertIn("org.freedesktop.impl.portal.PermissionStore=none",
                           (data / "flatpak/overrides/org.example.Notes").read_text())
-            self.assertFalse(flatpak_guard._locked_state(data, "org.example.Notes").exists())
+            # The record keeps only what the guard still needs (the store names), not the lock-down's lines.
+            added = flatpak_guard._read_added(data, "org.example.Notes")
+            self.assertEqual((added["places"], added["ro"]), ({}, {}))
+            self.assertIn("org.freedesktop.impl.portal.PermissionStore", added["names"])
 
     def test_when_nothing_can_be_listed_every_application_is_locked_down(self):
         with Session() as session:
@@ -1191,7 +1254,9 @@ class Authority(FakeFlatpak, unittest.TestCase):
             restored = (data / "flatpak/overrides" / app).read_text()
             self.assertIn("xdg-music", restored)
             self.assertNotIn("host", restored)
-            self.assertEqual(self.leftovers(data, app), [data / "flatpak/overrides" / app])
+            # The guard's record stays with the copy, so its next run can still withdraw its own lines.
+            self.assertEqual(self.leftovers(data, app), [data / "flatpak/overrides" / app,
+                                                         data / "luma/installer/flatpak-guard/locked" / f"{app}.json"])
 
     def test_the_guard_cleans_up_after_any_removal_and_writes_nothing_for_it(self):
         with Session() as session:
