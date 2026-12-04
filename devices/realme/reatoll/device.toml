@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: Apache-2.0
+schema = 1
+vendor = "realme"
+codename = "reatoll"
+name = "Realme 6 Pro"
+marketing_name = "Realme 6 Pro"
+form_factor = "phone"
+year = 2020
+soc = "qcom/sm7125"
+tier = "experimental"
+maintainers = ["@arielrossolato"]
+fastboot_product = "RMX2061"
+
+[kernel]
+# The first kernel release that will carry the sm7125 family branch (the
+# Realme 6 Pro device tree and the SM7125 config fragment). The tag below
+# predates that merge; re-pin it to the release that actually carries the
+# branch before the first image ships.
+tag = "luma-kernel-7.2.15-luma1"
+release = "7.2.15-luma1"
+config = "luma/sm7125/reatoll/config-7.2.15-luma1"
+dtb = "qcom/sm7125-realme-reatoll.dtb"
+
+[boot]
+config = "boot.toml"
+
+[firmware]
+manifest = "firmware.manifest"
+# Collected read-only from this phone's firmware store (usb0 survey,
+# 2026-12-04): every file, directory and symlink the store holds, with
+# real SHA-256 digests. Modes follow the store contract (644 files, 755
+# directories); the phone's one root-owned 600 file is recorded at 644.
+manifest_sha256 = "b5e5812fe1f106eb715eac855471a70472754d7f70a3adff96fd7788f70d7f20"
+files = 188
+store = "/usr/lib/firmware"
+
+[install]
+guide = "INSTALL.md"
+method = "fastboot"
+# Identity, calibration and rollback partitions, never written by Luma:
+# modemst1/modemst2 hold the modem settings including the IMEI, fsg/fsc/
+# persist hold carrier and sensor data, the oppo* partitions hold Oplus
+# calibration and reserves, and bootbak/dtbobak are the stock rollback pair.
+preserve = [
+  "modemst1", "modemst2", "fsg", "fsc", "persist",
+  "oppodycnvbk", "oppostanvbk", "opporeserve1", "opporeserve2", "opporeserve3",
+  "spunvm", "ssd", "keystore", "frp", "toolsfv", "limits",
+  "metadata", "devinfo", "bootbak", "dtbobak",
+]
+
+[updates]
+ostree_ref = "luma/1/aarch64/nightly"
+
+[kit]
+compatible = ["realme,reatoll"]
+# No A/B slots: boot and dtbo are written in place, the stock bootbak and
+# dtbobak stay untouched as the rollback, and the first start is always
+# "fastboot boot", never a reboot from the bootloader.
+flash = [
+  "flash userdata {userdata}",
+  "flash boot {boot}",
+  "flash dtbo {dtbo}",
+  "boot {boot}",
+]

@@ -21,3 +21,5 @@
 /devices/raspberrypi/rpi5/ @nmcmil
 /socs/google/zuma/       @Joshndroid
 /devices/google/husky/   @Joshndroid
+/socs/qcom/sm7125/        @arielrossolato
+/devices/realme/reatoll/ @arielrossolato

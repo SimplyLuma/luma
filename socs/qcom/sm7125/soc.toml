@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: Apache-2.0
+# Shared configuration for every device on the Qualcomm SM7125 family.
+# A device on this SoC sets soc = "qcom/sm7125" and declares only what differs.
+schema = 1
+vendor = "qcom"
+family = "sm7125"
+name = "Qualcomm SM7125 (Snapdragon 720G)"
+arch = "aarch64"
+part_numbers = ["SM7125"]
+
+[kernel]
+# docs/kernel.md: one Luma kernel, one branch per SoC family. The sm7125
+# branch carries the family device trees and the SM7125 config fragment.
+repository = "https://gitlab.com/simplyluma/linux"
+branch = "sm7125"
+upstream = "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git"
+dts_directory = "arch/arm64/boot/dts/qcom"
+
+[boot]
+# Android bootloader (ABL) defaults for the family. Boot images are Android
+# boot v2 with the DTB appended to the kernel image. Boards on this family
+# ship without A/B slots: one boot and one dtbo, with stock bootbak/dtbobak
+# kept as the rollback pair.
+format = "android-boot-v2"
+page_size = 4096
+slots = "a-only"
+dtb_in_boot_image = true
+
+[boot.offsets]
+base = 0x00000000
+kernel = 0x00008000
+ramdisk = 0x01000000
+second = 0x00000000
+tags = 0x00000100
+dtb = 0x01f00000
+
+[firmware]
+# Device firmware lives under this path in the phone's firmware store,
+# never in this repository.
+directory = "qcom/sm7125"
