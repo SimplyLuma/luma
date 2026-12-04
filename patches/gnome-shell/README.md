@@ -1209,6 +1209,11 @@ at the right on a TV. A transfer shows in the lip as Glide's pill with a ring
 (the lip card and tab on a phone); done is a banner with Show. Quick Options now
 keeps toggles added after its surface is laid out (they were dropped by a
 refused insert) and makes them round controls (`OptionsSurface.adoptToggle`).
+The Experience picker is the exception: it goes through addItem for its detail
+page but is footer text, so the presentation marks it `_lumaFooterControl`
+before adding it, adoptToggle skips marked items, and `setModePicker` returns a
+slot adopted earlier (round look undone, slot dropped from the grid). Tested by
+`tests/gnome-shell/presentation/options-mode-picker.js`.
 Nothing shows until the service is on the bus. tests/gnome-shell/nearby-surfacing
 runs every surface in a headless Shell against a stand-in for the service.
 

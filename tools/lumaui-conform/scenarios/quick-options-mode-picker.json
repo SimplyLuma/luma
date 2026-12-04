@@ -1,0 +1,105 @@
+{
+ "app": "quick-options-mode-picker",
+ "title": "Quick Options \u203a Experience picker (Shell footer)",
+ "about": "The Experience picker at the bottom left of Quick Options (Desktop \u25be on a desktop, Mobile \u25be in the phone's drawer) against the Design Center desktop and phone simulators, in pixel mode. The caller supplies <variant>/<state>.png (dark/picker.png, light/picker-light.png, dark-phone/picker-phone.png, light-phone/picker-phone-light.png): the spec button's size cut from the headless Shell with the picker's glyph centred where the reference's is (desktop: the surface moved so the glyph sits on the reference's spot, x 829 y 657, over the same wallpaper). The picker is transparent text with a mode glyph and a chevron, never a round toggle in the grid.",
+ "spec": {
+  "root": "design-center",
+  "url": "mockups/luma-next-73.html?desktop=1",
+  "window": "[data-q2page=exp]",
+  "viewport": {
+   "width": 1280,
+   "height": 800
+  },
+  "ready": "#lshell, #lphone",
+  "init_script": "const query = Document.prototype.querySelector, queries = Document.prototype.querySelectorAll, hosts = ['#lshell', '#lphone'];\nconst roots = d => hosts.map(h => query.call(d, h)?.shadowRoot).filter(Boolean);\nDocument.prototype.querySelector=function(s){const own=query.call(this,s);if(own)return own;for(const r of roots(this)){const e=r.querySelector(s);if(e)return e;}return null;};\nDocument.prototype.querySelectorAll=function(s){const own=queries.call(this,s);if(own.length)return own;for(const r of roots(this)){const e=r.querySelectorAll(s);if(e.length)return e;}return own;};\nconst timeout=window.setTimeout;window.setTimeout=(fn,delay,...args)=>[2600,44000,45000,110000,190000].includes(delay)?0:timeout(fn,delay,...args);",
+  "before": [
+   {
+    "eval": "document.querySelector('#lshell')?.shadowRoot?.querySelector('[data-act=qs]')?.click();",
+    "wait": 900
+   }
+  ],
+  "phone_url": "mockups/luma-next-73.html?phone=1",
+  "phone_viewport": {
+   "width": 400,
+   "height": 860
+  },
+  "phone_before": [
+   {
+    "eval": "lumaPhone.now()",
+    "wait": 900
+   }
+  ]
+ },
+ "states": [
+  {
+   "name": "picker",
+   "about": "Desktop \u25be, dark",
+   "themes": [
+    "dark"
+   ],
+   "spec": []
+  },
+  {
+   "name": "picker-light",
+   "about": "Desktop \u25be, light",
+   "themes": [
+    "light"
+   ],
+   "spec": [
+    {
+     "eval": "lumaShell.theme('light')",
+     "wait": 400
+    }
+   ]
+  },
+  {
+   "name": "picker-phone",
+   "about": "Mobile \u25be, dark, in the phone's Now drawer",
+   "phone_only": true,
+   "themes": [
+    "dark"
+   ],
+   "window": "[data-npage=exp]",
+   "spec": []
+  },
+  {
+   "name": "picker-phone-light",
+   "about": "Mobile \u25be, light, in the phone's Now drawer",
+   "phone_only": true,
+   "themes": [
+    "light"
+   ],
+   "window": "[data-npage=exp]",
+   "spec": [
+    {
+     "eval": "lumaDesk.mode('light');lumaPhone.now()",
+     "wait": 600
+    }
+   ]
+  }
+ ],
+ "phone_states": [
+  "picker-phone",
+  "picker-phone-light"
+ ],
+ "groups": [
+  {
+   "name": "glyphs",
+   "spec": "[data-q2page=exp] .g, [data-npage=exp] .g"
+  },
+  {
+   "name": "label",
+   "spec": "[data-q2page=exp] span, [data-npage=exp] span"
+  },
+  {
+   "name": "surface",
+   "spec": "[data-q2page=exp], [data-npage=exp]"
+  }
+ ],
+ "pairs": [],
+ "text_aliases": {},
+ "pixel": {
+  "fills": "glyphs",
+  "glyphs_as_text": true
+ }
+}

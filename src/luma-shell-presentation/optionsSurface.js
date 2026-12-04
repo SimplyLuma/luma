@@ -33,6 +33,21 @@ function roundControl(item) {
     if (item._menuButton) item._menuButton.hide();
 }
 
+// The inverse of roundControl: the native QuickToggle row of icon and title.
+function rowControl(item) {
+    item.remove_style_class_name('lumaui-round-toggle');
+    const button = item._contents ?? item;
+    if (!button._box || !button._icon) return;
+    button._box.orientation = Clutter.Orientation.HORIZONTAL;
+    button._box.x_align = Clutter.ActorAlign.FILL;
+    button._icon.x_align = Clutter.ActorAlign.FILL;
+    button._title.x_align = Clutter.ActorAlign.START;
+    button._title.get_parent().x_align = Clutter.ActorAlign.START;
+    button._title.get_parent().x_expand = true;
+    button._title.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+    button._title.clutter_text.line_wrap = false;
+}
+
 export class OptionsSurface {
     constructor(menu, indicators) {
         this.menu = menu;
@@ -194,8 +209,9 @@ export class OptionsSurface {
 
     // A toggle from outside the core set (Nearby, Hop's Devices): a round
     // control in a slot of its own, packed with the rest from the left.
+    // Footer controls (the Experience picker) are never adopted.
     adoptToggle(item) {
-        if (!item || item._lumaSurfaceSlot) return;
+        if (!item || item._lumaSurfaceSlot || item._lumaFooterControl || item === this._modePicker) return;
         item.get_parent()?.remove_child(item);
         const slot = new St.Bin({x_expand: true});
         item._lumaSurfaceSlot = slot;
@@ -228,8 +244,26 @@ export class OptionsSurface {
         // slot survives removal; no wrapper destroys the child recursively.
     }
 
+    // Return an adopted item's grid slot: the slot is dropped from the grid
+    // and the item loses its round-control look.
+    _releaseSlot(item) {
+        const slot = item._lumaSurfaceSlot;
+        if (!slot) return;
+        delete item._lumaSurfaceSlot;
+        this._utilitySlots = this._utilitySlots.filter(other => other !== slot);
+        slot.disconnectObject(this.menu.box);
+        slot._visibleSource?.disconnectObject(slot);
+        slot._visibleSource = null;
+        if (item.get_parent() === slot) slot.remove_child(item);
+        slot.destroy();
+        rowControl(item);
+        this._packUtilities();
+    }
+
     setModePicker(item) {
         this._modePicker = item;
+        item._lumaFooterControl = true;
+        this._releaseSlot(item);
         item.get_parent()?.remove_child(item);
         this._footer.child.insert_child_at_index(item, 0);
         item.x_expand = false;

@@ -343,8 +343,11 @@ export class Presentation {
             this._syncVisibility();
             this._queueVisibilitySync();
         });
-        this._connect(Main.screenShield, 'locked-changed', () => this._queueVisibilitySync());
-        this._connect(Main.screenShield, 'active-changed', () => this._queueVisibilitySync());
+        // A session that cannot lock (no display manager) has no shield.
+        if (Main.screenShield) {
+            this._connect(Main.screenShield, 'locked-changed', () => this._queueVisibilitySync());
+            this._connect(Main.screenShield, 'active-changed', () => this._queueVisibilitySync());
+        }
         if (Main.keyboard)
             this._connect(Main.keyboard, 'visibility-changed', () => this._syncGestureVisibility());
         this._connect(Main.overview, 'showing', () => {
@@ -586,6 +589,9 @@ export class Presentation {
         const install = () => {
             if (!menu._mainPage || this._optionsInstalled) return;
             // Register through the same native detail-page path as Wi-Fi/Bluetooth.
+            // The picker is footer text: addItem must not adopt it as a round
+            // control of the surface's grid.
+            this._options._lumaFooterControl = true;
             menu.addItem(this._options, 2);
             if (menu._surfaceLayout) {
                 menu._surfaceLayout.setModePicker(this._options);
