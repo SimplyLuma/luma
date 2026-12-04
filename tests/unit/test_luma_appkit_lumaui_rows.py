@@ -585,6 +585,47 @@ class Parts(unittest.TestCase):
         with self.assertRaises(ValueError):
             RichMenuItem("x", rename=True)
 
+    def test_menu_with_a_heading_and_rich_rows_opens(self):
+        # Depot's release-channel menu: a heading, then radio rows only (no plain row before them).
+        from luma_appkit.action_bubble import FloatingMenu, MenuItem
+        from luma_appkit.rows_menu import CheckMenuItem, RadioMenuItem, RichMenuItem
+        from luma_appkit.structure_layers import LayerHost
+        anchor = Gtk.Button(label="Stable")
+        host = LayerHost(anchor, name="window")
+        self._show(host)
+        picked = []
+        for rows in (
+            ["Get Luma updates from",
+             RichMenuItem("Stable", subtitle="Tested", radio="channel", checked=True,
+                          on_activate=lambda: picked.append("stable")),
+             RichMenuItem("Beta", subtitle="Sooner", radio="channel", on_activate=lambda: picked.append("beta"))],
+            [RadioMenuItem("All apps", group="category", checked=True), None, "Also works on",
+             CheckMenuItem("Phone", checked=True)],
+            ["Heading", MenuItem("Plain"), RichMenuItem("Rich", subtitle="after a plain row"),
+             MenuItem("Plain again")],
+        ):
+            menu = FloatingMenu(rows).popup(anchor)
+            self._spin()
+            self.assertTrue(menu.is_open)
+            items = [r for r in rows if isinstance(r, MenuItem)]
+            self.assertEqual(len(menu.buttons), len(items))
+            for button, row in zip(menu.buttons, items):
+                # each row's hover belongs to its own widget, never a neighbour's
+                motions = [c for c in _controllers(button) if isinstance(c, Gtk.EventControllerMotion)]
+                self.assertEqual(len(motions), 1, row.label)
+                motions[0].emit("enter", 1.0, 1.0)
+                self.assertIs(menu._hovered[0], button)
+                self.assertIs(menu._hovered[1], row)
+            menu.close()
+            self._spin()
+        menu = FloatingMenu([
+            "Get Luma updates from",
+            RichMenuItem("Beta", radio="channel", on_activate=lambda: picked.append("beta"))]).popup(anchor)
+        self._spin()
+        menu.buttons[0].emit("clicked")
+        self._spin()
+        self.assertEqual(picked, ["beta"])
+
     def test_rich_rows_present_in_the_drawer(self):
         from luma_appkit.rows_menu import RichMenuItem
         from luma_appkit.structure_drawer import MenuDrawer
@@ -632,3 +673,8 @@ if HAVE_GTK:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _controllers(widget: Gtk.Widget):
+    model = widget.observe_controllers()
+    return [model.get_item(i) for i in range(model.get_n_items())]
