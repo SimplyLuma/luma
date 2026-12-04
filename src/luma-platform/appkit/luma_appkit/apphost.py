@@ -510,6 +510,49 @@ def _prepare_display():
 
 
 
+def _wait_for_launch(connection):
+    """The spare's wait for its launch request, inside a GLib main loop.
+
+    A blocking recv here left the spare's Wayland connection undispatched for
+    hours; the compositor then dropped it and the first app to inherit the spare
+    died with EPROTO. Waiting in the main loop keeps GDK reading display events.
+    A ping from the host is answered after a display round trip, so a spare
+    whose connection is gone is retired instead of handed a launch.
+    """
+    from gi.repository import GLib
+    loop = GLib.MainLoop()
+    got = [(None, [])]
+
+    def readable(_fd, condition):
+        if not condition & GLib.IOCondition.IN:
+            loop.quit()
+            return GLib.SOURCE_REMOVE
+        message, fds = _receive(connection, 4)
+        if isinstance(message, dict) and message.get('ping') and not fds:
+            _send(connection, {'alive': _display_alive()})
+            return GLib.SOURCE_CONTINUE
+        got[0] = (message, fds)
+        loop.quit()
+        return GLib.SOURCE_REMOVE
+
+    GLib.unix_fd_add_full(GLib.PRIORITY_DEFAULT, connection.fileno(),
+                          GLib.IOCondition.IN | GLib.IOCondition.HUP | GLib.IOCondition.ERR, readable)
+    loop.run()
+    return got[0]
+
+
+def _display_alive():
+    try:
+        from gi.repository import Gdk
+    except (ImportError, ValueError):
+        return False
+    display = Gdk.Display.get_default()
+    if display is None or display.is_closed():
+        return False
+    display.sync()  # a round trip; GDK ends the process if the compositor dropped the connection
+    return not display.is_closed()
+
+
 def _runtime_security(pid):
     with open(f"/proc/{pid}/status", encoding="ascii") as stream:
         status = dict(line.split(":", 1) for line in stream if ":" in line)
@@ -619,7 +662,7 @@ class _LaunchHost:
             try:
                 _prepare_display()
                 _send(child, {'ready': True})
-                request, fds = _receive(child, 4)
+                request, fds = _wait_for_launch(child)
                 child.close()
                 if request and len(fds) == 4:
                     _become(request, fds, [])
@@ -660,6 +703,11 @@ class _LaunchHost:
                 changed = sorted(k for k in self.environment.keys() | display_environment.keys()
                                  if self.environment.get(k) != display_environment.get(k))
                 self.log('fresh display required: ' + ', '.join(changed))
+            if spare and not self._spare_alive(spare):
+                # Its display connection is gone: this launch gets a fresh process instead.
+                self.log('display spare lost its display; launching fresh')
+                self._retire_spare()
+                spare = None
             gate = None
             if spare:
                 pid, pidfd = spare['pid'], spare['pidfd']
@@ -717,6 +765,38 @@ class _LaunchHost:
             for fd in fds:
                 os.close(fd)
 
+    @staticmethod
+    def _spare_alive(spare) -> bool:
+        connection = spare['socket']
+        try:
+            connection.settimeout(1.0)
+            _send(connection, {'ping': True})
+            answer, extra = _receive(connection)
+            for fd in extra:
+                os.close(fd)
+            return isinstance(answer, dict) and answer.get('alive') is True
+        except (OSError, ValueError):
+            return False
+        finally:
+            try:
+                connection.settimeout(None)
+            except OSError:
+                pass
+
+    def _retire_spare(self):
+        spare, self.spare = self.spare, None
+        try:
+            signal.pidfd_send_signal(spare['pidfd'], signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        for item in (spare['socket'], spare['pidfd']):
+            try:
+                self.selector.unregister(item)
+            except (KeyError, ValueError):
+                pass
+            os.close(item) if isinstance(item, int) else item.close()
+        os.waitpid(spare['pid'], 0)
+
     def run(self):
         import time
         self.refill()
@@ -742,9 +822,15 @@ class _LaunchHost:
                             pass
                         os.close(item) if isinstance(item, int) else item.close()
                     os.waitpid(pid, 0)
-                    self.spare = None
-                    # No crash/retry loop on unsupported display backends.
-                    self.prewarm = False
+                    was_ready, self.spare = self.spare['ready'], None
+                    if was_ready:
+                        # A working spare that ended while idle (its display went away): prepare
+                        # another later rather than giving up on spares for the session.
+                        self.log('display spare ended while idle')
+                        self.refill_at = time.monotonic() + 30.0
+                    else:
+                        # No crash/retry loop on unsupported display backends.
+                        self.prewarm = False
                 elif pid in self.children:
                     connection, pidfd = self.children[pid]
                     if kind == 'launcher':
