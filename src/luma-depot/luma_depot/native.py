@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 """Real Depot data; discovery metadata never authorizes an installation."""
+import functools
 import hashlib
 from pathlib import Path
 import shutil
@@ -489,6 +490,42 @@ class NativeCatalogue:
         run_async(work, callback, cancellable)
 
 
+@functools.lru_cache(maxsize=8)
+def _appstream_versions(path: str, _mtime_ns: int) -> dict:
+    """Each bundle ref in a remote's AppStream document -> its newest release's version."""
+    import gzip
+    import xml.etree.ElementTree as ET
+    opener = gzip.open if path.endswith('.gz') else open
+    found = {}
+    with opener(path, 'rb') as stream:
+        for _event, node in ET.iterparse(stream):
+            if node.tag != 'component':
+                continue
+            bundle = next((b.text for b in node.iter('bundle') if b.get('type', 'flatpak') == 'flatpak' and b.text),
+                          '')
+            releases = [r for r in node.iterfind('releases/release') if r.get('version')]
+            if bundle and releases:
+                newest = max(releases, key=lambda r: int(r.get('timestamp') or 0)) \
+                    if all(r.get('timestamp', '').isdigit() for r in releases) else releases[0]
+                found[bundle.strip()] = newest.get('version').strip()
+            node.clear()
+    return found
+
+
+def remote_version(installation, ref) -> str:
+    """The version ``ref``'s remote publishes for the same ref (its branch included), or ''."""
+    from luma_installer import depot_icons
+    try:
+        remote = installation.get_remote_by_name(ref.get_origin(), None)
+        document = depot_icons.appstream_document(remote.get_appstream_dir(ref.get_arch()).get_path())
+        if document is None:
+            return ''
+        versions = _appstream_versions(str(document), document.stat().st_mtime_ns)
+    except Exception:  # noqa: BLE001 - no remote, no document, an unreadable one: no version named
+        return ''
+    return versions.get(ref.format_ref(), '')
+
+
 class NativeInstallation:
     def __init__(self):
         self._updates = {}
@@ -632,11 +669,7 @@ class NativeInstallation:
 
     def _check_updates(self, cancellable=None):
         from luma_installer.depot_flatpak import pending_updates, metadata_text
-        from luma_installer.depot_catalog import CatalogError, local_catalog
-        try:
-            entries = {entry.source_id: entry for entry in local_catalog().applications}
-        except CatalogError:
-            entries = {}
+        from luma_installer.depot_app_history import newer
         found = {}
         for installation, ref in pending_updates(_installations(), cancellable):
             name = ref.get_name()
@@ -659,13 +692,18 @@ class NativeInstallation:
                 # Unknown permissions are not permission-free. Never enqueue
                 # an update whose sandbox could not be compared.
                 continue
-            entry = entries.get(name)
-            version = entry.release.version if entry and entry.release else ''
+            # The version the remote publishes for this exact ref (its AppStream, as `flatpak
+            # remote-ls` reads it), never the catalogue's release, which lags the remote.
+            installed_version = ref.get_appdata_version() or ''
+            version = remote_version(installation, ref)
+            if newer(installed_version, version):
+                continue  # an older version is never offered as an update
             widened = [row.title for row in changes if row.change in ('added', 'widened')]
-            summary = (f'Version {version}' if version else 'A newer version is available')
+            summary = ('A new build of this version' if version and version == installed_version
+                       else f'Version {version}' if version else 'A newer build is available')
             if widened:
                 summary += ' · Asks for more: ' + ', '.join(widened)
-            found[name] = {'version': version or (remote.get_commit() or '')[:12] or 'new',
+            found[name] = {'version': version,
                            'commit': remote.get_commit() or '',
                            'bytes': remote.get_download_size(), 'summary': summary,
                            'changes': changes, 'installed_commit': ref.get_commit() or ''}

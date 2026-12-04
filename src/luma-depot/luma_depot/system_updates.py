@@ -127,11 +127,14 @@ class SystemUpdates:
 
     # ── Asking ───────────────────────────────────────────────────────────
 
-    def call(self, method: str, *arguments, then=None) -> None:
-        """Ask the agent to act. Every method is polkit-checked on its side."""
+    def call(self, method: str, *arguments, then=None, failed=None) -> None:
+        """Ask the agent to act. Every method is polkit-checked on its side. `then()` runs once it
+        did; `failed(words)` once it did not, with the sentence `error` holds."""
         if self.proxy is None:
             self.error = "The update service is not available."
             self.on_change()
+            if failed is not None:
+                failed(self.error)
             return
         self.busy = method
         # The channel a channel change is about, for "Turning on Nightly…"; never a token.
@@ -181,10 +184,13 @@ class SystemUpdates:
                         "ClearIgnoredVersion": "Luma could not stop ignoring that version.",
                         "SetChannel": "Luma could not change the update channel.",
                         "SetChannelNow": "Luma could not switch to that channel.",
+                        "AdoptChannel": "Luma could not start following that channel.",
                     }.get(method, "The update service did not do that.")
             self._read()
             if ok and then is not None:
                 then()
+            elif not ok and failed is not None:
+                failed(self.error)
         # "When done" methods can wait up to 20 minutes behind a running check.
         self.proxy.call(method, parameters, Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION,
                         25 * 60 * 1000, None, finished)

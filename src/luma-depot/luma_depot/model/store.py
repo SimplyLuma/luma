@@ -37,6 +37,9 @@ class Store:
 
     #: Items with an install, removal or update running (the key reads Installing…).
     busy: set = set()
+    #: How far each running update is (0–1), and who wants to hear as it moves: (app id, fraction).
+    progress: dict = {}
+    on_progress: Callable[[str, float], None] | None = None
 
     def held(self, app_id: str) -> bool:
         """Whether an update waits for the person to approve what it asks for more."""
@@ -63,6 +66,15 @@ class Store:
         raise NotImplementedError
 
     def set_channel(self, channel: str, done: Done) -> None:
+        raise NotImplementedError
+
+    def adoption(self) -> tuple[bool, str]:
+        """While `channel` is "" (this computer follows no release channel): whether it can start
+        following one, and the plain words for where it stands."""
+        return False, ""
+
+    def adopt_channel(self, channel: str, done: Done) -> None:
+        """Start following `channel` on a computer that follows none."""
         raise NotImplementedError
 
     def go_back(self, done: Done) -> None:

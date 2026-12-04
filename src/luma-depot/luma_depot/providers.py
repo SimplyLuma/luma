@@ -273,7 +273,8 @@ class InstalledApp:
 
     @property
     def has_update(self) -> bool:
-        return bool(self.update_version)
+        # A newer build whose version the remote does not name is still an update.
+        return bool(self.update_version or self.update_commit)
 
 
 @dataclass(frozen=True)

@@ -1006,7 +1006,7 @@ class DepotTV:
         busy = item.id in (getattr(self.store, "busy", ()) or ())
         held = self.store.held(item.id)
         value = "Updating…" if busy else ("Review" if held else "Update")
-        row = _Row(item.name, " → ".join(x for x in (pending.from_version, pending.to_version) if x)
+        row = _Row(item.name, pending.change
                    + (f" · {pending.size}" if pending.size else ""), value, lead=_lead(self.world, item))
         key = f"update:{item.id}"
         action = (lambda: None) if busy else (lambda: self.open_item("app", item.id, key)) if held else (
