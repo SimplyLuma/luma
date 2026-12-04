@@ -93,9 +93,23 @@ StWidget.luma-notification-lip.luma-mobile-notifications .luma-lip-surface {
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .luma-quick-actions { spacing: 4px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .luma-quick-action { width: 44px; height: 44px; min-width: 44px; min-height: 44px; padding: 0; color: rgba(238,240,244,.8); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .luma-quick-action StIcon { icon-size: 22px; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .lumaui-footer-mode { min-height: 44px; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .lumaui-footer-mode .quick-toggle-title { font-size: 14px; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .lumaui-footer-mode .quick-toggle { min-height: 44px; }
+/* Touch: the kit's .nexp: 12px inset, 19px glyph, 14.5px/600 label, 15px chevron, 14px trailing. */
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .lumaui-footer-mode.lumaui-mode-picker { min-height: 44px; height: 44px; padding: 0 14px 0 12px; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .lumaui-footer-mode .quick-toggle-title { font-size: 14.5px; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .lumaui-footer-mode .quick-toggle { min-height: 44px; height: 44px; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .lumaui-footer-mode .quick-toggle-icon { width: 19px; height: 19px; icon-size: 19px; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .lumaui-footer-mode .quick-toggle-menu-button { width: 15px; min-width: 15px; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .lumaui-footer-mode .luma-quick-disclosure-disc,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .lumaui-footer-mode .luma-quick-disclosure-icon { width: 15px; height: 15px; icon-size: 15px; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .lumaui-footer-mode .quick-toggle-icon,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .lumaui-footer-mode .quick-toggle-title,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .lumaui-footer-mode .quick-toggle-menu-button { color: rgba(236, 238, 242, .72); }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options.luma-surface-light .lumaui-footer-mode .quick-toggle-icon,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options.luma-surface-light .lumaui-footer-mode .quick-toggle-title,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options.luma-surface-light .lumaui-footer-mode .quick-toggle-menu-button,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options.luma-surface-glass .lumaui-footer-mode .quick-toggle-icon,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options.luma-surface-glass .lumaui-footer-mode .quick-toggle-title,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options.luma-surface-glass .lumaui-footer-mode .quick-toggle-menu-button { color: rgba(22, 25, 29, .72); }
 
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .luma-options-system { min-height: 44px; height: auto; padding: 4px 0 0; margin: 0; }
 

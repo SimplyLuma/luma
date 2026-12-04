@@ -207,7 +207,6 @@
 /* Existing controls and hit targets, rearranged within the native footer. */
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode.lumaui-mode-picker { min-width: 0; padding: 0 2px; margin: 0; background-color: transparent; border: 0; box-shadow: none; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle { padding: 0; background-color: transparent; border: 0; box-shadow: none; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle-title { font-size: 12px; font-weight: 550; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle-subtitle { color: transparent; font-size: 0; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle-menu-button { width: 20px; padding: 0; background-color: transparent; border: 0; box-shadow: none; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-quick-footer { spacing: 8px; }
@@ -228,7 +227,17 @@
 
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode { width: auto; min-width: 0; max-width: none; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle { width: auto; min-width: 0; max-width: none; }
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode > StBoxLayout { spacing: 2px; }
+/* The footer picker is the kit's .q2x: 8px glyph inset, a 17px glyph, 8px to a
+   13px/600 label, 8px to a 14px chevron, 10px trailing; 36px tall. */
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode > StBoxLayout { spacing: 4px; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode.lumaui-mode-picker { padding: 0 10px 0 8px; min-height: 36px; height: 36px; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle { min-height: 36px; height: 36px; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle > StBoxLayout { spacing: 8px; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle-icon { width: 17px; height: 17px; icon-size: 17px; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle-title { font-size: 13px; font-weight: 600; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle-menu-button { width: 14px; min-width: 14px; margin: 0; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .luma-quick-disclosure-disc,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .luma-quick-disclosure-icon { width: 14px; height: 14px; icon-size: 14px; }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .luma-options-radio { border: 1px solid rgba(255,255,255,.06); }
 
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode.luma-options-radio { border: 0; }
@@ -266,13 +275,13 @@
 /* The experience control shares the surrounding secondary text color. */
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle-icon,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle-title,
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle-menu-button { color: rgba(230, 233, 240, .62); }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-footer-mode .quick-toggle-menu-button { color: rgba(231, 233, 232, .62); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-footer-mode .quick-toggle-icon,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-footer-mode .quick-toggle-title,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-footer-mode .quick-toggle-menu-button,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-footer-mode .quick-toggle-icon,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-footer-mode .quick-toggle-title,
-.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-footer-mode .quick-toggle-menu-button { color: rgba(32, 38, 49, .62); }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-footer-mode .quick-toggle-menu-button { color: rgba(22, 25, 29, .76); }
 
 /* Search uses the dock's single material owner, never a stack of gray panes. */
 .luma-search-dialog .luma-search-field.luma-search-material,
