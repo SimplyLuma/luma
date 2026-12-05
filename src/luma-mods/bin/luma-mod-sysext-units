@@ -1,0 +1,19 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+#
+# Units a merged system extension carries (and enables through its own vendor
+# .wants directories) are invisible to the boot transaction, which PID 1
+# computed before systemd-sysext.service merged /usr. Reload, then start each
+# target again that is active or already has a start job queued: systemd adds
+# the newly visible wants to that target's transaction. Inert without merged
+# extensions (the unit's conditions) and safe to run again after a live merge.
+set -euo pipefail
+systemctl daemon-reload
+targets=()
+for target in sockets.target timers.target paths.target basic.target multi-user.target graphical.target; do
+  if [ "$(systemctl show -P ActiveState "$target")" = active ] ||
+     systemctl list-jobs --no-legend 2>/dev/null | awk -v t="$target" '$2 == t && $3 == "start" { found = 1 } END { exit !found }'; then
+    targets+=("$target")
+  fi
+done
+[ "${#targets[@]}" -eq 0 ] || systemctl start --no-block "${targets[@]}"

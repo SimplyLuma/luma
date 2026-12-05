@@ -50,16 +50,13 @@ chmod 0644 /usr/lib/luma-release
 # Built-in Mod layers (build-mod-layers.py) match exactly this OS: same ID
 # and VERSION_ID, and they are built in this compose, so they carry this
 # build's IMAGE_VERSION for the record.
-for layer in /usr/lib/luma/mods/available/sysext/* /usr/lib/luma/mods/available/confext/*; do
+for layer in /usr/lib/luma/mods/available/sysext/*; do
   [ -d "$layer" ] || continue
   mod=$(basename "$layer")
-  case "$layer" in
-    */sysext/*) release="$layer/usr/lib/extension-release.d/extension-release.$mod"; scope=SYSEXT_SCOPE ;;
-    *) release="$layer/etc/extension-release.d/extension-release.$mod"; scope=CONFEXT_SCOPE ;;
-  esac
+  release="$layer/usr/lib/extension-release.d/extension-release.$mod"
   install -d -m 0755 "$(dirname "$release")"
-  printf 'ID=%s\nVERSION_ID=%s\n%s=system\nIMAGE_ID=%s\nIMAGE_VERSION=%s\n' \
-    "$ID" "$VERSION_ID" "$scope" "${IMAGE_ID:-}" "${IMAGE_VERSION:-}" >"$release"
+  printf 'ID=%s\nVERSION_ID=%s\nSYSEXT_SCOPE=system\nIMAGE_ID=%s\nIMAGE_VERSION=%s\n' \
+    "$ID" "$VERSION_ID" "${IMAGE_ID:-}" "${IMAGE_VERSION:-}" >"$release"
   chmod 0644 "$release"
 done
 if [ -d /usr/share/luma/mods/builtin ]; then

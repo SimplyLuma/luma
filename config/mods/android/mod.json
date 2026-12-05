@@ -21,6 +21,13 @@
   "moved_paths": [
     "/etc/systemd/system/waydroid-container.service.d/10-luma-ordering.conf"
   ],
+  "etc_files": {
+    "/etc/luma/android.conf": "Documents the runtime settings; every value equals luma-android's built-in default, so a missing file changes nothing. A person's own /etc/luma/android.conf still overrides.",
+    "/etc/lxc/default.conf": "Read only by lxc-create; Waydroid starts its container with its own config under /var/lib/waydroid/lxc.",
+    "/etc/sysconfig/lxc": "Environment for lxc.service and lxc-net.service, which Luma leaves disabled.",
+    "/etc/sysconfig/lxc-net": "Sourced optionally by lxc-net, which Luma leaves disabled.",
+    "/etc/xdg/menus/applications-merged/waydroid.menu": "Groups Waydroid's own launcher category in menu-based desktops; Luma's app grid does not read XDG menu merges."
+  },
   "data": [
     {
       "name": "images",
@@ -34,7 +41,10 @@
     }
   ],
   "base_carried": {
-    "selinux_modules": ["waydroid", "luma_android_runtime"],
-    "reason": "SELinux policy is one binary compiled from the module store and loaded by PID 1 before systemd-sysext and systemd-confext merge; a layer cannot add a module to it. Both modules only label and allow Android paths and are inert without the Mod's files."
+    "selinux_modules": [
+      "waydroid",
+      "luma_android_runtime"
+    ],
+    "reason": "SELinux policy is one binary compiled from the module store and loaded by PID 1 before systemd-sysext merges; a layer cannot add a module to it. Both modules only label and allow Android paths and are inert without the Mod's files."
   }
 }

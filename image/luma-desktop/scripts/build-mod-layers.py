@@ -11,14 +11,23 @@
 # Mod's files out of the base into its own layers:
 #
 #   /usr/lib/luma/mods/available/sysext/<name>   systemd-sysext (/usr)
-#   /usr/lib/luma/mods/available/confext/<name>  systemd-confext (/etc)
+#
+# There is no configuration extension: systemd-confext mounts /etc read-only
+# and noexec, its mutable mode sends every later /etc write to
+# /var/lib/extensions.mutable instead of the deployment's /etc (outside the
+# OSTree three-way merge), and an upper layer on the real /etc is refused
+# because / is composefs (proven on a 20261204.1 VM). A Mod's units and
+# drop-ins under /etc/systemd go to the sysext's vendor unit directories; any
+# other /etc file must be declared in mod.json "etc_files" with the reason it
+# is not needed in /etc, and is kept in the sysext as its factory default
+# (/usr/share/factory/etc/...). A Mod never writes /etc.
 #
 # drops the Mod's packages from the base rpm database (the manifest records
 # them), and writes the manifest /usr/share/luma/mods/builtin/<name>.json with
 # each layer's computed file list. The Mod's large data (data packages, which
 # the package step never installs) becomes a signed OSTree ref at export.
-# Enabling is a symlink in /etc/extensions and /etc/confexts; a default-on Mod
-# ships those links in the image's /etc.
+# Enabling is a symlink in /etc/extensions; a default-on Mod ships that link in
+# the image's /etc.
 
 import hashlib
 import json
@@ -88,8 +97,8 @@ def check_closure(spec, names):
 
 def layer_destination(spec, path):
     """Where a base path goes: a /usr path into the sysext, systemd units and
-    drop-ins under /etc into the sysext's vendor unit directories, other /etc
-    content into the confext."""
+    drop-ins under /etc into the sysext's vendor unit directories, declared
+    other /etc files into the sysext's factory defaults."""
     name = spec['name']
     if path.startswith('/usr/'):
         return 'sysext', f'{AVAILABLE}/sysext/{name}{path}'
@@ -98,7 +107,9 @@ def layer_destination(spec, path):
         if path.startswith(prefix):
             return 'sysext', f'{AVAILABLE}/sysext/{name}/usr/lib/systemd/{scope}/{path[len(prefix):]}'
     if path.startswith('/etc/'):
-        return 'confext', f'{AVAILABLE}/confext/{name}{path}'
+        if path not in spec.get('etc_files', {}):
+            fail(f'{name}: {path} is an /etc file the Mod does not declare in etc_files; a Mod never writes /etc')
+        return 'factory', f'{AVAILABLE}/sysext/{name}/usr/share/factory{path}'
     return None, None
 
 
@@ -113,11 +124,13 @@ def make_parents(base_path, destination):
             continue
         mode = 0o755
         relative = str(current)
-        for prefix in (f'{AVAILABLE}/sysext/', f'{AVAILABLE}/confext/'):
-            if relative.startswith(prefix):
-                tail = relative[len(prefix):].partition('/')[2]
-                if tail and at('/' + tail).is_dir():
-                    mode = stat.S_IMODE(at('/' + tail).lstat().st_mode)
+        prefix = f'{AVAILABLE}/sysext/'
+        if relative.startswith(prefix):
+            tail = relative[len(prefix):].partition('/')[2]
+            if tail.startswith('usr/share/factory/etc'):
+                tail = tail.removeprefix('usr/share/factory/')
+            if tail and at('/' + tail).is_dir():
+                mode = stat.S_IMODE(at('/' + tail).lstat().st_mode)
         at(current).mkdir(mode=mode)
         os.chmod(at(current), mode)
 
@@ -239,7 +252,7 @@ def build(spec, architecture, profile_name):
     check_closure(spec, names)
     owners = owners_map()
     inventory = rpm('-q', '--qf', TSV_FORMAT, *sorted(names)).splitlines()
-    moved, layers, shared, var_dirs, directories, removed_dirs = {}, {'sysext': set(), 'confext': set()}, [], [], set(), []
+    moved, layers, shared, var_dirs, directories, removed_dirs = {}, {'sysext': set(), 'factory': set()}, [], [], set(), []
     for package in sorted(names):
         for line in rpm('-q', '--qf', '[%{FILENAMES}\t%{FILEFLAGS}\n]', package).splitlines():
             path, flags = line.rsplit('\t', 1)
@@ -270,7 +283,9 @@ def build(spec, architecture, profile_name):
     unit_links(spec, moved, layers)
     remove_empty_dirs(spec, directories, owners, names, removed_dirs)
     sysext = f'{AVAILABLE}/sysext/{name}'
-    confext = f'{AVAILABLE}/confext/{name}'
+    undeclared = sorted(set(spec.get('etc_files', {})) - set(moved))
+    if undeclared:
+        fail(f'{name}: etc_files lists paths the Mod packages do not carry: {", ".join(undeclared)}')
     at(sysext).mkdir(parents=True, exist_ok=True)
     # /var: the Mod's packages create directories only; the Mod's own tmpfiles
     # recreate them while it is merged (the base's /var conversion never sees them).
@@ -283,10 +298,9 @@ def build(spec, architecture, profile_name):
                 at(path).rmdir()
             elif at(path).exists():
                 fail(f'{name}: {path} is not empty at build time')
-    for kind, top in (('sysext', sysext), ('confext', confext)):
-        extra = SRC / 'config/mods' / name / 'layer' / kind
-        if extra.is_dir():
-            shutil.copytree(extra, at(top), symlinks=True, dirs_exist_ok=True)
+    extra = SRC / 'config/mods' / name / 'layer/sysext'
+    if extra.is_dir():
+        shutil.copytree(extra, at(sysext), symlinks=True, dirs_exist_ok=True)
     data_records = []
     for data in spec.get('data', []):
         record = dict(data)
@@ -298,9 +312,6 @@ def build(spec, architecture, profile_name):
         link.parent.mkdir(parents=True, exist_ok=True)
         os.symlink(f'{data["checkout"]}/current', link)
         data_records.append(record)
-    has_confext = at(confext).is_dir() and any(at(confext).rglob('*'))
-    if not has_confext and at(confext).is_dir():
-        shutil.rmtree(at(confext))
     # Out of the base rpm database: the manifest is the record from here on.
     subprocess.run(['rpm', '-e', '--justdb', '--nodeps', '--noscripts', '--notriggers', *sorted(names)], check=True)
     units, dbus_names = [], []
@@ -321,6 +332,8 @@ def build(spec, architecture, profile_name):
             'sysext': {'path': sysext, 'enable': f'/etc/extensions/{name}', 'files': file_list(sysext)},
         },
         'units': sorted(units),
+        'etc_files': {path: {'factory': moved[path], 'reason': reason}
+                      for path, reason in sorted(spec.get('etc_files', {}).items())},
         'dbus_names': sorted(set(dbus_names)),
         'state_directories': sorted(path for path, _ in var_dirs) + [data['checkout'] for data in spec.get('data', [])],
         'shared_with_base': sorted(shared),
@@ -328,8 +341,6 @@ def build(spec, architecture, profile_name):
         'data': data_records,
         'base_carried': spec.get('base_carried', {}),
     }
-    if has_confext:
-        manifest['layers']['confext'] = {'path': confext, 'enable': f'/etc/confexts/{name}', 'files': file_list(confext)}
     out = at(f'{BUILTIN}/{name}.json')
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(manifest, indent=1, sort_keys=True) + '\n')
@@ -339,7 +350,7 @@ def build(spec, architecture, profile_name):
             link.parent.mkdir(parents=True, exist_ok=True)
             os.symlink(layer['path'], link)
     print(f'Mod {name}: {len(inventory)} packages, {len(layers["sysext"])} sysext and '
-          f'{len(layers["confext"])} confext paths moved, {len(shared)} shared paths kept, '
+          f'{len(layers["factory"])} declared /etc files kept as factory defaults, {len(shared)} shared paths kept, '
           f'{len(data_records)} data refs')
 
 

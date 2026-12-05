@@ -15,8 +15,8 @@ it's gone. Nothing may be scattered through the base that later needs cleaning.
 ## Decision
 
 1. **A Mod is a sealed bundle.** Its files arrive only as Mod-owned layers: a system extension
-   (sysext) for `/usr` and `/opt`, a configuration extension (confext) for `/etc`, and large
-   data as a signed OSTree ref. Nothing is copied or patched into the base. Runtime state lives
+   (sysext) for `/usr` and `/opt`, and large data as a signed OSTree ref. A Mod never writes
+   `/etc` (see "No configuration extension" below). Nothing is copied or patched into the base. Runtime state lives
    only in declared, Mod-owned directories (`/var/lib/<mod>`, per user
    `~/.local/share/<mod>`), created by the Mod's own tmpfiles or `StateDirectory=`.
 2. **Every effect is declared.** The manifest lists the Mod's files (computed from each layer at
@@ -54,8 +54,10 @@ matches the base it runs on:
 - `config/mods/<name>/mod.json` names the Mod's packages, its data packages and its
   base-carried pieces. The package step installs the Mod's packages in the base transaction;
   `image/luma-desktop/scripts/build-mod-layers.py` then moves every file they own into
-  `/usr/lib/luma/mods/available/{sysext,confext}/<name>/`, turns `/etc/systemd` enablement and
-  drop-ins into vendor units inside the sysext, records `/var` directories as the Mod's own
+  `/usr/lib/luma/mods/available/sysext/<name>/`, turns `/etc/systemd` enablement and
+  drop-ins into vendor units inside the sysext, keeps any other `/etc` file the Mod declares
+  (`etc_files`, each with the reason it is not needed in `/etc`) as a factory default under the
+  sysext's `/usr/share/factory/etc`, refuses an undeclared one, records `/var` directories as the Mod's own
   tmpfiles, refuses if any base package requires a Mod package, drops the Mod's packages from
   the base rpm database, and writes `/usr/share/luma/mods/builtin/<name>.json` with each layer's
   computed file list. The build inventory (`packages-installed.tsv`, SBOM) still lists the
@@ -64,8 +66,22 @@ matches the base it runs on:
   them and an OS rollback brings back the matching layers. `extension-release.<name>` carries
   the OS `ID` and `VERSION_ID` plus the build's `IMAGE_VERSION`. Signed dm-verity raw images
   need their own signing key; that is a separate decision for third-party Mods.
-- Enabled means a link `/etc/extensions/<name>` (and `/etc/confexts/<name>`). A default-on Mod
-  ships the links in the image's `/etc`. `/etc` is per deployment and 3-way merged, so the
+- **No configuration extension.** On Luma's OSTree `/etc` (a writable bind of the deployment's
+  `etc`, `/` on composefs) `systemd-confext` cannot work: its default merge mounts `/etc`
+  read-only and `noexec`; `--mutable=yes` sends every later `/etc` write of the whole system to
+  `/var/lib/extensions.mutable/etc`, outside the deployment's `/etc` and the OSTree 3-way merge,
+  and the writes vanish from `/etc` at unmerge; an upper layer on the real `/etc` is refused
+  ("parent directory of the upperdir is in a different filesystem"). Measured on a 20261204.1
+  VM (systemd 259). `systemd-confext.service` also never looks in `/etc/confexts`.
+- **Units inside a sysext.** The boot transaction is computed before `systemd-sysext.service`
+  merges `/usr`, so units a sysext enables through its own vendor `.wants` directories are not
+  started (measured: a test unit stayed inactive). `luma-mod-sysext-units.service` (luma-mods,
+  `sysinit.target`, after `systemd-sysext.service`, inert without extensions) reloads PID 1 and
+  starts again each target that is active or has a start job queued, which pulls in the new
+  wants (measured: the test unit started 1 s later in the same boot). The same command runs
+  after a live merge. User units need nothing: user managers start after the merge.
+- Enabled means a link `/etc/extensions/<name>`. A default-on Mod ships the link in the
+  image's `/etc`. `/etc` is per deployment and 3-way merged, so the
   person's choice survives updates and an OS rollback restores the matching state.
 - **Data** (a Mod's data package) is never installed in the image. Export builds one commit per
   data set from the package payload on `luma/mods/<major>/<arch>/<data>/<channel>`, signed with
@@ -83,16 +99,19 @@ matches the base it runs on:
 ## Android on Luma (the first proof)
 
 - Layers: `luma-android-runtime`, `waydroid`, `waydroid-selinux`, `lxc`, `lxc-libs`,
-  `lxc-templates`, `lxcfs`, `libgbinder`, `libglibutil`, `python3-gbinder`. The confext holds
-  `/etc/luma/android.conf`, `/etc/lxc`, `/etc/sysconfig/lxc*` and Waydroid's menu file.
+  `lxc-templates`, `lxcfs`, `libgbinder`, `libglibutil`, `python3-gbinder`. Their `/etc` files are
+  declared factory defaults, none needed in `/etc`: `/etc/luma/android.conf` repeats
+  luma-android's built-in defaults, `/etc/lxc/default.conf` is read only by `lxc-create`,
+  `/etc/sysconfig/lxc*` belong to the disabled `lxc`/`lxc-net` services, and Waydroid's menu
+  merge is not read by Luma's app grid.
 - Data: `luma-android-images` (system and vendor images) on
   `luma/mods/1/<arch>/android-images/<channel>`, checked out to
   `/var/lib/luma/mods/android/images/<commit>`. The sysext's `/usr/share/waydroid-extra/images`
   is a link to `.../images/current`, so Waydroid and the runtime keep their path and an OS
   rollback to a release with the images in `/usr` still works.
 - **Base-carried:** the SELinux modules `waydroid` and `luma_android_runtime`. The policy is one
-  binary compiled from the module store and loaded by PID 1 before `systemd-sysext` and
-  `systemd-confext` merge, so a layer cannot add a module. Both modules only describe Android
+  binary compiled from the module store and loaded by PID 1 before `systemd-sysext`
+  merges, so a layer cannot add a module. Both modules only describe Android
   paths and are inert without the Mod's files.
 - Default on for every install; an update from a release with Android in the base keeps
   Android apps and data with no action and no download.

@@ -1,0 +1,18 @@
+[Unit]
+Description=Start units carried by system extensions
+Documentation=file:///usr/share/doc/luma-mods/README.md
+DefaultDependencies=no
+After=systemd-sysext.service
+Before=sysinit.target systemd-tmpfiles-setup.service shutdown.target
+Conflicts=shutdown.target
+ConditionDirectoryNotEmpty=|/etc/extensions
+ConditionDirectoryNotEmpty=|/run/extensions
+ConditionDirectoryNotEmpty=|/var/lib/extensions
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/luma-mod-sysext-units
+
+[Install]
+WantedBy=sysinit.target

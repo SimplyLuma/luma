@@ -50,6 +50,7 @@ install -D -m 0755 bin/luma-mod-catalog-accept %{buildroot}%{_bindir}/luma-mod-c
 install -D -m 0755 bin/luma-mod-review %{buildroot}%{_bindir}/luma-mod-review
 install -D -m 0755 bin/luma-mod-recover %{buildroot}%{_bindir}/luma-mod-recover
 install -D -m 0755 bin/luma-mod-data %{buildroot}%{_bindir}/luma-mod-data
+install -D -m 0755 bin/luma-mod-sysext-units %{buildroot}%{_libexecdir}/luma-mod-sysext-units
 install -D -m 0755 bin/luma-mod-system-health %{buildroot}%{_bindir}/luma-mod-system-health
 install -D -m 0755 bin/luma-mod-transaction-service \
   %{buildroot}%{_libexecdir}/luma-mod-transaction-service
@@ -71,6 +72,10 @@ install -D -m 0644 data/org.projectluma.ModProfiles1.service \
 install -D -m 0644 data/luma-mod-transactions.service \
   %{buildroot}%{_unitdir}/luma-mod-transactions.service
 install -D -m 0644 data/luma-mod-data.service %{buildroot}%{_unitdir}/luma-mod-data.service
+install -D -m 0644 data/luma-mod-sysext-units.service %{buildroot}%{_unitdir}/luma-mod-sysext-units.service
+install -d %{buildroot}%{_unitdir}/sysinit.target.wants
+ln -s ../luma-mod-sysext-units.service \
+  %{buildroot}%{_unitdir}/sysinit.target.wants/luma-mod-sysext-units.service
 for unit in luma-mod-boot-observe.service luma-mod-boot-promote.service \
   luma-mod-boot-watchdog.service luma-mod-boot-watchdog.timer; do
   install -D -m 0644 data/$unit %{buildroot}%{_unitdir}/$unit
@@ -117,6 +122,7 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_bindir}/luma-mod-review
 %{_bindir}/luma-mod-recover
 %{_bindir}/luma-mod-data
+%{_libexecdir}/luma-mod-sysext-units
 %{_bindir}/luma-mod-system-health
 %{_libexecdir}/luma-mod-transaction-service
 %{python3_sitelib}/luma_mods/
@@ -134,6 +140,8 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_unitdir}/multi-user.target.wants/luma-mod-boot-observe.service
 %{_unitdir}/luma-mod-data.service
 %{_unitdir}/multi-user.target.wants/luma-mod-data.service
+%{_unitdir}/luma-mod-sysext-units.service
+%{_unitdir}/sysinit.target.wants/luma-mod-sysext-units.service
 %{_unitdir}/graphical.target.wants/luma-mod-boot-promote.service
 %{_unitdir}/timers.target.wants/luma-mod-boot-watchdog.timer
 %{_datadir}/dbus-1/system-services/org.projectluma.ModTransactions1.service
@@ -146,6 +154,8 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 - luma-mod-data: check out each enabled built-in Mod's data ref (from the
   local repository, rebuilt from an older OS deployment, or pulled from the
   OS remote) and switch to it only after every file matches the manifest.
+- luma-mod-sysext-units: start the units merged system extensions enable,
+  which the boot transaction computed before systemd-sysext merged /usr.
 
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.25
 - ModTransactions1 holds its caller by pidfd; a ProcessFD the bus names but
