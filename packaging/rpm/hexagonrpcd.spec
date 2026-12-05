@@ -3,6 +3,8 @@
 # FastRPC server for the ADSP root and sensor protection domains. The units
 # and the udev rule are the postmarketOS ones (MIT); the fastrpc user comes
 # from the sysusers file.
+%global debug_package %{nil}
+
 Name:           hexagonrpcd
 Version:        0
 Release:        0.1.20261122git3702396%{?dist}
@@ -34,6 +36,7 @@ subsystems.
 
 %install
 %meson_install
+rm -rf %{buildroot}/usr/lib64/systemd
 install -d %{buildroot}%{_unitdir}
 install -m 0644 %{SOURCE1} %{SOURCE2} %{SOURCE3} %{buildroot}%{_unitdir}/
 install -D -m 0644 %{SOURCE4} %{buildroot}%{_unitdir}/udev/rules.d/10-fastrpc.rules
@@ -41,6 +44,9 @@ install -D -m 0644 %{SOURCE5} %{buildroot}%{_sysconfdir}/sysusers.d/hexagonrpcd.
 
 %files
 /usr/bin/hexagonrpcd
+/usr/lib64/libhexagonrpc.so*
+/usr/libexec/hexagonrpc/
+%{_mandir}/man1/hexagonrpcd.1*
 %{_unitdir}/hexagonrpcd-adsp-rootpd.service
 %{_unitdir}/hexagonrpcd-adsp-sensorspd.service
 %{_unitdir}/hexagonrpcd-sdsp.service

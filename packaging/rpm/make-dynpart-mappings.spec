@@ -2,6 +2,8 @@
 # make-dynpart-mappings (flamingradian, the postmarketOS tool): maps the
 # dynamic partitions inside the Android super partition with dm-linear, so
 # msm-firmware-loader can mount the stock vendor partition.
+%global debug_package %{nil}
+
 Name:           make-dynpart-mappings
 Version:        10.2.4
 Release:        0.1.git%{?dist}

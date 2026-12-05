@@ -2,6 +2,8 @@
 # pd-mapper from linux-msm, built for the reatoll device repository: the
 # Qualcomm protection domain mapper service remoteproc needs. The unit is
 # the postmarketOS one (MIT).
+%global debug_package %{nil}
+
 Name:           pd-mapper
 Version:        0
 Release:        0.1.20261126git34ae957%{?dist}
@@ -13,6 +15,7 @@ Source1:        pd-mapper.service
 BuildRequires:  gcc
 BuildRequires:  make
 BuildRequires:  pkgconfig(qrtr)
+BuildRequires:  pkgconfig(liblzma)
 BuildRequires:  systemd-rpm-macros
 
 %description
@@ -24,7 +27,7 @@ routed.
 %setup -q -n pd-mapper
 
 %build
-%make_build CFLAGS="%{build_cflags}" LDFLAGS="%{build_ldflags}"
+%make_build CFLAGS="%{build_cflags}" LDFLAGS="%{build_ldflags} -lqrtr -llzma"
 
 %install
 install -D -m 0755 pd-mapper %{buildroot}/usr/bin/pd-mapper
