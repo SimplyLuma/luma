@@ -739,7 +739,11 @@ def toolkit_jobs(src):
     _, moved = pr.toolkit_differences(src, pin['source'], pin.get('assigned', {}), True)
     if moved:
         step = f'Build the toolkit cohort (provider pins moved: {", ".join(moved)})'
-        run = 'bash scripts/os/build-desktop-toolkit.sh'
+        # The build scripts leave their rpmbuild trees (work.*) under build/packages; the upload
+        # globs would keep their RPMs, which no SHA256SUMS covers, and admission refuses those.
+        run = '\n'.join([
+            'bash scripts/os/build-desktop-toolkit.sh',
+            'find build/packages -mindepth 1 -maxdepth 3 -type d -name "work.*" -prune -exec rm -rf {} +'])
     else:
         step = 'Reuse the pinned GitHub providers, build the platform'
         run = '\n'.join([
