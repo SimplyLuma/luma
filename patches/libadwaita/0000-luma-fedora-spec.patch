@@ -1,6 +1,6 @@
 --- a/libadwaita.spec
 +++ b/libadwaita.spec
-@@ -16,13 +16,60 @@
+@@ -16,13 +16,61 @@
  
  Name:           libadwaita
  Version:        1.9.3
@@ -57,6 +57,7 @@
 +Patch1042:      0044-luma-lumaui-window-frame.patch
 +Patch1043:      0045-luma-lumaui-title-row.patch
 +Patch1044:      0046-luma-lumaui-window-identity.patch
++Patch1045:      0047-luma-lumaui-buttons.patch
 +Source9000:     generic-client.py
 +BuildRequires:  python3-gobject xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon libXtst
  

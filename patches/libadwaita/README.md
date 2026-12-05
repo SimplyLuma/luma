@@ -267,3 +267,12 @@ X11 frames of `mutter-x11-frames`, which loads libadwaita) turned light. 0046:
 identity resolution through desktop entries only (no entry, no identity) and
 the identity metrics (22px tile, 13.5px/600 name, 14px chevron, no plate).
 LumaUI's own `window.luma-app-window` / `.luma-titlebar` rules are untouched.
+
+`0047-luma-lumaui-buttons.patch` draws ordinary buttons as a LumaUI window
+draws them: 13px labels at no tracking, the LumaUI hover and selected fills
+(`--luma-hover`, `--luma-selected`), a 2px `--luma-focus-ring` outline 2px
+outside the shape, 40% when disabled; an icon-only button is the kit's icon
+button (28px, radius 10, transparent in a 1px `--luma-line` ring, muted glyph,
+ink on hover, 35% disabled). Values are the kit tokens in
+config/shared/design-tokens.json; high contrast follows the kit's
+high-contrast token sheet. Title-row buttons keep 0045's rules.

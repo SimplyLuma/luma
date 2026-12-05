@@ -152,6 +152,7 @@ install -m 0644 "$repo_root/patches/libadwaita/0043-luma-preserve-generic-client
 install -m 0644 "$repo_root/patches/libadwaita/0044-luma-lumaui-window-frame.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/patches/libadwaita/0045-luma-lumaui-title-row.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/patches/libadwaita/0046-luma-lumaui-window-identity.patch" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/patches/libadwaita/0047-luma-lumaui-buttons.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/toolkit-native/generic-client.py" "$rpmbuild_dir/SOURCES/"
 
 (
@@ -238,6 +239,8 @@ done
     grep -Fq "windowtitle .title { min-height: 16px; }" gtk.css
     grep -Fq "headerbar button.image-button > image, headerbar menubutton > button > image { -gtk-icon-size: 14px; color: var(--headerbar-fg-color); }" gtk.css
     grep -Fq "headerbar windowcontrols > button > image, headerbar windowcontrols > button.image-button > image { -gtk-icon-size: 10px; }" gtk.css
+    grep -Fq "button:focus:focus-visible { outline-color: var(--luma-focus-ring); outline-offset: 2px; }" gtk.css
+    grep -Fq "button.image-button { min-width: 28px; min-height: 28px; padding: 0; border-radius: 10px; background-color: transparent; color: var(--luma-muted); box-shadow: inset 0 0 0 1px var(--luma-line); }" gtk.css
     grep -Fq -- "-gtk-icon-size: 11px" gtk.css
     grep -Fq ".collapse-spacing { padding-top: 0; padding-bottom: 0; }" gtk.css
     grep -Fq "windowcontrols > button, windowcontrols > button.image-button { min-width: 20px; min-height: 20px; padding: 0; }" gtk.css

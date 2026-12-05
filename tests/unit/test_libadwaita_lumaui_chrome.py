@@ -45,7 +45,8 @@ class LibadwaitaLumaUIChromeTests(unittest.TestCase):
         build = (ROOT / "scripts/packages/build-libadwaita.sh").read_text(encoding="utf-8")
         readme = (PATCHES / "README.md").read_text(encoding="utf-8")
         listed = re.findall(r"^\+Patch\d+:\s+(\S+)$", spec, re.M)
-        self.assertEqual(listed[-3:], [FRAME, ROW, IDENTITY])
+        start = listed.index(FRAME)
+        self.assertEqual(listed[start:start + 3], [FRAME, ROW, IDENTITY])
         self.assertEqual(listed, sorted(listed))
         for name in (FRAME, ROW, IDENTITY):
             self.assertTrue((PATCHES / name).is_file(), name)

@@ -1,0 +1,141 @@
+From: Project Luma <devnull@projectluma.local>
+Subject: [PATCH] Draw ordinary buttons as LumaUI draws them
+
+A button an application places draws as a LumaUI window draws it: 13px
+labels at no tracking, hover and pressed take the LumaUI hover and
+selected fills, the focus ring is 2px of the LumaUI focus colour 2px
+outside the shape, and a disabled button is at 40%. An icon-only button
+is the kit's icon button: 28px, radius 10, transparent in a 1px line
+ring with a muted glyph that turns to ink on hover, 35% when disabled.
+An explicitly flat button takes the same fills. Title-row buttons keep
+their own rules (0045).
+
+The values are the kit tokens (config/shared/design-tokens.json); high
+contrast follows the kit's high-contrast token sheet.
+---
+diff --git a/src/stylesheet/widgets/_buttons.scss b/src/stylesheet/widgets/_buttons.scss
+index b4950ab..ff96620 100644
+--- a/src/stylesheet/widgets/_buttons.scss
++++ b/src/stylesheet/widgets/_buttons.scss
+@@ -14,6 +14,36 @@ $destructive_button_checked_color: color-mix(in srgb, currentColor 35%, transpar
+ $destructive_button_checked_hover_color: color-mix(in srgb, currentColor 40%, transparent);
+ $destructive_button_checked_active_color: color-mix(in srgb, currentColor 45%, transparent);
+ 
++// LumaUI ordinary buttons: a button an application places draws as a LumaUI
++// window draws it (lumaui-toolkit.css, luma-appkit-base.css), with the LumaUI
++// state fills, focus ring and disabled opacity (docs/developer/kit/
++// behaviour.md:44-50). Values: config/shared/design-tokens.json light/dark
++// hover, selected, line, muted and lumaui.colors focus_ring; high contrast
++// as the kit's luma-appkit-high-contrast-tokens.css maps them.
++:root {
++  --luma-focus-ring: #1a609e;
++  --luma-muted: #6c6f73;
++  --luma-line: rgba(39, 48, 56, 0.095);
++  --luma-hover: rgba(39, 48, 56, 0.06);
++  --luma-selected: rgba(39, 48, 56, 0.105);
++
++  @media (prefers-color-scheme: dark) {
++    --luma-focus-ring: #97c9fd;
++    --luma-muted: #8d8f93;
++    --luma-line: rgba(255, 255, 255, 0.08);
++    --luma-hover: rgba(255, 255, 255, 0.06);
++    --luma-selected: rgba(255, 255, 255, 0.108);
++  }
++
++  @media (prefers-contrast: more) {
++    --luma-focus-ring: var(--accent-color);
++    --luma-muted: var(--window-fg-color);
++    --luma-line: var(--window-fg-color);
++    --luma-hover: color-mix(in srgb, var(--window-fg-color) 12%, transparent);
++    --luma-selected: var(--accent-bg-color);
++  }
++}
++
+ %button,
+ button {
+   @at-root %button_basic, & {
+@@ -111,6 +141,64 @@ button {
+     }
+   }
+ 
++  // LumaUI: 13px labels at no tracking; hover and pressed are the LumaUI
++  // hover and selected fills; the focus ring is 2px of focus_ring 2px
++  // outside the shape; disabled is 40% (the kit text button).
++  &.text-button,
++  &.image-text-button {
++    font-size: 13px;
++    letter-spacing: 0;
++  }
++
++  &:hover {
++    background-color: var(--luma-hover);
++  }
++
++  &.keyboard-activating,
++  &:active {
++    background-color: var(--luma-selected);
++  }
++
++  &:focus:focus-visible {
++    outline-color: var(--luma-focus-ring);
++    outline-offset: 2px;
++  }
++
++  &:disabled {
++    filter: opacity(0.4);
++  }
++
++  // An icon-only button is the kit's icon button (.luma-icon-button): 28px,
++  // radius 10, transparent in a 1px line ring, muted glyph, ink on hover;
++  // 35% when disabled (behaviour.md:50).
++  &.image-button {
++    min-width: 28px;
++    min-height: 28px;
++    padding: 0;
++    border-radius: 10px;
++    background-color: transparent;
++    color: var(--luma-muted);
++    box-shadow: inset 0 0 0 1px var(--luma-line);
++
++    &:hover,
++    &.keyboard-activating,
++    &:active {
++      color: var(--window-fg-color);
++    }
++
++    &:hover { background-color: var(--luma-hover); }
++
++    &.keyboard-activating,
++    &:active { background-color: var(--luma-selected); }
++
++    &:checked {
++      background-color: var(--luma-state);
++      color: var(--luma-state-ink);
++    }
++
++    &:disabled { filter: opacity(0.35); }
++  }
++
+   // big standalone buttons like in Documents pager
+   @at-root %osd_button,
+   &.osd {
+@@ -285,6 +373,19 @@ button {
+     }
+   }
+ 
++  // LumaUI: an explicitly flat button takes the same hover and selected
++  // fills; disabled 40%, 35% for an icon-only one.
++  &.flat:not(:checked) {
++    &:hover { background: var(--luma-hover); }
++
++    &.keyboard-activating,
++    &:active { background: var(--luma-selected); }
++
++    &:disabled { filter: opacity(0.4); }
++
++    &.image-button:disabled { filter: opacity(0.35); }
++  }
++
+   stackswitcher > & {
+     // to position the needs attention dot, padding is added to the button
+     // child, a label needs just lateral padding while an icon needs vertical
