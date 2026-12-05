@@ -28,7 +28,8 @@ them in the Mac's native ARM VM and records them. A change to the toolkit cohort
 inputs (desktop-toolkit.yml paths) fails admission until a cohort built from it is
 pinned: `toolkit` builds that cohort from a branch commit as the workflow's
 incremental dispatch does (GTK, Adwaita and fonts reused from the pinned GitHub run,
-authenticated by its archive digest; the platform rebuilt), on both CPUs, and writes
+authenticated by its archive digest; the platform rebuilt), or, when a release moved a
+GTK, Adwaita or font pin, as its full build does, on both CPUs, and writes
 ARTIFACTS/<sha>/toolkit-cohort-<arch>.json: the commit, tree, image, steps, the
 reused providers' receipt and the SHA-256 of every uploaded file. merge-branch.sh
 builds it from a release commit that moves a toolkit package and pins those record
@@ -729,18 +730,27 @@ def stage_deps(job, commit, origin, src):
 
 
 def toolkit_jobs(src):
-    """desktop-toolkit.yml's incremental dispatch, on both CPUs."""
+    """desktop-toolkit.yml on both CPUs: its incremental dispatch while the GTK, Adwaita and font
+    provider pins are the pinned GitHub cohort's; its full cohort build once a release moved one."""
     values = inputs_env(src)
     images = {'x86_64': values['FEDORA_RPM_BUILD_CONTAINER'], 'aarch64': values['FEDORA_RPM_BUILD_CONTAINER_AARCH64']}
-    run = '\n'.join([
-        'python3 scripts/os/admit-desktop-toolkit.py --architecture "$LUMA_TARGET_ARCHITECTURE" --providers-only',
-        'dnf5 -y install build/packages/gtk4/RPMS/"$LUMA_TARGET_ARCHITECTURE"/gtk4-*.rpm build/packages/figtree-fonts/RPMS/noarch/*.rpm',
-        'bash scripts/packages/build-luma-developer-platform.sh',
-        'git -c safe.directory="$PWD" rev-parse HEAD > build/SOURCE-REVISION'])
+    pin = json.loads((src / 'config/os/desktop-toolkit-cohort.json').read_text())
+    pr = module(src / 'scripts/os/lib/package_releases.py', 'package_releases_toolkit')
+    _, moved = pr.toolkit_differences(src, pin['source'], pin.get('assigned', {}), True)
+    if moved:
+        step = f'Build the toolkit cohort (provider pins moved: {", ".join(moved)})'
+        run = 'bash scripts/os/build-desktop-toolkit.sh'
+    else:
+        step = 'Reuse the pinned GitHub providers, build the platform'
+        run = '\n'.join([
+            'python3 scripts/os/admit-desktop-toolkit.py --architecture "$LUMA_TARGET_ARCHITECTURE" --providers-only',
+            'dnf5 -y install build/packages/gtk4/RPMS/"$LUMA_TARGET_ARCHITECTURE"/gtk4-*.rpm build/packages/figtree-fonts/RPMS/noarch/*.rpm',
+            'bash scripts/packages/build-luma-developer-platform.sh',
+            'git -c safe.directory="$PWD" rev-parse HEAD > build/SOURCE-REVISION'])
     return [{'name': f'desktop-toolkit/build/{arch}', 'kind': 'build', 'arch': arch, 'image': images[arch],
              'toolkit_cohort': True,
              'env': {'LUMA_TARGET_ARCHITECTURE': arch, 'LUMA_RPM_BUILDER_DIRECT': '1', 'RPM_BUILD_NCPUS': NCPUS},
-             'steps': [{'name': 'Reuse the pinned GitHub providers, build the platform', 'run': run}],
+             'steps': [{'name': step, 'run': run}],
              'artifact': f'desktop-toolkit-{arch}',
              'paths': ['build/packages/**/RPMS/', 'build/packages/**/SRPMS/', 'build/packages/**/SHA256SUMS',
                        'build/SOURCE-REVISION', 'build/REUSED-TOOLKIT-PROVIDERS.json']}
