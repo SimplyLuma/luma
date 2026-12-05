@@ -52,6 +52,38 @@ mapfile -t repository_only < <(python3 "$src/scripts/os/lib/desktop_target.py" "
 for nevra in "${repository_only[@]}"; do
   [ -f "$packages/Packages/$nevra.rpm" ] || fail "repository-only package is not in the build repository: $nevra"
 done
+contains() {
+  local needle=$1 item
+  shift
+  for item in "$@"; do
+    [ "$item" = "$needle" ] && return 0
+  done
+  return 1
+}
+
+# A built-in Mod's data package (config/mods/*/mod.json "data") is never
+# installed: export turns its payload into the Mod's signed OSTree data ref,
+# and build-mod-layers.py pins its file digests in the Mod's manifest.
+mapfile -t mod_data_packages < <(python3 - "$src" <<'PYMODDATA'
+import json, sys
+from pathlib import Path
+for path in sorted(Path(sys.argv[1], 'config/mods').glob('*/mod.json')):
+    for data in json.loads(path.read_text()).get('data', []):
+        print(data['package'])
+PYMODDATA
+)
+if [ "${#mod_data_packages[@]}" -gt 0 ]; then
+  kept=()
+  for nevra in "${pins[@]}"; do
+    name=$(rpm -qp --nosignature --qf '%{NAME}' "$packages/Packages/$nevra.rpm")
+    if contains "$name" "${mod_data_packages[@]}"; then
+      printf 'note: %s is Mod data, exported as an OSTree ref\n' "$nevra"
+      continue
+    fi
+    kept+=("$nevra")
+  done
+  pins=("${kept[@]}")
+fi
 mapfile -t pin_names < <(
   for nevra in "${pins[@]}"; do
     rpm -qp --nosignature --qf '%{NAME}\n' "$packages/Packages/$nevra.rpm"
@@ -79,14 +111,6 @@ priority=1
 skip_if_unavailable=False
 EOF
 
-contains() {
-  local needle=$1 item
-  shift
-  for item in "$@"; do
-    [ "$item" = "$needle" ] && return 0
-  done
-  return 1
-}
 
 # Fedora additions and application roles. A role already supplied by a pinned
 # Luma package, or one Luma removes, is not requested. Roles already present

@@ -1,0 +1,40 @@
+{
+  "schema": "org.projectluma.builtin-mod/v1",
+  "id": "org.projectluma.mod.android",
+  "name": "android",
+  "kind": "compatibility",
+  "title": "Android on Luma",
+  "capability": "android_apps",
+  "default_enabled": true,
+  "packages": [
+    "luma-android-runtime",
+    "waydroid",
+    "waydroid-selinux",
+    "lxc",
+    "lxc-libs",
+    "lxc-templates",
+    "lxcfs",
+    "libgbinder",
+    "libglibutil",
+    "python3-gbinder"
+  ],
+  "moved_paths": [
+    "/etc/systemd/system/waydroid-container.service.d/10-luma-ordering.conf"
+  ],
+  "data": [
+    {
+      "name": "images",
+      "package": "luma-android-images",
+      "package_root": "/usr/share/waydroid-extra/images",
+      "ref": "luma/mods/{major}/{arch}/android-images/{channel}",
+      "checkout": "/var/lib/luma/mods/android/images",
+      "link": "/usr/share/waydroid-extra/images",
+      "selinux_label": "system_u:object_r:usr_t:s0",
+      "migrate_from_os_path": "/usr/share/waydroid-extra/images"
+    }
+  ],
+  "base_carried": {
+    "selinux_modules": ["waydroid", "luma_android_runtime"],
+    "reason": "SELinux policy is one binary compiled from the module store and loaded by PID 1 before systemd-sysext and systemd-confext merge; a layer cannot add a module to it. Both modules only label and allow Android paths and are inert without the Mod's files."
+  }
+}

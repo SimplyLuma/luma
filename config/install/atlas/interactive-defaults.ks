@@ -92,6 +92,36 @@ systemctl set-default graphical.target
 # for it, so Atlas records the choice in the installer's memory and this
 # script applies it to the installed system's display manager. The username is
 # validated again here; nothing else is read from the file.
+%post --nochroot
+# Built-in Mod data (luma/mods/<major>/<arch>/<data>/<channel>) for a default-on
+# Mod, from the same source as the OS: an offline install gets it from the
+# medium. On any failure the installed system fetches it itself later.
+set -u
+payload=/run/luma-atlas/payload.json
+target="$ANA_INSTALL_PATH/ostree/repo"
+read -r source url ref remote < <(python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(d["source"], d["url"], d["ref"], sys.argv[2])' \
+    "$payload" "$(sed -n 's/^remote=//p' /usr/share/luma-installer-atlas/media.env)") || exit 0
+arch=$(printf '%s' "$ref" | cut -d/ -f3)
+channel=$(printf '%s' "$ref" | cut -d/ -f4-)
+pattern="^luma/mods/[0-9]+/$arch/[^/]+/$channel\$"
+case "$source" in
+    medium)
+        medium=${url#file://}
+        for data_ref in $(ostree refs --repo="$medium" | grep -E "$pattern"); do
+            ostree --repo="$target" pull-local --remote="$remote" --gpg-verify "$medium" "$data_ref" &&
+                ostree --repo="$target" refs --create="$remote:$data_ref" --force "$(ostree --repo="$medium" rev-parse "$data_ref")" &&
+                echo "atlas: Mod data $data_ref from the medium" ||
+                echo "atlas: Mod data $data_ref not copied; the system fetches it later" >&2
+        done ;;
+    online)
+        for data_ref in $(ostree remote refs --repo="$target" "$remote" 2>/dev/null | sed "s/^$remote://" | grep -E "$pattern"); do
+            ostree --repo="$target" pull "$remote" "$data_ref" &&
+                echo "atlas: Mod data $data_ref downloaded" ||
+                echo "atlas: Mod data $data_ref not downloaded; the system fetches it later" >&2
+        done ;;
+esac
+exit 0
+%end
 %post --nochroot --erroronfail
 intent=/run/luma-atlas/autologin
 conf="$ANA_INSTALL_PATH/etc/gdm/custom.conf"

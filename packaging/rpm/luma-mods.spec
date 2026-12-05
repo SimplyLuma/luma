@@ -4,7 +4,7 @@
 
 Name:           luma-mods
 Version:        0.1.0
-Release:        1.luma.25%{?dist}
+Release:        1.luma.26%{?dist}
 Summary:        Project Luma Mod inspection and lifecycle foundation
 License:        Apache-2.0
 URL:            https://github.com/SimplyLuma/luma
@@ -49,6 +49,7 @@ install -D -m 0755 bin/luma-mod-catalog-ceremony %{buildroot}%{_bindir}/luma-mod
 install -D -m 0755 bin/luma-mod-catalog-accept %{buildroot}%{_bindir}/luma-mod-catalog-accept
 install -D -m 0755 bin/luma-mod-review %{buildroot}%{_bindir}/luma-mod-review
 install -D -m 0755 bin/luma-mod-recover %{buildroot}%{_bindir}/luma-mod-recover
+install -D -m 0755 bin/luma-mod-data %{buildroot}%{_bindir}/luma-mod-data
 install -D -m 0755 bin/luma-mod-system-health %{buildroot}%{_bindir}/luma-mod-system-health
 install -D -m 0755 bin/luma-mod-transaction-service \
   %{buildroot}%{_libexecdir}/luma-mod-transaction-service
@@ -69,6 +70,7 @@ install -D -m 0644 data/org.projectluma.ModProfiles1.service \
   %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ModProfiles1.service
 install -D -m 0644 data/luma-mod-transactions.service \
   %{buildroot}%{_unitdir}/luma-mod-transactions.service
+install -D -m 0644 data/luma-mod-data.service %{buildroot}%{_unitdir}/luma-mod-data.service
 for unit in luma-mod-boot-observe.service luma-mod-boot-promote.service \
   luma-mod-boot-watchdog.service luma-mod-boot-watchdog.timer; do
   install -D -m 0644 data/$unit %{buildroot}%{_unitdir}/$unit
@@ -87,6 +89,10 @@ ln -s ../luma-mod-recover.service \
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants
 ln -s ../luma-mod-boot-observe.service \
   %{buildroot}%{_unitdir}/multi-user.target.wants/luma-mod-boot-observe.service
+%{_unitdir}/luma-mod-data.service
+%{_unitdir}/multi-user.target.wants/luma-mod-data.service
+ln -s ../luma-mod-data.service \
+  %{buildroot}%{_unitdir}/multi-user.target.wants/luma-mod-data.service
 install -d %{buildroot}%{_unitdir}/graphical.target.wants
 ln -s ../luma-mod-boot-promote.service \
   %{buildroot}%{_unitdir}/graphical.target.wants/luma-mod-boot-promote.service
@@ -112,6 +118,7 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_bindir}/luma-mod-catalog-accept
 %{_bindir}/luma-mod-review
 %{_bindir}/luma-mod-recover
+%{_bindir}/luma-mod-data
 %{_bindir}/luma-mod-system-health
 %{_libexecdir}/luma-mod-transaction-service
 %{python3_sitelib}/luma_mods/
@@ -127,6 +134,8 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_unitdir}/luma-mod-boot-watchdog.service
 %{_unitdir}/luma-mod-boot-watchdog.timer
 %{_unitdir}/multi-user.target.wants/luma-mod-boot-observe.service
+%{_unitdir}/luma-mod-data.service
+%{_unitdir}/multi-user.target.wants/luma-mod-data.service
 %{_unitdir}/graphical.target.wants/luma-mod-boot-promote.service
 %{_unitdir}/timers.target.wants/luma-mod-boot-watchdog.timer
 %{_datadir}/dbus-1/system-services/org.projectluma.ModTransactions1.service
@@ -135,6 +144,11 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_datadir}/polkit-1/actions/org.projectluma.mods.policy
 
 %changelog
+* Sat Dec 05 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.26
+- luma-mod-data: check out each enabled built-in Mod's data ref (from the
+  local repository, rebuilt from an older OS deployment, or pulled from the
+  OS remote) and switch to it only after every file matches the manifest.
+
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.25
 - ModTransactions1 holds its caller by pidfd; a ProcessFD the bus names but
   doesn't deliver is refused; only a bus that offers none falls back to the
