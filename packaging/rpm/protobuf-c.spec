@@ -40,7 +40,9 @@ test -x %{buildroot}%{_bindir}/protoc-gen-c
 %license LICENSE
 %{_libdir}/libprotobuf-c.so.*
 %{_libdir}/libprotobuf-c.so
+%{_bindir}/protoc-c
 %{_bindir}/protoc-gen-c
+%{_includedir}/protobuf-c/
 %{_includedir}/google/protobuf-c/
 %{_libdir}/pkgconfig/libprotobuf-c.pc
 
