@@ -89,8 +89,6 @@ ln -s ../luma-mod-recover.service \
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants
 ln -s ../luma-mod-boot-observe.service \
   %{buildroot}%{_unitdir}/multi-user.target.wants/luma-mod-boot-observe.service
-%{_unitdir}/luma-mod-data.service
-%{_unitdir}/multi-user.target.wants/luma-mod-data.service
 ln -s ../luma-mod-data.service \
   %{buildroot}%{_unitdir}/multi-user.target.wants/luma-mod-data.service
 install -d %{buildroot}%{_unitdir}/graphical.target.wants
