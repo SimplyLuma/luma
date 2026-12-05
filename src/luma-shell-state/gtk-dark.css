@@ -28,11 +28,21 @@
   border-radius: 0;
   box-shadow: none;
 }
-/* The window's own material under the title row. */
+/* The window's own material under the title row. GTK paints it as a square
+ * box over the decoration, so it takes the frame's bottom corners. Maximized
+ * without Luma's gtk3 0006 (Flatpak runtimes) the window is edge to edge and
+ * square; with 0006 the background is clipped to the frame's rounded box. */
 .csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).background,
 .csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).background:backdrop {
   background-color: @luma_window_bottom;
   background-image: linear-gradient(to bottom, @luma_window_top, @luma_window_bottom);
+  border-radius: 0 0 20px 20px;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).background.maximized,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).background.maximized:backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).background.fullscreen,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).background.fullscreen:backdrop {
+  border-radius: 0;
 }
 /* The title row: 46 tall on the frame's material (no band), the identity
  * 14 from the start edge, the window controls 10 from the end edge. */

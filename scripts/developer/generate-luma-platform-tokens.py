@@ -220,11 +220,17 @@ def render_gtk3_window_theme(appearance: str) -> str:
                   "transition: none", states=("", ":backdrop"))
     lines += rule([f"{frame}.fullscreen decoration"], "border-radius: 0", "box-shadow: none",
                   states=("", ":backdrop"))
-    lines += ["/* The window's own material under the title row. */"]
+    lines += ["/* The window's own material under the title row. GTK paints it as a square",
+              " * box over the decoration, so it takes the frame's bottom corners. Maximized",
+              " * without Luma's gtk3 0006 (Flatpak runtimes) the window is edge to edge and",
+              " * square; with 0006 the background is clipped to the frame's rounded box. */"]
     lines += rule([f"{frame}.background"],
                   "background-color: @luma_window_bottom",
                   "background-image: linear-gradient(to bottom, @luma_window_top, @luma_window_bottom)",
+                  f"border-radius: 0 0 {radius}px {radius}px",
                   states=("", ":backdrop"))
+    lines += rule([f"{frame}.background.maximized", f"{frame}.background.fullscreen"],
+                  "border-radius: 0", states=("", ":backdrop"))
     lines += ["/* The title row: 46 tall on the frame's material (no band), the identity",
               " * 14 from the start edge, the window controls 10 from the end edge. */"]
     lines += rule(rows,

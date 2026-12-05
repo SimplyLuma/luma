@@ -9,14 +9,15 @@ box-shadow extents count (no resize margin, border or padding), the
 decoration is drawn and the corners leave the opaque region. A theme that
 drops the shadow when maximized keeps the edge-to-edge window, as before.
 
-Children (the title bar, content reaching the window edge) are clipped to the
-decoration's rounded box, so all four corners keep the theme's radius.
+The window background and the children (the title bar, content reaching the
+window edge) are clipped to the decoration's rounded box, so all four corners
+keep the theme's radius.
 ---
- gtk/gtkwindow.c | 63 +++++++++++++++++++++++++++++++++++++++++++++----
- 1 file changed, 58 insertions(+), 5 deletions(-)
+ gtk/gtkwindow.c | 68 +++++++++++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 63 insertions(+), 5 deletions(-)
 
 diff --git a/gtk/gtkwindow.c b/gtk/gtkwindow.c
-index 7572bf1..9153a22 100644
+index 7572bf1..74e6dbd 100644
 --- a/gtk/gtkwindow.c
 +++ b/gtk/gtkwindow.c
 @@ -33,6 +33,7 @@
@@ -96,7 +97,14 @@ index 7572bf1..9153a22 100644
      return;
  
    gtk_style_context_save_to_node (context, window->priv->decoration_node);
-@@ -10456,7 +10483,7 @@ gtk_window_draw (GtkWidget *widget,
+@@ -10451,12 +10478,14 @@ gtk_window_draw (GtkWidget *widget,
+   get_shadow_width (GTK_WINDOW (widget), &window_border);
+   _gtk_widget_get_allocation (widget, &allocation);
+ 
++  cairo_save (cr);
++
+   if (gtk_cairo_should_draw_window (cr, _gtk_widget_get_window (widget)))
+     {
        if (priv->client_decorated &&
            priv->decorated &&
            !priv->fullscreen &&
@@ -105,14 +113,16 @@ index 7572bf1..9153a22 100644
          {
            gtk_style_context_save_to_node (context, priv->decoration_node);
  
-@@ -10523,9 +10550,35 @@ gtk_window_draw (GtkWidget *widget,
-         }
-     }
+@@ -10494,7 +10523,34 @@ gtk_window_draw (GtkWidget *widget,
  
-+  /* Luma: the frame's corners belong to the frame.  Children (the title bar,
-+   * content that reaches the window edge) are clipped to the decoration's
-+   * rounded box, so all four corners keep the theme's radius. */
-+  cairo_save (cr);
+           gtk_style_context_restore (context);
+         }
++    }
+ 
++  /* Luma: the frame's corners belong to the frame.  The window background
++   * and the children (the title bar, content that reaches the window edge)
++   * are clipped to the decoration's rounded box, so all four corners keep the
++   * theme's radius. */
 +  if (priv->client_decorated &&
 +      priv->decorated &&
 +      !priv->fullscreen &&
@@ -133,6 +143,12 @@ index 7572bf1..9153a22 100644
 +      cairo_clip (cr);
 +    }
 +
++  if (gtk_cairo_should_draw_window (cr, _gtk_widget_get_window (widget)))
++    {
+       if (!gtk_widget_get_app_paintable (widget))
+         {
+            if (priv->title_box &&
+@@ -10526,6 +10582,8 @@ gtk_window_draw (GtkWidget *widget,
    if (GTK_WIDGET_CLASS (gtk_window_parent_class)->draw)
      ret = GTK_WIDGET_CLASS (gtk_window_parent_class)->draw (widget, cr);
  

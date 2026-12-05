@@ -39,8 +39,8 @@ launch wrapper, extension, or runtime mutation is used.
 - `0006-luma-window-frame-corners.patch`: a maximized client-side window keeps
   the shadow the theme gives `.maximized decoration` (only the shadow's
   extents, inside the work area); a theme without one keeps the edge-to-edge
-  window. Window children are clipped to the decoration's rounded box, so all
-  four corners keep the frame's radius.
+  window. The window background and children are clipped to the decoration's
+  rounded box, so all four corners keep the frame's radius.
 
 Flatpak applications run their runtime's stock GTK 3, which reaches the same
 theme files through the `org.gtk.Gtk3theme.Luma` and

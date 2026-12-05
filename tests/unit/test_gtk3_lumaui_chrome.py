@@ -58,6 +58,9 @@ class Gtk3LumaUIChromeTests(unittest.TestCase):
             self.assertNotIn("15px", css)
             # Stock GTK 3 (Flatpak) paints nothing under a maximized title row.
             self.assertRegex(css, r"\.maximized headerbar\.titlebar,[^{]*\{\n  background-color: @luma_window_top;")
+            # GTK 3 paints the window background as a square box over the decoration.
+            self.assertRegex(css, r"\.background:backdrop \{\n(  .*;\n)*  border-radius: 0 0 20px 20px;")
+            self.assertRegex(css, r"\.background\.maximized,[^{]*\.background\.fullscreen:backdrop \{\n  border-radius: 0;")
         common = (ROOT / "src/luma-shell-state/luma-common.css").read_text(encoding="utf-8")
         self.assertNotIn("border-radius: 15px;\n}\n\nheaderbar", common)
         self.assertNotIn(".titlebar button.titlebutton", common)
