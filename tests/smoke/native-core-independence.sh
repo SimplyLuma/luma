@@ -39,6 +39,25 @@ if rg -ni '^(Requires|Wants|After|Before)=.*(android|waydroid)' "${core_units[@]
   fail 'a native core service has an Android ordering or requirement edge'
 fi
 
+# No unit outside the Android runtime may wait on Android's files, and the
+# FP6 fingerprint unlock path must not read Android's images: removing
+# Android must never stop a core service or fingerprint unlock.
+mapfile -t base_units < <(cd "$repo_root" && git ls-files -- '*.service' '*.socket' '*.path' '*.timer' '*.mount' |
+  grep -v '^src/luma-android/' | grep -v '^packaging/rpm/' | sed "s#^#$repo_root/#")
+if rg -n '^Condition(PathExists|PathIsDirectory|FileNotEmpty|DirectoryNotEmpty|PathExistsGlob)=!?.*(waydroid|luma-android|/android/)' \
+  "${base_units[@]}"; then
+  fail 'a unit outside the Android runtime depends on Android files'
+fi
+fp6_fingerprint=(
+  "$repo_root/scripts/mobile/restore-fp6-stock-biometric-mounts-remote.sh"
+  "$repo_root/scripts/mobile/run-fp6-stock-biometric-service-smoke-v1-remote.sh"
+  "$repo_root/scripts/mobile/luma-fp6-fingerprint-lock-agent.sh"
+  "$repo_root/scripts/mobile/luma-fp6-fingerprint-backend"
+)
+if rg -ni 'waydroid' "${fp6_fingerprint[@]}"; then
+  fail 'FP6 fingerprint unlock reads the Android runtime'
+fi
+
 release_manifests=(
   "$repo_root/config/mobile/packages.txt"
   "$repo_root/config/mobile/ui-packages.txt"

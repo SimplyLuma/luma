@@ -11,8 +11,6 @@ system_ext_mount=/var/tmp/luma-stock-qrel1695-system_ext
 product_mount=/var/tmp/luma-stock-qrel1695-product
 runtime_files=/var/tmp/luma-stock-qrel1695-runtime-apex-files
 runtime_mount=/var/tmp/luma-stock-qrel1695-runtime-apex
-waydroid_mount=/var/tmp/luma-waydroid-system-ro
-waydroid_image=/etc/waydroid-extra/images/system.img
 
 fail() {
   printf 'event=fp6_stock_mount_restore_failed reason=%s\n' "$1" >&2
@@ -52,12 +50,4 @@ unzip -p "$runtime_apex" apex_payload.img >"$runtime_files/apex_payload.img"
 mount -o loop,ro,nosuid,nodev "$runtime_files/apex_payload.img" "$runtime_mount"
 findmnt -rn -T "$runtime_mount" -o OPTIONS | tr ',' '\n' | grep -qx ro || fail runtime_mount
 
-[[ -f $waydroid_image && ! -L $waydroid_image ]] || fail waydroid_image
-mkdir -p "$waydroid_mount"
-if mountpoint -q "$waydroid_mount"; then
-  umount "$waydroid_mount"
-fi
-mount -o loop,ro,nosuid,nodev "$waydroid_image" "$waydroid_mount"
-findmnt -rn -T "$waydroid_mount" -o OPTIONS | tr ',' '\n' | grep -qx ro || fail waydroid_mount
-
-printf 'event=fp6_stock_mount_restore_complete mode=read_only partitions=4 runtime_apex=1 waydroid=1\n'
+printf 'event=fp6_stock_mount_restore_complete mode=read_only partitions=4 runtime_apex=1\n'

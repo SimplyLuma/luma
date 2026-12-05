@@ -26,8 +26,6 @@ expected_model='The Fairphone (Gen. 6)'
 expected_kernels=(7.1.2-luma-fp-cma1 7.1.2-luma-fp-ims1)
 expected_servicemanager_sha=626eaac3336fcf91e3510aaf920d7fa7882733ba1648ab9a432b0532a1570c70
 expected_service_sha=63d064e0ae4796608374a3ac757a9c05a5c8766a9a802cf7e79e784dda26cafb
-expected_compat_servicemanager_sha=b0bbad22855c01859f02ba3c3026c31e5421f9be8b51894774dd7631167c5061
-expected_compat_service_sha=e10206a26a1f9798e30091e933edd89da4231650fa4ac9598beb0efe3cf3595b
 expected_gatekeeper_sha=61b2d6643ede5a859d6798ffd344b1f1ee8314757f113cd518a7bd550383b6af
 expected_keymint_sha=f86da299ba4b7cc2f1a75341af14aba46272f5dc722dd80acce5b53305497d49
 expected_fingerprint_service_sha=42cd628419266d75f5975e7c8a329264f30df76cd5278a96f8e00ad37478bbd2
@@ -45,9 +43,6 @@ stock_vendor=${LUMA_STOCK_VENDOR_ROOT:-/var/tmp/luma-stock-qrel1695-vendor}
 stock_system_ext=${LUMA_STOCK_SYSTEM_EXT_ROOT:-/var/tmp/luma-stock-qrel1695-system_ext}
 stock_product=${LUMA_STOCK_PRODUCT_ROOT:-/var/tmp/luma-stock-qrel1695-product}
 stock_runtime=${LUMA_STOCK_RUNTIME_ROOT:-/var/tmp/luma-stock-qrel1695-runtime-apex}
-compat_system=${LUMA_STOCK_COMPAT_SYSTEM_ROOT:-/var/tmp/luma-waydroid-system-ro/system}
-compat_servicemanager=$compat_system/bin/servicemanager
-compat_service=$compat_system/bin/service
 adapter_dir=${LUMA_STOCK_ADAPTER_DIR:-/tmp/qcomtee-smoke-src/adapter}
 listener_stage=${LUMA_FP6_ENROLLMENT_STAGE:-/tmp/luma-stock-qcomtee-stage.UnUPSc}
 secure_firmware=$listener_stage/firmware
@@ -131,14 +126,9 @@ for mountpoint in "$stock_system" "$stock_vendor" "$stock_system_ext" "$stock_pr
   mount -o remount,bind,ro "$mountpoint"
   findmnt -rn -T "$mountpoint" -o OPTIONS | tr ',' '\n' | grep -qx ro || fail stock_mount_not_read_only
 done
-mount --bind "$compat_system" "$compat_system"
-mount -o remount,bind,ro "$compat_system"
-findmnt -rn -T "$compat_servicemanager" -o OPTIONS | tr ',' '\n' | grep -qx ro || fail compat_mount_not_read_only
 
 [[ $(sha256sum "$stock_system/bin/servicemanager" | cut -d' ' -f1) == "$expected_servicemanager_sha" ]] || fail servicemanager_hash
 [[ $(sha256sum "$stock_system/bin/service" | cut -d' ' -f1) == "$expected_service_sha" ]] || fail service_hash
-[[ $(sha256sum "$compat_servicemanager" | cut -d' ' -f1) == "$expected_compat_servicemanager_sha" ]] || fail compat_servicemanager_hash
-[[ $(sha256sum "$compat_service" | cut -d' ' -f1) == "$expected_compat_service_sha" ]] || fail compat_service_hash
 [[ $(sha256sum "$stock_vendor/bin/hw/android.hardware.gatekeeper-service-qti" | cut -d' ' -f1) == "$expected_gatekeeper_sha" ]] || fail gatekeeper_hash
 [[ $(sha256sum "$stock_vendor/bin/hw/android.hardware.security.keymint-service-qti" | cut -d' ' -f1) == "$expected_keymint_sha" ]] || fail keymint_hash
 [[ $(sha256sum "$stock_vendor/bin/hw/android.hardware.biometrics.fingerprint-service" | cut -d' ' -f1) == "$expected_fingerprint_service_sha" ]] || fail fingerprint_service_hash

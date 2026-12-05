@@ -4,7 +4,6 @@ After=local-fs.target
 Before=luma-fp6-fingerprint-lock-agent.service
 ConditionKernelCommandLine=androidboot.slot_suffix=_b
 ConditionPathExists=/var/tmp/luma-stock-qrel1695-images/system_a.img
-ConditionPathExists=/etc/waydroid-extra/images/system.img
 
 [Service]
 Type=oneshot
