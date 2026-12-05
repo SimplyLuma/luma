@@ -60,7 +60,7 @@ find %{buildroot} -type f -exec chmod u+rw,go-w,go+rX {} +
 test -x %{buildroot}/usr/sbin/msm-firmware-loader.sh
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/pd-mapper.service
 test -L %{buildroot}%{_unitdir}/sysinit.target.wants/msm-firmware-loader.service
-test -f %{buildroot}%{_unitdir}/system/hexagonrpcd-adsp-rootpd.service.d/10-msm-firmware-loader.conf
+test -f %{buildroot}%{_unitdir}/hexagonrpcd-adsp-rootpd.service.d/10-msm-firmware-loader.conf
 
 %files
 /usr/sbin/msm-firmware-loader.sh
@@ -68,9 +68,9 @@ test -f %{buildroot}%{_unitdir}/system/hexagonrpcd-adsp-rootpd.service.d/10-msm-
 %{_unitdir}/msm-firmware-loader.service
 %{_unitdir}/msm-firmware-loader-unpack.service
 %{_unitdir}/pd-mapper.service
-%{_unitdir}/system/hexagonrpcd-adsp-rootpd.service.d/10-msm-firmware-loader.conf
-%{_unitdir}/system/hexagonrpcd-adsp-sensorspd.service.d/10-msm-firmware-loader.conf
-%{_unitdir}/system/hexagonrpcd-sdsp.service.d/10-msm-firmware-loader.conf
+%{_unitdir}/hexagonrpcd-adsp-rootpd.service.d/10-msm-firmware-loader.conf
+%{_unitdir}/hexagonrpcd-adsp-sensorspd.service.d/10-msm-firmware-loader.conf
+%{_unitdir}/hexagonrpcd-sdsp.service.d/10-msm-firmware-loader.conf
 %{_unitdir}/multi-user.target.wants/rmtfs.service
 %{_unitdir}/multi-user.target.wants/tqftpserv.service
 %{_unitdir}/multi-user.target.wants/pd-mapper.service
@@ -79,7 +79,7 @@ test -f %{buildroot}%{_unitdir}/system/hexagonrpcd-adsp-rootpd.service.d/10-msm-
 %{_unitdir}/multi-user.target.wants/hexagonrpcd-sdsp.service
 %{_unitdir}/multi-user.target.wants/msm-firmware-loader-unpack.service
 %{_unitdir}/sysinit.target.wants/msm-firmware-loader.service
-%{_unitdir}/udev/rules.d/10-fastrpc.rules
+/usr/lib/udev/rules.d/10-fastrpc.rules
 
 %changelog
 * Sat Dec 05 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.1.0-1.luma.1
