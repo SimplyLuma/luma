@@ -11,7 +11,7 @@ Release:        1.luma.reatoll1%{?dist}
 Summary:        Toolkit to add fingerprint support, with the reatoll Goodix QSEE driver
 License:        LGPL-2.1-or-later
 URL:            https://gitlab.freedesktop.org/libfprint/libfprint
-Source0:        libfprint-%{version}-reatoll1.tar.gz
+Source0:        libfprint-%{version}-reatoll1-src.tar
 
 BuildRequires:  gcc
 BuildRequires:  glib2-devel

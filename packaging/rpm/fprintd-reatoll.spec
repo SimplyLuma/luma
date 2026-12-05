@@ -8,7 +8,7 @@ Release:        1.luma.reatoll1%{?dist}
 Summary:        D-Bus service for fingerprint reader access, reatoll build
 License:        GPL-2.0-or-later
 URL:            https://gitlab.freedesktop.org/libfprint/fprintd
-Source0:        %{name}-%{version}.tar.gz
+Source0:        %{name}-%{version}-src.tar
 
 BuildRequires:  dbus-devel
 BuildRequires:  gcc
