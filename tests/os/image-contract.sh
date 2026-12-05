@@ -170,6 +170,8 @@ check 'the machine boots to the graphical login' \
   test "$(systemctl get-default)" = graphical.target
 check 'greenboot health checks are installed and enabled' \
   bash -c 'ls /usr/lib/greenboot/check/required.d/*luma* >/dev/null && systemctl is-enabled --quiet greenboot-healthcheck.service'
+check 'the shell health check asks GNOME Shell for the default session and the greeter' \
+  bash -c '[ "$(/usr/libexec/luma-os/session-shell gnome)" = /usr/lib/luma-os/session-shells.d/gnome.conf ] && [ "$(/usr/libexec/luma-os/session-shell gdm)" = /usr/lib/luma-os/session-shells.d/gnome.conf ] && grep -Fxq BusName=org.gnome.Shell /usr/lib/luma-os/session-shells.d/gnome.conf'
 check 'greenboot judged this boot healthy' \
   bash -c 'systemctl is-active --quiet greenboot-healthcheck.service && ! systemctl is-failed --quiet greenboot-healthcheck.service'
 check 'every Luma health check passed on this boot' \
