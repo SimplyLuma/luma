@@ -37,6 +37,8 @@ Requires:       polkit
 Requires:       lxc
 Requires:       openssl
 Recommends:     android-tools
+# pactl and parec: the idle check reads Android's audio streams and level.
+Requires:       pulseaudio-utils
 Suggests:       freerdp
 Suggests:       weston-libs-backend-rdp
 

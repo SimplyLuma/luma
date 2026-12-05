@@ -29,7 +29,12 @@ SESSION_REQUESTS = frozenset({
     ("input-policy", "tablet"),
     ("input-policy", "handheld"),
     ("boot-from-charger-mode",),
+    ("background-use",),
 })
+# Android playback states that are playback even without sound: playing,
+# seeking, buffering, connecting (casting) and skipping.
+PLAYING_STATES = frozenset({3, 4, 5, 6, 8, 9, 10, 11})
+SERVICE_RECORD = re.compile(r"^\s*\* ServiceRecord\{[0-9a-f]+ u0 ([A-Za-z0-9_.]+)/")
 
 
 def fail(message: str) -> NoReturn:
@@ -88,6 +93,36 @@ def removal_command(arguments: list[str]) -> list[str] | None:
             "--user", "0", arguments[1]]
 
 
+def foreground_services(dump: str) -> list[str]:
+    """Packages with a foreground service, from `dumpsys activity services`."""
+    packages, current = set(), None
+    for line in dump.splitlines():
+        record = SERVICE_RECORD.match(line)
+        if record:
+            current = record.group(1)
+        elif line.lstrip().startswith("* "):
+            current = None
+        elif current and re.search(r"(^|\s)isForeground=true(\s|$)", line):
+            packages.add(current)
+    return sorted(package for package in packages if PACKAGE.fullmatch(package))
+
+
+def playing_media(dump: str) -> list[str]:
+    """Packages whose active media session is playing, from `dumpsys media_session`."""
+    packages, current, active = set(), None, False
+    for line in dump.splitlines():
+        line = line.strip()
+        if line.startswith("package="):
+            current, active = line[len("package="):], False
+        elif line == "active=true":
+            active = True
+        elif current and active:
+            state = re.match(r"state=PlaybackState \{state=(-?[0-9]+)\b", line)
+            if state and int(state.group(1)) in PLAYING_STATES:
+                packages.add(current)
+    return sorted(package for package in packages if PACKAGE.fullmatch(package))
+
+
 def main() -> int:
     arguments = sys.argv[1:]
     removal = removal_command(arguments)
@@ -96,6 +131,7 @@ def main() -> int:
     session_request = tuple(arguments) in SESSION_REQUESTS
     charger_mode_request = session_request and arguments[0] == "boot-from-charger-mode"
     input_policy_request = session_request and arguments[0] == "input-policy"
+    background_request = session_request and arguments[0] == "background-use"
     install_request = len(arguments) >= 6 and arguments[:5] == [
         "pm", "install", "--user", "0", "-r"
     ]
@@ -103,6 +139,7 @@ def main() -> int:
         not profile_request
         and not charger_mode_request
         and not input_policy_request
+        and not background_request
         and not install_request
         and removal is None
         and not list_request
@@ -178,6 +215,17 @@ def main() -> int:
             "abis": abis,
             "density": int(density_match.group(1)),
             "locale": locale,
+        }, sort_keys=True))
+        return 0
+
+    if background_request:
+        # Read when Android has had no window and no sound for a while: what
+        # still runs on the person's behalf. Package names only.
+        print(json.dumps({
+            "foreground_services": foreground_services(android_command(
+                "/system/bin/dumpsys", "activity", "services", capture=True)),
+            "playing_media": playing_media(android_command(
+                "/system/bin/dumpsys", "media_session", capture=True)),
         }, sort_keys=True))
         return 0
 

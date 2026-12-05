@@ -81,7 +81,8 @@ class ActivationAdmissionTests(unittest.TestCase):
                      'logging': logging}
         exec(compile(ast.Module(body=[function],type_ignores=[]), 'production-activation-handler', 'exec'), namespace)
         service = SimpleNamespace(activation_slots=threading.BoundedSemaphore(2), engine=object(),
-            activation_workers=SimpleNamespace(submit=lambda fn: work.append(fn)), requests_in_flight=0)
+            activation_workers=SimpleNamespace(submit=lambda fn: work.append(fn)), requests_in_flight=0,
+            use_generation=0)
         calls = [mock.Mock() for _ in range(4)]
         request = namespace['request_activation']
         with self.assertLogs(level='ERROR'):

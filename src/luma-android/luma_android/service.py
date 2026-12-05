@@ -17,8 +17,11 @@ from .apk import local_android_package_from_uri, supports_content_type
 from .appearance import settings as appearance_settings
 from .appearance import accessibility_settings, surface_treatment, treatment_settings
 from .config import device_class, load_runtime_config
-from .engine import WaydroidEngine, container_service_active, fp6_gate_closed, host_bars_path
-from .idle import android_in_use
+from .engine import (
+    WaydroidEngine, container_service_active, fp6_gate_closed, host_bars_path,
+    user_installed_packages,
+)
+from .idle import android_in_use, background_use
 from .activation import activate_for_caller
 from .errors import LumaAndroidError
 from .installer_activation import launch_installer
@@ -84,6 +87,7 @@ class Service:
         self.activation_slots = threading.BoundedSemaphore(2)
         self.activation_workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="android-activation")
         self.requests_in_flight = 0
+        self.use_generation = 0
         self.unused_seconds = 0
         self.broker_idle_seconds = 0
         self.idle_stop_worker: threading.Thread | None = None
@@ -298,26 +302,62 @@ class Service:
         return GLib.SOURCE_REMOVE
 
     def stop_android_when_unused(self) -> None:
+        if self.idle_stop_worker is not None:
+            return  # the last check or stop is still running
         limit = load_runtime_config().stop_after_idle_minutes * 60
-        if not limit or self.busy() or not self.session_running() or android_in_use():
+        if not limit or self.busy():
             self.unused_seconds = 0
             return
-        self.unused_seconds += IDLE_CHECK_SECONDS
-        if self.unused_seconds < limit:
-            return
-        self.unused_seconds = 0
-        LOGGER.info("Android was unused for %d minutes; stopping it", limit // 60)
-
-        def stop() -> None:
-            try:
-                self.engine.stop_session()
-            except (LumaAndroidError, OSError) as error:
-                LOGGER.warning("Android did not stop when unused: %s", error)
-            finally:
-                GLib.idle_add(self.idle_stop_finished)
-
-        self.idle_stop_worker = threading.Thread(target=stop, daemon=True, name="android-idle-stop")
+        # Probes run off the main loop: a launch request is never kept
+        # waiting behind them.
+        self.idle_stop_worker = threading.Thread(
+            target=self.check_android_use,
+            args=(self.use_generation, self.unused_seconds + IDLE_CHECK_SECONDS, limit),
+            daemon=True, name="android-idle-check")
         self.idle_stop_worker.start()
+
+    def check_android_use(self, generation: int, unused: int, limit: int) -> None:
+        stop = False
+        try:
+            if not self.session_running() or android_in_use():
+                unused = 0
+            elif unused >= limit:
+                keeping = background_use(user_installed_packages())
+                if keeping is None:
+                    LOGGER.info("Android background work could not be read; Android keeps running")
+                    unused = 0
+                elif keeping:
+                    LOGGER.info("Android keeps running for background work of %d app(s)", len(keeping))
+                    unused = 0
+                else:
+                    stop = True
+        except Exception:  # never stop Android on an unexpected probe failure
+            LOGGER.exception("Android use could not be determined")
+            unused = 0
+        finally:
+            GLib.idle_add(self.idle_check_finished, generation, unused, stop)
+
+    def idle_check_finished(self, generation: int, unused: int, stop: bool) -> bool:
+        self.idle_stop_worker = None
+        if generation != self.use_generation or self.busy():
+            # Something asked for Android while it was checked.
+            self.unused_seconds = 0
+            return GLib.SOURCE_REMOVE
+        self.unused_seconds = 0 if stop else unused
+        if stop:
+            LOGGER.info("Android was unused for %d minutes; stopping it", unused // 60)
+            self.idle_stop_worker = threading.Thread(
+                target=self.stop_unused_android, daemon=True, name="android-idle-stop")
+            self.idle_stop_worker.start()
+        return GLib.SOURCE_REMOVE
+
+    def stop_unused_android(self) -> None:
+        try:
+            self.engine.stop_session()
+        except (LumaAndroidError, OSError) as error:
+            LOGGER.warning("Android did not stop when unused: %s", error)
+        finally:
+            GLib.idle_add(self.idle_stop_finished)
 
     def idle_stop_finished(self) -> bool:
         self.idle_stop_worker = None
@@ -380,6 +420,7 @@ class Service:
             invocation.return_dbus_error("org.projectluma.Error.Busy", "Android is handling another request.")
             return
         self.requests_in_flight += 1
+        self.use_generation += 1
 
         def complete(value=None, error=None):
             try:

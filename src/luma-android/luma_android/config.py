@@ -17,8 +17,8 @@ class RuntimeConfig:
     start_when_apps_installed: bool = True
     idle_freeze: bool = False
     apk_max_bytes: int = 2 * 1024 * 1024 * 1024
-    # Stop Android after this many minutes unused (no Android window, sound
-    # or ongoing notification). 0 keeps it running for the whole sign-in.
+    # Stop Android after this many minutes unused (luma_android.idle decides
+    # what counts as use). 0 keeps it running for the whole sign-in.
     stop_after_idle_minutes: int = 15
 
 

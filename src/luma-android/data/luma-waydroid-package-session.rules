@@ -9,7 +9,8 @@ polkit.addRule(function(action, subject) {
         return polkit.Result.YES;
     }
     // Session upkeep that every sign-in runs on its own must not ask anyone
-    // for a password. These fixed command lines are the helper's
+    // for a password (background-use is the idle check's read of foreground
+    // services and playing media sessions). These fixed command lines are the helper's
     // SESSION_REQUESTS, the only requests it accepts from a non-administrator.
     // Installs, removals and package queries keep the action's default:
     // administrator authentication.
@@ -18,7 +19,8 @@ polkit.addRule(function(action, subject) {
         "input-policy desktop",
         "input-policy tablet",
         "input-policy handheld",
-        "boot-from-charger-mode"
+        "boot-from-charger-mode",
+        "background-use"
     ];
     if (action.lookup("program") == helper) {
         for (var i = 0; i < sessionRequests.length; i++) {

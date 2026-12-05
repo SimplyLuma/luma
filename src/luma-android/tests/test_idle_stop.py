@@ -1,6 +1,6 @@
 from pathlib import Path
 from types import SimpleNamespace
-import json, os, tempfile, unittest
+import array, json, os, sys, tempfile, unittest
 from unittest.mock import MagicMock, patch
 
 from luma_android import engine, idle, waydroid_hardware
@@ -40,18 +40,69 @@ class UseProbes(unittest.TestCase):
         self.assertTrue(idle.android_windows_open(lambda _c: None))
         self.assertTrue(idle.android_windows_open(lambda _c: "\n"))
 
-    def test_sound_counts_only_uncorked_android_streams(self):
+    def test_sound_counts_only_audible_uncorked_android_streams(self):
         # As pactl reports Waydroid's HAL stream (nightly 20261204.1 VM).
         streams = lambda *rows: json.dumps([
-            {"corked": corked, "properties": {"application.name": name,
-                                              "application.process.binary": "threaded-ml"}}
-            for name, corked in rows])
+            {"index": index, "corked": corked,
+             "properties": {"application.name": name, "application.process.binary": "threaded-ml"}}
+            for index, (name, corked) in enumerate(rows, start=40)])
+        levels = {}
+        peak = lambda index: levels.get(index)
+        playing = lambda value: idle.android_sound_playing(lambda _c: value, peak)
         with patch("luma_android.idle.shutil.which", return_value="/usr/bin/pactl"):
-            self.assertFalse(idle.android_sound_playing(lambda _c: "[]"))
-            self.assertFalse(idle.android_sound_playing(lambda _c: streams(("Firefox", False))))
-            self.assertFalse(idle.android_sound_playing(lambda _c: streams(("Waydroid", True))))
-            self.assertTrue(idle.android_sound_playing(lambda _c: streams(("Firefox", False), ("Waydroid", False))))
-            self.assertTrue(idle.android_sound_playing(lambda _c: None))
+            self.assertFalse(playing("[]"))
+            self.assertFalse(playing(streams(("Firefox", False))))
+            self.assertFalse(playing(streams(("Waydroid", True))))
+            # AudioFlinger out of standby with no player: open, uncorked, silent.
+            levels[41] = 0
+            self.assertFalse(playing(streams(("Firefox", False), ("Waydroid", False))))
+            levels[41] = idle.AUDIBLE_PEAK - 1
+            self.assertFalse(playing(streams(("Firefox", False), ("Waydroid", False))))
+            levels[41] = 9000
+            self.assertTrue(playing(streams(("Firefox", False), ("Waydroid", False))))
+            # Unknown never stops Android: an unreadable level or stream list.
+            del levels[41]
+            self.assertTrue(playing(streams(("Firefox", False), ("Waydroid", False))))
+            self.assertTrue(playing(None))
+            self.assertTrue(playing("not json"))
+            self.assertTrue(playing(json.dumps([{"corked": False,
+                                                 "properties": {"application.name": "Waydroid"}}])))
+
+    def test_open_stream_without_a_recorder_counts_as_playing(self):
+        value = json.dumps([{"index": 3, "corked": False, "properties": {"application.name": "Waydroid"}}])
+        with patch("luma_android.idle.shutil.which",
+                   side_effect=lambda name: None if name == "parec" else "/usr/bin/" + name):
+            self.assertTrue(idle.android_sound_playing(lambda _c: value, lambda _i: 0))
+            self.assertFalse(idle.android_sound_playing(lambda _c: "[]", lambda _i: 0))
+
+    def test_stream_peak_reads_the_loudest_sample(self):
+        commands = []
+
+        def record(command, size, seconds):
+            commands.append((command, size, seconds))
+            return array.array("h", [0, 3, -1200, 40, 0]).tobytes() if sys.byteorder == "little" else None
+
+        self.assertEqual(idle.stream_peak(41, record), 1200)
+        command, size, _seconds = commands[0]
+        self.assertIn("--monitor-stream=41", command)
+        self.assertEqual(size, idle.SAMPLE_RATE * idle.SAMPLE_SECONDS * 2)
+        self.assertIsNone(idle.stream_peak(41, lambda *_a: None))
+        self.assertIsNone(idle.stream_peak(41, lambda *_a: b"\x01"))
+
+    def test_background_use(self):
+        report = lambda services, media: json.dumps(
+            {"foreground_services": services, "playing_media": media})
+        installed = {"org.example.maps"}
+        # The image's own foreground services never hold Android.
+        self.assertEqual(idle.background_use(installed, lambda _a: report(
+            ["com.android.bluetooth"], [])), [])
+        self.assertEqual(idle.background_use(installed, lambda _a: report(
+            ["org.example.maps", "com.android.bluetooth"], [])), ["org.example.maps"])
+        self.assertEqual(idle.background_use(set(), lambda _a: report(
+            [], ["org.example.radio"])), ["org.example.radio"])
+        self.assertEqual(idle.background_use(installed, lambda _a: report([], [])), [])
+        for broken in (None, "", "{}", "[]", report("x", []), report([], None)):
+            self.assertIsNone(idle.background_use(installed, lambda _a, value=broken: value))
 
     def test_default_stop_after_fifteen_minutes(self):
         with tempfile.TemporaryDirectory() as root:
@@ -101,6 +152,7 @@ class BrokerIdle(unittest.TestCase):
         broker.loop = MagicMock()
         broker.engine = MagicMock()
         broker.requests_in_flight = 0
+        broker.use_generation = 0
         broker.unused_seconds = 0
         broker.broker_idle_seconds = 0
         broker.idle_stop_worker = None
@@ -122,27 +174,82 @@ class BrokerIdle(unittest.TestCase):
                 self.assertTrue(self.broker.on_idle_check())
         self.broker.loop.quit.assert_not_called()
 
-    def run_minutes(self, minutes, in_use, limit=15):
+    def run_minutes(self, minutes, in_use, limit=15, keeping=(), requests=None):
+        """Run the minute checks with probes inline, as the main loop would."""
         config = SimpleNamespace(stop_after_idle_minutes=limit)
+        self.broker.engine.reset_mock()
+        asked = []
+
+        def background(_installed):
+            asked.append(True)
+            return keeping if keeping is None else list(keeping)
+
+        class Inline:
+            def __init__(self, target, args=(), **_kwargs):
+                self.target, self.args = target, args
+
+            def start(self):
+                self.target(*self.args)
+
+        def idle_add(callback, *args):
+            if requests:
+                requests(self.broker)
+            callback(*args)
+
         with patch.object(self.service_module, "container_service_active", return_value=True), \
                 patch.object(self.service_module, "load_runtime_config", return_value=config), \
                 patch.object(self.service_module, "android_in_use", return_value=in_use), \
+                patch.object(self.service_module, "background_use", side_effect=background), \
+                patch.object(self.service_module, "user_installed_packages", return_value=set()), \
                 patch.object(self.service_module.Service, "session_running", return_value=True), \
-                patch.object(self.service_module.threading, "Thread") as thread:
+                patch.object(self.service_module.threading, "Thread", Inline), \
+                patch.object(self.service_module.GLib, "idle_add", side_effect=idle_add):
             for _ in range(minutes):
-                self.broker.on_idle_check()
+                self.assertTrue(self.broker.on_idle_check())
         self.broker.loop.quit.assert_not_called()
-        return thread
+        self.assertIsNone(self.broker.idle_stop_worker)
+        return self.broker.engine.stop_session.called, len(asked)
 
     def test_unused_android_stops_after_the_limit(self):
-        self.assertFalse(self.run_minutes(14, False).called)
-        self.assertTrue(self.run_minutes(1, False).called)
+        self.assertEqual(self.run_minutes(14, False), (False, 0))
+        # Background work is asked once, at the limit.
+        self.assertEqual(self.run_minutes(1, False), (True, 1))
 
     def test_android_in_use_is_never_stopped(self):
-        self.assertFalse(self.run_minutes(60, True).called)
+        self.assertEqual(self.run_minutes(60, True), (False, 0))
 
     def test_zero_keeps_android_running(self):
-        self.assertFalse(self.run_minutes(60, False, limit=0).called)
+        self.assertEqual(self.run_minutes(60, False, limit=0), (False, 0))
+
+    def test_background_work_keeps_android_and_is_asked_again_later(self):
+        stopped, asked = self.run_minutes(45, False, keeping=["org.example.maps"])
+        self.assertFalse(stopped)
+        self.assertEqual(asked, 3)
+        stopped, asked = self.run_minutes(15, False, keeping=[])
+        self.assertTrue(stopped)
+
+    def test_unknown_background_work_keeps_android(self):
+        self.assertEqual(self.run_minutes(30, False, keeping=None), (False, 2))
+
+    def test_a_request_during_the_check_restarts_the_count(self):
+        def launch(broker):
+            broker.use_generation += 1
+
+        self.assertEqual(self.run_minutes(30, False, requests=launch), (False, 0))
+        self.assertEqual(self.broker.unused_seconds, 0)
+
+    def test_probes_never_run_on_the_main_loop(self):
+        config = SimpleNamespace(stop_after_idle_minutes=15)
+        with patch.object(self.service_module, "container_service_active", return_value=True), \
+                patch.object(self.service_module, "load_runtime_config", return_value=config), \
+                patch.object(self.service_module, "android_in_use") as probe, \
+                patch.object(self.service_module.threading, "Thread") as thread:
+            self.broker.on_idle_check()
+            # A check still running is not started twice.
+            self.broker.on_idle_check()
+        probe.assert_not_called()
+        thread.assert_called_once()
+        thread.return_value.start.assert_called_once()
 
 
 class Units(unittest.TestCase):
