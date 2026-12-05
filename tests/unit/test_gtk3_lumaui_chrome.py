@@ -83,6 +83,19 @@ class Gtk3LumaUIChromeTests(unittest.TestCase):
                                  sorted(f"lumaui-{g}-symbolic.svg" for g in tokens.GTK3_GLYPHS))
                 self.assertIn(f"name=org.gtk.Gtk3theme.{name}", (out / "metadata").read_text())
 
+    def test_offline_baseline_carries_both_themes(self):
+        spec = importlib.util.spec_from_file_location(
+            "baseline_producer", ROOT / "scripts/depot/build-offline-baseline.py")
+        producer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(producer)
+        themes = {"org.gtk.Gtk3theme.Luma", "org.gtk.Gtk3theme.Luma-dark"}
+        self.assertEqual({name for name, branch in producer.RUNTIMES.items() if branch == "3.22"}, themes)
+        handoff = (ROOT / "image/luma-desktop/rootfs/usr/libexec/luma-app-baseline").read_text(encoding="utf-8")
+        installer = (ROOT / "src/luma-installer/luma_installer/app_baseline.py").read_text(encoding="utf-8")
+        for consumer in (handoff, installer):
+            for name in themes:
+                self.assertIn(f"'{name}'", consumer)
+
 
 if __name__ == "__main__":
     unittest.main()

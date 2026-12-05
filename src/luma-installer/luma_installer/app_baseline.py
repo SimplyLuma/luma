@@ -26,6 +26,9 @@ APPS = MAINTAINED_APPS - RETIRED - SEPARATE_PRODUCTS
 ROOT = Path('/usr/share/luma/app-baseline')
 STATE = Path('/var/lib/luma/app-baseline')
 RUNTIMES = frozenset({'org.projectluma.Platform', 'org.projectluma.Platform.GL.default', 'org.projectluma.Platform.Locale'})
+# Flatpak's GTK 3 theme extension (branch 3.22): both or, in a baseline
+# produced before the themes were published, neither.
+THEMES = frozenset({'org.gtk.Gtk3theme.Luma', 'org.gtk.Gtk3theme.Luma-dark'})
 
 
 def protected(path, *, directory=False):
@@ -52,7 +55,7 @@ def inventory(root=ROOT):
     doc = json.loads(path.read_text())
     if (doc.get('schema') != 'org.projectluma.offline-app-baseline/v1'
             or doc.get('default_channel') != 'beta' or type(doc.get('bundles')) is not list
-            or not 1 <= len(doc['bundles']) <= len(set(MAINTAINED_APPS) | set(RETIRED))+len(RUNTIMES)):
+            or not 1 <= len(doc['bundles']) <= len(set(MAINTAINED_APPS) | set(RETIRED))+len(RUNTIMES)+len(THEMES)):
         raise ValueError('The baseline inventory is unsupported.')
     arch = doc.get('architecture')
     if arch not in {'x86_64','aarch64'}: raise ValueError('The baseline architecture is unsupported.')
@@ -69,7 +72,7 @@ def inventory(root=ROOT):
             or any(value != 'signed-system-flatpak' for value in mapping.values())):
         raise ValueError('The application baseline has invalid native role ownership.')
     baseline_apps = set(mapping)
-    records = []; seen = set(); applications = set(); runtimes = set()
+    records = []; seen = set(); applications = set(); runtimes = set(); themes = set()
     for row in doc['bundles']:
         if set(row) != {'ref','commit','sha256','bytes','file'}: raise ValueError('Incomplete baseline bundle.')
         ref = row['ref']
@@ -79,6 +82,7 @@ def inventory(root=ROOT):
         kind, name, _arch, branch = parts
         if kind == 'app' and name in baseline_apps and branch == 'beta': applications.add(name)
         elif kind == 'runtime' and name in RUNTIMES and branch == '44': runtimes.add(name)
+        elif kind == 'runtime' and name in THEMES and branch == '3.22': themes.add(name)
         else: raise ValueError('The baseline contains an unmaintained role or channel.')
         for key in ('commit','sha256'):
             if not isinstance(row[key],str) or not re.fullmatch('[0-9a-f]{64}',row[key]): raise ValueError('Invalid baseline digest.')
@@ -88,7 +92,7 @@ def inventory(root=ROOT):
         if protected(bundle).st_size != row['bytes'] or digest(bundle) != row['sha256']:
             raise ValueError('The baseline bundle differs from the signed OS inventory.')
         seen.add(ref); records.append(row)
-    if applications != baseline_apps or runtimes != set(RUNTIMES):
+    if applications != baseline_apps or runtimes != set(RUNTIMES) or themes not in (set(), set(THEMES)):
         raise ValueError('The shipped independent-app baseline is incomplete.')
     key = root / 'luma-depot.gpg'
     if protected(key).st_size > 65536 or digest(key) != doc.get('public_key_sha256'):

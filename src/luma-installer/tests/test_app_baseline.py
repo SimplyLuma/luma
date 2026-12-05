@@ -37,6 +37,17 @@ class Inventory(unittest.TestCase):
     def test_complete_os_owned_app_runtime_inventory(self):
         doc,rows,key=baseline.inventory(self.root)
         self.assertEqual(len(rows),len(baseline.APPS)+len(baseline.RUNTIMES));self.assertEqual(doc['default_channel'],'beta')
+    def test_gtk3_theme_runtimes_both_or_neither(self):
+        row = dict(next(row for row in self.doc['bundles'] if row['ref'].startswith('runtime/')))
+        themes = [dict(row, ref=f'runtime/{name}/x86_64/3.22') for name in sorted(baseline.THEMES)]
+        self.doc['bundles'] += themes; self.save()
+        _doc, rows, _key = baseline.inventory(self.root)
+        self.assertEqual(len(rows), len(baseline.APPS)+len(baseline.RUNTIMES)+len(baseline.THEMES))
+        self.doc['bundles'].remove(themes[0]); self.save()
+        with self.assertRaises(ValueError): baseline.inventory(self.root)
+        self.doc['bundles'].remove(themes[1]); self.doc['bundles'].append(dict(themes[1], ref=themes[1]['ref'][:-4]+'44'))
+        self.save()
+        with self.assertRaises(ValueError): baseline.inventory(self.root)
     def set_roles(self, names):
         roles = {'schema':'org.projectluma.first-party-app-roles/v1',
                  'roles':{app:'signed-system-flatpak' for app in names}}

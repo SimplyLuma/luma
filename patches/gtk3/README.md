@@ -44,7 +44,9 @@ launch wrapper, extension, or runtime mutation is used.
 
 Flatpak applications run their runtime's stock GTK 3, which reaches the same
 theme files through the `org.gtk.Gtk3theme.Luma` and
-`org.gtk.Gtk3theme.Luma-dark` extensions (`packaging/flatpak/gtk3-theme`): the
+`org.gtk.Gtk3theme.Luma-dark` extensions (branch 3.22, laid out by
+`scripts/depot/runtime/gtk3-theme-extension.sh` and exported by
+`scripts/depot/publish-runtime.sh`; both are in the offline app baseline): the
 CSS applies there, the C contracts above (identity, islands, maximized frame)
 do not.
 
