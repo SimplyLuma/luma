@@ -34,14 +34,14 @@ find %{buildroot} -name '*.la' -delete
 
 %check
 test -f %{buildroot}%{_libdir}/libprotobuf-c.so.1
-test -x %{buildroot}%{_bindir}/protoc-c
+test -x %{buildroot}%{_bindir}/protoc-gen-c
 
 %files
 %license LICENSE
 %{_libdir}/libprotobuf-c.so.*
 %{_libdir}/libprotobuf-c.so
-%{_bindir}/protoc-c
-%{_includedir}/protobuf-c/
+%{_bindir}/protoc-gen-c
+%{_includedir}/google/protobuf-c/
 %{_libdir}/pkgconfig/libprotobuf-c.pc
 
 %changelog
