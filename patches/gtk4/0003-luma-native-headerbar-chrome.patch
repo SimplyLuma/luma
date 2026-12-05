@@ -1,167 +1,164 @@
 From 9b1f8c25103b47a6e3d69bd9f32cb5046ba43d9a Mon Sep 17 00:00:00 2001
 From: Project Luma <devnull@projectluma.local>
 Date: Mon, 31 Aug 2026 17:58:00 -0500
-Subject: [PATCH] theme: make Luma headerbar chrome the native GTK default
+Subject: [PATCH] theme: make the LumaUI title row and window controls the GTK default
 
-Give ordinary GTK 4 client-side decorations the same 42px title row,
-Figtree typography, and compact connected window controls as libadwaita.
-Applications keep their native GtkWindowControls actions and accessibility;
-the toolkit owns only their system presentation.
+Header bars become the LumaUI title row: 46px on the window's own
+material with no band of their own, Figtree, the start edge 14px and the
+end edge 10px from the window, and an inactive window drawn as it is at
+rest. Window controls are three separate 30px squares 2px apart with the
+Lucide minus, maximize-2 and x glyphs (lumaui-*-symbolic, when the icon
+theme carries them) in the frame's muted ink; hover fills, Close turns red
+and the focus ring shows from the keyboard. Applications keep their native
+GtkWindowControls actions and accessibility.
 
-diff --git a/gtk/theme/Default/_common.scss b/gtk/theme/Default/_common.scss
-index e73a470..501619f 100644
---- a/gtk/theme/Default/_common.scss
-+++ b/gtk/theme/Default/_common.scss
-@@ -1457,32 +1457,50 @@ infobar {
-  *****************/
- 
- windowcontrols {
--  border-spacing: 6px;
--
--  &:not(.empty) {
--    &.start:dir(ltr),
--    &.end:dir(rtl) {
--      margin-right: 7px;
--    }
--
--    &.start:dir(rtl),
--    &.end:dir(ltr) {
--      margin-left: 7px;
--    }
--  }
-+  min-height: 20px;
-+  padding: 2px;
-+  border-spacing: 0;
-+  border-radius: 9999px;
-+  background-color: $base_color;
-+  box-shadow: if($variant == 'light',
-+                 (inset 0 0 0 1px rgba(33, 37, 43, 0.055),
-+                  0 2px 5px rgba(25, 27, 31, 0.16),
-+                  0 18px 36px -16px rgba(25, 27, 31, 0.48)),
-+                 (inset 0 0 0 1px rgba(255, 255, 255, 0.055),
-+                  0 2px 6px rgba(0, 0, 0, 0.42),
-+                  0 20px 38px -15px rgba(0, 0, 0, 0.78)));
- 
-   button {
-     @extend %button_basic_flat;
- 
-     box-shadow: none;
-     border: none;
--    min-width: 34px;
-+    border-radius: 9999px;
-+    min-width: 20px;
-+    min-height: 20px;
-     padding: 0;
- 
-     > image {
-         border-radius: 9999px;
--        min-height: 30px;
--        min-width: 30px;
-+        min-height: 20px;
-+        min-width: 20px;
-+        -gtk-icon-size: 11px;
-+        color: $insensitive_fg_color;
-+    }
-+    &.close:hover > image,
-+    &.close:active > image {
-+      color: #9f4037;
-+      background-color: rgba(189, 90, 78, 0.16);
-+    }
-+    &.minimize:hover > image,
-+    &.minimize:active > image {
-+      color: #8c5b1e;
-+      background-color: rgba(176, 120, 43, 0.16);
-+    }
-+    &.maximize:hover > image,
-+    &.maximize:active > image {
-+      color: #376f3a;
-+      background-color: rgba(79, 138, 82, 0.16);
+diff --git a/gtk/gtkwindowcontrols.c b/gtk/gtkwindowcontrols.c
+index 1f01eb9..93e2da2 100644
+--- a/gtk/gtkwindowcontrols.c
++++ b/gtk/gtkwindowcontrols.c
+@@ -246,6 +246,20 @@ clear_controls (GtkWindowControls *self)
      }
-     &:hover > image {
-       //special case hover colors inside a headerbar
-@@ -1506,11 +1525,12 @@ windowcontrols {
- %titlebar,
- headerbar {
-   padding: 0 6px;
--  min-height: 46px;
--  border-width: 0 0 1px;
-+  min-height: 42px;
-+  border-width: 0;
-   border-style: solid;
-   border-color: $alt_borders_color;
-   border-radius: 0;
-+  font-family: "Figtree", sans-serif;
+ }
  
-   @include headerbar_fill(darken($bg_color, 10%));
++/* Luma: the LumaUI window-control glyphs (Lucide minus, maximize-2 and x),
++ * which the system icon theme carries as lumaui-*-symbolic. Zoom keeps its
++ * glyph when the window is maximized, as LumaUI's own controls do. A theme
++ * without them keeps GTK's names. */
++static const char *
++luma_control_icon (GtkWidget  *widget,
++                   const char *luma_name,
++                   const char *fallback)
++{
++  GtkIconTheme *theme = gtk_icon_theme_get_for_display (gtk_widget_get_display (widget));
++
++  return gtk_icon_theme_has_icon (theme, luma_name) ? luma_name : fallback;
++}
++
+ static void
+ update_window_buttons (GtkWindowControls *self)
+ {
+@@ -349,7 +363,7 @@ update_window_buttons (GtkWindowControls *self)
+           /* The icon is not relevant for accessibility purposes */
+           image = g_object_new (GTK_TYPE_IMAGE,
+                                 "accessible-role", GTK_ACCESSIBLE_ROLE_PRESENTATION,
+-                                "icon-name", "window-minimize-symbolic",
++                                "icon-name", luma_control_icon (widget, "lumaui-minus-symbolic", "window-minimize-symbolic"),
+                                 "valign", GTK_ALIGN_CENTER,
+                                 "halign", GTK_ALIGN_CENTER,
+                                 NULL);
+@@ -370,7 +384,8 @@ update_window_buttons (GtkWindowControls *self)
+         {
+           const char *icon_name;
  
-@@ -1564,7 +1584,7 @@ headerbar {
-   }
+-          icon_name = maximized ? "window-restore-symbolic" : "window-maximize-symbolic";
++          icon_name = luma_control_icon (widget, "lumaui-maximize-2-symbolic",
++                                        maximized ? "window-restore-symbolic" : "window-maximize-symbolic");
+           button = gtk_button_new ();
+           gtk_widget_add_css_class (button, "maximize");
+           /* The icon is not relevant for accessibility purposes */
+@@ -398,7 +413,7 @@ update_window_buttons (GtkWindowControls *self)
+           /* The icon is not relevant for accessibility purposes */
+           image = g_object_new (GTK_TYPE_IMAGE,
+                                 "accessible-role", GTK_ACCESSIBLE_ROLE_PRESENTATION,
+-                                "icon-name", "window-close-symbolic",
++                                "icon-name", luma_control_icon (widget, "lumaui-x-symbolic", "window-close-symbolic"),
+                                 "valign", GTK_ALIGN_CENTER,
+                                 "halign", GTK_ALIGN_CENTER,
+                                 "use-fallback", TRUE,
+@@ -417,6 +432,9 @@ update_window_buttons (GtkWindowControls *self)
  
-   &.default-decoration {
--    min-height: 28px;
-+    min-height: 42px;
-     padding: 4px;
- 
-     windowcontrols {
-@@ -1627,11 +1647,7 @@ headerbar {
-     }
- 
-     &.end {
--      margin-right: -6px;
--
--      > button:last-child {
--        padding-right: 6px;
--      }
-+      margin-right: 0;
-     }
-   }
- 
+       if (button)
+         {
++          /* Luma: a control keeps its 30px square, centred on a taller row. */
++          if (GTK_IS_BUTTON (button))
++            gtk_widget_set_valign (button, GTK_ALIGN_CENTER);
+           gtk_widget_set_parent (button, widget);
+           empty = FALSE;
+         }
 diff --git a/gtk/theme/Default/Default-dark.css b/gtk/theme/Default/Default-dark.css
-index 00f5333..7023355 100644
+index 85ec207..f879bca 100644
 --- a/gtk/theme/Default/Default-dark.css
 +++ b/gtk/theme/Default/Default-dark.css
-@@ -568,15 +568,17 @@ infobar .close:hover, searchbar .close:hover { color: #eeeeec; border-color: #1b
+@@ -240,13 +240,13 @@ notebook > header > tabs > arrow:disabled, button:disabled { color: #919190; bor
+ 
+ notebook > header > tabs > arrow:disabled:active, notebook > header > tabs > arrow:disabled:checked, button:disabled:active, button:disabled:checked { color: #919190; border-color: #202020; background-image: image(#292929); box-shadow: none; }
+ 
+-button.sidebar-button, notebook > header > tabs > arrow, windowcontrols button, .toolbar > button, .toolbar > :not(.linked) > button, .toolbar :not(.linked) > menubutton > button, .toolbar :not(.linked) > scalebutton > button, .toolbar :not(.linked) > dropdown > button, .toolbar :not(.linked) > colorbutton > button, .toolbar :not(.linked) > fontbutton > button, .toolbar :not(.linked) > appchooserbutton > button, .toolbar :not(.linked) > combobox > box > button, notebook > header > tabs > arrow.flat, button.flat { border-color: transparent; background-color: transparent; background-image: none; box-shadow: none; transition: none; }
++button.sidebar-button, notebook > header > tabs > arrow, .toolbar > button, .toolbar > :not(.linked) > button, .toolbar :not(.linked) > menubutton > button, .toolbar :not(.linked) > scalebutton > button, .toolbar :not(.linked) > dropdown > button, .toolbar :not(.linked) > colorbutton > button, .toolbar :not(.linked) > fontbutton > button, .toolbar :not(.linked) > appchooserbutton > button, .toolbar :not(.linked) > combobox > box > button, notebook > header > tabs > arrow.flat, button.flat { border-color: transparent; background-color: transparent; background-image: none; box-shadow: none; transition: none; }
+ 
+-button.sidebar-button:hover, notebook > header > tabs > arrow:hover, windowcontrols button:hover, .toolbar > button:hover, .toolbar > :not(.linked) > button:hover, .toolbar :not(.linked) > menubutton > button:hover, .toolbar :not(.linked) > scalebutton > button:hover, .toolbar :not(.linked) > dropdown > button:hover, .toolbar :not(.linked) > colorbutton > button:hover, .toolbar :not(.linked) > fontbutton > button:hover, .toolbar :not(.linked) > appchooserbutton > button:hover, .toolbar :not(.linked) > combobox > box > button:hover, button.flat:hover { border-color: transparent; background-image: none; box-shadow: none; background-color: #373737; transition: all 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94); transition-duration: 500ms; }
++button.sidebar-button:hover, notebook > header > tabs > arrow:hover, .toolbar > button:hover, .toolbar > :not(.linked) > button:hover, .toolbar :not(.linked) > menubutton > button:hover, .toolbar :not(.linked) > scalebutton > button:hover, .toolbar :not(.linked) > dropdown > button:hover, .toolbar :not(.linked) > colorbutton > button:hover, .toolbar :not(.linked) > fontbutton > button:hover, .toolbar :not(.linked) > appchooserbutton > button:hover, .toolbar :not(.linked) > combobox > box > button:hover, button.flat:hover { border-color: transparent; background-image: none; box-shadow: none; background-color: #373737; transition: all 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94); transition-duration: 500ms; }
+ 
+-button.keyboard-activating.sidebar-button, notebook > header > tabs > arrow.keyboard-activating, windowcontrols button.keyboard-activating, .toolbar > button.keyboard-activating, .toolbar > :not(.linked) > button.keyboard-activating, .toolbar :not(.linked) > menubutton > button.keyboard-activating, .toolbar :not(.linked) > scalebutton > button.keyboard-activating, .toolbar :not(.linked) > dropdown > button.keyboard-activating, .toolbar :not(.linked) > colorbutton > button.keyboard-activating, .toolbar :not(.linked) > fontbutton > button.keyboard-activating, .toolbar :not(.linked) > appchooserbutton > button.keyboard-activating, .toolbar :not(.linked) > combobox > box > button.keyboard-activating, button.sidebar-button:active, notebook > header > tabs > arrow:active, windowcontrols button:active, .toolbar > button:active, .toolbar > :not(.linked) > button:active, .toolbar :not(.linked) > menubutton > button:active, .toolbar :not(.linked) > scalebutton > button:active, .toolbar :not(.linked) > dropdown > button:active, .toolbar :not(.linked) > colorbutton > button:active, .toolbar :not(.linked) > fontbutton > button:active, .toolbar :not(.linked) > appchooserbutton > button:active, .toolbar :not(.linked) > combobox > box > button:active, button.sidebar-button:checked, notebook > header > tabs > arrow:checked, windowcontrols button:checked, .toolbar > button:checked, .toolbar > :not(.linked) > button:checked, .toolbar :not(.linked) > menubutton > button:checked, .toolbar :not(.linked) > scalebutton > button:checked, .toolbar :not(.linked) > dropdown > button:checked, .toolbar :not(.linked) > colorbutton > button:checked, .toolbar :not(.linked) > fontbutton > button:checked, .toolbar :not(.linked) > appchooserbutton > button:checked, .toolbar :not(.linked) > combobox > box > button:checked, button.flat.keyboard-activating, button.flat:active, button.flat:checked { border-color: transparent; background-image: none; box-shadow: none; background-color: #2d2d2d; transition: all 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94); }
++button.keyboard-activating.sidebar-button, notebook > header > tabs > arrow.keyboard-activating, .toolbar > button.keyboard-activating, .toolbar > :not(.linked) > button.keyboard-activating, .toolbar :not(.linked) > menubutton > button.keyboard-activating, .toolbar :not(.linked) > scalebutton > button.keyboard-activating, .toolbar :not(.linked) > dropdown > button.keyboard-activating, .toolbar :not(.linked) > colorbutton > button.keyboard-activating, .toolbar :not(.linked) > fontbutton > button.keyboard-activating, .toolbar :not(.linked) > appchooserbutton > button.keyboard-activating, .toolbar :not(.linked) > combobox > box > button.keyboard-activating, button.sidebar-button:active, notebook > header > tabs > arrow:active, .toolbar > button:active, .toolbar > :not(.linked) > button:active, .toolbar :not(.linked) > menubutton > button:active, .toolbar :not(.linked) > scalebutton > button:active, .toolbar :not(.linked) > dropdown > button:active, .toolbar :not(.linked) > colorbutton > button:active, .toolbar :not(.linked) > fontbutton > button:active, .toolbar :not(.linked) > appchooserbutton > button:active, .toolbar :not(.linked) > combobox > box > button:active, button.sidebar-button:checked, notebook > header > tabs > arrow:checked, .toolbar > button:checked, .toolbar > :not(.linked) > button:checked, .toolbar :not(.linked) > menubutton > button:checked, .toolbar :not(.linked) > scalebutton > button:checked, .toolbar :not(.linked) > dropdown > button:checked, .toolbar :not(.linked) > colorbutton > button:checked, .toolbar :not(.linked) > fontbutton > button:checked, .toolbar :not(.linked) > appchooserbutton > button:checked, .toolbar :not(.linked) > combobox > box > button:checked, button.flat.keyboard-activating, button.flat:active, button.flat:checked { border-color: transparent; background-image: none; box-shadow: none; background-color: #2d2d2d; transition: all 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94); }
+ 
+-button.sidebar-button:backdrop, notebook > header > tabs > arrow:backdrop, windowcontrols button:backdrop, .toolbar > button:backdrop, .toolbar > :not(.linked) > button:backdrop, .toolbar :not(.linked) > menubutton > button:backdrop, .toolbar :not(.linked) > scalebutton > button:backdrop, .toolbar :not(.linked) > dropdown > button:backdrop, .toolbar :not(.linked) > colorbutton > button:backdrop, .toolbar :not(.linked) > fontbutton > button:backdrop, .toolbar :not(.linked) > appchooserbutton > button:backdrop, .toolbar :not(.linked) > combobox > box > button:backdrop, button.sidebar-button:disabled, notebook > header > tabs > arrow:disabled, windowcontrols button:disabled, .toolbar > button:disabled, .toolbar > :not(.linked) > button:disabled, .toolbar :not(.linked) > menubutton > button:disabled, .toolbar :not(.linked) > scalebutton > button:disabled, .toolbar :not(.linked) > dropdown > button:disabled, .toolbar :not(.linked) > colorbutton > button:disabled, .toolbar :not(.linked) > fontbutton > button:disabled, .toolbar :not(.linked) > appchooserbutton > button:disabled, .toolbar :not(.linked) > combobox > box > button:disabled, button.flat:backdrop, button.flat:disabled, button.flat:backdrop:disabled { border-color: transparent; background-color: transparent; background-image: none; box-shadow: none; }
++button.sidebar-button:backdrop, notebook > header > tabs > arrow:backdrop, .toolbar > button:backdrop, .toolbar > :not(.linked) > button:backdrop, .toolbar :not(.linked) > menubutton > button:backdrop, .toolbar :not(.linked) > scalebutton > button:backdrop, .toolbar :not(.linked) > dropdown > button:backdrop, .toolbar :not(.linked) > colorbutton > button:backdrop, .toolbar :not(.linked) > fontbutton > button:backdrop, .toolbar :not(.linked) > appchooserbutton > button:backdrop, .toolbar :not(.linked) > combobox > box > button:backdrop, button.sidebar-button:disabled, notebook > header > tabs > arrow:disabled, .toolbar > button:disabled, .toolbar > :not(.linked) > button:disabled, .toolbar :not(.linked) > menubutton > button:disabled, .toolbar :not(.linked) > scalebutton > button:disabled, .toolbar :not(.linked) > dropdown > button:disabled, .toolbar :not(.linked) > colorbutton > button:disabled, .toolbar :not(.linked) > fontbutton > button:disabled, .toolbar :not(.linked) > appchooserbutton > button:disabled, .toolbar :not(.linked) > combobox > box > button:disabled, button.flat:backdrop, button.flat:disabled, button.flat:backdrop:disabled { border-color: transparent; background-color: transparent; background-image: none; box-shadow: none; }
+ 
+ notebook > header > tabs > arrow.image-button, button.image-button { min-width: 24px; padding-left: 5px; padding-right: 5px; }
+ 
+@@ -568,30 +568,30 @@ infobar .close, searchbar .close { border-color: transparent; background-color:
  infobar .close:hover, searchbar .close:hover { color: #eeeeec; border-color: #1b1b1b; background-image: linear-gradient(to top, #303030 20%, #323232 90%); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.07); }
  
  /***************** Title buttons * */
 -windowcontrols { border-spacing: 6px; }
-+windowcontrols { min-height: 20px; padding: 2px; border-spacing: 0; border-radius: 9999px; background-color: #2d2d2d; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.055), 0 2px 6px rgba(0, 0, 0, 0.42), 0 20px 38px -15px rgba(0, 0, 0, 0.78); }
++windowcontrols { border-spacing: 2px; }
  
 -windowcontrols:not(.empty).start:dir(ltr), windowcontrols:not(.empty).end:dir(rtl) { margin-right: 7px; }
-+windowcontrols button { box-shadow: none; border: none; border-radius: 9999px; min-width: 20px; min-height: 20px; padding: 0; }
++windowcontrols > button, windowcontrols > button.image-button { min-width: 30px; min-height: 30px; margin: 0; padding: 0; }
  
 -windowcontrols:not(.empty).start:dir(rtl), windowcontrols:not(.empty).end:dir(ltr) { margin-left: 7px; }
-+windowcontrols button > image { border-radius: 9999px; min-height: 20px; min-width: 20px; -gtk-icon-size: 11px; color: #919190; }
++windowcontrols > button.image-button:not(:disabled) { border: none; border-radius: 9px; background: none; box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; outline: none; color: #8d8f93; -gtk-icon-size: 14px; transition: background-color 120ms, color 120ms; }
  
 -windowcontrols button { box-shadow: none; border: none; min-width: 34px; padding: 0; }
-+windowcontrols button.close:hover > image, windowcontrols button.close:active > image { color: #9f4037; background-color: rgba(189, 90, 78, 0.16); }
++windowcontrols > button.image-button:not(:disabled) > image { min-width: 0; min-height: 0; padding: 0; background: none; color: inherit; -gtk-icon-size: 14px; }
  
 -windowcontrols button > image { border-radius: 9999px; min-height: 30px; min-width: 30px; }
-+windowcontrols button.minimize:hover > image, windowcontrols button.minimize:active > image { color: #8c5b1e; background-color: rgba(176, 120, 43, 0.16); }
-+
-+windowcontrols button.maximize:hover > image, windowcontrols button.maximize:active > image { color: #376f3a; background-color: rgba(79, 138, 82, 0.16); }
++windowcontrols > button.image-button:not(:disabled):backdrop { background: none; box-shadow: none; color: #8d8f93; }
  
- windowcontrols button:hover > image { border-color: transparent; background-image: none; box-shadow: none; background-color: #1b1b1b; }
+-windowcontrols button:hover > image { border-color: transparent; background-image: none; box-shadow: none; background-color: #1b1b1b; }
++windowcontrols > button.image-button:not(:disabled):hover, windowcontrols > button.image-button:not(:disabled):active, windowcontrols > button.image-button:not(:disabled):checked { background-color: rgba(255, 255, 255, 0.1); background-image: none; box-shadow: none; color: #f2f3f5; }
  
-@@ -585,7 +587,7 @@ windowcontrols button:active > image, windowcontrols button:checked > image { bo
- windowcontrols button:hover, windowcontrols button:active, windowcontrols button:checked { background: none; }
+-windowcontrols button:active > image, windowcontrols button:checked > image { border-color: transparent; background-image: none; box-shadow: none; background-color: #070707; }
++windowcontrols > button.image-button:not(:disabled).close:hover, windowcontrols > button.image-button:not(:disabled).close:active { background-color: #de3b3d; color: #ffffff; }
+ 
+-windowcontrols button:hover, windowcontrols button:active, windowcontrols button:checked { background: none; }
++windowcontrols > button.image-button:not(:disabled):focus-visible { outline: 2px solid #97c9fd; outline-offset: 2px; }
  
  /*************** Header bars * */
 -.titlebar:not(headerbar), headerbar { padding: 0 6px; min-height: 46px; border-width: 0 0 1px; border-style: solid; border-color: #070707; border-radius: 0; background: #1b1b1b linear-gradient(to top, #262626, #2b2b2b); /* Darken switchbuttons for headerbars. issue #1588 */ }
-+.titlebar:not(headerbar), headerbar { padding: 0 6px; min-height: 42px; border-width: 0; border-style: solid; border-color: #070707; border-radius: 0; font-family: "Figtree", sans-serif; background: #1b1b1b linear-gradient(to top, #262626, #2b2b2b); /* Darken switchbuttons for headerbars. issue #1588 */ }
++.titlebar:not(headerbar), headerbar { padding: 0 10px 0 14px; min-height: 46px; border-width: 0; border-style: solid; border-color: transparent; border-radius: 0; font-family: "Figtree", sans-serif; background: none; box-shadow: none; color: #f2f3f5; /* Darken switchbuttons for headerbars. issue #1588 */ }
  
- .titlebar:backdrop:not(headerbar), headerbar:backdrop { border-color: #202020; background-color: #353535; background-image: none; transition: 200ms ease-out; }
+-.titlebar:backdrop:not(headerbar), headerbar:backdrop { border-color: #202020; background-color: #353535; background-image: none; transition: 200ms ease-out; }
++.titlebar:dir(rtl):not(headerbar), headerbar:dir(rtl) { padding: 0 14px 0 10px; }
  
-@@ -601,7 +603,7 @@ windowcontrols button:hover, windowcontrols button:active, windowcontrols button
+-.titlebar:backdrop:not(headerbar) .title, headerbar:backdrop .title { filter: opacity(0.5); }
++.titlebar:backdrop:not(headerbar), headerbar:backdrop { border-color: transparent; background: none; color: #f2f3f5; transition: none; }
+ 
+-.titlebar:not(headerbar) .title, headerbar .title { padding-left: 12px; padding-right: 12px; font-weight: bold; }
++.titlebar:not(headerbar) .title, headerbar .title { padding-left: 12px; padding-right: 12px; font-size: 13px; font-weight: 650; }
+ 
+ .titlebar:not(headerbar) .subtitle, headerbar .subtitle { font-size: smaller; padding-left: 12px; padding-right: 12px; }
+ 
+@@ -601,11 +601,7 @@ windowcontrols button:hover, windowcontrols button:active, windowcontrols button
  
  .tiled .titlebar:not(headerbar), .tiled-top .titlebar:not(headerbar), .tiled-left .titlebar:not(headerbar), .tiled-right .titlebar:not(headerbar), .tiled-bottom .titlebar:not(headerbar), .maximized .titlebar:not(headerbar), .fullscreen .titlebar:not(headerbar), .tiled headerbar, .tiled-top headerbar, .tiled-left headerbar, .tiled-right headerbar, .tiled-bottom headerbar, .maximized headerbar, .fullscreen headerbar { border-radius: 0; }
  
 -.default-decoration.titlebar:not(headerbar), headerbar.default-decoration { min-height: 28px; padding: 4px; }
-+.default-decoration.titlebar:not(headerbar), headerbar.default-decoration { min-height: 42px; padding: 4px; }
+-
+-.default-decoration.titlebar:not(headerbar) windowcontrols button, .default-decoration.titlebar:not(headerbar) windowcontrols menubutton, headerbar.default-decoration windowcontrols button, headerbar.default-decoration windowcontrols menubutton { min-height: 26px; min-width: 26px; margin: 0; padding: 0; }
+-
+-.default-decoration.titlebar:not(headerbar) windowcontrols menubutton button, headerbar.default-decoration windowcontrols menubutton button { min-height: 20px; min-width: 20px; margin: 0; padding: 4px; }
++.default-decoration.titlebar:not(headerbar), headerbar.default-decoration { min-height: 46px; }
  
- .default-decoration.titlebar:not(headerbar) windowcontrols button, .default-decoration.titlebar:not(headerbar) windowcontrols menubutton, headerbar.default-decoration windowcontrols button, headerbar.default-decoration windowcontrols menubutton { min-height: 26px; min-width: 26px; margin: 0; padding: 0; }
+ .solid-csd .titlebar:dir(rtl):not(headerbar), .solid-csd .titlebar:dir(ltr):not(headerbar), .solid-csd headerbar:backdrop:dir(rtl), .solid-csd headerbar:backdrop:dir(ltr), .solid-csd headerbar:dir(rtl), .solid-csd headerbar:dir(ltr) { margin-left: -1px; margin-right: -1px; margin-top: -1px; border-radius: 0; box-shadow: none; }
  
-@@ -617,9 +619,7 @@ headerbar windowcontrols > button { margin: 0; }
+@@ -613,13 +609,11 @@ headerbar > windowhandle > box, headerbar > windowhandle > box > box.start, head
+ 
+ headerbar entry, headerbar spinbutton, headerbar separator:not(.sidebar), headerbar button, headerbar menubutton { margin-top: 6px; margin-bottom: 6px; }
+ 
+-headerbar windowcontrols > button { margin: 0; }
++headerbar windowcontrols > button { margin-top: 0; margin-bottom: 0; }
  
  headerbar windowcontrols.start > image.icon { -gtk-icon-size: 20px; }
  
@@ -173,51 +170,89 @@ index 00f5333..7023355 100644
  headerbar menubutton > button { margin-top: 0px; margin-bottom: 0px; }
  
 diff --git a/gtk/theme/Default/Default-light.css b/gtk/theme/Default/Default-light.css
-index c639464..60f78eb 100644
+index 7ea9033..0cdfbdd 100644
 --- a/gtk/theme/Default/Default-light.css
 +++ b/gtk/theme/Default/Default-light.css
-@@ -576,15 +576,17 @@ infobar .close:hover, searchbar .close:hover { color: #2e3436; border-color: #cd
+@@ -240,13 +240,13 @@ notebook > header > tabs > arrow:disabled, button:disabled { color: #929595; bor
+ 
+ notebook > header > tabs > arrow:disabled:active, notebook > header > tabs > arrow:disabled:checked, button:disabled:active, button:disabled:checked { color: #929595; border-color: #d5d0cc; background-image: image(#e9e9e3); box-shadow: none; }
+ 
+-button.sidebar-button, notebook > header > tabs > arrow, windowcontrols button, .toolbar > button, .toolbar > :not(.linked) > button, .toolbar :not(.linked) > menubutton > button, .toolbar :not(.linked) > scalebutton > button, .toolbar :not(.linked) > dropdown > button, .toolbar :not(.linked) > colorbutton > button, .toolbar :not(.linked) > fontbutton > button, .toolbar :not(.linked) > appchooserbutton > button, .toolbar :not(.linked) > combobox > box > button, notebook > header > tabs > arrow.flat, button.flat { border-color: transparent; background-color: transparent; background-image: none; box-shadow: none; transition: none; }
++button.sidebar-button, notebook > header > tabs > arrow, .toolbar > button, .toolbar > :not(.linked) > button, .toolbar :not(.linked) > menubutton > button, .toolbar :not(.linked) > scalebutton > button, .toolbar :not(.linked) > dropdown > button, .toolbar :not(.linked) > colorbutton > button, .toolbar :not(.linked) > fontbutton > button, .toolbar :not(.linked) > appchooserbutton > button, .toolbar :not(.linked) > combobox > box > button, notebook > header > tabs > arrow.flat, button.flat { border-color: transparent; background-color: transparent; background-image: none; box-shadow: none; transition: none; }
+ 
+-button.sidebar-button:hover, notebook > header > tabs > arrow:hover, windowcontrols button:hover, .toolbar > button:hover, .toolbar > :not(.linked) > button:hover, .toolbar :not(.linked) > menubutton > button:hover, .toolbar :not(.linked) > scalebutton > button:hover, .toolbar :not(.linked) > dropdown > button:hover, .toolbar :not(.linked) > colorbutton > button:hover, .toolbar :not(.linked) > fontbutton > button:hover, .toolbar :not(.linked) > appchooserbutton > button:hover, .toolbar :not(.linked) > combobox > box > button:hover, button.flat:hover { border-color: transparent; background-image: none; box-shadow: none; background-color: #dad6d2; transition: all 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94); transition-duration: 500ms; }
++button.sidebar-button:hover, notebook > header > tabs > arrow:hover, .toolbar > button:hover, .toolbar > :not(.linked) > button:hover, .toolbar :not(.linked) > menubutton > button:hover, .toolbar :not(.linked) > scalebutton > button:hover, .toolbar :not(.linked) > dropdown > button:hover, .toolbar :not(.linked) > colorbutton > button:hover, .toolbar :not(.linked) > fontbutton > button:hover, .toolbar :not(.linked) > appchooserbutton > button:hover, .toolbar :not(.linked) > combobox > box > button:hover, button.flat:hover { border-color: transparent; background-image: none; box-shadow: none; background-color: #dad6d2; transition: all 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94); transition-duration: 500ms; }
+ 
+-button.keyboard-activating.sidebar-button, notebook > header > tabs > arrow.keyboard-activating, windowcontrols button.keyboard-activating, .toolbar > button.keyboard-activating, .toolbar > :not(.linked) > button.keyboard-activating, .toolbar :not(.linked) > menubutton > button.keyboard-activating, .toolbar :not(.linked) > scalebutton > button.keyboard-activating, .toolbar :not(.linked) > dropdown > button.keyboard-activating, .toolbar :not(.linked) > colorbutton > button.keyboard-activating, .toolbar :not(.linked) > fontbutton > button.keyboard-activating, .toolbar :not(.linked) > appchooserbutton > button.keyboard-activating, .toolbar :not(.linked) > combobox > box > button.keyboard-activating, button.sidebar-button:active, notebook > header > tabs > arrow:active, windowcontrols button:active, .toolbar > button:active, .toolbar > :not(.linked) > button:active, .toolbar :not(.linked) > menubutton > button:active, .toolbar :not(.linked) > scalebutton > button:active, .toolbar :not(.linked) > dropdown > button:active, .toolbar :not(.linked) > colorbutton > button:active, .toolbar :not(.linked) > fontbutton > button:active, .toolbar :not(.linked) > appchooserbutton > button:active, .toolbar :not(.linked) > combobox > box > button:active, button.sidebar-button:checked, notebook > header > tabs > arrow:checked, windowcontrols button:checked, .toolbar > button:checked, .toolbar > :not(.linked) > button:checked, .toolbar :not(.linked) > menubutton > button:checked, .toolbar :not(.linked) > scalebutton > button:checked, .toolbar :not(.linked) > dropdown > button:checked, .toolbar :not(.linked) > colorbutton > button:checked, .toolbar :not(.linked) > fontbutton > button:checked, .toolbar :not(.linked) > appchooserbutton > button:checked, .toolbar :not(.linked) > combobox > box > button:checked, button.flat.keyboard-activating, button.flat:active, button.flat:checked { border-color: transparent; background-image: none; box-shadow: none; background-color: #cdc7c2; transition: all 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94); }
++button.keyboard-activating.sidebar-button, notebook > header > tabs > arrow.keyboard-activating, .toolbar > button.keyboard-activating, .toolbar > :not(.linked) > button.keyboard-activating, .toolbar :not(.linked) > menubutton > button.keyboard-activating, .toolbar :not(.linked) > scalebutton > button.keyboard-activating, .toolbar :not(.linked) > dropdown > button.keyboard-activating, .toolbar :not(.linked) > colorbutton > button.keyboard-activating, .toolbar :not(.linked) > fontbutton > button.keyboard-activating, .toolbar :not(.linked) > appchooserbutton > button.keyboard-activating, .toolbar :not(.linked) > combobox > box > button.keyboard-activating, button.sidebar-button:active, notebook > header > tabs > arrow:active, .toolbar > button:active, .toolbar > :not(.linked) > button:active, .toolbar :not(.linked) > menubutton > button:active, .toolbar :not(.linked) > scalebutton > button:active, .toolbar :not(.linked) > dropdown > button:active, .toolbar :not(.linked) > colorbutton > button:active, .toolbar :not(.linked) > fontbutton > button:active, .toolbar :not(.linked) > appchooserbutton > button:active, .toolbar :not(.linked) > combobox > box > button:active, button.sidebar-button:checked, notebook > header > tabs > arrow:checked, .toolbar > button:checked, .toolbar > :not(.linked) > button:checked, .toolbar :not(.linked) > menubutton > button:checked, .toolbar :not(.linked) > scalebutton > button:checked, .toolbar :not(.linked) > dropdown > button:checked, .toolbar :not(.linked) > colorbutton > button:checked, .toolbar :not(.linked) > fontbutton > button:checked, .toolbar :not(.linked) > appchooserbutton > button:checked, .toolbar :not(.linked) > combobox > box > button:checked, button.flat.keyboard-activating, button.flat:active, button.flat:checked { border-color: transparent; background-image: none; box-shadow: none; background-color: #cdc7c2; transition: all 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94); }
+ 
+-button.sidebar-button:backdrop, notebook > header > tabs > arrow:backdrop, windowcontrols button:backdrop, .toolbar > button:backdrop, .toolbar > :not(.linked) > button:backdrop, .toolbar :not(.linked) > menubutton > button:backdrop, .toolbar :not(.linked) > scalebutton > button:backdrop, .toolbar :not(.linked) > dropdown > button:backdrop, .toolbar :not(.linked) > colorbutton > button:backdrop, .toolbar :not(.linked) > fontbutton > button:backdrop, .toolbar :not(.linked) > appchooserbutton > button:backdrop, .toolbar :not(.linked) > combobox > box > button:backdrop, button.sidebar-button:disabled, notebook > header > tabs > arrow:disabled, windowcontrols button:disabled, .toolbar > button:disabled, .toolbar > :not(.linked) > button:disabled, .toolbar :not(.linked) > menubutton > button:disabled, .toolbar :not(.linked) > scalebutton > button:disabled, .toolbar :not(.linked) > dropdown > button:disabled, .toolbar :not(.linked) > colorbutton > button:disabled, .toolbar :not(.linked) > fontbutton > button:disabled, .toolbar :not(.linked) > appchooserbutton > button:disabled, .toolbar :not(.linked) > combobox > box > button:disabled, button.flat:backdrop, button.flat:disabled, button.flat:backdrop:disabled { border-color: transparent; background-color: transparent; background-image: none; box-shadow: none; }
++button.sidebar-button:backdrop, notebook > header > tabs > arrow:backdrop, .toolbar > button:backdrop, .toolbar > :not(.linked) > button:backdrop, .toolbar :not(.linked) > menubutton > button:backdrop, .toolbar :not(.linked) > scalebutton > button:backdrop, .toolbar :not(.linked) > dropdown > button:backdrop, .toolbar :not(.linked) > colorbutton > button:backdrop, .toolbar :not(.linked) > fontbutton > button:backdrop, .toolbar :not(.linked) > appchooserbutton > button:backdrop, .toolbar :not(.linked) > combobox > box > button:backdrop, button.sidebar-button:disabled, notebook > header > tabs > arrow:disabled, .toolbar > button:disabled, .toolbar > :not(.linked) > button:disabled, .toolbar :not(.linked) > menubutton > button:disabled, .toolbar :not(.linked) > scalebutton > button:disabled, .toolbar :not(.linked) > dropdown > button:disabled, .toolbar :not(.linked) > colorbutton > button:disabled, .toolbar :not(.linked) > fontbutton > button:disabled, .toolbar :not(.linked) > appchooserbutton > button:disabled, .toolbar :not(.linked) > combobox > box > button:disabled, button.flat:backdrop, button.flat:disabled, button.flat:backdrop:disabled { border-color: transparent; background-color: transparent; background-image: none; box-shadow: none; }
+ 
+ notebook > header > tabs > arrow.image-button, button.image-button { min-width: 24px; padding-left: 5px; padding-right: 5px; }
+ 
+@@ -576,30 +576,30 @@ infobar .close, searchbar .close { border-color: transparent; background-color:
  infobar .close:hover, searchbar .close:hover { color: #2e3436; border-color: #cdc7c2; background-image: linear-gradient(to top, #d6d1cd, #e8e6e3 1px); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.07); }
  
  /***************** Title buttons * */
 -windowcontrols { border-spacing: 6px; }
-+windowcontrols { min-height: 20px; padding: 2px; border-spacing: 0; border-radius: 9999px; background-color: #ffffff; box-shadow: inset 0 0 0 1px rgba(33, 37, 43, 0.055), 0 2px 5px rgba(25, 27, 31, 0.16), 0 18px 36px -16px rgba(25, 27, 31, 0.48); }
++windowcontrols { border-spacing: 2px; }
  
 -windowcontrols:not(.empty).start:dir(ltr), windowcontrols:not(.empty).end:dir(rtl) { margin-right: 7px; }
-+windowcontrols button { box-shadow: none; border: none; border-radius: 9999px; min-width: 20px; min-height: 20px; padding: 0; }
++windowcontrols > button, windowcontrols > button.image-button { min-width: 30px; min-height: 30px; margin: 0; padding: 0; }
  
 -windowcontrols:not(.empty).start:dir(rtl), windowcontrols:not(.empty).end:dir(ltr) { margin-left: 7px; }
-+windowcontrols button > image { border-radius: 9999px; min-height: 20px; min-width: 20px; -gtk-icon-size: 11px; color: #929595; }
++windowcontrols > button.image-button:not(:disabled) { border: none; border-radius: 9px; background: none; box-shadow: none; text-shadow: none; -gtk-icon-shadow: none; outline: none; color: #2c2e32; -gtk-icon-size: 14px; transition: background-color 120ms, color 120ms; }
  
 -windowcontrols button { box-shadow: none; border: none; min-width: 34px; padding: 0; }
-+windowcontrols button.close:hover > image, windowcontrols button.close:active > image { color: #9f4037; background-color: rgba(189, 90, 78, 0.16); }
++windowcontrols > button.image-button:not(:disabled) > image { min-width: 0; min-height: 0; padding: 0; background: none; color: inherit; -gtk-icon-size: 14px; }
  
 -windowcontrols button > image { border-radius: 9999px; min-height: 30px; min-width: 30px; }
-+windowcontrols button.minimize:hover > image, windowcontrols button.minimize:active > image { color: #8c5b1e; background-color: rgba(176, 120, 43, 0.16); }
-+
-+windowcontrols button.maximize:hover > image, windowcontrols button.maximize:active > image { color: #376f3a; background-color: rgba(79, 138, 82, 0.16); }
++windowcontrols > button.image-button:not(:disabled):backdrop { background: none; box-shadow: none; color: #2c2e32; }
  
- windowcontrols button:hover > image { border-color: transparent; background-image: none; box-shadow: none; background-color: #d1ccc7; }
+-windowcontrols button:hover > image { border-color: transparent; background-image: none; box-shadow: none; background-color: #d1ccc7; }
++windowcontrols > button.image-button:not(:disabled):hover, windowcontrols > button.image-button:not(:disabled):active, windowcontrols > button.image-button:not(:disabled):checked { background-color: rgba(20, 22, 27, 0.085); background-image: none; box-shadow: none; color: #090b0f; }
  
-@@ -593,7 +595,7 @@ windowcontrols button:active > image, windowcontrols button:checked > image { bo
- windowcontrols button:hover, windowcontrols button:active, windowcontrols button:checked { background: none; }
+-windowcontrols button:active > image, windowcontrols button:checked > image { border-color: transparent; background-image: none; box-shadow: none; background-color: #bab3ab; }
++windowcontrols > button.image-button:not(:disabled).close:hover, windowcontrols > button.image-button:not(:disabled).close:active { background-color: #de3b3d; color: #ffffff; }
+ 
+-windowcontrols button:hover, windowcontrols button:active, windowcontrols button:checked { background: none; }
++windowcontrols > button.image-button:not(:disabled):focus-visible { outline: 2px solid #1a609e; outline-offset: 2px; }
  
  /*************** Header bars * */
 -.titlebar:not(headerbar), headerbar { padding: 0 6px; min-height: 46px; border-width: 0 0 1px; border-style: solid; border-color: #bfb8b1; border-radius: 0; background: #dfdcd8 linear-gradient(to top, #dad6d2, #e1dedb); /* Darken switchbuttons for headerbars. issue #1588 */ }
-+.titlebar:not(headerbar), headerbar { padding: 0 6px; min-height: 42px; border-width: 0; border-style: solid; border-color: #bfb8b1; border-radius: 0; font-family: "Figtree", sans-serif; background: #dfdcd8 linear-gradient(to top, #dad6d2, #e1dedb); /* Darken switchbuttons for headerbars. issue #1588 */ }
++.titlebar:not(headerbar), headerbar { padding: 0 10px 0 14px; min-height: 46px; border-width: 0; border-style: solid; border-color: transparent; border-radius: 0; font-family: "Figtree", sans-serif; background: none; box-shadow: none; color: #090b0f; /* Darken switchbuttons for headerbars. issue #1588 */ }
  
- .titlebar:backdrop:not(headerbar), headerbar:backdrop { border-color: #d5d0cc; background-color: #f6f5f4; background-image: none; transition: 200ms ease-out; }
+-.titlebar:backdrop:not(headerbar), headerbar:backdrop { border-color: #d5d0cc; background-color: #f6f5f4; background-image: none; transition: 200ms ease-out; }
++.titlebar:dir(rtl):not(headerbar), headerbar:dir(rtl) { padding: 0 14px 0 10px; }
  
-@@ -609,7 +611,7 @@ windowcontrols button:hover, windowcontrols button:active, windowcontrols button
+-.titlebar:backdrop:not(headerbar) .title, headerbar:backdrop .title { filter: opacity(0.5); }
++.titlebar:backdrop:not(headerbar), headerbar:backdrop { border-color: transparent; background: none; color: #090b0f; transition: none; }
+ 
+-.titlebar:not(headerbar) .title, headerbar .title { padding-left: 12px; padding-right: 12px; font-weight: bold; }
++.titlebar:not(headerbar) .title, headerbar .title { padding-left: 12px; padding-right: 12px; font-size: 13px; font-weight: 650; }
+ 
+ .titlebar:not(headerbar) .subtitle, headerbar .subtitle { font-size: smaller; padding-left: 12px; padding-right: 12px; }
+ 
+@@ -609,11 +609,7 @@ windowcontrols button:hover, windowcontrols button:active, windowcontrols button
  
  .tiled .titlebar:not(headerbar), .tiled-top .titlebar:not(headerbar), .tiled-left .titlebar:not(headerbar), .tiled-right .titlebar:not(headerbar), .tiled-bottom .titlebar:not(headerbar), .maximized .titlebar:not(headerbar), .fullscreen .titlebar:not(headerbar), .tiled headerbar, .tiled-top headerbar, .tiled-left headerbar, .tiled-right headerbar, .tiled-bottom headerbar, .maximized headerbar, .fullscreen headerbar { border-radius: 0; }
  
 -.default-decoration.titlebar:not(headerbar), headerbar.default-decoration { min-height: 28px; padding: 4px; }
-+.default-decoration.titlebar:not(headerbar), headerbar.default-decoration { min-height: 42px; padding: 4px; }
+-
+-.default-decoration.titlebar:not(headerbar) windowcontrols button, .default-decoration.titlebar:not(headerbar) windowcontrols menubutton, headerbar.default-decoration windowcontrols button, headerbar.default-decoration windowcontrols menubutton { min-height: 26px; min-width: 26px; margin: 0; padding: 0; }
+-
+-.default-decoration.titlebar:not(headerbar) windowcontrols menubutton button, headerbar.default-decoration windowcontrols menubutton button { min-height: 20px; min-width: 20px; margin: 0; padding: 4px; }
++.default-decoration.titlebar:not(headerbar), headerbar.default-decoration { min-height: 46px; }
  
- .default-decoration.titlebar:not(headerbar) windowcontrols button, .default-decoration.titlebar:not(headerbar) windowcontrols menubutton, headerbar.default-decoration windowcontrols button, headerbar.default-decoration windowcontrols menubutton { min-height: 26px; min-width: 26px; margin: 0; padding: 0; }
+ .solid-csd .titlebar:dir(rtl):not(headerbar), .solid-csd .titlebar:dir(ltr):not(headerbar), .solid-csd headerbar:backdrop:dir(rtl), .solid-csd headerbar:backdrop:dir(ltr), .solid-csd headerbar:dir(rtl), .solid-csd headerbar:dir(ltr) { margin-left: -1px; margin-right: -1px; margin-top: -1px; border-radius: 0; box-shadow: none; }
  
-@@ -625,9 +627,7 @@ headerbar windowcontrols > button { margin: 0; }
+@@ -621,13 +617,11 @@ headerbar > windowhandle > box, headerbar > windowhandle > box > box.start, head
+ 
+ headerbar entry, headerbar spinbutton, headerbar separator:not(.sidebar), headerbar button, headerbar menubutton { margin-top: 6px; margin-bottom: 6px; }
+ 
+-headerbar windowcontrols > button { margin: 0; }
++headerbar windowcontrols > button { margin-top: 0; margin-bottom: 0; }
  
  headerbar windowcontrols.start > image.icon { -gtk-icon-size: 20px; }
  
@@ -227,6 +262,206 @@ index c639464..60f78eb 100644
 +headerbar windowcontrols.end { margin-right: 0; }
  
  headerbar menubutton > button { margin-top: 0px; margin-bottom: 0px; }
+ 
+diff --git a/gtk/theme/Default/_common.scss b/gtk/theme/Default/_common.scss
+index ee3defb..0f6da2d 100644
+--- a/gtk/theme/Default/_common.scss
++++ b/gtk/theme/Default/_common.scss
+@@ -1456,45 +1456,73 @@ infobar {
+  * Title buttons *
+  *****************/
+ 
++// LumaUI frame inks (lumaui.colors window_* / frame_* tokens).
++$_luma_frame_ink: if($variant == 'light', #090b0f, #f2f3f5);
++$_luma_frame_muted: if($variant == 'light', #2c2e32, #8d8f93);
++$_luma_control_hover: if($variant == 'light', rgba(20, 22, 27, 0.085), rgba(255, 255, 255, 0.1));
++$_luma_focus_ring: if($variant == 'light', #1a609e, #97c9fd);
++
++// LumaUI window controls (v70 .wctl): three separate 30px squares 2px apart
++// with Lucide glyphs in the frame's muted ink. Hover fills, Close turns red,
++// pressed is the hover, and an inactive window draws them at rest.
+ windowcontrols {
+-  border-spacing: 6px;
+-
+-  &:not(.empty) {
+-    &.start:dir(ltr),
+-    &.end:dir(rtl) {
+-      margin-right: 7px;
+-    }
++  border-spacing: 2px;
+ 
+-    &.start:dir(rtl),
+-    &.end:dir(ltr) {
+-      margin-left: 7px;
+-    }
++  > button,
++  > button.image-button {
++    min-width: 30px;
++    min-height: 30px;
++    margin: 0;
++    padding: 0;
+   }
+ 
+-  button {
+-    @extend %button_basic_flat;
+-
+-    box-shadow: none;
++  // GTK's controls are image buttons; the class and :not(:disabled) keep
++  // these rules above GTK's own button states, :backdrop included.
++  > button.image-button:not(:disabled) {
+     border: none;
+-    min-width: 34px;
+-    padding: 0;
++    border-radius: 9px;
++    background: none;
++    box-shadow: none;
++    text-shadow: none;
++    -gtk-icon-shadow: none;
++    outline: none;
++    color: $_luma_frame_muted;
++    -gtk-icon-size: 14px;
++    transition: background-color 120ms, color 120ms;
+ 
+     > image {
+-        border-radius: 9999px;
+-        min-height: 30px;
+-        min-width: 30px;
++      min-width: 0;
++      min-height: 0;
++      padding: 0;
++      background: none;
++      color: inherit;
++      -gtk-icon-size: 14px;
+     }
+-    &:hover > image {
+-      //special case hover colors inside a headerbar
+-      @include button(undecorated-hover,$c:darken($headerbar_bg_color,6%));
++
++    &:backdrop {
++      background: none;
++      box-shadow: none;
++      color: $_luma_frame_muted;
+     }
+-    &:active > image,
+-    &:checked > image { @include button(undecorated-active,$c:darken($headerbar_bg_color,10%)); }
+ 
+     &:hover,
+     &:active,
+     &:checked {
+-        background: none;
++      background-color: $_luma_control_hover;
++      background-image: none;
++      box-shadow: none;
++      color: $_luma_frame_ink;
++    }
++
++    &.close:hover,
++    &.close:active {
++      background-color: #de3b3d;
++      color: #ffffff;
++    }
++
++    &:focus-visible {
++      outline: 2px solid $_luma_focus_ring;
++      outline-offset: 2px;
+     }
+   }
+ }
+@@ -1505,29 +1533,33 @@ windowcontrols {
+  ***************/
+ %titlebar,
+ headerbar {
+-  padding: 0 6px;
++  // The LumaUI title row: 46px on the window's own material, no band, the
++  // identity 14px from the start edge and the controls 10px from the end.
++  padding: 0 10px 0 14px;
+   min-height: 46px;
+-  border-width: 0 0 1px;
++  border-width: 0;
+   border-style: solid;
+-  border-color: $alt_borders_color;
++  border-color: transparent;
+   border-radius: 0;
++  font-family: "Figtree", sans-serif;
++  background: none;
++  box-shadow: none;
++  color: $_luma_frame_ink;
+ 
+-  @include headerbar_fill(darken($bg_color, 10%));
++  &:dir(rtl) { padding: 0 14px 0 10px; }
+ 
+   &:backdrop {
+-    border-color: $backdrop_borders_color;
+-    background-color: $bg_color;
+-    background-image: none;
+-
+-    transition: $backdrop_transition;
+-
+-    .title { filter: opacity(.5); }
++    border-color: transparent;
++    background: none;
++    color: $_luma_frame_ink;
++    transition: none;
+   }
+ 
+   .title {
+     padding-left: 12px;
+     padding-right: 12px;
+-    font-weight: bold;
++    font-size: 13px;
++    font-weight: 650;
+   }
+ 
+   .subtitle {
+@@ -1564,25 +1596,7 @@ headerbar {
+   }
+ 
+   &.default-decoration {
+-    min-height: 28px;
+-    padding: 4px;
+-
+-    windowcontrols {
+-      button,
+-      menubutton {
+-        min-height: 26px;
+-        min-width: 26px;
+-        margin: 0;
+-        padding: 0;
+-      }
+-
+-      menubutton button {
+-        min-height: 20px;
+-        min-width: 20px;
+-        margin: 0;
+-        padding: 4px;
+-      }
+-    }
++    min-height: 46px;
+   }
+ 
+   .solid-csd & {
+@@ -1619,7 +1633,8 @@ headerbar {
+ 
+   windowcontrols {
+     > button {
+-      margin: 0;
++      margin-top: 0;
++      margin-bottom: 0;
+     }
+ 
+     &.start > image.icon {
+@@ -1627,11 +1642,7 @@ headerbar {
+     }
+ 
+     &.end {
+-      margin-right: -6px;
+-
+-      > button:last-child {
+-        padding-right: 6px;
+-      }
++      margin-right: 0;
+     }
+   }
  
 -- 
 2.54.0

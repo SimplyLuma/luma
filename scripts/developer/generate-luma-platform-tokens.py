@@ -83,6 +83,11 @@ def render_window_theme(toolkit: int, appearance: str) -> str:
         resource = "Adwaita/gtk-contained" + ("-dark" if appearance == "dark" else "") + ".css"
     lines = ["/* Generated from config/shared/design-tokens.json. */",
              f'@import url("resource:///org/gtk/libgtk/theme/{resource}");']
+    if toolkit == 4:
+        # GTK 4's own theme draws the LumaUI frame, title row and window
+        # controls (patches/gtk4 0002, 0003), so the named theme restates none.
+        lines.append("/* The window frame is GTK's own: patches/gtk4 0002 and 0003. */")
+        return "\n".join(lines) + "\n"
     if toolkit == 3:
         lines.append('@import url("luma-common.css");')
     tail = " decoration" if toolkit == 3 else ""

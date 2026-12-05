@@ -155,11 +155,45 @@ class LumaDesignContractTests(unittest.TestCase):
         self.assertIn("0 20px 38px -15px RGB(0 0 0 / 78%)", self.libadwaita_boundary)
 
     def test_native_chrome_is_toolkit_owned_for_plain_gtk_apps(self):
-        self.assertIn("min-height: 42px", self.gtk_boundary)
+        # The LumaUI title row and separate window controls (lumaui.window).
+        self.assertIn("min-height: 46px", self.gtk_boundary)
         self.assertIn('font-family: "Figtree", sans-serif', self.gtk_boundary)
-        self.assertIn("min-width: 20px", self.gtk_boundary)
-        self.assertIn("border-spacing: 0", self.gtk_boundary)
-        self.assertIn("0 20px 38px -15px rgba(0, 0, 0, 0.78)", self.gtk_boundary)
+        self.assertIn("min-width: 30px", self.gtk_boundary)
+        self.assertIn("border-radius: 9px", self.gtk_boundary)
+        self.assertIn("border-spacing: 2px", self.gtk_boundary)
+        self.assertIn("lumaui-maximize-2-symbolic", self.gtk_boundary)
+        # No connected pill and no band.
+        self.assertNotIn("+  border-radius: 9999px", self.gtk_boundary)
+        added = [line for line in self.gtk_boundary.splitlines() if line.startswith("+")]
+        self.assertFalse([line for line in added if "9999px" in line or "linear-gradient" in line])
+
+    def test_plain_gtk_window_material_is_the_lumaui_window(self):
+        # The title row has no band, so it shows the window material, which
+        # must be lumaui.colors window_top / window_bottom in SCSS and release CSS.
+        colors = json.loads(
+            (ROOT / "config/shared/design-tokens.json").read_text(encoding="utf-8")
+        )["lumaui"]["colors"]
+        light, dark = colors["light"], colors["dark"]
+        frame = (ROOT / "patches/gtk4/0002-luma-native-window-elevation.patch").read_text(
+            encoding="utf-8"
+        )
+        added = "\n".join(line for line in frame.splitlines() if line.startswith("+"))
+        self.assertIn(
+            f"$_luma_window_top: if($variant == 'light', {light['window_top']}, {dark['window_top']});",
+            added,
+        )
+        self.assertIn(
+            f"$_luma_window_bottom: if($variant == 'light', {light['window_bottom']}, {dark['window_bottom']});",
+            added,
+        )
+        for appearance in (light, dark):
+            self.assertIn(
+                "window.csd.background:not(.popup):not(.message) { "
+                f"background-color: {appearance['window_bottom']}; "
+                f"background-image: linear-gradient(to bottom, {appearance['window_top']}, "
+                f"{appearance['window_bottom']}); }}",
+                added,
+            )
 
     def test_generic_command_row_is_toolkit_owned_and_opt_out_safe(self):
         for boundary in (self.libadwaita_command_row, self.gtk_command_row):
@@ -175,7 +209,9 @@ class LumaDesignContractTests(unittest.TestCase):
                 self.assertIn("luma-files-window", boundary)
                 self.assertIn("luma-calculator-window", boundary)
                 # Canonical command-row geometry.
-                self.assertIn("min-height: 42px", boundary)
+                # The title row above the command row: 46px in GTK (LumaUI), 42px in libadwaita.
+                row = "46px" if boundary is self.gtk_command_row else "42px"
+                self.assertIn(f"min-height: {row}", boundary)
                 self.assertIn("margin: 0 9px 8px", boundary)
                 self.assertIn("min-width: 30px", boundary)
 
@@ -187,7 +223,11 @@ class LumaDesignContractTests(unittest.TestCase):
                 self.assertIn("gtk_window_get_default_icon_name", boundary)
                 self.assertIn('"application-x-executable"', boundary)
                 self.assertIn("GTK_OVERFLOW_HIDDEN", boundary)
-                self.assertIn("border-radius: 6px", boundary)
+                # GTK states the identity's 6px tile in its presentation patch.
+                presentation = boundary if boundary is self.libadwaita_command_row else (
+                    ROOT / "patches/gtk4/0005-luma-application-identity-presentation.patch"
+                ).read_text(encoding="utf-8")
+                self.assertIn("border-radius: 6px", presentation)
 
     def test_native_surface_rhythm_is_shared_across_toolkits(self):
         self.assertIn("margin: 9px 9px 9px", self.libadwaita_command_row)
