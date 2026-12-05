@@ -51,6 +51,26 @@ preserve = [
 [updates]
 ostree_ref = "luma/1/aarch64/nightly"
 
+[device_repo]
+# Signed rpm-md repository with the Realme 6 Pro platform: kernel modules,
+# the Adreno firmware, the remoteproc services and the postmarketOS
+# msm-firmware-loader that reads the stock vendor partition.
+# Pre-adoption the repository is development-signed; the first boot applies
+# it only after its key is added to /etc/pki/ostree/luma-release.gpg (see
+# INSTALL.md).
+id = "luma-realme-reatoll"
+url = "https://dl.simplyluma.com/os/devices/aarch64/realme-reatoll/"
+replace = []
+install = [
+  "kernel-modules-luma-reatoll",
+  "luma-reatoll-firmware",
+  "luma-reatoll-platform",
+  "make-dynpart-mappings",
+  "pd-mapper",
+  "hexagonrpcd",
+  "tqftpserv",
+]
+
 [kit]
 compatible = ["realme,reatoll"]
 # No A/B slots: boot and dtbo are written in place, the stock bootbak and
@@ -58,6 +78,7 @@ compatible = ["realme,reatoll"]
 # "fastboot boot", never a reboot from the bootloader.
 flash = [
   "flash userdata {userdata}",
+  "flash userdata {kit}",
   "flash boot {boot}",
   "flash dtbo {dtbo}",
   "boot {boot}",

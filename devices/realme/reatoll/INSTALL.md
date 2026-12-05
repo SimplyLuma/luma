@@ -14,7 +14,7 @@ lose.
   provide or bypass it.
 - A host with `fastboot` (the `android-tools` package) and a USB-C cable.
 - The generic phone userdata image of an ARM build, plus this device's kit:
-  a boot image and a blank dtbo image.
+  a boot image, the device kit sparse image and a blank dtbo image.
 
 ## Back up first
 
@@ -29,12 +29,14 @@ anything you want to keep before starting.
 
 ```console
 fastboot flash userdata luma-nightly-<build>-aarch64-disk.sparse
+fastboot flash userdata luma-realme-reatoll-kit.sparse
 fastboot flash boot luma-realme-reatoll-boot.img
 fastboot flash dtbo dtbo-blank.bin
 fastboot boot luma-realme-reatoll-boot.img
 ```
 
-   `userdata` receives the OS image, `boot` the boot image (kernel, device
+   `userdata` receives the OS image and then the device kit (the signed
+   device repository the first boot layers), `boot` the boot image (kernel, device
    tree, initramfs), and `dtbo` is blanked: Luma ships a complete device
    tree in the boot image and stock overlays written for Android must not
    apply to it.
@@ -43,6 +45,28 @@ Never start Luma with `fastboot reboot`: always boot the image explicitly,
 as above. A normal restart from the bootloader lets the phone's rollback
 logic decide what to load, and the first start must come from the image you
 just wrote.
+
+## The device kit before adoption
+
+The device kit repository is development-signed while the port is
+experimental: the first boot refuses to layer it automatically, because
+kit signatures are verified against the Luma OS Release key of the base
+image. Until the port is adopted, apply it by hand over the USB serial
+console (the kernel builds the g_serial console in):
+
+1. Boot, log in on the console, and copy the kit repository and the
+   development key onto the phone (for example with adb over the serial
+   gadget, or by mounting the kit LumaBoot filesystem).
+2. Trust the development key:
+   install it as /etc/pki/ostree/luma-release.gpg and under
+   /etc/pki/rpm-gpg/, then run luma-device-layer apply --retry, or
+   rpm-ostree install the packages from the kit repository directly.
+3. Reboot once. Updates then follow the device repository URL.
+
+The kit carries the kernel modules, the Adreno 618 GMU and SQE firmware,
+the postmarketOS msm-firmware-loader that reads the ADSP, CDSP, modem,
+venus and touch firmware from the stock vendor partition, and the
+Qualcomm remoteproc services (rmtfs, tqftpserv, pd-mapper, hexagonrpcd).
 
 ## What is never written
 

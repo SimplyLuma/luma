@@ -10,6 +10,7 @@ ROOT = DEVICE.parents[2]
 
 NAMES = {
     "userdata": "luma-nightly-<build>-aarch64-disk.sparse",
+    "kit": "luma-realme-reatoll-kit.sparse",
     "boot": "luma-realme-reatoll-boot.img",
     "dtbo": "dtbo-blank.bin",
 }
