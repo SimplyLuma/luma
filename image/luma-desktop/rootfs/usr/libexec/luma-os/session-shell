@@ -1,0 +1,38 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+#
+# session-shell [DESKTOP...]: print the session-provider file that says how to
+# reach the shell of a session. Each DESKTOP is a loginctl Desktop value or an
+# XDG_CURRENT_DESKTOP list (":"-separated). Providers live in
+# /usr/lib/luma-os/session-shells.d, one file each, and name their desktops in
+# Desktops= (";"-separated, matched without case). The default session's file
+# (gnome.conf) is read first, so no other provider can claim its desktops; a
+# session no provider names gets that file too. Files are read as data, never
+# sourced.
+set -euo pipefail
+
+shells=${LUMA_SESSION_SHELLS_DIR:-/usr/lib/luma-os/session-shells.d}
+shopt -s nocasematch
+wanted=()
+for arg in "$@"; do
+  IFS=':' read -r -a parts <<<"$arg"
+  for part in ${parts[@]+"${parts[@]}"}; do
+    [ -n "$part" ] && wanted+=("$part")
+  done
+done
+if [ "${#wanted[@]}" -gt 0 ]; then
+  for file in "$shells/gnome.conf" "$shells"/*.conf; do
+    [ -f "$file" ] || continue
+    IFS=';' read -r -a names <<<"$(sed -n 's/^Desktops=//p' "$file" | head -n 1)"
+    for name in ${names[@]+"${names[@]}"}; do
+      [ -n "$name" ] || continue
+      for desktop in "${wanted[@]}"; do
+        if [[ $name == "$desktop" ]]; then
+          printf '%s\n' "$file"
+          exit 0
+        fi
+      done
+    done
+  done
+fi
+printf '%s\n' "$shells/gnome.conf"
