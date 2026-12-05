@@ -31,12 +31,10 @@ if the installed libfprint is newer, apply with
 
 %prep
 tar -xf %{SOURCE0}
-i=0
-while [ ! -d libfprint-%{version}-reatroll ] && [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done
-%setup -q -T -D -n libfprint-%{version}-reatroll
+%setup -q -T -D -n libfprint-%{version}-reatoll
 
 %build
-%meson -Ddrivers=goodixqsee -Dintrospection=disabled -Ddoc=disabled -Dgtk-examples=disabled -Dinstalled-tests=false -Dudev_rules=disabled -Dudev_hwdb=disabled
+%meson -Ddrivers=goodixqsee -Dintrospection=false -Ddoc=false -Dgtk-examples=false -Dinstalled-tests=false -Dudev_rules=disabled -Dudev_hwdb=disabled
 %meson_build
 
 %install

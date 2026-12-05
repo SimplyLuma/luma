@@ -31,8 +31,6 @@ is newer, apply with "rpm-ostree override replace".
 
 %prep
 tar -xf %{SOURCE0}
-i=0
-while [ ! -d fprintd-v%{version} ] && [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done
 %setup -q -T -D -n fprintd-v%{version}
 
 %build
