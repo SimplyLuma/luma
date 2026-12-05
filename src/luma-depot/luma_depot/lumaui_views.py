@@ -666,6 +666,17 @@ def render_mine(window) -> None:
 
 
 
+def render_mods(window) -> None:
+    """Built-in Mods (mods_view): the cards here, the selected Mod's action in the bar."""
+    window.title_label.set_label("Mods")
+    window.content.append(_column(_text("Mods", "hero"),
+                                   _text("Parts of Luma you can uninstall and bring back.",
+                                         "body", wrap=True, muted=True)))
+    body = window.mods().build()
+    body.set_margin_top(20)
+    window.content.append(body)
+
+
 def system_update_words(window, system_state) -> tuple[str, str, bool]:
     """The system update's title, summary and whether one is ready (Updates, desktop and TV)."""
     fixture = bool(window.fixture)
