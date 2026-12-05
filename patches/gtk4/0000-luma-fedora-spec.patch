@@ -11,7 +11,7 @@
  Name:           gtk4
  Version:        4.22.4
 -Release:        %autorelease
-+Release:        1.luma.23.creator20261006.1%{?dist}
++Release:        1.luma.24%{?dist}
  Summary:        GTK graphical user interface library
  
  # Most files are either LGPL-2.0-or-later or LGPL-2.1-or-later.

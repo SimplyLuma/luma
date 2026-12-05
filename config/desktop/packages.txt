@@ -38,7 +38,7 @@ nautilus-extensions-50.2.2-1.luma.81.fc44.x86_64
 
 # Toolkit design system (replace Fedora base packages)
 gtk3-3.24.52-2.luma.10.fc44.x86_64
-gtk4-4.22.4-1.luma.23.creator20261006.1.fc44.x86_64
+gtk4-4.22.4-1.luma.24.fc44.x86_64
 libadwaita-1.9.3-1.luma.55.creator20261005.1.fc44.x86_64
 libhandy-1.8.3-10.luma.9.fc44.x86_64
 
@@ -109,7 +109,7 @@ luma-rfkill-guard-0.1.0-1.luma.2.fc44.noarch
 luma-install-commands-0.1.0-1.luma.7.fc44.noarch
 luma-search-0.1.0-1.luma.10.fc44.noarch
 luma-home-widgets-0.1.0-1.luma.6.fc44.x86_64
-luma-shell-state-0.2.0-1.luma.45.fc44.noarch
+luma-shell-state-0.2.0-1.luma.46.fc44.noarch
 luma-os-remote-1.0.0-1.luma.38.fc44.noarch
 luma-update-1.0.0-1.luma.38.fc44.noarch
 prairie-core-apps-0.1.0-1.luma.141.fc44.noarch

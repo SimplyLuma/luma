@@ -2,7 +2,7 @@
 
 Name:           luma-shell-state
 Version:        0.2.0
-Release:        1.luma.45%{?dist}
+Release:        1.luma.46%{?dist}
 Summary:        Shared Project Luma shell-state contract
 License:        Apache-2.0
 URL:            https://project-luma.local/
@@ -200,7 +200,7 @@ PYTHONPYCACHEPREFIX=%{_builddir}/luma-state-check-pycache python3 -m py_compile 
 glib-compile-schemas %{_datadir}/glib-2.0/schemas &>/dev/null || :
 
 %changelog
-* Sat Dec 05 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-@RELEASE@
+* Sat Dec 05 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.46
 - The GTK 4 named theme no longer restates the window frame: GTK's own
   theme draws the LumaUI frame, title row and window controls.
 
