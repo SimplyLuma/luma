@@ -2,7 +2,7 @@
 # fprintd built into the reatoll device kit against our libfprint with
 # the goodixqsee driver: the D-Bus service GNOME, the greeter and PAM
 # all talk to for fingerprint enrollment and authentication.
-Name:           fprintd
+Name: fprintd-reatoll
 Version:        1.94.4
 Release:        1.luma.reatoll1%{?dist}
 Summary:        D-Bus service for fingerprint reader access, reatoll build

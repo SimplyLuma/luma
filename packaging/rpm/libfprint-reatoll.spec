@@ -5,7 +5,7 @@
 # Match-on-chip, no templates leave the secure world; the driver is the
 # postmarketOS-proven Route A driver, served by fprintd so GNOME, the
 # greeter and PAM all get fingerprints. Built with only this driver.
-Name:           libfprint
+Name: libfprint-reatoll
 Version:        1.94.9
 Release:        1.luma.reatoll1%{?dist}
 Summary:        Toolkit to add fingerprint support, with the reatoll Goodix QSEE driver
