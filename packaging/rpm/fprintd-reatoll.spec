@@ -30,7 +30,10 @@ kit against the libfprint goodixqsee driver. If the installed fprintd
 is newer, apply with "rpm-ostree override replace".
 
 %prep
-%setup -q -n fprintd-v%{version}
+tar -xf %{SOURCE0}
+i=0
+while [ ! -d fprintd-v%{version} ] && [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done
+%setup -q -T -D -n fprintd-v%{version}
 
 %build
 %meson -Dman=false -Dgtk_doc=false -Dpam=true -Dsystemd=true

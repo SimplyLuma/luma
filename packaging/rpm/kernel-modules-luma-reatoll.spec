@@ -17,7 +17,7 @@
 
 Name:           kernel-modules-luma-reatoll
 Version:        7.2.15
-Release:        1.luma.reatoll1.2%{?dist}
+Release:        1.luma.reatoll1.3%{?dist}
 Summary:        Kernel modules for the Realme 6 Pro kernel
 License:        GPL-2.0-only
 URL:            https://gitlab.com/arielrossolato/linux/-/tree/sm7125
@@ -54,6 +54,11 @@ grep -qx kernel/drivers/spi/spi-geni-qcom.ko $m/modules.builtin
 # The USB serial console is a module: release images carry no console
 test -f $m/kernel/drivers/usb/gadget/legacy/g_serial.ko.zst
 ! grep -qx kernel/drivers/usb/gadget/legacy/g_serial.ko $m/modules.builtin
+# The panel backlight is built in: the panel driver must not defer
+grep -qx kernel/drivers/video/backlight/qcom-wled.ko $m/modules.builtin
+# The Oplus sensor devinfo is a module, loaded before the ADSP remoteproc
+test -f $m/kernel/drivers/soc/qcom/oplus-sensor-devinfo.ko.zst
+! grep -qx kernel/drivers/soc/qcom/oplus-sensor-devinfo.ko $m/modules.builtin
 
 %files
 %dir /usr/lib/modules/%{kver}
@@ -61,6 +66,9 @@ test -f $m/kernel/drivers/usb/gadget/legacy/g_serial.ko.zst
 /usr/lib/modules/%{kver}/modules.*
 
 %changelog
+* Sat Dec 05 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 7.2.15-1.luma.reatoll1.3
+- WLED backlight built in (the built-in panel must not defer), the
+  Oplus sensor devinfo module for the ADSP sensor firmware
 * Sat Dec 05 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 7.2.15-1.luma.reatoll1.2
 - g_serial is a module again: release boot images carry no console; the
   debug boot image variant loads it from the initramfs
