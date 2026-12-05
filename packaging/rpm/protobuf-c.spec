@@ -37,12 +37,12 @@ test -f %{buildroot}%{_libdir}/libprotobuf-c.so.1
 test -x %{buildroot}%{_bindir}/protoc-c
 
 %files
-%license COPYING*
+%license LICENSE
 %{_libdir}/libprotobuf-c.so.*
 %{_libdir}/libprotobuf-c.so
 %{_bindir}/protoc-c
 %{_includedir}/protobuf-c/
-%{_libdir}/pkgconfig/protobuf-c.pc
+%{_libdir}/pkgconfig/libprotobuf-c.pc
 
 %changelog
 * Sat Dec 05 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 1.5.2-1.luma.1
