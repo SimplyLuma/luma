@@ -145,6 +145,14 @@
         "scripts/packages/build-luma-hop-viewer.sh"
       ]
     },
+    "approvals": {
+      "recipe": "scripts/packages/build-luma-approvals.sh",
+      "paths": [
+        "src/luma-approvals/",
+        "packaging/rpm/luma-approvals.spec",
+        "scripts/packages/build-luma-approvals.sh"
+      ]
+    },
     "nearby-hand": {
       "recipe": "scripts/packages/build-luma-nearby-hand.sh",
       "paths": [

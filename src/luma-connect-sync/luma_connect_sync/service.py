@@ -46,6 +46,9 @@ log = logging.getLogger("luma-connect-sync")
 # callers.py). The luma-sync command works in-process and never asks the service.
 TRUSTED_ONLY = {"ReplaceRecoveryKey", "ProbeAccount", "ConfirmJoin", "AcknowledgeRecoveryKey", "UseVersion", "ApproveJoin", "RemoveDevice", "JoinWithRecoveryKey", "RevealRecoveryKey", "BeginSetup", "FinishSetup", "ListJoinRequests", "GetJoin", "RequestJoin",
                 "DeleteAllSyncedData", "GetContinueOffer", "TakeContinue", "DeclineContinue", "PublishContinue", "ClearContinue"}
+# Join approvals: also Luma's approvals agent (luma-approvals, Approvers= in /usr/lib/luma-os/session-shells.d), which
+# shows them in sessions whose shell has no Luma approval card. It reaches nothing else here.
+APPROVAL_METHODS = {"ListJoinRequests", "ApproveJoin", "DenyJoin"}
 # Universal Clipboard: only the Shell reads and writes the clipboard (clipboard.py).
 TRUSTED_ONLY |= {"PublishClipboard", "GetClipboard", "TakeClipboard", "CopiedHere"}
 # Continuity Camera: only the Shell and Settings turn a camera on another device on.
@@ -359,7 +362,8 @@ class Service(OverviewMethods):
             invocation.return_dbus_error(f"{ERROR}.UnknownMethod", method)
             return
         kind, why, pid = callers.refusal(lambda: callers.broker_credentials(connection, sender), trusted_only=method in TRUSTED_ONLY,
-                                         name_owner=lambda name: callers.name_owner(connection, name), sender=sender, extra=self.extra_callers)
+                                         name_owner=lambda name: callers.name_owner(connection, name), sender=sender, extra=self.extra_callers,
+                                         approvers=callers.session_approvers() if method in APPROVAL_METHODS else None)
         if kind == "sandbox" and pid > 0 and method in SANDBOXED_CALLERS.get(callers.flatpak_app(pid), ()):
             kind = ""
         if kind:
