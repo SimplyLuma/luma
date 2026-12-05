@@ -51,6 +51,20 @@ install -D -m 0755 bin/luma-mod-review %{buildroot}%{_bindir}/luma-mod-review
 install -D -m 0755 bin/luma-mod-recover %{buildroot}%{_bindir}/luma-mod-recover
 install -D -m 0755 bin/luma-mod-data %{buildroot}%{_bindir}/luma-mod-data
 install -D -m 0755 bin/luma-mod-sysext-units %{buildroot}%{_libexecdir}/luma-mod-sysext-units
+install -D -m 0755 bin/luma-mod-builtin %{buildroot}%{_libexecdir}/luma-mod-builtin
+for unit in luma-mod-builtin.service luma-mod-builtin-recover.service luma-mod-builtin-recover-early.service; do
+  install -D -m 0644 data/$unit %{buildroot}%{_unitdir}/$unit
+done
+install -d %{buildroot}%{_unitdir}/sysinit.target.wants
+ln -s ../luma-mod-builtin-recover-early.service \
+  %{buildroot}%{_unitdir}/sysinit.target.wants/luma-mod-builtin-recover-early.service
+install -d %{buildroot}%{_unitdir}/graphical.target.wants
+ln -s ../luma-mod-builtin-recover.service \
+  %{buildroot}%{_unitdir}/graphical.target.wants/luma-mod-builtin-recover.service
+# The rollback drill's extension: never enabled outside the drill.
+install -d %{buildroot}%{_prefix}/lib/luma/mods/drill
+cp -a data/drill/luma-mod-drill %{buildroot}%{_prefix}/lib/luma/mods/drill/
+install -m 0644 data/drill/luma-mod-drill.json %{buildroot}%{_prefix}/lib/luma/mods/drill/luma-mod-drill.json
 install -D -m 0755 bin/luma-mod-system-health %{buildroot}%{_bindir}/luma-mod-system-health
 install -D -m 0755 bin/luma-mod-transaction-service \
   %{buildroot}%{_libexecdir}/luma-mod-transaction-service
@@ -123,6 +137,13 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_bindir}/luma-mod-recover
 %{_bindir}/luma-mod-data
 %{_libexecdir}/luma-mod-sysext-units
+%{_libexecdir}/luma-mod-builtin
+%{_unitdir}/luma-mod-builtin.service
+%{_unitdir}/luma-mod-builtin-recover.service
+%{_unitdir}/luma-mod-builtin-recover-early.service
+%{_unitdir}/sysinit.target.wants/luma-mod-builtin-recover-early.service
+%{_unitdir}/graphical.target.wants/luma-mod-builtin-recover.service
+%{_prefix}/lib/luma/mods/drill/
 %{_bindir}/luma-mod-system-health
 %{_libexecdir}/luma-mod-transaction-service
 %{python3_sitelib}/luma_mods/
@@ -150,6 +171,17 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_datadir}/polkit-1/actions/org.projectluma.mods.policy
 
 %changelog
+* Sun Dec 06 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Built-in Mods: ModTransactions1 ListBuiltin, GetBuiltinTransaction,
+  RemoveBuiltin and ReinstallBuiltin (polkit change-builtin); the work runs
+  in luma-mod-builtin.service: journaled, health-checked after every merge
+  and unmerge, whole-state rollback before the commit point, data freed after.
+- Gate: a forced-failure rollback drill on a drill extension must pass on the
+  booted deployment before any built-in Mod change.
+- Interrupted changes are rolled back (before systemd-sysext merges at boot)
+  or finished forward.
+- Depot may call ModTransactions1.
+
 * Sat Dec 05 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.26
 - luma-mod-data: check out each enabled built-in Mod's data ref (from the
   local repository, rebuilt from an older OS deployment, or pulled from the

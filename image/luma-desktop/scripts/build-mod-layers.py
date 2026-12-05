@@ -331,6 +331,10 @@ def build(spec, architecture, profile_name):
     manifest = {
         'schema': 'org.projectluma.builtin-mod-manifest/v1',
         'id': spec['id'], 'name': name, 'kind': spec['kind'], 'title': spec['title'],
+        'summary': spec.get('summary', ''),
+        # Per-person data (relative to each home) and launchers the Mod's apps
+        # leave there: kept or deleted on removal, as the person chooses.
+        'user_data': spec.get('user_data', []), 'user_launchers': spec.get('user_launchers', []),
         'architecture': architecture, 'profile': profile_name,
         'default_enabled': bool(spec.get('default_enabled')),
         'packages': [dict(zip(('name', 'epoch', 'version', 'release', 'arch', 'sha256header', 'sourcerpm', 'license'),

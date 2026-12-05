@@ -1,0 +1,13 @@
+[Unit]
+Description=Finish or roll back an interrupted built-in Mod change
+Documentation=file:///usr/share/doc/luma-mods/README.md
+After=luma-mod-data.service multi-user.target
+ConditionPathExists=/var/lib/luma/mods/builtin/transaction.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/luma-mod-builtin recover
+TimeoutStartSec=30min
+
+[Install]
+WantedBy=graphical.target

@@ -39,7 +39,8 @@ RECOVERY_RECORD = Path("/var/lib/luma/mods/recovery-ready.json")
 INTROSPECTION_PATH = Path("/usr/share/dbus-1/interfaces/org.projectluma.ModTransactions1.xml")
 MODS_APP = "org.projectluma.Mods"
 #: The host Mods gallery, run by a root-owned Python.
-TRUSTED_SCRIPTS = frozenset({"/usr/bin/luma-mods"})
+#: and Depot, whose Mods place lists built-in Mods.
+TRUSTED_SCRIPTS = frozenset({"/usr/bin/luma-mods", "/usr/bin/luma-depot"})
 INTERPRETER = re.compile(r"/usr/bin/python3(?:\.[0-9]+)?")
 PROC = Path("/proc")
 
@@ -219,7 +220,7 @@ def admit_process(pid: int, uid: int, *, proc: Path = PROC, deployment=None, tru
     script = argv[1].decode("utf-8", "replace") if len(argv) > 1 else ""
     if (INTERPRETER.fullmatch(executable) and _root_owned(executable)
             and script in TRUSTED_SCRIPTS and _root_owned(script)):
-        return "luma-mods"
+        return "luma-depot" if script == "/usr/bin/luma-depot" else "luma-mods"
     raise TransactionError("only Mods can use system Mod transactions")
 
 
@@ -386,6 +387,9 @@ class ModTransactionService:
                 candidate = self._coordinator.stage(transaction.request)
                 invocation.return_value(GLib.Variant("(s)", (candidate,)))
                 return
+            if method_name in BUILTIN_METHODS:
+                self._builtin(sender, method_name, parameters, invocation)
+                return
             if method_name not in {"Activate", "Rollback"}:
                 raise TransactionError(f"unknown system Mod method: {method_name}")
             candidate, allow_interaction = parameters.unpack()
@@ -415,6 +419,48 @@ class ModTransactionService:
             invocation.return_dbus_error(
                 "org.projectluma.ModTransactions1.Error.Refused", str(error)
             )
+
+
+BUILTIN_METHODS = {"ListBuiltin", "GetBuiltinTransaction", "RemoveBuiltin", "ReinstallBuiltin"}
+BUILTIN_RUNNER = "luma-mod-builtin.service"
+
+
+def _builtin(self, sender, method_name, parameters, invocation) -> None:
+    """Built-in Mods (sysext + data ref, shipped in the OS commit). Their gate
+    is the engine's own rollback drill, run by the runner before any change
+    on each deployment. The work runs in luma-mod-builtin.service, in the
+    host's mount namespace (this service's own namespace could not merge
+    /usr for anyone else)."""
+    from . import builtin_engine as engine
+    if method_name == "ListBuiltin":
+        invocation.return_value(GLib.Variant("(s)", (json.dumps(engine.listing(), sort_keys=True),)))
+        return
+    if method_name == "GetBuiltinTransaction":
+        value = engine.public(engine.current())
+        invocation.return_value(GLib.Variant("(s)", (json.dumps(value, sort_keys=True),)))
+        return
+    if method_name == "RemoveBuiltin":
+        name, delete_data, allow_interaction = parameters.unpack()
+        action = "remove"
+    else:
+        name, allow_interaction = parameters.unpack()
+        delete_data, action = False, "reinstall"
+    if not engine.valid_name(name) or name not in engine.names():
+        raise TransactionError("That Mod is not part of this version of Luma")
+    current = engine.read_journal()
+    if (current and current.get("result") == "running") or engine.REQUEST.exists():
+        raise TransactionError("Another Mod change is still running")
+    self._authority.check(sender, "org.projectluma.mods.change-builtin", allow_interaction)
+    pending = engine.new_record(name, action, bool(delete_data))
+    engine._write_json(engine.REQUEST, pending)
+    self._connection.call_sync(
+        "org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager",
+        "StartUnit", GLib.Variant("(ss)", (BUILTIN_RUNNER, "replace")), None,
+        Gio.DBusCallFlags.NONE, 30_000, None)
+    invocation.return_value(GLib.Variant("(s)", (pending["id"],)))
+
+
+ModTransactionService._builtin = _builtin
 
 
 def main() -> int:

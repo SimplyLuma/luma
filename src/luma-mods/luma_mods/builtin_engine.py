@@ -1,0 +1,847 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Built-in Mods: journaled remove and reinstall of a sysext + data-ref Mod.
+
+A built-in Mod ships in the signed OS commit (manifest in
+/usr/share/luma/mods/builtin/<name>.json, written by the image build; its
+code as an unmerged system extension under /usr/lib/luma/mods/available; its
+large data as an OSTree ref, see data_refs.py). It is enabled by one link,
+/etc/extensions/<name>, which belongs to the deployment's /etc.
+
+Every change is one transaction with a journal in /var/lib/luma/mods/builtin:
+
+  remove     drill gate -> snapshot -> stop units -> park launchers -> unlink
+             + sysext refresh + manager reloads -> removal health
+             == commit == drop data ref (and, if asked, the person's data)
+  reinstall  drill gate -> snapshot -> link -> data ready (local, deployment
+             or signed pull) -> sysext refresh + reloads -> start units ->
+             restore launchers -> install health == commit ==
+
+Before the commit point any failure (or an interrupted run, found by
+`recover` at the next start or boot) restores the snapshot: link, merge,
+units, launchers and data ref. After it, `recover` finishes forward. The
+person's data is deleted only after the commit, and only when asked.
+
+The gate: no transaction runs on a deployment where the engine's own
+forced-failure drill has not passed. The drill runs the same transaction code
+on a tiny drill extension shipped with luma-mods, injects a failure after the
+merge and checks that the rollback restored the exact previous state.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import fnmatch
+import json
+import os
+import pwd
+import shutil
+import stat
+import subprocess
+import sys
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+BUILTIN = Path(os.environ.get("LUMA_MODS_BUILTIN", "/usr/share/luma/mods/builtin"))
+STATE = Path(os.environ.get("LUMA_MODS_BUILTIN_STATE", "/var/lib/luma/mods/builtin"))
+JOURNAL = STATE / "transaction.json"
+REQUEST = STATE / "request.json"
+DRILL_RECORD = STATE / "drill.json"
+LOCK = STATE / "lock"
+DRILL_MANIFEST = Path("/usr/lib/luma/mods/drill/luma-mod-drill.json")
+INJECT = Path("/run/luma/mods/inject-failure")
+GREENBOOT_REQUIRED = Path("/usr/lib/greenboot/check/required.d")
+DATA_TOOL = "/usr/bin/luma-mod-data"
+SCHEMA = "org.luma.builtin-mods/v1"
+TRANSACTION_SCHEMA = "org.luma.builtin-mod-transaction/v1"
+DRILL_SCHEMA = "org.luma.builtin-mod-drill/v1"
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8"}
+NAME_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789-")
+KEPT = ".local/share/luma/mods/kept"
+
+REMOVE_STEPS = ("Checking that Luma can undo this", "Stopping Android", "Removing Android from the system",
+                "Checking the system", "Freeing space")
+REINSTALL_STEPS = ("Checking that Luma can undo this", "Getting Android ready", "Adding Android to the system",
+                   "Starting Android services", "Checking the system")
+
+
+class EngineError(RuntimeError):
+    """A plain sentence for the person; the journal keeps the detail."""
+
+
+class Injected(EngineError):
+    pass
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def run(*args: str, check: bool = True, timeout: int = 600) -> subprocess.CompletedProcess:
+    result = subprocess.run(list(args), capture_output=True, text=True, env=ENV, timeout=timeout, check=False)
+    if check and result.returncode != 0:
+        detail = (result.stderr or result.stdout or "").strip()[-400:]
+        raise EngineError(f"{' '.join(args[:3])} failed: {detail}")
+    return result
+
+
+def valid_name(name: str) -> bool:
+    return bool(name) and len(name) <= 64 and set(name) <= NAME_CHARS and not name.startswith("-")
+
+
+def _write_json(path: Path, value: dict) -> None:
+    path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}")
+    with open(temporary, "w", encoding="utf-8") as stream:
+        json.dump(value, stream, indent=1, sort_keys=True)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.chmod(temporary, 0o644)
+    os.rename(temporary, path)
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def _read_json(path: Path) -> dict | None:
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    except FileNotFoundError:
+        return None
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or info.st_size > 1 << 20:
+            raise EngineError(f"{path} is not a root-owned record")
+        return json.loads(os.read(descriptor, info.st_size + 1))
+    finally:
+        os.close(descriptor)
+
+
+# ── Manifests and status ─────────────────────────────────────────────────
+
+def manifest_path(name: str) -> Path:
+    if name == "luma-mod-drill":
+        return DRILL_MANIFEST
+    if not valid_name(name):
+        raise EngineError("That is not a built-in Mod")
+    return BUILTIN / f"{name}.json"
+
+
+def load(name: str) -> dict:
+    path = manifest_path(name)
+    if not path.is_file():
+        raise EngineError("That Mod is not part of this version of Luma")
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if manifest.get("name") != name or "sysext" not in manifest.get("layers", {}):
+        raise EngineError("This Mod's manifest is not one Luma can use")
+    return manifest
+
+
+def names() -> list[str]:
+    return sorted(path.stem for path in BUILTIN.glob("*.json") if valid_name(path.stem))
+
+
+def layer(manifest: dict) -> dict:
+    return manifest["layers"]["sysext"]
+
+
+def merged_extensions() -> set[str]:
+    result = run("systemd-sysext", "status", "--json=short", check=False)
+    found: set[str] = set()
+    try:
+        for hierarchy in json.loads(result.stdout or "[]"):
+            extensions = hierarchy.get("extensions")
+            if isinstance(extensions, list):
+                found.update(str(item) for item in extensions)
+    except (json.JSONDecodeError, AttributeError):
+        pass
+    return found
+
+
+def undeclared_files(manifest: dict) -> list[str]:
+    """Rule 2: the layer holds exactly what its manifest declares."""
+    top = Path(layer(manifest)["path"])
+    declared = {entry["path"] for entry in layer(manifest).get("files", [])}
+    actual = {"/" + str(path.relative_to(top)) for path in top.rglob("*")}
+    return sorted(actual - declared)
+
+
+def enabled(manifest: dict) -> bool:
+    return os.path.lexists(layer(manifest)["enable"])
+
+
+def code_bytes(manifest: dict) -> int:
+    return sum(int(entry.get("size", 0)) for entry in layer(manifest).get("files", []))
+
+
+def data_bytes(manifest: dict) -> int:
+    return sum(int(item.get("size", 0)) for data in manifest.get("data", []) for item in data.get("files", []))
+
+
+def homes() -> list[pwd.struct_passwd]:
+    return [entry for entry in pwd.getpwall()
+            if entry.pw_uid >= 1000 and entry.pw_uid < 60000 and entry.pw_dir.startswith("/home/")
+            and os.path.isdir(entry.pw_dir)]
+
+
+def kept_data(manifest: dict) -> bool:
+    if any(os.path.isdir(path) for path in manifest.get("state_directories", [])
+           if not path.startswith("/var/lib/luma/mods/")):
+        return True
+    for user in homes():
+        for relative in manifest.get("user_data", []):
+            if os.path.isdir(os.path.join(user.pw_dir, relative)):
+                return True
+    return False
+
+
+def describe(name: str) -> dict:
+    manifest = load(name)
+    merged = name in merged_extensions()
+    is_enabled = enabled(manifest)
+    state = "installed" if is_enabled and merged else "removed" if not is_enabled and not merged else "needs-repair"
+    if state == "installed" and manifest.get("data"):
+        for data in manifest["data"]:
+            current = Path(data["checkout"]) / "current"
+            if not current.is_dir():
+                state = "needs-repair"
+    return {
+        "name": name, "id": manifest.get("id", ""), "title": manifest.get("title", name),
+        "kind": manifest.get("kind", ""), "summary": manifest.get("summary", ""),
+        "state": state, "code_bytes": code_bytes(manifest), "data_bytes": data_bytes(manifest),
+        "kept_data": state == "removed" and kept_data(manifest),
+    }
+
+
+def listing() -> dict:
+    mods = []
+    for name in names():
+        try:
+            mods.append(describe(name))
+        except (EngineError, OSError, ValueError, KeyError) as error:
+            print(f"luma-mod-builtin: {name}: {error}", file=sys.stderr)
+    return {"schema": SCHEMA, "mods": mods, "transaction": public(current())}
+
+
+# ── Journal ──────────────────────────────────────────────────────────────
+
+def read_journal() -> dict | None:
+    try:
+        return _read_json(JOURNAL)
+    except (EngineError, ValueError):
+        return None
+
+
+def current() -> dict | None:
+    """The running or last transaction; a queued request reads as starting."""
+    try:
+        request = _read_json(REQUEST)
+    except (EngineError, ValueError):
+        request = None
+    return request or read_journal()
+
+
+def public(journal: dict | None) -> dict | None:
+    if not journal:
+        return None
+    return {key: journal.get(key) for key in
+            ("id", "mod", "action", "step", "progress", "result", "message", "delete_data", "finished")}
+
+
+class Journal:
+    def __init__(self, record: dict) -> None:
+        self.record = record
+
+    def save(self) -> None:
+        if not self.record.get("drill"):
+            _write_json(JOURNAL, self.record)
+
+    def phase(self, phase: str, step_index: int | None = None) -> None:
+        self.record["phase"] = phase
+        if step_index is not None:
+            steps = REMOVE_STEPS if self.record["action"] == "remove" else REINSTALL_STEPS
+            self.record["step"] = steps[step_index]
+            self.record["progress"] = round(step_index / len(steps), 2)
+        self.record.setdefault("phases", []).append([phase, _now()])
+        self.save()
+        injected = os.environ.get("LUMA_MOD_INJECT") or (INJECT.read_text().strip() if INJECT.is_file() else "")
+        if injected and injected in {phase, f"{self.record['mod']}:{phase}"}:
+            raise Injected(f"forced failure at {phase}")
+
+
+# ── Effects ──────────────────────────────────────────────────────────────
+
+def user_managers() -> list[str]:
+    result = run("loginctl", "list-users", "--no-legend", check=False)
+    return [line.split()[1] for line in result.stdout.splitlines() if len(line.split()) > 1]
+
+
+def mod_units(manifest: dict) -> dict[str, list[str]]:
+    found: dict[str, list[str]] = {"system": [], "user": []}
+    for path in manifest.get("units", []):
+        for scope in ("system", "user"):
+            prefix = f"/usr/lib/systemd/{scope}/"
+            if path.startswith(prefix) and "/" not in path[len(prefix):] and not path.endswith(".d"):
+                found[scope].append(path[len(prefix):])
+    return found
+
+
+def active_units(manifest: dict) -> dict:
+    units = mod_units(manifest)
+    active: dict = {"system": [], "user": {}}
+    if units["system"]:
+        result = run("systemctl", "is-active", *units["system"], check=False)
+        active["system"] = [unit for unit, state in zip(units["system"], result.stdout.split()) if state == "active"]
+    for user in user_managers():
+        if units["user"]:
+            result = run("systemctl", "--user", f"--machine={user}@.host", "is-active", *units["user"], check=False)
+            active["user"][user] = [unit for unit, state in zip(units["user"], result.stdout.split())
+                                    if state == "active"]
+    return active
+
+
+def stop_units(manifest: dict) -> None:
+    units = mod_units(manifest)
+    for user in user_managers():
+        if units["user"]:
+            run("systemctl", "--user", f"--machine={user}@.host", "stop", *units["user"], check=False, timeout=180)
+    if units["system"]:
+        run("systemctl", "stop", *units["system"], check=False, timeout=300)
+    still = [unit for unit in units["system"]
+             if run("systemctl", "is-active", "--quiet", unit, check=False).returncode == 0]
+    if still:
+        raise EngineError("Android services did not stop: " + ", ".join(still))
+
+
+def layer_processes(manifest: dict) -> list[str]:
+    """Programs still running from the layer's executables."""
+    executables = {entry["path"] for entry in layer(manifest).get("files", [])
+                   if entry.get("type") == "file" and int(entry.get("mode", "0"), 8) & 0o111}
+    running = []
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            exe = os.readlink(proc / "exe").removesuffix(" (deleted)")
+        except OSError:
+            continue
+        if exe in executables:
+            running.append(f"{proc.name}:{exe}")
+    return running
+
+
+def reload_managers() -> None:
+    run("systemctl", "daemon-reload", timeout=180)
+    run("busctl", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+        "ReloadConfig", check=False)
+    for user in user_managers():
+        run("systemctl", "--user", f"--machine={user}@.host", "daemon-reload", check=False, timeout=120)
+        run("busctl", "--user", f"--machine={user}@.host", "call", "org.freedesktop.DBus",
+            "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReloadConfig", check=False)
+
+
+def refresh() -> None:
+    run("systemd-sysext", "refresh", timeout=300)
+
+
+def set_link(manifest: dict, present: bool) -> None:
+    link = Path(layer(manifest)["enable"])
+    if present and not os.path.lexists(link):
+        link.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(layer(manifest)["path"], link)
+    elif not present and os.path.lexists(link):
+        link.unlink()
+
+
+def start_units(manifest: dict, active: dict | None = None) -> None:
+    """Start what the merged layer enables (its vendor .wants), then anything
+    that was running before."""
+    if os.path.exists("/usr/libexec/luma-mod-sysext-units"):
+        run("/usr/libexec/luma-mod-sysext-units", check=False, timeout=180)
+    for user in user_managers():
+        for target in ("default.target", "graphical-session.target"):
+            state = run("systemctl", "--user", f"--machine={user}@.host", "is-active", target, check=False)
+            if state.stdout.strip() == "active":
+                run("systemctl", "--user", f"--machine={user}@.host", "start", "--no-block", target, check=False)
+        run("systemctl", "--user", f"--machine={user}@.host", "restart", "systemd-tmpfiles-setup.service",
+            check=False)
+    if active:
+        if active.get("system"):
+            run("systemctl", "start", "--no-block", *active["system"], check=False)
+        for user, units in active.get("user", {}).items():
+            if units:
+                run("systemctl", "--user", f"--machine={user}@.host", "start", "--no-block", *units, check=False)
+
+
+def _open_home_dir(user: pwd.struct_passwd, relative: str, create: bool) -> int | None:
+    """A directory under a home, opened component by component without
+    following symlinks and owned by that person (or created for them)."""
+    descriptor = os.open(user.pw_dir, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        if os.fstat(descriptor).st_uid != user.pw_uid:
+            return None
+        for part in Path(relative).parts:
+            try:
+                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=descriptor)
+            except FileNotFoundError:
+                if not create:
+                    return None
+                os.mkdir(part, 0o700, dir_fd=descriptor)
+                os.chown(part, user.pw_uid, user.pw_gid, dir_fd=descriptor, follow_symlinks=False)
+                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+            if os.fstat(descriptor).st_uid != user.pw_uid:
+                return None
+        result, descriptor = descriptor, -1
+        return result
+    finally:
+        if descriptor >= 0:
+            os.close(descriptor)
+
+
+def move_launchers(manifest: dict, name: str, park: bool) -> list[str]:
+    """Park the person's launchers for the Mod's apps (so nothing dangles in
+    the app grid) or bring them back."""
+    patterns = manifest.get("user_launchers", [])
+    moved = []
+    if not patterns:
+        return moved
+    for user in homes():
+        applications = _open_home_dir(user, ".local/share/applications", create=not park)
+        kept = _open_home_dir(user, f"{KEPT}/{name}/applications", create=park)
+        try:
+            if applications is None or kept is None:
+                continue
+            source, target = (applications, kept) if park else (kept, applications)
+            for entry in os.listdir(source):
+                if not any(fnmatch.fnmatchcase(entry, pattern) for pattern in patterns):
+                    continue
+                info = os.stat(entry, dir_fd=source, follow_symlinks=False)
+                if not stat.S_ISREG(info.st_mode) or info.st_uid != user.pw_uid:
+                    continue
+                os.rename(entry, entry, src_dir_fd=source, dst_dir_fd=target)
+                moved.append(f"{user.pw_name}:{entry}")
+        finally:
+            for descriptor in (applications, kept):
+                if descriptor is not None:
+                    os.close(descriptor)
+    return moved
+
+
+def delete_user_data(manifest: dict, name: str) -> None:
+    for user in homes():
+        for relative in [*manifest.get("user_data", []), f"{KEPT}/{name}"]:
+            parent = _open_home_dir(user, str(Path(relative).parent), create=False)
+            if parent is None:
+                continue
+            try:
+                leaf = Path(relative).name
+                try:
+                    info = os.stat(leaf, dir_fd=parent, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISDIR(info.st_mode):
+                    shutil.rmtree(leaf, dir_fd=parent)
+                else:
+                    os.unlink(leaf, dir_fd=parent)
+            finally:
+                os.close(parent)
+
+
+def data_ready(manifest: dict) -> bool:
+    for data in manifest.get("data", []):
+        current = Path(data["checkout"]) / "current"
+        if not current.is_dir():
+            return False
+        names = {item["name"] for item in data["files"]}
+        if not names <= set(os.listdir(current)):
+            return False
+    return True
+
+
+def data_ref(manifest: dict, name: str) -> dict:
+    refs = {}
+    for data in manifest.get("data", []):
+        ref = f"luma-mod/{name}/{data['name']}"
+        result = run("ostree", "--repo=/sysroot/ostree/repo", "rev-parse", ref, check=False)
+        refs[ref] = result.stdout.strip() if result.returncode == 0 else ""
+    return refs
+
+
+# ── Health ───────────────────────────────────────────────────────────────
+
+def base_health() -> list[str]:
+    problems = []
+    if GREENBOOT_REQUIRED.is_dir():
+        for check in sorted(GREENBOOT_REQUIRED.glob("*.sh")):
+            result = run("/usr/bin/bash", str(check), check=False, timeout=120)
+            if result.returncode != 0:
+                problems.append(f"{check.name}: {(result.stderr or result.stdout).strip()[-200:]}")
+    failed = run("systemctl", "is-system-running", check=False).stdout.strip()
+    if failed not in {"running", "degraded", "starting"}:
+        problems.append(f"system state {failed}")
+    return problems
+
+
+def activatable(user: str | None) -> set[str]:
+    args = ["busctl", "--json=short", "list", "--activatable"]
+    if user:
+        args[1:1] = ["--user", f"--machine={user}@.host"]
+    result = run(*args, check=False)
+    try:
+        return {item.get("name", "") for item in json.loads(result.stdout or "[]")}
+    except json.JSONDecodeError:
+        return set()
+
+
+def removal_health(manifest: dict, name: str) -> list[str]:
+    problems = []
+    if name in merged_extensions():
+        problems.append("the extension is still merged")
+    shared = set(manifest.get("shared_with_base", []))
+    for entry in layer(manifest).get("files", []):
+        path = entry["path"]
+        if entry.get("type") != "directory" and path.startswith("/usr/") and path not in shared \
+                and not path.startswith("/usr/lib/extension-release.d/") and os.path.lexists(path):
+            problems.append(f"{path} is still on the system")
+            break
+    units = mod_units(manifest)
+    if units["system"]:
+        states = run("systemctl", "show", "-P", "LoadState", *units["system"], check=False).stdout.split()
+        loaded = [unit for unit, state in zip(units["system"], states) if state != "not-found"]
+        if loaded:
+            problems.append("units still loaded: " + ", ".join(loaded))
+    names = set(manifest.get("dbus_names", []))
+    if names:
+        left = names & activatable(None)
+        for user in user_managers():
+            left |= names & activatable(user)
+        if left:
+            problems.append("D-Bus names still activatable: " + ", ".join(sorted(left)))
+    running = layer_processes(manifest)
+    if running:
+        problems.append("still running: " + ", ".join(running[:5]))
+    return problems + base_health()
+
+
+def install_health(manifest: dict, name: str) -> list[str]:
+    problems = []
+    if name not in merged_extensions():
+        problems.append("the extension is not merged")
+    for entry in layer(manifest).get("files", []):
+        if entry.get("type") == "file" and entry["path"].startswith("/usr/") \
+                and not os.path.lexists(entry["path"]):
+            problems.append(f"{entry['path']} is missing")
+            break
+    units = mod_units(manifest)
+    if units["system"]:
+        states = run("systemctl", "show", "-P", "LoadState", *units["system"], check=False).stdout.split()
+        broken = [unit for unit, state in zip(units["system"], states) if state != "loaded"]
+        if broken:
+            problems.append("units not loadable: " + ", ".join(broken))
+    if not data_ready(manifest):
+        problems.append("the Mod's data is not ready")
+    return problems + base_health()
+
+
+# ── Transactions ─────────────────────────────────────────────────────────
+
+def booted_checksum() -> str:
+    status = json.loads(run("rpm-ostree", "status", "--json").stdout)
+    booted = [item for item in status.get("deployments", []) if item.get("booted")]
+    if len(booted) != 1:
+        raise EngineError("Luma could not tell which system is running")
+    return booted[0]["checksum"]
+
+
+def snapshot(manifest: dict, name: str) -> dict:
+    return {"enabled": enabled(manifest), "merged": sorted(merged_extensions()),
+            "units": active_units(manifest), "data_refs": data_ref(manifest, name)}
+
+
+def data_tool(*args: str, timeout: int = 3600) -> None:
+    run(DATA_TOOL, *args, timeout=timeout)
+
+
+def _restore(journal: Journal, manifest: dict, name: str) -> None:
+    """Back to the snapshot: link, merge, launchers, data ref, units."""
+    shot = journal.record["snapshot"]
+    action = journal.record["action"]
+    if action == "remove":
+        set_link(manifest, True)
+        if journal.record.get("launchers_moved"):
+            move_launchers(manifest, name, park=False)
+    else:
+        stop_units(manifest) if name in merged_extensions() else None
+        set_link(manifest, False)
+        if journal.record.get("launchers_moved"):
+            move_launchers(manifest, name, park=True)
+    refresh()
+    reload_managers()
+    if action == "remove":
+        start_units(manifest, shot.get("units"))
+    elif not journal.record.get("drill"):
+        # Drop only what this transaction fetched: refs that did not exist.
+        fresh = [ref for ref, commit in shot.get("data_refs", {}).items() if not commit]
+        if fresh and manifest.get("data"):
+            data_tool("drop-data", name)
+    expected = set(shot["merged"])
+    if merged_extensions() != expected:
+        raise EngineError(f"rollback left extensions {sorted(merged_extensions())}, expected {sorted(expected)}")
+
+
+def execute(journal: Journal) -> dict:
+    record = journal.record
+    name, action = record["mod"], record["action"]
+    manifest = load(name)
+    try:
+        undeclared = undeclared_files(manifest)
+        if undeclared:
+            raise EngineError(f"the Mod's layer holds files it does not declare: {', '.join(undeclared[:3])}")
+        if action == "remove":
+            journal.phase("stopping", 1)
+            stop_units(manifest)
+            record["launchers_moved"] = move_launchers(manifest, name, park=True)
+            journal.phase("unmerging", 2)
+            set_link(manifest, False)
+            refresh()
+            reload_managers()
+            journal.phase("checking", 3)
+            problems = removal_health(manifest, name)
+        else:
+            journal.phase("linking", 1)
+            set_link(manifest, True)
+            if manifest.get("data"):
+                data_tool("ensure", name)
+            journal.phase("merging", 2)
+            refresh()
+            reload_managers()
+            journal.phase("starting", 3)
+            start_units(manifest)
+            record["launchers_moved"] = move_launchers(manifest, name, park=False)
+            journal.phase("checking", 4)
+            problems = install_health(manifest, name)
+        if problems:
+            record["problems"] = problems
+            raise EngineError("Luma found a problem after the change: " + problems[0])
+        journal.phase("committed")
+    except Exception as error:  # noqa: BLE001 -- every failure before the commit point rolls back
+        record["error"] = str(error)
+        journal.phase("rolling-back")
+        try:
+            _restore(journal, manifest, name)
+            record["result"] = "rolled-back"
+            record["message"] = _plain(action, error) + " Nothing was changed."
+        except Exception as second:  # noqa: BLE001
+            record["result"] = "failed"
+            record["rollback_error"] = str(second)
+            record["message"] = (_plain(action, error) + " Luma could not put everything back; "
+                                 "restart the computer to finish restoring it.")
+        record["finished"] = _now()
+        journal.save()
+        return record
+    finish(journal, manifest)
+    return record
+
+
+def finish(journal: Journal, manifest: dict) -> None:
+    """After the commit point: free the data (and the person's data if asked)."""
+    record = journal.record
+    name = record["mod"]
+    if record["action"] == "remove" and not record.get("drill"):
+        journal.phase("freeing", 4)
+        if manifest.get("data") or record.get("delete_data"):
+            data_tool("drop-data", name, *(["--delete-data"] if record.get("delete_data") else []))
+        if record.get("delete_data"):
+            delete_user_data(manifest, name)
+    record["result"], record["step"], record["progress"] = "done", "Done", 1.0
+    record["finished"] = _now()
+    journal.phase("done")
+
+
+def _plain(action: str, error: Exception) -> str:
+    verb = "uninstalled" if action == "remove" else "reinstalled"
+    text = str(error)
+    if isinstance(error, EngineError) and not text.startswith(("systemctl", "systemd", "ostree", "/usr")):
+        return f"Android on Luma could not be {verb}: {text[0].lower() + text[1:]}."
+    return f"Android on Luma could not be {verb}."
+
+
+def new_record(name: str, action: str, delete_data: bool, *, drill: bool = False) -> dict:
+    return {"schema": TRANSACTION_SCHEMA, "id": uuid.uuid4().hex, "mod": name, "action": action,
+            "delete_data": bool(delete_data and action == "remove"), "drill": drill,
+            "result": "running", "message": "", "step": REMOVE_STEPS[0] if action == "remove" else REINSTALL_STEPS[0],
+            "progress": 0.0, "started": _now(), "booted": "", "phase": "prepared"}
+
+
+def drill_ready(booted: str) -> bool:
+    try:
+        record = _read_json(DRILL_RECORD)
+    except (EngineError, ValueError):
+        return False
+    return bool(record) and record.get("schema") == DRILL_SCHEMA and record.get("result") == "pass" \
+        and record.get("booted") == booted
+
+
+def drill(booted: str) -> dict:
+    """Forced-failure rollback drill on the drill extension: merge, fail after
+    the merge, roll back, prove the previous state is back exactly."""
+    manifest = json.loads(DRILL_MANIFEST.read_text())
+    name = manifest["name"]
+    before = {"merged": sorted(merged_extensions()), "enabled": enabled(manifest),
+              "etc_extensions": sorted(os.listdir("/etc/extensions")) if os.path.isdir("/etc/extensions") else []}
+    marker = next(entry["path"] for entry in layer(manifest)["files"] if entry.get("type") == "file"
+                  and not entry["path"].startswith("/usr/lib/extension-release.d/"))
+    checks = []
+    if before["enabled"] or name in before["merged"]:
+        raise EngineError("the drill extension is already enabled")
+    journal = Journal(new_record(name, "reinstall", False, drill=True))
+    journal.record["snapshot"] = {"enabled": False, "merged": before["merged"], "units": {}, "data_refs": {}}
+    os.environ["LUMA_MOD_INJECT"] = f"{name}:checking"
+    try:
+        original_phase = journal.phase
+
+        def phase(value, index=None):
+            if value == "checking":
+                checks.append(["merged-during-drill", name in merged_extensions() and os.path.exists(marker)])
+            original_phase(value, index)
+        journal.phase = phase  # type: ignore[method-assign]
+        execute(journal)
+    finally:
+        os.environ.pop("LUMA_MOD_INJECT", None)
+    after = {"merged": sorted(merged_extensions()), "enabled": enabled(manifest),
+             "etc_extensions": sorted(os.listdir("/etc/extensions")) if os.path.isdir("/etc/extensions") else []}
+    checks += [["rolled-back", journal.record["result"] == "rolled-back"],
+               ["state-identical", after == before], ["marker-gone", not os.path.exists(marker)]]
+    record = {"schema": DRILL_SCHEMA, "booted": booted, "at": _now(),
+              "result": "pass" if all(ok for _, ok in checks) else "fail",
+              "checks": checks, "before": before, "after": after, "phases": journal.record.get("phases", [])}
+    _write_json(DRILL_RECORD, record)
+    return record
+
+
+def transact(name: str, action: str, delete_data: bool = False, transaction_id: str = "") -> dict:
+    STATE.mkdir(mode=0o755, parents=True, exist_ok=True)
+    with open(LOCK, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        recover()
+        manifest = load(name)
+        record = new_record(name, action, delete_data)
+        if transaction_id:
+            record["id"] = transaction_id
+        journal = Journal(record)
+        journal.save()
+        try:
+            REQUEST.unlink(missing_ok=True)
+        except OSError:
+            pass
+        try:
+            if (action == "remove") != enabled(manifest):
+                raise EngineError("Android on Luma is already " + ("removed" if action == "remove" else "installed"))
+            record["booted"] = booted_checksum()
+            if not drill_ready(record["booted"]):
+                result = drill(record["booted"])
+                if result["result"] != "pass":
+                    raise EngineError("Luma could not prove it can undo this change, so it made none")
+            record["snapshot"] = snapshot(manifest, name)
+            journal.phase("prepared")
+        except Exception as error:  # noqa: BLE001 -- nothing changed yet
+            record.update(result="failed", message=_plain(action, error) + " Nothing was changed.",
+                          error=str(error), finished=_now())
+            journal.save()
+            return record
+        return execute(journal)
+
+
+def recover() -> str:
+    """An interrupted transaction: roll back before the commit, finish after."""
+    record = read_journal()
+    if not record or record.get("result") != "running":
+        return "none"
+    journal = Journal(record)
+    manifest = load(record["mod"])
+    if record.get("phase") in {"committed", "freeing"}:
+        finish(journal, manifest)
+        return "finished"
+    if "snapshot" not in record:
+        record.update(result="failed", message="The change was interrupted before it started. Nothing was changed.",
+                      finished=_now())
+        journal.save()
+        return "cancelled"
+    record["error"] = f"interrupted at {record.get('phase')}"
+    _restore(journal, manifest, record["mod"])
+    record.update(result="rolled-back", finished=_now(),
+                  message="The change was interrupted, so Luma put everything back. Nothing was changed.")
+    journal.save()
+    return "rolled-back"
+
+
+def recover_early() -> str:
+    """At boot, before systemd-sysext merges: put the link back the way the
+    snapshot had it, so the boot merges the known-good set. The rest of the
+    rollback (launchers, units) runs in `recover` once the system is up."""
+    record = read_journal()
+    if not record or record.get("result") != "running" or "snapshot" not in record:
+        return "none"
+    if record.get("phase") in {"committed", "freeing", "done"}:
+        return "forward"
+    set_link(load(record["mod"]), bool(record["snapshot"]["enabled"]))
+    return "link-restored"
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    parser = argparse.ArgumentParser(prog="luma-mod-builtin")
+    parser.add_argument("command", choices=("list", "run", "remove", "reinstall", "recover", "recover-early",
+                                            "drill", "health"))
+    parser.add_argument("name", nargs="?")
+    parser.add_argument("--delete-data", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "list":
+            print(json.dumps(listing(), indent=1))
+        elif args.command == "run":
+            request = _read_json(REQUEST)
+            if not request:
+                raise EngineError("no request")
+            try:
+                result = transact(request["mod"], request["action"], bool(request.get("delete_data")),
+                                  str(request.get("id", "")))
+            finally:
+                REQUEST.unlink(missing_ok=True)
+            print(json.dumps(public(result)))
+            return 0 if result["result"] == "done" else 1
+        elif args.command in {"remove", "reinstall"}:
+            result = transact(args.name, args.command, args.delete_data)
+            print(json.dumps(public(result)))
+            return 0 if result["result"] == "done" else 1
+        elif args.command == "recover":
+            with open(LOCK, "a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                print(recover())
+        elif args.command == "recover-early":
+            print(recover_early())
+        elif args.command == "drill":
+            with open(LOCK, "a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                result = drill(booted_checksum())
+            print(json.dumps(result, indent=1))
+            return 0 if result["result"] == "pass" else 1
+        elif args.command == "health":
+            manifest = load(args.name)
+            problems = (install_health if enabled(manifest) else removal_health)(manifest, args.name)
+            print(json.dumps({"enabled": enabled(manifest), "problems": problems}, indent=1))
+            return 0 if not problems else 1
+    except (EngineError, OSError, KeyError, ValueError) as error:
+        print(f"luma-mod-builtin: {error}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

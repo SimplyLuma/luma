@@ -4,6 +4,7 @@
   "name": "android",
   "kind": "compatibility",
   "title": "Android on Luma",
+  "summary": "Run Android apps next to your Luma apps.",
   "capability": "android_apps",
   "default_enabled": true,
   "packages": [
@@ -25,6 +26,14 @@
     "/etc/sysconfig/lxc-net": "Sourced optionally by lxc-net, which Luma leaves disabled.",
     "/etc/xdg/menus/applications-merged/waydroid.menu": "Groups Waydroid's own launcher category in menu-based desktops; Luma's app grid does not read XDG menu merges."
   },
+  "user_data": [
+    ".local/share/waydroid",
+    ".local/share/luma-android",
+    ".local/state/luma-android"
+  ],
+  "user_launchers": [
+    "waydroid.*.desktop"
+  ],
   "data": [
     {
       "name": "images",

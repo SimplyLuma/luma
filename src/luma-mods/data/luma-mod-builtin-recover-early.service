@@ -1,0 +1,14 @@
+[Unit]
+Description=Restore the built-in Mod set an interrupted change left
+Documentation=file:///usr/share/doc/luma-mods/README.md
+DefaultDependencies=no
+After=local-fs.target
+Before=systemd-sysext.service sysinit.target
+ConditionPathExists=/var/lib/luma/mods/builtin/transaction.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/luma-mod-builtin recover-early
+
+[Install]
+WantedBy=sysinit.target
