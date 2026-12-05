@@ -21,6 +21,12 @@ from .bus import GioBus  # noqa: E402
 from .requests import Approvals, Request  # noqa: E402
 
 
+def _set_words(button: Gtk.Button, words: str) -> None:
+    """TextButton's words in place (its label_widget), and what a screen reader says."""
+    button.label_widget.set_label(words)
+    button.update_property([Gtk.AccessibleProperty.LABEL], [words])
+
+
 def _phone() -> bool:
     try:
         from luma_appkit import lumaui
@@ -88,10 +94,10 @@ class Sheet(Adw.ApplicationWindow):
         self.body.set_visible(bool(request.body))
         busy = request.key in self.approvals.busy
         self.accept.set_visible(bool(request.accept))
-        self.accept.set_label_text(request.waiting or request.accept or "Accept")
+        _set_words(self.accept, request.waiting or request.accept or "Accept")
         self.accept.set_sensitive(not busy and not request.waiting)
         self.decline.set_visible(bool(request.decline))
-        self.decline.set_label_text(request.decline or "Decline")
+        _set_words(self.decline, request.decline or "Decline")
         self.decline.set_sensitive(not busy)
         if request.key not in self.dismissed:
             self.present()
