@@ -8,6 +8,7 @@ import os
 import shlex
 
 from . import capsule_refresh
+from .format_handlers import owner_of_desktop_id
 
 
 @dataclass(frozen=True)
@@ -92,8 +93,8 @@ def visible_applications(app_infos, records=()):
             message = 'Review removal in Valet' if review else 'Snap ownership must be registered before removal'
         elif relay:
             provider, message, review = 'Windows · Relay', 'Review removal in Valet', True
-        elif identity.startswith('waydroid.'):
-            provider, message, review = 'Android', 'Review removal in Valet', True
+        elif owner_of_desktop_id(identity) is not None:
+            provider, message, review = owner_of_desktop_id(identity).name, 'Review removal in Valet', True
         elif len(owned) == 1 and owned[0].get('format') in {'rpm', 'deb', 'appimage', 'portable'}:
             provider = {'rpm': 'RPM', 'deb': 'DEB', 'appimage': 'AppImage', 'portable': 'App folder'}[owned[0]['format']]
             message, review = 'Review removal in Valet', True

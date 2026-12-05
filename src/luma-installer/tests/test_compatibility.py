@@ -6,6 +6,18 @@ from luma_installer.errors import InstallerError
 
 
 class CompatibilityDispatch(unittest.TestCase):
+    def setUp(self):
+        from format_handler_fixture import install_android_mod
+        install_android_mod(self)
+
+    def test_without_its_mod_the_kind_is_inert_and_names_the_mod(self):
+        import os, tempfile
+        with tempfile.TemporaryDirectory() as empty, patch.dict(os.environ, {"LUMA_APP_FORMAT_HANDLERS": empty}), \
+                patch("luma_installer.compatibility.subprocess.Popen") as launch:
+            with self.assertRaisesRegex(InstallerError, "Android on Luma isn't installed. Get it in Depot → Mods"):
+                dispatch_compatibility(Path("/tmp/app.apk"))
+            launch.assert_not_called()
+
     def test_missing_backends_do_not_launch_anything(self):
         for name in ("sample.APK", "sample.exe"):
             with self.subTest(name=name), patch.object(Path, "is_file", return_value=False), patch("luma_installer.compatibility.subprocess.Popen") as launch:

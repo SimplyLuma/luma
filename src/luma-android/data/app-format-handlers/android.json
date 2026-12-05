@@ -1,0 +1,7 @@
+{
+  "kind": "android",
+  "name": "Android",
+  "mod": "Android on Luma",
+  "module": "luma_android.app_format",
+  "desktop_prefix": "waydroid."
+}

@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 from luma_installer.facts import compatibility_report
 from luma_installer.inspectors import architecture_is_compatible
 from luma_installer.model import PackageReport
+from format_handler_fixture import install_android_mod
 
 class AndroidPreviewFacts(unittest.TestCase):
     def setUp(self):
@@ -20,6 +21,7 @@ class AndroidPreviewFacts(unittest.TestCase):
         config.load_runtime_config=Mock(return_value=types.SimpleNamespace(apk_max_bytes=4096))
         self.modules=patch.dict(sys.modules,{'luma_android':package,'luma_android.apk':apk,'luma_android.config':config})
         self.modules.start();self.addCleanup(self.modules.stop);self.apk=apk
+        install_android_mod(self)
         self.metadata=patch('luma_installer.apk_metadata.metadata_for_package',return_value={
             'label':'F-Droid','icon':'/owned/artwork.png','version':'2.0.2','package':'org.fdroid.fdroid'})
         self.reader=self.metadata.start();self.addCleanup(self.metadata.stop)

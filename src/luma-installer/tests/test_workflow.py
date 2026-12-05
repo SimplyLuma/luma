@@ -71,6 +71,8 @@ class WorkflowTests(unittest.TestCase):
 
     def test_old_android_record_uses_its_registered_file_icon(self):
         from unittest.mock import Mock
+        from format_handler_fixture import install_android_mod
+        install_android_mod(self)
         other = Mock(); other.get_id.return_value = 'waydroid.org.example.Other.desktop'
         other.get_string.return_value = None
         app = Mock(); app.get_id.return_value = 'waydroid.org.example.App.desktop'
@@ -90,6 +92,10 @@ if __name__ == '__main__': unittest.main()
 
 
 class AndroidReinstallIdentity(unittest.TestCase):
+    def setUp(self):
+        from format_handler_fixture import install_android_mod
+        install_android_mod(self)
+
     def test_existing_app_is_identified_from_reviewed_manifest_on_reinstall(self):
         from types import SimpleNamespace
         report=PackageReport(Path('/tmp/app.apk'), 'android', 'App', '', 1, 'a'*64,

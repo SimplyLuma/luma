@@ -67,8 +67,11 @@ install -D -m 0755 bin/luma-waydroid-session \
   %{buildroot}%{_libexecdir}/luma-waydroid-session
 install -D -m 0755 bin/luma-waydroid-container \
   %{buildroot}%{_libexecdir}/luma-waydroid-container
+install -D -m 0644 data/app-format-handlers/android.json \
+  %{buildroot}%{_datadir}/luma/app-format-handlers/android.json
 install -D -m 0644 data/luma_android_runtime.cil \
   %{buildroot}%{_datadir}/selinux/packages/luma_android_runtime.cil
+%{_datadir}/luma/app-format-handlers/android.json
 install -D -m 0644 data/25-luma-hardware-admission.conf \
   %{buildroot}%{_unitdir}/waydroid-container.service.d/25-luma-hardware-admission.conf
 install -D -m 0755 bin/luma-waydroid-binder-compat \

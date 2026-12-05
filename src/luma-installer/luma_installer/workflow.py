@@ -8,6 +8,7 @@ import subprocess
 from . import backends, manager
 from .desktop import iter_records, write_record, safe_id
 from .errors import InstallerError
+from .format_handlers import handler_for, owner_of_desktop_id
 from .model import PackageReport
 from .progress import current, phase
 from .removal import display_name, is_essential, refuse_protected
@@ -26,44 +27,9 @@ def install(report, permission_changes=None):
         record = matches[-1]
     else:
         with transaction_lock(report.sha256):
-            if report.kind == "android":
-                from luma_android.apk import inspect_android_package, stage_android_package, staged_package_root
-                from luma_android.config import load_runtime_config
-                from luma_android.engine import WaydroidEngine
-                from luma_android.receipts import write_install_receipt
-                config = load_runtime_config()
-                inspection = inspect_android_package(report.path, config.apk_max_bytes)
-                if inspection.sha256 != report.sha256: raise InstallerError("The package changed after review.")
-                payloads = stage_android_package(report.path, inspection)
-                try:
-                    phase("Prepare Android", 1/3)
-                    engine = WaydroidEngine(config.engine)
-                    engine.ensure_ready(config.multi_window, timeout=180, detached=True)
-                    before = {a.package: a for a in engine.applications()}
-                    phase("Install into Android", 1/3)
-                    engine.install_package(payloads, inspection.apk_entries)
-                    write_install_receipt(inspection, "installed")
-                    phase("Register", 2/3)
-                    after = {a.package: a for a in engine.applications()}
-                    package = (report.details.get("Package identifier")
-                               or report.details.get("Application ID"))
-                    if package not in after:
-                        new = set(after) - set(before)
-                        if not new:
-                            # A repeated install of the same reviewed file is
-                            # still identifiable from its previous owner receipt.
-                            new = {str(r["package"]) for r in iter_records()
-                                   if r.get("format") == "android" and r.get("sha256") == report.sha256
-                                   and r.get("package") in after}
-                        if len(new) != 1:
-                            raise InstallerError("Android installed the package, but its application identity could not be resolved. Check Applications before retrying.")
-                        package = new.pop()
-                    name = after[package].name
-                    record = {"application_id": safe_id("android-" + package), "format": "android",
-                              "package": package, "name": name, "sha256": report.sha256}
-                    record["icon"] = installed_icon({**record, "icon": report.icon})
-                finally:
-                    shutil.rmtree(staged_package_root(payloads), ignore_errors=True)
+            if report.kind != "windows":
+                from .format_handlers import require
+                record = require(report.kind).module().install(report, phase)
             else:
                 from luma_relay.package import inspect_windows_package
                 from luma_relay.engine import WineEngine
@@ -140,15 +106,8 @@ def resolve_record(application_id):
         manifest = read_manifest(relay_id)
         record = {"application_id":safe_id("windows-"+relay_id), "format":"windows",
                   "relay_id":relay_id, "name":manifest["name"]}
-    elif application_id.startswith("waydroid."):
-        package = application_id[len("waydroid."):-len(".desktop")]
-        from luma_android.engine import WaydroidEngine
-        from luma_android.config import load_runtime_config
-        apps = WaydroidEngine(load_runtime_config().engine).applications_from_launchers()
-        if package not in {a.package for a in apps}:
-            raise InstallerError("Android could not locate this installed application.")
-        record = {"application_id":safe_id("android-"+package), "format":"android",
-                  "package":package, "name":name}
+    elif owner_of_desktop_id(application_id) is not None:
+        record = owner_of_desktop_id(application_id).module().adopt(application_id, name)
     else:
         from . import layered_apps
         try:
@@ -193,7 +152,9 @@ def installed_icon(record, applications=None):
         applications = Gio.AppInfo.get_all()
     kind = record.get("format")
     desktop_id = record.get("desktop_id")
-    if kind == "android": desktop_id = "waydroid." + str(record["package"]) + ".desktop"
+    handler = handler_for(kind) if record.get("package") else None
+    if handler is not None and handler.desktop_prefix:
+        desktop_id = handler.module().desktop_id(record)
     elif kind in {"appimage", "portable", "rpm", "deb"} and not record.get("system_receipt") and not record.get('external_layered'):
         desktop_id = "org.projectluma.Installed." + str(record["application_id"]) + ".desktop"
     for app in applications:
@@ -217,8 +178,9 @@ def installed_name(record, applications=None):
         from gi.repository import Gio
         applications = Gio.AppInfo.get_all()
     desktop_id = record.get("desktop_id")
-    if record.get("format") == "android" and record.get("package"):
-        desktop_id = "waydroid." + str(record["package"]) + ".desktop"
+    handler = handler_for(record.get("format")) if record.get("package") else None
+    if handler is not None and handler.desktop_prefix:
+        desktop_id = handler.module().desktop_id(record)
     elif not desktop_id and record.get("application_id"):
         desktop_id = "org.projectluma.Installed." + str(record["application_id"]) + ".desktop"
     for app in applications:
@@ -259,9 +221,8 @@ def installed_report(application_id):
     elif kind == "windows":
         details["Removal"] = "Relay removes the private Windows environment; shared runtime remains"
         details["Keep data"] = "Relay retains the private environment outside Applications to preserve Windows settings"
-    elif kind == "android":
-        details["Removal"] = "Android removes the package and revokes its permissions"
-        details["Keep data"] = "Android retains the app’s private data for a matching signed reinstall when Keep settings and data is enabled"
+    elif handler_for(kind) is not None and kind != "windows":
+        handler_for(kind).module().removal_details(details)
     elif kind == "snap":
         details["Data retention"] = "snapd manages automatic snapshots according to the system retention policy"
     elif record.get('external_layered'):
@@ -283,14 +244,8 @@ def remove(record, keep_data=True):
     application_id = str(record["application_id"])
     kind = record.get("format")
     phase("Remove application", 0, cancellable=kind in {"flatpak", "flatpakrepo"})
-    if kind == "android":
-        from luma_android.engine import WaydroidEngine
-        from luma_android.config import load_runtime_config
-        engine = WaydroidEngine(load_runtime_config().engine)
-        package = str(record["package"])
-        engine.remove(package, keep_data=keep_data)
-        if package in {app.package for app in engine.applications()}:
-            raise InstallerError("Android still reports this application as installed. Its record has been retained so removal can be retried.")
+    if kind != "windows" and handler_for(kind) is not None:
+        handler_for(kind).module().remove(record, keep_data=keep_data)
     elif kind == "windows":
         from luma_relay.config import load_config
         from luma_relay.engine import WineEngine
@@ -324,8 +279,8 @@ def open_application(record, *, environment=None, errors=None):
                 app.launch([], None)
                 return None
         raise InstallerError("Snap has not published a launchable application yet. Check Applications after registration finishes.")
-    elif kind == "android":
-        args = ["luma-android", "launch", str(record["package"])]
+    elif kind != "windows" and handler_for(kind) is not None:
+        args = handler_for(kind).module().launch_args(record)
     elif kind == "windows":
         args = ["luma-relay", "launch", str(record["relay_id"])]
     elif record.get('external_layered'):

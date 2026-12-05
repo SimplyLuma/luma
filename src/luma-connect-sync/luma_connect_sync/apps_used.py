@@ -181,7 +181,20 @@ def _abis(record: dict) -> list[str]:
     return sorted({abi.strip() for abi in text.split(",") if abi.strip()})
 
 
+def android_mod_installed() -> bool:
+    """Whether a Mod handles Android apps here (its app-format handler drop-in)."""
+    try:
+        from luma_installer.format_handlers import handler_for
+    except ImportError:
+        return False
+    return handler_for("android") is not None
+
+
 def android_apps() -> list[dict]:
+    # Launchers and records left behind by a removed Android Mod are not
+    # apps this device has.
+    if not android_mod_installed():
+        return []
     folder = applications_folder()
     return [dict(row) for row in apps._remembered("android-apps", [folder], _android_apps)]
 
@@ -286,7 +299,7 @@ def host_userland() -> str:
 
 def android_runtime() -> dict | None:
     """This device's Android runtime and the store in it, if any; None when Android isn't set up here."""
-    if not shutil.which("waydroid"):
+    if not android_mod_installed():
         return None
     folder = applications_folder()
     stores = [store for store in ANDROID_STORES if (folder / f"waydroid.{store}.desktop").exists()]

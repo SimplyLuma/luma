@@ -3,16 +3,21 @@ from pathlib import Path
 import subprocess
 
 from .errors import InstallerError
+from .format_handlers import require
 from .model import kind_for_path
+
+# Kinds that run inside another platform's runtime, provided by a Mod.
+COMPATIBILITY_KINDS = frozenset({"android", "windows"})
 
 
 def dispatch_compatibility(path: Path) -> bool:
     kind = kind_for_path(path)
-    target = {"android": "/usr/bin/luma-android-installer",
-              "windows": "/usr/bin/luma-relay-installer"}.get(kind)
-    if target is None:
+    if kind not in COMPATIBILITY_KINDS:
         return False
-    if not Path(target).is_file():
+    target = {"windows": "/usr/bin/luma-relay-installer"}.get(kind)
+    if kind != "windows":
+        target = getattr(require(kind).module(), "REVIEW_PROGRAM", None)
+    if not target or not Path(target).is_file():
         raise InstallerError(f"The {kind.title()} compatibility service is not installed. "
                              "This package has not been run or installed.")
     try:

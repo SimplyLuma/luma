@@ -105,6 +105,26 @@ class AndroidListTests(unittest.TestCase):
         self.assertFalse(any("/" in str(value) for value in rows[0].values()), "never a local path")
 
 
+class AndroidModRemovedTests(unittest.TestCase):
+    def test_left_behind_launchers_are_not_apps_without_the_mod(self) -> None:
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as handlers:
+            folder = Path(home) / "applications"
+            folder.mkdir()
+            (folder / "waydroid.com.whatsapp.desktop").write_text("[Desktop Entry]\nName=WhatsApp\n")
+            with unittest.mock.patch.dict("os.environ", {"XDG_DATA_HOME": home, "LUMA_APP_FORMAT_HANDLERS": handlers}), \
+                    unittest.mock.patch.object(apps_used.shutil, "which", return_value="/usr/bin/waydroid"):
+                apps._ANSWERS.clear()
+                self.assertFalse(apps_used.android_mod_installed())
+                self.assertEqual(apps_used.android_apps(), [])
+                self.assertIsNone(apps_used.android_runtime())
+                (Path(handlers) / "android.json").write_text(
+                    '{"kind": "android", "name": "Android", "module": "luma_android.app_format", "desktop_prefix": "waydroid."}')
+                apps._ANSWERS.clear()
+                self.assertTrue(apps_used.android_mod_installed())
+                self.assertEqual([row["id"] for row in apps_used.android_apps()], ["com.whatsapp"])
+                self.assertEqual(apps_used.android_runtime(), {"store": ""})
+
+
 class ResolveTests(unittest.TestCase):
     catalogue = SimpleNamespace(applications=(entry("org.mozilla.firefox", "Firefox"), entry("", "ChatGPT", "rpm", source_id="chatgpt"),
                                               entry("com.valvesoftware.Steam", "Steam", arches=("x86_64",))))
