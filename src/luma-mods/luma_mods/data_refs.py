@@ -388,8 +388,16 @@ def drop_data(name, delete_data=False):
     var_root = stateroot_var()
     with open(SYSROOT / 'ostree/lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        remote, os_ref, _ = booted_origin()
         for data in manifest['data']:
             ostree(repo, 'refs', '--delete', LOCAL_REF.format(name=name, data=data['name']), check=False)
+            # A pull (or the installer's copy) leaves a remote-tracking ref that
+            # would keep the objects too.
+            if remote and os_ref:
+                try:
+                    ostree(repo, 'refs', '--delete', f'{remote}:{published_ref(data["ref"], os_ref)}', check=False)
+                except DataError:
+                    pass
             shutil.rmtree(var_root / data['checkout'].removeprefix('/var/'), ignore_errors=True)
         if delete_data:
             for directory in manifest.get('state_directories', []):

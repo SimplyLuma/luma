@@ -225,7 +225,7 @@ def failure_words(transaction: Transaction) -> str:
     verb = "Uninstall" if transaction.action == "remove" else "Reinstall"
     message = transaction.message.strip().splitlines()[0].strip() if transaction.message.strip() else \
         f"{verb} did not finish."
-    if transaction.result == "rolled-back":
+    if transaction.result == "rolled-back" and "nothing was changed" not in message.casefold():
         if not message.endswith((".", "!", "?")):
             message += "."
         return f"{message} Nothing was changed."
