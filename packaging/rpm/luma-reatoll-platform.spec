@@ -5,10 +5,14 @@
 # make-dynpart-mappings) and points the kernel firmware loader at them,
 # the FastRPC udev rule, and the enablement of the Qualcomm remoteproc
 # services: rmtfs and tqftpserv (luma-qcom-userspace), pd-mapper and
-# hexagonrpcd. Source0 is devices/realme/reatoll/platform/ as a tar of
-# usr (scripts, units and drop-ins, MIT-licensed, from postmarketOS).
+# hexagonrpcd. Also the reatoll first-boot hardware bring-up from the
+# postmarketOS work: the sm8250 audio UCM, the socinfo values and registry
+# symlink the ADSP sensor firmware needs, the Oplus sensor-devinfo modprobe
+# softdep, the GPU devfreq floor and the libssc accelerometer mount matrix.
+# Source0 is devices/realme/reatoll/platform/ as a tar of usr (scripts,
+# units, drop-ins and configs, MIT-licensed, from postmarketOS).
 Name:           luma-reatoll-platform
-Version:        0.1.0
+Version:        0.2.0
 Release:        1.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
@@ -61,6 +65,14 @@ test -x %{buildroot}/usr/sbin/msm-firmware-loader.sh
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/pd-mapper.service
 test -L %{buildroot}%{_unitdir}/sysinit.target.wants/msm-firmware-loader.service
 test -f %{buildroot}%{_unitdir}/hexagonrpcd-adsp-rootpd.service.d/10-msm-firmware-loader.conf
+test -f %{buildroot}%{_unitdir}/hexagonrpcd-adsp-sensorspd.service.d/20-reatoll-socinfo.conf
+test -L %{buildroot}%{_unitdir}/multi-user.target.wants/reatoll-gpu-floor.service
+test -f %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
+test -L %{buildroot}/usr/share/alsa/ucm2/conf.d/sm8250/Realme-reatoll.conf
+test "$(cat %{buildroot}/usr/share/device-realme-reatoll/socinfo/hw_platform)" = IDP
+test "$(cat %{buildroot}/usr/share/device-realme-reatoll/socinfo/platform_subtype)" = charm
+grep -q 'softdep qcom_q6v5_pas pre: oplus_sensor_devinfo' %{buildroot}/usr/lib/modprobe.d/reatoll-sensors.conf
+grep -q 'TERT_MI2S_RX Audio Mixer MultiMedia1' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
 
 %files
 /usr/sbin/msm-firmware-loader.sh
@@ -80,8 +92,26 @@ test -f %{buildroot}%{_unitdir}/hexagonrpcd-adsp-rootpd.service.d/10-msm-firmwar
 %{_unitdir}/multi-user.target.wants/msm-firmware-loader-unpack.service
 %{_unitdir}/sysinit.target.wants/msm-firmware-loader.service
 /usr/lib/udev/rules.d/10-fastrpc.rules
+%{_unitdir}/hexagonrpcd-adsp-sensorspd.service.d/20-reatoll-socinfo.conf
+%{_unitdir}/reatoll-gpu-floor.service
+%{_unitdir}/multi-user.target.wants/reatoll-gpu-floor.service
+%{_unitdir}/iio-sensor-proxy.service.d/10-reatoll.conf
+/usr/lib/modprobe.d/reatoll-sensors.conf
+/usr/lib/udev/rules.d/81-libssc-realme-reatoll.rules
+/usr/share/alsa/ucm2/Realme/reatoll/reatoll.conf
+/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
+/usr/share/alsa/ucm2/conf.d/sm8250/Realme-reatoll.conf
+/usr/share/device-realme-reatoll/socinfo/hw_platform
+/usr/share/device-realme-reatoll/socinfo/platform_subtype
+/usr/share/device-realme-reatoll/socinfo/platform_subtype_id
+/usr/share/device-realme-reatoll/socinfo/platform_version
+/usr/share/device-realme-reatoll/socinfo/revision
 
 %changelog
+* Sat Dec 05 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.2.0-1.luma.1
+- sm8250 audio UCM, ADSP sensor socinfo + registry symlink, the Oplus
+  sensor-devinfo softdep, the GPU devfreq floor and the libssc mount
+  matrix: the reatoll hardware that must work on the first boot
 * Sat Dec 05 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.1.0-1.luma.1
 - msm-firmware-loader, the FastRPC rule and the remoteproc service
   enablement for the reatoll port

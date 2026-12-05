@@ -69,6 +69,11 @@ install = [
   "pd-mapper",
   "hexagonrpcd",
   "tqftpserv",
+  "protobuf-c",
+  "libssc",
+  "iio-sensor-proxy",
+  "libfprint-reatoll",
+  "fprintd-reatoll",
 ]
 
 [kit]

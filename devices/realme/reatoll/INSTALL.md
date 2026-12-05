@@ -90,13 +90,11 @@ boot image and never changes `vbmeta`.
 
 Luma ships no firmware in the OS image. The device kit carries the Adreno
 618 GMU and SQE microcode; Wi-Fi and Bluetooth come from the base image
-linux-firmware; the modem, DSP, video and touch blobs stay on the phone
-(the stock vendor partition) and are only listed
-GPU, video, display, touch and the fingerprint and keymaster trust
-applications) stay on the phone in the firmware store and are only listed
-in `firmware.manifest`. Every file's SHA-256 is pinned in
-`firmware.manifest`; until a release exists there is nothing to
-install.
+linux-firmware; everything else (modem, ADSP, CDSP, GPU, video, display,
+touch and the fingerprint and keymaster trust applications) stays on the
+phone in the firmware store and is only listed in `firmware.manifest`.
+Every file's SHA-256 is pinned in `firmware.manifest`; until a release
+exists there is nothing to install.
 
 ## Updates
 

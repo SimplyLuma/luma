@@ -1,0 +1,3 @@
+# iio-sensor-proxy with libssc: libssc reports gravity with the opposite sign
+# to what iio-sensor-proxy expects (upright reads Y = +g), so negate all axes.
+SUBSYSTEM=="misc", KERNEL=="fastrpc-*", ENV{ACCEL_MOUNT_MATRIX}+="-1, 0, 0; 0, -1, 0; 0, 0, -1"
