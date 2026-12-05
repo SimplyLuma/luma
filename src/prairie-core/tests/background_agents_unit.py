@@ -463,5 +463,41 @@ class PublisherTests(unittest.TestCase):
         self.exercise(kit)
 
 
+
+class UnlockEdgesTests(unittest.TestCase):
+    """One unlock per unlock from org.gnome.ScreenSaver and logind's LockedHint together."""
+
+    def edges(self):
+        from prairie_apps.logind_lock import UnlockEdges
+        fired = []
+        return UnlockEdges(lambda: fired.append(1)), fired
+
+    def test_screen_saver_alone_fires_as_before(self):
+        edges, fired = self.edges()
+        edges.screensaver_changed(True)
+        edges.screensaver_changed(False)
+        self.assertEqual(fired, [1])
+
+    def test_gnome_reports_both_in_either_order_once(self):
+        for order in ("screensaver-first", "logind-first"):
+            edges, fired = self.edges()
+            edges.screensaver_changed(True)
+            edges.logind_changed(True)
+            if order == "screensaver-first":
+                edges.screensaver_changed(False)
+                edges.logind_changed(False)
+            else:
+                edges.logind_changed(False)
+                edges.screensaver_changed(False)
+            self.assertEqual(fired, [1], order)
+
+    def test_logind_alone_drives_other_desktops(self):
+        edges, fired = self.edges()
+        edges.logind_changed(False)
+        self.assertEqual(fired, [], "never seen locked: no unlock")
+        edges.logind_changed(True)
+        edges.logind_changed(False)
+        self.assertEqual(fired, [1])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

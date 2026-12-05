@@ -50,6 +50,8 @@ import gi
 gi.require_version("Gio", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
+from .logind_lock import LockedHintWatch, UnlockEdges  # noqa: E402
+
 LOG = logging.getLogger("luma.background")
 
 SERVICE_BUS = "org.projectluma.Background1"
@@ -460,8 +462,11 @@ class Notifier:
                                         self._server_changed),
         ]
         self.on_unlock: list[Callable[[], None]] = []
+        # Unlock: org.gnome.ScreenSaver (GNOME Shell) or logind's LockedHint (any desktop), once per unlock.
+        self._unlock_edges = UnlockEdges(self._unlocked)
         self._screensaver = connection.signal_subscribe(None, "org.gnome.ScreenSaver", "ActiveChanged", None, None,
                                                         Gio.DBusSignalFlags.NONE, self._screensaver_changed)
+        self._locked_hint = LockedHintWatch(self._unlock_edges.logind_changed) if lock_state is None else None
 
     # -- privacy -----------------------------------------------------------
     def _screen_locked(self) -> bool:
@@ -469,9 +474,11 @@ class Notifier:
             result = self.connection.call_sync("org.gnome.ScreenSaver", "/org/gnome/ScreenSaver",
                                                "org.gnome.ScreenSaver", "GetActive", None, GLib.VariantType("(b)"),
                                                Gio.DBusCallFlags.NO_AUTO_START, 1000, None)
-            return bool(result.unpack()[0])
+            if result.unpack()[0]:
+                return True
         except GLib.Error:
-            return False
+            pass
+        return bool(self._locked_hint is not None and self._locked_hint.locked())
 
     def _details_allowed(self) -> bool:
         source = Gio.SettingsSchemaSource.get_default()
@@ -493,8 +500,9 @@ class Notifier:
         return self._locked() and not self._details()
 
     def _screensaver_changed(self, _connection, _sender, _path, _interface, _signal, parameters, *_user) -> None:
-        if parameters.unpack()[0]:
-            return
+        self._unlock_edges.screensaver_changed(bool(parameters.unpack()[0]))
+
+    def _unlocked(self) -> None:
         for posted in list(self._posted.values()):
             if posted.redacted:
                 self._send(posted, redact=False, silent=True)
@@ -599,6 +607,8 @@ class Notifier:
         for subscription in self._subscriptions + [self._screensaver]:
             self.connection.signal_unsubscribe(subscription)
         self._subscriptions = []
+        if self._locked_hint is not None:
+            self._locked_hint.close()
 
 
 # ---------------------------------------------------------------------------
@@ -728,6 +738,9 @@ class AgentPublisher:
         for connection, subscription in self._subscriptions:
             connection.signal_unsubscribe(subscription)
         self._subscriptions = []
+        if getattr(self, "_locked_hint_watch", None) is not None:
+            self._locked_hint_watch.close()
+            self._locked_hint_watch = None
         if self._bridge is not None:
             bridge, self._bridge = self._bridge, None
             bridge.stop()
@@ -816,9 +829,11 @@ class AgentPublisher:
 
     def _watch_environment(self) -> None:
         connection = self.connection
+        edges = UnlockEdges(lambda: self.wake("unlock"))
         self._subscriptions.append((connection, connection.signal_subscribe(
             None, "org.gnome.ScreenSaver", "ActiveChanged", None, None, Gio.DBusSignalFlags.NONE,
-            lambda *args: None if args[5].unpack()[0] else self.wake("unlock"))))
+            lambda *args: edges.screensaver_changed(bool(args[5].unpack()[0])))))
+        self._locked_hint_watch = LockedHintWatch(edges.logind_changed)
         if self.managed:
             return  # luma-background wakes the agent for the network and resume
         self._network = Gio.NetworkMonitor.get_default()
