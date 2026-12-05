@@ -29,8 +29,9 @@ class BinderNotificationTransport(unittest.TestCase):
     def test_reply_capability_needs_both_negotiation_and_live_shell_owner(self):
         for supported, owner, expected in ((False, ':1.4', 0), (True, None, 0),
                                             (True, ':1.4', 1)):
-            bridge = SimpleNamespace(sink=SimpleNamespace(supports_inline_reply=supported),
-                                     reply_endpoint=SimpleNamespace(owner=owner))
+            bridge = SimpleNamespace(sink=SimpleNamespace(supports_inline_reply=supported,
+                                                          supports_standard_reply=False),
+                                     reply_endpoint=SimpleNamespace(owner=owner, server_owner=None))
             handle, local = self.handle(bridge)
             request = Mock()
             request.sender_euid.return_value = 1000
@@ -65,6 +66,69 @@ class BinderNotificationTransport(unittest.TestCase):
                 self.assertEqual(bridge.post.call_args.args[0].reply_action, 'r')
             else:
                 bridge.post.assert_not_called()
+
+    def code4(self, luma, standard, owner, server_owner):
+        bridge = SimpleNamespace(
+            sink=SimpleNamespace(supports_inline_reply=luma, supports_standard_reply=standard),
+            reply_endpoint=SimpleNamespace(owner=owner, server_owner=server_owner))
+        handle, _ = self.handle(bridge)
+        request = Mock()
+        request.sender_euid.return_value = 1000
+        reply, status = handle(request, 4, 0)
+        self.assertEqual(status, 0)
+        return reply.append_int32.call_args_list[-1].args[0]
+
+    def test_reply_capability_for_luma_standard_and_plain_servers(self):
+        # Luma's Shell: only its own owner counts, never the fdo owner.
+        self.assertEqual(self.code4(True, False, ':1.4', None), 1)
+        self.assertEqual(self.code4(True, False, None, ':1.9'), 0)
+        # Standard inline-reply (KDE): the notification server's owner.
+        self.assertEqual(self.code4(False, True, None, ':1.9'), 1)
+        self.assertEqual(self.code4(False, True, ':1.4', None), 0)
+        # Neither.
+        self.assertEqual(self.code4(False, False, ':1.4', ':1.9'), 0)
+
+    def post_with_reply(self, luma, standard, owner, server_owner):
+        from luma_android.notification_bridge import Notification
+        record = Notification('org.example.Chat', 'Chat', 'Title', 'Body',
+                              (('default', ''), ('r', 'Reply')))
+        listener = SimpleNamespace(origin_pid=91, dead=False)
+        bridge = Mock()
+        bridge.sink.supports_inline_reply = luma
+        bridge.sink.supports_standard_reply = standard
+        bridge.reply_endpoint.owner = owner
+        bridge.reply_endpoint.server_owner = server_owner
+        bridge.listeners = [listener]
+        bridge.post.return_value = 17
+        handle, _ = self.handle(bridge)
+        request = Mock()
+        request.sender_euid.return_value = 1000
+        request.sender_pid.return_value = 91
+        request.init_reader.return_value.read_string16.return_value = 'r'
+        with patch.object(transport, 'read_notification', return_value=(record, 0)):
+            _, status = handle(request, 5, 0)
+        return status, bridge, listener
+
+    def test_reply_post_on_luma_standard_and_plain_servers(self):
+        status, bridge, listener = self.post_with_reply(True, False, ':1.4', None)
+        self.assertEqual(status, 0)
+        self.assertEqual(bridge.post.call_args.args[0].reply_action, 'r')
+        self.assertIs(bridge.post.call_args.args[2], listener)
+        # Luma's Shell without an owner keeps refusing, as before.
+        status, bridge, _ = self.post_with_reply(True, False, None, ':1.9')
+        self.assertEqual(status, -22)
+        bridge.post.assert_not_called()
+        status, bridge, listener = self.post_with_reply(False, True, None, ':1.9')
+        self.assertEqual(status, 0)
+        self.assertEqual(bridge.post.call_args.args[0].reply_action, 'r')
+        self.assertIs(bridge.post.call_args.args[2], listener)
+        # Neither: posted without the reply action instead of failing.
+        for standard, server_owner in ((False, ':1.9'), (True, None)):
+            status, bridge, _ = self.post_with_reply(False, standard, None, server_owner)
+            self.assertEqual(status, 0)
+            record, replacement, listener = bridge.post.call_args.args
+            self.assertEqual((record.reply_action, record.actions, listener),
+                             ('', (('default', ''),), None))
 
     def test_dispatch_denies_application_uid_before_parsing_reply_text(self):
         handle, _ = self.handle(Mock())
@@ -183,6 +247,105 @@ class NotificationEpoch(unittest.TestCase):
         bridge.sink.refresh_capabilities.side_effect = lambda: setattr(bridge.sink, 'supports_inline_reply', False)
         epoch.changed('org.freedesktop.Notifications', ':1.13')
         bridge.server_changed.assert_called_once()
+
+
+class FakeDBus:
+    Boolean = bool
+    Byte = int
+    UInt32 = int
+    ObjectPath = str
+    Struct = tuple
+    ByteArray = bytes
+
+    def __init__(self, proxy):
+        self.proxy = proxy
+
+    def Interface(self, _object, _interface):
+        return self.proxy
+
+    @staticmethod
+    def Array(values, signature):
+        return list(values)
+
+    @staticmethod
+    def Dictionary(values, signature):
+        return dict(values)
+
+
+class SessionSink(unittest.TestCase):
+    """What the notification server receives for each capability set."""
+    def notify(self, capabilities):
+        from luma_android.notification_bridge import Notification
+        proxy = Mock()
+        proxy.GetCapabilities.return_value = capabilities
+        proxy.Notify.return_value = 42
+        with patch.dict('sys.modules', {'dbus': FakeDBus(proxy)}):
+            sink = transport.Sink(Mock())
+            sink.refresh_capabilities()
+            record = Notification('org.example.Chat', 'Chat', 'Title', 'Body',
+                                  (('default', ''), ('r', 'Reply'), ('read', 'Mark read')),
+                                  reply_action='r')
+            self.assertEqual(sink.notify(record, 0, 'a' * 32), 42)
+        args = proxy.Notify.call_args.args
+        return sink, args[5], args[6]
+
+    def test_luma_shell_gets_private_hints_and_no_reply_button(self):
+        sink, actions, hints = self.notify(['actions', transport.CAPABILITY, 'inline-reply'])
+        self.assertEqual((sink.supports_inline_reply, sink.supports_standard_reply), (True, False))
+        self.assertEqual(actions, ['default', '', 'read', 'Mark read'])
+        self.assertEqual(hints['x-luma-inline-reply-path'], transport.REPLY_PATH)
+        self.assertEqual(hints['x-luma-inline-reply-token'], 'a' * 32)
+
+    def test_standard_server_gets_inline_reply_action_and_no_token(self):
+        sink, actions, hints = self.notify(['actions', 'inline-reply'])
+        self.assertEqual((sink.supports_inline_reply, sink.supports_standard_reply), (False, True))
+        self.assertEqual(actions, ['default', '', 'inline-reply', 'Reply', 'read', 'Mark read'])
+        self.assertFalse([key for key in hints if key.startswith('x-luma-')])
+
+    def test_plain_server_gets_notification_without_reply_field(self):
+        sink, actions, hints = self.notify(['actions', 'body'])
+        self.assertEqual((sink.supports_inline_reply, sink.supports_standard_reply), (False, False))
+        self.assertEqual(actions, ['default', '', 'read', 'Mark read'])
+        self.assertFalse([key for key in hints if key.startswith('x-luma-')])
+
+
+class StandardReplyDelivery(unittest.TestCase):
+    def setUp(self):
+        from luma_android.notification_bridge import Notification, NotificationBridge
+        self.sink = Mock(supports_inline_reply=False, supports_standard_reply=True)
+        self.sink.notify.side_effect = lambda record, replacement, token='': 42
+        self.bridge = NotificationBridge(self.sink)
+        self.bridge.reply_endpoint = SimpleNamespace(owner=None, server_owner=':1.9')
+        self.listener = Mock()
+        self.bridge.register(self.listener)
+        self.bridge.post(Notification('org.example.Chat', 'Chat', 'Title', 'Body',
+                                      (('default', ''), ('r', 'Reply')), reply_action='r'),
+                         reply_listener=self.listener)
+        self.replied = transport.StandardReplies(self.bridge)
+
+    def test_server_owner_reply_reaches_the_admitted_listener_once(self):
+        self.replied(42, 'synthetic reply', sender=':1.9')
+        self.listener.reply.assert_called_once()
+        notification_id, action, request_id, text, _done = self.listener.reply.call_args.args
+        self.assertEqual((notification_id, action, text), (42, 'r', 'synthetic reply'))
+        import uuid
+        self.assertEqual(str(uuid.UUID(request_id)), request_id)
+
+    def test_other_senders_ids_and_luma_mode_are_ignored(self):
+        self.replied(42, 'synthetic reply', sender=':1.66')
+        self.replied(43, 'synthetic reply', sender=':1.9')
+        self.replied(42, '', sender=':1.9')
+        self.sink.supports_standard_reply = False
+        self.replied(42, 'synthetic reply', sender=':1.9')
+        self.listener.reply.assert_not_called()
+
+    def test_epoch_tracks_the_notification_server_owner(self):
+        endpoint = SimpleNamespace(owner=None, server_owner=None, set_owner=Mock())
+        epoch = transport.NotificationServerEpoch(Mock(), endpoint)
+        epoch.changed('org.freedesktop.Notifications', ':1.9')
+        self.assertEqual(endpoint.server_owner, ':1.9')
+        epoch.changed('org.freedesktop.Notifications', '')
+        self.assertIsNone(endpoint.server_owner)
 
 
 if __name__ == '__main__':
