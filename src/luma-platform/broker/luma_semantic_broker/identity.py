@@ -7,6 +7,7 @@ import configparser
 import os
 from pathlib import Path
 import re
+import stat
 from typing import Any
 
 import gi
@@ -20,6 +21,65 @@ from .validation import APP_ID, ValidationError, application_id
 
 
 UNIQUE_NAME = re.compile(r"^:[0-9]+\.[0-9]+$")
+
+
+# Session providers: read-only data in the OS image, one file per session (see gnome.conf there). Executables=
+# names a provider's shell programs, each admitted only as itself and, where asked, while owning BusName=.
+SESSION_SHELLS_D = Path("/usr/lib/luma-os/session-shells.d")
+# The default session's shell: stands in when gnome.conf is missing, unreadable or predates Executables=.
+DEFAULT_SHELLS: dict[str, str] = {"/usr/bin/gnome-shell": "org.gnome.Shell"}
+_BUS_NAME = re.compile(r"[A-Za-z_-][A-Za-z0-9_-]*(?:\.[A-Za-z_-][A-Za-z0-9_-]*)+")
+
+
+def _provider_keys(file: Path, root_uid: int) -> dict[str, str]:
+    """KEY=value of a regular, root-owned file no group or other user can write (the first of each key); {} for
+    anything else. Read as data, never run."""
+    try:
+        descriptor = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return {}
+    with os.fdopen(descriptor, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != root_uid or info.st_mode & 0o022:
+            return {}
+        text = stream.read(65536).decode("utf-8", "replace")
+    keys: dict[str, str] = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and not key.startswith("#"):
+            keys.setdefault(key, value)
+    return keys
+
+
+def _provider_files(folder: Path, root_uid: int) -> list[Path]:
+    """gnome.conf first, then the other providers by name; none unless the folder is root's alone."""
+    try:
+        info = os.lstat(folder)
+    except OSError:
+        return []
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != root_uid or info.st_mode & 0o022:
+        return []
+    return [folder / "gnome.conf"] + sorted(file for file in folder.glob("*.conf") if file.name != "gnome.conf")
+
+
+def _shell_programs(keys: dict[str, str]) -> dict[str, str]:
+    name = keys.get("BusName", "")
+    if not _BUS_NAME.fullmatch(name):
+        return {}
+    return {path: name for path in keys.get("Executables", "").split(";")
+            if path.startswith("/") and os.path.normpath(path) == path and not any(c.isspace() for c in path)}
+
+
+def session_shells(folder: Path = SESSION_SHELLS_D, *, root_uid: int = 0) -> dict[str, str]:
+    """Every provider's shell programs: path -> the bus name the caller must also own. gnome.conf's come first (or,
+    without any, GNOME Shell's as before), so no other provider can take or rename them."""
+    files = _provider_files(folder, root_uid)
+    found = dict((_shell_programs(_provider_keys(files[0], root_uid)) if files else {}) or DEFAULT_SHELLS)
+    for file in files[1:]:
+        for path, name in _shell_programs(_provider_keys(file, root_uid)).items():
+            found.setdefault(path, name)
+    return found
+
 SCOPE_APP = re.compile(
     r"(?:^|/)app-(?:gnome-|(?P<flatpak>flatpak-))?(?P<app>[A-Za-z0-9_.\\x]+?)-[0-9A-Fa-f]+\.scope(?:$|/)"
 )
@@ -132,9 +192,11 @@ class IdentityResolver:
         *,
         proc_root: Path = Path("/proc"),
         desktop_lookup=None,
+        shells_d: Path = SESSION_SHELLS_D,
     ) -> None:
         self._credentials = credentials
         self._proc_root = proc_root
+        self._shells_d = shells_d
         self._desktop_lookup = desktop_lookup or self._desktop_application
 
     @staticmethod
@@ -282,11 +344,22 @@ class IdentityResolver:
 
     def _shell_host(self, sender: str, uid: int, pid: int) -> Identity:
         identity = self._identity(sender, uid, pid)
-        try:
-            owner = self._credentials.name_owner("org.gnome.Shell")
-        except GLib.Error as error:
-            raise IdentityError("system Live Extension host could not be verified") from error
-        if owner != sender:
+        # The session providers' shells (GNOME Shell, org.gnome.Shell, in the
+        # default session): the caller owns one's name and runs its program.
+        shells = session_shells(self._shells_d)
+        owned, answered, failure = set(), False, None
+        for name in dict.fromkeys(shells.values()):
+            try:
+                owner = self._credentials.name_owner(name)
+            except GLib.Error as error:
+                failure = failure or error
+                continue
+            answered = True
+            if owner == sender:
+                owned.add(name)
+        if not answered:
+            raise IdentityError("system Live Extension host could not be verified") from failure
+        if not owned:
             raise IdentityError("Live Extensions may only be read by the system Shell")
         if identity.strength is IdentityStrength.SANDBOXED:
             raise IdentityError("Live Extensions may only be read by the system Shell")
@@ -302,6 +375,6 @@ class IdentityResolver:
                          and os.readlink(process / "ns/mnt") == os.readlink(self._proc_root / "self/ns/mnt"))
         except OSError as error:
             raise IdentityError("system Live Extension host could not be verified") from error
-        if not same_host or executable != Path("/usr/bin/gnome-shell"):
+        if not same_host or shells.get(str(executable)) not in owned:
             raise IdentityError("Live Extensions may only be read by the system Shell")
         return identity

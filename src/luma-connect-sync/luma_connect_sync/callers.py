@@ -22,6 +22,8 @@ that library replaces both.
 from __future__ import annotations
 
 import os
+import re
+import stat
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
@@ -30,14 +32,84 @@ CALLERS_D = Path("/etc/luma/connect-sync/callers.d")
 FIXTURE_ENV = "LUMA_CONNECT_SYNC_TRUSTED"
 
 # Executable -> the well-known name the calling connection must also own ("" for none). Compared by inode with
-# the root-owned file at that path, never by the text of /proc/PID/exe alone.
-TRUSTED_EXECUTABLES: Mapping[str, str] = {
-    "/usr/bin/gnome-shell": "org.gnome.Shell",
+# the root-owned file at that path, never by the text of /proc/PID/exe alone. The session's shell comes from the
+# session providers (trusted_executables); these are trusted in every session.
+OTHER_EXECUTABLES: Mapping[str, str] = {
     "/usr/bin/phosh": "sm.puri.Phosh",
     "/usr/libexec/phosh": "sm.puri.Phosh",
     # Settings calls on the session bus singleton its GApplication owns org.gnome.Settings on.
     "/usr/bin/gnome-control-center": "org.gnome.Settings",
 }
+
+
+# Session providers: read-only data in the OS image, one file per session (see gnome.conf there). Executables=
+# names a provider's shell programs, each admitted only as itself and, where asked, while owning BusName=.
+SESSION_SHELLS_D = Path("/usr/lib/luma-os/session-shells.d")
+# The default session's shell: stands in when gnome.conf is missing, unreadable or predates Executables=.
+DEFAULT_SHELLS: Mapping[str, str] = {"/usr/bin/gnome-shell": "org.gnome.Shell"}
+_BUS_NAME = re.compile(r"[A-Za-z_-][A-Za-z0-9_-]*(?:\.[A-Za-z_-][A-Za-z0-9_-]*)+")
+
+
+def _provider_keys(file: Path, root_uid: int) -> dict[str, str]:
+    """KEY=value of a regular, root-owned file no group or other user can write (the first of each key); {} for
+    anything else. Read as data, never run."""
+    try:
+        descriptor = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return {}
+    with os.fdopen(descriptor, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != root_uid or info.st_mode & 0o022:
+            return {}
+        text = stream.read(65536).decode("utf-8", "replace")
+    keys: dict[str, str] = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and not key.startswith("#"):
+            keys.setdefault(key, value)
+    return keys
+
+
+def _provider_files(folder: Path, root_uid: int) -> list[Path]:
+    """gnome.conf first, then the other providers by name; none unless the folder is root's alone."""
+    try:
+        info = os.lstat(folder)
+    except OSError:
+        return []
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != root_uid or info.st_mode & 0o022:
+        return []
+    return [folder / "gnome.conf"] + sorted(file for file in folder.glob("*.conf") if file.name != "gnome.conf")
+
+
+def _shell_programs(keys: Mapping[str, str]) -> dict[str, str]:
+    name = keys.get("BusName", "")
+    if not _BUS_NAME.fullmatch(name):
+        return {}
+    return {path: name for path in keys.get("Executables", "").split(";")
+            if path.startswith("/") and os.path.normpath(path) == path and not any(c.isspace() for c in path)}
+
+
+def session_shells(folder: Path = SESSION_SHELLS_D, *, root_uid: int = 0) -> dict[str, str]:
+    """Every provider's shell programs: path -> the bus name the caller must also own. gnome.conf's come first (or,
+    without any, GNOME Shell's as before), so no other provider can take or rename them."""
+    files = _provider_files(folder, root_uid)
+    found = dict((_shell_programs(_provider_keys(files[0], root_uid)) if files else {}) or DEFAULT_SHELLS)
+    for file in files[1:]:
+        for path, name in _shell_programs(_provider_keys(file, root_uid)).items():
+            found.setdefault(path, name)
+    return found
+
+
+def trusted_executables(folder: Path = SESSION_SHELLS_D, *, root_uid: int = 0) -> dict[str, str]:
+    """The providers' shells and OTHER_EXECUTABLES (which no provider can rename)."""
+    found = dict(OTHER_EXECUTABLES)
+    for path, name in session_shells(folder, root_uid=root_uid).items():
+        found.setdefault(path, name)
+    return found
+
+
+# What the default session admits with no other provider installed (today's list).
+TRUSTED_EXECUTABLES: Mapping[str, str] = {**DEFAULT_SHELLS, **OTHER_EXECUTABLES}
 SANDBOX_CGROUP_MARKERS = ("/app-flatpak-", "/app-luma-", "/snap.")
 # luma-native-app-prewarm starts host programs ahead of time (Settings, Files on a handheld) in
 # app-luma-prepared-<name>.scope. That scope names no sandbox: a prepared program is judged like any other, by its
@@ -166,11 +238,13 @@ def same_program(found: Mapping[str, Any], path: str, *, root_uid: int = 0) -> b
     return links == 0 and found.get("exe") == f"{path} (deleted)"
 
 
-def required_name(found: Mapping[str, Any], *, trusted: Mapping[str, str] = TRUSTED_EXECUTABLES,
+def required_name(found: Mapping[str, Any], *, trusted: Mapping[str, str] | None = None,
                   extra: Iterable[str] = (), root_uid: int = 0) -> str | None:
     """The bus name the caller must own to use the methods that hand out keys ("" for none), or None when it may not."""
     if sandbox_reason(found):
         return None
+    if trusted is None:
+        trusted = trusted_executables()
     for path, name in trusted.items():
         if same_program(found, path, root_uid=root_uid):
             return name
@@ -223,7 +297,7 @@ Credentials = tuple[int, int, int, str]      # uid, pid, pidfd or -1, security l
 
 
 def refusal(credentials: Callable[[], Credentials], *, trusted_only: bool, name_owner: Callable[[str], str],
-            sender: str, extra: Iterable[str] = (), trusted: Mapping[str, str] = TRUSTED_EXECUTABLES, proc: Path = PROC, uid: int | None = None,
+            sender: str, extra: Iterable[str] = (), trusted: Mapping[str, str] | None = None, proc: Path = PROC, uid: int | None = None,
             root_uid: int = 0, read_pidfd: Callable[[int], int] = pidfd_pid) -> tuple[str, str, int]:
     """("", "", pid) when the caller may go ahead, else (kind, why, pid) with kind "sandbox" or "not_trusted".
 

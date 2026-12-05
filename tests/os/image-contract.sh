@@ -172,6 +172,8 @@ check 'greenboot health checks are installed and enabled' \
   bash -c 'ls /usr/lib/greenboot/check/required.d/*luma* >/dev/null && systemctl is-enabled --quiet greenboot-healthcheck.service'
 check 'the shell health check asks GNOME Shell for the default session and the greeter' \
   bash -c '[ "$(/usr/libexec/luma-os/session-shell gnome)" = /usr/lib/luma-os/session-shells.d/gnome.conf ] && [ "$(/usr/libexec/luma-os/session-shell gdm)" = /usr/lib/luma-os/session-shells.d/gnome.conf ] && grep -Fxq BusName=org.gnome.Shell /usr/lib/luma-os/session-shells.d/gnome.conf'
+check 'shell-only Luma methods admit GNOME Shell in the default session' \
+  bash -c 'grep -Fxq Executables=/usr/bin/gnome-shell /usr/lib/luma-os/session-shells.d/gnome.conf && grep -Fxq PostureReporter=org.gnome.Shell /usr/lib/luma-os/session-shells.d/gnome.conf && [ "$(stat -c %u%a /usr/lib/luma-os/session-shells.d)" = 0755 ]'
 check 'greenboot judged this boot healthy' \
   bash -c 'systemctl is-active --quiet greenboot-healthcheck.service && ! systemctl is-failed --quiet greenboot-healthcheck.service'
 check 'every Luma health check passed on this boot' \

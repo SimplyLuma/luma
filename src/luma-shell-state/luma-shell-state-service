@@ -27,6 +27,8 @@ from luma_shell_state import (
     detect_renderer,
     encode_snapshot,
     fixture_trust,
+    posture_reporter,
+    shell_names,
     gtk_theme_for_appearance,
     normalize_app_ids,
     normalize_appearance,
@@ -435,7 +437,7 @@ class ShellStateService:
         # The full snapshot goes only to the shells that draw it; apps follow
         # the presentation through PropertiesChanged.
         snapshot = None
-        for name in ("org.gnome.Shell", "sm.puri.Phosh"):
+        for name in shell_names():
             owner = self._name_owner(name)
             if owner:
                 snapshot = snapshot or self.snapshot()
@@ -488,7 +490,7 @@ class ShellStateService:
         namespace, executable from a root-owned path), held by a pidfd where
         the broker gives one, so a pid cannot be reused mid-check. This keeps
         out sandboxed apps; it cannot keep out the person's own unsandboxed
-        programs (see luma_shell_state.TRUSTED_EXECUTABLES)."""
+        programs (see luma_shell_state.OTHER_EXECUTABLES)."""
         reason, pid, pidfd = "", 0, -1
         try:
             uid, pid, pidfd, label = self._credentials(sender)
@@ -523,7 +525,12 @@ class ShellStateService:
     def _report_capabilities(self, sender: str, payload: str) -> None:
         # Only the compositor's bus identity can describe native seat posture.
         # Ordinary clients can choose a mode, but cannot impersonate hardware.
-        if self._name_owner("org.gnome.Shell") != sender:
+        # Which name that is comes from the running session's provider
+        # (org.gnome.Shell in the default session).
+        desktops = os.environ.get("XDG_CURRENT_DESKTOP", "").split(":") + [
+            os.environ.get("XDG_SESSION_DESKTOP", "")]
+        reporter = posture_reporter(desktops)
+        if not reporter or self._name_owner(reporter) != sender:
             raise AccessDenied("only the compositor may report input capabilities")
         if len(payload) > 4096:
             raise InvalidState("capability report is too large")
