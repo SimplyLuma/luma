@@ -479,9 +479,13 @@ def base_health() -> list[str]:
     problems = []
     if GREENBOOT_REQUIRED.is_dir():
         for check in sorted(GREENBOOT_REQUIRED.glob("*.sh")):
-            result = run("/usr/bin/bash", str(check), check=False, timeout=120)
-            if result.returncode != 0:
-                problems.append(f"{check.name}: {(result.stderr or result.stdout).strip()[-200:]}")
+            # Outside a trial boot Luma's checks report a failure without
+            # failing (luma_check_failed); here a reported failure counts.
+            result = subprocess.run(["/usr/bin/bash", str(check)], capture_output=True, text=True, check=False,
+                                    timeout=150, env={**ENV, "LUMA_HEALTH_SHELL_TIMEOUT": "60"})
+            output = (result.stderr + result.stdout).strip()
+            if result.returncode != 0 or "luma health check (not a trial boot, not enforced)" in output:
+                problems.append(f"{check.name}: {output[-200:]}")
     failed = run("systemctl", "is-system-running", check=False).stdout.strip()
     if failed not in {"running", "degraded", "starting"}:
         problems.append(f"system state {failed}")
@@ -716,11 +720,14 @@ def drill(booted: str) -> dict:
         os.environ.pop("LUMA_MOD_INJECT", None)
     after = {"merged": sorted(merged_extensions()), "enabled": enabled(manifest),
              "etc_extensions": sorted(os.listdir("/etc/extensions")) if os.path.isdir("/etc/extensions") else []}
-    checks += [["rolled-back", journal.record["result"] == "rolled-back"],
+    if not checks:
+        checks.append(["merged-during-drill", False])
+    checks += [["failed-where-injected", journal.record.get("error", "").startswith("forced failure")],
+               ["rolled-back", journal.record["result"] == "rolled-back"],
                ["state-identical", after == before], ["marker-gone", not os.path.exists(marker)]]
     record = {"schema": DRILL_SCHEMA, "booted": booted, "at": _now(),
               "result": "pass" if all(ok for _, ok in checks) else "fail",
-              "checks": checks, "before": before, "after": after, "phases": journal.record.get("phases", [])}
+              "checks": checks, "error": journal.record.get("error", ""), "before": before, "after": after, "phases": journal.record.get("phases", [])}
     _write_json(DRILL_RECORD, record)
     return record
 
@@ -803,6 +810,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--delete-data", action="store_true")
     args = parser.parse_args(argv)
     try:
+        if args.command not in {"list", "health", "recover-early"}:
+            STATE.mkdir(mode=0o755, parents=True, exist_ok=True)
         if args.command == "list":
             print(json.dumps(listing(), indent=1))
         elif args.command == "run":
