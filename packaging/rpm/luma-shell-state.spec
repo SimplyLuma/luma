@@ -200,6 +200,10 @@ PYTHONPYCACHEPREFIX=%{_builddir}/luma-state-check-pycache python3 -m py_compile 
 glib-compile-schemas %{_datadir}/glib-2.0/schemas &>/dev/null || :
 
 %changelog
+* Sat Dec 05 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-@RELEASE@
+- The GTK 4 named theme no longer restates the window frame: GTK's own
+  theme draws the LumaUI frame, title row and window controls.
+
 * Sun Nov 29 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.45
 - Luma user units (luma-*, prairie-*, ari-daemon) run only in a person's
   session: skipped for system accounts and for GDM's greeter and
