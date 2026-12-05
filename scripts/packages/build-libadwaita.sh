@@ -149,6 +149,9 @@ cp "$repo_root/patches/libadwaita/0041-luma-frost-glass-frosted-title-band.patch
 cp "$repo_root/patches/libadwaita/0042-luma-one-glass-material-for-every-window.patch" "$rpmbuild_dir/SOURCES/"
 
 install -m 0644 "$repo_root/patches/libadwaita/0043-luma-preserve-generic-client-layout.patch" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/patches/libadwaita/0044-luma-lumaui-window-frame.patch" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/patches/libadwaita/0045-luma-lumaui-title-row.patch" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/patches/libadwaita/0046-luma-lumaui-window-identity.patch" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/toolkit-native/generic-client.py" "$rpmbuild_dir/SOURCES/"
 
 (

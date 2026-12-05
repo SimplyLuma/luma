@@ -249,3 +249,21 @@ the event: libadwaita windows with the automatic identity showed hover but took
 no clicks, drags or keys. It now returns `GDK_EVENT_PROPAGATE`.
 `tests/tiling-shell/window-memory/launch-input.js` clicks and drags a freshly
 launched libadwaita window.
+
+`0044-luma-lumaui-window-frame.patch`, `0045-luma-lumaui-title-row.patch` and
+`0046-luma-lumaui-window-identity.patch` draw the LumaUI window as first-party
+LumaUI apps draw it (lumaui-toolkit.css "The LumaUI window, v70"; measured spec
+in the shell handoff `gtk-chrome-spec.md`), the same values patches/gtk4 0002,
+0003, 0005 and 0007 give plain GTK 4 windows. 0044: 20px corners, the --sh-win
+stack and rim in Light and Dark, identical when inactive, kept when maximized
+or tiled, none in full screen; it replaces the frame rules of 0032, 0034, 0036
+and 0038. 0045: the 46px title row on the window material (#eceef1 Light,
+#232428 Dark) with no band, start 14px / end 10px, 30px items centred; three
+separate 30px window controls (radius 9, 2px apart, muted ink, red Close on
+hover) in place of 0008's connected island; flat 30px title-row buttons; and
+`headerbar_backdrop_color` now follows `headerbar_bg_color`, because the
+literal light value was used in Dark too and inactive bars (most visibly the
+X11 frames of `mutter-x11-frames`, which loads libadwaita) turned light. 0046:
+identity resolution through desktop entries only (no entry, no identity) and
+the identity metrics (22px tile, 13.5px/600 name, 14px chevron, no plate).
+LumaUI's own `window.luma-app-window` / `.luma-titlebar` rules are untouched.

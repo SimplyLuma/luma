@@ -1,0 +1,236 @@
+From: Project Luma <devnull@projectluma.local>
+Subject: [PATCH] Draw the LumaUI window frame
+
+Give CSD windows the frame LumaUI windows draw (lumaui-toolkit.css, v70
+.win): 20px corners on all four sides, the --sh-win stack below and the
+top rim inside, in Light and Dark. An inactive window keeps the same
+elevation, so the shadow extents never change with focus. Maximized and
+tiled windows sit in the inset work area and keep the frame; only full
+screen has none. Frost takes the kit's frost stack, a renderer that draws
+its own elevation keeps only the rim, and an X11 frame keeps a square
+bottom edge for its client.
+
+This replaces the per-state frame rules of 0032, 0034, 0036 and 0038.
+
+--- a/src/stylesheet/widgets/_window.scss
++++ b/src/stylesheet/widgets/_window.scss
+@@ -1,178 +1,61 @@
+ window {
++  // The LumaUI window frame (lumaui-toolkit.css "The LumaUI window, v70"):
++  // 20px corners, --sh-win below and the --rim inside. An inactive window is
++  // drawn as it is at rest, so the shadow extents never change with focus.
++  // Maximized and tiled windows sit in Luma's inset work area and keep the
++  // frame (GTK allocates the extents); only full screen has none.
+   &.csd {
+-    // Focused and unfocused window elevation is deliberately identical.
+-    // GTK computes invisible native surface extents from these shadows.
+-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.82), 0 2px 5px rgba(25, 27, 31, 0.18), 0 18px 42px -14px rgba(25, 27, 31, 0.42), 0 54px 110px -28px rgba(25, 27, 31, 0.56);
++    margin: 0;
++    border-radius: 20px;
++    --window-radius: 20px;
++    outline: none;
+     transition: none;
+-    &:backdrop {
+-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.82), 0 2px 5px rgba(25, 27, 31, 0.18), 0 18px 42px -14px rgba(25, 27, 31, 0.42), 0 54px 110px -28px rgba(25, 27, 31, 0.56);
+-      transition: none;
+-    }
+-    @media (prefers-color-scheme: dark) {
+-      // Focused and unfocused window elevation is deliberately identical.
+-      // GTK computes invisible native surface extents from these shadows.
+-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.045), 0 3px 8px rgba(9, 11, 14, 0.38), 0 22px 52px -15px rgba(9, 11, 14, 0.72), 0 64px 120px -30px rgba(9, 11, 14, 0.82);
+-      transition: none;
+-      &:backdrop {
+-        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.045), 0 3px 8px rgba(9, 11, 14, 0.38), 0 22px 52px -15px rgba(9, 11, 14, 0.72), 0 64px 120px -30px rgba(9, 11, 14, 0.82);
+-        transition: none;
++
++    &, &:backdrop {
++      box-shadow: 0 0 0 1px rgba(20, 22, 26, 0.16), 0 2px 6px rgba(20, 22, 26, 0.16),
++                0 0 44px rgba(20, 22, 26, 0.24), 0 20px 50px -6px rgba(20, 22, 26, 0.36),
++                0 50px 110px -10px rgba(20, 22, 26, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.9);
++
++      @media (prefers-color-scheme: dark) {
++        box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35),
++                0 0 44px rgba(0, 0, 0, 0.4), 0 12px 28px -6px rgba(0, 0, 0, 0.5),
++                0 40px 90px -18px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+       }
+     }
+-    margin: 0;
+-    border-radius: 15px;
+-    outline: none; // The inset stroke is the only ordinary window edge.
++
++    // Frost takes the kit's frost stack (lumaui-toolkit.css, .luma-treatment-frost).
++    &.luma-treatment-frost,
++    &.luma-treatment-frost:backdrop {
++      box-shadow: 0 0 0 1px rgba(20, 22, 26, 0.16), 0 2px 4px rgba(20, 22, 26, 0.16),
++                0 18px 40px -12px rgba(20, 22, 26, 0.36), 0 40px 90px -24px rgba(20, 22, 26, 0.42),
++                inset 0 1px 0 rgba(255, 255, 255, 0.9);
++    }
++
+     @media (prefers-contrast: more) {
+       outline: 1px solid $window_outline_color_hc;
+       outline-offset: -1px;
+     }
+-    &.luma-treatment-light:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom) {
+-      // Focused and unfocused window elevation is deliberately identical.
+-      // GTK computes invisible native surface extents from these shadows.
+-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.82), 0 2px 5px rgba(25, 27, 31, 0.18), 0 18px 42px -14px rgba(25, 27, 31, 0.42), 0 54px 110px -28px rgba(25, 27, 31, 0.56);
+-      transition: none;
+-      &:backdrop {
+-        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.82), 0 2px 5px rgba(25, 27, 31, 0.18), 0 18px 42px -14px rgba(25, 27, 31, 0.42), 0 54px 110px -28px rgba(25, 27, 31, 0.56);
+-        transition: none;
+-      }
+-    }
+-    &.luma-treatment-dark:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom) {
+-      // Focused and unfocused window elevation is deliberately identical.
+-      // GTK computes invisible native surface extents from these shadows.
+-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.045), 0 3px 8px rgba(9, 11, 14, 0.38), 0 22px 52px -15px rgba(9, 11, 14, 0.72), 0 64px 120px -30px rgba(9, 11, 14, 0.82);
+-      transition: none;
+-      &:backdrop {
+-        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.045), 0 3px 8px rgba(9, 11, 14, 0.38), 0 22px 52px -15px rgba(9, 11, 14, 0.72), 0 64px 120px -30px rgba(9, 11, 14, 0.82);
+-        transition: none;
+-      }
+-    }
+-    &.luma-treatment-frost:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom) {
+-      // Focused and unfocused window elevation is deliberately identical.
+-      // GTK computes invisible native surface extents from these shadows.
+-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.62), 0 2px 5px rgba(25, 27, 31, 0.18), 0 18px 42px -14px rgba(25, 27, 31, 0.42), 0 54px 110px -28px rgba(25, 27, 31, 0.56);
+-      transition: none;
+-      &:backdrop {
+-        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.62), 0 2px 5px rgba(25, 27, 31, 0.18), 0 18px 42px -14px rgba(25, 27, 31, 0.42), 0 54px 110px -28px rgba(25, 27, 31, 0.56);
+-        transition: none;
+-      }
+-    }
+-    &.luma-treatment-glass:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom) {
+-      // Focused and unfocused window elevation is deliberately identical.
+-      // GTK computes invisible native surface extents from these shadows.
+-      box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.48), 0 3px 8px rgba(25, 27, 31, 0.2), 0 22px 52px -15px rgba(25, 27, 31, 0.48), 0 64px 120px -30px rgba(25, 27, 31, 0.62);
+-      transition: none;
+-      &:backdrop {
+-        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.48), 0 3px 8px rgba(25, 27, 31, 0.2), 0 22px 52px -15px rgba(25, 27, 31, 0.48), 0 64px 120px -30px rgba(25, 27, 31, 0.62);
+-        transition: none;
++
++    // A renderer that draws its own elevation keeps only the rim.
++    &.luma-no-frame-shadow,
++    &.luma-no-frame-shadow:backdrop {
++      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9);
++
++      @media (prefers-color-scheme: dark) {
++        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+       }
+     }
+-    // Disabling outer elevation preserves the independent inset stroke.
+-    @media (prefers-color-scheme: light) {
+-      &.luma-no-frame-shadow:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom), &.luma-no-frame-shadow:backdrop:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom) { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.82); }
+-    }
+-    @media (prefers-color-scheme: dark) {
+-      &.luma-no-frame-shadow:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom), &.luma-no-frame-shadow:backdrop:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom) { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.045); }
+-    }
+-    &.luma-treatment-light.luma-no-frame-shadow:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom), &.luma-treatment-light.luma-no-frame-shadow:backdrop:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom) { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.82); }
+-    &.luma-treatment-dark.luma-no-frame-shadow:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom), &.luma-treatment-dark.luma-no-frame-shadow:backdrop:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom) { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.045); }
+-    &.luma-treatment-frost.luma-no-frame-shadow:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom), &.luma-treatment-frost.luma-no-frame-shadow:backdrop:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom) { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.62); }
+-    &.luma-treatment-glass.luma-no-frame-shadow:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom), &.luma-treatment-glass.luma-no-frame-shadow:backdrop:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom) { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.48); }
+-    // Edge-attached windows have no outer elevation in either focus state.
+-    &.maximized,
+-    &.maximized:backdrop,
++
+     &.fullscreen,
+-    &.fullscreen:backdrop,
+-    &.tiled,
+-    &.tiled:backdrop,
+-    &.tiled-top,
+-    &.tiled-top:backdrop,
+-    &.tiled-left,
+-    &.tiled-left:backdrop,
+-    &.tiled-right,
+-    &.tiled-right:backdrop,
+-    &.tiled-bottom,
+-    &.tiled-bottom:backdrop {
++    &.fullscreen:backdrop {
+       border-radius: 0;
+-      box-shadow: none;
+-      transition: none;
+       --window-radius: 0px;
++      box-shadow: none;
+       outline: none;
+     }
+-    &.ssd-frame { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+-  }
+ 
+-  // Keep the native content clip round in Luma's inset maximized work area.
+-  &.csd.maximized:not(.fullscreen) {
+-    --window-radius: 15px;
+-    border-radius: var(--window-radius);
+-    outline: none;
+-  }
+-
+-  // Tiled windows sit in a gapped layout and keep the same corners.
+-  &.csd.tiled:not(.fullscreen),
+-  &.csd.tiled-top:not(.fullscreen),
+-  &.csd.tiled-left:not(.fullscreen),
+-  &.csd.tiled-right:not(.fullscreen),
+-  &.csd.tiled-bottom:not(.fullscreen) {
+-    --window-radius: 15px;
+-    border-radius: var(--window-radius);
+-    outline: none;
+-  }
+-
+-  // A tiled window still meets a gap, not the display edge, so it keeps the
+-  // one-treatment inset stroke that separates it from the wallpaper and from
+-  // its neighbour tile -- only the outer elevation shadow drops, the same way
+-  // it already does for luma-no-frame-shadow. These are the same per-treatment
+-  // alphas that pattern already uses (0.82/0.045/0.62/0.48), so a tiled window
+-  // reads exactly like a floating one with its drop shadow turned off.
+-  &.csd.luma-treatment-light.tiled:not(.fullscreen),
+-  &.csd.luma-treatment-light.tiled-top:not(.fullscreen),
+-  &.csd.luma-treatment-light.tiled-left:not(.fullscreen),
+-  &.csd.luma-treatment-light.tiled-right:not(.fullscreen),
+-  &.csd.luma-treatment-light.tiled-bottom:not(.fullscreen),
+-  &.csd.luma-treatment-light.tiled:backdrop:not(.fullscreen),
+-  &.csd.luma-treatment-light.tiled-top:backdrop:not(.fullscreen),
+-  &.csd.luma-treatment-light.tiled-left:backdrop:not(.fullscreen),
+-  &.csd.luma-treatment-light.tiled-right:backdrop:not(.fullscreen),
+-  &.csd.luma-treatment-light.tiled-bottom:backdrop:not(.fullscreen) {
+-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.82);
+-  }
+-  &.csd.luma-treatment-dark.tiled:not(.fullscreen),
+-  &.csd.luma-treatment-dark.tiled-top:not(.fullscreen),
+-  &.csd.luma-treatment-dark.tiled-left:not(.fullscreen),
+-  &.csd.luma-treatment-dark.tiled-right:not(.fullscreen),
+-  &.csd.luma-treatment-dark.tiled-bottom:not(.fullscreen),
+-  &.csd.luma-treatment-dark.tiled:backdrop:not(.fullscreen),
+-  &.csd.luma-treatment-dark.tiled-top:backdrop:not(.fullscreen),
+-  &.csd.luma-treatment-dark.tiled-left:backdrop:not(.fullscreen),
+-  &.csd.luma-treatment-dark.tiled-right:backdrop:not(.fullscreen),
+-  &.csd.luma-treatment-dark.tiled-bottom:backdrop:not(.fullscreen) {
+-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.045);
+-  }
+-  // Frost and glass need this stroke the most: it is what separates a smoked,
+-  // wallpaper-tinted surface from the wallpaper and from the tile beside it.
+-  &.csd.luma-treatment-frost.tiled:not(.fullscreen),
+-  &.csd.luma-treatment-frost.tiled-top:not(.fullscreen),
+-  &.csd.luma-treatment-frost.tiled-left:not(.fullscreen),
+-  &.csd.luma-treatment-frost.tiled-right:not(.fullscreen),
+-  &.csd.luma-treatment-frost.tiled-bottom:not(.fullscreen),
+-  &.csd.luma-treatment-frost.tiled:backdrop:not(.fullscreen),
+-  &.csd.luma-treatment-frost.tiled-top:backdrop:not(.fullscreen),
+-  &.csd.luma-treatment-frost.tiled-left:backdrop:not(.fullscreen),
+-  &.csd.luma-treatment-frost.tiled-right:backdrop:not(.fullscreen),
+-  &.csd.luma-treatment-frost.tiled-bottom:backdrop:not(.fullscreen) {
+-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.62);
+-  }
+-  &.csd.luma-treatment-glass.tiled:not(.fullscreen),
+-  &.csd.luma-treatment-glass.tiled-top:not(.fullscreen),
+-  &.csd.luma-treatment-glass.tiled-left:not(.fullscreen),
+-  &.csd.luma-treatment-glass.tiled-right:not(.fullscreen),
+-  &.csd.luma-treatment-glass.tiled-bottom:not(.fullscreen),
+-  &.csd.luma-treatment-glass.tiled:backdrop:not(.fullscreen),
+-  &.csd.luma-treatment-glass.tiled-top:backdrop:not(.fullscreen),
+-  &.csd.luma-treatment-glass.tiled-left:backdrop:not(.fullscreen),
+-  &.csd.luma-treatment-glass.tiled-right:backdrop:not(.fullscreen),
+-  &.csd.luma-treatment-glass.tiled-bottom:backdrop:not(.fullscreen) {
+-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.48);
++    // An X11 frame's client draws a square bottom edge.
++    &.ssd-frame { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+   }
+ 
+   &.solid-csd {
