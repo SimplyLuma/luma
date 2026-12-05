@@ -88,10 +88,6 @@ cp /etc/skel/.bash* /root
 systemctl set-default graphical.target
 %end
 
-# Atlas's "Sign me in automatically". Anaconda's Users module has no property
-# for it, so Atlas records the choice in the installer's memory and this
-# script applies it to the installed system's display manager. The username is
-# validated again here; nothing else is read from the file.
 %post --nochroot
 # Built-in Mod data (luma/mods/<major>/<arch>/<data>/<channel>) for a default-on
 # Mod, from the same source as the OS: an offline install gets it from the
@@ -122,6 +118,11 @@ case "$source" in
 esac
 exit 0
 %end
+
+# Atlas's "Sign me in automatically". Anaconda's Users module has no property
+# for it, so Atlas records the choice in the installer's memory and this
+# script applies it to the installed system's display manager. The username is
+# validated again here; nothing else is read from the file.
 %post --nochroot --erroronfail
 intent=/run/luma-atlas/autologin
 conf="$ANA_INSTALL_PATH/etc/gdm/custom.conf"

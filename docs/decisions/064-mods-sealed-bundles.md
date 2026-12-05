@@ -95,6 +95,11 @@ matches the base it runs on:
   older OS deployment (an update from a release with the data in `/usr`, offline, nothing
   downloaded), or by pulling the published ref. It switches `current` only after every file
   matches the signed manifest.
+- `luma-mod-data remove <name>` stops the Mod's system and user units first (a unit keeps
+  running after its files leave `/usr`), then drops the enable link, refreshes the merge,
+  reloads the managers, deletes the Mod's data ref and checkout and lets `ostree admin cleanup`
+  free what nothing else holds; the person's state stays unless `--delete-data`. `enable`
+  reverses it live (merge, reload, data, `luma-mod-sysext-units`).
 
 ## Android on Luma (the first proof)
 

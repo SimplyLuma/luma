@@ -318,20 +318,118 @@ def ensure(name):
     return 0
 
 
+def mod_units(manifest):
+    """The Mod's own system and user units (unit files at the top of the
+    sysext's vendor unit directories; links and drop-ins excluded)."""
+    found = {'system': [], 'user': []}
+    for path in manifest.get('units', []):
+        for scope in ('system', 'user'):
+            prefix = f'/usr/lib/systemd/{scope}/'
+            if path.startswith(prefix) and '/' not in path[len(prefix):]:
+                found[scope].append(path[len(prefix):])
+    return found
+
+
+def user_managers():
+    result = run('loginctl', 'list-users', '--no-legend', check=False)
+    return [line.split()[1] for line in result.stdout.splitlines() if len(line.split()) > 1]
+
+
+def stop_units(manifest):
+    """Removal stops the Mod's services before its layer leaves /usr: a unit
+    whose files vanish under it keeps running otherwise."""
+    units = mod_units(manifest)
+    for user in user_managers():
+        if units['user']:
+            run('systemctl', '--user', f'--machine={user}@.host', 'stop', *units['user'], check=False)
+    if units['system']:
+        run('systemctl', 'stop', *units['system'], check=False)
+    still = [unit for unit in units['system']
+             if run('systemctl', 'is-active', '--quiet', unit, check=False).returncode == 0]
+    if still:
+        raise DataError(f'units still running: {", ".join(still)}')
+
+
+def reload_managers():
+    run('systemctl', 'daemon-reload')
+    for user in user_managers():
+        run('systemctl', '--user', f'--machine={user}@.host', 'daemon-reload', check=False)
+
+
+def remove(name, delete_data=False):
+    """Stop the Mod's units, unmerge its layer, drop its data ref and data
+    checkout. The person's own data (state directories) stays unless asked."""
+    manifest = json.loads((BUILTIN / f'{name}.json').read_text())
+    link = Path(manifest['layers']['sysext']['enable'])
+    stop_units(manifest)
+    if os.path.lexists(link):
+        link.unlink()
+    run('systemd-sysext', 'refresh')
+    reload_managers()
+    # The repository and /var work need /sysroot writable: a private mount
+    # namespace (the merge above had to happen in the host's).
+    command = [sys.executable, os.path.abspath(__file__), 'drop-data', name]
+    run(*command, *(['--delete-data'] if delete_data else []))
+    print(f'luma-mod-data: {name} removed' + (' with its data' if delete_data else ''))
+    return 0
+
+
+def drop_data(name, delete_data=False):
+    manifest = json.loads((BUILTIN / f'{name}.json').read_text())
+    repo = SYSROOT / 'ostree/repo'
+    var_root = stateroot_var()
+    with open(SYSROOT / 'ostree/lock', 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        for data in manifest['data']:
+            ostree(repo, 'refs', '--delete', LOCAL_REF.format(name=name, data=data['name']), check=False)
+            shutil.rmtree(var_root / data['checkout'].removeprefix('/var/'), ignore_errors=True)
+        if delete_data:
+            for directory in manifest.get('state_directories', []):
+                if directory.startswith('/var/'):
+                    shutil.rmtree(var_root / directory.removeprefix('/var/'), ignore_errors=True)
+    run('ostree', 'admin', 'cleanup', check=False)
+    return 0
+
+
+def enable(name):
+    manifest = json.loads((BUILTIN / f'{name}.json').read_text())
+    link = Path(manifest['layers']['sysext']['enable'])
+    if not os.path.lexists(link):
+        link.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(manifest['layers']['sysext']['path'], link)
+    run('systemd-sysext', 'refresh')
+    reload_managers()
+    run(sys.executable, os.path.abspath(__file__), 'ensure', name)
+    run('/usr/libexec/luma-mod-sysext-units', check=False)
+    print(f'luma-mod-data: {name} enabled')
+    return 0
+
+
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     if argv[:1] == ['export']:
         return export_commit(argv[1:])
     parser = argparse.ArgumentParser(prog='luma-mod-data')
-    parser.add_argument('command', choices=('ensure',))
+    parser.add_argument('command', choices=('ensure', 'enable', 'remove', 'drop-data'))
     parser.add_argument('names', nargs='*')
+    parser.add_argument('--delete-data', action='store_true', help='remove: also delete the Mod\'s state directories')
     args = parser.parse_args(argv)
+    if args.command != 'ensure' and not args.names:
+        parser.error(f'{args.command} needs a Mod name')
     names = args.names or sorted(path.stem for path in BUILTIN.glob('*.json'))
-    enter_private_namespace()
+    if args.command in ('ensure', 'drop-data'):
+        enter_private_namespace()
     status = 0
     for name in names:
         try:
-            ensure(name)
+            if args.command == 'drop-data':
+                drop_data(name, delete_data=args.delete_data)
+            elif args.command == 'remove':
+                remove(name, delete_data=args.delete_data)
+            elif args.command == 'enable':
+                enable(name)
+            else:
+                ensure(name)
         except (DataError, OSError, KeyError, StopIteration) as error:
             print(f'luma-mod-data: {name}: {error}', file=sys.stderr)
             status = 1

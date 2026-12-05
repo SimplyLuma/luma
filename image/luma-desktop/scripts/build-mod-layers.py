@@ -88,8 +88,9 @@ def check_closure(spec, names):
         for provide in sorted(set(line.split(' ', 1)[0] for line in rpm('-q', '--provides', name).splitlines())):
             result = subprocess.run(['rpm', '-q', '--whatrequires', provide, '--qf', '%{NAME}\n'],
                                     text=True, capture_output=True)
-            for requirer in result.stdout.split():
-                if requirer not in names and not requirer.startswith('no '):
+            for requirer in result.stdout.splitlines():
+                requirer = requirer.strip()
+                if requirer and not requirer.startswith('no package ') and requirer not in names:
                     problems.append(f'{requirer} requires {provide} from {name}')
     if problems:
         fail(f'{spec["name"]}: base packages depend on the Mod: ' + '; '.join(sorted(set(problems))))
