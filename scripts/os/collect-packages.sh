@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Fill the verified Luma package pool with the RPMs pinned in
-# config/desktop/packages.txt.
+# config/desktop/packages.txt, the exact Fedora pins, and the repository-only
+# pins (config/desktop/repository-packages.txt: available, never installed).
 #
 # The pool ($LUMA_OS_ROOT/rpms/pool) holds exactly one file per pinned NEVRA,
 # recorded in pool.manifest as "NEVRA sha256 header-sha256". A pin is admitted
@@ -67,6 +68,7 @@ fi
 
 mapfile -t pins < <(luma_os_desktop_packages)
 mapfile -t -O "${#pins[@]}" pins < <(luma_os_desktop_packages "$luma_os_repo_root" fedora | grep -E '\.(x86_64|aarch64|noarch)$' || true)
+mapfile -t -O "${#pins[@]}" pins < <(luma_os_desktop_packages "$luma_os_repo_root" repository)
 
 missing=0
 for nevra in "${pins[@]}"; do

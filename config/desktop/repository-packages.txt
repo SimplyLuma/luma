@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# Repository-only pins: exact Luma-built packages that are available, not installed.
+#
+# Each line is an exact NEVRA, resolved per architecture like
+# config/desktop/packages.txt (scripts/os/lib/desktop_target.py repository).
+# scripts/os/collect-packages.sh admits them into the verified pool and
+# scripts/os/build-image.sh puts them in the image build's rpm-md repository
+# (recorded in repository-packages.manifest, not luma-packages.manifest), so a
+# transaction resolved against that build's rpmdb, such as a desktop Mod
+# (KDE Plasma), finds them at Luma's release instead of swapping a Luma
+# package for Fedora's. The image never installs them:
+# image/luma-desktop/scripts/install-packages.sh does not request them and
+# fails the build if a dependency pulls one in. A name here may not also be an
+# image pin, a Fedora addition or a role. Releases assigned at merge rewrite
+# these lines like packages.txt (scripts/os/lib/package_releases.py PIN_FILES).
+#
+# ibus-panel: Luma's ibus keeps Fedora's
+#   Requires: (ibus-panel = <its own EVR> if (plasma-workspace or sway or phosh ...))
+# GNOME Shell draws the IBus UI itself, so the image does not carry the panel
+# (or libdbusmenu-gtk3). The ibus-panel of the pinned IBus build was not kept,
+# and a release is never rebuilt (scripts/os/verify-drop.sh rule 7), so it is
+# listed by the change that next releases IBus, at the ibus pin's release; the
+# release commit moves it with the six image packages (patches/ibus/README.md).

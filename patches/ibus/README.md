@@ -34,3 +34,23 @@ upgrade of Fedora's IBus in a clean Fedora 44 container with the engines
 (anthy, chewing, hangul, libpinyin, m17n, typing-booster) and removes none.
 4.luma.1 shipped without python3-ibus and failed that; 4.luma.2 replaces it.
 
+`ibus-panel` (`/usr/libexec/ibus-ui-gtk3`, the panel for desktops other than
+GNOME) ships with the set but is not installed. Fedora's spec keeps
+`Requires: (ibus-panel = <same release> if (plasma-workspace or sway or phosh
+...))` on `ibus`, so without Luma's own ibus-panel a desktop Mod resolved
+against the image (KDE Plasma) can only satisfy it by swapping Luma's IBus
+for Fedora's. It is a repository-only pin
+(`config/desktop/repository-packages.txt`): in the verified pool and the image
+build's package repository, never installed into the image (GNOME Shell draws
+the IBus UI, and the panel would add libdbusmenu-gtk3 to every image;
+`install-packages.sh` fails the build if anything pulls it in).
+`build-ibus.sh` fails unless ibus-panel is built, and `check-ibus-upgrade.sh`
+needs it in RPMDIR: it proves the image set leaves it out and that installing
+sway with Luma's ibus-panel keeps Luma's IBus.
+
+The 4.luma.2 drop kept only the six image packages, so its ibus-panel does not
+exist and a release is never rebuilt. The change that next releases IBus
+(4.luma.3, x86_64 and aarch64) drops seven packages, the six plus
+`ibus-panel`, and adds `ibus-panel-<the ibus pin's version-release>.x86_64`
+to `repository-packages.txt`; the release commit moves it with the six pins.
+

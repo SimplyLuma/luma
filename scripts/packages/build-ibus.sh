@@ -85,7 +85,10 @@ done
     grep -Fq "all 11 lookups passed" rpmbuild.log || fail "the Luma picker test did not pass in %check"
     # Every subpackage a Luma image or machine has installed: ibus requires
     # python3-ibus and ibus-libs of the same release, so the set ships whole.
-    for name in ibus ibus-libs ibus-gtk3 ibus-gtk4 python3-ibus; do
+    # ibus-panel is not installed by the image but ships with the set as a
+    # repository-only pin (config/desktop/repository-packages.txt): ibus
+    # requires it at its own release under Plasma, sway, phosh and others.
+    for name in ibus ibus-libs ibus-gtk3 ibus-gtk4 python3-ibus ibus-panel; do
       rpm="RPMS/$architecture/$name-1.5.34-${release}.${architecture}.rpm"
       test -f "$rpm" || fail "not built: $rpm"
     done
@@ -97,6 +100,9 @@ done
         cpio -idm --quiet ./usr/libexec/ibus-extension-gtk3 ./usr/share/ibus/dicts/unicode-names.dict
       test -x ./usr/libexec/ibus-extension-gtk3 || fail "ibus-extension-gtk3 not packaged"
       test -s ./usr/share/ibus/dicts/unicode-names.dict || fail "unicode-names.dict not packaged"
+      rpm2cpio "$OLDPWD/RPMS/$architecture/ibus-panel-1.5.34-${release}.${architecture}.rpm" |
+        cpio -idm --quiet ./usr/libexec/ibus-ui-gtk3
+      test -x ./usr/libexec/ibus-ui-gtk3 || fail "ibus-ui-gtk3 not packaged in ibus-panel"
     )
     rm -rf "$verify_dir"
     printf "Packaged IBus picker letter names: PASS\n"
@@ -107,7 +113,7 @@ mkdir -p "$output_dir/RPMS" "$output_dir/SRPMS"
 find "$rpmbuild_dir/RPMS" -type f -name '*.rpm' -exec install -m 0644 {} "$output_dir/RPMS/" \;
 find "$rpmbuild_dir/SRPMS" -type f -name '*.rpm' -exec install -m 0644 {} "$output_dir/SRPMS/" \;
 rpm_count=$(find "$output_dir/RPMS" -type f -name '*.rpm' | wc -l)
-[ "$rpm_count" -ge 5 ] || {
+[ "$rpm_count" -ge 7 ] || {
   printf 'error: expected the IBus RPMs in %s, found %s\n' "$output_dir/RPMS" "$rpm_count" >&2
   exit 1
 }
