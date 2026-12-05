@@ -61,6 +61,10 @@ for source in \
   install -m 0644 "$repo_root/src/luma-shell-state/$source" \
     "$rpmbuild_dir/SOURCES/$source"
 done
+for glyph in minus maximize-2 x chevron-down; do
+  install -m 0644 "$repo_root/src/luma-shell-state/gtk3-assets/lumaui-$glyph-symbolic.svg" \
+    "$rpmbuild_dir/SOURCES/lumaui-$glyph-symbolic.svg"
+done
 chmod 0755 \
   "$rpmbuild_dir/SOURCES/luma-shell-state-service" \
   "$rpmbuild_dir/SOURCES/luma-shell-statectl" \
@@ -100,6 +104,11 @@ install -m 0644 "$repo_root/packaging/rpm/luma-shell-state.spec" \
     test -f usr/share/themes/Luma-dark/gtk-3.0/gtk.css
     test -f usr/share/themes/Luma/gtk-3.0/gtk-dark.css
     test -f usr/share/themes/Luma-dark/gtk-3.0/gtk-dark.css
+    for theme in Luma Luma-dark Luma-translucent; do
+      for glyph in minus maximize-2 x chevron-down; do
+        grep -Fq 'class="stroke"' "usr/share/themes/$theme/gtk-3.0/assets/lumaui-$glyph-symbolic.svg"
+      done
+    done
     # Frost and Glass for toolkits that cannot take part in a treatment.
     test -f usr/share/themes/Luma-translucent/gtk-3.0/gtk.css
     test -f usr/share/themes/Luma-translucent/gtk-3.0/luma-base.css

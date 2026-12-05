@@ -1,25 +1,36 @@
-From 4de1791bf18df1e6ba48c3382abe324a6cf4e4a8 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Project Luma <devnull@projectluma.local>
-Date: Mon, 31 Aug 2026 23:20:00 -0500
-Subject: [PATCH] headerbar: provide native generic Luma application identity
+Date: Sat, 5 Dec 2026 01:57:57 -0600
+Subject: [PATCH] headerbar: native generic Luma application identity
 
-Bring application-owned GtkWindow title bars into the same compatibility contract
-as GTK 4 and libadwaita. The identity uses application metadata and the existing
-GMenuModel/GActions, never duplicated action state. One header bar owns it per
-window; explicit AppKit identities and the escape CSS class remain authoritative.
+Bring application-owned GtkWindow title bars into the same contract as GTK 4
+and libadwaita. The identity is the application's desktop entry: the entry
+named after the application ID, then an entry whose StartupWMClass, desktop ID
+or Exec names the application ID or the program (an interpreter is never the
+program). It shows the entry's icon on a 22px tile, its name and a chevron
+opening the application's menu (GMenuModel/GActions, never duplicated action
+state), ahead of the application's own title-row widgets. An application with
+no desktop entry has no identity: the title row never shows a program name, an
+application ID or the window title in its place. A title that only repeats the
+identity is not shown a second time. One header bar owns it per window;
+explicit AppKit identities and the escape class remain authoritative.
 ---
- gtk/gtkheaderbar.c | 247 ++++++++++++++++++++++++++++++++++++++++++++++
- 1 file changed, 247 insertions(+)
+ gtk/gtkheaderbar.c | 461 ++++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 460 insertions(+), 1 deletion(-)
 
+diff --git a/gtk/gtkheaderbar.c b/gtk/gtkheaderbar.c
+index 0ef94e3..95a6b3f 100644
 --- a/gtk/gtkheaderbar.c
 +++ b/gtk/gtkheaderbar.c
-@@ -21,7 +21,13 @@
+@@ -21,7 +21,15 @@
  
  #include "gtkheaderbar.h"
  #include "gtkheaderbarprivate.h"
 +#include "gtkapplication.h"
 +#include "gtkapplicationwindow.h"
 +#include "gtkbox.h"
++#include "gtkframe.h"
++#include "gtkicontheme.h"
 +#include "gtkimage.h"
  #include "gtkintl.h"
 +#include "gtklabel.h"
@@ -27,44 +38,92 @@ window; explicit AppKit identities and the escape CSS class remain authoritative
  #include "gtkprivate.h"
  #include "gtktypebuiltins.h"
  #include "gtkwidgetprivate.h"
-@@ -87,6 +93,9 @@ struct _GtkHeaderBarPrivate
+@@ -34,6 +42,10 @@
+ 
+ #include <string.h>
+ 
++#ifdef G_OS_UNIX
++#include <gio/gdesktopappinfo.h>
++#endif
++
+ /**
+  * SECTION:gtkheaderbar
+  * @Short_description: A box with a centered child
+@@ -87,6 +99,10 @@ struct _GtkHeaderBarPrivate
  
    GtkWidget *titlebar_icon;
  
 +  GtkWidget *luma_identity;
 +  GtkWidget *luma_identity_toplevel;
++  gchar *luma_identity_name;
 +
    GtkCssGadget *gadget;
  };
  
-@@ -117,8 +126,12 @@ enum {
- };
+@@ -118,7 +134,12 @@ enum {
  
  static GParamSpec *header_bar_props[LAST_PROP] = { NULL, };
-+
+ 
 +static const gchar luma_identity_owner_key[] = "gtk3-header-bar-luma-identity-owner";
 +static void add_automatic_luma_identity (GtkHeaderBar *bar);
- 
++
  static void gtk_header_bar_buildable_init (GtkBuildableIface *iface);
 +static void remove_automatic_luma_identity (GtkHeaderBar *bar);
++static void luma_update_title_repeat (GtkHeaderBar *bar);
  
  G_DEFINE_TYPE_WITH_CODE (GtkHeaderBar, gtk_header_bar, GTK_TYPE_CONTAINER,
                           G_ADD_PRIVATE (GtkHeaderBar)
-@@ -1481,6 +1494,8 @@ gtk_header_bar_destroy (GtkWidget *widget)
- gtk_header_bar_destroy (GtkWidget *widget)
+@@ -1299,6 +1320,8 @@ gtk_header_bar_set_title (GtkHeaderBar *bar,
+       gtk_widget_queue_resize (GTK_WIDGET (bar));
+     }
+ 
++  luma_update_title_repeat (bar);
++
+   g_object_notify_by_pspec (G_OBJECT (bar), header_bar_props[PROP_TITLE]);
+ }
+ 
+@@ -1360,6 +1383,8 @@ gtk_header_bar_set_subtitle (GtkHeaderBar *bar,
+ 
+   gtk_widget_set_visible (priv->subtitle_sizing_label, priv->has_subtitle || (priv->subtitle && priv->subtitle[0]));
+ 
++  luma_update_title_repeat (bar);
++
+   g_object_notify_by_pspec (G_OBJECT (bar), header_bar_props[PROP_SUBTITLE]);
+ }
+ 
+@@ -1447,7 +1472,10 @@ gtk_header_bar_set_custom_title (GtkHeaderBar *bar,
+   else
+     {
+       if (priv->label_box == NULL)
+-        construct_label_box (bar);
++        {
++          construct_label_box (bar);
++          luma_update_title_repeat (bar);
++        }
+     }
+ 
+   gtk_widget_queue_resize (GTK_WIDGET (bar));
+@@ -1482,6 +1510,8 @@ gtk_header_bar_destroy (GtkWidget *widget)
  {
    GtkHeaderBarPrivate *priv = gtk_header_bar_get_instance_private (GTK_HEADER_BAR (widget));
-+
-+  remove_automatic_luma_identity (GTK_HEADER_BAR (widget));
  
++  remove_automatic_luma_identity (GTK_HEADER_BAR (widget));
++
    if (priv->label_sizing_box)
      {
-@@ -1945,15 +1960,239 @@ window_state_changed (GtkWidget           *window,
-     _gtk_header_bar_update_window_buttons (bar);
+       gtk_widget_destroy (priv->label_sizing_box);
+@@ -1523,6 +1553,7 @@ gtk_header_bar_finalize (GObject *object)
+   GtkHeaderBarPrivate *priv = gtk_header_bar_get_instance_private (GTK_HEADER_BAR (object));
  
+   g_free (priv->title);
++  g_free (priv->luma_identity_name);
+   g_free (priv->subtitle);
+   g_free (priv->decoration_layout);
+ 
+@@ -1947,6 +1978,431 @@ window_state_changed (GtkWidget           *window,
    return FALSE;
-+}
-+
+ }
+ 
 +static gboolean
 +has_explicit_luma_identity (GtkHeaderBar *bar)
 +{
@@ -127,31 +186,193 @@ window; explicit AppKit identities and the escape CSS class remain authoritative
 +  return G_MENU_MODEL (menu);
 +}
 +
++/* The desktop entry is the user-visible identity authority: it carries the
++ * localized application name and the registered icon.  An application with no
++ * desktop entry has no identity: the title row never shows a program name, an
++ * application ID or the window title in the identity's place. */
++#ifdef G_OS_UNIX
++static gboolean
++luma_is_interpreter (const gchar *name)
++{
++  static const gchar * const interpreters[] = {
++    "python", "perl", "ruby", "node", "gjs", "lua", "sh", "bash", "java", "mono", "wine", NULL
++  };
++  guint i;
++
++  for (i = 0; interpreters[i]; i++)
++    if (g_ascii_strcasecmp (name, interpreters[i]) == 0 ||
++        (g_str_has_prefix (name, interpreters[i]) && g_ascii_isdigit (name[strlen (interpreters[i])])))
++      return TRUE;
++
++  return FALSE;
++}
++
++static gboolean
++luma_desktop_info_names (GAppInfo    *app_info,
++                         const gchar *name)
++{
++  const gchar *value;
++  gchar *base;
++  gboolean match;
++
++  value = g_desktop_app_info_get_startup_wm_class (G_DESKTOP_APP_INFO (app_info));
++  if (value && g_ascii_strcasecmp (value, name) == 0)
++    return TRUE;
++
++  value = g_app_info_get_id (app_info);
++  if (value && g_str_has_suffix (value, ".desktop") &&
++      strlen (value) == strlen (name) + strlen (".desktop") &&
++      g_ascii_strncasecmp (value, name, strlen (name)) == 0)
++    return TRUE;
++
++  value = g_app_info_get_executable (app_info);
++  if (!value)
++    return FALSE;
++  base = g_path_get_basename (value);
++  match = g_strcmp0 (base, name) == 0;
++  g_free (base);
++
++  return match;
++}
++#endif
++
++static GAppInfo *
++luma_lookup_desktop_info (GtkApplication *application)
++{
++#ifdef G_OS_UNIX
++  const gchar *application_id = g_application_get_application_id (G_APPLICATION (application));
++  const gchar *names[3] = { NULL, NULL, NULL };
++  GDesktopAppInfo *info = NULL;
++  GList *all, *l;
++  guint i, n = 0;
++
++  /* The entry named after the application ID, as the shell resolves it. */
++  if (application_id && *application_id)
++    {
++      gchar *desktop_id = g_strconcat (application_id, ".desktop", NULL);
++
++      info = g_desktop_app_info_new (desktop_id);
++      g_free (desktop_id);
++      if (info)
++        return G_APP_INFO (info);
++      names[n++] = application_id;
++    }
++
++  /* Then an entry that names the window's class or the program itself
++   * (StartupWMClass, the entry's own ID, or the program its Exec runs).
++   * An interpreter is never the program. */
++  if (g_get_prgname () && *g_get_prgname () && !luma_is_interpreter (g_get_prgname ()))
++    names[n++] = g_get_prgname ();
++  if (n == 0)
++    return NULL;
++
++  all = g_app_info_get_all ();
++  for (i = 0; i < n && !info; i++)
++    for (l = all; l && !info; l = l->next)
++      if (G_IS_DESKTOP_APP_INFO (l->data) && luma_desktop_info_names (l->data, names[i]))
++        info = g_object_ref (l->data);
++  g_list_free_full (all, g_object_unref);
++
++  return info ? G_APP_INFO (info) : NULL;
++#else
++  (void) application;
++  return NULL;
++#endif
++}
++
++static gboolean
++luma_theme_has_icon (GtkWindow   *window,
++                     const gchar *icon_name)
++{
++  if (!icon_name || !*icon_name)
++    return FALSE;
++
++  return gtk_icon_theme_has_icon (gtk_icon_theme_get_for_screen (gtk_widget_get_screen (GTK_WIDGET (window))),
++                                  icon_name);
++}
++
++static GtkWidget *
++luma_create_application_icon (GtkApplication *application,
++                              GtkWindow      *window,
++                              GAppInfo       *info)
++{
++  const gchar *application_id = g_application_get_application_id (G_APPLICATION (application));
++  const gchar *icon_name;
++  GtkWidget *icon = NULL;
++
++  icon_name = gtk_window_get_icon_name (window);
++  if (luma_theme_has_icon (window, icon_name))
++    icon = gtk_image_new_from_icon_name (icon_name, GTK_ICON_SIZE_BUTTON);
++
++  if (!icon)
++    {
++      icon_name = gtk_window_get_default_icon_name ();
++      if (luma_theme_has_icon (window, icon_name))
++        icon = gtk_image_new_from_icon_name (icon_name, GTK_ICON_SIZE_BUTTON);
++    }
++
++  if (!icon && info)
++    {
++      GIcon *gicon = g_app_info_get_icon (info);
++
++      if (G_IS_THEMED_ICON (gicon))
++        {
++          const gchar * const *names = g_themed_icon_get_names (G_THEMED_ICON (gicon));
++          guint i;
++
++          for (i = 0; names && names[i] && !icon; i++)
++            if (luma_theme_has_icon (window, names[i]))
++              icon = gtk_image_new_from_icon_name (names[i], GTK_ICON_SIZE_BUTTON);
++        }
++      else if (gicon)
++        {
++          icon = gtk_image_new_from_gicon (gicon, GTK_ICON_SIZE_BUTTON);
++        }
++    }
++
++  if (!icon && luma_theme_has_icon (window, application_id))
++    icon = gtk_image_new_from_icon_name (application_id, GTK_ICON_SIZE_BUTTON);
++
++  if (!icon)
++    icon = gtk_image_new_from_icon_name ("application-x-executable", GTK_ICON_SIZE_BUTTON);
++
++  gtk_image_set_pixel_size (GTK_IMAGE (icon), 22);
++
++  return icon;
++}
++
++/* The identity: a 22px icon tile, the application's name and a chevron, 9px
++ * apart.  Returns NULL when the application has no desktop entry. */
 +static GtkWidget *
 +create_luma_identity (GtkApplication *application,
-+                      GtkWindow      *window)
++                      GtkWindow      *window,
++                      gchar         **name_out)
 +{
 +  GMenuModel *fallback_menu = NULL;
 +  GMenuModel *menu_model;
-+  const gchar *application_id;
++  GAppInfo *info;
 +  const gchar *application_name;
 +  GtkWidget *box;
-+  GtkWidget *icon;
++  GtkWidget *tile;
 +  GtkWidget *label;
 +  GtkWidget *chevron;
 +  GtkWidget *button;
 +  GtkStyleContext *context;
 +  AtkObject *accessible;
 +
-+  application_name = g_get_application_name ();
-+  if (!application_name || !*application_name)
-+    application_name = gtk_window_get_title (window);
-+  if (!application_name || !*application_name)
-+    application_name = g_get_prgname ();
-+  if (!application_name || !*application_name)
-+    application_name = _("Application");
++  *name_out = NULL;
 +
-+  application_id = g_application_get_application_id (G_APPLICATION (application));
++  info = luma_lookup_desktop_info (application);
++  if (!info)
++    return NULL;
++
++  application_name = g_app_info_get_display_name (info);
++  if (!application_name || !*application_name)
++    {
++      g_object_unref (info);
++      return NULL;
++    }
++
 +  menu_model = gtk_application_get_menubar (application);
 +  if (!menu_model)
 +    {
@@ -159,18 +380,19 @@ window; explicit AppKit identities and the escape CSS class remain authoritative
 +      menu_model = fallback_menu;
 +    }
 +
-+  box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 8);
++  box = gtk_box_new (GTK_ORIENTATION_HORIZONTAL, 9);
 +  context = gtk_widget_get_style_context (box);
 +  gtk_style_context_add_class (context, "luma-identity-content");
 +
-+  icon = gtk_image_new_from_icon_name (application_id && *application_id
-+                                       ? application_id
-+                                       : "application-x-executable-symbolic",
-+                                       GTK_ICON_SIZE_BUTTON);
-+  gtk_image_set_pixel_size (GTK_IMAGE (icon), 20);
-+  context = gtk_widget_get_style_context (icon);
++  /* The tile clips the application's icon to its own rounded corners. */
++  tile = gtk_frame_new (NULL);
++  gtk_frame_set_shadow_type (GTK_FRAME (tile), GTK_SHADOW_NONE);
++  gtk_widget_set_valign (tile, GTK_ALIGN_CENTER);
++  context = gtk_widget_get_style_context (tile);
 +  gtk_style_context_add_class (context, "luma-identity-icon");
-+  gtk_box_pack_start (GTK_BOX (box), icon, FALSE, FALSE, 0);
++  gtk_style_context_add_class (context, "luma-clip-children");
++  gtk_container_add (GTK_CONTAINER (tile), luma_create_application_icon (application, window, info));
++  gtk_box_pack_start (GTK_BOX (box), tile, FALSE, FALSE, 0);
 +
 +  label = gtk_label_new (application_name);
 +  gtk_label_set_ellipsize (GTK_LABEL (label), PANGO_ELLIPSIZE_END);
@@ -179,34 +401,40 @@ window; explicit AppKit identities and the escape CSS class remain authoritative
 +  gtk_style_context_add_class (context, "luma-identity-label");
 +  gtk_box_pack_start (GTK_BOX (box), label, FALSE, FALSE, 0);
 +
++  *name_out = g_strdup (application_name);
++  g_object_unref (info);
++
 +  if (!menu_model)
 +    {
 +      context = gtk_widget_get_style_context (box);
 +      gtk_style_context_add_class (context, "luma-identity-button");
 +      gtk_style_context_add_class (context, "luma-automatic-identity");
 +      gtk_style_context_add_class (context, "luma-identity-display");
-+      gtk_widget_set_tooltip_text (box, application_name);
++      gtk_widget_set_valign (box, GTK_ALIGN_CENTER);
 +      accessible = gtk_widget_get_accessible (box);
 +      if (accessible)
-+        atk_object_set_name (accessible, application_name);
++        atk_object_set_name (accessible, *name_out);
 +      gtk_widget_show_all (box);
 +      return box;
 +    }
 +
-+  chevron = gtk_image_new_from_icon_name ("pan-down-symbolic", GTK_ICON_SIZE_MENU);
-+  gtk_image_set_pixel_size (GTK_IMAGE (chevron), 10);
++  /* The chevron's glyph is the theme's (GTK 3 cannot draw the icon theme's
++   * stroked symbolics), so the image only holds its place. */
++  chevron = gtk_image_new ();
++  gtk_widget_set_valign (chevron, GTK_ALIGN_CENTER);
 +  context = gtk_widget_get_style_context (chevron);
 +  gtk_style_context_add_class (context, "luma-identity-chevron");
 +  gtk_box_pack_start (GTK_BOX (box), chevron, FALSE, FALSE, 0);
 +
 +  button = gtk_menu_button_new ();
++  gtk_widget_set_valign (button, GTK_ALIGN_CENTER);
 +  context = gtk_widget_get_style_context (button);
 +  gtk_style_context_add_class (context, "luma-identity-button");
 +  gtk_style_context_add_class (context, "luma-automatic-identity");
-+  gtk_widget_set_tooltip_text (button, application_name);
++  gtk_widget_set_tooltip_text (button, *name_out);
 +  accessible = gtk_widget_get_accessible (button);
 +  if (accessible)
-+    atk_object_set_name (accessible, application_name);
++    atk_object_set_name (accessible, *name_out);
 +  gtk_container_add (GTK_CONTAINER (button), box);
 +  gtk_menu_button_set_use_popover (GTK_MENU_BUTTON (button), TRUE);
 +  gtk_menu_button_set_menu_model (GTK_MENU_BUTTON (button), menu_model);
@@ -255,13 +483,45 @@ window; explicit AppKit identities and the escape CSS class remain authoritative
 +  if (!application)
 +    return;
 +
-+  priv->luma_identity = create_luma_identity (application, GTK_WINDOW (toplevel));
++  g_clear_pointer (&priv->luma_identity_name, g_free);
++  priv->luma_identity = create_luma_identity (application, GTK_WINDOW (toplevel),
++                                              &priv->luma_identity_name);
++  if (!priv->luma_identity)
++    return;
++
 +  priv->luma_identity_toplevel = toplevel;
 +  gtk_header_bar_pack_start (bar, priv->luma_identity);
++  /* The identity leads the title row, before the application's own widgets. */
++  gtk_container_child_set (GTK_CONTAINER (bar), priv->luma_identity, "position", 0, NULL);
 +  g_object_set_data (G_OBJECT (toplevel), luma_identity_owner_key, bar);
- }
- 
- static void
++  luma_update_title_repeat (bar);
++}
++
++/* Luma: the identity already names the application.  A title that only repeats
++ * that name, with no subtitle, is not shown a second time; a different title
++ * (a document, a device, a folder) stays.  The label box is toolkit-internal,
++ * so its visibility is the toolkit's to decide. */
++static void
++luma_update_title_repeat (GtkHeaderBar *bar)
++{
++  GtkHeaderBarPrivate *priv = gtk_header_bar_get_instance_private (bar);
++  gboolean repeats;
++
++  if (priv->label_box == NULL)
++    return;
++
++  repeats = priv->luma_identity && priv->luma_identity_name &&
++            priv->title && g_str_equal (priv->title, priv->luma_identity_name) &&
++            !(priv->subtitle && *priv->subtitle);
++
++  if (gtk_widget_get_visible (priv->label_box) == repeats)
++    {
++      gtk_widget_set_visible (priv->label_box, !repeats);
++      gtk_widget_queue_resize (GTK_WIDGET (bar));
++    }
++}
++
++static void
 +remove_automatic_luma_identity (GtkHeaderBar *bar)
 +{
 +  GtkHeaderBarPrivate *priv = gtk_header_bar_get_instance_private (bar);
@@ -284,13 +544,15 @@ window; explicit AppKit identities and the escape CSS class remain authoritative
 +  identity = priv->luma_identity;
 +  priv->luma_identity = NULL;
 +  priv->luma_identity_toplevel = NULL;
++  g_clear_pointer (&priv->luma_identity_name, g_free);
 +  gtk_container_remove (GTK_CONTAINER (bar), identity);
++  luma_update_title_repeat (bar);
 +}
 +
-+static void
+ static void
  gtk_header_bar_hierarchy_changed (GtkWidget *widget,
                                    GtkWidget *previous_toplevel)
- {
+@@ -1954,6 +2410,8 @@ gtk_header_bar_hierarchy_changed (GtkWidget *widget,
    GtkWidget *toplevel;
    GtkHeaderBar *bar = GTK_HEADER_BAR (widget);
  
@@ -299,7 +561,7 @@ window; explicit AppKit identities and the escape CSS class remain authoritative
    toplevel = gtk_widget_get_toplevel (widget);
  
    if (previous_toplevel)
-@@ -1965,6 +2204,7 @@ gtk_header_bar_hierarchy_changed (GtkWidget *widget,
+@@ -1965,6 +2423,7 @@ gtk_header_bar_hierarchy_changed (GtkWidget *widget,
                              G_CALLBACK (window_state_changed), widget);
  
    _gtk_header_bar_update_window_buttons (bar);
@@ -307,5 +569,3 @@ window; explicit AppKit identities and the escape CSS class remain authoritative
  }
  
  static void
--- 
-2.54.0

@@ -1,0 +1,8 @@
+<!-- Lucide maximize-2 (ISC), 14px, stroke 1.6: the Prairie lumaui-maximize-2-symbolic geometry
+     with GTK 3's symbolic stroke class, for the Luma GTK 3 theme. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#2e3436" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+  <path class="stroke" d="M15 3h6v6" />
+  <path class="stroke" d="m21 3-7 7" />
+  <path class="stroke" d="m3 21 7-7" />
+  <path class="stroke" d="M9 21H3v-6" />
+</svg>

@@ -1,0 +1,143 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <devnull@projectluma.local>
+Date: Sat, 5 Dec 2026 01:58:08 -0600
+Subject: [PATCH] window: the frame's corners and shadow when maximized
+
+A maximized client-side window keeps the outer shadow its theme gives
+.maximized decoration, inside the compositor's work area: only the
+box-shadow extents count (no resize margin, border or padding), the
+decoration is drawn and the corners leave the opaque region. A theme that
+drops the shadow when maximized keeps the edge-to-edge window, as before.
+
+Children (the title bar, content reaching the window edge) are clipped to the
+decoration's rounded box, so all four corners keep the theme's radius.
+---
+ gtk/gtkwindow.c | 63 +++++++++++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 58 insertions(+), 5 deletions(-)
+
+diff --git a/gtk/gtkwindow.c b/gtk/gtkwindow.c
+index 7572bf1..9153a22 100644
+--- a/gtk/gtkwindow.c
++++ b/gtk/gtkwindow.c
+@@ -33,6 +33,7 @@
+ 
+ #include "gtkprivate.h"
+ #include "gtkwindowprivate.h"
++#include "gtkroundedboxprivate.h"
+ #include "gtkaccelgroupprivate.h"
+ #include "gtkbindings.h"
+ #include "gtkcsscornervalueprivate.h"
+@@ -6857,8 +6858,7 @@ get_shadow_width (GtkWindow *window,
+         gtk_window_supports_client_shadow (window)))
+     return;
+ 
+-  if (priv->maximized ||
+-      priv->fullscreen)
++  if (priv->fullscreen)
+     return;
+ 
+   if (!_gtk_widget_is_toplevel (GTK_WIDGET (window)))
+@@ -6866,6 +6866,19 @@ get_shadow_width (GtkWindow *window,
+ 
+   context = _gtk_widget_get_style_context (GTK_WIDGET (window));
+ 
++  /* Luma: a maximized window keeps the outer shadow its theme gives
++   * .maximized decoration, inside the compositor's work area.  Only the
++   * shadow counts: no resize margin, border or padding.  A theme that drops
++   * the shadow when maximized keeps the edge-to-edge window. */
++  if (priv->maximized)
++    {
++      gtk_style_context_save_to_node (context, priv->decoration_node);
++      shadows = _gtk_style_context_peek_property (context, GTK_CSS_PROPERTY_BOX_SHADOW);
++      _gtk_css_shadows_value_get_extents (shadows, shadow_width);
++      gtk_style_context_restore (context);
++      return;
++    }
++
+   gtk_style_context_save_to_node (context, priv->decoration_node);
+   s = gtk_style_context_get_state (context);
+ 
+@@ -6891,6 +6904,20 @@ get_shadow_width (GtkWindow *window,
+   gtk_style_context_restore (context);
+ }
+ 
++/* Luma: whether a maximized window draws its frame (corners and shadow). */
++static gboolean
++luma_maximized_frame (GtkWindow *window)
++{
++  GtkBorder shadow;
++
++  if (!window->priv->maximized)
++    return FALSE;
++
++  get_shadow_width (window, &shadow);
++
++  return shadow.left || shadow.top || shadow.right || shadow.bottom;
++}
++
+ static void
+ update_corner_windows (GtkWindow *window,
+                        GtkBorder  border,
+@@ -7248,7 +7275,7 @@ shape:
+    * outside the border windows go through
+    */
+ 
+-  if (priv->type != GTK_WINDOW_POPUP)
++  if (priv->type != GTK_WINDOW_POPUP && !priv->maximized)
+     subtract_borders (&window_border, &border);
+ 
+   rect.x = window_border.left;
+@@ -7296,7 +7323,7 @@ subtract_decoration_corners_from_region (cairo_region_t        *region,
+   if (!priv->client_decorated ||
+       !priv->decorated ||
+       priv->fullscreen ||
+-      priv->maximized)
++      (priv->maximized && !luma_maximized_frame (window)))
+     return;
+ 
+   gtk_style_context_save_to_node (context, window->priv->decoration_node);
+@@ -10456,7 +10483,7 @@ gtk_window_draw (GtkWidget *widget,
+       if (priv->client_decorated &&
+           priv->decorated &&
+           !priv->fullscreen &&
+-          !priv->maximized)
++          (!priv->maximized || luma_maximized_frame (GTK_WINDOW (widget))))
+         {
+           gtk_style_context_save_to_node (context, priv->decoration_node);
+ 
+@@ -10523,9 +10550,35 @@ gtk_window_draw (GtkWidget *widget,
+         }
+     }
+ 
++  /* Luma: the frame's corners belong to the frame.  Children (the title bar,
++   * content that reaches the window edge) are clipped to the decoration's
++   * rounded box, so all four corners keep the theme's radius. */
++  cairo_save (cr);
++  if (priv->client_decorated &&
++      priv->decorated &&
++      !priv->fullscreen &&
++      (!priv->maximized || luma_maximized_frame (GTK_WINDOW (widget))))
++    {
++      GtkRoundedBox frame_box;
++
++      gtk_style_context_save_to_node (context, priv->decoration_node);
++      _gtk_rounded_box_init_rect (&frame_box,
++                                  window_border.left, window_border.top,
++                                  allocation.width - window_border.left - window_border.right,
++                                  allocation.height - window_border.top - window_border.bottom);
++      _gtk_rounded_box_apply_border_radius_for_style (&frame_box,
++                                                      gtk_style_context_lookup_style (context),
++                                                      GTK_JUNCTION_NONE);
++      gtk_style_context_restore (context);
++      _gtk_rounded_box_path (&frame_box, cr);
++      cairo_clip (cr);
++    }
++
+   if (GTK_WIDGET_CLASS (gtk_window_parent_class)->draw)
+     ret = GTK_WIDGET_CLASS (gtk_window_parent_class)->draw (widget, cr);
+ 
++  cairo_restore (cr);
++
+   return ret;
+ }
+ 

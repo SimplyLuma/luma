@@ -76,15 +76,11 @@ window.luma-native-window:not(.luma-no-native-surfaces):backdrop > .luma-native-
               0 18px 36px -16px alpha(#191b1f, 0.24);
 }
 
-/* Outer elevation and its independent inset stroke belong to the light/dark
- * theme entry point. Work-area islands above retain their own lower elevation. */
-decoration {
-  border: none;
-  border-radius: 15px;
-}
-
-headerbar,
-.titlebar {
+/* A GTK 3 window's frame, title row (its .titlebar), identity and window
+ * controls belong to the light/dark theme entry point (gtk.css, generated from
+ * the LumaUI window). The header-bar rules here are for header bars that are
+ * not a window's title bar: libhandy's in-content header bars and pane headers. */
+headerbar:not(.titlebar) {
   min-height: 42px;
   padding: 0 8px 0 12px;
   border: 0;
@@ -94,14 +90,13 @@ headerbar,
   box-shadow: none;
 }
 
-headerbar .title,
-.titlebar .title {
+headerbar:not(.titlebar) .title {
   font-family: Figtree, sans-serif;
   font-size: 13px;
   font-weight: 600;
 }
 
-headerbar .luma-identity-button {
+headerbar:not(.titlebar) .luma-identity-button {
   min-height: 32px;
   margin-top: 5px;
   margin-bottom: 5px;
@@ -113,9 +108,9 @@ headerbar .luma-identity-button {
   box-shadow: none;
 }
 
-headerbar button.luma-identity-button,
-headerbar .luma-identity-button > button,
-headerbar box.luma-identity-button {
+headerbar:not(.titlebar) button.luma-identity-button,
+headerbar:not(.titlebar) .luma-identity-button > button,
+headerbar:not(.titlebar) box.luma-identity-button {
   min-height: 24px;
   padding: 4px 8px 4px 4px;
   border: 0;
@@ -128,40 +123,39 @@ headerbar box.luma-identity-button {
   font-weight: 600;
 }
 
-headerbar button.luma-identity-button:hover,
-headerbar .luma-identity-button > button:hover {
+headerbar:not(.titlebar) button.luma-identity-button:hover,
+headerbar:not(.titlebar) .luma-identity-button > button:hover {
   background-color: alpha(@theme_fg_color, 0.06);
 }
 
-headerbar button.luma-identity-button:active,
-headerbar button.luma-identity-button:checked,
-headerbar .luma-identity-button > button:active,
-headerbar .luma-identity-button > button:checked {
+headerbar:not(.titlebar) button.luma-identity-button:active,
+headerbar:not(.titlebar) button.luma-identity-button:checked,
+headerbar:not(.titlebar) .luma-identity-button > button:active,
+headerbar:not(.titlebar) .luma-identity-button > button:checked {
   background-color: alpha(@theme_fg_color, 0.105);
 }
 
-headerbar .luma-identity-chevron {
+headerbar:not(.titlebar) .luma-identity-chevron {
   opacity: 0.55;
 }
 
-headerbar .luma-identity-icon {
+headerbar:not(.titlebar) .luma-identity-icon {
   border-radius: 6px;
 }
 
 /* GTK 3 accepts font weights only in steps of 100; 600 is the closest legal
  * value to the 650 used by GTK 4 and libadwaita. */
-headerbar .luma-identity-label {
+headerbar:not(.titlebar) .luma-identity-label {
   font-size: 13px;
   font-weight: 600;
 }
 
 /*
- * Generic Luma command row for GTK 3 and libhandy header bars. The toolkit
+ * Generic Luma command row for libhandy header bars. The toolkit
  * re-hosts an application's own packed actions below the 42px title row; the
  * theme owns only the surface, the connected-group boundaries and the states.
  */
-headerbar.luma-command-host,
-.titlebar.luma-command-host {
+headerbar.luma-command-host {
   padding: 0;
 }
 
@@ -373,8 +367,7 @@ leaflet.luma-split-leaflet > *:not(separator):backdrop {
   box-shadow: none;
 }
 
-headerbar button.titlebutton,
-.titlebar button.titlebutton {
+headerbar:not(.titlebar) button.titlebutton {
   min-width: 20px;
   min-height: 20px;
   margin: 0;
@@ -387,30 +380,25 @@ headerbar button.titlebutton,
   box-shadow: none;
 }
 
-headerbar button.titlebutton.minimize,
-.titlebar button.titlebutton.minimize {
+headerbar:not(.titlebar) button.titlebutton.minimize {
   border-radius: 9999px 0 0 9999px;
 }
 
-headerbar button.titlebutton.close,
-.titlebar button.titlebutton.close {
+headerbar:not(.titlebar) button.titlebutton.close {
   border-radius: 0 9999px 9999px 0;
 }
 
-headerbar button.titlebutton.minimize:hover,
-.titlebar button.titlebutton.minimize:hover {
+headerbar:not(.titlebar) button.titlebutton.minimize:hover {
   color: #8c5b1e;
   background-color: rgba(176, 120, 43, 0.16);
 }
 
-headerbar button.titlebutton.maximize:hover,
-.titlebar button.titlebutton.maximize:hover {
+headerbar:not(.titlebar) button.titlebutton.maximize:hover {
   color: #376f3a;
   background-color: rgba(79, 138, 82, 0.16);
 }
 
-headerbar button.titlebutton.close:hover,
-.titlebar button.titlebutton.close:hover {
+headerbar:not(.titlebar) button.titlebutton.close:hover {
   color: #9f4037;
   background-color: rgba(189, 90, 78, 0.16);
 }
