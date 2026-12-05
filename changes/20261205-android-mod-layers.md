@@ -1,7 +1,7 @@
 ---
 type: improvement
 component: Android
-packages: [luma-mods, luma-android-runtime, luma-android-images, waydroid, waydroid-selinux, lxc, lxc-libs, lxc-templates, lxcfs, libgbinder, libglibutil, python3-gbinder]
+packages: [luma-mods, luma-android-runtime, luma-android-images]
 highlight: false
 ---
 Summary: Android on Luma is now a built-in Mod
