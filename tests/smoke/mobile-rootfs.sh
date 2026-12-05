@@ -190,8 +190,10 @@ check 'handheld Android profile is on-demand' grep -qx 'KEEP_WARM=false' \
   "$rootfs/usr/share/luma/android/profiles/handheld.conf"
 check 'handheld Android CPU ceiling is packaged' grep -qx 'CPU_QUOTA_PERCENT=300' \
   "$rootfs/usr/share/luma/android/profiles/handheld.conf"
-check 'Android broker is session-activated' test -L \
+check 'Android broker starts on demand, not at sign-in' test ! -e \
   "$rootfs/usr/lib/systemd/user/graphical-session.target.wants/luma-android.service"
+check 'Android broker is D-Bus activatable' grep -qx 'SystemdService=luma-android.service' \
+  "$rootfs/usr/share/dbus-1/services/org.projectluma.Android1.service"
 check 'only AArch64/noarch RPMs' bash -c \
   'rpm --root "$1" -qa --qf "%{NAME} %{ARCH}\n" | while read -r name arch; do case "$name:$arch" in "gpg-pubkey:(none)"|*:aarch64|*:noarch) ;; *) exit 1 ;; esac; done' _ "$rootfs"
 

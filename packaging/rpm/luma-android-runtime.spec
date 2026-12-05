@@ -124,9 +124,6 @@ install -D -m 0644 data/luma-android-recover@.service \
   %{buildroot}%{_unitdir}/luma-android-recover@.service
 install -D -m 0644 data/luma-android-fp6-software-compositor.service \
   %{buildroot}%{_userunitdir}/luma-android-fp6-software-compositor.service
-install -d %{buildroot}%{_userunitdir}/graphical-session.target.wants
-ln -s ../luma-android.service \
-  %{buildroot}%{_userunitdir}/graphical-session.target.wants/luma-android.service
 
 install -D -m 0644 config/luma-android.conf %{buildroot}%{_sysconfdir}/luma/android.conf
 for profile in config/profiles/*.conf; do
@@ -211,7 +208,6 @@ update-desktop-database %{_datadir}/luma/desktop-overrides/applications >/dev/nu
 %{_unitdir}/luma-android-initialize.service
 %{_presetdir}/50-luma-android.preset
 %{_userunitdir}/luma-android-fp6-software-compositor.service
-%{_userunitdir}/graphical-session.target.wants/luma-android.service
 %{_datadir}/luma/android/
 %{_datadir}/polkit-1/actions/org.projectluma.waydroid-package-session.policy
 %{_datadir}/polkit-1/rules.d/50-luma-waydroid-package-session.rules
@@ -222,6 +218,17 @@ update-desktop-database %{_datadir}/luma/desktop-overrides/applications >/dev/nu
 %{_unitdir}/luma-android-recover@.service
 
 %changelog
+* Sat Dec 05 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Android gives its memory back when unused: after 15 minutes with no Android
+  window and no Android sound, the broker stops the Android session
+  (stop_after_idle_minutes; 0 keeps it running)
+- The container manager exits 90 s after its container stopped, taking the
+  graphics watchdog with it
+- The broker starts on demand (D-Bus activation, or with the Android session)
+  instead of at every sign-in, and exits two minutes after Android stopped
+- Status queries and appearance changes no longer start the container
+  manager: `waydroid status` is asked only while the container service runs
+
 * Sat Nov 28 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.119
 - Android starts in the background at sign-in only once an Android app is
   installed; launchers for the image's own apps no longer count. A fresh

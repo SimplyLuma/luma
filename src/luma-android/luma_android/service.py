@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -17,8 +16,9 @@ from gi.repository import Gio, GLib  # noqa: E402
 from .apk import local_android_package_from_uri, supports_content_type
 from .appearance import settings as appearance_settings
 from .appearance import accessibility_settings, surface_treatment, treatment_settings
-from .config import device_class, load_device_profile, load_runtime_config
-from .engine import WaydroidEngine, fp6_gate_closed, host_bars_path, prewarm_wanted
+from .config import device_class, load_runtime_config
+from .engine import WaydroidEngine, container_service_active, fp6_gate_closed, host_bars_path
+from .idle import android_in_use
 from .activation import activate_for_caller
 from .errors import LumaAndroidError
 from .installer_activation import launch_installer
@@ -26,6 +26,12 @@ from .presentation import SHELL_STATE_NAME, SHELL_STATE_PATH
 
 
 LAUNCHER_STARTUP_RECONCILE_SECONDS = 5
+# The broker is D-Bus activated (and started with the Android session). It
+# checks once a minute whether Android is still used, and exits once Android
+# has stopped and nothing has asked it for anything for two minutes.
+IDLE_CHECK_SECONDS = 60
+BROKER_EXIT_AFTER_SECONDS = 120
+LOGGER = logging.getLogger(__name__)
 
 
 INSTALLER_XML = """
@@ -77,6 +83,10 @@ class Service:
         self.accessibility_settings = accessibility_settings()
         self.activation_slots = threading.BoundedSemaphore(2)
         self.activation_workers = ThreadPoolExecutor(max_workers=2, thread_name_prefix="android-activation")
+        self.requests_in_flight = 0
+        self.unused_seconds = 0
+        self.broker_idle_seconds = 0
+        self.idle_stop_worker: threading.Thread | None = None
         self.appearance_lock = threading.Lock()
         self.appearance_pending = None
         self.appearance_worker = None
@@ -106,9 +116,9 @@ class Service:
             LAUNCHER_STARTUP_RECONCILE_SECONDS,
             self.reconcile_launchers,
         )
-        # The supervised session waits for a listening compositor itself.
-        # A fixed delay can exhaust its restart budget before display startup.
-        GLib.idle_add(self.start_warm_session_if_needed)
+        # Starting the broker never starts Android: sign-in warmth belongs to
+        # luma-android-prewarm.timer, and anything else starts it on use.
+        self.idle_check_id = GLib.timeout_add_seconds(IDLE_CHECK_SECONDS, self.on_idle_check)
 
     def watch_presentation(self) -> None:
         try:
@@ -261,25 +271,57 @@ class Service:
             pass
         return GLib.SOURCE_REMOVE
 
-    def start_warm_session_if_needed(self) -> bool:
-        # Waydroid writes launchers for the image's own apps too, so their
-        # presence does not mean the person installed anything: the same test
-        # as luma-android-prewarm decides.
-        config = load_runtime_config()
-        profile = load_device_profile()
-        if config.start_when_apps_installed and profile.keep_warm and prewarm_wanted():
-            subprocess.Popen(
-                [
-                    "/usr/bin/systemctl",
-                    "--user",
-                    "start",
-                    "--no-block",
-                    "luma-android-session.service",
-                ],
-                start_new_session=True,
-                close_fds=True,
-            )
-        return False
+    def busy(self) -> bool:
+        return bool(
+            self.requests_in_flight
+            or self.appearance_worker
+            or self.presentation_worker
+            or self.bars_worker
+            or self.idle_stop_worker
+            or self.launcher_sync_id
+        )
+
+    def on_idle_check(self) -> bool:
+        if container_service_active():
+            self.broker_idle_seconds = 0
+            self.stop_android_when_unused()
+            return GLib.SOURCE_CONTINUE
+        self.unused_seconds = 0
+        if self.busy():
+            self.broker_idle_seconds = 0
+            return GLib.SOURCE_CONTINUE
+        self.broker_idle_seconds += IDLE_CHECK_SECONDS
+        if self.broker_idle_seconds < BROKER_EXIT_AFTER_SECONDS:
+            return GLib.SOURCE_CONTINUE
+        LOGGER.info("Android is not running; the broker exits until it is asked for again")
+        self.loop.quit()
+        return GLib.SOURCE_REMOVE
+
+    def stop_android_when_unused(self) -> None:
+        limit = load_runtime_config().stop_after_idle_minutes * 60
+        if not limit or self.busy() or not self.session_running() or android_in_use():
+            self.unused_seconds = 0
+            return
+        self.unused_seconds += IDLE_CHECK_SECONDS
+        if self.unused_seconds < limit:
+            return
+        self.unused_seconds = 0
+        LOGGER.info("Android was unused for %d minutes; stopping it", limit // 60)
+
+        def stop() -> None:
+            try:
+                self.engine.stop_session()
+            except (LumaAndroidError, OSError) as error:
+                LOGGER.warning("Android did not stop when unused: %s", error)
+            finally:
+                GLib.idle_add(self.idle_stop_finished)
+
+        self.idle_stop_worker = threading.Thread(target=stop, daemon=True, name="android-idle-stop")
+        self.idle_stop_worker.start()
+
+    def idle_stop_finished(self) -> bool:
+        self.idle_stop_worker = None
+        return GLib.SOURCE_REMOVE
 
     def on_method_call(
         self,
@@ -337,6 +379,7 @@ class Service:
         if not self.activation_slots.acquire(blocking=False):
             invocation.return_dbus_error("org.projectluma.Error.Busy", "Android is handling another request.")
             return
+        self.requests_in_flight += 1
 
         def complete(value=None, error=None):
             try:
@@ -345,6 +388,7 @@ class Service:
                 else:
                     invocation.return_value(None if launch else GLib.Variant("(b)", (value,)))
             finally:
+                self.requests_in_flight -= 1
                 self.activation_slots.release()
             return GLib.SOURCE_REMOVE
 
@@ -361,6 +405,7 @@ class Service:
         try:
             self.activation_workers.submit(work)
         except RuntimeError:
+            self.requests_in_flight -= 1
             self.activation_slots.release()
             invocation.return_dbus_error("org.projectluma.Error.Unavailable", "Android is shutting down.")
 

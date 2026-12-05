@@ -36,6 +36,6 @@ ReadWritePaths=-%h/.local/share/luma-android -%h/.local/share/applications -%h/.
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
-
-[Install]
-WantedBy=graphical-session.target
+# Not enabled anywhere: D-Bus activation (org.projectluma.Android1 and
+# ApplicationInstaller1) and the Android session start it, and it exits once
+# Android has stopped, so a sign-in that never uses Android never runs it.

@@ -17,6 +17,9 @@ class RuntimeConfig:
     start_when_apps_installed: bool = True
     idle_freeze: bool = False
     apk_max_bytes: int = 2 * 1024 * 1024 * 1024
+    # Stop Android after this many minutes unused (no Android window, sound
+    # or ongoing notification). 0 keeps it running for the whole sign-in.
+    stop_after_idle_minutes: int = 15
 
 
 @dataclass(frozen=True)
@@ -37,6 +40,7 @@ def load_runtime_config(path: Path | None = None) -> RuntimeConfig:
         == "true",
         idle_freeze=str(section.get("idle_freeze", "false")).lower() == "true",
         apk_max_bytes=int(section.get("apk_max_bytes", 2 * 1024 * 1024 * 1024)),
+        stop_after_idle_minutes=max(0, int(section.get("stop_after_idle_minutes", 15))),
     )
 
 

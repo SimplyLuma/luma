@@ -3,6 +3,9 @@ Description=Project Luma per-user Android session
 Documentation=https://project-luma.local/android
 PartOf=graphical-session.target
 After=graphical-session-pre.target
+# The broker keeps a running Android in step with the desktop (appearance,
+# bars, launchers) and stops it once unused.
+Wants=luma-android.service
 # Android is an optional per-user runtime. Never start it for GDM's greeter
 # (a dynamic, non-system UID whose session class is "greeter") or for
 # system users; systemd logs the unmet condition as the reason it skipped.

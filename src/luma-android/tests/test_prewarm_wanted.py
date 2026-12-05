@@ -38,26 +38,15 @@ class PrewarmWanted(unittest.TestCase):
         with patch("luma_android.cli.prewarm_wanted", return_value=True):
             self.assertEqual(cli.main(["prewarm-wanted"]), 0)
 
-    def test_broker_starts_android_only_for_installed_apps(self):
+    def test_broker_start_never_starts_android(self):
+        # The broker is D-Bus activated (an APK type query, a launch): sign-in
+        # warmth belongs to luma-android-prewarm.timer alone.
         try:
-            from luma_android.service import Service
+            from luma_android import service
         except ImportError:
             self.skipTest("PyGObject is not available")
-        # Launchers for the image's own apps do not keep Android warm.
-        launchers = self.root / "home" / ".local/share/applications"
-        launchers.mkdir(parents=True)
-        (launchers / "waydroid.com.android.settings.desktop").write_text("[Desktop Entry]\n")
-        service = Service.__new__(Service)
-        for wanted, starts in ((False, 0), (True, 1)):
-            with patch("luma_android.service.prewarm_wanted", return_value=wanted), \
-                    patch("luma_android.service.load_runtime_config",
-                          return_value=SimpleNamespace(start_when_apps_installed=True)), \
-                    patch("luma_android.service.load_device_profile",
-                          return_value=SimpleNamespace(keep_warm=True)), \
-                    patch("luma_android.service.subprocess.Popen") as popen, \
-                    patch("pathlib.Path.home", return_value=self.root / "home"):
-                self.assertFalse(service.start_warm_session_if_needed())
-            self.assertEqual(popen.call_count, starts)
+        self.assertFalse(hasattr(service.Service, "start_warm_session_if_needed"))
+        self.assertNotIn("luma-android-session.service", Path(service.__file__).read_text())
 
     def test_prewarm_unit_checks_before_starting(self):
         unit = (Path(__file__).parents[1] / "data" / "luma-android-prewarm.service").read_text().splitlines()

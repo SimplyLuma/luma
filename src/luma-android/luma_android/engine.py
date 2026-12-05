@@ -116,6 +116,20 @@ def fp6_gate_closed() -> str:
     return admission.reason
 
 
+CONTAINER_SERVICE_CGROUP = Path("/sys/fs/cgroup/system.slice/waydroid-container.service")
+
+
+def container_service_active() -> bool:
+    """Whether Waydroid's container service runs, read without asking it.
+
+    systemd keeps a unit's cgroup exactly while the unit has processes, and
+    reading it starts nothing.
+    """
+    return Path(os.environ.get(
+        "LUMA_WAYDROID_CONTAINER_CGROUP", CONTAINER_SERVICE_CGROUP
+    )).is_dir()
+
+
 @dataclass(frozen=True)
 class CommandResult:
     stdout: str
@@ -419,7 +433,17 @@ class WaydroidEngine:
         return result
 
     def status(self) -> dict[str, str | bool]:
-        result = self._run("status", check=False, timeout=15)
+        if Path(self.executable).name == "waydroid" and not container_service_active():
+            # `waydroid status` asks id.waydro.Container, an activatable
+            # system bus name: asking a stopped runtime would start its
+            # container manager. Stopped is all it could report anyway.
+            from .initialize import STATE
+            result = CommandResult(
+                "Session:\tSTOPPED\nContainer:\tSTOPPED\n"
+                if (STATE / "waydroid.cfg").exists()
+                else "WayDroid is not initialized\n", "", 0)
+        else:
+            result = self._run("status", check=False, timeout=15)
         values: dict[str, str | bool] = {"available": self.available()}
         for line in result.stdout.splitlines():
             if ":" in line:

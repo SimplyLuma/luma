@@ -81,7 +81,7 @@ class ActivationAdmissionTests(unittest.TestCase):
                      'logging': logging}
         exec(compile(ast.Module(body=[function],type_ignores=[]), 'production-activation-handler', 'exec'), namespace)
         service = SimpleNamespace(activation_slots=threading.BoundedSemaphore(2), engine=object(),
-            activation_workers=SimpleNamespace(submit=lambda fn: work.append(fn)))
+            activation_workers=SimpleNamespace(submit=lambda fn: work.append(fn)), requests_in_flight=0)
         calls = [mock.Mock() for _ in range(4)]
         request = namespace['request_activation']
         with self.assertLogs(level='ERROR'):
@@ -97,5 +97,7 @@ class ActivationAdmissionTests(unittest.TestCase):
         self.assertTrue(service.activation_slots.acquire(blocking=False))
         self.assertTrue(service.activation_slots.acquire(blocking=False))
         self.assertFalse(service.activation_slots.acquire(blocking=False))
+        # The broker's idle exit waits for these; every path releases them.
+        self.assertEqual(service.requests_in_flight, 0)
 
 if __name__=='__main__': unittest.main()

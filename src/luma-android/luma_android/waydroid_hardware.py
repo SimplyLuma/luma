@@ -251,6 +251,44 @@ def install_video_node_policy(*modules, caps=video_node_caps):
         module.glob = VideoNodeGlob(current, caps)
 
 
+CONTAINER_PAYLOAD = Path('/sys/fs/cgroup/lxc.payload.waydroid')
+IDLE_CHECK_SECONDS = 30
+IDLE_EXIT_SECONDS = 90
+
+
+def install_idle_exit(payload=CONTAINER_PAYLOAD, *, children=None, terminate=None,
+                      interval=IDLE_CHECK_SECONDS, limit=IDLE_EXIT_SECONDS):
+    """Exit the container manager once Android has been stopped for a while.
+
+    The manager is D-Bus activated by the next session start. While it stays
+    up after the session stops it holds about 22 MB, and the graphics watchdog
+    bound to it about 7 MB more, for the rest of the boot. LXC keeps the
+    payload cgroup exactly while the container runs or is frozen; setup
+    work runs in child processes.
+    """
+    import multiprocessing
+    import os
+    import signal
+    from gi.repository import GLib
+    children = children or multiprocessing.active_children
+    terminate = terminate or (lambda: os.kill(os.getpid(), signal.SIGTERM))
+    idle = {'seconds': 0}
+
+    def check():
+        if payload.exists() or children():
+            idle['seconds'] = 0
+            return GLib.SOURCE_CONTINUE
+        idle['seconds'] += interval
+        if idle['seconds'] < limit:
+            return GLib.SOURCE_CONTINUE
+        # The SIGTERM handler stops the (already stopped) container cleanly
+        # and quits the manager's main loop: the unit ends as inactive.
+        terminate()
+        return GLib.SOURCE_REMOVE
+
+    return GLib.timeout_add_seconds(interval, check)
+
+
 def main():
     import os
     import sys
@@ -268,6 +306,7 @@ def main():
     install_guard(IHardware)
     install_video_node_policy(tools.helpers.lxc, tools.actions.container_manager)
     install_container_policy(tools.helpers.run, container_defines(profile_limits(os.environ)))
+    install_idle_exit()
     sys.argv = ['waydroid', 'container', 'start']
     os.umask(0o022)
     return tools.main()
