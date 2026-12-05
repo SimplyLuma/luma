@@ -26,4 +26,17 @@ class InstalledRegistry(unittest.TestCase):
                 engine.synchronize_launchers()
             self.assertFalse(removed.exists());self.assertTrue(native.exists())
 
+    def test_launcher_hides_itself_while_the_mod_is_off(self):
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ,{'XDG_DATA_HOME':temporary}):
+            apps=Path(temporary)/'applications';apps.mkdir()
+            kept=apps/'waydroid.org.example.Kept.desktop'
+            kept.write_text('[Desktop Entry]\nName=Kept\nExec=waydroid app launch org.example.Kept\n')
+            engine=WaydroidEngine()
+            with patch.object(engine,'_installed_packages_if_available',return_value={'org.example.Kept'}), \
+                 patch('luma_android.engine.user_installed_packages',return_value={'org.example.Kept'}):
+                engine.synchronize_launchers();engine.synchronize_launchers()
+            lines=kept.read_text().splitlines()
+            self.assertIn('Exec=/usr/bin/luma-android launch org.example.Kept',lines)
+            self.assertEqual(lines.count('TryExec=/usr/bin/luma-android'),1)
+
 if __name__=='__main__':unittest.main()

@@ -349,6 +349,9 @@ class WaydroidEngine:
             has_startup_notify = any(
                 line.startswith("StartupNotify=") for line in original.splitlines()
             )
+            # TryExec on Luma's launcher hides the app everywhere while the
+            # Android Mod is turned off; the launcher and data stay for its return.
+            has_try_exec = any(line.startswith("TryExec=") for line in main_entry)
             lines: list[str] = []
             for line in original.splitlines(keepends=True):
                 ending = "\n" if line.endswith("\n") else ""
@@ -378,6 +381,8 @@ class WaydroidEngine:
                         lines.append("X-Luma-TV=true\nX-Luma-TV-Presentation=fullscreen\n")
                     if not has_startup_notify:
                         lines.append("StartupNotify=true\n")
+                    if not has_try_exec:
+                        lines.append("TryExec=/usr/bin/luma-android\n")
             updated = "".join(lines)
             if updated == original:
                 continue

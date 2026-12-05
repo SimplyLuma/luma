@@ -8,7 +8,7 @@ import os
 import shlex
 
 from . import capsule_refresh
-from .format_handlers import owner_of_desktop_id
+from .format_handlers import inactive_handlers, kept_launchers, owner_of_desktop_id
 
 
 @dataclass(frozen=True)
@@ -68,12 +68,72 @@ def is_application(app, managed=False):
     return True
 
 
+class KeptLauncher:
+    """A launcher of a turned-off Mod: listed in Depot, opening Depot's Mods page."""
+
+    def __init__(self, path, mod):
+        self.path, self.mod, self.values = path, mod, {}
+        try:
+            lines = path.read_text(encoding='utf-8').split('\n[', 1)[0].splitlines()
+        except (OSError, UnicodeError):
+            lines = []
+        for line in lines:
+            key, sep, value = line.partition('=')
+            if sep and key.strip() not in self.values:
+                self.values[key.strip()] = value.strip()
+
+    def get_id(self):
+        return self.path.name
+
+    def get_string(self, key):
+        return self.values.get(key)
+
+    def get_name(self):
+        return self.values.get('Name') or self.path.name
+
+    get_display_name = get_name
+
+    def should_show(self):
+        return (self.values.get('NoDisplay', '').lower() not in _TRUE
+                and self.values.get('Hidden', '').lower() not in _TRUE)
+
+    def get_icon(self):
+        icon = self.values.get('Icon')
+        if not icon:
+            return None
+        from gi.repository import Gio
+        return Gio.FileIcon.new(Gio.File.new_for_path(icon)) if icon.startswith('/') else Gio.ThemedIcon.new(icon)
+
+    def launch(self, files=None, context=None):
+        import subprocess
+        subprocess.Popen(['luma-depot', '--view', 'mods'], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        return True
+
+
+def kept_applications(seen=()):
+    """Apps whose Mod is turned off but whose launcher and data were kept."""
+    result = []
+    for handler, path in kept_launchers():
+        if path.name in seen:
+            continue
+        launcher = KeptLauncher(path, handler.mod)
+        if not launcher.should_show():
+            continue
+        result.append(InstalledApp(path.name, launcher.get_name(), f'Needs {handler.mod}',
+                                   f'Get {handler.mod} in Depot → Mods', False, launcher))
+    return result
+
+
 def visible_applications(app_infos, records=()):
     result, seen = [], set()
     records = tuple(records)
+    # A turned-off Mod's launchers are listed by kept_applications, even an
+    # older one without TryExec that the desktop still shows.
+    kept = tuple(h.desktop_prefix for h in inactive_handlers().values() if h.desktop_prefix)
     for app in app_infos:
         identity = app.get_id()
-        if not identity or identity in seen:
+        if not identity or identity in seen or (kept and identity.startswith(kept)):
             continue
         get = getattr(app, 'get_string', lambda key: None)
         flatpak = get('X-Flatpak')
@@ -105,6 +165,7 @@ def visible_applications(app_infos, records=()):
         result.append(InstalledApp(identity, app.get_display_name() or app.get_name() or identity,
                                    provider, message, review, app,
                                    capsule_refresh.label(owned[0]) if update else "", update))
+    result.extend(kept_applications(seen))
     return tuple(sorted(result, key=lambda app: (app.name.casefold(), app.desktop_id)))
 
 
