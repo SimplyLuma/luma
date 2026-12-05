@@ -380,7 +380,7 @@ def start_units(manifest: dict, active: dict | None = None) -> None:
 def _open_home_dir(user: pwd.struct_passwd, relative: str, create: bool) -> int | None:
     """A directory under a home, opened component by component without
     following symlinks and owned by that person (or created for them)."""
-    descriptor = os.open(user.pw_dir, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    descriptor = os.open(user.pw_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
         if os.fstat(descriptor).st_uid != user.pw_uid:
             return None

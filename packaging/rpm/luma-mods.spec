@@ -122,6 +122,7 @@ PYTHONPYCACHEPREFIX=%{_builddir}/pycache \
   %{python3} -m py_compile luma_mods/*.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_boundary.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods.py
+PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_builtin.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 
 %files
