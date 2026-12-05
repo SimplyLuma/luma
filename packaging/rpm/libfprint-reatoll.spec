@@ -30,7 +30,7 @@ if the installed libfprint is newer, apply with
 "rpm-ostree override replace".
 
 %prep
-%setup -q -n libfprint-%{version}-reatoll1
+%setup -q -n libfprint-%{version}-reatroll
 
 %build
 %meson -Ddrivers=goodixqsee -Dintrospection=disabled -Ddoc=disabled -Dgtk-examples=disabled -Dinstalled-tests=false -Dudev_rules=disabled -Dudev_hwdb=disabled
