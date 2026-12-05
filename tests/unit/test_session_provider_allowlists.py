@@ -42,6 +42,12 @@ OLD_GNOME = "".join(line + "\n" for line in GNOME_CONF.read_text().splitlines()
                     if not line.startswith(("Executables=", "PostureReporter=")))
 
 
+def install_gnome(folder: Path) -> None:
+    """gnome.conf as the image installs it (0644; a checkout or archive may leave it group-writable)."""
+    shutil.copy(GNOME_CONF, folder / "gnome.conf")
+    (folder / "gnome.conf").chmod(0o644)
+
+
 def consumers(folder: Path) -> dict[str, object]:
     return {
         "connect-sync": callers.trusted_executables(folder, root_uid=UID),
@@ -87,8 +93,7 @@ class Providers(unittest.TestCase):
         self.assertEqual(keys["PostureReporter"], "org.gnome.Shell")
 
     def test_gnome_admits_exactly_what_it_did(self) -> None:
-        shutil.copy(GNOME_CONF, self.folder / "gnome.conf")
-        (self.folder / "gnome.conf").chmod(0o644)
+        install_gnome(self.folder)
         for label, folder in (("shipped gnome.conf", self.folder), ("no folder", self.folder / "missing")):
             with self.subTest(label):
                 self.assertEqual(consumers(folder), EXPECTED_TODAY)
@@ -101,7 +106,7 @@ class Providers(unittest.TestCase):
         self.assertEqual(dict(background.TRUSTED_HOSTS), TODAY_BACKGROUND)
 
     def test_an_added_provider_is_admitted(self) -> None:
-        shutil.copy(GNOME_CONF, self.folder / "gnome.conf")
+        install_gnome(self.folder)
         self.write("plasma.conf", PLASMA)
         found = consumers(self.folder)
         for label in ("connect-sync", "shell-state"):
@@ -116,14 +121,14 @@ class Providers(unittest.TestCase):
                                            "/usr/bin/plasmashell": "org.kde.plasmashell"})
 
     def test_no_provider_can_take_or_rename_the_default_programs(self) -> None:
-        shutil.copy(GNOME_CONF, self.folder / "gnome.conf")
+        install_gnome(self.folder)
         self.write("a.conf", "BusName=org.example.Shell\n"
                    "Executables=/usr/bin/gnome-shell;/usr/bin/gnome-control-center;/usr/bin/phosh\n")
         self.assertEqual(consumers(self.folder)["connect-sync"], TODAY)
         self.assertEqual(consumers(self.folder)["background"], TODAY_BACKGROUND)
 
     def test_unknown_and_untrusted_entries_are_refused(self) -> None:
-        shutil.copy(GNOME_CONF, self.folder / "gnome.conf")
+        install_gnome(self.folder)
         self.write("writable.conf", "BusName=org.example.A\nExecutables=/usr/bin/a\n", 0o664)
         self.write("noname.conf", "Executables=/usr/bin/b\n")
         self.write("unique.conf", "BusName=:1.42\nExecutables=/usr/bin/c\n")
@@ -154,7 +159,7 @@ class PostureReporter(unittest.TestCase):
         self.folder = Path(tempfile.mkdtemp(prefix="session-shells-"))
         self.addCleanup(shutil.rmtree, self.folder, True)
         self.folder.chmod(0o755)
-        shutil.copy(GNOME_CONF, self.folder / "gnome.conf")
+        install_gnome(self.folder)
 
     def reporter(self, *desktops: str) -> str:
         return luma_shell_state.posture_reporter(desktops, self.folder, root_uid=UID)
