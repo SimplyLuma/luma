@@ -233,6 +233,12 @@ def render_gtk3_window_theme(appearance: str) -> str:
                   "background: none", "box-shadow: none", "color: @luma_frame_ink",
                   states=("", ":backdrop"))
     lines += rule(sub(rows, ":dir(rtl)"), f"padding: 0 {start}px 0 {end}px")
+    lines += ["/* Maximized without Luma's gtk3 0006 (Flatpak runtimes): GTK draws no",
+              " * decoration and paints the window background below the title row only,",
+              " * so the row carries the frame's material itself. With 0006 the row is",
+              " * clipped to the frame's rounded box and nothing changes. */"]
+    lines += rule(sub([f"{frame}.maximized headerbar.titlebar", f"{frame}.maximized .titlebar headerbar"], ""),
+                  "background-color: @luma_window_top", states=("", ":backdrop"))
     lines += rule([f"{frame} .titlebar:not(headerbar)"], "border: none", "border-radius: 0",
                   "background: none", "box-shadow: none", states=("", ":backdrop"))
     lines += rule(sub(rows, " .title"), "font-size: 13px", "font-weight: 600",

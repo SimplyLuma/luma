@@ -56,6 +56,8 @@ class Gtk3LumaUIChromeTests(unittest.TestCase):
                            "letter-spacing: -0.135px", 'url("assets/lumaui-x-symbolic.svg")'):
                 self.assertIn(needle, css)
             self.assertNotIn("15px", css)
+            # Stock GTK 3 (Flatpak) paints nothing under a maximized title row.
+            self.assertRegex(css, r"\.maximized headerbar\.titlebar,[^{]*\{\n  background-color: @luma_window_top;")
         common = (ROOT / "src/luma-shell-state/luma-common.css").read_text(encoding="utf-8")
         self.assertNotIn("border-radius: 15px;\n}\n\nheaderbar", common)
         self.assertNotIn(".titlebar button.titlebutton", common)

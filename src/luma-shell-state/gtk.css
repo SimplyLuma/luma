@@ -53,6 +53,16 @@
 .csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar:dir(rtl) {
   padding: 0 14px 0 10px;
 }
+/* Maximized without Luma's gtk3 0006 (Flatpak runtimes): GTK draws no
+ * decoration and paints the window background below the title row only,
+ * so the row carries the frame's material itself. With 0006 the row is
+ * clipped to the frame's rounded box and nothing changes. */
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).maximized headerbar.titlebar,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).maximized headerbar.titlebar:backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).maximized .titlebar headerbar,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).maximized .titlebar headerbar:backdrop {
+  background-color: @luma_window_top;
+}
 .csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar:not(headerbar),
 .csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar:not(headerbar):backdrop {
   border: none;
