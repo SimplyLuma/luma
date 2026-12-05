@@ -2,10 +2,10 @@
   "schema": "org.projectluma.os-app-baseline-lock/v1",
   "baselines": {
     "aarch64": {
-      "manifest_sha256": "21bb5171d827d0919123400db680a52a292a68701f7464062e1dd6f6395ffd7d"
+      "manifest_sha256": "6c09365f5306b44064c23a741ee11c765c558654ce032b66229ec133e4cab17e"
     },
     "x86_64": {
-      "manifest_sha256": "0446fef11703825e573ab244c43b471edb9b263536f5fa7e54f8258e7115d203"
+      "manifest_sha256": "9777346dbbfa286b017eb706ff5efa7e7b14835c3570677a32da2b720250e703"
     }
   },
   "applications": {
