@@ -51,12 +51,16 @@ just wrote.
 The device kit repository is development-signed while the port is
 experimental: the first boot refuses to layer it automatically, because
 kit signatures are verified against the Luma OS Release key of the base
-image. Until the port is adopted, apply it by hand over the USB serial
-console (the kernel builds the g_serial console in):
+image. Until the port is adopted, apply it by hand, from the graphical
+session or over the USB serial console of the debug boot image (the
+release boot image carries no console, as the porting guide requires):
 
-1. Boot, log in on the console, and copy the kit repository and the
-   development key onto the phone (for example with adb over the serial
-   gadget, or by mounting the kit LumaBoot filesystem).
+1. Boot the release image and apply the kit from the graphical session
+   (touch works from the first boot), or boot the debug image variant
+   with `fastboot boot` and log in on the serial console; then copy the
+   kit repository and the development key onto the phone (for example
+   with adb over the serial gadget, or by mounting the kit LumaBoot
+   filesystem).
 2. Apply the packages by hand, the way the porting guide prescribes
    while a port is not adopted: mount the kit LumaBoot filesystem and
    rpm-ostree install ./luma-device-kit/repo/Packages/*.rpm

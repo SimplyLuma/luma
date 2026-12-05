@@ -20,7 +20,18 @@
 # serves every nightly, rpm-ostree upgrade and rollback; it changes only with
 # the kernel or the initramfs.
 #
+# The overlay also carries the OSTree marker /etc/luma-fp6-ostree: the shared
+# resolver and init_functions.sh are gated on it, and the pmOS donor ramdisk
+# does not include it. Without the marker the resolver no-ops and the image
+# would boot a fixed deployment, which the porting guide forbids.
+#
+# --debug builds the development variant: it loads the g_serial module in
+# the initramfs and routes the console to ttyGS0, so a boot that never
+# reaches the UI can still be followed and driven over USB. Release boot
+# images carry no console; a --debug image is never the release image.
+#
 # usage: build-reatoll-boot-image.sh --donor FILE --kernel FILE --dtb FILE --output FILE
+#        [--debug --g-serial FILE]
 #
 # Needs AOSP's mkbootimg.py, unpack_bootimg.py and avbtool.py (MKBOOTIMG,
 # UNPACK_BOOTIMG, AVBTOOL, default: on PATH), cpio, gzip and python3.
@@ -41,17 +52,22 @@ donor_ramdisk_sha256=46946c93447b0a8b01765d27d2e7232421c4a95d79f2b5892c350d095a8
 init_functions=scripts/mobile/fp6-native-init-functions.sh
 init_functions_sha256=46bdcf79081c76d9619ca2fdb6d94ff9e829090d4817de15e3ad24b50ced00c1
 
-donor="" kernel="" dtb="" output=""
+donor="" kernel="" dtb="" output="" debug="" g_serial=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --donor) donor=$(realpath -e "${2:?}"); shift 2 ;;
     --kernel) kernel=$(realpath -e "${2:?}"); shift 2 ;;
     --dtb) dtb=$(realpath -e "${2:?}"); shift 2 ;;
     --output) output=${2:?}; shift 2 ;;
+    --debug) debug=1; shift ;;
+    --g-serial) g_serial=$(realpath -e "${2:?}"); shift 2 ;;
     *) sed -n 's/^# usage: /usage: /p' "$0" >&2; exit 2 ;;
   esac
 done
 [ -n "$donor" ] && [ -n "$kernel" ] && [ -n "$dtb" ] && [ -n "$output" ] || fail "missing arguments"
+if [ -n "$debug" ] || [ -n "$g_serial" ]; then
+  { [ -n "$debug" ] && [ -n "$g_serial" ]; } || fail "--debug and --g-serial go together"
+fi
 for f in "$shared/luma-ostree-boot.sh" "$shared/hooks-extra/50-luma-ostree-default.sh"; do
   [ -f "$f" ] || fail "missing $f (the shared OSTree boot resolver)"
 done
@@ -89,6 +105,32 @@ o="$work/overlay"
 install -D -m 0644 "$script" "$o/init_functions.sh"
 install -D -m 0644 "$shared/luma-ostree-boot.sh" "$o/usr/lib/luma/ostree-boot.sh"
 install -D -m 0755 "$shared/hooks-extra/50-luma-ostree-default.sh" "$o/hooks-extra/50-luma-ostree-default.sh"
+# The OSTree marker the shared resolver and init_functions.sh are gated on.
+# The pmOS donor ramdisk does not carry it; later archive entries win, so
+# the overlay adds it. Without the marker the resolver no-ops and the image
+# would boot a fixed deployment, which the porting guide forbids.
+install -D -m 0644 /dev/null "$o/etc/luma-fp6-ostree"
+if [ -n "$debug" ]; then
+  # Debug variant only: the release kernel has no console driver. Load
+  # the USB serial module in the initramfs and route the console to it.
+  mkdir -p "$o/usr/lib/modules"
+  case "$g_serial" in
+    *.zst) zstd -q -d -c "$g_serial" >"$o/usr/lib/modules/g_serial.ko" ;;
+    *) install -D -m 0644 "$g_serial" "$o/usr/lib/modules/g_serial.ko" ;;
+  esac
+  cat >"$o/hooks-extra/51-reatoll-debug-console.sh" <<'HOOK'
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# Debug boot image variant only: start the USB serial console before the
+# root filesystem is mounted, so a boot that never reaches the UI can
+# still be followed and driven. Release boot images carry no console.
+[ -e /usr/lib/modules/g_serial.ko ] || exit 0
+insmod /usr/lib/modules/g_serial.ko 2>/dev/null || true
+exit 0
+HOOK
+  chmod 0755 "$o/hooks-extra/51-reatoll-debug-console.sh"
+fi
+
 # 00755: GNU chmod keeps a directory's setgid bit (inherited from TMPDIR) under 0755.
 find "$o" -type d -exec chmod 00755 {} +
 find "$o" -exec touch -h -d @0 {} +
@@ -96,6 +138,7 @@ find "$o" -exec touch -h -d @0 {} +
 cat "$work/in/ramdisk" "$work/overlay.cpio.gz" >"$work/ramdisk"
 
 cmdline="$cmdline_fixed pmos_root_uuid=$root_uuid pmos_boot_uuid=$boot_uuid ostree=/ostree/root.a"
+[ -z "$debug" ] || cmdline="$cmdline console=ttyGS0,115200"
 for word in $forbidden androidboot.slot_suffix; do
   case " $cmdline " in *" $word"*) fail "forbidden argument $word in: $cmdline" ;; esac
 done
@@ -138,7 +181,7 @@ cmp -s "$work/check/kernel" "$kernel" && cmp -s "$work/check/dtb" "$dtb" || fail
 # The donor ramdisk is a zstd cpio, the appended overlay a gzip cpio; the
 # kernel unpacks both. Check the donor is a byte-exact prefix and parse the
 # overlay archive (later files replace earlier ones).
-python3 - "$work/check/ramdisk" "$work/in/ramdisk" "$script" <<'PY' || fail "the ramdisk lacks the OSTree boot pieces"
+python3 - "$work/check/ramdisk" "$work/in/ramdisk" "$script" "${debug:-0}" <<'PY' || fail "the ramdisk lacks the OSTree boot pieces"
 import gzip, sys
 final = open(sys.argv[1], "rb").read()
 donor = open(sys.argv[2], "rb").read()
@@ -158,6 +201,10 @@ script = open(sys.argv[3], "rb").read()
 assert files["init_functions.sh"][1] == script, "init_functions.sh"
 for name in ("hooks-extra/50-luma-ostree-default.sh",):
     assert files[name][0] & 0o111, name
+assert "etc/luma-fp6-ostree" in files, "etc/luma-fp6-ostree"
+if sys.argv[4] == "1":
+    assert files["usr/lib/modules/g_serial.ko"][1][:4] == b"\x7fELF", "g_serial.ko"
+    assert files["hooks-extra/51-reatoll-debug-console.sh"][0] & 0o111, "51-reatoll-debug-console.sh"
 assert files["usr/lib/luma/ostree-boot.sh"][1], "ostree-boot.sh"
 PY
 python3 "$avbtool" verify_image --image "$work/boot.img" >/dev/null
