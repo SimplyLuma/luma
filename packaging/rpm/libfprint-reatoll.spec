@@ -30,7 +30,10 @@ if the installed libfprint is newer, apply with
 "rpm-ostree override replace".
 
 %prep
-%setup -q -n libfprint-%{version}-reatroll
+/usr/lib/rpm/rpmuncompress -x %{SOURCE0}
+i=0
+while [ ! -d libfprint-%{version}-reatroll ] && [ $i -lt 60 ]; do sleep 1; i=$((i+1)); done
+%setup -q -T -D -n libfprint-%{version}-reatroll
 
 %build
 %meson -Ddrivers=goodixqsee -Dintrospection=disabled -Ddoc=disabled -Dgtk-examples=disabled -Dinstalled-tests=false -Dudev_rules=disabled -Dudev_hwdb=disabled
