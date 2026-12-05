@@ -4,7 +4,7 @@
 # downloads, any sandboxed app), goes straight to the named system handler
 # while that handler is its default, without the "choose an application"
 # prompt. Valet reviews a package and asks before installing it.
-# Keep in step with gnome-mimeapps.list. Archives and folders are not
+# Keep in step with mimeapps.list. Archives and folders are not
 # packages and keep the chooser.
 [Open Directly]
 application/x-rpm=io.luma.Valet.desktop

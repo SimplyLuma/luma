@@ -233,8 +233,8 @@ install -d -m 0755 %{buildroot}%{_userpresetdir}
 printf 'enable luma-connect-sync.timer\nenable luma-connect-sync.path\nenable luma-connect-sync-watch.service\n' > %{buildroot}%{_userpresetdir}/80-luma-connect-sync.preset
 install -D -m 0644 data/60-luma-handheld-telephony.rules \
   %{buildroot}%{_datadir}/polkit-1/rules.d/60-luma-handheld-telephony.rules
-install -D -m 0644 data/luma-mimeapps.list \
-  %{buildroot}%{_sysconfdir}/xdg/mimeapps.list
+# The system defaults (/etc/xdg/mimeapps.list) are luma-desktop-launcher-policy's,
+# one desktop-neutral list for every session.
 
 install -d -m 0755 %{buildroot}%{_sysconfdir}/skel/Photos
 install -D -m 0644 data/luma-user-dirs.dirs \
@@ -704,7 +704,6 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 %{_userunitdir}/luma-connect-sync-watch.service
 %{_userpresetdir}/80-luma-connect-sync.preset
 %{_datadir}/polkit-1/rules.d/60-luma-handheld-telephony.rules
-%config(noreplace) %{_sysconfdir}/xdg/mimeapps.list
 %config(noreplace) %{_sysconfdir}/skel/.config/user-dirs.dirs
 %dir %{_sysconfdir}/skel/Photos
 

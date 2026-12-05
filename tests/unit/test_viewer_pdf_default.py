@@ -49,7 +49,7 @@ def defaults(path):
 
 class ShippedDefaultsTests(unittest.TestCase):
     def test_desktop_policy_sends_every_pdf_type_to_viewer(self):
-        policy = defaults(ROOT / "src/luma-desktop-launcher-policy/gnome-mimeapps.list")
+        policy = defaults(ROOT / "src/luma-desktop-launcher-policy/mimeapps.list")
         for mime in PDF_TYPES:
             self.assertEqual(policy.get(mime, "").split(";")[0], VIEWER, mime)
 

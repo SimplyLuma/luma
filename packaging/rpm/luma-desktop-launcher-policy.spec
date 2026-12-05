@@ -36,7 +36,8 @@ cp %{SOURCE1} LICENSE.md
 install -d %{buildroot}%{_datadir}/luma/desktop-overrides/applications
 install -m 0644 applications/*.desktop %{buildroot}%{_datadir}/luma/desktop-overrides/applications/
 install -D -m 0644 60-luma-desktop-launcher-policy.conf %{buildroot}%{_prefix}/lib/environment.d/60-luma-desktop-launcher-policy.conf
-install -D -m 0644 gnome-mimeapps.list %{buildroot}%{_sysconfdir}/xdg/gnome-mimeapps.list
+install -D -m 0644 mimeapps.list %{buildroot}%{_sysconfdir}/xdg/mimeapps.list
+test ! -e %{buildroot}%{_sysconfdir}/xdg/gnome-mimeapps.list
 install -D -m 0644 open-directly.list %{buildroot}%{_datadir}/luma/open-directly.list
 
 # The browser's own energy settings, as recommended defaults rather than
@@ -105,15 +106,22 @@ for type in application/pdf application/x-bzpdf application/x-gzpdf application/
     image/png image/jpeg image/gif image/bmp image/tiff image/webp image/avif image/heif image/svg+xml \
     text/plain text/markdown text/csv text/tab-separated-values application/json application/xml \
     text/x-python text/x-csrc text/x-chdr text/x-c++src model/obj model/stl model/x.stl-ascii model/x.stl-binary; do
-  grep -Fxq "$type=org.projectluma.Viewer.desktop;" %{buildroot}%{_sysconfdir}/xdg/gnome-mimeapps.list
+  grep -Fxq "$type=org.projectluma.Viewer.desktop;" %{buildroot}%{_sysconfdir}/xdg/mimeapps.list
 done
 test ! -e %{buildroot}%{_datadir}/luma/desktop-overrides/applications/org.gnome.Papers.desktop
 # Every package type goes to Valet, by its one desktop id.
 for type in application/x-rpm application/vnd.debian.binary-package application/vnd.appimage application/vnd.flatpak application/vnd.flatpak.ref \
     application/vnd.flatpak.repo application/vnd.snap application/vnd.android.package-archive application/vnd.projectluma.android-package-set \
     application/x-ms-dos-executable application/x-msdownload application/x-msi application/vnd.microsoft.portable-executable; do
-  grep -Fxq "$type=io.luma.Valet.desktop;" %{buildroot}%{_sysconfdir}/xdg/gnome-mimeapps.list
+  grep -Fxq "$type=io.luma.Valet.desktop;" %{buildroot}%{_sysconfdir}/xdg/mimeapps.list
   grep -Fxq "$type=io.luma.Valet.desktop" %{buildroot}%{_datadir}/luma/open-directly.list
+done
+# One desktop-neutral list (every desktop reads mimeapps.list): Depot's and the
+# phone handlers that prairie-core-apps used to ship in it are here.
+for entry in x-scheme-handler/appstream=org.projectluma.Depot.desktop\; x-scheme-handler/luma-depot=org.projectluma.Depot.desktop\; \
+    x-scheme-handler/tel=org.projectluma.Phone.desktop\; x-scheme-handler/sms=org.projectluma.Messages.desktop\; \
+    "application/x-rpm=io.luma.Valet.desktop;org.projectluma.ApplicationInstaller.desktop;"; do
+  grep -Fxq "$entry" %{buildroot}%{_sysconfdir}/xdg/mimeapps.list
 done
 grep -Fxq 'org.gnome.Papers luma-viewer' %{buildroot}%{_datadir}/luma/system-flatpak-replacements.txt
 bash -n %{buildroot}%{_libexecdir}/luma-flatpak-replacements
@@ -148,7 +156,7 @@ rm -rf "$check"
 %license LICENSE.md
 %{_datadir}/luma/desktop-overrides/
 %{_prefix}/lib/environment.d/60-luma-desktop-launcher-policy.conf
-%config(noreplace) %{_sysconfdir}/xdg/gnome-mimeapps.list
+%config(noreplace) %{_sysconfdir}/xdg/mimeapps.list
 %{_datadir}/luma/open-directly.list
 %{_sysconfdir}/chromium/policies/recommended/luma-energy.json
 %{_sysconfdir}/opt/chrome/policies/recommended/luma-energy.json
