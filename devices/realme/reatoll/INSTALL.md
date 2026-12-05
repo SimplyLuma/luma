@@ -57,10 +57,13 @@ console (the kernel builds the g_serial console in):
 1. Boot, log in on the console, and copy the kit repository and the
    development key onto the phone (for example with adb over the serial
    gadget, or by mounting the kit LumaBoot filesystem).
-2. Trust the development key:
-   install it as /etc/pki/ostree/luma-release.gpg and under
-   /etc/pki/rpm-gpg/, then run luma-device-layer apply --retry, or
-   rpm-ostree install the packages from the kit repository directly.
+2. Apply the packages by hand, the way the porting guide prescribes
+   while a port is not adopted: mount the kit LumaBoot filesystem and
+   rpm-ostree install ./luma-device-kit/repo/Packages/*.rpm
+   Never replace /etc/pki/ostree/luma-release.gpg with the development
+   key: that keyring verifies OS updates from the ARM nightly, and the
+   first start applies a kit automatically only once Luma adopts the
+   port and signs its repository.
 3. Reboot once. Updates then follow the device repository URL.
 
 The kit carries the kernel modules, the Adreno 618 GMU and SQE firmware,
@@ -81,7 +84,10 @@ boot image and never changes `vbmeta`.
 
 ## Firmware
 
-Luma does not ship firmware. The device's blobs (Wi-Fi, Bluetooth, modem,
+Luma ships no firmware in the OS image. The device kit carries the Adreno
+618 GMU and SQE microcode; Wi-Fi and Bluetooth come from the base image
+linux-firmware; the modem, DSP, video and touch blobs stay on the phone
+(the stock vendor partition) and are only listed
 GPU, video, display, touch and the fingerprint and keymaster trust
 applications) stay on the phone in the firmware store and are only listed
 in `firmware.manifest`. Every file's SHA-256 is pinned in
