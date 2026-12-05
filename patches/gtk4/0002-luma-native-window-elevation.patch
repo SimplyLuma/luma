@@ -4,18 +4,20 @@ Date: Mon, 31 Aug 2026 10:32:00 -0500
 Subject: [PATCH] theme: draw the LumaUI window frame for ordinary GTK windows
 
 Ordinary GTK CSD windows take the LumaUI window frame as first-party
-LumaUI windows draw it (lumaui-toolkit.css, v70 .win): 20px corners on all
-four sides, the --sh-win stack below and the top rim inside, in Light and
-Dark. An inactive window keeps the same elevation, so the shadow extents
-never change with focus. Maximized and tiled windows sit in the inset work
-area and keep the frame; full screen has none. Popups, message dialogs and
-server-side decorations keep their own rules.
+LumaUI windows draw it (lumaui-toolkit.css, v70 .win): the window
+material (lumaui.colors window_top / window_bottom; high contrast keeps
+GTK's window colour), 20px corners on all four sides, the --sh-win stack
+below and the top rim inside, in Light and Dark. An inactive window keeps
+the same elevation, so the shadow extents never change with focus.
+Maximized and tiled windows sit in the inset work area and keep the frame;
+full screen has none. Popups, message dialogs and server-side decorations
+keep their own rules.
 
 diff --git a/gtk/theme/Default/Default-dark.css b/gtk/theme/Default/Default-dark.css
-index 81d7ba0..85ec207 100644
+index 81d7ba0..f64674a 100644
 --- a/gtk/theme/Default/Default-dark.css
 +++ b/gtk/theme/Default/Default-dark.css
-@@ -1725,9 +1725,9 @@ colorchooser .popover.osd { border-radius: 5px; }
+@@ -1725,9 +1725,11 @@ colorchooser .popover.osd { border-radius: 5px; }
  /********************** Window Decorations * */
  window { border-width: 0px; }
  
@@ -23,11 +25,13 @@ index 81d7ba0..85ec207 100644
 +window.csd { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35), 0 0 44px rgba(0, 0, 0, 0.4), 0 12px 28px -6px rgba(0, 0, 0, 0.5), 0 40px 90px -18px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.06); margin: 0px; border-radius: 20px; }
  
 -window.csd:backdrop { box-shadow: 0 3px 9px 1px transparent, 0 2px 6px 2px rgba(0, 0, 0, 0.2), 0 0 0 1px rgba(0, 0, 0, 0.75); transition: 200ms ease-out; }
++window.csd.background:not(.popup):not(.message) { background-color: #1c1d20; background-image: linear-gradient(to bottom, #232428, #1c1d20); }
++
 +window.csd:backdrop { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35), 0 0 44px rgba(0, 0, 0, 0.4), 0 12px 28px -6px rgba(0, 0, 0, 0.5), 0 40px 90px -18px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.06); transition: none; }
  
  window.csd.popup { border-radius: 5px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 0 0 1px rgba(0, 0, 0, 0.65); }
  
-@@ -1737,11 +1737,7 @@ window.solid-csd { margin: 0; padding: 4px; border: solid 1px #1b1b1b; border-ra
+@@ -1737,11 +1739,7 @@ window.solid-csd { margin: 0; padding: 4px; border: solid 1px #1b1b1b; border-ra
  
  window.solid-csd:backdrop { box-shadow: inset 0 0 0 4px #1b1b1b, inset 0 0 0 3px #353535, inset 0 1px rgba(238, 238, 236, 0.07); }
  
@@ -41,10 +45,10 @@ index 81d7ba0..85ec207 100644
  window.popup { box-shadow: none; }
  
 diff --git a/gtk/theme/Default/Default-light.css b/gtk/theme/Default/Default-light.css
-index 5390b6e..7ea9033 100644
+index 5390b6e..b37861e 100644
 --- a/gtk/theme/Default/Default-light.css
 +++ b/gtk/theme/Default/Default-light.css
-@@ -1737,9 +1737,9 @@ colorchooser .popover.osd { border-radius: 5px; }
+@@ -1737,9 +1737,11 @@ colorchooser .popover.osd { border-radius: 5px; }
  /********************** Window Decorations * */
  window { border-width: 0px; }
  
@@ -52,11 +56,13 @@ index 5390b6e..7ea9033 100644
 +window.csd { box-shadow: 0 0 0 1px rgba(20, 22, 26, 0.16), 0 2px 6px rgba(20, 22, 26, 0.16), 0 0 44px rgba(20, 22, 26, 0.24), 0 20px 50px -6px rgba(20, 22, 26, 0.36), 0 50px 110px -10px rgba(20, 22, 26, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.9); margin: 0px; border-radius: 20px; }
  
 -window.csd:backdrop { box-shadow: 0 5px 16px rgba(30, 41, 59, 0.02), 0 0 0 1px rgba(17, 24, 39, 0.08); transition: 200ms ease-out; }
++window.csd.background:not(.popup):not(.message) { background-color: #eceef1; background-image: linear-gradient(to bottom, #eceef1, #eceef1); }
++
 +window.csd:backdrop { box-shadow: 0 0 0 1px rgba(20, 22, 26, 0.16), 0 2px 6px rgba(20, 22, 26, 0.16), 0 0 44px rgba(20, 22, 26, 0.24), 0 20px 50px -6px rgba(20, 22, 26, 0.36), 0 50px 110px -10px rgba(20, 22, 26, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.9); transition: none; }
  
  window.csd.popup { border-radius: 5px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2), 0 0 0 1px rgba(0, 0, 0, 0.13); }
  
-@@ -1749,11 +1749,7 @@ window.solid-csd { margin: 0; padding: 4px; border: solid 1px #cdc7c2; border-ra
+@@ -1749,11 +1751,7 @@ window.solid-csd { margin: 0; padding: 4px; border: solid 1px #cdc7c2; border-ra
  
  window.solid-csd:backdrop { box-shadow: inset 0 0 0 4px #cdc7c2, inset 0 0 0 3px #f6f5f4, inset 0 1px rgba(255, 255, 255, 0.8); }
  
@@ -70,10 +76,10 @@ index 5390b6e..7ea9033 100644
  window.popup { box-shadow: none; }
  
 diff --git a/gtk/theme/Default/_common.scss b/gtk/theme/Default/_common.scss
-index de493b2..ee3defb 100644
+index de493b2..2dd8a44 100644
 --- a/gtk/theme/Default/_common.scss
 +++ b/gtk/theme/Default/_common.scss
-@@ -4204,31 +4204,30 @@ window {
+@@ -4204,31 +4204,45 @@ window {
    $_wm_border_backdrop: if($variant=='light', transparentize(black, 0.82), transparentize(black, 0.25));
  
    &.csd {
@@ -106,9 +112,7 @@ index de493b2..ee3defb 100644
 +    box-shadow: $_luma_frame_shadow;
      margin: 0px;
 -    border-radius: $window_radius $window_radius 0 0;
-+    border-radius: 20px;
-+
-     &:backdrop {
+-    &:backdrop {
 -      // the transparent shadow here is to enforce that the shadow extents don't
 -      // change when we go to backdrop, to prevent jumping windows.
 -      // The biggest shadow should be in the same order then in the active state
@@ -120,14 +124,31 @@ index de493b2..ee3defb 100644
 -        box-shadow: 0 3px 9px 1px transparent,
 -                    0 2px 6px 2px transparentize(black, 0.8),
 -                    0 0 0 1px $_wm_border_backdrop;
--      }
++    border-radius: 20px;
++
++    // The LumaUI window material: lumaui.colors window_top / window_bottom
++    // (config/shared/design-tokens.json), drawn as lumaui-toolkit.css draws
++    // window.luma-app-window. The title row has no band, so it shows this
++    // material. High contrast keeps GTK's window colour (its tokens alias it);
++    // windows without .background stay transparent.
++    @if $contrast != 'high' {
++      $_luma_window_top: if($variant == 'light', #eceef1, #232428);
++      $_luma_window_bottom: if($variant == 'light', #eceef1, #1c1d20);
++
++      &.background:not(.popup):not(.message) {
++        background-color: $_luma_window_bottom;
++        background-image: linear-gradient(to bottom, $_luma_window_top, $_luma_window_bottom);
+       }
 -      transition: $backdrop_transition;
++    }
++
++    &:backdrop {
 +      box-shadow: $_luma_frame_shadow;
 +      transition: none;
      }
  
      &.popup {
-@@ -4254,23 +4253,11 @@ window {
+@@ -4254,23 +4268,11 @@ window {
      &:backdrop { box-shadow: inset 0 0 0 4px $borders_color, inset 0 0 0 3px $backdrop_bg_color, inset 0 1px $top_hilight; }
    }
  

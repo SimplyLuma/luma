@@ -9,8 +9,10 @@ own distro-wide window material at its canonical toolkit source.
 - `0001-luma-calm-window-shadow.patch` changes only ordinary light-mode CSD
   active/backdrop shadows as the narrow first downstream step.
 - `0002-luma-native-window-elevation.patch` draws the LumaUI window frame
-  (lumaui-toolkit.css, v70 .win) on ordinary GTK CSD windows: 20px corners,
-  the --sh-win stack and the top rim in Light and Dark, the same elevation
+  (lumaui-toolkit.css, v70 .win) on ordinary GTK CSD windows: the window
+  material (`lumaui.colors` window_top / window_bottom, which the title row
+  shows), 20px corners, the --sh-win stack and the top rim in Light and
+  Dark, the same elevation
   when inactive, and the frame kept by maximized and tiled windows in the
   inset work area. Full screen has no frame; popups, message dialogs and
   server-side decoration keep their own rules.

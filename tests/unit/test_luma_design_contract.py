@@ -167,6 +167,34 @@ class LumaDesignContractTests(unittest.TestCase):
         added = [line for line in self.gtk_boundary.splitlines() if line.startswith("+")]
         self.assertFalse([line for line in added if "9999px" in line or "linear-gradient" in line])
 
+    def test_plain_gtk_window_material_is_the_lumaui_window(self):
+        # The title row has no band, so it shows the window material, which
+        # must be lumaui.colors window_top / window_bottom in SCSS and release CSS.
+        colors = json.loads(
+            (ROOT / "config/shared/design-tokens.json").read_text(encoding="utf-8")
+        )["lumaui"]["colors"]
+        light, dark = colors["light"], colors["dark"]
+        frame = (ROOT / "patches/gtk4/0002-luma-native-window-elevation.patch").read_text(
+            encoding="utf-8"
+        )
+        added = "\n".join(line for line in frame.splitlines() if line.startswith("+"))
+        self.assertIn(
+            f"$_luma_window_top: if($variant == 'light', {light['window_top']}, {dark['window_top']});",
+            added,
+        )
+        self.assertIn(
+            f"$_luma_window_bottom: if($variant == 'light', {light['window_bottom']}, {dark['window_bottom']});",
+            added,
+        )
+        for appearance in (light, dark):
+            self.assertIn(
+                "window.csd.background:not(.popup):not(.message) { "
+                f"background-color: {appearance['window_bottom']}; "
+                f"background-image: linear-gradient(to bottom, {appearance['window_top']}, "
+                f"{appearance['window_bottom']}); }}",
+                added,
+            )
+
     def test_generic_command_row_is_toolkit_owned_and_opt_out_safe(self):
         for boundary in (self.libadwaita_command_row, self.gtk_command_row):
             with self.subTest(boundary=boundary[:40]):

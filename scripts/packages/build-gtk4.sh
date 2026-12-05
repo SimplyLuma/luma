@@ -144,6 +144,11 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/gtk4.spec" \
       /org/gtk/libgtk/theme/Default/Default-dark.css >Default-dark.css
     grep -Fq "window.csd { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35), 0 0 44px rgba(0, 0, 0, 0.4), 0 12px 28px -6px rgba(0, 0, 0, 0.5), 0 40px 90px -18px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.06); margin: 0px; border-radius: 20px; }" \
       Default-dark.css
+    # The LumaUI window material (lumaui.colors window_top / window_bottom).
+    grep -Fq "window.csd.background:not(.popup):not(.message) { background-color: #eceef1; background-image: linear-gradient(to bottom, #eceef1, #eceef1); }" \
+      Default-light.css
+    grep -Fq "window.csd.background:not(.popup):not(.message) { background-color: #1c1d20; background-image: linear-gradient(to bottom, #232428, #1c1d20); }" \
+      Default-dark.css
     grep -Fq "windowcontrols > button, windowcontrols > button.image-button { min-width: 30px; min-height: 30px; margin: 0; padding: 0; }" \
       Default-light.css
     grep -Fq "windowcontrols > button.image-button:not(:disabled) { border: none; border-radius: 9px; background: none; box-shadow: none;" \
