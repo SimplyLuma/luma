@@ -346,6 +346,54 @@ class MessagesAgentTests(unittest.TestCase):
         self.assertIsNone(self.agent._reply_target(7, "0" * 32))
         self.assertIsNone(self.agent._reply_target(8, token))
 
+    def arrive_with_server(self, mode):
+        class Endpoint:
+            def reply_mode(self):
+                return mode
+
+            def close(self):
+                pass
+        self.agent.reply_endpoint = Endpoint()
+        self.agent._arrived("gmessages-0123456789abcdef", "chat.one", "Sam", "Dinner?")
+        _summary, _body, options = self.agent.notifier.shown["account:gmessages-0123456789abcdef|chat.one"]
+        return [action for action, _ in options["actions"]], options["hints"]
+
+    def test_luma_shell_and_plain_servers_get_todays_reply_button_and_private_hints(self):
+        for mode in ("luma", ""):
+            with self.subTest(mode=mode):
+                actions, hints = self.arrive_with_server(mode)
+                self.assertEqual(actions, ["default", "react", "reply", "mark-read"])
+                self.assertEqual(set(hints), {"x-luma-inline-reply-path", "x-luma-inline-reply-token",
+                                              "x-luma-conversation"})
+
+    def test_standard_server_gets_the_inline_reply_action_without_the_token(self):
+        actions, hints = self.arrive_with_server("standard")
+        self.assertEqual(actions, ["default", "react", "inline-reply", "mark-read"])
+        self.assertEqual(hints, {})
+        key = "account:gmessages-0123456789abcdef|chat.one"
+        self.agent.notifier.key_for = lambda identifier: key if identifier == 7 else None
+        token = self.agent._reply_token_for(7)
+        self.assertRegex(token, "^[0-9a-f]{32}$")
+        self.assertEqual(self.agent._reply_target(7, token), ("gmessages-0123456789abcdef", "chat.one"))
+        self.assertIsNone(self.agent._reply_token_for(8))
+
+    def test_the_lock_screen_never_carries_the_inline_reply_action(self):
+        from unittest.mock import Mock
+        from prairie_apps.background_agent import Notifier
+        connection = Mock()
+        connection.call_sync.return_value = GLib.Variant("(u)", (5,))
+        locked = [True]
+        notifier = Notifier(connection, "org.projectluma.Messages", "Messages", lock_state=lambda: locked[0],
+                            details_on_lock_screen=lambda: False)
+        actions = [("default", "Open"), ("inline-reply", "Reply"), ("mark-read", "Mark as Read")]
+        notifier.notify("k", "Sam", "Dinner?", actions=actions)
+        self.assertEqual(connection.call_sync.call_args.args[4].unpack()[5],
+                         ["default", "Open", "mark-read", "Mark as Read"])
+        locked[0] = False
+        notifier._screensaver_changed(None, None, None, None, None, GLib.Variant("(b)", (False,)))
+        self.assertEqual(connection.call_sync.call_args.args[4].unpack()[5],
+                         ["default", "Open", "inline-reply", "Reply", "mark-read", "Mark as Read"])
+
     def test_a_conversation_on_screen_is_not_announced_and_is_marked_seen(self):
         self.agent.viewing[":1.42"] = ("gmessages-0123456789abcdef", "chat.one")
         self.agent._arrived("gmessages-0123456789abcdef", "chat.one", "Sam", "Here now")
@@ -394,6 +442,126 @@ class ClockAgentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             service = AlarmService(Application(), store=ClockStore(Path(home) / "state.json"), sandboxed=False)
             self.assertFalse(service._agent_elsewhere())
+
+
+FAKE_NOTIFICATION_SERVER = r"""
+import sys
+from gi.repository import Gio, GLib
+capabilities = [item for item in sys.argv[1].split(",") if item]
+XML = ('<node><interface name="org.freedesktop.Notifications">'
+       '<method name="GetCapabilities"><arg type="as" direction="out"/></method>'
+       '<method name="TestReply"><arg type="u" direction="in"/><arg type="s" direction="in"/></method>'
+       '</interface></node>')
+bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+def call(connection, sender, path, interface, method, parameters, invocation):
+    if method == "GetCapabilities":
+        invocation.return_value(GLib.Variant("(as)", (capabilities,)))
+    else:
+        connection.emit_signal(None, path, interface, "NotificationReplied", parameters)
+        invocation.return_value(None)
+bus.register_object("/org/freedesktop/Notifications", Gio.DBusNodeInfo.new_for_xml(XML).interfaces[0],
+                    call, None, None)
+Gio.bus_own_name_on_connection(bus, "org.freedesktop.Notifications", Gio.BusNameOwnerFlags.NONE,
+                               lambda *_args: print("ready", flush=True), None)
+GLib.MainLoop().run()
+"""
+
+
+class MessagesNotificationServerTests(unittest.TestCase):
+    """Needs a session bus: Luma's Shell, a standard inline-reply server, and neither."""
+
+    TOKEN = "a" * 32
+
+    def setUp(self):
+        if not os.environ.get("DBUS_SESSION_BUS_ADDRESS"):
+            self.skipTest("no session bus")
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.home = tempfile.TemporaryDirectory()
+        self.addCleanup(self.home.cleanup)
+        self.sends = []
+
+    def pump(self, until=lambda: False, seconds=3.0):
+        context = GLib.MainContext.default()
+        deadline = GLib.get_monotonic_time() + int(seconds * 1_000_000)
+        while not until() and GLib.get_monotonic_time() < deadline:
+            context.iteration(False)
+            GLib.usleep(2_000)
+
+    def serve(self, capabilities):
+        server = subprocess.Popen([sys.executable, "-c", FAKE_NOTIFICATION_SERVER, ",".join(capabilities)],
+                                  stdout=subprocess.PIPE, text=True)
+        self.addCleanup(server.stdout.close)
+        self.addCleanup(server.wait, 10)
+        self.addCleanup(server.terminate)
+        self.assertEqual(server.stdout.readline().strip(), "ready")
+        return server
+
+    def endpoint(self):
+        from prairie_apps.messages_reply import ReplyEndpoint
+        endpoint = ReplyEndpoint(self.bus, Path(self.home.name) / "messages.db",
+                                 lambda notification_id, token: ("acct", "chat.one")
+                                 if notification_id == 7 and token == self.TOKEN else None,
+                                 token_for=lambda notification_id: self.TOKEN if notification_id == 7 else None)
+        sends = self.sends
+
+        class Sender:
+            def send(self, address, token, request_id, text, authorized=lambda: True, retry_of=None):
+                sends.append((address, token, text, authorized()))
+                return "uid", "sent"
+        endpoint.sender = Sender()
+        self.addCleanup(endpoint.close)
+        self.pump(lambda: endpoint.server_owner is not None)
+        return endpoint
+
+    def reply(self, notification_id=7, text="synthetic reply"):
+        self.bus.call_sync("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                           "org.freedesktop.Notifications", "TestReply",
+                           GLib.Variant("(us)", (notification_id, text)), None,
+                           Gio.DBusCallFlags.NO_AUTO_START, 3000, None)
+
+    def test_no_notification_server_means_no_inline_reply(self):
+        from prairie_apps.messages_reply import ReplyEndpoint
+        endpoint = ReplyEndpoint(self.bus, Path(self.home.name) / "messages.db", lambda *_args: None)
+        self.addCleanup(endpoint.close)
+        self.assertEqual(endpoint.reply_mode(), "")
+
+    def test_luma_shell_keeps_its_own_path_and_ignores_the_signal(self):
+        from prairie_apps.messages_reply import LUMA_CAPABILITY
+        self.serve(["actions", LUMA_CAPABILITY, "inline-reply"])
+        endpoint = self.endpoint()
+        self.assertEqual(endpoint.reply_mode(), "luma")
+        self.reply()
+        self.pump(seconds=0.5)
+        self.assertEqual(self.sends, [])
+
+    def test_plain_server_ignores_the_signal(self):
+        self.serve(["actions", "body"])
+        endpoint = self.endpoint()
+        self.assertEqual(endpoint.reply_mode(), "")
+        self.reply()
+        self.pump(seconds=0.5)
+        self.assertEqual(self.sends, [])
+
+    def test_standard_server_reply_is_sent_once_through_the_reply_sender(self):
+        self.serve(["actions", "inline-reply"])
+        endpoint = self.endpoint()
+        self.assertEqual(endpoint.reply_mode(), "standard")
+        self.reply(8)
+        self.reply(7, " ")
+        self.reply()
+        self.pump(lambda: self.sends and endpoint.pending == 0)
+        self.assertEqual(self.sends, [(("acct", "chat.one"), self.TOKEN, "synthetic reply", True)])
+        # Only the notification server's owner may deliver a reply.
+        other = Gio.DBusConnection.new_for_address_sync(
+            os.environ["DBUS_SESSION_BUS_ADDRESS"],
+            Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,
+            None, None)
+        self.addCleanup(other.close_sync, None)
+        other.emit_signal(None, "/org/freedesktop/Notifications", "org.freedesktop.Notifications",
+                          "NotificationReplied", GLib.Variant("(us)", (7, "forged")))
+        other.flush_sync(None)
+        self.pump(seconds=0.5)
+        self.assertEqual(len(self.sends), 1)
 
 
 class PublisherTests(unittest.TestCase):

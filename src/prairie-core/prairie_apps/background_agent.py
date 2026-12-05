@@ -536,6 +536,8 @@ class Notifier:
             hints.update(posted.hints)
         flat: list[str] = []
         for action, label in posted.actions:
+            if redact and action == "inline-reply":
+                continue  # no reply field on the lock screen, like the Shell's private hints
             flat += [action, label]
         try:
             result = self.connection.call_sync(
