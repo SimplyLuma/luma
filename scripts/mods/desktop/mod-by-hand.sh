@@ -8,6 +8,15 @@
 # names (KAuth helpers), their slices, and its own system units.
 set -u
 A=/var/lib/luma/mods/available
+# Running user managers and session buses read unit and D-Bus service files once; after a merge or unmerge
+# they reload, so sessions started later see the Mod's units and services (or no longer see them).
+reload_users() {
+  for u in $(loginctl list-users --no-legend | awk '{print $2}'); do
+    systemctl --user -M "$u@" daemon-reload 2>/dev/null &&
+      busctl --user -M "$u@" call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig 2>/dev/null &&
+      echo "reloaded user manager and session bus of $u"
+  done
+}
 mod=${1:-}
 case $mod in ''|-*|*/*|.*) echo "usage: $0 MOD enable|disable" >&2; exit 2 ;; esac
 [ -f "$A/$mod.raw" ] || { echo "no $A/$mod.raw" >&2; exit 2; }
@@ -17,6 +26,7 @@ enable)
   ln -sf "$A/$mod.raw" "/etc/extensions/$mod.raw"
   systemd-sysext refresh
   busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig
+  reload_users
   systemd-sysext status --no-pager; ls /usr/share/wayland-sessions ;;
 disable)
   # What the Mod brought, read from its own image.
@@ -51,6 +61,7 @@ disable)
   [ -n "$(ls -A /etc/extensions)" ] || rmdir /etc/extensions
   systemd-sysext refresh
   busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig
+  reload_users
   systemd-sysext status --no-pager; ls /usr/share/wayland-sessions ;;
 *) echo "usage: $0 MOD enable|disable" >&2; exit 2 ;;
 esac

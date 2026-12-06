@@ -204,8 +204,9 @@ if find "$P/usr/lib/systemd" -path '*.wants/*' -o -path '*.requires/*' | grep -v
   echo "REFUSED: units enabled outside the Mod's own session targets"; exit 8; fi
 
 # The Mod's own files (config/mods/MOD_NAME/layer/sysext), then its build hook.
-cp -r --preserve=mode,timestamps,links "$CONF/layer/sysext/." "$P/"
-# Modes as git records them (0644, or 0755 for programs and directories), whatever the checkout's umask.
+cp -r --no-preserve=mode,ownership,xattr --preserve=timestamps,links "$CONF/layer/sysext/." "$P/"
+# Modes as git records them (0644, or 0755 for programs and directories), whatever the checkout's umask, and
+# none of the checkout's ACLs or other extended attributes.
 (cd "$CONF/layer/sysext" && find . -mindepth 1) | while read -r f; do
   if [ -d "$P/$f" ] || [ -x "$CONF/layer/sysext/$f" ]; then chmod 0755 "$P/$f"; else chmod 0644 "$P/$f"; fi
 done

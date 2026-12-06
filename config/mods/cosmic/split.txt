@@ -12,5 +12,7 @@ cosmic-initial-setup
 # defaults; Fedora's apply_theme_global=true would also write GTK's gtk.css, which every session reads (rule 9).
 cosmic-config-fedora
 # cosmic-bg requires Fedora's default wallpaper (f44-backgrounds); the Mod's COSMIC background is COSMIC's own
-# (cosmic-wallpapers, layer/sysext/usr/share/cosmic/com.system76.CosmicBackground/v1/all).
+# (cosmic-wallpapers, layer/sysext/usr/share/cosmic/com.system76.CosmicBackground{,.Dark,.Light}/v1/all;
+# cosmic-bg reads the dark or light one, which Fedora points at system76-cosmic-{dark,light}.png, files no
+# Fedora package ships).
 desktop-backgrounds-compat

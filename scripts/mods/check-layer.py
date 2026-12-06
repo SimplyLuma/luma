@@ -22,6 +22,8 @@
 # Overlap: src/luma-mods luma_mods/layer_guard.py (the Mods engine's and Depot's guard) checks directory
 # metadata, special modes and caches too; this build-time check also refuses any shadowed base file.
 # - Anything outside /usr and /opt (a Mod never writes /etc).
+# - POSIX ACLs: a build host's default ACLs ride along with copied files and directories and, on a directory the
+#   base also has, override the base's access while merged.
 #
 # Prints one line per problem; exit 1 when there is any.
 
@@ -71,6 +73,18 @@ def generated(rel):
     return parts[-1] in ('gschemas.compiled', 'mime.cache') or any(fnmatch.fnmatch(rel, p) for p in CACHES)
 
 
+def acls(path):
+    """POSIX ACLs on a layer path. overlayfs shows a merged directory's ACLs from the top layer too, and a
+    file copied with its mode from a host checkout carries that checkout's (default) ACLs along."""
+    if not hasattr(os, 'listxattr'):  # not Linux: no POSIX ACLs to read
+        return []
+    try:
+        names = os.listxattr(path, follow_symlinks=False)
+    except OSError:
+        return []
+    return sorted(n for n in names if n in ('system.posix_acl_access', 'system.posix_acl_default'))
+
+
 def problems(tree, build_group=None, base=None):
     found = []
     for top in sorted(os.listdir(tree)):
@@ -82,6 +96,9 @@ def problems(tree, build_group=None, base=None):
             path = os.path.join(root, name)
             rel = os.path.relpath(path, tree)
             info = os.lstat(path)
+            acl = acls(path)
+            if acl:
+                found.append(f'{rel}: POSIX ACL ({", ".join(acl)}), from the build host')
             if build_group is not None and info.st_gid == build_group:
                 found.append(f'{rel}: group {build_group} is the build host\'s')
             if base is not None and rel in base and (base[rel][0] != 'directory' or not stat.S_ISDIR(info.st_mode)):
