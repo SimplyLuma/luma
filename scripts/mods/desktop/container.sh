@@ -25,6 +25,9 @@
 #                     EXCLUDE (packages never installed), REFUSE_PATHS (/usr globs the layer must not have),
 #                     DROP_PATHS (package paths left out of the layer and listed: settings that would act
 #                     outside the Mod's sessions, e.g. polkit rules)
+#                     LUMA_BUILDS (packages the Mod takes at Luma's build instead of Fedora's: their
+#                     repository-only pins in config/desktop/repository-packages.txt, RPMs from build.sh
+#                     --luma-rpms; also when split.txt names them)
 #   packages.txt      what to install
 #   split.txt         optional: "PACKAGE [PATH ...]" per line. A package the desktop's packages require but
 #                     whose files are, all or but the PATHs, not the desktop's (an app that stays an app, a
@@ -38,7 +41,7 @@ umask 022
 case $MOD_NAME in -*|*/*|.*) echo "bad Mod name"; exit 2 ;; esac
 MOD=/usr/share/luma/mods/$MOD_NAME
 SRC=/src; CONF=$SRC/config/mods/$MOD_NAME
-DESKTOP= SESSION_EXEC= SESSION_WRAPPER= SESSION_TARGET= SESSION_TARGETS_RE=; EXCLUDE=(); REFUSE_PATHS=(); DROP_PATHS=()
+DESKTOP= SESSION_EXEC= SESSION_WRAPPER= SESSION_TARGET= SESSION_TARGETS_RE=; EXCLUDE=(); REFUSE_PATHS=(); DROP_PATHS=(); LUMA_BUILDS=()
 . "$CONF/desktop-mod.conf"
 for v in DESKTOP SESSION_EXEC SESSION_TARGET SESSION_TARGETS_RE; do
   [ -n "${!v}" ] || { echo "desktop-mod.conf: $v is not set"; exit 4; }; done
@@ -122,20 +125,42 @@ if rpm --root "$R" -q --quiet ibus && ! rpm --root "$R" -q --quiet ibus-panel &&
   echo "ibus-panel $iver-$irel (Fedora files at the base's ibus EVR)" >> "$O/stand-ins.txt"
 fi
 
-# split.txt: Fedora's package, checked, stands in at its own EVR (release .luma.split) with only the listed paths.
+# LUMA_BUILDS: Luma's build of a Fedora package (a patch the Mod needs), exactly the repository-only pin for
+# this CPU, from /w/luma-rpms (build.sh --luma-rpms).
+declare -A luma_rpm=()
+for name in "${LUMA_BUILDS[@]}"; do
+  nevra=$(grep -E "^$name-[^-]+-[^-]+\.(x86_64|aarch64|noarch)$" "$SRC/config/desktop/repository-packages.txt" |
+    sed -E "s/\.(x86_64|aarch64)$/.$(uname -m)/") || true
+  [ "$(printf '%s\n' "$nevra" | grep -c .)" = 1 ] || { echo "LUMA_BUILDS: no single repository-only pin for $name"; exit 4; }
+  rpmf=/w/luma-rpms/$nevra.rpm
+  [ -f "$rpmf" ] || { echo "LUMA_BUILDS: $nevra.rpm is not in --luma-rpms"; exit 4; }
+  [ "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$rpmf")" = "$nevra" ] || { echo "LUMA_BUILDS: $rpmf is not $nevra"; exit 4; }
+  rpm -K "$rpmf" >> "$O/tools.log"
+  luma_rpm[$name]=$rpmf
+  echo "$nevra $(sha256sum "$rpmf" | cut -d' ' -f1)" >> "$O/luma-builds.txt"
+done
+
+# split.txt: Fedora's package (or Luma's build, LUMA_BUILDS), checked, stands in at its own EVR (release
+# .luma.split) with only the listed paths.
 local_rpms=()
 if [ -f "$CONF/split.txt" ]; then
   while read -r name paths; do
     case $name in ''|'#'*) continue ;; esac
-    I=$(mktemp -d)
-    "${dnf[@]}" -q "${lock[@]}" download --destdir="$I" "$name" >> "$O/tools.log"
-    rpmf=$(ls "$I"/"$name"-[0-9]*.rpm)
+    if [ -n "${luma_rpm[$name]:-}" ]; then
+      rpmf=${luma_rpm[$name]}; unset "luma_rpm[$name]"
+    else
+      I=$(mktemp -d)
+      "${dnf[@]}" -q "${lock[@]}" download --destdir="$I" "$name" >> "$O/tools.log"
+      rpmf=$(ls "$I"/"$name"-[0-9]*.rpm)
+    fi
     v=$(rpm -qp --qf '%{VERSION}' "$rpmf"); r=$(rpm -qp --qf '%{RELEASE}' "$rpmf")
     # shellcheck disable=SC2086
     s=$(standin "$name" "$v" "$r.luma.split" "Fedora $name $v-$r, part" "$rpmf" $paths); local_rpms+=("$s")
     echo "$name $v-$r: ${paths:-(no files)}" >> "$O/stand-ins.txt"
   done < "$CONF/split.txt"
 fi
+# LUMA_BUILDS not split: installed whole.
+for name in "${!luma_rpm[@]}"; do local_rpms+=("${luma_rpm[$name]}"); done
 
 if ! "${dnf[@]}" -y --setopt=best=False --setopt=keepcache=True "${lock[@]}" install $want "${local_rpms[@]}" \
     > "$O/transaction.txt" 2>&1; then

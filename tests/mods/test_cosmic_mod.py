@@ -22,7 +22,7 @@ def conf(mod):
     """desktop-mod.conf as bash sees it."""
     out = subprocess.run(['bash', '-c', 'set -eu; . "$1"; declare -p DESKTOP SESSION_EXEC SESSION_WRAPPER '
                           'SESSION_TARGET SESSION_TARGETS_RE EXCLUDE REFUSE_PATHS 2>/dev/null; '
-                          'echo "DROP=${DROP_PATHS[*]:-}"', 'conf', str(MODS / mod / 'desktop-mod.conf')],
+                          'echo "LUMA=${LUMA_BUILDS[*]:-}"; echo "DROP=${DROP_PATHS[*]:-}"', 'conf', str(MODS / mod / 'desktop-mod.conf')],
                          capture_output=True, text=True, check=True).stdout
     return out
 
@@ -73,6 +73,20 @@ class Cosmic(unittest.TestCase):
     def test_gdm_stays_the_display_manager(self):
         split = {l[0]: l[1:] for l in lines(MOD / 'split.txt')}
         self.assertEqual(split['cosmic-greeter'], ['/usr/bin/cosmic-greeter', '/usr/lib/pam.d/cosmic-greeter'])
+
+    def test_lock_screen_is_lumas_build(self):
+        # Fedora's locker never sets logind's LockedHint; Luma's build does (patches/cosmic-greeter).
+        self.assertEqual(conf('cosmic').split('LUMA=')[1].splitlines()[0].split(), ['cosmic-greeter'])
+        pins = [l for l in (ROOT / 'config/desktop/repository-packages.txt').read_text().splitlines()
+                if l.startswith('cosmic-greeter-')]
+        self.assertEqual(len(pins), 1)
+        release = re.search(r'^COSMIC_GREETER_LUMA_RELEASE=(.+)$',
+                            (ROOT / 'config/desktop/inputs.env').read_text(), re.M).group(1)
+        self.assertTrue(pins[0].startswith(f'cosmic-greeter-1.12.0-{release}.fc44.'))
+        patch = (ROOT / 'patches/cosmic-greeter/0001-locker-set-logind-LockedHint-while-the-session-is-locked.patch')
+        self.assertIn('session.set_locked_hint(locked).await', patch.read_text())
+        self.assertIn('0001-locker-set-logind-LockedHint-while-the-session-is-locked.patch',
+                      (ROOT / 'patches/cosmic-greeter/0000-luma-fedora-spec.patch').read_text())
 
     def test_no_fedora_distribution_config(self):
         # cosmic-config-fedora turns on apply_theme_global (GTK's gtk.css, read by every session).
