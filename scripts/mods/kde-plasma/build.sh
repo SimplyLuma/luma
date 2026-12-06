@@ -6,7 +6,7 @@
 #
 # Builds the kde-plasma Mod (scripts/mods/kde-plasma/container.sh) against one Luma OS commit, on a host of
 # the commit's CPU (x86_64 or aarch64; the container runs natively). The base's rpm database, os-release and
-# SELinux file contexts are read from the commit with `ostree cat` (the repository is only read). DIR must be
+# SELinux file contexts and its /usr directory list are read from the commit with `ostree cat` (the repository is only read). DIR must be
 # empty or a previous work dir of this script; the result is DIR/out/kde-plasma.raw.
 # Runs as root (rootful podman): the layer's files must be root-owned.
 set -euo pipefail
@@ -36,6 +36,7 @@ if [ -n "$repo" ]; then
   ostree --repo="$repo" ls "$commit" /usr/share/rpm | awk '$1 ~ /^-/ {print $NF}' | while read -r path; do
     ostree --repo="$repo" cat "$commit" "$path" > "$base/rpm/${path##*/}"
   done
+  ostree --repo="$repo" ls -R "$commit" /usr | awk '$1 ~ /^d/' > "$base/dirs.txt"
   echo "$commit $ref" > "$base/commit"
 fi
 [ -z "$base_only" ] || exit 0

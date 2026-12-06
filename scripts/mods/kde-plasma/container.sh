@@ -57,7 +57,6 @@ SPEC
   echo "ibus-panel $iver-$irel (Fedora files at the base's ibus EVR)" > "$O/stand-ins.txt"
 fi
 
-rpm --root "$R" -qa --qf '[%{FILENAMES}\t%{FILEMODES}\t%{FILEUSERNAME}\t%{FILEGROUPNAME}\n]' > "$O/base-files.tsv"
 # Fedora's signed packages only; gpgcheck stays on (repository default). kde-gtk-config is excluded: its kded
 # module writes GNOME's and GTK's settings (rule 9).
 dnf5 -y --installroot="$R" --use-host-config --releasever="$VERSION_ID" \
@@ -128,7 +127,7 @@ printf 'ID=%s\nVERSION_ID=%s\nSYSEXT_SCOPE=system\nSYSEXT_ID=%s\n' "$ID" "$VERSI
 G=$(stat -c %g "$W")
 [ "$G" = 0 ] || find "$P" -group "$G" -exec chgrp -h 0 {} +
 find "$P" -type d -perm -2000 -exec chmod g-s {} +
-python3 -I "$SRC/scripts/mods/check-layer.py" "$P" --prefix "$MOD" --base-files "$O/base-files.tsv" $([ "$G" = 0 ] || echo --build-group "$G")
+python3 -I "$SRC/scripts/mods/check-layer.py" "$P" --prefix "$MOD" --base-dirs "$B/dirs.txt" $([ "$G" = 0 ] || echo --build-group "$G")
 
 (cd "$P" && find . -mindepth 1 | sort) > "$O/files-sysext.txt"
 mkfs.erofs --quiet -zlz4hc -T0 --file-contexts="$B/selinux/file_contexts" "$O/$NAME.raw" "$P"

@@ -1,9 +1,9 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: Apache-2.0
 #
-# check-layer.py TREE --prefix /usr/share/luma/mods/<name> [--build-group GID] [--base-files TSV]
+# check-layer.py TREE --prefix /usr/share/luma/mods/<name> [--build-group GID] [--base-dirs LIST]
 #
-# TSV: the base's rpm file list, `rpm -qa --qf '[%{FILENAMES}\t%{FILEMODES}\t%{FILEUSERNAME}\t%{FILEGROUPNAME}\n]'`.
+# LIST: the base OS commit's directories, as `ostree ls -R COMMIT /usr` prints them ("d00755 0 0 0 /usr/bin").
 # With it, a directory the base has must keep the base's mode and owner, and the Mod's own directories may
 # have their own (e.g. a 0710 root:utempter helper dir); without it every directory must be root-owned and
 # world-readable.
@@ -42,10 +42,9 @@ def base_dirs(path):
     dirs = {}
     with open(path) as handle:
         for line in handle:
-            name, mode, user, group = line.rstrip('\n').split('\t')
-            mode = int(mode) & 0o177777
-            if stat.S_ISDIR(mode):
-                dirs[name.lstrip('/')] = (stat.S_IMODE(mode), user, group)
+            fields = line.split(None, 4)
+            if len(fields) == 5 and fields[0].startswith('d'):
+                dirs[fields[4].strip().lstrip('/')] = (int(fields[0][1:], 8), int(fields[1]), int(fields[2]))
     return dirs
 
 
@@ -64,11 +63,11 @@ def problems(tree, prefix, build_group=None, base=None):
             if build_group is not None and info.st_gid == build_group:
                 found.append(f'{rel}: group {build_group} is the build host\'s')
             if stat.S_ISDIR(info.st_mode) and base is not None and rel in base:
-                mode, user, group = base[rel]
+                mode, uid, gid = base[rel]
                 if stat.S_IMODE(info.st_mode) != mode:
                     found.append(f'{rel}: directory mode {stat.S_IMODE(info.st_mode):04o}, the base has {mode:04o}')
-                if ((user, group) == ('root', 'root')) != ((info.st_uid, info.st_gid) == (0, 0)):
-                    found.append(f'{rel}: directory owner {info.st_uid}:{info.st_gid}, the base has {user}:{group}')
+                if (info.st_uid, info.st_gid) != (uid, gid):
+                    found.append(f'{rel}: directory owner {info.st_uid}:{info.st_gid}, the base has {uid}:{gid}')
             elif stat.S_ISDIR(info.st_mode):
                 if info.st_mode & stat.S_ISGID:
                     found.append(f'{rel}: setgid directory')
@@ -86,10 +85,10 @@ def main(argv=None):
     parser.add_argument('tree')
     parser.add_argument('--prefix', required=True)
     parser.add_argument('--build-group', type=int)
-    parser.add_argument('--base-files')
+    parser.add_argument('--base-dirs')
     args = parser.parse_args(argv)
     found = problems(args.tree, args.prefix, args.build_group,
-                     base_dirs(args.base_files) if args.base_files else None)
+                     base_dirs(args.base_dirs) if args.base_dirs else None)
     for line in found:
         print(f'REFUSED: {line}')
     return 1 if found else 0
