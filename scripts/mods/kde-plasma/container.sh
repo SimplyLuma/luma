@@ -15,9 +15,9 @@
 # to /usr/lib/pam.d. Its MIME and GSettings data are compiled under the Mod's own data dir for the same
 # reason: a regenerated cache in /usr/share would shadow the base's while merged.
 set -euo pipefail
-NAME=kde-plasma
-MOD=/usr/share/luma/mods/$NAME
-SRC=/src; CONF=$SRC/config/mods/$NAME
+MOD_NAME=kde-plasma
+MOD=/usr/share/luma/mods/$MOD_NAME
+SRC=/src; CONF=$SRC/config/mods/$MOD_NAME
 # The trees live in the container's own filesystem: a host work dir's default ACLs, group or setgid would
 # end up on the layer's directories.
 W=/w; B=$W/base; R=/build/root; P=/build/tree; O=$W/out
@@ -114,14 +114,14 @@ done
 n=0
 for f in "$P"/usr/share/wayland-sessions/*.desktop "$P"/usr/share/xsessions/*.desktop; do
   [ -f "$f" ] && grep -q '^Exec=.*startplasma' "$f" || continue
-  sed -i "s|^Exec=|Exec=/usr/libexec/luma-mod-$NAME/plasma-session |" "$f"; n=$((n + 1))
+  sed -i "s|^Exec=|Exec=/usr/libexec/luma-mod-$MOD_NAME/plasma-session |" "$f"; n=$((n + 1))
 done
 [ "$n" -gt 0 ] || { echo "no Plasma session file"; exit 4; }
 
 . "$B/os-release"
 mkdir -p "$P/usr/lib/extension-release.d"
-printf 'ID=%s\nVERSION_ID=%s\nSYSEXT_SCOPE=system\nSYSEXT_ID=%s\n' "$ID" "$VERSION_ID" "$NAME" \
-  > "$P/usr/lib/extension-release.d/extension-release.$NAME"
+printf 'ID=%s\nVERSION_ID=%s\nSYSEXT_SCOPE=system\nSYSEXT_ID=%s\n' "$ID" "$VERSION_ID" "$MOD_NAME" \
+  > "$P/usr/lib/extension-release.d/extension-release.$MOD_NAME"
 
 # Directory metadata of the layer wins over the base's while merged: no build-host group, no setgid, and
 # every directory the base has keeps the base's mode and owner. Refuse whatever still would change the base.
@@ -131,8 +131,8 @@ find "$P" -type d -perm -2000 -exec chmod g-s {} +
 python3 -I "$SRC/scripts/mods/check-layer.py" "$P" --prefix "$MOD" --base-dirs "$B/dirs.txt" $([ "$G" = 0 ] || echo --build-group "$G")
 
 (cd "$P" && find . -mindepth 1 | sort) > "$O/files-sysext.txt"
-mkfs.erofs --quiet -zlz4hc -T0 --file-contexts="$B/selinux/file_contexts" "$O/$NAME.raw" "$P"
-(cd "$O" && sha256sum "$NAME.raw" > "$NAME.raw.sha256")
+mkfs.erofs --quiet -zlz4hc -T0 --file-contexts="$B/selinux/file_contexts" "$O/$MOD_NAME.raw" "$P"
+(cd "$O" && sha256sum "$MOD_NAME.raw" > "$MOD_NAME.raw.sha256")
 grep -h '^Exec=' "$P"/usr/share/wayland-sessions/*.desktop
 echo "$(wc -l < "$O/added-packages.txt") packages, $(wc -l < "$O/files-sysext.txt") paths, $(du -sm --apparent-size "$P" | cut -f1) MiB tree"
-ls -l "$O/$NAME.raw"; cat "$O/$NAME.raw.sha256"
+ls -l "$O/$MOD_NAME.raw"; cat "$O/$MOD_NAME.raw.sha256"
