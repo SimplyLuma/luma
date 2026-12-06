@@ -11,3 +11,5 @@ cosmic-wallpapers
 # The Mod's own COSMIC defaults (layer/sysext/usr/share/cosmic): COSMIC's wallpaper; the dock in COSMIC's order
 # (browser, files, terminal, store, settings) with Viola, Luma's Files and Terminal, Depot for COSMIC Store, and
 # COSMIC Settings. COSMIC's own Files, Terminal and Text Editor are offered as ordinary apps.
+# start-cosmic's dconf profile (/usr/share/dconf/profile/cosmic) keeps COSMIC's writes to GNOME keys in
+# ~/.config/dconf/cosmic; the Mod's copy also reads Luma's system defaults (system-db:luma, as Luma's own profile).

@@ -119,6 +119,11 @@ class Cosmic(unittest.TestCase):
             self.assertIn('/usr/share/backgrounds/cosmic/', text)
             self.assertIn("filter_by_theme: false,", text)
 
+    def test_dconf_profile(self):
+        profile = (LAYER / 'usr/share/dconf/profile/cosmic').read_text().split()
+        self.assertEqual(profile[:2], ['user-db:cosmic', 'user-db:user'])
+        self.assertIn('system-db:luma', profile)
+
     def test_no_etc_in_layer(self):
         self.assertEqual(sorted(p.name for p in LAYER.iterdir()), ['usr'])
 
