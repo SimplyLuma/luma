@@ -141,6 +141,8 @@ chmod -R a+rX "$rpmbuild_dir"
     test -L usr/lib/systemd/system/multi-user.target.wants/luma-mod-boot-observe.service
     test -L usr/lib/systemd/system/graphical.target.wants/luma-mod-boot-promote.service
     test -L usr/lib/systemd/system/timers.target.wants/luma-mod-boot-watchdog.timer
+    test -s usr/lib/systemd/system/luma-mod-caches.service
+    test -L usr/lib/systemd/system/sysinit.target.wants/luma-mod-caches.service
     test -L usr/lib/systemd/user/graphical-session-pre.target.wants/luma-mod-recover.service
     grep -Fq "ClosedSystemBackend" \
       usr/lib/python3*/site-packages/luma_mods/privileged.py
