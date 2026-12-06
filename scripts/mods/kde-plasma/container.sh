@@ -23,7 +23,7 @@ cp -a "$B/rpm/." "$R/usr/lib/sysimage/rpm/"
 rpm --root "$R" -qa --qf '%{NAME}\n' | sort > "$O/base-names.txt"
 [ "$(wc -l < "$O/base-names.txt")" -gt 1000 ] || { echo "base rpm database not read"; exit 4; }
 . /etc/os-release
-base_fedora=$(rpm --root "$R" -q --qf '%{VERSION}' fedora-release-common)
+base_fedora=$(rpm --root "$R" -q --qf '%{VERSION}' fedora-repos)
 [ "$base_fedora" = "$VERSION_ID" ] || { echo "base is Fedora $base_fedora, builder is Fedora $VERSION_ID"; exit 4; }
 dnf5 -y -q install erofs-utils shared-mime-info glib2 python3 rpm-build cpio >> "$O/tools.log"
 
