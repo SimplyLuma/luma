@@ -126,7 +126,13 @@ def seal(source, target, inputs=False, graph=False):
         source / 'src/luma-installer/luma_installer/depot_signature.py',
         # publish-runtime.sh lays out org.projectluma.Platform.openh264 from
         # Cisco's pinned binary record (runtime/openh264-extension.sh).
-        source / 'src/luma-openh264/cisco-openh264.conf']
+        source / 'src/luma-openh264/cisco-openh264.conf',
+        # ... and org.gtk.Gtk3theme.Luma/Luma-dark from the installed GTK 3
+        # theme's own files (runtime/gtk3-theme-extension.sh).
+        source / 'src/luma-shell-state/gtk.css',
+        source / 'src/luma-shell-state/gtk-dark.css',
+        source / 'src/luma-shell-state/luma-common.css'] + list(
+        (source / 'src/luma-shell-state/gtk3-assets').glob('*.svg'))
     records = {}
     for path in sorted(selected):
         if '__pycache__' in path.parts: continue

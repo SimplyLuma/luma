@@ -99,6 +99,18 @@ class Handoff(unittest.TestCase):
         shipping=json.loads((self.root/'shipping.json').read_text());shipping['applications'][0]='org.projectluma.Write';self.write('shipping.json',shipping)
         with self.assertRaises(ValueError):self.run_handoff()
         self.assertEqual(self.calls,[])
+    def test_gtk3_theme_runtimes_install_together_or_not_at_all(self):
+        themes=[]
+        for name in sorted(baseline.THEMES):
+            ref=f'runtime/{name}/x86_64/3.22';body=ref.encode();h=hashlib.sha256(body).hexdigest()
+            (self.root/(h+'.flatpak')).write_bytes(body)
+            themes.append({'ref':ref,'commit':h,'sha256':h,'bytes':len(body),'file':h+'.flatpak'})
+        self.manifest['bundles']=self.rows+themes[:1];self.write('manifest.json',self.manifest)
+        with self.assertRaises(ValueError):self.run_handoff()
+        self.assertEqual(self.calls,[])
+        self.manifest['bundles']=self.rows+themes;self.write('manifest.json',self.manifest)
+        self.assertEqual(self.run_handoff(),'completed')
+        self.assertTrue({row['ref'] for row in themes}<=set(self.calls))
     def test_linked_state_ancestor_refused(self):
         target=self.home/'other';target.mkdir();link=self.home/'linked';link.symlink_to(target,target_is_directory=True);self.state=link/'state'
         with self.assertRaises(ValueError):self.run_handoff()

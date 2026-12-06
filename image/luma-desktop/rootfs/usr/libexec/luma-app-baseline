@@ -14,6 +14,9 @@ STATE=Path('/var/lib/luma/app-baseline')
 OPTIONAL={'org.projectluma.Write','org.projectluma.Grid','org.projectluma.Stage','org.projectluma.Session','org.projectluma.Reel','org.projectluma.Darkroom'}
 RETIRED={'org.projectluma.Displays'}
 RUNTIMES={'org.projectluma.Platform','org.projectluma.Platform.GL.default','org.projectluma.Platform.Locale'}
+# Flatpak's GTK 3 theme extension (branch 3.22) for sandboxed GTK 3 apps.
+# Baselines produced before the themes were published carry neither.
+THEMES={'org.gtk.Gtk3theme.Luma','org.gtk.Gtk3theme.Luma-dark'}
 HEX=re.compile('[0-9a-f]{64}')
 
 
@@ -62,6 +65,8 @@ def validate(root,architecture,*,hash_bundles=True,historical=False):
     if key.stat().st_size>65536 or manifest.get('public_key_sha256')!=digest(key) or digest(key)!='39df35f1e59e766cd4d76ce71dabc99b5e14bbc2596e33e4e5613b8f07be041f':raise ValueError('Baseline public key changed.')
     expected={f'runtime/{name}/{architecture}/44' for name in RUNTIMES}|{f'app/{name}/{architecture}/beta' for name in apps}
     rows=manifest.get('bundles')
+    themes={f'runtime/{name}/{architecture}/3.22' for name in THEMES}
+    if isinstance(rows,list) and themes<={row.get('ref') for row in rows if isinstance(row,dict)}:expected|=themes
     if not isinstance(rows,list) or len(rows)!=len(expected) or {row.get('ref') for row in rows}!=expected:raise ValueError('Baseline ref closure is incomplete or ambiguous.')
     files={'manifest.json','shipping.json','roles.json','luma-depot.gpg'}
     for row in rows:

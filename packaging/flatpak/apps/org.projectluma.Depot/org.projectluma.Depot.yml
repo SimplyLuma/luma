@@ -36,6 +36,7 @@ modules:
       - install -Dm644 src/luma-depot/data/depot.css /app/share/luma/depot/depot.css
       - install -Dm644 src/luma-depot/data/depot-redesign.css /app/share/luma/depot/depot-redesign.css
       - install -Dm644 src/luma-depot/data/luma-logo-white.svg /app/share/luma/depot/luma-logo-white.svg
+      - install -Dm644 src/luma-depot/data/wallpapers/prism.jpg /app/share/luma/depot/wallpapers/prism.jpg
       - install -d /app/share/luma/depot/screenshots /app/share/luma/depot/photos /app/share/luma/depot/rooms
       - install -m644 src/luma-depot/data/screenshots/*.webp /app/share/luma/depot/screenshots/
       - install -m644 src/luma-depot/data/photos/*.webp /app/share/luma/depot/photos/

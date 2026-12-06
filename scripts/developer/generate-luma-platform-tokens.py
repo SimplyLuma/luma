@@ -69,6 +69,8 @@ def load_document() -> dict:
 
 def render_window_theme(toolkit: int, appearance: str) -> str:
     """Native named-theme entry point; inner AppKit islands are untouched."""
+    if toolkit == 3:
+        return render_gtk3_window_theme(appearance)
     profiles = load_document()["window_elevation"]
     states = ("fullscreen", "tiled", "tiled-top", "tiled-left",
               "tiled-right", "tiled-bottom")
@@ -122,6 +124,213 @@ def render_window_theme(toolkit: int, appearance: str) -> str:
         f"window.csd.maximized:not(.fullscreen){tail} {{ border-radius: {radius}px; }}",
         f"window.csd.maximized:not(.fullscreen) headerbar {{ border-radius: {radius}px {radius}px 0 0; }}",
     ])
+    return "\n".join(lines) + "\n"
+
+
+# The LumaUI window's outer shadow (lumaui-toolkit.css "The LumaUI window, v70",
+# --sh-win): (x, y, blur, spread, colour role) per layer, then the --rim inset.
+LUMAUI_WINDOW_SHADOW = {
+    "light": ((0, 0, 0, 1, "window_ring"), (0, 2, 6, 0, "window_shadow_near"),
+              (0, 0, 44, 0, "window_shadow_glow"), (0, 20, 50, -6, "window_shadow_mid"),
+              (0, 50, 110, -10, "window_shadow_far")),
+    "dark": ((0, 0, 0, 1, "window_ring"), (0, 2, 6, 0, "window_shadow_near"),
+             (0, 0, 44, 0, "window_shadow_glow"), (0, 12, 28, -6, "window_shadow_mid"),
+             (0, 40, 90, -18, "window_shadow_far")),
+}
+
+# GTK 3 window chrome glyphs: Lucide in GTK 3's symbolic stroke format, next to
+# the theme's CSS (src/luma-shell-state/gtk3-assets).
+GTK3_GLYPHS = ("minus", "maximize-2", "x", "chevron-down")
+
+
+def _px(value: float) -> str:
+    return f"{_css_number(value)}px" if value else "0"
+
+
+def gtk3_window_shadow(appearance: str) -> str:
+    """The v70 stack for GTK 3. GTK 3 blurs a box-shadow with its CSS blur value
+    as the deviation-derived radius where GTK 4 (and the CSS spec) use half of
+    it, so every blur is halved here; the drawn shadow and the shadow extents
+    GTK 3 reserves (145/95/145/195 light, 109/69/109/149 dark) then match
+    LumaUI's GTK 4 windows."""
+    colours = _lumaui()["colors"][appearance]
+    layers = []
+    for x, y, blur, spread, role in LUMAUI_WINDOW_SHADOW[appearance]:
+        lengths = [_px(x), _px(y), _px(blur / 2)] + ([_px(spread)] if spread else [])
+        layers.append(" ".join(lengths) + f" {colours[role]}")
+    layers.append(f"inset 0 1px 0 {colours['window_rim']}")
+    return ", ".join(layers)
+
+
+def render_gtk3_window_theme(appearance: str) -> str:
+    """The GTK 3 named theme: Adwaita, the shared Luma rules, and the LumaUI
+    window chrome measured from lumaui-toolkit.css (v70): 20px frame with the
+    --sh-win stack, kept when inactive, maximized and tiled; a 46px title row on
+    the frame's own material; three separate 30px window controls with Lucide
+    glyphs; the application's own title-row buttons flat and 30px tall, as
+    LumaUI's title-row buttons (.lumaui-sidebar-toggle). Only CSS: the same files
+    are the org.gtk.Gtk3theme.Luma Flatpak extension."""
+    document = load_document()
+    window = document["lumaui"]["window"]
+    colours = document["lumaui"]["colors"][appearance]
+    legacy = document[appearance]
+    resource = "Adwaita/gtk-contained" + ("-dark" if appearance == "dark" else "") + ".css"
+    radius, row = window["radius"], window["title_height"]
+    control, gap = window["control_size"], window["control_gap"]
+    start, end = window["title_padding_start"], window["title_padding_end"]
+    inset = (row - control) // 2
+    # A frame is a toplevel's own: menus, message dialogs and the solid
+    # fallback keep Adwaita's; Quick View's opt-in preview chrome keeps its own.
+    frame = ".csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window)"
+    rows = [f"{frame} headerbar.titlebar", f"{frame} .titlebar headerbar"]
+    title_buttons = [f"{r} button:not(.titlebutton):not(.luma-identity-button)" for r in rows]
+    flat = [f"{b}:not(.suggested-action):not(.destructive-action)" for b in title_buttons]
+    controls = [f"{r} button.titlebutton" for r in rows]
+
+    def rule(selectors, *declarations, states=("",)):
+        names = [f"{sel}{state}" for sel in selectors for state in states]
+        return [",\n".join(names) + " {"] + [f"  {d};" for d in declarations] + ["}"]
+
+    def sub(selectors, tail):
+        return [f"{sel}{tail}" for sel in selectors]
+
+    glyph = lambda name: f'-gtk-recolor(url("assets/lumaui-{name}-symbolic.svg"))'
+    lines = ["/* Generated from config/shared/design-tokens.json. */",
+             f'@import url("resource:///org/gtk/libgtk/theme/{resource}");',
+             '@import url("luma-common.css");',
+             "",
+             '/* LumaUI window chrome, lumaui-toolkit.css "The LumaUI window, v70". */',
+             f"@define-color luma_window_top {colours['window_top']};",
+             f"@define-color luma_window_bottom {colours['window_bottom']};",
+             f"@define-color luma_frame_ink {colours['frame_ink']};",
+             f"@define-color luma_frame_muted {colours['frame_muted']};",
+             f"@define-color luma_title_hover {legacy['hover']};",
+             f"@define-color luma_control_hover {colours['window_control_hover']};",
+             f"@define-color luma_close_hover {colours['window_close_hover']};",
+             f"@define-color luma_close_hover_ink {colours['window_close_hover_ink']};",
+             f"@define-color luma_focus_ring {colours['focus_ring']};",
+             "",
+             "/* The frame: 20 round, --sh-win and the --rim, the same when inactive,",
+             " * maximized and tiled (the shadow then sits inside the work area). */"]
+    lines += rule([f"{frame} decoration"],
+                  f"border-radius: {radius}px",
+                  "background-color: @luma_window_bottom",
+                  "background-image: linear-gradient(to bottom, @luma_window_top, @luma_window_bottom)",
+                  f"box-shadow: {gtk3_window_shadow(appearance)}",
+                  "transition: none", states=("", ":backdrop"))
+    lines += rule([f"{frame}.fullscreen decoration"], "border-radius: 0", "box-shadow: none",
+                  states=("", ":backdrop"))
+    lines += ["/* The window's own material under the title row. GTK paints it as a square",
+              " * box over the decoration, so it takes the frame's bottom corners. Maximized",
+              " * without Luma's gtk3 0006 (Flatpak runtimes) the window is edge to edge and",
+              " * square; with 0006 the background is clipped to the frame's rounded box. */"]
+    lines += rule([f"{frame}.background"],
+                  "background-color: @luma_window_bottom",
+                  "background-image: linear-gradient(to bottom, @luma_window_top, @luma_window_bottom)",
+                  f"border-radius: 0 0 {radius}px {radius}px",
+                  states=("", ":backdrop"))
+    lines += rule([f"{frame}.background.maximized", f"{frame}.background.fullscreen"],
+                  "border-radius: 0", states=("", ":backdrop"))
+    lines += ["/* The title row: 46 tall on the frame's material (no band), the identity",
+              " * 14 from the start edge, the window controls 10 from the end edge. */"]
+    lines += rule(rows,
+                  f"min-height: {row}px", f"padding: 0 {end}px 0 {start}px",
+                  "margin: 0", "border: none", "border-radius: 0",
+                  "background: none", "box-shadow: none", "color: @luma_frame_ink",
+                  states=("", ":backdrop"))
+    lines += rule(sub(rows, ":dir(rtl)"), f"padding: 0 {start}px 0 {end}px")
+    lines += ["/* Maximized without Luma's gtk3 0006 (Flatpak runtimes): GTK draws no",
+              " * decoration and paints the window background below the title row only,",
+              " * so the row carries the frame's material itself. With 0006 the row is",
+              " * clipped to the frame's rounded box and nothing changes. */"]
+    lines += rule(sub([f"{frame}.maximized headerbar.titlebar", f"{frame}.maximized .titlebar headerbar"], ""),
+                  "background-color: @luma_window_top", states=("", ":backdrop"))
+    lines += rule([f"{frame} .titlebar:not(headerbar)"], "border: none", "border-radius: 0",
+                  "background: none", "box-shadow: none", states=("", ":backdrop"))
+    lines += rule(sub(rows, " .title"), "font-size: 13px", "font-weight: 600",
+                  "color: @luma_frame_ink", states=("", ":backdrop"))
+    lines += rule(sub(rows, " .subtitle"), "color: @luma_frame_muted", states=("", ":backdrop"))
+    lines += ["/* The identity (v70 .tbar img + b + .chev): no plate at rest, hovered or",
+              " * open; the kit's focus ring from the keyboard. */"]
+    ident = sub(rows, " .luma-identity-button")
+    lines += rule(ident, "min-width: 0", "min-height: 0", "margin: 0", "padding: 0",
+                  "border: none", f"border-radius: {window['identity_icon_radius']}px",
+                  "background: none", "box-shadow: none", "text-shadow: none",
+                  "-gtk-icon-shadow: none", "outline-color: transparent",
+                  "color: @luma_frame_ink",
+                  states=("", ":hover", ":active", ":checked", ":backdrop"))
+    lines += rule(sub(ident, ":focus"), "outline: 2px solid @luma_focus_ring",
+                  "outline-offset: 2px", f"-gtk-outline-radius: {window['identity_icon_radius'] + 2}px")
+    lines += rule(sub(rows, " .luma-automatic-identity"),
+                  f"margin-right: {window['identity_gap'] - 6}px")
+    lines += rule(sub(rows, " .luma-automatic-identity:dir(rtl)"), "margin-right: 0",
+                  f"margin-left: {window['identity_gap'] - 6}px")
+    icon = window["identity_icon"]
+    lines += rule(sub(rows, " frame.luma-identity-icon"),
+                  f"min-width: {icon}px", f"min-height: {icon}px", "padding: 0", "border: none",
+                  f"border-radius: {window['identity_icon_radius']}px",
+                  "box-shadow: 0 1px 1px rgba(0, 0, 0, 0.3)", "background: none")
+    lines += rule(sub(rows, " frame.luma-identity-icon > border"), "border: none")
+    lines += rule(sub(rows, " .luma-identity-label"),
+                  'font-family: "Figtree", sans-serif',
+                  f"font-size: {_css_number(window['identity_name_size'])}px",
+                  f"font-weight: {window['identity_name_weight']}",
+                  f"letter-spacing: {_css_number(window['identity_name_tracking'])}px",
+                  "color: @luma_frame_ink", states=("", ":backdrop"))
+    chevron = window["identity_chevron"]
+    lines += rule(sub(rows, " .luma-identity-chevron"),
+                  f"min-width: {chevron}px", f"min-height: {chevron}px",
+                  f"background-image: {glyph('chevron-down')}",
+                  "background-repeat: no-repeat", "background-position: center",
+                  "color: @luma_frame_muted", states=("", ":backdrop"))
+    lines += ["/* The application's own title-row buttons: LumaUI's flat 30px title-row",
+              " * button (.lumaui-sidebar-toggle, v70 .lsidebtn): no fill, frame ink-3;",
+              " * hover fills, pressed and checked take the control fill. */"]
+    lines += rule(title_buttons, f"min-height: {control}px", f"margin-top: {inset}px",
+                  f"margin-bottom: {inset}px", "padding: 0 10px", "border: none",
+                  f"border-radius: {window['control_radius']}px",
+                  states=("", ":backdrop"))
+    lines += rule(sub(title_buttons, ".image-button"), f"min-width: {control}px", "padding: 0",
+                  states=("", ":backdrop"))
+    lines += rule(flat, "background: none", "box-shadow: none", "text-shadow: none",
+                  "-gtk-icon-shadow: none", "color: @luma_frame_muted",
+                  "transition: background-color 120ms, color 120ms", states=("", ":backdrop"))
+    lines += rule(flat, "background-color: @luma_title_hover", "background-image: none",
+                  "color: @luma_frame_ink", states=(":hover",))
+    lines += rule(flat, "background-color: @luma_control_hover", "background-image: none",
+                  "box-shadow: none", "color: @luma_frame_ink",
+                  states=(":active", ":checked", ":checked:backdrop"))
+    lines += rule(flat, "background: none", "color: alpha(@luma_frame_muted, 0.45)",
+                  states=(":disabled", ":disabled:backdrop"))
+    lines += rule(sub(flat, ":focus"), "outline: 2px solid @luma_focus_ring",
+                  "outline-offset: 2px", f"-gtk-outline-radius: {window['control_radius'] + 2}px")
+    lines += ["/* The window controls (v70 .wctl): three separate 30px squares 2 apart,",
+              " * Lucide minus / maximize-2 / x in frame ink-3; hover fills with frame ink,",
+              " * Close turns red with white. The glyphs are the theme's: GTK draws its own",
+              " * window-* icons, which stay hidden. */"]
+    lines += rule(controls, f"min-width: {control}px", f"min-height: {control}px",
+                  f"margin: {inset}px 0", "padding: 0", "border: none",
+                  f"border-radius: {window['control_radius']}px",
+                  "background-color: transparent", "background-repeat: no-repeat",
+                  "background-position: center", "box-shadow: none", "text-shadow: none",
+                  "-gtk-icon-shadow: none", "outline-color: transparent",
+                  "color: @luma_frame_muted",
+                  "transition: background-color 120ms, color 120ms", states=("", ":backdrop"))
+    for name, css in (("minimize", "minus"), ("maximize", "maximize-2"), ("close", "x")):
+        lines += rule(sub(controls, f".{name}"), f"background-image: {glyph(css)}",
+                      states=("", ":backdrop", ":hover", ":active"))
+    lines += rule(sub(controls, " > image"), "opacity: 0")
+    lines += rule(controls, "background-color: @luma_control_hover", "color: @luma_frame_ink",
+                  states=(":hover", ":active"))
+    lines += rule(sub(controls, ".close"), "background-color: @luma_close_hover",
+                  "color: @luma_close_hover_ink", states=(":hover", ":active"))
+    lines += rule(sub(controls, ":focus"), "outline: 2px solid @luma_focus_ring",
+                  "outline-offset: 2px", f"-gtk-outline-radius: {window['control_radius'] + 2}px")
+    lines += rule(sub(controls, " + button.titlebutton"), f"margin-left: {gap - 6}px")
+    lines += rule(sub(controls, " + button.titlebutton:dir(rtl)"), "margin-left: 0",
+                  f"margin-right: {gap - 6}px")
+    lines += rule(sub(rows, " separator.titlebutton"), "min-width: 0", "margin: 0 0 0 -3px",
+                  "background: none", "border: none", "opacity: 0")
     return "\n".join(lines) + "\n"
 
 

@@ -160,7 +160,7 @@ class UpdatesPage(Page):
             ok.add_css_class("dq-uok")
             if status == "current":
                 ok.append(icons.image("circle-check"))
-                ok.append(label(f"Every app is up to date on all {len(world.devices)} devices.", "dq-uok-text"))
+                ok.append(label(rules.apps_current_line(world), "dq-uok-text", wrap=True))
             else:
                 ok.add_css_class(status)
                 ok.append(icons.image(STATUS[status][2]))
@@ -189,6 +189,9 @@ class UpdatesPage(Page):
         ground = Backdrop(wallpaper("prism", self.world.assets / "art" if self.world.assets else None))
         ground.add_css_class("dq-lart-bg")
         art.set_child(ground)
+        shade = Gtk.Box(can_target=False)
+        shade.add_css_class("dq-lart-shade")
+        art.add_overlay(shade)
         logo_path = data_file("luma-logo-white.svg")
         if logo_path:
             logo = Gtk.Image.new_from_file(logo_path)
@@ -205,14 +208,14 @@ class UpdatesPage(Page):
         body.add_css_class("dq-lbody")
         if up_to_date:
             body.append(label("LUMA", "dq-kick"))
-            body.append(label("Luma is up to date", "dq-ltitle"))
-            body.append(label(system.name, "dq-lsize"))
+            body.append(label("Luma is up to date", "dq-ltitle", wrap=True))
+            body.append(label(system.name, "dq-lsize", wrap=True))
             card.append(body)
             return card
         body.append(label(f"LUMA · {system.channel.upper()}", "dq-kick"))
-        body.append(label(system.name.replace("Luma 1.0 · ", ""), "dq-ltitle"))
+        body.append(label(system.name.replace("Luma 1.0 · ", ""), "dq-ltitle", wrap=True))
         if system.size:
-            body.append(label(system.size, "dq-lsize"))
+            body.append(label(system.size, "dq-lsize", wrap=True))
         if self.system_state == "downloading":
             progress = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             progress.add_css_class("dq-lprog")
@@ -425,7 +428,7 @@ class UpdatesPage(Page):
             row = Gtk.Box()
             row.add_css_class("dq-autorow")
             words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
-            words.append(label(title, "dq-autorow-title"))
+            words.append(label(title, "dq-autorow-title", wrap=True))
             words.append(label(line, "dq-autorow-line", wrap=True))
             row.append(words)
             row.append(Switch(active=bool(auto.get(key)), label=title,

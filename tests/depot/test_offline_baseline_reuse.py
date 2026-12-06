@@ -53,7 +53,7 @@ class Reuse(unittest.TestCase):
         (self.cache/'roles.json').write_text(json.dumps(roles))
         (self.cache/'luma-depot.gpg').write_bytes(self.public)
         self.rows=[]
-        for ref in [self.ref]+['runtime/'+name+'/x86_64/44' for name in PRODUCER.RUNTIMES]:
+        for ref in [self.ref]+['runtime/'+name+'/x86_64/'+branch for name,branch in PRODUCER.RUNTIMES.items()]:
             body=self.bundle.read_bytes() if ref==self.ref else ref.encode()
             sha=hashlib.sha256(body).hexdigest();(self.cache/(sha+'.flatpak')).write_bytes(body)
             self.rows.append({'ref':ref,'commit':self.commit if ref==self.ref else 'a'*64,

@@ -80,7 +80,7 @@ class LumaDesignContractTests(unittest.TestCase):
         self.assertIn('@import url("luma-common.css")', self.gtk3_dark)
         self.assertIn("@theme_bg_color", self.phosh_css)
         self.assertIn("phosh-top-panel", self.phosh_css)
-        self.assertIn("headerbar button.titlebutton", self.phosh_css)
+        self.assertIn("headerbar:not(.titlebar) button.titlebutton", self.phosh_css)
         self.assertIn("min-height: 42px", self.phosh_css)
 
     def test_shared_apps_name_their_colours(self):
@@ -248,21 +248,20 @@ class LumaDesignContractTests(unittest.TestCase):
         self.assertIn(".luma-sidebar-surface.luma-island", self.filer_island_boundary)
         self.assertIn("+      overflow: visible;", self.calculator_island_boundary)
 
-    def test_gtk3_and_libhandy_host_actions_on_the_command_row(self):
-        gtk3 = (ROOT / "patches/gtk3/0003-luma-generic-command-row.patch").read_text(
-            encoding="utf-8"
-        )
+    def test_libhandy_hosts_actions_on_the_command_row_gtk3_keeps_them(self):
         handy = (ROOT / "patches/libhandy/0002-luma-generic-command-row.patch").read_text(
             encoding="utf-8"
         )
-        for patch in (gtk3, handy):
-            with self.subTest(patch=patch[:40]):
-                self.assertIn('"luma-command-host"', patch)
-                self.assertIn('"luma-no-command-row"', patch)
-                self.assertIn("luma_enter_command_row", patch)
-                self.assertIn("luma_leave_command_row", patch)
-                # hosted actions stay the application's widgets and follow show_all
-                self.assertIn("gtk_widget_show_all (priv->luma_command_bar)", patch)
+        self.assertIn('"luma-command-host"', handy)
+        self.assertIn('"luma-no-command-row"', handy)
+        self.assertIn("luma_enter_command_row", handy)
+        self.assertIn("luma_leave_command_row", handy)
+        # hosted actions stay the application's widgets and follow show_all
+        self.assertIn("gtk_widget_show_all (priv->luma_command_bar)", handy)
+        # GTK 3 keeps an application's header-bar widgets in the title row.
+        for patch in sorted((ROOT / "patches/gtk3").glob("*.patch")):
+            with self.subTest(patch=patch.name):
+                self.assertNotIn("luma-command", patch.read_text(encoding="utf-8"))
         self.assertIn("headerbar .luma-command-bar {", self.phosh_css)
         self.assertIn("min-height: 40px;\n  margin: 0 9px 8px;", self.phosh_css)
         self.assertIn("headerbar .luma-command-group > button:first-child:dir(rtl)", self.phosh_css)
@@ -272,7 +271,6 @@ class LumaDesignContractTests(unittest.TestCase):
         patches = {
             "patches/libadwaita/0020-luma-title-slot-and-sidebar-islands.patch": ("luma_host_title", "luma-split-surface"),
             "patches/gtk4/0008-luma-title-slot-and-paned-islands.patch": ("luma_host_title", "luma-pane-island"),
-            "patches/gtk3/0004-luma-title-slot-and-paned-islands.patch": ("luma_host_title", "luma-split-paned"),
             "patches/libhandy/0003-luma-title-slot-and-leaflet-islands.patch": ("luma_host_title", "luma-split-leaflet"),
         }
         for path, markers in patches.items():
@@ -280,23 +278,28 @@ class LumaDesignContractTests(unittest.TestCase):
             for marker in markers + ("luma-command-title",):
                 with self.subTest(path=path, marker=marker):
                     self.assertIn(marker, text)
+        self.assertIn("luma-split-paned",
+                      (ROOT / "patches/gtk3/0003-luma-paned-islands.patch").read_text(encoding="utf-8"))
         self.assertIn("leaflet.luma-split-leaflet > *:not(separator)", self.phosh_css)
         self.assertIn("paned.luma-split-paned > separator", self.phosh_css)
         self.assertIn("headerbar:not(.luma-command-host)", self.phosh_css)
 
     def test_one_name_and_one_gutter_per_window_across_legacy_toolkits(self):
-        gtk3 = (ROOT / "patches/gtk3/0005-luma-identity-title-and-window-gutter.patch").read_text(
+        gtk3 = (ROOT / "patches/gtk3/0001-luma-generic-application-identity.patch").read_text(
             encoding="utf-8"
         )
+        gutter = (ROOT / "patches/gtk3/0004-luma-window-gutter.patch").read_text(encoding="utf-8")
         handy = (ROOT / "patches/libhandy/0004-luma-identity-title-repeat.patch").read_text(
             encoding="utf-8"
         )
         for text in (gtk3, handy):
             self.assertIn("luma_update_title_repeat", text)
-            self.assertIn("luma-repeats-identity", text)
-            self.assertIn("g_get_application_name ()", text)
-        self.assertIn("notify::border-width", gtk3)
-        self.assertIn("luma-no-native-surfaces", gtk3)
+        self.assertIn("luma-repeats-identity", handy)
+        self.assertIn("g_get_application_name ()", handy)
+        # GTK 3 compares the title with the identity's own name (the desktop entry's).
+        self.assertIn("g_str_equal (priv->title, priv->luma_identity_name)", gtk3)
+        self.assertIn("notify::border-width", gutter)
+        self.assertIn("luma-no-native-surfaces", gutter)
         # Sibling islands keep their elevation off the neighbouring pane in every theme.
         gtk4 = (ROOT / "patches/gtk4/0009-luma-split-island-shadows.patch").read_text(encoding="utf-8")
         adw = (ROOT / "patches/libadwaita/0021-luma-split-island-shadows.patch").read_text(encoding="utf-8")
