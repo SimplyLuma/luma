@@ -101,7 +101,7 @@ while read -r p; do mkdir -p "%{buildroot}\$(dirname "\$p")"; cp -a "$d/files\$p
 SPEC
     sed 's/^/"/; s/$/"/' "$keep"
   } > "$d/$name.spec"
-  rpmbuild -bb --define "_topdir $d/top" --define "dist %{nil}" "$d/$name.spec" >> "$O/tools.log"
+  rpmbuild -bb --define "_topdir $d/top" --define "dist %{nil}" "$d/$name.spec" >> "$O/tools.log" 2>&1
   ls "$d"/top/RPMS/*/"$name"-*.rpm
 }
 
@@ -174,8 +174,8 @@ mkdir -p "$P"; cp -a "$R/usr" "$P/"; rm -rf "$P/usr/lib/sysimage"
 { find "$P/usr/share/mime" -mindepth 1 ! -path "$P/usr/share/mime/packages" ! -path "$P/usr/share/mime/packages/*.xml" || true
   find "$P/usr/share/glib-2.0/schemas" -mindepth 1 ! -name '*.xml' ! -name '*.override' || true; } 2>/dev/null |
   sort -r | tee "$O/caches-dropped.txt" | while read -r f; do rm -rf "$f"; done
-{ ls "$P/usr/share/mime/packages" 2>/dev/null | sed 's/^/mime: /'
-  ls "$P/usr/share/glib-2.0/schemas" 2>/dev/null | sed 's/^/schema: /'; } > "$O/cache-inputs.txt"
+{ ls "$P/usr/share/mime/packages" 2>/dev/null | sed 's/^/mime: /' || true
+  ls "$P/usr/share/glib-2.0/schemas" 2>/dev/null | sed 's/^/schema: /' || true; } > "$O/cache-inputs.txt"
 # /etc: xdg defaults -> the Mod's config dir (read by its session through the wrapper); PAM services (lock
 # screens) -> the vendor dir PAM also reads; anything else is dropped and listed.
 if [ -d "$R/etc/xdg" ] && [ -n "$(ls -A "$R/etc/xdg")" ]; then
