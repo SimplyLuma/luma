@@ -307,9 +307,7 @@ def detect_timezone(done: Callable[[str | None], None], seconds: int = 12) -> No
     if location is not None and not location.get_boolean("enabled"):
         location.set_boolean("enabled", True)
     try:
-        gi.require_version("Geoclue", "2.0")
-        gi.require_version("GWeather", "4.0")
-        from gi.repository import Geoclue, GWeather
+        Geoclue, GWeather = _location_modules()
     except (ImportError, ValueError):
         done(None)
         return
@@ -320,7 +318,14 @@ def detect_timezone(done: Callable[[str | None], None], seconds: int = 12) -> No
             answered["done"] = True
             done(zone)
 
-    def located(_source, result) -> None:
+    def located(source, result) -> None:
+        # GClueSimple follows each LocationUpdated with an async location proxy
+        # whose callback dereferences the GClueSimple without a reference of its
+        # own: dropping it while one is in flight crashes the process (libgeoclue
+        # on_location_proxy_ready). It is kept for the process's lifetime and its
+        # client stopped, so no new update starts and any in flight lands safely.
+        _LOCATORS.append(source)
+        _stop_locating(source)
         try:
             simple = Geoclue.Simple.new_finish(result)
             where = simple.get_location()
@@ -333,6 +338,27 @@ def detect_timezone(done: Callable[[str | None], None], seconds: int = 12) -> No
             answer(None)
     Geoclue.Simple.new(GEOCLUE_ID, Geoclue.AccuracyLevel.CITY, None, located)
     GLib.timeout_add_seconds(seconds, lambda: (answer(None), False)[1])
+
+
+#: Every GClueSimple the setup made, alive until the process ends (detect_timezone).
+_LOCATORS: list = []
+
+
+def _location_modules():
+    gi.require_version("Geoclue", "2.0")
+    gi.require_version("GWeather", "4.0")
+    from gi.repository import Geoclue, GWeather
+    return Geoclue, GWeather
+
+
+def _stop_locating(simple) -> None:
+    """One answer is all the setup needs: GeoClue stops locating for it."""
+    try:
+        client = simple.get_client()   # None through the portal, or before the client exists
+    except (AttributeError, TypeError):
+        return
+    if client is not None:
+        client.call_stop(None, lambda proxy, result: _ignore(lambda: proxy.call_stop_finish(result)))
 
 
 # -- Finish ---------------------------------------------------------------------
