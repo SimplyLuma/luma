@@ -132,6 +132,36 @@ class Transactions(unittest.TestCase):
         self.assertEqual(self.calls[0], "ensure android")
         self.assertIn("drop-data android", self.calls)
 
+    def test_reinstall_refused_by_the_layer_guard_changes_nothing(self):
+        os.unlink(self.manifest["layers"]["sysext"]["enable"])
+        self.merged = set()
+        bad = "/usr/share/mime: directory is 0:0 0700 here but 0:0 0755 in Luma"
+        with mock.patch.object(engine, "LOCK", self.root / "state/lock"), \
+                mock.patch.object(engine, "REQUEST", self.root / "state/request.json"), \
+                mock.patch.object(engine, "booted_checksum", lambda: "abc"), \
+                mock.patch.object(engine, "base_problems", lambda manifest, booted: [bad]), \
+                mock.patch.object(engine, "drill_ready", lambda booted: self.fail("drill before the guard")):
+            result = engine.transact("android", "reinstall")
+        self.assertEqual(result["result"], "failed")
+        self.assertIn("/usr/share/mime: directory is 0:0 0700", result["message"])
+        self.assertIn("Nothing was changed", result["message"])
+        self.assertEqual(self.calls, [])
+        self.assertFalse(os.path.lexists(self.manifest["layers"]["sysext"]["enable"]))
+
+    def test_layer_guard_reads_the_layer_against_the_booted_commit(self):
+        from luma_mods import layer_guard
+        top = Path(self.manifest["layers"]["sysext"]["path"])
+        (top / "usr/share/mime").mkdir(parents=True)
+        os.chmod(top / "usr/share/mime", 0o700)
+        uid, gid = os.getuid(), os.getgid()
+        base = layer_guard.ListingBase([layer_guard.Entry(path, "d", 0o755, uid, gid)
+                                        for path in ("/usr", "/usr/bin", "/usr/share", "/usr/share/mime")])
+        seen = []
+        with mock.patch.object(layer_guard, "OstreeBase", lambda repo, ref: seen.append((repo, ref)) or base):
+            problems = engine.base_problems(self.manifest, "abc")
+        self.assertEqual(seen, [("/sysroot/ostree/repo", "abc")])
+        self.assertTrue(any(p.startswith(f"/usr/share/mime: directory is {uid}:{gid} 0700") for p in problems))
+
     def test_recover_rolls_back_before_commit_and_finishes_after(self):
         journal = self.journal("remove")
         journal.record["phase"] = "unmerging"

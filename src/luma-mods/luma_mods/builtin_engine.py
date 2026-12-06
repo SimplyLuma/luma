@@ -12,14 +12,20 @@ Every change is one transaction with a journal in /var/lib/luma/mods/builtin:
   remove     drill gate -> snapshot -> stop units -> park launchers -> unlink
              + sysext refresh + manager reloads -> removal health
              == commit == drop data ref (and, if asked, the person's data)
-  reinstall  drill gate -> snapshot -> link -> data ready (local, deployment
-             or signed pull) -> sysext refresh + reloads -> start units ->
-             restore launchers -> install health == commit ==
+  reinstall  layer guard -> drill gate -> snapshot -> link -> data ready
+             (local, deployment or signed pull) -> sysext refresh + reloads
+             -> start units -> restore launchers -> install health
+             == commit ==
 
 Before the commit point any failure (or an interrupted run, found by
 `recover` at the next start or boot) restores the snapshot: link, merge,
 units, launchers and data ref. After it, `recover` finishes forward. The
 person's data is deleted only after the commit, and only when asked.
+
+The layer guard (layer_guard.py) reads the layer against the booted commit
+before anything changes and refuses one that would change a base directory's
+owner, group or mode, bring an undeclared setuid, setgid or world-writable
+file, or put a generated cache over the base's own.
 
 The gate: no transaction runs on a deployment where the engine's own
 forced-failure drill has not passed. The drill runs the same transaction code
@@ -44,6 +50,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import layer_guard
+
 BUILTIN = Path(os.environ.get("LUMA_MODS_BUILTIN", "/usr/share/luma/mods/builtin"))
 STATE = Path(os.environ.get("LUMA_MODS_BUILTIN_STATE", "/var/lib/luma/mods/builtin"))
 JOURNAL = STATE / "transaction.json"
@@ -54,6 +62,7 @@ DRILL_MANIFEST = Path("/usr/lib/luma/mods/drill/luma-mod-drill.json")
 INJECT = Path("/run/luma/mods/inject-failure")
 GREENBOOT_REQUIRED = Path("/usr/lib/greenboot/check/required.d")
 DATA_TOOL = "/usr/bin/luma-mod-data"
+SYSTEM_REPO = "/sysroot/ostree/repo"
 SCHEMA = "org.luma.builtin-mods/v1"
 TRANSACTION_SCHEMA = "org.luma.builtin-mod-transaction/v1"
 DRILL_SCHEMA = "org.luma.builtin-mod-drill/v1"
@@ -191,6 +200,18 @@ def undeclared_files(manifest: dict) -> list[str]:
     declared = {entry["path"] for entry in layer(manifest).get("files", [])}
     actual = {"/" + str(path.relative_to(top)) for path in top.rglob("*")}
     return sorted(actual - declared)
+
+
+def base_problems(manifest: dict, booted: str) -> list[str]:
+    """The layer guard (layer_guard.py), against the booted commit itself:
+    /usr may already be merged with other layers, so it is not the base."""
+    try:
+        base = layer_guard.OstreeBase(SYSTEM_REPO, booted)
+        return layer_guard.check_layer(layer(manifest)["path"], base, manifest)
+    except layer_guard.LayerError as error:
+        return [f"its layer can't be read ({error})"]
+    except subprocess.CalledProcessError as error:
+        raise EngineError("Luma could not read its own system files to check the Mod against") from error
 
 
 def enabled(manifest: dict) -> bool:
@@ -869,6 +890,11 @@ def transact(name: str, action: str, delete_data: bool = False, transaction_id: 
             if (action == "remove") != enabled(manifest):
                 raise EngineError("Android on Luma is already " + ("removed" if action == "remove" else "installed"))
             record["booted"] = booted_checksum()
+            if action == "reinstall":
+                problems = base_problems(manifest, record["booted"])
+                if problems:
+                    record["problems"] = problems
+                    raise EngineError("the Mod would change Luma's own files: " + layer_guard.summary(problems))
             if not drill_ready(record["booted"]):
                 result = drill(record["booted"])
                 if result["result"] != "pass":
