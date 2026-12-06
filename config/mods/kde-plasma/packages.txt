@@ -1,0 +1,17 @@
+# kde-plasma Mod: the Plasma session, shell, settings and system integration, from Fedora's signed packages.
+# Apps stay apps (Dolphin, Konsole, Discover ... are not part of the Mod).
+plasma-workspace
+plasma-desktop
+kwin
+xdg-desktop-portal-kde
+kscreenlocker
+polkit-kde
+powerdevil
+plasma-nm
+plasma-pa
+bluedevil
+kscreen
+plasma-systemsettings
+plasma-breeze
+breeze-icon-theme
+plasma-milou

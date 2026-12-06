@@ -1,0 +1,3 @@
+# kde-plasma Mod: gnome-keyring stays the one Secret Service in every session.
+[org.freedesktop.secrets]
+apiEnabled=false

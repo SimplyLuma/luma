@@ -1,0 +1,13 @@
+{
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "KPlugin": {
+        "Authors": [{"Name": "Project Luma"}],
+        "Category": "",
+        "Description": "KDE's Breeze, with Luma's apps pinned where Plasma pins Discover, a file manager and a browser",
+        "Id": "org.projectluma.plasma.breeze.desktop",
+        "License": "GPLv2+",
+        "Name": "Breeze for Luma",
+        "Version": "1"
+    },
+    "X-Plasma-APIVersion": "2"
+}
