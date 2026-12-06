@@ -71,10 +71,10 @@ find "$work_dir" -maxdepth 1 -type f -exec mv -t "$rpmbuild_dir/SOURCES" {} +
 install -m 0644 \
   "$repo_root/patches/gtk3/0001-luma-generic-application-identity.patch" \
   "$repo_root/patches/gtk3/0002-luma-native-application-surfaces.patch" \
-  "$repo_root/patches/gtk3/0003-luma-generic-command-row.patch" \
-  "$repo_root/patches/gtk3/0004-luma-title-slot-and-paned-islands.patch" \
-  "$repo_root/patches/gtk3/0005-luma-identity-title-and-window-gutter.patch" \
-  "$repo_root/patches/gtk3/0006-luma-frame-child-clipping.patch" \
+  "$repo_root/patches/gtk3/0003-luma-paned-islands.patch" \
+  "$repo_root/patches/gtk3/0004-luma-window-gutter.patch" \
+  "$repo_root/patches/gtk3/0005-luma-frame-child-clipping.patch" \
+  "$repo_root/patches/gtk3/0006-luma-window-frame-corners.patch" \
   "$rpmbuild_dir/SOURCES/"
 
 (
@@ -108,11 +108,9 @@ install -m 0644 \
     grep -aFq "notify::application" usr/lib64/libgtk-3.so.0
     grep -aFq "luma-native-window" usr/lib64/libgtk-3.so.0
     grep -aFq "luma-native-work-surface" usr/lib64/libgtk-3.so.0
-    grep -aFq "luma-command-host" usr/lib64/libgtk-3.so.0
-    grep -aFq "luma-no-command-row" usr/lib64/libgtk-3.so.0
     grep -aFq "luma-split-paned" usr/lib64/libgtk-3.so.0
-    grep -aFq "luma-command-title" usr/lib64/libgtk-3.so.0
-    grep -aFq "luma-repeats-identity" usr/lib64/libgtk-3.so.0
+    grep -aFq "luma-identity-chevron" usr/lib64/libgtk-3.so.0
+    ! grep -aFq "luma-command-host" usr/lib64/libgtk-3.so.0
     grep -aFq "notify::border-width" usr/lib64/libgtk-3.so.0
     grep -aFq "luma-clip-children" usr/lib64/libgtk-3.so.0
   '

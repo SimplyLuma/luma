@@ -14,6 +14,9 @@ def export_reply_endpoint(bus, bridge):
     class Endpoint(dbus.service.Object):
         def __init__(self):
             self.owner = None
+            # org.freedesktop.Notifications owner, for servers that deliver
+            # replies by the standard NotificationReplied signal.
+            self.server_owner = None
             self.closed = False
             super().__init__(bus, PATH)
 

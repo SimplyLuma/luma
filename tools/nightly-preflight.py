@@ -35,7 +35,7 @@ from io import BytesIO
 from pathlib import Path
 
 REPO = 'SimplyLuma/luma'
-CONFIG = ('config/desktop/packages.txt', 'config/desktop/inputs.env')
+CONFIG = ('config/desktop/packages.txt', 'config/desktop/repository-packages.txt', 'config/desktop/inputs.env')
 
 
 def run(*args, **kw):
@@ -56,9 +56,13 @@ def pins(root, sha):
         targets = json.loads(Path(tmp, 'config/os/desktop-targets.json').read_text()).get('hardware_targets', {})
         for arch, profile, target in (('x86_64', 'full', ''), ('aarch64', 'arm-preview', ''),
                                       *(('aarch64', 'arm-preview', name) for name in targets)):
-            result |= set(run(sys.executable, '-I', f'{tmp}/scripts/os/lib/desktop_target.py',
-                              '--root', tmp, '--arch', arch, '--profile', profile,
-                              '--hardware-target', target, 'pins').split())
+            # Repository-only pins (available, not installed) need the pool too;
+            # a tree from before that class has no file and no such output.
+            outputs = ('pins', 'repository') if Path(tmp, 'config/desktop/repository-packages.txt').exists() else ('pins',)
+            for output in outputs:
+                result |= set(run(sys.executable, '-I', f'{tmp}/scripts/os/lib/desktop_target.py',
+                                  '--root', tmp, '--arch', arch, '--profile', profile,
+                                  '--hardware-target', target, output).split())
         return result
 
 

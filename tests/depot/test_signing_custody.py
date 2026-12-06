@@ -96,6 +96,20 @@ class Custody(unittest.TestCase):
             self.assertIn(f'ref=runtime/org.projectluma.Platform/{architecture}/44', metadata)
             self.assertIn('uri=https://ciscobinary.openh264.org/', metadata)
 
+    def test_sealed_depot_control_lays_out_the_gtk3_theme_extensions(self):
+        target = self.base / 'depot-theme-control'
+        digest = control.seal(SOURCE, target)
+        control.verify(target, digest)
+        for name, main in (('Luma', 'gtk.css'), ('Luma-dark', 'gtk-dark.css')):
+            out = self.base / f'gtk3theme-{name}'
+            subprocess.run(['bash', str(target / 'scripts/depot/runtime/gtk3-theme-extension.sh'),
+                            str(out), name], check=True, capture_output=True)
+            self.assertIn(f'name=org.gtk.Gtk3theme.{name}', (out / 'metadata').read_text())
+            self.assertEqual((out / 'files/gtk.css').read_bytes(),
+                             (SOURCE / 'src/luma-shell-state' / main).read_bytes())
+            for glyph in ('minus', 'maximize-2', 'x', 'chevron-down'):
+                self.assertTrue((out / f'files/assets/lumaui-{glyph}-symbolic.svg').is_file())
+
     def test_existing_empty_input_directory_allowed(self):
         source = self.base / 'empty-input'; source.mkdir(mode=0o700)
         target = self.base / 'empty-input-sealed'

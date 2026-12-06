@@ -20,7 +20,8 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-PIN_FILES = ('config/desktop/inputs.env', 'config/desktop/packages.txt', 'config/depot/packages.txt')
+PIN_FILES = ('config/desktop/inputs.env', 'config/desktop/packages.txt', 'config/desktop/repository-packages.txt',
+             'config/depot/packages.txt')
 EXTRA = {'luma-developer-platform': (['src/luma-platform/'], 'packaging/rpm/luma-developer-platform.spec')}
 # Sources a patch series' build copies in from outside patches/<dir>/ (no build group owns them).
 SERIES_EXTRA = {'gnome-shell': ['src/luma-shell-presentation/', 'scripts/packages/build-gnome-shell.sh']}

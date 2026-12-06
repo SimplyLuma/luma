@@ -7,6 +7,11 @@ Only explicitly scoped hardware packages may differ between architectures.
 A hardware target (config/os/desktop-targets.json hardware_targets, admitted
 in lib/devices.tsv) is the same desktop plus its device packages, optionally
 on its own kernel, published on its own ref luma/<major>/<arch>/<slug>/.
+
+Repository-only pins (config/desktop/repository-packages.txt) are exact Luma
+NEVRAs that the verified pool and the image build's package repository carry
+but the image never installs, so a later transaction against that build (a
+desktop Mod resolved against the image's rpmdb) finds them at Luma's release.
 """
 import argparse
 import json
@@ -133,6 +138,40 @@ def packages(root, architecture, *, fedora=False, profile_name='full', hardware_
     return result
 
 
+def repository_packages(root, architecture, profile_name='full', hardware_target=''):
+    """Exact NEVRAs offered by the build repository but never installed.
+
+    Same architecture transformation as the image pins. A name may not also be
+    an image pin, a Fedora addition or a role: a package is either installed or
+    only available. install-packages.sh fails the build if one is installed
+    anyway (pulled in as a dependency).
+    """
+    selection = profile(root, architecture, profile_name)
+    path = root / 'config/desktop/repository-packages.txt'
+    if not path.exists():
+        return []
+    installed = {package_name(value) for value in packages(root, architecture, profile_name=profile_name,
+                                                           hardware_target=hardware_target)}
+    # Fedora additions and application roles are requested by name, and the
+    # build repository would answer such a request: they are installed too.
+    installed |= {package_name(value) if re.search(r'\.(x86_64|aarch64|noarch)$', value) else value
+                  for value in packages(root, architecture, fedora=True, profile_name=profile_name)}
+    installed |= set(roles(root, architecture, profile_name))
+    result = []
+    for value in lines(path):
+        if not re.fullmatch(r'[A-Za-z0-9._+-]+-[^-]+-[^-]+\.(x86_64|aarch64|noarch)', value):
+            raise ValueError(f'Repository-only pin is not an exact NEVRA: {value}')
+        name = package_name(value)
+        if excluded(name, selection):
+            continue
+        if name in installed:
+            raise ValueError(f'Repository-only pin is also installed by the image: {name}')
+        result.append(re.sub(r'\.(x86_64|aarch64)$', '.' + architecture, value))
+    if len(set(result)) != len(result):
+        raise ValueError('Duplicate repository-only packages')
+    return result
+
+
 def contract(root, architecture, profile_name='full', hardware_target=''):
     profile(root, architecture, profile_name)
     row, _ = target(root, architecture)
@@ -161,13 +200,18 @@ def main():
     parser.add_argument('--arch', choices=ARCHITECTURES, required=True)
     parser.add_argument('--profile', default=os.environ.get('LUMA_OS_PROFILE', 'full'))
     parser.add_argument('--hardware-target', default=os.environ.get('LUMA_OS_HARDWARE_TARGET', ''))
-    parser.add_argument('output', choices=('pins', 'fedora', 'contract', 'plan', 'roles', 'capabilities'))
+    parser.add_argument('output', choices=('pins', 'fedora', 'repository', 'contract', 'plan', 'roles', 'capabilities'))
     args = parser.parse_args()
     if args.output == 'contract':
         print('\n'.join(f'{key}={value}' for key, value in contract(args.root, args.arch, args.profile, args.hardware_target).items()))
     elif args.output in ('pins', 'fedora'):
         print('\n'.join(packages(args.root, args.arch, fedora=args.output == 'fedora', profile_name=args.profile,
                                  hardware_target=args.hardware_target)))
+    elif args.output == 'repository':
+        # Usually empty: print nothing then, so `mapfile` gets no empty pin.
+        values = repository_packages(args.root, args.arch, args.profile, args.hardware_target)
+        if values:
+            print('\n'.join(values))
     elif args.output == 'roles':
         print('\n'.join(roles(args.root, args.arch, args.profile)))
     elif args.output == 'capabilities':

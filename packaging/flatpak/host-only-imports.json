@@ -1,0 +1,8 @@
+{
+  "org.projectluma.Phone": {
+    "luma_continuity.transport": "call_provider imports it only on the host (FLATPAK_ID is not org.projectluma.Phone); in the sandbox calls go through prairie_apps.phone_host.",
+    "luma_continuity.message_provider": "call_provider imports it only on the host (FLATPAK_ID is not org.projectluma.Phone); in the sandbox calls go through prairie_apps.phone_host.",
+    "luma_continuity.companion": "call_provider._companion_provider runs only on the host; the sandbox uses _sandbox_companion_provider.",
+    "luma_continuity.companion_calls": "call_provider._companion_provider runs only on the host; the sandbox uses _sandbox_companion_provider."
+  }
+}

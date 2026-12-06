@@ -152,3 +152,45 @@ class OfferAfterWake(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LockSources(unittest.TestCase):
+    """Locked while org.gnome.ScreenSaver or logind's LockedHint says so (GNOME and other desktops)."""
+
+    def service(self):
+        try:
+            from luma_connect_sync.service import Service
+        except ImportError as error:        # no PyGObject here
+            self.skipTest(str(error))
+        service = Service.__new__(Service)
+        service.handoff = handoff.Handoff.__new__(handoff.Handoff)
+        service.handoff.locked = False
+        service.calls = []
+
+        def lock_changed(locked):
+            service.calls.append(locked)
+            service.handoff.locked = locked
+        service._lock_changed = lock_changed
+        return service
+
+    def test_screen_saver_signals_pass_through_as_before(self) -> None:
+        service = self.service()
+        service._screensaver_changed(True)
+        service._screensaver_changed(False)
+        service._screensaver_changed(False)
+        self.assertEqual(service.calls, [True, False, False])
+
+    def test_locked_hint_alone_locks_and_unlocks(self) -> None:
+        service = self.service()
+        service._locked_hint_changed(True)
+        service._locked_hint_changed(True)
+        service._locked_hint_changed(False)
+        self.assertEqual(service.calls, [True, False])
+
+    def test_either_one_keeps_it_locked(self) -> None:
+        service = self.service()
+        service._locked_hint_changed(True)
+        service._screensaver_changed(False)
+        self.assertEqual(service.calls, [True, True])
+        service._locked_hint_changed(False)
+        self.assertEqual(service.calls, [True, True, False])

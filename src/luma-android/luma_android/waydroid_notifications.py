@@ -4,12 +4,17 @@
 
 Preserves the existing Binder wire ABI. Callback transactions 2 through 4 and
 service transactions 4/5 are additive and require matching Android framework
-patches. Inline replies require native Shell capability negotiation. Old images
-keep their existing action support. No APK receives the host session bus.
+patches. Inline replies require capability negotiation with the notification
+server: Luma's Shell path (x-luma-android-inline-reply-v1) first, otherwise the
+de-facto standard ``inline-reply`` action and ``NotificationReplied`` signal
+(KDE Plasma). Without either, a reply notification is posted without its reply
+field. Old images keep their existing action support. No APK receives the host
+session bus.
 """
 from __future__ import annotations
 
 import logging
+import uuid
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -22,6 +27,8 @@ LOGGER = logging.getLogger(__name__)
 INTERFACE = 'lineageos.waydroid.INotifications'
 CALLBACK = INTERFACE + '.INotificationCallback'
 SYSTEM_UID = 1000
+STANDARD_CAPABILITY = 'inline-reply'
+STANDARD_ACTION = 'inline-reply'
 
 
 class Listener:
@@ -76,12 +83,17 @@ class Sink:
             follow_name_owner_changes=True),
             'org.freedesktop.Notifications')
         self.supports_inline_reply = False
+        self.supports_standard_reply = False
 
     def refresh_capabilities(self):
         try:
-            self.supports_inline_reply = CAPABILITY in self.proxy.GetCapabilities(timeout=5)
+            capabilities = self.proxy.GetCapabilities(timeout=5)
         except Exception:
-            self.supports_inline_reply = False
+            capabilities = ()
+        self.supports_inline_reply = CAPABILITY in capabilities
+        # Luma's own path wins whenever the server offers it.
+        self.supports_standard_reply = (not self.supports_inline_reply
+                                        and STANDARD_CAPABILITY in capabilities)
 
     def notify(self, record, replacement, reply_token=""):
         dbus = self.dbus
@@ -90,11 +102,23 @@ class Sink:
                  'transient': dbus.Boolean(record.transient),
                  'urgency': dbus.Byte(record.urgency),
                  'suppress-sound': dbus.Boolean(record.suppress_sound)}
+        standard_reply = False
         if reply_token:
-            if not self.supports_inline_reply:
-                raise ValueError("Native Android inline reply is unavailable")
-            hints['x-luma-inline-reply-path'] = dbus.ObjectPath(REPLY_PATH)
-            hints['x-luma-inline-reply-token'] = reply_token
+            if self.supports_inline_reply:
+                hints['x-luma-inline-reply-path'] = dbus.ObjectPath(REPLY_PATH)
+                hints['x-luma-inline-reply-token'] = reply_token
+            else:
+                # The token stays here; the server only sees the standard
+                # action. Without either path the notification has no reply
+                # field and its default action still opens the app.
+                standard_reply = self.supports_standard_reply
+        actions = []
+        for key, label in record.actions:
+            if key == record.reply_action:
+                if standard_reply:
+                    actions += [STANDARD_ACTION, label]
+                continue
+            actions += [key, label]
         if record.category:
             hints['category'] = record.category
         if record.image is not None:
@@ -104,8 +128,7 @@ class Sink:
                 dbus.ByteArray(image.data)))
         return self.proxy.Notify(record.app_name, dbus.UInt32(replacement), '',
             record.summary, escaped_body(record),
-            dbus.Array([value for pair in record.actions if pair[0] != record.reply_action
-                        for value in pair], signature='s'),
+            dbus.Array(actions, signature='s'),
             dbus.Dictionary(hints, signature='sv'), record.timeout, timeout=5)
 
     def close(self, notification_id):
@@ -124,8 +147,10 @@ class NotificationServerEpoch:
         self.owners[name] = owner or None
         if name == 'org.gnome.Shell':
             self.endpoint.set_owner(owner)
-        if name == 'org.freedesktop.Notifications' and owner:
-            self.bridge.sink.refresh_capabilities()
+        if name == 'org.freedesktop.Notifications':
+            self.endpoint.server_owner = owner or None
+            if owner:
+                self.bridge.sink.refresh_capabilities()
         # Keep the last negotiated capability across forwarder disappearance.
         # Its temporary absence does not destroy notifications held by Shell.
         authority = ('org.gnome.Shell' if self.bridge.sink.supports_inline_reply
@@ -134,6 +159,50 @@ class NotificationServerEpoch:
         if current != self.epoch:
             self.epoch = current
             self.bridge.server_changed()
+
+
+def reply_owner(bridge):
+    """The unique bus name that may deliver inline replies now, or None."""
+    if bridge.sink.supports_inline_reply:
+        return bridge.reply_endpoint.owner
+    if bridge.sink.supports_standard_reply:
+        return bridge.reply_endpoint.server_owner
+    return None
+
+
+class StandardReplies:
+    """NotificationReplied(u id, s text) from a server speaking the standard.
+
+    The reply takes the same ledger and Binder path as Luma's Shell endpoint;
+    only the current notification server's unique name may deliver it.
+    """
+    def __init__(self, bridge):
+        self.bridge = bridge
+
+    def __call__(self, notification_id, text, sender=None):
+        bridge = self.bridge
+        if not bridge.sink.supports_standard_reply:
+            return
+        try:
+            notification_id = int(notification_id)
+            with bridge.lock:
+                record = bridge.records.get(notification_id)
+                token = record.reply_token if record is not None else ''
+            if not token:
+                raise ReplyError('StaleNotification')
+            bridge.reply_ledger.request(str(sender or ''), bridge.reply_endpoint.server_owner,
+                                        notification_id, token, str(uuid.uuid4()), str(text),
+                                        self.complete)
+        except ReplyError as error:
+            LOGGER.warning('Android inline reply was not delivered (%s)', error.code)
+        except Exception:
+            # Never log user text or tokens.
+            LOGGER.warning('Android inline reply was not delivered')
+
+    @staticmethod
+    def complete(_receipt, state):
+        if state != 'sent':
+            LOGGER.warning('Android inline reply delivery is %s', state)
 
 
 def admitted(request) -> bool:
@@ -207,8 +276,14 @@ def add_service(args, bridge, stopped):
             elif code in (2, 5):
                 record, replacement = read_notification(reader)
                 listener = None
-                if code == 5:
-                    if not bridge.sink.supports_inline_reply or not bridge.reply_endpoint.owner:
+                if code == 5 and not bridge.sink.supports_inline_reply and not reply_owner(bridge):
+                    # No inline reply on this server: post the notification
+                    # without its reply action; the default action opens the app.
+                    reply_action = reader.read_string16()
+                    record = replace(record, actions=tuple(
+                        pair for pair in record.actions if pair[0] != reply_action))
+                elif code == 5:
+                    if not reply_owner(bridge):
                         raise ValueError('Native Android inline reply is unavailable')
                     record = replace(record, reply_action=reader.read_string16())
                     if not record.reply_action:
@@ -223,7 +298,7 @@ def add_service(args, bridge, stopped):
                 return reply, 0
             elif code == 4:
                 reply.append_int32(0)
-                capable = bridge.sink.supports_inline_reply and bridge.reply_endpoint.owner
+                capable = reply_owner(bridge)
                 reply.append_int32(1 if capable else 0)
                 return reply, 0
             elif code == 3:
@@ -277,6 +352,8 @@ def start(args, session):
     signals.append(proxy.connect_to_signal('NotificationClosed', bridge.closed))
     endpoint = export_reply_endpoint(bus, bridge)
     bridge.reply_endpoint = endpoint
+    signals.append(proxy.connect_to_signal('NotificationReplied', StandardReplies(bridge),
+                                           sender_keyword='sender'))
     epoch = NotificationServerEpoch(bridge, endpoint)
     owner = bus.watch_name_owner('org.freedesktop.Notifications',
                                 lambda value: epoch.changed('org.freedesktop.Notifications', value))

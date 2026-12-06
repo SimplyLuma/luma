@@ -31,12 +31,14 @@ load_picture = picture
 
 
 class Backdrop(Gtk.Widget):
-    """A photo drawn to cover its box that asks for no size of its own (a card's blurred ground)."""
+    """A photo drawn to cover its box that asks for no size of its own (a card's blurred ground).
+    It claims no spare space either: an overlay fills it anyway, and an expanding ground would make
+    its card take every free pixel of a short page."""
 
     __gtype_name__ = "DepotBackdrop"
 
     def __init__(self, path: str | None) -> None:
-        super().__init__(can_target=False, hexpand=True, vexpand=True)
+        super().__init__(can_target=False)
         from luma_appkit.media_framed import texture
         self.texture = texture(path)
 

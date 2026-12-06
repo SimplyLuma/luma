@@ -136,22 +136,29 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/gtk4.spec" \
     rm -f payload.cpio
     gresource extract ./usr/lib64/libgtk-4.so.1 \
       /org/gtk/libgtk/theme/Default/Default-light.css >Default-light.css
-    grep -Fq "window.csd { box-shadow: 0 2px 5px rgba(25, 27, 31, 0.18), 0 18px 42px -14px rgba(25, 27, 31, 0.42), 0 54px 110px -28px rgba(25, 27, 31, 0.56), 0 0 0 1px rgba(17, 24, 39, 0.10)" \
+    grep -Fq "window.csd { box-shadow: 0 0 0 1px rgba(20, 22, 26, 0.16), 0 2px 6px rgba(20, 22, 26, 0.16), 0 0 44px rgba(20, 22, 26, 0.24), 0 20px 50px -6px rgba(20, 22, 26, 0.36), 0 50px 110px -10px rgba(20, 22, 26, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.9); margin: 0px; border-radius: 20px; }" \
       Default-light.css
-    grep -Fq "window.csd:backdrop { box-shadow: 0 2px 5px rgba(25, 27, 31, 0.12), 0 18px 42px -14px rgba(25, 27, 31, 0.28), 0 0 0 1px rgba(17, 24, 39, 0.08)" \
+    grep -Fq "window.csd:backdrop { box-shadow: 0 0 0 1px rgba(20, 22, 26, 0.16), 0 2px 6px rgba(20, 22, 26, 0.16), 0 0 44px rgba(20, 22, 26, 0.24), 0 20px 50px -6px rgba(20, 22, 26, 0.36), 0 50px 110px -10px rgba(20, 22, 26, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.9); transition: none; }" \
       Default-light.css
     gresource extract ./usr/lib64/libgtk-4.so.1 \
       /org/gtk/libgtk/theme/Default/Default-dark.css >Default-dark.css
-    grep -Fq "window.csd { box-shadow: 0 3px 8px rgba(9, 11, 14, 0.38), 0 22px 52px -15px rgba(9, 11, 14, 0.72), 0 64px 120px -30px rgba(9, 11, 14, 0.82), 0 0 0 1px rgba(255, 255, 255, 0.045)" \
+    grep -Fq "window.csd { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35), 0 0 44px rgba(0, 0, 0, 0.4), 0 12px 28px -6px rgba(0, 0, 0, 0.5), 0 40px 90px -18px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.06); margin: 0px; border-radius: 20px; }" \
       Default-dark.css
-    grep -Fq "windowcontrols { min-height: 20px; padding: 2px; border-spacing: 0; border-radius: 9999px" \
+    # The LumaUI window material (lumaui.colors window_top / window_bottom).
+    grep -Fq "window.csd.background:not(.popup):not(.message) { background-color: #eceef1; background-image: linear-gradient(to bottom, #eceef1, #eceef1); }" \
+      Default-light.css
+    grep -Fq "window.csd.background:not(.popup):not(.message) { background-color: #1c1d20; background-image: linear-gradient(to bottom, #232428, #1c1d20); }" \
+      Default-dark.css
+    grep -Fq "windowcontrols > button, windowcontrols > button.image-button { min-width: 30px; min-height: 30px; margin: 0; padding: 0; }" \
+      Default-light.css
+    grep -Fq "windowcontrols > button.image-button:not(:disabled) { border: none; border-radius: 9px; background: none; box-shadow: none;" \
       Default-light.css
     grep -Fq "luma-menu-keycap" Default-light.css
     grep -Fq "luma-menu-keycap" Default-dark.css
     grep -aFq "luma-menu-keycap" ./usr/lib64/libgtk-4.so.1
     ! grep -Fq "overflow: hidden" Default-light.css
     ! grep -Fq "overflow: hidden" Default-dark.css
-    grep -Fq ".titlebar:not(headerbar), headerbar { padding: 0 6px; min-height: 42px; border-width: 0;" \
+    grep -Fq ".titlebar:not(headerbar), headerbar { padding: 0 10px 0 14px; min-height: 46px; border-width: 0;" \
       Default-light.css
     grep -Fq "font-family: \"Figtree\", sans-serif" Default-light.css
     grep -Fq "headerbar menubutton.luma-identity-button" Default-light.css
@@ -171,10 +178,14 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/gtk4.spec" \
     grep -aFq "luma-has-command-row" ./usr/lib64/libgtk-4.so.1
     grep -aFq "gtk-luma-work-surface-overflow" ./usr/lib64/libgtk-4.so.1
     grep -aFq "application-x-executable" ./usr/lib64/libgtk-4.so.1
-    grep -Fq "headerbar.luma-command-host > windowhandle { min-height: 42px; padding: 0 8px 0 12px; }" Default-light.css
+    grep -Fq "headerbar.luma-command-host > windowhandle { min-height: 46px; padding: 0 10px 0 14px; }" Default-light.css
     grep -Fq "headerbar.luma-command-host > .luma-command-bar { min-height: 40px; margin: 0 9px 8px;" Default-light.css
     grep -Fq "headerbar.luma-command-host > .luma-command-bar { min-height: 40px; margin: 0 9px 8px;" Default-dark.css
-    grep -Fq "headerbar windowcontrols { margin-top: 9px; margin-bottom: 9px; padding: 2px; }" Default-light.css
+    grep -Fq "window.fullscreen { border-radius: 0; box-shadow: none; }" Default-light.css
+    ! grep -Fq "window.maximized, window.fullscreen" Default-light.css
+    ! grep -Fq "windowcontrols { min-height: 20px" Default-light.css
+    grep -aFq "lumaui-maximize-2-symbolic" ./usr/lib64/libgtk-4.so.1
+    grep -aFq "lumaui-chevron-down-symbolic" ./usr/lib64/libgtk-4.so.1
     grep -Fq ".luma-has-command-row > .luma-native-work-surface { margin-top: 0; }" Default-light.css
   '
 

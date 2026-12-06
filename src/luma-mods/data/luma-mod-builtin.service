@@ -1,0 +1,11 @@
+[Unit]
+Description=Change a built-in Mod (journaled, rolls back on failure)
+Documentation=file:///usr/share/doc/luma-mods/README.md
+After=luma-mod-data.service luma-mod-builtin-recover.service
+# The request comes only from org.projectluma.ModTransactions1 after polkit.
+ConditionPathExists=/var/lib/luma/mods/builtin/request.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/luma-mod-builtin run
+TimeoutStartSec=90min

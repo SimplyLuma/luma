@@ -46,14 +46,14 @@ class ValetOpensPackagesTest(unittest.TestCase):
                 self.assertEqual(group(data / name, 'Desktop Entry').get('NoDisplay'), 'true')
 
     def test_shipped_defaults_name_valet(self):
-        # /etc/xdg/gnome-mimeapps.list (launcher policy) is what a Luma
+        # /etc/xdg/mimeapps.list (launcher policy) is what every Luma
         # session reads first; every package type names Valet there, the
         # handler open-directly.list trusts.
-        gnome = defaults(POLICY / 'gnome-mimeapps.list')
+        gnome = defaults(POLICY / 'mimeapps.list')
         for mime in sorted(PACKAGE_TYPES):
             with self.subTest(type=mime):
                 self.assertEqual(gnome.get(mime), VALET)
-        # The lower-ranked /etc/xdg/mimeapps.list may still name an alias of
+        # prairie-core-apps' former list (merged after Valet) may still name an alias of
         # Valet, never another application.
         system = defaults(ROOT / 'src/prairie-core/data/luma-mimeapps.list')
         for mime in sorted(PACKAGE_TYPES & set(system)):

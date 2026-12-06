@@ -228,6 +228,37 @@ python3 "$luma_os_repo_root/scripts/os/lib/repair_modes.py" check "$candidate_re
 
 # A keyless native builder stops here. No signed-export success file or
 # channel ref is written until the authorized release signer finishes it.
+# Built-in Mod data (mods-builtin.json from the build): one deterministic
+# commit per data set, on its own ref beside the OS ref. The same package
+# always gives the same commit, so an unchanged data set costs nothing.
+: >"$build_dir/mod-data.env"
+if [ -s "$build_dir/mods-builtin.json" ]; then
+  mod_policy_root=$(luma_os_podman image mount "$LUMA_IMAGE_ID")
+  while IFS=$'\t' read -r mod_name data_name ref_template nevra; do
+    [ -n "$mod_name" ] || continue
+    data_ref=${ref_template//\{major\}/$LUMA_OS_MAJOR}
+    data_ref=${data_ref//\{arch\}/$LUMA_OS_ARCH}
+    data_ref=${data_ref//\{channel\}/$channel}
+    data_rpm="$build_dir/packages/Packages/${nevra}.rpm"
+    [ -f "$data_rpm" ] || luma_os_die "Mod data package is not in the build repository: $nevra"
+    reuse_args=()
+    [ ! -f "$published_repo/config" ] || reuse_args=(--reuse-repo "$published_repo")
+    data_started=$SECONDS
+    data_commit=$(python3 "$luma_os_repo_root/src/luma-mods/luma_mods/data_refs.py" export \
+      --repo "$candidate_repo" --manifest "$build_dir/mods-builtin.json" --mod "$mod_name" --data "$data_name" \
+      --rpm "$data_rpm" --policy-root "$mod_policy_root" --ref "$data_ref" --work "$LUMA_OS_ROOT/tmp" \
+      "${reuse_args[@]}" 2>>"$log" | tail -n 1)
+    [[ "$data_commit" =~ ^[0-9a-f]{64}$ ]] || luma_os_die "Mod data commit failed for $mod_name/$data_name (see $log)"
+    printf '%s %s\n' "$data_ref" "$data_commit" >>"$build_dir/mod-data.env"
+    luma_os_log "Mod data $mod_name/$data_name: $data_commit on $data_ref ($((SECONDS - data_started)) s)"
+  done < <(python3 -c '
+import json, sys
+for mod in json.load(open(sys.argv[1])):
+    for data in mod.get("data", []):
+        print("\t".join((mod["name"], data["name"], data["ref"], data["nevra"])))
+' "$build_dir/mods-builtin.json")
+  luma_os_podman image unmount "$LUMA_IMAGE_ID" >/dev/null
+fi
 if [ "$prepare_only" = 1 ]; then
   [ ! -e "$build_dir/export.env" ] || luma_os_die 'build already has a completed signed export'
   root_dirtree=$(python3 "$luma_os_repo_root/scripts/os/lib/ostree_metadata.py" root-dirtree "$candidate_repo" "$candidate")
@@ -248,6 +279,7 @@ ostree gpg-sign --repo="$candidate_repo" --gpg-homedir="$(luma_os_gpg_home)" \
   "$candidate" "$(luma_os_gpg_fingerprint)"
 ostree refs --repo="$candidate_repo" --create="$ref" --force "$candidate" 2>/dev/null ||
   ostree reset --repo="$candidate_repo" "$ref" "$candidate"
+luma_os_mod_data_sign "$candidate_repo" "$build_dir/mod-data.env"
 [ "$(ostree rev-parse --repo="$candidate_repo" "$ref")" = "$candidate" ] ||
   luma_os_die 'candidate ref did not move'
 ostree summary --repo="$candidate_repo" --update \
@@ -280,6 +312,7 @@ LUMA_EXPORT_PARENT=$parent
 LUMA_EXPORT_ROOT_DIRTREE=$root_dirtree
 LUMA_EXPORT_KERNEL=$kver
 LUMA_EXPORT_BODY_INDEX_SHA256=$body_index_sha
+LUMA_EXPORT_MOD_DATA=$(awk '{ printf "%s%s=%s", (NR > 1 ? "," : ""), $1, $2 }' "$build_dir/mod-data.env")
 LUMA_EXPORT_COMPLETED=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 EOF
 luma_os_log "candidate $candidate on $ref (parent ${parent:-none})"

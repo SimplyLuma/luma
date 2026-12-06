@@ -21,8 +21,8 @@ if (start < 0 || end <= start)
 // Execute the unchanged production functions, including real GLib /proc IO.
 // Window objects model only first-commit metadata; no Shell actor is simulated.
 const Meta = {WindowClientType: {X11: 0}};
-const wantsMask = new Function('GLib', 'Meta', 'MASKED_TYPES', 'RADIUS',
-    `${source.slice(start, end)}\nreturn wantsMask;`)(GLib, Meta, new Set([0]), 15);
+const {wantsMask, framesItself} = new Function('GLib', 'Meta', 'MASKED_TYPES', 'RADIUS',
+    `${source.slice(start, end)}\nreturn {wantsMask, framesItself};`)(GLib, Meta, new Set([0]), 15);
 const selfPid = new Gio.Credentials().get_unix_pid();
 const check = (value, message) => {
     if (!value)
@@ -99,4 +99,20 @@ check(instanceMask(makeWindow({pid: 800, frame: {width: 600, height: 400}})),
     'A non-Flatpak scope lent libadwaita to a window that does not round itself');
 check(instanceMask(makeWindow({pid: 900, frame: {width: 600, height: 400}})),
     'A Flatpak without libadwaita was left square');
-print('PASS first-commit ownership, real libadwaita detection, unreadable PID, five exclusions, Flatpak instances');
+// GTK 3 and GTK 4 draw the LumaUI frame and shadow themselves; engines that
+// load GTK only for dialogs or theming keep the mask.
+const maps = (...paths) => paths.map(path => `7f00-7f01 r--p 00000000 00:00 1 ${path}`).join('\n');
+const gtk3 = '/usr/lib64/libgtk-3.so.0.2400.52';
+const gtk4 = '/usr/lib64/libgtk-4.so.1.2200.4';
+check(framesItself(maps('/usr/lib64/libadwaita-1.so.0')), 'libadwaita frame not recognized');
+check(framesItself(maps(gtk3)), 'GTK 3 frame not recognized');
+check(framesItself(maps(gtk4)), 'GTK 4 frame not recognized');
+check(framesItself(maps('/usr/lib/x86_64-linux-gnu/libgtk-3.so.0.2400.41')), 'Flatpak GTK 3 frame not recognized');
+check(!framesItself(maps('/usr/lib64/libgtk-x11-2.0.so.0')), 'GTK 2 is not a Luma frame');
+check(!framesItself(maps('/usr/bin/foot')), 'a non-GTK client must be masked');
+for (const engine of ['/opt/chrome/icudtl.dat', '/opt/Discord/resources.pak',
+    '/opt/app/libcef.so', '/usr/lib64/firefox/libxul.so', '/usr/lib64/libQt6Gui.so.6.9.1',
+    '/usr/lib/jvm/lib/libawt_xawt.so'])
+    check(!framesItself(maps(gtk3, engine)) && !framesItself(maps(gtk4, engine)),
+        `${engine} draws its own window and must keep the mask`);
+print('PASS first-commit ownership, real libadwaita detection, unreadable PID, five exclusions, Flatpak instances, GTK frames');

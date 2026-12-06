@@ -291,7 +291,7 @@ install -D -m 0644 /tmp/useradd /etc/default/useradd
 install -D -m 0644 /tmp/plymouthd.conf /etc/plymouth/plymouthd.conf
 install -D -m 0644 /tmp/fprintd-no-idle-exit.conf \
   /etc/systemd/system/fprintd.service.d/10-luma-no-idle-exit.conf
-install -D -m 0644 /tmp/waydroid-container-ordering.conf \
+install -D -m 0644 /tmp/10-luma-ordering.conf \
   /etc/systemd/system/waydroid-container.service.d/10-luma-ordering.conf
 systemctl preset waydroid-container.service
 if systemctl is-enabled --quiet waydroid-container.service; then

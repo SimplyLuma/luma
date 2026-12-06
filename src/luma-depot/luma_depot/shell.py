@@ -33,7 +33,8 @@ __all__ = ["DepotShell", "PLACES"]
 ICON_NAME = "org.projectluma.Depot"
 PORTAL = "https://simplyluma.com/connect/developer"
 
-#: (key, title, Lucide glyph, group heading) exactly as 2.2: Today · Browse: Apps, Looks, Tweaks · Yours.
+#: (key, title, Lucide glyph, group heading) as 2.2: Today · Browse: Apps, Looks, Tweaks · Yours, then Mods
+#: (Luma's built-in Mods; Lucide's puzzle is not in the kit's set, component is the nearest).
 PLACES: tuple[tuple[str, str, str, str], ...] = (
     ("today", "Today", "sparkles", ""),
     ("apps", "Apps", "blocks", "Browse"),
@@ -41,6 +42,7 @@ PLACES: tuple[tuple[str, str, str, str], ...] = (
     ("tweaks", "Tweaks", "sliders-horizontal", "Browse"),
     ("library", "Library", "layers", "Yours"),
     ("updates", "Updates", "refresh-cw", "Yours"),
+    ("mods", "Mods", "component", "Yours"),
 )
 
 
@@ -129,6 +131,9 @@ class DepotShell(AppWindow):
         self._apply_posture()
         if os.environ.get("LUMA_DEPOT_STATE"):
             GLib.idle_add(self._stage_state, os.environ["LUMA_DEPOT_STATE"])
+        elif os.environ.get("LUMA_DEPOT_FIXTURE_STATE", "").partition(":")[0] == "mods" and \
+                isinstance(self.store, SampleStore):
+            GLib.idle_add(self._stage_state, "place:mods")  # pages/mods reads the scene from the same variable
 
     def _apply_posture(self) -> None:
         tv = bool(self.tv_posture)
@@ -492,7 +497,7 @@ class DepotShell(AppWindow):
             if item is not None:
                 self.open_item("app", item.id)
             return
-        self.go({"home": "today", "mine": "library", "updates": "updates"}.get(view, "today"))
+        self.go({"home": "today", "mine": "library", "updates": "updates", "mods": "mods"}.get(view, "today"))
 
     def done(self, world: World, words: str = "") -> None:
         """An action finished: the world changes, the bar follows (a key may flip), then the toast."""

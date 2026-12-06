@@ -3,10 +3,21 @@
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import hmac
+import logging
 import re
 import sqlite3
+import uuid
 
 from .messages_backend import MessageStore, ModemMessagingTransport
+
+LOG = logging.getLogger(__name__)
+SERVER = "org.freedesktop.Notifications"
+SERVER_PATH = "/org/freedesktop/Notifications"
+# Luma's Shell takes replies through this endpoint (hints x-luma-inline-reply-*).
+LUMA_CAPABILITY = "x-luma-android-inline-reply-v1"
+# The de-facto standard (KDE Plasma): an "inline-reply" action, and the text
+# comes back as NotificationReplied(u id, s text).
+STANDARD_CAPABILITY = "inline-reply"
 
 
 class ReplyError(Exception):
@@ -202,11 +213,12 @@ class ReplyEndpoint:
         <arg type="s" direction="out"/><arg type="s" direction="out"/></method>
     </interface></node>'''
 
-    def __init__(self, connection, path, resolve, invalidate=lambda: None):
+    def __init__(self, connection, path, resolve, invalidate=lambda: None, token_for=lambda _id: None):
         from gi.repository import Gio
         self.connection = connection
         self.resolve = resolve
         self.invalidate = invalidate
+        self.token_for = token_for
         self.sender = ReplySender(path)
         self.owner = None
         self.generation = 0
@@ -219,6 +231,88 @@ class ReplyEndpoint:
             connection, "org.gnome.Shell", Gio.BusNameWatcherFlags.NONE,
             lambda _connection, _name, owner: self._owner_changed(owner),
             lambda *_args: self._owner_changed(None))
+        # Servers that speak the standard deliver replies by signal instead.
+        self.server_owner = None
+        self.server_mode = None
+        self.server_generation = 0
+        self.server_watch = Gio.bus_watch_name_on_connection(
+            connection, SERVER, Gio.BusNameWatcherFlags.NONE,
+            lambda _connection, _name, owner: self._server_changed(owner),
+            lambda *_args: self._server_changed(None))
+        self.replied = connection.signal_subscribe(
+            SERVER, SERVER, "NotificationReplied", SERVER_PATH, None,
+            Gio.DBusSignalFlags.NONE, self._replied)
+
+    def reply_mode(self):
+        """"luma" (Luma's Shell), "standard" (inline-reply only) or "" (neither)."""
+        if self.server_mode is None:
+            self.server_mode = self._query_mode()
+        return self.server_mode
+
+    def _query_mode(self):
+        from gi.repository import Gio, GLib
+        try:
+            result = self.connection.call_sync(
+                SERVER, SERVER_PATH, SERVER, "GetCapabilities", None, GLib.VariantType("(as)"),
+                Gio.DBusCallFlags.NO_AUTO_START, 1000, None)
+        except GLib.Error:
+            return ""
+        capabilities = result.unpack()[0]
+        if LUMA_CAPABILITY in capabilities:
+            return "luma"
+        return "standard" if STANDARD_CAPABILITY in capabilities else ""
+
+    def _server_changed(self, owner):
+        if owner == self.server_owner:
+            return
+        self.server_owner = owner
+        self.server_mode = None
+        self.server_generation += 1
+
+    def _replied(self, _connection, sender, _path, _interface, _signal, parameters, *_user):
+        """NotificationReplied from the standard path; same sender as the Shell's replies."""
+        from gi.repository import GLib
+        if (self.closed or self.server_mode != "standard" or not self.server_owner
+                or sender != self.server_owner or parameters.get_type_string() != "(us)"):
+            return
+        notification_id, text = parameters.unpack()
+        token = self.token_for(notification_id)
+        request_id = uuid.uuid4().hex
+        try:
+            if token is None:
+                raise ReplyError("StaleNotification")
+            validate_reply(token, request_id, text)
+            address = self.resolve(notification_id, token)
+            if address is None:
+                raise ReplyError("StaleNotification")
+            if self.pending >= 8:
+                raise ReplyError("Busy")
+        except ReplyError as error:
+            LOG.warning("Notification reply was not sent: %s", error.code)
+            return
+        generation = self.server_generation
+
+        def authorized():
+            return (not self.closed and self.server_generation == generation and self.server_owner == sender
+                    and self.resolve(notification_id, token) == address)
+
+        self.pending += 1
+        future = self.worker.submit(self.sender.send, address, token, request_id, text, authorized)
+        future.add_done_callback(lambda result: GLib.idle_add(self._replied_complete, result))
+
+    def _replied_complete(self, future):
+        self.pending -= 1
+        try:
+            _uid, state = future.result()
+        except ReplyError as error:
+            LOG.warning("Notification reply was not sent: %s", error.code)
+        except Exception:
+            # Never log exception text: it can carry message content or recipients.
+            LOG.warning("Notification reply was not sent: StorageFailure")
+        else:
+            if state != "sent":
+                LOG.warning("Notification reply delivery is %s", state)
+        return False
 
     def _owner_changed(self, owner):
         if self.owner is not None:
@@ -281,5 +375,7 @@ class ReplyEndpoint:
         self.closed = True
         self.generation += 1
         Gio.bus_unwatch_name(self.watch)
+        Gio.bus_unwatch_name(self.server_watch)
+        self.connection.signal_unsubscribe(self.replied)
         self.connection.unregister_object(self.registration)
         self.worker.shutdown(wait=False, cancel_futures=True)

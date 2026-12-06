@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <devnull@projectluma.local>
+Date: Sat, 5 Dec 2026 01:58:08 -0600
+Subject: [PATCH] application-window: one gutter per window
+
+Luma owns the window gutter. A legacy container border on the application
+window would inset the native work surface a second time, so it is folded into
+the gutter. Windows that opt out of native surfaces keep it.
+---
+ gtk/gtkapplicationwindow.c | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/gtk/gtkapplicationwindow.c b/gtk/gtkapplicationwindow.c
+index 918ef1d..3c9431b 100644
+--- a/gtk/gtkapplicationwindow.c
++++ b/gtk/gtkapplicationwindow.c
+@@ -843,6 +843,24 @@ gtk_application_window_remove (GtkContainer *container,
+   GTK_CONTAINER_CLASS (gtk_application_window_parent_class)->remove (container, child);
+ }
+ 
++/* Luma owns the 9px window gutter.  A legacy container border on the
++ * application window would inset the native work surface a second time, so it
++ * is folded into the gutter.  Windows that opt out of native surfaces keep it. */
++static void
++luma_reset_border_width (GObject    *object,
++                         GParamSpec *pspec,
++                         gpointer    user_data)
++{
++  GtkContainer *container = GTK_CONTAINER (object);
++  GtkStyleContext *context = gtk_widget_get_style_context (GTK_WIDGET (object));
++
++  if (gtk_container_get_border_width (container) == 0 ||
++      gtk_style_context_has_class (context, "luma-no-native-surfaces"))
++    return;
++
++  gtk_container_set_border_width (container, 0);
++}
++
+ static void
+ gtk_application_window_init (GtkApplicationWindow *window)
+ {
+@@ -854,6 +872,8 @@ gtk_application_window_init (GtkApplicationWindow *window)
+ 
+   gtk_style_context_add_class (gtk_widget_get_style_context (GTK_WIDGET (window)),
+                                "luma-native-window");
++  g_signal_connect (window, "notify::border-width",
++                    G_CALLBACK (luma_reset_border_width), NULL);
+ 
+   gtk_widget_insert_action_group (GTK_WIDGET (window), "win", G_ACTION_GROUP (window->priv->actions));
+ 
