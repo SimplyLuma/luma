@@ -4,8 +4,9 @@
 # Builds the kde-plasma Mod's system extension. Runs inside registry.fedoraproject.org/fedora:<release>
 # (scripts/mods/kde-plasma/build.sh starts it) with:
 #   /src   this repository, read-only
-#   /w     the work directory; /w/base holds the base OS's rpm database (rpm/), os-release and SELinux
-#          file contexts (selinux/), taken from the OS commit the Mod is built against
+#   /w     the work directory (dnf cache, out/); /w/base holds the base OS's rpm database (rpm/), os-release,
+#          SELinux file contexts (selinux/) and /usr directory list (dirs.txt), from the OS commit the Mod
+#          is built against
 # Output in /w/out: kde-plasma.raw (erofs sysext, /usr only) and the lists that describe it.
 #
 # The Mod is Fedora's signed Plasma packages resolved against the base's rpm database, so it carries only
