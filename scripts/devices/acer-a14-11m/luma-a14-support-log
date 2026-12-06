@@ -1,0 +1,48 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Collect an Acer Aspire 14 AI install log and write it to the install stick
+# (its FAT boot partition), else to any other USB stick with a FAT/exFAT
+# volume. No serial numbers, no user files.
+# usage: luma-a14-support-log TAG
+set -uo pipefail
+tag=${1:-log}
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+tmp=$(mktemp -d /tmp/a14-log.XXXXXX)
+o=$tmp/luma-a14-$stamp-$tag; mkdir -p "$o"
+{
+  echo "tag: $tag"; date -u
+  for f in sys_vendor product_name product_version board_name bios_vendor bios_version bios_date; do
+    printf '%s: %s\n' "$f" "$(cat /sys/class/dmi/id/$f 2>/dev/null)"
+  done
+  printf 'model: %s\n' "$(tr -d '\0' </proc/device-tree/model 2>/dev/null)"
+  printf 'compatible: %s\n' "$(tr '\0' ' ' </proc/device-tree/compatible 2>/dev/null)"
+  printf 'cmdline: %s\n' "$(cat /proc/cmdline)"; uname -a
+} > "$o/summary.txt" 2>&1
+dmesg > "$o/dmesg.txt" 2>&1
+journalctl -b --no-pager > "$o/journal.txt" 2>&1
+lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,PARTTYPE,MOUNTPOINTS > "$o/lsblk.txt" 2>&1
+lspci -nnk > "$o/lspci.txt" 2>&1; lsusb -t > "$o/lsusb.txt" 2>&1
+efibootmgr -v > "$o/efibootmgr.txt" 2>&1
+ls -l /sys/bus/i2c/devices /sys/class/remoteproc > "$o/devices.txt" 2>&1
+cp /tmp/*.log "$o/" 2>/dev/null; cp /tmp/luma-a14-11m.log "$o/" 2>/dev/null
+cp /run/luma-a14-11m-firmware/luma-acer-a14-firmware.json "$o/firmware.json" 2>/dev/null
+tar -C "$tmp" -czf "$tmp/out.tar.gz" "$(basename "$o")"
+pick() {  # FAT/exFAT partitions on USB disks; the install stick's own first
+  lsblk -rpno NAME,FSTYPE,TRAN,PKNAME,LABEL | awk '$2 ~ /^(vfat|exfat)$/' | while read -r dev fs tran pk label; do
+    t=$(lsblk -dno TRAN "${pk:-$dev}" 2>/dev/null)
+    [ "$t" = usb ] || continue
+    [ "$label" = ANACONDA ] && echo "0 $dev" || echo "1 $dev"
+  done | sort | awk '{print $2}'
+}
+mnt=$tmp/mnt; mkdir "$mnt"
+for dev in $(pick); do
+  mount "$dev" "$mnt" 2>/dev/null || continue
+  if mkdir -p "$mnt/luma-logs" && cp "$tmp/out.tar.gz" "$mnt/luma-logs/luma-a14-$stamp-$tag.tar.gz"; then
+    sync; umount "$mnt"; echo "luma-a14-support-log: saved luma-logs/luma-a14-$stamp-$tag.tar.gz on $dev"
+    rm -rf "$tmp"; exit 0
+  fi
+  umount "$mnt" 2>/dev/null
+done
+mkdir -p /tmp/luma-logs && cp "$tmp/out.tar.gz" "/tmp/luma-logs/luma-a14-$stamp-$tag.tar.gz"
+echo "luma-a14-support-log: no writable USB stick; kept /tmp/luma-logs/luma-a14-$stamp-$tag.tar.gz"
+rm -rf "$tmp"; exit 1

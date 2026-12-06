@@ -1,0 +1,8 @@
+# Acer Aspire 14 AI kernel (kernel-acer-a14-11m), copied from the install
+# medium, whose SHA256SUMS were checked at install time.
+[luma-acer-a14-11m]
+name=Luma device: Acer Aspire 14 AI (A14-11M)
+baseurl=file:///var/lib/luma/device-repo/acer-a14-11m/
+enabled=1
+gpgcheck=0
+repo_gpgcheck=0
