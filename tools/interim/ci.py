@@ -1086,8 +1086,11 @@ def save(out, record, keep=()):
 def prune_images():
     """Drop dangling images (untagged, unused by any container) older than an hour, as ci-arm.sh does
     in the ARM VM after each run. The hour spares layers a concurrent build on this host just made."""
-    subprocess.run(['nice', '-n', '10', 'ionice', '-c3', 'podman', 'image', 'prune', '-f', '--filter', 'until=1h'],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:  # podman waits on its storage lock while other builds hold it: never hold up the run's exit for long
+        subprocess.run(['nice', '-n', '10', 'ionice', '-c3', 'podman', 'image', 'prune', '-f', '--filter', 'until=1h'],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
+    except subprocess.TimeoutExpired:
+        pass
 
 
 def ensure_check_image():
