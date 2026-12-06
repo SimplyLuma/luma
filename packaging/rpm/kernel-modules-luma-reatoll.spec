@@ -18,7 +18,7 @@
 
 Name:           kernel-modules-luma-reatoll
 Version:        7.2.15
-Release:        1.luma.reatoll1.4%{?dist}
+Release:        1.luma.reatoll1.6%{?dist}
 Summary:        Kernel modules for the Realme 6 Pro kernel
 License:        GPL-2.0-only
 URL:            https://gitlab.com/arielrossolato/linux/-/tree/sm7125
@@ -70,6 +70,13 @@ test -f $m/kernel/drivers/soc/qcom/oplus-sensor-devinfo.ko.zst
 /usr/lib/modules/%{kver}/modules.*
 
 %changelog
+* Sun Dec 06 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 7.2.15-1.luma.reatoll1.6
+- snd-q6dsp-common carries the upstream clk_q6dsp_prepare fix
+  (bd6e011c8121, backport 4feda81f604e on branch sm7125): set driver
+  data before registering clocks, so an ADSP SSR with orphaned clocks
+  no longer oopses. Shipped as a surgery build: the module tree comes
+  from the installed reatoll1.4 package and only snd-q6dsp-common is
+  replaced; the next full kernel build must regenerate the Source0 tar
 * Sun Dec 06 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 7.2.15-1.luma.reatoll1.4
 - evdev is built in: without it the first boot has no /dev/input and
   the power key and touch are invisible to userspace
