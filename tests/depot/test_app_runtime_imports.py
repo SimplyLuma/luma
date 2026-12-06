@@ -1,9 +1,14 @@
-"""An app may import only the luma_appkit names its published runtime has."""
+"""An app may import only the luma_appkit names its published runtime has,
+and only modules of its own packages that it ships."""
 import importlib.util
 from pathlib import Path
+import shlex
+import shutil
 import tempfile
 import textwrap
 import unittest
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("verify_imports", ROOT / "scripts/depot/verify-app-runtime-imports.py")
@@ -80,6 +85,129 @@ class RuntimeImports(unittest.TestCase):
         for app in ("src/prairie-core/prairie_apps", "src/luma-viewer/luma_viewer"):
             report = verify.check(ROOT / app, self.root / "tree")
             self.assertEqual(report["missing"], [], app)
+
+
+def install_recipe(manifest: Path, app: Path):
+    """Run a recipe's plain `install` and `cp` of repository files into APP (as /app)."""
+    data = yaml.safe_load(manifest.read_text())
+    commands = [c for m in data.get("modules", []) if isinstance(m, dict) for c in m.get("build-commands", [])]
+
+    def target(path):
+        return app / path[len("/app/"):] if path.startswith("/app/") else None
+
+    for command in commands:
+        try:
+            words = shlex.split(command)
+        except ValueError:
+            continue
+        steps, step = [], []
+        for word in words:
+            if word in ("&&", ";", "||"):
+                steps.append(step)
+                step = []
+            else:
+                step.append(word)
+        steps.append(step)
+        for argv in steps:
+            if not argv or argv[0] not in ("install", "cp"):
+                continue
+            flags = [a for a in argv[1:] if a.startswith("-") and not a.startswith("--")]
+            args = [a for a in argv[1:] if not a.startswith("-")]
+            if argv[0] == "install" and any("d" in f and "D" not in f for f in flags):
+                for arg in args:
+                    if target(arg):
+                        target(arg).mkdir(parents=True, exist_ok=True)
+                continue
+            if argv[0] == "install" and "-m" in flags and args and args[0].isdigit():
+                args = args[1:]
+            if len(args) < 2 or target(args[-1]) is None:
+                continue
+            sources, dest = [ROOT / a for a in args[:-1]], target(args[-1])
+            if not all(source.exists() for source in sources):
+                continue
+            if argv[0] == "install" and any("D" in f for f in flags) and len(sources) == 1 \
+                    and not args[-1].endswith("/"):
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(sources[0], dest)
+                continue
+            if len(sources) > 1 or args[-1].endswith("/"):
+                dest.mkdir(parents=True, exist_ok=True)
+            for source in sources:
+                into = dest / source.name if dest.is_dir() else dest
+                into.parent.mkdir(parents=True, exist_ok=True)
+                if source.is_dir():
+                    shutil.copytree(source, into, dirs_exist_ok=True)
+                else:
+                    shutil.copy2(source, into)
+
+
+class OwnImports(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="own-imports-"))
+        self.site = self.root / "app/lib/python3.14/site-packages"
+        (self.site / "demo").mkdir(parents=True)
+        (self.site / "demo/__init__.py").write_text("")
+        (self.root / "runtime").mkdir()
+
+    def check(self, files, host_only=None):
+        for name, text in files.items():
+            path = self.root / "app" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(textwrap.dedent(text))
+        return verify.check_own(self.root / "app", self.root / "runtime", host_only)
+
+    def missing(self, report):
+        return [entry["import"] for entry in report["missing"]]
+
+    def test_a_module_the_recipe_left_out_fails_at_top_level_and_in_a_method(self):
+        report = self.check({
+            "lib/python3.14/site-packages/demo/app.py": '''
+                from .pages import Overview
+                class App:
+                    def pair(self):
+                        from .qr import matrix
+                        from . import overview
+                '''})
+        self.assertEqual(self.missing(report), ["demo.pages.Overview", "demo.qr.matrix", "demo.overview"])
+
+    def test_shipped_modules_pass(self):
+        report = self.check({
+            "lib/python3.14/site-packages/demo/pages.py": "from . import overview as V\nfrom .overview import line\n",
+            "lib/python3.14/site-packages/demo/overview.py": "def line(): pass\n",
+            "lib/python3.14/site-packages/demo/app.py": "from .pages import V\nimport demo.overview\n",
+        })
+        self.assertEqual((self.missing(report), report["checked"]), ([], 4))
+
+    def test_the_launcher_in_bin_is_checked(self):
+        report = self.check({"bin/demo-real": "#!/usr/bin/python3 -s\nfrom demo.application import main\n"})
+        self.assertEqual(self.missing(report), ["demo.application.main"])
+
+    def test_a_guarded_or_host_only_import_is_not_required(self):
+        report = self.check({
+            "lib/python3.14/site-packages/demo/app.py": '''
+                try:
+                    from .qr import matrix
+                except ImportError:
+                    matrix = None
+                def host():
+                    from .daemon import Daemon
+                '''}, host_only={"demo.daemon": "host side only"})
+        self.assertEqual(self.missing(report), [])
+
+    def test_other_packages_are_the_runtime_check_s_business(self):
+        report = self.check({"lib/python3.14/site-packages/demo/app.py": "from prairie_apps.qr_code import matrix\n"})
+        self.assertEqual((self.missing(report), report["checked"]), ([], 0))
+
+    def test_first_party_recipes_install_every_module_their_apps_import(self):
+        runtime = self.root / "tree/lib/python3.14/site-packages"
+        runtime.mkdir(parents=True)
+        (runtime / "luma_appkit").symlink_to(ROOT / "src/luma-platform/appkit/luma_appkit")
+        for manifest in sorted((ROOT / "packaging/flatpak/apps").glob("*/*.yml")):
+            app = self.root / "apps" / manifest.parent.name
+            app.mkdir(parents=True)
+            install_recipe(manifest, app)
+            report = verify.check_own(app, self.root / "tree", verify.host_only_modules(manifest.stem))
+            self.assertEqual(self.missing(report), [], manifest.name)
 
 
 if __name__ == "__main__":

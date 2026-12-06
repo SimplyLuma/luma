@@ -58,6 +58,9 @@ def repo_inputs(repo, app):
         # device identity, crypto and daemon code remain native host services.
         paths += [repo / 'src/luma-continuity/luma_continuity' / name
                   for name in ('__init__.py', 'phone_contract.py', 'call_provider.py')]
+    if app_id == 'org.projectluma.Connect':
+        # The pairing QR encoder Connect shares with Messages (luma_continuity.qr).
+        paths += [repo / 'src/prairie-core/prairie_apps' / name for name in ('__init__.py', 'qr_code.py')]
     if app_id == 'org.projectluma.Viewer':
         # Viewer consumes the same maintained read-only EPUB engine, including
         # its licensed assets; it does not implement a second reader engine.
