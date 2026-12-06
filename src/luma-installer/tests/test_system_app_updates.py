@@ -331,7 +331,7 @@ class Refreshing(Case):
     def refresh(self, *, settled=True, reason='', update=None):
         return sau.refresh(runner=self.flatpak.run, installation=self.flatpak.root,
                            environments=self.environments, settled=lambda: settled, waits=lambda _e: reason,
-                           update=update or self.flatpak.update)
+                           update=update or self.flatpak.update, related=lambda _runner: True)
 
     def updates(self):
         return self.flatpak.updates
@@ -399,6 +399,27 @@ class Refreshing(Case):
         self.assertEqual(self.refresh()['result'], 'remote-not-trusted')
         self.assertEqual(self.updates(), [])
 
+    def test_new_runtimes_are_added_as_root_before_anything_updates(self):
+        self.flatpak.publish(DEPOT, c(14))
+        order = []
+
+        def related(runner):
+            order.append('related')
+            return True
+
+        def update(ref, expected, before, installation):
+            order.append(ref)
+            return self.flatpak.update(ref, expected, before, installation)
+        outcome = sau.refresh(runner=self.flatpak.run, installation=self.flatpak.root,
+                              environments=self.environments, settled=lambda: True, waits=lambda _e: '',
+                              update=update, related=related)
+        self.assertEqual(outcome['updated'], [DEPOT])
+        self.assertEqual(order, ['related', DEPOT])
+        order.clear()
+        sau.refresh(runner=self.flatpak.run, installation=self.flatpak.root, environments=self.environments,
+                    settled=lambda: True, waits=lambda _e: 'This connection is metered.', related=related)
+        self.assertEqual(order, [])  # deferred: nothing is added either
+
     def test_a_failed_update_is_reported_and_the_rest_go_on(self):
         self.flatpak.publish(DEPOT, c(14))
         self.flatpak.publish(VIOLA, c(12))
@@ -422,6 +443,108 @@ class Refreshing(Case):
         outcome = self.deploy()
         self.assertEqual(outcome['skipped'], [{'ref': DEPOT, 'reason': 'changed'}])
         self.assertEqual(self.deployed(DEPOT), c(21))
+
+
+THEME = 'runtime/org.gtk.Gtk3theme.Luma/x86_64/3.22'
+DARK = 'runtime/org.gtk.Gtk3theme.Luma-dark/x86_64/3.22'
+NEXT_PLATFORM = 'runtime/org.projectluma.Platform/x86_64/50'
+
+
+class RootFlatpak(Flatpak):
+    """The same installation, as root: flatpak install, and remote-info of refs the remote lacks."""
+
+    def run(self, argv, **kwargs):
+        if argv[:2] == ['flatpak', '--default-arch']:
+            self.calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, 'x86_64\n', '')
+        if argv[:2] == ['flatpak', 'remote-info'] and argv[-1] not in self.remote:
+            self.calls.append(argv)
+            return subprocess.CompletedProcess(argv, 1, '', 'error: Nothing matches')
+        if argv[:2] == ['flatpak', 'install']:
+            self.calls.append(argv)
+            ref = argv[-1]
+            if ref in self.fail_pull or ref not in self.remote:
+                return subprocess.CompletedProcess(argv, 1, '', 'error: failed')
+            commit, metadata = self.remote[ref]
+            self.install(ref, commit, metadata.replace('{', '{{').replace('}', '}}'))
+            return subprocess.CompletedProcess(argv, 0, '', '')
+        return super().run(argv, **kwargs)
+
+
+class Related(unittest.TestCase):
+    """New runtimes and extensions are added by Luma as root, never through the person's polkit."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.flatpak = RootFlatpak(Path(temp.name) / 'flatpak')
+        self.flatpak.install(PLATFORM, c(3), BASE)
+        self.flatpak.install(DEPOT, c(4), BASE)
+        root = patch.object(sau.os, 'geteuid', return_value=0)
+        root.start()
+        self.addCleanup(root.stop)
+        self.needed = []
+
+    def related(self):
+        plan = lambda **kwargs: sau.related_refs(needed=lambda: list(self.needed), **kwargs)  # noqa: E731
+        return sau.related(runner=self.flatpak.run, installation=self.flatpak.root, plan=plan)
+
+    def installs(self):
+        return [argv for argv in self.flatpak.calls if argv[:2] == ['flatpak', 'install']]
+
+    def test_both_gtk3_themes_whatever_the_colour_scheme(self):
+        # Flatpak adds only the theme gtk-theme names now; that follows light/dark, so both.
+        self.flatpak.publish(THEME, c(20))
+        self.flatpak.publish(DARK, c(21))
+        self.assertEqual(self.related(), {'result': 'added', 'added': [THEME, DARK], 'failed': []})
+        self.assertEqual(self.installs(), [
+            ['flatpak', 'install', '--system', '--noninteractive', '--assumeyes', 'luma', THEME],
+            ['flatpak', 'install', '--system', '--noninteractive', '--assumeyes', 'luma', DARK]])
+        self.assertEqual(self.related(), {'result': 'up-to-date'})
+
+    def test_a_runtime_a_pending_update_needs(self):
+        self.flatpak.publish(NEXT_PLATFORM, c(22))
+        self.needed = [('luma', NEXT_PLATFORM), ('luma', PLATFORM)]  # the installed one is left alone
+        self.assertEqual(self.related()['added'], [NEXT_PLATFORM])
+        self.assertEqual(len(self.installs()), 1)
+
+    def test_themes_the_remote_does_not_have_yet(self):
+        self.assertEqual(self.related(), {'result': 'up-to-date'})
+        self.assertEqual(self.installs(), [])
+
+    def test_a_ref_that_did_not_arrive_is_reported(self):
+        self.flatpak.publish(THEME, c(20))
+        self.flatpak.publish(DARK, c(21))
+        self.flatpak.fail_pull = {DARK}
+        self.assertEqual(self.related(), {'result': 'added', 'added': [THEME], 'failed': [DARK]})
+
+    def test_only_as_root(self):
+        self.flatpak.publish(THEME, c(20))
+        with patch.object(sau.os, 'geteuid', return_value=1000):
+            self.assertEqual(self.related(), {'result': 'not-root'})
+        self.assertEqual(self.flatpak.calls, [])
+
+    def test_only_a_signed_luma_remote(self):
+        (self.flatpak.root / 'repo/config').write_text(CONFIG.replace('gpg-verify=true', 'gpg-verify=false'))
+        self.flatpak.publish(THEME, c(20))
+        self.assertEqual(self.related(), {'result': 'remote-not-trusted'})
+        self.assertEqual(self.installs(), [])
+
+    def test_the_session_starts_the_root_unit_without_ever_asking(self):
+        calls = []
+
+        def runner(argv, **_kwargs):
+            calls.append(argv)
+            return subprocess.CompletedProcess(argv, 0, '', '')
+        self.assertTrue(sau.install_related(runner))
+        self.assertEqual(calls, [['systemctl', '--no-ask-password', 'start', 'luma-system-app-related.service']])
+        refused = lambda argv, **_k: subprocess.CompletedProcess(argv, 1, '', 'Interactive authentication required.')  # noqa: E731
+        self.assertFalse(sau.install_related(refused))
+
+    def test_main_knows_related(self):
+        with patch.object(sau, 'related', return_value={'result': 'up-to-date'}) as related:
+            self.assertEqual(sau.main(['related']), 0)
+        related.assert_called_once_with()
 
 
 class Baseline(unittest.TestCase):

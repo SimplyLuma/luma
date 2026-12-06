@@ -346,6 +346,13 @@ def transaction(installation, source, cancellable=None, *, update=False, expecte
     Re-resolve immediately before preparing: repository changes since browsing
     must not silently change a reviewed application commit. libflatpak retains
     responsibility for package signatures and dependency resolution.
+
+    An update never asks anyone anything: it runs without interaction, and one
+    that would add a ref to the system installation (a new runtime or extension,
+    such as a GTK 3 theme) is refused in the ready check with those refs listed
+    in ``tx.luma_new_refs``. Adding a ref there is an install, which polkit only
+    grants an administrator; Luma adds them as root instead
+    (system_app_updates.install_related) and the caller prepares the update again.
     """
     if source.remote != 'luma':
         from .flatpak_guard import reserved_id
@@ -369,6 +376,10 @@ def transaction(installation, source, cancellable=None, *, update=False, expecte
         raise SourceUnavailable('This application is no longer installed.')
     tx = Flatpak.Transaction.new_for_installation(installation, cancellable)
     tx.connect('add-new-remote', lambda *_args: False)
+    system = update and not getattr(installation, 'get_is_user', lambda: False)()
+    if update:
+        tx.set_no_interaction(True)
+        tx.luma_new_refs = []
     def ready(prepared):
         # Resolve-to-run races must not substitute another commit. Dependencies
         # come from the app's own remote or, for runtimes, a remote it may build
@@ -381,6 +392,11 @@ def transaction(installation, source, cancellable=None, *, update=False, expecte
                 return False
         if not operations_match(source, operations):
             return False
+        if system:
+            added = new_refs(installation, operations, cancellable)
+            if added:
+                tx.luma_new_refs[:] = added
+                return False
         if source.remote != 'luma':
             # Any remote but Luma's own (checked below: validate_remote): no reserved ID, the
             # same refusal as Valet's and Depot review's (flatpak_guard.reserved_id).
@@ -411,6 +427,12 @@ def transaction(installation, source, cancellable=None, *, update=False, expecte
     else:
         tx.add_install(source.remote, source.ref, None)
     return tx
+
+
+def new_refs(installation, operations, cancellable=None):
+    """Refs a prepared transaction would add to ``installation``: none of them installed yet."""
+    installed = {ref.format_ref() for ref in installation.list_installed_refs(cancellable)}
+    return sorted({op.get_ref() for op in operations} - installed)
 
 
 def revert_transaction(installation, ref, commit, cancellable=None):

@@ -17,6 +17,8 @@ class Transaction:
         self.operations = [NS(get_ref=lambda: SOURCE.ref, get_commit=lambda: NEW,
                               get_remote=lambda: 'flathub')]
         self.updates = []
+        self.no_interaction = False
+    def set_no_interaction(self, value): self.no_interaction = value
     def connect(self, signal, callback): self.callbacks[signal] = callback
     def get_operations(self): return self.operations
     def add_update(self, *arguments): self.updates.append(arguments)
@@ -65,5 +67,25 @@ class ActualReadyBoundary(unittest.TestCase):
         self.prepare()
         self.state['url'] = 'https://untrusted.invalid/repo/'
         self.assertFalse(self.tx.callbacks['ready'](self.tx))
+
+    def test_an_update_never_asks(self):
+        self.prepare()
+        self.assertTrue(self.tx.no_interaction)
+    def test_an_update_that_would_add_a_ref_is_left_to_luma_as_root(self):
+        # A new runtime or extension (here a GTK 3 theme) is an install, which polkit grants
+        # only to an administrator, after asking: the person's update never performs it.
+        theme = 'runtime/org.gtk.Gtk3theme.Luma-dark/x86_64/3.22'
+        self.prepare()
+        self.tx.operations.append(NS(get_ref=lambda: theme, get_commit=lambda: 'e' * 64,
+                                     get_remote=lambda: 'flathub'))
+        self.assertFalse(self.tx.callbacks['ready'](self.tx))
+        self.assertEqual(self.tx.luma_new_refs, [theme])
+    def test_a_per_user_installation_adds_refs_itself(self):
+        theme = 'runtime/org.gtk.Gtk3theme.Luma-dark/x86_64/3.22'
+        self.installation.get_is_user = lambda: True
+        self.prepare()
+        self.tx.operations.append(NS(get_ref=lambda: theme, get_commit=lambda: 'e' * 64,
+                                     get_remote=lambda: 'flathub'))
+        self.assertTrue(self.tx.callbacks['ready'](self.tx))
 
 if __name__ == '__main__': unittest.main()
