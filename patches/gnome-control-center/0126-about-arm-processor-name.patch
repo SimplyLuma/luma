@@ -1,0 +1,449 @@
+diff --git a/panels/system/about/cc-luma-processor.c b/panels/system/about/cc-luma-processor.c
+new file mode 100644
+index 0000000..8b3e702
+--- /dev/null
++++ b/panels/system/about/cc-luma-processor.c
+@@ -0,0 +1,166 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#include "cc-luma-processor.h"
++
++#include <string.h>
++
++/* Qualcomm socinfo ids (/sys/devices/soc0/soc_id) that name one product where
++ * the device tree names only the die. */
++static const struct { guint id; const char *name; } snapdragon_ids[] = {
++  { 636, "Qualcomm Snapdragon 7s Gen 3" },         /* SM7635 */
++  { 662, "Qualcomm Snapdragon X2 Elite Extreme" }, /* X2E-96-100 (glymur) */
++};
++
++/* SoC compatible strings (the device tree root's compatible list). min_cpus
++ * picks a product by CPU count where one die ships as several. */
++static const struct { const char *compatible; guint min_cpus; const char *name; } socs[] = {
++  { "qcom,glymur", 12, "Qualcomm Snapdragon X2 Elite" },
++  { "qcom,glymur", 0, "Qualcomm Snapdragon X2" },
++  { "qcom,x1e80100", 12, "Qualcomm Snapdragon X Elite" },
++  { "qcom,x1e80100", 0, "Qualcomm Snapdragon X Plus" },
++  { "qcom,x1p42100", 0, "Qualcomm Snapdragon X Plus" },
++  { "qcom,sc8280xp", 0, "Qualcomm Snapdragon 8cx Gen 3" },
++  { "qcom,sc8180x", 0, "Qualcomm Snapdragon 8cx" },
++  { "qcom,sc7280", 0, "Qualcomm Snapdragon 7c+ Gen 3" },
++  { "qcom,sc7180", 0, "Qualcomm Snapdragon 7c" },
++  { "qcom,qcm6490", 0, "Qualcomm QCM6490" },
++  { "qcom,sm8750", 0, "Qualcomm Snapdragon 8 Elite" },
++  { "qcom,sm8650", 0, "Qualcomm Snapdragon 8 Gen 3" },
++  { "qcom,sm8550", 0, "Qualcomm Snapdragon 8 Gen 2" },
++  { "qcom,sm8450", 0, "Qualcomm Snapdragon 8 Gen 1" },
++  { "qcom,sm8350", 0, "Qualcomm Snapdragon 888" },
++  { "qcom,sm7250", 0, "Qualcomm Snapdragon 765G" },
++  { "qcom,sm6115", 0, "Qualcomm Snapdragon 662" },
++  { "qcom,sdm845", 0, "Qualcomm Snapdragon 845" },
++  { "google,zumapro", 0, "Google Tensor G4" },
++  { "google,zuma", 0, "Google Tensor G3" },
++  { "google,gs201", 0, "Google Tensor G2" },
++  { "google,gs101", 0, "Google Tensor" },
++  { "mediatek,mt6878", 0, "MediaTek Dimensity 7300" },
++  { "brcm,bcm2712", 0, "Broadcom BCM2712" },
++  { "brcm,bcm2711", 0, "Broadcom BCM2711" },
++  { "brcm,bcm2837", 0, "Broadcom BCM2837" },
++};
++
++/* Device tree vendor prefixes that name SoCs, for a SoC the table above lacks:
++ * "rockchip,rk3588" reads "Rockchip RK3588". */
++static const struct { const char *prefix; const char *vendor; } soc_vendors[] = {
++  { "qcom", "Qualcomm" }, { "mediatek", "MediaTek" }, { "brcm", "Broadcom" },
++  { "rockchip", "Rockchip" }, { "allwinner", "Allwinner" }, { "amlogic", "Amlogic" },
++  { "samsung", "Samsung" }, { "nvidia", "NVIDIA" }, { "fsl", "NXP" }, { "nxp", "NXP" },
++};
++
++/* Arm Ltd cores (MIDR implementer 0x41), when nothing names the SoC. */
++static const struct { guint part; const char *name; } arm_parts[] = {
++  { 0xd03, "Cortex-A53" }, { 0xd04, "Cortex-A35" }, { 0xd05, "Cortex-A55" }, { 0xd07, "Cortex-A57" },
++  { 0xd08, "Cortex-A72" }, { 0xd09, "Cortex-A73" }, { 0xd0a, "Cortex-A75" }, { 0xd0b, "Cortex-A76" },
++  { 0xd0d, "Cortex-A77" }, { 0xd41, "Cortex-A78" }, { 0xd44, "Cortex-X1" }, { 0xd46, "Cortex-A510" },
++  { 0xd47, "Cortex-A710" }, { 0xd48, "Cortex-X2" }, { 0xd4d, "Cortex-A715" }, { 0xd4e, "Cortex-X3" },
++  { 0xd80, "Cortex-A520" }, { 0xd81, "Cortex-A720" }, { 0xd82, "Cortex-X4" },
++};
++
++static char *
++read_file (const char *root, const char *path, gsize *length)
++{
++  g_autofree char *full = g_build_filename (root ? root : "/", path, NULL);
++  char *contents = NULL;
++  if (!g_file_get_contents (full, &contents, length, NULL))
++    return NULL;
++  return contents;
++}
++
++static char *
++read_line (const char *root, const char *path)
++{
++  char *contents = read_file (root, path, NULL);
++  return contents ? g_strstrip (contents) : NULL;
++}
++
++static guint
++cpuinfo_value (const char *line, const char *key)
++{
++  const char *colon;
++  if (!g_str_has_prefix (line, key) || !(colon = strchr (line, ':')))
++    return G_MAXUINT;
++  return (guint) g_ascii_strtoull (colon + 1, NULL, 0);
++}
++
++static const char *
++soc_from_compatible (const char *compatible, gsize length, guint cpus)
++{
++  for (const char *c = compatible; c && c < compatible + length; c += strlen (c) + 1)
++    for (guint i = 0; i < G_N_ELEMENTS (socs); i++)
++      if (g_str_equal (c, socs[i].compatible) && cpus >= socs[i].min_cpus)
++        return socs[i].name;
++  return NULL;
++}
++
++static char *
++soc_from_vendor (const char *compatible, gsize length)
++{
++  const char *found = NULL, *vendor = NULL;
++  /* The SoC comes last in the root compatible list; boards come first. */
++  for (const char *c = compatible; c && c < compatible + length; c += strlen (c) + 1)
++    for (guint i = 0; i < G_N_ELEMENTS (soc_vendors); i++)
++      {
++        gsize n = strlen (soc_vendors[i].prefix);
++        if (strncmp (c, soc_vendors[i].prefix, n) == 0 && c[n] == ',' && c[n + 1])
++          found = c + n + 1, vendor = soc_vendors[i].vendor;
++      }
++  if (!found)
++    return NULL;
++  g_autofree char *part = g_ascii_strup (found, -1);
++  return g_strdup_printf ("%s %s", vendor, part);
++}
++
++char *
++cc_luma_processor_name (const char *root)
++{
++  g_autofree char *cpuinfo = read_file (root, "proc/cpuinfo", NULL);
++  guint cpus = 0, implementer = G_MAXUINT, part = G_MAXUINT;
++  if (cpuinfo)
++    {
++      g_auto (GStrv) lines = g_strsplit (cpuinfo, "\n", -1);
++      for (guint i = 0; lines[i]; i++)
++        {
++          guint v;
++          if (g_str_has_prefix (lines[i], "processor"))
++            cpus++;
++          else if ((v = cpuinfo_value (lines[i], "CPU implementer")) != G_MAXUINT && implementer == G_MAXUINT)
++            implementer = v;
++          else if ((v = cpuinfo_value (lines[i], "CPU part")) != G_MAXUINT && part == G_MAXUINT)
++            part = v;
++        }
++    }
++
++  g_autofree char *family = read_line (root, "sys/devices/soc0/family");
++  g_autofree char *soc_id = read_line (root, "sys/devices/soc0/soc_id");
++  g_autofree char *machine = read_line (root, "sys/devices/soc0/machine");
++  gsize compatible_length = 0;
++  g_autofree char *compatible = read_file (root, "sys/firmware/devicetree/base/compatible", &compatible_length);
++  gboolean snapdragon = g_strcmp0 (family, "Snapdragon") == 0;
++  g_autofree char *name = NULL;
++
++  if (snapdragon && soc_id)
++    {
++      guint id = (guint) g_ascii_strtoull (soc_id, NULL, 10);
++      for (guint i = 0; !name && i < G_N_ELEMENTS (snapdragon_ids); i++)
++        if (snapdragon_ids[i].id == id)
++          name = g_strdup (snapdragon_ids[i].name);
++    }
++  if (!name && compatible)
++    name = g_strdup (soc_from_compatible (compatible, compatible_length, cpus));
++  /* socinfo names parts it knows ("SM8550"); otherwise machine is the board. */
++  if (!name && snapdragon && machine && *machine && !strchr (machine, ' '))
++    name = g_strdup_printf ("Qualcomm %s", machine);
++  if (!name && compatible)
++    name = soc_from_vendor (compatible, compatible_length);
++  for (guint i = 0; !name && implementer == 0x41 && i < G_N_ELEMENTS (arm_parts); i++)
++    if (arm_parts[i].part == part)
++      name = g_strdup (arm_parts[i].name);
++
++  if (!name)
++    return g_strdup ("");
++  if (cpus > 1)
++    return g_strdup_printf ("%s \303\227 %u", name, cpus);
++  return g_steal_pointer (&name);
++}
+diff --git a/panels/system/about/cc-luma-processor.h b/panels/system/about/cc-luma-processor.h
+new file mode 100644
+index 0000000..940aee6
+--- /dev/null
++++ b/panels/system/about/cc-luma-processor.h
+@@ -0,0 +1,14 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#pragma once
++
++#include <glib.h>
++
++G_BEGIN_DECLS
++
++/* The processor's name when /proc/cpuinfo has no model name (Arm), from
++ * /sys/devices/soc0, the device tree and the core's MIDR part, with the CPU
++ * count: "Qualcomm Snapdragon X2 Elite Extreme × 18". root is the file system
++ * root to read from (NULL for "/"). Returns "" when nothing names it. */
++char *cc_luma_processor_name (const char *root);
++
++G_END_DECLS
+diff --git a/panels/system/about/cc-system-details-window.c b/panels/system/about/cc-system-details-window.c
+index 819211d..3d4a45a 100644
+--- a/panels/system/about/cc-system-details-window.c
++++ b/panels/system/about/cc-system-details-window.c
+@@ -48,6 +48,7 @@
+ #include "cc-system-details-window.h"
+ #include "cc-hostname.h"
+ #include "cc-info-entry.h"
++#include "cc-luma-processor.h"
+ 
+ struct _CcSystemDetailsWindow
+ {
+@@ -656,6 +657,10 @@ get_cpu_info ()
+         g_string_append_printf (cpu, "%s", cleanedup);
+     }
+ 
++  /* Arm cores report no model name: name the SoC. */
++  if (cpu->len == 0)
++    return cc_luma_processor_name (NULL);
++
+   return g_strdup (cpu->str);
+ }
+ 
+diff --git a/panels/system/about/meson.build b/panels/system/about/meson.build
+index a987d20..9b5dbbd 100644
+--- a/panels/system/about/meson.build
++++ b/panels/system/about/meson.build
+@@ -52,3 +52,10 @@ install_data(
+   [ 'gnome-logo-text.svg', 'gnome-logo-text-dark.svg' ],
+   install_dir: join_paths(control_center_datadir, 'icons')
+ )
++
++luma_processor_test = executable(
++  'test-luma-processor',
++  ['test-luma-processor.c', 'cc-luma-processor.c'],
++  dependencies: [glib_dep],
++)
++test('luma-settings-processor', luma_processor_test, env: ['G_DEBUG=fatal-warnings'])
+diff --git a/panels/system/about/test-luma-processor.c b/panels/system/about/test-luma-processor.c
+new file mode 100644
+index 0000000..760a251
+--- /dev/null
++++ b/panels/system/about/test-luma-processor.c
+@@ -0,0 +1,145 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* cc_luma_processor_name against file system fixtures: the Zenbook A16's are copied from
++ * the machine; the others follow each device's upstream device tree and Qualcomm socinfo ids. */
++#include <glib.h>
++#include <glib/gstdio.h>
++#include <string.h>
++
++#include "cc-luma-processor.h"
++
++typedef struct {
++  const char *name;
++  guint cpus;
++  guint implementer;
++  const guint *parts;      /* one per CPU, or NULL for the x86 model-name cpuinfo */
++  const char *family;      /* /sys/devices/soc0, NULL when absent */
++  const char *soc_id;
++  const char *machine;
++  const char *compatible;  /* NUL-separated, NULL when the machine has no device tree */
++  gsize compatible_length;
++  const char *expected;
++} Fixture;
++
++#define COMPAT(s) s, sizeof (s)
++
++static const guint oryon[18] = { 0x002, 0x002, 0x002, 0x002, 0x002, 0x002, 0x002, 0x002, 0x002,
++                                 0x002, 0x002, 0x002, 0x002, 0x002, 0x002, 0x002, 0x002, 0x002 };
++static const guint a76[4] = { 0xd0b, 0xd0b, 0xd0b, 0xd0b };
++static const guint a72[4] = { 0xd08, 0xd08, 0xd08, 0xd08 };
++static const guint tensor_g4[8] = { 0xd80, 0xd80, 0xd80, 0xd80, 0xd81, 0xd81, 0xd81, 0xd82 };
++static const guint milos[8] = { 0xd05, 0xd05, 0xd05, 0xd05, 0xd41, 0xd41, 0xd41, 0xd41 };
++
++static const Fixture fixtures[] = {
++  /* ASUS Zenbook A16 UX3607OA: Oryon cores carry no model name; soc0 has the SKU's id. */
++  { "zenbook-a16", 18, 0x51, oryon, "Snapdragon", "662", "ASUS Zenbook A16 (UX3607OA)",
++    COMPAT ("asus,zenbook-a16-ux3607oa\0qcom,glymur"), "Qualcomm Snapdragon X2 Elite Extreme × 18" },
++  /* Another X2 die SKU: the family by CPU count. */
++  { "glymur-other-sku", 18, 0x51, oryon, "Snapdragon", "999", "Some Laptop",
++    COMPAT ("vendor,laptop\0qcom,glymur"), "Qualcomm Snapdragon X2 Elite × 18" },
++  { "x1e-12", 12, 0x51, oryon, NULL, NULL, NULL,
++    COMPAT ("lenovo,yoga-slim7x\0qcom,x1e80100"), "Qualcomm Snapdragon X Elite × 12" },
++  { "x1e-10", 10, 0x51, oryon, NULL, NULL, NULL,
++    COMPAT ("vendor,x1p-64\0qcom,x1e80100"), "Qualcomm Snapdragon X Plus × 10" },
++  /* Raspberry Pi 5. */
++  { "pi5", 4, 0x41, a76, NULL, NULL, NULL,
++    COMPAT ("raspberrypi,5-model-b\0brcm,bcm2712"), "Broadcom BCM2712 × 4" },
++  /* Pixel 9 (tokay). */
++  { "pixel9", 8, 0x41, tensor_g4, NULL, NULL, NULL,
++    COMPAT ("google,tokay\0google,zumapro-tokay\0google,zumapro"), "Google Tensor G4 × 8" },
++  /* Pixel 5a: the part comes before the codename. */
++  { "pixel5a", 8, 0x41, milos, NULL, NULL, NULL,
++    COMPAT ("google,barbet\0qcom,sm7250\0qcom,lito"), "Qualcomm Snapdragon 765G × 8" },
++  /* Fairphone 6: the device tree names the die (milos), soc0 the product. */
++  { "fp6", 8, 0x41, milos, "Snapdragon", "636", "SM7635",
++    COMPAT ("fairphone,fp6\0qcom,milos"), "Qualcomm Snapdragon 7s Gen 3 × 8" },
++  { "titan2-elite", 8, 0x41, milos, NULL, NULL, NULL,
++    COMPAT ("unihertz,titan2elite\0mediatek,mt6878"), "MediaTek Dimensity 7300 × 8" },
++  /* socinfo names a part the table lacks. */
++  { "pixel3a", 8, 0x51, milos, "Snapdragon", "336", "SDM670",
++    COMPAT ("google,bonito\0qcom,sdm670"), "Qualcomm SDM670 × 8" },
++  /* A SoC no table names: vendor and part. */
++  { "rock5b", 8, 0x41, milos, NULL, NULL, NULL,
++    COMPAT ("radxa,rock-5b\0rockchip,rk3588"), "Rockchip RK3588 × 8" },
++  /* Nothing names the SoC: the Arm core. */
++  { "acpi-a72", 4, 0x41, a72, NULL, NULL, NULL, NULL, 0, "Cortex-A72 × 4" },
++  /* An Arm part number under another implementer is not that Arm core. */
++  { "acpi-other", 4, 0x51, a72, NULL, NULL, NULL, NULL, 0, "" },
++  /* x86: no soc0, no device tree; the model name stays upstream's to read. */
++  { "x86-thinkpad", 14, 0, NULL, NULL, NULL, NULL, NULL, 0, "" },
++};
++
++static void
++put (const char *root, const char *path, const char *contents, gssize length)
++{
++  g_autofree char *full = g_build_filename (root, path, NULL);
++  g_autofree char *dir = g_path_get_dirname (full);
++  g_assert_cmpint (g_mkdir_with_parents (dir, 0700), ==, 0);
++  g_assert_true (g_file_set_contents (full, contents, length, NULL));
++}
++
++static void
++remove_tree (const char *path)
++{
++  g_autoptr (GDir) dir = g_dir_open (path, 0, NULL);
++  const char *entry;
++  while (dir && (entry = g_dir_read_name (dir)))
++    {
++      g_autofree char *child = g_build_filename (path, entry, NULL);
++      if (g_file_test (child, G_FILE_TEST_IS_DIR))
++        remove_tree (child);
++      else
++        g_unlink (child);
++    }
++  g_rmdir (path);
++}
++
++static void
++test_fixture (gconstpointer data)
++{
++  const Fixture *f = data;
++  g_autofree char *root = g_dir_make_tmp ("luma-processor-XXXXXX", NULL);
++  g_autoptr (GString) cpuinfo = g_string_new (NULL);
++  g_assert_nonnull (root);
++
++  for (guint i = 0; i < f->cpus; i++)
++    if (f->parts)
++      g_string_append_printf (cpuinfo, "processor\t: %u\nBogoMIPS\t: 38.40\nFeatures\t: fp asimd\n"
++                              "CPU implementer\t: 0x%02x\nCPU architecture: 8\nCPU variant\t: 0x2\n"
++                              "CPU part\t: 0x%03x\nCPU revision\t: 1\n\n", i, f->implementer, f->parts[i]);
++    else
++      g_string_append_printf (cpuinfo, "processor\t: %u\nvendor_id\t: GenuineIntel\ncpu family\t: 6\n"
++                              "model\t\t: 170\nmodel name\t: Intel(R) Core(TM) Ultra 7 155U\n\n", i);
++  put (root, "proc/cpuinfo", cpuinfo->str, -1);
++  if (f->family)
++    {
++      put (root, "sys/devices/soc0/family", f->family, -1);
++      put (root, "sys/devices/soc0/soc_id", f->soc_id, -1);
++      put (root, "sys/devices/soc0/machine", f->machine, -1);
++    }
++  if (f->compatible)
++    put (root, "sys/firmware/devicetree/base/compatible", f->compatible, f->compatible_length);
++
++  g_autofree char *name = cc_luma_processor_name (root);
++  g_assert_cmpstr (name, ==, f->expected);
++  remove_tree (root);
++}
++
++static void
++test_missing_root (void)
++{
++  g_autofree char *name = cc_luma_processor_name ("/nonexistent-luma-processor-root");
++  g_assert_cmpstr (name, ==, "");
++}
++
++int
++main (int argc, char **argv)
++{
++  g_test_init (&argc, &argv, NULL);
++  for (guint i = 0; i < G_N_ELEMENTS (fixtures); i++)
++    {
++      g_autofree char *path = g_strdup_printf ("/settings/about/processor/%s", fixtures[i].name);
++      g_test_add_data_func (path, &fixtures[i], test_fixture);
++    }
++  g_test_add_func ("/settings/about/processor/missing-root", test_missing_root);
++  return g_test_run ();
++}
+diff --git a/panels/system/meson.build b/panels/system/meson.build
+index 3a30513..5274e2f 100644
+--- a/panels/system/meson.build
++++ b/panels/system/meson.build
+@@ -44,6 +44,7 @@ sources = files(
+   'about/cc-system-details-window.c',
+   'about/cc-info-entry.c',
+   'about/info-cleanup.c',
++  'about/cc-luma-processor.c',
+   'datetime/cc-datetime-page.c',
+   'datetime/cc-tz-item.c',
+   'datetime/cc-tz-dialog.c',
+diff --git a/shell/cc-luma-live-system.c b/shell/cc-luma-live-system.c
+index b70c2e7..c6e6725 100644
+--- a/shell/cc-luma-live-system.c
++++ b/shell/cc-luma-live-system.c
+@@ -6,7 +6,6 @@
+  * through cc-systemd-service.c behind the Secure Shell page's polkit
+  * permission. The device name is written by cc-hostname.c, as the about
+  * page's name row does. Slow readers run on a worker thread. */
+-#include <string.h>
+ #include "cc-luma-live.h"
+ #include "cc-luma-live-admin.h"
+ #include "panels/common/cc-hostname.h"
+@@ -146,35 +145,6 @@ graphics_ready (GObject *source, GAsyncResult *result, gpointer data, GDBusProxy
+ static void session_ready (GObject *s, GAsyncResult *r, gpointer d) { graphics_ready (s, r, d, &((About *) d)->session); }
+ static void switcheroo_ready (GObject *s, GAsyncResult *r, gpointer d) { graphics_ready (s, r, d, &((About *) d)->switcheroo); }
+ 
+-/* Arm reports no model name in /proc/cpuinfo: the core's part number, named, and the count
+- * ("Cortex-A76 × 4"), as the desktop shows "Intel Core Ultra 7 155U × 14". */
+-static char *
+-arm_cpu_name (void)
+-{
+-  static const struct { guint part; const char *name; } parts[] = {
+-    { 0xd03, "Cortex-A53" }, { 0xd04, "Cortex-A35" }, { 0xd05, "Cortex-A55" }, { 0xd07, "Cortex-A57" },
+-    { 0xd08, "Cortex-A72" }, { 0xd09, "Cortex-A73" }, { 0xd0a, "Cortex-A75" }, { 0xd0b, "Cortex-A76" },
+-    { 0xd0d, "Cortex-A77" }, { 0xd41, "Cortex-A78" }, { 0xd44, "Cortex-X1" }, { 0xd46, "Cortex-A510" },
+-    { 0xd47, "Cortex-A710" }, { 0xd48, "Cortex-X2" }, { 0xd4d, "Cortex-A715" }, { 0xd4e, "Cortex-X3" },
+-    { 0xd80, "Cortex-A520" }, { 0xd81, "Cortex-A720" }, { 0xd82, "Cortex-X4" },
+-  };
+-  g_autofree char *info = NULL;
+-  if (!g_file_get_contents ("/proc/cpuinfo", &info, NULL, NULL)) return g_strdup ("");
+-  guint part = 0, count = 0;
+-  g_auto (GStrv) lines = g_strsplit (info, "\n", -1);
+-  for (guint i = 0; lines[i]; i++)
+-    if (g_str_has_prefix (lines[i], "CPU part"))
+-      {
+-        const char *colon = strchr (lines[i], ':');
+-        if (colon) part = (guint) g_ascii_strtoull (colon + 1, NULL, 0);
+-        count++;
+-      }
+-  for (guint i = 0; part && i < G_N_ELEMENTS (parts); i++)
+-    if (parts[i].part == part)
+-      return count > 1 ? g_strdup_printf ("%s × %u", parts[i].name, count) : g_strdup (parts[i].name);
+-  return g_strdup ("");
+-}
+-
+ static void
+ facts_free (Facts *f)
+ {
+@@ -190,7 +160,6 @@ facts_thread (GTask *task, gpointer source, gpointer data, GCancellable *cancel)
+ {
+   Facts *f = g_new0 (Facts, 1);
+   f->cpu = get_cpu_info ();
+-  if (!f->cpu || !*f->cpu) { g_free (f->cpu); f->cpu = arm_cpu_name (); }
+   f->os = get_os_name ();
+   f->ram = get_ram_size_dmi ();
+   if (!f->ram) f->ram = get_ram_size_libgtop ();
