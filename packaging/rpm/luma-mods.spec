@@ -65,7 +65,9 @@ ln -s ../luma-mod-builtin-recover.service \
 # The rollback drill's extension: never enabled outside the drill.
 install -d %{buildroot}%{_prefix}/lib/luma/mods/drill
 # An image, like every built-in layer: a directory below /usr cannot merge.
-mksquashfs data/drill/luma-mod-drill %{buildroot}%{_prefix}/lib/luma/mods/drill/luma-mod-drill.raw \
+# Fixed times match the manifest's sha256; mksquashfs refuses them beside
+# rpmbuild's SOURCE_DATE_EPOCH.
+env -u SOURCE_DATE_EPOCH mksquashfs data/drill/luma-mod-drill %{buildroot}%{_prefix}/lib/luma/mods/drill/luma-mod-drill.raw \
   -noappend -quiet -no-progress -reproducible -mkfs-time 0 -all-time 0 -all-root \
   -xattrs-exclude '.*' -pf data/drill/luma-mod-drill.pseudo
 install -m 0644 data/drill/luma-mod-drill.json %{buildroot}%{_prefix}/lib/luma/mods/drill/luma-mod-drill.json
