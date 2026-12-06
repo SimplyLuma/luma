@@ -212,6 +212,25 @@ class PackagedImagesTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "directories"):
             initialize.verify_images(alias, "x86_64")
 
+    def test_mod_data_link_is_followed_into_the_mod_data_tree_only(self):
+        usr, mods = self.root / "usr", self.root / "mods"
+        data = mods / "android/images/abc"
+        data.mkdir(parents=True)
+        for name in ("system.img", "vendor.img", "luma-images.json"):
+            (self.root / name).rename(data / name)
+        (mods / "android/images/current").symlink_to("abc")
+        usr.mkdir()
+        link = usr / "images"
+        link.symlink_to(mods / "android/images/current")
+        with patch.object(initialize, "LINK_ROOTS", (usr,)), patch.object(initialize, "MOD_DATA", mods):
+            initialize.verify_images(link, "x86_64")
+            other = usr / "other"
+            other.symlink_to(self.root, target_is_directory=True)
+            with self.assertRaisesRegex(RuntimeError, "directories"):
+                initialize.verify_images(other, "x86_64")
+        with self.assertRaisesRegex(RuntimeError, "directories"):
+            initialize.verify_images(link, "x86_64")
+
     def test_fresh_software_config_is_seeded_before_normal_init_without_reset(self):
         state = self.root / "fresh-state"
         def command(arguments, **kwargs):
