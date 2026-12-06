@@ -88,34 +88,52 @@ cp /etc/skel/.bash* /root
 systemctl set-default graphical.target
 %end
 
-%post --nochroot
+%post --nochroot --interpreter=/usr/bin/bash
 # Built-in Mod data (luma/mods/<major>/<arch>/<data>/<channel>) for a default-on
 # Mod, from the same source as the OS: an offline install gets it from the
 # medium. On any failure the installed system fetches it itself later.
+# The installed repository has no remotes here (the system's remote lives in
+# the deployment's /etc/ostree/remotes.d), so the data comes through a
+# temporary remote that trusts only the release key this runtime installs as
+# the system's key: every commit is GPG-verified, then filed under the
+# system's remote name and the temporary remote is removed.
 set -u
 payload=/run/luma-atlas/payload.json
-target="$ANA_INSTALL_PATH/ostree/repo"
-read -r source url ref remote < <(python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(d["source"], d["url"], d["ref"], sys.argv[2])' \
-    "$payload" "$(sed -n 's/^remote=//p' /usr/share/luma-installer-atlas/media.env)") || exit 0
+media=/usr/share/luma-installer-atlas/media.env
+key=/usr/share/luma-installer-atlas/luma-release.gpg
+target="${ANA_INSTALL_PATH:-/mnt/sysroot}/ostree/repo"
+temporary=atlas-mod-data
+read -r source url ref < <(python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(d["source"], d["url"], d["ref"])' "$payload") || exit 0
+remote=$(sed -n 's/^remote=//p' "$media")
+case "$source" in medium|online) ;; *) exit 0 ;; esac
+[ -n "$remote" ] && [ -s "$key" ] || { echo "atlas: no release key for Mod data; the system fetches it later" >&2; exit 0; }
 arch=$(printf '%s' "$ref" | cut -d/ -f3)
 channel=$(printf '%s' "$ref" | cut -d/ -f4-)
 pattern="^luma/mods/[0-9]+/$arch/[^/]+/$channel\$"
-case "$source" in
-    medium)
-        medium=${url#file://}
-        for data_ref in $(ostree refs --repo="$medium" | grep -E "$pattern"); do
-            ostree --repo="$target" pull-local --remote="$remote" --gpg-verify "$medium" "$data_ref" &&
-                ostree --repo="$target" refs --create="$remote:$data_ref" --force "$(ostree --repo="$medium" rev-parse "$data_ref")" &&
-                echo "atlas: Mod data $data_ref from the medium" ||
-                echo "atlas: Mod data $data_ref not copied; the system fetches it later" >&2
-        done ;;
-    online)
-        for data_ref in $(ostree remote refs --repo="$target" "$remote" 2>/dev/null | sed "s/^$remote://" | grep -E "$pattern"); do
-            ostree --repo="$target" pull "$remote" "$data_ref" &&
-                echo "atlas: Mod data $data_ref downloaded" ||
-                echo "atlas: Mod data $data_ref not downloaded; the system fetches it later" >&2
-        done ;;
-esac
+ostree --repo="$target" remote delete --if-exists "$temporary"
+summary=true
+[ "$source" = medium ] && summary=false
+ostree --repo="$target" remote add --gpg-import="$key" --set=gpg-verify=true \
+    --set=gpg-verify-summary="$summary" "$temporary" "$url" ||
+    { echo "atlas: Mod data source not usable; the system fetches it later" >&2; exit 0; }
+if [ "$source" = medium ]; then
+    refs=$(ostree refs --repo="${url#file://}")
+else
+    refs=$(ostree remote refs --repo="$target" "$temporary" | sed "s/^$temporary://")
+fi || echo "atlas: no Mod data list from the $source; the system fetches it later" >&2
+for data_ref in $(printf '%s\n' "$refs" | grep -E "$pattern"); do
+    if ostree --repo="$target" pull "$temporary" "$data_ref" &&
+       commit=$(ostree --repo="$target" rev-parse "$temporary:$data_ref") &&
+       ostree --repo="$target" refs --create="$remote:$data_ref" --force "$commit"; then
+        echo "atlas: Mod data $data_ref from the $source ($commit)"
+    else
+        echo "atlas: Mod data $data_ref not copied from the $source; the system fetches it later" >&2
+    fi
+done
+for temporary_ref in $(ostree --repo="$target" refs | grep "^$temporary:"); do
+    ostree --repo="$target" refs --delete "$temporary_ref"
+done
+ostree --repo="$target" remote delete --if-exists "$temporary"
 exit 0
 %end
 

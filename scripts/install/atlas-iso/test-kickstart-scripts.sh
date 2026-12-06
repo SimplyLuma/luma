@@ -564,6 +564,44 @@ else
     printf 'skip hostname: the image helper is not in this checkout\n'
 fi
 
+# 26. Built-in Mod data from the medium: the installed repository has no
+# remotes when the %post runs; the data is verified against the release key,
+# filed under the system's remote, and nothing temporary is left behind.
+awk '/^%post --nochroot --interpreter=\/usr\/bin\/bash/{on=1; next} on && /^%end/{exit} on' "$ks" > "$t/mod-data.sh"
+grep -q 'luma/mods/' "$t/mod-data.sh" || { echo 'could not find the Mod data %post' >&2; exit 1; }
+export GNUPGHOME="$t/gnupg"
+data_ref=luma/mods/1/x86_64/android-images/nightly
+mkdir -p "$t/data" && echo image > "$t/data/system.img"
+mod_data_target() {
+    rm -rf /mnt/sysroot && mkdir -p /mnt/sysroot/ostree
+    # bare-user: this container cannot set SELinux xattrs; the pull logic is the same.
+    ostree init --repo=/mnt/sysroot/ostree/repo --mode=bare-user
+    ostree config --repo=/mnt/sysroot/ostree/repo set core.min-free-space-percent 0
+}
+run_mod_data() { ANA_INSTALL_PATH=/mnt/sysroot bash "$t/mod-data.sh" > "$t/mod-data.out" 2>&1; }
+media_env nightly
+medium_repo luma/1/x86_64/nightly
+ostree commit --repo=/run/install/repo/luma/repo --branch="$data_ref" --tree=dir="$t/data" --gpg-sign="$key_id" >/dev/null
+ostree summary --repo=/run/install/repo/luma/repo --update --gpg-sign="$key_id"
+run_pre
+mod_data_target
+expect 'mod data: copied from the medium under the system remote' \
+    "run_mod_data && [ \"\$(ostree --repo=/mnt/sysroot/ostree/repo rev-parse luma:$data_ref)\" = \"\$(ostree --repo=/run/install/repo/luma/repo rev-parse $data_ref)\" ]"
+expect 'mod data: no temporary remote or ref is left' \
+    "[ -z \"\$(ostree --repo=/mnt/sysroot/ostree/repo remote list)\" ] && ! ostree --repo=/mnt/sysroot/ostree/repo refs | grep -q atlas-mod-data"
+expect 'mod data: the OS ref itself is not copied by this step' \
+    "! ostree --repo=/mnt/sysroot/ostree/repo refs | grep -q 'luma/1/x86_64/nightly'"
+other_home="$t/other-mod" && install -d -m 0700 "$other_home"
+GNUPGHOME="$other_home" gpg --batch --passphrase '' --quick-gen-key 'Not the release key' ed25519 sign 1d >/dev/null 2>&1
+other_id=$(GNUPGHOME="$other_home" gpg --with-colons --list-keys | awk -F: '/^fpr:/ { print $10; exit }')
+ostree commit --repo=/run/install/repo/luma/repo --branch="$data_ref" --tree=dir="$t/data" --gpg-sign="$other_id" --gpg-homedir="$other_home" >/dev/null
+ostree summary --repo=/run/install/repo/luma/repo --update --gpg-sign="$key_id"
+mod_data_target
+expect 'mod data: a commit signed by another key is refused, the install goes on' \
+    "run_mod_data && ! ostree --repo=/mnt/sysroot/ostree/repo rev-parse luma:$data_ref >/dev/null 2>&1 && grep -q 'not copied from the medium' $t/mod-data.out"
+expect 'mod data: nothing temporary is left after a refusal' \
+    "[ -z \"\$(ostree --repo=/mnt/sysroot/ostree/repo remote list)\" ] && [ -z \"\$(ostree --repo=/mnt/sysroot/ostree/repo refs)\" ]"
+
 rm -rf "$t"
 printf '\n%d passed, %d failed\n' "$passed" "$failed"
 [ "$failed" = 0 ]
