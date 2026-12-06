@@ -398,7 +398,16 @@ def drop_data(name, delete_data=False):
                     ostree(repo, 'refs', '--delete', f'{remote}:{published_ref(data["ref"], os_ref)}', check=False)
                 except DataError:
                     pass
-            shutil.rmtree(var_root / data['checkout'].removeprefix('/var/'), ignore_errors=True)
+            checkout = var_root / data['checkout'].removeprefix('/var/')
+            shutil.rmtree(checkout, ignore_errors=True)
+            # Its parent (/var/lib/luma/mods/<name>) only ever holds checkouts.
+            stop, parent = var_root / 'lib/luma/mods', checkout.parent
+            while parent != stop and stop in parent.parents:
+                try:
+                    parent.rmdir()
+                except OSError:
+                    break
+                parent = parent.parent
         if delete_data:
             for directory in manifest.get('state_directories', []):
                 if directory.startswith('/var/'):

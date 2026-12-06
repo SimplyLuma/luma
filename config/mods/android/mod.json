@@ -34,6 +34,9 @@
   "user_launchers": [
     "waydroid.*.desktop"
   ],
+  "state_directories": [
+    "/var/lib/waydroid"
+  ],
   "data": [
     {
       "name": "images",

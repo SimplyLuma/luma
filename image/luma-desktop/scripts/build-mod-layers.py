@@ -328,6 +328,10 @@ def build(spec, architecture, profile_name):
             units.append(path)
         if path.startswith('/usr/share/dbus-1/') and path.endswith('.service'):
             dbus_names.append(Path(path).stem)
+    state_dirs = spec.get('state_directories', [])
+    for path in state_dirs:
+        if not path.startswith('/var/lib/') or os.path.normpath(path) != path or path.count('/') < 3:
+            fail(f'{name}: state directory {path} must be one directory below /var/lib')
     manifest = {
         'schema': 'org.projectluma.builtin-mod-manifest/v1',
         'id': spec['id'], 'name': name, 'kind': spec['kind'], 'title': spec['title'],
@@ -346,7 +350,10 @@ def build(spec, architecture, profile_name):
         'etc_files': {path: {'factory': moved[path], 'reason': reason}
                       for path, reason in sorted(spec.get('etc_files', {}).items())},
         'dbus_names': sorted(set(dbus_names)),
-        'state_directories': sorted(path for path, _ in var_dirs) + [data['checkout'] for data in spec.get('data', [])],
+        # Packaged /var directories, the ones the Mod's programs create at run
+        # time (declared in the spec), then the data checkouts.
+        'state_directories': sorted({path for path, _ in var_dirs} | set(state_dirs))
+        + [data['checkout'] for data in spec.get('data', [])],
         'shared_with_base': sorted(shared),
         'removed_base_directories': sorted(removed_dirs),
         'data': data_records,
