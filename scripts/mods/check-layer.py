@@ -1,15 +1,17 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: Apache-2.0
 #
-# check-layer.py TREE --prefix /usr/share/luma/mods/<name> [--build-group GID] [--base-dirs LIST]
+# check-layer.py TREE --prefix /usr/share/luma/mods/<name> [--build-group GID] [--base LIST]
 #
-# LIST: the base OS commit's directories, as `ostree ls -R COMMIT /usr` prints them ("d00755 0 0 0 /usr/bin").
-# With it, a directory the base has must keep the base's mode and owner, and the Mod's own directories may
-# have their own (e.g. a 0710 root:utempter helper dir); without it every directory must be root-owned and
-# world-readable.
+# LIST: the base OS commit's /usr (and /opt), as `ostree ls -R COMMIT /usr` prints it ("d00755 0 0 0 /usr/bin",
+# "-00644 0 0 817 /usr/lib/os-release", "l00777 0 0 0 /usr/sbin -> bin"). With it, a directory the base has
+# must keep the base's mode and owner, and the Mod's own directories may have their own (e.g. a 0710
+# root:utempter helper dir); without it every directory must be root-owned and world-readable.
 #
 # Refuses a Mod system-extension tree that would change the base while merged:
 #
+# - Shadowed base files. Any layer path that is not a directory, or a directory where the base has a file or a
+#   symlink, hides the base's own copy while merged (a newer library build, a settings file). A Mod only adds.
 # - Directory metadata. overlayfs gives a merged directory the owner, group and mode of the TOP layer, so one
 #   Mod directory that is 0700, setgid or owned by the build host's group changes that directory for the
 #   whole system (a 0700 /usr/share/mime once hid the MIME database from every session).
@@ -38,14 +40,23 @@ CACHES = (
 )
 
 
-def base_dirs(path):
-    dirs = {}
+KINDS = {'d': 'directory', '-': 'file', 'l': 'symlink'}
+
+
+def base_listing(path):
+    """{relative path: (kind, mode, uid, gid)} from an `ostree ls -R` listing."""
+    entries = {}
     with open(path) as handle:
         for line in handle:
-            fields = line.split(None, 4)
-            if len(fields) == 5 and fields[0].startswith('d'):
-                dirs[fields[4].strip().lstrip('/')] = (int(fields[0][1:], 8), int(fields[1]), int(fields[2]))
-    return dirs
+            fields = line.rstrip('\n').split(None, 4)
+            if len(fields) < 5 or len(fields[0]) != 6:
+                continue
+            name = fields[4]
+            if fields[0][0] == 'l':
+                name = name.split(' -> ', 1)[0]
+            kind = KINDS.get(fields[0][0], 'special file')
+            entries[name.lstrip('/')] = (kind, int(fields[0][1:], 8), int(fields[1]), int(fields[2]))
+    return entries
 
 
 def problems(tree, prefix, build_group=None, base=None):
@@ -62,8 +73,11 @@ def problems(tree, prefix, build_group=None, base=None):
             info = os.lstat(path)
             if build_group is not None and info.st_gid == build_group:
                 found.append(f'{rel}: group {build_group} is the build host\'s')
-            if stat.S_ISDIR(info.st_mode) and base is not None and rel in base:
-                mode, uid, gid = base[rel]
+            if base is not None and rel in base and (base[rel][0] != 'directory' or not stat.S_ISDIR(info.st_mode)):
+                what = 'directory' if stat.S_ISDIR(info.st_mode) else 'path'
+                found.append(f'{rel}: {what} over the base\'s {base[rel][0]} (a Mod only adds)')
+            elif stat.S_ISDIR(info.st_mode) and base is not None and rel in base:
+                _, mode, uid, gid = base[rel]
                 if stat.S_IMODE(info.st_mode) != mode:
                     found.append(f'{rel}: directory mode {stat.S_IMODE(info.st_mode):04o}, the base has {mode:04o}')
                 if (info.st_uid, info.st_gid) != (uid, gid):
@@ -85,10 +99,9 @@ def main(argv=None):
     parser.add_argument('tree')
     parser.add_argument('--prefix', required=True)
     parser.add_argument('--build-group', type=int)
-    parser.add_argument('--base-dirs')
+    parser.add_argument('--base')
     args = parser.parse_args(argv)
-    found = problems(args.tree, args.prefix, args.build_group,
-                     base_dirs(args.base_dirs) if args.base_dirs else None)
+    found = problems(args.tree, args.prefix, args.build_group, base_listing(args.base) if args.base else None)
     for line in found:
         print(f'REFUSED: {line}')
     return 1 if found else 0

@@ -5,15 +5,17 @@
 # (scripts/mods/kde-plasma/build.sh starts it) with:
 #   /src   this repository, read-only
 #   /w     the work directory (dnf cache, out/); /w/base holds the base OS's rpm database (rpm/), os-release,
-#          SELinux file contexts (selinux/) and /usr directory list (dirs.txt), from the OS commit the Mod
+#          SELinux file contexts (selinux/) and /usr and /opt listing (usr.txt), from the OS commit the Mod
 #          is built against
 # Output in /w/out: kde-plasma.raw (erofs sysext, /usr only) and the lists that describe it.
 #
-# The Mod is Fedora's signed Plasma packages resolved against the base's rpm database, so it carries only
-# what the base lacks (noscripts, no docs, no weak deps). It never writes /etc (no confext): Plasma's /etc/xdg
-# defaults move to the Mod's own config dir, read only by its session (plasma-session), and its PAM services
-# to /usr/lib/pam.d. Its MIME and GSettings data are compiled under the Mod's own data dir for the same
-# reason: a regenerated cache in /usr/share would shadow the base's while merged.
+# The Mod is Fedora's signed Plasma packages resolved against the base's rpm database with the base's builds
+# fixed, so it carries only what the base lacks and never a second build of a base package (noscripts, no
+# docs, no weak deps); when Plasma needs a newer base build the build stops and lists it. It never writes
+# /etc (no confext): Plasma's /etc/xdg defaults move to the Mod's own config dir, read only by its session
+# (plasma-session), and its PAM services to /usr/lib/pam.d. Its MIME and GSettings data are compiled under
+# the Mod's own data dir for the same reason: a regenerated cache in /usr/share would shadow the base's while
+# merged. scripts/mods/check-layer.py refuses any layer path that shadows a base path.
 set -euo pipefail
 MOD_NAME=kde-plasma
 MOD=/usr/share/luma/mods/$MOD_NAME
@@ -59,15 +61,37 @@ SPEC
 fi
 
 # Fedora's signed packages only; gpgcheck stays on (repository default). kde-gtk-config is excluded: its kded
-# module writes GNOME's and GTK's settings (rule 9).
-dnf5 -y --installroot="$R" --use-host-config --releasever="$VERSION_ID" \
-  --setopt=install_weak_deps=False --setopt=tsflags=noscripts,nodocs --exclude=kde-gtk-config \
-  --setopt=keepcache=True --setopt=cachedir="$W/cache" \
-  install $(grep -v '^#' "$CONF/packages.txt") 2>&1 | tee "$O/transaction.txt"
-# A delta that downgrades, reinstalls or removes a base package would shadow Luma's own builds: refuse.
-# Upgrades (a newer build of the same Fedora package) are listed in base-bumps.txt.
-if grep -E '^ *(Downgrading|Reinstalling|Removing):' "$O/transaction.txt"; then echo "REFUSED: base package changed"; exit 3; fi
-awk '/^Upgrading:/{f=1;next} /^[A-Z][a-z]+( [a-z]+)*:/{f=0} f && /^ [a-z0-9]/{print $1, $3}' "$O/transaction.txt" > "$O/base-bumps.txt"
+# module writes GNOME's and GTK's settings (rule 9). Only the CPU's own architecture (no multilib).
+dnf=(dnf5 --installroot="$R" --use-host-config --releasever="$VERSION_ID" --setopt=cachedir="$W/cache"
+     --setopt=install_weak_deps=False --setopt=tsflags=noscripts,nodocs --exclude=kde-gtk-config --exclude='*.i686')
+want=$(grep -v '^#' "$CONF/packages.txt")
+# The base's package set is fixed: every repository build of a package the base has, other than the base's own
+# build, is excluded. The solver then picks Plasma builds that work with the base as it is (best=False lets it
+# take an older build when the newest needs more), and the Mod never carries a second build of a base package.
+rpm --root "$R" -qa --qf '%{NAME} %{VERSION}-%{RELEASE}\n' | sort -u > "$O/base-evr.txt"
+"${dnf[@]}" -q repoquery --available --qf '%{name} %{version}-%{release} %{name}-%{version}-%{release}.%{arch}\n' \
+  > "$O/available.txt"
+awk 'NR == FNR {base[$1 " " $2] = 1; name[$1] = 1; next} ($1 in name) && !(($1 " " $2) in base) {print $3}' \
+  "$O/base-evr.txt" "$O/available.txt" | sort -u > "$O/base-lock.txt"
+mapfile -t lock < <(sed 's/^/--exclude=/' "$O/base-lock.txt")
+if ! "${dnf[@]}" -y --setopt=best=False --setopt=keepcache=True "${lock[@]}" install $want > "$O/transaction.txt" 2>&1; then
+  cat "$O/transaction.txt"
+  # Plasma needs newer builds of base packages: list them (an update for the base), ship nothing.
+  "${dnf[@]}" --assumeno install $want > "$O/transaction-unlocked.txt" 2>&1 || true
+  {
+    echo "# package base-build needed-build: Plasma needs a newer build than the base has (update the base)"
+    awk '/^Upgrading:/{f=1;next} /^[A-Z][a-z]+( [a-z]+)*:/{f=0}
+         f && /^ [a-z0-9]/{p=$1; v=$3} f && /^ +replacing /{print p, $4, v}' "$O/transaction-unlocked.txt"
+    echo "# why (the solver, with the base fixed)"
+    grep -E '^ *- ' "$O/transaction.txt" | grep -v 'filtered out by exclude' | sed 's/^ *- //' | sort -u
+  } > "$O/base-updates-needed.txt"
+  cat "$O/base-updates-needed.txt"
+  echo "REFUSED: Plasma needs base updates (base-updates-needed.txt)"; exit 7
+fi
+cat "$O/transaction.txt"
+# The transaction may only add packages.
+if grep -E '^ *(Upgrading|Downgrading|Reinstalling|Removing|Replacing):' "$O/transaction.txt"; then
+  echo "REFUSED: base package changed"; exit 3; fi
 rpm --root "$R" -qa --qf '%{NAME}\n' | sort | comm -13 "$O/base-names.txt" - > "$O/added-packages.txt"
 if grep -qx kde-gtk-config "$O/added-packages.txt" || find "$R/usr" -path '*/kded/gtkconfig.so' | grep -q .; then
   echo "REFUSED: kde-gtk-config writes the settings of another session"; exit 5; fi
@@ -128,7 +152,7 @@ printf 'ID=%s\nVERSION_ID=%s\nSYSEXT_SCOPE=system\nSYSEXT_ID=%s\n' "$ID" "$VERSI
 G=$(stat -c %g "$W")
 [ "$G" = 0 ] || find "$P" -group "$G" -exec chgrp -h 0 {} +
 find "$P" -type d -perm -2000 -exec chmod g-s {} +
-python3 -I "$SRC/scripts/mods/check-layer.py" "$P" --prefix "$MOD" --base-dirs "$B/dirs.txt" $([ "$G" = 0 ] || echo --build-group "$G")
+python3 -I "$SRC/scripts/mods/check-layer.py" "$P" --prefix "$MOD" --base "$B/usr.txt" $([ "$G" = 0 ] || echo --build-group "$G")
 
 (cd "$P" && find . -mindepth 1 | sort) > "$O/files-sysext.txt"
 mkfs.erofs --quiet -zlz4hc -T0 --file-contexts="$B/selinux/file_contexts" "$O/$MOD_NAME.raw" "$P"

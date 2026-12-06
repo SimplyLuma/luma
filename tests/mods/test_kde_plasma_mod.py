@@ -163,10 +163,47 @@ class LayerCheck(unittest.TestCase):
         self.addCleanup(listing.unlink)
         uid, gid = os.getuid(), os.getgid()
         listing.write_text(f'd00755 {uid} {gid}      0 /usr/share/glib-2.0\nd00755 {uid} {gid}      0 /usr/share/mime\n')
-        found = check_layer.problems(str(root), PREFIX, base=check_layer.base_dirs(listing))
+        found = check_layer.problems(str(root), PREFIX, base=check_layer.base_listing(listing))
         self.assertTrue(any('usr/share/glib-2.0: directory mode 0750, the base has 0755' in p for p in found))
         # A directory only the Mod has keeps its own mode.
         self.assertFalse(any('utempter' in p for p in found))
+
+    def test_base_files_never_shadowed(self):
+        root = self.tree()
+        (root / 'usr/lib64').mkdir(mode=0o755)
+        (root / 'usr/lib64/libdbus-1.so.3').write_bytes(b'newer build')  # a file the base has
+        (root / 'usr/lib64/libKF6BluezQt.so.6').write_bytes(b'')         # a file only the Mod has
+        (root / 'usr/sbin').mkdir(mode=0o755)                            # a directory over the base's symlink
+        (root / 'usr/share/mime/kde.xml').symlink_to('x')                # a symlink over the base's file
+        listing = root.parent / (root.name + '.usr')
+        self.addCleanup(listing.unlink)
+        uid, gid = os.getuid(), os.getgid()
+        listing.write_text(f'd00755 {uid} {gid}      0 /usr/lib64\n'
+                           f'-00755 0 0 352000 /usr/lib64/libdbus-1.so.3\n'
+                           f'l00777 0 0      0 /usr/sbin -> bin\n'
+                           f'-00644 0 0     10 /usr/share/mime/kde.xml\n'
+                           f'd00755 {uid} {gid}      0 /usr/share/my dir\n')
+        base = check_layer.base_listing(listing)
+        self.assertEqual(base['usr/sbin'][0], 'symlink')
+        self.assertIn('usr/share/my dir', base)
+        found = check_layer.problems(str(root), PREFIX, base=base)
+        self.assertIn("usr/lib64/libdbus-1.so.3: path over the base's file (a Mod only adds)", found)
+        self.assertIn("usr/sbin: directory over the base's symlink (a Mod only adds)", found)
+        self.assertIn("usr/share/mime/kde.xml: path over the base's file (a Mod only adds)", found)
+        self.assertFalse(any('libKF6BluezQt' in p for p in found))
+        self.assertFalse(any(p.startswith('usr/lib64:') for p in found))
+
+    def test_cli_refuses(self):
+        root = self.tree()
+        (root / 'usr/share/mime').rmdir()
+        listing = root.parent / (root.name + '.cli')
+        self.addCleanup(listing.unlink)
+        listing.write_text('-00644 0 0 1 /usr/share/luma/mods/kde-plasma/data/mime/x\n')
+        (root / 'usr/share/luma/mods/kde-plasma/data/mime/x').write_bytes(b'')
+        run = subprocess.run(['python3', str(ROOT / 'scripts/mods/check-layer.py'), str(root), '--prefix', PREFIX,
+                              '--base', str(listing)], capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("REFUSED: usr/share/luma/mods/kde-plasma/data/mime/x: path over the base's file", run.stdout)
 
     def test_etc_refused(self):
         root = self.tree()
