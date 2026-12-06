@@ -96,7 +96,11 @@ fi
 
 # The Mod's own files (config/mods/kde-plasma/layer/sysext), then its two Breeze look-and-feel packages:
 # KDE's Breeze and Breeze Dark, unchanged but for the panel layout.
-cp -a "$CONF/layer/sysext/." "$P/"
+cp -a --no-preserve=ownership "$CONF/layer/sysext/." "$P/"
+# Modes as git records them (0644, or 0755 for programs and directories), whatever the checkout's umask.
+(cd "$CONF/layer/sysext" && find . -mindepth 1) | while read -r f; do
+  if [ -d "$P/$f" ] || [ -x "$CONF/layer/sysext/$f" ]; then chmod 0755 "$P/$f"; else chmod 0644 "$P/$f"; fi
+done
 for v in breeze breezedark; do
   L=$P/usr/share/plasma/look-and-feel
   [ -f "$L/org.kde.$v.desktop/metadata.json" ] || { echo "KDE's $v look-and-feel package is missing"; exit 4; }
