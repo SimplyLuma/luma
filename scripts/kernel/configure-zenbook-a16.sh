@@ -19,6 +19,9 @@ export CROSS_COMPILE
 "$source_dir/scripts/kconfig/merge_config.sh" -m -O "$output_dir" \
   "$a16/kernel/stable/config" "$repo_root/config/kernel/zenbook-a16.config"
 make -C "$source_dir" O="$output_dir" olddefconfig
+# kernelrelease reads include/config/auto.conf, which olddefconfig leaves stale
+# in a reused build tree; syncconfig regenerates it from the new .config.
+make -C "$source_dir" O="$output_dir" syncconfig
 python3 - "$output_dir/.config" "$a16/kernel/stable/required.config" <<'PY'
 import pathlib,sys
 text=set(pathlib.Path(sys.argv[1]).read_text().splitlines())
