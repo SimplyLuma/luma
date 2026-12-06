@@ -1,0 +1,9 @@
+[Unit]
+Description=Move this Acer Aspire 14 AI onto the Luma ARM nightly with its device kernel
+ConditionPathExists=/var/lib/luma/device-repo/acer-a14-11m/repodata/repomd.xml
+Wants=network-online.target
+After=network-online.target rpm-ostreed.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/luma/luma-a14-11m-join

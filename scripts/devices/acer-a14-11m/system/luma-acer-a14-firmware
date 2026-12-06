@@ -1,0 +1,215 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: Apache-2.0
+"""Copy the Acer Aspire 14 AI (A14-11M) board firmware from the owner's own
+Windows installation (or a folder of Acer driver files) into Luma's
+device-firmware store. Nothing is downloaded and nothing is redistributed:
+the files are Acer/Qualcomm-signed for this laptop and stay on it.
+
+Same method as Ubuntu's qcom-firmware-extract (Windows DriverStore, newest
+copy of each named file), plus the Wi-Fi board file Windows uses for the
+laptop's AzureWave NCM825A (WCN7850) card, which linux-firmware lacks.
+
+usage: luma-acer-a14-firmware [--from DIR]... [--dest DIR] [--status]
+  --from DIR  search DIR (recursively) instead of the Windows partitions;
+              a USB stick with Acer's unpacked driver packages works too.
+  --dest DIR  store (default /etc/luma/device-firmware)
+  --status    report what the store has and exit
+Exit: 0 every required file, 3 some missing, 4 none found, 2 usage.
+"""
+import argparse, datetime, hashlib, json, os, shutil, subprocess, sys, tempfile
+
+MODEL = "qcom/x1p42100/ACER/A14-11M"
+# store path -> Windows file name. Required: DSPs (battery, USB-C, charging
+# state), GPU zap shader, Wi-Fi board data.
+REQUIRED = {
+    f"{MODEL}/qcadsp8380.mbn": "qcadsp8380.mbn",
+    f"{MODEL}/adsp_dtbs.elf": "adsp_dtbs.elf",
+    f"{MODEL}/qccdsp8380.mbn": "qccdsp8380.mbn",
+    f"{MODEL}/cdsp_dtbs.elf": "cdsp_dtbs.elf",
+    f"{MODEL}/qcdxkmsucpurwa.mbn": "qcdxkmsucpurwa.mbn",
+    "ath12k/WCN7850/hw2.0/board.bin": "bdwlan_wcn785x_2p0_ncm825.elf",
+}
+OPTIONAL = {f"{MODEL}/{n}": n for n in ("adspr.jsn", "adsps.jsn", "adspua.jsn", "battmgr.jsn", "cdspr.jsn")}
+DRIVERSTORE = ("Windows", "System32", "DriverStore", "FileRepository")
+RECORD = "luma-acer-a14-firmware.json"
+
+
+def log(msg):
+    print(f"luma-acer-a14-firmware: {msg}", flush=True)
+
+
+def ci_join(root, parts):
+    """Resolve a path case-insensitively (NTFS names keep their case)."""
+    cur = root
+    for part in parts:
+        try:
+            names = os.listdir(cur)
+        except OSError:
+            return None
+        match = next((n for n in names if n.lower() == part.lower()), None)
+        if match is None:
+            return None
+        cur = os.path.join(cur, match)
+    return cur
+
+
+def find_files(roots):
+    """Newest copy (mtime) of every wanted Windows file name under roots."""
+    wanted = {n.lower() for n in list(REQUIRED.values()) + list(OPTIONAL.values())}
+    found = {}
+    for root in roots:
+        for dirpath, _dirs, files in os.walk(root):
+            for f in files:
+                key = f.lower()
+                if key not in wanted:
+                    continue
+                p = os.path.join(dirpath, f)
+                try:
+                    st = os.stat(p)
+                except OSError:
+                    continue
+                if st.st_size == 0:
+                    continue
+                if key not in found or st.st_mtime > found[key][1]:
+                    found[key] = (p, st.st_mtime)
+    return {k: v[0] for k, v in found.items()}
+
+
+def lsblk():
+    out = subprocess.run(["lsblk", "-J", "-p", "-o", "NAME,FSTYPE,TYPE,RM,MOUNTPOINTS"],
+                         capture_output=True, text=True, check=False).stdout
+    rows = []
+    def walk(devs):
+        for d in devs or ():
+            rows.append(d)
+            walk(d.get("children"))
+    try:
+        walk(json.loads(out).get("blockdevices"))
+    except ValueError:
+        pass
+    return rows
+
+
+def mount_ro(dev, fstype, where):
+    tries = [["mount", "-t", "ntfs3", "-o", "ro", dev, where],
+             ["mount", "-t", "ntfs-3g", "-o", "ro", dev, where]] if fstype == "ntfs" else \
+            [["mount", "-o", "ro", dev, where]]
+    for cmd in tries:
+        if subprocess.run(cmd, capture_output=True).returncode == 0:
+            return True
+    return False
+
+
+def gather_sources(tmp):
+    """Mount every NTFS volume and every removable volume read-only; return
+    search roots and a list of mounts to undo, plus notes for the log."""
+    roots, mounts, notes = [], [], []
+    for d in lsblk():
+        fstype, dev = (d.get("fstype") or "").lower(), d["name"]
+        if d.get("type") not in ("part", "disk"):
+            continue
+        if fstype == "bitlocker":
+            notes.append(f"{dev}: BitLocker-encrypted (Windows device encryption is on); cannot read it")
+            continue
+        removable = str(d.get("rm")) in ("1", "True", "true")
+        if fstype != "ntfs" and not (removable and fstype in ("vfat", "exfat")):
+            continue
+        existing = [m for m in (d.get("mountpoints") or []) if m]
+        if existing:
+            base = existing[0]
+        else:
+            base = tempfile.mkdtemp(prefix="mnt-", dir=tmp)
+            if not mount_ro(dev, fstype, base):
+                notes.append(f"{dev}: could not mount {fstype} read-only")
+                continue
+            mounts.append(base)
+        store = ci_join(base, DRIVERSTORE)
+        if store:
+            notes.append(f"{dev}: Windows driver store")
+            roots.append(store)
+        folder = ci_join(base, ("luma-firmware",))
+        if folder:
+            notes.append(f"{dev}: luma-firmware folder")
+            roots.append(folder)
+    return roots, mounts, notes
+
+
+def status(dest):
+    have = [p for p in REQUIRED if os.path.isfile(os.path.join(dest, p))]
+    missing = [p for p in REQUIRED if p not in have]
+    for p in REQUIRED:
+        log(f"{'ok     ' if p in have else 'MISSING'} {p}")
+    return 0 if not missing else (4 if not have else 3)
+
+
+def main():
+    ap = argparse.ArgumentParser(add_help=True)
+    ap.add_argument("--from", dest="sources", action="append", default=[])
+    ap.add_argument("--dest", default="/etc/luma/device-firmware")
+    ap.add_argument("--status", action="store_true")
+    a = ap.parse_args()
+    dest = os.path.abspath(a.dest)
+    if a.status:
+        return status(dest)
+    if os.geteuid() != 0:
+        log("run as root (sudo)")
+        return 2
+    tmp = tempfile.mkdtemp(prefix="luma-acer-fw-")
+    mounts = []
+    try:
+        if a.sources:
+            roots, notes = [os.path.abspath(s) for s in a.sources], []
+        else:
+            roots, mounts, notes = gather_sources(tmp)
+        for n in notes:
+            log(n)
+        if not roots:
+            log("no Windows partition or luma-firmware folder found")
+            return 4
+        found = find_files(roots)
+        stage = os.path.join(tmp, "stage")
+        record = {"date": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                  "sources": roots, "files": {}}
+        for target, name in list(REQUIRED.items()) + list(OPTIONAL.items()):
+            src = found.get(name.lower())
+            if not src:
+                continue
+            with open(src, "rb") as f:
+                data = f.read()
+            if target.endswith((".mbn", ".elf", ".bin")) and not data.startswith(b"\x7fELF"):
+                log(f"skipped {src}: not an ELF image")
+                continue
+            out = os.path.join(stage, target)
+            os.makedirs(os.path.dirname(out), exist_ok=True)
+            with open(out, "wb") as f:
+                f.write(data)
+            os.chmod(out, 0o644)
+            record["files"][target] = {"sha256": hashlib.sha256(data).hexdigest(), "from": src}
+            log(f"copied {target} <- {src}")
+        got = [t for t in REQUIRED if t in record["files"]]
+        if not got:
+            log("none of the firmware files were found")
+            return 4
+        # Merge into the store: never delete files an earlier run found.
+        for target in record["files"]:
+            out = os.path.join(dest, target)
+            os.makedirs(os.path.dirname(out), mode=0o755, exist_ok=True)
+            shutil.copyfile(os.path.join(stage, target), out + ".new")
+            os.chmod(out + ".new", 0o644)
+            os.replace(out + ".new", out)
+        with open(os.path.join(dest, RECORD), "w") as f:
+            json.dump(record, f, indent=1, sort_keys=True)
+        if shutil.which("restorecon"):
+            subprocess.run(["restorecon", "-R", dest], capture_output=True)
+        rc = status(dest)
+        log("restart the computer to start the battery, USB-C and Wi-Fi firmware" if rc == 0 else
+            "some files are still missing; see INSTALL.md (Firmware)")
+        return rc
+    finally:
+        for m in reversed(mounts):
+            subprocess.run(["umount", m], capture_output=True)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

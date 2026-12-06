@@ -1,0 +1,14 @@
+[Unit]
+Description=Copy the Acer Aspire 14 AI firmware from this computer's Windows partition
+# Only while a required file is missing; the store lives in /etc.
+ConditionPathExists=!/etc/luma/device-firmware/qcom/x1p42100/ACER/A14-11M/qcadsp8380.mbn
+After=local-fs.target
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=-/usr/libexec/luma/luma-acer-a14-firmware
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

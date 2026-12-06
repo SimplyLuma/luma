@@ -1,0 +1,10 @@
+[Unit]
+Description=Retry the Acer Aspire 14 AI move onto the Luma ARM nightly until it is done
+ConditionPathExists=/var/lib/luma/device-repo/acer-a14-11m/repodata/repomd.xml
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=20min
+
+[Install]
+WantedBy=timers.target
