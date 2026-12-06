@@ -1,0 +1,13 @@
+# PACKAGE [PATH ...]: cosmic-session requires these; the Mod carries only the listed files of Fedora's package
+# (scripts/mods/desktop/container.sh), so what only the rest needs stays out.
+# COSMIC's lock screen is cosmic-greeter's locker, started by cosmic-session; its login-screen half (greetd,
+# cosmic-greeter-daemon, the display-manager unit, its system user) is not: GDM stays Luma's display manager.
+cosmic-greeter /usr/bin/cosmic-greeter /usr/lib/pam.d/cosmic-greeter
+# The desktop's icons and folders (cosmic-files-applet, started by cosmic-session); COSMIC Files the app stays an app.
+cosmic-files /usr/bin/cosmic-files-applet
+# Apps and first-run setup: Terminal stays an app; Luma has its own first-login setup.
+cosmic-term
+cosmic-initial-setup
+# Fedora's distribution defaults for COSMIC (system-cosmic-config): left out, so COSMIC starts with its own
+# defaults; Fedora's apply_theme_global=true would also write GTK's gtk.css, which every session reads (rule 9).
+cosmic-config-fedora
