@@ -1,6 +1,6 @@
 Name:           luma-desktop-launcher-policy
 Version:        0.1.0
-Release:        31%{?dist}
+Release:        32%{?dist}
 Summary:        Luma desktop launcher visibility policy
 License:        Apache-2.0
 BuildArch:      noarch
@@ -180,6 +180,11 @@ rm -rf "$check"
 %{_userunitdir}/default.target.wants/luma-default-apps-migration.service
 
 %changelog
+* Sun Dec 06 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-32
+- Ships the defaults as one desktop-neutral /etc/xdg/mimeapps.list
+  (was gnome-mimeapps.list), with the Depot, Phone and Messages
+  handlers prairie-core-apps used to ship in it.
+
 * Thu Nov 19 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-31
 - Text, data, source code and 3D model files default to
   org.projectluma.Viewer. Luma's xdg-desktop-portal opens a file in the
