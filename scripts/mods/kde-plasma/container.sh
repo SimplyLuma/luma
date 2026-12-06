@@ -17,7 +17,9 @@ set -euo pipefail
 NAME=kde-plasma
 MOD=/usr/share/luma/mods/$NAME
 SRC=/src; CONF=$SRC/config/mods/$NAME
-W=/w; B=$W/base; R=$W/root; P=$W/tree; O=$W/out
+# The trees live in the container's own filesystem: a host work dir's default ACLs, group or setgid would
+# end up on the layer's directories.
+W=/w; B=$W/base; R=/build/root; P=/build/tree; O=$W/out
 rm -rf "$R" "$P" "$O"; mkdir -p "$R/usr/lib/sysimage/rpm" "$O"
 cp -a "$B/rpm/." "$R/usr/lib/sysimage/rpm/"
 rpm --root "$R" -qa --qf '%{NAME}\n' | sort > "$O/base-names.txt"
@@ -97,7 +99,7 @@ fi
 
 # The Mod's own files (config/mods/kde-plasma/layer/sysext), then its two Breeze look-and-feel packages:
 # KDE's Breeze and Breeze Dark, unchanged but for the panel layout.
-cp -a --no-preserve=ownership "$CONF/layer/sysext/." "$P/"
+cp -r --preserve=mode,timestamps,links "$CONF/layer/sysext/." "$P/"
 # Modes as git records them (0644, or 0755 for programs and directories), whatever the checkout's umask.
 (cd "$CONF/layer/sysext" && find . -mindepth 1) | while read -r f; do
   if [ -d "$P/$f" ] || [ -x "$CONF/layer/sysext/$f" ]; then chmod 0755 "$P/$f"; else chmod 0644 "$P/$f"; fi
