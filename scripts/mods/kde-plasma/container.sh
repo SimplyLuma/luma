@@ -31,7 +31,7 @@ dnf5 -y -q install erofs-utils shared-mime-info glib2 python3 rpm-build cpio >> 
 # Until the base's ibus build ships ibus-panel, the Mod carries Fedora's signed ibus-panel files repackaged
 # at the base's ibus EVR.
 if rpm --root "$R" -q --quiet ibus && ! rpm --root "$R" -q --quiet ibus-panel; then
-  read -r iver irel < <(rpm --root "$R" -q --qf '%{VERSION} %{RELEASE}' ibus)
+  iver=$(rpm --root "$R" -q --qf '%{VERSION}' ibus); irel=$(rpm --root "$R" -q --qf '%{RELEASE}' ibus)
   isa=$(rpm --eval '%{_isa}')
   I=$(mktemp -d); dnf5 -q download --destdir="$I" "ibus-panel-$iver" --setopt=cachedir="$W/cache" >> "$O/tools.log"
   rpm -K "$I"/ibus-panel-*.rpm
