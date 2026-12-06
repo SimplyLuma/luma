@@ -1,0 +1,137 @@
+# ADR-064: Mods are sealed bundles
+
+- **Status:** Proposed
+- **Date:** 2026-12-05
+- **Owner:** Project Luma
+- **Review basis:** ADR-052 (one app model; Amendment 1 chose signed `systemd-sysext` images with a `systemd-confext` part for system modules, rpm-ostree layering only as a fallback), `src/luma-mods` (manifest schema, closed system boundary), systemd 259 (`systemd-sysext`, `systemd-confext`), ostree 2026.4.
+
+## Context
+
+A Mod may reach deep into the system: a desktop environment, Android, a Windows or macOS
+subsystem. Unlike an app it can't live in a sandbox. Two such Mods must still stack without
+breaking the system, and removing one must be exact: here is where it lives; remove it and
+it's gone. Nothing may be scattered through the base that later needs cleaning.
+
+## Decision
+
+1. **A Mod is a sealed bundle.** Its files arrive only as Mod-owned layers: a system extension
+   (sysext) for `/usr` and `/opt`, and large data as a signed OSTree ref. A Mod never writes
+   `/etc` (see "No configuration extension" below). Nothing is copied or patched into the base. Runtime state lives
+   only in declared, Mod-owned directories (`/var/lib/<mod>`, per user
+   `~/.local/share/<mod>`), created by the Mod's own tmpfiles or `StateDirectory=`.
+2. **Every effect is declared.** The manifest lists the Mod's files (computed from each layer at
+   build), services, D-Bus names, kernel features, SELinux modules, users and the provider slots
+   it fills. The engine refuses a Mod whose layers hold anything undeclared.
+3. **Stacking is checked before anything changes.** Two Mods that provide the same path, D-Bus
+   name, unit or user conflict at plan time, never at run time. Exclusive roles (session and
+   compositor, display manager, shell, keyboard, audio server) are provider slots with exactly
+   one active provider, swapped only through an explicit `replaces` the person sees. Mods may
+   depend on other Mods explicitly.
+4. **The base never depends on a Mod.** Base code offers only generic extension points (an
+   app-format handler, a session slot, a settings-page slot, the data-ref provisioner) that are
+   inert when no Mod fills them. Where a technical limit forces a Mod-specific piece into the
+   base, the Mod's manifest lists it as *base-carried*, it is inert without the Mod, and it is
+   reviewed.
+5. **Removal is exact.** Remove means: stop the Mod's services, unmerge its layers, drop its
+   OSTree ref, and remove its state directories (the person's data is kept by default and
+   deleted only by choice). A removal test proves zero leftovers: file tree, units, users,
+   D-Bus names, and the `/etc` diff.
+6. **Mods version against base interfaces**, not base internals (the `min-host-*` contract). An
+   OS update never silently breaks a Mod: an incompatible Mod is held with a clear message, and
+   every change is rollback-safe.
+7. **Apps stay apps.** A desktop-environment Mod brings the session, shell and settings
+   integration. Its applications are ordinary apps under ADR-052, not part of the Mod.
+8. **Third-party Mods use the same mechanism** with the same containment and checks. Trust
+   differs, not the rules: high-impact kinds (`core-system`, compatibility runtimes,
+   experiences) need publisher identity and deeper Depot review. There is no hook or
+   shell-command escape hatch.
+
+## Built-in Mods (first-party, shipped in the OS)
+
+A built-in Mod is resolved and built in the **same compose** as the OS, so its code always
+matches the base it runs on:
+
+- `config/mods/<name>/mod.json` names the Mod's packages, its data packages and its
+  base-carried pieces. The package step installs the Mod's packages in the base transaction;
+  `image/luma-desktop/scripts/build-mod-layers.py` then moves every file they own into
+  a layer directory, turns `/etc/systemd` enablement and
+  drop-ins into vendor units inside the sysext, keeps any other `/etc` file the Mod declares
+  (`etc_files`, each with the reason it is not needed in `/etc`) as a factory default under the
+  sysext's `/usr/share/factory/etc`, refuses an undeclared one, records `/var` directories as the Mod's own
+  tmpfiles, refuses if any base package requires a Mod package, drops the Mod's packages from
+  the base rpm database, and writes `/usr/share/luma/mods/builtin/<name>.json` with each layer's
+  computed file list. The build inventory (`packages-installed.tsv`, SBOM) still lists the
+  Mod's packages.
+- `finalize-image.sh` packs each layer into `/usr/lib/luma/mods/available/sysext/<name>.raw`
+  (squashfs, reproducible, times zeroed, each file labelled with the image policy's SELinux
+  context for the path it takes once merged; the manifest records the image's sha256). A
+  directory layer below `/usr` cannot work: it would be an overlay lower layer inside another
+  lower layer (`/usr`), which overlayfs refuses with ELOOP (measured on a 20261205.71 VM).
+  The images live inside the OS commit, so the OS commit's GPG signature covers them and an OS
+  rollback brings back the matching layers. Enabled = `/etc/extensions/<name>.raw` links to it. `extension-release.<name>` carries
+  the OS `ID` and `VERSION_ID` plus the build's `IMAGE_VERSION`. Signed dm-verity raw images
+  need their own signing key; that is a separate decision for third-party Mods.
+- **No configuration extension.** On Luma's OSTree `/etc` (a writable bind of the deployment's
+  `etc`, `/` on composefs) `systemd-confext` cannot work: its default merge mounts `/etc`
+  read-only and `noexec`; `--mutable=yes` sends every later `/etc` write of the whole system to
+  `/var/lib/extensions.mutable/etc`, outside the deployment's `/etc` and the OSTree 3-way merge,
+  and the writes vanish from `/etc` at unmerge; an upper layer on the real `/etc` is refused
+  ("parent directory of the upperdir is in a different filesystem"). Measured on a 20261204.1
+  VM (systemd 259). `systemd-confext.service` also never looks in `/etc/confexts`.
+- **Units inside a sysext.** The boot transaction is computed before `systemd-sysext.service`
+  merges `/usr`, so units a sysext enables through its own vendor `.wants` directories are not
+  started (measured: a test unit stayed inactive). `luma-mod-sysext-units.service` (luma-mods,
+  `sysinit.target`, after `systemd-sysext.service`, inert without extensions) reloads PID 1 and
+  starts again each target that is active or has a start job queued, which pulls in the new
+  wants (measured: the test unit started 1 s later in the same boot). The same command runs
+  after a live merge. User units need nothing: user managers start after the merge.
+- Enabled means a link `/etc/extensions/<name>`. A default-on Mod ships the link in the
+  image's `/etc`. `/etc` is per deployment and 3-way merged, so the
+  person's choice survives updates and an OS rollback restores the matching state.
+- **Data** (a Mod's data package) is never installed in the image. Export builds one commit per
+  data set from the package payload on `luma/mods/<major>/<arch>/<data>/<channel>`, signed with
+  the OS release key and published beside the OS ref. The commit is deterministic (fixed
+  timestamp, metadata, bindings to every channel's ref, and the OS policy's labels on the
+  package's own paths), so an unchanged package costs nothing at export or publish, and its
+  file objects are the objects older OS commits already hold. The image's manifest pins the
+  SHA-256 of every data file from the package header.
+- On a device, `luma-mod-data.service` (luma-mods) checks the data out with hard links into the
+  Mod's state directory, from the local repository, from the installer's copy, rebuilt from an
+  older OS deployment (an update from a release with the data in `/usr`, offline, nothing
+  downloaded), or by pulling the published ref. It switches `current` only after every file
+  matches the signed manifest.
+- `luma-mod-data remove <name>` stops the Mod's system and user units first (a unit keeps
+  running after its files leave `/usr`), then drops the enable link, refreshes the merge,
+  reloads the managers, deletes the Mod's data ref and checkout and lets `ostree admin cleanup`
+  free what nothing else holds; the person's state stays unless `--delete-data`. `enable`
+  reverses it live (merge, reload, data, `luma-mod-sysext-units`).
+
+## Android on Luma (the first proof)
+
+- Layers: `luma-android-runtime`, `waydroid`, `waydroid-selinux`, `lxc`, `lxc-libs`,
+  `lxc-templates`, `lxcfs`, `libgbinder`, `libglibutil`, `python3-gbinder`. Their `/etc` files are
+  declared factory defaults, none needed in `/etc`: `/etc/luma/android.conf` repeats
+  luma-android's built-in defaults, `/etc/lxc/default.conf` is read only by `lxc-create`,
+  `/etc/sysconfig/lxc*` belong to the disabled `lxc`/`lxc-net` services, and Waydroid's menu
+  merge is not read by Luma's app grid.
+- Data: `luma-android-images` (system and vendor images) on
+  `luma/mods/1/<arch>/android-images/<channel>`, checked out to
+  `/var/lib/luma/mods/android/images/<commit>`. The sysext's `/usr/share/waydroid-extra/images`
+  is a link to `.../images/current`, so Waydroid and the runtime keep their path and an OS
+  rollback to a release with the images in `/usr` still works.
+- **Base-carried:** the SELinux modules `waydroid` and `luma_android_runtime`. The policy is one
+  binary compiled from the module store and loaded by PID 1 before `systemd-sysext`
+  merges, so a layer cannot add a module. Both modules only describe Android
+  paths and are inert without the Mod's files.
+- Default on for every install; an update from a release with Android in the base keeps
+  Android apps and data with no action and no download.
+
+## Consequences
+
+- The base image no longer carries 2.35 GiB (x86) / 1.86 GiB (ARM) of Android images in `/usr`;
+  they stay on disk only while the Mod has them checked out.
+- Removal, reinstall, conflict planning and health checks (design steps 4–6) build on these
+  layers and the manifest; until they land, the Mod is on for everyone.
+- Shared caches the base builds (`ld.so.cache`, MIME and desktop databases, icon caches) still
+  include the default-on Mod's entries. Making them follow the merged set is part of exact
+  removal (rule 5).

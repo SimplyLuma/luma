@@ -58,9 +58,18 @@ if [ "$LUMA_OS_ARCH" = aarch64 ]; then
   ostree refs --repo="$repo" | grep -q "^luma/$LUMA_OS_MAJOR/x86_64/" ||
     luma_os_die 'ARM publication requires the canonical shared repository with its existing x86 refs; import the candidate into that workflow'
 fi
+# Built-in Mod data refs this build carries ("ref=commit,..." from export).
+mod_data=()
+[ -z "${LUMA_EXPORT_MOD_DATA:-}" ] || IFS=',' read -r -a mod_data <<<"$LUMA_EXPORT_MOD_DATA"
+mod_data_refs=" "
+for entry in "${mod_data[@]}"; do
+  case "$entry" in luma/mods/*=*) ;; *) luma_os_die "invalid Mod data entry: $entry" ;; esac
+  mod_data_refs+="${entry%%=*} "
+done
 protected_refs=$(ostree refs --repo="$repo" | while IFS= read -r other; do
-  # Collection summary regeneration advances this shared metadata ref.
-  [ "$other" = "$ref" ] || [ "$other" = ostree-metadata ] || \
+  # Collection summary regeneration advances this shared metadata ref; this
+  # build's Mod data refs move with it.
+  [ "$other" = "$ref" ] || [ "$other" = ostree-metadata ] || [[ "$mod_data_refs" == *" $other "* ]] || \
     printf '%s %s\n' "$other" "$(ostree rev-parse --repo="$repo" "$other")"
 done)
 head=$(luma_os_channel_head "$repo" "$ref")
@@ -117,6 +126,10 @@ if [ "$dry_run" -eq 1 ]; then
   printf 'would publish %s as %s on %s in %s\n' "$candidate" "$version" "$ref" "$repo"
   printf '  parent: %s\n' "${head:-none (first release of the channel)}"
   luma_os_delta_plan "$candidate_repo" "$candidate" | sed 's/^/  delta: /'
+  for entry in "${mod_data[@]}"; do
+    previous=$(ostree rev-parse --repo="$repo" "${entry%%=*}" 2>/dev/null || true)
+    printf '  Mod data %s: %s (now %s)\n' "${entry%%=*}" "${entry#*=}" "${previous:-none}"
+  done
   exit 0
 fi
 
@@ -126,6 +139,22 @@ trap luma_os_gpg_lock EXIT
 
 luma_os_log "copying $candidate into $repo"
 ostree pull-local --repo="$repo" --untrusted "$candidate_repo" "$candidate" >/dev/null
+# Mod data first, so the summary luma_os_advance_channel signs lists it. An
+# unchanged data commit (the usual case) costs nothing; a new one gets a static
+# delta from the one it replaces.
+for entry in "${mod_data[@]}"; do
+  data_ref=${entry%%=*} data_commit=${entry#*=}
+  previous=$(ostree rev-parse --repo="$repo" "$data_ref" 2>/dev/null || true)
+  [ "$previous" != "$data_commit" ] || continue
+  ostree show --repo="$candidate_repo" --print-detached-metadata-key=ostree.gpgsigs "$data_commit" >/dev/null ||
+    luma_os_die "Mod data commit $data_commit is not signed"
+  luma_os_log "copying Mod data $data_commit for $data_ref into $repo"
+  ostree pull-local --repo="$repo" --untrusted "$candidate_repo" "$data_commit" >/dev/null
+  if [ -n "$previous" ]; then
+    ostree static-delta generate --repo="$repo" --from="$previous" --to="$data_commit" >/dev/null
+  fi
+  ostree refs --repo="$repo" --create="$data_ref" --force "$data_commit" >/dev/null
+done
 deltas=$(luma_os_advance_channel "$repo" "$ref" "$candidate" | tail -n 1)
 
 while read -r other expected; do
@@ -138,6 +167,7 @@ install -d -m 0755 "$release_dir"
 cp "$build_dir/provenance.json" "$build_dir/sbom.spdx.json" "$build_dir/gate-result.json" \
   "$build_dir/os-release" "$release_dir/"
 cut -f1-5 "$build_dir/packages-installed.tsv" >"$release_dir/packages.tsv"
+[ "${#mod_data[@]}" -eq 0 ] || printf '%s\n' "${mod_data[@]}" >"$release_dir/mod-data.txt"
 # The exact Luma pin set, which the next release's notes are checked against.
 cp "$build_dir/luma-packages.manifest" "$release_dir/luma-packages.manifest"
 root_dirtree=$(python3 "$luma_os_repo_root/scripts/os/lib/ostree_metadata.py" root-dirtree "$repo" "$candidate")

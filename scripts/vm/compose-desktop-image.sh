@@ -263,7 +263,7 @@ scp -q \
   "$repo_root/config/desktop/useradd" \
   "$repo_root/config/boot/plymouthd.conf" \
   "$repo_root/config/desktop/fprintd-no-idle-exit.conf" \
-  "$repo_root/config/desktop/waydroid-container-ordering.conf" \
+  "$repo_root/config/mods/android/layer/sysext/usr/lib/systemd/system/waydroid-container.service.d/10-luma-ordering.conf" \
   "$repo_root/config/desktop/wireplumber/60-luma-bluetooth-roles.conf" \
   "$repo_root/scripts/vm/provision-desktop-image.sh" \
   "luma@$guest_ip:/tmp/"

@@ -283,10 +283,30 @@ printf '%s\n' "$app_baseline_admission" >"$build_dir/app-baseline-input.json"
 image_id=$(luma_os_podman image inspect --format '{{.Id}}' "$image_tag")
 image_size=$(luma_os_podman image inspect --format '{{.Size}}' "$image_tag")
 
-# Inventory from the image itself.
-luma_os_podman run --rm --net=none --security-opt label=disable "$image_tag" \
-  rpm -qa --qf '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{SHA256HEADER}\t%{SOURCERPM}\t%{LICENSE}\n' |
-  LC_ALL=C sort >"$build_dir/packages-installed.tsv"
+# Inventory from the image itself: the base rpm database plus the packages
+# each built-in Mod's layers carry (its manifest is their record).
+{
+  luma_os_podman run --rm --net=none --security-opt label=disable "$image_tag" \
+    rpm -qa --qf '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{SHA256HEADER}\t%{SOURCERPM}\t%{LICENSE}\n'
+  luma_os_podman run --rm --net=none --security-opt label=disable "$image_tag" python3 -c '
+import json, pathlib
+for path in sorted(pathlib.Path("/usr/share/luma/mods/builtin").glob("*.json")):
+    for p in json.loads(path.read_text())["packages"]:
+        print("\t".join(p[k] for k in ("name", "epoch", "version", "release", "arch", "sha256header", "sourcerpm", "license")))
+'
+} | LC_ALL=C sort >"$build_dir/packages-installed.tsv"
+luma_os_podman run --rm --net=none --security-opt label=disable "$image_tag" sh -c \
+  'cat /usr/share/luma/mods/builtin/*.json 2>/dev/null' | python3 -c '
+import json, sys
+text = sys.stdin.read()
+decoder, index, mods = json.JSONDecoder(), 0, []
+while index < len(text.rstrip()):
+    value, index = decoder.raw_decode(text, index)
+    mods.append(value)
+    while index < len(text) and text[index].isspace():
+        index += 1
+json.dump(mods, sys.stdout, indent=1, sort_keys=True)
+' >"$build_dir/mods-builtin.json"
 luma_os_podman run --rm --net=none --security-opt label=disable "$image_tag" \
   cat /usr/lib/os-release >"$build_dir/os-release"
 luma_os_podman run --rm --net=none --security-opt label=disable "$image_tag" \
@@ -323,7 +343,7 @@ recipe_digest=$(cd "$source_dir" && {
     config/desktop/dconf/profile/user config/desktop/dconf/db/luma.d/00-luma-desktop \
     config/desktop/dconf/db/gdm.d/00-prairie-login config/desktop/useradd \
     config/boot/plymouthd.conf config/desktop/fprintd-no-idle-exit.conf \
-    config/desktop/waydroid-container-ordering.conf scripts/os/lib/os_release.py scripts/os/lib/release_identity.py \
+    config/mods/android/layer/sysext/usr/lib/systemd/system/waydroid-container.service.d/10-luma-ordering.conf scripts/os/lib/os_release.py scripts/os/lib/release_identity.py \
     scripts/os/lib/app_baseline.py
 } | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | awk '{ print $1 }')
 

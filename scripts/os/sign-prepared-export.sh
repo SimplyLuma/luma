@@ -95,6 +95,7 @@ trap 'luma_os_gpg_lock; rm -f "$verified"' EXIT
 ostree gpg-sign --repo="$candidate_repo" --gpg-homedir="$(luma_os_gpg_home)" \
   "$LUMA_EXPORT_CANDIDATE" "$(luma_os_gpg_fingerprint)"
 ostree refs --repo="$candidate_repo" --create="$ref" --force "$LUMA_EXPORT_CANDIDATE"
+[ ! -f "$build_dir/mod-data.env" ] || luma_os_mod_data_sign "$candidate_repo" "$build_dir/mod-data.env"
 [ "$(ostree rev-parse --repo="$candidate_repo" "$ref")" = "$LUMA_EXPORT_CANDIDATE" ] || luma_os_die 'candidate ref did not move'
 ostree summary --repo="$candidate_repo" --update \
   --gpg-sign="$(luma_os_gpg_fingerprint)" --gpg-homedir="$(luma_os_gpg_home)"
@@ -113,6 +114,8 @@ if [ "${LUMA_OS_CAPTURE_PAYLOAD_BODIES:-0}" = 1 ]; then
 fi
 cat "$verified" >"$build_dir/export.env.new"
 printf 'LUMA_EXPORT_BODY_INDEX_SHA256=%s\n' "$body_index_sha" >>"$build_dir/export.env.new"
+[ ! -f "$build_dir/mod-data.env" ] ||
+  printf 'LUMA_EXPORT_MOD_DATA=%s\n' "$(awk '{ printf "%s%s=%s", (NR > 1 ? "," : ""), $1, $2 }' "$build_dir/mod-data.env")" >>"$build_dir/export.env.new"
 printf 'LUMA_EXPORT_COMPLETED=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >>"$build_dir/export.env.new"
 mv "$build_dir/export.env.new" "$build_dir/export.env"
 luma_os_log "signed native candidate $LUMA_EXPORT_CANDIDATE on $ref; qualification remains pending"

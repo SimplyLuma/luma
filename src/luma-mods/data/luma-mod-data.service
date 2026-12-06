@@ -1,0 +1,18 @@
+[Unit]
+Description=Data for enabled built-in Mods
+Documentation=file:///usr/share/doc/luma-mods/README.md
+ConditionDirectoryNotEmpty=/usr/share/luma/mods/builtin
+After=local-fs.target ostree-remount.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/luma-mod-data ensure
+Restart=on-failure
+RestartSec=10min
+TimeoutStartSec=45min
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

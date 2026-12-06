@@ -107,6 +107,15 @@ install -d -m 0755 "$(dirname "$payload")" "$work" "$(dirname "$output")"
 ostree init --repo="$payload" --mode=archive --collection-id="$LUMA_OS_COLLECTION_ID"
 ostree pull-local --repo="$payload" "$source_repo" "$head" >/dev/null
 ostree refs --repo="$payload" --create="$ref" "$head"
+# Built-in Mod data for this channel rides along, so an offline install gets
+# a default-on Mod's data from the medium (the installer copies every
+# luma/mods ref into the new system).
+for data_ref in $(ostree refs --repo="$source_repo" | grep -E "^luma/mods/$LUMA_OS_MAJOR/$LUMA_OS_ARCH/[^/]+/$channel\$" || true); do
+  data_commit=$(ostree rev-parse --repo="$source_repo" "$data_ref")
+  ostree pull-local --repo="$payload" "$source_repo" "$data_commit" >/dev/null
+  ostree refs --repo="$payload" --create="$data_ref" "$data_commit"
+  luma_os_log "payload: Mod data $data_ref ($data_commit)"
+done
 luma_os_gpg_unlock
 trap luma_os_gpg_lock EXIT
 ostree summary --repo="$payload" --update \

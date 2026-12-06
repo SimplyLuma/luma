@@ -399,6 +399,24 @@ luma_os_gpg_lock() {
 
 # Tree creation can outlive the signing agent's preset. Finish it before
 # unlocking, and return a commit only after its detached signature succeeds.
+# Sign each built-in Mod data commit listed in FILE ("ref commit" lines) with
+# the OS release key and point its ref at it in REPO. A data commit reused from
+# the published repository already carries that signature. Needs the key
+# unlocked (luma_os_gpg_unlock).
+luma_os_mod_data_sign() {
+  local repo=$1 list=$2 data_ref data_commit
+  [ -s "$list" ] || return 0
+  while read -r data_ref data_commit; do
+    [ -n "$data_ref" ] || continue
+    if ! ostree show --repo="$repo" --print-detached-metadata-key=ostree.gpgsigs "$data_commit" >/dev/null 2>&1; then
+      ostree gpg-sign --repo="$repo" --gpg-homedir="$(luma_os_gpg_home)" "$data_commit" "$(luma_os_gpg_fingerprint)"
+    fi
+    ostree refs --repo="$repo" --create="$data_ref" --force "$data_commit" 2>/dev/null ||
+      ostree reset --repo="$repo" "$data_ref" "$data_commit"
+    [ "$(ostree rev-parse --repo="$repo" "$data_ref")" = "$data_commit" ] || luma_os_die "Mod data ref did not move: $data_ref"
+  done <"$list"
+}
+
 luma_os_commit_and_sign() {
   local repository=$1 commit
   shift

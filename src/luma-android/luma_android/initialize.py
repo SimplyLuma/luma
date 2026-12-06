@@ -21,6 +21,10 @@ from .kernel import is_fp6, require_android_page_size
 
 IMAGES = Path("/usr/share/waydroid-extra/images")
 STATE = Path("/var/lib/waydroid")
+# Built-in Mod data: the images arrive as a link from the read-only /usr to the
+# checkout luma-mod-data verified under /var/lib/luma/mods.
+LINK_ROOTS = (Path("/usr"),)
+MOD_DATA = Path("/var/lib/luma/mods")
 
 
 def _virtio_has_3d(node: Path) -> bool:
@@ -211,7 +215,21 @@ def _open_packaged(path: Path, *, require_root: bool = True):
     return os.fdopen(descriptor, "rb")
 
 
+def _mod_data_images(path: Path) -> Path:
+    """Follow the Mod data link and nothing else: a link below a read-only
+    root whose target resolves into the Mod data tree. The link's own
+    directory and the target's whole ancestry are checked like any other."""
+    if not path.is_symlink() or not any(root in path.parents for root in LINK_ROOTS):
+        return path
+    resolved = Path(os.path.realpath(path))
+    if MOD_DATA not in resolved.parents:
+        return path
+    _trusted_directories(path.parent)
+    return resolved
+
+
 def verify_images(root: Path = IMAGES, machine: str | None = None) -> None:
+    root = _mod_data_images(root)
     _trusted_directories(root)
     with _open_packaged(root / "luma-images.json") as stream:
         manifest = json.load(stream)
