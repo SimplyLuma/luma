@@ -12,6 +12,7 @@ builds from (SimplyLuma/linux `luma-7.2` plus one branch per SoC family).
 | Fairphone 6 | [fairphone/fp6](fairphone/fp6) | Qualcomm SM7635 (milos) | supported |
 | Raspberry Pi 5 | [raspberrypi/rpi5](raspberrypi/rpi5) | Broadcom BCM2712 | experimental |
 | Surface Pro 12-inch | [microsoft/sp12in](microsoft/sp12in) | Qualcomm X1P-42-100 (purwa) | experimental |
+| Acer Aspire 14 AI (A14-11M) | [acer/a14-11m](acer/a14-11m) | Qualcomm X1P-42-100 (purwa) | experimental |
 
 ## Phones: one image plus a device kit
 
