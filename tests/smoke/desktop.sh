@@ -678,7 +678,7 @@ if capability_enabled android_apps; then
 check 'Android on Luma Mod manifest carries the runtime' \
   grep -Fq '"name": "luma-android-runtime"' /usr/share/luma/mods/builtin/android.json
 check 'Android on Luma Mod is enabled by default' \
-  test -L /etc/extensions/android
+  test -L /etc/extensions/android.raw
 check 'Fedora Waydroid engine from the Mod layer' test -x /usr/bin/waydroid
 check 'APK MIME integration' grep -Fq application/vnd.android.package-archive \
   /usr/share/mime/packages/luma-android.xml

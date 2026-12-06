@@ -54,7 +54,7 @@ matches the base it runs on:
 - `config/mods/<name>/mod.json` names the Mod's packages, its data packages and its
   base-carried pieces. The package step installs the Mod's packages in the base transaction;
   `image/luma-desktop/scripts/build-mod-layers.py` then moves every file they own into
-  `/usr/lib/luma/mods/available/sysext/<name>/`, turns `/etc/systemd` enablement and
+  a layer directory, turns `/etc/systemd` enablement and
   drop-ins into vendor units inside the sysext, keeps any other `/etc` file the Mod declares
   (`etc_files`, each with the reason it is not needed in `/etc`) as a factory default under the
   sysext's `/usr/share/factory/etc`, refuses an undeclared one, records `/var` directories as the Mod's own
@@ -62,8 +62,13 @@ matches the base it runs on:
   the base rpm database, and writes `/usr/share/luma/mods/builtin/<name>.json` with each layer's
   computed file list. The build inventory (`packages-installed.tsv`, SBOM) still lists the
   Mod's packages.
-- The layers are directory images inside the OS commit, so the OS commit's GPG signature covers
-  them and an OS rollback brings back the matching layers. `extension-release.<name>` carries
+- `finalize-image.sh` packs each layer into `/usr/lib/luma/mods/available/sysext/<name>.raw`
+  (squashfs, reproducible, times zeroed, each file labelled with the image policy's SELinux
+  context for the path it takes once merged; the manifest records the image's sha256). A
+  directory layer below `/usr` cannot work: it would be an overlay lower layer inside another
+  lower layer (`/usr`), which overlayfs refuses with ELOOP (measured on a 20261205.71 VM).
+  The images live inside the OS commit, so the OS commit's GPG signature covers them and an OS
+  rollback brings back the matching layers. Enabled = `/etc/extensions/<name>.raw` links to it. `extension-release.<name>` carries
   the OS `ID` and `VERSION_ID` plus the build's `IMAGE_VERSION`. Signed dm-verity raw images
   need their own signing key; that is a separate decision for third-party Mods.
 - **No configuration extension.** On Luma's OSTree `/etc` (a writable bind of the deployment's

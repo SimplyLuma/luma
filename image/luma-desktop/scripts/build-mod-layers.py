@@ -10,7 +10,13 @@
 # the base, so it is resolved against exactly this base. This step moves the
 # Mod's files out of the base into its own layers:
 #
-#   /usr/lib/luma/mods/available/sysext/<name>   systemd-sysext (/usr)
+#   /usr/lib/luma/mods/available/sysext/<name>.raw   systemd-sysext (/usr)
+#
+# The layer is a squashfs image, never a directory: a directory below /usr
+# cannot be an overlay lower layer next to /usr itself (overlayfs refuses
+# overlapping layers with ELOOP). finalize-image.sh packs it (--refresh) once
+# extension-release exists, labelled with the image policy's contexts for the
+# paths the files take once merged.
 #
 # There is no configuration extension: systemd-confext mounts /etc read-only
 # and noexec, its mutable mode sends every later /etc write to
@@ -355,13 +361,64 @@ def build(spec, architecture, profile_name):
           f'{len(data_records)} data refs')
 
 
+def labeller():
+    import selinux
+    config = at('/etc/selinux/config').read_text()
+    policy = next((line.split('=', 1)[1].strip() for line in config.splitlines()
+                   if line.startswith('SELINUXTYPE=')), 'targeted')
+    option = selinux.selinux_opt()
+    option.type = selinux.SELABEL_OPT_PATH
+    option.value = str(at(f'/etc/selinux/{policy}/contexts/files/file_contexts'))
+    handle = selinux.selabel_open(selinux.SELABEL_CTX_FILE, option, 1)
+
+    def label(path, mode):
+        result, context = selinux.selabel_lookup(handle, path, stat.S_IFMT(mode))
+        if result != 0 or not context:
+            fail(f'no SELinux context for {path}')
+        return context
+    return label
+
+
+def pack(directory, image):
+    """Squashfs image of a layer directory: same bytes for the same tree, file
+    owners and modes kept, times zeroed (as in an OSTree commit), only the
+    SELinux labels of the merged paths as extended attributes."""
+    label = labeller()
+    base = at(directory)
+    lines = []
+    for path in [base, *sorted(base.rglob('*'))]:
+        relative = '/' + str(path.relative_to(base)) if path != base else '/'
+        if '"' in relative or '\n' in relative:
+            fail(f'{directory}: unsupported file name {relative!r}')
+        lines.append(f'"{relative}" x security.selinux={label(relative, path.lstat().st_mode)}\n')
+    pseudo = at(f'{image}.pseudo')
+    pseudo.write_text(''.join(lines))
+    try:
+        subprocess.run(['mksquashfs', str(base), str(at(image)), '-noappend', '-quiet', '-no-progress',
+                        '-reproducible', '-mkfs-time', '0', '-all-time', '0',
+                        '-xattrs-exclude', '.*', '-pf', str(pseudo)], check=True)
+    finally:
+        pseudo.unlink()
+
+
 def refresh():
     """Recompute each manifest's layer file lists (finalize-image.sh adds the
-    extension-release files once os-release exists)."""
+    extension-release files once os-release exists), then pack each layer
+    directory into its image and point the manifest and enable link at it."""
     for path in sorted(at(BUILTIN).glob('*.json')):
         manifest = json.loads(path.read_text())
         for layer in manifest['layers'].values():
+            if not at(layer['path']).is_dir():
+                continue
             layer['files'] = file_list(layer['path'])
+            image = f'{layer["path"]}.raw'
+            pack(layer['path'], image)
+            shutil.rmtree(at(layer['path']))
+            enable = f'{layer["enable"]}.raw'
+            if os.path.lexists(at(layer['enable'])):
+                at(layer['enable']).unlink()
+                os.symlink(image, at(enable))
+            layer.update(path=image, enable=enable, sha256=sha256(at(image)), size=at(image).stat().st_size)
         path.write_text(json.dumps(manifest, indent=1, sort_keys=True) + '\n')
 
 

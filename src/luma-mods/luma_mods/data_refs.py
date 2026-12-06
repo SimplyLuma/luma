@@ -210,6 +210,14 @@ def enter_private_namespace():
     system sees /sysroot writable."""
     if os.environ.get('LUMA_MOD_DATA_NS') == '1':
         run('mount', '-o', 'remount,rw', str(SYSROOT))
+        # The stateroot's var is its own bind mount below /sysroot and link(2)
+        # never crosses mounts (EXDEV). In this namespace only, drop that bind
+        # so var paths reach the same directory through the /sysroot mount.
+        # (os.path.ismount cannot see a bind mount from the same filesystem.)
+        var = os.path.realpath(stateroot_var())
+        with open('/proc/self/mountinfo') as mounts:
+            if any(line.split()[4] == var for line in mounts):
+                run('umount', var)
         return
     os.environ['LUMA_MOD_DATA_NS'] = '1'
     os.execvp('unshare', ['unshare', '--mount', '--propagation', 'private', '--',
