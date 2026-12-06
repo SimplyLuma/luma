@@ -37,10 +37,6 @@ install -D -m 0644 "$src/config/desktop/gtk-4.0/settings.ini" /etc/gtk-4.0/setti
 install -D -m 0644 "$src/config/boot/plymouthd.conf" /etc/plymouth/plymouthd.conf
 install -D -m 0644 "$src/config/desktop/fprintd-no-idle-exit.conf" \
   /etc/systemd/system/fprintd.service.d/10-luma-no-idle-exit.conf
-if capability_enabled android_apps; then
-  install -D -m 0644 "$src/config/desktop/waydroid-container-ordering.conf" \
-    /etc/systemd/system/waydroid-container.service.d/10-luma-ordering.conf
-fi
 dconf update
 # A system locale from the start. A disk image (ARM phones and boards) never
 # passes through an installer, so until first-boot setup applies the person's

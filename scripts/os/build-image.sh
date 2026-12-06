@@ -343,7 +343,7 @@ recipe_digest=$(cd "$source_dir" && {
     config/desktop/dconf/profile/user config/desktop/dconf/db/luma.d/00-luma-desktop \
     config/desktop/dconf/db/gdm.d/00-prairie-login config/desktop/useradd \
     config/boot/plymouthd.conf config/desktop/fprintd-no-idle-exit.conf \
-    config/desktop/waydroid-container-ordering.conf scripts/os/lib/os_release.py scripts/os/lib/release_identity.py \
+    config/mods/android/layer/sysext/usr/lib/systemd/system/waydroid-container.service.d/10-luma-ordering.conf scripts/os/lib/os_release.py scripts/os/lib/release_identity.py \
     scripts/os/lib/app_baseline.py
 } | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | awk '{ print $1 }')
 

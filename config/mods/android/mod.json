@@ -18,9 +18,6 @@
     "libglibutil",
     "python3-gbinder"
   ],
-  "moved_paths": [
-    "/etc/systemd/system/waydroid-container.service.d/10-luma-ordering.conf"
-  ],
   "etc_files": {
     "/etc/luma/android.conf": "Documents the runtime settings; every value equals luma-android's built-in default, so a missing file changes nothing. A person's own /etc/luma/android.conf still overrides.",
     "/etc/lxc/default.conf": "Read only by lxc-create; Waydroid starts its container with its own config under /var/lib/waydroid/lxc.",
