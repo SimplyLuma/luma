@@ -183,9 +183,11 @@ static void test_adopt_live_window(void) {
   gtk_revealer_set_child(GTK_REVEALER(revealer), row_content);
   gtk_revealer_set_reveal_child(GTK_REVEALER(revealer), TRUE);
   gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), revealer);
+  gtk_list_box_append(GTK_LIST_BOX(live), row);
+  /* Without a header func, GtkListBox drops (and frees) a row's header when
+   * the row is inserted, so the header goes on once the row is in the list. */
   GtkWidget *section = gtk_label_new("PLACES");
   gtk_list_box_row_set_header(GTK_LIST_BOX_ROW(row), section);
-  gtk_list_box_append(GTK_LIST_BOX(live), row);
   gtk_box_append(GTK_BOX(sidebar_content), live);
   GtkWidget *resize_handle = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
   gtk_widget_set_size_request(resize_handle, 8, -1);
@@ -223,6 +225,7 @@ static void test_adopt_live_window(void) {
   g_assert_true(gtk_widget_has_css_class(body, "luma-window-body"));
   luma_navigation_sidebar_adapt_live(ADW_OVERLAY_SPLIT_VIEW(split), live, "rail");
   g_assert_cmpint(gtk_orientable_get_orientation(GTK_ORIENTABLE(row_content)), ==, GTK_ORIENTATION_VERTICAL);
+  g_assert_true(gtk_list_box_row_get_header(GTK_LIST_BOX_ROW(row)) == section);
   g_assert_false(gtk_widget_get_visible(section));
   g_assert_cmpint(gtk_widget_get_valign(row_content), ==, GTK_ALIGN_CENTER);
   g_assert_true(gtk_widget_has_css_class(row, "luma-live-rail-row"));
@@ -254,6 +257,7 @@ static void test_adopt_live_window(void) {
   g_assert_true(gtk_label_get_wrap(GTK_LABEL(later_label)));
   g_assert_cmpint(gtk_widget_get_valign(later_box), ==, GTK_ALIGN_CENTER);
   g_assert_true(gtk_widget_get_visible(drive_section));
+  g_assert_true(gtk_list_box_row_get_header(GTK_LIST_BOX_ROW(row)) == section);
   g_assert_false(gtk_widget_get_visible(section));
   luma_navigation_sidebar_adapt_live(ADW_OVERLAY_SPLIT_VIEW(split), live, "rail");
 
