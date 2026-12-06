@@ -5,7 +5,7 @@
  "kind": "drill",
  "layers": {
   "sysext": {
-   "enable": "/etc/extensions/luma-mod-drill",
+   "enable": "/etc/extensions/luma-mod-drill.raw",
    "files": [
     {
      "mode": "0755",
@@ -47,7 +47,7 @@
      "type": "file"
     }
    ],
-   "path": "/usr/lib/luma/mods/drill/luma-mod-drill"
+   "path": "/usr/lib/luma/mods/drill/luma-mod-drill.raw"
   }
  },
  "name": "luma-mod-drill",

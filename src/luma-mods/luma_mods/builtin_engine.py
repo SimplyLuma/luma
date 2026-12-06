@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import fcntl
 import fnmatch
+import hashlib
 import json
 import os
 import pwd
@@ -145,6 +146,14 @@ def names() -> list[str]:
     return sorted(path.stem for path in BUILTIN.glob("*.json") if valid_name(path.stem))
 
 
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def layer(manifest: dict) -> dict:
     return manifest["layers"]["sysext"]
 
@@ -163,8 +172,14 @@ def merged_extensions() -> set[str]:
 
 
 def undeclared_files(manifest: dict) -> list[str]:
-    """Rule 2: the layer holds exactly what its manifest declares."""
+    """Rule 2: the layer holds exactly what its manifest declares. An image
+    layer is the one the build listed when its manifest records the sha256."""
     top = Path(layer(manifest)["path"])
+    if top.is_file():
+        expected = layer(manifest).get("sha256")
+        if expected and _sha256(top) != expected:
+            return [f"{top} is not the image its manifest lists"]
+        return []
     declared = {entry["path"] for entry in layer(manifest).get("files", [])}
     actual = {"/" + str(path.relative_to(top)) for path in top.rglob("*")}
     return sorted(actual - declared)

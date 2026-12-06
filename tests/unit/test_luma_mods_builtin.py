@@ -34,6 +34,15 @@ class Declared(unittest.TestCase):
             Path(manifest["layers"]["sysext"]["path"], "usr/bin/extra").write_text("y")
             self.assertEqual(engine.undeclared_files(manifest), ["/usr/bin/extra"])
 
+    def test_image_layer_must_match_its_sha256(self):
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory, "android.raw")
+            image.write_bytes(b"image")
+            manifest = {"layers": {"sysext": {"path": str(image), "sha256": engine._sha256(image)}}}
+            self.assertEqual(engine.undeclared_files(manifest), [])
+            image.write_bytes(b"other")
+            self.assertEqual(engine.undeclared_files(manifest), [f"{image} is not the image its manifest lists"])
+
     def test_names_refuse_paths(self):
         for bad in ("", "../x", "a/b", "-x", "A"):
             self.assertFalse(engine.valid_name(bad))

@@ -98,7 +98,7 @@ chmod -R a+rX "$rpmbuild_dir"
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" \
   "$rpmbuild_dir" "$builder_container" '
     set -euo pipefail
-    dnf5 -y install rpm-build python3-devel python3-gobject-base systemd-rpm-macros
+    dnf5 -y install rpm-build python3-devel python3-gobject-base systemd-rpm-macros squashfs-tools
     if ! rpmbuild -ba --define "_topdir $PWD" SPECS/luma-mods.spec >package-check.log 2>&1; then
       cat package-check.log >&2
       exit 1
