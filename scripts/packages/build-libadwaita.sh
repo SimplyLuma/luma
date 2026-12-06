@@ -210,15 +210,23 @@ done
       /org/gnome/Adwaita/styles/gtk.css >gtk.css
     grep -Fq "@define-color headerbar_bg_color #f2f3f5" gtk.css
     grep -Fq -- "--accent-blue: #4878b8" gtk.css
-    grep -Fq "headerbar { min-height: 42px" gtk.css
+    # Patch0045: the 46px title row on the window material, 14px start and 10px end,
+    # 30px items centred (gtk-chrome spec, lumaui-toolkit.css v70).
+    grep -Fq "headerbar { min-height: 46px; margin: 0; background: var(--luma-chrome-window);" gtk.css
+    grep -Fq "headerbar > windowhandle > box { padding: 6px 10px 6px 14px; }" gtk.css
+    grep -Fq -- ":root { --luma-chrome-window: #eceef1; --luma-chrome-ink: #090b0f; --luma-chrome-muted: #2c2e32;" gtk.css
+    grep -Fq -- ":root { --luma-chrome-window: #232428; --luma-chrome-ink: #f2f3f5; --luma-chrome-muted: #8d8f93;" gtk.css
     grep -Fq ".luma-title-label { min-height: 22px; padding: 4px 0 0; font-family: \"Figtree\"; font-size: 12.5px; font-weight: 600; }" gtk.css
     grep -Fq "@define-color luma_window #f1f2f3" gtk.css
     grep -Fq "@define-color luma_window #21252b" gtk.css
     grep -Fq "@define-color luma_content #fbfbfa" gtk.css
     grep -Fq "@define-color luma_content #2a2e34" gtk.css
     grep -Fq "headerbar .luma-identity-button > button" gtk.css
-    grep -Fq "headerbar .luma-identity-icon { min-width: 22px; min-height: 22px; border-radius: 6px; }" gtk.css
-    grep -Fq "headerbar .luma-identity-icon > image { -gtk-icon-size: 20px; }" gtk.css
+    # Patch0046: identity tile 22px radius 6, 13.5px/600 name, 14px muted chevron, no plate.
+    grep -Fq "headerbar .luma-identity-icon { min-width: 22px; min-height: 22px; border-radius: 6px; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3); }" gtk.css
+    grep -Fq "headerbar .luma-identity-label { font-family: \"Figtree\", sans-serif; font-size: 13.5px; font-weight: 600; letter-spacing: -0.135px; color: var(--luma-chrome-ink); }" gtk.css
+    grep -Fq "headerbar .luma-identity-chevron { -gtk-icon-size: 14px; color: var(--luma-chrome-muted); }" gtk.css
+    grep -Fq "headerbar .luma-identity-icon > image { -gtk-icon-size: 22px; }" gtk.css
     grep -Fq ".luma-window-body { padding: 0 9px 9px; }" gtk.css
     grep -Fq "0 10px 20px -14px RGB(25 27 31/40%)" gtk.css
     grep -Fq ".luma-island { background-color: @luma_content; border: 1px solid @luma_line; border-radius: 10px; box-shadow: 0 2px 5px RGB(25 27 31/16%), 0 18px 36px -16px RGB(25 27 31/48%); }" gtk.css
@@ -229,21 +237,31 @@ done
     grep -Fq "window.luma-files-window, window.luma-calculator-window, window.luma-app-window" gtk.css
     grep -Fq "0 54px 110px -28px RGB(25 27 31/56%)" gtk.css
     grep -Fq "0 64px 120px -30px RGB(9 11 14/82%)" gtk.css
-    grep -Fq "headerbar windowcontrols, windowcontrols.luma-window-controls" gtk.css
+    # Patch0045: three separate controls, no connected island.
+    if grep -Fq "headerbar windowcontrols, windowcontrols.luma-window-controls" gtk.css; then exit 1; fi
+    grep -Fq "headerbar windowcontrols > button.image-button:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque), headerbar windowcontrols > button.image-button:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque):backdrop { border-radius: 9px; background: none; box-shadow: none; outline: none; color: var(--luma-chrome-muted);" gtk.css
+    grep -Fq "headerbar windowcontrols > button.image-button:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque):focus-visible { outline: 2px solid var(--luma-chrome-focus-ring); outline-offset: 2px; }" gtk.css
     grep -Fq "background-color: @luma_content" gtk.css
     grep -Fq "margin-top: 9px" gtk.css
     ! grep -Fq "overflow: hidden" gtk.css
     grep -Fq ".luma-island-split > .sidebar-pane, .luma-island-split > .content-pane { background-color: transparent; border: none; outline: none; box-shadow: none; --shade-color: transparent; }" gtk.css
     ! grep -Fq "windowtitle .title, .luma-title-label" gtk.css
     grep -Fq "windowtitle .title { min-height: 16px; }" gtk.css
-    grep -Fq "headerbar button.image-button > image, headerbar menubutton > button > image { -gtk-icon-size: 14px; color: var(--headerbar-fg-color); }" gtk.css
-    grep -Fq "headerbar windowcontrols > button > image, headerbar windowcontrols > button.image-button > image { -gtk-icon-size: 10px; }" gtk.css
-    grep -Fq -- "-gtk-icon-size: 11px" gtk.css
+    # Patch0045: the title-row buttons are flat 30px squares, radius 9, 16px glyphs.
+    grep -Fq "headerbar > windowhandle > box > box.start > button.image-button, headerbar > windowhandle > box > box.start > button.text-button, headerbar > windowhandle > box > box.start > button.image-text-button, headerbar > windowhandle > box > box.start > button.arrow-button { min-height: 30px; min-width: 30px; margin-top: 2px; margin-bottom: 2px; border-radius: 9px; }" gtk.css
+    grep -Fq "headerbar > windowhandle > box > box.end > button.image-button > image, headerbar > windowhandle > box > box.end > button.image-text-button > box > image, headerbar > windowhandle > box > box.end > button.arrow-button > box > image { -gtk-icon-size: 16px; }" gtk.css
+    grep -Fq "headerbar windowcontrols > button.image-button:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image { -gtk-icon-size: 14px; padding: 0;" gtk.css
     grep -Fq ".collapse-spacing { padding-top: 0; padding-bottom: 0; }" gtk.css
-    grep -Fq "windowcontrols > button, windowcontrols > button.image-button { min-width: 20px; min-height: 20px; padding: 0; }" gtk.css
-    grep -Fq "toolbarview > .top-bar { background-color: var(--headerbar-bg-color); color: var(--headerbar-fg-color); }" gtk.css
-    # Patch0032 replaced the historical focus-dependent decoration recipe.
-    grep -Fq "window.csd.maximized:not(.fullscreen) { --window-radius: 15px; border-radius: var(--window-radius); outline: none; }" gtk.css
+    grep -Fq "windowcontrols > button, windowcontrols > button.image-button { min-width: 30px; min-height: 30px; margin: 2px 0; padding: 0; }" gtk.css
+    grep -Fq "toolbarview > .top-bar { background-color: var(--luma-chrome-window); color: var(--headerbar-fg-color); }" gtk.css
+    # Patch0044 replaced the frame of 0032/0034/0036/0038: 20px corners and the
+    # v70 stack in Light and Dark, the same when inactive, maximized and tiled;
+    # only full screen drops them.
+    grep -Fq "window.csd { margin: 0; border-radius: 20px; --window-radius: 20px; outline: none; transition: none; }" gtk.css
+    grep -Fq "window.csd, window.csd:backdrop { box-shadow: 0 0 0 1px rgba(20, 22, 26, 0.16), 0 2px 6px rgba(20, 22, 26, 0.16), 0 0 44px rgba(20, 22, 26, 0.24), 0 20px 50px -6px rgba(20, 22, 26, 0.36), 0 50px 110px -10px rgba(20, 22, 26, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.9); }" gtk.css
+    grep -Fq "window.csd, window.csd:backdrop { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.35), 0 0 44px rgba(0, 0, 0, 0.4), 0 12px 28px -6px rgba(0, 0, 0, 0.5), 0 40px 90px -18px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.06); }" gtk.css
+    grep -Fq "window.csd.fullscreen, window.csd.fullscreen:backdrop { border-radius: 0; --window-radius: 0px; box-shadow: none; outline: none; }" gtk.css
+    if grep -Fq "window.csd.maximized:not(.fullscreen) { --window-radius: 15px" gtk.css; then exit 1; fi
     grep -Fq -- "--window-radius: 0px" gtk.css
     grep -Fq "0 54px 110px -28px RGB(25 27 31/56%)" gtk.css
     grep -Fq ".navigation-sidebar > row { border-radius: 8px; min-height: 14px; padding: 7px 11px; margin: 1px 10px; color: var(--sidebar-fg-color); font-size: 12.5px; }" gtk.css
@@ -272,7 +290,7 @@ done
     grep -Fq "headerbar.luma-command-host > windowhandle { min-height: 42px; }" gtk.css
     grep -Fq "headerbar.luma-command-host > .luma-command-bar { margin: 0 9px 8px; }" gtk.css
     grep -Fq "headerbar windowtitle.luma-repeats-identity { opacity: 0; }" gtk.css
-    grep -Fq "headerbar box.luma-identity-button { min-height: 24px; padding: 5px 8px 5px 4px; border-radius: 10px;" gtk.css
+    grep -Fq "headerbar .luma-identity-button > button, headerbar box.luma-identity-button { min-height: 0; min-width: 0; padding: 0; border: none; border-radius: 6px; background: none; box-shadow: none; outline: none; color: var(--luma-chrome-ink); }" gtk.css
     grep -Fq "@define-color view_bg_color #2a2e34" gtk.css
     grep -Fq "@define-color window_bg_color #21252b" gtk.css
     # Patch0041: frost and glass title rows are a frosted band, not a veil.
