@@ -869,6 +869,8 @@ done < <(sed -n 's/^+Patch[0-9][0-9]*:[[:space:]]*\([^[:space:]]*\.patch\)$/\1/p
       grep -Fq "LoginItemsChanged" appMenu.js
       grep -Fq "class GroupRule" appMenu.js
       ! grep -Fq "_openWindowsHeader" appMenu.js
+      # A first-party agent shows no switch in the dock menu (0426).
+      grep -Fq "_setSystem(Boolean(agent[" appMenu.js
       # The dock menu title is the app name in its own case (0137).
       grep -Fq "luma-menu-title" appMenu.js
       ! grep -Fq "toLocaleUpperCase" appMenu.js

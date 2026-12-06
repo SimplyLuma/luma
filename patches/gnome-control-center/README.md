@@ -595,3 +595,9 @@ here, so the desktop About page, System Details and the LumaUI page read one
 name. Test: `luma-settings-processor` (fixtures: Zenbook A16, X Elite and X
 Plus, Raspberry Pi 5, Pixel 9, Pixel 5a, Fairphone 6, Titan 2 Elite, RK3588,
 ACPI Arm, x86).
+
+`0127-luma-background-activity-first-party-always-allowed.patch`: on
+Background Activity, an agent luma-background marks `system` (Luma's own
+app: always allowed, `SetAllowed` cannot turn it off) shows a dim "Always
+Allowed" label in place of its switch, and its subtitle drops "Always On".
+Agents without the key keep the switch.

@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sat, 5 Dec 2026 23:30:00 -0600
+Subject: [PATCH] Dock menu: no background switch for first-party apps
+
+luma-background allows Luma's own apps unconditionally and marks their
+agents "system"; SetAllowed cannot turn them off. The dock menu still
+drew the Run in the Background switch for them.
+
+BackgroundActivityItem.update() reads agent["system"]: when set, the
+switch is hidden and a plain "Always Allowed" label takes its place,
+the row is neither reactive nor focusable and activate() never toggles.
+Agents from an older service carry no "system" key and keep the switch.
+---
+ js/ui/appMenu.js | 25 ++++++++++++++++++++++++-
+ 1 file changed, 24 insertions(+), 1 deletion(-)
+
+diff --git a/js/ui/appMenu.js b/js/ui/appMenu.js
+index 3390b44..adfe875 100644
+--- a/js/ui/appMenu.js
++++ b/js/ui/appMenu.js
+@@ -59,6 +59,17 @@ const BackgroundActivityItem = GObject.registerClass({
+         });
+         this.add_child(this._switch);
+ 
++        // Luma's own apps are always allowed: a plain line, nothing to switch.
++        this._systemLabel = new St.Label({
++            text: _('Always Allowed'),
++            style_class: 'subtitle',
++            x_align: Clutter.ActorAlign.END,
++            y_align: Clutter.ActorAlign.CENTER,
++            visible: false,
++        });
++        this.add_child(this._systemLabel);
++        this._system = false;
++
+         this.label_actor = this.label;
+         this.accessible_role = Atk.Role.CHECK_MENU_ITEM;
+     }
+@@ -68,6 +79,7 @@ const BackgroundActivityItem = GObject.registerClass({
+     }
+ 
+     update(agent) {
++        this._setSystem(Boolean(agent['system']));
+         const allowed = agent['allowed'];
+         // When an app people rely on is off, say what they are missing;
+         // otherwise say what the switch gives them.
+@@ -86,8 +98,19 @@ const BackgroundActivityItem = GObject.registerClass({
+         this.accessible_description = this._subtitle.text;
+     }
+ 
++    _setSystem(system) {
++        if (system === this._system)
++            return;
++        this._system = system;
++        this._switch.visible = !system;
++        this._systemLabel.visible = system;
++        this.reactive = !system;
++        this.can_focus = !system;
++        this.accessible_role = system ? Atk.Role.LABEL : Atk.Role.CHECK_MENU_ITEM;
++    }
++
+     activate(event) {
+-        if (this.reactive) {
++        if (this.reactive && !this._system) {
+             this._switch.toggle();
+             this.emit('toggled', this._switch.state);
+         }
+-- 
+2.54.0
+
