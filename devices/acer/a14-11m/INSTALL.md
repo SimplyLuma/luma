@@ -9,7 +9,11 @@ kernel and device tree for this laptop.
 - Luma: ARM nightly 20261204.2. After installing, Luma updates itself on
   the normal nightly channel.
 - Kernel: Linux 7.3 with the Snapdragon X patches Luma uses on the Surface
-  Pro 12, plus this laptop's device tree.
+  Pro 12, plus this laptop's device tree
+  ([SimplyLuma/linux](https://gitlab.com/simplyluma/linux) tag
+  `luma-kernel-7.3.0-1.luma.acera14.fc44.aarch64`, branch `purwa`). Kernel
+  updates come from the signed device repository
+  `https://dl.simplyluma.com/os/devices/aarch64/acer-a14-11m/`.
 
 **This laptop has not run Luma yet.** The device tree was written from the
 laptop's own hardware tables and has started an Aspire 16 AI (the same board
@@ -80,8 +84,9 @@ Luma starts into its setup. The battery, USB-C and Wi-Fi need the files from
 Windows; if they were copied, they work from the first start.
 
 A few minutes after you are online, Luma moves itself onto the normal update
-channel in the background (it keeps the Acer kernel). This takes effect the
-next time you restart; nothing to do. To check: open Terminal and run
+channel in the background (it keeps the Acer kernel, which then updates
+from the Acer device repository). This takes effect the next time you
+restart; nothing to do. To check: open Terminal and run
 `rpm-ostree status`. After a restart the first entry follows
 `luma:luma/1/aarch64/nightly` and lists `kernel-acer-a14-11m`.
 

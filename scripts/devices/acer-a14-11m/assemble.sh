@@ -3,13 +3,16 @@
 # Acer Aspire 14 AI (A14-11M) install medium, step 2: respin the ARM nightly
 # installer ISO. Adds /images/acer-a14-11m (kernel, device tree, overlay
 # initrd with the kernel's modules, the A14-11M kickstart sections and
-# helpers) and /luma-a14-11m (offline delta, device repository), rewrites
+# helpers) and /luma-a14-11m (offline delta, a copy of the signed device
+# repository that holds KERNEL_RPM), rewrites
 # GRUB (ISO and EFI partition) and appends a 64 MiB EFI partition so the
 # stick has room for support logs. No firmware is on the medium: the
 # installer copies the owner's from the laptop's Windows partition.
-# usage: assemble.sh WORKDIR BASE_ISO KERNEL_RPM OUTPUT_ISO
+# usage: assemble.sh WORKDIR BASE_ISO KERNEL_RPM DEVICE_REPO OUTPUT_ISO
 set -euo pipefail
-W=$(realpath -e "$1"); ISO=$(realpath -e "$2"); RPM=$(realpath -e "$3"); OUT=$4
+W=$(realpath -e "$1"); ISO=$(realpath -e "$2"); RPM=$(realpath -e "$3"); REPO=$(realpath -e "$4"); OUT=$5
+cmp "$RPM" "$REPO/Packages/$(basename "$RPM")"
+[ -s "$REPO/repodata/repomd.xml.asc" ] && [ -s "$REPO/RPM-GPG-KEY-luma-os-release" ]
 S=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SYS=$S/system
 D=$W/derive; T=$D/tree
@@ -47,8 +50,8 @@ cp "$D/a14-11m.delta" "$A/luma-a14-11m/a14-11m.delta"
 echo "$N" > "$A/luma-a14-11m/DERIVED-COMMIT"
 echo "$BASE" > "$A/luma-a14-11m/BASE-COMMIT"
 echo "$K" > "$A/luma-a14-11m/KERNEL-RELEASE"
-cp "$RPM" "$A/luma-a14-11m/device-repo/"
-createrepo_c -q "$A/luma-a14-11m/device-repo"
+cp -a "$REPO/Packages" "$REPO/repodata" "$A/luma-a14-11m/device-repo/"
+cp "$REPO/RPM-GPG-KEY-luma-os-release" "$A/luma-a14-11m/"
 install -m 0644 "$S/luma-acer-a14-11m.repo" "$A/luma-a14-11m/luma-acer-a14-11m.repo"
 (cd "$A/luma-a14-11m" && find . -type f ! -name SHA256SUMS | LC_ALL=C sort | xargs sha256sum > SHA256SUMS)
 

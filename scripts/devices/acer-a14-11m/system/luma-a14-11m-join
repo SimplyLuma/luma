@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Acer Aspire 14 AI (A14-11M): move from the install medium's A14-11M commit
 # onto the generic Luma ARM image (luma:luma/1/aarch64/nightly) plus
-# kernel-acer-a14-11m as an rpm-ostree override from the local device
-# repository, the end state of the Surface Pro 12 and the Zenbook A16.
+# kernel-acer-a14-11m as an rpm-ostree override from the device repository
+# (dl.simplyluma.com, or the install medium's copy), the end state of the Surface Pro 12 and the Zenbook A16.
 # Both steps stage with finalization locked, so a shutdown between them can
 # never boot the generic kernel; the lock is lifted once both are staged and
 # the next restart applies the result. Run by luma-a14-11m-join.timer until

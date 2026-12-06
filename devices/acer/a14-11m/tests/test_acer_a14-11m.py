@@ -18,9 +18,12 @@ class AcerA1411mProfile(unittest.TestCase):
         self.assertEqual(self.device['soc'], 'qcom/purwa')
         self.assertEqual(self.boot['format'], 'uefi')
         self.assertEqual(self.boot['uefi']['dtb'], self.device['kernel']['dtb'])
-        lock = json.loads((ROOT / self.device['kernel']['source_lock']).read_text())
-        self.assertEqual(lock['release'], self.device['kernel']['release'])
-        self.assertEqual(lock['device_tree'], self.device['kernel']['dtb'])
+        kernel = self.device['kernel']
+        self.assertEqual(kernel['tag'], 'luma-kernel-' + kernel['release'])
+        spec = (ROOT / 'packaging/rpm' / (kernel['package'] + '.spec')).read_text()
+        self.assertIn('%global kver ' + kernel['release'] + '\n', spec)
+        self.assertIn('%global luma_kernel_config ' + kernel['config'] + '\n', spec)
+        self.assertIn(kernel['dtb'].split('/')[-1], spec)
         self.assertIn('firmware_class.path=/etc/luma/device-firmware', self.boot['cmdline']['args'])
 
     def test_follows_the_generic_arm_image_with_its_kernel_override(self):

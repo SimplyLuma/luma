@@ -10,12 +10,13 @@ tier = "experimental"
 maintainers = ["@nmcmil"]
 
 [kernel]
-# Linux 7.3 with the Purwa patch set of the Surface Pro 12 source lock plus
-# the A14-11M device tree (birkskyum's draft, BSD-3-Clause; see INSTALL.md).
-source_lock = "config/kernel/acer-a14-11m-7.3.json"
+# SimplyLuma/linux purwa family: Linux 7.3 with the Snapdragon X Purwa patch
+# set plus the A14-11M device tree (birkskyum's draft, BSD-3-Clause; see
+# INSTALL.md). config is a path in the tag's tree.
+tag = "luma-kernel-7.3.0-1.luma.acera14.fc44.aarch64"
 release = "7.3.0-1.luma.acera14.fc44.aarch64"
 rpm_version_release = "7.3.0-1.luma.acera14.fc44"
-config = "config/kernel/acer-a14-11m.config"
+config = "luma/config/acer-a14-11m.config"
 dtb = "qcom/x1p42100-acer-aspire-14-ai.dtb"
 # vmlinuz, modules, /usr/lib/modules/<release>/devicetree (OSTree adds it to
 # every boot entry) and the A14-11M helpers (firmware copy, join).
@@ -45,9 +46,10 @@ preserve = ["windows", "recovery", "esp"]
 ostree_ref = "luma/1/aarch64/nightly"
 
 [device_repo]
-# kernel-acer-a14-11m from the install medium (scripts/devices/acer-a14-11m),
-# replacing Fedora's kernel as an rpm-ostree override (luma-a14-11m-join).
+# kernel-acer-a14-11m, signed with the Luma OS Release key, replacing
+# Fedora's kernel as an rpm-ostree override (luma-a14-11m-join). The install
+# medium carries a copy of the repository for the first move.
 id = "luma-acer-a14-11m"
-url = "file:///var/lib/luma/device-repo/acer-a14-11m/"
+url = "https://dl.simplyluma.com/os/devices/aarch64/acer-a14-11m/"
 remove = ["kernel", "kernel-core", "kernel-modules", "kernel-modules-core", "kernel-modules-extra"]
 install = ["kernel-acer-a14-11m"]

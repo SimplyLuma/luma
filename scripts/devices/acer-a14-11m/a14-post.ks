@@ -56,6 +56,7 @@ rm -rf "$V/lib/luma/device-repo/acer-a14-11m"
 cp -a "$A/device-repo" "$V/lib/luma/device-repo/acer-a14-11m"
 cp "$A/luma-acer-a14-11m.repo" "$D/etc/yum.repos.d/luma-acer-a14-11m.repo"
 chmod 0644 "$D/etc/yum.repos.d/luma-acer-a14-11m.repo"
+install -D -m 0644 "$A/RPM-GPG-KEY-luma-os-release" "$D/etc/pki/rpm-gpg/RPM-GPG-KEY-luma-os-release"
 # Labels from the deployment's own policy (/etc written by Anaconda and the
 # copies above would otherwise keep etc_t / iso9660_t).
 mount --bind "$V" "$D/var"

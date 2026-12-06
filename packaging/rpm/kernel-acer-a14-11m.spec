@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Device RPM around upstream Linux's supported kernel/module install targets.
-# The source bundle includes the pinned upstream inputs and all patch notices.
+# Device RPM around upstream Linux's supported kernel/module install targets,
+# built from a SimplyLuma/linux tag (devices/acer/a14-11m/device.toml).
 %global debug_package %{nil}
 %global _missing_build_ids_terminate_build 0
 %global __provides_exclude_from ^/usr/lib/modules/.*$
@@ -8,17 +8,19 @@
 # modules_install strips before signing/compressing; RPM must not strip again.
 %global __spec_install_post %{nil}
 %global kver 7.3.0-1.luma.acera14.fc44.aarch64
+# devices/acer/a14-11m/device.toml [kernel] tag and config.
+%global luma_kernel_tag luma-kernel-%{kver}
+%global luma_kernel_config luma/config/acer-a14-11m.config
 Name: kernel-acer-a14-11m
 Version: 7.3.0
 Release: 1.luma.acera14%{?dist}
 Summary: Linux for the Acer Aspire 14 AI (A14-11M, Snapdragon X)
 License: GPL-2.0-only AND BSD-3-Clause AND Apache-2.0
-URL: https://www.kernel.org
 ExclusiveArch: aarch64
+URL: https://gitlab.com/simplyluma/linux
 Source0: luma-acer-a14-11m-sources.tar.gz
-Source1: linux-7.3.tar.xz
-Source2: surface-overlay-c570db8.tar.gz
-Source3: fedora-base.config
+Source1: linux-%{luma_kernel_tag}.tar.gz
+Source2: kernel-source.json
 BuildRequires: bash bc binutils bison dwarves elfutils-libelf-devel flex gcc
 BuildRequires: make openssl-devel perl python3 rsync rpm-build kmod file
 Requires: kmod
@@ -39,40 +41,34 @@ Provides: kernel-modules-internal-uname-r = %{kver}
 Provides: kmod(squashfs.ko)
 
 %description
-Upstream Linux with the Snapdragon X (Purwa) patch set of the Surface Pro 12
-kernel plus the Acer Aspire 14 AI device tree, modules, configuration and
-source-input manifest, and the A14-11M helpers: the firmware copy from the
+Linux from the SimplyLuma/linux purwa family (Snapdragon X Purwa patch set
+and the Acer Aspire 14 AI device tree): kernel, modules, configuration and
+source manifest, and the A14-11M helpers: the firmware copy from the
 owner's Windows partition and the one-time move onto the generic ARM image.
 Selected only by the acer/a14-11m device profile.
 
 %prep
 %setup -q -n luma-acer-a14-11m-sources
-%if ! 0%{?_luma_prepared_source:1}
-python3 scripts/kernel/prepare-source.py --offline \
-    --lock config/kernel/acer-a14-11m-7.3.json \
-    --cache %{_sourcedir} --output prepared
-%endif
+%setup -q -T -D -a 1 -n luma-acer-a14-11m-sources
 
 %build
 export ARCH=arm64 CROSS_COMPILE="%{?_luma_cross_compile}"
 export KBUILD_BUILD_USER=luma KBUILD_BUILD_HOST=builder KBUILD_BUILD_VERSION=1
 export KBUILD_BUILD_TIMESTAMP='2026-12-06 00:00:00 UTC'
-source_dir="%{?_luma_prepared_source}%{!?_luma_prepared_source:$PWD/prepared/linux/linux-7.3}"
-output_dir="%{?_luma_prepared_output}%{!?_luma_prepared_output:$PWD/kernel-build}"
-# Optional prepared paths are a build cache, not alternate source inputs.
-# The package driver verifies their source/config receipt before setting them.
-%if 0%{?_luma_prepared_source:1}
-python3 scripts/kernel/build-cache.py verify --repository "$PWD" --build "$output_dir" --base-config %{SOURCE3}
-%else
-bash scripts/kernel/configure-acer-a14-11m.sh "$source_dir" "$output_dir" %{SOURCE3}
+source_dir=$PWD/linux output_dir=$PWD/kernel-build
+mkdir -p "$output_dir"
+cp "$source_dir/%{luma_kernel_config}" "$output_dir/.config"
+make -C "$source_dir" O="$output_dir" olddefconfig
+# The tag's configuration is complete: olddefconfig may only restate the
+# toolchain version lines.
+filter() { grep -Ev '^CONFIG_(CC_VERSION_TEXT|GCC_VERSION|CLANG_VERSION|AS_VERSION|LD_VERSION|LLD_VERSION|RUSTC_VERSION|RUSTC_LLVM_VERSION|PAHOLE_VERSION|CC_IS_|AS_IS_|LD_IS_)|^#' "$1"; }
+diff <(filter "$source_dir/%{luma_kernel_config}") <(filter "$output_dir/.config")
+[ "$(make -s -C "$source_dir" O="$output_dir" kernelrelease)" = %{kver} ]
 make -C "$source_dir" O="$output_dir" %{?_smp_mflags} Image modules qcom/x1p42100-acer-aspire-14-ai.dtb
-python3 scripts/kernel/build-cache.py record --repository "$PWD" --build "$output_dir" --base-config %{SOURCE3}
-%endif
 
 %install
 export ARCH=arm64 CROSS_COMPILE="%{?_luma_cross_compile}"
-source_dir="%{?_luma_prepared_source}%{!?_luma_prepared_source:$PWD/prepared/linux/linux-7.3}"
-output_dir="%{?_luma_prepared_output}%{!?_luma_prepared_output:$PWD/kernel-build}"
+source_dir=$PWD/linux output_dir=$PWD/kernel-build
 make -C "$source_dir" O="$output_dir" %{?_smp_mflags} \
     INSTALL_MOD_PATH=%{buildroot}/usr INSTALL_MOD_STRIP=1 DEPMOD=true modules_install
 install -m 0644 "$output_dir/arch/arm64/boot/Image" %{buildroot}/usr/lib/modules/%{kver}/vmlinuz
@@ -97,16 +93,7 @@ for u in luma-acer-a14-firmware.service luma-a14-11m-join.service luma-a14-11m-j
 done
 ln -s ../luma-acer-a14-firmware.service %{buildroot}/usr/lib/systemd/system/multi-user.target.wants/
 ln -s ../luma-a14-11m-join.timer %{buildroot}/usr/lib/systemd/system/timers.target.wants/
-install -D -m 0644 config/kernel/acer-a14-11m-7.3.json \
-    %{buildroot}/usr/share/luma/kernel/source-lock.json
-%attr(0755,root,root) /usr/libexec/luma/luma-acer-a14-firmware
-%attr(0755,root,root) /usr/libexec/luma/luma-a14-11m-join
-/usr/bin/luma-acer-a14-firmware
-/usr/lib/systemd/system/luma-acer-a14-firmware.service
-/usr/lib/systemd/system/luma-a14-11m-join.service
-/usr/lib/systemd/system/luma-a14-11m-join.timer
-/usr/lib/systemd/system/multi-user.target.wants/luma-acer-a14-firmware.service
-/usr/lib/systemd/system/timers.target.wants/luma-a14-11m-join.timer
+install -D -m 0644 %{SOURCE2} %{buildroot}/usr/share/luma/kernel/kernel-source.json
 
 # Carry upstream license texts in the binary as well as corresponding source.
 install -d -m 0755 %{buildroot}/usr/share/licenses/%{name}
@@ -140,4 +127,12 @@ PY
 %defattr(0644,root,root,0755)
 %license /usr/share/licenses/%{name}
 /usr/lib/modules/%{kver}
-/usr/share/luma/kernel/source-lock.json
+/usr/share/luma/kernel/kernel-source.json
+%attr(0755,root,root) /usr/libexec/luma/luma-acer-a14-firmware
+%attr(0755,root,root) /usr/libexec/luma/luma-a14-11m-join
+/usr/bin/luma-acer-a14-firmware
+/usr/lib/systemd/system/luma-acer-a14-firmware.service
+/usr/lib/systemd/system/luma-a14-11m-join.service
+/usr/lib/systemd/system/luma-a14-11m-join.timer
+/usr/lib/systemd/system/multi-user.target.wants/luma-acer-a14-firmware.service
+/usr/lib/systemd/system/timers.target.wants/luma-a14-11m-join.timer

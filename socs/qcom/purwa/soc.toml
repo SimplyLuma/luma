@@ -7,8 +7,8 @@ arch = "aarch64"
 part_numbers = ["X1P-42-100"]
 
 [kernel]
-repository = "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git"
-branch = "master"
+repository = "https://gitlab.com/simplyluma/linux"
+branch = "purwa"
 upstream = "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git"
 dts_directory = "arch/arm64/boot/dts/qcom"
 
