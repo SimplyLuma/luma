@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+schema = 1
+format = "uefi"
+
+[uefi]
+loader = "BOOTAA64.EFI"
+dtb = "qcom/glymur-asus-zenbook-a16-ux3607oa.dtb"
+# Development kernel, not Microsoft-trusted: Secure Boot stays off.
+secure_boot = "development-disabled"
+
+[cmdline]
+# cma and the EC fan profile follow the A16 7.3.6 kernel packages.
+args = ["enforcing=1", "cma=128M", "asus_glymur_ec.fan_profile=2", "firmware_class.path=/etc/luma/device-firmware"]
+generated = ["root", "ostree"]
+forbidden = ["selinux=0", "enforcing=0", "init=", "rd.break"]

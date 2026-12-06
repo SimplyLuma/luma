@@ -1,0 +1,43 @@
+{
+  "schema": "org.projectluma.kernel-source/v1",
+  "version": "7.3.6",
+  "release": "7.3.6-1.luma.zenbooka16.fc44.aarch64",
+  "architecture": "aarch64",
+  "device_tree": "qcom/glymur-asus-zenbook-a16-ux3607oa.dtb",
+  "sources": {
+    "linux": {
+      "name": "linux-7.3.6.tar.xz",
+      "url": "https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.3.6.tar.xz",
+      "sha256": "8183d475a76a0faffa92d6cd500af421f589dfd0300a0f1060bb875e11d45723",
+      "size": 162613036,
+      "git_commit": "1a0388846138eda9f6eb4258ff227a223afc2f52"
+    },
+    "a16": {
+      "name": "zenbook-a16-linux-5b87775.tar.gz",
+      "url": "https://api.github.com/repos/FixItFoundry/zenbook-a16-linux/tarball/5b877759dcc12b492f827899c1bb7751fc2ff643",
+      "sha256": "6760bbd9519f8fbb12293a571a5d26aff69cda87c91e7b1aa5fec73cb3535af5",
+      "size": 6592993,
+      "revision": "5b877759dcc12b492f827899c1bb7751fc2ff643",
+      "license": "GPL-2.0-only"
+    }
+  },
+  "patch_series": {
+    "source": "a16",
+    "directory": "patches/stable",
+    "series": "patches/stable/series",
+    "count": 170,
+    "apply": "git apply --index in series order on the linux-7.3.6 tree",
+    "result_tree": "0b17d8b9b3707524340fd1c01536a8db15c0e21d",
+    "origin": "FixItFoundry stable track (kernel/stable/build.json); authors and upstream status per patch in UPSTREAM-CREDITS.md and patches/stable/port-map.json"
+  },
+  "base_config": {
+    "source": "a16",
+    "member": "kernel/stable/config",
+    "origin": "configuration of the hardware-verified 7.3.6 package revision 15"
+  },
+  "required_config": {
+    "source": "a16",
+    "member": "kernel/stable/required.config"
+  },
+  "config_fragment": "config/kernel/zenbook-a16.config"
+}

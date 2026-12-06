@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Device RPM around upstream Linux's kernel/module install targets.
+%global debug_package %{nil}
+%global _missing_build_ids_terminate_build 0
+%global __provides_exclude_from ^/usr/lib/modules/.*$
+%global __requires_exclude_from ^/usr/lib/modules/.*$
+# modules_install strips before signing; RPM must not strip again.
+%global __spec_install_post %{nil}
+%global kver 7.3.6-1.luma.zenbooka16.fc44.aarch64
+%global dtb qcom/glymur-asus-zenbook-a16-ux3607oa.dtb
+Name: kernel-zenbook-a16
+Version: 7.3.6
+Release: 1.luma.zenbooka16%{?dist}
+Summary: Linux for the ASUS Zenbook A16 (UX3607OA, Snapdragon X2 Elite)
+License: GPL-2.0-only
+URL: https://www.kernel.org
+ExclusiveArch: aarch64
+Source0: luma-zenbook-a16-sources.tar.gz
+Source1: linux-7.3.6.tar.xz
+Source2: zenbook-a16-linux-5b87775.tar.gz
+BuildRequires: bash bc binutils bison dwarves elfutils-libelf-devel flex gcc git
+BuildRequires: make openssl-devel perl python3 rsync rpm-build kmod file
+Requires: kmod
+Provides: kernel = %{version}-%{release}
+Provides: kernel-core = %{version}-%{release}
+Provides: kernel-modules = %{version}-%{release}
+Provides: kernel-modules-core = %{version}-%{release}
+Provides: kernel-modules-extra = %{version}-%{release}
+Provides: kernel-uname-r = %{kver}
+Provides: kernel-core-uname-r = %{kver}
+Provides: kernel-modules-uname-r = %{kver}
+Provides: kernel-modules-core-uname-r = %{kver}
+Provides: kernel-modules-extra-uname-r = %{kver}
+Provides: kmod(squashfs.ko)
+
+%description
+Linux 7.3.6 with the FixItFoundry ASUS Zenbook A16 stable series (Qualcomm
+Glymur laptop backports and A16 board fixes), modules, the A16 device tree
+and the source lock. Selected only by the experimental UX3607OA device
+profile; not a Fedora kernel replacement elsewhere.
+
+%prep
+%setup -q -n luma-zenbook-a16-sources
+%if ! 0%{?_luma_prepared_source:1}
+bash scripts/kernel/prepare-zenbook-a16.sh %{SOURCE1} %{SOURCE2} prepared
+%endif
+
+%build
+export ARCH=arm64 CROSS_COMPILE="%{?_luma_cross_compile}"
+export KBUILD_BUILD_USER=luma KBUILD_BUILD_HOST=builder KBUILD_BUILD_VERSION=1
+export KBUILD_BUILD_TIMESTAMP='2026-12-05 00:00:00 UTC'
+source_dir="%{?_luma_prepared_source}%{!?_luma_prepared_source:$PWD/prepared/linux-7.3.6}"
+output_dir="%{?_luma_prepared_output}%{!?_luma_prepared_output:$PWD/kernel-build}"
+%if ! 0%{?_luma_prepared_output:1}
+bash scripts/kernel/configure-zenbook-a16.sh "$source_dir" "$output_dir" "$PWD/prepared/a16"
+make -C "$source_dir" O="$output_dir" %{?_smp_mflags} Image modules %{dtb}
+%endif
+test "$(make -s -C "$source_dir" O="$output_dir" kernelrelease)" = %{kver}
+
+%install
+export ARCH=arm64 CROSS_COMPILE="%{?_luma_cross_compile}"
+source_dir="%{?_luma_prepared_source}%{!?_luma_prepared_source:$PWD/prepared/linux-7.3.6}"
+output_dir="%{?_luma_prepared_output}%{!?_luma_prepared_output:$PWD/kernel-build}"
+make -C "$source_dir" O="$output_dir" %{?_smp_mflags} \
+    INSTALL_MOD_PATH=%{buildroot}/usr INSTALL_MOD_STRIP=1 DEPMOD=true modules_install
+install -m 0644 "$output_dir/arch/arm64/boot/Image" %{buildroot}/usr/lib/modules/%{kver}/vmlinuz
+install -m 0644 "$output_dir/.config" %{buildroot}/usr/lib/modules/%{kver}/config
+install -m 0644 "$output_dir/System.map" %{buildroot}/usr/lib/modules/%{kver}/System.map
+install -D -m 0644 "$output_dir/arch/arm64/boot/dts/%{dtb}" %{buildroot}/usr/lib/modules/%{kver}/dtb/%{dtb}
+# A single devicetree file makes libostree write a devicetree line into
+# every boot entry of a deployment.
+install -m 0644 "$output_dir/arch/arm64/boot/dts/%{dtb}" %{buildroot}/usr/lib/modules/%{kver}/devicetree
+rm -f %{buildroot}/usr/lib/modules/%{kver}/build %{buildroot}/usr/lib/modules/%{kver}/source
+install -D -m 0644 config/kernel/zenbook-a16-7.3.json %{buildroot}/usr/share/luma/kernel/source-lock.json
+install -d -m 0755 %{buildroot}/usr/share/licenses/%{name}
+install -m 0644 "$source_dir/COPYING" "$source_dir/LICENSES/preferred/GPL-2.0" \
+    "$source_dir/LICENSES/exceptions/Linux-syscall-note" %{buildroot}/usr/share/licenses/%{name}/
+
+%check
+grep -Fxq 'CONFIG_SQUASHFS=y' %{buildroot}/usr/lib/modules/%{kver}/config
+grep -Fxq 'CONFIG_SECURITY_SELINUX=y' %{buildroot}/usr/lib/modules/%{kver}/config
+grep -Fxq 'kernel/fs/squashfs/squashfs.ko' %{buildroot}/usr/lib/modules/%{kver}/modules.builtin
+file %{buildroot}/usr/lib/modules/%{kver}/vmlinuz | grep -E 'ARM64|Aarch64|aarch64'
+cmp %{buildroot}/usr/lib/modules/%{kver}/devicetree %{buildroot}/usr/lib/modules/%{kver}/dtb/%{dtb}
+dtc -I dtb -O dts %{buildroot}/usr/lib/modules/%{kver}/devicetree 2>/dev/null | grep -Fq '"asus,zenbook-a16-ux3607oa"'
+python3 - '%{buildroot}/usr/lib/modules/%{kver}' <<'PY'
+import pathlib,subprocess,sys
+root=pathlib.Path(sys.argv[1])
+modules=sorted(p for p in root.rglob('*') if p.is_file() and '.ko' in p.name)
+if not modules: raise SystemExit('No kernel modules packaged')
+for p in modules:
+    if not subprocess.check_output(['modinfo','-F','signer',str(p)],text=True).strip():
+        raise SystemExit('Unsigned installed module: '+str(p))
+print('Verified module signatures:',len(modules))
+PY
+
+%post
+/usr/sbin/depmod %{kver} || exit $?
+
+%files
+%defattr(0644,root,root,0755)
+%license /usr/share/licenses/%{name}
+/usr/lib/modules/%{kver}
+/usr/share/luma/kernel/source-lock.json

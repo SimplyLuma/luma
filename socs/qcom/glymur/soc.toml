@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+schema = 1
+vendor = "qcom"
+family = "glymur"
+name = "Qualcomm Snapdragon X2 Elite (Glymur)"
+arch = "aarch64"
+part_numbers = ["X2E-94-100", "X2E-88-100", "X2E-84-100", "X2E-80-100", "X2E-78-100"]
+
+[kernel]
+repository = "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git"
+branch = "master"
+upstream = "https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git"
+dts_directory = "arch/arm64/boot/dts/qcom"
+
+[boot]
+format = "uefi"
+page_size = 4096
+dtb_in_boot_image = false
+
+[firmware]
+directory = "qcom/glymur"

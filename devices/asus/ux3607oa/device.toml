@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0
+schema = 1
+vendor = "asus"
+codename = "ux3607oa"
+name = "ASUS Zenbook A16 (UX3607OA, Snapdragon X2 Elite)"
+form_factor = "laptop"
+year = 2026
+soc = "qcom/glymur"
+tier = "experimental"
+maintainers = ["@nmcmil"]
+
+[kernel]
+# Linux 7.3.6 plus the FixItFoundry A16 stable series (170 patches, Qualcomm
+# glymur-laptops/LKML backports and A16 board fixes), hardware-verified there.
+source_lock = "config/kernel/zenbook-a16-7.3.json"
+release = "7.3.6-1.luma.zenbooka16.fc44.aarch64"
+rpm_version_release = "7.3.6-1.luma.zenbooka16.fc44"
+config = "config/kernel/zenbook-a16.config"
+dtb = "qcom/glymur-asus-zenbook-a16-ux3607oa.dtb"
+# vmlinuz, modules and /usr/lib/modules/<release>/devicetree (OSTree adds it
+# to every boot entry).
+package = "kernel-zenbook-a16"
+build = "scripts/devices/build-ux3607oa-kernel-package.sh"
+
+[boot]
+config = "boot.toml"
+
+[firmware]
+# Board-signed DSP, video and Wi-Fi board files from ASUS's UX3607OA driver
+# package (SOCPackage 1.312.4500.0, sha256 e8f2389a...). Personal input, never
+# published: /etc/luma/device-firmware, in the initramfs via rpm-ostree
+# initramfs-etc, found through firmware_class.path.
+manifest = "firmware.manifest"
+files = 6
+store = "/etc/luma/device-firmware"
+
+[install]
+guide = "INSTALL.md"
+method = "uefi"
+preserve = ["windows", "recovery", "esp"]
+
+[updates]
+ostree_ref = "luma/1/aarch64/nightly"
+
+[device_repo]
+id = "luma-asus-ux3607oa"
+url = "file:///var/lib/luma/device-repo/asus-ux3607oa/"
+remove = ["kernel", "kernel-core", "kernel-modules", "kernel-modules-core", "kernel-modules-extra"]
+install = ["kernel-zenbook-a16"]
