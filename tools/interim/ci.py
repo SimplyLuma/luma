@@ -389,6 +389,8 @@ RECIPE_CALLS = {
                                 'output': 'build/tests/luma-mod-recovery-drill'},
 }
 PACKAGE_CHECK_WORK = 'build/package-check-work'
+# Beside the job's checkout: the pinned builds its BuildRequires step offers dnf (stage_requires).
+BUILDREQUIRES = 'buildrequires'
 # Builder plumbing every recipe runs: a change to it selects the workflow packages (package_jobs), not every package.
 BUILD_HELPERS = {'scripts/packages/run-in-rpm-builder.sh', 'scripts/packages/spec-release.sh',
                  'scripts/packages/patch-series.sh', 'scripts/packages/fetch-source-rpm.sh'}
@@ -437,6 +439,47 @@ def code_lines(text):
                      if not line.lstrip().startswith('#') and not re.search(r'\b(?:printf|echo)\b', line))
 
 
+def spec_buildrequires(spec):
+    """{name: requirement} for each BuildRequires a spec states literally (no macros, rich deps or paths)."""
+    found = {}
+    for value in re.findall(r'^BuildRequires:[ \t]*(.+)$', spec.split('\n%changelog', 1)[0], re.M):
+        tokens = [] if '(' in value or '%' in value else value.replace(',', ' ').split()
+        while tokens:
+            name = tokens.pop(0)
+            requirement = name
+            if tokens[:1] and tokens[0] in ('=', '<', '>', '<=', '>=') and len(tokens) > 1:
+                requirement = f'{name} {tokens.pop(0)} {tokens.pop(0)}'
+            if re.fullmatch(r'[A-Za-z0-9][\w.+-]*', name):
+                found[name] = requirement
+    return found
+
+
+def buildrequires_step(requirements):
+    """The job step that installs, from the staged pinned builds, the requirements Fedora's repositories cannot satisfy."""
+    return '\n'.join([
+        f'repo="$PWD/../{BUILDREQUIRES}"; need=()',
+        f'for requirement in {" ".join(shlex.quote(r) for r in requirements)}; do',
+        '  if [ -n "$(dnf5 -q repoquery --available --whatprovides "$requirement" 2>/dev/null)" ]; then',
+        '    echo "from Fedora: $requirement"; else need+=("$requirement"); fi',
+        'done',
+        '[ ${#need[@]} = 0 ] && exit 0',
+        'dnf5 -y -q install createrepo_c >/dev/null',
+        'createrepo_c -q "$repo"',
+        'dnf5 -y --setopt=install_weak_deps=False --repofrompath="luma-pins,$repo" --setopt=luma-pins.gpgcheck=0 '
+        'install "${need[@]}"'])
+
+
+def pinned_nevras(read, pr):
+    """Every binary NEVRA the pin files name; read(path) returns a pin file's text."""
+    pins = []
+    for path in pr.PIN_FILES:
+        for token in re.split(r'[\s=]+', read(path) or ''):
+            match = pr.NEVRA.match(token)
+            if match and match.group('arch') != 'src' and token not in pins:
+                pins.append(token)
+    return pins
+
+
 def package_check_jobs(src, base, head, changed, covered):
     """package-check/<package>/<arch>: every package the change base..head touches that the jobs
     in `covered` (package_jobs) do not build. The package's recipe runs in the pinned Fedora
@@ -456,12 +499,7 @@ def package_check_jobs(src, base, head, changed, covered):
     scripts = {p: tree.read(p) or '' for p in every if RECIPE.search(p)}
     dirs = {p.split('/', 2)[1] for p in every if p.startswith('src/') and p.count('/') >= 2}
     owned = {p for package in found.values() for p in package.paths if p.endswith('/')}
-    pins = []
-    for path in pr.PIN_FILES:
-        for token in re.split(r'[\s=]+', tree.read(path) or ''):
-            match = pr.NEVRA.match(token)
-            if match and match.group('arch') != 'src' and token not in pins:
-                pins.append(token)
+    pins = pinned_nevras(tree.read, pr)
     pin_names = {pr.NEVRA.match(n).group('name') for n in pins}
 
     # What package_jobs already builds: the recipes its jobs run, the UI components, the toolkit.
@@ -614,6 +652,19 @@ def package_check_jobs(src, base, head, changed, covered):
                 missing.append(f'{d} ({"/".join(sorted(rpms))})')
                 continue
             deps.append({'dir': d, 'nevras': nevras, 'dests': sorted(entry['dests'])})
+        # BuildRequires of a Luma spec on a package this repository builds, which its recipe does not
+        # stage (recipes install Fedora packages in the builder): the pinned build of each, and the
+        # pinned builds it requires (stage_requires), are offered to the builder as a local repository.
+        # The job installs only those Fedora's repositories cannot provide, so a Luma rebuild of a
+        # Fedora package does not replace the one the recipe builds against today.
+        if not package.series:
+            first_party = {rpm: owner for owner, other in found.items() if not other.series for rpm in other.binaries}
+            staged = {pr.NEVRA.match(n).group('name') for dep in deps for n in dep['nevras']}
+            for rpm, requirement in sorted(spec_buildrequires(spec).items()):
+                nevras = [n for n in pins if pr.NEVRA.match(n).group('name') == rpm and
+                          pr.NEVRA.match(n).group('arch') in (arch, 'noarch')]
+                if rpm in first_party and nevras and rpm not in staged | package.binaries:
+                    deps.append({'dir': first_party[rpm], 'nevras': nevras, 'dests': [], 'install': requirement})
         arguments, output = [], None
         if call:
             output = call['output'].format(work=PACKAGE_CHECK_WORK)
@@ -658,7 +709,10 @@ def package_check_jobs(src, base, head, changed, covered):
             jobs.append(dict(job, kind='build', recipe=recipe, command=command, packages=[name], image=images[arch], deps=deps,
                              env={'LUMA_TARGET_ARCHITECTURE': arch, 'LUMA_RPM_BUILDER_DIRECT': '1',
                                   'LUMA_RPM_BUILDER_ARCHITECTURE': arch, 'RPM_BUILD_NCPUS': NCPUS},
-                             steps=[{'name': f'Build {name} with its %check ({recipe})', 'run': '\n'.join([
+                             steps=[*([{'name': 'Install Luma BuildRequires Fedora does not provide (pinned builds)',
+                                         'run': buildrequires_step([dep['install'] for dep in deps if dep.get('install')])}]
+                                       if any(dep.get('install') for dep in deps) else []),
+                                    {'name': f'Build {name} with its %check ({recipe})', 'run': '\n'.join([
                                  f'test "$(rpm --eval \'%{{_arch}}\')" = "$LUMA_TARGET_ARCHITECTURE"',
                                  'mkdir -p build && git -c safe.directory="$PWD" rev-parse HEAD > build/SOURCE-REVISION',
                                  'export SOURCE_DATE_EPOCH=$(git -c safe.directory="$PWD" log -1 --format=%ct HEAD)',
@@ -715,6 +769,8 @@ def stage_deps(job, commit, origin, src):
     for dep in job.get('deps', []):
         for nevra in dep['nevras']:
             found = locate(nevra, commit, origin)
+            if not found and dep.get('install'):
+                continue  # offered only: the builder's Fedora repositories may satisfy it (buildrequires_step)
             if not found:
                 return (f'dependency {nevra} ({dep["dir"]}) is pinned, but no build of it is in this run, the pool '
                         f'({":".join(map(str, POOL))}) or the interim CI artifacts of the commit that pinned it')
@@ -723,9 +779,46 @@ def stage_deps(job, commit, origin, src):
             if header != re.sub(r'-\d+:', '-', nevra, count=1):
                 return f'dependency {found} carries {header or "no RPM header"}, not {nevra}'
             arch = nevra.rsplit('.', 1)[1]
-            for dest in [f'build/packages/{dep["dir"]}/RPMS/{arch}', *dep['dests']]:
+            for dest in [] if dep.get('install') else [f'build/packages/{dep["dir"]}/RPMS/{arch}', *dep['dests']]:
                 (src / dest).mkdir(parents=True, exist_ok=True)
                 shutil.copy2(found, src / dest / found.name)
+            if dep.get('install'):
+                (src.parent / BUILDREQUIRES).mkdir(exist_ok=True)
+                shutil.copy2(found, src.parent / BUILDREQUIRES / found.name)
+    return stage_requires(job, commit, origin, src)
+
+
+def stage_requires(job, commit, origin, src):
+    """Offer beside the staged BuildRequires the pinned build of every package they require by name, and
+    so on (Fedora's repositories provide the rest); the reason when a pinned build is not what it claims."""
+    staged = src.parent / BUILDREQUIRES
+    if not staged.is_dir():
+        return None
+    pr = module(src / 'scripts/os/lib/package_releases.py', 'package_releases_requires')
+    pins = {}
+    for nevra in pinned_nevras(lambda path: (src / path).read_text() if (src / path).is_file() else None, pr):
+        match = pr.NEVRA.match(nevra)
+        if match.group('arch') in (job['arch'], 'noarch'):
+            pins.setdefault(match.group('name'), nevra)
+    query = lambda path, tag: subprocess.run(['rpm', '-qp', '--nosignature', '--qf', tag, str(path)],
+                                             capture_output=True, text=True).stdout
+    have = {query(rpm, '%{NAME}') for rpm in staged.glob('*.rpm')}
+    todo = sorted(staged.glob('*.rpm'))
+    while todo:
+        wants = subprocess.run(['rpm', '-qp', '--nosignature', '--requires', str(todo.pop())],
+                               capture_output=True, text=True).stdout.split('\n')
+        for name in sorted({line.split()[0] for line in wants if line.strip()} - have):
+            if name not in pins:
+                continue
+            nevra = pins[name]
+            found = locate(nevra, commit, origin)
+            have.add(name)
+            if not found:  # not offered: dnf takes it from Fedora, or names what is missing
+                continue
+            if query(found, '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}') != re.sub(r'-\d+:', '-', nevra, count=1):
+                return f'dependency {found} is not {nevra}'
+            shutil.copy2(found, staged / found.name)
+            todo.append(staged / found.name)
     return None
 
 
@@ -990,6 +1083,16 @@ def save(out, record, keep=()):
         tmp.replace(path)
 
 
+def prune_images():
+    """Drop dangling images (untagged, unused by any container) older than an hour, as ci-arm.sh does
+    in the ARM VM after each run. The hour spares layers a concurrent build on this host just made."""
+    try:  # podman waits on its storage lock while other builds hold it: never hold up the run's exit for long
+        subprocess.run(['nice', '-n', '10', 'ionice', '-c3', 'podman', 'image', 'prune', '-f', '--filter', 'until=1h'],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300)
+    except subprocess.TimeoutExpired:
+        pass
+
+
 def ensure_check_image():
     if subprocess.run(['podman', 'image', 'exists', CHECK_IMAGE]).returncode != 0:
         subprocess.run(['nice', '-n', '10', 'ionice', '-c3', 'podman', 'build', '-q', '-t', CHECK_IMAGE, '-f',
@@ -1106,6 +1209,8 @@ def cmd_run(args):
         return finish(out, record)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
+        if not args.plan:
+            prune_images()
 
 
 def finish(out, record, keep=()):
@@ -1160,6 +1265,7 @@ def cmd_toolkit(args):
         return finish(out, record)
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
+        prune_images()
 
 
 def cmd_cohort_pin(args):
