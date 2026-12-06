@@ -4,7 +4,7 @@
 
 Name:           luma-mods
 Version:        0.1.0
-Release:        1.luma.25%{?dist}
+Release:        1.luma.26%{?dist}
 Summary:        Project Luma Mod inspection and lifecycle foundation
 License:        Apache-2.0
 URL:            https://github.com/SimplyLuma/luma
@@ -150,7 +150,7 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_datadir}/polkit-1/actions/org.projectluma.mods.policy
 
 %changelog
-* Sat Dec 05 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Sat Dec 05 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.26
 - luma-mod-data: check out each enabled built-in Mod's data ref (from the
   local repository, rebuilt from an older OS deployment, or pulled from the
   OS remote) and switch to it only after every file matches the manifest.
