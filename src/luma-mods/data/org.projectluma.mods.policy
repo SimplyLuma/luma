@@ -19,4 +19,9 @@
     <message>Authentication is required to restore the previous system composition</message>
     <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin</allow_active></defaults>
   </action>
+  <action id="org.projectluma.mods.change-builtin">
+    <description>Uninstall or reinstall a Mod that comes with Luma</description>
+    <message>Authentication is required to change a Mod that comes with Luma</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
+  </action>
 </policyconfig>

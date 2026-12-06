@@ -1,0 +1,8 @@
+"/" x security.selinux=system_u:object_r:usr_t:s0
+"/usr" x security.selinux=system_u:object_r:usr_t:s0
+"/usr/lib" x security.selinux=system_u:object_r:lib_t:s0
+"/usr/lib/extension-release.d" x security.selinux=system_u:object_r:lib_t:s0
+"/usr/lib/extension-release.d/extension-release.luma-mod-drill" x security.selinux=system_u:object_r:lib_t:s0
+"/usr/share" x security.selinux=system_u:object_r:usr_t:s0
+"/usr/share/luma-mod-drill" x security.selinux=system_u:object_r:usr_t:s0
+"/usr/share/luma-mod-drill/marker" x security.selinux=system_u:object_r:usr_t:s0

@@ -21,6 +21,7 @@ finish-args:
   - --talk-name=org.projectluma.AppData1
   - --talk-name=org.gnome.SessionManager
   - --system-talk-name=org.projectluma.Update1
+  - --system-talk-name=org.projectluma.ModTransactions1
   - --system-talk-name=org.freedesktop.UPower
   - --system-talk-name=org.freedesktop.UPower.PowerProfiles
 modules:

@@ -1,0 +1,4 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: Apache-2.0
+from luma_mods.builtin_engine import main
+raise SystemExit(main())

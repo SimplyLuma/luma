@@ -62,19 +62,53 @@ def _process_identity(pid, uid):
     return int(fields[1]), fields[19]
 
 
-def _trusted_dbus_proxy(pid):
-    """Accept the maintained host proxy executable, never a caller's program."""
-    executable = Path(f'/proc/{pid}/exe').stat()
-    for name in ('/usr/bin/xdg-dbus-proxy', '/usr/libexec/flatpak-dbus-proxy'):
+TRUSTED_PROXIES = ('/usr/bin/xdg-dbus-proxy', '/usr/libexec/flatpak-dbus-proxy')
+_PROXY_LIMIT = 64 << 20
+
+
+def _root_program(info, owner=0):
+    return (stat.S_ISREG(info.st_mode) and info.st_uid == owner
+            and not info.st_mode & 0o022)
+
+
+def _same_program(running, executable, name, trusted):
+    """Both opened files are still the ones checked, with the same bytes."""
+    with running.open('rb') as first:
+        descriptor = os.open(name, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW)
+        with os.fdopen(descriptor, 'rb') as second:
+            for stream, expected in ((first, executable), (second, trusted)):
+                actual = os.fstat(stream.fileno())
+                if (actual.st_dev, actual.st_ino, actual.st_size) != \
+                        (expected.st_dev, expected.st_ino, expected.st_size):
+                    return False
+            while True:
+                left, right = first.read(1 << 20), second.read(1 << 20)
+                if left != right:
+                    return False
+                if not left:
+                    return True
+
+
+def _trusted_dbus_proxy(pid, proxies=TRUSTED_PROXIES, owner=0):
+    """Accept the maintained host proxy executable, never a caller's program.
+    A proxy started before a system extension merge or unmerge runs through
+    the earlier /usr overlay, so its file has another st_dev: it is accepted
+    when it is the same root-owned program, byte for byte."""
+    running = Path(f'/proc/{pid}/exe')
+    executable = running.stat()
+    for name in proxies:
         path = Path(name)
         try:
             trusted = path.lstat()
         except FileNotFoundError:
             continue
-        if (stat.S_ISREG(trusted.st_mode) and trusted.st_uid == 0
-                and not trusted.st_mode & 0o022
-                and (trusted.st_dev, trusted.st_ino) ==
-                    (executable.st_dev, executable.st_ino)):
+        if not _root_program(trusted, owner):
+            continue
+        if (trusted.st_dev, trusted.st_ino) == (executable.st_dev, executable.st_ino):
+            return
+        if (_root_program(executable, owner) and executable.st_size == trusted.st_size
+                and trusted.st_size <= _PROXY_LIMIT
+                and _same_program(running, executable, name, trusted)):
             return
     raise MigrationError('The application connection has no maintained Flatpak proxy.')
 

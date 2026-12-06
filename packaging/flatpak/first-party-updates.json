@@ -831,7 +831,8 @@
         "LumaInstaller",
         "LumaAppData",
         "LumaDepotHost",
-        "LumaUpdate"
+        "LumaUpdate",
+        "org.projectluma.ModTransactions1"
       ],
       "host_interface_version": 1,
       "recipe": "packaging/flatpak/apps/org.projectluma.Depot/org.projectluma.Depot.yml",

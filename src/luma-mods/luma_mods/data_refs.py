@@ -388,9 +388,31 @@ def drop_data(name, delete_data=False):
     var_root = stateroot_var()
     with open(SYSROOT / 'ostree/lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        remote, os_ref, _ = booted_origin()
         for data in manifest['data']:
             ostree(repo, 'refs', '--delete', LOCAL_REF.format(name=name, data=data['name']), check=False)
-            shutil.rmtree(var_root / data['checkout'].removeprefix('/var/'), ignore_errors=True)
+            # A pull (or the installer's copy) leaves a remote-tracking ref that
+            # would keep the objects too.
+            if remote and os_ref:
+                try:
+                    ostree(repo, 'refs', '--delete', f'{remote}:{published_ref(data["ref"], os_ref)}', check=False)
+                except DataError:
+                    pass
+            checkout = var_root / data['checkout'].removeprefix('/var/')
+            shutil.rmtree(checkout, ignore_errors=True)
+            # Its parent (/var/lib/luma/mods/<name>) only ever holds checkouts.
+            stop, parent = var_root / 'lib/luma/mods', checkout.parent
+            while parent != stop and stop in parent.parents:
+                try:
+                    parent.rmdir()
+                except OSError:
+                    break
+                parent = parent.parent
+        for path in manifest.get('runtime_files', {}):
+            if path.startswith('/var/lib/'):
+                target = var_root / path.removeprefix('/var/')
+                if target.is_file() and not target.is_symlink():
+                    target.unlink()
         if delete_data:
             for directory in manifest.get('state_directories', []):
                 if directory.startswith('/var/'):

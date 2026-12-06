@@ -16,6 +16,7 @@ Source1:        LICENSE.md
 BuildRequires:  python3-devel
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  python3-gobject-base
+BuildRequires:  squashfs-tools
 Requires:       python3
 Requires:       python3-gobject
 Requires:       gtk4
@@ -51,6 +52,25 @@ install -D -m 0755 bin/luma-mod-review %{buildroot}%{_bindir}/luma-mod-review
 install -D -m 0755 bin/luma-mod-recover %{buildroot}%{_bindir}/luma-mod-recover
 install -D -m 0755 bin/luma-mod-data %{buildroot}%{_bindir}/luma-mod-data
 install -D -m 0755 bin/luma-mod-sysext-units %{buildroot}%{_libexecdir}/luma-mod-sysext-units
+install -D -m 0755 bin/luma-mod-builtin %{buildroot}%{_libexecdir}/luma-mod-builtin
+for unit in luma-mod-builtin.service luma-mod-builtin-recover.service luma-mod-builtin-recover-early.service; do
+  install -D -m 0644 data/$unit %{buildroot}%{_unitdir}/$unit
+done
+install -d %{buildroot}%{_unitdir}/sysinit.target.wants
+ln -s ../luma-mod-builtin-recover-early.service \
+  %{buildroot}%{_unitdir}/sysinit.target.wants/luma-mod-builtin-recover-early.service
+install -d %{buildroot}%{_unitdir}/graphical.target.wants
+ln -s ../luma-mod-builtin-recover.service \
+  %{buildroot}%{_unitdir}/graphical.target.wants/luma-mod-builtin-recover.service
+# The rollback drill's extension: never enabled outside the drill.
+install -d %{buildroot}%{_prefix}/lib/luma/mods/drill
+# An image, like every built-in layer: a directory below /usr cannot merge.
+# Fixed times match the manifest's sha256; mksquashfs refuses them beside
+# rpmbuild's SOURCE_DATE_EPOCH.
+env -u SOURCE_DATE_EPOCH mksquashfs data/drill/luma-mod-drill %{buildroot}%{_prefix}/lib/luma/mods/drill/luma-mod-drill.raw \
+  -noappend -quiet -no-progress -reproducible -mkfs-time 0 -all-time 0 -all-root \
+  -xattrs-exclude '.*' -pf data/drill/luma-mod-drill.pseudo
+install -m 0644 data/drill/luma-mod-drill.json %{buildroot}%{_prefix}/lib/luma/mods/drill/luma-mod-drill.json
 install -D -m 0755 bin/luma-mod-system-health %{buildroot}%{_bindir}/luma-mod-system-health
 install -D -m 0755 bin/luma-mod-transaction-service \
   %{buildroot}%{_libexecdir}/luma-mod-transaction-service
@@ -108,6 +128,8 @@ PYTHONPYCACHEPREFIX=%{_builddir}/pycache \
   %{python3} -m py_compile luma_mods/*.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_boundary.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods.py
+PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_builtin.py
+PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_drop_data.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 
 %files
@@ -123,6 +145,13 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_bindir}/luma-mod-recover
 %{_bindir}/luma-mod-data
 %{_libexecdir}/luma-mod-sysext-units
+%{_libexecdir}/luma-mod-builtin
+%{_unitdir}/luma-mod-builtin.service
+%{_unitdir}/luma-mod-builtin-recover.service
+%{_unitdir}/luma-mod-builtin-recover-early.service
+%{_unitdir}/sysinit.target.wants/luma-mod-builtin-recover-early.service
+%{_unitdir}/graphical.target.wants/luma-mod-builtin-recover.service
+%{_prefix}/lib/luma/mods/drill/
 %{_bindir}/luma-mod-system-health
 %{_libexecdir}/luma-mod-transaction-service
 %{python3_sitelib}/luma_mods/
@@ -150,6 +179,26 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_datadir}/polkit-1/actions/org.projectluma.mods.policy
 
 %changelog
+* Sun Dec 06 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Built-in Mods: ModTransactions1 ListBuiltin, GetBuiltinTransaction,
+  RemoveBuiltin and ReinstallBuiltin (polkit change-builtin); the work runs
+  in luma-mod-builtin.service: journaled, health-checked after every merge
+  and unmerge, whole-state rollback before the commit point, data freed after.
+- Gate: a forced-failure rollback drill on a drill extension must pass on the
+  booted deployment before any built-in Mod change.
+- Interrupted changes are rolled back (before systemd-sysext merges at boot)
+  or finished forward.
+- ModTransactions1 admits the signed Depot Flatpak (its deployment checked
+  like Mods') and a host Depot, for built-in Mods only.
+- Built-in changes start only the units the layer enables (never a target,
+  which stopped gdm), reach user managers with the runner's stderr (a
+  captured stderr made every user-scope call fail), unmerge before merging,
+  and fail the removal check while a user manager still has a unit loaded.
+- Removal drops the run-time state the Mod declares (state directories with
+  its data, run-time files such as the Android network's DHCP leases always),
+  the emptied data checkout parent, and per-user data in root's home too.
+- The drill image is built without rpmbuild's SOURCE_DATE_EPOCH.
+
 * Sat Dec 05 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.26
 - luma-mod-data: check out each enabled built-in Mod's data ref (from the
   local repository, rebuilt from an older OS deployment, or pulled from the

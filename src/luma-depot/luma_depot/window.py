@@ -220,6 +220,10 @@ class DepotWindow(UpdatesPage, AppWindow):
         self.system_release_notes_error = ""
         self._fixture_overlay_shown = False
         self._uninstall_buttons: dict[str, Gtk.Button] = {}
+        #: The Mods page (mods_view.ModsController) and the bar it uses, made on the first visit.
+        self.mods_view = None
+        self.mods_center = None
+        self._mods_phone = False
         self.view, self.view_argument = self._fixture_destination(self.fixture_state)
         self.history: list[tuple[str, str, str, float]] = []
         self.search_results = ()
@@ -286,7 +290,10 @@ class DepotWindow(UpdatesPage, AppWindow):
             phone.add_setter(self.content, f"margin-{side}", 16)
         phone.add_setter(self.content_clamp, "maximum-size", 366)
         phone.add_setter(self.content_clamp, "tightening-threshold", 366)
+        phone.connect("apply", lambda *_a: self._set_mods_phone(True))
+        phone.connect("unapply", lambda *_a: self._set_mods_phone(False))
         self.add_breakpoint(phone)
+        self.phone_breakpoint = phone
 
         self._inventory_refresh = 0
         self._app_monitor = Gio.AppInfoMonitor.get() if not (self.preview or background_runner) else None
@@ -427,6 +434,8 @@ class DepotWindow(UpdatesPage, AppWindow):
         if self._app_monitor_handler:
             self._app_monitor.disconnect(self._app_monitor_handler)
             self._app_monitor_handler = 0
+        if self.mods_view is not None:
+            self.mods_view.close()
         return False
 
     # ── Commands ─────────────────────────────────────────────────────────
@@ -515,7 +524,8 @@ class DepotWindow(UpdatesPage, AppWindow):
                          ("category:Media", "Media", "applications-multimedia-symbolic"),
                          ("category:Tools", "Tools", "applications-utilities-symbolic"),
                          ("mine", "My apps", "drive-harddisk-symbolic"),
-                         ("updates", "Updates", "folder-download-symbolic")))
+                         ("updates", "Updates", "folder-download-symbolic"),
+                         ("mods", "Mods", "lumaui-component-symbolic")))
 
     def _build_sidebar(self):
         sidebar = NavigationSidebar(variant="destinations")
@@ -533,7 +543,7 @@ class DepotWindow(UpdatesPage, AppWindow):
         return sidebar
 
     def _nav_row(self, key, title, icon_name, *, count=False, badge=False):
-        semantic = {"home": "star", "mine": "layout-grid", "updates": "download",
+        semantic = {"home": "star", "mine": "layout-grid", "updates": "download", "mods": "component",
                     "category:Create": "palette", "category:Work": "briefcase",
                     "category:Media": "clapperboard", "category:Play": "gamepad-2",
                     "category:Tools": "wrench"}.get(key, "layout-grid")
@@ -583,7 +593,8 @@ class DepotWindow(UpdatesPage, AppWindow):
         self.status = StatusBar()
         self.status_left = self.status.append_text("")
         self.status_right = self.status.append_text("", end=True)
-        return ToastHost(island)
+        self.host = ToastHost(island)
+        return self.host
 
     # ── Loading ──────────────────────────────────────────────────────────
 
@@ -687,6 +698,7 @@ class DepotWindow(UpdatesPage, AppWindow):
         self.sidebar.append_row(self._nav_row("home", "Discover", "starred-symbolic"))
         self.sidebar.append_row(self._nav_row("mine", "Your apps", "view-grid-symbolic"))
         self.sidebar.append_row(self._nav_row("updates", "Updates", "folder-download-symbolic", badge=True))
+        self.sidebar.append_row(self._nav_row("mods", "Mods", "lumaui-component-symbolic"))
         self.sidebar.append_section("Categories")
         from .appstream_catalogue import CATEGORIES
         for category in (self.catalogue.categories if self.catalogue else CATEGORIES):
@@ -699,6 +711,8 @@ class DepotWindow(UpdatesPage, AppWindow):
             return "mine", ""
         if state in {"updates", "whats-new", "update-done"}:
             return "updates", ""
+        if state == "mods" or state.startswith("mods:"):
+            return "mods", ""
         if state.startswith("category:"):
             return state.replace("category:media", "category:Media"), ""
         if state.startswith("app:"):
@@ -793,7 +807,13 @@ class DepotWindow(UpdatesPage, AppWindow):
                                                    "missing"} or self.view.startswith("collection"))
         self._refresh_sidebar_counts()
         self._refresh_status()
+        self._sync_mods_bar()
 
+        if self.view == "mods":
+            # Mods come from their own service, not the catalogue: they draw while it loads or fails.
+            from . import lumaui_views
+            lumaui_views.render_mods(self)
+            return
         if self.catalogue_error and self.view in {"home", "search"} or \
            (self.catalogue_error and self.view.startswith("category")):
             self._render_failure()
@@ -860,6 +880,56 @@ class DepotWindow(UpdatesPage, AppWindow):
                 f"\u201c{self.view_argument}\u201d is not in the catalogue on this computer. "
                 "It may not be published yet, or it may have been withdrawn.",
                 "system-search-symbolic", primary=("Browse apps", lambda: self.go("home"))))
+
+    # ── Mods ─────────────────────────────────────────────────────────────
+
+    def mods(self):
+        """The Mods page's controller: the service, or the fixture's stand-in in a fixture or preview."""
+        if self.mods_view is None:
+            from .mods_client import fixture_scene
+            from .mods_view import ModsController, make_client
+            scene = fixture_scene(self.fixture_state) if self.fixture else None
+            if scene is None and self.preview:
+                scene = "installed"
+            self.mods_view = ModsController(
+                make_client(scene), center=self._mods_center,
+                toast=lambda message, kind: Toast.show(self.host, message, kind=kind),
+                changed=self._mods_changed, open_sheet=scene == "remove-sheet")
+        return self.mods_view
+
+    def _mods_center(self):
+        if self.mods_center is None:
+            from luma_appkit import ActionCenter
+            self.mods_center = ActionCenter().attach(self.host)
+        return self.mods_center
+
+    def _mods_changed(self) -> None:
+        if self.view != "mods":
+            return
+        if self.mods_center is not None and self.mods_center.grown is not None:
+            return  # the remove sheet is open; it redraws when it folds
+        self.render()
+
+    def _set_mods_phone(self, phone: bool) -> None:
+        self._mods_phone = phone
+        self._sync_mods_bar()
+
+    def _sync_mods_bar(self) -> None:
+        """The bar shows on the Mods page only, with the selected Mod's action."""
+        if getattr(self, "host", None) is None:
+            return
+        if self.view != "mods":
+            if self.mods_center is not None:
+                self.mods_center.hide_bar()
+            return
+        center = self._mods_center()
+        if center.grown is not None:
+            return
+        items = self.mods().bar_items()
+        if items:
+            center.show_bar(items, fill="edge" if self._mods_phone else False)
+        else:
+            center.hide_bar()
 
     def _render_loading(self) -> None:
         self.content.set_valign(Gtk.Align.FILL)
@@ -3934,7 +4004,7 @@ class DepotApplication(Adw.Application):
             window.go("app", view.split(":", 1)[1], remember=False)
         elif view.startswith("collection:"):
             window.go("collection", view.split(":", 1)[1], remember=False)
-        elif view in {"home", "mine", "updates", "settings"}:
+        elif view in {"home", "mine", "updates", "settings", "mods"}:
             window.go(view, remember=False)
 
     def do_command_line(self, command_line: Gio.ApplicationCommandLine) -> int:

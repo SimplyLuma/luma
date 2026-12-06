@@ -328,9 +328,22 @@ def build(spec, architecture, profile_name):
             units.append(path)
         if path.startswith('/usr/share/dbus-1/') and path.endswith('.service'):
             dbus_names.append(Path(path).stem)
+    state_dirs = spec.get('state_directories', [])
+    for path in state_dirs:
+        if not path.startswith('/var/lib/') or os.path.normpath(path) != path or path.count('/') < 3:
+            fail(f'{name}: state directory {path} must be one directory below /var/lib')
+    runtime_files = spec.get('runtime_files', {})
+    for path in runtime_files:
+        if not path.startswith('/var/lib/') or os.path.normpath(path) != path or at(path).exists() \
+                or any(path.startswith(f'{directory}/') for directory in state_dirs):
+            fail(f'{name}: run-time file {path} must be a file under /var/lib that the image does not carry')
     manifest = {
         'schema': 'org.projectluma.builtin-mod-manifest/v1',
         'id': spec['id'], 'name': name, 'kind': spec['kind'], 'title': spec['title'],
+        'summary': spec.get('summary', ''),
+        # Per-person data (relative to each home) and launchers the Mod's apps
+        # leave there: kept or deleted on removal, as the person chooses.
+        'user_data': spec.get('user_data', []), 'user_launchers': spec.get('user_launchers', []),
         'architecture': architecture, 'profile': profile_name,
         'default_enabled': bool(spec.get('default_enabled')),
         'packages': [dict(zip(('name', 'epoch', 'version', 'release', 'arch', 'sha256header', 'sourcerpm', 'license'),
@@ -342,7 +355,13 @@ def build(spec, architecture, profile_name):
         'etc_files': {path: {'factory': moved[path], 'reason': reason}
                       for path, reason in sorted(spec.get('etc_files', {}).items())},
         'dbus_names': sorted(set(dbus_names)),
-        'state_directories': sorted(path for path, _ in var_dirs) + [data['checkout'] for data in spec.get('data', [])],
+        # Packaged /var directories, the ones the Mod's programs create at run
+        # time (declared in the spec), then the data checkouts.
+        'state_directories': sorted({path for path, _ in var_dirs} | set(state_dirs))
+        + [data['checkout'] for data in spec.get('data', [])],
+        # Files the Mod's programs write at fixed paths outside its own
+        # directories: removed with the Mod, whether or not its data is kept.
+        'runtime_files': dict(sorted(runtime_files.items())),
         'shared_with_base': sorted(shared),
         'removed_base_directories': sorted(removed_dirs),
         'data': data_records,
