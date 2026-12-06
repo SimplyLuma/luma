@@ -126,7 +126,12 @@
         "x86_64": "f00ccf36b93f4458b5eee69c68661db20be2b76256e745d804da7ca733130209"
       },
       "source_sha256": "d67de926169b5b5e4e5d225cacd511dfc6ae1a8632272e1f8b72f7de5ebbdc15",
-      "version": "0.1.4"
+      "version": "0.1.4",
+      "pending": {
+        "reason": "Mods layer guard (luma_mods.layer_guard); rebuild and reseal with the next Mods release",
+        "expires": "2026-12-20",
+        "source_sha256": "6b3a79525ccef002499ecc28daaf760b24c8f32806d3c2f1f15ee39786054b37"
+      }
     },
     "org.projectluma.Notes": {
       "commits": {
