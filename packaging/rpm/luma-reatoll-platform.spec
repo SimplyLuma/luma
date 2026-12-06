@@ -16,6 +16,8 @@
 # smem tx crash), the hexagonrpc layout is rebuilt on the tmpfs, the
 # sensors protection domain server restarts until the SSC service
 # registers and iio-sensor-proxy self-heals behind it.
+# The greeter is gated on the sensors being reachable, so mutter computes
+# panel-orientation-managed with the accelerometer already discovered.
 # Source0 is devices/realme/reatoll/platform/ as a tar of usr (scripts,
 # units, drop-ins and configs, MIT-licensed, from postmarketOS). The
 # reatoll bring-up modprobe blacklist keeps qrtr_smd (glink smem tx
@@ -101,11 +103,21 @@ grep -q 'softdep qcom_q6v5_pas pre: oplus_sensor_devinfo' %{buildroot}/usr/lib/m
 test -f %{buildroot}/usr/lib/modprobe.d/reatoll-bringup.conf
 grep -q 'blacklist qrtr_smd' %{buildroot}/usr/lib/modprobe.d/reatoll-bringup.conf
 grep -q 'TERT_MI2S_RX Audio Mixer MultiMedia1' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
+test -x %{buildroot}/usr/sbin/luma-ssc-sensor-ready.sh
+grep -q 'b true' %{buildroot}/usr/sbin/luma-ssc-sensor-ready.sh
+test -f %{buildroot}%{_unitdir}/luma-ssc-sensor-ready.service
+grep -q 'Requires=iio-sensor-proxy.service' %{buildroot}%{_unitdir}/luma-ssc-sensor-ready.service
+test -f %{buildroot}%{_unitdir}/gdm.service.d/50-reatoll-sensors.conf
+grep -q 'luma-ssc-sensor-ready.service' %{buildroot}%{_unitdir}/gdm.service.d/50-reatoll-sensors.conf
+grep -q '0, 0, 1' %{buildroot}/usr/lib/udev/rules.d/81-libssc-realme-reatoll.rules
 
 %files
 /usr/sbin/msm-firmware-loader.sh
 /usr/sbin/luma-ssc-layout.sh
 /usr/sbin/luma-remoteproc-quiet.sh
+/usr/sbin/luma-ssc-sensor-ready.sh
+%{_unitdir}/luma-ssc-sensor-ready.service
+%{_unitdir}/gdm.service.d/50-reatoll-sensors.conf
 /usr/bin/msm-firmware-loader-unpack.sh
 %{_unitdir}/msm-firmware-loader.service
 %{_unitdir}/msm-firmware-loader-unpack.service
@@ -147,6 +159,10 @@ grep -q 'TERT_MI2S_RX Audio Mixer MultiMedia1' %{buildroot}/usr/share/alsa/ucm2/
   udev types; drop pd-mapper (the in-kernel CONFIG_QCOM_PD_MAPPER=y
   protection domain mapper answers servreg-loc, the userspace daemon
   was shipped without its binary) and the sensorspd unit it replaced
+  - The correct libssc accelerometer mount matrix (negate X and Y, keep
+  Z) and the greeter gate: gdm wants luma-ssc-sensor-ready, so mutter
+  computes panel-orientation-managed with the accelerometer already
+  discovered and auto-rotation works from the first shell
 * Sun Dec 06 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.3.0-1.luma.1
 - reatoll bring-up modprobe blacklist: qrtr_smd (glink smem tx crash)
   and the camera stack stay out of the boot until they are fixed
