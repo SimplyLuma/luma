@@ -99,6 +99,12 @@ assert 'BackgroundModeEnabled' not in d, d; \
 assert d['MemorySaverModeSavings'] == 1, d" "$f"
 done
 test ! -e %{buildroot}%{_sysconfdir}/chromium/policies/managed/luma-energy.json
+# A type's default is the first application its line names (later ones are
+# further associations, such as Notes for text and the installer for packages).
+default_is() {
+  awk -F= -v type="$1" -v app="$2;" '$1 == type { found = index($2, app) == 1 } END { exit !found }' \
+    %{buildroot}%{_sysconfdir}/xdg/mimeapps.list
+}
 # Every PDF, image, text and model type Viewer shows goes to Viewer, and the
 # Document Viewer override is gone. The portal opens a file in a default named
 # here without the application chooser.
@@ -106,14 +112,14 @@ for type in application/pdf application/x-bzpdf application/x-gzpdf application/
     image/png image/jpeg image/gif image/bmp image/tiff image/webp image/avif image/heif image/svg+xml \
     text/plain text/markdown text/csv text/tab-separated-values application/json application/xml \
     text/x-python text/x-csrc text/x-chdr text/x-c++src model/obj model/stl model/x.stl-ascii model/x.stl-binary; do
-  grep -Fxq "$type=org.projectluma.Viewer.desktop;" %{buildroot}%{_sysconfdir}/xdg/mimeapps.list
+  default_is "$type" org.projectluma.Viewer.desktop
 done
 test ! -e %{buildroot}%{_datadir}/luma/desktop-overrides/applications/org.gnome.Papers.desktop
 # Every package type goes to Valet, by its one desktop id.
 for type in application/x-rpm application/vnd.debian.binary-package application/vnd.appimage application/vnd.flatpak application/vnd.flatpak.ref \
     application/vnd.flatpak.repo application/vnd.snap application/vnd.android.package-archive application/vnd.projectluma.android-package-set \
     application/x-ms-dos-executable application/x-msdownload application/x-msi application/vnd.microsoft.portable-executable; do
-  grep -Fxq "$type=io.luma.Valet.desktop;" %{buildroot}%{_sysconfdir}/xdg/mimeapps.list
+  default_is "$type" io.luma.Valet.desktop
   grep -Fxq "$type=io.luma.Valet.desktop" %{buildroot}%{_datadir}/luma/open-directly.list
 done
 # One desktop-neutral list (every desktop reads mimeapps.list): Depot's and the

@@ -182,7 +182,7 @@ sed -n 's/^Source[0-9]*:[[:space:]]*//p' "$rpmbuild_dir/SPECS/prairie-core-apps.
     grep -Fq "org.freedesktop.ModemManager1.Messaging" \
       usr/share/polkit-1/rules.d/60-luma-handheld-telephony.rules
     desktop-file-validate usr/share/applications/org.projectluma.Messages.desktop
-    # System defaults are luma-desktop-launcher-policy's /etc/xdg/mimeapps.list.
+    # System defaults: /etc/xdg/mimeapps.list of luma-desktop-launcher-policy.
     test ! -e etc/xdg/mimeapps.list
     test ! -e usr/share/applications/mimeapps.list
     grep -Fq "max-width: 639px" usr/lib/python3*/site-packages/prairie_apps/messages.py
