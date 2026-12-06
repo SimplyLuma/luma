@@ -117,6 +117,7 @@ class Cosmic(unittest.TestCase):
         for v in ('', '.Dark', '.Light'):
             text = (LAYER / f'usr/share/cosmic/com.system76.CosmicBackground{v}/v1/all').read_text()
             self.assertIn('/usr/share/backgrounds/cosmic/', text)
+            self.assertIn("filter_by_theme: false,", text)
 
     def test_no_etc_in_layer(self):
         self.assertEqual(sorted(p.name for p in LAYER.iterdir()), ['usr'])
