@@ -1,36 +1,328 @@
 /* Generated from config/shared/design-tokens.json. */
 @import url("resource:///org/gtk/libgtk/theme/Adwaita/gtk-contained.css");
 @import url("luma-common.css");
-/* Default profile */
-/* Focused and unfocused outer elevation is deliberately identical. */
-window.csd decoration {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.82), 0 2px 5px rgba(25, 27, 31, 0.18), 0 18px 42px -14px rgba(25, 27, 31, 0.42), 0 54px 110px -28px rgba(25, 27, 31, 0.56);
+
+/* LumaUI window chrome, lumaui-toolkit.css "The LumaUI window, v70". */
+@define-color luma_window_top #eceef1;
+@define-color luma_window_bottom #eceef1;
+@define-color luma_frame_ink #090b0f;
+@define-color luma_frame_muted #2c2e32;
+@define-color luma_title_hover rgba(39, 48, 56, 0.06);
+@define-color luma_control_hover rgba(20, 22, 27, 0.085);
+@define-color luma_close_hover #de3b3d;
+@define-color luma_close_hover_ink #ffffff;
+@define-color luma_focus_ring #1a609e;
+
+/* The frame: 20 round, --sh-win and the --rim, the same when inactive,
+ * maximized and tiled (the shadow then sits inside the work area). */
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) decoration,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) decoration:backdrop {
+  border-radius: 20px;
+  background-color: @luma_window_bottom;
+  background-image: linear-gradient(to bottom, @luma_window_top, @luma_window_bottom);
+  box-shadow: 0 0 0 1px rgba(20, 22, 26, 0.16), 0 2px 3px rgba(20, 22, 26, 0.16), 0 0 22px rgba(20, 22, 26, 0.24), 0 20px 25px -6px rgba(20, 22, 26, 0.36), 0 50px 55px -10px rgba(20, 22, 26, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   transition: none;
 }
-/* Focused and unfocused outer elevation is deliberately identical. */
-window.csd:backdrop decoration {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.82), 0 2px 5px rgba(25, 27, 31, 0.18), 0 18px 42px -14px rgba(25, 27, 31, 0.42), 0 54px 110px -28px rgba(25, 27, 31, 0.56);
-  transition: none;
-}
-window.csd.luma-no-frame-shadow:not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom) decoration, window.csd.luma-no-frame-shadow:not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-left):not(.tiled-right):not(.tiled-bottom):backdrop decoration {
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.82);
-}
-window.csd.fullscreen decoration,
-window.csd.fullscreen:backdrop decoration,
-window.csd.tiled decoration,
-window.csd.tiled:backdrop decoration,
-window.csd.tiled-top decoration,
-window.csd.tiled-top:backdrop decoration,
-window.csd.tiled-left decoration,
-window.csd.tiled-left:backdrop decoration,
-window.csd.tiled-right decoration,
-window.csd.tiled-right:backdrop decoration,
-window.csd.tiled-bottom decoration,
-window.csd.tiled-bottom:backdrop decoration {
-  box-shadow: none;
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).fullscreen decoration,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).fullscreen decoration:backdrop {
   border-radius: 0;
-  transition: none;
+  box-shadow: none;
 }
-/* Maximized desktop work areas are inset; fullscreen stays square. */
-window.csd.maximized:not(.fullscreen) decoration { border-radius: 15px; }
-window.csd.maximized:not(.fullscreen) headerbar { border-radius: 15px 15px 0 0; }
+/* The window's own material under the title row. GTK paints it as a square
+ * box over the decoration, so it takes the frame's bottom corners. Maximized
+ * without Luma's gtk3 0006 (Flatpak runtimes) the window is edge to edge and
+ * square; with 0006 the background is clipped to the frame's rounded box. */
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).background,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).background:backdrop {
+  background-color: @luma_window_bottom;
+  background-image: linear-gradient(to bottom, @luma_window_top, @luma_window_bottom);
+  border-radius: 0 0 20px 20px;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).background.maximized,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).background.maximized:backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).background.fullscreen,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).background.fullscreen:backdrop {
+  border-radius: 0;
+}
+/* The title row: 46 tall on the frame's material (no band), the identity
+ * 14 from the start edge, the window controls 10 from the end edge. */
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar:backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar:backdrop {
+  min-height: 46px;
+  padding: 0 10px 0 14px;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: @luma_frame_ink;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar:dir(rtl),
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar:dir(rtl) {
+  padding: 0 14px 0 10px;
+}
+/* Maximized without Luma's gtk3 0006 (Flatpak runtimes): GTK draws no
+ * decoration and paints the window background below the title row only,
+ * so the row carries the frame's material itself. With 0006 the row is
+ * clipped to the frame's rounded box and nothing changes. */
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).maximized headerbar.titlebar,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).maximized headerbar.titlebar:backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).maximized .titlebar headerbar,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window).maximized .titlebar headerbar:backdrop {
+  background-color: @luma_window_top;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar:not(headerbar),
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar:not(headerbar):backdrop {
+  border: none;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar .title,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar .title:backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar .title,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar .title:backdrop {
+  font-size: 13px;
+  font-weight: 600;
+  color: @luma_frame_ink;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar .subtitle,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar .subtitle:backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar .subtitle,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar .subtitle:backdrop {
+  color: @luma_frame_muted;
+}
+/* The identity (v70 .tbar img + b + .chev): no plate at rest, hovered or
+ * open; the kit's focus ring from the keyboard. */
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar .luma-identity-button,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar .luma-identity-button:hover,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar .luma-identity-button:active,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar .luma-identity-button:checked,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar .luma-identity-button:backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar .luma-identity-button,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar .luma-identity-button:hover,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar .luma-identity-button:active,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar .luma-identity-button:checked,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar .luma-identity-button:backdrop {
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  box-shadow: none;
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+  outline-color: transparent;
+  color: @luma_frame_ink;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar .luma-identity-button:focus,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar .luma-identity-button:focus {
+  outline: 2px solid @luma_focus_ring;
+  outline-offset: 2px;
+  -gtk-outline-radius: 8px;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar .luma-automatic-identity,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar .luma-automatic-identity {
+  margin-right: 3px;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar .luma-automatic-identity:dir(rtl),
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar .luma-automatic-identity:dir(rtl) {
+  margin-right: 0;
+  margin-left: 3px;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar frame.luma-identity-icon,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar frame.luma-identity-icon {
+  min-width: 22px;
+  min-height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  box-shadow: 0 1px 1px rgba(0, 0, 0, 0.3);
+  background: none;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar frame.luma-identity-icon > border,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar frame.luma-identity-icon > border {
+  border: none;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar .luma-identity-label,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar .luma-identity-label:backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar .luma-identity-label,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar .luma-identity-label:backdrop {
+  font-family: "Figtree", sans-serif;
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.135px;
+  color: @luma_frame_ink;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar .luma-identity-chevron,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar .luma-identity-chevron:backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar .luma-identity-chevron,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar .luma-identity-chevron:backdrop {
+  min-width: 14px;
+  min-height: 14px;
+  background-image: -gtk-recolor(url("assets/lumaui-chevron-down-symbolic.svg"));
+  background-repeat: no-repeat;
+  background-position: center;
+  color: @luma_frame_muted;
+}
+/* The application's own title-row buttons: LumaUI's flat 30px title-row
+ * button (.lumaui-sidebar-toggle, v70 .lsidebtn): no fill, frame ink-3;
+ * hover fills, pressed and checked take the control fill. */
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button:not(.titlebutton):not(.luma-identity-button),
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button:not(.titlebutton):not(.luma-identity-button):backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button:not(.titlebutton):not(.luma-identity-button),
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button:not(.titlebutton):not(.luma-identity-button):backdrop {
+  min-height: 30px;
+  margin-top: 8px;
+  margin-bottom: 8px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 9px;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button:not(.titlebutton):not(.luma-identity-button).image-button,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button:not(.titlebutton):not(.luma-identity-button).image-button:backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button:not(.titlebutton):not(.luma-identity-button).image-button,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button:not(.titlebutton):not(.luma-identity-button).image-button:backdrop {
+  min-width: 30px;
+  padding: 0;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button:not(.titlebutton):not(.luma-identity-button):not(.suggested-action):not(.destructive-action),
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button:not(.titlebutton):not(.luma-identity-button):not(.suggested-action):not(.destructive-action):backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button:not(.titlebutton):not(.luma-identity-button):not(.suggested-action):not(.destructive-action),
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button:not(.titlebutton):not(.luma-identity-button):not(.suggested-action):not(.destructive-action):backdrop {
+  background: none;
+  box-shadow: none;
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+  color: @luma_frame_muted;
+  transition: background-color 120ms, color 120ms;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button:not(.titlebutton):not(.luma-identity-button):not(.suggested-action):not(.destructive-action):hover,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button:not(.titlebutton):not(.luma-identity-button):not(.suggested-action):not(.destructive-action):hover {
+  background-color: @luma_title_hover;
+  background-image: none;
+  color: @luma_frame_ink;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button:not(.titlebutton):not(.luma-identity-button):not(.suggested-action):not(.destructive-action):active,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button:not(.titlebutton):not(.luma-identity-button):not(.suggested-action):not(.destructive-action):checked,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button:not(.titlebutton):not(.luma-identity-button):not(.suggested-action):not(.destructive-action):checked:backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button:not(.titlebutton):not(.luma-identity-button):not(.suggested-action):not(.destructive-action):active,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button:not(.titlebutton):not(.luma-identity-button):not(.suggested-action):not(.destructive-action):checked,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button:not(.titlebutton):not(.luma-identity-button):not(.suggested-action):not(.destructive-action):checked:backdrop {
+  background-color: @luma_control_hover;
+  background-image: none;
+  box-shadow: none;
+  color: @luma_frame_ink;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button:not(.titlebutton):not(.luma-identity-button):not(.suggested-action):not(.destructive-action):disabled,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button:not(.titlebutton):not(.luma-identity-button):not(.suggested-action):not(.destructive-action):disabled:backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button:not(.titlebutton):not(.luma-identity-button):not(.suggested-action):not(.destructive-action):disabled,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button:not(.titlebutton):not(.luma-identity-button):not(.suggested-action):not(.destructive-action):disabled:backdrop {
+  background: none;
+  color: alpha(@luma_frame_muted, 0.45);
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button:not(.titlebutton):not(.luma-identity-button):not(.suggested-action):not(.destructive-action):focus,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button:not(.titlebutton):not(.luma-identity-button):not(.suggested-action):not(.destructive-action):focus {
+  outline: 2px solid @luma_focus_ring;
+  outline-offset: 2px;
+  -gtk-outline-radius: 11px;
+}
+/* The window controls (v70 .wctl): three separate 30px squares 2 apart,
+ * Lucide minus / maximize-2 / x in frame ink-3; hover fills with frame ink,
+ * Close turns red with white. The glyphs are the theme's: GTK draws its own
+ * window-* icons, which stay hidden. */
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton:backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton:backdrop {
+  min-width: 30px;
+  min-height: 30px;
+  margin: 8px 0;
+  padding: 0;
+  border: none;
+  border-radius: 9px;
+  background-color: transparent;
+  background-repeat: no-repeat;
+  background-position: center;
+  box-shadow: none;
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+  outline-color: transparent;
+  color: @luma_frame_muted;
+  transition: background-color 120ms, color 120ms;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton.minimize,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton.minimize:backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton.minimize:hover,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton.minimize:active,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton.minimize,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton.minimize:backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton.minimize:hover,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton.minimize:active {
+  background-image: -gtk-recolor(url("assets/lumaui-minus-symbolic.svg"));
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton.maximize,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton.maximize:backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton.maximize:hover,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton.maximize:active,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton.maximize,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton.maximize:backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton.maximize:hover,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton.maximize:active {
+  background-image: -gtk-recolor(url("assets/lumaui-maximize-2-symbolic.svg"));
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton.close,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton.close:backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton.close:hover,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton.close:active,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton.close,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton.close:backdrop,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton.close:hover,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton.close:active {
+  background-image: -gtk-recolor(url("assets/lumaui-x-symbolic.svg"));
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton > image,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton > image {
+  opacity: 0;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton:hover,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton:active,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton:hover,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton:active {
+  background-color: @luma_control_hover;
+  color: @luma_frame_ink;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton.close:hover,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton.close:active,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton.close:hover,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton.close:active {
+  background-color: @luma_close_hover;
+  color: @luma_close_hover_ink;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton:focus,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton:focus {
+  outline: 2px solid @luma_focus_ring;
+  outline-offset: 2px;
+  -gtk-outline-radius: 11px;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton + button.titlebutton,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton + button.titlebutton {
+  margin-left: -4px;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar button.titlebutton + button.titlebutton:dir(rtl),
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar button.titlebutton + button.titlebutton:dir(rtl) {
+  margin-left: 0;
+  margin-right: -4px;
+}
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) headerbar.titlebar separator.titlebutton,
+.csd:not(.popup):not(messagedialog):not(.solid-csd):not(.luma-preview-window) .titlebar headerbar separator.titlebutton {
+  min-width: 0;
+  margin: 0 0 0 -3px;
+  background: none;
+  border: none;
+  opacity: 0;
+}

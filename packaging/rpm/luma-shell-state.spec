@@ -31,6 +31,10 @@ Source21:       luma-tv-cec
 Source22:       luma-tv-cec@.service
 Source23:       70-luma-tv-cec.rules
 Source24:       luma-person-session.conf
+Source25:       lumaui-minus-symbolic.svg
+Source26:       lumaui-maximize-2-symbolic.svg
+Source27:       lumaui-x-symbolic.svg
+Source28:       lumaui-chevron-down-symbolic.svg
 BuildArch:      noarch
 BuildRequires:  glib2
 BuildRequires:  python3
@@ -125,6 +129,11 @@ install -D -m 0644 %{SOURCE16} \
   %{buildroot}%{_datadir}/themes/Luma-translucent/gtk-4.0/gtk-dark.css
 install -D -m 0644 %{SOURCE17} \
   %{buildroot}%{_datadir}/themes/Luma-translucent/index.theme
+# The GTK 3 window chrome's Lucide glyphs, beside the CSS that draws them.
+for theme in Luma Luma-dark Luma-translucent; do
+  install -D -m 0644 -t %{buildroot}%{_datadir}/themes/$theme/gtk-3.0/assets \
+    %{SOURCE25} %{SOURCE26} %{SOURCE27} %{SOURCE28}
+done
 install -d -m 0755 \
   %{buildroot}%{_userunitdir}/graphical-session.target.wants
 ln -s ../luma-shell-state.service \
@@ -200,6 +209,12 @@ PYTHONPYCACHEPREFIX=%{_builddir}/luma-state-check-pycache python3 -m py_compile 
 glib-compile-schemas %{_datadir}/glib-2.0/schemas &>/dev/null || :
 
 %changelog
+* Sat Dec 05 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-@RELEASE@
+- The GTK 3 theme draws the LumaUI window: 20px frame with the v70 shadow
+  (also maximized and tiled), 46px title row on the frame's material, the
+  identity metrics, three separate 30px window controls with Lucide glyphs,
+  flat 30px title-row buttons. The command row's styling is libhandy's only.
+
 * Sat Dec 05 2026 Project Luma <maintainers@projectluma.org> - 0.2.0-1.luma.46
 - The GTK 4 named theme no longer restates the window frame: GTK's own
   theme draws the LumaUI frame, title row and window controls.

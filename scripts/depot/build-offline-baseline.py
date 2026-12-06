@@ -23,7 +23,10 @@ import tempfile
 
 BASE = 'https://dl.simplyluma.com'
 FINGERPRINTS = frozenset({'069E001599679B49042FE40885FCC398C02A8BEE'})
-RUNTIMES = ('org.projectluma.Platform','org.projectluma.Platform.GL.default','org.projectluma.Platform.Locale')
+# Runtime name -> branch. org.gtk.Gtk3theme.* is Flatpak's GTK 3 theme
+# extension: sandboxed GTK 3 apps draw the Luma theme in light and dark.
+RUNTIMES = {'org.projectluma.Platform':'44','org.projectluma.Platform.GL.default':'44','org.projectluma.Platform.Locale':'44',
+            'org.gtk.Gtk3theme.Luma':'3.22','org.gtk.Gtk3theme.Luma-dark':'3.22'}
 
 
 def run(*args, **kwargs):
@@ -210,7 +213,7 @@ def produce(repo,site,registry,output,arch,shipping=None,minimum_free_bytes=0,re
         raise ValueError('Completed-bundle reuse requires file, ref and independent SHA256.')
     entries=json.loads(registry.read_text())['applications']
     ids=selected_applications(entries,json.loads(shipping.read_text()) if shipping else None)
-    refs=['runtime/'+name+'/'+arch+'/44' for name in RUNTIMES]+['app/'+name+'/'+arch+'/beta' for name in sorted(ids)]
+    refs=['runtime/'+name+'/'+arch+'/'+branch for name,branch in RUNTIMES.items()]+['app/'+name+'/'+arch+'/beta' for name in sorted(ids)]
     heads={ref:run('ostree','rev-parse','--repo='+str(repo),ref).strip() for ref in refs}
     if any(not re.fullmatch('[0-9a-f]{64}',commit) for commit in heads.values()):raise ValueError('Invalid baseline source commit.')
     public=(site/'keys/luma-depot.gpg').read_bytes()
