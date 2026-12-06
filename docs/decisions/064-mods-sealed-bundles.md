@@ -101,9 +101,11 @@ layer, so every cache is the base's byte for byte. Nothing is written into the d
 `/usr` (composefs, read-only) and nothing persists: at boot `luma-mod-caches.service` rebuilds
 the layer after `systemd-sysext.service` merged the enabled Mods. The generators reproduce the
 base's own caches byte for byte from the base's inputs (checked on 20261204.1), so a cache that
-differs differs because of a Mod. `ld.so.cache` is not rebuilt: it lives in `/etc`, Mods carry
-no `/etc` (so no `ld.so.conf.d`), and ld.so finds libraries in the default directories without
-it. The cache layer is not a Mod: `merged_extensions()` leaves it out and no Mod may take its
+differs differs because of a Mod. `ld.so.cache` is not rebuilt by the engine: it lives in `/etc`,
+Mods carry no `/etc` (so no `ld.so.conf.d`), and ld.so finds libraries in the default
+directories without it; at boot systemd's own `ldconfig.service` (`ConditionNeedsUpdate=/etc`)
+rebuilds it whenever the merged set changed, since systemd-sysext gives the merged `/usr` the
+merge time. The cache layer is not a Mod: `merged_extensions()` leaves it out and no Mod may take its
 name. A cache that does not build (a broken schema) fails the transaction's health check, so
 the change rolls back.
 

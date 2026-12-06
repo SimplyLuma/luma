@@ -19,9 +19,11 @@ for byte. Nothing is written to the deployment's /usr, and nothing persists:
 /run is gone at the next boot, where luma-mod-caches.service rebuilds it
 after systemd-sysext.service has merged the enabled Mods.
 
-The dynamic linker cache is not rebuilt: it lives in /etc, Mods carry no /etc
-(so no ld.so.conf.d), and ld.so finds a library in the default directories
-without a cache entry.
+The dynamic linker cache is not rebuilt here: it lives in /etc, Mods carry no
+/etc (so no ld.so.conf.d), and ld.so finds a library in the default
+directories without a cache entry. At boot systemd's ldconfig.service rebuilds
+it when the merged set changed (systemd-sysext gives the merged /usr the merge
+time, which ConditionNeedsUpdate=/etc compares).
 """
 
 from __future__ import annotations
@@ -31,6 +33,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 NAME = "luma-mods-caches"
@@ -276,9 +279,10 @@ def build(root: Path = ROOT, stage: Path | None = None, work: Path | None = None
         shutil.rmtree(path, ignore_errors=True)
     stage.mkdir(parents=True, mode=0o755)
     work.mkdir(parents=True, mode=0o700)
-    files, problems, counts, times = [], [], {}, {}
+    files, problems, counts, times, seconds = [], [], {}, {}, {}
     try:
         for family, generate in FAMILIES:
+            started = time.monotonic()
             found, trouble = generate(root, work, base) if family == "icons" else generate(root, work)
             problems += trouble
             changed = sorted(path for path, generated in found.items()
@@ -294,6 +298,7 @@ def build(root: Path = ROOT, stage: Path | None = None, work: Path | None = None
                 if label:
                     os.setxattr(target, SELINUX, label)
             files += changed
+            seconds[family] = round(time.monotonic() - started, 2)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     if files:
@@ -307,7 +312,7 @@ def build(root: Path = ROOT, stage: Path | None = None, work: Path | None = None
     # Directory times last: writing into a directory moves its own.
     for target in sorted(times, key=lambda path: len(path.parts), reverse=True):
         os.utime(target, ns=times[target])
-    return {"files": files, "problems": problems, "changed": counts}
+    return {"files": files, "problems": problems, "changed": counts, "seconds": seconds}
 
 
 def drop(layer: Path | None = None) -> None:
@@ -363,10 +368,12 @@ def regenerate(merge, unmerge, root: Path = ROOT, remerge: bool = True) -> dict:
     the new cache layer. `merge` and `unmerge` run systemd-sysext. At boot
     (remerge False) the Mods are already merged by systemd-sysext.service and
     there is no cache layer yet, so the first merge is skipped."""
+    started = time.monotonic()
     if remerge or os.path.lexists(LAYER):
         unmerge()
         drop()
         merge()
+    merged = time.monotonic()
     try:
         record = build(root, base=base_root() if str(root) == "/" else None)
     except BaseException:
@@ -378,5 +385,8 @@ def regenerate(merge, unmerge, root: Path = ROOT, remerge: bool = True) -> dict:
         merge()
     else:
         shutil.rmtree(STAGE, ignore_errors=True)
+    seconds = record.setdefault("seconds", {})
+    seconds.update(merge=round(merged - started, 2),
+                   layer=round(time.monotonic() - merged - sum(seconds.values()), 2))
     save(record)
     return record
