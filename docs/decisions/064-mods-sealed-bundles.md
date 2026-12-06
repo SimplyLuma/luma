@@ -46,6 +46,40 @@ it's gone. Nothing may be scattered through the base that later needs cleaning.
    experiences) need publisher identity and deeper Depot review. There is no hook or
    shell-command escape hatch.
 
+## The layer guard
+
+A merged layer can break the base without replacing a single base file: overlayfs gives a
+merged directory the owner, group and mode of the topmost layer that has it. A KDE Mod
+prototype shipped `/usr/share/mime` as `0700`; while it was merged no program outside root
+could read the MIME database, so GNOME lost its wallpaper and icons. The same image had 337
+directories carrying the build server's setgid group.
+
+`src/luma-mods/luma_mods/layer_guard.py` is one check, run in three places with the same code:
+the image build (on every built-in layer, against the image's own tree), the built-in engine
+(before a reinstall merges, against the booted commit in `/sysroot/ostree/repo`) and Depot's
+Mod review (`tools/depot-review`, format `mod`, against a listing of the published base per
+CPU). It refuses a layer that:
+
+- gives a directory the base also has a different owner, group or mode, or puts a directory
+  where the base has a file or symlink (or the other way round; `/usr/sbin` is a symlink);
+- carries a setuid, setgid, world-writable or non-root entry that the manifest does not declare
+  with exactly that mode in `special_modes` (path, `mode`, optional `uid`/`gid`, `reason`), or
+  any device node (an overlay whiteout is one). A base directory's metadata cannot be declared;
+- ships a generated cache over the base's copy: the shared MIME database (only package XML in
+  `/usr/share/mime/packages` is allowed), `gschemas.compiled`, a base icon theme's
+  `icon-theme.cache`, `ld.so.cache`, fontconfig caches, `mimeinfo.cache`, the GIO module,
+  gdk-pixbuf loader and GTK input-method caches and `hwdb.bin`. They freeze the base as it was
+  when the Mod was built. The Mod ships the inputs; Luma regenerates.
+
+Layers are read without mounting or running anything: directories, squashfs (gzip, xz, lzma,
+zstd) and EROFS images, bare or in a GPT disk image. An image the reader can't read (other
+compressors, EROFS 48-bit or metabox layouts) is refused. Android declares one special mode,
+lxc's setuid `lxc-user-nic`.
+
+Regenerating the shared caches for the merged set is not done yet: a Mod that adds MIME types
+or GSettings schemas for its own session keeps them under its own prefix on that session's
+`XDG_DATA_DIRS` until it is.
+
 ## Built-in Mods (first-party, shipped in the OS)
 
 A built-in Mod is resolved and built in the **same compose** as the OS, so its code always
