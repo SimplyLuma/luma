@@ -13,9 +13,9 @@
 # fixed, so it carries only what the base lacks and never a second build of a base package (noscripts, no
 # docs, no weak deps); when Plasma needs a newer base build the build stops and lists it. It never writes
 # /etc (no confext): Plasma's /etc/xdg defaults move to the Mod's own config dir, read only by its session
-# (plasma-session), and its PAM services to /usr/lib/pam.d. Its MIME and GSettings data are compiled under
-# the Mod's own data dir for the same reason: a regenerated cache in /usr/share would shadow the base's while
-# merged. scripts/mods/check-layer.py refuses any layer path that shadows a base path.
+# (plasma-session), and its PAM services to /usr/lib/pam.d. Its MIME and GSettings data ship as inputs only
+# (XML): a regenerated cache would shadow the base's while merged. scripts/mods/check-layer.py refuses any
+# layer path that shadows a base path and any generated cache.
 set -euo pipefail
 MOD_NAME=kde-plasma
 MOD=/usr/share/luma/mods/$MOD_NAME
@@ -30,7 +30,7 @@ rpm --root "$R" -qa --qf '%{NAME}\n' | sort > "$O/base-names.txt"
 . /etc/os-release
 base_fedora=$(rpm --root "$R" -q --qf '%{VERSION}' fedora-repos)
 [ "$base_fedora" = "$VERSION_ID" ] || { echo "base is Fedora $base_fedora, builder is Fedora $VERSION_ID"; exit 4; }
-dnf5 -y -q install erofs-utils shared-mime-info glib2 python3 rpm-build cpio >> "$O/tools.log"
+dnf5 -y -q install erofs-utils python3 rpm-build cpio >> "$O/tools.log"
 
 # Fedora's ibus requires ibus-panel at its own EVR whenever plasma-workspace is installed (a rich dependency).
 # Until the base's ibus build ships ibus-panel, the Mod carries Fedora's signed ibus-panel files repackaged
@@ -71,20 +71,27 @@ want=$(grep -v '^#' "$CONF/packages.txt")
 rpm --root "$R" -qa --qf '%{NAME} %{VERSION}-%{RELEASE}\n' | sort -u > "$O/base-evr.txt"
 "${dnf[@]}" -q repoquery --available --qf '%{name} %{version}-%{release} %{name}-%{version}-%{release}.%{arch}\n' \
   > "$O/available.txt"
-awk 'NR == FNR {base[$1 " " $2] = 1; name[$1] = 1; next} ($1 in name) && !(($1 " " $2) in base) {print $3}' \
+awk 'NR == FNR {base[$1 " " $2] = 1; name[$1] = 1; next} ($1 in name) && !(($1 " " $2) in base) {print $1, $3}' \
   "$O/base-evr.txt" "$O/available.txt" | sort -u > "$O/base-lock.txt"
-mapfile -t lock < <(sed 's/^/--exclude=/' "$O/base-lock.txt")
+mapfile -t lock < <(awk '{print "--exclude=" $2}' "$O/base-lock.txt")
 if ! "${dnf[@]}" -y --setopt=best=False --setopt=keepcache=True "${lock[@]}" install $want > "$O/transaction.txt" 2>&1; then
   cat "$O/transaction.txt"
-  # Plasma needs newer builds of base packages: list them (an update for the base), ship nothing.
+  # Plasma needs a newer build of some base package. The unfixed solver names the candidates; one is needed
+  # when Plasma does not resolve with it alone fixed at the base build. List those (an update for the base)
+  # and ship nothing.
   "${dnf[@]}" --assumeno install $want > "$O/transaction-unlocked.txt" 2>&1 || true
-  {
-    echo "# package base-build needed-build: Plasma needs a newer build than the base has (update the base)"
-    awk '/^Upgrading:/{f=1;next} /^[A-Z][a-z]+( [a-z]+)*:/{f=0}
-         f && /^ [a-z0-9]/{p=$1; v=$3} f && /^ +replacing /{print p, $4, v}' "$O/transaction-unlocked.txt"
-    echo "# why (the solver, with the base fixed)"
-    grep -E '^ *- ' "$O/transaction.txt" | grep -v 'filtered out by exclude' | sed 's/^ *- //' | sort -u
-  } > "$O/base-updates-needed.txt"
+  awk '/^Upgrading:/{f=1;next} /^[A-Z][a-z]+( [a-z]+)*:/{f=0}
+       f && /^ [a-z0-9]/{p=$1; v=$3} f && /^ +replacing /{print p, $4, v}' "$O/transaction-unlocked.txt" > "$O/candidates.txt"
+  echo "# package base-build needed-build: Plasma needs a newer build than the base has (update the base)" \
+    > "$O/base-updates-needed.txt"
+  while read -r name have need; do
+    mapfile -t only < <(awk 'NR == FNR {free[$1] = 1; next} !($1 in free) {print "--exclude=" $2}' \
+      <(awk -v n="$name" '$1 != n {print $1}' "$O/candidates.txt") "$O/base-lock.txt")
+    "${dnf[@]}" --setopt=best=False "${only[@]}" --assumeno install $want > "$O/only-$name.txt" 2>&1 || true
+    grep -q '^Transaction Summary:' "$O/only-$name.txt" && continue
+    echo "$name $have $need"
+    grep -E '^ *- ' "$O/only-$name.txt" | grep -v 'filtered out by exclude' | sed 's/^ *- /  why: /' | sort -u
+  done < "$O/candidates.txt" >> "$O/base-updates-needed.txt"
   cat "$O/base-updates-needed.txt"
   echo "REFUSED: Plasma needs base updates (base-updates-needed.txt)"; exit 7
 fi
@@ -99,22 +106,14 @@ if grep -qx kde-gtk-config "$O/added-packages.txt" || find "$R/usr" -path '*/kde
 
 # The tree: /usr only.
 mkdir -p "$P"; cp -a "$R/usr" "$P/"; rm -rf "$P/usr/lib/sysimage"
-mkdir -p "$P$MOD/xdg" "$P$MOD/data"
-# MIME types and GSettings schemas the Mod's packages bring, compiled for the Plasma session only.
-if [ -d "$P/usr/share/mime" ]; then
-  mkdir -p "$P$MOD/data/mime"
-  mv "$P/usr/share/mime/packages" "$P$MOD/data/mime/packages"
-  rm -rf "$P/usr/share/mime"
-  update-mime-database "$P$MOD/data/mime"
-  echo "mime: $(ls "$P$MOD/data/mime/packages" | paste -sd' ')" >> "$O/triggers.txt"
-fi
-S=$P/usr/share/glib-2.0/schemas
-if compgen -G "$S/*.xml" > "$O/schema-sources.txt" || compgen -G "$S/*.override" >> "$O/schema-sources.txt"; then
-  mkdir -p "$P$MOD/data/glib-2.0"; mv "$S" "$P$MOD/data/glib-2.0/schemas"
-  rmdir --ignore-fail-on-non-empty "$P/usr/share/glib-2.0"
-  glib-compile-schemas "$P$MOD/data/glib-2.0/schemas"
-  echo "schemas: $(ls "$P$MOD/data/glib-2.0/schemas" | grep -v '^gschemas.compiled$' | paste -sd' ')" >> "$O/triggers.txt"
-fi
+mkdir -p "$P$MOD/xdg"
+# MIME and GSettings data: the inputs only (package and schema XML, at their usual places). The base's
+# compiled caches are Luma's; the Mod ships no regenerated copy (scripts/mods/check-layer.py refuses one).
+{ find "$P/usr/share/mime" -mindepth 1 ! -path "$P/usr/share/mime/packages" ! -path "$P/usr/share/mime/packages/*.xml" || true
+  find "$P/usr/share/glib-2.0/schemas" -mindepth 1 ! -name '*.xml' ! -name '*.override' || true; } 2>/dev/null |
+  sort -r | tee "$O/caches-dropped.txt" | while read -r f; do rm -rf "$f"; done
+{ ls "$P/usr/share/mime/packages" 2>/dev/null | sed 's/^/mime: /'
+  ls "$P/usr/share/glib-2.0/schemas" 2>/dev/null | sed 's/^/schema: /'; } > "$O/cache-inputs.txt"
 # /etc: Plasma's xdg defaults -> the Mod's config dir; PAM services (kscreenlocker, kcheckpass) -> the vendor
 # dir PAM also reads; anything else is dropped and listed.
 [ -d "$R/etc/xdg" ] && cp -a "$R/etc/xdg/." "$P$MOD/xdg/"
@@ -134,7 +133,7 @@ for v in breeze breezedark; do
   cp -a --update=none "$L/org.kde.$v.desktop/contents" "$L/org.projectluma.plasma.$v.desktop/"
   install -m 0644 "$CONF/panel-layout.js" "$L/org.projectluma.plasma.$v.desktop/contents/layouts/org.kde.plasma.desktop-layout.js"
 done
-# Session files: Plasma, through plasma-session (the Mod's config and data dirs first).
+# Session files: Plasma, through plasma-session (the Mod's config dirs first).
 n=0
 for f in "$P"/usr/share/wayland-sessions/*.desktop "$P"/usr/share/xsessions/*.desktop; do
   [ -f "$f" ] && grep -q '^Exec=.*startplasma' "$f" || continue
@@ -152,7 +151,7 @@ printf 'ID=%s\nVERSION_ID=%s\nSYSEXT_SCOPE=system\nSYSEXT_ID=%s\n' "$ID" "$VERSI
 G=$(stat -c %g "$W")
 [ "$G" = 0 ] || find "$P" -group "$G" -exec chgrp -h 0 {} +
 find "$P" -type d -perm -2000 -exec chmod g-s {} +
-python3 -I "$SRC/scripts/mods/check-layer.py" "$P" --prefix "$MOD" --base "$B/usr.txt" $([ "$G" = 0 ] || echo --build-group "$G")
+python3 -I "$SRC/scripts/mods/check-layer.py" "$P" --base "$B/usr.txt" $([ "$G" = 0 ] || echo --build-group "$G")
 
 (cd "$P" && find . -mindepth 1 | sort) > "$O/files-sysext.txt"
 mkfs.erofs --quiet -zlz4hc -T0 --file-contexts="$B/selinux/file_contexts" "$O/$MOD_NAME.raw" "$P"

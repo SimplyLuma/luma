@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: Apache-2.0
 #
-# check-layer.py TREE --prefix /usr/share/luma/mods/<name> [--build-group GID] [--base LIST]
+# check-layer.py TREE [--build-group GID] [--base LIST]
 #
 # LIST: the base OS commit's /usr (and /opt), as `ostree ls -R COMMIT /usr` prints it ("d00755 0 0 0 /usr/bin",
 # "-00644 0 0 817 /usr/lib/os-release", "l00777 0 0 0 /usr/sbin -> bin"). With it, a directory the base has
@@ -15,9 +15,12 @@
 # - Directory metadata. overlayfs gives a merged directory the owner, group and mode of the TOP layer, so one
 #   Mod directory that is 0700, setgid or owned by the build host's group changes that directory for the
 #   whole system (a 0700 /usr/share/mime once hid the MIME database from every session).
-# - Shared caches. A cache the Mod regenerates (MIME database, compiled GSettings schemas, icon, desktop,
+# - Generated caches. A cache the Mod regenerates (MIME database, compiled GSettings schemas, icon, desktop,
 #   GIO, pixbuf, GTK and fontconfig caches) shadows the base's copy while merged and goes stale with the next
-#   OS update. A Mod keeps such data under its own prefix, read only by its own session.
+#   OS update, wherever it sits. A Mod ships the inputs (MIME package XML, schema XML); Luma regenerates.
+#
+# Overlap: src/luma-mods luma_mods/layer_guard.py (the Mods engine's and Depot's guard) checks directory
+# metadata, special modes and caches too; this build-time check also refuses any shadowed base file.
 # - Anything outside /usr and /opt (a Mod never writes /etc).
 #
 # Prints one line per problem; exit 1 when there is any.
@@ -29,7 +32,6 @@ import stat
 import sys
 
 CACHES = (
-    'usr/share/mime/*',
     'usr/share/glib-2.0/schemas/gschemas.compiled',
     'usr/share/icons/*/icon-theme.cache',
     'usr/share/applications/mimeinfo.cache',
@@ -59,8 +61,17 @@ def base_listing(path):
     return entries
 
 
-def problems(tree, prefix, build_group=None, base=None):
-    prefix = prefix.strip('/') + '/'
+def generated(rel):
+    """True for a generated cache: a share/mime database file (anything but packages/*.xml) or a cache in CACHES."""
+    parts = rel.split('/')
+    for i in range(1, len(parts) - 1):
+        if parts[i - 1:i + 1] == ['share', 'mime']:
+            under = parts[i + 1:]
+            return under[0] != 'packages' or len(under) != 2 or not under[1].endswith('.xml')
+    return parts[-1] in ('gschemas.compiled', 'mime.cache') or any(fnmatch.fnmatch(rel, p) for p in CACHES)
+
+
+def problems(tree, build_group=None, base=None):
     found = []
     for top in sorted(os.listdir(tree)):
         if top not in ('usr', 'opt'):
@@ -89,19 +100,18 @@ def problems(tree, prefix, build_group=None, base=None):
                     found.append(f'{rel}: directory mode {stat.S_IMODE(info.st_mode):04o} is not world-readable')
                 if base is None and (info.st_uid != 0 or info.st_gid != 0):
                     found.append(f'{rel}: directory owner {info.st_uid}:{info.st_gid}, not root')
-            elif not (rel + '/').startswith(prefix) and any(fnmatch.fnmatch(rel, p) for p in CACHES):
-                found.append(f'{rel}: shared cache over the base (keep it under /{prefix.rstrip("/")})')
+            elif generated(rel):
+                found.append(f'{rel}: generated cache (ship its inputs; Luma regenerates)')
     return found
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('tree')
-    parser.add_argument('--prefix', required=True)
     parser.add_argument('--build-group', type=int)
     parser.add_argument('--base')
     args = parser.parse_args(argv)
-    found = problems(args.tree, args.prefix, args.build_group, base_listing(args.base) if args.base else None)
+    found = problems(args.tree, args.build_group, base_listing(args.base) if args.base else None)
     for line in found:
         print(f'REFUSED: {line}')
     return 1 if found else 0
