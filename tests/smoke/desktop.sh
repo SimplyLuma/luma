@@ -181,7 +181,7 @@ fi
 # packages and hands Windows programs to Relay.
 check 'the Luma application installer owns Windows executable files' \
   grep -Fq 'application/x-ms-dos-executable=io.luma.Valet.desktop;' \
-    /etc/xdg/gnome-mimeapps.list
+    /etc/xdg/mimeapps.list
 check 'Relay has no always-on service' \
   bash -c '! systemctl list-unit-files --no-legend | grep -q luma-relay'
 check 'legacy Dash to Dock is absent from desktop composition' \
