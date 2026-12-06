@@ -13,9 +13,11 @@ from unittest import mock
 
 os.environ.setdefault("LUMA_SETUP_FIXTURE", "1")
 
-from gi.repository import GLib  # noqa: E402
-
-from luma_setup import system  # noqa: E402
+try:
+    from gi.repository import GLib
+    from luma_setup import system
+except ImportError:  # no PyGObject in this build root
+    system = None
 
 
 class Client:
@@ -76,6 +78,7 @@ class GWeather:
             return world
 
 
+@unittest.skipUnless(system, "needs PyGObject")
 class DetectTimezone(unittest.TestCase):
     def setUp(self):
         self.geoclue = Geoclue()
