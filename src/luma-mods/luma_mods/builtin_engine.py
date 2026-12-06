@@ -499,7 +499,14 @@ def move_launchers(manifest: dict, name: str, park: bool) -> list[str]:
     if not patterns:
         return moved
     for user in homes():
-        applications = _open_home_dir(user, ".local/share/applications", create=not park)
+        applications = _open_home_dir(user, ".local/share/applications", create=False)
+        if park and applications is not None and not any(
+                fnmatch.fnmatchcase(entry, pattern) for entry in os.listdir(applications) for pattern in patterns):
+            # Nothing to park: create no kept directory in this home.
+            os.close(applications)
+            continue
+        if not park and applications is None:
+            applications = _open_home_dir(user, ".local/share/applications", create=True)
         kept = _open_home_dir(user, f"{KEPT}/{name}/applications", create=park)
         try:
             if applications is None or kept is None:
@@ -536,6 +543,18 @@ def delete_user_data(manifest: dict, name: str) -> None:
                     shutil.rmtree(leaf, dir_fd=parent)
                 else:
                     os.unlink(leaf, dir_fd=parent)
+            finally:
+                os.close(parent)
+        # The kept tree (.local/share/luma/mods/kept) is the engine's own: drop
+        # whatever of it is left empty.
+        for relative in (".local/share/luma/mods", ".local/share/luma"):
+            parent = _open_home_dir(user, relative, create=False)
+            if parent is None:
+                break
+            try:
+                os.rmdir("kept" if relative.endswith("mods") else "mods", dir_fd=parent)
+            except OSError:
+                break
             finally:
                 os.close(parent)
 

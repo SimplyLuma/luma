@@ -163,6 +163,25 @@ class Homes(unittest.TestCase):
             self.assertEqual([(entry.pw_uid, entry.pw_dir) for entry in found], [(0, os.path.realpath(real))])
 
 
+class DeleteUserData(unittest.TestCase):
+    def test_no_kept_tree_without_launchers_and_none_left_after_delete(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            (home / ".local/share/applications").mkdir(parents=True)
+            (home / ".local/share/waydroid").mkdir()
+            (home / ".local/share/luma/icons").mkdir(parents=True)
+            me = pwd.getpwuid(os.getuid())
+            user = pwd.struct_passwd((me.pw_name, "x", me.pw_uid, me.pw_gid, "", str(home), "/bin/sh"))
+            manifest = {"user_launchers": ["waydroid.*.desktop"], "user_data": [".local/share/waydroid"]}
+            with mock.patch.object(engine, "homes", lambda: [user]):
+                self.assertEqual(engine.move_launchers(manifest, "android", park=True), [])
+                self.assertFalse((home / engine.KEPT).exists())
+                (home / engine.KEPT / "android/applications").mkdir(parents=True)
+                engine.delete_user_data(manifest, "android")
+            self.assertEqual(sorted(p.name for p in (home / ".local/share").iterdir()), ["applications", "luma"])
+            self.assertEqual(sorted(p.name for p in (home / ".local/share/luma").iterdir()), ["icons"])
+
+
 class Launchers(unittest.TestCase):
     def test_park_and_restore_launchers(self):
         with tempfile.TemporaryDirectory() as directory:
