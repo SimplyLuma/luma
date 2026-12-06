@@ -227,6 +227,53 @@ class SessionProviders(unittest.TestCase):
         self.assertEqual(ask(":1.5", trusted=self.TODAY)[:2], ("not_trusted", "not the Shell or Settings"))
 
 
+class Approvers(unittest.TestCase):
+    """Luma's approvals agent (Approvers= in luma-approvals.conf) answers the join approvals only, checked as the
+    Shell is: its own root-owned program, owning its name."""
+    APPROVER = "Label=Luma approvals\nBusName=org.projectluma.Approvals\nApprovers=/usr/libexec/luma-approvals\n"
+
+    def setUp(self) -> None:
+        self.folder = Path(tempfile.mkdtemp(prefix="lcs-approvers-"))
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        self.folder.chmod(0o755)
+        (self.folder / "gnome.conf").write_text(SessionProviders.GNOME)
+
+    def test_without_the_agent_nothing_changes(self) -> None:
+        self.assertEqual(callers.session_approvers(self.folder, root_uid=UID), {})
+        self.assertEqual(callers.trusted_executables(self.folder, root_uid=UID), SessionProviders.TODAY)
+
+    def test_the_agent_is_an_approver_and_never_a_shell(self) -> None:
+        (self.folder / "luma-approvals.conf").write_text(self.APPROVER)
+        self.assertEqual(callers.session_approvers(self.folder, root_uid=UID),
+                         {"/usr/libexec/luma-approvals": "org.projectluma.Approvals"})
+        self.assertEqual(callers.trusted_executables(self.folder, root_uid=UID), SessionProviders.TODAY)
+        # An approver file can't name the Shell or Settings (or rename them).
+        (self.folder / "a.conf").write_text("BusName=org.example.A\nApprovers=/usr/bin/gnome-shell;/usr/bin/gnome-control-center\n")
+        self.assertEqual(callers.session_approvers(self.folder, root_uid=UID),
+                         {"/usr/libexec/luma-approvals": "org.projectluma.Approvals"})
+        (self.folder / "luma-approvals.conf").chmod(0o666)
+        self.assertEqual(callers.session_approvers(self.folder, root_uid=UID), {})
+
+    def test_the_service_offers_the_approvers_for_join_approvals_only(self) -> None:
+        from luma_connect_sync import service
+        self.assertEqual(service.APPROVAL_METHODS, {"ListJoinRequests", "ApproveJoin", "DenyJoin"})
+        self.assertFalse({"RevealRecoveryKey", "ReplaceRecoveryKey", "RemoveDevice", "GetClipboard"} & service.APPROVAL_METHODS)
+
+    @unittest.skipUnless(LINUX, "needs Linux /proc and pidfds")
+    def test_an_approver_owning_its_name_answers_an_approval_method(self) -> None:
+        root = os.stat(PYTHON).st_uid       # the running python stands in for /usr/libexec/luma-approvals
+
+        def ask(owner: str, approvers):
+            return callers.refusal(lambda: (UID, os.getpid(), os.pidfd_open(os.getpid()), DESKTOP_LABEL),
+                                   trusted_only=True, name_owner=lambda name: owner if name == "org.projectluma.Approvals" else "",
+                                   sender=":1.5", trusted=SessionProviders.TODAY, root_uid=root, approvers=approvers)
+        approvers = {PYTHON: "org.projectluma.Approvals"}
+        self.assertEqual(ask(":1.5", approvers)[:2], ("", ""))
+        self.assertEqual(ask(":1.99", approvers)[:2], ("not_trusted", "does not own org.projectluma.Approvals"))
+        # Any other method (no approvers offered): the same program is not trusted.
+        self.assertEqual(ask(":1.5", None)[:2], ("not_trusted", "not the Shell or Settings"))
+
+
 @unittest.skipUnless(LINUX, "needs Linux /proc and pidfds")
 class DbusActivatedSettings(unittest.TestCase):
     """Settings started by D-Bus activation runs in dbus-:1.2-org.gnome.Settings@0.service, a unit no name prefix

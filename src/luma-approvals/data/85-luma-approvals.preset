@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: Apache-2.0
+# Approvals in sessions without Luma's shell; the unit skips itself in the GNOME session.
+enable luma-approvals.service

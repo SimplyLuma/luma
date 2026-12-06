@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Luma approvals for sessions without Luma's shell
+Documentation=file:///usr/share/doc/luma-approvals/README.md
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionEnvironment=!XDG_SESSION_CLASS=greeter
+
+[Service]
+Type=dbus
+BusName=org.projectluma.Approvals
+# Skipped, not failed, in the GNOME session (GNOME Shell shows these approvals itself) and wherever no session
+# provider but GNOME's names the running desktop: luma_approvals/guard.py.
+ExecCondition=/usr/libexec/luma-approvals --check-session
+ExecStart=/usr/libexec/luma-approvals
+Restart=on-failure
+RestartSec=5
+Slice=session.slice
+
+[Install]
+WantedBy=graphical-session.target

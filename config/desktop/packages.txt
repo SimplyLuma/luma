@@ -169,6 +169,7 @@ luma-nearbyd-0.1.0-1.luma.9.fc44.x86_64
 luma-nearby-hand-0.2.0-1.luma.2.fc44.noarch
 luma-nearby-bridge-localsend-0.1.0-1.luma.1.fc44.noarch
 luma-nearby-bridge-quickshare-0.1.0-1.luma.2.fc44.x86_64
+luma-approvals-0.1.0-1.luma.1.fc44.x86_64
 
 # Graphics drivers with hardware H.264/H.265 encode (replace Fedora's, which
 # build none): Mesa with video-codecs h264enc/h265enc (patches/mesa) on every
