@@ -355,8 +355,15 @@ def stop_units(manifest: dict) -> None:
             states = run("systemctl", *_user(user), "is-active", *units["user"], check=False).stdout.split()
             still += [unit for unit, state in zip(units["user"], states) if state in {"active", "activating",
                                                                                       "deactivating", "reloading"}]
-    if units["system"]:
-        run("systemctl", "stop", *units["system"], check=False, timeout=300)
+    # Mounts go last, in their own call: systemctl enqueues one stop job per
+    # unit, and a mount whose job runs before its users' jobs are queued is
+    # unmounted while they still hold it (dev-binderfs.mount: "target is
+    # busy" while waydroid-container still had its binder devices open).
+    late = (".mount", ".automount", ".swap")
+    for batch in ([unit for unit in units["system"] if not unit.endswith(late)],
+                  [unit for unit in units["system"] if unit.endswith(late)]):
+        if batch:
+            run("systemctl", "stop", *batch, check=False, timeout=300)
     still += [unit for unit in units["system"]
               if run("systemctl", "is-active", "--quiet", unit, check=False).returncode == 0]
     if still:
@@ -433,7 +440,10 @@ def start_units(manifest: dict, active: dict | None = None) -> None:
     wanted = wanted_units(manifest)
     _start_wanted(wanted["system"])
     for user in user_managers():
-        run("systemctl", *_user(user), "restart", "systemd-tmpfiles-setup.service", check=False)
+        # The layer's user-tmpfiles.d entries (systemd-tmpfiles-setup.service
+        # refuses a manual restart), run by that person's own manager.
+        run("systemd-run", *_user(user), "--wait", "--quiet", "--collect",
+            "systemd-tmpfiles", "--user", "--create", check=False, timeout=120)
         _start_wanted(wanted["user"], _user(user))
     if active:
         if active.get("system"):

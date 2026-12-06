@@ -183,15 +183,17 @@ class Commands:
     def __call__(self, *args, check=True, timeout=600):
         import subprocess
         self.calls.append(args)
-        out = ""
+        out, code = "", 0
         words = [arg for arg in args if not arg.startswith("--machine=") and arg != "--user"]
-        if args[:2] == ("loginctl", "list-users"):
+        if words[1:3] == ["is-active", "--quiet"]:
+            code = 0 if set(words[3:]) & self.active else 3
+        elif args[:2] == ("loginctl", "list-users"):
             out = "\n".join(self.users)
         elif words[1:2] == ["is-active"]:
             out = "\n".join("active" if unit in self.active else "inactive" for unit in words[2:])
         elif words[1:4] == ["show", "-P", "LoadState"]:
             out = "\n".join("loaded" if unit in self.loaded else "not-found" for unit in words[4:])
-        return subprocess.CompletedProcess(args, 0, out, "")
+        return subprocess.CompletedProcess(args, code, out, "")
 
     def starts(self):
         return [args for args in self.calls if "start" in args]
@@ -241,6 +243,25 @@ class Units(unittest.TestCase):
         fake = Commands(active={"luma-android.service"})
         with mock.patch.object(engine, "run", fake), self.assertRaises(engine.EngineError):
             engine.stop_units({"units": UNITS})
+
+    def test_stop_unmounts_after_the_services(self):
+        units = UNITS + ["/usr/lib/systemd/system/dev-binderfs.mount",
+                         "/usr/lib/systemd/system/waydroid-container.service"]
+        fake = Commands()
+        with mock.patch.object(engine, "run", fake):
+            engine.stop_units({"units": units})
+        stops = [call for call in fake.calls if "stop" in call and "--user" not in call]
+        self.assertEqual(stops[-1], ("systemctl", "stop", "dev-binderfs.mount"))
+        self.assertIn("waydroid-container.service", stops[0])
+        self.assertNotIn("dev-binderfs.mount", stops[0])
+
+    def test_user_tmpfiles_run_in_the_user_manager(self):
+        fake = Commands(active={"graphical-session.target"})
+        with mock.patch.object(engine, "run", fake):
+            engine.start_units({"units": UNITS})
+        tmpfiles = [call for call in fake.calls if "systemd-tmpfiles" in call]
+        self.assertEqual(tmpfiles[0][:3], ("systemd-run", "--user", "--machine=luma@.host"))
+        self.assertFalse([call for call in fake.calls if "systemd-tmpfiles-setup.service" in call])
 
     def test_removal_finds_a_user_unit_still_loaded(self):
         with tempfile.TemporaryDirectory() as directory:
