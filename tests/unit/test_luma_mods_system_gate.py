@@ -54,6 +54,15 @@ class Admission(unittest.TestCase):
         self.assertEqual(self.proc.admit(deployment=lambda *_: None, child_of=lambda *a, **k: 99),
                          'org.projectluma.Mods')
 
+    def test_the_signed_depot_is_admitted_by_its_deployment_not_its_name(self):
+        self.proc.sandbox('org.projectluma.Depot')
+        checked = []
+        self.assertEqual(self.proc.admit(deployment=lambda info, app, child: checked.append((app, child)),
+                                         child_of=lambda *a, **k: 99), 'org.projectluma.Depot')
+        self.assertEqual(checked, [('org.projectluma.Depot', 99)])
+        with self.assertRaises(TransactionError):
+            self.proc.admit(deployment=mock.Mock(side_effect=ValueError('unsigned')), child_of=lambda *a, **k: 99)
+
     def test_another_app_or_an_unsigned_mods_is_refused(self):
         self.proc.sandbox('org.example.Other')
         with self.assertRaises(TransactionError):
@@ -120,6 +129,20 @@ class Order(unittest.TestCase):
             invocation.return_dbus_error.assert_called_once()
             invocation.return_value.assert_not_called()
         service._authority.check.assert_not_called()
+
+    def test_depot_may_change_only_built_in_mods(self):
+        for who in ('org.projectluma.Depot', 'luma-depot'):
+            service = self.service(admitted=True, ready=True)
+            service._admit = mock.Mock(return_value=who)
+            for method, parameters in (('StageCatalog', GLib.Variant('(sssb)', ('m', 's', 'c', True))),
+                                       ('Activate', GLib.Variant('(sb)', ('x', True))),
+                                       ('Rollback', GLib.Variant('(sb)', ('x', True)))):
+                self.call(service, method, parameters).return_dbus_error.assert_called_once()
+            service._authority.check.assert_not_called()
+            service._coordinator.rollback.assert_not_called()
+            with mock.patch.object(system_service.ModTransactionService, '_builtin') as builtin:
+                self.call(service, 'RemoveBuiltin', GLib.Variant('(sbb)', ('android', False, True)))
+                builtin.assert_called_once()
 
     def test_a_closed_service_raises_no_prompt_rollback_included(self):
         service = self.service(admitted=True, ready=False)
