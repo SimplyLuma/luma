@@ -37,6 +37,9 @@
   "state_directories": [
     "/var/lib/waydroid"
   ],
+  "runtime_files": {
+    "/var/lib/misc/dnsmasq.waydroid0.leases": "DHCP leases of the Android container network; waydroid-net.sh starts dnsmasq with this fixed path."
+  },
   "data": [
     {
       "name": "images",

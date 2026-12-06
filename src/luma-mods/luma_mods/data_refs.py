@@ -408,6 +408,11 @@ def drop_data(name, delete_data=False):
                 except OSError:
                     break
                 parent = parent.parent
+        for path in manifest.get('runtime_files', {}):
+            if path.startswith('/var/lib/'):
+                target = var_root / path.removeprefix('/var/')
+                if target.is_file() and not target.is_symlink():
+                    target.unlink()
         if delete_data:
             for directory in manifest.get('state_directories', []):
                 if directory.startswith('/var/'):

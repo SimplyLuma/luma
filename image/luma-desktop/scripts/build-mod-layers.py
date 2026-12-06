@@ -332,6 +332,11 @@ def build(spec, architecture, profile_name):
     for path in state_dirs:
         if not path.startswith('/var/lib/') or os.path.normpath(path) != path or path.count('/') < 3:
             fail(f'{name}: state directory {path} must be one directory below /var/lib')
+    runtime_files = spec.get('runtime_files', {})
+    for path in runtime_files:
+        if not path.startswith('/var/lib/') or os.path.normpath(path) != path or at(path).exists() \
+                or any(path.startswith(f'{directory}/') for directory in state_dirs):
+            fail(f'{name}: run-time file {path} must be a file under /var/lib that the image does not carry')
     manifest = {
         'schema': 'org.projectluma.builtin-mod-manifest/v1',
         'id': spec['id'], 'name': name, 'kind': spec['kind'], 'title': spec['title'],
@@ -354,6 +359,9 @@ def build(spec, architecture, profile_name):
         # time (declared in the spec), then the data checkouts.
         'state_directories': sorted({path for path, _ in var_dirs} | set(state_dirs))
         + [data['checkout'] for data in spec.get('data', [])],
+        # Files the Mod's programs write at fixed paths outside its own
+        # directories: removed with the Mod, whether or not its data is kept.
+        'runtime_files': dict(sorted(runtime_files.items())),
         'shared_with_base': sorted(shared),
         'removed_base_directories': sorted(removed_dirs),
         'data': data_records,

@@ -206,9 +206,20 @@ def data_bytes(manifest: dict) -> int:
 
 
 def homes() -> list[pwd.struct_passwd]:
-    return [entry for entry in pwd.getpwall()
-            if entry.pw_uid >= 1000 and entry.pw_uid < 60000 and entry.pw_dir.startswith("/home/")
-            and os.path.isdir(entry.pw_dir)]
+    people = [entry for entry in pwd.getpwall()
+              if entry.pw_uid >= 1000 and entry.pw_uid < 60000 and entry.pw_dir.startswith("/home/")
+              and os.path.isdir(entry.pw_dir)]
+    # A root login (SSH, machinectl) starts root's user manager, which applies
+    # the Mod's user tmpfiles too. /root is a link to /var/roothome.
+    try:
+        root = pwd.getpwuid(0)
+    except KeyError:
+        return people
+    home = os.path.realpath(root.pw_dir)
+    if os.path.isdir(home):
+        people.append(pwd.struct_passwd((root.pw_name, root.pw_passwd, 0, root.pw_gid,
+                                         root.pw_gecos, home, root.pw_shell)))
+    return people
 
 
 def kept_data(manifest: dict) -> bool:

@@ -148,6 +148,21 @@ class Transactions(unittest.TestCase):
         self.assertEqual(journal.record["result"], "done")
 
 
+class Homes(unittest.TestCase):
+    def test_root_home_is_resolved_and_included(self):
+        with tempfile.TemporaryDirectory() as directory:
+            real = Path(directory) / "var/roothome"
+            real.mkdir(parents=True)
+            link = Path(directory) / "root"
+            link.symlink_to("var/roothome")
+            person = pwd.struct_passwd(("luma", "x", 1000, 1000, "", directory, "/bin/sh"))
+            root = pwd.struct_passwd(("root", "x", 0, 0, "", str(link), "/bin/sh"))
+            with mock.patch.object(engine.pwd, "getpwall", return_value=[root, person]), \
+                    mock.patch.object(engine.pwd, "getpwuid", return_value=root):
+                found = engine.homes()
+            self.assertEqual([(entry.pw_uid, entry.pw_dir) for entry in found], [(0, os.path.realpath(real))])
+
+
 class Launchers(unittest.TestCase):
     def test_park_and_restore_launchers(self):
         with tempfile.TemporaryDirectory() as directory:

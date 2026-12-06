@@ -129,6 +129,7 @@ PYTHONPYCACHEPREFIX=%{_builddir}/pycache \
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_boundary.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_builtin.py
+PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_drop_data.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 
 %files
@@ -193,6 +194,10 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
   which stopped gdm), reach user managers with the runner's stderr (a
   captured stderr made every user-scope call fail), unmerge before merging,
   and fail the removal check while a user manager still has a unit loaded.
+- Removal drops the run-time state the Mod declares (state directories with
+  its data, run-time files such as the Android network's DHCP leases always),
+  the emptied data checkout parent, and per-user data in root's home too.
+- The drill image is built without rpmbuild's SOURCE_DATE_EPOCH.
 
 * Sat Dec 05 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.26
 - luma-mod-data: check out each enabled built-in Mod's data ref (from the
