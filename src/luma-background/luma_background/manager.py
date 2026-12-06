@@ -14,6 +14,9 @@ from typing import Callable, Iterable, Protocol
 
 from . import ids, journal, units
 from .categories import CATEGORIES, WAKE_REASONS
+
+RESULT_ALLOW = 1          # the portal's NotifyBackground answers
+RESULT_ALLOW_INSTANCE = 2
 from .cgroup import CpuSampler, Usage
 from .policy import PolicyStore
 from .registry import AgentRecord, Registry
@@ -179,6 +182,9 @@ class Manager:
             record = self.agents[app]
             journal.send(f"Registered {record.origin} background agent for {record.name} "
                          f"({record.category.id})", app_id=app, event="registered")
+        for record in self.agents.values():
+            if record.first_party:
+                self._grant_first_party(record)
         for app in sorted(set(previous) - set(self.agents)):
             journal.send("Background agent unregistered", app_id=app, event="unregistered")
             self._pending.pop(app, None)
@@ -232,8 +238,29 @@ class Manager:
 
     # -- Policy --------------------------------------------------------------
 
+    def _effective(self, record: AgentRecord):
+        return self.policy.effective(record.app_id, trusted_install=record.trusted_install,
+                                     first_party=record.first_party)
+
+    def _grant_first_party(self, record: AgentRecord) -> None:
+        """Luma's own app is allowed by the system, on every install, at every sign-in.
+
+        Idempotent. A refusal stored before this rule (an answered prompt, a
+        switch, the portal's tools) is replaced; only the app declining for
+        itself stands.
+        """
+        decision = self.policy.decision(record.app_id)
+        if decision.value == "deny" and decision.source == "app":
+            return
+        if decision.value != "allow":
+            self.policy.set_decision(record.app_id, True, "system")
+            journal.send(f"{record.name} is Luma's own app: it may work in the background",
+                         app_id=record.app_id, event="allowed", LUMA_BACKGROUND_SOURCE="system")
+        if record.origin == "flatpak":
+            self.permissions.set(record.app_id, True)
+
     def _allowed(self, record: AgentRecord) -> bool:
-        return self.policy.effective(record.app_id, trusted_install=record.trusted_install).allowed
+        return self._effective(record).allowed
 
     def _may_run(self, record: AgentRecord) -> bool:
         return record.has_unit and self._allowed(record)
@@ -245,6 +272,8 @@ class Manager:
 
     def set_allowed(self, app: str, allowed: bool, source: str) -> None:
         record = self.record(app)
+        if record.first_party and not allowed and source != "app":
+            raise Refused(f"{record.name} is part of Luma and always works in the background")
         changed = self.policy.set_decision(app, allowed, source)
         if record.origin == "flatpak":
             self.permissions.set(app, allowed)
@@ -292,12 +321,17 @@ class Manager:
         wanted = "allow" if value == "yes" else "deny"
         if current == wanted:
             return
+        record = self.agents.get(app)
+        if record is not None and record.first_party:
+            # Luma's own app: the table says yes, whatever wrote it.
+            self._grant_first_party(record)
+            return
         if value == "yes" and not previous and not current:
             self.refresh()
             record = self.agents.get(app)
             if record is None:
                 return
-            effective = self.policy.effective(app, trusted_install=record.trusted_install)
+            effective = self._effective(record)
             if effective.default == "on":
                 self.policy.set_decision(app, True, "portal")
                 return
@@ -326,8 +360,11 @@ class Manager:
         if record is None:
             reply(2)
             return
-        effective = self.policy.effective(app, trusted_install=record.trusted_install)
-        if effective.decision == "allow":
+        effective = self._effective(record)
+        if record.first_party:
+            self._grant_first_party(record)
+            reply(RESULT_ALLOW if self._effective(record).allowed else RESULT_ALLOW_INSTANCE)
+        elif effective.decision == "allow":
             reply(1)
         elif effective.decision == "deny":
             reply(0)
@@ -350,6 +387,11 @@ class Manager:
         """Show the one-time prompt; every caller waiting on it gets the answer."""
 
         record = self.record(app)
+        if record.first_party:
+            # Never asked: Luma's own apps are allowed by the system.
+            self._grant_first_party(record)
+            reply("allow" if self._effective(record).allowed else None)
+            return
         waiting = self._prompts_open.get(app)
         if waiting is not None:
             waiting.append(reply)
@@ -373,7 +415,7 @@ class Manager:
     def request_background(self, app: str, *, reason: str, autostart: bool,
                            reply: Callable[[int, dict], None]) -> None:
         record = self.record(app)
-        effective = self.policy.effective(app, trusted_install=record.trusted_install)
+        effective = self._effective(record)
 
         def finish(allowed: bool, response: int, *, wake: bool = True) -> None:
             started = bool(allowed and autostart and record.has_unit)
@@ -381,6 +423,11 @@ class Manager:
                 self.wake(app, "request", {})
             reply(response, {"background": allowed, "autostart": started})
 
+        if record.first_party:
+            self._grant_first_party(record)
+            allowed = self._effective(record).allowed
+            finish(allowed, 0 if allowed else 1)
+            return
         if effective.decision == "allow" or (effective.decision == "unset" and effective.default == "on"):
             finish(True, 0)
             return
@@ -743,7 +790,7 @@ class Manager:
 
     def describe(self, app: str, reader: str = "") -> dict:
         record = self.record(app)
-        effective = self.policy.effective(app, trusted_install=record.trusted_install)
+        effective = self._effective(record)
         app_state = self.state.app(app)
         status = self.systemd.status(record.unit) if record.has_unit else UnitStatus()
         usage = Usage()
@@ -782,6 +829,7 @@ class Manager:
             "decision": effective.decision,
             "default": effective.default,
             "essential": effective.essential,
+            "system": effective.system,
             "origin": record.origin,
             "state": state,
             "last-run": app_state.last_run_usec,

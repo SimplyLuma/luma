@@ -339,14 +339,16 @@ def luma_remote_pinned(base: Path | None = None) -> bool:
         _openpgp_fingerprint(key) == fingerprint
 
 
-def luma_origin(app: str, data_home: Path | None = None) -> bool:
-    """One of Luma's own applications: installed system-wide from the pinned luma remote, and not
-    also installed for the person (a same-named copy). Never by its name alone."""
+def luma_origin(app: str, data_home: Path | None = None, *, base: Path | None = None) -> bool:
+    """Installed system-wide from the pinned luma remote, and not also installed for the person
+    (a same-named copy). Never by its name alone. The luma remote also carries reviewed
+    third-party apps: whether an app is Luma's own is ``first_party.is_first_party``."""
     data_home = data_home or Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
+    base = base or SYSTEM_INSTALLATION
     if (data_home / "flatpak/app" / app).exists():
         return False
-    deploy = SYSTEM_INSTALLATION / "app" / app / "current/active/deploy"
-    return deploy.exists() and _origin(deploy) == LUMA_REMOTE and luma_remote_pinned()
+    deploy = base / "app" / app / "current/active/deploy"
+    return deploy.exists() and _origin(deploy) == LUMA_REMOTE and luma_remote_pinned(base)
 
 
 def _above_or_inside(app: str, prefix: str) -> bool:
@@ -1124,8 +1126,9 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
         found_places, found_names = cancellations(app, parser, shared, locks=locks)
         places += found_places
         names += found_names
+        from .first_party import APPS
         from .flatpak_permissions import FIRST_PARTY
-        if not first and app.startswith(FIRST_PARTY):
+        if not first and (app in APPS or app.startswith(FIRST_PARTY)):
             # A Luma name without Luma's origin (a user copy that appeared later, a sideloaded bundle) gets
             # the protected-path exclusions an override written for Luma's own copy left out.
             from .flatpak_permissions import exclusions
@@ -1357,6 +1360,8 @@ def refresh() -> None:
         assert_applications(store=_store())
     except (OSError, subprocess.SubprocessError, ImportError) as error:
         print(f"luma-flatpak-guard: {error}", file=sys.stderr)
+    from .first_party import grant_installed
+    grant_installed()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1374,6 +1379,10 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, subprocess.SubprocessError) as error:
         print(f"luma-flatpak-guard: {error}", file=sys.stderr)
         code = 1
+    # Luma's own apps are never asked: their grants are written before they can start.
+    from .first_party import grant_installed
+    for table, entry, app in grant_installed():
+        print(f"luma-flatpak-guard: granted {table}/{entry} to {app}")
     return code
 
 

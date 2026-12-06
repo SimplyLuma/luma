@@ -8,6 +8,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -192,6 +193,21 @@ class Ask(unittest.TestCase):
         self.assertEqual(self.rows()[APP], ["yes"])
         self.asker.finish("org.example.No", "microphone", 1)
         self.assertEqual(self.rows()["org.example.No"], ["no"])
+
+    def test_lumas_own_apps_are_granted_without_a_dialog(self):
+        with mock.patch("luma_installer.flatpak_guard.luma_origin", return_value=True):
+            self.asker.request("org.projectluma.VoiceMemos", "microphone")
+            # A third-party app on the same remote is still asked.
+            self.asker.request(APP, "microphone")
+        self.assertEqual(self.rows()["org.projectluma.VoiceMemos"], ["yes"])
+        self.assertEqual(self.withdrawn, ["org.projectluma.VoiceMemos"])
+        self.assertEqual([call[4][1] for call in self.connection.calls], [APP])
+
+    def test_a_luma_name_from_elsewhere_is_asked(self):
+        with mock.patch("luma_installer.flatpak_guard.luma_origin", return_value=False):
+            self.asker.request("org.projectluma.VoiceMemos", "microphone")
+        self.assertEqual(len(self.connection.calls), 1)
+        self.assertNotIn("org.projectluma.VoiceMemos", self.rows())
 
     def test_a_stored_answer_is_never_asked_again(self):
         self.model.set_device(APP, "microphone", False)

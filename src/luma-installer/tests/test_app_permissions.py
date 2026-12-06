@@ -262,6 +262,12 @@ class Flatpak(unittest.TestCase):
             self.assertEqual(flatpak_permissions.exclusions("org.projectluma.Depot", ["home"]), [])
         with mock.patch("luma_installer.flatpak_guard.luma_origin", return_value=False):
             self.assertIn("--nofilesystem=~/.ssh", flatpak_permissions.exclusions("org.projectluma.Depot", ["home"]))
+        # Filer and Viola are Luma's own too, though their IDs are not Luma-prefixed; a
+        # third-party app from the same remote is narrowed as before.
+        with mock.patch("luma_installer.flatpak_guard.luma_origin", return_value=True):
+            self.assertEqual(flatpak_permissions.exclusions("org.gnome.Nautilus", ["host"]), [])
+            self.assertEqual(flatpak_permissions.exclusions("com.rhyme.viola", ["home"]), [])
+            self.assertIn("--nofilesystem=~/.ssh", flatpak_permissions.exclusions("org.example.Editor", ["home"]))
 
     def test_never_narrower_than_the_bundle(self):
         calls = []

@@ -115,6 +115,12 @@ class Asker:
             return
         if self.answered(app, kind):
             return  # the script sees the row; the ask is cleared there
+        from .first_party import is_first_party
+        if is_first_party(app):
+            # Luma's own apps are never asked (one installed mid-session, before the guard granted it).
+            self.model.set_device(app, kind, True)
+            self.withdraw(app)
+            return
         names = self.backends()
         if not names or self.connection is None:
             print(f"luma-app-permissions: {app}: no portal to ask for the {kind}", file=sys.stderr)

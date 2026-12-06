@@ -34,8 +34,8 @@ _XDG = {"Desktop": "xdg-desktop", "Documents": "xdg-documents", "Downloads": "xd
         "Pictures": "xdg-pictures", "Public": "xdg-public-share", "Templates": "xdg-templates", "Videos": "xdg-videos"}
 REMOVABLE = ("/media", "/run/media", "/mnt")
 _RANK = {"chooser": 0, "folders": 1, "all": 2}
-# Luma's own system apps (Depot is the installer and reads its records) keep
-# what their signed manifests declare.
+# Names reserved for Luma. Whether an installed app is Luma's own is
+# first_party.is_first_party, never this prefix.
 FIRST_PARTY = ("org.projectluma.", "io.luma.")
 
 
@@ -163,12 +163,11 @@ def exclusions(app_id: str, declared: list[str]) -> list[str]:
     broad = level(declared)[0] == "all"
     if not broad:
         return arguments
-    if app_id.startswith(FIRST_PARTY):
-        # Luma's own system applications keep what their signed manifests declare: by origin only
-        # (the pinned luma remote, system-wide), never by name.
-        from .flatpak_guard import luma_origin
-        if luma_origin(app_id):
-            return arguments
+    from .first_party import is_first_party
+    if is_first_party(app_id):
+        # Luma's own system applications (Filer and Viola included) keep what their signed
+        # manifests declare: listed and installed from the pinned luma remote, never by name alone.
+        return arguments
     for path in PROTECTED:
         if app_id in path:
             continue  # its own data

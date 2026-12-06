@@ -10,6 +10,7 @@ from luma_background.cgroup import CpuSampler, Usage
 from luma_background.manager import Manager, NotFound, Refused, UnitStatus
 from luma_background.policy import PolicyStore, load_defaults
 from luma_background.registry import Registry
+from luma_background.registry import first_party as REAL_FIRST_PARTY
 from luma_background.state import StateStore
 from helpers import Tree
 
@@ -122,9 +123,13 @@ class ManagerTests(unittest.TestCase):
         for patcher in (
             mock.patch.object(units, "NATIVE_SEARCH_PATH", (str(self.tree.bin),)),
             mock.patch.object(units, "_executable", lambda path, require_system: path.exists()),
+            # Which apps are Luma's own is luma_installer's; tests name them.
+            mock.patch("luma_background.registry.first_party",
+                       lambda app, flatpak, layout: app in self.first_party_apps),
         ):
             patcher.start()
             self.addCleanup(patcher.stop)
+        self.first_party_apps = set()
         self.now = 1_800_000_000.0
         self.defaults = self.tree.root / "defaults.toml"
         self.defaults.write_text('[apps]\n"org.projectluma.Messages" = "on"\n"org.projectluma.Weather" = "off"\n')
@@ -177,7 +182,8 @@ class ManagerTests(unittest.TestCase):
         defaults = load_defaults((shipped,))
         for app in ("Messages", "Phone", "Calendar", "Clock", "Connect", "Charlie"):
             self.assertEqual(defaults.get(f"org.projectluma.{app}"), "on", app)
-        self.assertEqual(defaults.get("org.projectluma.Weather"), "off")
+        # Luma's own apps are never off by default (and never asked).
+        self.assertNotIn("off", defaults.values())
 
     def fallback_entry(self):
         return self.tree.autostart("org.projectluma.Messages.Agent", [
@@ -583,6 +589,102 @@ class SamplerTests(unittest.TestCase):
         clock[0] = 102.0
         self.assertEqual(sampler.percent("a", "x", 2_000_000), 50.0)
         self.assertEqual(sampler.percent("b", "x", 2_000_000), 0.0)
+
+
+
+class FirstPartyTests(unittest.TestCase):
+    """Luma's own apps are allowed by the system and never asked; third-party apps still are."""
+
+    setUp = ManagerTests.setUp
+    make = ManagerTests.make
+    add_native = ManagerTests.add_native
+    add_flatpak = ManagerTests.add_flatpak
+
+    def test_filer_running_without_windows_is_allowed_without_a_question(self):
+        # What happened on a new install: Filer (a system Flatpak from the luma remote, no
+        # declaration) ran with no windows and xdg-desktop-portal called NotifyBackground.
+        self.tree.desktop("org.gnome.Nautilus", "/usr/bin/flatpak run org.gnome.Nautilus", flatpak=True)
+        self.first_party_apps.add("org.gnome.Nautilus")
+        manager = self.make()
+        manager.refresh(login=True)
+        answers = []
+        manager.portal_notify_background("org.gnome.Nautilus", answers.append)
+        self.assertEqual(self.prompt.asked, [])
+        self.assertEqual(answers, [1])
+        self.assertEqual(self.permissions.values["org.gnome.Nautilus"], "yes")
+        described = manager.describe("org.gnome.Nautilus")
+        self.assertEqual((described["allowed"], described["system"], described["decision"]), (True, True, "allow"))
+
+    def test_third_party_running_without_windows_is_still_asked(self):
+        self.add_flatpak("com.example.Chat")
+        self.first_party_apps.add("org.gnome.Nautilus")
+        manager = self.make()
+        manager.refresh(login=True)
+        answers = []
+        manager.portal_notify_background("com.example.Chat", answers.append)
+        self.assertEqual([app for app, _reason, _answer in self.prompt.asked], ["com.example.Chat"])
+        self.assertFalse(manager.describe("com.example.Chat")["system"])
+
+    def test_every_path_that_could_ask_grants_instead(self):
+        self.add_flatpak("org.projectluma.Notes", category="sync")
+        self.add_native("org.projectluma.Weather", category="widget-data")
+        self.first_party_apps.update({"org.projectluma.Notes", "org.projectluma.Weather"})
+        manager = self.make()
+        manager.refresh(login=True)
+        replies = []
+        manager.request_background("org.projectluma.Weather", reason="", autostart=False,
+                                   reply=lambda response, results: replies.append((response, results["background"])))
+        manager.portal_permission_changed("org.projectluma.Notes", "yes", "")
+        manager.ask("org.projectluma.Notes", "", replies.append)
+        self.assertEqual(self.prompt.asked, [])
+        self.assertEqual(replies, [(0, True), "allow"])
+        # Off-by-default no longer applies: both agents are written and started at login.
+        self.assertIn("app-org.projectluma.Weather-agent.service", self.systemd.files)
+        self.assertIn("app-org.projectluma.Notes-agent.service", self.systemd.files)
+
+    def test_an_earlier_refusal_is_replaced_at_the_next_sign_in_once(self):
+        self.add_flatpak("org.projectluma.Notes", category="sync")
+        policy_path = self.tree.root / "policy.json"
+        old = PolicyStore(policy_path)
+        old.set_decision("org.projectluma.Notes", False, "prompt")
+        self.first_party_apps.add("org.projectluma.Notes")
+        manager = self.make()
+        manager.refresh(login=True)
+        self.assertEqual(manager.policy.decision("org.projectluma.Notes").value, "allow")
+        self.assertEqual(manager.policy.decision("org.projectluma.Notes").source, "system")
+        self.assertEqual(self.permissions.values["org.projectluma.Notes"], "yes")
+        changed_at = manager.policy.decision("org.projectluma.Notes").changed_at
+        manager.refresh(login=True)
+        self.assertEqual(manager.policy.decision("org.projectluma.Notes").changed_at, changed_at)
+        # The portal's tools saying no are answered with yes again.
+        manager.portal_permission_changed("org.projectluma.Notes", "no", "yes")
+        self.assertEqual(manager.policy.decision("org.projectluma.Notes").value, "allow")
+
+    def test_the_switch_cannot_refuse_lumas_own_app_but_the_app_can_decline(self):
+        self.add_native("org.projectluma.Messages")
+        self.first_party_apps.add("org.projectluma.Messages")
+        manager = self.make()
+        manager.refresh(login=True)
+        for source in ("settings", "dock", "portal", "prompt"):
+            with self.assertRaises(Refused):
+                manager.set_allowed("org.projectluma.Messages", False, source)
+        self.assertTrue(manager.describe("org.projectluma.Messages")["allowed"])
+        manager.set_allowed("org.projectluma.Messages", False, "app")
+        self.assertFalse(manager.describe("org.projectluma.Messages")["allowed"])
+        manager.refresh(login=True)
+        self.assertFalse(manager.describe("org.projectluma.Messages")["allowed"])
+
+    def test_the_installer_decides_who_is_lumas_own(self):
+        layout = self.tree.flatpak_layout()
+        try:
+            import luma_installer.first_party  # noqa: F401
+        except ImportError:
+            self.skipTest("luma_installer is not installed")
+        with mock.patch("luma_installer.flatpak_guard.luma_origin", return_value=True):
+            self.assertTrue(REAL_FIRST_PARTY("org.gnome.Nautilus", flatpak=True, layout=layout))
+            self.assertFalse(REAL_FIRST_PARTY("com.example.Chat", flatpak=True, layout=layout))
+        with mock.patch("luma_installer.flatpak_guard.luma_origin", return_value=False):
+            self.assertFalse(REAL_FIRST_PARTY("org.gnome.Nautilus", flatpak=True, layout=layout))
 
 
 if __name__ == "__main__":

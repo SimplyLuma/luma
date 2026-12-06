@@ -48,6 +48,19 @@ def native_service_role(app):
     return required(app)
 
 
+def first_party(app: str, *, flatpak: bool, layout: "Layout") -> bool:
+    """Luma's own app as installed here: never asked, always allowed (luma_installer.first_party)."""
+    try:
+        from luma_installer.first_party import is_first_party
+    except ImportError:
+        return False  # older/non-Luma host: every app is asked as before
+    try:
+        return is_first_party(app, flatpak=flatpak, data_home=layout.data_home,
+                              installation=layout.flatpak_system)
+    except (OSError, ValueError):
+        return False
+
+
 @dataclass(frozen=True, slots=True)
 class AgentRecord:
     app_id: str
@@ -67,6 +80,8 @@ class AgentRecord:
     desktop_path: str = ""
     #: Generated autostart units that would start this app a second time.
     autostart_units: tuple[str, ...] = ()
+    #: Luma's own app, installed by the system: allowed, and never asked.
+    first_party: bool = False
 
     @property
     def unit(self) -> str:
@@ -367,4 +382,5 @@ class Registry:
             portal_autostart=autostart_argv is not None,
             declaration_path=str(declaration_path or ""),
             desktop_path=entry.path,
+            first_party=trusted and first_party(app, flatpak=entry.is_flatpak, layout=self.layout),
         )
