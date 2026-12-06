@@ -17,6 +17,7 @@ BuildRequires:  python3-devel
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  python3-gobject-base
 BuildRequires:  squashfs-tools
+BuildRequires:  erofs-utils
 Requires:       python3
 Requires:       python3-gobject
 Requires:       gtk4
@@ -129,6 +130,7 @@ PYTHONPYCACHEPREFIX=%{_builddir}/pycache \
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_boundary.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_builtin.py
+PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_layer_guard.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_drop_data.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 
@@ -179,6 +181,18 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_datadir}/polkit-1/actions/org.projectluma.mods.policy
 
 %changelog
+* Sun Dec 06 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Layer guard (luma_mods.layer_guard), shared with Depot's Mod review and the
+  image build: refuses a layer that changes a base directory's owner, group
+  or mode (overlayfs takes them from the top layer), puts a directory over a
+  base file or symlink, carries an undeclared setuid, setgid, world-writable,
+  non-root or device entry, or ships a generated cache over the base's own
+  (MIME database, compiled schemas, base icon theme caches, ld.so.cache, font
+  and module caches). Squashfs, EROFS and GPT images are read without
+  mounting.
+- Built-in reinstall runs the guard against the booted commit before
+  anything changes.
+
 * Sun Dec 06 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.27
 - Built-in Mods: ModTransactions1 ListBuiltin, GetBuiltinTransaction,
   RemoveBuiltin and ReinstallBuiltin (polkit change-builtin); the work runs

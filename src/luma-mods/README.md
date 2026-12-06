@@ -26,6 +26,10 @@ contains:
 - deterministic image-composition locks that bind a resolved Mod graph to one
   base, architecture, presentation, hardware, and kernel tuple without
   executing it; and
+- a layer guard (`luma_mods.layer_guard`), shared with Depot's review and the
+  image build, that refuses a layer which would change a base directory's owner,
+  group or mode, carry undeclared setuid, setgid or world-writable files, or ship
+  a generated cache over the base's own; and
 - a data-only, polkit-gated system boundary whose rpm-ostree adapter stays
   closed until recovery readiness is independently proven. The boundary now
   journals known-good/candidate deployments before activation and packages
