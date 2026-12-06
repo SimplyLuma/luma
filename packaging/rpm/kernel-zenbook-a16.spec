@@ -72,12 +72,6 @@ install -D -m 0644 "$output_dir/arch/arm64/boot/dts/%{dtb}" %{buildroot}/usr/lib
 install -m 0644 "$output_dir/arch/arm64/boot/dts/%{dtb}" %{buildroot}/usr/lib/modules/%{kver}/devicetree
 rm -f %{buildroot}/usr/lib/modules/%{kver}/build %{buildroot}/usr/lib/modules/%{kver}/source
 install -D -m 0644 config/kernel/zenbook-a16-7.3.json %{buildroot}/usr/share/luma/kernel/source-lock.json
-%attr(0755,root,root) /usr/libexec/luma/luma-ux3607oa-rtc
-%{_unitdir}/luma-ux3607oa-rtc-restore.service
-%{_unitdir}/luma-ux3607oa-rtc-save.service
-%{_unitdir}/luma-ux3607oa-rtc-save.timer
-%{_unitdir}/sysinit.target.wants/luma-ux3607oa-rtc-restore.service
-%{_unitdir}/timers.target.wants/luma-ux3607oa-rtc-save.timer
 # The PMIC RTC counter's epoch offset (see the helper's header).
 install -D -m 0755 devices/asus/ux3607oa/rtc/luma-ux3607oa-rtc %{buildroot}/usr/libexec/luma/luma-ux3607oa-rtc
 install -d -m 0755 %{buildroot}%{_unitdir}/sysinit.target.wants %{buildroot}%{_unitdir}/timers.target.wants
@@ -119,3 +113,9 @@ PY
 %license /usr/share/licenses/%{name}
 /usr/lib/modules/%{kver}
 /usr/share/luma/kernel/source-lock.json
+%attr(0755,root,root) /usr/libexec/luma/luma-ux3607oa-rtc
+%{_unitdir}/luma-ux3607oa-rtc-restore.service
+%{_unitdir}/luma-ux3607oa-rtc-save.service
+%{_unitdir}/luma-ux3607oa-rtc-save.timer
+%{_unitdir}/sysinit.target.wants/luma-ux3607oa-rtc-restore.service
+%{_unitdir}/timers.target.wants/luma-ux3607oa-rtc-save.timer
