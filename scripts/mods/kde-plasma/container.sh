@@ -120,6 +120,17 @@ mkdir -p "$P$MOD/xdg"
 [ -d "$R/etc/pam.d" ] && { mkdir -p "$P/usr/lib/pam.d"; cp -a "$R/etc/pam.d/." "$P/usr/lib/pam.d/"; }
 (cd "$R/etc" && find . -mindepth 1 \( -path ./xdg -o -path './xdg/*' -o -path ./pam.d -o -path './pam.d/*' \) -prune -o -print | sort) > "$O/etc-dropped.txt"
 
+# Units the packages enable on targets every session or the system reaches (default.target.wants ...) would
+# run in Prairie too: user units move to plasma-workspace.target (Plasma sessions only); anything else refuses.
+U=$P/usr/lib/systemd/user
+for link in "$U"/default.target.wants/* "$U"/graphical-session.target.wants/*; do
+  [ -L "$link" ] || continue
+  mkdir -p "$U/plasma-workspace.target.wants"; mv "$link" "$U/plasma-workspace.target.wants/"
+  rmdir --ignore-fail-on-non-empty "${link%/*}"; echo "user unit ${link##*/}: plasma-workspace.target" >> "$O/units-moved.txt"
+done
+if find "$P/usr/lib/systemd" -path '*.wants/*' -o -path '*.requires/*' | grep -v '/systemd/user/plasma-[a-z-]*\.target\.wants/'; then
+  echo "REFUSED: units enabled outside Plasma's own targets"; exit 8; fi
+
 # The Mod's own files (config/mods/kde-plasma/layer/sysext), then its two Breeze look-and-feel packages:
 # KDE's Breeze and Breeze Dark, unchanged but for the panel layout.
 cp -r --preserve=mode,timestamps,links "$CONF/layer/sysext/." "$P/"
