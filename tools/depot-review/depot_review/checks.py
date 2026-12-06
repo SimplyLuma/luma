@@ -102,6 +102,11 @@ def package_checks(facts: dict, upload: dict, submission: dict, policy: dict, lu
         out.append(malware_check(facts, label))
         return out
     fmt = facts["format"]
+    if fmt == "mod":
+        out.append(check(f"format{label}", True, "A system extension image."))
+        out.append(mod_layer_check(facts, label))
+        out.append(malware_check(facts, label))
+        return out
     if fmt == "appimage":
         out.append(check(f"format{label}", False, "AppImage support is coming soon. For now, please send "
                          "a Flatpak bundle, or an .rpm or .deb package.",
@@ -158,6 +163,23 @@ def package_checks(facts: dict, upload: dict, submission: dict, policy: dict, lu
         out.append(check(f"contents{label}", False, "Your package " + refusal + "."))
     out.append(malware_check(facts, label))
     return out
+
+
+def mod_layer_check(facts: dict, label: str) -> dict:
+    """The Mods engine's layer guard (src/luma-mods/luma_mods/layer_guard.py):
+    the same refusal the engine gives before a merge, so it never reaches
+    anyone."""
+    problems = (facts.get("mod_layer") or {}).get("problems")
+    if problems is None:
+        return check(f"base-safety{label}", False, "Depot has no Luma base to check this Mod against. Luma "
+                     "will look at this; you don't need to do anything.", internal=True)
+    if not problems:
+        return check(f"base-safety{label}", True, "The Mod leaves Luma's own files, folders and caches alone.")
+    shown = "; ".join(problems[:10]) + (f" (and {len(problems) - 10} more)" if len(problems) > 10 else "")
+    return check(f"base-safety{label}", False, "Your Mod would change parts of Luma that every program "
+                 "relies on. Folders Luma already has must keep Luma's owner and permissions, files may not be "
+                 "setuid, setgid or writable by everyone unless the manifest declares them, and generated "
+                 "caches are rebuilt by Luma, not shipped: " + shown, detail="\n".join(problems))
 
 
 def malware_check(facts: dict, label: str) -> dict:

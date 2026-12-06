@@ -5,7 +5,8 @@
       [--clamav-db DIR] > facts.json
 
 Every package is opened with the tools its own format uses (flatpak and
-ostree, rpm, dpkg-deb, unsquashfs), never executed. The facts printed here are
+ostree, rpm, dpkg-deb, unsquashfs; a Mod's system extension image with the
+Mods engine's layer guard), never executed. The facts printed here are
 all review needs: identity, architecture, runtime, what it can reach, and the
 malware scan of every file it would install.
 """
@@ -220,6 +221,39 @@ def inspect_appimage(upload: Path, work: Path) -> dict:
 
 # -- Malware ---------------------------------------------------------------------
 
+# -- Mods ----------------------------------------------------------------------
+
+def layer_guard():
+    """The Mods engine's own layer guard (src/luma-mods), so Depot refuses
+    exactly what the engine would refuse before a merge."""
+    import importlib.util
+    path = Path(__file__).resolve().parents[3] / "src/luma-mods/luma_mods/layer_guard.py"
+    spec = importlib.util.spec_from_file_location("luma_mods_layer_guard", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses look their module up
+    spec.loader.exec_module(module)
+    return module
+
+
+def inspect_mod(upload: Path, base_listing: Path | None, manifest: Path | None) -> dict:
+    """A Mod's system extension image: read, never mounted, and checked against
+    the Luma base it would merge over."""
+    guard = layer_guard()
+    try:
+        entries = guard.read_layer(upload)
+    except guard.LayerError as error:
+        raise Refused(f"Depot couldn't read this Mod's system extension image: {error}. Send a squashfs or "
+                      "EROFS image (bare or in a GPT disk image).") from error
+    facts = {"format": "mod", "arch": "", "scan_root": str(upload),
+             "mod_layer": {"entries": len(entries), "problems": None}}
+    if base_listing is None:
+        return facts
+    declared = json.loads(manifest.read_text()) if manifest else None
+    facts["mod_layer"]["problems"] = guard.check(entries, guard.ListingBase.load(base_listing),
+                                                 guard.declared_modes(declared))
+    return facts
+
+
 def scan(paths: list[str], database: str | None) -> dict:
     if not database:
         return {"ran": False, "message": "no signature database"}
@@ -239,6 +273,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--format", default="")
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--clamav-db")
+    parser.add_argument("--base-listing", type=Path, help="Mods: the Luma base the layer merges over")
+    parser.add_argument("--mod-manifest", type=Path, help="Mods: the manifest declaring special modes")
     args = parser.parse_args(argv)
     work = args.work
     if work.exists():
@@ -249,7 +285,9 @@ def main(argv: list[str] | None = None) -> int:
     kind = sniff(args.upload)
     facts["sniffed"] = kind
     try:
-        if kind == "rpm":
+        if args.format == "mod":
+            facts.update(inspect_mod(args.upload, args.base_listing, args.mod_manifest))
+        elif kind == "rpm":
             facts.update(inspect_rpm(args.upload, work))
         elif kind == "deb":
             facts.update(inspect_deb(args.upload, work))

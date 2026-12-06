@@ -73,6 +73,10 @@ class Config:
     # VM is at fault and the result is couldnt_run, not a finding.
     control_bundle: Path = Path("/srv/dev-storage/depot-review/testapp/depot-hello-1.1-x86_64.flatpak")
     control_app_id: str = "io.github.nmcmil.DepotHello"
+    # Per CPU, the Luma base a Mod's layer is checked against: a listing written by
+    # `python3 -m luma_mods.layer_guard listing --ostree-repo REPO --ref luma/1/<arch>/stable`.
+    # Without one, Mod checks end in attention, never in a pass.
+    mod_base_listings: dict = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: str | None = None) -> "Config":
