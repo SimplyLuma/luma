@@ -22,8 +22,8 @@ property anyone could Get and a PropertiesChanged everyone heard. Now:
   process in another filesystem namespace) reads nothing.
 
 Values reach readers by unicast only: a reader admitted by a Get hears later
-changes; the Shell, Phosh and Settings, when they hold their names, hear them
-too.
+changes; the Shell (every session provider's, see listener_names), Phosh and
+Settings, when they hold their names, hear them too.
 """
 
 from __future__ import annotations
@@ -31,15 +31,83 @@ from __future__ import annotations
 import configparser
 import os
 import re
+import stat
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Callable
 
 from gi.repository import Gio, GLib
 
 ALL, SHARED = "all", "shared"
-#: Host listeners told of every change while they run.
+#: Host listeners told of every change while they run, with no session provider but GNOME's (listener_names).
 TRUSTED_LISTENERS = ("org.gnome.Shell", "sm.puri.Phosh", "org.gnome.Settings")
 _LIMIT = 256
+
+
+# Session providers: read-only data in the OS image, one file per session (see gnome.conf there). Executables=
+# names a provider's shell programs, each admitted only as itself and, where asked, while owning BusName=.
+SESSION_SHELLS_D = Path("/usr/lib/luma-os/session-shells.d")
+# The default session's shell: stands in when gnome.conf is missing, unreadable or predates Executables=.
+DEFAULT_SHELLS: Mapping[str, str] = {"/usr/bin/gnome-shell": "org.gnome.Shell"}
+_BUS_NAME = re.compile(r"[A-Za-z_-][A-Za-z0-9_-]*(?:\.[A-Za-z_-][A-Za-z0-9_-]*)+")
+
+
+def _provider_keys(file: Path, root_uid: int) -> dict[str, str]:
+    """KEY=value of a regular, root-owned file no group or other user can write (the first of each key); {} for
+    anything else. Read as data, never run."""
+    try:
+        descriptor = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return {}
+    with os.fdopen(descriptor, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != root_uid or info.st_mode & 0o022:
+            return {}
+        text = stream.read(65536).decode("utf-8", "replace")
+    keys: dict[str, str] = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and not key.startswith("#"):
+            keys.setdefault(key, value)
+    return keys
+
+
+def _provider_files(folder: Path, root_uid: int) -> list[Path]:
+    """gnome.conf first, then the other providers by name; none unless the folder is root's alone."""
+    try:
+        info = os.lstat(folder)
+    except OSError:
+        return []
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != root_uid or info.st_mode & 0o022:
+        return []
+    return [folder / "gnome.conf"] + sorted(file for file in folder.glob("*.conf") if file.name != "gnome.conf")
+
+
+def _shell_programs(keys: Mapping[str, str]) -> dict[str, str]:
+    name = keys.get("BusName", "")
+    if not _BUS_NAME.fullmatch(name):
+        return {}
+    return {path: name for path in keys.get("Executables", "").split(";")
+            if path.startswith("/") and os.path.normpath(path) == path and not any(c.isspace() for c in path)}
+
+
+def session_shells(folder: Path = SESSION_SHELLS_D, *, root_uid: int = 0) -> dict[str, str]:
+    """Every provider's shell programs: path -> the bus name the caller must also own. gnome.conf's come first (or,
+    without any, GNOME Shell's as before), so no other provider can take or rename them."""
+    files = _provider_files(folder, root_uid)
+    found = dict((_shell_programs(_provider_keys(files[0], root_uid)) if files else {}) or DEFAULT_SHELLS)
+    for file in files[1:]:
+        for path, name in _shell_programs(_provider_keys(file, root_uid)).items():
+            found.setdefault(path, name)
+    return found
+
+
+def listener_names(folder: Path = SESSION_SHELLS_D, *, root_uid: int = 0) -> tuple[str, ...]:
+    """Every session provider's shell name, then Phosh and Settings. Each owner is still admitted by its process."""
+    names = dict.fromkeys(session_shells(folder, root_uid=root_uid).values())
+    for name in ("sm.puri.Phosh", "org.gnome.Settings"):
+        names.setdefault(name)
+    return tuple(names)
 
 
 def _pidfd_pid(fd: int) -> int:
@@ -245,7 +313,7 @@ class Readers:
     def listeners(self) -> dict[str, str]:
         """Every reader to tell of a change, with its scope."""
         found = dict(self._readers)
-        for name in TRUSTED_LISTENERS:
+        for name in listener_names():
             owner = self._owner(name)
             if owner and owner not in found:
                 scope = self.admit(owner)

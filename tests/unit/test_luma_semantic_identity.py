@@ -274,6 +274,36 @@ class IdentityTests(unittest.TestCase):
         with self.assertRaises(IdentityError):
             self.resolver(Credentials(owner=":1.51")).require_shell_host(":1.50")
 
+    def test_another_session_providers_shell_hosts_live_extensions(self) -> None:
+        # Session providers (/usr/lib/luma-os/session-shells.d) add a shell: its
+        # program, owning its own name. GNOME Shell stays as it was.
+        from luma_semantic_broker import identity as module
+
+        class Owners(Credentials):
+            def __init__(self, owners: dict[str, str]) -> None:
+                super().__init__()
+                self.owners = owners
+
+            def name_owner(self, name: str) -> str:
+                return self.owners.get(name, "")
+
+        shells = {"/usr/bin/gnome-shell": "org.gnome.Shell", "/usr/bin/plasmashell": "org.kde.plasmashell"}
+        with mock.patch.object(module, "session_shells", return_value=shells):
+            self.shell("/usr/bin/plasmashell")
+            identity = self.resolver(Owners({"org.kde.plasmashell": ":1.50"})).require_shell_host(":1.50")
+            self.assertEqual(identity.sender, ":1.50")
+            for owners in ({"org.gnome.Shell": ":1.50"}, {"org.kde.plasmashell": ":1.51"}, {}):
+                with self.subTest(owners=owners), self.assertRaises(IdentityError):
+                    self.resolver(Owners(owners)).require_shell_host(":1.50")
+            for exe in ("/usr/bin/kwin_wayland", "/usr/bin/evil"):
+                with self.subTest(exe=exe), self.assertRaises(IdentityError):
+                    shutil.rmtree(self.proc / "4242", ignore_errors=True)
+                    self.shell(exe)
+                    self.resolver(Owners({"org.kde.plasmashell": ":1.50"})).require_shell_host(":1.50")
+            shutil.rmtree(self.proc / "4242", ignore_errors=True)
+            self.shell()
+            self.resolver(Owners({"org.gnome.Shell": ":1.50"})).require_shell_host(":1.50")
+
     def test_an_unreadable_caller_is_never_the_shell(self) -> None:
         # Any host program can run as org.gnome.Shell@user.service, go
         # non-dumpable and take org.gnome.Shell (replacement allowed): its

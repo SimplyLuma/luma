@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 from pathlib import Path
 from collections.abc import Iterable, Mapping
 from typing import Any
@@ -616,15 +617,110 @@ def encode_snapshot(snapshot: Mapping[str, Any]) -> str:
 # programs; they can also write the same GSettings keys directly. The check is
 # the boundary for sandboxed apps (Flatpak, Luma's app sandboxes, snaps),
 # which reach the bus through a filtering proxy and are refused here.
-TRUSTED_EXECUTABLES = {
+OTHER_EXECUTABLES = {
     # Executable -> the well-known name the calling connection must also own.
-    "/usr/bin/gnome-shell": "org.gnome.Shell",
+    # The session's shell comes from the session providers (trusted_executables).
     "/usr/bin/phosh": "sm.puri.Phosh",
     "/usr/libexec/phosh": "sm.puri.Phosh",
     # Settings is a GtkApplication: its primary instance owns its application id. A process that only runs the
     # binary (a host program exec'ing it after connecting) doesn't.
     "/usr/bin/gnome-control-center": "org.gnome.Settings",
 }
+
+
+# Session providers: read-only data in the OS image, one file per session (see gnome.conf there). Executables=
+# names a provider's shell programs, each admitted only as itself and, where asked, while owning BusName=.
+SESSION_SHELLS_D = Path("/usr/lib/luma-os/session-shells.d")
+# The default session's shell: stands in when gnome.conf is missing, unreadable or predates Executables=.
+DEFAULT_SHELLS: Mapping[str, str] = {"/usr/bin/gnome-shell": "org.gnome.Shell"}
+_BUS_NAME = re.compile(r"[A-Za-z_-][A-Za-z0-9_-]*(?:\.[A-Za-z_-][A-Za-z0-9_-]*)+")
+
+
+def _provider_keys(file: Path, root_uid: int) -> dict[str, str]:
+    """KEY=value of a regular, root-owned file no group or other user can write (the first of each key); {} for
+    anything else. Read as data, never run."""
+    try:
+        descriptor = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return {}
+    with os.fdopen(descriptor, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != root_uid or info.st_mode & 0o022:
+            return {}
+        text = stream.read(65536).decode("utf-8", "replace")
+    keys: dict[str, str] = {}
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and not key.startswith("#"):
+            keys.setdefault(key, value)
+    return keys
+
+
+def _provider_files(folder: Path, root_uid: int) -> list[Path]:
+    """gnome.conf first, then the other providers by name; none unless the folder is root's alone."""
+    try:
+        info = os.lstat(folder)
+    except OSError:
+        return []
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != root_uid or info.st_mode & 0o022:
+        return []
+    return [folder / "gnome.conf"] + sorted(file for file in folder.glob("*.conf") if file.name != "gnome.conf")
+
+
+def _shell_programs(keys: Mapping[str, str]) -> dict[str, str]:
+    name = keys.get("BusName", "")
+    if not _BUS_NAME.fullmatch(name):
+        return {}
+    return {path: name for path in keys.get("Executables", "").split(";")
+            if path.startswith("/") and os.path.normpath(path) == path and not any(c.isspace() for c in path)}
+
+
+def session_shells(folder: Path = SESSION_SHELLS_D, *, root_uid: int = 0) -> dict[str, str]:
+    """Every provider's shell programs: path -> the bus name the caller must also own. gnome.conf's come first (or,
+    without any, GNOME Shell's as before), so no other provider can take or rename them."""
+    files = _provider_files(folder, root_uid)
+    found = dict((_shell_programs(_provider_keys(files[0], root_uid)) if files else {}) or DEFAULT_SHELLS)
+    for file in files[1:]:
+        for path, name in _shell_programs(_provider_keys(file, root_uid)).items():
+            found.setdefault(path, name)
+    return found
+
+
+def trusted_executables(folder: Path = SESSION_SHELLS_D, *, root_uid: int = 0) -> dict[str, str]:
+    """The providers' shells and OTHER_EXECUTABLES (which no provider can rename)."""
+    found = dict(OTHER_EXECUTABLES)
+    for path, name in session_shells(folder, root_uid=root_uid).items():
+        found.setdefault(path, name)
+    return found
+
+
+def shell_names(folder: Path = SESSION_SHELLS_D, *, root_uid: int = 0) -> tuple[str, ...]:
+    """The bus names of the shells that draw the full snapshot (told of every change)."""
+    names = dict.fromkeys(session_shells(folder, root_uid=root_uid).values())
+    names.setdefault("sm.puri.Phosh")
+    return tuple(names)
+
+
+def posture_reporter(desktops: Iterable[str], folder: Path = SESSION_SHELLS_D, *, root_uid: int = 0) -> str:
+    """The bus name whose owner may report input capabilities in the session running ``desktops``
+    (XDG_CURRENT_DESKTOP entries, XDG_SESSION_DESKTOP): PostureReporter= of the provider that names one of them,
+    picked as /usr/libexec/luma-os/session-shell picks it (gnome.conf first, and for any desktop no file names).
+    org.gnome.Shell for the default session when gnome.conf names none; "" (nobody) for another provider."""
+    wanted = {desktop.casefold() for desktop in desktops if desktop}
+    files = _provider_files(folder, root_uid)
+    for file in files:
+        keys = _provider_keys(file, root_uid)
+        if wanted & {name.casefold() for name in keys.get("Desktops", "").split(";") if name}:
+            if file != files[0]:
+                name = keys.get("PostureReporter", "")
+                return name if _BUS_NAME.fullmatch(name) else ""
+            break
+    name = _provider_keys(files[0], root_uid).get("PostureReporter", "") if files else ""
+    return name if _BUS_NAME.fullmatch(name) else "org.gnome.Shell"
+
+
+# What the default session admits with no other provider installed (today's list).
+TRUSTED_EXECUTABLES = {**DEFAULT_SHELLS, **OTHER_EXECUTABLES}
 TRUSTED_SCRIPTS = frozenset({"/usr/bin/luma-shell-statectl"})
 SCRIPT_INTERPRETER = re.compile(r"/usr/bin/python3(?:\.[0-9]+)?")
 SANDBOX_CGROUP_MARKERS = ("/app-flatpak-", "/app-luma-", "/snap.")
@@ -756,7 +852,7 @@ def sandbox_reason(facts: Mapping[str, Any]) -> str:
     return ""
 
 
-def admit_caller(facts: Mapping[str, Any], *, trusted: Mapping[str, str] = TRUSTED_EXECUTABLES,
+def admit_caller(facts: Mapping[str, Any], *, trusted: Mapping[str, str] | None = None,
                  scripts: Iterable[str] = TRUSTED_SCRIPTS, extra: Iterable[str] = ()) -> str | None:
     """The bus name the caller must own to change the session ("" for none),
     or None when it may not.
@@ -765,6 +861,8 @@ def admit_caller(facts: Mapping[str, Any], *, trusted: Mapping[str, str] = TRUST
     LUMA_SHELL_STATE_TRUSTED; it never admits a sandbox."""
     if sandbox_reason(facts):
         return None
+    if trusted is None:
+        trusted = trusted_executables()
     extra = {path for path in extra if path.startswith("/")}
     exe, argv = facts.get("exe"), list(facts.get("argv") or [])
     if exe in extra:

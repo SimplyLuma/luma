@@ -93,7 +93,118 @@ fn trusted_ui(pid: u32) -> bool {
     if std::env::current_exe().map(|own| own == exe).unwrap_or(false) {
         return true;
     }
-    ["/usr/bin/gnome-shell", "/usr/bin/gnome-control-center", "/usr/libexec/luma-nearbyd"].iter().any(|p| exe == std::path::Path::new(p))
+    trusted_programs(std::path::Path::new(SESSION_SHELLS_D), 0).iter().any(|p| exe == std::path::Path::new(p))
+}
+
+/// Session providers: read-only data in the OS image, one file per session (see gnome.conf there). Their
+/// `Executables=` are the shells that may use the restricted methods (GNOME Shell in the default session).
+pub const SESSION_SHELLS_D: &str = "/usr/lib/luma-os/session-shells.d";
+/// The default session's shell, when gnome.conf is missing, unreadable or predates `Executables=`.
+const DEFAULT_SHELLS: &[&str] = &["/usr/bin/gnome-shell"];
+/// Trusted in every session besides its shell: Settings and this program's CLI.
+const OTHER_UI: &[&str] = &["/usr/bin/gnome-control-center", "/usr/libexec/luma-nearbyd"];
+
+/// `KEY=value` of a regular, root-owned file no group or other user can write (the first of each key); empty for
+/// anything else. Read as data, never run.
+fn provider_keys(file: &std::path::Path, root_uid: u32) -> HashMap<String, String> {
+    use std::io::Read;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let mut keys = HashMap::new();
+    let Ok(mut stream) = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(file)
+    else {
+        return keys;
+    };
+    let Ok(info) = stream.metadata() else { return keys };
+    if !info.file_type().is_file() || info.uid() != root_uid || info.mode() & 0o022 != 0 {
+        return keys;
+    }
+    let mut bytes = Vec::new();
+    if (&mut stream).take(65536).read_to_end(&mut bytes).is_err() {
+        return keys;
+    }
+    for line in String::from_utf8_lossy(&bytes).lines() {
+        if let Some((key, value)) = line.split_once('=') {
+            if !key.starts_with('#') {
+                keys.entry(key.to_string()).or_insert_with(|| value.to_string());
+            }
+        }
+    }
+    keys
+}
+
+fn bus_name(name: &str) -> bool {
+    let element = |part: &str| {
+        let mut chars = part.chars();
+        matches!(chars.next(), Some(c) if c.is_ascii_alphabetic() || c == '_' || c == '-')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
+    let parts: Vec<&str> = name.split('.').collect();
+    parts.len() >= 2 && parts.iter().all(|part| element(part))
+}
+
+fn shell_programs(keys: &HashMap<String, String>) -> Vec<String> {
+    if !keys.get("BusName").is_some_and(|name| bus_name(name)) {
+        return Vec::new();
+    }
+    let normal = |path: &str| {
+        path.starts_with('/')
+            && !path.chars().any(char::is_whitespace)
+            && !path.ends_with('/')
+            && !path.contains("//")
+            && path.split('/').all(|part| part != "." && part != "..")
+    };
+    keys.get("Executables")
+        .map(|list| list.split(';').filter(|path| normal(path)).map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
+/// Every provider's shell programs, gnome.conf's first (or, without any, GNOME Shell's as before); none but the
+/// default unless the folder is root's alone.
+pub fn session_shells(dir: &std::path::Path, root_uid: u32) -> Vec<String> {
+    use std::os::unix::fs::MetadataExt;
+    let trusted_dir = std::fs::symlink_metadata(dir)
+        .map(|info| info.file_type().is_dir() && info.uid() == root_uid && info.mode() & 0o022 == 0)
+        .unwrap_or(false);
+    let mut others: Vec<std::path::PathBuf> = Vec::new();
+    let mut found = Vec::new();
+    if trusted_dir {
+        found = shell_programs(&provider_keys(&dir.join("gnome.conf"), root_uid));
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            others = entries
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .filter(|path| {
+                    path.extension().is_some_and(|ext| ext == "conf") && path.file_name().is_some_and(|name| name != "gnome.conf")
+                })
+                .collect();
+            others.sort();
+        }
+    }
+    if found.is_empty() {
+        found = DEFAULT_SHELLS.iter().map(|path| path.to_string()).collect();
+    }
+    for file in others {
+        for path in shell_programs(&provider_keys(&file, root_uid)) {
+            if !found.contains(&path) {
+                found.push(path);
+            }
+        }
+    }
+    found
+}
+
+/// Programs that may use the restricted methods besides this daemon itself: the providers' shells, Settings and
+/// the CLI.
+pub fn trusted_programs(dir: &std::path::Path, root_uid: u32) -> Vec<String> {
+    let mut found = session_shells(dir, root_uid);
+    for path in OTHER_UI {
+        if !found.iter().any(|known| known == path) {
+            found.push(path.to_string());
+        }
+    }
+    found
 }
 
 pub struct Nearby {
@@ -318,4 +429,81 @@ pub async fn serve(core: Arc<Core>, mut notices: tokio::sync::mpsc::UnboundedRec
         }
     });
     Ok(conn)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    use std::path::{Path, PathBuf};
+
+    // The keys of image/luma-desktop/rootfs/usr/lib/luma-os/session-shells.d/gnome.conf this reads
+    // (tests/unit/test_session_shell_providers.py holds that file to them).
+    const GNOME_CONF: &str = "# comment\nLabel=GNOME Shell\nDesktops=gnome;GNOME;gdm\nBusName=org.gnome.Shell\nExecutables=/usr/bin/gnome-shell\nPostureReporter=org.gnome.Shell\n";
+
+    fn folder(name: &str) -> (PathBuf, u32) {
+        let dir = std::env::temp_dir().join(format!("nearbyd-shells-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let uid = std::fs::metadata(&dir).unwrap().uid();
+        (dir, uid)
+    }
+
+    fn write(dir: &Path, name: &str, text: &str, mode: u32) {
+        let file = dir.join(name);
+        std::fs::write(&file, text).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    fn today() -> Vec<String> {
+        ["/usr/bin/gnome-shell", "/usr/bin/gnome-control-center", "/usr/libexec/luma-nearbyd"].map(String::from).to_vec()
+    }
+
+    #[test]
+    fn gnome_admits_what_it_always_did() {
+        let (dir, uid) = folder("gnome");
+        write(&dir, "gnome.conf", GNOME_CONF, 0o644);
+        assert_eq!(trusted_programs(&dir, uid), today());
+        // No folder, or a gnome.conf from before Executables=: the same list.
+        assert_eq!(trusted_programs(&dir.join("missing"), uid), today());
+        write(&dir, "gnome.conf", "BusName=org.gnome.Shell\n", 0o644);
+        assert_eq!(trusted_programs(&dir, uid), today());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn an_added_provider_is_admitted_and_others_are_not() {
+        let (dir, uid) = folder("plasma");
+        write(&dir, "gnome.conf", GNOME_CONF, 0o644);
+        write(&dir, "plasma.conf", "Desktops=KDE\nBusName=org.kde.plasmashell\nExecutables=/usr/bin/plasmashell\n", 0o644);
+        let programs = trusted_programs(&dir, uid);
+        assert!(programs.iter().any(|p| p == "/usr/bin/plasmashell"));
+        assert!(programs.iter().any(|p| p == "/usr/bin/gnome-shell"));
+        assert!(!programs.iter().any(|p| p == "/usr/bin/kwin_wayland" || p == "/usr/bin/evil"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn only_files_root_alone_can_write_count() {
+        let (dir, uid) = folder("untrusted");
+        write(&dir, "gnome.conf", GNOME_CONF, 0o644);
+        write(&dir, "open.conf", "BusName=org.example.Open\nExecutables=/usr/bin/open\n", 0o664);
+        write(&dir, "noname.conf", "Executables=/usr/bin/noname\n", 0o644);
+        write(&dir, "relative.conf", "BusName=org.example.Rel\nExecutables=bin/rel;/usr/bin/../bin/sh;/usr/bin/ok\n", 0o644);
+        std::os::unix::fs::symlink(dir.join("gnome.conf"), dir.join("link.conf")).unwrap();
+        let programs = trusted_programs(&dir, uid);
+        let expected: Vec<String> =
+            ["/usr/bin/gnome-shell", "/usr/bin/ok", "/usr/bin/gnome-control-center", "/usr/libexec/luma-nearbyd"].map(String::from).to_vec();
+        assert_eq!(programs, expected);
+        assert!(!programs.iter().any(|p| p == "/usr/bin/open" || p == "/usr/bin/noname" || p == "bin/rel" || p == "/usr/bin/../bin/sh"));
+        assert!(programs.iter().any(|p| p == "/usr/bin/ok"));
+        // A folder others can write: only the default shell.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        assert_eq!(trusted_programs(&dir, uid), today());
+        // Not root's at all.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(trusted_programs(&dir, uid + 1), today());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

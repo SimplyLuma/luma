@@ -18,7 +18,7 @@ from . import (  # noqa: E402
     AGENT_INTERFACE, AGENT_OBJECT_PATH, BUS_NAME, ERROR_PREFIX, INTERFACE, INTERFACE_VERSION,
     OBJECT_PATH, __version__, ids, journal,
 )
-from .identity import Caller, IdentityError, IdentityResolver  # noqa: E402
+from .identity import Caller, IdentityError, IdentityResolver, listener_names  # noqa: E402
 from .login import LoginItemError, LoginItems  # noqa: E402
 from .manager import Manager, NotFound, Refused  # noqa: E402
 from .policy import SYSTEM_DEFAULTS, PolicyStore, load_defaults  # noqa: E402
@@ -146,7 +146,7 @@ def _authenticate(connection, sender):
 
 #: Who hears every agent's AgentChanged: the shells' dock and Settings, each
 #: checked by process (IdentityResolver.is_trusted_host) before it is told.
-TRUSTED_LISTENERS = ("org.gnome.Shell", "sm.puri.Phosh", "org.gnome.Settings")
+TRUSTED_LISTENERS = ("org.gnome.Shell", "sm.puri.Phosh", "org.gnome.Settings")  # with no other provider
 
 
 class BackgroundService:
@@ -308,7 +308,7 @@ class BackgroundService:
 
     def _trusted_listeners(self) -> list[str]:
         found = []
-        for name in TRUSTED_LISTENERS:
+        for name in listener_names():
             try:
                 owner = self.connection.call_sync(
                     "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
@@ -384,7 +384,7 @@ class BackgroundService:
                 raise Refused('an application can change only its own background decision')
             self._native_service_caller(caller)
         if self.identity.is_trusted_host(caller):
-            source = "dock" if caller.executable in {"/usr/bin/gnome-shell", "/usr/bin/phosh", "/usr/libexec/phosh"} else "settings"
+            source = "dock" if self.identity.is_dock(caller) else "settings"
         elif not allowed and caller.app_id == app:
             source = "app"
         else:
@@ -415,7 +415,7 @@ class BackgroundService:
         desktop_id, enabled = parameters.unpack()
         if not self.identity.is_trusted_host(caller):
             raise Refused("only Settings or the dock can change what opens at login")
-        source = "dock" if caller.executable in {"/usr/bin/gnome-shell", "/usr/bin/phosh", "/usr/libexec/phosh"} else "settings"
+        source = "dock" if self.identity.is_dock(caller) else "settings"
         try:
             item = self.login_items.set_enabled(
                 desktop_id, bool(enabled),

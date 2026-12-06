@@ -106,6 +106,23 @@ class LauncherSandboxes(Classify):
         self.assertIsNone(connect(authenticate=unsigned))
 
 
+class Listeners(unittest.TestCase):
+    """The shells told of every change come from the session providers; GNOME's are what they were."""
+
+    def test_gnome_is_unchanged_and_a_provider_adds_its_shell(self):
+        folder = Path(tempfile.mkdtemp(prefix='readers-shells-'))
+        self.addCleanup(shutil.rmtree, folder, True)
+        folder.chmod(0o755)
+        (folder / 'gnome.conf').write_text('BusName=org.gnome.Shell\nExecutables=/usr/bin/gnome-shell\n')
+        uid = os.getuid()
+        self.assertEqual(agent_readers.listener_names(folder, root_uid=uid), agent_readers.TRUSTED_LISTENERS)
+        self.assertEqual(agent_readers.listener_names(folder / 'missing', root_uid=uid), agent_readers.TRUSTED_LISTENERS)
+        (folder / 'plasma.conf').write_text('BusName=org.kde.plasmashell\nExecutables=/usr/bin/plasmashell\n')
+        self.assertEqual(agent_readers.listener_names(folder, root_uid=uid),
+                         ('org.gnome.Shell', 'org.kde.plasmashell', 'sm.puri.Phosh', 'org.gnome.Settings'))
+        self.assertEqual(agent_readers.listener_names(folder, root_uid=uid + 1), agent_readers.TRUSTED_LISTENERS)
+
+
 class ProcessHandle(unittest.TestCase):
     class Fds:
         def __init__(self, descriptors, broken=False):
