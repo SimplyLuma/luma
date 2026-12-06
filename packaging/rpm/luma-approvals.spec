@@ -25,8 +25,8 @@ Requires:       libadwaita
 # LumaUI parts (luma_appkit) for the sheet.
 Requires:       luma-developer-platform >= 0.1.0-1.luma.123
 # The services whose approvals it shows, from the releases that admit its Approvers= identity.
-Requires:       luma-connect-sync >= 0.2.1-@RELEASE:luma-connect-sync@
-Requires:       luma-nearbyd >= 0.1.0-@RELEASE:luma-nearbyd@
+Requires:       luma-connect-sync >= 0.2.1-1.luma.39
+Requires:       luma-nearbyd >= 0.1.0-1.luma.10
 Requires:       systemd >= 256
 
 %description
