@@ -153,6 +153,20 @@ class LayerCheck(unittest.TestCase):
                      'usr/share/icons/hicolor/icon-theme.cache'):
             self.assertTrue(any(p.startswith(path + ': shared cache') for p in found), path)
 
+    def test_base_directory_metadata(self):
+        root = self.tree()
+        (root / 'usr/share/glib-2.0').chmod(0o750)
+        (root / 'usr/libexec/utempter').mkdir(parents=True)
+        (root / 'usr/libexec').chmod(0o755)
+        (root / 'usr/libexec/utempter').chmod(0o710)
+        tsv = root.parent / (root.name + '.tsv')
+        self.addCleanup(tsv.unlink)
+        tsv.write_text(f'/usr/share/glib-2.0\t{0o40755}\troot\troot\n/usr/share/mime\t{0o40755}\troot\troot\n')
+        found = check_layer.problems(str(root), PREFIX, base=check_layer.base_dirs(tsv))
+        self.assertTrue(any('usr/share/glib-2.0: directory mode 0750, the base has 0755' in p for p in found))
+        # A directory only the Mod has keeps its own mode.
+        self.assertFalse(any('utempter' in p for p in found))
+
     def test_etc_refused(self):
         root = self.tree()
         (root / 'etc').mkdir(mode=0o755)
