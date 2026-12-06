@@ -2,7 +2,7 @@
 
 Name:           luma-shell-state
 Version:        0.2.0
-Release:        1.luma.47%{?dist}
+Release:        1.luma.48%{?dist}
 Summary:        Shared Project Luma shell-state contract
 License:        Apache-2.0
 URL:            https://project-luma.local/

@@ -2,7 +2,7 @@
 
 Name:           luma-background
 Version:        0.1.0
-Release:        1.luma.6%{?dist}
+Release:        1.luma.7%{?dist}
 Summary:        Background activity for Luma apps: small agents that keep apps working
 License:        MPL-2.0
 URL:            https://projectluma.org/developer/kit/background-agents
