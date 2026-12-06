@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Add the runtimes and extensions that app updates need
+Documentation=https://simplyluma.com/apps
+# Started by luma-system-app-refresh.service and by Depot's app updates, as
+# root, so an update never has to install a ref through the person's polkit.
+# 49-luma-system-app-related.rules lets a local session start this unit.
+ConditionPathExists=/run/ostree-booted
+Wants=network-online.target
+After=network-online.target luma-app-baseline.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/luma-system-app-updates related
+Nice=10
+IOSchedulingClass=idle
+# System Flatpak content must be readable by ordinary application users.
+UMask=0022
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/flatpak
+TimeoutStartSec=1h

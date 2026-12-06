@@ -20,6 +20,14 @@ the ``luma`` remote. One update brings both:
               installation in place, whether or not the catalogue lists
               them. Waits for the offline app baseline to finish first, and
               defers on the conditions Depot's background update defers on.
+``related``   luma-system-app-related.service, as root. Adds the runtimes and
+              extensions that pending updates need but that are not installed
+              yet (a new runtime branch, both GTK 3 themes), so no update ever
+              has to install a ref through the person's polkit: adding a ref
+              is an install, which polkit grants only to an administrator and
+              only after asking. Started by ``refresh`` and by Depot's update
+              (install_related); a polkit rule lets a local session start
+              exactly this unit, and nothing else, without asking.
 ``pending``   luma-depot-app-updates-login.service, at sign-in. Starts
               Depot's background app update (and with it ``refresh``) at
               once when an app Depot updates, or a ``luma`` app or runtime
@@ -55,6 +63,13 @@ PULL_SECONDS = 3 * 3600
 #: The boot unit's own TimeoutStartSec is longer; this one leaves time to record what happened.
 DEPLOY_SECONDS = 100
 DEPOT_UNIT = 'luma-depot-app-updates.service'
+RELATED_UNIT = 'luma-system-app-related.service'
+RELATED_SECONDS = 3600
+#: Flatpak's GTK 3 theme extension for sandboxed GTK 3 apps. Flatpak adds only the theme the
+#: person's gtk-theme names at that moment, and that follows the colour scheme (Luma <->
+#: Luma-dark), so both are kept installed, like the offline baseline (app_baseline.THEMES).
+THEMES = ('org.gtk.Gtk3theme.Luma', 'org.gtk.Gtk3theme.Luma-dark')
+THEME_BRANCH = '3.22'
 #: How long the session waits for a first-boot baseline import still running.
 BASELINE_WAIT_SECONDS = 20 * 60
 POLL_SECONDS = 15
@@ -448,8 +463,8 @@ def flatpak_update(ref: str, expected: str, before: str, installation: Path = IN
 
     flatpak's system helper refuses a pinned commit from anyone but root, so this updates to the
     newest commit and, like Depot, refuses in the ready check unless that is the commit compared,
-    the installed one is still ``before`` and every operation comes from the verified luma remote.
-    No interaction: polkit is never asked to prompt."""
+    the installed one is still ``before``, every operation comes from the verified luma remote and
+    none adds a ref (related() does that first, as root). No interaction: polkit is never asked to prompt."""
     import gi
     gi.require_version('Flatpak', '1.0')
     from gi.repository import Flatpak, GLib
@@ -466,6 +481,8 @@ def flatpak_update(ref: str, expected: str, before: str, installation: Path = IN
             return False
         if any(op.get_remote() != REMOTE for op in operations):
             return False
+        if any(not installed_commit(op.get_ref(), installation) for op in operations):
+            return False  # it would add a ref: that is related()'s, as root, never the person's polkit
         try:
             validate_remote(system.get_remote_by_name(REMOTE, None), REMOTE)
         except Exception:  # noqa: BLE001 - any doubt about the remote: nothing runs
@@ -481,7 +498,7 @@ def flatpak_update(ref: str, expected: str, before: str, installation: Path = IN
 
 
 def refresh(*, runner=subprocess.run, installation: Path = INSTALLATION, environments=None,
-            settled=baseline_settled, waits=deferred, update=flatpak_update) -> dict:
+            settled=baseline_settled, waits=deferred, update=flatpak_update, related=None) -> dict:
     """Update the system installation's luma apps and runtimes now, without a restart.
 
     Only refs already installed move, each only to the commit that was compared. The offline
@@ -496,6 +513,9 @@ def refresh(*, runner=subprocess.run, installation: Path = INSTALLATION, environ
     reason = waits(environments)
     if reason:
         return {'result': 'deferred', 'reason': reason}
+    # New runtimes and extensions first, as root: updating as the person can then never
+    # need an install, which polkit would refuse (no interaction) or ask an administrator for.
+    (related or install_related)(runner)
     refs = pending_refs(runner)
     if refs is None:
         return {'result': 'unavailable'}
@@ -516,6 +536,115 @@ def refresh(*, runner=subprocess.run, installation: Path = INSTALLATION, environ
             failed.append(entry['ref'])
             log(f'{entry["ref"]} was not updated: {error or "the installed commit did not change"}')
     return {'result': 'updated', 'updated': updated, 'failed': failed, 'held': held}
+
+
+# ── related (root) ─────────────────────────────────────────────────────
+
+def needed_by_updates() -> list[tuple[str, str]]:
+    """(remote, ref) of the runtimes the system installation's pending app updates would add.
+
+    A libflatpak transaction over those updates is prepared and never run: its ready check
+    lists the install operations and refuses. An app's runtimes come from its own remote or one
+    it may build on (depot_flatpak.DEPENDENCY_REMOTES), each verified like Depot verifies it."""
+    import gi
+    gi.require_version('Flatpak', '1.0')
+    from gi.repository import Flatpak, GLib
+    from .depot_flatpak import DEPENDENCY_REMOTES, REMOTES, validate_remote
+    system = Flatpak.Installation.new_system(None)
+    try:
+        pending = system.list_installed_refs_for_update(None)
+    except GLib.Error as error:
+        log(f'cannot list the pending updates: {error.message}')
+        return []
+    found = []
+    for origin in REMOTES:
+        refs = [ref.format_ref() for ref in pending
+                if ref.get_kind() == Flatpak.RefKind.APP and ref.get_origin() == origin]
+        if not refs:
+            continue
+        allowed = {origin, *DEPENDENCY_REMOTES.get(origin, ())}
+        tx = Flatpak.Transaction.new_for_installation(system, None)
+        tx.set_no_interaction(True)
+        tx.connect('add-new-remote', lambda *_args: False)
+
+        def ready(prepared, allowed=allowed):
+            for op in prepared.get_operations():
+                ref, remote = op.get_ref(), op.get_remote()
+                if (op.get_operation_type() != Flatpak.TransactionOperationType.INSTALL
+                        or not ref.startswith('runtime/') or remote not in allowed):
+                    continue
+                try:
+                    validate_remote(system.get_remote_by_name(remote, None), remote)
+                except Exception:  # noqa: BLE001 - a remote in doubt adds nothing
+                    continue
+                found.append((remote, ref))
+            return False  # only looking
+        tx.connect('ready', ready)
+        for ref in refs:
+            try:
+                tx.add_update(ref, None, None)
+            except GLib.Error:
+                continue
+        try:
+            tx.run(None)
+        except GLib.Error:
+            pass  # refused in ready, as intended, or the remote can't be read now
+    return found
+
+
+def related_refs(*, runner=subprocess.run, installation: Path = INSTALLATION, arch: str = '',
+                 needed=needed_by_updates) -> list[tuple[str, str]]:
+    """(remote, ref) to add: both GTK 3 themes when the luma remote has them, then what updates need."""
+    if not arch:
+        out, _error = _run(runner, ('flatpak', '--default-arch'))
+        arch = (out or '').strip()
+    wanted = []
+    if arch in ('x86_64', 'aarch64'):
+        for name in THEMES:
+            ref = f'runtime/{name}/{arch}/{THEME_BRANCH}'
+            if not installed_commit(ref, installation) and COMMIT.fullmatch(remote_info(ref, 'commit', runner)):
+                wanted.append((REMOTE, ref))
+    for remote, ref in needed():
+        if REF.fullmatch(ref) and (remote, ref) not in wanted and not installed_commit(ref, installation):
+            wanted.append((remote, ref))
+    return wanted
+
+
+def related(*, runner=subprocess.run, installation: Path = INSTALLATION, plan=related_refs) -> dict:
+    """As root: add the runtimes and extensions pending updates need. Never asks anyone.
+
+    Not deferred here: refresh defers before starting it, and Depot starts it for an update
+    that is already going ahead (the person's own, or a background one that was not deferred)."""
+    if os.geteuid() != 0:
+        return {'result': 'not-root'}
+    if not remote_trusted(installation):
+        return {'result': 'remote-not-trusted'}
+    wanted = plan(runner=runner, installation=installation)
+    if not wanted:
+        return {'result': 'up-to-date'}
+    log(f'adding {len(wanted)} runtime(s) that updates need: {" ".join(ref for _remote, ref in wanted)}')
+    added, failed = [], []
+    for remote, ref in wanted:
+        _out, error = _run(runner, ('flatpak', 'install', '--system', '--noninteractive', '--assumeyes',
+                                    remote, ref), timeout=PULL_SECONDS)
+        if installed_commit(ref, installation):
+            added.append(ref)
+        else:
+            failed.append(ref)
+            log(f'{ref} was not added: {error or "it is not installed"}')
+    return {'result': 'added', 'added': added, 'failed': failed}
+
+
+def install_related(runner=subprocess.run) -> bool:
+    """Have Luma add, as root, what pending updates need (luma-system-app-related.service).
+
+    Starting that one unit is allowed without asking (49-luma-system-app-related.rules);
+    --no-ask-password makes sure a missing rule fails instead of prompting."""
+    _out, error = _run(runner, ('systemctl', '--no-ask-password', 'start', RELATED_UNIT),
+                       timeout=RELATED_SECONDS)
+    if error:
+        log(f'could not add the runtimes updates need: {error}')
+    return not error
 
 
 # ── at sign-in ─────────────────────────────────────────────────────────
@@ -563,9 +692,9 @@ def pending(*, runner=subprocess.run, attempts=40, wait=POLL_SECONDS, sleep=time
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     action = argv[0] if argv else ''
-    actions = {'prefetch': prefetch, 'deploy': deploy, 'refresh': refresh, 'pending': pending}
+    actions = {'prefetch': prefetch, 'deploy': deploy, 'refresh': refresh, 'related': related, 'pending': pending}
     if action not in actions:
-        print('usage: luma-system-app-updates prefetch|deploy|refresh|pending', file=sys.stderr)
+        print('usage: luma-system-app-updates prefetch|deploy|refresh|related|pending', file=sys.stderr)
         return 2
     try:
         outcome = actions[action]()
