@@ -87,9 +87,12 @@ rm -rf "$old"
 depmod -b "$I/usr" "$K"
 (cd "$I" && find . -mindepth 1 | LC_ALL=C sort | cpio -o -H newc --quiet -R 0:0 | zstd -q -15 -T16) > "$T/usr/lib/modules/$K/initramfs.img"
 chmod 0644 "$T/usr/lib/modules/$K/initramfs.img"
-for m in nvme pcie-qcom phy-qcom-qmp-pcie msm i2c-hid-of; do
+# Boot path drivers: a module in the initramfs, or built in (bool options such
+# as PCIE_QCOM are not listed in modules.builtin, so the config decides).
+for mc in nvme:BLK_DEV_NVME pcie-qcom:PCIE_QCOM phy-qcom-qmp-pcie:PHY_QCOM_QMP_PCIE msm:DRM_MSM i2c-hid-of:I2C_HID_OF; do
+  m=${mc%%:*} c=${mc#*:}
   find "$new" -name "${m}.ko*" | grep -q . || find "$new" -name "$(echo $m | tr - _).ko*" | grep -q . || \
-    grep -q "/${m}.ko\|/$(echo $m | tr - _).ko" "$new/modules.builtin" || { echo "initramfs lacks $m" >&2; exit 1; }
+    grep -qx "CONFIG_$c=y" "$T/usr/lib/modules/$K/config" || { echo "initramfs lacks $m" >&2; exit 1; }
 done
 rm -rf "$I"
 ls -la "$T/usr/lib/modules/$K/"
