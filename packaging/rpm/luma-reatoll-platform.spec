@@ -4,17 +4,26 @@
 # (including the dynamic vendor partition inside super, mapped by
 # make-dynpart-mappings) and points the kernel firmware loader at them,
 # the FastRPC udev rule, and the enablement of the Qualcomm remoteproc
-# services: rmtfs and tqftpserv (luma-qcom-userspace), pd-mapper and
-# hexagonrpcd. Also the reatoll first-boot hardware bring-up from the
-# postmarketOS work: the sm8250 audio UCM, the socinfo values and registry
-# symlink the ADSP sensor firmware needs, the Oplus sensor-devinfo modprobe
-# softdep, the GPU devfreq floor and the libssc accelerometer mount matrix.
+# services: rmtfs and tqftpserv (luma-qcom-userspace) and the hexagonrpcd
+# FastRPC servers. No pd-mapper: the reatoll kernel carries
+# CONFIG_QCOM_PD_MAPPER=y and the in-kernel protection domain mapper
+# already answers servreg-loc. Also the reatoll first-boot hardware
+# bring-up from the postmarketOS work: the sm8250 audio UCM, the socinfo
+# values and registry symlink the ADSP sensor firmware needs, the Oplus
+# sensor-devinfo modprobe softdep, the GPU devfreq floor and the libssc
+# accelerometer mount matrix. The SSC sensors boot chain: the modem and
+# CDSP remoteprocs are stopped before qrtr-smd loads (the known glink
+# smem tx crash), the hexagonrpc layout is rebuilt on the tmpfs, the
+# sensors protection domain server restarts until the SSC service
+# registers and iio-sensor-proxy self-heals behind it.
 # Source0 is devices/realme/reatoll/platform/ as a tar of usr (scripts,
 # units, drop-ins and configs, MIT-licensed, from postmarketOS). The
 # reatoll bring-up modprobe blacklist keeps qrtr_smd (glink smem tx
-# crash) and the camera stack out of the boot until they are fixed.
+# crash: alias autoload stays blocked, the boot chain loads it by hand
+# once the modem and CDSP are stopped) and the camera stack out of the
+# boot until they are fixed.
 Name:           luma-reatoll-platform
-Version:        0.3.0
+Version:        0.4.0
 Release:        1.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
@@ -28,8 +37,8 @@ Requires:       findutils
 Requires:       gawk
 Requires:       grep
 Requires:       hexagonrpcd
+Requires:       kmod
 Requires:       make-dynpart-mappings
-Requires:       pd-mapper
 Requires:       rmtfs
 Requires:       systemd
 Requires:       tqftpserv
@@ -37,10 +46,12 @@ Requires:       util-linux
 
 %description
 Realme 6 Pro platform services on the shared Luma ARM image: the
-postmarketOS msm-firmware-loader with the dynamic-partition mappings, and
-the enablement of rmtfs, tqftpserv, pd-mapper and the hexagonrpcd FastRPC
-servers for the ADSP and modem. Installed from the Realme 6 Pro device
-repository as a client-side layer.
+postmarketOS msm-firmware-loader with the dynamic-partition mappings,
+the enablement of rmtfs, tqftpserv and the hexagonrpcd FastRPC
+servers for the ADSP, and the SSC sensors boot chain (remoteproc
+quiet, qrtr-smd, the hexagonrpc layout, the sensors protection domain
+server and the self-healing iio-sensor-proxy). Installed from the
+Realme 6 Pro device repository as a client-side layer.
 
 %prep
 %setup -q -c -T
@@ -52,10 +63,10 @@ test -f root/usr/sbin/msm-firmware-loader.sh
 %install
 cp -a root/. %{buildroot}/
 # Enabled by the package itself: a preset applies only on first install,
-# and rmtfs, tqftpserv, pd-mapper and the hexagonrpcd units come from other
+# and the rmtfs, tqftpserv and hexagonrpcd units come from other
 # packages.
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants %{buildroot}%{_unitdir}/sysinit.target.wants
-for unit in rmtfs tqftpserv pd-mapper hexagonrpcd-adsp-rootpd hexagonrpcd-adsp-sensorspd hexagonrpcd-sdsp msm-firmware-loader-unpack; do
+for unit in rmtfs tqftpserv hexagonrpcd-adsp-rootpd hexagonrpcd-ssc hexagonrpcd-sdsp msm-firmware-loader-unpack; do
   ln -s ../$unit.service %{buildroot}%{_unitdir}/multi-user.target.wants/$unit.service
 done
 ln -s ../msm-firmware-loader.service %{buildroot}%{_unitdir}/sysinit.target.wants/msm-firmware-loader.service
@@ -64,10 +75,23 @@ find %{buildroot} -type f -exec chmod u+rw,go-w,go+rX {} +
 
 %check
 test -x %{buildroot}/usr/sbin/msm-firmware-loader.sh
-test -L %{buildroot}%{_unitdir}/multi-user.target.wants/pd-mapper.service
+test ! -e %{buildroot}%{_unitdir}/pd-mapper.service
 test -L %{buildroot}%{_unitdir}/sysinit.target.wants/msm-firmware-loader.service
 test -f %{buildroot}%{_unitdir}/hexagonrpcd-adsp-rootpd.service.d/10-msm-firmware-loader.conf
-test -f %{buildroot}%{_unitdir}/hexagonrpcd-adsp-sensorspd.service.d/20-reatoll-socinfo.conf
+test -f %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
+test -L %{buildroot}%{_unitdir}/multi-user.target.wants/hexagonrpcd-ssc.service
+test ! -e %{buildroot}%{_unitdir}/multi-user.target.wants/pd-mapper.service
+test ! -e %{buildroot}%{_unitdir}/multi-user.target.wants/hexagonrpcd-adsp-sensorspd.service
+grep -q 'luma-remoteproc-quiet.sh' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
+grep -q 'modprobe qrtr-smd' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
+grep -q 'luma-ssc-layout.sh' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
+grep -q 'ExecStart=/usr/bin/hexagonrpcd' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
+! grep -qE 'Requires=.*\.mount|After=.*\.mount' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
+test -x %{buildroot}/usr/sbin/luma-ssc-layout.sh
+test -x %{buildroot}/usr/sbin/luma-remoteproc-quiet.sh
+test -f %{buildroot}%{_unitdir}/iio-sensor-proxy.service.d/50-reatoll-boot.conf
+grep -q 'Restart=always' %{buildroot}%{_unitdir}/iio-sensor-proxy.service.d/50-reatoll-boot.conf
+grep -q 'ssc-accel' %{buildroot}/usr/lib/udev/rules.d/81-ssc-reattoll-sensors.rules
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/reatoll-gpu-floor.service
 test -f %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
 test -L %{buildroot}/usr/share/alsa/ucm2/conf.d/sm8250/Realme-reatoll.conf
@@ -80,29 +104,30 @@ grep -q 'TERT_MI2S_RX Audio Mixer MultiMedia1' %{buildroot}/usr/share/alsa/ucm2/
 
 %files
 /usr/sbin/msm-firmware-loader.sh
+/usr/sbin/luma-ssc-layout.sh
+/usr/sbin/luma-remoteproc-quiet.sh
 /usr/bin/msm-firmware-loader-unpack.sh
 %{_unitdir}/msm-firmware-loader.service
 %{_unitdir}/msm-firmware-loader-unpack.service
-%{_unitdir}/pd-mapper.service
 %{_unitdir}/hexagonrpcd-adsp-rootpd.service.d/10-msm-firmware-loader.conf
-%{_unitdir}/hexagonrpcd-adsp-sensorspd.service.d/10-msm-firmware-loader.conf
 %{_unitdir}/hexagonrpcd-sdsp.service.d/10-msm-firmware-loader.conf
+%{_unitdir}/hexagonrpcd-ssc.service
 %{_unitdir}/multi-user.target.wants/rmtfs.service
 %{_unitdir}/multi-user.target.wants/tqftpserv.service
-%{_unitdir}/multi-user.target.wants/pd-mapper.service
 %{_unitdir}/multi-user.target.wants/hexagonrpcd-adsp-rootpd.service
-%{_unitdir}/multi-user.target.wants/hexagonrpcd-adsp-sensorspd.service
+%{_unitdir}/multi-user.target.wants/hexagonrpcd-ssc.service
 %{_unitdir}/multi-user.target.wants/hexagonrpcd-sdsp.service
 %{_unitdir}/multi-user.target.wants/msm-firmware-loader-unpack.service
 %{_unitdir}/sysinit.target.wants/msm-firmware-loader.service
 /usr/lib/udev/rules.d/10-fastrpc.rules
-%{_unitdir}/hexagonrpcd-adsp-sensorspd.service.d/20-reatoll-socinfo.conf
 %{_unitdir}/reatoll-gpu-floor.service
 %{_unitdir}/multi-user.target.wants/reatoll-gpu-floor.service
 %{_unitdir}/iio-sensor-proxy.service.d/10-reatoll.conf
+%{_unitdir}/iio-sensor-proxy.service.d/50-reatoll-boot.conf
 /usr/lib/modprobe.d/reatoll-sensors.conf
 /usr/lib/modprobe.d/reatoll-bringup.conf
 /usr/lib/udev/rules.d/81-libssc-realme-reatoll.rules
+/usr/lib/udev/rules.d/81-ssc-reattoll-sensors.rules
 /usr/share/alsa/ucm2/Realme/reatoll/reatoll.conf
 /usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
 /usr/share/alsa/ucm2/conf.d/sm8250/Realme-reatoll.conf
@@ -113,6 +138,15 @@ grep -q 'TERT_MI2S_RX Audio Mixer MultiMedia1' %{buildroot}/usr/share/alsa/ucm2/
 /usr/share/device-realme-reatoll/socinfo/revision
 
 %changelog
+* Sun Dec 06 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.4.0-1.luma.1
+- The SSC sensors boot chain, validated on the phone: stop the modem
+  and CDSP remoteprocs before qrtr-smd loads (the known glink smem tx
+  crash), rebuild the hexagonrpc layout on the tmpfs, run the sensors
+  protection domain server from hexagonrpcd and let iio-sensor-proxy
+  self-heal behind it (Restart=always); the ssc-accel and ssc-proximity
+  udev types; drop pd-mapper (the in-kernel CONFIG_QCOM_PD_MAPPER=y
+  protection domain mapper answers servreg-loc, the userspace daemon
+  was shipped without its binary) and the sensorspd unit it replaced
 * Sun Dec 06 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.3.0-1.luma.1
 - reatoll bring-up modprobe blacklist: qrtr_smd (glink smem tx crash)
   and the camera stack stay out of the boot until they are fixed

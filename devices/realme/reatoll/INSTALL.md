@@ -74,7 +74,7 @@ The kit carries the kernel modules, the Adreno 618 GMU and SQE firmware,
 the Novatek touch firmware (no stock partition carries it) and the
 postmarketOS msm-firmware-loader that reads the ADSP, CDSP, modem and
 venus firmware from the stock vendor partition, plus the Qualcomm
-remoteproc services (rmtfs, tqftpserv, pd-mapper, hexagonrpcd).
+remoteproc services (rmtfs, tqftpserv, hexagonrpcd).
 
 ## What is never written
 
