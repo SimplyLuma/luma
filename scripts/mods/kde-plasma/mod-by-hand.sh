@@ -26,7 +26,7 @@ disable)
   # What the Mod brought, read from its own image.
   m=$(mktemp -d); mount -o ro,loop "$A/kde-plasma.raw" "$m"
   names=$(cat "$m"/usr/share/dbus-1/system-services/*.service | sed -n 's/^Name=//p')
-  units=$(ls "$m/usr/lib/systemd/system")
+  units=$(ls "$m/usr/lib/systemd/system" 2>/dev/null)
   umount "$m"; rmdir "$m"
   stopped=
   for n in $names; do
