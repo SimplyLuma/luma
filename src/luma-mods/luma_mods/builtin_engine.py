@@ -80,7 +80,15 @@ def _now() -> str:
 
 
 def run(*args: str, check: bool = True, timeout: int = 600) -> subprocess.CompletedProcess:
-    result = subprocess.run(list(args), capture_output=True, text=True, env=ENV, timeout=timeout, check=False)
+    # systemctl/busctl --machine=USER@.host reach the user manager through a
+    # transient systemd-stdio-bridge that is handed the caller's stderr; with a
+    # pipe there the connection is reset ("Failed to start transient service
+    # unit: Connection reset by peer", systemd 259) and every user-scope stop,
+    # reload and check silently did nothing. Those calls keep the runner's
+    # stderr (the journal).
+    to_user = any(arg.startswith("--machine=") and arg.endswith("@.host") for arg in args)
+    result = subprocess.run(list(args), stdout=subprocess.PIPE, stderr=None if to_user else subprocess.PIPE,
+                            text=True, env=ENV, timeout=timeout, check=False)
     if check and result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()[-400:]
         raise EngineError(f"{' '.join(args[:3])} failed: {detail}")
@@ -291,8 +299,10 @@ class Journal:
 # ── Effects ──────────────────────────────────────────────────────────────
 
 def user_managers() -> list[str]:
+    # UID USER LINGER STATE; a closing user has no manager left to ask.
     result = run("loginctl", "list-users", "--no-legend", check=False)
-    return [line.split()[1] for line in result.stdout.splitlines() if len(line.split()) > 1]
+    return [fields[1] for fields in map(str.split, result.stdout.splitlines())
+            if len(fields) > 1 and (len(fields) < 4 or fields[3] != "closing")]
 
 
 def mod_units(manifest: dict) -> dict[str, list[str]]:
@@ -303,6 +313,23 @@ def mod_units(manifest: dict) -> dict[str, list[str]]:
             if path.startswith(prefix) and "/" not in path[len(prefix):] and not path.endswith(".d"):
                 found[scope].append(path[len(prefix):])
     return found
+
+
+def wanted_units(manifest: dict) -> dict[str, list[tuple[str, str]]]:
+    """(target, unit) for each unit the layer enables through its own vendor
+    .wants directories."""
+    found: dict[str, list[tuple[str, str]]] = {"system": [], "user": []}
+    for path in manifest.get("units", []):
+        for scope in ("system", "user"):
+            prefix = f"/usr/lib/systemd/{scope}/"
+            parts = path[len(prefix):].split("/") if path.startswith(prefix) else []
+            if len(parts) == 2 and parts[0].endswith(".wants") and parts[1]:
+                found[scope].append((parts[0].removesuffix(".wants"), parts[1]))
+    return found
+
+
+def _user(user: str) -> tuple[str, str]:
+    return ("--user", f"--machine={user}@.host")
 
 
 def active_units(manifest: dict) -> dict:
@@ -321,15 +348,19 @@ def active_units(manifest: dict) -> dict:
 
 def stop_units(manifest: dict) -> None:
     units = mod_units(manifest)
+    still = []
     for user in user_managers():
         if units["user"]:
-            run("systemctl", "--user", f"--machine={user}@.host", "stop", *units["user"], check=False, timeout=180)
+            run("systemctl", *_user(user), "stop", *units["user"], check=False, timeout=180)
+            states = run("systemctl", *_user(user), "is-active", *units["user"], check=False).stdout.split()
+            still += [unit for unit, state in zip(units["user"], states) if state in {"active", "activating",
+                                                                                      "deactivating", "reloading"}]
     if units["system"]:
         run("systemctl", "stop", *units["system"], check=False, timeout=300)
-    still = [unit for unit in units["system"]
-             if run("systemctl", "is-active", "--quiet", unit, check=False).returncode == 0]
+    still += [unit for unit in units["system"]
+              if run("systemctl", "is-active", "--quiet", unit, check=False).returncode == 0]
     if still:
-        raise EngineError("Android services did not stop: " + ", ".join(still))
+        raise EngineError("Android services did not stop: " + ", ".join(dict.fromkeys(still)))
 
 
 def layer_processes(manifest: dict) -> list[str]:
@@ -354,13 +385,19 @@ def reload_managers() -> None:
     run("busctl", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
         "ReloadConfig", check=False)
     for user in user_managers():
-        run("systemctl", "--user", f"--machine={user}@.host", "daemon-reload", check=False, timeout=120)
-        run("busctl", "--user", f"--machine={user}@.host", "call", "org.freedesktop.DBus",
+        run("systemctl", *_user(user), "daemon-reload", check=False, timeout=120)
+        run("busctl", *_user(user), "call", "org.freedesktop.DBus",
             "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReloadConfig", check=False)
 
 
 def refresh() -> None:
-    run("systemd-sysext", "refresh", timeout=300)
+    """Unmerge, then merge what is enabled. Not `systemd-sysext refresh`:
+    systemd 259 lays the new overlay over the old one, and the old overlay
+    (with the removed image and its loop device) stays referenced; an unmerge
+    first releases it wherever nothing still uses it. The managers are
+    reloaded by the caller."""
+    run("systemd-sysext", "unmerge", "--no-reload", timeout=300)
+    run("systemd-sysext", "merge", "--no-reload", timeout=300)
 
 
 def set_link(manifest: dict, present: bool) -> None:
@@ -372,18 +409,32 @@ def set_link(manifest: dict, present: bool) -> None:
         link.unlink()
 
 
+def _start_wanted(pairs: list[tuple[str, str]], scope: tuple[str, ...] = ()) -> None:
+    """Start each unit whose target is active and which is not running. Never
+    start the target itself: an active target started again also starts the
+    base units it wants that are inactive on purpose (plymouth-quit.service
+    and getty@tty1.service conflict with gdm.service: the session ends)."""
+    if not pairs:
+        return
+    targets = sorted({target for target, _unit in pairs})
+    states = dict(zip(targets, run("systemctl", *scope, "is-active", *targets, check=False).stdout.split()))
+    units = list(dict.fromkeys(unit for target, unit in pairs if states.get(target) == "active"))
+    if not units:
+        return
+    unit_states = run("systemctl", *scope, "is-active", *units, check=False).stdout.split()
+    idle = [unit for unit, state in zip(units, unit_states) if state in {"inactive", "failed"}]
+    if idle:
+        run("systemctl", *scope, "start", "--no-block", *idle, check=False)
+
+
 def start_units(manifest: dict, active: dict | None = None) -> None:
     """Start what the merged layer enables (its vendor .wants), then anything
     that was running before."""
-    if os.path.exists("/usr/libexec/luma-mod-sysext-units"):
-        run("/usr/libexec/luma-mod-sysext-units", check=False, timeout=180)
+    wanted = wanted_units(manifest)
+    _start_wanted(wanted["system"])
     for user in user_managers():
-        for target in ("default.target", "graphical-session.target"):
-            state = run("systemctl", "--user", f"--machine={user}@.host", "is-active", target, check=False)
-            if state.stdout.strip() == "active":
-                run("systemctl", "--user", f"--machine={user}@.host", "start", "--no-block", target, check=False)
-        run("systemctl", "--user", f"--machine={user}@.host", "restart", "systemd-tmpfiles-setup.service",
-            check=False)
+        run("systemctl", *_user(user), "restart", "systemd-tmpfiles-setup.service", check=False)
+        _start_wanted(wanted["user"], _user(user))
     if active:
         if active.get("system"):
             run("systemctl", "start", "--no-block", *active["system"], check=False)
@@ -530,11 +581,23 @@ def removal_health(manifest: dict, name: str) -> list[str]:
             problems.append(f"{path} is still on the system")
             break
     units = mod_units(manifest)
+    loaded = []
     if units["system"]:
+        run("systemctl", "reset-failed", *units["system"], check=False)
         states = run("systemctl", "show", "-P", "LoadState", *units["system"], check=False).stdout.split()
-        loaded = [unit for unit, state in zip(units["system"], states) if state != "not-found"]
-        if loaded:
-            problems.append("units still loaded: " + ", ".join(loaded))
+        loaded += [unit for unit, state in zip(units["system"], states) if state != "not-found"]
+    for user in user_managers() if units["user"] else []:
+        # A user manager that still has a unit loaded would start it again
+        # (graphical-session.target) and fail to exec it: 203/EXEC, restarting.
+        run("systemctl", *_user(user), "reset-failed", *units["user"], check=False)
+        states = run("systemctl", *_user(user), "show", "-P", "LoadState", *units["user"], check=False)
+        if states.returncode != 0:
+            loaded.append(f"the service manager of {user} did not answer")
+            continue
+        loaded += [f"{unit} ({user})" for unit, state in zip(units["user"], states.stdout.split())
+                   if state != "not-found"]
+    if loaded:
+        problems.append("units still loaded: " + ", ".join(loaded))
     names = set(manifest.get("dbus_names", []))
     if names:
         left = names & activatable(None)

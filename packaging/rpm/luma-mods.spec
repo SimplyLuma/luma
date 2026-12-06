@@ -185,7 +185,12 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
   booted deployment before any built-in Mod change.
 - Interrupted changes are rolled back (before systemd-sysext merges at boot)
   or finished forward.
-- Depot may call ModTransactions1.
+- ModTransactions1 admits the signed Depot Flatpak (its deployment checked
+  like Mods') and a host Depot, for built-in Mods only.
+- Built-in changes start only the units the layer enables (never a target,
+  which stopped gdm), reach user managers with the runner's stderr (a
+  captured stderr made every user-scope call fail), unmerge before merging,
+  and fail the removal check while a user manager still has a unit loaded.
 
 * Sat Dec 05 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.26
 - luma-mod-data: check out each enabled built-in Mod's data ref (from the

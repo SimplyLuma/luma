@@ -168,5 +168,92 @@ class Launchers(unittest.TestCase):
                              ["org.other.desktop", "waydroid.com.example.desktop"])
 
 
+UNITS = ["/usr/lib/systemd/system/waydroid-container.service",
+         "/usr/lib/systemd/system/multi-user.target.wants/luma-android-initialize.service",
+         "/usr/lib/systemd/system/luma-android-initialize.service.d/20-luma-mod-data.conf",
+         "/usr/lib/systemd/user/graphical-session.target.wants/luma-android.service",
+         "/usr/lib/systemd/user/luma-android.service"]
+
+
+class Commands:
+    """A fake `run` that answers systemctl the way a live session would."""
+    def __init__(self, active=(), loaded=(), users=("1000 luma no active",)):
+        self.active, self.loaded, self.users, self.calls = set(active), set(loaded), list(users), []
+
+    def __call__(self, *args, check=True, timeout=600):
+        import subprocess
+        self.calls.append(args)
+        out = ""
+        words = [arg for arg in args if not arg.startswith("--machine=") and arg != "--user"]
+        if args[:2] == ("loginctl", "list-users"):
+            out = "\n".join(self.users)
+        elif words[1:2] == ["is-active"]:
+            out = "\n".join("active" if unit in self.active else "inactive" for unit in words[2:])
+        elif words[1:4] == ["show", "-P", "LoadState"]:
+            out = "\n".join("loaded" if unit in self.loaded else "not-found" for unit in words[4:])
+        return subprocess.CompletedProcess(args, 0, out, "")
+
+    def starts(self):
+        return [args for args in self.calls if "start" in args]
+
+
+class Units(unittest.TestCase):
+    def test_wanted_units_come_from_the_layer_wants(self):
+        self.assertEqual(engine.wanted_units({"units": UNITS}),
+                         {"system": [("multi-user.target", "luma-android-initialize.service")],
+                          "user": [("graphical-session.target", "luma-android.service")]})
+
+    def test_start_never_starts_a_target(self):
+        fake = Commands(active={"multi-user.target", "graphical-session.target", "default.target"})
+        with mock.patch.object(engine, "run", fake):
+            engine.start_units({"units": UNITS})
+        started = [arg for call in fake.starts() for arg in call]
+        self.assertIn("luma-android-initialize.service", started)
+        self.assertIn("luma-android.service", started)
+        self.assertFalse([arg for arg in started if arg.endswith(".target")])
+
+    def test_start_skips_units_of_inactive_targets(self):
+        fake = Commands(active=set())
+        with mock.patch.object(engine, "run", fake):
+            engine.start_units({"units": UNITS})
+        self.assertFalse([call for call in fake.starts() if "--no-block" in call])
+
+    def test_user_manager_calls_keep_stderr(self):
+        with mock.patch.object(engine.subprocess, "run") as run:
+            run.return_value = mock.Mock(returncode=0, stdout="", stderr=None)
+            engine.run("systemctl", "--user", "--machine=luma@.host", "daemon-reload", check=False)
+            self.assertIsNone(run.call_args.kwargs["stderr"])
+            engine.run("systemctl", "daemon-reload", check=False)
+            self.assertEqual(run.call_args.kwargs["stderr"], engine.subprocess.PIPE)
+
+    def test_refresh_unmerges_before_merging(self):
+        calls = []
+        with mock.patch.object(engine, "run", lambda *args, **kwargs: calls.append(args)):
+            engine.refresh()
+        self.assertEqual([call[1] for call in calls], ["unmerge", "merge"])
+
+    def test_closing_users_are_not_asked(self):
+        fake = Commands(users=["0 root no active", "1000 luma no closing", "1001 ada no online"])
+        with mock.patch.object(engine, "run", fake):
+            self.assertEqual(engine.user_managers(), ["root", "ada"])
+
+    def test_stop_fails_while_a_user_unit_runs(self):
+        fake = Commands(active={"luma-android.service"})
+        with mock.patch.object(engine, "run", fake), self.assertRaises(engine.EngineError):
+            engine.stop_units({"units": UNITS})
+
+    def test_removal_finds_a_user_unit_still_loaded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = make_manifest(Path(directory))
+            manifest["units"] = UNITS
+            fake = Commands(loaded={"luma-android.service"})
+            with mock.patch.object(engine, "run", fake), \
+                    mock.patch.object(engine, "merged_extensions", lambda: set()), \
+                    mock.patch.object(engine, "base_health", lambda: []), \
+                    mock.patch.object(engine, "layer_processes", lambda manifest: []):
+                problems = engine.removal_health(manifest, "android")
+            self.assertEqual(problems, ["units still loaded: luma-android.service (luma)"])
+
+
 if __name__ == "__main__":
     unittest.main()
