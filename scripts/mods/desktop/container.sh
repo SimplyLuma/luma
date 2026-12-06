@@ -22,7 +22,9 @@
 #                     it are the Mod's), SESSION_WRAPPER (program in /usr/libexec/luma-mod-MOD_NAME/ that starts
 #                     them; empty: started as Fedora ships them), SESSION_TARGET (user target the packages' units
 #                     enabled on shared targets move to), SESSION_TARGETS_RE (.wants dirs allowed),
-#                     EXCLUDE (packages never installed), REFUSE_PATHS (/usr globs the layer must not have)
+#                     EXCLUDE (packages never installed), REFUSE_PATHS (/usr globs the layer must not have),
+#                     DROP_PATHS (package paths left out of the layer and listed: settings that would act
+#                     outside the Mod's sessions, e.g. polkit rules)
 #   packages.txt      what to install
 #   split.txt         optional: "PACKAGE [PATH ...]" per line. A package the desktop's packages require but
 #                     whose files are, all or but the PATHs, not the desktop's (an app that stays an app, a
@@ -31,11 +33,12 @@
 #   layer/sysext/     the Mod's own files
 #   build-hook.sh     optional, sourced after the Mod's own files are in the tree ($P)
 set -euo pipefail
+umask 022
 : "${MOD_NAME:?}"
 case $MOD_NAME in -*|*/*|.*) echo "bad Mod name"; exit 2 ;; esac
 MOD=/usr/share/luma/mods/$MOD_NAME
 SRC=/src; CONF=$SRC/config/mods/$MOD_NAME
-DESKTOP= SESSION_EXEC= SESSION_WRAPPER= SESSION_TARGET= SESSION_TARGETS_RE=; EXCLUDE=(); REFUSE_PATHS=()
+DESKTOP= SESSION_EXEC= SESSION_WRAPPER= SESSION_TARGET= SESSION_TARGETS_RE=; EXCLUDE=(); REFUSE_PATHS=(); DROP_PATHS=()
 . "$CONF/desktop-mod.conf"
 for v in DESKTOP SESSION_EXEC SESSION_TARGET SESSION_TARGETS_RE; do
   [ -n "${!v}" ] || { echo "desktop-mod.conf: $v is not set"; exit 4; }; done
@@ -167,8 +170,12 @@ for g in "${REFUSE_PATHS[@]}"; do
   ! find "$R/usr" -path "$R$g" | grep . || { echo "REFUSED: $g (desktop-mod.conf REFUSE_PATHS)"; exit 5; }; done
 [ ! -d "$R/usr/lib/sysusers.d" ] || ls "$R/usr/lib/sysusers.d/" > "$O/sysusers.txt"
 
-# The tree: /usr only.
+# The tree: /usr only, without DROP_PATHS.
 mkdir -p "$P"; cp -a "$R/usr" "$P/"; rm -rf "$P/usr/lib/sysimage"
+: > "$O/paths-dropped.txt"
+for d in "${DROP_PATHS[@]}"; do
+  [ -e "$P$d" ] || { echo "DROP_PATHS: $d is not in the tree"; exit 4; }
+  rm -rf "${P:?}$d"; echo "$d" >> "$O/paths-dropped.txt"; done
 # MIME and GSettings data: the inputs only (package and schema XML, at their usual places). The base's
 # compiled caches are Luma's; the Mod ships no regenerated copy (scripts/mods/check-layer.py refuses one).
 { find "$P/usr/share/mime" -mindepth 1 ! -path "$P/usr/share/mime/packages" ! -path "$P/usr/share/mime/packages/*.xml" || true
