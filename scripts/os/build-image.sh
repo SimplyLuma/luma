@@ -213,6 +213,22 @@ for nevra in "${pins[@]}"; do
   printf '%s %s %s\n' "$nevra" "$sha" "$header" >>"$build_dir/luma-packages.manifest"
 done
 LC_ALL=C sort -o "$build_dir/luma-packages.manifest" "$build_dir/luma-packages.manifest"
+# Repository-only pins (config/desktop/repository-packages.txt): in this
+# repository for transactions resolved against the image (desktop Mods), never
+# installed by it, so recorded apart from luma-packages.manifest, which is the
+# image's own package set.
+mapfile -t repository_pins < <(luma_os_desktop_packages "$source_dir" repository)
+: >"$build_dir/repository-packages.manifest"
+for nevra in "${repository_pins[@]}"; do
+  line=$(awk -v n="$nevra" '$1 == n' "$pool/pool.manifest" 2>/dev/null || true)
+  [ -n "$line" ] && [ -f "$pool/$nevra.rpm" ] ||
+    luma_os_die "repository-only package is not in the verified pool: $nevra (run scripts/os/collect-packages.sh)"
+  read -r _ sha header <<<"$line"
+  [ "$(luma_os_sha256 "$pool/$nevra.rpm")" = "$sha" ] || luma_os_die "pool file digest changed: $nevra"
+  ln "$pool/$nevra.rpm" "$repo/Packages/$nevra.rpm" 2>/dev/null || cp "$pool/$nevra.rpm" "$repo/Packages/$nevra.rpm"
+  printf '%s %s %s\n' "$nevra" "$sha" "$header" >>"$build_dir/repository-packages.manifest"
+done
+LC_ALL=C sort -o "$build_dir/repository-packages.manifest" "$build_dir/repository-packages.manifest"
 LUMA_OS_TOOLS_MOUNTS="$repo" luma_os_tools createrepo_c --quiet --no-database "$repo" >>"$build_log" 2>&1
 [ -f "$repo/repodata/repomd.xml" ] || luma_os_die 'package repository metadata was not generated'
 
@@ -301,7 +317,7 @@ luma_os_podman push --quiet --format oci "$image_tag" "oci:$build_dir/oci:luma" 
 completed_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 recipe_digest=$(cd "$source_dir" && {
   find image/luma-desktop config/os -type f -print0
-  printf '%s\0' config/desktop/packages.txt config/shared/application-packages.txt \
+  printf '%s\0' config/desktop/packages.txt config/desktop/repository-packages.txt config/shared/application-packages.txt \
     config/desktop/application-packages.txt config/shared/excluded-background-packages.txt \
     scripts/os/lib/desktop_target.py \
     config/desktop/dconf/profile/user config/desktop/dconf/db/luma.d/00-luma-desktop \
