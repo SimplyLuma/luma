@@ -429,7 +429,7 @@ def load_fixture(path: str | Path, *, here: str = "xps") -> World:
     sysd = data.get("system")
     system = None if not sysd else SystemUpdate(sysd["name"], sysd.get("size", ""), sysd.get("channel", ""),
                                                 tuple(tuple(n) for n in sysd.get("notes", ())),
-                                                sysd.get("running", ""), sysd.get("checked", ""))
+                                                sysd.get("running", ""), sysd.get("checked", ""), bool(sysd.get("ok")))
     raw_story = next((s for s in data.get("today", ()) if s.get("kind") == "everywhere"), None)
     story = None if raw_story is None else Story(raw_story["kick"], raw_story["title"], raw_story["blurb"],
                                                  raw_story["app"], Path(raw_story.get("art", "")).stem,

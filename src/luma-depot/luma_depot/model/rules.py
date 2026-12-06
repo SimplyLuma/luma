@@ -244,6 +244,23 @@ def updates_lead(world: World, *, system_waiting: bool, checked: str) -> str:
     return f"{count} update{'s' if count != 1 else ''} · {size_words(total)} · checked {checked}"
 
 
+#: How a device of each form calls itself ("up to date on this computer").
+_HERE_WORDS = {"desktop": "this computer", "tablet": "this tablet", "phone": "this phone", "tv": "this TV"}
+
+
+def apps_current_line(world: World) -> str:
+    """"Every app is up to date on all 3 devices": one device is this one, two are both."""
+    count = len(world.devices)
+    if count == 1:
+        form = world.devices[0].form
+        return f"Every app is up to date on {_HERE_WORDS.get(form, 'this device')}."
+    if count == 2:
+        return "Every app is up to date on both devices."
+    if count == 0:
+        return "Every app is up to date."
+    return f"Every app is up to date on all {count} devices."
+
+
 @dataclass(frozen=True)
 class ChannelDecision:
     title: str
