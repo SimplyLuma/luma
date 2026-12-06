@@ -1,7 +1,7 @@
 {
   "schema": "org.projectluma.kernel-source/v1",
   "version": "7.3.6",
-  "release": "7.3.6-1.luma.zenbooka16.fc44.aarch64",
+  "release": "7.3.6-2.luma.zenbooka16.fc44.aarch64",
   "architecture": "aarch64",
   "device_tree": "qcom/glymur-asus-zenbook-a16-ux3607oa.dtb",
   "sources": {

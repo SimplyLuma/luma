@@ -1,0 +1,9 @@
+[Unit]
+Description=Save the Zenbook A16 PMIC RTC offset after time synchronization
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=1h
+
+[Install]
+WantedBy=timers.target

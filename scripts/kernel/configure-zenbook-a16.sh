@@ -23,6 +23,8 @@ python3 - "$output_dir/.config" "$a16/kernel/stable/required.config" <<'PY'
 import pathlib,sys
 text=set(pathlib.Path(sys.argv[1]).read_text().splitlines())
 required=[l for l in pathlib.Path(sys.argv[2]).read_text().splitlines() if l.startswith('CONFIG_')]
+# Luma turns the PMIC GLINK RTC off (config/kernel/zenbook-a16.config explains why).
+required=[r for r in required if r!='CONFIG_RTC_DRV_QCOM_GLINK=m']
 required+=['CONFIG_ARM64_4K_PAGES=y','CONFIG_ARCH_QCOM=y','CONFIG_SECURITY_SELINUX=y',
            'CONFIG_LSM="lockdown,yama,integrity,selinux,bpf,landlock,ipe"','CONFIG_BPF_LSM=y',
            'CONFIG_DEBUG_INFO_BTF=y','CONFIG_MODULE_SIG=y','CONFIG_MODULE_SIG_ALL=y',

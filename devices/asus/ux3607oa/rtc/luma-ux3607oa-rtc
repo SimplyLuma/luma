@@ -1,0 +1,65 @@
+#!/usr/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# ASUS Zenbook A16 (UX3607OA): wall-clock time from the PMK8850 RTC.
+#
+# The PMIC RTC (rtc-pm8xxx) is a read-only, free-running counter. The firmware
+# keeps its epoch offset in a UEFI variable that this firmware does not expose
+# to Linux (GetVariable returns EFI_UNSUPPORTED), so the kernel reads the bare
+# counter. This keeps the offset in /var/lib/luma/rtc-offset:
+#   save     while NTP is synchronized: offset = now - counter
+#   restore  early at boot: clock = counter + offset, only ever forward
+# usage: luma-ux3607oa-rtc save|restore
+set -u
+STATE=/var/lib/luma/rtc-offset
+counter_file() {
+    local name
+    for name in /sys/class/rtc/rtc*/name; do
+        [[ -r $name && $(<"$name") == "rtc-pm8xxx "* ]] || continue
+        echo "${name%/name}/since_epoch"
+        return 0
+    done
+    return 1
+}
+counter=
+if file=$(counter_file) && [[ -r $file ]]; then counter=$(<"$file"); fi
+if [[ ! $counter =~ ^[0-9]+$ ]]; then
+    echo "PMIC RTC counter unavailable"
+    exit 0
+fi
+case "${1:-}" in
+save)
+    synced=$(busctl --system --timeout=5s get-property org.freedesktop.timedate1 \
+        /org/freedesktop/timedate1 org.freedesktop.timedate1 NTPSynchronized 2>/dev/null) || synced=
+    if [[ $synced != "b true" ]]; then
+        echo "clock not synchronized; offset left unchanged"
+        exit 0
+    fi
+    offset=$(( $(date +%s) - counter ))
+    mkdir -p "${STATE%/*}"
+    printf '%s\n' "$offset" >"$STATE.new" && mv -f "$STATE.new" "$STATE"
+    echo "saved offset $offset (counter $counter)"
+    ;;
+restore)
+    [[ -r $STATE ]] || { echo "no saved offset"; exit 0; }
+    offset=$(<"$STATE")
+    [[ $offset =~ ^[0-9]+$ ]] || { echo "saved offset is not a number; ignored"; exit 0; }
+    target=$(( counter + offset ))
+    now=$(date +%s)
+    if (( target <= now )); then
+        echo "clock already at or past the RTC estimate"
+        exit 0
+    fi
+    # The clock starts at the image's build date or later: an estimate more
+    # than ten years past it is a damaged counter or offset, not the time.
+    if (( target - now > 315576000 )); then
+        echo "RTC estimate $(date -u -d "@$target") is implausible; ignored"
+        exit 0
+    fi
+    date -u -s "@$target" >/dev/null && echo "clock set from the RTC: $(date -u -d "@$target")"
+    ;;
+*)
+    echo "usage: luma-ux3607oa-rtc save|restore" >&2
+    exit 2
+    ;;
+esac
+exit 0

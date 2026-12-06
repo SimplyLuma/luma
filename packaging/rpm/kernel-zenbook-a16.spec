@@ -6,11 +6,11 @@
 %global __requires_exclude_from ^/usr/lib/modules/.*$
 # modules_install strips before signing; RPM must not strip again.
 %global __spec_install_post %{nil}
-%global kver 7.3.6-1.luma.zenbooka16.fc44.aarch64
+%global kver 7.3.6-2.luma.zenbooka16.fc44.aarch64
 %global dtb qcom/glymur-asus-zenbook-a16-ux3607oa.dtb
 Name: kernel-zenbook-a16
 Version: 7.3.6
-Release: 1.luma.zenbooka16%{?dist}
+Release: 2.luma.zenbooka16%{?dist}
 Summary: Linux for the ASUS Zenbook A16 (UX3607OA, Snapdragon X2 Elite)
 License: GPL-2.0-only
 URL: https://www.kernel.org
@@ -19,7 +19,7 @@ Source0: luma-zenbook-a16-sources.tar.gz
 Source1: linux-7.3.6.tar.xz
 Source2: zenbook-a16-linux-5b87775.tar.gz
 BuildRequires: bash bc binutils bison dwarves elfutils-libelf-devel flex gcc git
-BuildRequires: make openssl-devel perl python3 rsync rpm-build kmod file
+BuildRequires: make openssl-devel perl python3 rsync rpm-build kmod file systemd-rpm-macros
 Requires: kmod
 Provides: kernel = %{version}-%{release}
 Provides: kernel-core = %{version}-%{release}
@@ -72,6 +72,20 @@ install -D -m 0644 "$output_dir/arch/arm64/boot/dts/%{dtb}" %{buildroot}/usr/lib
 install -m 0644 "$output_dir/arch/arm64/boot/dts/%{dtb}" %{buildroot}/usr/lib/modules/%{kver}/devicetree
 rm -f %{buildroot}/usr/lib/modules/%{kver}/build %{buildroot}/usr/lib/modules/%{kver}/source
 install -D -m 0644 config/kernel/zenbook-a16-7.3.json %{buildroot}/usr/share/luma/kernel/source-lock.json
+%attr(0755,root,root) /usr/libexec/luma/luma-ux3607oa-rtc
+%{_unitdir}/luma-ux3607oa-rtc-restore.service
+%{_unitdir}/luma-ux3607oa-rtc-save.service
+%{_unitdir}/luma-ux3607oa-rtc-save.timer
+%{_unitdir}/sysinit.target.wants/luma-ux3607oa-rtc-restore.service
+%{_unitdir}/timers.target.wants/luma-ux3607oa-rtc-save.timer
+# The PMIC RTC counter's epoch offset (see the helper's header).
+install -D -m 0755 devices/asus/ux3607oa/rtc/luma-ux3607oa-rtc %{buildroot}/usr/libexec/luma/luma-ux3607oa-rtc
+install -d -m 0755 %{buildroot}%{_unitdir}/sysinit.target.wants %{buildroot}%{_unitdir}/timers.target.wants
+install -m 0644 devices/asus/ux3607oa/rtc/luma-ux3607oa-rtc-restore.service \
+    devices/asus/ux3607oa/rtc/luma-ux3607oa-rtc-save.service \
+    devices/asus/ux3607oa/rtc/luma-ux3607oa-rtc-save.timer %{buildroot}%{_unitdir}/
+ln -s ../luma-ux3607oa-rtc-restore.service %{buildroot}%{_unitdir}/sysinit.target.wants/
+ln -s ../luma-ux3607oa-rtc-save.timer %{buildroot}%{_unitdir}/timers.target.wants/
 install -d -m 0755 %{buildroot}/usr/share/licenses/%{name}
 install -m 0644 "$source_dir/COPYING" "$source_dir/LICENSES/preferred/GPL-2.0" \
     "$source_dir/LICENSES/exceptions/Linux-syscall-note" %{buildroot}/usr/share/licenses/%{name}/
@@ -79,6 +93,9 @@ install -m 0644 "$source_dir/COPYING" "$source_dir/LICENSES/preferred/GPL-2.0" \
 %check
 grep -Fxq 'CONFIG_SQUASHFS=y' %{buildroot}/usr/lib/modules/%{kver}/config
 grep -Fxq 'CONFIG_SECURITY_SELINUX=y' %{buildroot}/usr/lib/modules/%{kver}/config
+grep -Fxq 'CONFIG_ANDROID_BINDERFS=y' %{buildroot}/usr/lib/modules/%{kver}/config
+grep -Fxq '# CONFIG_RTC_DRV_QCOM_GLINK is not set' %{buildroot}/usr/lib/modules/%{kver}/config
+bash -n %{buildroot}/usr/libexec/luma/luma-ux3607oa-rtc
 grep -Fxq 'kernel/fs/squashfs/squashfs.ko' %{buildroot}/usr/lib/modules/%{kver}/modules.builtin
 file %{buildroot}/usr/lib/modules/%{kver}/vmlinuz | grep -E 'ARM64|Aarch64|aarch64'
 cmp %{buildroot}/usr/lib/modules/%{kver}/devicetree %{buildroot}/usr/lib/modules/%{kver}/dtb/%{dtb}

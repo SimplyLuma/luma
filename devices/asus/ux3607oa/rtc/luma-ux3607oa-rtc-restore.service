@@ -1,0 +1,13 @@
+[Unit]
+Description=Set the clock from the Zenbook A16 PMIC RTC and its saved offset
+DefaultDependencies=no
+Conflicts=shutdown.target
+After=local-fs.target
+Before=sysinit.target time-set.target shutdown.target
+Wants=time-set.target
+ConditionPathExists=/var/lib/luma/rtc-offset
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/luma/luma-ux3607oa-rtc restore

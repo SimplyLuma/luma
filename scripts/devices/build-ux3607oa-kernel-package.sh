@@ -42,7 +42,7 @@ PY
 git -C "$repo_root" archive --format=tar.gz --prefix=luma-zenbook-a16-sources/ HEAD \
   config/kernel/zenbook-a16-7.3.json config/kernel/zenbook-a16.config \
   scripts/kernel/prepare-zenbook-a16.sh scripts/kernel/configure-zenbook-a16.sh \
-  packaging/rpm/kernel-zenbook-a16.spec LICENSE.md LICENSES >"$top/SOURCES/luma-zenbook-a16-sources.tar.gz"
+  packaging/rpm/kernel-zenbook-a16.spec devices/asus/ux3607oa/rtc LICENSE.md LICENSES >"$top/SOURCES/luma-zenbook-a16-sources.tar.gz"
 cp "$spec" "$top/SPECS/"
 cross=()
 [ "$(uname -m)" = aarch64 ] || cross=(--define '_luma_cross_compile aarch64-linux-gnu-')
