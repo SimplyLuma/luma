@@ -14,7 +14,9 @@ fastboot_product = "RMX2061"
 [kernel]
 # The first kernel release that will carry the sm7125 family branch (the
 # Realme 6 Pro device tree and the SM7125 config fragment). The tag below
-# predates that merge; re-pin it to the release that actually carries the
+# still predates that merge: the branch lives in the port fork
+# (arielrossolato/linux, sm7125, d2ed74650195) and upstream issues #1/#2
+# track the retarget; re-pin it to the release that actually carries the
 # branch before the first image ships.
 tag = "luma-kernel-7.2.15-luma1"
 release = "7.2.15-luma1"

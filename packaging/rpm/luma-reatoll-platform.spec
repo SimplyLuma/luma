@@ -10,9 +10,11 @@
 # symlink the ADSP sensor firmware needs, the Oplus sensor-devinfo modprobe
 # softdep, the GPU devfreq floor and the libssc accelerometer mount matrix.
 # Source0 is devices/realme/reatoll/platform/ as a tar of usr (scripts,
-# units, drop-ins and configs, MIT-licensed, from postmarketOS).
+# units, drop-ins and configs, MIT-licensed, from postmarketOS). The
+# reatoll bring-up modprobe blacklist keeps qrtr_smd (glink smem tx
+# crash) and the camera stack out of the boot until they are fixed.
 Name:           luma-reatoll-platform
-Version:        0.2.0
+Version:        0.3.0
 Release:        1.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
@@ -72,6 +74,8 @@ test -L %{buildroot}/usr/share/alsa/ucm2/conf.d/sm8250/Realme-reatoll.conf
 test "$(cat %{buildroot}/usr/share/device-realme-reatoll/socinfo/hw_platform)" = IDP
 test "$(cat %{buildroot}/usr/share/device-realme-reatoll/socinfo/platform_subtype)" = charm
 grep -q 'softdep qcom_q6v5_pas pre: oplus_sensor_devinfo' %{buildroot}/usr/lib/modprobe.d/reatoll-sensors.conf
+test -f %{buildroot}/usr/lib/modprobe.d/reatoll-bringup.conf
+grep -q 'blacklist qrtr_smd' %{buildroot}/usr/lib/modprobe.d/reatoll-bringup.conf
 grep -q 'TERT_MI2S_RX Audio Mixer MultiMedia1' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
 
 %files
@@ -97,6 +101,7 @@ grep -q 'TERT_MI2S_RX Audio Mixer MultiMedia1' %{buildroot}/usr/share/alsa/ucm2/
 %{_unitdir}/multi-user.target.wants/reatoll-gpu-floor.service
 %{_unitdir}/iio-sensor-proxy.service.d/10-reatoll.conf
 /usr/lib/modprobe.d/reatoll-sensors.conf
+/usr/lib/modprobe.d/reatoll-bringup.conf
 /usr/lib/udev/rules.d/81-libssc-realme-reatoll.rules
 /usr/share/alsa/ucm2/Realme/reatoll/reatoll.conf
 /usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
@@ -108,6 +113,9 @@ grep -q 'TERT_MI2S_RX Audio Mixer MultiMedia1' %{buildroot}/usr/share/alsa/ucm2/
 /usr/share/device-realme-reatoll/socinfo/revision
 
 %changelog
+* Sun Dec 06 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.3.0-1.luma.1
+- reatoll bring-up modprobe blacklist: qrtr_smd (glink smem tx crash)
+  and the camera stack stay out of the boot until they are fixed
 * Sat Dec 05 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.2.0-1.luma.1
 - sm8250 audio UCM, ADSP sensor socinfo + registry symlink, the Oplus
   sensor-devinfo softdep, the GPU devfreq floor and the libssc mount

@@ -71,9 +71,10 @@ release boot image carries no console, as the porting guide requires):
 3. Reboot once. Updates then follow the device repository URL.
 
 The kit carries the kernel modules, the Adreno 618 GMU and SQE firmware,
-the postmarketOS msm-firmware-loader that reads the ADSP, CDSP, modem,
-venus and touch firmware from the stock vendor partition, and the
-Qualcomm remoteproc services (rmtfs, tqftpserv, pd-mapper, hexagonrpcd).
+the Novatek touch firmware (no stock partition carries it) and the
+postmarketOS msm-firmware-loader that reads the ADSP, CDSP, modem and
+venus firmware from the stock vendor partition, plus the Qualcomm
+remoteproc services (rmtfs, tqftpserv, pd-mapper, hexagonrpcd).
 
 ## What is never written
 

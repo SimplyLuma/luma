@@ -6,8 +6,9 @@
 # (CONFIG_MODULE_COMPRESS_ZSTD) and the package holds no vmlinuz, so
 # rpm-ostree keeps the base image kernel as the deployment kernel; the
 # phone boots its own kernel from the boot partition and loads these.
-# Touch (nt36xxx) and its SPI controller (spi-geni-qcom) are built in, so
-# the first boot works before this package layers. The USB serial console
+# Touch (nt36xxx), its SPI controller (spi-geni-qcom) and the input event
+# interface (evdev) are built in, so the first boot works before this
+# package layers. The USB serial console
 # (g_serial) is a module: release boot images carry no console, and the
 # debug boot image variant loads it from the initramfs.
 %global kver 7.2.15-luma1-reatoll+
@@ -17,7 +18,7 @@
 
 Name:           kernel-modules-luma-reatoll
 Version:        7.2.15
-Release:        1.luma.reatoll1.3%{?dist}
+Release:        1.luma.reatoll1.4%{?dist}
 Summary:        Kernel modules for the Realme 6 Pro kernel
 License:        GPL-2.0-only
 URL:            https://gitlab.com/arielrossolato/linux/-/tree/sm7125
@@ -51,6 +52,9 @@ test "$(find $m/kernel -name '*.ko.zst' | wc -l)" -gt 300
 # First-boot built-ins: touch and its SPI controller
 grep -qx kernel/drivers/input/touchscreen/nt36xxx_spi_ts.ko $m/modules.builtin
 grep -qx kernel/drivers/spi/spi-geni-qcom.ko $m/modules.builtin
+# The input event interface is built in: without it the first boot has
+# no /dev/input and both the power key and touch are invisible
+grep -qx kernel/drivers/input/evdev.ko $m/modules.builtin
 # The USB serial console is a module: release images carry no console
 test -f $m/kernel/drivers/usb/gadget/legacy/g_serial.ko.zst
 ! grep -qx kernel/drivers/usb/gadget/legacy/g_serial.ko $m/modules.builtin
@@ -66,6 +70,9 @@ test -f $m/kernel/drivers/soc/qcom/oplus-sensor-devinfo.ko.zst
 /usr/lib/modules/%{kver}/modules.*
 
 %changelog
+* Sun Dec 06 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 7.2.15-1.luma.reatoll1.4
+- evdev is built in: without it the first boot has no /dev/input and
+  the power key and touch are invisible to userspace
 * Sat Dec 05 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 7.2.15-1.luma.reatoll1.3
 - WLED backlight built in (the built-in panel must not defer), the
   Oplus sensor devinfo module for the ADSP sensor firmware
