@@ -55,27 +55,32 @@ ostree_ref = "luma/1/aarch64/nightly"
 
 [device_repo]
 # Signed rpm-md repository with the Realme 6 Pro platform: kernel modules,
-# the Adreno firmware, the remoteproc services and the postmarketOS
-# msm-firmware-loader that reads the stock vendor partition.
+# the Adreno firmware, the remoteproc services, the postmarketOS
+# msm-firmware-loader that reads the stock vendor partition, and the
+# SSC/fingerprint/sensor stack.
 # Pre-adoption the repository is development-signed; the first boot applies
 # it only after its key is added to /etc/pki/ostree/luma-release.gpg (see
 # INSTALL.md).
+# Notes on the package sets:
+# - no pd-mapper: the reatoll kernel carries CONFIG_QCOM_PD_MAPPER=y, the
+#   userspace daemon is redundant and the base qrtr already provides its name;
+# - no protobuf-c: the base already ships protobuf-c 1.5.2 and libssc only
+#   needs libprotobuf-c.so.1;
+# - iio-sensor-proxy, libfprint and fprintd replace the base versions: the
+#   kit builds carry the reatoll SSC and GF3626 support;
+# - fprintd-pam is replaced by a stub because the kit fprintd ships
+#   pam_fprintd.so itself and the base fprintd-pam pins fprintd = 1.94.5.
 id = "luma-realme-reatoll"
 url = "https://dl.simplyluma.com/os/devices/aarch64/realme-reatoll/"
-replace = []
+replace = ["iio-sensor-proxy", "libfprint", "fprintd", "fprintd-pam"]
 install = [
   "kernel-modules-luma-reatoll",
   "luma-reatoll-firmware",
   "luma-reatoll-platform",
   "make-dynpart-mappings",
-  "pd-mapper",
   "hexagonrpcd",
   "tqftpserv",
-  "protobuf-c",
   "libssc",
-  "iio-sensor-proxy",
-  "libfprint-reatoll",
-  "fprintd-reatoll",
 ]
 
 [kit]
