@@ -358,10 +358,12 @@ def stop_units(manifest):
         raise DataError(f'units still running: {", ".join(still)}')
 
 
-def reload_managers():
-    run('systemctl', 'daemon-reload')
-    for user in user_managers():
-        run('systemctl', '--user', f'--machine={user}@.host', 'daemon-reload', check=False)
+def merge_enabled():
+    """The built-in engine's merge: what is enabled, the system caches its
+    inputs feed, then every service manager and bus reloads."""
+    from luma_mods import builtin_engine
+    builtin_engine.refresh()
+    builtin_engine.reload_managers()
 
 
 def remove(name, delete_data=False):
@@ -372,8 +374,7 @@ def remove(name, delete_data=False):
     stop_units(manifest)
     if os.path.lexists(link):
         link.unlink()
-    run('systemd-sysext', 'refresh')
-    reload_managers()
+    merge_enabled()
     # The repository and /var work need /sysroot writable: a private mount
     # namespace (the merge above had to happen in the host's).
     command = [sys.executable, os.path.abspath(__file__), 'drop-data', name]
@@ -427,8 +428,7 @@ def enable(name):
     if not os.path.lexists(link):
         link.parent.mkdir(parents=True, exist_ok=True)
         os.symlink(manifest['layers']['sysext']['path'], link)
-    run('systemd-sysext', 'refresh')
-    reload_managers()
+    merge_enabled()
     run(sys.executable, os.path.abspath(__file__), 'ensure', name)
     run('/usr/libexec/luma-mod-sysext-units', check=False)
     print(f'luma-mod-data: {name} enabled')

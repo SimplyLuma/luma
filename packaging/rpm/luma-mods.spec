@@ -94,9 +94,12 @@ install -D -m 0644 data/luma-mod-transactions.service \
   %{buildroot}%{_unitdir}/luma-mod-transactions.service
 install -D -m 0644 data/luma-mod-data.service %{buildroot}%{_unitdir}/luma-mod-data.service
 install -D -m 0644 data/luma-mod-sysext-units.service %{buildroot}%{_unitdir}/luma-mod-sysext-units.service
+install -D -m 0644 data/luma-mod-caches.service %{buildroot}%{_unitdir}/luma-mod-caches.service
 install -d %{buildroot}%{_unitdir}/sysinit.target.wants
 ln -s ../luma-mod-sysext-units.service \
   %{buildroot}%{_unitdir}/sysinit.target.wants/luma-mod-sysext-units.service
+ln -s ../luma-mod-caches.service \
+  %{buildroot}%{_unitdir}/sysinit.target.wants/luma-mod-caches.service
 for unit in luma-mod-boot-observe.service luma-mod-boot-promote.service \
   luma-mod-boot-watchdog.service luma-mod-boot-watchdog.timer; do
   install -D -m 0644 data/$unit %{buildroot}%{_unitdir}/$unit
@@ -173,6 +176,8 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_unitdir}/multi-user.target.wants/luma-mod-data.service
 %{_unitdir}/luma-mod-sysext-units.service
 %{_unitdir}/sysinit.target.wants/luma-mod-sysext-units.service
+%{_unitdir}/luma-mod-caches.service
+%{_unitdir}/sysinit.target.wants/luma-mod-caches.service
 %{_unitdir}/graphical.target.wants/luma-mod-boot-promote.service
 %{_unitdir}/timers.target.wants/luma-mod-boot-watchdog.timer
 %{_datadir}/dbus-1/system-services/org.projectluma.ModTransactions1.service
@@ -192,6 +197,14 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
   mounting.
 - Built-in reinstall runs the guard against the booted commit before
   anything changes.
+- The guard reads extended attributes and refuses POSIX ACLs, overlay
+  markers and file capabilities the manifest does not declare.
+- System caches for the merged Mods (luma_mods.system_caches): every merge
+  and unmerge rebuilds the MIME database, compiled schemas, base icon theme
+  caches and font caches from the merged /usr into a cache layer under
+  /run/extensions (only caches that differ from the base's);
+  luma-mod-caches.service rebuilds it at boot. Every merge path reloads the
+  system and user managers and the system and session buses.
 
 * Sun Dec 06 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.27
 - Built-in Mods: ModTransactions1 ListBuiltin, GetBuiltinTransaction,

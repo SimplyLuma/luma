@@ -71,14 +71,48 @@ CPU). It refuses a layer that:
   gdk-pixbuf loader and GTK input-method caches and `hwdb.bin`. They freeze the base as it was
   when the Mod was built. The Mod ships the inputs; Luma regenerates.
 
-Layers are read without mounting or running anything: directories, squashfs (gzip, xz, lzma,
-zstd) and EROFS images, bare or in a GPT disk image. An image the reader can't read (other
-compressors, EROFS 48-bit or metabox layouts) is refused. Android declares one special mode,
-lxc's setuid `lxc-user-nic`.
+- carries extended attributes that change the merged view: a POSIX ACL
+  (`system.posix_acl_access`/`_default`; a build host's default ACLs leaked into a COSMIC and a
+  KDE image, on `/usr` itself), an overlay marker (`trusted.overlay.*`, `user.overlay.*`: an
+  opaque directory or whiteout hides base files, a redirect points elsewhere), or file
+  capabilities (`security.capability`) the manifest does not declare with exactly those in
+  `capabilities` (`{"/usr/bin/kwin_wayland": "cap_sys_nice=ep"}`, getcap's form). SELinux
+  labels are expected.
 
-Regenerating the shared caches for the merged set is not done yet: a Mod that adds MIME types
-or GSettings schemas for its own session keeps them under its own prefix on that session's
-`XDG_DATA_DIRS` until it is.
+Layers are read without mounting or running anything: directories, squashfs (gzip, xz, lzma,
+zstd) and EROFS images (inline, shared and long-prefix xattrs), bare or in a GPT disk image.
+An image the reader can't read (other compressors, EROFS 48-bit or metabox layouts) is refused.
+Android declares one special mode, lxc's setuid `lxc-user-nic`.
+
+## System caches for the merged set
+
+A Mod ships cache inputs (MIME package XML, schema XML, icons, fonts), never the caches. After
+every merge and unmerge the engine (`luma_mods/system_caches.py`) rebuilds, from the merged
+`/usr`, the MIME database (`update-mime-database`), `gschemas.compiled`
+(`glib-compile-schemas`), the icon cache of each base icon theme whose file names changed
+(`gtk-update-icon-cache`, run on a tree of symlinks) and fontconfig's caches for font
+directories whose cache no longer matches (`fc-cache` with a generation config whose first
+cache directory is a scratch one). Only files whose bytes differ from the base's go into one
+more system extension, a directory at `/run/extensions/luma-mods-caches`, with the merged
+view's directory owners, modes, times and SELinux labels and the label of the file each one
+replaces. The order is unmerge, drop the cache layer, merge the Mods, build, and (only when a
+cache differs) merge again with the cache layer. With no Mod inputs merged there is no cache
+layer, so every cache is the base's byte for byte. Nothing is written into the deployment's
+`/usr` (composefs, read-only) and nothing persists: at boot `luma-mod-caches.service` rebuilds
+the layer after `systemd-sysext.service` merged the enabled Mods. The generators reproduce the
+base's own caches byte for byte from the base's inputs (checked on 20261204.1), so a cache that
+differs differs because of a Mod. `ld.so.cache` is not rebuilt: it lives in `/etc`, Mods carry
+no `/etc` (so no `ld.so.conf.d`), and ld.so finds libraries in the default directories without
+it. The cache layer is not a Mod: `merged_extensions()` leaves it out and no Mod may take its
+name. A cache that does not build (a broken schema) fails the transaction's health check, so
+the change rolls back.
+
+After the merge every service manager and message bus rereads its unit and D-Bus service
+files through its own reload call: `systemctl daemon-reload` and `ReloadConfig` on the system
+bus, and the same for each user manager and session bus that `loginctl` lists (the login
+screen's included). A Mod's user units and session services work without a new login, and a
+removed Mod's are gone. `luma-mod-builtin refresh` does the same for a layer linked or
+unlinked outside a transaction.
 
 ## Built-in Mods (first-party, shipped in the OS)
 

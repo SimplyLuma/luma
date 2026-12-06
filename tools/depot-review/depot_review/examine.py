@@ -249,8 +249,12 @@ def inspect_mod(upload: Path, base_listing: Path | None, manifest: Path | None) 
     if base_listing is None:
         return facts
     declared = json.loads(manifest.read_text()) if manifest else None
+    try:
+        capabilities = guard.declared_capabilities(declared)
+    except guard.LayerError as error:
+        raise Refused(f"This Mod's manifest declares capabilities Depot can't read: {error}.") from error
     facts["mod_layer"]["problems"] = guard.check(entries, guard.ListingBase.load(base_listing),
-                                                 guard.declared_modes(declared))
+                                                 guard.declared_modes(declared), capabilities)
     return facts
 
 

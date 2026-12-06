@@ -20,7 +20,16 @@ the layer is merged, whatever the base says. The checks:
    GSettings schemas, a base icon theme's icon cache, the dynamic linker cache,
    font caches, and the other caches package scriptlets write. They freeze the
    base's state at the Mod's build time and hide the base's own copy. A Mod
-   ships the inputs (a MIME package XML, a schema XML) and Luma regenerates.
+   ships the inputs (a MIME package XML, a schema XML) and Luma regenerates
+   (system_caches.py).
+4. Extended attributes: no POSIX ACL (system.posix_acl_access/_default: it
+   changes who may use a path, and on a base directory it changes that for
+   the merged view), no overlay marker (trusted.overlay.* or user.overlay.*:
+   an opaque directory or a whiteout hides the base's files, a redirect
+   points elsewhere), and no file capabilities (security.capability) unless
+   the manifest declares that path with exactly those ("capabilities",
+   e.g. {"/usr/bin/x": "cap_net_raw=ep"}). SELinux labels are expected.
+   A directory layer's trusted.* attributes are visible to root only.
 
 Layers are read without mounting or running anything: a directory, or a
 squashfs or EROFS image, bare or inside a GPT disk image, read with the
@@ -65,15 +74,26 @@ class Entry:
     mode: int
     uid: int
     gid: int
+    xattrs: tuple[tuple[str, bytes], ...] = ()
 
 
 # -- Reading layers -------------------------------------------------------------
 
-def _entry(path: str, st_mode: int, uid: int, gid: int) -> Entry:
+def _entry(path: str, st_mode: int, uid: int, gid: int, xattrs: Iterable[tuple[str, bytes]] = ()) -> Entry:
     kind = KINDS.get(stat.S_IFMT(st_mode))
     if kind is None:
         raise LayerError(f"{path}: unknown file type")
-    return Entry(path, kind, stat.S_IMODE(st_mode), uid, gid)
+    return Entry(path, kind, stat.S_IMODE(st_mode), uid, gid, tuple(sorted(xattrs)))
+
+
+def _directory_xattrs(path: Path) -> list[tuple[str, bytes]]:
+    if not hasattr(os, "listxattr"):
+        return []
+    try:
+        return [(name, os.getxattr(path, name, follow_symlinks=False))
+                for name in os.listxattr(path, follow_symlinks=False)]
+    except OSError:
+        return []
 
 
 def read_directory(top: Path) -> list[Entry]:
@@ -82,7 +102,8 @@ def read_directory(top: Path) -> list[Entry]:
         for name in sorted(directories) + sorted(files):
             full = Path(current, name)
             info = full.lstat()
-            entries.append(_entry("/" + str(full.relative_to(top)), info.st_mode, info.st_uid, info.st_gid))
+            entries.append(_entry("/" + str(full.relative_to(top)), info.st_mode, info.st_uid, info.st_gid,
+                                  _directory_xattrs(full)))
             if len(entries) > MAX_ENTRIES:
                 raise LayerError("the layer has too many entries")
     return entries
@@ -104,7 +125,7 @@ class _Image:
 def _squashfs(image: _Image) -> list[Entry]:
     sb = image.read(0, 96)
     (magic, _inodes, _time, _block_size, _fragments, compression, _block_log, _flags, no_ids, major, _minor,
-     root_inode, _used, id_table, _xattr_table, inode_table, dir_table) = struct.unpack_from("<5I6H6Q", sb)
+     root_inode, _used, id_table, xattr_table, inode_table, dir_table) = struct.unpack_from("<5I6H6Q", sb)
     if magic != 0x73717368 or major != 4:
         raise LayerError("not a squashfs 4 image")
     if compression == 1:
@@ -159,22 +180,69 @@ def _squashfs(image: _Image) -> list[Entry]:
         raise LayerError("squashfs id table is short")
     ids = struct.unpack(f"<{no_ids}I", ids_raw)
 
-    def inode(start_block: int, offset: int) -> tuple[int, int, int, int, bytes]:
+    xattr_ids: list[tuple[int, int]] = []
+    xattr_start = 0
+    if xattr_table != 0xFFFFFFFFFFFFFFFF:
+        xattr_start, count, _unused = struct.unpack("<QII", image.read(xattr_table, 16))
+        blocks = (count * 16 + 8191) // 8192
+        pointers = struct.unpack(f"<{blocks}Q", image.read(xattr_table + 16, blocks * 8)) if blocks else ()
+        raw = b"".join(block(pointer)[0] for pointer in pointers)[:count * 16]
+        if len(raw) != count * 16:
+            raise LayerError("squashfs xattr id table is short")
+        xattr_ids = [(reference, number) for reference, number, _size in struct.iter_unpack("<QII", raw)]
+    prefixes = {0: "user.", 1: "trusted.", 2: "security."}
+
+    def xattrs(index: int) -> list[tuple[str, bytes]]:
+        if index == 0xFFFFFFFF:
+            return []
+        if index >= len(xattr_ids):
+            raise LayerError("squashfs inode names an unknown xattr set")
+        reference, number = xattr_ids[index]
+        start, offset = xattr_start + (reference >> 16), reference & 0xFFFF
+        found = []
+        for _ in range(number):
+            key, start, offset = meta(start, offset, 4)
+            kind, name_size = struct.unpack("<HH", key)
+            name, start, offset = meta(start, offset, name_size)
+            size_raw, start, offset = meta(start, offset, 4)
+            value, start, offset = meta(start, offset, struct.unpack("<I", size_raw)[0])
+            if kind & 0x100:  # the value is stored once elsewhere: follow the reference
+                where, = struct.unpack("<Q", value)
+                at, at_offset = xattr_start + (where >> 16), where & 0xFFFF
+                size_raw, at, at_offset = meta(at, at_offset, 4)
+                value = meta(at, at_offset, struct.unpack("<I", size_raw)[0])[0]
+            if kind & 0xFF not in prefixes:
+                raise LayerError(f"squashfs xattr type {kind}")
+            found.append((prefixes[kind & 0xFF] + name.decode("utf-8", "surrogateescape"), value))
+        return found
+
+    def inode(start_block: int, offset: int) -> tuple[int, int, int, int, bytes, list[tuple[str, bytes]]]:
         head, after_block, after_offset = meta(inode_table + start_block, offset, 16)
         kind, mode, uid_index, gid_index = struct.unpack_from("<4H", head)
         if uid_index >= no_ids or gid_index >= no_ids:
             raise LayerError("squashfs inode names an unknown owner")
         extra = b""
+        xattr = 0xFFFFFFFF
         if kind == 1:
             extra = meta(after_block, after_offset, 16)[0]
         elif kind == 8:
             extra = meta(after_block, after_offset, 24)[0]
+            xattr, = struct.unpack_from("<I", extra, 20)
+        elif kind == 9:
+            xattr, = struct.unpack_from("<I", meta(after_block, after_offset, 40)[0], 36)
+        elif kind == 10:
+            target_size, = struct.unpack_from("<I", meta(after_block, after_offset, 8)[0], 4)
+            xattr, = struct.unpack_from("<I", meta(after_block, after_offset, 12 + target_size)[0], 8 + target_size)
+        elif kind in (11, 12):
+            xattr, = struct.unpack_from("<I", meta(after_block, after_offset, 12)[0], 8)
+        elif kind in (13, 14):
+            xattr, = struct.unpack_from("<I", meta(after_block, after_offset, 8)[0], 4)
         types = {1: stat.S_IFDIR, 8: stat.S_IFDIR, 2: stat.S_IFREG, 9: stat.S_IFREG, 3: stat.S_IFLNK,
                  10: stat.S_IFLNK, 4: stat.S_IFBLK, 11: stat.S_IFBLK, 5: stat.S_IFCHR, 12: stat.S_IFCHR,
                  6: stat.S_IFIFO, 13: stat.S_IFIFO, 7: stat.S_IFSOCK, 14: stat.S_IFSOCK}
         if kind not in types:
             raise LayerError(f"squashfs inode type {kind}")
-        return kind, types[kind] | (mode & 0o7777), ids[uid_index], ids[gid_index], extra
+        return kind, types[kind] | (mode & 0o7777), ids[uid_index], ids[gid_index], extra, xattrs(xattr)
 
     def listing(kind: int, extra: bytes) -> list[tuple[str, int, int]]:
         if kind == 1:
@@ -204,9 +272,9 @@ def _squashfs(image: _Image) -> list[Entry]:
     pending = [("", root_inode >> 16, root_inode & 0xFFFF)]
     while pending:
         path, start_block, offset = pending.pop()
-        kind, mode, uid, gid, extra = inode(start_block, offset)
+        kind, mode, uid, gid, extra, attributes = inode(start_block, offset)
         if path:
-            entries.append(_entry(path, mode, uid, gid))
+            entries.append(_entry(path, mode, uid, gid, attributes))
             if len(entries) > MAX_ENTRIES:
                 raise LayerError("the layer has too many entries")
         if kind in (1, 8):
@@ -230,17 +298,62 @@ def _erofs(image: _Image) -> list[Entry]:
         raise LayerError("not an EROFS image")
     blkszbits = sb[12]
     root_nid, = struct.unpack_from("<H", sb, 14)
-    meta_blkaddr, = struct.unpack_from("<I", sb, 40)
+    meta_blkaddr, xattr_blkaddr = struct.unpack_from("<II", sb, 40)
     incompat, = struct.unpack_from("<I", sb, 80)
     dirblkbits = sb[90]
+    prefix_count, prefix_start, packed_nid = sb[91], *struct.unpack_from("<IQ", sb, 92)
     if incompat & ~EROFS_KNOWN_INCOMPAT:
         raise LayerError(f"EROFS features {incompat:#x} are not readable here; build without 48bit or metabox")
     if not 9 <= blkszbits <= 16 or dirblkbits:
         raise LayerError("unsupported EROFS block size")
     block_size = 1 << blkszbits
     meta_base = meta_blkaddr << blkszbits
+    indexes = {1: "user.", 2: "system.posix_acl_access", 3: "system.posix_acl_default", 4: "trusted.",
+               5: "lustre.", 6: "security."}
+    long_prefixes: list[str] = []
+    if prefix_count:
+        if incompat & 0x40 == 0 or packed_nid:
+            raise LayerError("EROFS long xattr prefixes in a packed inode are not readable here")
+        position = prefix_start << 2
+        for _ in range(prefix_count):
+            size, = struct.unpack("<H", image.read(position, 2))
+            body = image.read(position + 2, size)
+            if not size or body[0] not in indexes:
+                raise LayerError("EROFS long xattr prefix is corrupt")
+            long_prefixes.append(indexes[body[0]] + body[1:].decode("utf-8", "surrogateescape"))
+            position += (2 + size + 3) & ~3
 
-    def inode(nid: int) -> tuple[int, int, int, int, int, int, int, int]:
+    def xattr_entry(position: int) -> tuple[tuple[str, bytes], int]:
+        name_size, index, value_size = struct.unpack("<BBH", image.read(position, 4))
+        name = image.read(position + 4, name_size).decode("utf-8", "surrogateescape")
+        value = image.read(position + 4 + name_size, value_size)
+        if index & 0x80:
+            if index & 0x7F >= len(long_prefixes):
+                raise LayerError("EROFS xattr names an unknown long prefix")
+            prefix = long_prefixes[index & 0x7F]
+        elif index in indexes:
+            prefix = indexes[index]
+        else:
+            raise LayerError(f"EROFS xattr name index {index}")
+        return (prefix + name, value), position + ((4 + name_size + value_size + 3) & ~3)
+
+    def xattrs(location: int, size: int) -> list[tuple[str, bytes]]:
+        if not size:
+            return []
+        shared_count = image.read(location + 4, 1)[0]
+        found = []
+        for index in range(shared_count):
+            shared, = struct.unpack("<I", image.read(location + 12 + 4 * index, 4))
+            found.append(xattr_entry((xattr_blkaddr << blkszbits) + 4 * shared)[0])
+        position, end = location + 12 + 4 * shared_count, location + size
+        while position < end:
+            item, position = xattr_entry(position)
+            found.append(item)
+        if position != end:
+            raise LayerError("EROFS inline xattrs overrun their area")
+        return found
+
+    def inode(nid: int) -> tuple[int, int, int, int, int, int, int, list[tuple[str, bytes]]]:
         location = meta_base + (nid << 5)
         head = image.read(location, 32)
         i_format, xattr_count, i_mode = struct.unpack_from("<3H", head)
@@ -257,7 +370,8 @@ def _erofs(image: _Image) -> list[Entry]:
             inode_size = 32
         xattr_size = 12 + 4 * (xattr_count - 1) if xattr_count else 0
         layout = (i_format >> 1) & 7
-        return i_mode, uid, gid, size, layout, raw_blkaddr, location + inode_size + xattr_size, i_format
+        return (i_mode, uid, gid, size, layout, raw_blkaddr, location + inode_size + xattr_size,
+                xattrs(location + inode_size, xattr_size))
 
     def dir_data(nid: int, size: int, layout: int, raw_blkaddr: int, inline_at: int) -> bytes:
         if layout not in (0, 2):
@@ -303,9 +417,9 @@ def _erofs(image: _Image) -> list[Entry]:
     pending = [("", root_nid)]
     while pending:
         path, nid = pending.pop()
-        i_mode, uid, gid, size, layout, raw_blkaddr, inline_at, _format = inode(nid)
+        i_mode, uid, gid, size, layout, raw_blkaddr, inline_at, attributes = inode(nid)
         if path:
-            entries.append(_entry(path, i_mode, uid, gid))
+            entries.append(_entry(path, i_mode, uid, gid, attributes))
             if len(entries) > MAX_ENTRIES:
                 raise LayerError("the layer has too many entries")
         if stat.S_ISDIR(i_mode):
@@ -507,6 +621,86 @@ def generated_cache(path: str, base: Base) -> str | None:
     return None
 
 
+CAPABILITIES = (
+    "chown", "dac_override", "dac_read_search", "fowner", "fsetid", "kill", "setgid", "setuid", "setpcap",
+    "linux_immutable", "net_bind_service", "net_broadcast", "net_admin", "net_raw", "ipc_lock", "ipc_owner",
+    "sys_module", "sys_rawio", "sys_chroot", "sys_ptrace", "sys_pacct", "sys_admin", "sys_boot", "sys_nice",
+    "sys_resource", "sys_time", "sys_tty_config", "mknod", "lease", "audit_write", "audit_control", "setfcap",
+    "mac_override", "mac_admin", "syslog", "wake_alarm", "block_suspend", "audit_read", "perfmon", "bpf",
+    "checkpoint_restore")
+
+
+def _cap_names(mask: int) -> list[str]:
+    return [f"cap_{CAPABILITIES[bit]}" if bit < len(CAPABILITIES) else f"cap_{bit}"
+            for bit in range(64) if mask >> bit & 1]
+
+
+def capabilities_text(value: bytes) -> str:
+    """security.capability (struct vfs_cap_data, revision 2 or 3) in getcap's
+    form: "cap_net_admin,cap_net_raw=ep", inheritable ones as " <caps>=i".
+    A revision 3 value scoped to a user namespace (rootid) is refused."""
+    if len(value) < 20:
+        raise LayerError("security.capability is truncated")
+    magic, permitted_low, inheritable_low, permitted_high, inheritable_high = struct.unpack_from("<5I", value)
+    revision = magic & 0xFF000000
+    if revision not in (0x02000000, 0x03000000):
+        raise LayerError(f"security.capability revision {revision >> 24} is not readable here")
+    if revision == 0x03000000 and (len(value) < 24 or struct.unpack_from("<I", value, 20)[0]):
+        raise LayerError("security.capability is scoped to a user namespace")
+    permitted = _cap_names(permitted_low | permitted_high << 32)
+    inheritable = _cap_names(inheritable_low | inheritable_high << 32)
+    parts = []
+    if permitted:
+        parts.append(",".join(permitted) + "=" + ("e" if magic & 1 else "") + "p")
+    if inheritable:
+        parts.append(",".join(inheritable) + "=i")
+    return " ".join(parts)
+
+
+def _normal_caps(text: str) -> str:
+    """A declared capability text in the form capabilities_text writes."""
+    parts = []
+    for clause in text.split():
+        names, _, flags = clause.partition("=")
+        bits = [CAPABILITIES.index(cap[4:]) if cap.startswith("cap_") else -1 for cap in names.lower().split(",")]
+        if not flags or set(flags) - set("eip") or min(bits) < 0:
+            raise ValueError(clause)
+        parts.append(",".join(_cap_names(sum(1 << bit for bit in set(bits))))
+                     + "=" + "".join(flag for flag in "eip" if flag in flags))
+    return " ".join(parts)
+
+
+def declared_capabilities(manifest: Mapping | None) -> dict[str, str]:
+    """A manifest's "capabilities": {path: "cap_net_raw=ep"}."""
+    declared = {}
+    for path, value in ((manifest or {}).get("capabilities") or {}).items():
+        if not isinstance(value, str):
+            raise LayerError(f"capabilities {path}: not a capability text")
+        try:
+            declared[path] = _normal_caps(value)
+        except ValueError as error:
+            raise LayerError(f"capabilities {path}: unknown capability in {value!r}") from error
+    return declared
+
+
+def xattr_problems(entry: Entry, capabilities: Mapping[str, str]) -> list[str]:
+    problems = []
+    for name, value in entry.xattrs:
+        if name.startswith("system.posix_acl_"):
+            problems.append(f"{entry.path}: POSIX ACL ({name}); merged, it would change who may use it")
+        elif name.startswith(("trusted.overlay.", "user.overlay.")):
+            problems.append(f"{entry.path}: overlay marker {name}; merged, it would hide or redirect Luma's files")
+        elif name == "security.capability":
+            try:
+                text = capabilities_text(value)
+            except LayerError as error:
+                problems.append(f"{entry.path}: {error}")
+                continue
+            if capabilities.get(entry.path) != text:
+                problems.append(f"{entry.path}: file capabilities {text or '(none)'}, not declared by the Mod")
+    return problems
+
+
 def _owner(entry: Entry) -> str:
     return f"{entry.uid}:{entry.gid} {entry.mode:04o}"
 
@@ -524,7 +718,8 @@ def declared_modes(manifest: Mapping | None) -> dict[str, tuple[int, int, int]]:
     return declared
 
 
-def check(entries: Iterable[Entry], base: Base, declared: Mapping[str, tuple[int, int, int]] | None = None) -> list[str]:
+def check(entries: Iterable[Entry], base: Base, declared: Mapping[str, tuple[int, int, int]] | None = None,
+          capabilities: Mapping[str, str] | None = None) -> list[str]:
     """Every problem, each naming the path; an empty list means the layer is safe to merge."""
     declared = declared or {}
     problems = []
@@ -533,6 +728,7 @@ def check(entries: Iterable[Entry], base: Base, declared: Mapping[str, tuple[int
         path = entry.path
         if not any(path == top or path.startswith(top + "/") for top in HIERARCHIES):
             continue
+        problems += xattr_problems(entry, capabilities or {})
         under = base.get(path)
         if under is not None and entry.kind == "d" and under.kind == "d":
             if (entry.mode, entry.uid, entry.gid) != (under.mode, under.uid, under.gid):
@@ -569,7 +765,7 @@ def check(entries: Iterable[Entry], base: Base, declared: Mapping[str, tuple[int
 
 
 def check_layer(layer: Path | str, base: Base, manifest: Mapping | None = None) -> list[str]:
-    return check(read_layer(layer), base, declared_modes(manifest))
+    return check(read_layer(layer), base, declared_modes(manifest), declared_capabilities(manifest))
 
 
 def summary(problems: list[str], limit: int = 3) -> str:
@@ -610,7 +806,7 @@ def main(argv: list[str] | None = None) -> int:
         base = RootBase(args.base_root) if args.base_root else ListingBase.load(args.base_listing)
         manifest = json.loads(args.manifest.read_text()) if args.manifest else None
         entries = read_layer(args.layer)
-        problems = check(entries, base, declared_modes(manifest))
+        problems = check(entries, base, declared_modes(manifest), declared_capabilities(manifest))
     except (LayerError, subprocess.CalledProcessError, OSError, ValueError) as error:
         print(f"luma-mod-layer-guard: {error}", file=sys.stderr)
         return 2

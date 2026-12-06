@@ -50,7 +50,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import layer_guard
+from . import layer_guard, system_caches
 
 BUILTIN = Path(os.environ.get("LUMA_MODS_BUILTIN", "/usr/share/luma/mods/builtin"))
 STATE = Path(os.environ.get("LUMA_MODS_BUILTIN_STATE", "/var/lib/luma/mods/builtin"))
@@ -105,7 +105,8 @@ def run(*args: str, check: bool = True, timeout: int = 600) -> subprocess.Comple
 
 
 def valid_name(name: str) -> bool:
-    return bool(name) and len(name) <= 64 and set(name) <= NAME_CHARS and not name.startswith("-")
+    return bool(name) and len(name) <= 64 and set(name) <= NAME_CHARS and not name.startswith("-") \
+        and name != system_caches.NAME
 
 
 def _write_json(path: Path, value: dict) -> None:
@@ -176,6 +177,8 @@ def layer(manifest: dict) -> dict:
 
 
 def merged_extensions() -> set[str]:
+    """Merged extensions, without the cache layer (system_caches.py), which
+    follows the Mods rather than being one."""
     result = run("systemd-sysext", "status", "--json=short", check=False)
     found: set[str] = set()
     try:
@@ -185,7 +188,7 @@ def merged_extensions() -> set[str]:
                 found.update(str(item) for item in extensions)
     except (json.JSONDecodeError, AttributeError):
         pass
-    return found
+    return found - {system_caches.NAME}
 
 
 def undeclared_files(manifest: dict) -> list[str]:
@@ -420,6 +423,11 @@ def layer_processes(manifest: dict) -> list[str]:
 
 
 def reload_managers() -> None:
+    """Every running service manager and message bus rereads its unit and
+    D-Bus service files, through their own reload calls: the system manager
+    and bus, and each person's user manager and session bus (the login
+    screen's included), so a merged Mod's units and services start without a
+    new login and a removed Mod's are gone."""
     run("systemctl", "daemon-reload", timeout=180)
     run("busctl", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
         "ReloadConfig", check=False)
@@ -429,14 +437,22 @@ def reload_managers() -> None:
             "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReloadConfig", check=False)
 
 
-def refresh() -> None:
-    """Unmerge, then merge what is enabled. Not `systemd-sysext refresh`:
-    systemd 259 lays the new overlay over the old one, and the old overlay
-    (with the removed image and its loop device) stays referenced; an unmerge
-    first releases it wherever nothing still uses it. The managers are
-    reloaded by the caller."""
-    run("systemd-sysext", "unmerge", "--no-reload", timeout=300)
+def _merge() -> None:
     run("systemd-sysext", "merge", "--no-reload", timeout=300)
+
+
+def _unmerge() -> None:
+    run("systemd-sysext", "unmerge", "--no-reload", timeout=300)
+
+
+def refresh(remerge: bool = True) -> dict:
+    """Unmerge, then merge what is enabled, then rebuild the system caches
+    the merged Mods' inputs feed (system_caches.py; one more merge when any
+    differ from the base's). Not `systemd-sysext refresh`: systemd 259 lays
+    the new overlay over the old one, and the old overlay (with the removed
+    image and its loop device) stays referenced; an unmerge first releases it
+    wherever nothing still uses it. The managers are reloaded by the caller."""
+    return system_caches.regenerate(merge=_merge, unmerge=_unmerge, remerge=remerge)
 
 
 def set_link(manifest: dict, present: bool) -> None:
@@ -669,7 +685,7 @@ def removal_health(manifest: dict, name: str) -> list[str]:
     running = layer_processes(manifest)
     if running:
         problems.append("still running: " + ", ".join(running[:5]))
-    return problems + base_health()
+    return problems + system_caches.problems() + base_health()
 
 
 def install_health(manifest: dict, name: str) -> list[str]:
@@ -689,7 +705,7 @@ def install_health(manifest: dict, name: str) -> list[str]:
             problems.append("units not loadable: " + ", ".join(broken))
     if not data_ready(manifest):
         problems.append("the Mod's data is not ready")
-    return problems + base_health()
+    return problems + system_caches.problems() + base_health()
 
 
 # ── Transactions ─────────────────────────────────────────────────────────
@@ -949,7 +965,7 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
     parser = argparse.ArgumentParser(prog="luma-mod-builtin")
     parser.add_argument("command", choices=("list", "run", "remove", "reinstall", "recover", "recover-early",
-                                            "drill", "health"))
+                                            "drill", "health", "refresh", "caches"))
     parser.add_argument("name", nargs="?")
     parser.add_argument("--delete-data", action="store_true")
     args = parser.parse_args(argv)
@@ -977,6 +993,18 @@ def main(argv: list[str] | None = None) -> int:
             with open(LOCK, "a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 print(recover())
+        elif args.command in {"refresh", "caches"}:
+            # refresh: merge what /etc/extensions enables now, rebuild the
+            # caches and reload every manager and bus (for a layer linked or
+            # unlinked outside a transaction). caches: at boot, after
+            # systemd-sysext.service merged the enabled set.
+            with open(LOCK, "a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                record = refresh(remerge=args.command == "refresh")
+                if args.command == "refresh":
+                    reload_managers()
+            print(json.dumps(record, indent=1))
+            return 0 if not record["problems"] else 1
         elif args.command == "recover-early":
             print(recover_early())
         elif args.command == "drill":

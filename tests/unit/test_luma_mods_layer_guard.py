@@ -219,6 +219,132 @@ class Erofs(unittest.TestCase):
                 self.assertIn("/usr/share/plasma: setgid (2755), not declared by the Mod", found)
 
 
+def caps_value(permitted, effective=True, inheritable=0, revision=2, rootid=0):
+    magic = (revision << 24) | (1 if effective else 0)
+    value = struct.pack("<5I", magic, permitted & 0xFFFFFFFF, inheritable & 0xFFFFFFFF, permitted >> 32,
+                        inheritable >> 32)
+    return value + (struct.pack("<I", rootid) if revision == 3 else b"")
+
+
+NET_RAW, NET_ADMIN = 1 << 13, 1 << 12
+# struct posix_acl_xattr: version 2, then (tag, perm, id): user::rwx user:1234:r-x group::r-x mask::r-x other::---
+ACL = struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *item) for item in
+                                      ((1, 7, 0xFFFFFFFF), (2, 5, 1234), (4, 5, 0xFFFFFFFF), (0x10, 5, 0xFFFFFFFF),
+                                       (0x20, 0, 0xFFFFFFFF)))
+
+
+def x(entry, *xattrs):
+    return Entry(entry.path, entry.kind, entry.mode, entry.uid, entry.gid, tuple(sorted(xattrs)))
+
+
+class Xattrs(unittest.TestCase):
+    def test_selinux_labels_pass(self):
+        self.assertEqual(problems(x(f("/usr/bin/tool", 0o755), ("security.selinux", b"system_u:object_r:bin_t:s0"))), [])
+
+    def test_posix_acl_is_refused(self):
+        for name in ("system.posix_acl_access", "system.posix_acl_default"):
+            found = problems(x(d("/usr/share/xdg-desktop-portal"), (name, ACL)))
+            self.assertEqual(found, [f"/usr/share/xdg-desktop-portal: POSIX ACL ({name}); merged, it would change "
+                                     "who may use it"])
+
+    def test_overlay_markers_are_refused(self):
+        for name in ("trusted.overlay.opaque", "user.overlay.opaque", "trusted.overlay.whiteout",
+                     "trusted.overlay.redirect"):
+            found = problems(x(d("/usr/share/icons"), (name, b"y")))
+            self.assertEqual(len(found), 1, name)
+            self.assertIn(f"overlay marker {name}", found[0])
+
+    def test_capabilities_only_when_declared_exactly(self):
+        entry = x(f("/usr/bin/ping-helper", 0o755), ("security.capability", caps_value(NET_RAW | NET_ADMIN)))
+        self.assertEqual(guard.capabilities_text(caps_value(NET_RAW | NET_ADMIN)), "cap_net_admin,cap_net_raw=ep")
+        self.assertEqual(problems(entry), ["/usr/bin/ping-helper: file capabilities cap_net_admin,cap_net_raw=ep, "
+                                           "not declared by the Mod"])
+        declared = guard.declared_capabilities({"capabilities": {"/usr/bin/ping-helper": "CAP_NET_RAW,cap_net_admin=pe"}})
+        self.assertEqual(guard.check(list(GOOD) + [entry], BASE, None, declared), [])
+        fewer = guard.declared_capabilities({"capabilities": {"/usr/bin/ping-helper": "cap_net_raw=ep"}})
+        self.assertEqual(len(guard.check(list(GOOD) + [entry], BASE, None, fewer)), 1)
+        self.assertEqual(guard.capabilities_text(caps_value(NET_RAW, effective=False, inheritable=NET_ADMIN)),
+                         "cap_net_raw=p cap_net_admin=i")
+
+    def test_namespaced_or_bad_capabilities_are_refused(self):
+        for value in (caps_value(NET_RAW, revision=3, rootid=1000), b"\x00" * 8, caps_value(NET_RAW, revision=1)):
+            found = problems(x(f("/usr/bin/t", 0o755), ("security.capability", value)))
+            self.assertEqual(len(found), 1)
+        with self.assertRaises(guard.LayerError):
+            guard.declared_capabilities({"capabilities": {"/usr/bin/t": "cap_no_such=ep"}})
+
+    def test_check_layer_reads_the_manifest_capabilities(self):
+        with tempfile.TemporaryDirectory() as directory:
+            Path(directory, "usr/bin").mkdir(parents=True)
+            self.assertEqual(guard.check_layer(directory, guard.RootBase(directory),
+                                               {"capabilities": {"/usr/bin/t": "cap_net_raw=ep"}}), [])
+
+
+def xattr_tree(root: Path) -> Path | None:
+    """A layer with an opaque base directory and an ACL, or None where the
+    file system or platform cannot hold them."""
+    (root / "usr/share/icons").mkdir(parents=True)
+    (root / "usr/bin").mkdir()
+    (root / "usr/bin/tool").write_text("elf")
+    try:
+        os.setxattr(root / "usr/share/icons", "user.overlay.opaque", b"y")
+        os.setxattr(root / "usr/bin/tool", "user.luma.note", b"x" * 200)
+    except (OSError, AttributeError):
+        return None
+    try:
+        os.setxattr(root / "usr/bin", "system.posix_acl_access", ACL)
+    except OSError:
+        pass
+    return root
+
+
+@unittest.skipUnless(hasattr(os, "setxattr"), "needs Linux extended attributes")
+class XattrReaders(unittest.TestCase):
+    def expect(self, entries, acl=True):
+        by_path = {entry.path: dict(entry.xattrs) for entry in entries}
+        self.assertEqual(by_path["/usr/share/icons"].get("user.overlay.opaque"), b"y")
+        self.assertEqual(by_path["/usr/bin/tool"].get("user.luma.note"), b"x" * 200)
+        found = guard.check(entries, BASE)
+        self.assertTrue(any(p.startswith("/usr/share/icons: overlay marker user.overlay.opaque") for p in found))
+        if acl and "system.posix_acl_access" in by_path["/usr/bin"]:
+            self.assertIn("/usr/bin: POSIX ACL (system.posix_acl_access); merged, it would change who may use it",
+                          found)
+
+    def test_directory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = xattr_tree(Path(directory, "tree"))
+            if root is None:
+                self.skipTest("no user xattrs here")
+            self.expect(guard.read_layer(root))
+
+    @unittest.skipUnless(shutil.which("mkfs.erofs"), "needs erofs-utils")
+    def test_erofs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = xattr_tree(Path(directory, "tree"))
+            if root is None:
+                self.skipTest("no user xattrs here")
+            for options in ([], ["-zlz4hc"], ["-Eforce-inode-extended"], ["--xattr-prefix=user.overlay."]):
+                image = Path(directory, "layer.raw")
+                image.unlink(missing_ok=True)
+                built = subprocess.run(["mkfs.erofs", "-d0", "--all-root", *options, str(image), str(root)],
+                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                if built.returncode and options[:1] == ["--xattr-prefix=user.overlay."]:
+                    continue  # an older mkfs.erofs without long prefixes
+                self.assertEqual(built.returncode, 0, options)
+                self.expect(guard.read_layer(image))
+
+    @unittest.skipUnless(shutil.which("mksquashfs"), "needs squashfs-tools")
+    def test_squashfs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = xattr_tree(Path(directory, "tree"))
+            if root is None:
+                self.skipTest("no user xattrs here")
+            image = Path(directory, "layer.raw")
+            subprocess.run(["mksquashfs", str(root), str(image), "-noappend", "-quiet", "-no-progress", "-all-root",
+                            "-comp", "gzip"], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.expect(guard.read_layer(image), acl=False)  # squashfs keeps no system.* attributes
+
+
 class Directory(unittest.TestCase):
     def test_directory_layer_and_root_base(self):
         with tempfile.TemporaryDirectory() as directory:
