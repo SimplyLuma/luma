@@ -5,7 +5,7 @@
  Name:           libadwaita
  Version:        1.9.3
 -Release:        %autorelease
-+Release:        1.luma.55.creator20261005.1%{?dist}
++Release:        1.luma.56%{?dist}
  Summary:        Building blocks for modern GNOME applications
  
  # part of src/adw-spring-animation.c is MIT

@@ -39,7 +39,7 @@ nautilus-extensions-50.2.2-1.luma.81.fc44.x86_64
 # Toolkit design system (replace Fedora base packages)
 gtk3-3.24.52-2.luma.10.fc44.x86_64
 gtk4-4.22.4-1.luma.24.fc44.x86_64
-libadwaita-1.9.3-1.luma.55.creator20261005.1.fc44.x86_64
+libadwaita-1.9.3-1.luma.56.fc44.x86_64
 libhandy-1.8.3-10.luma.9.fc44.x86_64
 
 # Software H.264: Luma's noopenh264 (replaces Fedora's) uses Cisco's OpenH264
