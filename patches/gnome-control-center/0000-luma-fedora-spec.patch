@@ -1,6 +1,6 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,153 @@
+@@ -28,14 +28,154 @@
  
  Name:           gnome-control-center
  Version:        50.4
@@ -142,6 +142,7 @@
 +Patch1123:      0124-lumaui-bluetooth-click-during-report.patch
 +Patch1124:      0125-lumaui-appearance-measure-without-width.patch
 +Patch1125:      0126-about-arm-processor-name.patch
++Patch1126:      0127-luma-background-activity-first-party-always-allowed.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.150
@@ -155,7 +156,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +224,14 @@
+@@ -85,6 +225,14 @@
  %endif
  
  # Versioned library deps
@@ -170,7 +171,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -170,16 +317,10 @@
+@@ -170,16 +318,10 @@
  
  %build
  %meson \
@@ -189,7 +190,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +341,58 @@
+@@ -200,6 +342,58 @@
  
  %find_lang %{name} --all-name --with-gnome
  

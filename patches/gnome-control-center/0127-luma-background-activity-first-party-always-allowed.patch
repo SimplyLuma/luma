@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sat, 5 Dec 2026 23:30:00 -0600
+Subject: [PATCH] Background activity: no switch for first-party apps
+
+luma-background allows Luma's own apps unconditionally and marks their
+agents "system"; SetAllowed cannot turn them off. The page still drew a
+switch for them.
+
+For an agent with "system" set, the row's switch is hidden and a dim
+"Always Allowed" label takes its place; the subtitle drops "Always On".
+Agents from an older service carry no "system" key and keep the switch.
+---
+ panels/applications/cc-background-activity-page.c | 13 ++++++++++++-
+ 1 file changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/panels/applications/cc-background-activity-page.c b/panels/applications/cc-background-activity-page.c
+index 85d7643..ee3935e 100644
+--- a/panels/applications/cc-background-activity-page.c
++++ b/panels/applications/cc-background-activity-page.c
+@@ -47,6 +47,7 @@ typedef struct
+   GVariant *agent;           /* a{sv}, the last description */
+   AdwExpanderRow *row;
+   GtkSwitch *toggle;
++  GtkLabel *system_label;    /* in place of the switch for Luma's own apps */
+   AdwActionRow *purpose_row;
+   AdwActionRow *last_run_row;
+   AdwActionRow *memory_row;
+@@ -331,6 +332,12 @@ agent_row_new (CcBackgroundActivityPage *self, const char *app_id)
+   g_signal_connect (agent_row->toggle, "state-set", G_CALLBACK (toggle_state_set), agent_row);
+   adw_expander_row_add_suffix (agent_row->row, GTK_WIDGET (agent_row->toggle));
+ 
++  agent_row->system_label = GTK_LABEL (gtk_label_new (_("Always Allowed")));
++  gtk_widget_set_valign (GTK_WIDGET (agent_row->system_label), GTK_ALIGN_CENTER);
++  gtk_widget_add_css_class (GTK_WIDGET (agent_row->system_label), "dim-label");
++  gtk_widget_set_visible (GTK_WIDGET (agent_row->system_label), FALSE);
++  adw_expander_row_add_suffix (agent_row->row, GTK_WIDGET (agent_row->system_label));
++
+   agent_row->purpose_row = add_property_row (agent_row->row, _("Purpose"));
+   agent_row->wake_row = add_property_row (agent_row->row, _("Starts"));
+   agent_row->last_run_row = add_property_row (agent_row->row, _("Last Run"));
+@@ -353,6 +360,8 @@ agent_row_update (AgentRow *agent_row, GVariant *agent)
+   const char *state = lookup_string (agent, "state");
+   gboolean allowed = lookup_bool (agent, "allowed");
+   gboolean essential = lookup_bool (agent, "essential");
++  /* Luma's own app: allowed by the system, with nothing to switch. */
++  gboolean system = lookup_bool (agent, "system");
+   gboolean active = g_str_equal (state, "running") || g_str_equal (state, "paused");
+   guint64 memory = lookup_uint64 (agent, "memory");
+   guint64 memory_max = lookup_uint64 (agent, "memory-max");
+@@ -377,7 +386,7 @@ agent_row_update (AgentRow *agent_row, GVariant *agent)
+     }
+   else
+     {
+-      if (essential)
++      if (essential && !system)
+         g_string_append (subtitle, _("Always On"));
+       if (subtitle->len > 0)
+         g_string_append (subtitle, " · ");
+@@ -394,6 +403,8 @@ agent_row_update (AgentRow *agent_row, GVariant *agent)
+   gtk_switch_set_active (agent_row->toggle, allowed);
+   gtk_switch_set_state (agent_row->toggle, allowed);
+   agent_row->updating = FALSE;
++  gtk_widget_set_visible (GTK_WIDGET (agent_row->toggle), !system);
++  gtk_widget_set_visible (GTK_WIDGET (agent_row->system_label), system);
+   accessible = g_strdup_printf (_("Run %s in the background"), lookup_string (agent, "name"));
+   gtk_accessible_update_property (GTK_ACCESSIBLE (agent_row->toggle),
+                                   GTK_ACCESSIBLE_PROPERTY_LABEL, accessible,
+-- 
+2.54.0
+
