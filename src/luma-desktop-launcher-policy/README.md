@@ -52,7 +52,7 @@ existing package environment.d file, preserving dconf’s ownership of its user
 profile. Fresh image composition uses the distinct profile without a file conflict.
 
 Viola (the `viola-browser-stable` image package) is the default web browser.
-`gnome-mimeapps.list` maps http, https, HTML and XHTML to
+`mimeapps.list` (installed as /etc/xdg/mimeapps.list, read by every desktop) maps http, https, HTML and XHTML to
 `com.rhyme.viola.desktop`, the browser's own desktop identity (Chromium's
 `CHROME_DESKTOP`, which Viola hands to `xdg-settings` when it checks or sets
 itself as default), so Viola never reports that it is not the default. The
@@ -67,7 +67,7 @@ Luma's xdg-desktop-portal opens a file in a default named in a configuration
 directory's mimeapps list without the application chooser
 (patches/xdg-desktop-portal, 0003), so a file double-clicked in Filer opens
 in Viewer at once, and a person's "Always Open" choice holds the same way.
-`gnome-mimeapps.list` outranks gnome-session's
+`/etc/xdg/mimeapps.list` outranks gnome-session's
 /usr/share/applications/gnome-mimeapps.list, which names Document Viewer.
 Document Viewer is not part of Luma: `org.gnome.Papers` and `org.gnome.Evince`
 are on the system Flatpak replacement list (provider `luma-viewer`), so
@@ -111,3 +111,11 @@ override resolution, preserving provider command metadata and visible native
 role IDs. It proves that making either hidden entry visible is rejected.
 Fresh-session application browsing/search, packaged composition, upgrade and
 rollback are separate acceptance gates; fixture evidence does not close them.
+
+The system list is the desktop-neutral `/etc/xdg/mimeapps.list`, the one file
+every desktop reads (GNOME also reads `gnome-mimeapps.list`, KDE Plasma
+`kde-mimeapps.list`; neither is shipped). It also carries the defaults
+prairie-core-apps used to ship in that file (Depot's URL schemes, tel:, sms:,
+Notes for Markdown), after this package's own choices for the same type: the
+order GNOME tried them in when they were two files, so GNOME resolves exactly
+as before (`tests/unit/test_mimeapps_desktop_neutral.py`).

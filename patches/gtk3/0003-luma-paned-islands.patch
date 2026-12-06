@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <devnull@projectluma.local>
+Date: Sat, 5 Dec 2026 01:58:08 -0600
+Subject: [PATCH] paned: native work-surface split islands
+
+A GtkPaned placed on the native work surface presents its panes as sibling
+islands: the surface turns transparent and the panes carry the island
+material. The marking happens at realize, when the paned's place in the
+application window is known.
+---
+ gtk/gtkpaned.c | 32 ++++++++++++++++++++++++++++++++
+ 1 file changed, 32 insertions(+)
+
+diff --git a/gtk/gtkpaned.c b/gtk/gtkpaned.c
+index 4d44a07..a160d89 100644
+--- a/gtk/gtkpaned.c
++++ b/gtk/gtkpaned.c
+@@ -1662,6 +1662,36 @@ gtk_paned_create_child_window (GtkPaned  *paned,
+   return window;
+ }
+ 
++/* Luma: a paned placed on the native work surface presents its panes as
++ * sibling islands; the surface itself turns transparent.  The marking happens
++ * at realize, when the widget's place in the application window is known. */
++static void
++luma_mark_split_paned (GtkWidget *widget)
++{
++  GtkWidget *ancestor = gtk_widget_get_parent (widget);
++  GtkStyleContext *own = gtk_widget_get_style_context (widget);
++
++  if (gtk_style_context_has_class (own, "luma-native-work-surface"))
++    {
++      gtk_style_context_add_class (own, "luma-split-surface");
++      gtk_style_context_add_class (own, "luma-split-paned");
++      return;
++    }
++
++  while (ancestor && !GTK_IS_WINDOW (ancestor))
++    {
++      GtkStyleContext *context = gtk_widget_get_style_context (ancestor);
++
++      if (gtk_style_context_has_class (context, "luma-native-work-surface"))
++        {
++          gtk_style_context_add_class (context, "luma-split-surface");
++          gtk_style_context_add_class (gtk_widget_get_style_context (widget), "luma-split-paned");
++          return;
++        }
++      ancestor = gtk_widget_get_parent (ancestor);
++    }
++}
++
+ static void
+ gtk_paned_realize (GtkWidget *widget)
+ {
+@@ -1671,6 +1701,8 @@ gtk_paned_realize (GtkWidget *widget)
+   GdkWindowAttr attributes;
+   gint attributes_mask;
+ 
++  luma_mark_split_paned (widget);
++
+   gtk_widget_set_realized (widget, TRUE);
+ 
+   window = gtk_widget_get_parent_window (widget);

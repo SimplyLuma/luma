@@ -192,6 +192,41 @@ class PidReuse(unittest.TestCase):
         self.assertEqual(callers.refusal(broken, trusted_only=False, name_owner=lambda _n: "", sender=":1.5")[0], "sandbox")
 
 
+class SessionProviders(unittest.TestCase):
+    """The shell comes from the session providers (/usr/lib/luma-os/session-shells.d): GNOME's file admits what
+    the built-in list always did; another provider's shell is admitted as itself, owning its name; nothing else."""
+    TODAY = {"/usr/bin/gnome-shell": "org.gnome.Shell", "/usr/bin/phosh": "sm.puri.Phosh",
+             "/usr/libexec/phosh": "sm.puri.Phosh", "/usr/bin/gnome-control-center": "org.gnome.Settings"}
+    GNOME = "Desktops=gnome;GNOME\nBusName=org.gnome.Shell\nExecutables=/usr/bin/gnome-shell\n"
+
+    def setUp(self) -> None:
+        self.folder = Path(tempfile.mkdtemp(prefix="lcs-shells-"))
+        self.addCleanup(shutil.rmtree, self.folder, True)
+        self.folder.chmod(0o755)
+        (self.folder / "gnome.conf").write_text(self.GNOME)
+
+    def test_gnome_is_unchanged(self) -> None:
+        self.assertEqual(dict(callers.TRUSTED_EXECUTABLES), self.TODAY)
+        self.assertEqual(callers.trusted_executables(self.folder, root_uid=UID), self.TODAY)
+        self.assertEqual(callers.trusted_executables(self.folder / "missing", root_uid=UID), self.TODAY)
+
+    @unittest.skipUnless(LINUX, "needs Linux /proc and pidfds")
+    def test_another_providers_shell_is_admitted_and_others_refused(self) -> None:
+        root = os.stat(PYTHON).st_uid       # the "shell" is the running python, owned by root where it is installed
+        (self.folder / "plasma.conf").write_text(f"Desktops=KDE\nBusName=org.kde.plasmashell\nExecutables={PYTHON}\n")
+        trusted = callers.trusted_executables(self.folder, root_uid=UID)
+        self.assertEqual(trusted, {**self.TODAY, PYTHON: "org.kde.plasmashell"})
+
+        def ask(owner: str, trusted=trusted):
+            return callers.refusal(lambda: (UID, os.getpid(), os.pidfd_open(os.getpid()), DESKTOP_LABEL),
+                                   trusted_only=True, name_owner=lambda name: owner if name == "org.kde.plasmashell" else "",
+                                   sender=":1.5", trusted=trusted, root_uid=root)
+        self.assertEqual(ask(":1.5")[:2], ("", ""))
+        self.assertEqual(ask(":1.99")[:2], ("not_trusted", "does not own org.kde.plasmashell"))
+        # Without the provider the same program is not the Shell.
+        self.assertEqual(ask(":1.5", trusted=self.TODAY)[:2], ("not_trusted", "not the Shell or Settings"))
+
+
 @unittest.skipUnless(LINUX, "needs Linux /proc and pidfds")
 class DbusActivatedSettings(unittest.TestCase):
     """Settings started by D-Bus activation runs in dbus-:1.2-org.gnome.Settings@0.service, a unit no name prefix

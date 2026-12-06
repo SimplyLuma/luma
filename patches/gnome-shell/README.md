@@ -1306,3 +1306,22 @@ picker and `glideTo()`; `lumaHop.js` calls `Glide.hostingChanged()` when its
 incoming sessions change, which closes an open picker and drops the barriers.
 Tested by `tests/gnome-shell/glide-pointer-policy.js` in `%check` and the
 hosting checks in `tests/gnome-shell/hop-surfacing`.
+
+`0425-window-corners-leave-gtk-frames.patch`: window corners leave GTK-drawn
+frames alone. GTK 3 and GTK 4 draw the LumaUI frame themselves (corners and
+the whole shadow stack: gtk4 0002, the GTK 3 Luma theme and its Flatpak
+extension), but only processes that loaded libadwaita were left unmasked, so
+the shader replaced every other GTK window's shadow with its two-layer
+elevation (a 1px rim and a few pixels of shadow). `framesItself()` in
+`lumaWindowCorners.js` now counts libgtk-3 and libgtk-4 too, unless the process
+also loaded an engine that draws its own windows and uses GTK only for dialogs
+or theming (Chromium, Electron and CEF by their ICU data and .pak resources,
+Gecko, Qt, Java), which keeps the mask. Tested by
+`tests/gnome-shell/window-corners/first-commit.js` in `%check`.
+`0426-dock-menu-first-party-background-always-allowed.patch`: the dock
+menu's Run in the Background row has no switch for Luma's own apps.
+luma-background marks their agents `system` (always allowed, `SetAllowed`
+cannot turn them off); `BackgroundActivityItem.update()` reads that key,
+hides the switch and shows a plain "Always Allowed" label, and the row is
+neither reactive nor focusable. Agents without the key keep the switch.
+Checked in the packaged verification of `build-gnome-shell.sh`.

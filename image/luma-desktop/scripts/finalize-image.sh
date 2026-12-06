@@ -47,6 +47,21 @@ chmod 0644 /usr/lib/os-release
 . /usr/lib/os-release
 printf '%s release %s (%s)\n' "$NAME" "$VERSION_ID" "$VERSION" >/usr/lib/luma-release
 chmod 0644 /usr/lib/luma-release
+# Built-in Mod layers (build-mod-layers.py) match exactly this OS: same ID
+# and VERSION_ID, and they are built in this compose, so they carry this
+# build's IMAGE_VERSION for the record.
+for layer in /usr/lib/luma/mods/available/sysext/*; do
+  [ -d "$layer" ] || continue
+  mod=$(basename "$layer")
+  release="$layer/usr/lib/extension-release.d/extension-release.$mod"
+  install -d -m 0755 "$(dirname "$release")"
+  printf 'ID=%s\nVERSION_ID=%s\nSYSEXT_SCOPE=system\nIMAGE_ID=%s\nIMAGE_VERSION=%s\n' \
+    "$ID" "$VERSION_ID" "${IMAGE_ID:-}" "${IMAGE_VERSION:-}" >"$release"
+  chmod 0644 "$release"
+done
+if [ -d /usr/share/luma/mods/builtin ]; then
+  LUMA_SOURCE="$src" python3 "$src/image/luma-desktop/scripts/build-mod-layers.py" --refresh
+fi
 ln -sfn ../usr/lib/luma-release /etc/system-release
 # bootupd uses system-release for a normal firmware entry, but shim's recovery
 # path gets its label from its UTF-16 CSV. Brand that metadata before bootupd

@@ -1,0 +1,92 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: Apache-2.0
+#
+# Units a merged system extension carries (and enables through its own vendor
+# .wants directories) are invisible to the boot transaction, which PID 1
+# computed before systemd-sysext.service merged /usr. Reload, then:
+#
+#   * a target that still has a start job queued (boot) is started again, so
+#     systemd adds the newly visible wants to that target's transaction;
+#   * a target that is already active (a live merge) is not started again:
+#     that would also start every base unit it wants that is inactive on
+#     purpose (plymouth-quit.service, getty@tty1.service), and those conflict
+#     with gdm.service, which ends the person's session. Only the units the
+#     merged extensions themselves add to that target's .wants are started.
+#
+# Inert without merged extensions (the unit's conditions) and safe to run again.
+import json
+import os
+import subprocess
+import sys
+
+TARGETS = ("sockets.target", "timers.target", "paths.target", "basic.target",
+           "multi-user.target", "graphical.target")
+SEARCH = ("/etc/extensions", "/run/extensions", "/var/lib/extensions",
+          "/usr/local/lib/extensions", "/usr/lib/extensions")
+WANTS = "usr/lib/systemd/system/"
+ENV = {"PATH": "/usr/sbin:/usr/bin", "LC_ALL": "C.UTF-8"}
+
+
+def run(*args, check=True):
+    return subprocess.run(args, stdout=subprocess.PIPE, text=True, env=ENV, check=check)
+
+
+def merged() -> list[str]:
+    status = json.loads(run("systemd-sysext", "status", "--json=short").stdout or "[]")
+    names = []
+    for entry in status:
+        if entry.get("hierarchy") == "/usr" and isinstance(entry.get("extensions"), list):
+            names.extend(entry["extensions"])
+    return names
+
+
+def files(name: str) -> list[str]:
+    """The extension's paths relative to its root, image or directory."""
+    for directory in SEARCH:
+        image = os.path.join(directory, name + ".raw")
+        if os.path.exists(image):
+            listed = run("systemd-dissect", "--list", image, check=False)
+            return listed.stdout.splitlines() if listed.returncode == 0 else []
+        tree = os.path.join(directory, name)
+        if os.path.isdir(tree):
+            found = []
+            for root, _dirs, names in os.walk(tree):
+                found.extend(os.path.relpath(os.path.join(root, item), tree) for item in names)
+            return found
+    return []
+
+
+def extension_wants(target: str, names: list[str]) -> list[str]:
+    prefix = f"{WANTS}{target}.wants/"
+    units = []
+    for name in names:
+        for path in files(name):
+            unit = path[len(prefix):] if path.startswith(prefix) else ""
+            if unit and "/" not in unit and unit not in units:
+                units.append(unit)
+    return units
+
+
+def main() -> int:
+    run("systemctl", "daemon-reload")
+    jobs = run("systemctl", "list-jobs", "--no-legend", check=False).stdout.splitlines()
+    queued = {fields[1] for fields in map(str.split, jobs) if len(fields) > 2 and fields[2] == "start"}
+    boot, live = [], []
+    names = None
+    for target in TARGETS:
+        if target in queued:
+            boot.append(target)
+        elif run("systemctl", "show", "-P", "ActiveState", target).stdout.strip() == "active":
+            names = merged() if names is None else names
+            for unit in extension_wants(target, names):
+                if run("systemctl", "is-active", unit, check=False).stdout.strip() in {"inactive", "failed"}:
+                    live.append(unit)
+    if boot:
+        run("systemctl", "start", "--no-block", *boot)
+    if live:
+        run("systemctl", "start", "--no-block", *dict.fromkeys(live))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

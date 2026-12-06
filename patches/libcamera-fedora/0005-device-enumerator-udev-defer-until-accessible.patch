@@ -1,0 +1,307 @@
+From: Project Luma <maintainers@projectluma.org>
+Subject: [PATCH] libcamera: device_enumerator_udev: Defer media devices until
+ accessible
+
+DeviceEnumerator::createDevice() documents that the enumerator shall
+ensure device nodes are ready to be used, including access permissions
+set by the system, before adding a media device. The udev enumerator
+does not: when the media node or an entity node is not yet accessible,
+the media device is skipped (populate fails with EACCES) or added and
+the pipeline handler then fails to open its video or subdev nodes. In
+both cases the camera never appears until the process restarts.
+
+This happens when a session service such as WirePlumber starts before
+the login manager has applied the seat ACLs to nodes udev tagged
+"uaccess", which on some machines lands seconds after the session
+starts.
+
+Keep media devices whose media or entity nodes are tagged "uaccess"
+and still give EACCES or EPERM aside, watch /dev for attribute changes
+with inotify while any are deferred, and retry 250 ms after the first
+change. Nodes without the tag are not waited for, so devices the
+process is never meant to access behave as before.
+---
+ .../internal/device_enumerator_udev.h         |  14 ++
+ src/libcamera/device_enumerator_udev.cpp      | 180 +++++++++++++++++-
+ 2 files changed, 187 insertions(+), 7 deletions(-)
+
+diff --git a/include/libcamera/internal/device_enumerator_udev.h b/include/libcamera/internal/device_enumerator_udev.h
+index 1ce988ab..4ecd9611 100644
+--- a/include/libcamera/internal/device_enumerator_udev.h
++++ b/include/libcamera/internal/device_enumerator_udev.h
+@@ -16,6 +16,8 @@
+ #include <unordered_set>
+ 
+ #include <libcamera/base/class.h>
++#include <libcamera/base/timer.h>
++#include <libcamera/base/unique_fd.h>
+ 
+ #include "libcamera/internal/device_enumerator.h"
+ 
+@@ -67,6 +69,11 @@ private:
+ 	int addV4L2Device(dev_t devnum);
+ 	void udevNotify();
+ 
++	void addMediaDevice(std::unique_ptr<MediaDevice> media);
++	void watchAccess();
++	void accessNotify();
++	void retryDenied();
++
+ 	struct udev *udev_;
+ 	struct udev_monitor *monitor_;
+ 	std::unique_ptr<EventNotifier> notifier_;
+@@ -75,6 +82,13 @@ private:
+ 	std::unordered_set<dev_t> devices_;
+ 	std::list<MediaDeviceDeps> pending_;
+ 	std::map<dev_t, MediaDeviceDeps *> devMap_;
++
++	/* Media devices waiting for access to their device nodes. */
++	std::map<dev_t, std::string> deniedNodes_;
++	std::list<std::unique_ptr<MediaDevice>> deniedMedia_;
++	UniqueFD inotify_;
++	std::unique_ptr<EventNotifier> inotifyNotifier_;
++	Timer retryTimer_;
+ };
+ 
+ } /* namespace libcamera */
+diff --git a/src/libcamera/device_enumerator_udev.cpp b/src/libcamera/device_enumerator_udev.cpp
+index 8b9376ca..5285b223 100644
+--- a/src/libcamera/device_enumerator_udev.cpp
++++ b/src/libcamera/device_enumerator_udev.cpp
+@@ -8,12 +8,15 @@
+ #include "libcamera/internal/device_enumerator_udev.h"
+ 
+ #include <algorithm>
++#include <chrono>
++#include <errno.h>
+ #include <fcntl.h>
+ #include <libudev.h>
+ #include <list>
+ #include <map>
+ #include <string.h>
+ #include <string_view>
++#include <sys/inotify.h>
+ #include <sys/ioctl.h>
+ #include <sys/sysmacros.h>
+ #include <unistd.h>
+@@ -27,9 +30,44 @@ namespace libcamera {
+ 
+ LOG_DECLARE_CATEGORY(DeviceEnumerator)
+ 
++namespace {
++
++using namespace std::chrono_literals;
++
++/*
++ * Delay between the first permission change on a watched device node and the
++ * retry, so that the access granted to a group of nodes is handled at once.
++ */
++constexpr std::chrono::milliseconds kAccessRetryDelay = 250ms;
++
++/*
++ * A device node the process can't open yet but will be given access to:
++ * udev tagged it "uaccess", so the login manager grants the active session
++ * access to it, possibly after the process started.
++ */
++bool awaitingAccess(struct udev *udev, dev_t devnum, const std::string &node)
++{
++	if (node.empty() || access(node.c_str(), R_OK | W_OK) == 0)
++		return false;
++	if (errno != EACCES && errno != EPERM)
++		return false;
++
++	struct udev_device *dev = udev_device_new_from_devnum(udev, 'c', devnum);
++	if (!dev)
++		return false;
++
++	bool uaccess = udev_device_has_tag(dev, "uaccess");
++	udev_device_unref(dev);
++
++	return uaccess;
++}
++
++} /* namespace */
++
+ DeviceEnumeratorUdev::DeviceEnumeratorUdev()
+ 	: udev_(nullptr), monitor_(nullptr)
+ {
++	retryTimer_.timeout.connect(this, &DeviceEnumeratorUdev::retryDenied);
+ }
+ 
+ DeviceEnumeratorUdev::~DeviceEnumeratorUdev()
+@@ -90,8 +128,17 @@ int DeviceEnumeratorUdev::addUdevDevice(struct udev_device *dev)
+ 		return -EEXIST;
+ 
+ 	if (!strcmp(subsystem, "media")) {
+-		std::unique_ptr<MediaDevice> media =
+-			createDevice(udev_device_get_devnode(dev));
++		const char *devnode = udev_device_get_devnode(dev);
++		if (devnode && awaitingAccess(udev_, devnum, devnode)) {
++			LOG(DeviceEnumerator, Info)
++				<< "Defer media device " << devnode
++				<< " until it is accessible";
++			deniedNodes_[devnum] = devnode;
++			watchAccess();
++			return 0;
++		}
++
++		std::unique_ptr<MediaDevice> media = createDevice(devnode);
+ 		if (!media)
+ 			return -ENODEV;
+ 
+@@ -119,7 +166,7 @@ int DeviceEnumeratorUdev::addUdevDevice(struct udev_device *dev)
+ 			return 0;
+ 		}
+ 
+-		addDevice(std::move(media));
++		addMediaDevice(std::move(media));
+ 		return 0;
+ 	}
+ 
+@@ -134,10 +181,26 @@ int DeviceEnumeratorUdev::addUdevDevice(struct udev_device *dev)
+ void DeviceEnumeratorUdev::removeUdevDevice(struct udev_device *dev)
+ {
+ 	const char *subsystem = udev_device_get_subsystem(dev);
+-	if (subsystem && !strcmp(subsystem, "media"))
+-		removeDevice(udev_device_get_devnode(dev));
++	const dev_t devnum = udev_device_get_devnum(dev);
++
++	if (subsystem && !strcmp(subsystem, "media")) {
++		const char *node = udev_device_get_devnode(dev);
++		const std::string devnode = node ? node : "";
++		auto denied = std::find_if(deniedMedia_.begin(), deniedMedia_.end(),
++					   [&](const std::unique_ptr<MediaDevice> &media) {
++						   return media->deviceNode() == devnode;
++					   });
+ 
+-	devices_.erase(udev_device_get_devnum(dev));
++		if (deniedNodes_.erase(devnum))
++			LOG(DeviceEnumerator, Debug)
++				<< "Deferred media device " << devnode << " removed";
++		else if (denied != deniedMedia_.end())
++			deniedMedia_.erase(denied);
++		else
++			removeDevice(devnode);
++	}
++
++	devices_.erase(devnum);
+ }
+ 
+ int DeviceEnumeratorUdev::enumerate()
+@@ -344,7 +407,7 @@ int DeviceEnumeratorUdev::addV4L2Device(dev_t devnum)
+ 		LOG(DeviceEnumerator, Debug)
+ 			<< "All dependencies for media device "
+ 			<< deps->media_->deviceNode() << " found";
+-		addDevice(std::move(deps->media_));
++		addMediaDevice(std::move(deps->media_));
+ 		pending_.remove(*deps);
+ 	}
+ 
+@@ -375,4 +438,107 @@ void DeviceEnumeratorUdev::udevNotify()
+ 	udev_device_unref(dev);
+ }
+ 
++/**
++ * \brief Add a complete media device, or defer it until it is accessible
++ * \param[in] media The media device, with device nodes for all its entities
++ *
++ * The device enumerator shall ensure that access permissions to the device
++ * nodes are set before adding a media device. The login manager grants the
++ * active session access to the nodes udev tagged "uaccess", which can happen
++ * after the process started. Keep a media device whose media or entity nodes
++ * are still waiting for that access aside and add it once they are accessible,
++ * instead of letting pipeline handlers fail to open them.
++ */
++void DeviceEnumeratorUdev::addMediaDevice(std::unique_ptr<MediaDevice> media)
++{
++	std::string denied;
++
++	for (const MediaEntity *entity : media->entities()) {
++		dev_t devnum = makedev(entity->deviceMajor(), entity->deviceMinor());
++		if (devnum != makedev(0, 0) &&
++		    awaitingAccess(udev_, devnum, entity->deviceNode())) {
++			denied = entity->deviceNode();
++			break;
++		}
++	}
++
++	if (!denied.empty()) {
++		LOG(DeviceEnumerator, Info)
++			<< "Defer media device " << media->deviceNode()
++			<< " until " << denied << " is accessible";
++		deniedMedia_.push_back(std::move(media));
++		watchAccess();
++		return;
++	}
++
++	addDevice(std::move(media));
++}
++
++/**
++ * \brief Watch device node permissions while media devices are deferred
++ */
++void DeviceEnumeratorUdev::watchAccess()
++{
++	if (inotify_.isValid())
++		return;
++
++	inotify_ = UniqueFD(inotify_init1(IN_NONBLOCK | IN_CLOEXEC));
++	if (!inotify_.isValid() ||
++	    inotify_add_watch(inotify_.get(), "/dev", IN_ATTRIB) < 0) {
++		int err = errno;
++		LOG(DeviceEnumerator, Warning)
++			<< "Unable to watch device node permissions: "
++			<< strerror(err);
++		inotify_.reset();
++		return;
++	}
++
++	inotifyNotifier_ = std::make_unique<EventNotifier>(inotify_.get(),
++							   EventNotifier::Read);
++	inotifyNotifier_->activated.connect(this, &DeviceEnumeratorUdev::accessNotify);
++
++	/* Access may have been granted before the watch was in place. */
++	retryTimer_.start(kAccessRetryDelay);
++}
++
++void DeviceEnumeratorUdev::accessNotify()
++{
++	alignas(struct inotify_event) char buffer[4096];
++
++	while (read(inotify_.get(), buffer, sizeof(buffer)) > 0)
++		;
++
++	if (!retryTimer_.isRunning())
++		retryTimer_.start(kAccessRetryDelay);
++}
++
++void DeviceEnumeratorUdev::retryDenied()
++{
++	std::map<dev_t, std::string> nodes = std::move(deniedNodes_);
++	std::list<std::unique_ptr<MediaDevice>> media = std::move(deniedMedia_);
++	deniedNodes_.clear();
++	deniedMedia_.clear();
++
++	for (const auto &[devnum, node] : nodes) {
++		struct udev_device *dev = udev_device_new_from_devnum(udev_, 'c', devnum);
++		if (!dev)
++			continue;
++
++		devices_.erase(devnum);
++		if (addUdevDevice(dev) < 0)
++			LOG(DeviceEnumerator, Warning)
++				<< "Failed to add device for '" << node
++				<< "', skipping";
++		udev_device_unref(dev);
++	}
++
++	for (std::unique_ptr<MediaDevice> &device : media)
++		addMediaDevice(std::move(device));
++
++	if (deniedNodes_.empty() && deniedMedia_.empty()) {
++		inotifyNotifier_.reset();
++		inotify_.reset();
++	}
++}
++
+ } /* namespace libcamera */

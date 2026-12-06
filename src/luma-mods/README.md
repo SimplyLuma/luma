@@ -209,3 +209,29 @@ developer, and hardware experience is defined in
   automatic-rollback drill has passed on the lab VM. Deterministic fixtures and
   mandatory evidence checklists include an exact Surface Pro 9 qualification
   candidate; none of the high-impact pilots is catalog-shipped.
+
+## Built-in Mods (sysext + data ref)
+
+Mods that ship in the OS commit (`/usr/share/luma/mods/builtin/<name>.json`,
+Android first) are removed and reinstalled by `luma-mod-builtin`
+(`luma_mods/builtin_engine.py`), started as `luma-mod-builtin.service` by
+ModTransactions1 (`RemoveBuiltin`, `ReinstallBuiltin`; polkit
+`org.projectluma.mods.change-builtin`). Depot's Mods place is the client.
+
+- Remove: stop the Mod's units, park its launchers in
+  `~/.local/share/luma/mods/kept/<name>`, drop `/etc/extensions/<name>`,
+  `systemd-sysext refresh`, reload systemd and D-Bus, then check: not merged,
+  no layer file, unit or D-Bus name left, nothing running from the layer,
+  greenboot's required checks pass. Only then (the commit point) the data ref
+  goes, and the person's data if they asked.
+- Reinstall: link, data ready (local, an older deployment, or the signed OS
+  remote), merge, reload, start, restore launchers, check, commit.
+- Any failure before the commit point restores the snapshot (link, merge,
+  launchers, units, data refs). An interrupted run is rolled back at the next
+  start or boot (`luma-mod-builtin-recover-early` fixes the link before
+  `systemd-sysext.service`), or finished forward after the commit point.
+- Gate: before the first change on a deployment, a forced-failure drill
+  merges the drill extension, fails on purpose, rolls back and checks the
+  previous state is back exactly (`/var/lib/luma/mods/builtin/drill.json`,
+  bound to the booted checksum). No pass, no change.
+- Tests inject a failure with `echo <mod>:<phase> > /run/luma/mods/inject-failure`.

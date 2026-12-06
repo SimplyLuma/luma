@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Hand PDFs and images back to Viewer, once per account.
 
-Luma's system defaults (/etc/xdg/gnome-mimeapps.list) make Viewer the default
+Luma's system defaults (/etc/xdg/mimeapps.list) make Viewer the default
 for PDFs and images. A personal ~/.config/mimeapps.list outranks them, and on
 machines installed before those defaults existed it can still name GNOME's
 Document Viewer or Image Viewer, a Flatpak that is no longer installed, or a

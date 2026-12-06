@@ -65,6 +65,7 @@ tar -C "$repo_root" --exclude=__pycache__ --exclude='*.pyc' --exclude=.pytest_ca
   src/luma-mods/luma_mods src/luma-mods/bin src/luma-mods/catalog \
   src/luma-mods/data src/luma-mods/README.md packaging/rpm/luma-mods.spec \
   tests/unit/test_luma_mods.py tests/unit/test_luma_mods_profile_boundary.py tests/unit/test_luma_mods_profile_client.py \
+  tests/unit/test_luma_mods_builtin.py tests/unit/test_luma_mods_drop_data.py \
   tests/fixtures/mods \
   config/desktop/packages.txt config/shared/application-packages.txt \
   examples/mods LICENSE.md | tar -xf - -C "$archive_dir"
@@ -76,7 +77,8 @@ cp -R "$archive_dir/src/luma-mods/luma_mods" \
 install -m 0644 "$archive_dir/src/luma-mods/README.md" "$source_dir/README.md"
 mkdir -p "$work_dir/luma-mods/tests/unit" "$work_dir/luma-mods/examples"
 install -m 0644 "$archive_dir/tests/unit/test_luma_mods.py" \
-  "$archive_dir/tests/unit/test_luma_mods_profile_boundary.py" "$archive_dir/tests/unit/test_luma_mods_profile_client.py" "$work_dir/luma-mods/tests/unit/"
+  "$archive_dir/tests/unit/test_luma_mods_profile_boundary.py" "$archive_dir/tests/unit/test_luma_mods_profile_client.py" \
+  "$archive_dir/tests/unit/test_luma_mods_builtin.py" "$archive_dir/tests/unit/test_luma_mods_drop_data.py" "$work_dir/luma-mods/tests/unit/"
 cp -R "$archive_dir/examples/mods" "$work_dir/luma-mods/examples/"
 mkdir -p "$work_dir/luma-mods/tests/fixtures"
 cp -R "$archive_dir/tests/fixtures/mods" "$work_dir/luma-mods/tests/fixtures/"
@@ -98,7 +100,7 @@ chmod -R a+rX "$rpmbuild_dir"
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" \
   "$rpmbuild_dir" "$builder_container" '
     set -euo pipefail
-    dnf5 -y install rpm-build python3-devel python3-gobject-base systemd-rpm-macros
+    dnf5 -y install rpm-build python3-devel python3-gobject-base systemd-rpm-macros squashfs-tools
     if ! rpmbuild -ba --define "_topdir $PWD" SPECS/luma-mods.spec >package-check.log 2>&1; then
       cat package-check.log >&2
       exit 1

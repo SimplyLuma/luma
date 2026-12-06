@@ -2,7 +2,7 @@
 # README). Rebase on Fedora's spec when Fedora updates the package.
 Name:    libcamera
 Version: 0.7.2
-Release: 2.luma.2%{?dist}
+Release: 2.luma.3%{?dist}
 Summary: A library to support complex camera ISPs
 # see .reuse/dep5 and COPYING for details
 License: LGPL-2.1-or-later
@@ -17,6 +17,7 @@ Patch01: 0001-disable-rpi-pisp.patch
 Patch02: 0002-fix-ov01a10-flickering.patch
 Patch03: 0003-software-isp-bound-luminance-histogram-index.patch
 Patch04: 0004-software-isp-bound-cpu-debayer-lookup-index.patch
+Patch05: 0005-device-enumerator-udev-defer-until-accessible.patch
 
 # libcamera does not currently build on these architectures
 ExcludeArch: s390x ppc64le

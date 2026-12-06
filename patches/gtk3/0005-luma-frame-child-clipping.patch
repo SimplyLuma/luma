@@ -1,3 +1,16 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <devnull@projectluma.local>
+Date: Sat, 5 Dec 2026 01:58:08 -0600
+Subject: [PATCH] frame: opt-in luma-clip-children
+
+A GtkFrame carrying luma-clip-children clips its child to its own CSS
+rounded box (radius from the theme). Unmarked frames are unchanged.
+---
+ gtk/gtkframe.c | 21 +++++++++++++++++++++
+ 1 file changed, 21 insertions(+)
+
+diff --git a/gtk/gtkframe.c b/gtk/gtkframe.c
+index 8ae7054..704e17b 100644
 --- a/gtk/gtkframe.c
 +++ b/gtk/gtkframe.c
 @@ -32,6 +32,7 @@
@@ -8,7 +21,7 @@
  #include "gtkcsscustomgadgetprivate.h"
  #include "gtkwidgetprivate.h"
  #include "gtkcontainerprivate.h"
-@@ -773,7 +774,27 @@
+@@ -773,7 +774,27 @@ gtk_frame_render (GtkCssGadget *gadget,
  
    cairo_restore (cr);
  

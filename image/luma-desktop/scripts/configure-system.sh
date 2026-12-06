@@ -37,10 +37,6 @@ install -D -m 0644 "$src/config/desktop/gtk-4.0/settings.ini" /etc/gtk-4.0/setti
 install -D -m 0644 "$src/config/boot/plymouthd.conf" /etc/plymouth/plymouthd.conf
 install -D -m 0644 "$src/config/desktop/fprintd-no-idle-exit.conf" \
   /etc/systemd/system/fprintd.service.d/10-luma-no-idle-exit.conf
-if capability_enabled android_apps; then
-  install -D -m 0644 "$src/config/desktop/waydroid-container-ordering.conf" \
-    /etc/systemd/system/waydroid-container.service.d/10-luma-ordering.conf
-fi
 dconf update
 # A system locale from the start. A disk image (ARM phones and boards) never
 # passes through an installer, so until first-boot setup applies the person's
@@ -248,9 +244,26 @@ fi
 # layered install through dnf or rpm-ostree resolves those names only to the
 # image's own builds; luma-install-commands refuses to replace them from any
 # other source. tests/os/gate/fedora-cannot-replace-luma.sh checks both.
+# A built-in Mod's data package is pinned but never installed (it becomes the
+# Mod's OSTree data ref); its name stays Luma-owned.
+mod_data_names=$(python3 - "$src" <<'PYMODDATA'
+import json, sys
+from pathlib import Path
+for path in sorted(Path(sys.argv[1], 'config/mods').glob('*/mod.json')):
+    for data in json.loads(path.read_text()).get('data', []):
+        print(data['package'])
+PYMODDATA
+)
 mapfile -t owned < <(
   python3 "$src/scripts/os/lib/desktop_target.py" --arch "$architecture" --profile "$profile" pins |
-    while read -r nevra; do rpm -q --qf '%{NAME}\n' "$nevra" || echo "MISSING:$nevra"; done | sort -u
+    while read -r nevra; do
+      rpm -q --qf '%{NAME}\n' "$nevra" 2>/dev/null && continue
+      data_name=
+      for name in $mod_data_names; do
+        [[ $nevra == "$name"-[0-9]* ]] && data_name=$name
+      done
+      if [ -n "$data_name" ]; then echo "$data_name"; else echo "MISSING:$nevra"; fi
+    done | sort -u
 )
 [ "${#owned[@]}" -gt 0 ] || fail 'no Luma-owned packages found'
 for name in "${owned[@]}"; do

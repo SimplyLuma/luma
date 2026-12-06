@@ -15,8 +15,9 @@
 #
 #   package-release-contract.sh [REPO_ROOT]
 #
-# It reads config/desktop/inputs.env and config/desktop/packages.txt, resolves
-# every image and optional Depot pin that looks like NAME-VERSION-RELEASE.DIST.ARCH, and compares it
+# It reads config/desktop/inputs.env, config/desktop/packages.txt and
+# repository-packages.txt, resolves every image, repository-only and optional
+# Depot pin that looks like NAME-VERSION-RELEASE.DIST.ARCH, and compares it
 # with Name/Version/Release in packaging/rpm. Packages this tree has no spec
 # for (upstream Fedora packages, and the Fedora specs Luma carries as patch
 # series, which have their own release-synchronisation checks) are reported and
@@ -122,7 +123,7 @@ def pins():
         for token in re.split(r"[\s:,]+", value.strip().strip("'\"")):
             if token:
                 yield f"config/desktop/inputs.env:{lineno} {variable}", token
-    for pin_file in (packages, root / "config/depot/packages.txt"):
+    for pin_file in (packages, root / "config/desktop/repository-packages.txt", root / "config/depot/packages.txt"):
         if not pin_file.exists():
             continue
         for lineno, line in enumerate(pin_file.read_text().splitlines(), 1):
@@ -287,7 +288,7 @@ import re, sys
 from pathlib import Path
 root = Path(sys.argv[1])
 pinned = set()
-for path in (root / "config/desktop/packages.txt", root / "config/desktop/inputs.env", root / "config/os/media.env", root / "config/os/fedora-packages.txt", root / "config/depot/packages.txt"):
+for path in (root / "config/desktop/packages.txt", root / "config/desktop/repository-packages.txt", root / "config/desktop/inputs.env", root / "config/os/media.env", root / "config/os/fedora-packages.txt", root / "config/depot/packages.txt"):
     if not path.exists():
         continue
     for token in re.findall(r"[A-Za-z0-9][A-Za-z0-9+._-]*-[^-\s=]+-[^-\s=]+\.(?:x86_64|noarch|aarch64)", path.read_text()):

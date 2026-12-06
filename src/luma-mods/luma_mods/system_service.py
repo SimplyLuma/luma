@@ -38,8 +38,16 @@ ENABLE_MARKER = Path("/etc/luma/mod-transactions-enabled")
 RECOVERY_RECORD = Path("/var/lib/luma/mods/recovery-ready.json")
 INTROSPECTION_PATH = Path("/usr/share/dbus-1/interfaces/org.projectluma.ModTransactions1.xml")
 MODS_APP = "org.projectluma.Mods"
-#: The host Mods gallery, run by a root-owned Python.
-TRUSTED_SCRIPTS = frozenset({"/usr/bin/luma-mods"})
+#: Depot ships as the signed Flatpak org.projectluma.Depot; its Mods place
+#: uninstalls and reinstalls built-in Mods and may call nothing else here.
+DEPOT_APP = "org.projectluma.Depot"
+FLATPAK_CALLERS = frozenset({MODS_APP, DEPOT_APP})
+#: The host Mods gallery and a host Depot, each run by a root-owned Python.
+TRUSTED_SCRIPTS = frozenset({"/usr/bin/luma-mods", "/usr/bin/luma-depot"})
+#: What each caller may do: Depot (signed Flatpak or host) only built-in Mods.
+DEPOT_CALLERS = frozenset({DEPOT_APP, "luma-depot"})
+DEPOT_METHODS = frozenset({"GetStatus", "ListBuiltin", "GetBuiltinTransaction", "RemoveBuiltin",
+                           "ReinstallBuiltin"})
 INTERPRETER = re.compile(r"/usr/bin/python3(?:\.[0-9]+)?")
 PROC = Path("/proc")
 
@@ -177,10 +185,11 @@ def sandbox_child(info, text: str, proxy_pid: int, uid: int, *, runtime: Path = 
 def admit_process(pid: int, uid: int, *, proc: Path = PROC, deployment=None, trusted_proxy=None,
                   child_of=None) -> str:
     """Who the caller is, if it may use this service at all: the signed Mods
-    app (its Flatpak deployment checked as the installer checks it), the host
-    Mods gallery, or root. Anything else raises TransactionError, before
-    polkit is asked anything. The host gallery is same-user trust: any program
-    of that user can run /usr/bin/luma-mods; polkit still decides."""
+    or Depot app (its Flatpak deployment checked as the installer checks it:
+    the app ID alone proves nothing), the host Mods gallery, or root. Anything
+    else raises TransactionError, before polkit is asked anything. The host
+    gallery is same-user trust: any program of that user can run
+    /usr/bin/luma-mods; polkit still decides."""
     base = proc / str(pid)
     try:
         with (base / "root/.flatpak-info").open("r", encoding="utf-8") as stream:
@@ -195,7 +204,8 @@ def admit_process(pid: int, uid: int, *, proc: Path = PROC, deployment=None, tru
             info.read_string(text)
         except configparser.Error as error:
             raise TransactionError("the caller's sandbox is malformed") from error
-        if len(text) > 65536 or info.get("Application", "name", fallback="") != MODS_APP:
+        app = info.get("Application", "name", fallback="")
+        if len(text) > 65536 or app not in FLATPAK_CALLERS:
             raise TransactionError("only Mods can use system Mod transactions")
         try:
             if deployment is None:
@@ -203,10 +213,10 @@ def admit_process(pid: int, uid: int, *, proc: Path = PROC, deployment=None, tru
             # The bus reports the proxy; the deployment is checked on the
             # sandbox's own process, whose /app is the signed deployment.
             child = (child_of or sandbox_child)(info, text, pid, uid, trusted_proxy=trusted_proxy)
-            deployment(info, MODS_APP, child)
+            deployment(info, app, child)
         except Exception as error:  # noqa: BLE001 -- unsigned, altered or unknown: refused
-            raise TransactionError("Mods is not the signed installed application") from error
-        return MODS_APP
+            raise TransactionError("the caller is not the signed installed application") from error
+        return app
     if not _same_host(pid, proc):
         raise TransactionError("the caller is in another filesystem")
     if uid == 0:
@@ -219,7 +229,7 @@ def admit_process(pid: int, uid: int, *, proc: Path = PROC, deployment=None, tru
     script = argv[1].decode("utf-8", "replace") if len(argv) > 1 else ""
     if (INTERPRETER.fullmatch(executable) and _root_owned(executable)
             and script in TRUSTED_SCRIPTS and _root_owned(script)):
-        return "luma-mods"
+        return "luma-depot" if script == "/usr/bin/luma-depot" else "luma-mods"
     raise TransactionError("only Mods can use system Mod transactions")
 
 
@@ -345,7 +355,9 @@ class ModTransactionService:
         try:
             # Who first, then whether the service is open at all, and only then
             # polkit: a refused or closed request never raises an admin prompt.
-            self._admit(sender)
+            who = self._admit(sender)
+            if who in DEPOT_CALLERS and method_name not in DEPOT_METHODS:
+                raise TransactionError("Depot can only change Mods that come with Luma")
             if method_name == "GetStatus":
                 status = {
                     "schema": "org.luma.mod-transactions-status/v0.1",
@@ -386,6 +398,9 @@ class ModTransactionService:
                 candidate = self._coordinator.stage(transaction.request)
                 invocation.return_value(GLib.Variant("(s)", (candidate,)))
                 return
+            if method_name in BUILTIN_METHODS:
+                self._builtin(sender, method_name, parameters, invocation)
+                return
             if method_name not in {"Activate", "Rollback"}:
                 raise TransactionError(f"unknown system Mod method: {method_name}")
             candidate, allow_interaction = parameters.unpack()
@@ -415,6 +430,48 @@ class ModTransactionService:
             invocation.return_dbus_error(
                 "org.projectluma.ModTransactions1.Error.Refused", str(error)
             )
+
+
+BUILTIN_METHODS = {"ListBuiltin", "GetBuiltinTransaction", "RemoveBuiltin", "ReinstallBuiltin"}
+BUILTIN_RUNNER = "luma-mod-builtin.service"
+
+
+def _builtin(self, sender, method_name, parameters, invocation) -> None:
+    """Built-in Mods (sysext + data ref, shipped in the OS commit). Their gate
+    is the engine's own rollback drill, run by the runner before any change
+    on each deployment. The work runs in luma-mod-builtin.service, in the
+    host's mount namespace (this service's own namespace could not merge
+    /usr for anyone else)."""
+    from . import builtin_engine as engine
+    if method_name == "ListBuiltin":
+        invocation.return_value(GLib.Variant("(s)", (json.dumps(engine.listing(), sort_keys=True),)))
+        return
+    if method_name == "GetBuiltinTransaction":
+        value = engine.public(engine.current())
+        invocation.return_value(GLib.Variant("(s)", (json.dumps(value, sort_keys=True),)))
+        return
+    if method_name == "RemoveBuiltin":
+        name, delete_data, allow_interaction = parameters.unpack()
+        action = "remove"
+    else:
+        name, allow_interaction = parameters.unpack()
+        delete_data, action = False, "reinstall"
+    if not engine.valid_name(name) or name not in engine.names():
+        raise TransactionError("That Mod is not part of this version of Luma")
+    current = engine.read_journal()
+    if (current and current.get("result") == "running") or engine.REQUEST.exists():
+        raise TransactionError("Another Mod change is still running")
+    self._authority.check(sender, "org.projectluma.mods.change-builtin", allow_interaction)
+    pending = engine.new_record(name, action, bool(delete_data))
+    engine._write_json(engine.REQUEST, pending)
+    self._connection.call_sync(
+        "org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager",
+        "StartUnit", GLib.Variant("(ss)", (BUILTIN_RUNNER, "replace")), None,
+        Gio.DBusCallFlags.NONE, 30_000, None)
+    invocation.return_value(GLib.Variant("(s)", (pending["id"],)))
+
+
+ModTransactionService._builtin = _builtin
 
 
 def main() -> int:

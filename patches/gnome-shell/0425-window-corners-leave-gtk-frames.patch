@@ -1,0 +1,77 @@
+From: Project Luma <builds@project-luma.local>
+Subject: [PATCH] window corners: leave GTK-drawn frames alone
+
+GTK 3 and GTK 4 windows draw the LumaUI frame themselves (corners, frame
+and the whole shadow stack), but only processes that loaded libadwaita were
+left alone. Every other GTK window was masked, and because its client
+margin is wider than SHADOW_MARGIN the shader replaced its shadow with the
+two-layer legacy elevation: GTK 3 and plain GTK 4 windows showed a 1px rim
+and a few pixels of shadow instead of the stack.
+
+A process that loaded libgtk-3 or libgtk-4 now draws its own frame, unless
+it also loaded an engine that draws its windows itself and uses GTK only
+for dialogs or theming: Chromium, Electron and CEF (ICU data, .pak
+resources), Gecko, Qt and Java keep the mask.
+
+--- a/js/ui/lumaWindowCorners.js
++++ b/js/ui/lumaWindowCorners.js
+@@ -19,6 +19,14 @@
+ // own 8px corners beside 15px Luma windows. libadwaita is what draws Luma's
+ // radius, so only a process that loaded it is left alone.
+ //
++// GTK 3 and GTK 4 now draw the LumaUI window themselves too: corners, frame
++// and the whole shadow stack come from the toolkit (gtk4 0002, the GTK 3 Luma
++// theme and its Flatpak extension). Masking them replaced that shadow with
++// the two-layer elevation below, so a process that loaded GTK draws its own
++// frame -- unless it also loaded an engine that draws its windows itself and
++// uses GTK only for dialogs or theming: Chromium, Electron and CEF (their
++// ICU data and .pak resources), Gecko, Qt and Java.
++//
+ // A client that draws its own shadow outside its frame (Chromium with Wayland
+ // window decorations) drew it for its own, smaller corner. Inside that margin
+ // the shader now draws Luma's window elevation around the 15px curve instead,
+@@ -165,6 +173,7 @@
+ // Whether the window's process draws Luma's radius itself. Unreadable
+ // processes (other users, sandboxes) are masked: the mask is the same curve
+ // libadwaita draws, so a libadwaita app masked by mistake looks unchanged.
++// For GTK the frame is LumaUI's own; see framesItself.
+ //
+ // A window's PID is not always the process that draws it. For a client that
+ // Mutter connected through its service channel (Filer, the file chooser),
+@@ -177,8 +186,8 @@
+     const pid = window.get_pid();
+     if (pid <= 0)
+         return false;
+-    return loadsLibadwaita(pid) ||
+-        flatpakInstance(pid).some(other => other !== pid && loadsLibadwaita(other));
++    return drawsOwnFrame(pid) ||
++        flatpakInstance(pid).some(other => other !== pid && drawsOwnFrame(other));
+ }
+ 
+ function readProcessFile(path) {
+@@ -190,10 +199,23 @@
+     }
+ }
+ 
+-function loadsLibadwaita(pid) {
+-    return readProcessFile(`/proc/${pid}/maps`).includes('/libadwaita-1.so');
++// Engines that draw their own windows and load GTK only for dialogs or theming.
++const FOREIGN_ENGINES = [/\/icudtl\.dat$/m, /\.pak$/m, /\/libcef\.so$/m, /\/libxul\.so$/m,
++    /\/libQt[56]Gui\.so/m, /\/libawt(_xawt)?\.so$/m];
++
++// Whether a process with these /proc/<pid>/maps draws its own window frame.
++function framesItself(maps) {
++    if (maps.includes('/libadwaita-1.so'))
++        return true;
++    if (!maps.includes('/libgtk-3.so') && !maps.includes('/libgtk-4.so'))
++        return false;
++    return !FOREIGN_ENGINES.some(engine => engine.test(maps));
+ }
+ 
++function drawsOwnFrame(pid) {
++    return framesItself(readProcessFile(`/proc/${pid}/maps`));
++}
++
+ // The processes of the Flatpak instance pid runs in; none outside one.
+ function flatpakInstance(pid) {
+     const cgroup = readProcessFile(`/proc/${pid}/cgroup`).split('\n')

@@ -1,0 +1,314 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Built-in Mod engine: declared layers, journal phases, rollback ordering."""
+
+import json
+import os
+import pwd
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from luma_mods import builtin_engine as engine
+
+
+def make_manifest(root: Path, name: str = "android") -> dict:
+    top = root / "available" / name
+    (top / "usr/bin").mkdir(parents=True)
+    (top / "usr/bin/tool").write_text("x")
+    files = [{"path": "/usr", "type": "directory"}, {"path": "/usr/bin", "type": "directory"},
+             {"path": "/usr/bin/tool", "type": "file", "mode": "0755", "size": 1}]
+    return {"name": name, "title": "Android on Luma", "kind": "compatibility",
+            "layers": {"sysext": {"path": str(top), "enable": str(root / "etc/extensions" / name), "files": files}},
+            "data": [{"name": "images", "checkout": str(root / "images"),
+                      "files": [{"name": "system.img", "size": 2000}]}],
+            "units": [], "dbus_names": [], "state_directories": [], "user_data": [],
+            "user_launchers": ["waydroid.*.desktop"]}
+
+
+class Declared(unittest.TestCase):
+    def test_layer_with_undeclared_file_is_found(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = make_manifest(Path(directory))
+            self.assertEqual(engine.undeclared_files(manifest), [])
+            Path(manifest["layers"]["sysext"]["path"], "usr/bin/extra").write_text("y")
+            self.assertEqual(engine.undeclared_files(manifest), ["/usr/bin/extra"])
+
+    def test_image_layer_must_match_its_sha256(self):
+        with tempfile.TemporaryDirectory() as directory:
+            image = Path(directory, "android.raw")
+            image.write_bytes(b"image")
+            manifest = {"layers": {"sysext": {"path": str(image), "sha256": engine._sha256(image)}}}
+            self.assertEqual(engine.undeclared_files(manifest), [])
+            image.write_bytes(b"other")
+            self.assertEqual(engine.undeclared_files(manifest), [f"{image} is not the image its manifest lists"])
+
+    def test_names_refuse_paths(self):
+        for bad in ("", "../x", "a/b", "-x", "A"):
+            self.assertFalse(engine.valid_name(bad))
+        self.assertTrue(engine.valid_name("android"))
+
+
+class Transactions(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name)
+        self.manifest = make_manifest(self.root)
+        self.merged = {"android"}
+        Path(self.manifest["layers"]["sysext"]["enable"]).parent.mkdir(parents=True)
+        os.symlink(self.manifest["layers"]["sysext"]["path"], self.manifest["layers"]["sysext"]["enable"])
+        self.calls = []
+        patches = [
+            mock.patch.object(engine, "STATE", self.root / "state"),
+            mock.patch.object(engine, "JOURNAL", self.root / "state/transaction.json"),
+            mock.patch.object(engine, "load", lambda name: self.manifest),
+            mock.patch.object(engine, "merged_extensions", lambda: set(self.merged)),
+            mock.patch.object(engine, "refresh", self.refresh),
+            mock.patch.object(engine, "reload_managers", lambda: self.calls.append("reload")),
+            mock.patch.object(engine, "stop_units", lambda manifest: self.calls.append("stop")),
+            mock.patch.object(engine, "start_units", lambda manifest, active=None: self.calls.append("start")),
+            mock.patch.object(engine, "move_launchers", lambda manifest, name, park: self.calls.append(
+                "park" if park else "unpark") or ["luma:waydroid.a.desktop"]),
+            mock.patch.object(engine, "data_tool", lambda *args, **kw: self.calls.append(" ".join(args))),
+            mock.patch.object(engine, "base_health", lambda: []),
+            mock.patch.object(engine, "activatable", lambda user: set()),
+            mock.patch.object(engine, "layer_processes", lambda manifest: []),
+            mock.patch.object(engine, "user_managers", lambda: []),
+            mock.patch.object(engine, "delete_user_data", lambda manifest, name: self.calls.append("delete-user")),
+        ]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.addCleanup(self.directory.cleanup)
+
+    def refresh(self):
+        self.calls.append("refresh")
+        self.merged = {"android"} if os.path.lexists(self.manifest["layers"]["sysext"]["enable"]) else set()
+
+    def journal(self, action, delete_data=False):
+        record = engine.new_record("android", action, delete_data)
+        record["snapshot"] = {"enabled": action == "remove", "merged": sorted(self.merged),
+                              "units": {}, "data_refs": {"luma-mod/android/images": "abc" if action == "remove" else ""}}
+        return engine.Journal(record)
+
+    def test_remove_commits_then_frees_data(self):
+        with mock.patch.object(engine, "removal_health", lambda manifest, name: []):
+            result = engine.execute(self.journal("remove"))
+        self.assertEqual(result["result"], "done")
+        self.assertEqual(self.calls[:5], ["stop", "park", "refresh", "reload", "drop-data android"])
+        self.assertNotIn("delete-user", self.calls)
+        self.assertFalse(os.path.lexists(self.manifest["layers"]["sysext"]["enable"]))
+
+    def test_delete_data_only_after_commit(self):
+        with mock.patch.object(engine, "removal_health", lambda manifest, name: []):
+            engine.execute(self.journal("remove", delete_data=True))
+        self.assertIn("drop-data android --delete-data", self.calls)
+        self.assertEqual(self.calls[-1], "delete-user")
+
+    def test_failed_health_rolls_back_whole_state(self):
+        with mock.patch.object(engine, "removal_health", lambda manifest, name: ["shell not responding"]):
+            result = engine.execute(self.journal("remove", delete_data=True))
+        self.assertEqual(result["result"], "rolled-back")
+        self.assertTrue(os.path.lexists(self.manifest["layers"]["sysext"]["enable"]))
+        self.assertEqual(self.merged, {"android"})
+        self.assertIn("unpark", self.calls)
+        self.assertFalse(any("drop-data" in call for call in self.calls))
+        self.assertIn("Nothing was changed", result["message"])
+
+    def test_injected_failure_mid_remove_rolls_back(self):
+        with mock.patch.dict(os.environ, {"LUMA_MOD_INJECT": "android:unmerging"}):
+            result = engine.execute(self.journal("remove"))
+        self.assertEqual(result["result"], "rolled-back")
+        self.assertEqual(self.merged, {"android"})
+
+    def test_reinstall_failure_drops_only_fresh_data(self):
+        os.unlink(self.manifest["layers"]["sysext"]["enable"])
+        self.merged = set()
+        with mock.patch.object(engine, "install_health", lambda manifest, name: ["data not ready"]):
+            result = engine.execute(self.journal("reinstall"))
+        self.assertEqual(result["result"], "rolled-back")
+        self.assertFalse(os.path.lexists(self.manifest["layers"]["sysext"]["enable"]))
+        self.assertEqual(self.merged, set())
+        self.assertEqual(self.calls[0], "ensure android")
+        self.assertIn("drop-data android", self.calls)
+
+    def test_recover_rolls_back_before_commit_and_finishes_after(self):
+        journal = self.journal("remove")
+        journal.record["phase"] = "unmerging"
+        os.unlink(self.manifest["layers"]["sysext"]["enable"])
+        self.merged = set()
+        engine._write_json(engine.JOURNAL, journal.record) if os.getuid() == 0 else None
+        with mock.patch.object(engine, "read_journal", lambda: journal.record):
+            self.assertEqual(engine.recover(), "rolled-back")
+        self.assertEqual(self.merged, {"android"})
+        journal = self.journal("remove")
+        journal.record["phase"] = "committed"
+        with mock.patch.object(engine, "read_journal", lambda: journal.record):
+            self.assertEqual(engine.recover(), "finished")
+        self.assertEqual(journal.record["result"], "done")
+
+
+class Homes(unittest.TestCase):
+    def test_root_home_is_resolved_and_included(self):
+        with tempfile.TemporaryDirectory() as directory:
+            real = Path(directory) / "var/roothome"
+            real.mkdir(parents=True)
+            link = Path(directory) / "root"
+            link.symlink_to("var/roothome")
+            person = pwd.struct_passwd(("luma", "x", 1000, 1000, "", directory, "/bin/sh"))
+            root = pwd.struct_passwd(("root", "x", 0, 0, "", str(link), "/bin/sh"))
+            with mock.patch.object(engine.pwd, "getpwall", return_value=[root, person]), \
+                    mock.patch.object(engine.pwd, "getpwuid", return_value=root):
+                found = engine.homes()
+            self.assertEqual([(entry.pw_uid, entry.pw_dir) for entry in found], [(0, os.path.realpath(real))])
+
+
+class DeleteUserData(unittest.TestCase):
+    def test_no_kept_tree_without_launchers_and_none_left_after_delete(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            (home / ".local/share/applications").mkdir(parents=True)
+            (home / ".local/share/waydroid").mkdir()
+            (home / ".local/share/luma/icons").mkdir(parents=True)
+            me = pwd.getpwuid(os.getuid())
+            user = pwd.struct_passwd((me.pw_name, "x", me.pw_uid, me.pw_gid, "", str(home), "/bin/sh"))
+            manifest = {"user_launchers": ["waydroid.*.desktop"], "user_data": [".local/share/waydroid"]}
+            with mock.patch.object(engine, "homes", lambda: [user]):
+                self.assertEqual(engine.move_launchers(manifest, "android", park=True), [])
+                self.assertFalse((home / engine.KEPT).exists())
+                (home / engine.KEPT / "android/applications").mkdir(parents=True)
+                engine.delete_user_data(manifest, "android")
+            self.assertEqual(sorted(p.name for p in (home / ".local/share").iterdir()), ["applications", "luma"])
+            self.assertEqual(sorted(p.name for p in (home / ".local/share/luma").iterdir()), ["icons"])
+
+
+class Launchers(unittest.TestCase):
+    def test_park_and_restore_launchers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            applications = home / ".local/share/applications"
+            applications.mkdir(parents=True)
+            (applications / "waydroid.com.example.desktop").write_text("[Desktop Entry]\n")
+            (applications / "org.other.desktop").write_text("[Desktop Entry]\n")
+            me = pwd.getpwuid(os.getuid())
+            user = pwd.struct_passwd((me.pw_name, "x", me.pw_uid, me.pw_gid, "", str(home), "/bin/sh"))
+            manifest = {"user_launchers": ["waydroid.*.desktop"]}
+            with mock.patch.object(engine, "homes", lambda: [user]):
+                self.assertEqual(engine.move_launchers(manifest, "android", park=True),
+                                 [f"{me.pw_name}:waydroid.com.example.desktop"])
+                self.assertEqual(sorted(os.listdir(applications)), ["org.other.desktop"])
+                engine.move_launchers(manifest, "android", park=False)
+            self.assertEqual(sorted(os.listdir(applications)),
+                             ["org.other.desktop", "waydroid.com.example.desktop"])
+
+
+UNITS = ["/usr/lib/systemd/system/waydroid-container.service",
+         "/usr/lib/systemd/system/multi-user.target.wants/luma-android-initialize.service",
+         "/usr/lib/systemd/system/luma-android-initialize.service.d/20-luma-mod-data.conf",
+         "/usr/lib/systemd/user/graphical-session.target.wants/luma-android.service",
+         "/usr/lib/systemd/user/luma-android.service"]
+
+
+class Commands:
+    """A fake `run` that answers systemctl the way a live session would."""
+    def __init__(self, active=(), loaded=(), users=("1000 luma no active",)):
+        self.active, self.loaded, self.users, self.calls = set(active), set(loaded), list(users), []
+
+    def __call__(self, *args, check=True, timeout=600):
+        import subprocess
+        self.calls.append(args)
+        out, code = "", 0
+        words = [arg for arg in args if not arg.startswith("--machine=") and arg != "--user"]
+        if words[1:3] == ["is-active", "--quiet"]:
+            code = 0 if set(words[3:]) & self.active else 3
+        elif args[:2] == ("loginctl", "list-users"):
+            out = "\n".join(self.users)
+        elif words[1:2] == ["is-active"]:
+            out = "\n".join("active" if unit in self.active else "inactive" for unit in words[2:])
+        elif words[1:4] == ["show", "-P", "LoadState"]:
+            out = "\n".join("loaded" if unit in self.loaded else "not-found" for unit in words[4:])
+        return subprocess.CompletedProcess(args, code, out, "")
+
+    def starts(self):
+        return [args for args in self.calls if "start" in args]
+
+
+class Units(unittest.TestCase):
+    def test_wanted_units_come_from_the_layer_wants(self):
+        self.assertEqual(engine.wanted_units({"units": UNITS}),
+                         {"system": [("multi-user.target", "luma-android-initialize.service")],
+                          "user": [("graphical-session.target", "luma-android.service")]})
+
+    def test_start_never_starts_a_target(self):
+        fake = Commands(active={"multi-user.target", "graphical-session.target", "default.target"})
+        with mock.patch.object(engine, "run", fake):
+            engine.start_units({"units": UNITS})
+        started = [arg for call in fake.starts() for arg in call]
+        self.assertIn("luma-android-initialize.service", started)
+        self.assertIn("luma-android.service", started)
+        self.assertFalse([arg for arg in started if arg.endswith(".target")])
+
+    def test_start_skips_units_of_inactive_targets(self):
+        fake = Commands(active=set())
+        with mock.patch.object(engine, "run", fake):
+            engine.start_units({"units": UNITS})
+        self.assertFalse([call for call in fake.starts() if "--no-block" in call])
+
+    def test_user_manager_calls_keep_stderr(self):
+        with mock.patch.object(engine.subprocess, "run") as run:
+            run.return_value = mock.Mock(returncode=0, stdout="", stderr=None)
+            engine.run("systemctl", "--user", "--machine=luma@.host", "daemon-reload", check=False)
+            self.assertIsNone(run.call_args.kwargs["stderr"])
+            engine.run("systemctl", "daemon-reload", check=False)
+            self.assertEqual(run.call_args.kwargs["stderr"], engine.subprocess.PIPE)
+
+    def test_refresh_unmerges_before_merging(self):
+        calls = []
+        with mock.patch.object(engine, "run", lambda *args, **kwargs: calls.append(args)):
+            engine.refresh()
+        self.assertEqual([call[1] for call in calls], ["unmerge", "merge"])
+
+    def test_closing_users_are_not_asked(self):
+        fake = Commands(users=["0 root no active", "1000 luma no closing", "1001 ada no online"])
+        with mock.patch.object(engine, "run", fake):
+            self.assertEqual(engine.user_managers(), ["root", "ada"])
+
+    def test_stop_fails_while_a_user_unit_runs(self):
+        fake = Commands(active={"luma-android.service"})
+        with mock.patch.object(engine, "run", fake), self.assertRaises(engine.EngineError):
+            engine.stop_units({"units": UNITS})
+
+    def test_stop_unmounts_after_the_services(self):
+        units = UNITS + ["/usr/lib/systemd/system/dev-binderfs.mount",
+                         "/usr/lib/systemd/system/waydroid-container.service"]
+        fake = Commands()
+        with mock.patch.object(engine, "run", fake):
+            engine.stop_units({"units": units})
+        stops = [call for call in fake.calls if "stop" in call and "--user" not in call]
+        self.assertEqual(stops[-1], ("systemctl", "stop", "dev-binderfs.mount"))
+        self.assertIn("waydroid-container.service", stops[0])
+        self.assertNotIn("dev-binderfs.mount", stops[0])
+
+    def test_user_tmpfiles_run_in_the_user_manager(self):
+        fake = Commands(active={"graphical-session.target"})
+        with mock.patch.object(engine, "run", fake):
+            engine.start_units({"units": UNITS})
+        tmpfiles = [call for call in fake.calls if "systemd-tmpfiles" in call]
+        self.assertEqual(tmpfiles[0][:3], ("systemd-run", "--user", "--machine=luma@.host"))
+        self.assertFalse([call for call in fake.calls if "systemd-tmpfiles-setup.service" in call])
+
+    def test_removal_finds_a_user_unit_still_loaded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = make_manifest(Path(directory))
+            manifest["units"] = UNITS
+            fake = Commands(loaded={"luma-android.service"})
+            with mock.patch.object(engine, "run", fake), \
+                    mock.patch.object(engine, "merged_extensions", lambda: set()), \
+                    mock.patch.object(engine, "base_health", lambda: []), \
+                    mock.patch.object(engine, "layer_processes", lambda manifest: []):
+                problems = engine.removal_health(manifest, "android")
+            self.assertEqual(problems, ["units still loaded: luma-android.service (luma)"])
+
+
+if __name__ == "__main__":
+    unittest.main()

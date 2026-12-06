@@ -52,6 +52,16 @@ RUN --mount=type=bind,from=source,target=/run/luma/source \
     LUMA_APP_BASELINE_SHA256="${LUMA_APP_BASELINE_SHA256}" \
     /usr/bin/bash /run/luma/source/image/luma-desktop/scripts/configure-system.sh
 
+# 2b. Built-in Mods: each enabled Mod's files leave the base for its own
+#     system and configuration extension layers, with a computed manifest
+#     (image/luma-desktop/scripts/build-mod-layers.py).
+RUN --mount=type=bind,from=source,target=/run/luma/source \
+    --mount=type=bind,from=packages,target=/run/luma/packages \
+    --mount=type=tmpfs,target=/tmp \
+    LUMA_TARGET_ARCHITECTURE="${LUMA_TARGET_ARCHITECTURE}" \
+    LUMA_OS_PROFILE="${LUMA_OS_PROFILE}" \
+    /usr/bin/python3 /run/luma/source/image/luma-desktop/scripts/build-mod-layers.py
+
 # 3. Identity and boot artifacts: os-release naming this release, the initramfs
 #    that carries the Luma boot theme, and a clean /var.
 RUN --mount=type=bind,from=source,target=/run/luma/source \

@@ -192,7 +192,7 @@ class MessagesAgent:
         connection = agent.connection
         self.notifier = Notifier(connection, APP_ID, "Messages")
         self.reply_endpoint = ReplyEndpoint(connection, self._native_store_path(), self._reply_target,
-                                            self._forget_reply_tokens)
+                                            self._forget_reply_tokens, self._reply_token_for)
         # Replies to accounts go through the providers, not the modem.
         self.reply_endpoint.sender = self.replies
         node = Gio.DBusNodeInfo.new_for_xml(API_XML)
@@ -361,14 +361,22 @@ class MessagesAgent:
         actions = [("default", "Open")]
         if provider.reaction_emoji and QUICK_REACTION in provider.reaction_emoji:
             actions.append(("react", QUICK_REACTION))
-        actions += [("reply", "Reply"), ("mark-read", "Mark as Read")]
+        if self.reply_endpoint is not None and self.reply_endpoint.reply_mode() == "standard":
+            # A server with the standard inline reply and not Luma's (KDE
+            # Plasma): its reply field; the text returns by NotificationReplied.
+            actions += [("inline-reply", "Reply"), ("mark-read", "Mark as Read")]
+            hints = {}
+        else:
+            # Luma's Shell, or a server with no inline reply (Reply opens the conversation).
+            actions += [("reply", "Reply"), ("mark-read", "Mark as Read")]
+            hints = {"x-luma-inline-reply-path": GLib.Variant("o", ReplyEndpoint.PATH),
+                     "x-luma-inline-reply-token": GLib.Variant("s", token),
+                     "x-luma-conversation": GLib.Variant("s", key)}
         self.notifier.notify(
             key, name, text, actions=actions, category="im.received", urgency=1,
             public_summary="Messages", public_body=f"New message · {label}",
             on_action=lambda action, account_id=account_id, address=address: self._action(account_id, address, action),
-            hints={"x-luma-inline-reply-path": GLib.Variant("o", ReplyEndpoint.PATH),
-                   "x-luma-inline-reply-token": GLib.Variant("s", token),
-                   "x-luma-conversation": GLib.Variant("s", key)})
+            hints=hints)
         self._schedule_count()
 
     def _reply_target(self, notification_id: int, token: str):
@@ -380,6 +388,11 @@ class MessagesAgent:
             return None
         account_id, _, address = key.removeprefix("account:").partition("|")
         return (account_id, address)
+
+    def _reply_token_for(self, notification_id: int) -> str | None:
+        if self.notifier is None:
+            return None
+        return self._reply_tokens.get(self.notifier.key_for(notification_id) or "")
 
     def _forget_reply_tokens(self, *_args) -> None:
         self._reply_tokens.clear()

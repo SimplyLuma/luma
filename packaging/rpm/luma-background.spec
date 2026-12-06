@@ -2,7 +2,7 @@
 
 Name:           luma-background
 Version:        0.1.0
-Release:        1.luma.6%{?dist}
+Release:        1.luma.7%{?dist}
 Summary:        Background activity for Luma apps: small agents that keep apps working
 License:        MPL-2.0
 URL:            https://projectluma.org/developer/kit/background-agents
@@ -89,7 +89,7 @@ install -D -m 0644 data/org.projectluma.background.policy \
 
 %check
 cd tests && PYTHONPATH=$PWD/..:$PWD %{python3} -m unittest -v test_declaration test_registry_units test_manager test_wake test_login \
-  test_session_autostart test_native_service
+  test_session_autostart test_native_service test_session_providers
 cd .. && %{python3} -m py_compile luma_background/*.py
 desktop-file-validate %{buildroot}%{_datadir}/applications/org.projectluma.Background.desktop || :
 for entry in Calendar Charlie Connect Messages Phone; do

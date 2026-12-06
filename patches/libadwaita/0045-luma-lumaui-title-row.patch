@@ -1,0 +1,556 @@
+From: Project Luma <devnull@projectluma.local>
+Subject: [PATCH] Draw the LumaUI title row and window controls
+
+The title row is 46px with the window material (lumaui.colors
+window_top) and no band, shade or border: the start edge 14px and the end
+edge 10px in (mirrored for RTL), 30px items centred, 9px between items.
+An inactive window is drawn as it is at rest.
+
+Window controls are three separate 30px squares 2px apart with radius 9
+and the frame's muted ink; hover and pressed fill, Close turns red, the
+keyboard focus ring is 2px with a 2px offset. This replaces the connected
+control island of 0008.
+
+The row's own buttons take LumaUI's title-row button: 30px, radius 9, no
+fill at rest, 16px glyphs in the muted ink, 13px/500 labels, hover equal
+to pressed. Checked, suggested and destructive buttons keep their fills.
+Buttons inside popovers are not matched.
+
+headerbar_backdrop_color follows headerbar_bg_color: the literal light
+value was also used in Dark, so inactive header, tab, search and action
+bars turned light there (X11 frames showed it).
+
+--- a/src/stylesheet/_colors.scss
++++ b/src/stylesheet/_colors.scss
+@@ -40,7 +40,8 @@
+ @define-color headerbar_bg_color #f2f3f5;
+ @define-color headerbar_fg_color #374151;
+ @define-color headerbar_border_color #111827;
+-@define-color headerbar_backdrop_color #f2f3f5;
++// An inactive window's bars are drawn as at rest, in Light and Dark alike.
++@define-color headerbar_backdrop_color @headerbar_bg_color;
+ @define-color headerbar_shade_color RGB(17 24 39 / 10%);
+ @define-color headerbar_darker_shade_color RGB(17 24 39 / 10%);
+ 
+--- a/src/stylesheet/widgets/_header-bar.scss
++++ b/src/stylesheet/widgets/_header-bar.scss
+@@ -1,6 +1,33 @@
++// LumaUI title row (lumaui-toolkit.css "The LumaUI window, v70"; lumaui.window
++// and lumaui.colors frame_* / window_* tokens): 46px on the window's own
++// material with no band, the start edge 14px and the end edge 10px in, and
++// an inactive window drawn exactly as it is drawn at rest. A libadwaita
++// window's content is a view (white in Light), so the row itself carries the
++// window material (lumaui.colors window_top) that LumaUI's row shows.
++:root {
++  --luma-chrome-window: #eceef1;
++  --luma-chrome-ink: #090b0f;
++  --luma-chrome-muted: #2c2e32;
++  --luma-chrome-control-hover: rgba(20, 22, 27, 0.085);
++  --luma-chrome-focus-ring: #1a609e;
++  --luma-chrome-button-ink: #14161a;
++  --luma-chrome-button-hover: rgba(39, 48, 56, 0.06);
++
++  @media (prefers-color-scheme: dark) {
++    --luma-chrome-window: #232428;
++    --luma-chrome-ink: #f2f3f5;
++    --luma-chrome-muted: #8d8f93;
++    --luma-chrome-control-hover: rgba(255, 255, 255, 0.1);
++    --luma-chrome-focus-ring: #97c9fd;
++    --luma-chrome-button-ink: #f2f3f5;
++    --luma-chrome-button-hover: rgba(255, 255, 255, 0.06);
++  }
++}
++
+ headerbar {
+-  min-height: 42px;
+-  background-color: var(--headerbar-bg-color);
++  min-height: 46px;
++  margin: 0;
++  background: var(--luma-chrome-window);
+   color: var(--headerbar-fg-color);
+   box-shadow: none;
+   font-family: "Figtree", sans-serif;
+@@ -9,21 +36,29 @@ headerbar {
+     box-shadow: inset 0 -1px $headerbar_border_color;
+   }
+ 
+-  margin-left: -1px;
+-  margin-right: -1px;
+-
+-  @media (prefers-color-scheme: light) {
+-    background-image: linear-gradient(to bottom, #f2f3f5, #e8eaee);
+-  }
+-
+   @extend %toolbar;
+ 
++  // 34px of room in the 46px row, as upstream: a 34px entry or view switcher
++  // fits, and the row's 30px buttons take 2px above and below (centred).
+   > windowhandle > box {
+-    padding: 0 10px 1px;
++    padding: 6px 10px 6px 14px;
++
++    &:dir(rtl) {
++      padding: 6px 14px 6px 10px;
++    }
+ 
+     > box.start,
+     > box.end {
+-      border-spacing: 8px;
++      border-spacing: 9px;
++    }
++
++    // libadwaita puts a gizmo between the centre box and the slot boxes;
++    // its own 6px spacing adds to the slots' (the kit does the same).
++    > widget {
++      > box.start,
++      > box.end {
++        border-spacing: 3px;
++      }
+     }
+ 
+     &, > widget {
+@@ -39,39 +74,19 @@ headerbar {
+     }
+   }
+ 
+-  &:backdrop {
+-    background-color: var(--headerbar-backdrop-color);
+-    transition: background-color $backdrop_transition;
+-
+-    > windowhandle {
+-      // opacity looks weird with GtkSwitch, but filter works fine
+-      filter: opacity(0.5);
+-
+-      transition: filter $backdrop_transition;
+-    }
+-  }
+-
+   &.default-decoration {
+-    min-height: 37px;
++    min-height: 46px;
+ 
+     > windowhandle > box {
+-      padding: 3px 4px 4px 4px;
+-    }
+-
+-    windowcontrols {
+-      > button {
+-        min-height: 18px;
+-        min-width: 18px;
+-        padding: 0;
++      padding: 6px 10px 6px 14px;
+ 
+-        > image {
+-          padding: 3px;
+-        }
++      &:dir(rtl) {
++        padding: 6px 14px 6px 10px;
+       }
++    }
+ 
+-      > .icon {
+-        margin: 7px;
+-      }
++    windowcontrols > .icon {
++      margin: 7px;
+     }
+   }
+ }
+@@ -229,68 +244,84 @@ windowtitle .title {
+   min-height: 16px;
+ }
+ 
+-// Keep application-owned title-bar actions optically subordinate to the
+-// window controls without shrinking their pointer or touch targets.
+-headerbar button.image-button,
+-headerbar menubutton > button {
+-  min-width: 28px;
+-  min-height: 28px;
+-  padding: 0;
+-  border-radius: 8px;
+-}
+-
+-headerbar button.image-button > image,
+-headerbar menubutton > button > image {
+-  -gtk-icon-size: 14px;
+-  color: var(--headerbar-fg-color);
+-}
++// The application's own title-row buttons take LumaUI's title-row button:
++// the kit's SidebarToggle (luma-appkit-base.css button.lumaui-sidebar-toggle,
++// 30px square, radius 9, no fill at rest, 16px glyph in the frame's muted
++// ink, hover fill with ink) and, for labelled buttons, its plain TextButton
++// (button.lumaui-text-button: ink 13px/500) at the same 30px. Pressed is the
++// hover; a suggested or destructive action keeps its fill. Only buttons in
++// the row itself match (child combinators), never ones inside its popovers.
++$_luma_title_slots: "headerbar > windowhandle > box > box.start",
++                    "headerbar > windowhandle > box > box.end",
++                    "headerbar > windowhandle > box > widget > box.start",
++                    "headerbar > windowhandle > box > widget > box.end";
++$_luma_title_items: "> button", "> menubutton > button", "> .linked > button",
++                    "> .linked > menubutton > button", "> splitbutton > button",
++                    "> splitbutton > menubutton > button";
++
++@each $slot in $_luma_title_slots {
++  @each $item in $_luma_title_items {
++    #{$slot} #{$item} {
++      &.image-button,
++      &.text-button,
++      &.image-text-button,
++      &.arrow-button {
++        min-height: 30px;
++        min-width: 30px;
++        margin-top: 2px;
++        margin-bottom: 2px;
++        border-radius: 9px;
++      }
+ 
+-// The generic action rule also matches GtkWindowControls' image buttons.
+-// Preserve Prairie's smaller control contract with the more-specific form.
+-headerbar windowcontrols > button,
+-headerbar windowcontrols > button.image-button {
+-  min-width: 20px;
+-  min-height: 20px;
+-  padding: 0;
+-}
++      &.image-button { padding: 0; }
++      &.text-button,
++      &.image-text-button { padding: 0 12px; }
+ 
+-headerbar windowcontrols > button > image,
+-headerbar windowcontrols > button.image-button > image {
+-  -gtk-icon-size: 10px;
+-}
++      &.image-button > image,
++      &.image-text-button > box > image,
++      &.arrow-button > box > image {
++        -gtk-icon-size: 16px;
++      }
+ 
+-window:not(.ssd-frame) > {
+-  .titlebar:not(.flat) {
+-    box-shadow: 0 1px color-mix(in srgb, var(--headerbar-shade-color) 50%, transparent),
+-                0 2px 4px color-mix(in srgb, var(--headerbar-shade-color) 50%, transparent);
++      &:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque):not(:disabled):not(:checked) {
++        &.image-button,
++        &.text-button,
++        &.image-text-button,
++        &.arrow-button {
++          background: none;
++          box-shadow: none;
++          outline: none;
++          color: var(--luma-chrome-button-ink);
++          font-size: 13px;
++          font-weight: 500;
++
++          &:hover,
++          &:active,
++          &.keyboard-activating {
++            background: var(--luma-chrome-button-hover);
++            color: var(--luma-chrome-button-ink);
++          }
++
++          &:focus-visible {
++            outline: 2px solid var(--luma-chrome-focus-ring);
++            outline-offset: 2px;
++          }
++        }
+ 
+-    @media (prefers-contrast: more) {
+-      box-shadow: 0 1px $border_color,
+-                  0 2px 4px color-mix(in srgb, var(--headerbar-shade-color) 50%, transparent);
++        &.image-button,
++        &.arrow-button {
++          color: var(--luma-chrome-muted);
++        }
++      }
+     }
+   }
++}
+ 
+-  .titlebar headerbar:not(.flat) {
+-    box-shadow: inset 0 -1px var(--headerbar-shade-color),
+-                inset  1px 0 $headerbar_border_color,
+-                inset -1px 0 $headerbar_border_color;
+-  }
+-
++// A title bar is the window's own material: no shade below it.
++window:not(.ssd-frame) > {
+   headerbar.titlebar,
+   .titlebar headerbar {
+-    min-height: 42px;
+-
+-    > windowhandle > box {
+-      padding-bottom: 1px;
+-    }
+-
+-    &.default-decoration {
+-      min-height: 36px;
+-
+-      > windowhandle > box {
+-        padding-bottom: 3px;
+-      }
+-    }
++    min-height: 46px;
+   }
+ }
+ 
+@@ -299,54 +330,24 @@ window:not(.ssd-frame) > {
+   box-shadow: none;
+   color: inherit;
+ 
+-  min-height: 42px;
+-
+-  > windowhandle > box {
+-    padding-bottom: 1px;
+-  }
+-
+-  &.default-decoration {
+-    min-height: 36px;
+-
+-    > windowhandle > box {
+-      padding-bottom: 3px;
+-    }
+-  }
++  min-height: 46px;
+ }
+ 
+ %headerbar-inline {
+   @extend %headerbar-flat;
+ 
+-  &:backdrop {
+-    transition: none;
+-
+-    > windowhandle {
+-      filter: none;
+-      transition: none;
+-    }
+-  }
+-
+   window.devel & > windowhandle {
+     background-image: none;
+   }
+ }
+ 
+ %headerbar-shrunk {
+-  min-height: 42px;
++  min-height: 46px;
+ 
+   > windowhandle > box {
+     padding-top: 0;
+     padding-bottom: 0;
+   }
+-
+-  &.default-decoration {
+-    min-height: 30px;
+-
+-    > windowhandle > box {
+-      padding-top: 0px;
+-      padding-bottom: 0px;
+-    }
+-  }
+ }
+ 
+ .titlebar:not(headerbar) {
+@@ -357,56 +358,20 @@ window:not(.ssd-frame) > {
+  * GtkWindowControls *
+  *********************/
+ 
++// LumaUI window controls (lumaui-toolkit.css v70 .wctl): three separate 30px
++// squares 2px apart, radius 9, with Lucide glyphs (GtkWindowControls picks
++// lumaui-{minus,maximize-2,x}-symbolic) in the frame's muted ink. Hover fills,
++// Close turns red, pressed is the hover, and an inactive window draws them at
++// rest. No connected island, no shadow.
+ windowcontrols {
+   border-spacing: 2px;
+ 
+   > button,
+   > button.image-button {
+-    min-width: 20px;
+-    min-height: 20px;
++    min-width: 30px;
++    min-height: 30px;
++    margin: 2px 0;
+     padding: 0;
+-
+-    &:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque).image-button {
+-      &, &:hover, &:active {
+-        background: none;
+-        box-shadow: none;
+-      }
+-    }
+-
+-    > image {
+-      -gtk-icon-size: 10px;
+-      color: #6b7280;
+-      background-color: var(--view-bg-color);
+-      box-shadow: inset 0 0 0 1px color-mix(in srgb, #111827 10%, transparent);
+-      border-radius: 100%;
+-      padding: 4px;
+-      transition: $button_transition;
+-
+-      @media (prefers-contrast: more) {
+-        box-shadow: inset 0 0 0 1px $border_color;
+-      }
+-    }
+-
+-    &:hover > image { background-color: color-mix(in srgb, currentColor 8%, var(--view-bg-color)); }
+-    &:active > image { background-color: color-mix(in srgb, currentColor 14%, var(--view-bg-color)); }
+-
+-    &.close:hover > image,
+-    &.close:active > image {
+-      color: #bd5a4e;
+-      background-color: color-mix(in srgb, #bd5a4e 16%, var(--view-bg-color));
+-    }
+-
+-    &.minimize:hover > image,
+-    &.minimize:active > image {
+-      color: #b0782b;
+-      background-color: color-mix(in srgb, #b0782b 16%, var(--view-bg-color));
+-    }
+-
+-    &.maximize:hover > image,
+-    &.maximize:active > image {
+-      color: #4f8a52;
+-      background-color: color-mix(in srgb, #4f8a52 16%, var(--view-bg-color));
+-    }
+   }
+ 
+   > .icon {
+@@ -414,78 +379,45 @@ windowcontrols {
+   }
+ }
+ 
+-// Luma's native libadwaita chrome is one connected control island. This is a
+-// toolkit rule so an installed application retains its real actions and
+-// identity while matching the operating system without a runtime theme.
+-headerbar windowcontrols,
+-windowcontrols.luma-window-controls {
+-  min-height: 20px;
+-  margin-top: 9px;
+-  margin-bottom: 9px;
+-  padding: 2px;
+-  border-spacing: 0;
+-  border-radius: 999px;
+-  background-color: unquote("@luma_content");
+-  box-shadow: inset 0 0 0 1px RGB(33 37 43 / 5.5%),
+-              0 2px 5px RGB(25 27 31 / 16%),
+-              0 18px 36px -16px RGB(25 27 31 / 48%);
+-
+-  > button,
+-  > button.image-button {
+-    min-width: 20px;
+-    min-height: 20px;
+-    padding: 0;
+-    border-radius: 999px;
+-    background-color: transparent;
+-    box-shadow: none;
+-  }
+-
+-  > button > image,
+-  > button.image-button > image {
+-    -gtk-icon-size: 11px;
+-    padding: 0;
+-    color: unquote("@luma_muted");
+-    background-color: transparent;
+-    box-shadow: none;
+-  }
+-
+-  > button.minimize > image,
+-  > button.minimize.image-button > image {
+-    -gtk-icon-size: 12px;
+-  }
+-
+-  > button:hover,
+-  > button.image-button:hover {
+-    background-color: unquote("@luma_hover");
+-  }
+-
+-  > button:active,
+-  > button.image-button:active {
+-    background-color: unquote("@luma_selected");
+-  }
++// The header bar and the :not() chain keep these above the toolbar's
++// flat-button states.
++headerbar windowcontrols {
++  > button.image-button:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) {
++      &, &:backdrop {
++        border-radius: 9px;
++        background: none;
++        box-shadow: none;
++        outline: none;
++        color: var(--luma-chrome-muted);
++        transition: background-color 120ms, color 120ms;
++      }
+ 
+-  > button.close:hover,
+-  > button.close:active {
+-    color: #9f4037;
+-    background-color: RGB(189 90 78 / 16%);
+-  }
++      > image {
++        -gtk-icon-size: 14px;
++        padding: 0;
++        color: inherit;
++        background: none;
++        box-shadow: none;
++      }
+ 
+-  > button.minimize:hover,
+-  > button.minimize:active {
+-    color: #8c5b1e;
+-    background-color: RGB(176 120 43 / 16%);
+-  }
++      &:hover,
++      &:active,
++      &.keyboard-activating {
++        background-color: var(--luma-chrome-control-hover);
++        color: var(--luma-chrome-ink);
++      }
+ 
+-  > button.maximize:hover,
+-  > button.maximize:active {
+-    color: #376f3a;
+-    background-color: RGB(79 138 82 / 16%);
+-  }
++      &.close:hover,
++      &.close:active,
++      &.close.keyboard-activating {
++        background-color: #de3b3d;
++        color: #ffffff;
++      }
+ 
+-  @media (prefers-color-scheme: dark) {
+-    box-shadow: inset 0 0 0 1px RGB(255 255 255 / 5.5%),
+-                0 2px 6px RGB(0 0 0 / 42%),
+-                0 20px 38px -15px RGB(0 0 0 / 78%);
++      &:focus-visible {
++        outline: 2px solid var(--luma-chrome-focus-ring);
++        outline-offset: 2px;
++      }
+   }
+ }
+ 
+--- a/src/stylesheet/widgets/_toolbars.scss
++++ b/src/stylesheet/widgets/_toolbars.scss
+@@ -272,8 +272,10 @@ banner {
+  * AdwToolbarView *
+  ******************/
+ toolbarview {
++  // The top bar is the window's title row: the window's own material (no
++  // band, raised or not) and drawn the same when the window is inactive.
+   > .top-bar {
+-    background-color: var(--headerbar-bg-color);
++    background-color: var(--luma-chrome-window);
+     color: var(--headerbar-fg-color);
+   }
+ 
+@@ -302,6 +304,9 @@ toolbarview {
+       viewswitcherbar { @extend %viewswitcherbar-shrunk; }
+     }
+ 
++  }
++
++  > .bottom-bar {
+     &.raised {
+       background-color: var(--headerbar-bg-color);
+       color: var(--headerbar-fg-color);

@@ -181,7 +181,7 @@ fi
 # packages and hands Windows programs to Relay.
 check 'the Luma application installer owns Windows executable files' \
   grep -Fq 'application/x-ms-dos-executable=io.luma.Valet.desktop;' \
-    /etc/xdg/gnome-mimeapps.list
+    /etc/xdg/mimeapps.list
 check 'Relay has no always-on service' \
   bash -c '! systemctl list-unit-files --no-legend | grep -q luma-relay'
 check 'legacy Dash to Dock is absent from desktop composition' \
@@ -675,9 +675,11 @@ check_schema_default 'desktop Filer retains the full storage view by default' \
 check_value 'Prairie Calendar is the desktop calendar command' \
   /org/gnome/desktop/default-applications/office/calendar/exec "'prairie-calendar'"
 if capability_enabled android_apps; then
-check 'Luma Android integration package' \
-  rpm -q "$LUMA_ANDROID_RUNTIME_NEVRA"
-check 'Fedora Waydroid engine' rpm --quiet --query waydroid
+check 'Android on Luma Mod manifest carries the runtime' \
+  grep -Fq '"name": "luma-android-runtime"' /usr/share/luma/mods/builtin/android.json
+check 'Android on Luma Mod is enabled by default' \
+  test -L /etc/extensions/android.raw
+check 'Fedora Waydroid engine from the Mod layer' test -x /usr/bin/waydroid
 check 'APK MIME integration' grep -Fq application/vnd.android.package-archive \
   /usr/share/mime/packages/luma-android.xml
 check 'APK installer broker' test -f \

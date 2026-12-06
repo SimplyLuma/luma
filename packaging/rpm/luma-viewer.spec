@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 Name:           luma-viewer
 Version:        0.1.0
-Release:        1.luma.20%{?dist}
+Release:        1.luma.21%{?dist}
 Summary:        Open a file, fast, and look at it
 
 License:        Apache-2.0
@@ -104,7 +104,7 @@ timeout 120 xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- env GDK_
 %post
 # Registered broadly so Viewer appears under Open With for everything it can
 # display. It is deliberately NOT made the default handler for anything here:
-# Luma's defaults live in luma-desktop-launcher-policy's gnome-mimeapps.list,
+# Luma's defaults live in luma-desktop-launcher-policy's /etc/xdg/mimeapps.list,
 # and an application that claims types on install is the kind of software
 # people resent.
 update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :

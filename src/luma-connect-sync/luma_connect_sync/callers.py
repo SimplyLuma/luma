@@ -25,19 +25,33 @@ import os
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
+from .providers import DEFAULT_SHELLS, SESSION_SHELLS_D, session_shells
+
 PROC = Path("/proc")
 CALLERS_D = Path("/etc/luma/connect-sync/callers.d")
 FIXTURE_ENV = "LUMA_CONNECT_SYNC_TRUSTED"
 
 # Executable -> the well-known name the calling connection must also own ("" for none). Compared by inode with
-# the root-owned file at that path, never by the text of /proc/PID/exe alone.
-TRUSTED_EXECUTABLES: Mapping[str, str] = {
-    "/usr/bin/gnome-shell": "org.gnome.Shell",
+# the root-owned file at that path, never by the text of /proc/PID/exe alone. The session's shell comes from the
+# session providers (trusted_executables); these are trusted in every session.
+OTHER_EXECUTABLES: Mapping[str, str] = {
     "/usr/bin/phosh": "sm.puri.Phosh",
     "/usr/libexec/phosh": "sm.puri.Phosh",
     # Settings calls on the session bus singleton its GApplication owns org.gnome.Settings on.
     "/usr/bin/gnome-control-center": "org.gnome.Settings",
 }
+
+
+def trusted_executables(folder: Path = SESSION_SHELLS_D, *, root_uid: int = 0) -> dict[str, str]:
+    """The providers' shells and OTHER_EXECUTABLES (which no provider can rename)."""
+    found = dict(OTHER_EXECUTABLES)
+    for path, name in session_shells(folder, root_uid=root_uid).items():
+        found.setdefault(path, name)
+    return found
+
+
+# What the default session admits with no other provider installed (today's list).
+TRUSTED_EXECUTABLES: Mapping[str, str] = {**DEFAULT_SHELLS, **OTHER_EXECUTABLES}
 SANDBOX_CGROUP_MARKERS = ("/app-flatpak-", "/app-luma-", "/snap.")
 # luma-native-app-prewarm starts host programs ahead of time (Settings, Files on a handheld) in
 # app-luma-prepared-<name>.scope. That scope names no sandbox: a prepared program is judged like any other, by its
@@ -166,11 +180,13 @@ def same_program(found: Mapping[str, Any], path: str, *, root_uid: int = 0) -> b
     return links == 0 and found.get("exe") == f"{path} (deleted)"
 
 
-def required_name(found: Mapping[str, Any], *, trusted: Mapping[str, str] = TRUSTED_EXECUTABLES,
+def required_name(found: Mapping[str, Any], *, trusted: Mapping[str, str] | None = None,
                   extra: Iterable[str] = (), root_uid: int = 0) -> str | None:
     """The bus name the caller must own to use the methods that hand out keys ("" for none), or None when it may not."""
     if sandbox_reason(found):
         return None
+    if trusted is None:
+        trusted = trusted_executables()
     for path, name in trusted.items():
         if same_program(found, path, root_uid=root_uid):
             return name
@@ -223,7 +239,7 @@ Credentials = tuple[int, int, int, str]      # uid, pid, pidfd or -1, security l
 
 
 def refusal(credentials: Callable[[], Credentials], *, trusted_only: bool, name_owner: Callable[[str], str],
-            sender: str, extra: Iterable[str] = (), trusted: Mapping[str, str] = TRUSTED_EXECUTABLES, proc: Path = PROC, uid: int | None = None,
+            sender: str, extra: Iterable[str] = (), trusted: Mapping[str, str] | None = None, proc: Path = PROC, uid: int | None = None,
             root_uid: int = 0, read_pidfd: Callable[[int], int] = pidfd_pid) -> tuple[str, str, int]:
     """("", "", pid) when the caller may go ahead, else (kind, why, pid) with kind "sandbox" or "not_trusted".
 

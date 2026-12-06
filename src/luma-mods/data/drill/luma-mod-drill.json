@@ -1,0 +1,58 @@
+{
+ "data": [],
+ "dbus_names": [],
+ "id": "org.projectluma.mod.drill",
+ "kind": "drill",
+ "layers": {
+  "sysext": {
+   "enable": "/etc/extensions/luma-mod-drill.raw",
+   "files": [
+    {
+     "mode": "0755",
+     "path": "/usr",
+     "type": "directory"
+    },
+    {
+     "mode": "0755",
+     "path": "/usr/lib",
+     "type": "directory"
+    },
+    {
+     "mode": "0755",
+     "path": "/usr/lib/extension-release.d",
+     "type": "directory"
+    },
+    {
+     "mode": "0644",
+     "path": "/usr/lib/extension-release.d/extension-release.luma-mod-drill",
+     "sha256": "422628a418fd161590cfbd873d9b3c137ef4abf7792df579eb801b7d1d8e4510",
+     "size": 8,
+     "type": "file"
+    },
+    {
+     "mode": "0755",
+     "path": "/usr/share",
+     "type": "directory"
+    },
+    {
+     "mode": "0755",
+     "path": "/usr/share/luma-mod-drill",
+     "type": "directory"
+    },
+    {
+     "mode": "0644",
+     "path": "/usr/share/luma-mod-drill/marker",
+     "sha256": "1837735ccf81cc1921c00108fed5531524694e1e76746af0be841c5da51e12ce",
+     "size": 56,
+     "type": "file"
+    }
+   ],
+   "path": "/usr/lib/luma/mods/drill/luma-mod-drill.raw"
+  }
+ },
+ "name": "luma-mod-drill",
+ "schema": "org.projectluma.builtin-mod-manifest/v1",
+ "state_directories": [],
+ "title": "Rollback drill",
+ "units": []
+}

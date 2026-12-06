@@ -1,11 +1,11 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,152 @@
+@@ -28,14 +28,154 @@
  
  Name:           gnome-control-center
  Version:        50.4
 -Release:        %autorelease
-+Release:        1.luma.92%{?dist}
++Release:        1.luma.94%{?dist}
  Summary:        Utilities to configure the GNOME desktop
  
  License:        GPL-2.0-or-later AND CC0-1.0
@@ -141,6 +141,8 @@
 +Patch1122:      0123-lumaui-panel-deeper-stays.patch
 +Patch1123:      0124-lumaui-bluetooth-click-during-report.patch
 +Patch1124:      0125-lumaui-appearance-measure-without-width.patch
++Patch1125:      0126-about-arm-processor-name.patch
++Patch1126:      0127-luma-background-activity-first-party-always-allowed.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.150
@@ -154,7 +156,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +223,14 @@
+@@ -85,6 +225,14 @@
  %endif
  
  # Versioned library deps
@@ -169,7 +171,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -170,16 +316,10 @@
+@@ -170,16 +318,10 @@
  
  %build
  %meson \
@@ -188,7 +190,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +340,58 @@
+@@ -200,6 +342,58 @@
  
  %find_lang %{name} --all-name --with-gnome
  
@@ -209,7 +211,7 @@
 +glib-compile-schemas --strict "$task_runtime/schema"
 +export GSETTINGS_SCHEMA_DIR="$task_runtime/schema"
 +# LumaUI Settings model and adapter tests; display-bound tests run below.
-+%meson_test luma-settings-fixture luma-settings-applications luma-settings-audio luma-settings-permissions luma-settings-power-reads luma-settings-preferences luma-settings-properties luma-settings-scroll-speed luma-settings-search-locations luma-settings-live-conn luma-settings-live-modem luma-settings-live-gsettings luma-settings-live-desk luma-settings-live-you luma-settings-live-keyboard luma-settings-display-preview luma-settings-display-save-view-1180 luma-settings-display-save-view-320
++%meson_test luma-settings-fixture luma-settings-applications luma-settings-audio luma-settings-permissions luma-settings-power-reads luma-settings-preferences luma-settings-properties luma-settings-scroll-speed luma-settings-search-locations luma-settings-live-conn luma-settings-live-modem luma-settings-live-gsettings luma-settings-live-desk luma-settings-live-you luma-settings-live-keyboard luma-settings-display-preview luma-settings-display-save-view-1180 luma-settings-display-save-view-320 luma-settings-processor
 +# Test the actual native network editor frame and Cancel with accessibility enabled.
 +xvfb-run -a --server-args="-screen 0 1600x1200x24" dbus-run-session -- env GSK_RENDERER=cairo GIO_USE_VFS=local GDK_DEBUG=no-portals meson test -C %{_vpath_builddir} --no-rebuild --print-errorlogs luma-settings-network-editor
 +# Native page actions must reach the owned BlueZ/Rfkill service on a private bus.

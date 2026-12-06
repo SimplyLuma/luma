@@ -582,3 +582,22 @@ asks, so every fresh render of Appearance at phone width logged GTK
 min-over-natural layout warnings. They now answer the height at the minimum
 width as the minimum. Test: `/settings/view/live-handheld-wallpaper` (a pick
 redraws Appearance at phone width with warnings fatal).
+
+`0126-about-arm-processor-name.patch`: Arm cores without a model name in
+`/proc/cpuinfo` (Qualcomm Oryon, most Arm boards) left About's processor blank.
+`get_cpu_info` now falls back to the SoC's name with the CPU count
+(`panels/system/about/cc-luma-processor.c`): a Qualcomm socinfo id table
+(`/sys/devices/soc0/soc_id`) for products sharing one die, then the device
+tree root's compatible list, socinfo's part name, the compatible's vendor and
+part, and last the Arm core (MIDR implementer 0x41). x86 keeps upstream's
+model name. The Cortex fallback 0094 added to `cc-luma-live-system.c` moves
+here, so the desktop About page, System Details and the LumaUI page read one
+name. Test: `luma-settings-processor` (fixtures: Zenbook A16, X Elite and X
+Plus, Raspberry Pi 5, Pixel 9, Pixel 5a, Fairphone 6, Titan 2 Elite, RK3588,
+ACPI Arm, x86).
+
+`0127-luma-background-activity-first-party-always-allowed.patch`: on
+Background Activity, an agent luma-background marks `system` (Luma's own
+app: always allowed, `SetAllowed` cannot turn it off) shows a dim "Always
+Allowed" label in place of its switch, and its subtitle drops "Always On".
+Agents without the key keep the switch.

@@ -1,11 +1,11 @@
 --- a/mutter.spec
 +++ b/mutter.spec
-@@ -29,13 +29,65 @@
+@@ -29,13 +29,66 @@
  
  Name:          mutter
  Version:       50.4
 -Release:       %autorelease
-+Release:       1.luma.36%{?dist}
++Release:       1.luma.37%{?dist}
  Summary:       Window and compositing manager based on Clutter
  
  # Automatically converted from old format: GPLv2+ - review is highly recommended.
@@ -64,10 +64,11 @@
 +Patch1048:     0049-window-Expose-the-client-s-own-fullscreen-request.patch
 +Patch1049:     0050-window-Give-a-window-without-a-monitor-an-empty-work-area.patch
 +Patch1056:     0057-screen-cast-Keep-windows-hidden-from-capture-out-of-virtual-streams.patch
++Patch1057:     0058-wayland-Name-a-client-in-a-user-service-by-its-unit.patch
  
  
  BuildRequires: cvt
-@@ -169,6 +221,14 @@
+@@ -169,6 +222,14 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -82,7 +83,7 @@
  
  %build
  %meson -Degl_device=true
-@@ -179,6 +239,29 @@
+@@ -179,6 +240,29 @@
  
  %find_lang %{name}
  
@@ -112,7 +113,7 @@
  %files -f %{name}.lang
  %license COPYING
  %doc NEWS
-@@ -200,6 +283,7 @@
+@@ -200,6 +284,7 @@
  %{_datadir}/GConf/gsettings/mutter-schemas.convert
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.gschema.xml
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.wayland.gschema.xml

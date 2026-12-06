@@ -195,15 +195,16 @@ if depot_in_tools ostree --repo="$out/repo" refs | grep -Fxq "$debug_ref"; then
 fi
 
 # The app runs on the published runtime, so every luma_appkit name it imports
-# must be in that runtime; Python finds out only when the line runs.
+# must be in that runtime, and every module of its own packages it imports must
+# be installed; Python finds out only when the line runs.
 app_runtime=$(depot_in_tools sed -n 's/^runtime=//p' "$out/metadata" | head -n1)
 case "$app_runtime" in
   org.projectluma.Platform/*)
-    depot_log "checking luma_appkit imports against $app_runtime"
+    depot_log "checking luma_appkit and own-package imports against $app_runtime"
     runtime_location=$(depot_in_tools flatpak --user info --show-location "runtime/$app_runtime")
     depot_in_tools python3 -B scripts/depot/verify-app-runtime-imports.py \
-      --app "$work/build/files" --runtime "$runtime_location/files" >"$out/runtime-imports.json" ||
-      depot_die "$app_id imports luma_appkit names the published $app_runtime lacks; see $out/runtime-imports.json"
+      --app "$work/build/files" --runtime "$runtime_location/files" --app-id "$app_id" >"$out/runtime-imports.json" ||
+      depot_die "$app_id imports modules or luma_appkit names that it or the published $app_runtime lacks; see $out/runtime-imports.json"
     ;;
 esac
 

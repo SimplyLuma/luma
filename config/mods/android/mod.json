@@ -1,0 +1,62 @@
+{
+  "schema": "org.projectluma.builtin-mod/v1",
+  "id": "org.projectluma.mod.android",
+  "name": "android",
+  "kind": "compatibility",
+  "title": "Android on Luma",
+  "summary": "Run Android apps next to your Luma apps.",
+  "capability": "android_apps",
+  "default_enabled": true,
+  "packages": [
+    "luma-android-runtime",
+    "waydroid",
+    "waydroid-selinux",
+    "lxc",
+    "lxc-libs",
+    "lxc-templates",
+    "lxcfs",
+    "libgbinder",
+    "libglibutil",
+    "python3-gbinder"
+  ],
+  "etc_files": {
+    "/etc/luma/android.conf": "Documents the runtime settings; every value equals luma-android's built-in default, so a missing file changes nothing. A person's own /etc/luma/android.conf still overrides.",
+    "/etc/lxc/default.conf": "Read only by lxc-create; Waydroid starts its container with its own config under /var/lib/waydroid/lxc.",
+    "/etc/sysconfig/lxc": "Environment for lxc.service and lxc-net.service, which Luma leaves disabled.",
+    "/etc/sysconfig/lxc-net": "Sourced optionally by lxc-net, which Luma leaves disabled.",
+    "/etc/xdg/menus/applications-merged/waydroid.menu": "Groups Waydroid's own launcher category in menu-based desktops; Luma's app grid does not read XDG menu merges."
+  },
+  "user_data": [
+    ".local/share/waydroid",
+    ".local/share/luma-android",
+    ".local/state/luma-android"
+  ],
+  "user_launchers": [
+    "waydroid.*.desktop"
+  ],
+  "state_directories": [
+    "/var/lib/waydroid"
+  ],
+  "runtime_files": {
+    "/var/lib/misc/dnsmasq.waydroid0.leases": "DHCP leases of the Android container network; waydroid-net.sh starts dnsmasq with this fixed path."
+  },
+  "data": [
+    {
+      "name": "images",
+      "package": "luma-android-images",
+      "package_root": "/usr/share/waydroid-extra/images",
+      "ref": "luma/mods/{major}/{arch}/android-images/{channel}",
+      "checkout": "/var/lib/luma/mods/android/images",
+      "link": "/usr/share/waydroid-extra/images",
+      "selinux_label": "system_u:object_r:usr_t:s0",
+      "migrate_from_os_path": "/usr/share/waydroid-extra/images"
+    }
+  ],
+  "base_carried": {
+    "selinux_modules": [
+      "waydroid",
+      "luma_android_runtime"
+    ],
+    "reason": "SELinux policy is one binary compiled from the module store and loaded by PID 1 before systemd-sysext merges; a layer cannot add a module to it. Both modules only label and allow Android paths and are inert without the Mod's files."
+  }
+}

@@ -20,5 +20,22 @@
       <arg name="candidate_id" type="s" direction="in"/>
       <arg name="allow_user_interaction" type="b" direction="in"/>
     </method>
+    <method name="ListBuiltin">
+      <arg name="mods_json" type="s" direction="out"/>
+    </method>
+    <method name="GetBuiltinTransaction">
+      <arg name="transaction_json" type="s" direction="out"/>
+    </method>
+    <method name="RemoveBuiltin">
+      <arg name="name" type="s" direction="in"/>
+      <arg name="delete_data" type="b" direction="in"/>
+      <arg name="allow_user_interaction" type="b" direction="in"/>
+      <arg name="transaction_id" type="s" direction="out"/>
+    </method>
+    <method name="ReinstallBuiltin">
+      <arg name="name" type="s" direction="in"/>
+      <arg name="allow_user_interaction" type="b" direction="in"/>
+      <arg name="transaction_id" type="s" direction="out"/>
+    </method>
   </interface>
 </node>
