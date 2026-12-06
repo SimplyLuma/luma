@@ -426,5 +426,30 @@ class BrokerTests(unittest.TestCase):
             )
 
 
+
+class SessionLockSourcesTests(unittest.TestCase):
+    """Fail closed: open only when a source answers and none says locked."""
+
+    def monitor(self, screensaver, hint):
+        from luma_semantic_broker import lock
+        monitor = lock.SessionLockMonitor.__new__(lock.SessionLockMonitor)
+        monitor._screensaver = lambda: screensaver
+        monitor._locked_hint = lambda: hint
+        return monitor
+
+    def test_combinations(self) -> None:
+        cases = {
+            (False, None): False,   # GNOME Shell without logind: as before
+            (True, None): True,
+            (None, None): True,     # nothing answers: locked, as before
+            (None, False): False,   # KDE Plasma: logind alone
+            (None, True): True,
+            (False, True): True,
+            (True, False): True,
+            (False, False): False,
+        }
+        for (screensaver, hint), locked in cases.items():
+            self.assertEqual(self.monitor(screensaver, hint).locked(), locked, (screensaver, hint))
+
 if __name__ == "__main__":
     unittest.main()

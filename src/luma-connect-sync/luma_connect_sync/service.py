@@ -25,6 +25,7 @@ from gi.repository import Gio, GLib  # noqa: E402
 from . import appdata, callers, camera_media, crypto, handoff  # noqa: E402
 from .account import SyncStateError  # noqa: E402
 from .hub import HubError, Offline  # noqa: E402
+from .logind_lock import LockedHintWatch  # noqa: E402
 from .quiet import Watcher  # noqa: E402
 from .sync import Sync, make_apps  # noqa: E402
 from .apps_api.dbus import AppsPortal  # noqa: E402
@@ -984,7 +985,7 @@ class Service(OverviewMethods):
         """Lock, windows, the shell's snapshots, sleep and the network (handoff.py)."""
         flags = Gio.DBusSignalFlags.NONE
         connection.signal_subscribe("org.gnome.ScreenSaver", "org.gnome.ScreenSaver", "ActiveChanged", "/org/gnome/ScreenSaver",
-                                    None, flags, lambda *a: self._lock_changed(bool(a[5].unpack()[0])))
+                                    None, flags, lambda *a: self._screensaver_changed(bool(a[5].unpack()[0])))
         connection.signal_subscribe("org.gnome.Shell", "org.gnome.Shell.Introspect", None, "/org/gnome/Shell/Introspect",
                                     None, flags, self._introspect_signal)
         connection.signal_subscribe("org.projectluma.Session", "org.projectluma.Session1", "SnapshotTaken", "/org/projectluma/Session",
@@ -993,6 +994,11 @@ class Service(OverviewMethods):
                         GLib.VariantType("(b)"), Gio.DBusCallFlags.NO_AUTO_START, 5000, None, self._lock_state_read)
         try:
             system = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+            # logind's LockedHint: the lock state of every desktop's lock screen (KDE has no org.gnome.ScreenSaver).
+            self._locked_hint = LockedHintWatch(self._locked_hint_changed, system)
+            hint = self._locked_hint.locked()
+            if hint:
+                self._locked_hint_changed(True)
             system.signal_subscribe("org.freedesktop.login1", "org.freedesktop.login1.Manager", "PrepareForSleep",
                                     "/org/freedesktop/login1", None, flags, lambda *a: self._prepare_for_sleep(bool(a[5].unpack()[0])))
             self._system = system
@@ -1007,9 +1013,28 @@ class Service(OverviewMethods):
 
     def _lock_state_read(self, connection, result) -> None:
         try:
-            self.handoff.set_locked(bool(connection.call_finish(result).unpack()[0]))
+            self._screensaver_locked = bool(connection.call_finish(result).unpack()[0])
         except GLib.Error:
-            pass            # no screen saver yet: unlocked until it says otherwise
+            return          # no screen saver yet: unlocked until it (or logind) says otherwise
+        self.handoff.set_locked(self._screensaver_locked or self._logind_locked)
+
+    # Locked while either says so: org.gnome.ScreenSaver (GNOME Shell) or logind's LockedHint (any desktop).
+    _screensaver_locked = False
+    _logind_locked = False
+
+    def _screensaver_changed(self, locked: bool) -> None:
+        self._screensaver_locked = locked
+        self._lock_changed(locked or self._logind_locked)
+
+    def _locked_hint_changed(self, locked: bool) -> None:
+        self._logind_locked = locked
+        self._lock_combined()
+
+    def _lock_combined(self) -> None:
+        locked = self._screensaver_locked or self._logind_locked
+        if locked == self.handoff.locked:
+            return
+        self._lock_changed(locked)
 
     def _continue_ready(self) -> bool:
         sync = self.sync
