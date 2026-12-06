@@ -125,6 +125,26 @@ class Grants(unittest.TestCase):
             model.set_background(APP, True)
             self.assertEqual(model.store.lookup("background", "background"), {APP: ["yes"]})
 
+    def test_location_rows_are_the_portals_shape(self):
+        from luma_installer.app_permissions import repair_location_rows
+        with Home() as home:
+            model = self.model(home)
+            model.set_device(APP, "location", True)
+            self.assertEqual(model.store.lookup("location", "location"), {APP: ["EXACT", "0"]})
+            self.assertTrue(model.device_states(APP)[0]["granted"])
+            model.store.set("location", "location", APP, ["EXACT", "1796000000"])  # the portal's last use
+            self.assertTrue(next(row for row in model.device_states(APP) if row["kind"] == "location")["granted"])
+            model.set_device(APP, "location", False)
+            self.assertEqual(model.store.lookup("location", "location"), {APP: ["NONE", "0"]})
+            self.assertFalse(next(row for row in model.device_states(APP) if row["kind"] == "location")["granted"])
+            # Rows Luma wrote before in one word are rewritten once.
+            model.store.set("location", "location", "org.example.Old", ["yes"])
+            model.store.set("location", "location", "org.example.No", ["no"])
+            self.assertEqual(sorted(repair_location_rows(model.store)), ["org.example.No", "org.example.Old"])
+            rows = model.store.lookup("location", "location")
+            self.assertEqual((rows["org.example.Old"], rows["org.example.No"]), (["EXACT", "0"], ["NONE", "0"]))
+            self.assertEqual(repair_location_rows(model.store), [])
+
     def test_stray_documents(self):
         with Home() as data:
             (data / ".config").mkdir()

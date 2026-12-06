@@ -19,14 +19,28 @@ from pathlib import Path
 from .native_app_roles import APPS
 
 #: (table, id, value) rows of the portal permission store that a question
-#: would otherwise fill in: the Background portal, and the camera and
+#: would otherwise fill in: the Background portal, the camera and
 #: microphone access checks (xdg-desktop-portal's camera portal, and
-#: application-sound.lua for recordings).
+#: application-sound.lua for recordings), and the location portal, whose row
+#: is [accuracy, last used] (``app_permissions.portal_value``).
 GRANTS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("background", "background", ("yes",)),
     ("devices", "camera", ("yes",)),
     ("devices", "microphone", ("yes",)),
+    ("location", "location", ("EXACT", "0")),
 )
+
+#: Luma's own host services that draw with the layer shell, by the name the
+#: compositor gives a client in a unit of the user's service manager (Mutter
+#: 0058: NAME.service -> NAME), and the capabilities the Shell would otherwise
+#: offer them (gnome-shell 0393, luma / display-over-apps). Only a unit
+#: installed by the system counts.
+HOST_SERVICES: dict[str, tuple[str, ...]] = {
+    # The incoming call surface: over full-screen apps, keyboard for answer/decline.
+    "prairie-phone-daemon": ("overlay", "keyboard"),
+}
+LAYER_TABLE, LAYER_ID = "luma", "display-over-apps"
+SYSTEM_USER_UNITS = (Path("/usr/lib/systemd/user"), Path("/etc/systemd/user"))
 
 
 def is_first_party(app_id: str, *, flatpak: bool = True, data_home: Path | None = None,
@@ -52,6 +66,40 @@ def installed(*, data_home: Path | None = None, installation: Path | None = None
                   and is_first_party(app, data_home=data_home, installation=installation))
 
 
+def _granted(table: str, entry: str, current: list[str], value: tuple[str, ...]) -> bool:
+    if (table, entry) == ("location", "location"):
+        # The portal rewrites the second field with the time of each use.
+        from .app_permissions import portal_allowed
+        return portal_allowed("location", current) and current[0] == value[0]
+    return list(current) == list(value)
+
+
+def host_services(units: tuple[Path, ...] | None = None) -> list[str]:
+    """First-party host services whose user unit the system installed."""
+    units = SYSTEM_USER_UNITS if units is None else units
+    return sorted(name for name in HOST_SERVICES
+                  if any((folder / f"{name}.service").is_file() for folder in units))
+
+
+def grant_layers(services, store) -> list[tuple[str, str, str]]:
+    """Grant each service its layer-shell capabilities in the Shell's row, keeping the
+    row's other tokens (used-/asked- times) and dropping a refusal. Idempotent."""
+    changed = []
+    rows = store.lookup(LAYER_TABLE, LAYER_ID)
+    for name in services:
+        wanted = HOST_SERVICES.get(name)
+        if not wanted:
+            continue
+        current = list(rows.get(name, ()))
+        row = [token for token in current if token.lstrip("-") not in wanted]
+        row += [capability for capability in wanted]
+        if sorted(row) == sorted(current):
+            continue
+        store.set(LAYER_TABLE, LAYER_ID, name, row)
+        changed.append((LAYER_TABLE, LAYER_ID, name))
+    return changed
+
+
 def grant(apps, store) -> list[tuple[str, str, str]]:
     """Write every grant for ``apps`` into ``store`` (``app_permissions.PortalStore``).
 
@@ -65,7 +113,7 @@ def grant(apps, store) -> list[tuple[str, str, str]]:
     for table, entry, value in GRANTS:
         current = store.lookup(table, entry)
         for app in apps:
-            if list(current.get(app, ())) == list(value):
+            if _granted(table, entry, list(current.get(app, ())), value):
                 continue
             store.set(table, entry, app, list(value))
             changed.append((table, entry, app))
@@ -73,15 +121,16 @@ def grant(apps, store) -> list[tuple[str, str, str]]:
 
 
 def grant_installed(store=None) -> list[tuple[str, str, str]]:
-    """At sign-in and after every install: grant every installed first-party Flatpak. Never raises."""
+    """At sign-in and after every install: grant every installed first-party Flatpak and
+    host service, and repair location rows of the old one-word shape. Never raises."""
     try:
-        apps = installed()
-        if not apps:
-            return []
+        apps, services = installed(), host_services()
         if store is None:
             from .app_permissions import PortalStore
             store = PortalStore()
-        return grant(apps, store)
+        from .app_permissions import repair_location_rows
+        changed = [("location", "location", app) for app in repair_location_rows(store)]
+        return changed + grant(apps, store) + grant_layers(services, store)
     except Exception as error:  # noqa: BLE001 - a missing session bus must not fail the guard
         print(f"luma-first-party: could not grant first-party apps: {error}", file=sys.stderr)
         return []

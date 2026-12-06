@@ -98,18 +98,34 @@ class RemoteVersions(unittest.TestCase):
         broken = SimpleNamespace(get_remote_by_name=lambda _n, _c: (_ for _ in ()).throw(ValueError("no remote")))
         self.assertEqual(native.remote_version(broken, Ref("com.rhyme.viola", "beta", "")), "")
 
-    def check(self, refs):
+    def check(self, refs, changes=(), first_party=()):
         remote = SimpleNamespace(get_metadata=lambda: SimpleNamespace(get_size=lambda: 1), get_commit=lambda: "b" * 64,
                                  get_download_size=lambda: 10)
         installation = SimpleNamespace(get_remote_by_name=self.installation.get_remote_by_name,
-                                       fetch_remote_ref_sync=lambda *a: remote)
+                                       fetch_remote_ref_sync=lambda *a: remote,
+                                       get_path=lambda: SimpleNamespace(get_path=lambda: "/var/lib/flatpak"))
         with (patch("luma_installer.depot_flatpak.pending_updates", return_value=[(installation, r) for r in refs]),
               patch("luma_installer.depot_flatpak.metadata_text", return_value=""),
               patch.object(native.depot_permissions, "from_metadata", return_value=None),
               patch.object(native.depot_permissions, "diff", return_value=()),
-              patch.object(native, "change_rows", return_value=()),
+              patch.object(native, "change_rows", return_value=tuple(changes)),
+              patch("luma_installer.flatpak_guard.luma_origin",
+                    side_effect=lambda app, data_home=None, base=None: app in first_party),
               patch.object(native, "_installations", return_value=())):
             return native.NativeInstallation()._check_updates()
+
+    def test_a_first_party_update_is_never_held_for_review(self):
+        widened = (Permission("devices.all", "Camera and microphone", "", notable=True, change="added"),)
+        refs = [Ref("org.projectluma.Notes", "beta", "0.1.4"), Ref("com.discordapp.Discord", "stable", "1.0.171",
+                                                                    origin="flathub")]
+        found = self.check(refs, changes=widened, first_party={"org.projectluma.Notes"})
+        self.assertEqual(found["org.projectluma.Notes"]["changes"], ())
+        self.assertNotIn("Asks for more", found["org.projectluma.Notes"]["summary"])
+        # A third-party app, and a Luma name not installed from the luma remote, still wait for review.
+        self.assertEqual(found["com.discordapp.Discord"]["changes"], widened)
+        self.assertIn("Asks for more", found["com.discordapp.Discord"]["summary"])
+        found = self.check(refs[:1], changes=widened)
+        self.assertEqual(found["org.projectluma.Notes"]["changes"], widened)
 
     def test_the_remote_names_the_update_never_the_catalogue(self):
         found = self.check([Ref("com.rhyme.viola", "beta", "0.2.10.39"), Ref("org.projectluma.Notes", "beta", "0.1.4"),

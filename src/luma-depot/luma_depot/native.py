@@ -157,6 +157,15 @@ def change_rows(changes):
     return tuple(rows)
 
 
+def _first_party(app_id, installation):
+    """Luma's own app, installed system-wide from the pinned luma remote (luma_installer.first_party)."""
+    try:
+        from luma_installer.first_party import is_first_party
+        return is_first_party(app_id, installation=Path(installation.get_path().get_path()))
+    except (ImportError, AttributeError, GLib.Error, OSError):
+        return False
+
+
 def _installations():
     from luma_installer.depot_flatpak import _installations as installations
     return installations()
@@ -692,6 +701,9 @@ class NativeInstallation:
                 # Unknown permissions are not permission-free. Never enqueue
                 # an update whose sandbox could not be compared.
                 continue
+            if changes and _first_party(name, installation):
+                # Luma's own apps are never asked: what a new build needs, the system grants.
+                changes = ()
             # The version the remote publishes for this exact ref (its AppStream, as `flatpak
             # remote-ls` reads it), never the catalogue's release, which lags the remote.
             installed_version = ref.get_appdata_version() or ''
