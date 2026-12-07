@@ -20,6 +20,7 @@ FIXTURE_PATHS = frozenset({
     "tests/os/gate/browser-opens.js",
     "tests/os/gate/browser-opens.sh",
     "tests/os/gate/browser-fixture-keyring.py",
+    "tests/os/gate/fedora-cannot-replace-luma.sh",
     "tests/unit/test_browser_fixture_keyring.py",
     "tests/smoke/desktop.sh",
     "tests/unit/test_gate_checks_revision.py",

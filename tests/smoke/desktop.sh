@@ -313,9 +313,11 @@ libadwaita_selected_sidebar_hover_is_invariant() {
 check 'selected sidebar rows keep the Prairie selection tint on hover' \
   libadwaita_selected_sidebar_hover_is_invariant
 
+# LumaUI window chrome (libadwaita 0045, gtk-chrome spec v70): 46px title row
+# on the window material, 14px window-control glyphs.
 libadwaita_generic_headerbar_contract_is_installed() {
   LC_ALL=C grep -aFq \
-    'headerbar { min-height: 42px' \
+    'headerbar { min-height: 46px; margin: 0; background: var(--luma-chrome-window);' \
     /usr/lib64/libadwaita-1.so.0 &&
   ! LC_ALL=C grep -aFq \
     'windowtitle .title, .luma-title-label' \
@@ -324,7 +326,7 @@ libadwaita_generic_headerbar_contract_is_installed() {
     'windowtitle .title { min-height: 16px; }' \
     /usr/lib64/libadwaita-1.so.0 &&
   LC_ALL=C grep -aFq \
-    'headerbar button.image-button > image, headerbar menubutton > button > image { -gtk-icon-size: 14px; color: var(--headerbar-fg-color); }' \
+    'headerbar windowcontrols > button.image-button:not(.raised):not(.suggested-action):not(.destructive-action):not(.opaque) > image { -gtk-icon-size: 14px; padding: 0;' \
     /usr/lib64/libadwaita-1.so.0
 }
 
@@ -489,10 +491,11 @@ check 'Filer keeps the upstream icon lookup identity' \
     /usr/share/applications/org.gnome.Nautilus.desktop
 check 'Figtree is the preferred generic sans family' \
   bash -c 'test "$(fc-match --format="%{family[0]}" sans-serif)" = Figtree'
+# LumaUI window frame (gtk4 0002, v70 --sh-win stack).
 check 'GTK embeds the Luma native light-mode window elevation' \
-  grep -aFq '0 54px 110px -28px rgba(25, 27, 31, 0.56)' /usr/lib64/libgtk-4.so.1
+  grep -aFq '0 50px 110px -10px rgba(20, 22, 26, 0.42)' /usr/lib64/libgtk-4.so.1
 check 'GTK embeds the Luma native dark-mode window elevation' \
-  grep -aFq '0 64px 120px -30px rgba(9, 11, 14, 0.82)' /usr/lib64/libgtk-4.so.1
+  grep -aFq '0 40px 90px -18px rgba(0, 0, 0, 0.75)' /usr/lib64/libgtk-4.so.1
 
 check 'shared Luma core applications package is installed' \
   rpm -q "$PRAIRIE_CORE_APPS_NEVRA"
