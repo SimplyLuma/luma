@@ -245,7 +245,8 @@ class InkTest(InkWindow):
         self.assertTrue(self.ink.drawing)
         self.assertTrue(self.ink.over.get_can_target())
         self.assertTrue(self.w.markup.get_visible())
-        self.assertEqual(self.names(), ['nt-tool-draw', 'nt-tool-undo', 'nt-tool-redo', 'nt-tool-insert'])
+        self.assertEqual(self.names(), ['nt-tool-draw', 'nt-tool-undo', 'nt-tool-redo', 'nt-tool-record',
+                                        'nt-tool-insert'])
         self.w._toggle_draw()
         pump()
         self.assertFalse(self.w.markup.get_visible())
@@ -895,6 +896,26 @@ class MediaTest(InkWindow):
         widget = [c for c in _descendants(self.page.view) if c.get_name() == 'nt-recording-' + run['src'][:12]]
         self.assertEqual(len(widget), 1)
         path.unlink()
+
+    def test_the_mic_in_draw_mode_records_and_comes_back_to_drawing(self):
+        def bar(name):
+            found = [c for c in _descendants(self.w.format_toolbar.bar_row) if c.get_name() == name]
+            return found[0] if found else None
+        self.w._toggle_draw()
+        pump(.3)
+        mic = bar('nt-tool-record')
+        self.assertIsNotNone(mic)
+        with mock.patch.dict(os.environ, {'NOTES_RECORD_SOURCE': 'audiotestsrc'}):
+            mic.bar_item.on_activate()
+            pump(.5)
+            self.assertIsNotNone(self.w._recorder)
+            self.assertIsNone(bar('nt-tool-record'))      # the bar is the recorder now
+            self.w._cancel_recording()
+            pump(.3)
+        self.assertTrue(self.ink.drawing)
+        self.assertIsNotNone(bar('nt-tool-record'))       # back to the draw bar
+        self.w._toggle_draw()
+        pump(.2)
 
     def test_cancelled_recording_leaves_nothing(self):
         from prairie_apps import notes_recording

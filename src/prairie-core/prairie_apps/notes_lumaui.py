@@ -657,7 +657,8 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                  BarAction('redo', tooltip='Redo', on_activate=lambda: self._ink_undo(True))]
         if ink.over.selection:
             items.append(BarAction('trash-2', tooltip='Delete selection', on_activate=ink.over.delete_selection))
-        return items + [insert]
+        # The mic records in place (design: the bar's mic in draw mode), like Insert > Recording.
+        return items + [BarAction('mic', tooltip='Record', on_activate=self._start_recording), insert]
 
     def _slash_key(self, _controller, keyval, _code, state):
         if keyval != Gdk.KEY_slash or state & (Gdk.ModifierType.CONTROL_MASK |
@@ -968,7 +969,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         card.set_name('nt-file-' + metadata['src'][:12])
         return card
 
-    # Recording: Insert > Recording records from the microphone (the Voice Memos route) into this note.
+    # Recording: Insert > Recording (the mic in draw mode and on the phone bar) records from the microphone (the Voice Memos route) into this note.
     def _start_recording(self):
         if self.current is None or not self.editor.get_editable() or getattr(self, '_recorder', None):
             return
