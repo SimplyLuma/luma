@@ -16,7 +16,10 @@ erases from both.
 
 Lasso (tool "lasso") picks up whole strokes; dragging inside the selection moves it, the corner handle
 resizes it. A move is an affine per item (InkLayer.moved), given in each stroke's own frame, so placement
-composes it. Holding the pen still at the end of a stroke snaps it to a clean shape; the "shapes" tool snaps
+composes it. `pickables` (set_pickables) lets the lasso pick up the app's own things on the sheet too
+(Notes: pictures and recordings): `pick_boxes()` -> {key: (x0, y0, x1, y1)} in canvas coordinates,
+`pick_carried(keys)` -> stroke ids that already move with them, `pick_move(keys, m, final)` with the affine
+since pick-up (final on release), `pick_delete(keys)`. Holding the pen still at the end of a stroke snaps it to a clean shape; the "shapes" tool snaps
 every stroke (a straight line when nothing fits). `eraser` = 'partial' rubs out only what it passes over.
 
 Placement: an app whose ink follows something else (Notes: words that reflow) stores strokes in their own
@@ -33,7 +36,7 @@ gi.require_version('Gdk', '4.0')
 gi.require_version('Graphene', '1.0')
 from gi.repository import Gdk, GLib, GObject, Graphene, Gsk, Gtk
 
-from .ink import (TOOL_OPACITY, InkHistory, InkLayer, StrokeBuilder, affine, encircled, erase_partial, hits,
+from .ink import (TOOL_OPACITY, InkHistory, InkLayer, StrokeBuilder, affine, encircled, erase_partial, inside, hits,
                   snap)
 
 ERASER_RADIUS = 8.0
@@ -75,13 +78,14 @@ class InkCanvas(Gtk.Widget):
         self._hold = None      # (x, y, ms) where the live stroke last stood still
         self._lasso = None     # lasso samples while drawing one
         self._grab = None      # ('move' | 'resize', start x, start y, box) while dragging a selection
-        self._sel = {'ids': [], 'preview': None}  # shared with a paired canvas
+        self._sel = {'ids': [], 'preview': None, 'picked': []}  # shared with a paired canvas
+        self.pickables = None  # the app's things the lasso picks up too (see the module notes)
         self.set_focusable(False)
         self._attach_input()
 
     # ── the app's controls ──
     def set_tool(self, tool: str) -> None:
-        if tool != self.tool and self._sel['ids']:
+        if tool != self.tool and (self._sel['ids'] or self._sel['picked']):
             self.clear_selection()
         self.tool = tool
 
@@ -94,8 +98,31 @@ class InkCanvas(Gtk.Widget):
     def selection(self) -> list:
         return [i for i in self._sel['ids'] if i in self.layer.items and i not in self.layer.erased]
 
-    def select(self, ids) -> None:
+    @property
+    def picked(self) -> list:
+        """The app's things (pickables keys) in the selection."""
+        boxes = self._pick_boxes()
+        return [key for key in self._sel['picked'] if key in boxes]
+
+    @property
+    def has_selection(self) -> bool:
+        return bool(self.selection or self.picked)
+
+    def set_pickables(self, pickables) -> None:
+        self.pickables = pickables
+
+    def _pickables(self):
+        if self.pickables is not None:
+            return self.pickables
+        return self._partner.pickables if self._partner is not None else None
+
+    def _pick_boxes(self) -> dict:
+        pickables = self._pickables()
+        return pickables.pick_boxes() if pickables is not None else {}
+
+    def select(self, ids, picked=()) -> None:
         self._sel['ids'] = list(ids)
+        self._sel['picked'] = list(picked)
         self._sel['preview'] = None
         self.refresh()
         self.emit('selection-changed')
@@ -104,11 +131,14 @@ class InkCanvas(Gtk.Widget):
         self.select([])
 
     def delete_selection(self) -> bool:
-        ids = self.selection
-        if not ids:
+        ids, picked = self.selection, self.picked
+        if not ids and not picked:
             return False
-        self.history.erase(ids)
-        self._sel['ids'] = []
+        if ids:
+            self.history.erase(ids)
+        self._sel['ids'], self._sel['picked'] = [], []
+        if picked:
+            self._pickables().pick_delete(picked)
         self._changed()
         self.emit('selection-changed')
         return True
@@ -124,6 +154,9 @@ class InkCanvas(Gtk.Widget):
             x, y, k = where
             bx0, by0, bx1, by1 = stroke.bounds()
             boxes.append((x + bx0 * k, y + by0 * k, x + bx1 * k, y + by1 * k))
+        if self._sel['picked']:
+            found = self._pick_boxes()
+            boxes += [found[key] for key in self._sel['picked'] if key in found]
         if not boxes:
             return None
         return (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
@@ -320,7 +353,8 @@ class InkCanvas(Gtk.Widget):
     def _selection_chrome(self, snapshot) -> None:
         if self._lasso:
             self._dashed(snapshot, self._lasso, False)
-        box = self.selection_box()
+        # While dragging, the box as picked up (the app's things already move live).
+        box = self._grab[3] if self._grab is not None else self.selection_box()
         if box is None:
             return
         preview = self._sel['preview']
@@ -540,6 +574,9 @@ class InkCanvas(Gtk.Widget):
                 dw, dh = x1 - x0, y1 - y0
                 k = ((x - x0) * dw + (y - y0) * dh) / max(1.0, dw * dw + dh * dh)
                 self._sel['preview'] = affine(max(0.1, k), about=(x0, y0))
+            picked = self.picked
+            if picked:
+                self._pickables().pick_move(picked, self._sel['preview'], False)
         self._redraw()
 
     def _lasso_end(self) -> None:
@@ -554,10 +591,21 @@ class InkCanvas(Gtk.Widget):
                 local = [((px - x) / k, (py - y) / k) for px, py in polygon]
                 if encircled(stroke, local):
                     chosen.append(stroke.id)
-            self.select(chosen)
+            picked, pickables = [], self._pickables()
+            if pickables is not None and len(polygon) >= 3:
+                for key, (x0, y0, x1, y1) in pickables.pick_boxes().items():
+                    if inside(polygon, (x0 + x1) / 2, (y0 + y1) / 2):
+                        picked.append(key)
+                if picked:   # ink that moves with them is not moved twice
+                    carried = set(pickables.pick_carried(picked))
+                    chosen = [i for i in chosen if i not in carried]
+            self.select(chosen, picked)
             return
         m, self._sel['preview'], self._grab = self._sel['preview'], None, None
-        if m is not None and m != affine():
+        picked = self.picked
+        if picked:
+            self._pickables().pick_move(picked, m if m is not None else affine(), True)
+        if m is not None and m != affine() and self.selection:
             self.transform_selection(m)
         else:
             self.refresh()

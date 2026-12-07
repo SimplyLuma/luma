@@ -10,6 +10,14 @@ section: Overview
 Changes to these docs that affect what you build, newest first. Platform API
 changes name the platform version they apply to.
 
+## December 7, 2026: the lasso picks up pictures
+
+**Added**
+
+- `InkCanvas.set_pickables(obj)`, `picked`, `has_selection`: the lasso selects
+  the app's own things on the sheet (pictures, recordings) with the ink, and
+  moves, resizes or deletes them through `obj` (`LUMAUI_API_LEVEL` 27).
+
 ## December 7, 2026: placed text blocks
 
 **Added**

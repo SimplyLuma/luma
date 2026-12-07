@@ -236,6 +236,49 @@ class InkCanvasTest(unittest.TestCase):
         self.assertAlmostEqual(moved[0] - box[0], 20, delta=0.1)
         self.assertAlmostEqual(moved[1] - box[1], 20, delta=0.1)
 
+    def test_lasso_picks_up_the_apps_things(self):
+        class Things:
+            def __init__(self):
+                self.boxes = {'photo': (400.0, 100.0, 480.0, 160.0), 'far': (700.0, 700.0, 720.0, 720.0)}
+                self.moves, self.deleted = [], []
+            def pick_boxes(self):
+                return dict(self.boxes)
+            def pick_carried(self, keys):
+                return [carried_id]
+            def pick_move(self, keys, m, final):
+                self.moves.append((list(keys), m, final))
+                if final:
+                    x0, y0, x1, y1 = self.boxes['photo']
+                    self.boxes['photo'] = (x0 + m[4], y0 + m[5], x1 + m[4], y1 + m[5])
+            def pick_delete(self, keys):
+                self.deleted += keys
+                for key in keys:
+                    self.boxes.pop(key, None)
+        c = self.canvas()
+        things = Things()
+        c.set_pickables(things)
+        c.set_style(width=4)
+        pen(c, hline(100, 200, 130, p=1.0))
+        pen(c, hline(420, 460, 150, p=1.0))         # moves with the photo (carried)
+        carried_id = c.layer.strokes()[-1].id
+        c.set_tool('lasso')
+        pen(c, [(80, 80, 1), (500, 80, 1), (500, 180, 1), (80, 180, 1), (80, 82, 1)])
+        self.assertEqual(c.picked, ['photo'])
+        self.assertEqual(len(c.selection), 1)          # the carried stroke is not picked twice
+        self.assertTrue(c.has_selection)
+        self.assertEqual(c.selection_box()[2], 480.0)
+        pen(c, [(300, 120, 1), (330, 140, 1)])         # drag inside: ink and photo move together
+        live = [m for m in things.moves if not m[2]]
+        self.assertTrue(live)
+        keys, m, final = things.moves[-1]
+        self.assertEqual((keys, final), (['photo'], True))
+        self.assertAlmostEqual(m[4], 30, delta=0.5)
+        self.assertAlmostEqual(m[5], 20, delta=0.5)
+        self.assertTrue(c.delete_selection())
+        self.assertEqual(things.deleted, ['photo'])
+        self.assertFalse(c.has_selection)
+        self.assertEqual(len(c.layer.strokes()), 1)
+
     def test_held_stroke_snaps_and_shapes_tool_straightens(self):
         c = self.canvas()
         corners = [(100, 100), (300, 102), (298, 220), (102, 218), (104, 104)]

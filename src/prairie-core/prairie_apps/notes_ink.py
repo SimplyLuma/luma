@@ -533,6 +533,8 @@ class NoteInk:
             canvas.placement = self._place
             canvas.set_can_target(False)
         self.over.anchoring = self._anchor
+        self.over.set_pickables(self)            # the lasso picks up pictures and recordings too
+        self._pick = None                        # [(item, x, y, width)] as picked up, while a lasso drag lasts
         self.over.connect("changed", self._changed)
         self.over.connect("pen-near", lambda _c, near: self._pen(near))
         self.frame = _frame_class()(self)
@@ -755,7 +757,7 @@ class NoteInk:
         if control and keyval in (Gdk.KEY_z, Gdk.KEY_Z) and self.tools_shown():
             done = self.redo() if state & Gdk.ModifierType.SHIFT_MASK else self.undo()
             return done
-        if keyval in (Gdk.KEY_Delete, Gdk.KEY_BackSpace) and self.tools_shown() and self.over.selection:
+        if keyval in (Gdk.KEY_Delete, Gdk.KEY_BackSpace) and self.tools_shown() and self.over.has_selection:
             return self.over.delete_selection()
         if (self.pen_mode and not self.drawing and not control
                 and time.monotonic() - self._last_pen > PEN_AWAY_S):
@@ -1543,11 +1545,12 @@ class NoteInk:
         return None
 
     def _own_block(self, picture):
-        """The placed block that starts with `picture`: (index, x, y). A picture in running text is picked
-        out of it where it is drawn; the text after it stays where it is (its own block)."""
+        """The placed block that starts with `picture` (or a recording's anchor): (index, x, y). One in
+        running text is picked out of it where it is drawn; the text after it stays where it is (its own
+        block)."""
         Gtk = _gtk()[2]
         buffer, view = self.page.buffer, self.view
-        line = self.page.picture_line(picture)
+        line = self._item_line(picture)
         if line is None:
             return None
         for k, (first, x, y, _w) in enumerate(self.blocks()):
@@ -1569,13 +1572,114 @@ class NoteInk:
         # The picture's paragraph and the blank one after it (insert_picture) go; what follows stays put.
         if after <= last and after < buffer.get_line_count():
             self.page.add_place(after, x0, top(after), x1 - x0)
-        ok, bounds = picture.compute_bounds(view)
-        self.page.add_place(line, x0, top(line), max(120.0, bounds.get_width() if ok else x1 - x0))
+        bounds = self._item_bounds(picture)
+        self.page.add_place(line, x0, top(line), max(120.0, bounds[2] if bounds else x1 - x0))
         self.relayout()
         for k, (first, x, y, _w) in enumerate(self.blocks()):
             if first == line:
                 return k, x, y
         return None
+
+    # The lasso picks up pictures and recordings (InkCanvas pickables): they move as their own blocks.
+    def _items(self) -> list:
+        """Pictures and recordings in the note (NotePicture, or a recording's TextChildAnchor)."""
+        return list(self.page.pictures) + [anchor for anchor, meta in getattr(self.page, "files", ())
+                                           if meta.get("kind") == "recording"]
+
+    def _item_line(self, item):
+        if hasattr(item, "anchor"):
+            return self.page.picture_line(item)
+        found = self.page._anchor_iter(item)
+        return found.get_line() if found is not None else None
+
+    def _item_bounds(self, item):
+        """(x, y, w, h) as laid out in the view (add the line's dy for where it shows)."""
+        widgets = [item] if hasattr(item, "anchor") else list(item.get_widgets())
+        for widget in widgets:
+            ok, b = widget.compute_bounds(self.view)
+            if ok and b.get_width() > 0:
+                return b.get_x(), b.get_y(), b.get_width(), b.get_height()
+        return None
+
+    def pick_boxes(self) -> dict:
+        if self.frame.layout == "scroll":
+            return {}                             # Scroll: they are in the text
+        ox, oy = self.frame.offset
+        boxes = {}
+        for item in self._items():
+            line, b = self._item_line(item), self._item_bounds(item)
+            if line is None or b is None:
+                continue
+            x, y, w, h = b
+            y += self._line_dy(line)
+            boxes[item] = (x + ox, y + oy, x + w + ox, y + h + oy)
+        return boxes
+
+    def pick_carried(self, items) -> list:
+        """Ink anchored to the lines of these items' blocks moves with the blocks."""
+        lines = set()
+        for item in items:
+            line = self._item_line(item)
+            block = self._block_of_line(line) if line is not None else None
+            if line is not None:
+                lines.update((line, line + 1) if block is None or block[1] != line else
+                             range(line, self._block_end(block[0])))
+        carried = []
+        for stroke_id, mark in self._marks.items():
+            if mark is not None and not mark.get_deleted() and \
+                    self.page.buffer.get_iter_at_mark(mark).get_line() in lines:
+                carried.append(stroke_id)
+        return carried
+
+    def _block_end(self, index: int) -> int:
+        blocks = self.blocks()
+        return blocks[index + 1][0] if index + 1 < len(blocks) else self.page.buffer.get_line_count()
+
+    def pick_move(self, items, m, final: bool) -> None:
+        """Move/resize the picked items by the canvas affine `m` since pick-up (live while dragging)."""
+        if self._pick is None:
+            if final and m == (1.0, 0.0, 0.0, 1.0, 0.0, 0.0):
+                return
+            self._pick = []
+            for item in items:
+                start = self._own_block(item)
+                if start is not None:
+                    self._pick.append((item, start[1], start[2], getattr(item, "width", 0) or 0))
+        k, _b, _c, _d, ex, fy = m
+        ox, oy = self.frame.offset
+        for item, x, y, width in self._pick:
+            line = self._item_line(item)
+            index = next((n for n, block in enumerate(self.blocks()) if block[0] == line), None)
+            if index is None:
+                continue
+            if k != 1.0 and width:
+                item.width = int(max(48, width * k))
+                self.picture_resized(item)
+                item.fit()
+            self.move_block(index, k * (x + ox) + ex - ox, k * (y + oy) + fy - oy)
+        if final:
+            self._pick = None
+            self.page.changed()
+            self.on_changed()
+
+    def pick_delete(self, items) -> None:
+        for item in items:
+            if hasattr(item, "anchor"):
+                self.page.delete_picture(item)
+                continue
+            found = self.page._anchor_iter(item)
+            if found is None:
+                continue
+            end = found.copy()
+            end.forward_char()
+            if end.get_char() == "\n":
+                end.forward_char()
+            self.page.buffer.begin_user_action()
+            self.page.buffer.delete(found, end)
+            self.page.buffer.end_user_action()
+        self.page.changed()
+        self.relayout()
+        self.on_changed()
 
     def place_at(self, x: float, y: float) -> bool:
         """Something dropped at (x, y) in the view's units: in empty space on Pages/Canvas a block starts

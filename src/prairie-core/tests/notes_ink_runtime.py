@@ -917,6 +917,59 @@ class MediaTest(InkWindow):
         self.w._toggle_draw()
         pump(.2)
 
+    def test_lasso_picks_up_pictures_and_recordings(self):
+        import tempfile
+        from prairie_apps import notes_recording
+        from prairie_apps.notes_files import file_path
+        from prairie_apps.notes_lumaui import _children
+        self.w._set_ink_layout('canvas')
+        pump(.5)
+        ink, page = self.ink, self.page
+        x, y = self.empty_spot()
+        self.assertTrue(ink.place_at(x, y))
+        self.w._choose_picture_file()
+        pump(.8)
+        picture = page.pictures[-1]
+        self.assertTrue(ink.place_at(x, y + 18 * ink._body_line()))
+        with tempfile.NamedTemporaryFile(suffix='.ogg', delete=False) as handle:
+            handle.write(b'OggS' + bytes(64))
+        metadata = notes_recording.keep_recording(Path(handle.name), [.2, .6, .4], 2.0)
+        page.insert_file(metadata)
+        pump(.8)
+        anchor = [a for a, m in page.files if m.get('kind') == 'recording'][-1]
+        boxes = ink.pick_boxes()
+        self.assertEqual(set(boxes), {picture, anchor})
+        self.w._toggle_draw()
+        pump(.2)
+        self.w._ink_tool('lasso')
+        x0 = min(b[0] for b in boxes.values()) - 12
+        y0 = min(b[1] for b in boxes.values()) - 12
+        x1 = max(b[2] for b in boxes.values()) + 12
+        y1 = max(b[3] for b in boxes.values()) + 12
+        draw(ink.over, [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0 + 1)])
+        self.assertEqual(set(ink.over.picked), {picture, anchor})
+        self.assertIn('nt-tool-delete-selection', [c.get_name() for c in _children(self.w.format_toolbar.bar_row)])
+        lines = {page.picture_line(picture): 'picture', ink._item_line(anchor): 'recording'}
+        before = {lines[b[0]]: b[1:3] for b in page.place_blocks() if b[0] in lines}
+        row = ink._body_line()
+        box = ink.over.selection_box()
+        cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+        draw(ink.over, line(cx, cy, cx + 96, cy + 4 * row, 6))      # drag inside the selection: both move
+        pump(.6)
+        after = {lines[b[0]]: b[1:3] for b in page.place_blocks() if b[0] in lines}
+        for what in ('picture', 'recording'):
+            self.assertAlmostEqual(after[what][0] - before[what][0], 96, delta=8)
+            self.assertAlmostEqual(after[what][1] - before[what][1], 4 * row, delta=row / 2 + 1)
+        self.assertIn('nt-tool-delete-selection', [c.get_name() for c in _children(self.w.format_toolbar.bar_row)])
+        self.assertTrue(ink.over.delete_selection())
+        pump(.4)
+        self.assertNotIn(picture, page.pictures)
+        self.assertTrue(anchor.get_deleted())
+        self.assertEqual(ink.pick_boxes(), {})
+        self.assertEqual([r for r in self.saved().runs if r.get('kind') == 'recording'], [])
+        self.w._toggle_draw()
+        file_path(metadata['src']).unlink(missing_ok=True)
+
     def test_cancelled_recording_leaves_nothing(self):
         from prairie_apps import notes_recording
         with mock.patch.dict(os.environ, {'NOTES_RECORD_SOURCE': 'audiotestsrc'}):

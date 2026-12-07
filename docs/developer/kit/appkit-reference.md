@@ -1237,6 +1237,14 @@ InkHistory(layer)                                 # undo and redo, one step per 
   anchor. Holding the pen still at the end of a stroke (or the `shapes` tool)
   snaps it to a line, rectangle, ellipse, triangle or arrow
   (`ink.recognize`, `ink.snap`); `set_eraser("stroke" | "partial")`.
+- Picking up the app's things (`LUMAUI_API_LEVEL` 27): `set_pickables(obj)`
+  lets the lasso select what the app shows on the sheet (pictures,
+  recordings) with the ink. `obj.pick_boxes()` returns `{key: (x0, y0, x1,
+  y1)}` in canvas coordinates; a key whose centre is inside the lasso is
+  picked (`picked`, `has_selection`). `pick_carried(keys)` names strokes that
+  already move with them (not moved twice), `pick_move(keys, m, final)` gets
+  the affine since pick-up while dragging and on release, and
+  `pick_delete(keys)` runs from `delete_selection()`.
   `texture(strokes, scale=2.0, pad=16.0, paper=None)` renders strokes as
   stored (no placement) to a `Gdk.Texture`, for showing a drawing elsewhere
   (Notes opens a shrunk drawing in the `Lightbox`).

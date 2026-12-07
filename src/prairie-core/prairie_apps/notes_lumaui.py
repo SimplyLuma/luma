@@ -655,7 +655,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         items = [BarAction('pen-line', tooltip='Draw', active=ink.drawing, on_activate=self._toggle_draw),
                  BarAction('undo', tooltip='Undo', on_activate=self._ink_undo),
                  BarAction('redo', tooltip='Redo', on_activate=lambda: self._ink_undo(True))]
-        if ink.over.selection:
+        if ink.over.has_selection:
             items.append(BarAction('trash-2', tooltip='Delete selection', on_activate=ink.over.delete_selection))
         # The mic records in place (design: the bar's mic in draw mode), like Insert > Recording.
         return items + [BarAction('mic', tooltip='Record', on_activate=self._start_recording), insert]
