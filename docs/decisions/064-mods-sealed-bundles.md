@@ -46,6 +46,76 @@ it's gone. Nothing may be scattered through the base that later needs cleaning.
    experiences) need publisher identity and deeper Depot review. There is no hook or
    shell-command escape hatch.
 
+## The layer guard
+
+A merged layer can break the base without replacing a single base file: overlayfs gives a
+merged directory the owner, group and mode of the topmost layer that has it. A KDE Mod
+prototype shipped `/usr/share/mime` as `0700`; while it was merged no program outside root
+could read the MIME database, so GNOME lost its wallpaper and icons. The same image had 337
+directories carrying the build server's setgid group.
+
+`src/luma-mods/luma_mods/layer_guard.py` is one check, run in three places with the same code:
+the image build (on every built-in layer, against the image's own tree), the built-in engine
+(before a reinstall merges, against the booted commit in `/sysroot/ostree/repo`) and Depot's
+Mod review (`tools/depot-review`, format `mod`, against a listing of the published base per
+CPU). It refuses a layer that:
+
+- gives a directory the base also has a different owner, group or mode, or puts a directory
+  where the base has a file or symlink (or the other way round; `/usr/sbin` is a symlink);
+- carries a setuid, setgid, world-writable or non-root entry that the manifest does not declare
+  with exactly that mode in `special_modes` (path, `mode`, optional `uid`/`gid`, `reason`), or
+  any device node (an overlay whiteout is one). A base directory's metadata cannot be declared;
+- ships a generated cache over the base's copy: the shared MIME database (only package XML in
+  `/usr/share/mime/packages` is allowed), `gschemas.compiled`, a base icon theme's
+  `icon-theme.cache`, `ld.so.cache`, fontconfig caches, `mimeinfo.cache`, the GIO module,
+  gdk-pixbuf loader and GTK input-method caches and `hwdb.bin`. They freeze the base as it was
+  when the Mod was built. The Mod ships the inputs; Luma regenerates.
+
+- carries extended attributes that change the merged view: a POSIX ACL
+  (`system.posix_acl_access`/`_default`; a build host's default ACLs leaked into a COSMIC and a
+  KDE image, on `/usr` itself), an overlay marker (`trusted.overlay.*`, `user.overlay.*`: an
+  opaque directory or whiteout hides base files, a redirect points elsewhere), or file
+  capabilities (`security.capability`) the manifest does not declare with exactly those in
+  `capabilities` (`{"/usr/bin/kwin_wayland": "cap_sys_nice=ep"}`, getcap's form). SELinux
+  labels are expected.
+
+Layers are read without mounting or running anything: directories, squashfs (gzip, xz, lzma,
+zstd) and EROFS images (inline, shared and long-prefix xattrs), bare or in a GPT disk image.
+An image the reader can't read (other compressors, EROFS 48-bit or metabox layouts) is refused.
+Android declares one special mode, lxc's setuid `lxc-user-nic`.
+
+## System caches for the merged set
+
+A Mod ships cache inputs (MIME package XML, schema XML, icons, fonts), never the caches. After
+every merge and unmerge the engine (`luma_mods/system_caches.py`) rebuilds, from the merged
+`/usr`, the MIME database (`update-mime-database`), `gschemas.compiled`
+(`glib-compile-schemas`), the icon cache of each base icon theme whose file names changed
+(`gtk-update-icon-cache`, run on a tree of symlinks) and fontconfig's caches for font
+directories whose cache no longer matches (`fc-cache` with a generation config whose first
+cache directory is a scratch one). Only files whose bytes differ from the base's go into one
+more system extension, a directory at `/run/extensions/luma-mods-caches`, with the merged
+view's directory owners, modes, times and SELinux labels and the label of the file each one
+replaces. The order is unmerge, drop the cache layer, merge the Mods, build, and (only when a
+cache differs) merge again with the cache layer. With no Mod inputs merged there is no cache
+layer, so every cache is the base's byte for byte. Nothing is written into the deployment's
+`/usr` (composefs, read-only) and nothing persists: at boot `luma-mod-caches.service` rebuilds
+the layer after `systemd-sysext.service` merged the enabled Mods. The generators reproduce the
+base's own caches byte for byte from the base's inputs (checked on 20261204.1), so a cache that
+differs differs because of a Mod. `ld.so.cache` is not rebuilt by the engine: it lives in `/etc`,
+Mods carry no `/etc` (so no `ld.so.conf.d`), and ld.so finds libraries in the default
+directories without it; at boot systemd's own `ldconfig.service` (`ConditionNeedsUpdate=/etc`)
+rebuilds it whenever the merged set changed, since systemd-sysext gives the merged `/usr` the
+merge time. The cache layer is not a Mod: `merged_extensions()` leaves it out and no Mod may take its
+name. A cache that does not build (a broken schema) fails the transaction's health check, so
+the change rolls back.
+
+After the merge every service manager and message bus rereads its unit and D-Bus service
+files through its own reload call: `systemctl daemon-reload` and `ReloadConfig` on the system
+bus, and the same for each user manager and session bus that `loginctl` lists (the login
+screen's included). A Mod's user units and session services work without a new login, and a
+removed Mod's are gone. `luma-mod-builtin refresh` does the same for a layer linked or
+unlinked outside a transaction.
+
 ## Built-in Mods (first-party, shipped in the OS)
 
 A built-in Mod is resolved and built in the **same compose** as the OS, so its code always

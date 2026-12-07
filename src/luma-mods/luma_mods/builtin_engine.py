@@ -12,14 +12,20 @@ Every change is one transaction with a journal in /var/lib/luma/mods/builtin:
   remove     drill gate -> snapshot -> stop units -> park launchers -> unlink
              + sysext refresh + manager reloads -> removal health
              == commit == drop data ref (and, if asked, the person's data)
-  reinstall  drill gate -> snapshot -> link -> data ready (local, deployment
-             or signed pull) -> sysext refresh + reloads -> start units ->
-             restore launchers -> install health == commit ==
+  reinstall  layer guard -> drill gate -> snapshot -> link -> data ready
+             (local, deployment or signed pull) -> sysext refresh + reloads
+             -> start units -> restore launchers -> install health
+             == commit ==
 
 Before the commit point any failure (or an interrupted run, found by
 `recover` at the next start or boot) restores the snapshot: link, merge,
 units, launchers and data ref. After it, `recover` finishes forward. The
 person's data is deleted only after the commit, and only when asked.
+
+The layer guard (layer_guard.py) reads the layer against the booted commit
+before anything changes and refuses one that would change a base directory's
+owner, group or mode, bring an undeclared setuid, setgid or world-writable
+file, or put a generated cache over the base's own.
 
 The gate: no transaction runs on a deployment where the engine's own
 forced-failure drill has not passed. The drill runs the same transaction code
@@ -44,6 +50,8 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import layer_guard, system_caches
+
 BUILTIN = Path(os.environ.get("LUMA_MODS_BUILTIN", "/usr/share/luma/mods/builtin"))
 STATE = Path(os.environ.get("LUMA_MODS_BUILTIN_STATE", "/var/lib/luma/mods/builtin"))
 JOURNAL = STATE / "transaction.json"
@@ -54,6 +62,7 @@ DRILL_MANIFEST = Path("/usr/lib/luma/mods/drill/luma-mod-drill.json")
 INJECT = Path("/run/luma/mods/inject-failure")
 GREENBOOT_REQUIRED = Path("/usr/lib/greenboot/check/required.d")
 DATA_TOOL = "/usr/bin/luma-mod-data"
+SYSTEM_REPO = "/sysroot/ostree/repo"
 SCHEMA = "org.luma.builtin-mods/v1"
 TRANSACTION_SCHEMA = "org.luma.builtin-mod-transaction/v1"
 DRILL_SCHEMA = "org.luma.builtin-mod-drill/v1"
@@ -96,7 +105,8 @@ def run(*args: str, check: bool = True, timeout: int = 600) -> subprocess.Comple
 
 
 def valid_name(name: str) -> bool:
-    return bool(name) and len(name) <= 64 and set(name) <= NAME_CHARS and not name.startswith("-")
+    return bool(name) and len(name) <= 64 and set(name) <= NAME_CHARS and not name.startswith("-") \
+        and name != system_caches.NAME
 
 
 def _write_json(path: Path, value: dict) -> None:
@@ -167,6 +177,8 @@ def layer(manifest: dict) -> dict:
 
 
 def merged_extensions() -> set[str]:
+    """Merged extensions, without the cache layer (system_caches.py), which
+    follows the Mods rather than being one."""
     result = run("systemd-sysext", "status", "--json=short", check=False)
     found: set[str] = set()
     try:
@@ -176,7 +188,7 @@ def merged_extensions() -> set[str]:
                 found.update(str(item) for item in extensions)
     except (json.JSONDecodeError, AttributeError):
         pass
-    return found
+    return found - {system_caches.NAME}
 
 
 def undeclared_files(manifest: dict) -> list[str]:
@@ -191,6 +203,18 @@ def undeclared_files(manifest: dict) -> list[str]:
     declared = {entry["path"] for entry in layer(manifest).get("files", [])}
     actual = {"/" + str(path.relative_to(top)) for path in top.rglob("*")}
     return sorted(actual - declared)
+
+
+def base_problems(manifest: dict, booted: str) -> list[str]:
+    """The layer guard (layer_guard.py), against the booted commit itself:
+    /usr may already be merged with other layers, so it is not the base."""
+    try:
+        base = layer_guard.OstreeBase(SYSTEM_REPO, booted)
+        return layer_guard.check_layer(layer(manifest)["path"], base, manifest)
+    except layer_guard.LayerError as error:
+        return [f"its layer can't be read ({error})"]
+    except subprocess.CalledProcessError as error:
+        raise EngineError("Luma could not read its own system files to check the Mod against") from error
 
 
 def enabled(manifest: dict) -> bool:
@@ -399,6 +423,11 @@ def layer_processes(manifest: dict) -> list[str]:
 
 
 def reload_managers() -> None:
+    """Every running service manager and message bus rereads its unit and
+    D-Bus service files, through their own reload calls: the system manager
+    and bus, and each person's user manager and session bus (the login
+    screen's included), so a merged Mod's units and services start without a
+    new login and a removed Mod's are gone."""
     run("systemctl", "daemon-reload", timeout=180)
     run("busctl", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
         "ReloadConfig", check=False)
@@ -408,14 +437,67 @@ def reload_managers() -> None:
             "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReloadConfig", check=False)
 
 
-def refresh() -> None:
-    """Unmerge, then merge what is enabled. Not `systemd-sysext refresh`:
-    systemd 259 lays the new overlay over the old one, and the old overlay
-    (with the removed image and its loop device) stays referenced; an unmerge
-    first releases it wherever nothing still uses it. The managers are
-    reloaded by the caller."""
-    run("systemd-sysext", "unmerge", "--no-reload", timeout=300)
+def _merge() -> None:
     run("systemd-sysext", "merge", "--no-reload", timeout=300)
+
+
+def _unmerge() -> None:
+    run("systemd-sysext", "unmerge", "--no-reload", timeout=300)
+
+
+def refresh(remerge: bool = True) -> dict:
+    """Unmerge, then merge what is enabled, then rebuild the system caches
+    the merged Mods' inputs feed (system_caches.py; one more merge when any
+    differ from the base's). Not `systemd-sysext refresh`: systemd 259 lays
+    the new overlay over the old one, and the old overlay (with the removed
+    image and its loop device) stays referenced; an unmerge first releases it
+    wherever nothing still uses it. The managers are reloaded by the caller."""
+    return system_caches.regenerate(merge=_merge, unmerge=_unmerge, remerge=remerge, shipped=shipped_set,
+                                     stale=unmerged_default_icon_themes)
+
+
+def unmerged_default_icon_themes() -> set[str]:
+    """Icon themes whose base cache lists a default-enabled Mod's icons while
+    that Mod is not merged (system_caches.icons rebuilds them)."""
+    merged, themes = merged_extensions(), set()
+    for name in names():
+        try:
+            manifest = load(name)
+        except (EngineError, OSError, ValueError):
+            continue
+        if not manifest.get("default_enabled") or name in merged:
+            continue
+        for entry in layer(manifest).get("files", []):
+            parts = str(entry.get("path", "")).split("/") if isinstance(entry, dict) else []
+            if parts[:4] == ["", "usr", "share", "icons"] and len(parts) > 5 and entry.get("type") != "directory":
+                themes.add(parts[4])
+    return themes
+
+
+def shipped_set() -> bool:
+    """Whether exactly the image's default-enabled built-in Mods are merged,
+    each from its own image: the set the image's caches were composed with
+    (the Mods' files are moved into their layers after the compose), so the
+    base's caches already fit and none are rebuilt. A removed default Mod or
+    any other extension needs rebuilt caches."""
+    defaults = {}
+    for name in names():
+        try:
+            manifest = load(name)
+        except (EngineError, OSError, ValueError):
+            return False
+        if manifest.get("default_enabled"):
+            defaults[name] = manifest
+    if merged_extensions() != set(defaults):
+        return False
+    for manifest in defaults.values():
+        link = Path(layer(manifest)["enable"])
+        try:
+            if os.path.realpath(link) != os.path.realpath(layer(manifest)["path"]):
+                return False
+        except OSError:
+            return False
+    return True
 
 
 def set_link(manifest: dict, present: bool) -> None:
@@ -648,7 +730,7 @@ def removal_health(manifest: dict, name: str) -> list[str]:
     running = layer_processes(manifest)
     if running:
         problems.append("still running: " + ", ".join(running[:5]))
-    return problems + base_health()
+    return problems + system_caches.problems() + base_health()
 
 
 def install_health(manifest: dict, name: str) -> list[str]:
@@ -668,7 +750,7 @@ def install_health(manifest: dict, name: str) -> list[str]:
             problems.append("units not loadable: " + ", ".join(broken))
     if not data_ready(manifest):
         problems.append("the Mod's data is not ready")
-    return problems + base_health()
+    return problems + system_caches.problems() + base_health()
 
 
 # ── Transactions ─────────────────────────────────────────────────────────
@@ -869,6 +951,11 @@ def transact(name: str, action: str, delete_data: bool = False, transaction_id: 
             if (action == "remove") != enabled(manifest):
                 raise EngineError("Android on Luma is already " + ("removed" if action == "remove" else "installed"))
             record["booted"] = booted_checksum()
+            if action == "reinstall":
+                problems = base_problems(manifest, record["booted"])
+                if problems:
+                    record["problems"] = problems
+                    raise EngineError("the Mod would change Luma's own files: " + layer_guard.summary(problems))
             if not drill_ready(record["booted"]):
                 result = drill(record["booted"])
                 if result["result"] != "pass":
@@ -923,7 +1010,7 @@ def main(argv: list[str] | None = None) -> int:
     import argparse
     parser = argparse.ArgumentParser(prog="luma-mod-builtin")
     parser.add_argument("command", choices=("list", "run", "remove", "reinstall", "recover", "recover-early",
-                                            "drill", "health"))
+                                            "drill", "health", "refresh", "caches"))
     parser.add_argument("name", nargs="?")
     parser.add_argument("--delete-data", action="store_true")
     args = parser.parse_args(argv)
@@ -951,6 +1038,18 @@ def main(argv: list[str] | None = None) -> int:
             with open(LOCK, "a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
                 print(recover())
+        elif args.command in {"refresh", "caches"}:
+            # refresh: merge what /etc/extensions enables now, rebuild the
+            # caches and reload every manager and bus (for a layer linked or
+            # unlinked outside a transaction). caches: at boot, after
+            # systemd-sysext.service merged the enabled set.
+            with open(LOCK, "a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                record = refresh(remerge=args.command == "refresh")
+                if args.command == "refresh":
+                    reload_managers()
+            print(json.dumps(record, indent=1))
+            return 0 if not record["problems"] else 1
         elif args.command == "recover-early":
             print(recover_early())
         elif args.command == "drill":

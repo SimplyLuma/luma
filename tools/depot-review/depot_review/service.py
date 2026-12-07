@@ -14,7 +14,7 @@ from . import capacity, catalog4, catalogue, checks, images, publish, vm
 from .config import Config
 from .hub import Hub, HubError
 
-EXTENSIONS = {"flatpak": ".flatpak", "rpm": ".rpm", "deb": ".deb", "appimage": ".AppImage"}
+EXTENSIONS = {"flatpak": ".flatpak", "rpm": ".rpm", "deb": ".deb", "appimage": ".AppImage", "mod": ".raw"}
 
 
 def log(message: str) -> None:
@@ -53,16 +53,27 @@ def signatures_fresh(config: Config, hours: int = 26) -> bool:
     return bool(files) and time.time() - max(f.stat().st_mtime for f in files) < hours * 3600
 
 
-def inspect_upload(config: Config, package: Path, fmt: str, work: Path) -> dict:
+def inspect_upload(config: Config, package: Path, fmt: str, work: Path, arch: str = "x86_64",
+                   mod_manifest: dict | None = None) -> dict:
     work.mkdir(parents=True, exist_ok=True)
+    extra, mounts = [], []
+    if fmt == "mod":
+        # A Mod is checked against the Luma base it would merge over (layer_guard.py listing).
+        base = config.mod_base_listings.get(arch)
+        if base and Path(base).is_file():
+            mounts += ["--volume", f"{base}:/base/listing:ro"]
+            extra += ["--base-listing", "/base/listing"]
+        if mod_manifest is not None:
+            (work / "mod.json").write_text(json.dumps(mod_manifest))
+            extra += ["--mod-manifest", "/work/mod.json"]
     command = ["podman", "run", "--rm", "--network", "none", "--cap-drop", "ALL", "--security-opt", "label=disable",
                "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:size=2g",
                "--pids-limit", "1024", "--memory", "6g", "--cpus", "2", "--env", "HOME=/tmp",
                "--volume", f"{config.source}:/src:ro", "--volume", f"{package}:/in/package:ro",
-               "--volume", f"{work}:/work:rw", "--volume", f"{config.clamav_db}:/clamav:ro",
+               "--volume", f"{work}:/work:rw", "--volume", f"{config.clamav_db}:/clamav:ro", *mounts,
                "--workdir", "/src/tools/depot-review", config.review_image,
                "python3", "-B", "-m", "depot_review.examine", "--upload", "/in/package", "--format", fmt,
-               "--work", "/work/x", "--clamav-db", "/clamav"]
+               "--work", "/work/x", "--clamav-db", "/clamav", *extra]
     result = subprocess.run(command, env=podman_env(config), capture_output=True, text=True, timeout=5400)
     if result.returncode != 0 or not result.stdout.strip():
         raise RuntimeError("inspection failed: " + result.stderr[-2000:])
@@ -139,7 +150,8 @@ def review(config: Config, hub: Hub | None, submission: dict, job: Path, package
     report_checks: list[dict] = []
     all_facts = []
     for package in packages:
-        facts = inspect_upload(config, Path(package["path"]), package.get("format", ""), job / f"work-{package['arch']}")
+        facts = inspect_upload(config, Path(package["path"]), package.get("format", ""), job / f"work-{package['arch']}",
+                               package["arch"], submission.get("mod_manifest"))
         (job / f"facts-{package['arch']}.json").write_text(json.dumps(facts, indent=1))
         all_facts.append(facts)
         reserved_ids = luma_ids(config) | set(submission.get("reserved_ids") or [])
@@ -162,6 +174,8 @@ def review(config: Config, hub: Hub | None, submission: dict, job: Path, package
     if static_ok and kind == "app" and not submission.get("listing_only"):
         for package, facts in zip(packages, all_facts):
             arch = package["arch"]
+            if facts.get("format") == "mod":
+                continue
             if arch not in config.vm_arches:
                 report_checks.append(checks.check(f"launch ({arch})", True,
                                                   f"Launch test on {arch} runs on ARM hardware; it's coming soon.",

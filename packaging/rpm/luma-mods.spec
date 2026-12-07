@@ -17,6 +17,7 @@ BuildRequires:  python3-devel
 BuildRequires:  systemd-rpm-macros
 BuildRequires:  python3-gobject-base
 BuildRequires:  squashfs-tools
+BuildRequires:  erofs-utils
 Requires:       python3
 Requires:       python3-gobject
 Requires:       gtk4
@@ -53,6 +54,7 @@ install -D -m 0755 bin/luma-mod-recover %{buildroot}%{_bindir}/luma-mod-recover
 install -D -m 0755 bin/luma-mod-data %{buildroot}%{_bindir}/luma-mod-data
 install -D -m 0755 bin/luma-mod-sysext-units %{buildroot}%{_libexecdir}/luma-mod-sysext-units
 install -D -m 0755 bin/luma-mod-builtin %{buildroot}%{_libexecdir}/luma-mod-builtin
+install -D -m 0644 data/90-luma-mods-loop.rules %{buildroot}%{_udevrulesdir}/90-luma-mods-loop.rules
 for unit in luma-mod-builtin.service luma-mod-builtin-recover.service luma-mod-builtin-recover-early.service; do
   install -D -m 0644 data/$unit %{buildroot}%{_unitdir}/$unit
 done
@@ -93,9 +95,12 @@ install -D -m 0644 data/luma-mod-transactions.service \
   %{buildroot}%{_unitdir}/luma-mod-transactions.service
 install -D -m 0644 data/luma-mod-data.service %{buildroot}%{_unitdir}/luma-mod-data.service
 install -D -m 0644 data/luma-mod-sysext-units.service %{buildroot}%{_unitdir}/luma-mod-sysext-units.service
+install -D -m 0644 data/luma-mod-caches.service %{buildroot}%{_unitdir}/luma-mod-caches.service
 install -d %{buildroot}%{_unitdir}/sysinit.target.wants
 ln -s ../luma-mod-sysext-units.service \
   %{buildroot}%{_unitdir}/sysinit.target.wants/luma-mod-sysext-units.service
+ln -s ../luma-mod-caches.service \
+  %{buildroot}%{_unitdir}/sysinit.target.wants/luma-mod-caches.service
 for unit in luma-mod-boot-observe.service luma-mod-boot-promote.service \
   luma-mod-boot-watchdog.service luma-mod-boot-watchdog.timer; do
   install -D -m 0644 data/$unit %{buildroot}%{_unitdir}/$unit
@@ -129,6 +134,7 @@ PYTHONPYCACHEPREFIX=%{_builddir}/pycache \
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_boundary.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_builtin.py
+PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_layer_guard.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_drop_data.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 
@@ -146,6 +152,7 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_bindir}/luma-mod-data
 %{_libexecdir}/luma-mod-sysext-units
 %{_libexecdir}/luma-mod-builtin
+%{_udevrulesdir}/90-luma-mods-loop.rules
 %{_unitdir}/luma-mod-builtin.service
 %{_unitdir}/luma-mod-builtin-recover.service
 %{_unitdir}/luma-mod-builtin-recover-early.service
@@ -171,6 +178,8 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_unitdir}/multi-user.target.wants/luma-mod-data.service
 %{_unitdir}/luma-mod-sysext-units.service
 %{_unitdir}/sysinit.target.wants/luma-mod-sysext-units.service
+%{_unitdir}/luma-mod-caches.service
+%{_unitdir}/sysinit.target.wants/luma-mod-caches.service
 %{_unitdir}/graphical.target.wants/luma-mod-boot-promote.service
 %{_unitdir}/timers.target.wants/luma-mod-boot-watchdog.timer
 %{_datadir}/dbus-1/system-services/org.projectluma.ModTransactions1.service
@@ -179,6 +188,26 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_datadir}/polkit-1/actions/org.projectluma.mods.policy
 
 %changelog
+* Sun Dec 06 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Layer guard (luma_mods.layer_guard), shared with Depot's Mod review and the
+  image build: refuses a layer that changes a base directory's owner, group
+  or mode (overlayfs takes them from the top layer), puts a directory over a
+  base file or symlink, carries an undeclared setuid, setgid, world-writable,
+  non-root or device entry, or ships a generated cache over the base's own
+  (MIME database, compiled schemas, base icon theme caches, ld.so.cache, font
+  and module caches). Squashfs, EROFS and GPT images are read without
+  mounting.
+- Built-in reinstall runs the guard against the booted commit before
+  anything changes.
+- The guard reads extended attributes and refuses POSIX ACLs, overlay
+  markers and file capabilities the manifest does not declare.
+- System caches for the merged Mods (luma_mods.system_caches): every merge
+  and unmerge rebuilds the MIME database, compiled schemas, base icon theme
+  caches and font caches from the merged /usr into a cache layer under
+  /run/extensions (only caches that differ from the base's);
+  luma-mod-caches.service rebuilds it at boot. Every merge path reloads the
+  system and user managers and the system and session buses.
+
 * Sun Dec 06 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.27
 - Built-in Mods: ModTransactions1 ListBuiltin, GetBuiltinTransaction,
   RemoveBuiltin and ReinstallBuiltin (polkit change-builtin); the work runs

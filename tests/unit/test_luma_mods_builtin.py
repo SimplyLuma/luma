@@ -4,6 +4,7 @@
 import json
 import os
 import pwd
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -132,6 +133,36 @@ class Transactions(unittest.TestCase):
         self.assertEqual(self.calls[0], "ensure android")
         self.assertIn("drop-data android", self.calls)
 
+    def test_reinstall_refused_by_the_layer_guard_changes_nothing(self):
+        os.unlink(self.manifest["layers"]["sysext"]["enable"])
+        self.merged = set()
+        bad = "/usr/share/mime: directory is 0:0 0700 here but 0:0 0755 in Luma"
+        with mock.patch.object(engine, "LOCK", self.root / "state/lock"), \
+                mock.patch.object(engine, "REQUEST", self.root / "state/request.json"), \
+                mock.patch.object(engine, "booted_checksum", lambda: "abc"), \
+                mock.patch.object(engine, "base_problems", lambda manifest, booted: [bad]), \
+                mock.patch.object(engine, "drill_ready", lambda booted: self.fail("drill before the guard")):
+            result = engine.transact("android", "reinstall")
+        self.assertEqual(result["result"], "failed")
+        self.assertIn("/usr/share/mime: directory is 0:0 0700", result["message"])
+        self.assertIn("Nothing was changed", result["message"])
+        self.assertEqual(self.calls, [])
+        self.assertFalse(os.path.lexists(self.manifest["layers"]["sysext"]["enable"]))
+
+    def test_layer_guard_reads_the_layer_against_the_booted_commit(self):
+        from luma_mods import layer_guard
+        top = Path(self.manifest["layers"]["sysext"]["path"])
+        (top / "usr/share/mime").mkdir(parents=True)
+        os.chmod(top / "usr/share/mime", 0o700)
+        uid, gid = os.getuid(), os.getgid()
+        base = layer_guard.ListingBase([layer_guard.Entry(path, "d", 0o755, uid, gid)
+                                        for path in ("/usr", "/usr/bin", "/usr/share", "/usr/share/mime")])
+        seen = []
+        with mock.patch.object(layer_guard, "OstreeBase", lambda repo, ref: seen.append((repo, ref)) or base):
+            problems = engine.base_problems(self.manifest, "abc")
+        self.assertEqual(seen, [("/sysroot/ostree/repo", "abc")])
+        self.assertTrue(any(p.startswith(f"/usr/share/mime: directory is {uid}:{gid} 0700") for p in problems))
+
     def test_recover_rolls_back_before_commit_and_finishes_after(self):
         journal = self.journal("remove")
         journal.record["phase"] = "unmerging"
@@ -209,6 +240,146 @@ UNITS = ["/usr/lib/systemd/system/waydroid-container.service",
          "/usr/lib/systemd/user/luma-android.service"]
 
 
+class CacheLayer:
+    """system_caches with its /run paths in a temporary directory and a
+    build that 'regenerates' the files named in `files`."""
+    def __enter__(self):
+        self.directory = tempfile.TemporaryDirectory()
+        top = Path(self.directory.name)
+        self.layer, self.record, self.files = top / "run/extensions/luma-mods-caches", top / "caches.json", []
+        caches = engine.system_caches
+        self.patches = [mock.patch.object(caches, "LAYER", self.layer), mock.patch.object(caches, "STAGE", top / "stage"),
+                        mock.patch.object(caches, "RECORD", self.record), mock.patch.object(caches, "base_root", lambda: None),
+                        mock.patch.object(caches, "build", self.build),
+                        mock.patch.object(engine, "shipped_set", lambda: self.shipped),
+                        mock.patch.object(engine, "unmerged_default_icon_themes", set)]
+        self.shipped = False
+        for patch in self.patches:
+            patch.start()
+        return self
+
+    def build(self, root, base=None, stale=frozenset()):
+        stage = engine.system_caches.STAGE
+        stage.mkdir(parents=True)
+        for path in self.files:
+            (stage / path.lstrip("/")).parent.mkdir(parents=True, exist_ok=True)
+            (stage / path.lstrip("/")).write_text("new")
+        return {"files": list(self.files), "problems": [], "changed": {}}
+
+    def __exit__(self, *exc):
+        for patch in self.patches:
+            patch.stop()
+        self.directory.cleanup()
+
+
+MIME_PACKAGE = """<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-luma-test"><comment>Luma test</comment><glob pattern="*.lumatest"/></mime-type>
+</mime-info>
+"""
+SCHEMA = """<schemalist><schema id="org.projectluma.Test" path="/org/projectluma/test/">
+<key name="on" type="b"><default>true</default></key></schema></schemalist>
+"""
+
+
+class Caches(unittest.TestCase):
+    """system_caches.build against a fake merged view."""
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        top = Path(self.directory.name)
+        self.root, self.stage, self.work = top / "root", top / "stage", top / "work"
+        (self.root / "usr/lib").mkdir(parents=True)
+        (self.root / "usr/lib/os-release").write_text('NAME="Luma"\nID=luma\nVERSION_ID=1\n')
+        (self.root / "usr/share/mime").mkdir(parents=True)
+        (self.root / "usr/share/mime/mime.cache").write_text("base")
+        (self.root / "usr/share/mime/aliases").write_text("same")
+        os.utime(self.root / "usr/share/mime", (0, 0))
+
+    def fake(self, outputs):
+        def family(root, work, base=None):
+            found = {}
+            for path, text in outputs.items():
+                generated = work / path.lstrip("/").replace("/", "_")
+                generated.write_text(text)
+                found[path] = generated
+            return found, []
+        return mock.patch.object(engine.system_caches, "FAMILIES", (("mime", family),))
+
+    def test_only_caches_that_differ_go_into_the_layer(self):
+        with self.fake({"/usr/share/mime/mime.cache": "with kde5", "/usr/share/mime/aliases": "same",
+                        "/usr/share/mime/application/x-kde.xml": "new type"}):
+            record = engine.system_caches.build(self.root, self.stage, self.work)
+        self.assertEqual(record["files"], ["/usr/share/mime/application/x-kde.xml", "/usr/share/mime/mime.cache"])
+        self.assertEqual((self.stage / "usr/share/mime/mime.cache").read_text(), "with kde5")
+        self.assertFalse((self.stage / "usr/share/mime/aliases").exists())
+        # Directories keep the merged view's mode and time (GTK and fontconfig compare them).
+        self.assertEqual((self.stage / "usr/share/mime").stat().st_mtime, 0)
+        self.assertEqual((self.stage / "usr/share/mime").stat().st_mode & 0o7777, 0o755)
+        self.assertEqual((self.stage / "usr/lib/extension-release.d/extension-release.luma-mods-caches").read_text(),
+                         "ID=luma\nVERSION_ID=1\n")
+        self.assertFalse(self.work.exists())
+
+    def test_base_caches_mean_no_layer(self):
+        with self.fake({"/usr/share/mime/mime.cache": "base"}):
+            record = engine.system_caches.build(self.root, self.stage, self.work)
+        self.assertEqual(record["files"], [])
+        self.assertEqual(os.listdir(self.stage), [])
+
+    def test_a_failing_generator_is_a_problem(self):
+        failed = mock.Mock(returncode=1, stderr="bad schema", stdout="")
+        (self.root / "usr/share/glib-2.0/schemas").mkdir(parents=True)
+        with mock.patch.object(engine.system_caches, "_tool", lambda *args, **kwargs: failed):
+            record = engine.system_caches.build(self.root, self.stage, self.work)
+        self.assertIn("the GSettings schemas could not be rebuilt: bad schema", record["problems"])
+
+    def test_icon_theme_with_the_base_names_is_left_alone(self):
+        theme = self.root / "usr/share/icons/hicolor"
+        (theme / "48x48/apps").mkdir(parents=True)
+        (theme / "icon-theme.cache").write_text("base")
+        base = Path(self.directory.name, "base")
+        (base / "usr/share/icons/hicolor/48x48/apps").mkdir(parents=True)
+        (base / "usr/share/icons/hicolor/icon-theme.cache").write_text("base")
+        calls = []
+        with mock.patch.object(engine.system_caches, "_tool", lambda *args, **kwargs: calls.append(args)):
+            self.assertEqual(engine.system_caches.icons(self.root, self.work, base), ({}, []))
+        self.assertEqual(calls, [])
+        # A removed default Mod's icons are still listed in the base's cache: rebuilt.
+        with mock.patch.object(engine.system_caches, "_tool", lambda *args, **kwargs: calls.append(args) or
+                               mock.Mock(returncode=0)):
+            found, _ = engine.system_caches.icons(self.root, self.work, base, frozenset({"hicolor"}))
+        self.assertEqual(list(found), ["/usr/share/icons/hicolor/icon-theme.cache"])
+
+    def test_icon_themes_of_unmerged_default_mods(self):
+        manifest = {"name": "android", "default_enabled": True, "layers": {"sysext": {"files": [
+            {"path": "/usr/share/icons/hicolor", "type": "directory"},
+            {"path": "/usr/share/icons/hicolor/512x512/apps/waydroid.png", "type": "file"},
+            {"path": "/usr/share/mime/packages/waydroid.xml", "type": "file"}]}}}
+        kde = dict(manifest, name="kde", default_enabled=False)
+        with mock.patch.object(engine, "names", lambda: ["android", "kde"]), \
+                mock.patch.object(engine, "load", {"android": manifest, "kde": kde}.get):
+            with mock.patch.object(engine, "merged_extensions", set):
+                self.assertEqual(engine.unmerged_default_icon_themes(), {"hicolor"})
+            with mock.patch.object(engine, "merged_extensions", lambda: {"android"}):
+                self.assertEqual(engine.unmerged_default_icon_themes(), set())
+
+    @unittest.skipUnless(shutil.which("update-mime-database") and shutil.which("glib-compile-schemas"),
+                         "needs shared-mime-info and glib2")
+    def test_real_generators(self):
+        (self.root / "usr/share/mime/mime.cache").unlink()
+        (self.root / "usr/share/mime/packages").mkdir()
+        (self.root / "usr/share/mime/packages/luma-test.xml").write_text(MIME_PACKAGE)
+        (self.root / "usr/share/glib-2.0/schemas").mkdir(parents=True)
+        (self.root / "usr/share/glib-2.0/schemas/org.projectluma.Test.gschema.xml").write_text(SCHEMA)
+        record = engine.system_caches.build(self.root, self.stage, self.work)
+        self.assertEqual(record["problems"], [])
+        for path in ("/usr/share/mime/mime.cache", "/usr/share/mime/application/x-luma-test.xml",
+                     "/usr/share/glib-2.0/schemas/gschemas.compiled"):
+            self.assertIn(path, record["files"])
+            self.assertTrue((self.stage / path.lstrip("/")).is_file())
+        self.assertFalse([path for path in record["files"] if "/packages/" in path])
+
+
 class Commands:
     """A fake `run` that answers systemctl the way a live session would."""
     def __init__(self, active=(), loaded=(), users=("1000 luma no active",)):
@@ -264,9 +435,71 @@ class Units(unittest.TestCase):
 
     def test_refresh_unmerges_before_merging(self):
         calls = []
-        with mock.patch.object(engine, "run", lambda *args, **kwargs: calls.append(args)):
+        with CacheLayer() as caches, mock.patch.object(engine, "run", lambda *args, **kwargs: calls.append(args)):
+            caches.files = []
             engine.refresh()
-        self.assertEqual([call[1] for call in calls], ["unmerge", "merge"])
+            self.assertEqual([call[1] for call in calls], ["unmerge", "merge"])
+            self.assertFalse(caches.layer.exists())
+            calls.clear()
+            caches.files = ["/usr/share/mime/mime.cache"]
+            engine.refresh()
+            # The caches are built from the Mods' merge, then merged as one more layer.
+            self.assertEqual([call[1] for call in calls], ["unmerge", "merge", "unmerge", "merge"])
+            self.assertTrue((caches.layer / "usr/share/mime/mime.cache").is_file())
+            self.assertEqual(engine.system_caches.problems(caches.record), [])
+
+    def test_the_shipped_set_keeps_the_base_caches(self):
+        calls = []
+        with CacheLayer() as caches, mock.patch.object(engine, "run", lambda *args, **kwargs: calls.append(args)):
+            caches.files = ["/usr/share/mime/mime.cache"]
+            caches.layer.mkdir(parents=True)
+            caches.shipped = True
+            record = engine.refresh()
+            # One merge, no build: the image composed its caches with exactly these Mods.
+            self.assertEqual([call[1] for call in calls], ["unmerge", "merge"])
+            self.assertFalse(caches.layer.exists())
+            self.assertTrue(record["shipped"])
+            calls.clear()
+            self.assertEqual(engine.refresh(remerge=False)["files"], [])
+            self.assertEqual(calls, [])
+
+    def test_shipped_set_is_the_default_enabled_mods_from_their_images(self):
+        with tempfile.TemporaryDirectory() as top:
+            top = Path(top)
+            builtin, etc = top / "builtin", top / "etc"
+            builtin.mkdir(); etc.mkdir()
+            image = top / "android.raw"
+            image.write_bytes(b"")
+            for name, default in (("android", True), ("drill", False)):
+                (builtin / f"{name}.json").write_text(json.dumps({
+                    "name": name, "default_enabled": default,
+                    "layers": {"sysext": {"path": str(image), "enable": str(etc / f"{name}.raw")}}}))
+            os.symlink(image, etc / "android.raw")
+            merged = {"android"}
+            with mock.patch.object(engine, "BUILTIN", builtin), \
+                    mock.patch.object(engine, "merged_extensions", lambda: set(merged)):
+                self.assertTrue(engine.shipped_set())
+                merged.clear()  # android removed: the base caches still carry it
+                self.assertFalse(engine.shipped_set())
+                merged.update({"android", "kde"})
+                self.assertFalse(engine.shipped_set())
+                merged.discard("kde")
+                (etc / "android.raw").unlink()
+                os.symlink(top / "other.raw", etc / "android.raw")
+                self.assertFalse(engine.shipped_set())
+
+    def test_boot_merge_is_not_repeated_without_a_cache_layer(self):
+        calls = []
+        with CacheLayer() as caches, mock.patch.object(engine, "run", lambda *args, **kwargs: calls.append(args)):
+            caches.files = []
+            engine.refresh(remerge=False)
+            self.assertEqual(calls, [])
+
+    def test_the_cache_layer_is_not_a_mod(self):
+        status = json.dumps([{"hierarchy": "/usr", "extensions": ["android", "luma-mods-caches"]}])
+        with mock.patch.object(engine, "run", lambda *args, **kwargs: mock.Mock(stdout=status)):
+            self.assertEqual(engine.merged_extensions(), {"android"})
+        self.assertFalse(engine.valid_name("luma-mods-caches"))
 
     def test_closing_users_are_not_asked(self):
         fake = Commands(users=["0 root no active", "1000 luma no closing", "1001 ada no online"])
@@ -308,6 +541,33 @@ class Units(unittest.TestCase):
                     mock.patch.object(engine, "layer_processes", lambda manifest: []):
                 problems = engine.removal_health(manifest, "android")
             self.assertEqual(problems, ["units still loaded: luma-android.service (luma)"])
+
+
+
+class LoopDevicesHidden(unittest.TestCase):
+    """90-luma-mods-loop.rules: a Mod layer's loop device is never a volume."""
+
+    def test_mod_stores_match_and_nothing_else(self):
+        import fnmatch
+        import re
+        rules = Path(engine.__file__).resolve().parent.parent / "data" / "90-luma-mods-loop.rules"
+        text = rules.read_text()
+        match = re.search(r'^ATTRS\{loop/backing_file\}=="([^"]+)", ENV\{UDISKS_IGNORE\}="1"$', text, re.M)
+        self.assertIsNotNone(match, text)
+        self.assertIn('KERNEL!="loop*", GOTO="luma_mods_loop_end"', text)
+        patterns = match.group(1).split("|")
+
+        def hidden(path):
+            return any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
+
+        # As the kernel reports them: full paths, or relative to the mount
+        # systemd-sysext's namespace saw (/var/lib/... as /lib/...).
+        for path in ("/usr/lib/luma/mods/available/android.raw", "/var/lib/luma/mods/available/cosmic.raw",
+                     "/lib/luma/mods/available/cosmic.raw", "/var/lib/luma/mods/artifacts/sha256/ab/abcdef.raw"):
+            self.assertTrue(hidden(path), path)
+        for path in ("/home/luma/Downloads/disk.img", "/var/lib/libvirt/images/vm.img",
+                     "/run/media/luma/stick/luma.iso"):
+            self.assertFalse(hidden(path), path)
 
 
 if __name__ == "__main__":

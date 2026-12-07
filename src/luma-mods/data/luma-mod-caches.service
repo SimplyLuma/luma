@@ -1,0 +1,20 @@
+[Unit]
+Description=Rebuild the system caches merged Mods feed
+Documentation=file:///usr/share/doc/luma-mods/README.md
+DefaultDependencies=no
+After=systemd-sysext.service local-fs.target luma-mod-builtin-recover-early.service
+Before=luma-mod-sysext-units.service sysinit.target systemd-tmpfiles-setup.service shutdown.target
+Conflicts=shutdown.target
+ConditionDirectoryNotEmpty=|/etc/extensions
+ConditionDirectoryNotEmpty=|/var/lib/extensions
+# A removed default-enabled built-in Mod: the base caches include it.
+ConditionDirectoryNotEmpty=|/usr/share/luma/mods/builtin
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/luma-mod-builtin caches
+TimeoutStartSec=10min
+
+[Install]
+WantedBy=sysinit.target

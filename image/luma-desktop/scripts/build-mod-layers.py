@@ -337,6 +337,12 @@ def build(spec, architecture, profile_name):
         if not path.startswith('/var/lib/') or os.path.normpath(path) != path or at(path).exists() \
                 or any(path.startswith(f'{directory}/') for directory in state_dirs):
             fail(f'{name}: run-time file {path} must be a file under /var/lib that the image does not carry')
+    special_modes = spec.get('special_modes', {})
+    for path, declared in special_modes.items():
+        if not path.startswith(('/usr/', '/opt/')) or os.path.normpath(path) != path \
+                or not isinstance(declared, dict) or not declared.get('reason') \
+                or not isinstance(declared.get('mode'), str) or not set(declared['mode']) <= set('01234567'):
+            fail(f'{name}: special mode of {path} needs a path in the layer, an octal "mode" and a "reason"')
     manifest = {
         'schema': 'org.projectluma.builtin-mod-manifest/v1',
         'id': spec['id'], 'name': name, 'kind': spec['kind'], 'title': spec['title'],
@@ -366,6 +372,9 @@ def build(spec, architecture, profile_name):
         'removed_base_directories': sorted(removed_dirs),
         'data': data_records,
         'base_carried': spec.get('base_carried', {}),
+        # setuid, setgid, world-writable or non-root files the layer may carry
+        # (layer_guard.py refuses every other one).
+        'special_modes': dict(sorted(special_modes.items())),
     }
     out = at(f'{BUILTIN}/{name}.json')
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -420,10 +429,24 @@ def pack(directory, image):
         pseudo.unlink()
 
 
+def layer_guard():
+    """The Mods engine's layer guard, from this source tree."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        'luma_mods_layer_guard', SRC / 'src/luma-mods/luma_mods/layer_guard.py')
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses look their module up
+    spec.loader.exec_module(module)
+    return module
+
+
 def refresh():
     """Recompute each manifest's layer file lists (finalize-image.sh adds the
     extension-release files once os-release exists), then pack each layer
-    directory into its image and point the manifest and enable link at it."""
+    directory into its image and point the manifest and enable link at it.
+    Each image must pass the layer guard against this image's own tree, the
+    check the engine repeats before every merge."""
+    guard = layer_guard()
     for path in sorted(at(BUILTIN).glob('*.json')):
         manifest = json.loads(path.read_text())
         for layer in manifest['layers'].values():
@@ -438,6 +461,9 @@ def refresh():
                 at(layer['enable']).unlink()
                 os.symlink(image, at(enable))
             layer.update(path=image, enable=enable, sha256=sha256(at(image)), size=at(image).stat().st_size)
+            problems = guard.check_layer(at(image), guard.RootBase(ROOT), manifest)
+            if problems:
+                fail(f'{manifest["name"]}: the layer would change the base: ' + '; '.join(problems[:10]))
         path.write_text(json.dumps(manifest, indent=1, sort_keys=True) + '\n')
 
 

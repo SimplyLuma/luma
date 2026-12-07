@@ -3,7 +3,9 @@
 
   depot-review serve                       claim work from the Hub until stopped
   depot-review check FILE [--arch A] [--format F] [--app-id ID] [--declare WORD ...] [--no-vm]
-                                           check one package locally and print the report
+                       [--mod-manifest JSON]
+                                           check one package (or, with --format mod, one Mod's system
+                                           extension image) locally and print the report
   depot-review recheck SUBMISSION_JSON ...  re-run the checks of submissions already reported (from their
                                            job's submission.json) and print each verdict; reports nothing
   depot-review publish --id ID --app-id ID BUNDLE:ARCH ...
@@ -39,6 +41,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--app-id", default="")
     c.add_argument("--declare", nargs="*", default=[])
     c.add_argument("--no-vm", action="store_true")
+    c.add_argument("--mod-manifest", type=Path, help="with --format mod: the manifest declaring special modes")
     rc = sub.add_parser("recheck")
     rc.add_argument("submissions", nargs="+", type=Path)
     p = sub.add_parser("publish")
@@ -66,8 +69,10 @@ def main(argv: list[str] | None = None) -> int:
         job.mkdir(parents=True)
         if args.no_vm:
             config.vm_arches = []
-        submission = {"id": "local", "kind": "app", "app_id": args.app_id,
+        submission = {"id": "local", "kind": "mod" if args.format == "mod" else "app", "app_id": args.app_id,
                       "permissions": [{"word": w, "reason": "declared for a local check"} for w in args.declare]}
+        if args.mod_manifest:
+            submission["mod_manifest"] = json.loads(args.mod_manifest.read_text())
         sha = publish.sha256_file(args.file)
         report = service.review(config, None, submission, job,
                                 [{"arch": args.arch, "format": args.format, "path": str(args.file.resolve()),
