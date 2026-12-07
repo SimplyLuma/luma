@@ -35,10 +35,33 @@ done
 if [ -z "$missing" ]; then emit owned-list pass "${#owned[@]} Luma-owned packages, including the forked desktop core"
 else emit owned-list fail "the forked desktop core is not listed:$missing"; fi
 
+# A built-in Mod's packages leave the base rpm database (its manifest in
+# /usr/share/luma/mods/builtin records them) and its data packages are never
+# installed (they become the Mod's data ref). Those names stay Luma-owned.
+mod_provided=$(python3 - <<'MODS'
+import glob, json
+for path in sorted(glob.glob("/usr/share/luma/mods/builtin/*.json")):
+    manifest = json.load(open(path))
+    for package in manifest.get("packages", []):
+        print(package["name"])
+    for data in manifest.get("data", []):
+        print(data["package"])
+MODS
+)
 not_installed=
-for name in "${owned[@]}"; do rpm -q "$name" >/dev/null 2>&1 || not_installed="$not_installed $name"; done
-if [ -z "$not_installed" ]; then emit owned-installed pass "every listed package is installed"
-else emit owned-installed fail "listed but not installed:$not_installed"; fi
+by_mod=
+not_names=
+for name in "${owned[@]}"; do
+  # configure-system.sh (images of 20261207) let rpm's "package X is not installed"
+  # line for a Mod data package into the list; it names no package.
+  case $name in *[[:space:]]*) not_names="$not_names [$name]"; continue ;; esac
+  rpm -q "$name" >/dev/null 2>&1 && continue
+  if grep -qxF -- "$name" <<<"$mod_provided"; then by_mod="$by_mod $name"
+  else not_installed="$not_installed $name"; fi
+done
+if [ -n "$not_installed" ]; then emit owned-installed fail "listed but not installed:$not_installed"
+elif [ -n "$by_mod" ]; then emit owned-installed pass "every listed package is installed or provided by a built-in Mod:$by_mod${not_names:+; not package names:$not_names}"
+else emit owned-installed pass "every listed package is installed${not_names:+; not package names:$not_names}"; fi
 
 # Every repository section in /etc/yum.repos.d excludes every owned name.
 out=$(python3 - "$list" <<'CHECK'
