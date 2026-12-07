@@ -4,7 +4,7 @@
 
 Name:           luma-mods
 Version:        0.1.0
-Release:        1.luma.27%{?dist}
+Release:        1.luma.28%{?dist}
 Summary:        Project Luma Mod inspection and lifecycle foundation
 License:        Apache-2.0
 URL:            https://github.com/SimplyLuma/luma
@@ -188,7 +188,7 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_datadir}/polkit-1/actions/org.projectluma.mods.policy
 
 %changelog
-* Sun Dec 06 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Sun Dec 06 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.28
 - Layer guard (luma_mods.layer_guard), shared with Depot's Mod review and the
   image build: refuses a layer that changes a base directory's owner, group
   or mode (overlayfs takes them from the top layer), puts a directory over a
