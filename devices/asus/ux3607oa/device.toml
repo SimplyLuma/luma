@@ -11,10 +11,11 @@ maintainers = ["@nmcmil"]
 
 [kernel]
 # Linux 7.3.6 plus the FixItFoundry A16 stable series (170 patches, Qualcomm
-# glymur-laptops/LKML backports and A16 board fixes), hardware-verified there.
+# glymur-laptops/LKML backports and A16 board fixes), hardware-verified there,
+# then Luma's patches/linux-zenbook-a16.
 source_lock = "config/kernel/zenbook-a16-7.3.json"
-release = "7.3.6-2.luma.zenbooka16.fc44.aarch64"
-rpm_version_release = "7.3.6-2.luma.zenbooka16.fc44"
+release = "7.3.6-3.luma.zenbooka16.fc44.aarch64"
+rpm_version_release = "7.3.6-3.luma.zenbooka16.fc44"
 config = "config/kernel/zenbook-a16.config"
 dtb = "qcom/glymur-asus-zenbook-a16-ux3607oa.dtb"
 # vmlinuz, modules and /usr/lib/modules/<release>/devicetree (OSTree adds it

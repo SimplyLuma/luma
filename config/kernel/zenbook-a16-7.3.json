@@ -1,7 +1,7 @@
 {
   "schema": "org.projectluma.kernel-source/v1",
   "version": "7.3.6",
-  "release": "7.3.6-2.luma.zenbooka16.fc44.aarch64",
+  "release": "7.3.6-3.luma.zenbooka16.fc44.aarch64",
   "architecture": "aarch64",
   "device_tree": "qcom/glymur-asus-zenbook-a16-ux3607oa.dtb",
   "sources": {
@@ -29,6 +29,17 @@
     "apply": "git apply --index in series order on the linux-7.3.6 tree",
     "result_tree": "0b17d8b9b3707524340fd1c01536a8db15c0e21d",
     "origin": "FixItFoundry stable track (kernel/stable/build.json); authors and upstream status per patch in UPSTREAM-CREDITS.md and patches/stable/port-map.json"
+  },
+  "luma_patches": {
+    "directory": "patches/linux-zenbook-a16",
+    "apply": "git apply --index in order after the A16 series",
+    "patches": [
+      {
+        "path": "0001-drm-msm-dpu-dither-DP-output-below-the-sink-bpc.patch",
+        "sha256": "83f80e4306d83e38ee820368586af18166d382677dde5e2621d89ef68f289368"
+      }
+    ],
+    "result_tree": "46479123542d72402e25e226987d7fa06732232f"
   },
   "base_config": {
     "source": "a16",

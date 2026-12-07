@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Unpack Linux 7.3.6 and the pinned A16 series (config/kernel/zenbook-a16-7.3.json),
-# apply the series in order and require the recorded source tree.
+# apply the series in order and require the recorded source tree, then apply
+# Luma's patches (luma_patches) and require their recorded tree.
 # usage: prepare-zenbook-a16.sh LINUX_TARBALL A16_TARBALL OUTPUT
 set -euo pipefail
 repo_root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
@@ -31,5 +32,15 @@ done <"$series"
 [ "$count" = "$(field patch_series.count)" ] || { echo "applied $count patches" >&2; exit 1; }
 tree=$(git -C "$src" write-tree)
 [ "$tree" = "$(field patch_series.result_tree)" ] || { echo "source tree $tree differs from the lock" >&2; exit 1; }
+luma_count=0
+while IFS=' ' read -r name sum; do
+    patch=$repo_root/$(field luma_patches.directory)/$name
+    [ "$(sha256sum <"$patch" | cut -d' ' -f1)" = "$sum" ] || { echo "$name hash mismatch" >&2; exit 1; }
+    git -C "$src" apply --index "$patch"
+    luma_count=$((luma_count + 1))
+done < <(python3 -c 'import json,sys
+for p in json.load(open(sys.argv[1]))["luma_patches"]["patches"]: print(p["path"], p["sha256"])' "$lock")
+tree=$(git -C "$src" write-tree)
+[ "$tree" = "$(field luma_patches.result_tree)" ] || { echo "patched source tree $tree differs from the lock" >&2; exit 1; }
 rm -rf "$src/.git"
-printf 'Prepared %s (%s patches, tree %s)\n' "$src" "$count" "$tree"
+printf 'Prepared %s (%s + %s patches, tree %s)\n' "$src" "$count" "$luma_count" "$tree"
