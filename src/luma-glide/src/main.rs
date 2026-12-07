@@ -8,6 +8,7 @@
 //!   luma-glide bench DEVICE [SECS] [HZ]    synthetic motion to DEVICE, then the latency report
 //!   luma-glide pubkey                      this device's Glide key (development peers.json)
 mod daemon;
+mod edges;
 mod mutter;
 mod netwatch;
 mod options;
