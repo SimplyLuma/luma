@@ -10,6 +10,14 @@ section: Overview
 Changes to these docs that affect what you build, newest first. Platform API
 changes name the platform version they apply to.
 
+## December 7, 2026: one markup tool row
+
+**Added**
+
+- `MarkupTools`, `MarkupTool`, `MARKUP_TOOLS`, `MARKUP_INKS`, `MARKUP_WIDTHS`:
+  the markup and drawing tool row with its Color and width menu, shared by
+  Viewer and Notes (`LUMAUI_API_LEVEL` 21).
+
 ## November 25, 2026: editors that work on content in place
 
 **Added**
