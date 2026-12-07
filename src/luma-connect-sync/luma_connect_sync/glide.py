@@ -172,6 +172,7 @@ class Glide:
         self.name = name
         self.lock = threading.RLock()
         self._offered: tuple | None = None  # (what the last offer said, when it expires)
+        self._asked: tuple | None = None    # (port, key, extra) the client last asked to offer, readers or not
 
     def _listed(self) -> dict[str, dict]:
         return {d["device"]: d for d in self.devices() if d.get("state") == "member"}
@@ -188,6 +189,7 @@ class Glide:
         if set(extra) != set(self.EXTRA) or any(len(v) != self.EXTRA[k] for k, v in extra.items()):
             raise ValueError(f"this offer needs {sorted(self.EXTRA)}")
         with self.lock:
+            self._asked = (int(port), bytes(key), dict(extra))
             readers = self._readers()
             if not readers:
                 return "no_readers"
@@ -210,9 +212,22 @@ class Glide:
             self._offered = (what, record["expires"])
             return "published"
 
+    def reseal(self) -> str | None:
+        """Seal the offer the client last asked for again when the members it is for changed (a device joined or left,
+        or it had no reader then). Nothing when nothing was asked, or the readers are the same."""
+        with self.lock:
+            if self._asked is None:
+                return None
+            readers = tuple(sorted(self._readers()))
+            if not readers or (self._offered is not None and self._offered[0][0] == readers):
+                return None
+            port, key, extra = self._asked
+            return self.publish(port, key, **extra)
+
     def withdraw(self) -> None:
         with self.lock:
             self._offered = None
+            self._asked = None
             _version, current = self.engine.get(self.ZONE, offer_name(self.device))
             if current:
                 self.engine.save(self.ZONE, offer_name(self.device), None)
