@@ -170,6 +170,28 @@ if __name__ == '__main__':
 
 
 class PlaceRunTest(unittest.TestCase):
+    def test_older_apps_keep_text_and_never_send_placements_back(self):
+        """Placed blocks reach an older app as lossy: it shows the body and does not replace the details."""
+        from unittest import mock
+        from prairie_apps import notes_backend
+        from prairie_apps.connect_notes import NotesDeltaSync
+        body = "first\nbeside"
+        place = {"start": 6, "end": 12, "style": "place", "x": 320, "y": 48, "w": 240}
+        item = {"meta": {"version": 1, "runs": [place], "mark": None, "order": 0, "parent": None}}
+        sync = object.__new__(NotesDeltaSync)
+        self.assertEqual(NotesDeltaSync._usable_details(sync, item, body, [])["runs"], [place])
+        older = notes_backend.RUN_STYLES - {"ink", "place"}
+        with mock.patch.object(notes_backend, "RUN_STYLES", older):
+            self.assertIsNone(NotesDeltaSync._usable_details(sync, item, body, []))
+
+    def test_store_backs_up_once_before_the_first_placed_block(self):
+        folder = Path(tempfile.mkdtemp(prefix='notes-place-'))
+        store = NotesStore(folder / 'notes.sqlite3')
+        run = {"start": 6, "end": 12, "style": "place", "x": 40, "y": 24, "w": 240}
+        note = store.create_note(title='Blocks', body='first\nsecond', runs=(run,))
+        store.update_note(note.id, title='Blocks', body='first\nsecond', runs=(run,))
+        self.assertEqual(len(list(folder.glob('notes.sqlite3.before-ink-*'))), 1)
+
     def test_backend_takes_placed_blocks_and_refuses_bad_ones(self):
         from prairie_apps.notes_backend import _validate_runs
         body = "first\nsecond"

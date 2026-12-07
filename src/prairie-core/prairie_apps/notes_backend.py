@@ -154,7 +154,7 @@ class NotesStore:
             self._backup_before_v70_write("files")
         if any(run.get("style") in V70_RUN_STYLES for run in runs):
             self._backup_before_v70_write()
-        if any(run.get('style') == 'ink' for run in runs):
+        if any(run.get('style') in ('ink', 'place') for run in runs):
             self._backup_before_v70_write('ink')
         if folder_id is not None and self.connection.execute(
                 "SELECT 1 FROM folders WHERE id=?", (folder_id,)).fetchone() is None:
@@ -188,7 +188,7 @@ class NotesStore:
             self._backup_before_v70_write('files')
         if any(run.get('style') in V70_RUN_STYLES for run in runs):
             self._backup_before_v70_write()
-        if any(run.get('style') == 'ink' for run in runs):
+        if any(run.get('style') in ('ink', 'place') for run in runs):
             self._backup_before_v70_write('ink')
         note_id, now = str(uuid.uuid4()), _now()
         with self.connection:
@@ -276,7 +276,7 @@ class NotesStore:
             self._backup_before_v70_write("files")
         if any(run.get("style") in V70_RUN_STYLES for run in runs):
             self._backup_before_v70_write()
-        if any(run.get('style') == 'ink' for run in runs):
+        if any(run.get('style') in ('ink', 'place') for run in runs):
             self._backup_before_v70_write('ink')
         with self.connection:
             if expected is not ...:
@@ -310,7 +310,7 @@ class NotesStore:
             self._backup_before_v70_write("files")
         if any(run.get("style") in V70_RUN_STYLES for run in runs):
             self._backup_before_v70_write()
-        if any(run.get('style') == 'ink' for run in runs):
+        if any(run.get('style') in ('ink', 'place') for run in runs):
             self._backup_before_v70_write('ink')
         with self.connection:
             if expected is not ...:

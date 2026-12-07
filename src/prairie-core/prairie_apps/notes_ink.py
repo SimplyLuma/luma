@@ -241,6 +241,7 @@ def _frame_class():
             self.head = None                        # Pages/Canvas: the note's icon and title, on the sheet
             self.head_h = 0.0
             self.lag = (0.0, 0.0)                   # Canvas grew left/up: drawn back until the scroll follows
+            self.handle = None                      # (block, "left"|"right") under the pointer
 
         # sheet geometry
         def column(self, width: float) -> float:
@@ -377,10 +378,54 @@ def _frame_class():
                     self._rule(snapshot, 0.0, 0.0, float(self.get_width()) + abs(self.lag[0]),
                                float(self.get_height()) + abs(self.lag[1]))
             for child in (self.ink.under, self.head, self.ink.view, self.ink.over):
-                if child is not None and child.get_parent() is self:
+                if child is self.ink.view and self.layout != "scroll":
+                    self._snapshot_text(snapshot)
+                elif child is not None and child.get_parent() is self:
                     self.snapshot_child(child, snapshot)
+            if self.handle is not None:
+                self._handle(snapshot)
             if lagging:
                 snapshot.restore()
+
+        def _snapshot_text(self, snapshot) -> None:
+            """The text, each block's share of it moved to where the block is (beside an earlier block)."""
+            view = self.ink.view
+            boxes = self.ink.block_boxes()
+            if not any(box[7] for box in boxes):
+                self.snapshot_child(view, snapshot)
+                return
+            top = self.origin[1] + self.offset[1] * self.scale
+            far = float(max(self.get_width(), self.get_height())) + 4096.0
+            for k, box in enumerate(boxes):
+                y0 = top + box[4] * self.scale if k else -far
+                y1 = top + boxes[k + 1][4] * self.scale if k + 1 < len(boxes) else far
+                if y1 <= y0:
+                    continue
+                snapshot.save()
+                snapshot.translate(Graphene.Point().init(0, box[7] * self.scale))
+                snapshot.push_clip(Graphene.Rect().init(-far, y0, 2 * far, y1 - y0))
+                self.snapshot_child(view, snapshot)
+                snapshot.pop()
+                snapshot.restore()
+
+        def _handle(self, snapshot) -> None:
+            """The side of the block under the pointer: a short bar to drag (move on the left, width on
+            the right)."""
+            k, side = self.handle
+            placed = {line for line, *_rest in self.ink.blocks()}
+            boxes = [box for box in self.ink.block_boxes() if box[0] in placed]
+            if k >= len(boxes):
+                return
+            _f, _l, x0, x1, _band, top, bottom, dy = boxes[k]
+            x, y = self.from_sheet(self.offset[0] + (x0 - 6 if side == "left" else x1 + 6),   # in the gutter
+                                   self.offset[1] + (top + bottom) / 2 + dy)
+            h = min(28.0, max(12.0, (bottom - top) * self.scale))
+            rect = Gsk.RoundedRect()
+            rect.init_from_rect(Graphene.Rect().init(x - 2, y - h / 2, 4, h), 2)
+            snapshot.push_rounded_clip(rect)
+            snapshot.append_color(self._rgba("rgba(61,139,255,0.9)"),
+                                  Graphene.Rect().init(x - 2, y - h / 2, 4, h))
+            snapshot.pop()
 
         def _rule(self, snapshot, x0: float, y0: float, x1: float, y1: float) -> None:
             """Lined, Grid or Dots paper over (x0, y0)-(x1, y1) in widget pixels: the baseline grid the
@@ -528,16 +573,19 @@ class NoteInk:
         self.view.add_controller(keys)
         self.page.buffer.connect_after("changed", lambda *_: self.relayout())
         self.view.connect("notify::width", lambda *_: self.relayout())
-        empty = Gtk.GestureClick()
-        empty.connect("released", self._empty_tap)
-        self.widget.add_controller(empty)
-        # Pages/Canvas: drag a placed block by its left edge; the ink on its words goes with it.
+        # Pages/Canvas, one press gesture before the text sees it: a block's left edge moves the block (its
+        # ink goes with it), its right edge sets its width, a tap in empty space starts a block there, and a
+        # press on a block drawn beside an earlier one puts the caret (or a drag the selection) in its text.
         edge = Gtk.GestureDrag(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         edge.connect("drag-begin", self._edge_begin)
         edge.connect("drag-update", self._edge_update)
         edge.connect("drag-end", self._edge_end)
         self.widget.add_controller(edge)
         self._edge = None
+        hover = Gtk.EventControllerMotion()
+        hover.connect("motion", self._edge_hover)
+        hover.connect("leave", lambda *_: self._edge_hover(None, -1e9, -1e9))
+        self.widget.add_controller(hover)
         self.drawing = False
         self.pen_mode = False
         self._forwarding = False
@@ -784,15 +832,16 @@ class NoteInk:
             x, y = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, 0, 0)
             return float(x), float(y), float(y)
         it = self.page.buffer.get_iter_at_mark(mark)
+        dy = self._line_dy(it.get_line())
         if kind == "on":
             rect = view.get_iter_location(it)
             x, y = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, rect.x, rect.y)
             line_y, line_h = view.get_line_yrange(it)
             _, bottom = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, 0, line_y + line_h)
-            return float(x), float(y), float(bottom)
+            return float(x), float(y) + dy, float(bottom) + dy
         line_y, line_h = view.get_line_yrange(it)  # the whole paragraph, every wrapped line
         x, y = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, 0, line_y + line_h)
-        return float(x), float(y), float(y)
+        return float(x), float(y) + dy, float(y) + dy
 
     def _layout(self) -> dict:
         """Every stroke's frame position: groups (strokes sharing one anchor) placed together."""
@@ -950,6 +999,9 @@ class NoteInk:
                 return {"at": [round(x0 - ox, 2), round(y0 - oy, 2)], "d": [0, 0]}
         x0, y0, x1, y1 = x0 - ox, y0 - oy, x1 - ox, y1 - oy
         fx, fy = stroke.points[0][0] - ox, stroke.points[0][1] - oy
+        hit = self._hit(fx, fy)
+        moved = hit[1] if hit is not None else 0.0     # look up the words where the text lays them out
+        y0, y1, fy = y0 - moved, y1 - moved, fy - moved
         bx0, by0 = view.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(x0), int(y0))
         bx1, by1 = view.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(x1), int(y1))
         bfx, bfy = view.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(fx), int(fy))
@@ -993,7 +1045,8 @@ class NoteInk:
         vx, vy, _ = self._view_origin(kind, mark)
         key = f"new:{id(mark)}"
         self._marks[key] = mark
-        return {kind: [offset, make_ctx(body, offset)], "d": [round(x0 - vx, 2), round(y0 - vy, 2)], "_key": key}
+        return {kind: [offset, make_ctx(body, offset)], "d": [round(x0 - vx, 2), round(y0 + moved - vy, 2)],
+                "_key": key}
 
 
     # ── layouts (Scroll, Pages, Canvas) ──
@@ -1168,7 +1221,8 @@ class NoteInk:
         buffer, view = self.page.buffer, self.view
         have = self.block_layout.breaks
         lines, before = [], 0
-        for n in range(buffer.get_line_count()):
+        blocks = self.blocks()
+        for n in range(blocks[0][0] if blocks else buffer.get_line_count()):
             it = buffer.get_iter_at_line(n)
             it = it[1] if isinstance(it, tuple) else it
             y, h = view.get_line_yrange(it)
@@ -1185,13 +1239,18 @@ class NoteInk:
             if self.frame.layout == "scroll":
                 self.block_layout.set_places({})   # Scroll shows the blocks in reading order
 
-    # Placed text blocks (Pages, Canvas): every line of a block gets its margins, its first line the space
-    # that brings it down to its row. Blocks follow each other in reading order, so one that would start
-    # above the end of the previous block starts right under it.
+    # Placed text blocks (Pages, Canvas): one text view lays the blocks out one after another; every line
+    # of a block gets its margins, its first line the space that brings it down to its row. A block whose
+    # row is above where the text puts it (beside an earlier block) is drawn moved up by `dy` instead.
     _placing = False
+    EDGE = 12.0                                   # how near a block's side a press takes the side
 
     def blocks(self) -> list:
         return self.page.place_blocks() if hasattr(self.page, "place_blocks") else []
+
+    def _lead_right(self, column: float) -> float:
+        """Canvas: the text before the first block keeps the first column's width as blocks widen the sheet."""
+        return max(0.0, column - CANVAS_COLUMN) if self.frame.layout == "canvas" else 0.0
 
     def _place_blocks(self) -> bool:
         self._placing = False
@@ -1203,12 +1262,15 @@ class NoteInk:
         buffer, view = self.page.buffer, self.view
         have = layout.places
         wanted, cum_old, cum_new = {}, 0, 0
+        lead = int(self._lead_right(column))
         k = -1
         for n in range(buffer.get_line_count()):
             while k + 1 < len(blocks) and blocks[k + 1][0] <= n:
                 k += 1
             cum_old += have.get(n, (0, 0, 0))[2]
             if k < 0:
+                if lead:
+                    wanted[n] = (0, lead, 0)
                 continue
             first, x, y, w = blocks[k]
             x = max(0.0, min(x, column - 40))
@@ -1224,20 +1286,73 @@ class NoteInk:
         layout.set_places(wanted)
         return False
 
+    def block_boxes(self) -> list:
+        """Where the text is drawn, in the view's units: [(first line, last line, x0, x1, band top, top,
+        bottom, dy)] for the text before the first block (if any) and each placed block. `band top`..next
+        band top is the block's share of the laid-out text, drawn `dy` lower (dy <= 0 beside an earlier
+        block); `top`..`bottom` is its text as laid out (add dy for where it shows)."""
+        if self.frame.layout == "scroll" or not hasattr(self.page, "place_blocks"):
+            return []
+        Gtk = _gtk()[2]
+        buffer, view = self.page.buffer, self.view
+        count = buffer.get_line_count()
+        column = self._column()
+        blocks = self.blocks()
+        starts = [(0, 0.0, None, column - self._lead_right(column))] if not blocks or blocks[0][0] > 0 else []
+        starts += [(line, max(0.0, min(x, column - 40)), y, w) for line, x, y, w in blocks]
+        boxes = []
+        for k, (first, x, y, w) in enumerate(starts):
+            last = (starts[k + 1][0] - 1) if k + 1 < len(starts) else count - 1
+            first_it = buffer.get_iter_at_line(first)
+            first_it = first_it[1] if isinstance(first_it, tuple) else first_it
+            last_it = buffer.get_iter_at_line(last)
+            last_it = last_it[1] if isinstance(last_it, tuple) else last_it
+            band = view.get_line_yrange(first_it)[0]
+            top = view.get_iter_location(first_it).y
+            y1, h1 = view.get_line_yrange(last_it)
+            band = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, 0, band)[1]
+            top = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, 0, top)[1]
+            bottom = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, 0, y1 + h1)[1]
+            dy = 0.0 if y is None else float(y) - top
+            if abs(dy) < 1:
+                dy = 0.0
+            boxes.append((first, last, x, min(column, x + w), float(band), float(top), float(bottom), dy))
+        return boxes
+
+    def _hit(self, x: float, y: float, boxes=None):
+        """The text block drawn at (x, y) in the view's units: (box index, dy) or None for empty space."""
+        boxes = self.block_boxes() if boxes is None else boxes
+        for k in range(len(boxes) - 1, -1, -1):
+            _f, _l, x0, x1, _band, top, bottom, dy = boxes[k]
+            if x0 <= x <= x1 and top + dy - 2 <= y <= bottom + dy:
+                return k, dy
+        return None
+
+    def _line_dy(self, line: int) -> float:
+        for first, last, *_rest, dy in self.block_boxes():
+            if first <= line <= last:
+                return dy
+        return 0.0
+
+    def block_edge(self, x: float, y: float):
+        """The placed block with a side at (x, y) in the view's units: (index, "left"|"right", x, y, w)."""
+        blocks = self.blocks()
+        boxes = [box for box in self.block_boxes() if box[0] in {b[0] for b in blocks}]
+        for k in range(len(boxes) - 1, -1, -1):
+            _f, _l, x0, x1, _band, top, bottom, dy = boxes[k]
+            if not top + dy - 4 <= y <= bottom + dy + 4:
+                continue
+            _line, bx, by, bw = blocks[k]
+            if abs(x - x0) <= self.EDGE:
+                return k, "left", bx, by, bw
+            if abs(x - x1) <= self.EDGE:
+                return k, "right", bx, by, bw
+        return None
+
     def block_at_edge(self, x: float, y: float):
         """The placed block whose left edge is at (x, y) in the view's units: (index, x, y, w) or None."""
-        blocks = self.blocks()
-        buffer, view = self.page.buffer, self.view
-        for k, (line, bx, by, bw) in enumerate(blocks):
-            last = (blocks[k + 1][0] - 1) if k + 1 < len(blocks) else buffer.get_line_count() - 1
-            first_it = buffer.get_iter_at_line(line)
-            last_it = buffer.get_iter_at_line(last)
-            top = view.get_iter_location(first_it[1] if isinstance(first_it, tuple) else first_it).y
-            y1, h1 = view.get_line_yrange(last_it[1] if isinstance(last_it, tuple) else last_it)
-            left = self.block_layout.places.get(line, (bx, 0, 0))[0] if self.block_layout else bx
-            if abs(x - left) <= 12 and top - 4 <= y <= y1 + h1 + 4:
-                return k, bx, by, bw
-        return None
+        found = self.block_edge(x, y)
+        return (found[0], *found[2:]) if found is not None and found[1] == "left" else None
 
     def move_block(self, index: int, x: float, y: float) -> None:
         """Put block `index` at (x, y), snapped to the grid."""
@@ -1246,32 +1361,94 @@ class NoteInk:
         self.page.add_place(line, max(0.0, round(x / GRID_X) * GRID_X), max(0.0, round(y / row) * row), w)
         self.relayout()
 
-    def _edge_begin(self, gesture, x, y) -> None:
-        self._edge = None
-        if self.frame.layout == "scroll" or self.tools_shown():
-            gesture.set_state(_gtk()[2].EventSequenceState.DENIED)
-            return
+    def size_block(self, index: int, w: float) -> None:
+        """Make block `index` `w` wide (8 pt steps, at least 120; on a page, no wider than its text)."""
+        line, x, y, _w = self.blocks()[index]
+        w = max(120.0, round(w / GRID_X) * GRID_X)
+        if self.frame.layout == "pages":
+            w = min(w, max(120.0, page_text_size(self.frame.size)[0] - x))
+        self.page.add_place(line, x, y, w)
+        self.relayout()
+
+    def _view_point(self, x: float, y: float) -> tuple[float, float]:
         sx, sy = self.frame.to_sheet(x, y)
-        found = self.block_at_edge(sx - self.frame.offset[0], sy - self.frame.offset[1])
-        if found is None:
-            gesture.set_state(_gtk()[2].EventSequenceState.DENIED)
+        return sx - self.frame.offset[0], sy - self.frame.offset[1]
+
+    def _edge_begin(self, gesture, x, y) -> None:
+        Gtk = _gtk()[2]
+        self._edge = None
+        if self.frame.layout == "scroll" or self.tools_shown() or gesture.get_current_button() not in (0, 1):
+            gesture.set_state(Gtk.EventSequenceState.DENIED)
             return
-        self._edge = found
-        gesture.set_state(_gtk()[2].EventSequenceState.CLAIMED)
+        vx, vy = self._view_point(x, y)
+        found = self.block_edge(vx, vy)
+        if found is not None:
+            self._edge = ("edge", found)
+        else:
+            boxes = self.block_boxes()
+            hit = self._hit(vx, vy, boxes)
+            right = float("inf") if self.frame.layout == "canvas" else self._column() + GRID_X * 4
+            if hit is None and -GRID_X * 4 <= vx <= right and vy >= 0:
+                self._edge = ("tap", (vx, vy))
+            elif hit is not None and hit[1]:
+                # Drawn beside an earlier block: the text view would find other words under the press.
+                it = self._iter_at(vx, vy - hit[1])
+                self.page.buffer.place_cursor(it)
+                self.view.grab_focus()
+                self._edge = ("select", (hit[1], self.page.buffer.create_mark(None, it, True)))
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED if self._edge else Gtk.EventSequenceState.DENIED)
 
-    def _edge_update(self, _gesture, dx, dy) -> None:
-        if self._edge is not None:
-            k, x, y, _w = self._edge
-            self.move_block(k, x + dx / self.frame.scale, y + dy / self.frame.scale)
+    def _iter_at(self, x: float, y: float):
+        Gtk = _gtk()[2]
+        bx, by = self.view.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(x), int(y))
+        found = self.view.get_iter_at_location(bx, by)
+        return found[1] if isinstance(found, tuple) else found
 
-    def _edge_end(self, _gesture, _dx, _dy) -> None:
-        if self._edge is not None:
-            self._edge = None
+    def _edge_update(self, gesture, dx, dy) -> None:
+        if self._edge is None:
+            return
+        kind, what = self._edge
+        if kind == "edge":
+            k, side, x, y, w = what
+            if side == "left":
+                self.move_block(k, x + dx / self.frame.scale, y + dy / self.frame.scale)
+            else:
+                self.size_block(k, w + dx / self.frame.scale)
+        elif kind == "select":
+            moved, mark = what
+            ok, sx, sy = gesture.get_start_point()
+            vx, vy = self._view_point(sx + dx, sy + dy)
+            buffer = self.page.buffer
+            buffer.select_range(self._iter_at(vx, vy - moved), buffer.get_iter_at_mark(mark))
+
+    def _edge_end(self, _gesture, dx, dy) -> None:
+        edge, self._edge = self._edge, None
+        if edge is None:
+            return
+        kind, what = edge
+        if kind == "edge":
             self.on_changed()
+        elif kind == "select":
+            self.page.buffer.delete_mark(what[1])
+        elif kind == "tap" and abs(dx) < 6 and abs(dy) < 6:
+            self.type_at(*what)
+
+    def _edge_hover(self, _motion, x, y) -> None:
+        """A handle on the side of the block under the pointer: move on the left, width on the right."""
+        found = None
+        if self.frame.layout != "scroll" and not self.tools_shown() and x > -1e8:
+            found = self.block_edge(*self._view_point(x, y))
+        handle = (found[0], found[1]) if found is not None else None
+        if handle != self.frame.handle:
+            self.frame.handle = handle
+            self.frame.set_cursor_from_name(None if handle is None else
+                                            ("grab" if handle[1] == "left" else "ew-resize"))
+            self.frame.queue_draw()
 
     def place_text(self, x: float, y: float) -> None:
         """Start a text block at (x, y) in the view's units: snapped to 8 pt across and to the body-line
-        grid down, on a new last paragraph, caret in it."""
+        grid down, as a new paragraph in reading order (top, then left: what Scroll and older apps show),
+        caret in it."""
         buffer = self.page.buffer
         row = self._body_line()
         x = max(0.0, round(x / GRID_X) * GRID_X)
@@ -1281,13 +1458,28 @@ class NoteInk:
             x = min(x, page_text_size(self.frame.size)[0] - w)
         else:
             w = max(240.0, CANVAS_COLUMN - x)
+        later = [b for b in self.blocks() if (b[2], b[1]) > (y, x)]
         buffer.begin_user_action()
-        end = buffer.get_end_iter()
-        if end.get_line_offset() > 0 or buffer.get_line_count() == 1 and buffer.get_char_count():
-            buffer.insert(end, "\n")
+        if later:
+            line, *before = later[0]
+            if line == 0:
+                # The new paragraph goes in front of everything: the block that started the text moves down.
+                buffer.insert(buffer.get_start_iter(), "\n")
+                self.page.add_place(1, *before)
+            else:
+                at = buffer.get_iter_at_line(line)
+                at = at[1] if isinstance(at, tuple) else at
+                at.backward_char()
+                buffer.insert(at, "\n")
+        else:
+            end = buffer.get_end_iter()
+            if end.get_line_offset() > 0 or buffer.get_line_count() == 1 and buffer.get_char_count():
+                buffer.insert(end, "\n")
+            line = buffer.get_line_count() - 1
         buffer.end_user_action()
-        self.page.add_place(buffer.get_line_count() - 1, x, y, w)
-        buffer.place_cursor(buffer.get_end_iter())
+        self.page.add_place(line, x, y, w)
+        at = buffer.get_iter_at_line(line)
+        buffer.place_cursor(at[1] if isinstance(at, tuple) else at)
         self.view.grab_focus()
         self.relayout()
         self.on_changed()
@@ -1310,14 +1502,16 @@ class NoteInk:
         """A tap at (x, y) in the view's units below the text: blank lines down to that grid row, caret
         there. Returns whether it did."""
         buffer, view = self.page.buffer, self.view
+        if self.frame.layout != "scroll" and hasattr(self.page, "add_place"):
+            if self._hit(x, y) is not None:
+                return False
+            self.place_text(x, y)
+            return True
         end = buffer.get_end_iter()
         top, height = view.get_line_yrange(end)
         bottom = top + height
         if y <= bottom + 2:
             return False
-        if self.frame.layout != "scroll" and hasattr(self.page, "add_place"):
-            self.place_text(x, y)
-            return True
         row = self._body_line()
         lines = max(1, int(round((y - bottom) / row)))
         buffer.begin_user_action()
@@ -1326,15 +1520,6 @@ class NoteInk:
         buffer.place_cursor(buffer.get_end_iter())
         view.grab_focus()
         return True
-
-    def _empty_tap(self, gesture, n_press, x, y) -> None:
-        if self.frame.layout == "scroll" or self.tools_shown() or n_press != 1:
-            return
-        sx, sy = self.frame.to_sheet(x, y)
-        ox, oy = self.frame.offset
-        right = float("inf") if self.frame.layout == "canvas" else self._column() + GRID_X * 4
-        if -GRID_X * 4 <= sx - ox <= right and self.type_at(sx - ox, sy - oy):
-            gesture.set_state(_gtk()[2].EventSequenceState.CLAIMED)
 
     # Two fingers
     def _pinch_begin(self, gesture, _sequence) -> None:

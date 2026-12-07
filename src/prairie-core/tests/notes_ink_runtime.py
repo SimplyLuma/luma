@@ -421,6 +421,72 @@ class LayoutTest(InkWindow):
         self.assertTrue(buffer.get_iter_at_mark(buffer.get_insert()).is_end())
         self.assertFalse(self.ink.type_at(20, 4))
 
+    def test_blocks_side_by_side(self):
+        """A block beside another shows on the row it was put on; the text keeps reading order."""
+        self.w._set_ink_layout('canvas')
+        pump(.5)
+        ink, page = self.ink, self.page
+        buffer, view = page.buffer, page.view
+        top, line_h = view.get_line_yrange(buffer.get_end_iter())
+        row = ink._body_line()
+        self.assertTrue(ink.type_at(24, top + line_h + 3 * row))
+        buffer.insert_at_cursor('Left one\nLeft two\nLeft three')
+        pump(.6)
+        _a, ax, ay, aw = page.place_blocks()[0]
+        self.assertFalse(ink.type_at(ax + 300, ay + 4))           # inside the block: no new one
+        k, side, *_rest = ink.block_edge(ax + aw, ay + 4)
+        self.assertEqual((k, side), (0, 'right'))
+        ink.size_block(k, 253)
+        pump(.4)
+        self.assertEqual(page.place_blocks()[0][3], 256)          # 8 pt steps
+        self.assertTrue(ink.type_at(ax + 296, ay + 2))            # beside it, same row
+        buffer.insert_at_cursor('Right side')
+        pump(.8)
+        blocks = page.place_blocks()
+        self.assertEqual(len(blocks), 2)
+        boxes = [b for b in ink.block_boxes() if b[0] in {line for line, *_r in blocks}]
+        right = boxes[1]
+        self.assertLess(right[7], -row)                            # drawn up, beside the first
+        self.assertAlmostEqual(right[5] + right[7], ay, delta=1)
+        self.assertAlmostEqual(right[2], ax + 296, delta=1)
+        # A block above both goes first in the text: reading order is top, then left.
+        self.assertTrue(ink.type_at(ax, ay - row))
+        buffer.insert_at_cursor('Above')
+        pump(.8)
+        body = buffer.get_text(*buffer.get_bounds(), True)
+        self.assertLess(body.index('Above'), body.index('Left one'))
+        self.assertLess(body.index('Left three'), body.index('Right side'))
+        # A press on the moved block puts the caret in its words, not in the text laid out under it.
+        boxes = {b[0]: b for b in ink.block_boxes()}
+        line = [b for b in page.place_blocks() if b[1] == ax + 296][0][0]
+        box = boxes[line]
+        fx, fy = ink.frame.from_sheet(ink.frame.offset[0] + box[2] + 20, ink.frame.offset[1] + box[5] + box[7] + 4)
+
+        class Press:
+            state = None
+            def get_current_button(self):
+                return 1
+            def set_state(self, state):
+                self.state = state
+            def get_start_point(self):
+                return True, fx, fy
+        press = Press()
+        ink._edge_begin(press, fx, fy)
+        self.assertEqual(press.state, Gtk.EventSequenceState.CLAIMED)
+        ink._edge_update(press, 30, 0)
+        ink._edge_end(press, 30, 0)
+        start, end = buffer.get_selection_bounds()
+        picked = buffer.get_text(start, end, True)
+        self.assertGreaterEqual(len(picked), 2)
+        self.assertIn(picked, 'Right side')
+        # The side under the pointer shows a handle.
+        ink._edge_hover(None, fx - 18, fy)
+        self.assertEqual(ink.frame.handle, (2, 'left'))
+        ink._edge_hover(None, -1e9, -1e9)
+        self.assertIsNone(ink.frame.handle)
+        note, _layer = self.saved_layer()
+        self.assertEqual(len([r for r in note.runs if r['style'] == 'place']), 3)
+
     def test_typing_in_empty_space_lands_where_you_tap(self):
         self.w._set_ink_layout('canvas')
         pump(.5)
@@ -651,13 +717,16 @@ class Pictures(InkWindow):
             self.w._set_ink_layout('canvas')
             pump(.4)
             buffer, view = self.page.buffer, self.page.view
-            top, height = view.get_line_yrange(buffer.get_end_iter())
+            # (not `height`: that is the window's)
+            top, line_h = view.get_line_yrange(buffer.get_end_iter())
             row = self.ink._body_line()
-            self.ink.type_at(24, top + height + 2 * row)
+            self.ink.type_at(24, top + line_h + 2 * row)
             buffer.insert_at_cursor('Bring the spare mic.')
             pump(.4)
-            top, height = view.get_line_yrange(buffer.get_end_iter())
-            self.ink.type_at(648, top + height + 3 * row)
+            first, bx, by, _bw = self.page.place_blocks()[-1]
+            self.ink.size_block(len(self.page.place_blocks()) - 1, 200)
+            pump(.3)
+            self.ink.type_at(bx + 248, by + 2)                     # beside it
             buffer.insert_at_cursor('Questions for Ari: how long is the show, and who edits it?')
         elif mode in ('lined', 'paper-menu', 'grid-canvas'):
             self.w._set_ink_layout('canvas' if mode == 'grid-canvas' else 'pages')
@@ -693,6 +762,11 @@ class Pictures(InkWindow):
             pump(.4)
             self.w.body_scroll.get_hadjustment().set_value(frame.offset[0] * frame.scale - 60)
             scroll.set_value((frame.offset[1] - frame.head_h) * frame.scale - 40 + (560 if mode == 'blocks' else 0))
+            if mode == 'blocks':   # the pointer on the side block's right edge: its width handle
+                ink = self.w.page.ink
+                box = ink.block_boxes()[-1]
+                ink._edge_hover(None, *frame.from_sheet(frame.offset[0] + box[3],
+                                                        frame.offset[1] + (box[5] + box[6]) / 2 + box[7]))
         elif mode in ('pages', 'lined', 'paper-menu'):
             pump(.6)
             scroll.set_value(0)
