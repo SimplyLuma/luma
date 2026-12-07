@@ -111,6 +111,12 @@ class Session(unittest.TestCase):
         dropin = (LAYER / 'usr/lib/systemd/user/hyprland-session.target.d/luma-mod.conf').read_text()
         self.assertIn('Wants=xdg-desktop-autostart.target', dropin)
 
+    def test_session_target_where_the_user_manager_reads_it(self):
+        # Hyprland's CMake puts it in /usr/lib64/systemd/user; the user manager only reads /usr/lib/systemd/user.
+        hook = (MOD / 'build-hook.sh').read_text()
+        self.assertIn('mv "$P/usr/lib64/systemd/user/hyprland-session.target" "$P/usr/lib/systemd/user/"', hook)
+        self.assertIn('build-hook: no hyprland-session.target', hook)
+
     def test_notifications_never_activate_elsewhere(self):
         self.assertIn('/usr/share/dbus-1/services/fr.emersion.mako.service', re.search(r'^DROP=(.*)$', conf(), re.M).group(1))
 

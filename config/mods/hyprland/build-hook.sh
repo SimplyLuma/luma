@@ -46,6 +46,22 @@ hl.bind(mainMod .. " + L", hl.dsp.exec_cmd("loginctl lock-session"))
 LUA
 chmod 0644 "$hypr_default"
 
+# Hyprland's CMake installs its session target under ${CMAKE_INSTALL_LIBDIR} (/usr/lib64/systemd/user), which
+# the user manager never reads, so `systemctl --user start hyprland-session.target` (Compositor.cpp) found no
+# unit: no idle/lock, notifications, polkit agent, autostart or graphical-session.target. User units live in
+# /usr/lib/systemd/user.
+if [ -f "$P/usr/lib64/systemd/user/hyprland-session.target" ]; then
+  mkdir -p "$P/usr/lib/systemd/user"
+  mv "$P/usr/lib64/systemd/user/hyprland-session.target" "$P/usr/lib/systemd/user/"
+  echo "user unit hyprland-session.target: /usr/lib64/systemd/user -> /usr/lib/systemd/user (Mod)" >> "$O/units-moved.txt"
+fi
+[ -f "$P/usr/lib/systemd/user/hyprland-session.target" ] || { echo "build-hook: no hyprland-session.target"; exit 4; }
+if [ -d "$P/usr/lib64/systemd" ]; then
+  [ -z "$(find "$P/usr/lib64/systemd" ! -type d -print -quit)" ] ||
+    { echo "build-hook: unexpected files under /usr/lib64/systemd:"; find "$P/usr/lib64/systemd" ! -type d; exit 4; }
+  find "$P/usr/lib64/systemd" -depth -type d -empty -delete
+fi
+
 # Session plumbing on Hyprland's own session target (Hyprland starts hyprland-session.target): only in a
 # Hyprland session, whatever the person's hyprland.lua starts.
 hypr_wants=$P/usr/lib/systemd/user/hyprland-session.target.wants
