@@ -126,6 +126,9 @@ class UpdatesFollowTheRemote(unittest.TestCase):
             def connect(self, signal, handler):
                 calls[signal] = handler
 
+            def set_no_interaction(self, value):
+                calls['no_interaction'] = value
+
             def add_update(self, ref, subpaths, commit):
                 calls['add_update'] = (ref, subpaths, commit)
 
@@ -148,13 +151,16 @@ class UpdatesFollowTheRemote(unittest.TestCase):
             get_ref=lambda: ref, get_commit=lambda: commit, get_remote=lambda: remote)
         remote = types.SimpleNamespace(get_url=lambda: 'https://dl.flathub.org/repo/', get_disabled=lambda: False,
                                        get_gpg_verify=lambda: True, get_name=lambda: 'flathub')
-        installation = types.SimpleNamespace(get_remote_by_name=lambda name, cancellable: remote)
+        installation = types.SimpleNamespace(get_remote_by_name=lambda name, cancellable: remote,
+                                             list_installed_refs=lambda cancellable: [
+                                                 types.SimpleNamespace(format_ref=lambda: source.ref)])
         with mock.patch.dict(sys.modules, {'gi': gi, 'gi.repository': repository}), \
                 mock.patch.object(depot_flatpak, 'resolve', return_value=source), \
                 mock.patch.object(depot_flatpak, 'installed_ref', return_value=installed):
             depot_flatpak.transaction(installation, source, update=True)
         ready = calls['ready']
         self.assertTrue(ready(types.SimpleNamespace(get_operations=lambda: [op('new')])))
+        self.assertTrue(calls['no_interaction'])
         # A remote that moved between resolving and preparing is refused.
         self.assertFalse(ready(types.SimpleNamespace(get_operations=lambda: [op('newer')])))
 

@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Depot's host service
+Documentation=https://simplyluma.com/apps
+# D-Bus activated (org.projectluma.DepotHost1.service). Named as one of
+# Depot's own units (app-<application id>@<instance>.service), so anything
+# that asks who started a request, such as the Seal, sees Depot.
+
+[Service]
+Type=dbus
+BusName=org.projectluma.DepotHost1
+ExecStart=/usr/bin/python3 -P -m luma_installer.depot_host
