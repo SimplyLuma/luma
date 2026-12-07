@@ -2,7 +2,7 @@
 
 Name:           luma-keyring
 Version:        0.3.0
-Release:        1.luma.4%{?dist}
+Release:        1.luma.5%{?dist}
 Summary:        Saved passwords that unlock when you log in, or say why they cannot
 License:        MPL-2.0
 URL:            https://projectluma.org/saved-passwords
