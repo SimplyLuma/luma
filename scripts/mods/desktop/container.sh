@@ -111,19 +111,22 @@ SPEC
   ls "$d"/top/RPMS/*/"$name"-*.rpm
 }
 
-# Fedora's ibus requires ibus-panel at its own EVR whenever one of several desktops is installed (a rich
-# dependency). When the Mod's transaction meets it, until the base's ibus build ships ibus-panel, the Mod
-# carries Fedora's signed ibus-panel files at the base's ibus EVR.
-if rpm --root "$R" -q --quiet ibus && ! rpm --root "$R" -q --quiet ibus-panel &&
-   ! "${dnf[@]}" --setopt=best=False "${lock[@]}" --assumeno install $want > "$O/transaction-ibus-probe.txt" 2>&1 &&
-   grep -q 'ibus-panel' "$O/transaction-ibus-probe.txt"; then
-  iver=$(rpm --root "$R" -q --qf '%{VERSION}' ibus); irel=$(rpm --root "$R" -q --qf '%{RELEASE}' ibus)
-  I=$(mktemp -d); dnf5 -q download --destdir="$I" "ibus-panel-$iver" --setopt=cachedir="$W/cache" >> "$O/tools.log"
-  ipanel=$(STANDIN_NO_AUTOREQ=1 standin ibus-panel "$iver" "$irel" "Fedora ibus-panel at the base's ibus EVR" "$(ls "$I"/ibus-panel-*.rpm)" \
-    $(rpm -qpl "$I"/ibus-panel-*.rpm | grep -v '^/usr/lib/\.build-id'))
-  rpm --root "$R" -i --nodeps --noscripts "$ipanel"
-  echo "ibus-panel $iver-$irel (Fedora files at the base's ibus EVR)" >> "$O/stand-ins.txt"
-fi
+# Fedora's ibus requires ibus-panel (and ibus-xinit) at its own EVR whenever one of several desktops is installed
+# (rich dependencies). When the Mod's transaction meets one, until the base's ibus build ships it, the Mod
+# carries Fedora's signed files of that subpackage at the base's ibus EVR (ibus-xinit's are /etc/X11 files, which
+# the layer leaves out like all of /etc).
+for sub in ibus-panel ibus-xinit; do
+  if rpm --root "$R" -q --quiet ibus && ! rpm --root "$R" -q --quiet "$sub" &&
+     ! "${dnf[@]}" --setopt=best=False "${lock[@]}" --assumeno install $want > "$O/transaction-$sub-probe.txt" 2>&1 &&
+     grep -q "$sub" "$O/transaction-$sub-probe.txt"; then
+    iver=$(rpm --root "$R" -q --qf '%{VERSION}' ibus); irel=$(rpm --root "$R" -q --qf '%{RELEASE}' ibus)
+    I=$(mktemp -d); dnf5 -q download --destdir="$I" "$sub-$iver" --setopt=cachedir="$W/cache" >> "$O/tools.log"
+    ipkg=$(STANDIN_NO_AUTOREQ=1 standin "$sub" "$iver" "$irel" "Fedora $sub at the base's ibus EVR" "$(ls "$I"/"$sub"-[0-9]*.rpm)" \
+      $(rpm -qpl "$I"/"$sub"-[0-9]*.rpm | grep -v '^/usr/lib/\.build-id'))
+    rpm --root "$R" -i --nodeps --noscripts "$ipkg"
+    echo "$sub $iver-$irel (Fedora files at the base's ibus EVR)" >> "$O/stand-ins.txt"
+  fi
+done
 
 # LUMA_BUILDS: Luma's build of a Fedora package (a patch the Mod needs), exactly the repository-only pin for
 # this CPU, from /w/luma-rpms (build.sh --luma-rpms).
