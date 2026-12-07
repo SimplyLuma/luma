@@ -29,6 +29,33 @@ class MarkupToolsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             MarkupTools(('no-such-tool',),context=self.context)
 
+    def test_swatch_shows_the_ink_and_options_replace_inks(self):
+        from luma_appkit.bar_markup import ERASER_MODES
+        picked=[]
+        tools=MarkupTools(("pen","eraser","lasso","shapes"),context=self.context,swatch=True,
+                          options={'eraser':ERASER_MODES},on_option=lambda t,v:picked.append((t,v)))
+        overlay=Gtk.Overlay(child=Gtk.Box());tools.attach(overlay);tools.set_shown(True)
+        window=Gtk.Window(child=overlay);window.set_default_size(720,500);window.present();settle()
+        self.assertIsNotNone(tools.swatch)
+        self.assertIs(tools.swatch.get_parent().get_parent(),tools.style_button)
+        tools.set_ink('#3d8bff')
+        self.assertEqual(tools.ink,'#3d8bff')
+        self.assertEqual(tools.option['eraser'],'stroke')
+        tools.set_tool('pen')
+        tools.open_style();settle()
+        self.assertTrue(tools.ink_buttons)
+        tools.style_menu.close();settle()
+        tools.set_tool('eraser')
+        tools.ink_buttons={}
+        tools.open_style();settle()
+        self.assertEqual(tools.ink_buttons,{})
+        tools.option_buttons['partial'].set_active(True)
+        self.assertEqual(picked,[('eraser','partial')])
+        self.assertEqual(tools.option['eraser'],'partial')
+        plain=MarkupTools(('select','ink'),context=self.context)
+        self.assertIsNone(plain.swatch)                    # Viewer's key is unchanged
+        tools.style_menu.close();window.destroy();settle()
+
     def test_choice_reports_and_app_sets_state(self):
         chosen=[]
         tools=MarkupTools(('select','ink',MarkupTool('lasso','lasso','Lasso')),context=self.context,

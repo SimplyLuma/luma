@@ -199,6 +199,69 @@ class InkCanvasTest(unittest.TestCase):
         pen(c, [(325, 90, 1.0), (325, 110, 1.0)], tool='eraser')  # rub where it is shown
         self.assertEqual(c.layer.strokes(), [])
 
+    def test_lasso_moves_and_resizes_with_undo(self):
+        c = self.canvas()
+        c.set_style(width=4)
+        pen(c, hline(100, 200, 100, p=1.0))
+        pen(c, hline(100, 200, 300, p=1.0))
+        c.set_tool('lasso')
+        pen(c, [(80, 80, 1), (220, 80, 1), (220, 120, 1), (80, 120, 1), (80, 82, 1)])
+        self.assertEqual(len(c.selection), 1)
+        x0, y0, x1, y1 = c.selection_box()
+        pen(c, [(150, 100, 1), (350, 200, 1)])   # drag inside: move
+        px = pixels(render(c))
+        self.assertLess(px(400, 200)[0], 80)
+        self.assertEqual(px(150, 100)[:3], (255, 255, 255))
+        bx = c.selection_box()
+        pen(c, [(bx[2], bx[3], 1), (bx[0] + 2 * (bx[2] - bx[0]), bx[1] + 2 * (bx[3] - bx[1]), 1)])  # resize x2
+        nb = c.selection_box()
+        self.assertAlmostEqual(nb[2] - nb[0], 2 * (bx[2] - bx[0]), delta=2)
+        self.assertTrue(c.undo())
+        self.assertTrue(c.undo())
+        self.assertAlmostEqual(c.selection_box()[0], x0, delta=0.5)
+        self.assertTrue(c.delete_selection())
+        self.assertEqual(len(c.layer.strokes()), 1)
+
+    def test_lasso_move_follows_placement(self):
+        c = self.canvas()
+        c.placement = lambda s: (100.0, 50.0, 0.5)
+        c.set_style(width=4)
+        pen(c, hline(200, 400, 250, p=1.0))  # stored in canvas coordinates; shown at 100 + x/2
+        c.set_tool('lasso')
+        pen(c, [(180, 150, 1), (320, 150, 1), (320, 200, 1), (180, 200, 1)])
+        self.assertEqual(len(c.selection), 1)
+        box = c.selection_box()
+        pen(c, [(250, 175, 1), (270, 195, 1)])
+        moved = c.selection_box()
+        self.assertAlmostEqual(moved[0] - box[0], 20, delta=0.1)
+        self.assertAlmostEqual(moved[1] - box[1], 20, delta=0.1)
+
+    def test_held_stroke_snaps_and_shapes_tool_straightens(self):
+        c = self.canvas()
+        corners = [(100, 100), (300, 102), (298, 220), (102, 218), (104, 104)]
+        pts = []
+        for (ax, ay), (bx, by) in zip(corners, corners[1:]):
+            pts += [(ax + (bx - ax) * i / 60, ay + (by - ay) * i / 60 + math.sin(i), 1.0) for i in range(60)]
+        c.begin(*pts[0], t_ms=0)
+        for i, (x, y, p) in enumerate(pts[1:], 1):
+            c.extend(x, y, p, t_ms=i * 4)
+        self.assertTrue(c.hold())
+        c.extend(400, 400, 1.0)       # after the snap the pen's drift is ignored
+        c.end()
+        (s,) = c.layer.strokes()
+        self.assertEqual(s.shape, 'rect')
+        self.assertLess(max(p[0] for p in s.points), 301)
+        c.set_tool('shapes')
+        pen(c, [(100, 400, 1), (180, 430, 1), (300, 410, 1)])
+        self.assertEqual(c.layer.strokes()[-1].shape, 'line')
+
+    def test_eraser_mode_toggle(self):
+        c = self.canvas()
+        c.set_eraser('partial')
+        self.assertEqual(c.eraser, 'partial')
+        c.set_eraser('stroke')
+        self.assertEqual(c.eraser, 'stroke')
+
     def test_draw_mode_starts_off(self):
         c = self.canvas()
         self.assertFalse(c.drawing)

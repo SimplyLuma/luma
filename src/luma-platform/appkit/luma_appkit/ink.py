@@ -90,6 +90,7 @@ class Stroke:
     id: str = field(default_factory=new_id)
     anchor: dict | None = None
     at: str = ''
+    shape: str = ''  # a clean shape (SHAPES) the stroke was snapped to; drawn the same way
 
     def radius(self, pressure: float) -> float:
         lo, hi, _ = TOOL_SHAPE.get(self.tool, TOOL_SHAPE['pen'])
@@ -108,7 +109,7 @@ class Stroke:
 
     def copy(self, points=None) -> 'Stroke':
         return Stroke(self.tool, self.ink, self.width, tuple(self.points if points is None else points),
-                      anchor=self.anchor)
+                      anchor=self.anchor, shape=self.shape)
 
     # the layer's item form
     def to_item(self) -> dict:
@@ -116,12 +117,15 @@ class Stroke:
                 'pts': encode_points(self.points), 'at': self.at}
         if self.anchor is not None:
             item['anchor'] = self.anchor
+        if self.shape:
+            item['shape'] = self.shape
         return item
 
     @classmethod
     def from_item(cls, item_id: str, item: dict) -> 'Stroke':
         return cls(item.get('tool', 'pen'), item.get('ink', 'ink'), float(item.get('w', 2.0)),
-                   decode_points(item.get('pts', '')), id=item_id, anchor=item.get('anchor'), at=item.get('at', ''))
+                   decode_points(item.get('pts', '')), id=item_id, anchor=item.get('anchor'), at=item.get('at', ''),
+                   shape=item.get('shape', ''))
 
 
 class StrokeBuilder:
@@ -353,6 +357,169 @@ def _edge(out_pt, in_pt, inside):
 
 # ── the layer ───────────────────────────────────────────────────────────────────────────────────────────
 
+# ── moving, resizing, shapes, lasso ─────────────────────────────────────────────────────────────────────
+
+#: (a, b, c, d, e, f): x' = a x + c y + e, y' = b x + d y + f
+IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+SHAPES = ('line', 'rect', 'ellipse', 'triangle', 'arrow')
+
+
+def affine(scale: float = 1.0, dx: float = 0.0, dy: float = 0.0, about=(0.0, 0.0)) -> tuple:
+    """Scale by `scale` about the point `about`, then move by (dx, dy)."""
+    cx, cy = about
+    return (scale, 0.0, 0.0, scale, cx - scale * cx + dx, cy - scale * cy + dy)
+
+
+def compose(m, n) -> tuple:
+    """`m` applied after `n`."""
+    a, b, c, d, e, f = m
+    A, B, C, D, E, F = n
+    return (a * A + c * B, b * A + d * B, a * C + c * D, b * C + d * D, a * E + c * F + e, b * E + d * F + f)
+
+
+def transformed(stroke: Stroke, m) -> Stroke:
+    """The stroke with `m` applied to its points; the width follows the scale."""
+    a, b, c, d, e, f = m
+    k = math.sqrt(abs(a * d - b * c)) or 1.0
+    pts = tuple((a * x + c * y + e, b * x + d * y + f, p, t, dt) for x, y, p, t, dt in stroke.points)
+    return Stroke(stroke.tool, stroke.ink, stroke.width * k, pts, id=stroke.id, anchor=stroke.anchor,
+                  at=stroke.at, shape=stroke.shape)
+
+
+def inside(polygon, x: float, y: float) -> bool:
+    """Even-odd point in polygon (a lasso's samples, closed implicitly)."""
+    hit = False
+    n = len(polygon)
+    for i in range(n):
+        (ax, ay), (bx, by) = polygon[i][:2], polygon[i - 1][:2]
+        if (ay > y) != (by > y) and x < ax + (y - ay) * (bx - ax) / (by - ay):
+            hit = not hit
+    return hit
+
+
+def encircled(stroke: Stroke, polygon, share: float = 0.6) -> bool:
+    """Does a lasso hold the stroke: at least `share` of its samples inside?"""
+    if len(polygon) < 3 or not stroke.points:
+        return False
+    n = sum(1 for p in stroke.points if inside(polygon, p[0], p[1]))
+    return n >= share * len(stroke.points)
+
+
+def _path_length(xy) -> float:
+    return sum(math.hypot(xy[i][0] - xy[i - 1][0], xy[i][1] - xy[i - 1][1]) for i in range(1, len(xy)))
+
+
+def _simplify(xy, eps: float) -> list:
+    """Douglas-Peucker: the corners of a hand-drawn polyline."""
+    if len(xy) < 3:
+        return list(xy)
+    (ax, ay), (bx, by) = xy[0], xy[-1]
+    far, at = -1.0, 0
+    for i in range(1, len(xy) - 1):
+        d = _seg_dist(xy[i][0], xy[i][1], ax, ay, bx, by)
+        if d > far:
+            far, at = d, i
+    if far <= eps:
+        return [xy[0], xy[-1]]
+    return _simplify(xy[:at + 1], eps)[:-1] + _simplify(xy[at:], eps)
+
+
+def _to_edges(xy, corners, closed: bool) -> float:
+    """Mean distance from the samples to the polygon through `corners`."""
+    edges = list(zip(corners, corners[1:] + (corners[:1] if closed else [])))
+    return sum(min(_seg_dist(x, y, a[0], a[1], b[0], b[1]) for a, b in edges) for x, y in xy) / len(xy)
+
+
+def recognize(points, tolerance: float = 0.06) -> tuple[str, list] | None:
+    """What a hand-drawn centre line was meant to be: (shape, geometry) or None.
+    line: [start, end]; rect: [top-left, bottom-right]; ellipse: [centre, (rx, ry)];
+    triangle: three corners; arrow: [tail, tip, barb, barb]. `tolerance` is the mean error allowed,
+    as a share of the drawing's size."""
+    xy = [(p[0], p[1]) for p in points]
+    if len(xy) < 3:
+        return None
+    xs, ys = [p[0] for p in xy], [p[1] for p in xy]
+    x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
+    w, h = x1 - x0, y1 - y0
+    size = math.hypot(w, h)
+    if size < 12:
+        return None
+    allowed = tolerance * size
+    start, end = xy[0], xy[-1]
+    chord = math.hypot(end[0] - start[0], end[1] - start[1])
+    if chord >= 0.9 * size and max(_seg_dist(x, y, *start, *end) for x, y in xy) <= max(2.0, 0.05 * chord):
+        return 'line', [start, end]
+    if chord <= 0.2 * _path_length(xy):  # closed
+        cx, cy, rx, ry = (x0 + x1) / 2, (y0 + y1) / 2, max(w / 2, 1.0), max(h / 2, 1.0)
+        fits = []
+        fits.append((sum(abs(math.hypot((x - cx) / rx, (y - cy) / ry) - 1) * min(rx, ry) for x, y in xy) / len(xy),
+                     'ellipse', [(cx, cy), (rx, ry)]))
+        box = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+        fits.append((_to_edges(xy, box, True) * 1.15, 'rect', [(x0, y0), (x1, y1)]))
+        corners = _simplify(xy, 0.12 * size)
+        if len(corners) >= 4 and math.hypot(corners[0][0] - corners[-1][0], corners[0][1] - corners[-1][1]) < 0.2 * size:
+            corners = corners[:-1]
+        if len(corners) == 3:
+            fits.append((_to_edges(xy, corners, True), 'triangle', [tuple(c) for c in corners]))
+        err, shape, geometry = min(fits, key=lambda f: f[0])
+        return (shape, geometry) if err <= allowed else None
+    corners = _simplify(xy, 0.1 * size)
+    if len(corners) in (3, 4):
+        tail, tip, barb = corners[0], corners[1], corners[2]
+        shaft = math.hypot(tip[0] - tail[0], tip[1] - tail[1])
+        back = math.hypot(barb[0] - tip[0], barb[1] - tip[1])
+        if shaft > 0 and 0.08 * shaft <= back <= 0.5 * shaft:
+            ux, uy = (tip[0] - tail[0]) / shaft, (tip[1] - tail[1]) / shaft
+            vx, vy = (barb[0] - tip[0]) / back, (barb[1] - tip[1]) / back
+            if -0.97 <= ux * vx + uy * vy <= -0.5:  # the barb turns back 15-60 degrees off the shaft
+                c, s = math.cos(math.radians(28)), math.sin(math.radians(28))
+                head = [(tip[0] - back * (ux * c - side * uy * s), tip[1] - back * (uy * c + side * ux * s))
+                        for side in (1, -1)]
+                return 'arrow', [tail, tip] + head
+    return None
+
+
+def _along(corners, step: float = 2.0) -> list:
+    out = [corners[0]]
+    for (ax, ay), (bx, by) in zip(corners, corners[1:]):
+        n = max(1, int(math.hypot(bx - ax, by - ay) / step))
+        out += [(ax + (bx - ax) * i / n, ay + (by - ay) * i / n) for i in range(1, n + 1)]
+    return out
+
+
+def shape_points(shape: str, geometry, pressure: float = 0.7) -> tuple:
+    """Clean samples for a shape (see `recognize` for the geometry)."""
+    if shape == 'ellipse':
+        (cx, cy), (rx, ry) = geometry
+        n = max(24, int(math.pi * (rx + ry) / 2))
+        xy = [(cx + rx * math.cos(2 * math.pi * i / n), cy + ry * math.sin(2 * math.pi * i / n)) for i in range(n + 1)]
+    elif shape == 'rect':
+        (x0, y0), (x1, y1) = geometry
+        xy = _along([(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)])
+    elif shape == 'triangle':
+        xy = _along(list(geometry) + [geometry[0]])
+    elif shape == 'arrow':
+        tail, tip, a, b = geometry
+        xy = _along([tail, tip, a]) + _along([tip, b])[1:]
+    else:
+        xy = _along(list(geometry))
+    return tuple((x, y, pressure, 0.0, 0) for x, y in xy)
+
+
+def snap(stroke: Stroke, straight: bool = False) -> Stroke | None:
+    """The stroke as the clean shape it looks like (held still at the end of a stroke, or the Shapes tool),
+    or None. `straight`: anything not recognised becomes a line from its start to its end."""
+    found = recognize(stroke.points)
+    if found is None:
+        if not straight or len(stroke.points) < 2:
+            return None
+        found = ('line', [stroke.points[0][:2], stroke.points[-1][:2]])
+    pressures = sorted(p[2] for p in stroke.points)
+    clean = stroke.copy(shape_points(found[0], found[1], pressures[len(pressures) // 2]))
+    clean.shape = found[0]
+    return clean
+
+
 class InkLayer:
     """One note's ink. See the module docstring for the merge rule."""
 
@@ -365,6 +532,7 @@ class InkLayer:
         self.erased: dict[str, str] = {}
         self.moved: dict[str, list] = {}
         self._strokes: dict[str, Stroke] = {}
+        self._shown: dict[str, tuple] = {}
 
     def add(self, stroke: Stroke, stamp: str | None = None) -> str:
         stroke.at = stamp or clock(self.device)
@@ -379,11 +547,37 @@ class InkLayer:
             if i in self.items:
                 self.erased.setdefault(i, stamp)
 
-    def stroke(self, item_id: str) -> Stroke:
+    def base(self, item_id: str) -> Stroke:
+        """The stroke as written, before any move."""
         s = self._strokes.get(item_id)
         if s is None:
             s = self._strokes[item_id] = Stroke.from_item(item_id, self.items[item_id])
         return s
+
+    def stroke(self, item_id: str) -> Stroke:
+        """The stroke as shown: moved and resized by its entry in `moved`."""
+        mv = self.moved.get(item_id)
+        if not mv:
+            return self.base(item_id)
+        key = tuple(mv)
+        shown = self._shown.get(item_id)
+        if shown is None or shown[0] != key:
+            shown = self._shown[item_id] = (key, transformed(self.base(item_id), tuple(mv[1:7])))
+        return shown[1]
+
+    def matrix(self, item_id: str) -> tuple:
+        mv = self.moved.get(item_id)
+        return tuple(mv[1:7]) if mv else IDENTITY
+
+    def set_matrix(self, item_id: str, m, stamp: str | None = None) -> None:
+        if item_id in self.items:
+            self.moved[item_id] = [stamp or clock(self.device), *(round(v, 4) for v in m)]
+
+    def move(self, ids, m, stamp: str | None = None) -> None:
+        """Move/resize items by the affine `m` (in their own frames), on top of earlier moves."""
+        stamp = stamp or clock(self.device)
+        for i in ids:
+            self.set_matrix(i, compose(m, self.matrix(i)), stamp)
 
     def strokes(self) -> list[Stroke]:
         """Visible strokes in drawing order (oldest first)."""
@@ -441,14 +635,15 @@ class InkHistory:
         self.undo_steps: list[dict] = []
         self.redo_steps: list[dict] = []
         self._open: dict | None = None
+        self._alias: dict[str, str] = {}  # an erased item -> the copy that undo brought back
 
     def begin(self) -> None:
         if self._open is None:
-            self._open = {'added': [], 'erased': []}
+            self._open = {'added': [], 'erased': [], 'moved': []}
 
     def commit(self) -> None:
         step, self._open = self._open, None
-        if step and (step['added'] or step['erased']):
+        if step and (step['added'] or step['erased'] or step['moved']):
             self.undo_steps.append(step)
             del self.undo_steps[:-self.limit]
             self.redo_steps.clear()
@@ -489,13 +684,38 @@ class InkHistory:
                 step['added'].append(self.layer.add(p))
         self._apply(run)
 
+    def move(self, ids, m) -> None:
+        """Move/resize strokes by `m` (each in its own frame; see InkLayer.move) as one step."""
+        def run(step):
+            for i in ids:
+                i = self._current(i)
+                if i in self.layer.items and i not in self.layer.erased:
+                    before = self.layer.matrix(i)
+                    self.layer.move([i], m)
+                    step['moved'].append((i, before, self.layer.matrix(i)))
+        self._apply(run)
+
+    def _current(self, item_id: str) -> str:
+        while item_id in self._alias:
+            item_id = self._alias[item_id]
+        return item_id
+
     def _invert(self, step: dict) -> dict:
-        self.layer.erase(step['added'])
+        self.layer.erase([self._current(i) for i in step['added']])
         restored = []
         for i in step['erased']:
-            copy = self.layer.stroke(i).copy()
-            restored.append(self.layer.add(copy))
-        return {'added': restored, 'erased': list(step['added'])}
+            i = self._current(i)
+            new = self.layer.add(self.layer.base(i).copy())
+            if i in self.layer.moved:
+                self.layer.set_matrix(new, self.layer.matrix(i))
+            self._alias[i] = new
+            restored.append(new)
+        moved = []
+        for i, before, after in step.get('moved', ()):
+            i = self._current(i)
+            self.layer.set_matrix(i, before)
+            moved.append((i, after, before))
+        return {'added': restored, 'erased': [self._current(i) for i in step['added']], 'moved': moved}
 
     def can_undo(self) -> bool:
         return bool(self.undo_steps)

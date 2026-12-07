@@ -1305,6 +1305,15 @@
       "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/laptop.svg"
     },
     {
+      "lucide": "lasso",
+      "icon": "lumaui-lasso-symbolic",
+      "source": "upstream/lucide/lumaui/lasso.svg",
+      "sha256": "29c3244e38a177aadb9f7b5766fc374aeee6713cc947819db8488328b5d724d8",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "d7a5073c872cb5e3955781f519671caa46bfa9e4d84b650e4cea33bf6decb5d0",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/lasso.svg"
+    },
+    {
       "lucide": "layers",
       "icon": "lumaui-layers-symbolic",
       "source": "upstream/lucide/lumaui/layers.svg",

@@ -14,6 +14,11 @@ role= lets an app stack two canvases on one layer: "under" (highlighter, behind 
 `pair()` joins them: the one that takes input draws its live stroke on whichever canvas shows that tool, and
 erases from both.
 
+Lasso (tool "lasso") picks up whole strokes; dragging inside the selection moves it, the corner handle
+resizes it. A move is an affine per item (InkLayer.moved), given in each stroke's own frame, so placement
+composes it. Holding the pen still at the end of a stroke snaps it to a clean shape; the "shapes" tool snaps
+every stroke (a straight line when nothing fits). `eraser` = 'partial' rubs out only what it passes over.
+
 Placement: an app whose ink follows something else (Notes: words that reflow) stores strokes in their own
 frames. `placement(stroke)` returns where a frame sits now, `(x, y, scale)` (None hides the stroke);
 `anchoring(stroke)` turns a finished stroke, drawn in canvas coordinates, into its stored frame. Erasing and
@@ -28,9 +33,14 @@ gi.require_version('Gdk', '4.0')
 gi.require_version('Graphene', '1.0')
 from gi.repository import Gdk, GLib, GObject, Graphene, Gsk, Gtk
 
-from .ink import TOOL_OPACITY, InkHistory, InkLayer, StrokeBuilder, erase_partial, hits
+from .ink import (TOOL_OPACITY, InkHistory, InkLayer, StrokeBuilder, affine, encircled, erase_partial, hits,
+                  snap)
 
 ERASER_RADIUS = 8.0
+HOLD_MS = 450      # a stroke held still this long snaps to the shape it looks like
+HOLD_REACH = 3.0   # points of drift that still count as holding still
+HANDLE = 12.0      # the lasso selection's resize handle
+_SELECT = '#3d8bff'
 _PALM_MS = 500
 
 
@@ -39,6 +49,7 @@ class InkCanvas(Gtk.Widget):
     __gsignals__ = {
         'changed': (GObject.SignalFlags.RUN_LAST, None, ()),
         'pen-near': (GObject.SignalFlags.RUN_LAST, None, (bool,)),
+        'selection-changed': (GObject.SignalFlags.RUN_LAST, None, ()),
     }
 
     def __init__(self, layer: InkLayer | None = None, history: InkHistory | None = None, role: str = 'all'):
@@ -60,12 +71,76 @@ class InkCanvas(Gtk.Widget):
         self._partner: 'InkCanvas | None' = None
         self.placement = None  # stroke -> (x, y, scale) | None
         self.anchoring = None  # finished stroke (canvas coordinates) -> stroke as stored
+        self._snapped = None   # the live stroke snapped to a shape (held still)
+        self._hold = None      # (x, y, ms) where the live stroke last stood still
+        self._lasso = None     # lasso samples while drawing one
+        self._grab = None      # ('move' | 'resize', start x, start y, box) while dragging a selection
+        self._sel = {'ids': [], 'preview': None}  # shared with a paired canvas
         self.set_focusable(False)
         self._attach_input()
 
     # ── the app's controls ──
     def set_tool(self, tool: str) -> None:
+        if tool != self.tool and self._sel['ids']:
+            self.clear_selection()
         self.tool = tool
+
+    def set_eraser(self, mode: str) -> None:
+        """'stroke' rubs out whole strokes, 'partial' only what the eraser passes over."""
+        self.eraser = 'partial' if mode == 'partial' else 'stroke'
+
+    # ── lasso selection ──
+    @property
+    def selection(self) -> list:
+        return [i for i in self._sel['ids'] if i in self.layer.items and i not in self.layer.erased]
+
+    def select(self, ids) -> None:
+        self._sel['ids'] = list(ids)
+        self._sel['preview'] = None
+        self.refresh()
+        self.emit('selection-changed')
+
+    def clear_selection(self) -> None:
+        self.select([])
+
+    def delete_selection(self) -> bool:
+        ids = self.selection
+        if not ids:
+            return False
+        self.history.erase(ids)
+        self._sel['ids'] = []
+        self._changed()
+        self.emit('selection-changed')
+        return True
+
+    def selection_box(self):
+        """The selection's box on the canvas (x0, y0, x1, y1), or None."""
+        boxes = []
+        for i in self.selection:
+            stroke = self.layer.stroke(i)
+            where = self.place(stroke)
+            if where is None:
+                continue
+            x, y, k = where
+            bx0, by0, bx1, by1 = stroke.bounds()
+            boxes.append((x + bx0 * k, y + by0 * k, x + bx1 * k, y + by1 * k))
+        if not boxes:
+            return None
+        return (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
+
+    def transform_selection(self, m) -> None:
+        """Move/resize the selection by the canvas affine `m` (scale + move) as one undo step; each
+        stroke gets the same change in its own frame, so anchored ink keeps its anchor."""
+        k, _b, _c, _d, ex, fy = m
+        self.history.begin()
+        for i in self.selection:
+            where = self.place(self.layer.stroke(i))
+            if where is None:
+                continue
+            tx, ty, s = where
+            self.history.move([i], (k, 0.0, 0.0, k, (k * tx + ex - tx) / s, (k * ty + fy - ty) / s))
+        self.history.commit()
+        self._changed()
 
     def set_style(self, ink: str | None = None, width: float | None = None) -> None:
         if ink is not None:
@@ -152,8 +227,10 @@ class InkCanvas(Gtk.Widget):
     def _ink_node(self):
         if self._node is None:
             snap = Gtk.Snapshot()
+            lifted = set(self._sel['ids']) if self._sel['preview'] is not None else ()
             for stroke in self.layer.strokes():
-                self._fill(snap, stroke)
+                if stroke.id not in lifted:
+                    self._fill(snap, stroke)
             self._node = snap.to_node() or False
         return self._node or None
 
@@ -161,10 +238,24 @@ class InkCanvas(Gtk.Widget):
         node = self._ink_node()
         if node is not None:
             snapshot.append_node(node)
+        preview = self._sel['preview']
+        if preview is not None:
+            k, _b, _c, _d, ex, fy = preview
+            snapshot.save()
+            snapshot.translate(Graphene.Point().init(ex, fy))
+            snapshot.scale(k, k)
+            for i in self.selection:
+                self._fill(snapshot, self.layer.stroke(i))
+            snapshot.restore()
         for canvas in (self, self._partner):
-            builder = canvas._builder if canvas is not None else None
-            if builder is not None and len(builder.points) > 1:
-                self._fill(snapshot, builder.stroke(), live=True)
+            if canvas is None:
+                continue
+            if canvas._snapped is not None:
+                self._fill(snapshot, canvas._snapped, live=True)
+            elif canvas._builder is not None and len(canvas._builder.points) > 1:
+                self._fill(snapshot, canvas._builder.stroke(), live=True)
+        if self.role != 'under':
+            self._selection_chrome(snapshot)
         if self._hover is not None and self.role != 'under':
             x, y, r = self._hover
             rect = Graphene.Rect().init(x - r, y - r, 2 * r, 2 * r)
@@ -172,6 +263,43 @@ class InkCanvas(Gtk.Widget):
             rounded.init_from_rect(rect, r)
             c = self.colour(self.ink, 'pen')
             snapshot.append_border(rounded, [1.2] * 4, [c] * 4)
+
+    def _dashed(self, snapshot, points, closed: bool) -> None:
+        if len(points) < 2:
+            return
+        b = Gsk.PathBuilder.new()
+        b.move_to(*points[0][:2])
+        for p in points[1:]:
+            b.line_to(*p[:2])
+        if closed:
+            b.close()
+        line = Gsk.Stroke.new(1.5)
+        line.set_dash([5.0, 4.0])
+        rgba = Gdk.RGBA()
+        rgba.parse(_SELECT)
+        snapshot.append_stroke(b.to_path(), line, rgba)
+
+    def _selection_chrome(self, snapshot) -> None:
+        if self._lasso:
+            self._dashed(snapshot, self._lasso, False)
+        box = self.selection_box()
+        if box is None:
+            return
+        preview = self._sel['preview']
+        if preview is not None:
+            k, _b, _c, _d, ex, fy = preview
+            box = (k * box[0] + ex, k * box[1] + fy, k * box[2] + ex, k * box[3] + fy)
+        x0, y0, x1, y1 = box
+        self._dashed(snapshot, [(x0, y0), (x1, y0), (x1, y1), (x0, y1)], True)
+        rgba = Gdk.RGBA()
+        rgba.parse(_SELECT)
+        h = HANDLE / 2
+        rect = Graphene.Rect().init(x1 - h, y1 - h, HANDLE, HANDLE)
+        rounded = Gsk.RoundedRect()
+        rounded.init_from_rect(rect, 3)
+        snapshot.push_rounded_clip(rounded)
+        snapshot.append_color(rgba, rect)
+        snapshot.pop()
 
     # ── input ──
     def _attach_input(self) -> None:
@@ -259,7 +387,8 @@ class InkCanvas(Gtk.Widget):
         self.begin(x, y, None)
 
     def _on_drag_update(self, gesture, dx, dy) -> None:
-        if self._builder is not None or self._erasing is not None:
+        if (self._builder is not None or self._erasing is not None or self._lasso is not None
+                or self._grab is not None):
             ox, oy = self._drag_origin
             self.extend(ox + dx, oy + dy, None)
 
@@ -270,27 +399,62 @@ class InkCanvas(Gtk.Widget):
     def begin(self, x: float, y: float, pressure: float | None = 1.0, tool: str | None = None,
               t_ms: float | None = None) -> None:
         tool = tool or self.tool
+        if tool == 'lasso':
+            self._lasso_begin(x, y)
+            return
         self.history.begin()
         if tool == 'eraser':
             self._erasing = (x, y)
             self._erase((x, y), (x, y))
             return
-        self._builder = StrokeBuilder(tool, self.ink, self.width)
+        self._builder = StrokeBuilder('pen' if tool == 'shapes' else tool, self.ink, self.width)
         self._builder.add(x, y, pressure, t_ms=t_ms)
+        self._shape_tool = tool == 'shapes'
+        self._snapped = None
+        self._hold = (x, y, self._now())
+        GLib.timeout_add(100, self._hold_tick)
         self._redraw()
 
     def extend(self, x: float, y: float, pressure: float | None = 1.0, t_ms: float | None = None) -> None:
-        if self._erasing is not None:
+        if self._lasso is not None or self._grab is not None:
+            self._lasso_extend(x, y)
+        elif self._erasing is not None:
             self._erase(self._erasing, (x, y))
             self._erasing = (x, y)
-        elif self._builder is not None:
+        elif self._builder is not None and self._snapped is None:
             self._builder.add(x, y, pressure, t_ms=t_ms)
+            hx, hy, _t = self._hold
+            if abs(x - hx) > HOLD_REACH or abs(y - hy) > HOLD_REACH:
+                self._hold = (x, y, self._now())
             self._redraw()
 
+    def _hold_tick(self) -> bool:
+        if self._builder is None or self._snapped is not None:
+            return False
+        if self._now() - self._hold[2] >= HOLD_MS:
+            self.hold()
+            return False
+        return True
+
+    def hold(self) -> bool:
+        """The pen stood still at the end of the live stroke: snap it to the shape it looks like."""
+        if self._builder is None or self._snapped is not None or self._builder.tool == 'highlighter':
+            return False
+        self._snapped = snap(self._builder.stroke())
+        if self._snapped is not None:
+            self._redraw()
+        return self._snapped is not None
+
     def end(self) -> None:
+        if self._lasso is not None or self._grab is not None:
+            self._lasso_end()
+            return
         if self._builder is not None:
-            stroke = self._builder.finish()
+            stroke = self._snapped or self._builder.finish()
+            if stroke is not None and self._snapped is None and getattr(self, '_shape_tool', False):
+                stroke = snap(stroke, straight=True)
             self._builder = None
+            self._snapped = None
             if stroke is not None and self.anchoring is not None:
                 stroke = self.anchoring(stroke)
             if stroke is not None:
@@ -303,9 +467,62 @@ class InkCanvas(Gtk.Widget):
     def cancel(self) -> None:
         """A gesture taken back (palm, a second finger): drop the live stroke."""
         self._builder = None
+        self._snapped = None
         self._erasing = None
+        self._lasso = None
+        self._grab = None
+        self._sel['preview'] = None
         self.history.commit()
+        self.refresh()
+
+    def _lasso_begin(self, x: float, y: float) -> None:
+        box = self.selection_box()
+        if box is not None:
+            x0, y0, x1, y1 = box
+            if abs(x - x1) <= HANDLE and abs(y - y1) <= HANDLE:
+                self._grab = ('resize', x, y, box)
+            elif x0 - 4 <= x <= x1 + 4 and y0 - 4 <= y <= y1 + 4:
+                self._grab = ('move', x, y, box)
+            if self._grab is not None:
+                self._sel['preview'] = affine()
+                self.refresh()
+                return
+            self.clear_selection()
+        self._lasso = [(x, y)]
         self._redraw()
+
+    def _lasso_extend(self, x: float, y: float) -> None:
+        if self._lasso is not None:
+            self._lasso.append((x, y))
+        else:
+            kind, sx, sy, (x0, y0, x1, y1) = self._grab
+            if kind == 'move':
+                self._sel['preview'] = affine(dx=x - sx, dy=y - sy)
+            else:  # resize about the top-left corner, along the diagonal
+                dw, dh = x1 - x0, y1 - y0
+                k = ((x - x0) * dw + (y - y0) * dh) / max(1.0, dw * dw + dh * dh)
+                self._sel['preview'] = affine(max(0.1, k), about=(x0, y0))
+        self._redraw()
+
+    def _lasso_end(self) -> None:
+        if self._lasso is not None:
+            polygon, self._lasso = self._lasso, None
+            chosen = []
+            for stroke in self.layer.strokes():
+                where = self.place(stroke)
+                if where is None:
+                    continue
+                x, y, k = where
+                local = [((px - x) / k, (py - y) / k) for px, py in polygon]
+                if encircled(stroke, local):
+                    chosen.append(stroke.id)
+            self.select(chosen)
+            return
+        m, self._sel['preview'], self._grab = self._sel['preview'], None, None
+        if m is not None and m != affine():
+            self.transform_selection(m)
+        else:
+            self.refresh()
 
     def _erase(self, a, b) -> None:
         hit = False

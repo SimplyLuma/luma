@@ -227,6 +227,98 @@ class HistoryTests(unittest.TestCase):
         self.assertIn(sid, merged.erased)
 
 
+def hand(xy, wobble=0.6):
+    """Hand-drawn samples through `xy` (dense polyline) with a little wobble."""
+    return tuple((x + wobble * math.sin(i * 1.7), y + wobble * math.cos(i * 2.3), 0.7, 0.0, 4)
+                 for i, (x, y) in enumerate(xy))
+
+
+def poly(corners, step=2.0):
+    out = [corners[0]]
+    for (ax, ay), (bx, by) in zip(corners, corners[1:]):
+        n = max(1, int(math.hypot(bx - ax, by - ay) / step))
+        out += [(ax + (bx - ax) * i / n, ay + (by - ay) * i / n) for i in range(1, n + 1)]
+    return out
+
+
+class ShapeTests(unittest.TestCase):
+    def test_recognises_line_rect_ellipse_triangle_arrow(self):
+        cases = {
+            'line': poly([(10, 10), (200, 60)]),
+            'rect': poly([(10, 10), (210, 12), (208, 110), (12, 108), (14, 14)]),
+            'ellipse': [(100 + 80 * math.cos(2 * math.pi * i / 90 - 2.4), 60 + 40 * math.sin(2 * math.pi * i / 90 - 2.4))
+                        for i in range(95)],
+            'triangle': poly([(100, 10), (190, 150), (12, 148), (98, 14)]),
+            'arrow': poly([(10, 100), (200, 100), (178, 88)]),
+        }
+        for want, xy in cases.items():
+            found = ink.recognize(hand(xy))
+            self.assertIsNotNone(found, want)
+            self.assertEqual(found[0], want)
+
+    def test_scribble_is_not_a_shape(self):
+        xy = [(10 + i * 0.8, 50 + 15 * math.sin(i / 6)) for i in range(240)]
+        self.assertIsNone(ink.recognize(hand(xy)))
+
+    def test_snap_keeps_style_and_marks_the_shape(self):
+        s = ink.Stroke('pen', 'red', 4, hand(poly([(10, 10), (210, 12), (208, 110), (12, 108), (14, 14)])))
+        clean = ink.snap(s)
+        self.assertEqual((clean.shape, clean.ink, clean.width), ('rect', 'red', 4))
+        xs = [p[0] for p in clean.points]
+        self.assertAlmostEqual(min(xs), min(p[0] for p in s.points), delta=0.01)
+        back = ink.Stroke.from_item('x', clean.to_item())
+        self.assertEqual(back.shape, 'rect')
+        scribble = ink.Stroke('pen', 'ink', 3, hand([(10 + i * 0.8, 50 + 15 * math.sin(i / 6)) for i in range(240)]))
+        self.assertIsNone(ink.snap(scribble))
+        self.assertEqual(ink.snap(scribble, straight=True).shape, 'line')
+
+
+class MoveTests(unittest.TestCase):
+    def test_move_composes_and_scales_width(self):
+        layer = ink.InkLayer(device='a')
+        sid = layer.add(ink.Stroke('pen', 'ink', 2, line()))
+        layer.move([sid], ink.affine(dx=10, dy=5), stamp='1.a')
+        layer.move([sid], ink.affine(2.0, about=(0, 0)), stamp='2.a')
+        s = layer.stroke(sid)
+        self.assertAlmostEqual(s.points[0][0], 20)
+        self.assertAlmostEqual(s.points[0][1], 10)
+        self.assertAlmostEqual(s.width, 4)
+        self.assertAlmostEqual(layer.base(sid).points[0][0], 0)
+        back = ink.InkLayer.from_blob(layer.to_blob())
+        self.assertAlmostEqual(back.stroke(sid).points[-1][0], 220, places=2)
+
+    def test_concurrent_moves_latest_wins(self):
+        a = ink.InkLayer(device='a')
+        sid = a.add(ink.Stroke('pen', 'ink', 2, line()))
+        b = ink.InkLayer.from_json(a.to_json(), device='b')
+        a.move([sid], ink.affine(dx=10), stamp='5.a')
+        b.move([sid], ink.affine(dx=-30), stamp='9.b')
+        for m in (a.merge(b), b.merge(a)):
+            self.assertAlmostEqual(m.stroke(sid).points[0][0], -30)
+
+    def test_undo_redo_move_and_erase_after_move(self):
+        layer = ink.InkLayer()
+        h = ink.InkHistory(layer)
+        sid = h.draw(ink.Stroke('pen', 'ink', 2, line()))
+        h.move([sid], ink.affine(dx=50))
+        self.assertAlmostEqual(layer.stroke(sid).points[0][0], 50)
+        h.undo()
+        self.assertAlmostEqual(layer.stroke(sid).points[0][0], 0)
+        h.redo()
+        self.assertAlmostEqual(layer.stroke(sid).points[0][0], 50)
+        h.erase([sid])
+        h.undo()  # the copy comes back where it was moved to
+        (copy,) = layer.strokes()
+        self.assertAlmostEqual(copy.points[0][0], 50)
+        h.undo()  # and the move undoes on the copy
+        self.assertAlmostEqual(layer.strokes()[0].points[0][0], 0)
+
+    def test_lasso_encircles(self):
+        s = ink.Stroke('pen', 'ink', 2, line(x0=20, x1=80, y=50))
+        self.assertTrue(ink.encircled(s, [(10, 30), (90, 30), (90, 70), (10, 70)]))
+        self.assertFalse(ink.encircled(s, [(10, 30), (40, 30), (40, 70), (10, 70)]))
+
+
 class LatencyTests(unittest.TestCase):
     def test_240hz_input_fits_in_a_frame(self):
         """Ten seconds of 240 Hz pen input: each sample is cheap, and the live stroke's whole outline (what

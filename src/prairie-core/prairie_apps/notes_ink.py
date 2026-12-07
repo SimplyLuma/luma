@@ -315,6 +315,10 @@ class NoteInk:
     def set_style(self, ink: str | None = None, width: float | None = None) -> None:
         self.over.set_style(ink=ink, width=width)
 
+    def set_eraser(self, mode: str) -> None:
+        """'stroke' (whole strokes) or 'partial'."""
+        self.over.set_eraser(mode)
+
     def tools_shown(self) -> bool:
         return self.drawing or self.pen_mode
 
@@ -364,6 +368,8 @@ class NoteInk:
         if control and keyval in (Gdk.KEY_z, Gdk.KEY_Z) and self.tools_shown():
             done = self.redo() if state & Gdk.ModifierType.SHIFT_MASK else self.undo()
             return done
+        if keyval in (Gdk.KEY_Delete, Gdk.KEY_BackSpace) and self.tools_shown() and self.over.selection:
+            return self.over.delete_selection()
         if (self.pen_mode and not self.drawing and not control
                 and time.monotonic() - self._last_pen > PEN_AWAY_S):
             # Typing after the pen was put away: the tools step back.

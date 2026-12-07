@@ -1176,7 +1176,8 @@ PanelConfirm(*, title, body, action="Delete", on_confirm, on_cancel)
 BarTiles([BarTile(icon, label, on_activate, *, on=False, danger=False)], *, columns=None)
 ToolPalette(items=())                 # an editor's tools above the bar
 MarkupTools(tools, *, context, inks=MARKUP_INKS, widths=MARKUP_WIDTHS, ink=None, width=None,
-            on_tool=None, on_ink=None, on_width=None)   # markup and drawing tools, with Color and width
+            on_tool=None, on_ink=None, on_width=None, swatch=False, text_ink=None,
+            options=None, on_option=None)   # markup and drawing tools, with Color and width
 ```
 
 - `MarkupTools` is the one tool row for apps that mark up or draw on content
@@ -1185,6 +1186,12 @@ MarkupTools(tools, *, context, inks=MARKUP_INKS, widths=MARKUP_WIDTHS, ink=None,
   `set_tool(key)` lights it, `show_tools(keys)` sets the visible tools and
   their order, `set_ready(bool)` enables them, `open_style()` opens the ink
   and width menu (`widths_shown = False` leaves widths out). `LUMAUI_API_LEVEL` 21.
+  `swatch=True` shows the current ink as a dot on that key (`text_ink` names
+  the ink drawn in the text colour); `options={tool: ((value, title), ...)}`
+  gives a tool its own choices there instead of inks and widths, reported by
+  `on_option(tool, value)` (`ERASER_MODES`: Whole strokes, Partial). The
+  catalogue has the handwriting tools `pen`, `pencil`, `highlighter`,
+  `eraser`, `lasso`, `shapes`. `LUMAUI_API_LEVEL` 23.
 
 ```python
 InkCanvas(layer=None, history=None, role="all")   # handwriting on content; "under" / "over" split a layer
@@ -1212,6 +1219,15 @@ InkHistory(layer)                                 # undo and redo, one step per 
   JSON, `"lumaink": 1`, named `blob_name()` = `<sha256>.ink`); `merge(other)`
   needs no base version. Items never change: erasing records the id, a
   partial erase writes the pieces as new strokes. `LUMAUI_API_LEVEL` 22.
+- Editing (`LUMAUI_API_LEVEL` 23): the `lasso` tool selects whole strokes
+  (`selection`, `select(ids)`, `clear_selection()`, `delete_selection()`,
+  signal `selection-changed`); dragging inside the selection moves it and the
+  corner handle resizes it, as one undo step. A move is an affine per item
+  (`InkLayer.move(ids, m)`, `moved`, latest stamp wins in a merge) in the
+  stroke's own frame, so `placement` composes it and anchored ink keeps its
+  anchor. Holding the pen still at the end of a stroke (or the `shapes` tool)
+  snaps it to a line, rectangle, ellipse, triangle or arrow
+  (`ink.recognize`, `ink.snap`); `set_eraser("stroke" | "partial")`.
 
 - An icon-only `BarAction` needs a `tooltip`; it is the accessible name.
   `primary=True` on one action per bar.

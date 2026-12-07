@@ -538,8 +538,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         return self.document_host
 
     # ── handwriting (notes_ink) ──
-    INK_TOOLS = (('pen', 'pen-tool', 'Pen'), ('pencil', 'pencil', 'Pencil'),
-                 ('highlighter', 'highlighter', 'Highlighter'), ('eraser', 'eraser', 'Eraser'))
+    INK_TOOLS = ('pen', 'pencil', 'highlighter', 'eraser', 'lasso', 'shapes')
     INK_BLACK = '#111111'  # the "Ink" swatch: black on light paper, white on dark
 
     def _ink_directory(self):
@@ -553,6 +552,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         from .notes_ink import NoteInk
         self.page.ink = NoteInk(self.page, self._ink_directory, on_tools=self._ink_tools_shown,
                                 on_changed=self._content_changed)
+        self.page.ink.over.connect('selection-changed', lambda *_: self._render_tools())
         style = Adw.StyleManager.get_default()
         style.connect('notify::dark', lambda manager, _p: self.page.ink.set_dark(manager.get_dark()))
         self.page.ink.set_dark(style.get_dark())
@@ -560,12 +560,15 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
 
     def _build_markup_tools(self):
         from luma_appkit import MarkupTools, MARKUP_INKS
+        from luma_appkit.bar_markup import ERASER_MODES
         from luma_appkit.context import AppContext
         inks = ((self.INK_BLACK, 'Ink'),) + tuple(ink for ink in MARKUP_INKS if ink[1] != 'Black')
         tools = MarkupTools(self.INK_TOOLS, context=AppContext.from_environment(), inks=inks, ink=self.INK_BLACK,
                             widths=((2, 'Thin'), (3, 'Medium'), (6, 'Thick')), width=3,
                             on_tool=self._ink_tool, on_ink=self._ink_colour,
-                            on_width=lambda width: self.page.ink.set_style(width=width))
+                            on_width=lambda width: self.page.ink.set_style(width=width),
+                            swatch=True, text_ink=self.INK_BLACK, options={'eraser': ERASER_MODES},
+                            on_option=lambda _tool, mode: self.page.ink.set_eraser(mode))
         tools.set_name('nt-ink-tools')
         tools.set_tool('pen')
         tools.set_shown(False)
@@ -592,10 +595,12 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
 
     def _draw_items(self, insert):
         ink = self.page.ink
-        return [BarAction('pen-line', tooltip='Draw', active=ink.drawing, on_activate=self._toggle_draw),
-                BarAction('undo', tooltip='Undo', on_activate=self._ink_undo),
-                BarAction('redo', tooltip='Redo', on_activate=lambda: self._ink_undo(True)),
-                insert]
+        items = [BarAction('pen-line', tooltip='Draw', active=ink.drawing, on_activate=self._toggle_draw),
+                 BarAction('undo', tooltip='Undo', on_activate=self._ink_undo),
+                 BarAction('redo', tooltip='Redo', on_activate=lambda: self._ink_undo(True))]
+        if ink.over.selection:
+            items.append(BarAction('trash-2', tooltip='Delete selection', on_activate=ink.over.delete_selection))
+        return items + [insert]
 
     def _slash_key(self, _controller, keyval, _code, state):
         if keyval != Gdk.KEY_slash or state & (Gdk.ModifierType.CONTROL_MASK |

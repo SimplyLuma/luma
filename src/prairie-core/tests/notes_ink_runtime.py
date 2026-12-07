@@ -175,7 +175,7 @@ class InkTest(InkWindow):
         draw(self.ink.over, line(x, top, x + width, top + 30))
         stroke = self.ink.layer.strokes()[-1]
         self.assertIn('after', stroke.anchor)
-        self.resize(390, 820)
+        self.resize(600, 820)  # narrower column; a phone width shows the list instead of this page
         sx, sy, scale = self.ink._place(stroke)
         self.assertLess(scale, 1.0)
         x0, _y0, x1, _y1 = stroke.bounds()
@@ -259,6 +259,52 @@ class InkTest(InkWindow):
         draw(self.ink.over, line(x + w / 2, y, x + w / 2, y + h + 8), tool='eraser')
         self.assertEqual(len(self.ink.layer.strokes()), 1)
 
+    def test_lasso_moves_anchored_ink_and_deletes(self):
+        self.w._toggle_draw()
+        stroke, _ = self.underline('table')
+        before = self.shown_at(stroke)
+        self.w._ink_tool('lasso')
+        (x, y, w, h), _ = self.word_box('table')
+        draw(self.ink.over, [(x - 8, y + h - 6), (x + w + 8, y + h - 6), (x + w + 8, y + h + 10), (x - 8, y + h + 10),
+                             (x - 8, y + h - 5)])
+        self.assertEqual(self.ink.over.selection, [stroke.id])
+        self.assertIn('nt-tool-delete-selection', self.names())
+        box = self.ink.over.selection_box()
+        draw(self.ink.over, line((box[0] + box[2]) / 2, (box[1] + box[3]) / 2,
+                                 (box[0] + box[2]) / 2 + 30, (box[1] + box[3]) / 2 + 12, 6))
+        moved = self.ink.layer.stroke(stroke.id)
+        self.assertEqual(moved.anchor, stroke.anchor)          # still on its word
+        after = self.shown_at(moved)
+        self.assertAlmostEqual(after[0] - before[0], 30, delta=1)
+        self.assertAlmostEqual(after[1] - before[1], 12, delta=1)
+        self.resize(560, 700)                                     # reflow: the moved ink follows its word
+        (nx, ny, _w, _h), _ = self.word_box('table')
+        now = self.shown_at(self.ink.layer.stroke(stroke.id))
+        self.assertAlmostEqual(now[0] - nx, after[0] - x, delta=2)
+        self.assertTrue(self.ink._key(None, Gdk.KEY_Delete, 0, 0))
+        self.assertEqual(self.ink.layer.strokes(), [])
+        self.w._ink_undo()
+        self.assertEqual(len(self.ink.layer.strokes()), 1)
+
+    def test_shapes_tool_eraser_modes_and_swatch(self):
+        self.w._toggle_draw()
+        self.assertEqual(list(self.w.markup.tool_buttons), list(self.w.INK_TOOLS))
+        self.assertIsNotNone(self.w.markup.swatch)
+        self.w._ink_tool('shapes')
+        (x, y, w, h), _ = self.word_box('Two mics')
+        top = y + h + 40
+        corners = [(x, top), (x + 200, top + 3), (x + 198, top + 90), (x + 2, top + 88), (x + 3, top + 4)]
+        pts = []
+        for (ax, ay), (bx, by) in zip(corners, corners[1:]):
+            pts += [(ax + (bx - ax) * i / 30 + math.sin(i), ay + (by - ay) * i / 30) for i in range(30)]
+        draw(self.ink.over, pts)
+        self.assertEqual(self.ink.layer.strokes()[-1].shape, 'rect')
+        self.w._ink_tool('eraser')
+        self.w.markup.on_option('eraser', 'partial')
+        self.assertEqual(self.ink.over.eraser, 'partial')
+        draw(self.ink.over, line(x + 100, top - 10, x + 100, top + 10), tool='eraser')
+        self.assertEqual(len(self.ink.layer.strokes()), 1)       # the rectangle, opened at the top
+
     def test_words_written_together_share_one_anchor(self):
         (x, y, w, h), _ = self.word_box('table')
         draw(self.ink.over, word(x + w + 40, y + h - 2, 50))
@@ -303,6 +349,14 @@ class Pictures(InkWindow):
         draw(over, line(cx + 210, top + 230, cx + 165, top + 175))
         draw(over, line(cx + 165, top + 175, cx + 168, top + 190, 5))
         draw(over, word(cx + 200, top + 262, 46, seed=3))
+        corners = [(cx - 200, top + 290), (cx - 70, top + 292), (cx - 72, top + 340), (cx - 198, top + 338),
+                   (cx - 197, top + 293)]
+        rough = []
+        for (ax, ay), (bx, by) in zip(corners, corners[1:]):
+            rough += [(ax + (bx - ax) * i / 24 + math.sin(i), ay + (by - ay) * i / 24) for i in range(24)]
+        over.set_tool('shapes')
+        draw(over, rough)
+        over.set_tool('pen')
         over.set_style(ink='#3d8bff', width=2.4)
         draw(over, word(cx + 50, top + 72, 46, seed=4))
         draw(over, word(cx + 50, top + 252, 30, seed=5))
@@ -324,13 +378,23 @@ class Pictures(InkWindow):
             self.w._toggle_draw()
         elif mode == 'pen':
             self.ink.over.emit('pen-near', True)
+        elif mode == 'lasso':
+            self.w._toggle_draw()
+            self.w._ink_tool('lasso')
         self.resize(width, height)
         if width < 560:  # the phone opens on the list: open the page
             self.w._flush_save()
             self.w._phone_open(self.w.store.get_note('3'))
             if mode == 'pen':
                 self.w.page.ink.over.emit('pen-near', True)
+            if mode == 'lasso' and not self.w.page.ink.drawing:
+                self.w._toggle_draw()
+                self.w._ink_tool('lasso')
             pump(.6)
+        if mode == 'lasso':
+            blue = [s.id for s in self.w.page.ink.layer.strokes() if s.ink == '#3d8bff']
+            self.w.page.ink.over.select(blue[:1])
+            pump(.3)
         scroll = self.w.body_scroll.get_vadjustment() if hasattr(self.w.body_scroll, 'get_vadjustment') else None
         if scroll is not None:
             scroll.set_value(140 if width > 600 else 260)
@@ -342,6 +406,12 @@ class Pictures(InkWindow):
 
     def test_desktop_dark_draw(self):
         self.shoot('desktop-dark', True, 1180, 740, 'draw')
+
+    def test_desktop_light_lasso(self):
+        self.shoot('desktop-light-lasso', False, 1180, 740, 'lasso')
+
+    def test_phone_dark_lasso(self):
+        self.shoot('phone-dark-lasso', True, 390, 844, 'lasso')
 
     def test_desktop_light_scroll(self):
         self.shoot('desktop-light-reading', False, 1180, 740, None)

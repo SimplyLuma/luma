@@ -10,6 +10,15 @@ section: Overview
 Changes to these docs that affect what you build, newest first. Platform API
 changes name the platform version they apply to.
 
+## December 7, 2026: editing handwriting
+
+**Added**
+
+- `InkCanvas` lasso selection (move, resize, delete), held-stroke shape snap
+  and the `shapes` tool, `set_eraser()`; `InkLayer.move()`; `MarkupTools`
+  `swatch`, `text_ink`, `options` and `on_option`, `ERASER_MODES`, and the
+  handwriting tools in `MARKUP_TOOLS` (`LUMAUI_API_LEVEL` 23).
+
 ## December 7, 2026: handwriting ink
 
 **Added**
