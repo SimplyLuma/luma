@@ -46,6 +46,6 @@ hyprland-0.57.2-4.luma.1.fc44.x86_64
 hyprlock-0.9.7-2.luma.1.fc44.x86_64
 hypridle-0.1.8-1.luma.1.fc44.x86_64
 hyprpaper-0.8.5-3.luma.1.fc44.x86_64
-xdg-desktop-portal-hyprland-1.5.0-3.luma.1.fc44.x86_64
+xdg-desktop-portal-hyprland-1:1.5.0-3.luma.1.fc44.x86_64
 hyprpolkitagent-0.2.0-3.luma.1.fc44.x86_64
 hyprlauncher-0.1.7-3.luma.1.fc44.x86_64
