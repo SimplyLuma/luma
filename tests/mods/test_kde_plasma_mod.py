@@ -206,8 +206,11 @@ class LayerCheck(unittest.TestCase):
     @unittest.skipUnless(hasattr(os, 'setxattr') and os.geteuid() == 0, 'trusted.* and device nodes need root on Linux')
     def test_real_whiteout_and_opaque_directory(self):
         root = self.tree()
-        os.setxattr(root / 'usr/share/glib-2.0', 'trusted.overlay.opaque', b'y')
-        os.mknod(root / 'usr/share/mime/kde.xml', 0o600 | stat.S_IFCHR, os.makedev(0, 0))
+        try:
+            os.setxattr(root / 'usr/share/glib-2.0', 'trusted.overlay.opaque', b'y')
+            os.mknod(root / 'usr/share/mime/kde.xml', 0o600 | stat.S_IFCHR, os.makedev(0, 0))
+        except OSError as error:  # root without CAP_SYS_ADMIN/CAP_MKNOD (a CI container)
+            self.skipTest(f'cannot craft a whiteout here: {error}')
         found = self.problems(root)
         self.assertIn("usr/share/mime/kde.xml: device node (an overlay whiteout would delete the base's file)", found)
         self.assertTrue(any(p.startswith('usr/share/glib-2.0: overlay marker trusted.overlay.opaque') for p in found))
