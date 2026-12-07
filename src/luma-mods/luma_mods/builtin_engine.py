@@ -843,11 +843,27 @@ def activatable(user: str | None) -> set[str]:
         return set()
 
 
+def shared_with_merged(name: str) -> set[str]:
+    """Paths the layers of the other merged Mods ship too (desktop Mods share libraries such as
+    libqalculate and ibus-ui-gtk3): they stay on the system, from those layers, once this one is unmerged."""
+    merged = merged_extensions() - {name}
+    paths: set[str] = set()
+    for other in names():
+        if other == name or other not in merged:
+            continue
+        try:
+            manifest = load(other)
+        except (EngineError, OSError, ValueError):
+            continue
+        paths.update(entry["path"] for entry in layer(manifest).get("files", []) if entry.get("type") != "directory")
+    return paths
+
+
 def removal_health(manifest: dict, name: str) -> list[str]:
     problems = []
     if name in merged_extensions():
         problems.append("the extension is still merged")
-    shared = set(manifest.get("shared_with_base", []))
+    shared = set(manifest.get("shared_with_base", [])) | shared_with_merged(name)
     for entry in layer(manifest).get("files", []):
         path = entry["path"]
         if entry.get("type") != "directory" and path.startswith("/usr/") and path not in shared \
@@ -879,7 +895,7 @@ def removal_health(manifest: dict, name: str) -> list[str]:
             left |= names & activatable(user)
         if left:
             problems.append("D-Bus names still activatable: " + ", ".join(sorted(left)))
-    running = layer_processes(manifest)
+    running = [entry for entry in layer_processes(manifest) if entry.split(":", 1)[1] not in shared]
     if running:
         problems.append("still running: " + ", ".join(running[:5]))
     return problems + system_caches.problems() + base_health()

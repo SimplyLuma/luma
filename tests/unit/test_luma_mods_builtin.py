@@ -613,6 +613,22 @@ class DesktopMods(unittest.TestCase):
         self.assertEqual(desktops["schema"], engine.DESKTOPS_SCHEMA)
         self.assertEqual([mod["name"] for mod in desktops["mods"]], ["kde-plasma"])
 
+    def test_off_leaves_what_another_merged_desktop_ships_too(self):
+        shared = {"path": "/usr/bin/env", "type": "file", "mode": "0755"}
+        for name in ("kde-plasma", "cosmic"):
+            manifest = desktop_manifest(name)
+            manifest["layers"]["sysext"]["files"].append(shared)
+            self.deliver(manifest)
+        for merged, expected in (({"cosmic"}, []),
+                                 (set(), ["/usr/bin/env is still on the system", "still running: 42:/usr/bin/env"])):
+            with self.subTest(merged=merged), \
+                    mock.patch.object(engine, "merged_extensions", lambda: set(merged)), \
+                    mock.patch.object(engine, "user_managers", lambda: []), \
+                    mock.patch.object(engine, "layer_processes", lambda manifest: ["42:/usr/bin/env"]), \
+                    mock.patch.object(engine.system_caches, "problems", lambda: []), \
+                    mock.patch.object(engine, "base_health", lambda: []):
+                self.assertEqual(engine.removal_health(engine.load("kde-plasma"), "kde-plasma"), expected)
+
     def test_steps_name_the_desktop_and_android_keeps_its_words(self):
         self.assertEqual(engine.steps(desktop_manifest(), "reinstall")[2], "Turning KDE Plasma on")
         self.assertEqual(engine.steps(desktop_manifest(), "remove")[2], "Turning KDE Plasma off")
