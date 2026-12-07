@@ -58,6 +58,11 @@ PORTAL_DEVICES = {"camera": ("devices", "camera"), "microphone": ("devices", "mi
                   "speakers": ("devices", "speakers"), "location": ("location", "location"),
                   "screen": ("screenshot", "screenshot"), "notifications": ("notifications", "notification")}
 DEVICE_KINDS = ("camera", "microphone", "location", "screen", "usb", "controller", "serial", "hid", "lighting")
+#: The person's usual folders, in the order the install sheet names them. A desktop
+#: application Luma runs itself (store tree, capsule, AppImage) may use them from
+#: the start, as a desktop application can anywhere else; the rest of the home
+#: folder answers with the quiet offer, and hidden folders are never there.
+STANDARD_FOLDERS = ("Documents", "Downloads", "Desktop", "Pictures", "Music", "Videos", "Public", "Templates")
 USES = ("network", "camera", "microphone", "location", "screen", "notifications", "background", "autostart")
 RECENT = 5
 
@@ -158,13 +163,17 @@ def _xdg_folder(name: str) -> str:
 
 
 def suggest(categories: Iterable[str] = (), *, declared: dict[str, object] | None = None,
-            name: str = "") -> dict[str, object]:
+            name: str = "", desktop_app: bool = False) -> dict[str, object]:
     """The file level Luma suggests for an application, from what it is.
 
     ``categories``: its desktop file's Categories. ``declared``: what its
-    package declares (Flatpak ``filesystems``). A music player gets Music, a
-    photo editor Pictures, an office suite Documents; file managers and sync
-    or backup clients get all files; anything else the file picker.
+    package declares (Flatpak ``filesystems``). File managers and sync or
+    backup clients get all files. ``desktop_app``: a package Luma runs itself
+    (deb, rpm, AppImage, store tree), written for a desktop where it can use
+    the person's folders: it gets the usual folders (``STANDARD_FOLDERS``).
+    Otherwise (a Flatpak, built for portals) a music player gets Music, a
+    photo editor Pictures, an office suite Documents, anything else the file
+    picker.
     """
     categories = {category.strip() for category in categories if category.strip()}
     declared = declared or {}
@@ -195,6 +204,9 @@ def suggest(categories: Iterable[str] = (), *, declared: dict[str, object] | Non
         folders.append("Documents"); reason = reason or "office"
     if "P2P" in categories or "WebBrowser" in categories:
         folders.append("Downloads"); reason = reason or ("downloads" if "P2P" in categories else "browser")
+    if desktop_app:
+        folders = [*folders, *STANDARD_FOLDERS]
+        reason = "desktop-app"
     folders = list(dict.fromkeys(_xdg_folder(folder) for folder in folders))
     if folders:
         return {"level": "folders", "folders": folders, "reason": reason or "declared", "suggested": True}
@@ -202,9 +214,10 @@ def suggest(categories: Iterable[str] = (), *, declared: dict[str, object] | Non
 
 
 def plan(*, categories: Iterable[str] = (), declared: dict[str, object] | None = None, name: str = "",
-         devices: dict[str, object] | None = None, uses: Iterable[str] = ()) -> dict[str, object]:
+         devices: dict[str, object] | None = None, uses: Iterable[str] = (),
+         desktop_app: bool = False) -> dict[str, object]:
     """The install transaction's permission part: what the sheet shows before Install."""
-    files = {**suggest(categories, declared=declared, name=name), "chosen": False}
+    files = {**suggest(categories, declared=declared, name=name, desktop_app=desktop_app), "chosen": False}
     uses = list(uses)
     from .app_sound import suggests_microphone
     if "microphone" not in uses and suggests_microphone(categories):
@@ -509,6 +522,38 @@ class Permissions:
 
     def finish_review(self, app: str) -> None:
         self.store.delete(TABLE, "review", app)
+
+    def widen_old_default(self) -> list[str]:
+        """Desktop applications recorded with the old default get the usual folders.
+
+        Until 2026-12 a deb, rpm, AppImage or store tree whose kind suggested no
+        folder was recorded with the file picker only, so an application that
+        keeps its files in ~/Documents failed with a permission error. Rows that
+        are still exactly that default, and that the person never changed (a
+        level picked in Settings, a folder taken away, an offer declined), get
+        ``STANDARD_FOLDERS``. Flatpaks keep what they declare.
+        """
+        widened = []
+        with self.lock:
+            levels = self.store.lookup(TABLE, "files")
+            for app, value in sorted(levels.items()):
+                if not app.startswith(app_identity.PREFIX) or value != ["chooser"]:
+                    continue
+                if self._get("suggested", app)[:1] not in ([], ["chooser"]) or self._get("reason", app) not in ([], ["default"]):
+                    continue
+                if any(token[:1] in "=-!" for token in self._get("folder-history", app)):
+                    continue
+                files = suggest(desktop_app=True)
+                self._set("files", app, ["folders"])
+                self._set("folders", app, list(files["folders"]))
+                self._set("suggested", app, ["folders", *files["folders"]])
+                self._set("reason", app, [str(files["reason"])])
+                for folder in files["folders"]:
+                    self._history(app, "+", str(folder), "default")
+                widened.append(app)
+        for app in widened:
+            self._applied(app)
+        return widened
 
     def forget(self, app: str) -> None:
         """An application was removed: its rows go with it."""
@@ -934,7 +979,8 @@ class AppPermissionsService:
                 package = {key: value for key, value in arguments[0].items()}
                 result = GLib.Variant("(a{sv})", (_variant_dict(plan(
                     categories=package.get("categories") or [], declared={"filesystems": package.get("filesystems") or []},
-                    name=str(package.get("name") or ""), uses=package.get("uses") or [])),))
+                    name=str(package.get("name") or ""), uses=package.get("uses") or [],
+                    desktop_app=str(package.get("format") or "") not in {"", "flatpak", "flatpakref"})),))
             elif method == "SetFileLevel":
                 self._narrowable(app, arguments[1])
                 self.model.set_level(app, arguments[1])
@@ -1118,6 +1164,11 @@ def main(argv: list[str] | None = None) -> int:
         model.apply = applier(model)
         service = AppPermissionsService(model, connection)
         state["service"] = service
+        try:
+            for app in model.widen_old_default():
+                service.changed(app)
+        except Exception as error:  # noqa: BLE001 - the rows stay as they were; Settings can still change them
+            print(f"luma-app-permissions: old default not widened: {error}", file=sys.stderr)
         try:
             listen_for_refusals(service)
         except OSError as error:
