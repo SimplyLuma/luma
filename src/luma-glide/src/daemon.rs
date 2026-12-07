@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures_util::{Stream, StreamExt};
+use crate::edges::{self, Edge};
 use reis::ei;
 use reis::event::{DeviceCapability, EiEvent};
 use snow::{HandshakeState, StatelessTransportState};
@@ -136,6 +137,8 @@ struct Capture {
     edge: u8,
     zones: Vec<(f64, f64, f64, f64)>,
     bbox: Bbox,
+    /// The outer edges armed on the picked side.
+    armed: Vec<Edge>,
     active: Option<u32>,
     pos: f32,
     seq: u32,
@@ -166,6 +169,8 @@ struct Inject {
     sequence: u32,
     regions: Vec<(f64, f64, f64, f64)>,
     bbox: Option<Bbox>,
+    /// The regions' outer edges.
+    outer: Vec<Edge>,
     x: f64,
     y: f64,
     applied: (i64, i64),
@@ -212,13 +217,15 @@ pub struct Daemon {
     status: Arc<Mutex<Status>>,
     status_tx: mpsc::UnboundedSender<Event>,
     awake: crate::power::Awake,
+    wifi: crate::wifihold::WifiHold,
 }
 
 impl Daemon {
     pub fn new(bus: zbus::Connection, sock: UdpSocket, key: Vec<u8>, dir: Directory,
                status: Arc<Mutex<Status>>, status_tx: mpsc::UnboundedSender<Event>) -> Self {
         Daemon { bus, sock, key, dir, pending: None, controller: None, controlled: None, capture: None,
-                 inject: None, stats: Stats::default(), bench: None, status, status_tx, awake: Default::default() }
+                 inject: None, stats: Stats::default(), bench: None, status, status_tx, awake: Default::default(),
+                 wifi: crate::wifihold::wifi_hold() }
     }
 
     pub async fn run(mut self, mut commands: mpsc::Receiver<Command>) {
@@ -565,6 +572,19 @@ impl Daemon {
             if c.active.is_none() && now.duration_since(c.last_cross) > IDLE_SESSION { log("session idle for an hour: ending"); self.stop_controller(st).await; }
         }
         self.bench_tick().await;
+        self.sync_wifi();
+    }
+
+    /// Wi-Fi low latency while the pointer is away from here or here from another device (wifihold.rs).
+    fn sync_wifi(&self) {
+        let away = self.capture.as_ref().is_some_and(|c| c.active.is_some()) || self.bench.is_some();
+        let here = self.inject.as_ref().is_some_and(|i| i.entered);
+        let live = match (&self.controller, &self.controlled) {
+            (Some(l), _) if away => Some(l.peer.name.as_str()),
+            (_, Some(l)) if here => Some(l.peer.name.as_str()),
+            _ => None,
+        };
+        self.wifi.set(live, self.controller.is_some() || self.controlled.is_some());
     }
 
     // ---------------------------------------------------------------- capture (controlling device)
@@ -575,21 +595,16 @@ impl Daemon {
         let (serial, zones) = session.get_zones().await.map_err(es)?;
         let zones: Vec<(f64, f64, f64, f64)> = zones.iter().map(|&(w, h, x, y)| (x as f64, y as f64, w as f64, h as f64)).collect();
         let bbox = Bbox::of(zones.iter().copied()).ok_or("no screens")?;
-        let mut added = 0;
-        for &(x, y, w, h) in &zones {
-            let (x, y, w, h) = (x as i32, y as i32, w as i32, h as i32);
-            let on_edge = match edge {
-                0 => x as f64 == bbox.x, 1 => (x + w) as f64 == bbox.x + bbox.w,
-                2 => y as f64 == bbox.y, _ => (y + h) as f64 == bbox.y + bbox.h,
-            };
-            if !on_edge { continue; }
-            let pos = match edge {
-                0 => (x, y, x, y + h - 1), 1 => (x + w, y, x + w, y + h - 1),
-                2 => (x, y, x + w - 1, y), _ => (x, y + h, x + w - 1, y + h),
-            };
-            if session.add_barrier(serial, &pos).await.is_ok() { added += 1; }
+        // Every screen's own edge on that side that no other screen shares,
+        // not only the ones on the layout's bounding box.
+        let mut armed = Vec::new();
+        for e in edges::outer(&zones).into_iter().filter(|e| e.side == edge) {
+            match session.add_barrier(serial, &edges::barrier(&e)).await {
+                Ok(_) => armed.push(e),
+                Err(err) => log(&format!("barrier {:?} refused: {err}", edges::barrier(&e))),
+            }
         }
-        if added == 0 { let _ = session.close().await; return Err("no barrier fits that edge".into()); }
+        if armed.is_empty() { let _ = session.close().await; return Err("no barrier fits that edge".into()); }
         st.cap_activated = Some(session.receive_activated().await.map_err(es)?);
         st.cap_deactivated = Some(session.receive_deactivated().await.map_err(es)?);
         let closed = session.receive_closed().await.map_err(es)?.map(|_| ());
@@ -603,7 +618,7 @@ impl Daemon {
         session.enable().await.map_err(es)?;
         let now = Instant::now();
         self.capture = Some(Capture {
-            session, conn, edge, zones, bbox, active: None, pos: 0.5, seq: 0, cdx: 0.0, cdy: 0.0, scx: 0.0, scy: 0.0,
+            session, conn, edge, zones, bbox, armed, active: None, pos: 0.5, seq: 0, cdx: 0.0, cdy: 0.0, scx: 0.0, scy: 0.0,
             sd120x: 0, sd120y: 0, motion_dirty: false, scroll_dirty: false, last_event_us: 0, out: Vec::new(),
             esc_since: None, esc_swallow: false, held_keys: BTreeSet::new(), held_buttons: BTreeSet::new(), last_cross: now,
             away_since: now,
@@ -689,8 +704,8 @@ impl Daemon {
         let Some(c) = self.capture.as_mut() else { return };
         let Some(_aid) = c.active.take() else { return };
         let pos = pos.unwrap_or(c.pos);
-        let (x, y) = c.bbox.point(c.edge, pos, 2.0);
-        let (x, y) = clamp_into(&c.zones, x, y);
+        let (x, y) = c.bbox.point(c.edge, pos, 0.0);
+        let (x, y) = edges::nearest(&c.armed, x, y, 2.0).unwrap_or_else(|| clamp_into(&c.zones, x, y));
         let mut opts = HashMap::new();
         opts.insert("cursor_position", Value::from((x, y)));
         if let Err(e) = c.session.release(opts).await { log(&format!("release: {e}")); }
@@ -741,7 +756,7 @@ impl Daemon {
         let (conn, events) = ctx.handshake_tokio("luma-glide", ei::handshake::ContextType::Sender).await.map_err(es)?;
         st.inj_events = Some(events);
         self.inject = Some(Inject {
-            session, conn, abs: None, kbd: None, sequence: 1, regions: Vec::new(), bbox: None,
+            session, conn, abs: None, kbd: None, sequence: 1, regions: Vec::new(), bbox: None, outer: Vec::new(),
             x: 0.0, y: 0.0, applied: (0, 0), scroll_applied: (0, 0, 0, 0), entered: false, entry_edge: 0, last_seq: 0,
             held_keys: BTreeSet::new(), held_buttons: BTreeSet::new(), released_for_silence: false, pending_enter: None, abs_ready: false,
         });
@@ -764,6 +779,7 @@ impl Daemon {
                 if dev.has_capability(DeviceCapability::PointerAbsolute) && i.abs.is_none() {
                     i.regions = dev.regions().iter().map(|r| (r.x as f64, r.y as f64, r.width as f64, r.height as f64)).collect();
                     i.bbox = Bbox::of(i.regions.iter().copied());
+                    i.outer = edges::outer(&i.regions);
                     i.abs = Some(dev);
                 } else if dev.has_capability(DeviceCapability::Keyboard) && i.kbd.is_none() {
                     i.kbd = Some(dev);
@@ -793,8 +809,9 @@ impl Daemon {
             self.inject.as_ref().is_some_and(|i| i.bbox.is_some())));
         let Some(i) = self.inject.as_mut() else { return };
         let (Some(b), true) = (i.bbox, i.abs_ready) else { i.pending_enter = Some((entry_edge, pos, cdx, cdy)); return };
-        let (x, y) = b.point(entry_edge, pos, 1.0);
-        let (x, y) = clamp_into(&i.regions, x, y);
+        let (x, y) = b.point(entry_edge, pos, 0.0);
+        let on_side: Vec<Edge> = i.outer.iter().filter(|e| e.side == entry_edge).copied().collect();
+        let (x, y) = edges::nearest(&on_side, x, y, 1.0).unwrap_or_else(|| clamp_into(&i.regions, x, y));
         i.x = x; i.y = y;
         i.applied = (cdx, cdy);
         i.entered = true;
@@ -1021,9 +1038,8 @@ fn apply_motion(i: &mut Inject, cdx: i64, cdy: i64) -> Option<(u8, f32, f64, f64
     i.applied = (cdx, cdy);
     let b = i.bbox?;
     let (nx, ny) = (i.x + dx, i.y + dy);
-    let out = match i.entry_edge {
-        0 => nx < b.x, 1 => nx > b.x + b.w - 1.0, 2 => ny < b.y, _ => ny > b.y + b.h - 1.0,
-    };
+    let on_side: Vec<Edge> = i.outer.iter().filter(|e| e.side == i.entry_edge).copied().collect();
+    let out = edges::leaves(&on_side, i.x, i.y, nx, ny);
     let (cx, cy) = clamp_into(&i.regions, nx, ny);
     if out {
         // the pointer stays where it was (a move onto the edge would press the Shell's barrier there)

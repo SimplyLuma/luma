@@ -107,6 +107,24 @@ class GlideZone(Base):
         self.dell.account.members = lambda **_: members
         self.assertEqual(self.dell.glide.peers(), [], "an offer from a device that is no longer a member is ignored")
 
+    def test_a_device_that_joins_can_read_the_offers_at_once(self) -> None:
+        """An offer is sealed for the members of its time. A device that joins could read none until each client
+        renewed its offer (up to five minutes): the A16 showed every device offline. Sync seals it again itself."""
+        self.assertEqual(self.surface.glide.publish(47120, KEY), "published")
+        self.assertIsNone(self.surface.glide.reseal(), "the same members: nothing written")
+        a16 = self.device("A16")
+        self.joined(self.dell, a16)
+        a16.account.refresh()
+        a16.glide = glide.Glide(a16.engine, a16.account, a16.hub.device, lambda: a16.account.state()["devices"],
+                                networks=lambda: [ipaddress.ip_interface("192.0.2.11/24")])
+        self.assertEqual(a16.glide.peers(), [], "sealed for the members before it joined")
+        self.assertEqual(self.surface.glide.reseal(), "published")
+        self.assertEqual([p["device"] for p in a16.glide.peers()], [self.surface.hub.device])
+        self.assertEqual(unb64(a16.glide.peers()[0]["key"]), KEY)
+        self.assertIsNone(self.surface.glide.reseal())
+        self.surface.glide.withdraw()
+        self.assertIsNone(self.surface.glide.reseal(), "a withdrawn offer is not sealed again")
+
     def test_same_network_flag(self) -> None:
         self.surface.glide.networks = lambda: [ipaddress.ip_interface("10.1.2.3/24")]
         self.surface.glide.publish(47120, KEY)

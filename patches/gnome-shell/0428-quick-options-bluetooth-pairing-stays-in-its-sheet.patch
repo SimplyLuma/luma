@@ -1,0 +1,85 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sun, 6 Dec 2026 22:00:00 -0600
+Subject: [PATCH] Quick Options: Bluetooth pairing stays in its sheet
+
+Tapping a nearby device started PairingAgent.pair() and then the row's
+activate reached PopupMenuBase.itemActivated(), which closed the sheet.
+The close ran _stopNearby(), which cancelled the pairing while its
+RegisterAgent call was in flight. BlueZ had already registered the agent
+(the call was sent; only its reply was dropped), and since the reply never
+arrived the agent was never unregistered. BlueZ keeps one agent per bus
+sender (src/agent.c register_agent), so every later RegisterAgent from
+gnome-shell failed with org.bluez.Error.AlreadyExists until the shell
+restarted: tapping a nearby device did nothing visible.
+
+The nearby section no longer closes the sheet on activation; pairing
+(codes, Pair/Cancel) runs inside it and closing it still cancels. Once
+RegisterAgent has been sent, the agent is always unregistered again, and
+an AlreadyExists reply (this agent, left registered) is replaced by
+unregistering and registering again.
+---
+ js/ui/status/bluetooth.js | 29 ++++++++++++++++++++++++-----
+ 1 file changed, 24 insertions(+), 5 deletions(-)
+
+diff --git a/js/ui/status/bluetooth.js b/js/ui/status/bluetooth.js
+--- a/js/ui/status/bluetooth.js
++++ b/js/ui/status/bluetooth.js	2026-12-06 21:14:40
+@@ -53,11 +53,12 @@
+         this._path = device.get_object_path();
+         this._cancellable = new Gio.Cancellable();
+         this._object.export(Gio.DBus.system, AGENT_PATH);
+-        let registered = false;
++        // A cancelled RegisterAgent may still have reached BlueZ, so once it
++        // is sent the agent is always unregistered again.
++        let sent = false;
+         try {
+-            await Gio.DBus.system.call('org.bluez', '/org/bluez', 'org.bluez.AgentManager1', 'RegisterAgent',
+-                new GLib.Variant('(os)', [AGENT_PATH, 'KeyboardDisplay']), null, Gio.DBusCallFlags.NONE, 10000, this._cancellable);
+-            registered = true;
++            sent = true;
++            await this._register();
+             await Gio.DBus.system.call('org.bluez', this._path, 'org.bluez.Device1', 'Pair',
+                 null, null, Gio.DBusCallFlags.NONE, 120000, this._cancellable);
+             await this._toggle._client.toggleDevice(device);
+@@ -66,7 +67,7 @@
+             if (!this._cancellable.is_cancelled()) this._toggle._nearStatus.text = _('Pairing failed. Try again.');
+         } finally {
+             this._rejectPending();
+-            if (registered) {
++            if (sent) {
+                 try { await Gio.DBus.system.call('org.bluez', '/org/bluez', 'org.bluez.AgentManager1',
+                     'UnregisterAgent', new GLib.Variant('(o)', [AGENT_PATH]), null, Gio.DBusCallFlags.NONE, 10000, null); }
+                 catch { /* Daemon may have disappeared; exported object still goes. */ }
+@@ -77,6 +78,21 @@
+             this._toggle._syncNearby();
+         }
+     }
++    async _register() {
++        const register = () => Gio.DBus.system.call('org.bluez', '/org/bluez', 'org.bluez.AgentManager1',
++            'RegisterAgent', new GLib.Variant('(os)', [AGENT_PATH, 'KeyboardDisplay']), null,
++            Gio.DBusCallFlags.NONE, 10000, this._cancellable);
++        try {
++            await register();
++        } catch (error) {
++            // BlueZ keeps one agent per sender: this one, left by an earlier
++            // pairing whose reply was cancelled. Replace it.
++            if (Gio.DBusError.get_remote_error(error) !== 'org.bluez.Error.AlreadyExists') throw error;
++            await Gio.DBus.system.call('org.bluez', '/org/bluez', 'org.bluez.AgentManager1', 'UnregisterAgent',
++                new GLib.Variant('(o)', [AGENT_PATH]), null, Gio.DBusCallFlags.NONE, 10000, this._cancellable);
++            await register();
++        }
++    }
+     cancel() {
+         this._rejectPending();
+         this._cancellable?.cancel();
+@@ -505,6 +521,9 @@
+         this._lookAgain.connect('clicked', () => this._scanNearby());
+         this._nearHeading.add_child(this._lookAgain);
+         this._nearSection = new PopupMenu.PopupMenuSection();
++        // Pairing runs inside this sheet (codes, Pair/Cancel); closing the
++        // sheet cancels it, so tapping a nearby device keeps the sheet open.
++        this._nearSection.itemActivated = () => {};
+         this._nearItems = new Map();
+         this._nearEmpty = new PopupMenu.PopupMenuItem(
+             _('Nothing new nearby. Put a device in pairing mode.'),

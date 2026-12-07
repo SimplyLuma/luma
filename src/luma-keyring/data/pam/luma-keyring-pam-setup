@@ -1,47 +1,90 @@
 #!/bin/sh
 # SPDX-License-Identifier: MPL-2.0
 #
-# luma-keyring-pam-setup add|remove [FILE]
+# luma-keyring-pam-setup add|remove [PASSWD_FILE [GDM_FILE]]
 #
-# Keeps the recovery copy of an automatic sign-in's keyring key in step with
-# the account password, the way pam_gnome_keyring keeps the login keyring in
-# step: one optional line in the passwd PAM stack, after the modules that set
-# the new password. pam_luma_keyring.so never prompts, re-wraps only once the
-# new password verifies against /etc/shadow, and always returns PAM_IGNORE;
-# the leading "-" skips the line if the module is ever missing (a rollback).
-# The pam_exec line of earlier builds is replaced.
+# Keeps an automatic sign-in's keyring key in step with the account
+# password, the way pam_gnome_keyring keeps the login keyring in step, with
+# optional pam_luma_keyring.so lines in two stacks:
+#
+# - passwd (PASSWD_FILE, /etc/pam.d/passwd): after the modules that set the
+#   new password, it re-wraps the recovery copy.
+# - gdm-password (GDM_FILE, /etc/pam.d/gdm-password): after
+#   pam_gnome_keyring's auth and session lines, a password sign-in moves the
+#   login keyring of an account that used to sign in automatically onto that
+#   password, silently. The auth line only keeps the password for the
+#   session line (libpam clears it when authentication returns).
+#
+# pam_luma_keyring.so never prompts, acts only once the password verifies
+# against /etc/shadow, and always returns PAM_IGNORE; the leading "-" skips
+# a line if the module is ever missing (a rollback). The pam_exec line of
+# earlier builds is replaced. A stack that is not there is left alone.
 set -eu
-file=${2:-/etc/pam.d/passwd}
-line='-password   optional	pam_luma_keyring.so'
+passwd_file=${2:-/etc/pam.d/passwd}
+gdm_file=${3:-/etc/pam.d/gdm-password}
 marker='pam_luma_keyring.so'
 legacy='luma-keyring --pam-rewrap'
 
-[ -f "$file" ] || exit 0
+# replace FILE TMP: TMP takes FILE's place, with its owner, mode and label.
+replace() {
+    chmod --reference="$1" "$2"
+    chown --reference="$1" "$2"
+    mv -f "$2" "$1"
+    command -v restorecon >/dev/null 2>&1 && restorecon "$1" >/dev/null 2>&1 || :
+}
+
+# add FILE TYPE LINE ANCHOR FALLBACK: LINE once among FILE's TYPE lines,
+# after the first line matching ANCHOR, else before the first matching
+# FALLBACK, else at the end. Other pam_luma_keyring.so lines of that TYPE
+# (and the legacy pam_exec line) are dropped.
+add() {
+    [ -f "$1" ] || return 0
+    # -e: LINE starts with "-".
+    if grep -qxF -e "$3" "$1" && ! grep -qF -e "$legacy" "$1"; then
+        return 0
+    fi
+    tmp=$(mktemp "$1.XXXXXX")
+    if grep -Eq "$4" "$1"; then
+        drop "$1" "$2" |
+            line=$3 anchor=$4 awk '{ print } $0 ~ ENVIRON["anchor"] && !done { print ENVIRON["line"]; done = 1 }' >"$tmp"
+    else
+        drop "$1" "$2" |
+            line=$3 fallback=$5 awk '$0 ~ ENVIRON["fallback"] && !done { print ENVIRON["line"]; done = 1 } { print } END { if (!done) print ENVIRON["line"] }' >"$tmp"
+    fi
+    replace "$1" "$tmp"
+}
+
+# drop FILE TYPE: FILE without its pam_luma_keyring.so lines of TYPE.
+drop() {
+    type=$2 marker=$marker legacy=$legacy awk '
+        index($0, ENVIRON["legacy"]) { next }
+        index($0, ENVIRON["marker"]) && $0 ~ ("^-?" ENVIRON["type"] "[[:space:]]") { next }
+        { print }' "$1"
+}
+
+remove() {
+    [ -f "$1" ] || return 0
+    grep -qF -e "$marker" -e "$legacy" "$1" || return 0
+    tmp=$(mktemp "$1.XXXXXX")
+    grep -vF -e "$marker" -e "$legacy" "$1" >"$tmp" || :
+    replace "$1" "$tmp"
+}
+
 case "${1:-}" in
     add)
-        if grep -qF "$marker" "$file" && ! grep -qF "$legacy" "$file"; then
-            exit 0
-        fi
-        tmp=$(mktemp "$file.XXXXXX")
-        if grep -q 'pam_gnome_keyring.so' "$file"; then
-            { grep -vF -e "$legacy" -e "$marker" "$file" || :; } |
-                awk -v line="$line" '{ print } /pam_gnome_keyring\.so/ && !done { print line; done = 1 }' >"$tmp"
-        else
-            { grep -vF -e "$legacy" -e "$marker" "$file" || :; } |
-                awk -v line="$line" '/^password[ \t]+substack[ \t]+postlogin/ && !done { print line; done = 1 } { print } END { if (!done) print line }' >"$tmp"
-        fi
+        add "$passwd_file" password '-password   optional	pam_luma_keyring.so' \
+            'pam_gnome_keyring\.so' '^password[[:space:]]+substack[[:space:]]+postlogin'
+        add "$gdm_file" auth '-auth       optional      pam_luma_keyring.so' \
+            '^-?auth[[:space:]]+optional[[:space:]]+pam_gnome_keyring\.so' '^auth[[:space:]]+include[[:space:]]+postlogin'
+        add "$gdm_file" session '-session    optional      pam_luma_keyring.so' \
+            '^-?session[[:space:]]+optional[[:space:]]+pam_gnome_keyring\.so' '^session[[:space:]]+include[[:space:]]+postlogin'
         ;;
     remove)
-        grep -qF -e "$marker" -e "$legacy" "$file" || exit 0
-        tmp=$(mktemp "$file.XXXXXX")
-        grep -vF -e "$marker" -e "$legacy" "$file" >"$tmp" || :
+        remove "$passwd_file"
+        remove "$gdm_file"
         ;;
     *)
-        echo "usage: $0 add|remove [FILE]" >&2
+        echo "usage: $0 add|remove [PASSWD_FILE [GDM_FILE]]" >&2
         exit 2
         ;;
 esac
-chmod --reference="$file" "$tmp"
-chown --reference="$file" "$tmp"
-mv -f "$tmp" "$file"
-command -v restorecon >/dev/null 2>&1 && restorecon "$file" >/dev/null 2>&1 || :

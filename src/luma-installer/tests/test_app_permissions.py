@@ -53,6 +53,73 @@ class SuggestedLevel(unittest.TestCase):
         self.assertEqual((found["level"], found["folders"]), ("folders", ["Music", "Downloads"]))
 
 
+class DesktopApps(unittest.TestCase):
+    """A deb, rpm, AppImage or store tree is written for a desktop: it gets the usual folders."""
+
+    def test_usual_folders_by_default(self):
+        with mock.patch.object(app_permissions, "_xdg_folder", side_effect=lambda name: name):
+            for categories in ([], ["Utility"], ["Development", "TextEditor"], ["Network", "Chat"]):
+                found = suggest(categories, desktop_app=True)
+                self.assertEqual((found["level"], found["folders"], found["reason"]),
+                                 ("folders", list(app_permissions.STANDARD_FOLDERS), "desktop-app"))
+            self.assertEqual(suggest(["AudioVideo", "Audio", "Player"], desktop_app=True)["folders"][:2],
+                             ["Music", "Documents"])
+            # All files stays for what needs it; a Flatpak keeps the file picker.
+            self.assertEqual(suggest(["System", "FileManager"], desktop_app=True)["level"], "all")
+            self.assertEqual(suggest(declared={"filesystems": ["home"]}, desktop_app=True)["level"], "all")
+            self.assertEqual(suggest(["Utility"])["level"], "chooser")
+
+    def test_the_persons_own_folder_names(self):
+        names = {"Pictures": "Photos", "Documents": "Docs"}
+        with mock.patch.object(app_permissions, "_xdg_folder", side_effect=lambda name: names.get(name, name)):
+            found = suggest(["Graphics", "Photography"], desktop_app=True)["folders"]
+        self.assertEqual(found[:3], ["Photos", "Docs", "Downloads"])
+        self.assertNotIn("Pictures", found)
+
+    def test_package_routes(self):
+        from types import SimpleNamespace
+        from luma_installer import depot_access
+        with Home() as root, mock.patch.object(app_permissions, "_xdg_folder", side_effect=lambda name: name):
+            rpm = root / "chat.rpm"
+            rpm.write_bytes(b"not an rpm")
+            for kind, level in (("rpm", "folders"), ("deb", "folders"), ("appimage", "folders"), ("flatpak", "chooser")):
+                report = SimpleNamespace(kind=kind, path=str(rpm), title="Chat", details={})
+                with mock.patch.object(package_access.subprocess, "run", return_value=mock.Mock(stdout=b"")):
+                    found = package_access.plan_for_report(report)
+                self.assertEqual(found["files"]["level"], level, kind)
+            for kind, level in (("deb", "folders"), ("rpm", "folders"), ("flatpak", "chooser")):
+                app = SimpleNamespace(categories=("Utility",), permissions=(), name="Chat", package_kind=kind)
+                self.assertEqual(depot_access.plan_for_app(app)["files"]["level"], level, kind)
+
+    def test_old_default_is_widened_once(self):
+        old = APP + "-chat"
+        flatpak = "com.example.Chat"
+        chose = APP + "-chose"
+        declined = APP + "-declined"
+        kind = APP + "-kind"
+        with Home() as home, mock.patch.object(app_permissions, "_xdg_folder", side_effect=lambda name: name):
+            applied = []
+            model = Permissions(MemoryStore(), home=home, apply=applied.append)
+            chooser = {"files": {"level": "chooser", "suggested_level": "chooser", "reason": "default"}}
+            for app in (old, flatpak, chose, declined):
+                model.install(app, chooser)
+            model.set_level(chose, "all")
+            model.set_level(chose, "chooser")  # picked in Settings
+            model.answer_offer(declined, "Documents", False)
+            model.install(kind, {"files": {"level": "chooser", "suggested_level": "folders", "folders": ["Music"]}})
+            applied.clear()
+            self.assertEqual(model.widen_old_default(), [old])
+            self.assertEqual(applied, [old])
+            self.assertEqual(model.level(old), "folders")
+            self.assertEqual(model.named_folders(old), list(app_permissions.STANDARD_FOLDERS))
+            self.assertIn("+Documents", [token.rsplit("@", 2)[0] for token in model.detail(old)["history"]])
+            for app in (flatpak, chose, declined, kind):
+                self.assertEqual(model.level(app), "chooser", app)
+            self.assertEqual(model.widen_old_default(), [])
+            # A refusal of a folder it now has is not offered.
+            self.assertFalse(model.refused(old, "Documents"))
+
+
 class Grants(unittest.TestCase):
     def model(self, home, applied=None):
         return Permissions(MemoryStore(), home=home, apply=(applied.append if applied is not None else None))
@@ -124,6 +191,26 @@ class Grants(unittest.TestCase):
             self.assertEqual(model.store.lookup("devices", "camera"), {APP: ["no"]})
             model.set_background(APP, True)
             self.assertEqual(model.store.lookup("background", "background"), {APP: ["yes"]})
+
+    def test_location_rows_are_the_portals_shape(self):
+        from luma_installer.app_permissions import repair_location_rows
+        with Home() as home:
+            model = self.model(home)
+            model.set_device(APP, "location", True)
+            self.assertEqual(model.store.lookup("location", "location"), {APP: ["EXACT", "0"]})
+            self.assertTrue(model.device_states(APP)[0]["granted"])
+            model.store.set("location", "location", APP, ["EXACT", "1796000000"])  # the portal's last use
+            self.assertTrue(next(row for row in model.device_states(APP) if row["kind"] == "location")["granted"])
+            model.set_device(APP, "location", False)
+            self.assertEqual(model.store.lookup("location", "location"), {APP: ["NONE", "0"]})
+            self.assertFalse(next(row for row in model.device_states(APP) if row["kind"] == "location")["granted"])
+            # Rows Luma wrote before in one word are rewritten once.
+            model.store.set("location", "location", "org.example.Old", ["yes"])
+            model.store.set("location", "location", "org.example.No", ["no"])
+            self.assertEqual(sorted(repair_location_rows(model.store)), ["org.example.No", "org.example.Old"])
+            rows = model.store.lookup("location", "location")
+            self.assertEqual((rows["org.example.Old"], rows["org.example.No"]), (["EXACT", "0"], ["NONE", "0"]))
+            self.assertEqual(repair_location_rows(model.store), [])
 
     def test_stray_documents(self):
         with Home() as data:
@@ -262,6 +349,12 @@ class Flatpak(unittest.TestCase):
             self.assertEqual(flatpak_permissions.exclusions("org.projectluma.Depot", ["home"]), [])
         with mock.patch("luma_installer.flatpak_guard.luma_origin", return_value=False):
             self.assertIn("--nofilesystem=~/.ssh", flatpak_permissions.exclusions("org.projectluma.Depot", ["home"]))
+        # Filer and Viola are Luma's own too, though their IDs are not Luma-prefixed; a
+        # third-party app from the same remote is narrowed as before.
+        with mock.patch("luma_installer.flatpak_guard.luma_origin", return_value=True):
+            self.assertEqual(flatpak_permissions.exclusions("org.gnome.Nautilus", ["host"]), [])
+            self.assertEqual(flatpak_permissions.exclusions("com.rhyme.viola", ["home"]), [])
+            self.assertIn("--nofilesystem=~/.ssh", flatpak_permissions.exclusions("org.example.Editor", ["home"]))
 
     def test_never_narrower_than_the_bundle(self):
         calls = []
@@ -370,7 +463,9 @@ class InstallTransaction(unittest.TestCase):
             with mock.patch.object(app_permissions, "_xdg_folder", side_effect=lambda name: name):
                 found = package_access.plan_for_tree(root)
             self.assertEqual(found["files"]["level"], "folders")
-            self.assertEqual(found["files"]["folders"], ["Music"])
+            # A package Luma runs itself: its kind's folder first, then the usual folders.
+            self.assertEqual(found["files"]["folders"], ["Music", "Documents", "Downloads", "Desktop", "Pictures",
+                                                         "Videos", "Public", "Templates"])
             self.assertEqual(found["devices"]["name"], "Game controllers")
             self.assertTrue(found["devices"]["default"])
             self.assertTrue(found["never"])

@@ -2,7 +2,7 @@
 
 Name:           luma-keyring
 Version:        0.3.0
-Release:        1.luma.3%{?dist}
+Release:        1.luma.5%{?dist}
 Summary:        Saved passwords that unlock when you log in, or say why they cannot
 License:        MPL-2.0
 URL:            https://projectluma.org/saved-passwords
@@ -67,7 +67,12 @@ password for recovery. The password itself is never stored. The installer
 enrols the account when automatic sign-in is chosen; pam_luma_keyring.so in
 the passwd stack re-wraps the key when the password change really happened
 (the new password verifies against /etc/shadow); devices set up earlier are
-asked for the password once.
+asked for the password once. A password sign-in keeps the keyring in step
+with how the account signs in by itself (pam_luma_keyring.so in
+gdm-password): onto the password when automatic sign-in is off, onto a
+sealed key with its recovery copy on that password when it is on. Nothing
+is told at sign-in; where only a password can open the keyring, it is asked
+for when something needs a saved password.
 
 luma-keyring --check prints the state for the capability and first-boot
 checks: a login keyring that cannot be unlocked automatically is a broken
@@ -99,24 +104,25 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/org.projectluma.Keyri
 for key in NoDisplay=true DBusActivatable=true Name=Saved\ Passwords; do
   grep -Fqx "$key" %{buildroot}%{_datadir}/applications/org.projectluma.Keyring.desktop
 done
-glib-compile-schemas --strict --dry-run %{buildroot}%{_datadir}/glib-2.0/schemas
 # The repair asks PAM about the person's own password; the stack must be there.
 grep -Fq "auth       include      system-auth" %{buildroot}%{_sysconfdir}/pam.d/luma-keyring
 # No password may be written anywhere: they are arguments to a D-Bus call.
 ! grep -rn "log\.\(info\|warning\|error\)(.*password[^s]" %{buildroot}%{python3_sitelib}/luma_keyring/
 PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import luma_keyring.state, luma_keyring.repair, luma_keyring.secrets, luma_keyring.autounlock, luma_keyring.first_unlock, luma_keyring.ready, luma_keyring.prompt_gate"
-# The PAM module's only exported function is pam_sm_chauthtok (linker
-# symbols such as _edata or __bss_start are not functions).
+# The PAM module exports only its entry points (linker symbols such as
+# _edata or __bss_start are not functions).
 test "$(nm -D --defined-only --format=posix %{buildroot}%{_libdir}/security/pam_luma_keyring.so |
-        awk '$2 ~ /^[TtWi]$/ || $1 ~ /^pam_sm_/ { print $1 }')" = pam_sm_chauthtok
+        awk '$2 ~ /^[TtWi]$/ || $1 ~ /^pam_sm_/ { print $1 }' | sort | tr '\n' ' ')" = \
+     "pam_sm_authenticate pam_sm_chauthtok pam_sm_close_session pam_sm_open_session pam_sm_setcred "
 grep -Fq %{_libexecdir}/luma-keyring %{buildroot}%{_libdir}/security/pam_luma_keyring.so
 cd tests && PYTHONPATH=$PWD/.. %{python3} -m unittest discover -p "test_*.py" -v
 
 %post
 %{_libexecdir}/luma-keyring-pam-setup add || :
 
-%triggerin -- passwd, shadow-utils
-# Whichever owns /etc/pam.d/passwd may replace it on update.
+%triggerin -- passwd, shadow-utils, gdm
+# Whichever owns /etc/pam.d/passwd may replace it on update, and gdm
+# /etc/pam.d/gdm-password.
 %{_libexecdir}/luma-keyring-pam-setup add || :
 
 %preun
@@ -139,10 +145,22 @@ fi
 %{_userunitdir}/luma-keyring-verify@.service
 %{_userunitdir}/sockets.target.wants/luma-keyring-verify.socket
 %{_datadir}/applications/org.projectluma.Keyring.desktop
-%{_datadir}/glib-2.0/schemas/org.projectluma.keyring.gschema.xml
 %config(noreplace) %{_sysconfdir}/pam.d/luma-keyring
 
 %changelog
+* Sun Dec 06 2026 Project Luma <maintainers@projectluma.org> - 0.3.0-1.luma.4
+- A password sign-in on an account that used to sign in automatically
+  moves the login keyring onto that password by itself (pam_luma_keyring.so
+  in gdm-password) and removes the device key's slots; the notification
+  offering to do so is gone
+- No sign-in notifications: a password sign-in on an account that signs in
+  automatically seals the keyring and writes its recovery copy, an
+  automatic sign-in without a seal seals a keyring with no password (none
+  yet, or one stored readable), and a keyring only a password can open is
+  asked for when something needs a saved password, once, after which it
+  opens by itself
+- The keyring window and the ask-about-login-keyring setting are gone
+
 * Fri Nov 27 2026 Project Luma <maintainers@projectluma.org> - 0.3.0-1.luma.3
 - A TV never asks for a password: when its device seal no longer opens the
   login keyring (it was re-made under a password), it keeps that keyring

@@ -43,7 +43,8 @@ def plan_for_app(app) -> dict[str, object]:
                 uses.append(use)
     declared = {"filesystems": filesystems} if filesystems else None
     return app_permissions.plan(categories=tuple(getattr(app, "categories", ()) or ()), declared=declared,
-                                name=getattr(app, "name", ""), uses=uses)
+                                name=getattr(app, "name", ""), uses=uses,
+                                desktop_app=getattr(app, "package_kind", "") in {"deb", "rpm"})
 
 
 def shows_sheet(app) -> bool:

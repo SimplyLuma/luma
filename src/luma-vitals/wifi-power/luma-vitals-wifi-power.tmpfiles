@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: MPL-2.0
+# luma-vitals-wifi-power writes its suspend-mode quirk here (sleep.conf(5)).
+d /run/systemd/sleep.conf.d 0755 root root -

@@ -4,7 +4,8 @@
 A decision is only ever made by the person -- in Settings, in the dock menu,
 in the one-time prompt, or through the portal's own permission tools. The
 defaults decide what happens before that, and only for apps the system
-itself installed.
+itself installed. Luma's own apps are not the person's decision: the system
+allows them and they are never asked.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from . import ids
 
 DECISIONS = ("allow", "deny")
 DEFAULTS = ("on", "off", "ask")
-SOURCES = ("settings", "dock", "prompt", "portal", "app", "cli")
+SOURCES = ("settings", "dock", "prompt", "portal", "app", "cli", "system")
 SYSTEM_DEFAULTS = (
     Path("/usr/share/luma-background/defaults.toml"),
     Path("/etc/luma-background/defaults.toml"),
@@ -44,6 +45,8 @@ class Effective:
     default: str        # on | off | ask
     essential: bool
     prompted: bool
+    #: Luma's own app: the system allows it and nobody is asked.
+    system: bool = False
 
 
 def load_defaults(paths: tuple[Path, ...] = SYSTEM_DEFAULTS) -> dict[str, str]:
@@ -166,8 +169,13 @@ class PolicyStore:
             return "ask"
         return value
 
-    def effective(self, app: str, *, trusted_install: bool) -> Effective:
+    def effective(self, app: str, *, trusted_install: bool, first_party: bool = False) -> Effective:
         decision = self.decision(app)
+        if first_party:
+            # Luma's own apps work in the background; only the app itself can decline.
+            declined = decision.value == "deny" and decision.source == "app"
+            return Effective(allowed=not declined, decision=decision.value or "unset", default="on",
+                             essential=True, prompted=decision.prompted, system=True)
         default = self.default_for(app, trusted_install=trusted_install)
         if decision.value == "allow":
             allowed = True

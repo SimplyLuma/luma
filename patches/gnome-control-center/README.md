@@ -601,3 +601,15 @@ Background Activity, an agent luma-background marks `system` (Luma's own
 app: always allowed, `SetAllowed` cannot turn it off) shows a dim "Always
 Allowed" label in place of its switch, and its subtitle drops "Always On".
 Agents without the key keep the switch.
+
+`0128-settings-bluetooth-own-bluez-client.patch`: the native Bluetooth page
+registers its pairing agent, pairs, cancels and discovers on a system bus
+connection of its own. Settings builds GNOME's Bluetooth panel first and keeps
+it, and its BluetoothSettingsWidget holds the shared connection's agent and
+discovery session; BlueZ allows one of each per sender, so the page's
+RegisterAgent failed with AlreadyExists and its StartDiscovery with
+InProgress. A discovery start refused as InProgress or NotReady is not
+reported, and the page keeps renewing its discovery lease until the adapter
+is powered (also after power returns from Quick Options). Test:
+`luma-settings-live-bluetooth` (its BlueZ keeps one agent and one discovery
+per sender; GNOME's panel holds both on the shared connection).

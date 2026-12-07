@@ -68,14 +68,14 @@ index ae8e12e..5a71d7e 100644
 +// paint lands in: the screen's paint went to an offscreen whenever an
 +// ancestor was redirected (an effect, an animation), and the actor vanished
 +// from the screen for those frames.
-+const CAPTURE_FLAG = Clutter.PaintFlag.CAPTURE;
++const CAPTURE_FLAG = Clutter.PaintContext.prototype.get_paint_flags ? Clutter.PaintFlag.CAPTURE : undefined;
 +
  export function paintsOnScreen(paintContext) {
      if (paintInCaptures)
          return true;
 +    if (CAPTURE_FLAG !== undefined)
 +        return !(paintContext.get_paint_flags() & CAPTURE_FLAG);
-+    // A Mutter without the flag: only actors with no offscreen-redirected
++    // Without the flag or its getter: only actors with no offscreen-redirected
 +    // ancestor, whose paint goes straight to a view, can tell.
      const framebuffer = paintContext.get_framebuffer();
      return global.stage.peek_stage_views().some(view =>

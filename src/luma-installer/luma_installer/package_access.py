@@ -110,7 +110,8 @@ def _from_tree(root: Path) -> dict[str, dict[str, str]]:
 
 
 def plan_from_files(found: dict[str, dict[str, str]], *, name: str = "", declared: dict[str, object] | None = None,
-                    uses: list[str] | None = None, devices: device_requests.Summary | None = None) -> dict[str, object]:
+                    uses: list[str] | None = None, devices: device_requests.Summary | None = None,
+                    desktop_app: bool = True) -> dict[str, object]:
     categories: list[str] = []
     for text in found.get("desktop", {}).values():
         found_categories, found_name = _desktop_categories(text)
@@ -119,7 +120,7 @@ def plan_from_files(found: dict[str, dict[str, str]], *, name: str = "", declare
             break
     summary = devices if devices is not None else device_requests.read_rules(found.get("rules", {}))
     return app_permissions.plan(categories=categories, declared=declared, name=name,
-                                devices=summary.as_dict(), uses=uses or [])
+                                devices=summary.as_dict(), uses=uses or [], desktop_app=desktop_app)
 
 
 def flatpak_uses(details: dict[str, str]) -> list[str]:
@@ -157,14 +158,15 @@ def plan_for_report(report) -> dict[str, object]:
                 return app_permissions.plan(declared={"filesystems": filesystems}, name=report.title,
                                             uses=flatpak_uses(details))
         if path.stat().st_size > LIMIT:
-            return app_permissions.plan(name=report.title)
+            return app_permissions.plan(name=report.title, desktop_app=True)
         if kind == "deb":
             return plan_from_files(_from_deb(path), name=report.title)
         if kind == "rpm":
             return plan_from_files(_from_rpm(path), name=report.title)
     except (OSError, tarfile.TarError, ValueError, EOFError):
         pass
-    return app_permissions.plan(name=report.title)
+    # A package Luma runs itself (deb, rpm, AppImage, archive) gets the usual folders.
+    return app_permissions.plan(name=report.title, desktop_app=kind not in {"flatpak", "flatpakref"})
 
 
 def remote_metadata(path: Path, runner=subprocess.run) -> dict[str, str] | None:

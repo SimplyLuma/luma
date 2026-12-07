@@ -1,0 +1,18 @@
+# kde-plasma Mod: the Plasma session, shell, settings and system integration, from Fedora's signed packages.
+# Apps stay apps (Dolphin, Konsole, Discover ... are not part of the Mod).
+plasma-workspace
+plasma-desktop
+kwin
+xdg-desktop-portal-kde
+kscreenlocker
+polkit-kde
+powerdevil
+plasma-nm
+plasma-pa
+# bluedevil (Bluetooth) is held: Fedora's kf6-bluez-qt 6.32 needs kf6-filesystem >= 6.32.0 and the base has
+# 6.30.0 (x86_64) / 6.31.0 (aarch64), behind its other KF6 6.32 frameworks. Add it back once the base has it.
+kscreen
+plasma-systemsettings
+plasma-breeze
+breeze-icon-theme
+plasma-milou

@@ -259,6 +259,8 @@ class Service(OverviewMethods):
                     # read until the next change (Engine.listing_current).
                     try:
                         self.sync.list_zones(seq)
+                        self.sync.offers_heard()        # an offer that moved is read now, not after a long first cycle
+                        self._flush_events()
                     except (Offline, HubError):
                         pass                            # each pass then lists for itself
                     if not first:
@@ -457,6 +459,7 @@ class Service(OverviewMethods):
         self.sync.local.put("recovery_saved_at", int(time.time()))
         self.setup = None
         self.wake.set()
+        self.poll_wake.set()                # Sync is on: the long-poll starts now, not after the first cycle
         return None
 
     def m_CancelSetup(self, _sender):
@@ -500,6 +503,7 @@ class Service(OverviewMethods):
         with self.sync.exclusive():
             view = self.sync.account.confirm_join(bool(matched))
         self.wake.set()
+        self.poll_wake.set()                # in the account now: other devices' offers are heard as they move
         return self._join_json(view)
 
     def m_CancelJoin(self, _sender):
@@ -510,6 +514,7 @@ class Service(OverviewMethods):
         with self.sync.exclusive():
             self.sync.account.join_with_recovery(crypto.normalise_words(words))
         self.wake.set()
+        self.poll_wake.set()
         return None
 
     # Approving (other devices)

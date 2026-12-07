@@ -157,6 +157,15 @@ def change_rows(changes):
     return tuple(rows)
 
 
+def _first_party(app_id, installation):
+    """Luma's own app, installed system-wide from the pinned luma remote (luma_installer.first_party)."""
+    try:
+        from luma_installer.first_party import is_first_party
+        return is_first_party(app_id, installation=Path(installation.get_path().get_path()))
+    except (ImportError, AttributeError, GLib.Error, OSError):
+        return False
+
+
 def _installations():
     from luma_installer.depot_flatpak import _installations as installations
     return installations()
@@ -692,6 +701,9 @@ class NativeInstallation:
                 # Unknown permissions are not permission-free. Never enqueue
                 # an update whose sandbox could not be compared.
                 continue
+            if changes and _first_party(name, installation):
+                # Luma's own apps are never asked: what a new build needs, the system grants.
+                changes = ()
             # The version the remote publishes for this exact ref (its AppStream, as `flatpak
             # remote-ls` reads it), never the catalogue's release, which lags the remote.
             installed_version = ref.get_appdata_version() or ''
@@ -841,7 +853,7 @@ class NativeInstallation:
     def update(self, app_id, on_progress, callback, cancellable=None, *, expected_commit="", expected_installed_commit=""):
         def work():
             from luma_installer.depot_flatpak import (
-                SourceUnavailable, require_reviewed_update, resolve, transaction, verify_installed)
+                SourceUnavailable, require_reviewed_update, resolve, verify_installed)
             channel = self._channel_entry(app_id)
             if channel is not None:
                 if channel_apps.kind(channel) == 'deb':
@@ -859,9 +871,8 @@ class NativeInstallation:
                 source = resolve(installation, entry.source_id, ref.get_arch(), cancellable,
                                  ref.get_origin(), ref.get_branch())
                 require_reviewed_update(source, expected_commit)
-                tx = transaction(installation, source, cancellable, update=True,
-                                 expected_installed_commit=expected_installed_commit)
-                self._run(tx, app_id, on_progress, cancellable, 'Updating')
+                tx = self._update_adding_related(installation, source, app_id, on_progress, cancellable,
+                                                 expected_installed_commit)
                 if tx is not None:
                     installation.drop_caches(cancellable)
                     verify_installed(installation, source, cancellable)
@@ -872,6 +883,29 @@ class NativeInstallation:
             with self._lock:
                 self._updates.pop(entry.source_id, None)
         run_async(work, callback, cancellable)
+
+    def _update_adding_related(self, installation, source, app_id, on_progress, cancellable, baseline):
+        """Run an update; refs it would add to the system installation are added by Luma as root first.
+
+        The update itself never prompts (depot_flatpak.transaction). When it needs a ref that is not
+        installed yet, Luma's root service adds it (system_app_updates.install_related) and the
+        update is prepared once more; it is never installed through the person's polkit."""
+        from luma_installer.depot_flatpak import SourceUnavailable, transaction
+        for attempt in range(2):
+            tx = transaction(installation, source, cancellable, update=True, expected_installed_commit=baseline)
+            try:
+                self._run(tx, app_id, on_progress, cancellable, 'Updating')
+                return tx
+            except GLib.Error:
+                added = list(getattr(tx, 'luma_new_refs', None) or ())
+                if not added:
+                    raise
+            if attempt:
+                break
+            from luma_installer.system_app_updates import install_related
+            install_related()
+        raise SourceUnavailable('This update needs ' + ', '.join(ref.split('/')[1] for ref in added) +
+                                ', which Luma could not add yet. It will be tried again later.')
 
     def review_channel(self, app_id, branch, callback, cancellable=None):
         def work():

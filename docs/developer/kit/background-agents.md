@@ -102,10 +102,11 @@ before anything the person is using.
 
 Who is on by default:
 
-- **A few system-installed Luma apps** (messaging, phone, calendar, clock,
-  mail and Luma Connect) are on. Settings shows them as **Always On**; people
-  can still turn them off and are told what they will miss.
-- **Everything else** asks once, the first time the app requests background
+- **Luma's own apps**, as the system installed them, are always on and never
+  ask: the system grants them background activity (and the camera and
+  microphone) at sign-in and after every install. Only the app itself can
+  decline.
+- **Third-party apps** ask once, the first time the app requests background
   activity: "Let *App* work in the background?" with the category sentence,
   **Allow** or **Don't Allow**. The answer is remembered and can be changed in
   Settings or the dock menu.

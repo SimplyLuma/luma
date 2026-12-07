@@ -1,0 +1,22 @@
+{
+  "special_modes": {
+    "/usr/libexec/utempter": {
+      "mode": "0755",
+      "uid": 0,
+      "gid": 35,
+      "reason": "libutempter: helper directory owned by group utempter (static gid 35, the Mod's sysusers.d/libutempter.conf)"
+    },
+    "/usr/libexec/utempter/utempter": {
+      "mode": "2711",
+      "uid": 0,
+      "gid": 22,
+      "reason": "libutempter: setgid utmp (gid 22) helper that records terminal sessions in utmp/wtmp (Konsole, kpty)"
+    }
+  },
+  "capabilities": {
+    "/usr/bin/kwin_wayland": "cap_sys_nice=ep",
+    "/usr/libexec/ksysguard/ksgrd_network_helper": "cap_net_raw=ep",
+    "/usr/libexec/ksystemstats_intel_helper": "cap_perfmon=ep",
+    "/usr/libexec/ksystemstats_xe_helper": "cap_perfmon=ep"
+  }
+}

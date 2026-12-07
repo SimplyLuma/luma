@@ -52,3 +52,10 @@ gstreamer1-rtsp-server-1.28.7-1.fc44.x86_64
 # pyspellchecker word frequencies (MIT) for suggestions and autocorrect.
 hunspell-en-US
 python3-pyspellchecker
+
+# KDE Frameworks directory ownership. The pinned base images carry 6.30.0
+# (x86_64) and 6.31.0 (aarch64); Fedora 44's Frameworks 6.32 packages require
+# kf6-filesystem >= 6.32.0 (kf6-bluez-qt), so a desktop Mod resolved against
+# the image (KDE Plasma) cannot install them. The payload is the same 16
+# directories in every one of these builds.
+kf6-filesystem-6.32.0-1.fc44.x86_64

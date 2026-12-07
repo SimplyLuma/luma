@@ -33,6 +33,9 @@ REQUIRED = {
         '/usr/lib/systemd/system/luma-retired-system-apps.service',
         '/usr/lib/systemd/user/default.target.wants/luma-retired-apps.service',
         '/usr/lib/systemd/system/multi-user.target.wants/luma-retired-system-apps.service',
+        '/usr/lib/systemd/system/luma-system-app-related.service',
+        '/usr/share/polkit-1/rules.d/49-luma-system-app-related.rules',
+        '/usr/lib/systemd/user/app-org.projectluma.Depot@host.service',
     },
     'luma-ari': {'/usr/bin/ari', '/usr/lib/systemd/user/ari-daemon.service'},
     'luma-openh264': {

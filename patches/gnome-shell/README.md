@@ -868,6 +868,9 @@ framebuffer, which hid the pill on screen whenever an ancestor was redirected
 the stage rather than copy the screen (the pill was in shared screens). The
 pill gains Dismiss: the pill goes away for the running shares, the status
 cluster's sharing mark stays and brings it back. Shell .191.
+`paintsOnScreen()` reads the flag only where the Clutter typelib has
+`ClutterPaintContext.get_paint_flags()` (Mutter 0059); without it, a call on
+every paint threw a TypeError, and it keeps the framebuffer test.
 
 `0355-screen-share-ends-with-the-share.patch`: a share's ring and pill end
 when its Mutter screen cast session closes (`mutter-session` from
@@ -1216,6 +1219,13 @@ page but is footer text, so the presentation marks it `_lumaFooterControl`
 before adding it, adoptToggle skips marked items, and `setModePicker` returns a
 slot adopted earlier (round look undone, slot dropped from the grid). Tested by
 `tests/gnome-shell/presentation/options-mode-picker.js`.
+A round control hides the native chevron key, which was a menu toggle's only
+way into its menu (Tiling's layouts and editor, Do Not Disturb's and Battery
+Saver's menus): a click on the disc switches. `roundControl` gives such a
+toggle its name and a chevron under the disc as one button
+(`lumaui-round-disclosure`) that opens the menu; the disc keeps switching, and
+Tiling's page header switch turns tiling on and off. Tested by
+`tests/gnome-shell/presentation/options-menu-toggles.js`.
 Nothing shows until the service is on the bus. tests/gnome-shell/nearby-surfacing
 runs every surface in a headless Shell against a stand-in for the service.
 
@@ -1325,3 +1335,21 @@ cannot turn them off); `BackgroundActivityItem.update()` reads that key,
 hides the switch and shows a plain "Always Allowed" label, and the row is
 neither reactive nor focusable. Agents without the key keep the switch.
 Checked in the packaged verification of `build-gnome-shell.sh`.
+`0427-glide-every-outer-screen-edge.patch`: every monitor side no other
+monitor shares is a Glide edge, not only the sides on the layout's bounding
+box. Monitors at different heights (modes or scales) sit offset from each
+other: with three, the middle one had no edge and the outer ones lost their
+tops or bottoms. `outerEdges()` moves to `lumaGlidePointer.js`; barriers end
+on their side's last pixel, a pick warps onto its own edge, and luma-glide
+arms every outer edge on the picked side by the same rule
+(`src/luma-glide/src/edges.rs`). Tested by
+`tests/gnome-shell/glide-pointer-policy.js` in `%check` and by
+`EDGES=1 tests/gnome-shell/hop-surfacing/run.sh` (three virtual monitors at
+1.0/1.0/2.0 and 1.0/1.25/1.5).
+
+`0428-quick-options-bluetooth-pairing-stays-in-its-sheet.patch`: tapping a
+nearby device no longer closes the Bluetooth sheet, which cancelled the
+pairing while RegisterAgent was in flight and left that agent registered in
+BlueZ (one per sender), so every later tap failed with AlreadyExists. Once
+RegisterAgent is sent the agent is always unregistered, and an AlreadyExists
+reply is replaced by unregistering and registering again.

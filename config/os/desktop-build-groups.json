@@ -25,6 +25,12 @@
         "patches/iio-sensor-proxy/"
       ]
     },
+    "cosmic-greeter": {
+      "recipe": "scripts/packages/build-cosmic-greeter.sh",
+      "paths": [
+        "patches/cosmic-greeter/"
+      ]
+    },
     "xdg-desktop-portal": {
       "recipe": "scripts/packages/build-xdg-desktop-portal.sh",
       "paths": [

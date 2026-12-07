@@ -1,16 +1,20 @@
 # SPDX-License-Identifier: MPL-2.0
-"""The session service: look once, say so once, and then be quiet.
+"""The session service: look once, and say nothing unless something needs a saved password.
 
 At the start of a session the keyring is still settling -- PAM unlocks it a
 moment after the session starts -- so the check waits for that to finish
-before deciding anything. If the login keyring is still locked, the person
-is told once, in a notification with a way to put it right, and never again
-this session. If they say never, they are not asked again at all.
+before deciding anything. Nothing is ever told at sign-in: the keyring
+follows the password and the way the account signs in by itself, at the
+password sign-in and at a password change (pam_luma_keyring.so,
+autounlock.pam_login, autounlock.pam_rewrap), and an automatic sign-in
+without a seal is sealed without asking (autounlock.ensure).
 
-What they are told depends on the account (see autounlock): one that signs
-in automatically and is not enrolled yet, or whose sealed key stopped
-opening, is asked for its password once; one that stopped signing in
-automatically is offered its login password back.
+If the login keyring is still locked after all that, only a password can
+open it (a seal that no longer opens, a keyring on a password this account
+no longer uses). The service then becomes the keyring prompter and waits:
+when something needs a saved password, it asks once, in its own sheet, in
+plain words (repair.unlock_when_used), and the answer also makes sure the
+question does not come back.
 
 The one case nothing else opens -- automatic sign-in, no device seal, the
 keyring locked -- does not wait: the unit is ordered before the graphical
@@ -43,23 +47,21 @@ __all__ = ("KeyringService", "main")
 log = logging.getLogger("luma-keyring")
 
 APP_ID = "org.projectluma.Keyring"
-SCHEMA_ID = "org.projectluma.keyring"
-NOTIFICATION_ID = "login-keyring-locked"
 # How long the sheet waits for a prompter that cannot be replaced (a prompt
 # gcr-prompter is showing) before it shows anyway.
 GATE_WAIT_SECONDS = 5
 # After the first unlock, how long the sheet stays the keyring prompter with nothing asked.
 RELEASE_GRACE_SECONDS = 6
+# The use-time sheet's line, under "Unlock your saved passwords".
+USE_LINE = "Type your password to use your saved passwords."
 
 class KeyringService(Adw.Application):
     def __init__(self, ask_first: bool = False, prompter=None) -> None:
         super().__init__(application_id=APP_ID,
                          flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
         self._keyring = Keyring()
-        self._settings: Gio.Settings | None = None
         self._window = None
         self._checked = False
-        self._mode = None
         self._ask_first = ask_first
         self._prompter = prompter
         self._gate_tries = 0
@@ -67,21 +69,18 @@ class KeyringService(Adw.Application):
         self._parked: list = []             # prompts the sheet's password did not open (another keyring)
         self._prompt_sheet = None
         self._first_pending = ask_first      # the first-unlock sheet is still to come or up
+        self._ask_on_use = False             # locked; the sheet comes with the first prompt for it
+        self._holding_for_use = False        # the prompter is held for that
         if prompter is not None:
             self._adopt(prompter)
 
         self.add_action_entries([
             ("open", lambda *_: self._open_window()),
-            ("never", lambda *_: self._never_again()),
         ])
 
     # -- lifetime ---------------------------------------------------------
     def do_startup(self) -> None:
         Adw.Application.do_startup(self)
-        try:
-            self._settings = Gio.Settings(schema_id=SCHEMA_ID)
-        except GLib.Error:
-            log.info("no settings schema; asking once per session only")
         self.hold()
         GLib.timeout_add_seconds(READY_BOUND_SECONDS, notify_ready)
         if self._ask_first:
@@ -92,7 +91,7 @@ class KeyringService(Adw.Application):
             GLib.timeout_add_seconds(SETTLE_SECONDS, self._check)
 
     def do_activate(self) -> None:
-        # Activated by hand (or from the notification): show the window.
+        # Activated by hand: show the window.
         self._open_window()
 
     # -- the first unlock ---------------------------------------------------
@@ -136,9 +135,6 @@ class KeyringService(Adw.Application):
     # -- prompts held while the sheet asks -----------------------------------
     def _unlock_work(self, password: str, automatic: bool):
         """The sheet's Unlock (on its thread): open the keyring, answer what waits, enrol."""
-        import threading
-        import time
-
         from . import first_unlock, repair
         from .first_unlock import Kind, Result
 
@@ -149,8 +145,24 @@ class KeyringService(Adw.Application):
             return opened
         # Every prompt that waits (an app that asked meanwhile) is answered with the same
         # password, through the secret exchange, before the keyring moves to its device key.
+        self._answer_waiting(password)
+        if not automatic:
+            return Result(Kind.UNLOCKED)
+        if first_unlock.login_password_differs(password):
+            return Result(Kind.NEEDS_LOGIN_PASSWORD, "")
+        outcome = repair.enable_auto_unlock(password, self._keyring)
+        if outcome.ok:
+            return Result(Kind.AUTOMATIC, repair.password_quality_note(password).strip())
+        return Result(Kind.UNLOCKED_ONLY, "They're unlocked for now, but can't unlock "
+                                          "automatically yet. " + outcome.message)
+
+    def _answer_waiting(self, secret: str) -> None:
+        """Answer every prompt waiting for the login keyring with `secret` (on the sheet's thread)."""
+        import threading
+        import time
+
         done = threading.Event()
-        GLib.idle_add(self._drain_start, password)
+        GLib.idle_add(self._drain_start, secret)
         quiet_since = time.monotonic()
         # Up to two minutes: another keyring's question, answered meanwhile in its own
         # sheet, holds the queue; the password stays in this process's memory only.
@@ -166,15 +178,6 @@ class KeyringService(Adw.Application):
             time.sleep(0.1)
         GLib.idle_add(lambda: (self._drain_stop(), done.set(), False)[2])
         done.wait(5)
-        if not automatic:
-            return Result(Kind.UNLOCKED)
-        if first_unlock.login_password_differs(password):
-            return Result(Kind.NEEDS_LOGIN_PASSWORD, "")
-        outcome = repair.enable_auto_unlock(password, self._keyring)
-        if outcome.ok:
-            return Result(Kind.AUTOMATIC, repair.password_quality_note(password).strip())
-        return Result(Kind.UNLOCKED_ONLY, "They're unlocked for now, but can't unlock "
-                                          "automatically yet. " + outcome.message)
 
     def _drain_start(self, password: str) -> bool:
         self._draining = password
@@ -187,6 +190,12 @@ class KeyringService(Adw.Application):
 
     def _on_prompt(self, request) -> None:
         """A prompt from gnome-keyring is waiting for its answer."""
+        if self._ask_on_use and self._window is None and request.waiting and request.answers == 0 \
+                and request.kind == "password" and read(self._keyring).state is State.LOCKED:
+            # Something needs a saved password, and only a password opens them: ask now.
+            self._ask_on_use = False
+            self._ask_for_use()
+            return
         if not request.waiting or request in self._parked:
             if request is getattr(self._prompt_sheet, "_request", None) and request.waiting:
                 self._prompt_sheet.prompt_again(request)
@@ -268,6 +277,15 @@ class KeyringService(Adw.Application):
                 return GLib.SOURCE_REMOVE
             GLib.idle_add(after)
         self._first_pending = False
+        if self._holding_for_use and (result is None or not result.unlocked):
+            # Not now: the next thing that needs a saved password asks again.
+            self._ask_on_use = True
+            self.hold()  # the sheet's close gives back the one it held
+            return
+        if self._holding_for_use:
+            self._holding_for_use = False
+            self.hold()
+            GLib.idle_add(lambda: (self._maybe_release(), self.release(), False)[2])
         if result is not None and result.kind is Kind.AUTOMATIC and result.message:
             notification = Gio.Notification.new("Your saved passwords unlock by themselves now")
             notification.set_body(result.message)
@@ -316,75 +334,61 @@ class KeyringService(Adw.Application):
                 self._done()
             return False
 
-        from .window import Mode
-        if autologin and (reading.state in (State.LOCKED, State.NO_KEYRING) or
-                          (not sealed and autounlock.stored_unencrypted())):
-            self._mode = Mode.RECOVER if sealed else Mode.DEVICE
-        elif reading.state is State.LOCKED:
-            self._mode = Mode.RECOVER if sealed else Mode.MISMATCH
-        elif reading.state is State.UNLOCKED and sealed and not autologin:
-            self._mode = Mode.LOGIN
-        elif reading.state is State.UNLOCKED and sealed and autounlock.wrap_is_stale():
-            self._mode = Mode.REWRAP
-        else:
-            if reading.state is State.UNLOCKED:
-                self.withdraw_notification(NOTIFICATION_ID)
-            self._done()
+        if reading.state is State.LOCKED:
+            # Nothing opened it at sign-in, and only a password can now: asked
+            # when something needs a saved password, never at sign-in.
+            self._hold_for_use()
             return GLib.SOURCE_REMOVE
-
-        if self._settings is not None and not self._settings.get_boolean("ask-about-login-keyring"):
-            log.info("the person asked not to be told about this again")
-            self._done()
-            return GLib.SOURCE_REMOVE
-
-        self._tell(reading.repairable)
+        if reading.state is State.UNLOCKED and sealed and autounlock.wrap_is_stale():
+            # The password changed where the PAM module did not see it. The seal
+            # keeps opening the keyring; the next password sign-in or change
+            # writes the recovery copy again. Nothing to ask.
+            log.info("login keyring: the recovery copy is on an older password")
+        self._done()
         return GLib.SOURCE_REMOVE
 
-    def _tell(self, repairable: bool) -> None:
-        from .window import Mode
-        if self._mode == Mode.REWRAP:
-            notification = Gio.Notification.new("Type your new password once")
-            notification.set_body(
-                "You changed your password. Type it once so it can still recover "
-                "your saved passwords on other hardware.")
-            notification.add_button("Type it", "app.open")
-        elif self._mode == Mode.LOGIN:
-            notification = Gio.Notification.new("Your saved passwords unlock without your password")
-            notification.set_body(
-                "This device no longer signs in automatically. Lock your saved "
-                "passwords with your login password instead?")
-            notification.add_button("Use my password", "app.open")
-        elif self._mode in (Mode.DEVICE, Mode.RECOVER):
-            notification = Gio.Notification.new("Let your saved passwords unlock by themselves")
-            notification.set_body(
-                "This device signs in automatically, but your saved passwords "
-                "need your password to unlock. Type it once and they will "
-                "unlock by themselves from now on.")
-            notification.add_button("Set up", "app.open")
-        else:
-            notification = Gio.Notification.new("Your saved passwords are locked")
-            if repairable:
-                notification.set_body(
-                    "They are locked with an older password, so Wi-Fi passwords and "
-                    "website logins cannot be filled in for you. Luma can change "
-                    "them over to your login password.")
-                notification.add_button("Unlock them", "app.open")
-            else:
-                notification.set_body(
-                    "They are locked with an older password and this computer's "
-                    "keyring cannot be changed over, so you will be asked for it "
-                    "when something needs a saved password.")
-        notification.add_button("Never mind", "app.never")
-        notification.set_priority(Gio.NotificationPriority.NORMAL)
-        self.send_notification(NOTIFICATION_ID, notification)
-        # The notification is the whole conversation unless they open the
-        # window; nothing keeps the service alive after it is sent.
-        GLib.timeout_add_seconds(30, self._done_if_idle)
+    def _hold_for_use(self) -> None:
+        """Be the keyring prompter while the login keyring is locked, and ask at the first use."""
+        from .prompter import LumaPrompter
 
-    def _done_if_idle(self) -> bool:
-        if self._window is None:
-            self._done()
-        return GLib.SOURCE_REMOVE
+        if self._prompter is None:
+            prompter = LumaPrompter()
+            if not prompter.take(replace=True):
+                log.info("login keyring locked; the keyring prompter could not be taken")
+                self._done()
+                return
+            self._prompter = prompter
+            self._adopt(prompter)
+        log.info("login keyring locked; asked for when something needs a saved password")
+        self._holding_for_use = True
+        self._ask_on_use = True
+        for request in self._prompter.pending():
+            self._on_prompt(request)
+            if not self._ask_on_use:
+                break
+
+    def _ask_for_use(self) -> None:
+        from .sheet import UnlockSheet, Use
+
+        self._first_pending = True
+        self._window = UnlockSheet(self, Use.FIRST, self._keyring, work=self._use_work,
+                                   on_done=self._first_unlock_done)
+        self._window.ask_password_only(USE_LINE)
+        self._window.connect("close-request", self._closed)
+        self._window.present()
+
+    def _use_work(self, password: str, _automatic: bool):
+        """The use-time sheet's Unlock (on its thread)."""
+        from . import repair
+        from .first_unlock import Kind, Result
+
+        secret = repair.unlock_when_used(password, self._keyring)
+        if secret is None:
+            return Result(Kind.WRONG_PASSWORD, "That password didn't unlock them. If your password "
+                                               "was changed, try the one you used before.")
+        if self._prompter is not None:
+            self._answer_waiting(secret)
+        return Result(Kind.UNLOCKED)
 
     def _done(self) -> None:
         if self._window is None:
@@ -395,29 +399,19 @@ class KeyringService(Adw.Application):
         if self._window is not None:
             self._window.present()
             return
-        if self._mode is None:
-            from .first_unlock import is_automatic
+        from .first_unlock import is_automatic
 
-            if autounlock.is_autologin() and not is_automatic():
-                # An automatic sign-in that does not unlock by itself yet: the
-                # same sheet as at session start, switch on.
-                self._first_unlock(by_hand=True)
-                return
-            # Otherwise the keyring's own page: its state and the switch.
-            from .sheet import UnlockSheet, Use
-
-            self._window = UnlockSheet(self, Use.MANAGE, self._keyring)
-            self._window.connect("close-request", self._closed)
-            self._window.present()
+        if autounlock.is_autologin() and not is_automatic():
+            # An automatic sign-in that does not unlock by itself yet: the
+            # same sheet as at session start, switch on.
+            self._first_unlock(by_hand=True)
             return
-        from .window import KeyringWindow, Mode
+        # Otherwise the keyring's own page: its state and the switch.
+        from .sheet import UnlockSheet, Use
 
-        reading = read(self._keyring)
-        self._window = KeyringWindow(self, reading, self._keyring,
-                                     mode=self._mode or Mode.MISMATCH)
+        self._window = UnlockSheet(self, Use.MANAGE, self._keyring)
         self._window.connect("close-request", self._closed)
         self._window.present()
-        self.withdraw_notification(NOTIFICATION_ID)
 
     def _closed(self, _window) -> bool:
         self._window = None
@@ -425,15 +419,6 @@ class KeyringService(Adw.Application):
         if self._checked:
             self.release()
         return False
-
-    def _never_again(self) -> None:
-        from .window import Mode
-        # A keyring that still opens without a password on an account that
-        # now signs in with one is worth asking about again next session.
-        if self._settings is not None and self._mode != Mode.LOGIN:
-            self._settings.set_boolean("ask-about-login-keyring", False)
-        self.withdraw_notification(NOTIFICATION_ID)
-        self._done()
 
 
 def main(argv: list[str] | None = None, ask_first: bool | None = None, prompter=None) -> int:

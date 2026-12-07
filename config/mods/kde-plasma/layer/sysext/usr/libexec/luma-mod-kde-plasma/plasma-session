@@ -1,0 +1,13 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# kde-plasma Mod: starts Plasma (the arguments) with the Mod's own config directories first, so its defaults
+# reach the Plasma session only, never the base or another session.
+# KDE's light or dark Breeze follows the person's Luma appearance (read, never written) until they choose
+# their own in System Settings.
+mod=/usr/share/luma/mods/kde-plasma
+case $(gsettings get org.gnome.desktop.interface color-scheme 2>/dev/null) in
+    *prefer-dark*) look=dark ;;
+    *) look=light ;;
+esac
+export XDG_CONFIG_DIRS="$mod/xdg/$look:$mod/xdg:${XDG_CONFIG_DIRS:-/etc/xdg}"
+exec "$@"

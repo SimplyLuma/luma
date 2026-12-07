@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: Apache-2.0
+// Depot's app updates and luma-system-app-refresh start this one unit, as the
+// signed-in person, to have Luma add the runtimes and extensions an update
+// needs as root (luma-system-app-updates related). It takes no input and only
+// adds refs that installed apps' pending updates need, so starting it needs
+// no password; everything else about systemd units is left to other rules.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") == "luma-system-app-related.service" &&
+        action.lookup("verb") == "start" &&
+        subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

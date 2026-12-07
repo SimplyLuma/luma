@@ -2,7 +2,7 @@
 
 Name:           luma-application-installer
 Version:        0.1.0
-Release:        1.luma.119%{?dist}
+Release:        1.luma.120%{?dist}
 Summary:        Project Luma universal application package broker
 License:        Apache-2.0
 URL:            https://projectluma.org/applications
@@ -272,8 +272,13 @@ install -D -m 0755 bin/luma-system-app-updates %{buildroot}%{_libexecdir}/luma-s
 install -D -m 0644 data/luma-system-app-updates-prefetch.service %{buildroot}%{_unitdir}/luma-system-app-updates-prefetch.service
 install -D -m 0644 data/luma-system-app-updates.service %{buildroot}%{_unitdir}/luma-system-app-updates.service
 ln -s ../luma-system-app-updates.service %{buildroot}%{_unitdir}/graphical.target.wants/luma-system-app-updates.service
+# Runtimes and extensions app updates need, added as root; a local session may start it.
+install -D -m 0644 data/luma-system-app-related.service %{buildroot}%{_unitdir}/luma-system-app-related.service
+install -D -m 0644 data/49-luma-system-app-related.rules \
+  %{buildroot}%{_datadir}/polkit-1/rules.d/49-luma-system-app-related.rules
 install -D -m 0644 data/org.projectluma.AppData1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.AppData1.service
 install -D -m 0644 data/org.projectluma.DepotHost1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.DepotHost1.service
+install -D -m 0644 data/app-org.projectluma.Depot@host.service %{buildroot}%{_userunitdir}/app-org.projectluma.Depot@host.service
 install -D -m 0644 data/org.projectluma.ApplicationDirectory1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.ApplicationDirectory1.service
 install -D -m 0755 bin/luma-installer-system %{buildroot}%{_libexecdir}/luma-installer-system
 install -D -m 0755 bin/luma-snap-mount-generator \
@@ -427,9 +432,12 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_unitdir}/luma-system-app-updates-prefetch.service
 %{_unitdir}/luma-system-app-updates.service
 %{_unitdir}/graphical.target.wants/luma-system-app-updates.service
+%{_unitdir}/luma-system-app-related.service
+%{_datadir}/polkit-1/rules.d/49-luma-system-app-related.rules
 %{_tmpfilesdir}/luma-app-baseline.conf
 %{_datadir}/dbus-1/services/org.projectluma.AppData1.service
 %{_datadir}/dbus-1/services/org.projectluma.DepotHost1.service
+%{_userunitdir}/app-org.projectluma.Depot@host.service
 %{_datadir}/dbus-1/services/org.projectluma.ApplicationDirectory1.service
 %{_libexecdir}/luma-installer-system
 %{_prefix}/lib/systemd/system-generators/luma-snap-mount-generator
