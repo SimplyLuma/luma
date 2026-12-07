@@ -212,13 +212,15 @@ pub struct Daemon {
     status: Arc<Mutex<Status>>,
     status_tx: mpsc::UnboundedSender<Event>,
     awake: crate::power::Awake,
+    wifi: crate::wifihold::WifiHold,
 }
 
 impl Daemon {
     pub fn new(bus: zbus::Connection, sock: UdpSocket, key: Vec<u8>, dir: Directory,
                status: Arc<Mutex<Status>>, status_tx: mpsc::UnboundedSender<Event>) -> Self {
         Daemon { bus, sock, key, dir, pending: None, controller: None, controlled: None, capture: None,
-                 inject: None, stats: Stats::default(), bench: None, status, status_tx, awake: Default::default() }
+                 inject: None, stats: Stats::default(), bench: None, status, status_tx, awake: Default::default(),
+                 wifi: crate::wifihold::wifi_hold() }
     }
 
     pub async fn run(mut self, mut commands: mpsc::Receiver<Command>) {
@@ -565,6 +567,19 @@ impl Daemon {
             if c.active.is_none() && now.duration_since(c.last_cross) > IDLE_SESSION { log("session idle for an hour: ending"); self.stop_controller(st).await; }
         }
         self.bench_tick().await;
+        self.sync_wifi();
+    }
+
+    /// Wi-Fi low latency while the pointer is away from here or here from another device (wifihold.rs).
+    fn sync_wifi(&self) {
+        let away = self.capture.as_ref().is_some_and(|c| c.active.is_some()) || self.bench.is_some();
+        let here = self.inject.as_ref().is_some_and(|i| i.entered);
+        let live = match (&self.controller, &self.controlled) {
+            (Some(l), _) if away => Some(l.peer.name.as_str()),
+            (_, Some(l)) if here => Some(l.peer.name.as_str()),
+            _ => None,
+        };
+        self.wifi.set(live, self.controller.is_some() || self.controlled.is_some());
     }
 
     // ---------------------------------------------------------------- capture (controlling device)

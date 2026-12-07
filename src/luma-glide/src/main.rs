@@ -14,6 +14,7 @@ mod options;
 mod peers;
 mod power;
 mod stats;
+mod wifihold;
 mod wire;
 
 use std::os::fd::AsRawFd;
