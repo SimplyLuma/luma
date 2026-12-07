@@ -56,6 +56,8 @@ cp -R "$repo_root/src/luma-depot/data/screenshots" "$repo_root/src/luma-depot/da
 install -D -m 0644 "$repo_root/src/luma-depot/data/icons/hicolor/scalable/actions/lumaui-code-xml-symbolic.svg" "$source_dir/data/icons/hicolor/scalable/actions/lumaui-code-xml-symbolic.svg"
 install -D -m 0644 "$repo_root/src/luma-depot/data/icons/hicolor/scalable/apps/org.projectluma.Depot-tv.svg" \
   "$source_dir/data/icons/hicolor/scalable/apps/org.projectluma.Depot-tv.svg"
+install -D -m 0644 "$repo_root/src/luma-depot/data/icons/org.projectluma.Depot.svg" \
+  "$source_dir/data/icons/hicolor/scalable/apps/org.projectluma.Depot.svg"
 # Depot's code ships inside this package, so Depot's tests have to come with
 # it. They did not, which meant the only package that ships luma_depot could
 # not run a single test of it: tools/check-unreached-tests.py found this.

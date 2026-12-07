@@ -142,6 +142,11 @@ ln -s luma-installer %{buildroot}%{_bindir}/luma-install
 install -D -m 0755 bin/luma-depot %{buildroot}%{_bindir}/luma-depot
 install -D -m 0644 data/org.projectluma.Depot.desktop %{buildroot}%{_datadir}/applications/org.projectluma.Depot.desktop
 install -D -m 0644 data/icons/hicolor/scalable/apps/org.projectluma.Depot-tv.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Depot-tv.svg
+%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Depot.svg
+%{_datadir}/icons/hicolor/scalable/apps/io.luma.Valet.svg
+# Depot's and Valet's identities in hicolor, the fallback any desktop without Prairie reads.
+install -D -m 0644 data/icons/hicolor/scalable/apps/org.projectluma.Depot.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Depot.svg
+install -D -m 0644 data/icons/hicolor/scalable/apps/io.luma.Valet.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/io.luma.Valet.svg
 install -D -m 0644 data/depot-catalog.json %{buildroot}%{_datadir}/luma/installer/depot-catalog.json
 install -D -m 0644 data/depot-catalog-4.json %{buildroot}%{_datadir}/luma/installer/depot-catalog-4.json
 # Pinned minisign key of the signed Depot catalogue v1 (third-party apps).

@@ -316,13 +316,15 @@ capabilities_sha=$(sha256sum "$build_dir/desktop-capabilities.json" | awk '{prin
 # Every icon name first-party code uses must exist in the image: a missing one
 # draws GTK's broken-image placeholder. The recipe's own checker reads the
 # image's themes and resources and the recipe's sources and patches.
+# First-party launchers' app icons must also be in hicolor, which every
+# desktop (and every Mod's session) reads when its theme is not Prairie.
 if ! luma_os_podman run --rm --net=none --security-opt label=disable \
     -v "$source_dir:/luma-source:ro" \
     -v "$build_dir/packages-installed.tsv:/luma-packages-installed.tsv:ro" "$image_tag" \
     python3 /luma-source/scripts/os/lib/icon_references.py --root / \
       --source /luma-source/src --patches /luma-source/patches --installed \
       --package-inventory /luma-packages-installed.tsv \
-      --allowlist /luma-source/config/os/icon-reference-allowlist.txt \
+      --allowlist /luma-source/config/os/icon-reference-allowlist.txt --hicolor-identities \
       >"$build_dir/icon-references.log" 2>&1; then
   grep '^FAIL' "$build_dir/icon-references.log" | head -n 20 >&2
   luma_os_die "first-party code names icons nothing in the image provides; log: $build_dir/icon-references.log"

@@ -9,7 +9,10 @@
         "luma-v3-clock",
         "org.projectluma.Clock"
       ],
-      "precomposed": true
+      "precomposed": true,
+      "bundled": [
+        "src/prairie-core/data/org.projectluma.Clock.svg"
+      ]
     },
     {
       "source": "artwork/icon-family-r42/filer.svg",
@@ -28,7 +31,10 @@
         "org.projectluma.Calendar",
         "org.gnome.Calendar"
       ],
-      "precomposed": true
+      "precomposed": true,
+      "bundled": [
+        "src/prairie-core/data/org.projectluma.Calendar.svg"
+      ]
     },
     {
       "source": "artwork/icon-family-r42/messages.svg",
@@ -108,7 +114,10 @@
         "org.gnome.Settings",
         "org.projectluma.AndroidSettings"
       ],
-      "precomposed": true
+      "precomposed": true,
+      "bundled": [
+        "src/luma-android/data/org.projectluma.AndroidSettings.svg"
+      ]
     },
     {
       "source": "artwork/icon-family-r42/calculator.svg",
@@ -162,7 +171,10 @@
         "luma-v3-contacts",
         "org.projectluma.Contacts"
       ],
-      "precomposed": true
+      "precomposed": true,
+      "bundled": [
+        "src/prairie-core/data/org.projectluma.Contacts.svg"
+      ]
     },
     {
       "source": "artwork/icon-family-r42/camera.svg",
@@ -172,7 +184,10 @@
         "org.projectluma.Camera",
         "org.gnome.Snapshot"
       ],
-      "precomposed": true
+      "precomposed": true,
+      "bundled": [
+        "src/prairie-core/data/org.projectluma.Camera.svg"
+      ]
     },
     {
       "source": "artwork/icon-family-r42/canvas.svg",
@@ -251,7 +266,10 @@
         "luma-v3-weather",
         "org.projectluma.Weather"
       ],
-      "precomposed": true
+      "precomposed": true,
+      "bundled": [
+        "src/prairie-core/data/org.projectluma.Weather.svg"
+      ]
     },
     {
       "source": "artwork/icon-family-r42/phone.svg",
@@ -260,7 +278,10 @@
         "luma-v3-phone",
         "org.projectluma.Phone"
       ],
-      "precomposed": true
+      "precomposed": true,
+      "bundled": [
+        "src/prairie-core/data/org.projectluma.Phone.svg"
+      ]
     },
     {
       "source": "artwork/v3/26-wallet.svg",
@@ -317,7 +338,10 @@
         "io.luma.Install",
         "org.projectluma.ApplicationInstaller"
       ],
-      "precomposed": true
+      "precomposed": true,
+      "bundled": [
+        "src/luma-installer/data/icons/hicolor/scalable/apps/io.luma.Valet.svg"
+      ]
     },
     {
       "source": "artwork/derived-20260910/application-placeholder.svg",
@@ -342,7 +366,10 @@
       ],
       "source": "artwork/icon-family-r42/memos.svg",
       "sha256": "0c22a17e451017bc86b8efd5ee365cd0e80c941e038c39a6f16c2636ba5106c2",
-      "precomposed": true
+      "precomposed": true,
+      "bundled": [
+        "src/prairie-core/data/org.projectluma.VoiceMemos.svg"
+      ]
     },
     {
       "aliases": [
@@ -350,7 +377,10 @@
       ],
       "source": "artwork/icon-family-r42/tasks.svg",
       "sha256": "1ffb14305854231008606216ad8734859f4f5d816c06741f79a641426a537077",
-      "precomposed": true
+      "precomposed": true,
+      "bundled": [
+        "src/prairie-core/data/org.projectluma.Tasks.svg"
+      ]
     },
     {
       "aliases": [
@@ -376,7 +406,10 @@
       ],
       "source": "artwork/icon-family-r42/monitor.svg",
       "sha256": "a72f23f25c1d7fa1273e721573c100abd2da4a5e367faec3898006a51dc80667",
-      "precomposed": true
+      "precomposed": true,
+      "bundled": [
+        "src/luma-monitor/data/luma-v3-monitor.svg"
+      ]
     },
     {
       "aliases": [
