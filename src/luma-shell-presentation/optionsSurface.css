@@ -441,3 +441,22 @@
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-sound-output .lumaui-sound-chip-icon,
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-sound-output .lumaui-sound-chip-icon { color: rgba(22,25,29,.78); }
 .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-sound-output-check { icon-size: 15px; color: -st-accent-color; }
+
+/* A round menu toggle (Tiling, Power Mode): the disc switches; its name and a
+ * chevron under it are the button into its menu (optionsSurface.js
+ * addDisclosure). The disc alone sets the switch's height, so the name sits
+ * where a plain toggle's does. */
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-toggle.quick-toggle-has-menu .quick-toggle,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-toggle.quick-toggle-has-menu .quick-toggle > StBoxLayout,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .lumaui-round-toggle.quick-toggle-has-menu .quick-toggle,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.lumaui-touch-options .lumaui-round-toggle.quick-toggle-has-menu .quick-toggle > StBoxLayout { min-height: 0; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-disclosure .quick-toggle-title { max-width: 59px; text-align: center; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-toggle.quick-toggle-has-menu > StBoxLayout { spacing: 6px; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-disclosure { padding: 2px 4px; border-radius: 8px; background-color: transparent; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-disclosure:hover, .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-disclosure:focus { background-color: rgba(255,255,255,.07); }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-round-disclosure:hover, .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-round-disclosure:focus,
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-round-disclosure:hover, .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-round-disclosure:focus { background-color: rgba(20,22,26,.06); }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-disclosure-row { spacing: 2px; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-disclosure-icon { icon-size: 10px; color: rgba(238,240,244,.48); }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options .lumaui-round-toggle:checked .lumaui-round-disclosure-icon { color: #eef0f4; }
+.popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-light .lumaui-round-disclosure-icon, .popup-menu-content.quick-settings.luma-studio-options.lumaui-shell-options.luma-surface-glass .lumaui-round-disclosure-icon { color: rgba(22,25,29,.65); }

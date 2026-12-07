@@ -1216,6 +1216,13 @@ page but is footer text, so the presentation marks it `_lumaFooterControl`
 before adding it, adoptToggle skips marked items, and `setModePicker` returns a
 slot adopted earlier (round look undone, slot dropped from the grid). Tested by
 `tests/gnome-shell/presentation/options-mode-picker.js`.
+A round control hides the native chevron key, which was a menu toggle's only
+way into its menu (Tiling's layouts and editor, Do Not Disturb's and Battery
+Saver's menus): a click on the disc switches. `roundControl` gives such a
+toggle its name and a chevron under the disc as one button
+(`lumaui-round-disclosure`) that opens the menu; the disc keeps switching, and
+Tiling's page header switch turns tiling on and off. Tested by
+`tests/gnome-shell/presentation/options-menu-toggles.js`.
 Nothing shows until the service is on the bus. tests/gnome-shell/nearby-surfacing
 runs every surface in a headless Shell against a stand-in for the service.
 
