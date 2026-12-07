@@ -18,6 +18,9 @@ Uses:
   by hand on an automatic sign-in that does not unlock by itself yet). A
   wrong password stays with the error under the field; Cancel leaves the
   keyring locked.
+  The same sheet, with the password field alone, is the one question left
+  when nothing on the device can open the keyring: asked when something
+  needs a saved password, never at sign-in (ask_password_only).
 * ``Use.MANAGE`` -- opened by hand: the state and the same switch, which
   asks for the password once to turn automatic unlock on or off.
 
@@ -320,6 +323,16 @@ class UnlockSheet(Adw.ApplicationWindow):
         return GLib.SOURCE_REMOVE
 
     # -- gnome-keyring's own questions ---------------------------------------
+    def ask_password_only(self, line: str) -> None:
+        """The question asked when something needs a saved password: the password alone.
+
+        Nothing about devices or keys: whatever opens them is also made to
+        open them by itself from then on (repair.unlock_when_used).
+        """
+        self.view.set_texts(FIRST_TITLE, line)
+        self.view.set_shown(field=True, switch=False, buttons=True, cancel=True, primary="Unlock")
+        self.view.focus_field()
+
     def prompt_again(self, request) -> None:
         """Show (again) what gnome-keyring asks: its words, its choice, its warning."""
         self._request = request

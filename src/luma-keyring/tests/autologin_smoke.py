@@ -242,7 +242,11 @@ def main() -> int:
         keyring.create_login("")
     with Session() as keyring:
         result = autounlock.ensure(keyring, autologin=True)
-        check("an unencrypted keyring opens without a prompt", result == Result.UNENCRYPTED, result)
+        check("an unencrypted keyring goes onto a sealed key without a prompt",
+              result == Result.UNLOCKED and credential.exists(), result)
+    with Session() as keyring:
+        result = autounlock.ensure(keyring, autologin=True)
+        check("and opens by itself from then on", result == Result.UNLOCKED, result)
 
     reset(keyrings)
     print(f"DONE {checked - len(failures)}/{checked} passed")
