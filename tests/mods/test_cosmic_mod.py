@@ -33,7 +33,7 @@ class DesktopBuild(unittest.TestCase):
             subprocess.run(['bash', '-n', str(BUILD / script)], check=True)
 
     def test_every_desktop_mod_configured(self):
-        for mod in ('kde-plasma', 'cosmic'):
+        for mod in ('kde-plasma', 'cosmic', 'cinnamon'):
             out = conf(mod)
             for key in ('DESKTOP', 'SESSION_EXEC', 'SESSION_TARGET', 'SESSION_TARGETS_RE'):
                 self.assertRegex(out, rf'declare -- {key}="[^"]+"', (mod, key))
