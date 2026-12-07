@@ -1,0 +1,4 @@
+# AudioReach topologies built from linux-msm/audioreach-topology for Snapdragon
+# laptops whose topology linux-firmware does not ship yet.
+# m4 source (relative to the archive)	firmware path	speakers
+glymur/GLYMUR-ASUS-Zenbook-A16-UX3607OA.m4	qcom/glymur/GLYMUR-ASUS-Zenbook-A16-UX3607OA-tplg.bin	off

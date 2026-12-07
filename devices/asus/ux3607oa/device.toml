@@ -46,4 +46,7 @@ ostree_ref = "luma/1/aarch64/nightly"
 id = "luma-asus-ux3607oa"
 url = "file:///var/lib/luma/device-repo/asus-ux3607oa/"
 remove = ["kernel", "kernel-core", "kernel-modules", "kernel-modules-core", "kernel-modules-extra"]
-install = ["kernel-zenbook-a16"]
+# luma-qcom-laptop-audio: AudioReach topology and UCM profile (microphones,
+# DisplayPort/HDMI). Speakers stay off until the WSA884x amplifiers have
+# speaker protection.
+install = ["kernel-zenbook-a16", "luma-qcom-laptop-audio"]
