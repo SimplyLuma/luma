@@ -655,6 +655,11 @@ class DesktopMods(unittest.TestCase):
         self.addCleanup(child.kill)
         procs = Path(self.directory.name, "cgroup.procs")
         procs.write_text(f"{child.pid}\n")
+        import time
+        deadline = time.monotonic() + 5
+        # Popen may return before the child's exec (posix_spawn): its environment is the new one after.
+        while engine.session_desktops(procs) != {"plasma", "kde"} and time.monotonic() < deadline:
+            time.sleep(0.05)
         self.assertEqual(engine.session_desktops(procs), {"plasma", "kde"})
         self.assertEqual(engine.desktop_keys(desktop_manifest()), {"plasma", "kde"})
 
