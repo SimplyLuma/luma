@@ -4,3 +4,7 @@
 # and the base has Luma's; GTK loads input methods only from the immodules cache, which the base's gtk3 owns.
 # No files: Cinnamon's input methods come through IBus (in the base), as in Prairie.
 gtk3-immodules
+# dbus-launch (muffin and cinnamon-session require dbus-x11): Luma's session bus is the person's user bus
+# (dbus-broker, started by systemd for every session), so nothing in the session starts a bus of its own; left
+# out with it the reference implementation's daemon and its setuid activation helper (dbus-daemon).
+dbus-x11
