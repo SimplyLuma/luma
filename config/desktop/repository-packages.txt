@@ -27,3 +27,25 @@
 # the COSMIC desktop Mod uses it (its lock screen, config/mods/cosmic); never in
 # the image.
 cosmic-greeter-1.12.0-2.luma.1.fc44.x86_64
+#
+# Hyprland and its libraries and companions: Luma's build from the pinned source
+# RPMs (config/desktop/hyprland-sources.txt, scripts/packages/build-hyprland.sh;
+# Fedora carries no Hyprland). hyprlock carries Luma's lock-state fix (it sets
+# logind's LockedHint while the session is locked; patches/hyprlock). Only the
+# Hyprland desktop Mod uses them (config/mods/hyprland); never in the image.
+hyprutils-0.14.3-1.luma.1.fc44.x86_64
+hyprlang-0.6.8-4.luma.1.fc44.x86_64
+hyprcursor-0.1.13-2.luma.1.fc44.x86_64
+hyprgraphics-0.8.0-1.luma.1.fc44.x86_64
+hyprwire-0.3.1-4.luma.1.fc44.x86_64
+aquamarine-0.16.0-1.luma.1.fc44.x86_64
+hyprtoolkit-0.8.0-1.luma.1.fc44.x86_64
+hyprland-qt-support-0.1.0-14.luma.1.fc44.x86_64
+hyprland-guiutils-0.2.2-4.luma.1.fc44.x86_64
+hyprland-0.57.2-4.luma.1.fc44.x86_64
+hyprlock-0.9.7-2.luma.1.fc44.x86_64
+hypridle-0.1.8-1.luma.1.fc44.x86_64
+hyprpaper-0.8.5-3.luma.1.fc44.x86_64
+xdg-desktop-portal-hyprland-1.5.0-3.luma.1.fc44.x86_64
+hyprpolkitagent-0.2.0-3.luma.1.fc44.x86_64
+hyprlauncher-0.1.7-3.luma.1.fc44.x86_64
