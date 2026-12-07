@@ -432,7 +432,8 @@ class ModTransactionService:
             )
 
 
-BUILTIN_METHODS = {"ListBuiltin", "GetBuiltinTransaction", "RemoveBuiltin", "ReinstallBuiltin"}
+BUILTIN_METHODS = {"ListBuiltin", "GetBuiltinTransaction", "RemoveBuiltin", "ReinstallBuiltin", "ListDesktops",
+                   "SetDesktop"}
 BUILTIN_RUNNER = "luma-mod-builtin.service"
 
 
@@ -443,26 +444,41 @@ def _builtin(self, sender, method_name, parameters, invocation) -> None:
     host's mount namespace (this service's own namespace could not merge
     /usr for anyone else)."""
     from . import builtin_engine as engine
-    if method_name == "ListBuiltin":
-        invocation.return_value(GLib.Variant("(s)", (json.dumps(engine.listing(), sort_keys=True),)))
+    if method_name in {"ListBuiltin", "ListDesktops"}:
+        listing = engine.listing(desktops=method_name == "ListDesktops")
+        invocation.return_value(GLib.Variant("(s)", (json.dumps(listing, sort_keys=True),)))
         return
     if method_name == "GetBuiltinTransaction":
         value = engine.public(engine.current())
         invocation.return_value(GLib.Variant("(s)", (json.dumps(value, sort_keys=True),)))
         return
-    if method_name == "RemoveBuiltin":
+    if method_name == "SetDesktop":
+        # A desktop Mod on or off: one plain switch, no password (org.projectluma.mods.switch-desktop is
+        # yes for the person at the computer). Its layer is checked like any built-in Mod's.
+        name, on, allow_interaction = parameters.unpack()
+        delete_data, action, polkit_action = False, "reinstall" if on else "remove", "org.projectluma.mods.switch-desktop"
+    elif method_name == "RemoveBuiltin":
         name, delete_data, allow_interaction = parameters.unpack()
-        action = "remove"
+        action, polkit_action = "remove", "org.projectluma.mods.change-builtin"
     else:
         name, allow_interaction = parameters.unpack()
-        delete_data, action = False, "reinstall"
+        delete_data, action, polkit_action = False, "reinstall", "org.projectluma.mods.change-builtin"
     if not engine.valid_name(name) or name not in engine.names():
         raise TransactionError("That Mod is not part of this version of Luma")
+    try:
+        manifest = engine.load(name)
+    except (engine.EngineError, OSError, ValueError) as error:
+        raise TransactionError(str(error)) from error
+    if engine.is_desktop(manifest) != (method_name == "SetDesktop"):
+        raise TransactionError("Desktops are switched on and off in Mods" if engine.is_desktop(manifest)
+                               else "That Mod is not a desktop")
     current = engine.read_journal()
     if (current and current.get("result") == "running") or engine.REQUEST.exists():
         raise TransactionError("Another Mod change is still running")
-    self._authority.check(sender, "org.projectluma.mods.change-builtin", allow_interaction)
-    pending = engine.new_record(name, action, bool(delete_data))
+    if method_name == "SetDesktop" and not on and engine.desktop_sessions(manifest):
+        raise TransactionError(f"{engine.short_title(manifest)} is in use. Sign out of it first.")
+    self._authority.check(sender, polkit_action, allow_interaction)
+    pending = engine.new_record(name, action, bool(delete_data), manifest=manifest)
     engine._write_json(engine.REQUEST, pending)
     self._connection.call_sync(
         "org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager",

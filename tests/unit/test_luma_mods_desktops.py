@@ -1,0 +1,155 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: Apache-2.0
+"""Desktops in Mods: what the service lists, the words a card says, and how the service switches one."""
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "src/luma-mods"))
+from luma_mods import desktops  # noqa: E402
+
+LISTING = {
+    "schema": "org.luma.desktop-mods/v1",
+    "mods": [
+        {"name": "kde-plasma", "title": "KDE Plasma", "summary": "KDE's desktop.", "kind": "desktop",
+         "state": "installed", "code_bytes": 254_000_000, "in_use": False, "sessions": ["plasma"],
+         "desktop_names": ["KDE"]},
+        {"name": "cosmic", "title": "COSMIC", "summary": "System76's desktop.", "kind": "desktop",
+         "state": "removed", "code_bytes": 340_000_000, "sessions": ["cosmic"], "desktop_names": ["COSMIC"]},
+        {"name": "broken", "title": "Broken", "state": "needs-repair"},
+        "not a desktop",
+    ],
+    "transaction": {"id": "t1", "mod": "cosmic", "action": "reinstall", "step": "Turning COSMIC on",
+                    "progress": 0.4, "result": "running"},
+}
+
+
+class Listing(unittest.TestCase):
+    def test_the_service_list_reads_as_desktops(self):
+        found, transaction = desktops.parse_listing(json.dumps(LISTING))
+        self.assertEqual([desktop.name for desktop in found], ["broken", "cosmic", "kde-plasma"])
+        kde = found[2]
+        self.assertTrue(kde.on)
+        self.assertEqual(kde.size, 254_000_000)
+        self.assertFalse(found[1].on)
+        self.assertTrue(found[0].needs_repair)
+        self.assertTrue(transaction.running and transaction.turning_on)
+        self.assertEqual(transaction.step, "Turning COSMIC on")
+
+    def test_another_list_is_refused(self):
+        with self.assertRaises(ValueError):
+            desktops.parse_listing(json.dumps({**LISTING, "schema": "org.luma.builtin-mods/v1"}))
+
+    def test_the_window_knows_its_own_desktop(self):
+        kde = desktops.parse_listing(json.dumps(LISTING))[0][2]
+        self.assertTrue(kde.current({"XDG_SESSION_DESKTOP": "plasma"}))
+        self.assertTrue(kde.current({"XDG_CURRENT_DESKTOP": "KDE"}))
+        self.assertFalse(kde.current({"XDG_SESSION_DESKTOP": "gnome", "XDG_CURRENT_DESKTOP": "GNOME"}))
+
+
+class Words(unittest.TestCase):
+    def desktop(self, **values):
+        return desktops.Desktop(**{"name": "kde-plasma", "title": "KDE Plasma", "summary": "", "on": False,
+                                   "size": 254_000_000, **values})
+
+    def test_the_cards_quiet_line(self):
+        self.assertEqual(desktops.status_words(self.desktop(), False), "Off · 254 MB")
+        self.assertEqual(desktops.status_words(self.desktop(on=True), False), "On · pick it when you sign in")
+        self.assertEqual(desktops.status_words(self.desktop(on=True), True), "In use now")
+        self.assertEqual(desktops.status_words(self.desktop(on=True, in_use=True), False),
+                         "In use · sign out of it to turn it off")
+        self.assertEqual(desktops.status_words(self.desktop(needs_repair=True), False),
+                         "Needs repair · turn it on again")
+
+    def test_how_a_change_ends(self):
+        on = desktops.Transaction("t", "kde-plasma", "reinstall", "", 1.0, "done")
+        off = desktops.Transaction("t", "kde-plasma", "remove", "", 1.0, "done")
+        self.assertEqual(desktops.finished_words("KDE Plasma", on), "KDE Plasma is on. Pick it when you sign in.")
+        self.assertEqual(desktops.finished_words("KDE Plasma", off), "KDE Plasma is off. Your settings for it are kept.")
+        failed = desktops.Transaction("t", "kde-plasma", "remove", "", 0.5, "rolled-back",
+                                      "KDE Plasma could not be turned off: it is busy")
+        self.assertEqual(desktops.failure_words(failed), "KDE Plasma could not be turned off: it is busy. "
+                                                         "Nothing was changed.")
+
+    def test_errors_are_plain(self):
+        self.assertTrue(desktops.error_words("org.freedesktop.DBus.Error.ServiceUnknown", "").absent)
+        self.assertEqual(desktops.error_words(desktops.REFUSED, "KDE Plasma is in use. Sign out of it first.\nx").message,
+                         "KDE Plasma is in use. Sign out of it first.")
+        self.assertEqual(desktops.error_words("org.freedesktop.DBus.Error.AccessDenied", "").message,
+                         "Only the person at this computer can change its desktops.")
+
+
+try:
+    from gi.repository import GLib
+    from luma_mods import system_service
+    from luma_mods import builtin_engine as engine
+except ImportError:  # the service needs PyGObject
+    GLib = None
+
+
+@unittest.skipIf(GLib is None, "needs PyGObject")
+class Service(unittest.TestCase):
+    def setUp(self):
+        self.service = system_service.ModTransactionService.__new__(system_service.ModTransactionService)
+        self.service._authority = mock.Mock()
+        self.service._connection = mock.Mock()
+        self.service._admit = mock.Mock(return_value="org.projectluma.Mods")
+        self.manifests = {"kde-plasma": {"name": "kde-plasma", "kind": "desktop", "title": "KDE Plasma"},
+                          "android": {"name": "android", "kind": "compatibility", "title": "Android on Luma"}}
+        for patch in (mock.patch.object(engine, "names", lambda: sorted(self.manifests)),
+                      mock.patch.object(engine, "load", lambda name: self.manifests[name]),
+                      mock.patch.object(engine, "read_journal", lambda: None),
+                      mock.patch.object(engine, "desktop_sessions", lambda manifest: []),
+                      mock.patch.object(engine, "_write_json", mock.Mock()),
+                      mock.patch.object(engine, "REQUEST", Path("/nonexistent/request.json"))):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def call(self, method, parameters):
+        invocation = mock.Mock()
+        self.service._method_call(None, ":1.9", "", "", method, parameters, invocation)
+        return invocation
+
+    def test_a_desktop_switches_without_a_password(self):
+        invocation = self.call("SetDesktop", GLib.Variant("(sbb)", ("kde-plasma", True, False)))
+        invocation.return_value.assert_called_once()
+        self.assertEqual(self.service._authority.check.call_args.args[1:],
+                         ("org.projectluma.mods.switch-desktop", False))
+        request = engine._write_json.call_args.args[1]
+        self.assertEqual((request["mod"], request["action"]), ("kde-plasma", "reinstall"))
+        self.assertEqual(request["steps"][2], "Turning KDE Plasma on")
+        self.service._connection.call_sync.assert_called_once()
+
+    def test_the_switch_is_only_for_desktops_and_uninstall_only_for_the_rest(self):
+        self.call("SetDesktop", GLib.Variant("(sbb)", ("android", False, False))).return_dbus_error.assert_called_once()
+        self.call("RemoveBuiltin", GLib.Variant("(sbb)", ("kde-plasma", False, True))).return_dbus_error.assert_called_once()
+        self.service._authority.check.assert_not_called()
+
+    def test_a_desktop_in_use_is_refused_before_anything_is_asked(self):
+        with mock.patch.object(engine, "desktop_sessions", lambda manifest: ["4"]):
+            invocation = self.call("SetDesktop", GLib.Variant("(sbb)", ("kde-plasma", False, False)))
+        self.assertIn("Sign out of it first", invocation.return_dbus_error.call_args.args[1])
+        self.service._authority.check.assert_not_called()
+
+    def test_depot_cannot_switch_desktops(self):
+        self.service._admit = mock.Mock(return_value="org.projectluma.Depot")
+        for method, parameters in (("ListDesktops", None),
+                                   ("SetDesktop", GLib.Variant("(sbb)", ("kde-plasma", True, False)))):
+            self.call(method, parameters).return_dbus_error.assert_called_once()
+        self.service._authority.check.assert_not_called()
+
+    def test_the_policy_lets_the_person_at_the_computer_switch(self):
+        policy = (ROOT / "src/luma-mods/data/org.projectluma.mods.policy").read_text()
+        action = policy.split('<action id="org.projectluma.mods.switch-desktop">', 1)[1].split("</action>", 1)[0]
+        self.assertIn("<allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>yes</allow_active>",
+                      action)
+        interface = (ROOT / "src/luma-mods/data/org.projectluma.ModTransactions1.xml").read_text()
+        self.assertIn('<method name="SetDesktop">', interface)
+        self.assertIn('<method name="ListDesktops">', interface)
+
+
+if __name__ == "__main__":
+    unittest.main()
