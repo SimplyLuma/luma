@@ -5,6 +5,7 @@
     icon_references.py --root IMAGE_ROOT [--theme Prairie]
         [--source DIR ...] [--patches DIR ...] [--installed]
         [--allowlist FILE] [--json REPORT] [--overlay DIR ...]
+        [--hicolor-identities]
 
 An icon name is provided when the image has it in the icon theme chain the
 desktop uses (the theme, what it Inherits, and hicolor), in a GResource that a
@@ -30,6 +31,11 @@ retain the normal provider checks.
 
 --overlay adds the payload of candidate packages (an extracted RPM tree) to
 what the image provides, to prove a fix before it is pinned.
+
+--hicolor-identities also requires the application icon each first-party
+launcher names (Icon=) as a hicolor file: hicolor is the fallback every
+desktop reads, so an identity that only the theme draws is a placeholder in
+any session without it.
 
 Exit 0 when every name resolves, 1 when any does not, 2 on bad input.
 """
@@ -319,6 +325,54 @@ def installed_launchers(root: Path, overlays: list[Path]) -> set[str]:
     return names
 
 
+# Launchers of first-party applications. Their Icon= is the app's identity, and
+# hicolor is the one theme every desktop reads (freedesktop's fallback): an
+# identity only Prairie draws is a generic placeholder in any other session.
+FIRST_PARTY_LAUNCHERS = (
+    "usr/share/applications/org.projectluma.*.desktop",
+    "usr/share/applications/io.luma.*.desktop",
+    "usr/share/applications/com.rhyme.viola*.desktop",
+    "usr/share/applications/viola-browser.desktop",
+)
+
+
+def missing_hicolor_identities(root: Path, theme: str, overlays: list[Path]) -> list[Reference]:
+    """First-party launchers whose application icon has no hicolor file.
+
+    An Icon= is an application identity when it is a reverse-DNS name or a
+    theme in the chain draws it from an apps directory; generic names
+    (edit-find-symbolic, application-x-addon-symbolic) come from whichever
+    theme the desktop uses and are not required in hicolor.
+    """
+    chain = theme_chain(root / "usr/share/icons", theme)
+    themed_apps: set[str] = set()
+    hicolor: set[str] = set()
+    for base in (root, *overlays):
+        icons = base / "usr/share/icons"
+        for member in chain:
+            for directory, _dirs, files in os.walk(icons / member):
+                names = {icon_name(f) for f in files} - {None}
+                if member == "hicolor":
+                    hicolor.update(names)
+                elif "apps" in Path(directory).relative_to(icons / member).parts:
+                    themed_apps.update(names)
+    found: list[Reference] = []
+    seen: set[str] = set()
+    for base in (root, *overlays):
+        for pattern in FIRST_PARTY_LAUNCHERS:
+            for path in sorted(base.glob(pattern)):
+                if path.name in seen or not path.is_file():
+                    continue
+                seen.add(path.name)
+                text = path.read_text(encoding="utf-8", errors="replace")
+                for match in DESKTOP_ICON.finditer(text):
+                    name = match.group(1)
+                    if ("." in name or name in themed_apps) and name not in hicolor:
+                        found.append(Reference(name, "/" + str(path.relative_to(base)),
+                                               text.count("\n", 0, match.start()) + 1))
+    return found
+
+
 def package_namespace(base: Path) -> bool:
     """Whether BASE groups independently packaged application source roots.
 
@@ -560,6 +614,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", type=Path)
     parser.add_argument("--overlay", action="append", default=[], type=Path,
                         help="extracted candidate packages whose icons count as provided")
+    parser.add_argument("--hicolor-identities", action="store_true",
+                        help="also require each first-party launcher's application icon in hicolor")
     args = parser.parse_args(argv)
     if not (args.root / "usr/share/icons").is_dir() or not all(o.is_dir() for o in args.overlay):
         print(f"no icon themes under {args.root}/usr/share/icons", file=sys.stderr)
@@ -602,9 +658,13 @@ def main(argv: list[str] | None = None) -> int:
         shown = ", ".join(f"{r.path}:{r.line}" for r in places[:4])
         more = f" and {len(places) - 4} more" if len(places) > 4 else ""
         print(f"FAIL icon {name}: no theme, resource or app data provides it; used at {shown}{more}")
-    print(f"{'FAIL' if by_name else 'PASS'} icon references: {len(references)} references, "
+    unthemed = missing_hicolor_identities(args.root, args.theme, args.overlay) if args.hicolor_identities else []
+    for reference in unthemed:
+        print(f"FAIL app icon {reference.name}: {reference.path}:{reference.line} names it, hicolor has no file "
+              f"(desktops without {args.theme} draw a placeholder)")
+    print(f"{'FAIL' if by_name or unthemed else 'PASS'} icon references: {len(references)} references, "
           f"{len({r.name for r in references})} names, {len(providers.names)} provided names, "
-          f"{len(by_name)} missing (theme chain {' > '.join(theme_chain(args.root / 'usr/share/icons', args.theme))})")
+          f"{len(by_name)} missing, {len(unthemed)} app icons missing from hicolor (theme chain {' > '.join(theme_chain(args.root / 'usr/share/icons', args.theme))})")
     if args.json:
         args.json.write_text(json.dumps({
             "result": "fail" if by_name else "pass",
@@ -612,8 +672,9 @@ def main(argv: list[str] | None = None) -> int:
             "provided": len(providers.names),
             "profile_undrawn_references": [{"name": name, "path": path} for name, path in profile_entries],
             "missing": {name: [f"{r.path}:{r.line}" for r in refs] for name, refs in sorted(by_name.items())},
+            "missing_hicolor_identities": [f"{r.name} {r.path}:{r.line}" for r in unthemed],
         }, indent=2) + "\n")
-    return 1 if by_name else 0
+    return 1 if by_name or unthemed else 0
 
 
 if __name__ == "__main__":
