@@ -5,7 +5,7 @@ An install USB for the Acer Aspire 14 AI A14-11M with the Snapdragon X
 kernel and device tree for this laptop.
 
 - Image: `Luma-AcerAspire14AI-A14-11M-20261204.2.iso`
-- SHA-256: `dc7de11b1283ea8d72ac89049d4d20035ecda7dd0b823d310975225942aeef8d`
+- SHA-256: `35f880cff4a6cff849ed621852c1c598f8f4d0937d07f1f0f87206a3ad44ecd8`
 - Luma: ARM nightly 20261204.2. After installing, Luma updates itself on
   the normal nightly channel.
 - Kernel: Linux 7.3 with the Snapdragon X patches Luma uses on the Surface
