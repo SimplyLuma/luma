@@ -75,3 +75,13 @@ own distro-wide window material at its canonical toolkit source.
   `tests/toolkit-native/maximized-shadow.py` exercises the native library's
   state transitions through the standard X11 WM interface; compositor visual
   evidence is a separate gate.
+- `0018-luma-stock-edge-states-off-luma.patch` keeps the frame in maximized
+  and tiled states only where the compositor advertises
+  `luma_window_shape_manager_v1` (Luma's mutter, whose inset work area leaves
+  room for it). On any other Wayland compositor a maximized window has no
+  shadow extents and a display sheet at `GTK_STYLE_PROVIDER_PRIORITY_USER - 1`
+  restores GTK's stock edge rules (square corners, no outer shadow) over the
+  libadwaita and LumaUI sheets; a tiling compositor that places the surface
+  at the tile without the geometry offset (Hyprland) then fills the tile.
+  X11 and the other backends are unchanged. `tests/toolkit-native/edge-window-states.py`
+  maximizes a window under a headless weston, which has no such global.
