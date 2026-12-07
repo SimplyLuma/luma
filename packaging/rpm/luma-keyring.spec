@@ -2,7 +2,7 @@
 
 Name:           luma-keyring
 Version:        0.3.0
-Release:        1.luma.3%{?dist}
+Release:        1.luma.4%{?dist}
 Summary:        Saved passwords that unlock when you log in, or say why they cannot
 License:        MPL-2.0
 URL:            https://projectluma.org/saved-passwords
@@ -147,7 +147,7 @@ fi
 %config(noreplace) %{_sysconfdir}/pam.d/luma-keyring
 
 %changelog
-* Sun Dec 06 2026 Project Luma <maintainers@projectluma.org> - 0.3.0-@RELEASE@
+* Sun Dec 06 2026 Project Luma <maintainers@projectluma.org> - 0.3.0-1.luma.4
 - A password sign-in on an account that used to sign in automatically
   moves the login keyring onto that password by itself (pam_luma_keyring.so
   in gdm-password) and removes the device key's slots; the notification
