@@ -185,6 +185,18 @@ class Prefetching(Case):
         self.assertEqual(doc['held'], [{'ref': MONITOR, 'reason': 'asks-for-more'}])
         self.assertNotIn(MONITOR, [a[-1] for a in self.flatpak.calls if a[:2] == ['flatpak', 'update']])
 
+    def test_a_first_party_update_that_asks_for_more_is_not_held(self):
+        # Luma's own apps are never asked: what a new build needs, the system grants.
+        self.flatpak.install(DEPOT, c(4), BASE)
+        self.flatpak.publish(DEPOT, c(14), WIDER)
+        self.flatpak.publish(MONITOR, c(11), WIDER)
+        self.flatpak.stage()
+        with patch('luma_installer.system_app_updates.first_party', side_effect=lambda app, installation: app == 'org.projectluma.Depot'):
+            self.prefetch()
+        doc = sau.load(self.state)
+        self.assertEqual([r['ref'] for r in doc['refs']], [DEPOT])
+        self.assertEqual(doc['held'], [{'ref': MONITOR, 'reason': 'asks-for-more'}])
+
     def test_an_app_taken_back_stays_where_the_person_left_it(self):
         history = self.home / '.local/state/luma/depot/app-history.json'
         history.parent.mkdir(parents=True)
@@ -306,6 +318,16 @@ class Deploying(Case):
         self.flatpak.boot(NEW_OS)
         self.assertEqual(self.deploy()['skipped'], [{'ref': MONITOR, 'reason': 'asks-for-more'}])
 
+    def test_a_first_party_commit_that_widens_permissions_is_deployed(self):
+        self.flatpak.install(DEPOT, c(4), BASE)
+        self.staged_with(DEPOT)
+        record = sau.load(self.state)['refs'][0]
+        self.flatpak.objects[record['to']] = WIDER.format(name='org.projectluma.Depot')
+        self.flatpak.boot(NEW_OS)
+        with patch('luma_installer.system_app_updates.first_party', side_effect=lambda app, installation: app == 'org.projectluma.Depot'):
+            outcome = self.deploy()
+        self.assertEqual((outcome['deployed'], outcome['skipped']), ([DEPOT], []))
+
     def test_a_failed_deploy_never_fails_the_boot(self):
         self.staged_with(MONITOR)
         self.flatpak.boot(NEW_OS)
@@ -367,6 +389,17 @@ class Refreshing(Case):
                                            {'ref': DEPOT, 'reason': 'asks-for-more'}])
         self.assertEqual(self.updates(), [])
         self.assertEqual((self.deployed(DEPOT), self.deployed(VIOLA)), (c(4), c(2)))
+
+    def test_a_first_party_update_that_asks_for_more_is_taken(self):
+        # Depot 0.1.16 -> 0.1.18 added org.projectluma.ModTransactions1 on the system bus: held as
+        # asks-for-more, it never landed, since Depot does not list its own update.
+        self.flatpak.publish(DEPOT, c(14), WIDER)
+        self.flatpak.publish(MONITOR, c(11), WIDER)
+        with patch('luma_installer.system_app_updates.first_party', side_effect=lambda app, installation: app == 'org.projectluma.Depot'):
+            outcome = self.refresh()
+        self.assertEqual(outcome['updated'], [DEPOT])
+        self.assertEqual(outcome['held'], [{'ref': MONITOR, 'reason': 'asks-for-more'}])
+        self.assertEqual(self.deployed(DEPOT), c(14))
 
     def test_an_app_taken_back_stays(self):
         history = self.home / '.local/state/luma/depot/app-history.json'
