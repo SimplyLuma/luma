@@ -1,0 +1,343 @@
+From: Project Luma
+Subject: [PATCH] settings: Bluetooth pairs and discovers as its own BlueZ client
+
+Settings builds GNOME's Bluetooth panel first (the native page is not ready
+on a cold launch) and keeps it under the native page. Its
+BluetoothSettingsWidget registers an agent and its BluetoothClient starts
+discovery on the process's shared system bus connection, the one the native
+page used too. BlueZ keeps one agent and one discovery session per bus sender
+(src/agent.c register_agent, src/adapter.c start_discovery), so the page's
+RegisterAgent failed with org.bluez.Error.AlreadyExists ("Could not start
+pairing") and its StartDiscovery with org.bluez.Error.InProgress ("Could not
+look for devices"), also right after Bluetooth was turned back on.
+
+The page now registers its agent, pairs, cancels pairing and discovers on a
+system bus connection of its own, closed when the page stops (BlueZ then
+drops that agent and discovery too). A discovery start refused as InProgress
+(already discovering) or NotReady (adapter still powering up) is not
+reported. The page keeps renewing its discovery lease while the adapter
+powers up, and resumes it when power returns, here or from Quick Options.
+Test: luma-settings-live-bluetooth's BlueZ keeps one agent and one discovery
+per sender, and GNOME's panel holds both on the shared connection first.
+diff --git a/shell/cc-luma-live-bluetooth.c b/shell/cc-luma-live-bluetooth.c
+index 0180f1e..d962903 100644
+--- a/shell/cc-luma-live-bluetooth.c
++++ b/shell/cc-luma-live-bluetooth.c
+@@ -5,7 +5,12 @@
+  * Bluetooth panel in the same process registers its own BluetoothClient.
+  * Connecting, pairing (with a Settings agent) and removal are the Device1 and
+  * Adapter1 calls BluetoothSettingsWidget makes. devName is the host's pretty
+- * name. */
++ * name.
++ *
++ * BlueZ keeps one agent and one discovery session per bus sender. That panel's
++ * BluetoothSettingsWidget registers its agent and starts discovery on the
++ * process's shared system bus connection, so this page registers its agent,
++ * pairs and discovers on a connection of its own. */
+ #include "cc-luma-live.h"
+ #include <gio/gio.h>
+ #include <string.h>
+@@ -27,6 +32,7 @@ typedef struct {
+   guint refs;
+   guint64 pairing_generation, scanning_generation;
+   char *scanning;                /* the adapter this page asked to discover */
++  GDBusConnection *client;       /* this page's own BlueZ sender */
+   /* The pairing agent, registered only while this page pairs a device. */
+   GDBusConnection *system;
+   guint agent;
+@@ -96,6 +102,13 @@ default_adapter (Bt *b)
+   g_list_free_full (list, g_object_unref);
+   return found;
+ }
++/* Agent, Pair and discovery calls go out as this page's own sender. */
++static GDBusConnection *
++client_bus (Bt *b)
++{
++  if (b->client && !g_dbus_connection_is_closed (b->client)) return b->client;
++  return b->bluez ? g_dbus_object_manager_client_get_connection (G_DBUS_OBJECT_MANAGER_CLIENT (b->bluez)) : NULL;
++}
+ static gboolean
+ has_adapter (Bt *b)
+ {
+@@ -377,14 +390,14 @@ paired (GObject *source, GAsyncResult *result, gpointer data)
+ {
+   Pairing *p = data;
+   g_autoptr (GError) error = NULL;
+-  g_autoptr (GVariant) out = g_dbus_proxy_call_finish (G_DBUS_PROXY (source), result, &error);
++  g_autoptr (GVariant) out = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
+   if (!error && pairing_current (p))
+     {
+       /* bluetooth_client_setup_device: trust it, then connect its services. */
+-      g_dbus_proxy_call (G_DBUS_PROXY (source), "org.freedesktop.DBus.Properties.Set",
++      g_dbus_proxy_call (p->device, "org.freedesktop.DBus.Properties.Set",
+                          g_variant_new ("(ssv)", "org.bluez.Device1", "Trusted", g_variant_new_boolean (TRUE)),
+                          G_DBUS_CALL_FLAGS_NONE, -1, p->bt->cancel, NULL, NULL);
+-      g_dbus_proxy_call (G_DBUS_PROXY (source), "Connect", NULL, G_DBUS_CALL_FLAGS_NONE, 60000, p->bt->cancel, connect_done, bt_ref (p->bt));
++      g_dbus_proxy_call (p->device, "Connect", NULL, G_DBUS_CALL_FLAGS_NONE, 60000, p->bt->cancel, connect_done, bt_ref (p->bt));
+     }
+   if (pairing_current (p)) {
+     warn (p->bt, error, "pair");
+@@ -411,16 +424,25 @@ agent_registered (GObject *source, GAsyncResult *result, gpointer data)
+       g_object_unref (p->device); g_free (p->path); bt_unref (p->bt); g_free (p);
+       return;
+     }
+-  /* BlueZ asks the agent of whoever called Pair. */
+-  g_dbus_proxy_call (p->device, "Pair", NULL, G_DBUS_CALL_FLAGS_NONE, 90000, p->bt->cancel, paired, p);
++  /* BlueZ asks the agent of whoever called Pair: the agent's connection. */
++  g_dbus_connection_call (p->bt->system, "org.bluez", p->path, "org.bluez.Device1", "Pair", NULL, NULL,
++                          G_DBUS_CALL_FLAGS_NONE, 90000, p->bt->cancel, paired, p);
+ }
+ typedef struct { Bt *bt; gboolean starting; guint64 generation; char *adapter; } Discovery;
+ static void discovery_done (GObject *source, GAsyncResult *result, gpointer data) {
+   Discovery *d = data;
+   g_autoptr (GError) error = NULL;
+   g_autoptr (GVariant) out = g_dbus_connection_call_finish (G_DBUS_CONNECTION (source), result, &error);
++  g_autofree char *remote = error ? g_dbus_error_get_remote_error (error) : NULL;
+   if (!d->bt->stopped && d->generation == d->bt->scanning_generation &&
+       (!d->starting || g_strcmp0 (d->adapter, d->bt->scanning) == 0)) {
++    /* InProgress: this sender already discovers. NotReady: the adapter is
++     * still powering up; the page's next renewal starts it. */
++    if (d->starting && g_strcmp0 (remote, "org.bluez.Error.InProgress") == 0) g_clear_error (&error);
++    else if (d->starting && g_strcmp0 (remote, "org.bluez.Error.NotReady") == 0) {
++      g_clear_pointer (&d->bt->scanning, g_free);
++      g_clear_error (&error);
++    }
+     if (error && d->starting) g_clear_pointer (&d->bt->scanning, g_free);
+     warn (d->bt, error, d->starting ? "look for devices" : "stop looking for devices");
+   }
+@@ -429,7 +451,7 @@ static void discovery_done (GObject *source, GAsyncResult *result, gpointer data
+ static void
+ discovery (Bt *b, const char *adapter, gboolean on, GCancellable *cancel)
+ {
+-  GDBusConnection *bus = b->bluez ? g_dbus_object_manager_client_get_connection (G_DBUS_OBJECT_MANAGER_CLIENT (b->bluez)) : NULL;
++  GDBusConnection *bus = client_bus (b);
+   if (bus && adapter) {
+     Discovery *d = g_new0 (Discovery, 1);d->bt = bt_ref (b);d->starting = on;
+     d->generation = ++b->scanning_generation;d->adapter = g_strdup (adapter);
+@@ -517,7 +539,8 @@ bt_write (gpointer state, const char *key, JsonNode *value, GError **error)
+       g_autoptr (GDBusProxy) proxy = g_object_ref (d);
+       if (b->pairing) return fail (error, "Finish pairing the other device first");
+       g_autoptr (GDBusNodeInfo) node = g_dbus_node_info_new_for_xml (agent_xml, NULL);
+-      b->system = g_object_ref (g_dbus_proxy_get_connection (proxy));
++      if (!client_bus (b)) return fail (error, "Bluetooth is not ready");
++      b->system = g_object_ref (client_bus (b));
+       b->agent = g_dbus_connection_register_object (b->system, AGENT_PATH, node->interfaces[0], &agent_vtable, b, NULL, error);
+       if (!b->agent) { g_clear_object (&b->system); return FALSE; }
+       b->pairing = g_strdup (path);
+@@ -534,7 +557,8 @@ bt_write (gpointer state, const char *key, JsonNode *value, GError **error)
+       if (g_str_equal (key, "CFNEAR.cancel"))
+         {
+           if (!b->asking)
+-            g_dbus_proxy_call (d, "CancelPairing", NULL, G_DBUS_CALL_FLAGS_NONE, -1, b->cancel, NULL, NULL);
++            g_dbus_connection_call (b->system, "org.bluez", path, "org.bluez.Device1", "CancelPairing", NULL, NULL,
++                                    G_DBUS_CALL_FLAGS_NONE, -1, b->cancel, NULL, NULL);
+         }
+       answer (b, g_str_equal (key, "CFNEAR.confirm"));
+       return TRUE;
+@@ -595,15 +619,41 @@ bluez_ready (GObject *source, GAsyncResult *result, gpointer data)
+   settle (b);
+   bt_unref (b);
+ }
++static void
++client_ready (GObject *source, GAsyncResult *result, gpointer data)
++{
++  g_autoptr (GError) error = NULL;
++  GDBusConnection *connection = g_dbus_connection_new_for_address_finish (result, &error);
++  Bt *b = data;
++  if (b->stopped || g_error_matches (error, G_IO_ERROR, G_IO_ERROR_CANCELLED))
++    {
++      if (connection) g_dbus_connection_close (connection, NULL, NULL, NULL);
++      g_clear_object (&connection);
++      bt_unref (b);
++      return;
++    }
++  if (connection) g_dbus_connection_set_exit_on_close (connection, FALSE);
++  else g_warning ("Settings: BlueZ client: %s", error->message);
++  b->client = connection;
++  settle (b);
++  bt_unref (b);
++}
+ static gpointer
+ bt_start (CcLumaFixture *model)
+ {
+   Bt *b = g_new0 (Bt, 1);
++  g_autoptr (GError) error = NULL;
++  g_autofree char *address = g_dbus_address_get_for_bus_sync (G_BUS_TYPE_SYSTEM, NULL, &error);
+   b->refs = 1;
+   b->model = model;
+   b->cancel = g_cancellable_new ();
+   for (guint i = 0; owned[i]; i++) cc_luma_fixture_own_key (model, owned[i]);
+-  b->pending = 3;
++  b->pending = address ? 4 : 3;
++  if (address)
++    g_dbus_connection_new_for_address (address, G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT | G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,
++                                       NULL, b->cancel, client_ready, bt_ref (b));
++  else
++    g_warning ("Settings: BlueZ client: %s", error->message);
+   g_dbus_object_manager_client_new_for_bus (G_BUS_TYPE_SYSTEM, G_DBUS_OBJECT_MANAGER_CLIENT_FLAGS_DO_NOT_AUTO_START,
+                                             "org.bluez", "/", NULL, NULL, NULL, b->cancel, bluez_ready, bt_ref (b));
+   g_dbus_proxy_new_for_bus (G_BUS_TYPE_SESSION, G_DBUS_PROXY_FLAGS_NONE, NULL,
+@@ -630,6 +680,10 @@ bt_stop (gpointer state)
+   g_clear_object (&b->bluez);
+   g_clear_object (&b->rfkill);
+   g_clear_object (&b->hostnamed);
++  /* BlueZ drops a closed sender's agent and discovery session itself, even
++   * if the StopDiscovery/UnregisterAgent queued above never went out. */
++  if (b->client) g_dbus_connection_close (b->client, NULL, NULL, NULL);
++  g_clear_object (&b->client);
+   b->model = NULL;
+   bt_unref (b);
+ }
+diff --git a/shell/cc-luma-view-bluetooth.c b/shell/cc-luma-view-bluetooth.c
+index c07627b..33adbfa 100644
+--- a/shell/cc-luma-view-bluetooth.c
++++ b/shell/cc-luma-view-bluetooth.c
+@@ -14,14 +14,23 @@ static gboolean scan_next (gpointer data)
+ {
+   View *v = data;
+   v->scan_timer = 0;
+-  if (!g_str_equal (v->page, "bluetooth") || !cc_luma_view_flag (v, "bt")) return G_SOURCE_REMOVE;
++  if (!g_str_equal (v->page, "bluetooth")) return G_SOURCE_REMOVE;
++  /* Live power follows the adapter: wait for it to come up (here or from
++   * Quick Options) rather than drop the lease for the life of the page. */
++  if (cc_luma_fixture_is_live (v->model) && !cc_luma_view_flag (v, "bt"))
++    {
++      v->scan_timer = g_timeout_add_seconds (2, scan_next, v);
++      return G_SOURCE_REMOVE;
++    }
++  if (!cc_luma_view_flag (v, "bt")) return G_SOURCE_REMOVE;
+   if (cc_luma_fixture_is_live (v->model))
+     {
+-      /* Live: renew the owner's discovery lease while this page is open. */
++      /* Live: renew the owner's discovery lease while this page is open. A
++       * renewal refused while the adapter is still powering up is retried. */
+       g_autoptr (JsonNode) on = json_node_init_boolean (json_node_alloc (), TRUE);
+       g_autoptr (GError) error = NULL;
+-      if (cc_luma_fixture_write (v->model, "CFNEAR.scan", on, &error))
+-        v->scan_timer = g_timeout_add_seconds (10, scan_next, v);
++      gboolean renewed = cc_luma_fixture_write (v->model, "CFNEAR.scan", on, &error);
++      v->scan_timer = g_timeout_add_seconds (renewed ? 10 : 2, scan_next, v);
+       return G_SOURCE_REMOVE;
+     }
+   JsonArray *near = json_object_get_array_member (cc_luma_fixture_get_data (v->model), "CFNEAR");
+@@ -36,7 +45,8 @@ void cc_luma_view_bluetooth_start (View *v)
+   /* Captures pin how far the fixture's search has got (v70 is captured before its first find). */
+   if (!cc_luma_fixture_is_live (v->model) && g_getenv ("LUMA_SETTINGS_NEAR"))
+     { v->near_count = (guint) g_ascii_strtoull (g_getenv ("LUMA_SETTINGS_NEAR"), NULL, 10); return; }
+-  if (g_str_equal (v->page, "bluetooth") && cc_luma_view_flag (v, "bt")) v->scan_timer = g_timeout_add (1400, scan_next, v);
++  if (g_str_equal (v->page, "bluetooth") && (cc_luma_view_flag (v, "bt") || cc_luma_fixture_is_live (v->model)))
++    v->scan_timer = g_timeout_add (1400, scan_next, v);
+ }
+ static void bluetooth_on (GtkButton *button, View *v)
+ {
+diff --git a/shell/cc-luma-view.c b/shell/cc-luma-view.c
+index b0465ad..97e2151 100644
+--- a/shell/cc-luma-view.c
++++ b/shell/cc-luma-view.c
+@@ -214,6 +214,7 @@ static void switch_changed_page (GtkSwitch *widget, GParamSpec *pspec, GtkWidget
+     /* Keep the user's switch stable while the asynchronous owner replies.
+      * Its real readback drives the next frame; no optimistic model write. */
+     if (!gtk_switch_get_active (widget)) cc_luma_view_bluetooth_stop (v);
++    else if (!v->scan_timer) cc_luma_view_bluetooth_start (v);
+     return;
+   }
+   if (g_str_equal (key, "wifi") && cc_luma_fixture_is_live (v->model)) return;
+diff --git a/shell/test-luma-live-bluetooth.c b/shell/test-luma-live-bluetooth.c
+index 46440b2..8dbb577 100644
+--- a/shell/test-luma-live-bluetooth.c
++++ b/shell/test-luma-live-bluetooth.c
+@@ -23,7 +23,7 @@ static const char xml[] =
+ "<interface name='org.bluez.AgentManager1'><method name='RegisterAgent'><arg type='o' direction='in'/><arg type='s' direction='in'/></method><method name='UnregisterAgent'><arg type='o' direction='in'/></method></interface>"
+ "<interface name='org.gnome.SettingsDaemon.Rfkill'><property name='AirplaneMode' type='b' access='read'/><property name='BluetoothAirplaneMode' type='b' access='readwrite'/><property name='BluetoothHardwareAirplaneMode' type='b' access='read'/></interface>"
+ "<interface name='org.freedesktop.hostname1'><property name='PrettyHostname' type='s' access='read'/></interface></node>";
+-typedef struct { GDBusConnection *bus; gboolean powered, airplane, connected, paired, trusted, refuse, removed; guint starts, stops, connects, pairs, extra; gboolean hold_start; GDBusMethodInvocation *delayed_start; char *agent_owner, *agent_path; GDBusMethodInvocation *pair; } Owner;
++typedef struct { GDBusConnection *bus; gboolean powered, airplane, connected, paired, trusted, refuse, removed; guint starts, stops, connects, pairs, extra; gboolean hold_start; GDBusMethodInvocation *delayed_start; char *agent_owner, *agent_path; GDBusMethodInvocation *pair; GHashTable *agents, *discovering; } Owner;
+ static void spin (guint ms) { gint64 end=g_get_monotonic_time()+ms*1000;do { while(g_main_context_iteration(NULL,FALSE));g_usleep(1000); } while(g_get_monotonic_time()<end); }
+ /* Waits on owner readback (up to 5 s) instead of a fixed delay. */
+ #define WAIT(cond) for(guint wait_=0;wait_<250&&!(cond);wait_++)spin(20)
+@@ -50,7 +50,7 @@ static void change (Owner *o,const char *path,const char *iface,const char *name
+  g_assert_true(g_dbus_connection_emit_signal(o->bus,NULL,path,"org.freedesktop.DBus.Properties","PropertiesChanged",g_variant_new("(sa{sv}as)",iface,&changed,&invalid),NULL));
+ }
+ static gboolean set (GDBusConnection *bus,const char *sender,const char *path,const char *iface,const char *name,GVariant *value,GError **error,gpointer data) {
+- Owner *o=data;if(g_str_equal(name,"Powered"))o->powered=g_variant_get_boolean(value);else if(g_str_equal(name,"BluetoothAirplaneMode"))o->airplane=g_variant_get_boolean(value);else if(g_str_equal(name,"Trusted"))o->trusted=g_variant_get_boolean(value);else g_assert_not_reached();change(o,path,iface,name,value);return TRUE;
++ Owner *o=data;if(g_str_equal(name,"Powered")){o->powered=g_variant_get_boolean(value);if(!o->powered)g_hash_table_remove_all(o->discovering);}else if(g_str_equal(name,"BluetoothAirplaneMode"))o->airplane=g_variant_get_boolean(value);else if(g_str_equal(name,"Trusted"))o->trusted=g_variant_get_boolean(value);else g_assert_not_reached();change(o,path,iface,name,value);return TRUE;
+ }
+ static GVariant *props (Owner *o,const char *path,GDBusInterfaceInfo *iface) { GVariantBuilder b;g_variant_builder_init(&b,G_VARIANT_TYPE("a{sv}"));for(guint i=0;iface->properties&&iface->properties[i];i++)g_variant_builder_add(&b,"{sv}",iface->properties[i]->name,property(NULL,NULL,path,iface->name,iface->properties[i]->name,NULL,o));return g_variant_builder_end(&b); }
+ static GDBusNodeInfo *info;
+@@ -68,9 +68,17 @@ static void method(GDBusConnection *bus,const char *sender,const char *path,cons
+   for(guint i=0;i<o->extra;i++){g_autofree char *p=g_strdup_printf(AP "/dev_EXTRA_%03u",i);GVariantBuilder interfaces;g_variant_builder_init(&interfaces,G_VARIANT_TYPE("a{sa{sv}}"));GDBusInterfaceInfo *in=g_dbus_node_info_lookup_interface(info,"org.bluez.Device1");g_variant_builder_add(&interfaces,"{s@a{sv}}",in->name,props(o,p,in));g_variant_builder_add(&objects,"{o@a{sa{sv}}}",p,g_variant_builder_end(&interfaces));}
+   g_dbus_method_invocation_return_value(call,g_variant_new("(a{oa{sa{sv}}})",&objects));return;
+  }
+- if(g_str_equal(name,"RegisterAgent")){const char *agent,*capability;g_variant_get(args,"(&o&s)",&agent,&capability);g_free(o->agent_owner);g_free(o->agent_path);o->agent_owner=g_strdup(sender);o->agent_path=g_strdup(agent);}
+- else if(g_str_equal(name,"StartDiscovery")){o->starts++;g_assert_true(o->powered);if(o->hold_start){o->delayed_start=g_object_ref(call);return;}}
+- else if(g_str_equal(name,"StopDiscovery"))o->stops++;
++ /* BlueZ 5.87: one agent (agent.c register_agent) and one discovery session
++  * (adapter.c start_discovery) per bus sender, whoever in that process asks. */
++ if(g_str_equal(name,"RegisterAgent")){const char *agent,*capability;g_variant_get(args,"(&o&s)",&agent,&capability);
++  if(g_hash_table_contains(o->agents,sender)){g_dbus_method_invocation_return_dbus_error(call,"org.bluez.Error.AlreadyExists","Already Exists");return;}
++  g_hash_table_insert(o->agents,g_strdup(sender),g_strdup(agent));g_free(o->agent_owner);g_free(o->agent_path);o->agent_owner=g_strdup(sender);o->agent_path=g_strdup(agent);}
++ else if(g_str_equal(name,"UnregisterAgent")){const char *agent;g_variant_get(args,"(&o)",&agent);if(!g_strcmp0(g_hash_table_lookup(o->agents,sender),agent))g_hash_table_remove(o->agents,sender);}
++ else if(g_str_equal(name,"StartDiscovery")){o->starts++;
++  if(!o->powered){g_dbus_method_invocation_return_dbus_error(call,"org.bluez.Error.NotReady","Resource Not Ready");return;}
++  if(g_hash_table_contains(o->discovering,sender)){g_dbus_method_invocation_return_dbus_error(call,"org.bluez.Error.InProgress","Operation already in progress");return;}
++  if(o->hold_start){o->delayed_start=g_object_ref(call);return;}g_hash_table_add(o->discovering,g_strdup(sender));}
++ else if(g_str_equal(name,"StopDiscovery")){o->stops++;g_hash_table_remove(o->discovering,sender);}
+  else if(g_str_equal(name,"Connect")||g_str_equal(name,"Disconnect")) {
+   o->connects++;if(o->refuse){g_dbus_method_invocation_return_dbus_error(call,"org.bluez.Error.Failed","Synthetic device refuses connection");return;}
+   if(g_str_equal(path,DP)){o->connected=g_str_equal(name,"Connect");change(o,DP,"org.bluez.Device1","Connected",g_variant_new_boolean(o->connected));}
+@@ -79,7 +87,7 @@ static void method(GDBusConnection *bus,const char *sender,const char *path,cons
+   const char *removed;g_variant_get(args,"(&o)",&removed);g_assert_cmpstr(removed,==,DP);o->removed=TRUE;
+   GVariantBuilder gone;g_variant_builder_init(&gone,G_VARIANT_TYPE("as"));g_variant_builder_add(&gone,"s","org.bluez.Device1");g_assert_true(g_dbus_connection_emit_signal(o->bus,NULL,"/","org.freedesktop.DBus.ObjectManager","InterfacesRemoved",g_variant_new("(oas)",DP,&gone),NULL));
+  }
+- else if(g_str_equal(name,"Pair")){o->pairs++;g_assert_nonnull(o->agent_owner);o->pair=g_object_ref(call);g_dbus_connection_call(o->bus,o->agent_owner,o->agent_path,"org.bluez.Agent1","RequestConfirmation",g_variant_new("(ou)",NP,123456),NULL,G_DBUS_CALL_FLAGS_NONE,3000,NULL,confirmed,o);return;}
++ else if(g_str_equal(name,"Pair")){o->pairs++;const char *agent=g_hash_table_lookup(o->agents,sender);g_assert_nonnull(agent);o->pair=g_object_ref(call);g_dbus_connection_call(o->bus,sender,agent,"org.bluez.Agent1","RequestConfirmation",g_variant_new("(ou)",NP,123456),NULL,G_DBUS_CALL_FLAGS_NONE,3000,NULL,confirmed,o);return;}
+  g_dbus_method_invocation_return_value(call,NULL);
+ }
+ static const GDBusInterfaceVTable vtable={method,property,set,{0}};
+@@ -110,6 +118,7 @@ typedef struct {guint ticks;gint64 last,queued,max_gap;} Heartbeat;
+ static gboolean heartbeat(gpointer data){Heartbeat *h=data;gint64 now=g_get_monotonic_time(),queued=queued_us();if(h->last)h->max_gap=MAX(h->max_gap,(now-h->last)-(queued-h->queued));h->last=now;h->queued=queued;h->ticks++;return G_SOURCE_CONTINUE;}
+ static guint delegates;
+ static gboolean delegated (GtkWidget *root,const char *page,gpointer data){delegates++;return TRUE;}
++static const char *bt_error(CcLumaFixture *m){JsonNode *n=cc_luma_fixture_get(m,"btError");return n?json_node_get_string(n):"";}
+ static gboolean flag(CcLumaFixture *m){return json_node_get_boolean(cc_luma_fixture_get(m,"bt"));}
+ static void bus_child_setup (gpointer data) { prctl (PR_SET_PDEATHSIG, SIGTERM); }
+ int main(int argc,char **argv){
+@@ -124,17 +133,24 @@ int main(int argc,char **argv){
+  g_autofree char *address=g_data_input_stream_read_line(output,NULL,NULL,NULL);g_assert_nonnull(address);g_assert_true(g_str_has_prefix(address,"unix:"));
+  g_setenv("DBUS_SYSTEM_BUS_ADDRESS",address,TRUE);g_setenv("DBUS_SESSION_BUS_ADDRESS",address,TRUE);
+  g_autofree char *runtime=g_dir_make_tmp("luma-bt-native-XXXXXX",NULL);g_assert_nonnull(runtime);g_setenv("XDG_RUNTIME_DIR",runtime,TRUE);
+- Owner o={.powered=TRUE,.extra=180};o.bus=g_dbus_connection_new_for_address_sync(address,G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT|G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,NULL,NULL,NULL);g_assert_nonnull(o.bus);
++ Owner o={.powered=TRUE,.extra=180};o.agents=g_hash_table_new_full(g_str_hash,g_str_equal,g_free,g_free);o.discovering=g_hash_table_new_full(g_str_hash,g_str_equal,g_free,NULL);o.bus=g_dbus_connection_new_for_address_sync(address,G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT|G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION,NULL,NULL,NULL);g_assert_nonnull(o.bus);
+  own(&o,"org.bluez");own(&o,"org.gnome.SettingsDaemon.Rfkill");own(&o,"org.freedesktop.hostname1");info=g_dbus_node_info_new_for_xml(xml,NULL);
+  const char *paths[]={"/",AP,DP,NP,"/org/bluez",RP,"/org/freedesktop/hostname1"};const char *names[]={"org.freedesktop.DBus.ObjectManager","org.bluez.Adapter1","org.bluez.Device1","org.bluez.Device1","org.bluez.AgentManager1","org.gnome.SettingsDaemon.Rfkill","org.freedesktop.hostname1"};
+  for(guint i=0;i<G_N_ELEMENTS(paths);i++)g_assert_cmpuint(g_dbus_connection_register_object(o.bus,paths[i],g_dbus_node_info_lookup_interface(info,names[i]),&vtable,&o,NULL,NULL),>,0);
+  g_autoptr(JsonParser) parser=json_parser_new();g_assert_true(json_parser_load_from_data(parser,"{\"version\":1,\"settings\":{},\"data\":{},\"pages\":[{\"id\":\"bluetooth\"}]}",-1,NULL));
+  g_autoptr(CcLumaFixture) model=cc_luma_fixture_new_live(json_parser_get_root(parser));gpointer state=cc_luma_adapter_bluetooth.start(model);cc_luma_fixture_set_writer(model,owner_write,state);cc_luma_fixture_verify_owned_keys(model);
+  for(guint i=0;i<50&&!ready;i++)spin(20);g_assert_true(ready);g_assert_true(flag(model));
++ /* Settings' GNOME Bluetooth panel (BluetoothSettingsWidget, BluetoothClient) is
++  * built first and kept: its agent and discovery are the shared connection's. */
++ g_autoptr(GDBusConnection) shared=g_bus_get_sync(G_BUS_TYPE_SYSTEM,NULL,NULL);g_assert_nonnull(shared);
++ {g_autoptr(GVariant) r=g_dbus_connection_call_sync(shared,"org.bluez","/org/bluez","org.bluez.AgentManager1","RegisterAgent",g_variant_new("(os)","/org/gnome/bluetooth/settings","DisplayYesNo"),NULL,G_DBUS_CALL_FLAGS_NONE,3000,NULL,NULL);g_assert_nonnull(r);}
++ {g_autoptr(GVariant) r=g_dbus_connection_call_sync(shared,"org.bluez",AP,"org.bluez.Adapter1","StartDiscovery",NULL,NULL,G_DBUS_CALL_FLAGS_NONE,3000,NULL,NULL);g_assert_nonnull(r);}
++ g_assert_cmpuint(o.starts,==,1);o.starts=0;
+  g_autoptr(JsonNode) on=json_node_init_boolean(json_node_alloc(),TRUE);g_autoptr(JsonNode) off=json_node_init_boolean(json_node_alloc(),FALSE);g_autoptr(GError) error=NULL;
+  adw_init ();GtkWidget *view=cc_luma_view_new(model,"bluetooth",&error);g_assert_no_error(error);g_assert_nonnull(view);
+  cc_luma_view_set_delegate(view,delegated,NULL);GtkWidget *window=gtk_window_new();gtk_window_set_default_size(GTK_WINDOW(window),900,700);gtk_window_set_child(GTK_WINDOW(window),view);gtk_window_present(GTK_WINDOW(window));spin(200);
+  g_assert_true(cc_luma_fixture_write(model,"CFNEAR.scan",on,&error));spin(150);g_assert_cmpuint(o.starts,==,1);
++ g_assert_cmpstr(bt_error(model),==,"");g_assert_cmpuint(g_hash_table_size(o.discovering),==,2);
+  g_assert_cmpuint(json_array_get_length(json_object_get_array_member(cc_luma_fixture_get_data(model),"CFNEAR")),==,181);
+  GtkWidget *retained=named(view,"cf-pair-BB");g_assert_nonnull(retained);g_assert_true(gtk_widget_grab_focus(retained));
+  GtkWidget *sw=named(view,"cf-body");GtkAdjustment *adjustment=gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw));gtk_adjustment_set_value(adjustment,500);spin(50);double scroll=gtk_adjustment_get_value(adjustment);
+@@ -205,9 +221,11 @@ int main(int argc,char **argv){
+  g_assert_cmpuint(o.pairs,==,previous_pairs);g_assert_null(o.pair);g_assert_false(o.powered);g_assert_false(o.paired);
+  g_signal_emit_by_name(named(view,"cf-bt-on"),"clicked");WAIT(o.powered&&flag(model)&&named(view,"cf-pair-BB"));
+  g_signal_emit_by_name(named(view,"cf-pair-BB"),"clicked");WAIT(o.pair&&named(view,"cf-bt-pair-confirm"));g_assert_false(o.paired);g_signal_emit_by_name(named(view,"cf-bt-pair-confirm"),"clicked");WAIT(o.paired&&o.trusted);g_assert_true(o.paired);g_assert_true(o.trusted);
++ g_assert_cmpstr(o.agent_owner,!=,g_dbus_connection_get_unique_name(shared));g_assert_cmpstr(bt_error(model),==,"");
++ g_print("Pairing and discovery beside the in-process GNOME Bluetooth agent and discovery\n");
+  g_assert_cmpuint(delegates,==,0);gtk_window_destroy(GTK_WINDOW(window));spin(150);
+  cc_luma_adapter_bluetooth.stop(state);spin(100);
+  /* Disposal before startup replies drain is a real async cancellation race. */
+  for(guint i=0;i<40;i++){state=cc_luma_adapter_bluetooth.start(model);cc_luma_adapter_bluetooth.stop(state);}spin(400);
+- g_clear_object(&o.pair);g_free(o.agent_owner);g_free(o.agent_path);g_dbus_connection_close_sync(o.bus,NULL,NULL);g_object_unref(o.bus);g_dbus_node_info_unref(info);g_subprocess_force_exit(private);g_assert_true(g_subprocess_wait(private,NULL,NULL));g_assert_true(g_subprocess_get_if_signaled(private));g_print("private BlueZ/Rfkill power, discovery, connect/error, confirm/cancel and disposal PASS\n");return 0;
++ g_clear_object(&o.pair);g_free(o.agent_owner);g_free(o.agent_path);g_hash_table_unref(o.agents);g_hash_table_unref(o.discovering);g_dbus_connection_close_sync(o.bus,NULL,NULL);g_object_unref(o.bus);g_dbus_node_info_unref(info);g_subprocess_force_exit(private);g_assert_true(g_subprocess_wait(private,NULL,NULL));g_assert_true(g_subprocess_get_if_signaled(private));g_print("private BlueZ/Rfkill power, discovery, connect/error, confirm/cancel and disposal PASS\n");return 0;
+ }
