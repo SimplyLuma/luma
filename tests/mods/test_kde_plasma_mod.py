@@ -9,6 +9,7 @@ import pathlib
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 MOD = ROOT / 'config/mods/kde-plasma'
@@ -146,6 +147,17 @@ class LayerCheck(unittest.TestCase):
         (root / 'usr/share/mime/packages/kde5.xml').write_bytes(b'')
         (root / 'usr/share/glib-2.0/schemas/org.example.gschema.xml').write_bytes(b'')
         self.assertEqual(self.problems(root), [])
+
+    def test_file_capabilities_need_declaring(self):
+        root = self.tree()
+        (root / 'usr/bin').mkdir(mode=0o755)
+        (root / 'usr/bin/kwin_wayland').write_bytes(b'')
+        has_caps = lambda path: path.endswith('/usr/bin/kwin_wayland')
+        with unittest.mock.patch.object(check_layer, 'capabilities', has_caps):
+            self.assertEqual(self.problems(root),
+                             ['usr/bin/kwin_wayland: file capabilities the Mod\'s manifest does not declare ("capabilities")'])
+            declared = json.loads((MOD / 'manifest.json').read_text())['capabilities']
+            self.assertEqual(self.problems(root, declared_caps=set(declared)), [])
 
     def test_private_directory(self):
         root = self.tree()
