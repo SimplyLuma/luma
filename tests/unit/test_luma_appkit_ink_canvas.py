@@ -159,12 +159,12 @@ class InkCanvasTest(unittest.TestCase):
         self.assertEqual(o(250, 100)[:3], (255, 255, 255))
         self.assertLess(o(250, 300)[0], 80)
 
-    def test_mouse_draws_only_in_draw_mode_and_touch_never_after_a_pen(self):
+    def test_draw_mode_starts_off(self):
         c = self.canvas()
         self.assertFalse(c.drawing)
         c.set_drawing(True)
         self.assertTrue(c.drawing)
-        c.pen_seen = True  # the palm rule for touch reads this; see InkCanvas._on_drag_begin
+        self.assertFalse(c.pen_seen)
 
     def test_dark_ink_is_light(self):
         c = self.canvas()
