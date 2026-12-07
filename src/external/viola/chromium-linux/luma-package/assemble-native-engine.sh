@@ -45,7 +45,7 @@ engine="$stage/engine"
 mkdir -p "$release" "$engine/engine" "$engine/system"
 engine_root="$engine"
 engine="$engine/engine"
-rpm2cpio "$release_rpm" | (cd "$release" && cpio -idm --quiet './opt/viola/browser/*' './usr/share/appdata/*' \
+{ rpm2cpio "$release_rpm" || [ $? -eq 141 ]; } | (cd "$release" && cpio -idm --quiet './opt/viola/browser/*' './usr/share/appdata/*' \
   './usr/share/gnome-control-center/*' './usr/share/licenses/*' './usr/share/man/*')
 
 from_build=0 from_release=0

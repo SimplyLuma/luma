@@ -66,7 +66,7 @@ install -m 0644 "$repo_root/packaging/rpm/gnome-shell-extension-luma-handheld.sp
     rpm=$(find RPMS/noarch -name "gnome-shell-extension-luma-handheld-*.rpm" -print -quit)
     verify=$(mktemp -d)
     cd "$verify"
-    rpm2cpio "$OLDPWD/$rpm" | cpio -idm --quiet
+    { rpm2cpio "$OLDPWD/$rpm" || [ $? -eq 141 ]; } | cpio -idm --quiet
     js=usr/share/gnome-shell/extensions/handheld@project-luma.local/extension.js
     grep -Fq "enabled only by the mobile capability overlay" "$js"
     grep -Fq "Main.overview.show();" "$js"

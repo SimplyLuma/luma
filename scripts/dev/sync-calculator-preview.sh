@@ -53,7 +53,7 @@ printf '%s  %s\n' "$GNOME_CALCULATOR_SRPM_SHA256" "$srpm" |
 
 (
   cd "$sync_root/srpm"
-  rpm2cpio "$srpm" | cpio -idm --quiet
+  { rpm2cpio "$srpm" || [ $? -eq 141 ]; } | cpio -idm --quiet
   tar -xf gnome-calculator-50.0.tar.xz -C "$sync_root"
 )
 mv "$sync_root/gnome-calculator-50.0" "$sync_root/gnome-calculator"

@@ -82,7 +82,7 @@ standin() {
   local name=$1 ver=$2 rel=$3 summary=$4 rpmf=$5; shift 5
   local d; d=$(mktemp -d); mkdir -p "$d/files"
   rpm -K "$rpmf" >> "$O/tools.log"
-  (cd "$d/files" && rpm2cpio "$rpmf" | cpio -idm --quiet)
+  (cd "$d/files" && { rpm2cpio "$rpmf" || [ $? -eq 141 ]; } | cpio -idm --quiet)
   local keep=$d/keep; : > "$keep"
   for p in "$@"; do
     [ -e "$d/files$p" ] || [ -L "$d/files$p" ] || { echo "stand-in $name: $p is not in $(basename "$rpmf")"; exit 4; }

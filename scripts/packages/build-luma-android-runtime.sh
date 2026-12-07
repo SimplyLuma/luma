@@ -65,7 +65,7 @@ PY
     # archive; validate the cpio result rather than treating that producer-side
     # close as a corrupt package.
     set +o pipefail
-    rpm2cpio "$OLDPWD/$rpm_path" | cpio -idm --quiet
+    { rpm2cpio "$OLDPWD/$rpm_path" || [ $? -eq 141 ]; } | cpio -idm --quiet
     set -o pipefail
     python3 -m py_compile usr/lib/python3*/site-packages/luma_android/*.py
     python3 -m py_compile usr/libexec/luma-waydroid-package-session

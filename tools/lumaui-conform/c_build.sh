@@ -101,7 +101,7 @@ if [ -n "$pkg" ]; then
   srpm=$(ls /srpms/"$pkg"-[0-9]*.src.rpm 2>/dev/null | sort -V | tail -1)
   [ -n "$srpm" ] || { echo "c-build: no SRPM for $pkg on the server (/srv/lumaui-conform/srpms)" >&2; exit 2; }
   prep=$(mktemp -d /tmp/prep.XXXXXX)
-  (cd "$prep" && rpm2cpio "$srpm" | cpio -id --quiet)
+  (cd "$prep" && { rpm2cpio "$srpm" || [ $? -eq 141 ]; } | cpio -id --quiet)
   # Pristine upstream + Fedora's own patches (Patch numbers below 1000, in order), then the
   # worktree's series in its order: exactly what %autosetup does with the series swapped in.
   tar -xf "$(ls "$prep/$pkg"-[0-9]*.tar.* | head -1)" -C "$prep"

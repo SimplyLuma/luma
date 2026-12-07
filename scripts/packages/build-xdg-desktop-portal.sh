@@ -96,7 +96,7 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/$package.spec" \
     # The portal binary carries the policy.
     verify_dir=$(mktemp -d "$PWD/verify.XXXXXX")
     ( cd "$verify_dir" &&
-      rpm2cpio "$OLDPWD/RPMS/$architecture/'"$nevr"'.${architecture}.rpm" | cpio -idm --quiet )
+      { rpm2cpio "$OLDPWD/RPMS/$architecture/'"$nevr"'.${architecture}.rpm" || [ $? -eq 141 ]; } | cpio -idm --quiet )
     grep -qaF /usr/share/luma/open-directly.list "$verify_dir/usr/libexec/xdg-desktop-portal"
     grep -qaF org.freedesktop.impl.portal.AudioCapture "$verify_dir/usr/libexec/xdg-desktop-portal"
     test -f "$verify_dir/usr/share/dbus-1/interfaces/org.freedesktop.portal.AudioCapture.xml"

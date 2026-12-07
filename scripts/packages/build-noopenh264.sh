@@ -85,7 +85,7 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/$package.spec" \
     test -n "$(find "RPMS/'"$architecture"'" -name "*.luma.*.rpm" -print -quit)"
     # The stub names the downloaded binary it forwards to.
     rm -rf check && mkdir check
-    (cd check && rpm2cpio ../RPMS/'"$architecture"'/noopenh264-2.*.luma.*.rpm | cpio -idm --quiet)
+    (cd check && { rpm2cpio ../RPMS/'"$architecture"'/noopenh264-2.*.luma.*.rpm || [ $? -eq 141 ]; } | cpio -idm --quiet)
     grep -aqF /var/lib/openh264/libopenh264.so.8 check/usr/lib64/libopenh264.so.2.6.0
     rm -rf check
   '

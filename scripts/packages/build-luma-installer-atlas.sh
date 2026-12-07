@@ -91,7 +91,7 @@ export LUMA_RPM_BUILDER_NAME=${LUMA_RPM_BUILDER_NAME:-luma-atlas-rpm-builder-f44
   rpmbuild -ba --define "_topdir $PWD" SPECS/luma-installer-atlas.spec
   rpm=$(find RPMS/noarch -name "luma-installer-atlas-*.rpm" -print -quit)
   verify=$(mktemp -d)
-  (cd "$verify" && rpm2cpio "$OLDPWD/$rpm" | cpio -idm --quiet)
+  (cd "$verify" && { rpm2cpio "$OLDPWD/$rpm" || [ $? -eq 141 ]; } | cpio -idm --quiet)
   test -f "$verify/usr/share/cockpit/anaconda-webui/index.html"
   test -f "$verify/usr/share/cockpit/anaconda-webui/manifest.json"
   test -x "$verify/usr/libexec/luma-installer-atlas/atlas-probe"

@@ -46,7 +46,7 @@ srpm_path=$output_dir/rpmbuild/SRPMS/$SRPM_FILENAME
 
 temporary=$(mktemp -d "$output_dir/.smoke.XXXXXX")
 trap 'rm -rf "$temporary"' EXIT
-(cd "$temporary" && rpm2cpio "$rpm_path" | cpio -idm --quiet)
+(cd "$temporary" && { rpm2cpio "$rpm_path" || [ $? -eq 141 ]; } | cpio -idm --quiet)
 strings "$temporary/usr/bin/rmtfs" | grep -Fqx '/boot/modem_study'
 strings "$temporary/usr/bin/rmtfs" | grep -Fqx -- '-W requires -r -P and forbids -o'
 [ "$RUNTIME_BINARY_SHA256" = "$(sha256sum "$temporary/usr/bin/rmtfs" | awk '{print $1}')" ]

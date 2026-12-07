@@ -35,7 +35,7 @@ core="$work_dir/kernel-core.rpm"
 curl -fsSL --retry 3 -o "$core" "$(field base_config.source_rpm)"
 echo "$(field base_config.source_rpm_sha256)  $core" | sha256sum -c --quiet - || {
   printf 'error: the Fedora kernel-core RPM differs from the source lock\n' >&2; exit 1; }
-(cd "$work_dir/fedora" && rpm2cpio "$core" | cpio -idm --quiet "./$(field base_config.member)")
+(cd "$work_dir/fedora" && { rpm2cpio "$core" || [ $? -eq 141 ]; } | cpio -idm --quiet "./$(field base_config.member)")
 config="$work_dir/fedora/$(field base_config.member)"
 echo "$(field base_config.sha256)  $config" | sha256sum -c --quiet - || {
   printf 'error: the Fedora configuration differs from the source lock\n' >&2; exit 1; }

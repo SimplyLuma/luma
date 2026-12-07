@@ -61,7 +61,7 @@ test -f "$nautilus_srpm" || {
 
 (
   cd "$sync_root/libadwaita-srpm"
-  rpm2cpio "$libadwaita_srpm" | cpio -idm --quiet
+  { rpm2cpio "$libadwaita_srpm" || [ $? -eq 141 ]; } | cpio -idm --quiet
   tar -xf libadwaita-1.9.3.tar.xz -C "$sync_root"
 )
 mv "$sync_root/libadwaita-1.9.3" "$sync_root/libadwaita"
@@ -82,7 +82,7 @@ mv "$sync_root/libadwaita-1.9.3" "$sync_root/libadwaita"
 
 (
   cd "$sync_root/nautilus-srpm"
-  rpm2cpio "$nautilus_srpm" | cpio -idm --quiet
+  { rpm2cpio "$nautilus_srpm" || [ $? -eq 141 ]; } | cpio -idm --quiet
   tar -xf nautilus-50.2.2.tar.xz -C "$sync_root"
 )
 mv "$sync_root/nautilus-50.2.2" "$sync_root/nautilus"

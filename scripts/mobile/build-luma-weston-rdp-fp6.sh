@@ -43,7 +43,7 @@ install -d -m 0755 "$rpmbuild_dir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} \
   "$extracted"
 (
   cd "$extracted"
-  rpm2cpio "$srpm" | cpio -idm --quiet
+  { rpm2cpio "$srpm" || [ $? -eq 141 ]; } | cpio -idm --quiet
 )
 source_tar="$extracted/$LUMA_WESTON_SOURCE_TAR"
 [ -f "$source_tar" ] || die "source RPM lacks $LUMA_WESTON_SOURCE_TAR"
@@ -122,7 +122,7 @@ done
 verify_dir=$(mktemp -d "$work_dir/verify.XXXXXX")
 (
   cd "$verify_dir"
-  rpm2cpio "$bundle/$LUMA_WESTON_RDP_NEVRA.rpm" | cpio -idm --quiet
+  { rpm2cpio "$bundle/$LUMA_WESTON_RDP_NEVRA.rpm" || [ $? -eq 141 ]; } | cpio -idm --quiet
   backend=usr/lib64/libweston-15/rdp-backend.so
   [ -f "$backend" ]
   symbols=rdp-backend.symbols

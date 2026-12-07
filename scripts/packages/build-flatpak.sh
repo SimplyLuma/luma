@@ -87,7 +87,7 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/$package.spec" \
     verify_dir=$(mktemp -d "$PWD/verify.XXXXXX")
     for name in '"$package"' '"$package"'-libs; do
       ( cd "$verify_dir" &&
-        rpm2cpio "$OLDPWD/RPMS/$architecture/${name}'"${nevr#"$package"}"'.${architecture}.rpm" | cpio -idm --quiet )
+        { rpm2cpio "$OLDPWD/RPMS/$architecture/${name}'"${nevr#"$package"}"'.${architecture}.rpm" || [ $? -eq 141 ]; } | cpio -idm --quiet )
     done
     LD_LIBRARY_PATH="$verify_dir/usr/lib64" \
       bash SOURCES/luma-test-prune-collision.sh "$verify_dir/usr/bin/flatpak"

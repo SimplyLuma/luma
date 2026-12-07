@@ -51,7 +51,7 @@ chmod -R a+rX "$rpmbuild_dir"
     verify=$(mktemp -d)
     cd "$verify"
     set +o pipefail
-    rpm2cpio "$OLDPWD/$rpm_path" | cpio -idm --quiet
+    { rpm2cpio "$OLDPWD/$rpm_path" || [ $? -eq 141 ]; } | cpio -idm --quiet
     set -o pipefail
     python3 -m py_compile usr/lib/python3*/site-packages/luma_relay/*.py
     test -x usr/bin/luma-relay

@@ -77,7 +77,7 @@ rpm -qp --qf '%{NAME}-%{EVR}.%{ARCH}\n' "$rpm_path" |
 rpm -qp --scripts "$rpm_path" >/dev/null
 payload_dir=$output_dir/payload
 install -d -m 0700 "$payload_dir"
-rpm2cpio "$rpm_path" | (cd "$payload_dir" && cpio -idm --quiet)
+{ rpm2cpio "$rpm_path" || [ $? -eq 141 ]; } | (cd "$payload_dir" && cpio -idm --quiet)
 strings "$payload_dir/usr/bin/rmtfs" | grep -Fqx '/boot/modem_study'
 strings "$payload_dir/usr/bin/rmtfs" | grep -Fqx -- '-W requires -r -P and forbids -o'
 grep -Fq 'ExecStart=/usr/bin/rmtfs -r -P -s' \

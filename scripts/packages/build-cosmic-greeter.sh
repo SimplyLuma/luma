@@ -81,7 +81,7 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/$package.spec" \
     # The built locker sets the hint on lock and clears it on unlock.
     verify_dir=$(mktemp -d "$PWD/verify.XXXXXX")
     ( cd "$verify_dir" &&
-      rpm2cpio "$OLDPWD/RPMS/$architecture/'"$package"'-debugsource-'"${nevr#"$package-"}"'.${architecture}.rpm" | cpio -idm --quiet )
+      { rpm2cpio "$OLDPWD/RPMS/$architecture/'"$package"'-debugsource-'"${nevr#"$package-"}"'.${architecture}.rpm" || [ $? -eq 141 ]; } | cpio -idm --quiet )
     grep -qF "session.set_locked_hint(locked).await" "$(find "$verify_dir" -path "*/src/logind.rs" ! -path "*/vendor/*" -print -quit)"
     test "$(grep -cE "commands.push\\(locked_hint\\((true|false)\\)\\)" "$(find "$verify_dir" -path "*/src/locker.rs" ! -path "*/vendor/*" -print -quit)")" = 2
     rm -rf "$verify_dir"

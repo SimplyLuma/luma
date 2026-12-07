@@ -81,7 +81,7 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/$package.spec" \
     # The compiled daemon carries the resume path.
     verify_dir=$(mktemp -d "$PWD/verify.XXXXXX")
     ( cd "$verify_dir" &&
-      rpm2cpio "$OLDPWD/RPMS/$architecture/'"$nevr"'.${architecture}.rpm" | cpio -idm --quiet )
+      { rpm2cpio "$OLDPWD/RPMS/$architecture/'"$nevr"'.${architecture}.rpm" || [ $? -eq 141 ]; } | cpio -idm --quiet )
     daemon=$(find "$verify_dir/usr" -name NetworkManager -type f -perm -u+x -print -quit)
     test -n "$daemon"
     grep -qaF "still connected after wake, renewing" "$daemon"

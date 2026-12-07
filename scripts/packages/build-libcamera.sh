@@ -34,7 +34,7 @@ mkdir -p "$rpmbuild_dir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} "$work_dir/f
 curl -fsSL --retry 3 -o "$work_dir/$fedora_srpm" "$fedora_srpm_url"
 echo "$fedora_srpm_sha256  $work_dir/$fedora_srpm" | sha256sum -c --quiet - || {
   printf 'error: %s differs from the recorded source RPM\n' "$fedora_srpm" >&2; exit 1; }
-(cd "$work_dir/fedora" && rpm2cpio "../$fedora_srpm" | cpio -idm --quiet)
+(cd "$work_dir/fedora" && { rpm2cpio "../$fedora_srpm" || [ $? -eq 141 ]; } | cpio -idm --quiet)
 for file in "$work_dir"/fedora/*; do
   case "$(basename "$file")" in *.spec) ;; *) install -m 0644 "$file" "$rpmbuild_dir/SOURCES/" ;; esac
 done

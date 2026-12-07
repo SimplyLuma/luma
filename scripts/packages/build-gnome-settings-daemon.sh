@@ -85,7 +85,7 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/gnome-settings-daemon.spec" \
     verify_dir=$(mktemp -d "$PWD/verify.XXXXXX")
     (
       cd "$verify_dir"
-      rpm2cpio "$OLDPWD/$rpm" | cpio -idm --quiet ./usr/libexec/gsd-media-keys ./usr/libexec/gsd-housekeeping
+      { rpm2cpio "$OLDPWD/$rpm" || [ $? -eq 141 ]; } | cpio -idm --quiet ./usr/libexec/gsd-media-keys ./usr/libexec/gsd-housekeeping
       # Every check says what failed; a bare command under set -e would end
       # the build with no output, and a bare "! grep" never fails at all.
       need() { grep -aFq "$1" "$2" || { printf "FAIL: missing \"%s\" in %s\n" "$1" "$2" >&2; exit 1; }; }

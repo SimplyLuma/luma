@@ -79,7 +79,7 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/$package.spec" \
     test -f "RPMS/$architecture/python3-gobject-'"${nevr#"$package-"}"'.${architecture}.rpm"
     # The installed modules carry the lazy import.
     verify_dir=$(mktemp -d "$PWD/verify.XXXXXX")
-    ( cd "$verify_dir" && rpm2cpio "$OLDPWD/$base_rpm" | cpio -idm --quiet )
+    ( cd "$verify_dir" && { rpm2cpio "$OLDPWD/$base_rpm" || [ $? -eq 141 ]; } | cpio -idm --quiet )
     helper=$(find "$verify_dir" -path "*/gi/_ossighelper.py" -print -quit)
     grep -qF "if \"gi.events\" not in sys.modules:" "$helper"
     gio=$(find "$verify_dir" -path "*/gi/overrides/Gio.py" -print -quit)
