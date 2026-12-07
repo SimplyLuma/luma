@@ -100,6 +100,8 @@ check 'no Fedora OSTree remote definitions' \
   bash -c '! ls /etc/ostree/remotes.d/ | grep -Ev "^luma\.conf$"'
 check 'GNOME Software is absent' \
   bash -c '! rpm -q gnome-software gnome-software-rpm-ostree'
+check 'the sign-in screen calls the default session Prairie and offers no GNOME Classic' \
+  bash -c 'grep -Fxq Name=Prairie /usr/share/gdm/greeter/wayland-sessions/gnome.desktop && ! grep -q "^Name\\[" /usr/share/gdm/greeter/wayland-sessions/gnome.desktop && ! rpm -q gnome-classic-session && ! ls /usr/share/wayland-sessions/gnome-classic*.desktop'
 check 'rpm-ostreed automatic updates are off' \
   bash -c "grep -Fxq 'AutomaticUpdatePolicy=none' /etc/rpm-ostreed.conf && ! systemctl is-enabled --quiet rpm-ostreed-automatic.timer"
 check 'the Fedora OCI Flatpak remote is not added' \
