@@ -164,7 +164,7 @@ luma-vitals-power-guard-0.1.0-1.luma.20.fc44.noarch
 luma-vitals-wifi-power-0.1.0-1.luma.20.fc44.noarch
 viola-browser-stable-151.0.7922.72-15.viola8210.native56.creator20261128.1.fc44.x86_64
 luma-messages-e2ee-0.1.0-1.luma.2.creator20261007.1.fc44.x86_64
-luma-glide-0.1.0-1.luma.4.fc44.x86_64
+luma-glide-0.1.0-1.luma.5.fc44.x86_64
 luma-beam-0.1.0-1.luma.4.fc44.x86_64
 luma-nearbyd-0.1.0-1.luma.10.fc44.x86_64
 luma-nearby-hand-0.2.0-1.luma.2.fc44.noarch
