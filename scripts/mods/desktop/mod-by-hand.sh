@@ -1,13 +1,20 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# mod-by-hand.sh MOD enable|disable : the Mods engine's steps for a desktop Mod (kde-plasma, cosmic), by hand,
-# for test machines until the engine installs desktop Mods. The image is /var/lib/luma/mods/available/MOD.raw.
-# There is no confext. Disable refuses while one of the Mod's sessions runs (the DesktopNames of its session
+# mod-by-hand.sh MOD enable [MANIFEST] | MOD disable : the Mods engine's steps for a desktop Mod (kde-plasma,
+# cosmic), by hand, for test machines until the engine installs desktop Mods. The image is
+# /var/lib/luma/mods/available/MOD.raw. There is no confext.
+# Enable first runs the Mods layer guard (luma_mods.layer_guard) on the image against the booted commit, with
+# MANIFEST (config/mods/MOD/manifest.json: special modes, file capabilities) when the Mod has one, and refuses
+# on any problem. Disable refuses while one of the Mod's sessions runs (the DesktopNames of its session
 # files), then stops every unit the Mod brought before its layer goes: units activated for its system D-Bus
 # names (KAuth helpers), their slices, and its own system units.
+# Both then apply the change with the engine's `luma-mod-builtin refresh` (unmerge, merge what
+# /etc/extensions enables, rebuild the MIME, schema, icon and font caches from the merged /usr, reload every
+# service manager and bus); an image without it gets `systemd-sysext refresh` and the reloads below.
 set -u
 A=/var/lib/luma/mods/available
+ENGINE=/usr/libexec/luma-mod-builtin
 # Running user managers and session buses read unit and D-Bus service files once; after a merge or unmerge
 # they reload, so sessions started later see the Mod's units and services (or no longer see them).
 reload_users() {
@@ -17,16 +24,41 @@ reload_users() {
       echo "reloaded user manager and session bus of $u"
   done
 }
+apply() {
+  if [ -x "$ENGINE" ]; then
+    "$ENGINE" refresh >/dev/null || { echo "luma-mod-builtin refresh reported problems:"; "$ENGINE" health; }
+  else
+    systemd-sysext refresh
+    busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig
+    reload_users
+  fi
+}
+guard() {
+  python3 -I - "$A/$mod.raw" "${1:-}" <<'PY'
+import json, subprocess, sys
+try:
+    from luma_mods import layer_guard as g
+except ImportError:
+    print("no Mods layer guard on this image: not checked"); sys.exit(0)
+layer, manifest = sys.argv[1], (json.load(open(sys.argv[2])) if sys.argv[2] else None)
+booted = json.loads(subprocess.check_output(["rpm-ostree", "status", "--json", "--booted"]))["deployments"][0]["checksum"]
+problems = g.check_layer(layer, g.OstreeBase("/sysroot/ostree/repo", booted), manifest)
+for problem in problems:
+    print("REFUSED:", problem)
+print(f"layer guard: {len(problems)} problems")
+sys.exit(1 if problems else 0)
+PY
+}
 mod=${1:-}
-case $mod in ''|-*|*/*|.*) echo "usage: $0 MOD enable|disable" >&2; exit 2 ;; esac
+case $mod in ''|-*|*/*|.*) echo "usage: $0 MOD enable [MANIFEST] | MOD disable" >&2; exit 2 ;; esac
 [ -f "$A/$mod.raw" ] || { echo "no $A/$mod.raw" >&2; exit 2; }
 case "${2:-}" in
 enable)
+  [ -z "${3:-}" ] || [ -f "$3" ] || { echo "no manifest $3" >&2; exit 2; }
+  guard "${3:-}" || exit 3
   mkdir -p /etc/extensions
   ln -sf "$A/$mod.raw" "/etc/extensions/$mod.raw"
-  systemd-sysext refresh
-  busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig
-  reload_users
+  apply
   systemd-sysext status --no-pager; ls /usr/share/wayland-sessions ;;
 disable)
   # What the Mod brought, read from its own image.
@@ -59,9 +91,7 @@ disable)
   echo "stopped:${stopped:- none}"
   rm -f "/etc/extensions/$mod.raw"
   [ -n "$(ls -A /etc/extensions)" ] || rmdir /etc/extensions
-  systemd-sysext refresh
-  busctl call org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus ReloadConfig
-  reload_users
+  apply
   systemd-sysext status --no-pager; ls /usr/share/wayland-sessions ;;
-*) echo "usage: $0 MOD enable|disable" >&2; exit 2 ;;
+*) echo "usage: $0 MOD enable [MANIFEST] | MOD disable" >&2; exit 2 ;;
 esac
