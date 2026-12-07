@@ -2,7 +2,7 @@
 
 Name:           luma-vitals
 Version:        0.1.0
-Release:        1.luma.19%{?dist}
+Release:        1.luma.20%{?dist}
 Summary:        What every application and service costs, and when one misbehaves
 License:        Apache-2.0 AND MPL-2.0
 URL:            https://projectluma.org/vitals
@@ -388,7 +388,7 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 %{_prefix}/lib/bootc/kargs.d/60-luma-crash-evidence.toml
 
 %changelog
-* Sun Dec 06 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Sun Dec 06 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.20
 - Add luma-vitals-wifi-power: 802.11 power save off on mains power and while
   a service holds low latency (org.projectluma.WifiPower1, luma-wifi-latency),
   on when idle on battery; a network profile's own setting wins. Ships the
