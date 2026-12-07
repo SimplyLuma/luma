@@ -28,3 +28,7 @@ for f in "$P"/usr/share/applications/*.desktop; do
   sed -i -e '/^NotShowIn=/d' -e '0,/^\[Desktop Entry\]/s//[Desktop Entry]\nOnlyShowIn=X-Cinnamon;/' "$f"
   echo "${f#"$P"}" >> "$O/apps-cinnamon-only.txt"
 done
+# 3. Fedora's session file names no DesktopNames: GDM sets XDG_CURRENT_DESKTOP from it, and the Mods engine reads
+#    it to know the Mod's sessions. Cinnamon's own name (its cinnamon.session DesktopName).
+s=$P/usr/share/xsessions/cinnamon.desktop
+grep -q '^DesktopNames=' "$s" || sed -i '0,/^\[Desktop Entry\]/s//[Desktop Entry]\nDesktopNames=X-Cinnamon/' "$s"
