@@ -25,7 +25,7 @@
 # once the modem and CDSP are stopped) and the camera stack out of the
 # boot until they are fixed.
 Name:           luma-reatoll-platform
-Version:        0.4.0
+Version:        0.5.0
 Release:        1.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
