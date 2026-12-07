@@ -1,7 +1,7 @@
 ---
 type: improvement
 component: Settings
-packages: [gnome-shell, gnome-control-center]
+packages: [gnome-shell, gnome-control-center, luma-background]
 highlight: false
 ---
 Summary: No background switch for Luma's own apps
