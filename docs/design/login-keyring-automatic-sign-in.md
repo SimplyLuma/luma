@@ -218,6 +218,60 @@ the wrap's `password_id`:
 Without userdbd the change day (AccountsService) is compared instead, and
 only a later day counts. Other writes to `/etc/shadow` never raise a prompt.
 
+## Automatic sign-in turned off
+
+Once an account signs in with its password again, the keyring follows that
+password by itself, the way `pam_gnome_keyring` keeps a keyring in step.
+Nothing is shown and nothing is asked: whether saved passwords are on a
+device key or on the password is not a question a person should have to
+answer.
+
+    -auth       optional      pam_luma_keyring.so
+    -session    optional      pam_luma_keyring.so
+
+`luma-keyring-pam-setup` adds these lines to `/etc/pam.d/gdm-password`, each
+right after `pam_gnome_keyring`'s line of the same type (package `%post`,
+and a trigger on `gdm`, which owns the file). In a password sign-in:
+
+- libpam clears `PAM_AUTHTOK` when `pam_authenticate` returns, so the auth
+  line keeps a copy in PAM's own data for the session line, as
+  `pam_gnome_keyring` does. It does so only for an account with a seal
+  (`login.cred`, `login.cred.new`) and only once the password checks
+  against the account's own hash in `/etc/shadow`, as for a password
+  change; the copy is wiped once the session line has used it or the PAM
+  handle ends. gdm-session-worker runs as SELinux `xdm_t`, which may not
+  read `/etc/shadow`; there the password goes to `unix_chkpwd`, the helper
+  `pam_unix` itself uses. The check is made in the auth phase: in the
+  session phase `pam_selinux` has already set the session's context for
+  whatever runs next, and `unix_chkpwd` cannot start in it.
+- The session line starts no conversation and does nothing without that
+  copy. It needs `XDG_RUNTIME_DIR` from `pam_systemd`.
+- It runs `luma-keyring --pam-login` with the password on a socket, bounded
+  to 10 seconds, and always returns `PAM_IGNORE`.
+- The helper works as the account, over its session bus, after
+  `pam_gnome_keyring` has started the keyring daemon and tried the password:
+  - A keyring that already opens with the password (it was made at a
+    password sign-in, or the slots outlived an earlier move) only loses the
+    stale slots. `ChangeWithMasterPassword` from the password to itself is
+    the check; it fails without changing anything on any other key.
+  - Otherwise the keyring is re-keyed from whichever key the slots hold
+    (the device seal, a pending seal, then the recovery copies, which the
+    same password opens) onto the password, unlocked, and the slots are
+    removed.
+  - The keyring is moved before the slots go. A crash in between leaves a
+    keyring on the password and slots the next sign-in removes.
+- If no key opens it, or the daemon or bus is not there, nothing changes:
+  the slots stay, the device seal keeps unlocking the keyring at session
+  start, and the next password sign-in tries again. A sign-in without a
+  password (a fingerprint) changes nothing either.
+
+The session service tells nothing in this state. Earlier builds showed a
+notification offering to move the keyring back onto the login password; it
+is gone.
+
+Turning automatic sign-in on again later finds no slots, which is the
+"devices set up earlier" case of enrolment above.
+
 ## Storage hygiene
 
 - The slots live in `~/.local/state/luma-keyring` (0700; the same path for
@@ -254,7 +308,7 @@ only a later day counts. Other writes to `/etc/shadow` never raise a prompt.
 | Wrap corrupt or missing | Keyring left intact; the person is told plainly; "Start a new keyring" keeps the old file aside |
 | Password changed | Re-wrapped at the change by pam_luma_keyring.so; the previous wrap is kept until the session confirms it; otherwise the session asks for the new password once |
 | Password change fails | The new password does not verify against /etc/shadow; nothing is written; no extra prompt |
-| Automatic sign-in turned off | The seal keeps unlocking (nothing breaks); one notification offers to move the keyring back onto the login password, which deletes both slots |
+| Automatic sign-in turned off | The next password sign-in moves the keyring onto the password and removes both slots, silently; until then the seal keeps unlocking it |
 | Wrong password at any prompt | Nothing changes |
 
 No path deletes a keyring. Starting again moves the old file aside with the

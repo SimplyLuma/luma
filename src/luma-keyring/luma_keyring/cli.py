@@ -22,6 +22,10 @@ NUL; two are each NUL-terminated. They switch core dumps off first.
 * `--pam-rewrap` (the new password, from pam_luma_keyring.so in the passwd
   stack once it verified against /etc/shadow; PAM_USER names the account).
   Exit 0 when re-wrapped or nothing to do, 1 when no seal opened.
+* `--pam-login` (the password, from pam_luma_keyring.so in gdm-password's
+  session stack once it verified against /etc/shadow; PAM_USER names the
+  account): the login keyring follows the password and the slots go.
+  Exit 0 when it does or there was nothing to do, 1 when it was left alone.
 * `--enrol USER` (root): the installer's step.
 """
 
@@ -31,8 +35,8 @@ import sys
 
 from .state import read
 
-__all__ = ("check", "autologin", "enable_auto_unlock", "recover", "rewrap", "pam_rewrap", "enrol",
-           "dispatch")
+__all__ = ("check", "autologin", "enable_auto_unlock", "recover", "rewrap", "pam_rewrap",
+           "pam_login", "enrol", "dispatch")
 
 
 def check() -> int:
@@ -114,6 +118,26 @@ def pam_rewrap() -> int:
     return 1
 
 
+def pam_login() -> int:
+    """The PAM module ignores the result; it only logs that the keyring was left alone."""
+    import os
+
+    from .autounlock import pam_login as login_for
+    from .secrets import KeyringError
+
+    user = os.environ.get("PAM_USER", "")
+    if os.environ.get("PAM_TYPE") != "open_session" or not user:
+        return 0
+    (password,) = _secrets()
+    if not password:
+        return 0
+    try:
+        return 0 if login_for(user, password) else 1
+    except (KeyError, OSError, KeyringError) as error:
+        print(f"luma-keyring: login keyring left on its device key: {error}", file=sys.stderr)
+    return 1
+
+
 def enrol(args: list[str]) -> int:
     from .autounlock import enrol_user
     from .secrets import KeyringError
@@ -162,6 +186,8 @@ def dispatch(argv: list[str]) -> int | None:
         return recover()
     if "--pam-rewrap" in argv:
         return pam_rewrap()
+    if "--pam-login" in argv:
+        return pam_login()
     if "--rewrap" in argv:
         return rewrap()
     if "--enrol" in argv:

@@ -833,6 +833,51 @@ def pam_rewrap(user: str, new_password: str) -> bool:
     return _as_user(account, work)
 
 
+def pam_login(user: str, password: str, wait: float = DAEMON_WAIT_SECONDS) -> bool:
+    """A password sign-in: the login keyring follows the password, silently.
+
+    pam_luma_keyring.so runs this in the session phase of gdm-password,
+    after pam_gnome_keyring, and only once the password verified against
+    /etc/shadow, for an account that still has slots: one that used to sign
+    in automatically. Everything runs as the account, over its session bus,
+    as pam_gnome_keyring itself keeps a keyring in step with the password:
+    the keyring is re-keyed onto the password and the slots are removed
+    (repair.onto_login_password). Where no key opens it, nothing changes and
+    the device seal keeps unlocking it at session start, so saved passwords
+    keep working either way. Nothing is ever shown.
+
+    True when the keyring now follows the password (or there was nothing to do).
+    """
+    account = pwd.getpwnam(user)
+    if os.geteuid() not in (0, account.pw_uid):
+        raise KeyringError("refusing to re-key another account's keyring")
+
+    def work() -> bool:
+        from .repair import onto_login_password
+
+        credential = credential_path()  # HOME is the account's (_as_user)
+        if not (os.path.lexists(credential) or os.path.lexists(pending(credential))):
+            return True
+        from gi.repository import GLib
+
+        try:
+            keyring = Keyring()
+        except GLib.Error as error:
+            log.info("no session bus (%s); left on the device key", error.message)
+            return False
+        if not _wait_for_daemon(keyring, 0.5):
+            keyring.activate()
+            if not _wait_for_daemon(keyring, wait):
+                log.info("no keyring daemon on the session bus; left on the device key")
+                return False
+        outcome = onto_login_password(password, keyring)
+        log.info("password sign-in: %s", "keyring follows the password" if outcome.ok
+                 else "keyring left on the device key")
+        return outcome.ok
+
+    return _as_user(account, work)
+
+
 def stored_unencrypted() -> bool:
     """gnome-keyring writes a keyring with an empty password as plain text."""
     try:

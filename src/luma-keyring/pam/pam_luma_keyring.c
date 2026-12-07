@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 /*
- * pam_luma_keyring: keeps the recovery copy of an automatic sign-in's
- * keyring key in step with the account password.
+ * pam_luma_keyring: keeps the keyring key of an automatic sign-in in step
+ * with the account password.
  *
  *     -password optional pam_luma_keyring.so
  *
@@ -20,6 +20,23 @@
  *
  * It always returns PAM_IGNORE: it can never fail, or succeed, a password
  * change. The helper is bounded in time and is killed past the bound.
+ *
+ *     -auth    optional pam_luma_keyring.so
+ *     -session optional pam_luma_keyring.so
+ *
+ * placed in gdm-password after pam_gnome_keyring's lines. A password
+ * sign-in on an account that still has a sealed keyring key (one that used
+ * to sign in automatically) moves the login keyring onto that password, as
+ * pam_gnome_keyring keeps the two in step, with `luma-keyring --pam-login`;
+ * the key's slots are then removed. libpam clears PAM_AUTHTOK when
+ * pam_authenticate returns, so the auth line keeps a copy for the session
+ * line, as pam_gnome_keyring does: only for accounts with slots, only once
+ * it verified, in PAM's own data, wiped when the session line has used it
+ * or the handle ends. The same rules hold: no conversation, the password
+ * must verify against /etc/shadow (through unix_chkpwd, as pam_unix does,
+ * where SELinux keeps gdm-session-worker from reading the file), nothing
+ * runs for accounts without slots, and the result is always PAM_IGNORE, so
+ * it can never fail a sign-in or delay it past its bound.
  */
 
 #define _GNU_SOURCE
@@ -49,8 +66,15 @@
 #endif
 
 #define STATE_DIR ".local/state/luma-keyring"
+#define STASH_NAME "pam_luma_keyring_password"
 #define HELPER_TIMEOUT_MS 20000
+#define SESSION_TIMEOUT_MS 10000
 #define BUFFER_SIZE 16384
+#define CHKPWD_TIMEOUT_MS 5000
+
+#ifndef UNIX_CHKPWD
+#define UNIX_CHKPWD "/usr/sbin/unix_chkpwd"
+#endif
 
 struct options {
 	const char *helper;
@@ -117,15 +141,111 @@ static bool equal_in_constant_time(const char *a, const char *b)
 	return difference == 0;
 }
 
-/* Whether the new password is the account's password now. */
+static long elapsed_ms(const struct timespec *start)
+{
+	struct timespec now;
+
+	clock_gettime(CLOCK_MONOTONIC, &now);
+	return (now.tv_sec - start->tv_sec) * 1000L + (now.tv_nsec - start->tv_nsec) / 1000000L;
+}
+
+static int wait_bounded(pid_t child, int *status, long timeout_ms)
+{
+	struct timespec start, pause = { 0, 20 * 1000000L };
+
+	clock_gettime(CLOCK_MONOTONIC, &start);
+	for (;;) {
+		pid_t done = waitpid(child, status, WNOHANG);
+		if (done == child)
+			return 0;
+		if (done < 0 && errno != EINTR)
+			return -1;
+		if (elapsed_ms(&start) >= timeout_ms) {
+			kill(child, SIGKILL);
+			while (waitpid(child, status, 0) < 0 && errno == EINTR)
+				;
+			errno = ETIMEDOUT;
+			return -1;
+		}
+		nanosleep(&pause, NULL);
+	}
+}
+
+/*
+ * Whether TOKEN is USER's password, asked of unix_chkpwd: the helper
+ * pam_unix itself runs where /etc/shadow cannot be read, as in
+ * gdm-session-worker (SELinux xdm_t) at sign-in. 1 yes, 0 no, -1 not asked.
+ */
+static int checked_by_unix_chkpwd(pam_handle_t *pamh, const char *user, const char *token)
+{
+	int fds[2], status = 0;
+	pid_t child;
+
+	if (access(UNIX_CHKPWD, X_OK) < 0)
+		return -1;
+	if (pipe2(fds, O_CLOEXEC) < 0)
+		return -1;
+	child = fork();
+	if (child < 0) {
+		close(fds[0]);
+		close(fds[1]);
+		return -1;
+	}
+	if (child == 0) {
+		char *const args[] = { (char *)"unix_chkpwd", (char *)user, (char *)"nonull", NULL };
+		char *const environment[] = { NULL };
+		sigset_t none;
+		int null = open("/dev/null", O_RDWR | O_CLOEXEC);
+
+		sigemptyset(&none);
+		sigprocmask(SIG_SETMASK, &none, NULL);
+		for (int signal_number = 1; signal_number < NSIG; signal_number++)
+			signal(signal_number, SIG_DFL);
+		if (null < 0 || dup2(fds[0], STDIN_FILENO) < 0 || dup2(null, STDOUT_FILENO) < 0 ||
+		    dup2(null, STDERR_FILENO) < 0)
+			_exit(127);
+		if (close_range(3, ~0U, 0) < 0) {
+			for (int fd = 3; fd < 65536; fd++)
+				close(fd);
+		}
+		execve(UNIX_CHKPWD, args, environment);
+		_exit(127);
+	}
+	close(fds[0]);
+	{
+		/* As pam_unix sends it: the password and its NUL. */
+		size_t length = strlen(token) + 1, sent = 0;
+		while (sent < length) {
+			ssize_t n = write(fds[1], token + sent, length - sent);
+			if (n < 0 && errno == EINTR)
+				continue;
+			if (n <= 0)
+				break;
+			sent += (size_t)n;
+		}
+	}
+	close(fds[1]);
+	if (wait_bounded(child, &status, CHKPWD_TIMEOUT_MS) < 0) {
+		pam_syslog(pamh, LOG_ERR, "unix_chkpwd did not finish: %m");
+		return -1;
+	}
+	if (!WIFEXITED(status) || WEXITSTATUS(status) == 127)
+		return -1;
+	return WEXITSTATUS(status) == 0;
+}
+
+/* Whether the password is the account's password now: its own hash in
+ * /etc/shadow, or unix_chkpwd where the caller may not read the file. */
 static bool password_is_set(pam_handle_t *pamh, const char *user, const char *token)
 {
 	char *hash = account_hash(user);
 	bool set = false;
 
 	if (hash == NULL) {
-		pam_syslog(pamh, LOG_NOTICE, "no password hash to check for %s", user);
-		return false;
+		int checked = checked_by_unix_chkpwd(pamh, user, token);
+		if (checked < 0)
+			pam_syslog(pamh, LOG_NOTICE, "no password hash to check for %s", user);
+		return checked == 1;
 	}
 	/* A locked or empty entry cannot hold the new password. */
 	if (hash[0] != '\0' && hash[0] != '!' && hash[0] != '*') {
@@ -142,61 +262,54 @@ static bool password_is_set(pam_handle_t *pamh, const char *user, const char *to
 	return set;
 }
 
-static long elapsed_ms(const struct timespec *start)
+/* What the helper is run for: its argument, PAM_TYPE and time bound. */
+struct step {
+	const char *argument;
+	const char *pam_type;
+	long timeout_ms;
+	const char *runtime_dir; /* the session's XDG_RUNTIME_DIR, or NULL */
+};
+
+static const struct step REWRAP = { "--pam-rewrap", "password", HELPER_TIMEOUT_MS, NULL };
+
+/* Runs the helper with the password on its standard input. True when it
+ * exited 0. */
+static bool run_helper(pam_handle_t *pamh, const char *user, const char *token,
+                       const struct options *options, const struct step *step)
 {
-	struct timespec now;
-
-	clock_gettime(CLOCK_MONOTONIC, &now);
-	return (now.tv_sec - start->tv_sec) * 1000L + (now.tv_nsec - start->tv_nsec) / 1000000L;
-}
-
-static int wait_bounded(pid_t child, int *status)
-{
-	struct timespec start, pause = { 0, 20 * 1000000L };
-
-	clock_gettime(CLOCK_MONOTONIC, &start);
-	for (;;) {
-		pid_t done = waitpid(child, status, WNOHANG);
-		if (done == child)
-			return 0;
-		if (done < 0 && errno != EINTR)
-			return -1;
-		if (elapsed_ms(&start) >= HELPER_TIMEOUT_MS) {
-			kill(child, SIGKILL);
-			while (waitpid(child, status, 0) < 0 && errno == EINTR)
-				;
-			errno = ETIMEDOUT;
-			return -1;
-		}
-		nanosleep(&pause, NULL);
-	}
-}
-
-/* Runs the helper with the new password on its standard input. */
-static void run_helper(pam_handle_t *pamh, const char *user, const char *token,
-                       const struct options *options)
-{
-	char user_variable[BUFFER_SIZE];
+	char user_variable[BUFFER_SIZE], type_variable[64], runtime_variable[BUFFER_SIZE],
+	     bus_variable[BUFFER_SIZE];
 	int pair[2], status = 0;
 	pid_t child;
 
-	if (snprintf(user_variable, sizeof(user_variable), "PAM_USER=%s", user) >= (int)sizeof(user_variable))
-		return;
+	if (snprintf(user_variable, sizeof(user_variable), "PAM_USER=%s", user) >= (int)sizeof(user_variable) ||
+	    snprintf(type_variable, sizeof(type_variable), "PAM_TYPE=%s", step->pam_type) >=
+	            (int)sizeof(type_variable))
+		return false;
+	runtime_variable[0] = bus_variable[0] = '\0';
+	if (step->runtime_dir != NULL &&
+	    (snprintf(runtime_variable, sizeof(runtime_variable), "XDG_RUNTIME_DIR=%s",
+	              step->runtime_dir) >= (int)sizeof(runtime_variable) ||
+	     snprintf(bus_variable, sizeof(bus_variable), "DBUS_SESSION_BUS_ADDRESS=unix:path=%s/bus",
+	              step->runtime_dir) >= (int)sizeof(bus_variable)))
+		return false;
 	if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) < 0) {
 		pam_syslog(pamh, LOG_ERR, "socketpair: %m");
-		return;
+		return false;
 	}
 	child = fork();
 	if (child < 0) {
 		pam_syslog(pamh, LOG_ERR, "fork: %m");
 		close(pair[0]);
 		close(pair[1]);
-		return;
+		return false;
 	}
 	if (child == 0) {
-		char *const args[] = { (char *)"luma-keyring", (char *)"--pam-rewrap", NULL };
+		char *const args[] = { (char *)"luma-keyring", (char *)step->argument, NULL };
 		char *const environment[] = { (char *)"PATH=/usr/bin:/usr/sbin", (char *)"LC_ALL=C.UTF-8",
-		                              (char *)"PAM_TYPE=password", user_variable, NULL };
+		                              type_variable, user_variable,
+		                              runtime_variable[0] ? runtime_variable : NULL,
+		                              bus_variable, NULL };
 		sigset_t none;
 		int null = open("/dev/null", O_RDWR | O_CLOEXEC);
 
@@ -212,7 +325,8 @@ static void run_helper(pam_handle_t *pamh, const char *user, const char *token,
 			for (int fd = 3; fd < 65536; fd++)
 				close(fd);
 		}
-		/* passwd is set-user-ID root: act as root throughout. */
+		/* passwd is set-user-ID root: act as root throughout (the helper
+		 * does the account's part as the account). */
 		if (geteuid() == 0 && (setresgid(0, 0, 0) < 0 || setresuid(0, 0, 0) < 0))
 			_exit(127);
 		if (chdir("/") < 0)
@@ -234,48 +348,182 @@ static void run_helper(pam_handle_t *pamh, const char *user, const char *token,
 		shutdown(pair[0], SHUT_WR);
 		close(pair[0]);
 	}
-	if (wait_bounded(child, &status) < 0) {
-		pam_syslog(pamh, LOG_ERR, "luma-keyring did not finish: %m");
-		return;
+	if (wait_bounded(child, &status, step->timeout_ms) < 0) {
+		pam_syslog(pamh, LOG_ERR, "luma-keyring %s did not finish: %m", step->argument);
+		return false;
 	}
-	if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+	return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+/* The account named by PAM_USER, with sealed keyring slots, if TOKEN is
+ * that account's password now (checked when VERIFY; the session line's copy
+ * was checked in the auth phase). False (nothing to do) otherwise. Never
+ * starts a conversation. */
+static bool account_and_password(pam_handle_t *pamh, const struct options *options,
+                                 const char *token, bool verify, struct passwd *account,
+                                 char *buffer, size_t size, const char **user_out)
+{
+	const void *user = NULL;
+	struct passwd *found = NULL;
+
+	if (token == NULL || token[0] == '\0') {
 		if (options->debug)
-			pam_syslog(pamh, LOG_DEBUG, "recovery copy of %s re-wrapped", user);
-	} else {
-		pam_syslog(pamh, LOG_WARNING, "recovery copy of %s not re-wrapped (status %d); "
-		           "the session asks for the new password", user, status);
+			pam_syslog(pamh, LOG_DEBUG, "no password; nothing to do");
+		return false;
+	}
+	if (pam_get_item(pamh, PAM_USER, &user) != PAM_SUCCESS || user == NULL ||
+	    ((const char *)user)[0] == '\0')
+		return false;
+	if (getpwnam_r(user, account, buffer, size, &found) != 0 || found == NULL)
+		return false;
+	if (!has_slots(account))
+		return false;
+	if (verify && !password_is_set(pamh, user, token)) {
+		pam_syslog(pamh, LOG_NOTICE, "password of %s does not verify; keyring key left as it is",
+		           (const char *)user);
+		return false;
+	}
+	*user_out = user;
+	return true;
+}
+
+static const char *authtok(pam_handle_t *pamh)
+{
+	const void *token = NULL;
+
+	if (pam_get_item(pamh, PAM_AUTHTOK, &token) != PAM_SUCCESS)
+		return NULL;
+	return token;
+}
+
+static void wipe_stash(pam_handle_t *pamh, void *data, int status)
+{
+	(void)pamh;
+	(void)status;
+	if (data != NULL) {
+		explicit_bzero(data, strlen(data));
+		free(data);
 	}
 }
 
 PAM_EXTERN __attribute__((visibility("default"))) int
 pam_sm_chauthtok(pam_handle_t *pamh, int flags, int argc, const char **argv)
 {
-	const void *token = NULL, *user = NULL;
-	struct passwd account, *found = NULL;
+	const char *token, *user = NULL;
+	struct passwd account;
 	char buffer[BUFFER_SIZE];
 	struct options options;
 
 	parse_options(pamh, argc, argv, &options);
 	if (!(flags & PAM_UPDATE_AUTHTOK))
 		return PAM_IGNORE;
-	if (pam_get_item(pamh, PAM_AUTHTOK, &token) != PAM_SUCCESS || token == NULL ||
-	    ((const char *)token)[0] == '\0') {
+	token = authtok(pamh);
+	if (!account_and_password(pamh, &options, token, true, &account, buffer, sizeof(buffer), &user))
+		return PAM_IGNORE;
+	if (run_helper(pamh, user, token, &options, &REWRAP)) {
 		if (options.debug)
-			pam_syslog(pamh, LOG_DEBUG, "no new password; nothing to do");
-		return PAM_IGNORE;
+			pam_syslog(pamh, LOG_DEBUG, "recovery copy of %s re-wrapped", user);
+	} else {
+		pam_syslog(pamh, LOG_WARNING, "recovery copy of %s not re-wrapped; "
+		           "the session asks for the new password", user);
 	}
-	if (pam_get_item(pamh, PAM_USER, &user) != PAM_SUCCESS || user == NULL ||
-	    ((const char *)user)[0] == '\0')
+	return PAM_IGNORE;
+}
+
+/*
+ * The auth phase of a sign-in: for an account with slots, keep the password
+ * for the session phase once it verifies. It is checked here, not in the
+ * session phase: there pam_selinux has already set the session's SELinux
+ * context for whatever runs next, and unix_chkpwd cannot start in it.
+ */
+PAM_EXTERN __attribute__((visibility("default"))) int
+pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const char **argv)
+{
+	const char *token, *user = NULL;
+	struct passwd account;
+	char buffer[BUFFER_SIZE], *copy;
+	struct options options;
+
+	(void)flags;
+	parse_options(pamh, argc, argv, &options);
+	token = authtok(pamh);
+	if (!account_and_password(pamh, &options, token, true, &account, buffer, sizeof(buffer), &user))
 		return PAM_IGNORE;
-	if (getpwnam_r(user, &account, buffer, sizeof(buffer), &found) != 0 || found == NULL)
+	copy = strdup(token);
+	if (copy == NULL)
 		return PAM_IGNORE;
-	if (!has_slots(&account))
+	if (pam_set_data(pamh, STASH_NAME, copy, wipe_stash) != PAM_SUCCESS)
+		wipe_stash(pamh, copy, 0);
+	return PAM_IGNORE;
+}
+
+PAM_EXTERN __attribute__((visibility("default"))) int
+pam_sm_setcred(pam_handle_t *pamh, int flags, int argc, const char **argv)
+{
+	(void)pamh;
+	(void)flags;
+	(void)argc;
+	(void)argv;
+	return PAM_IGNORE;
+}
+
+/*
+ * A password sign-in: the login keyring follows the password it was given.
+ *
+ * Runs after pam_gnome_keyring has started the account's keyring daemon and
+ * tried the password. The helper re-keys the keyring onto the password over
+ * the account's session bus, as the account, and removes the sealed key's
+ * slots; a keyring already on the password only loses its stale slots. If
+ * nothing opens it, nothing changes and the device seal keeps unlocking it.
+ */
+PAM_EXTERN __attribute__((visibility("default"))) int
+pam_sm_open_session(pam_handle_t *pamh, int flags, int argc, const char **argv)
+{
+	const void *stashed = NULL;
+	const char *token, *user = NULL, *runtime_dir;
+	struct passwd account;
+	char buffer[BUFFER_SIZE];
+	struct options options;
+	struct step login = { "--pam-login", "open_session", SESSION_TIMEOUT_MS, NULL };
+	int result = PAM_IGNORE;
+
+	(void)flags;
+	parse_options(pamh, argc, argv, &options);
+	/* Only a password that verified in the auth phase was kept. */
+	if (pam_get_data(pamh, STASH_NAME, &stashed) != PAM_SUCCESS || stashed == NULL)
 		return PAM_IGNORE;
-	if (!password_is_set(pamh, user, token)) {
-		pam_syslog(pamh, LOG_NOTICE, "password of %s not changed; recovery copy kept",
-		           (const char *)user);
-		return PAM_IGNORE;
+	token = stashed;
+	if (!account_and_password(pamh, &options, token, false, &account, buffer, sizeof(buffer),
+	                          &user))
+		goto done;
+	/* pam_systemd sets it once the account's user manager (and its bus) is up. */
+	runtime_dir = pam_getenv(pamh, "XDG_RUNTIME_DIR");
+	if (runtime_dir == NULL || runtime_dir[0] != '/' || strchr(runtime_dir, ';') != NULL ||
+	    strchr(runtime_dir, ',') != NULL) {
+		pam_syslog(pamh, LOG_NOTICE, "no session runtime directory for %s; keyring left as it is",
+		           user);
+		goto done;
 	}
-	run_helper(pamh, user, token, &options);
+	login.runtime_dir = runtime_dir;
+	if (run_helper(pamh, user, token, &options, &login)) {
+		if (options.debug)
+			pam_syslog(pamh, LOG_DEBUG, "login keyring of %s follows the password", user);
+	} else {
+		pam_syslog(pamh, LOG_NOTICE, "login keyring of %s left on its device key", user);
+	}
+done:
+	/* The copy is wiped as soon as it is no longer needed. */
+	if (stashed != NULL)
+		pam_set_data(pamh, STASH_NAME, NULL, NULL);
+	return result;
+}
+
+PAM_EXTERN __attribute__((visibility("default"))) int
+pam_sm_close_session(pam_handle_t *pamh, int flags, int argc, const char **argv)
+{
+	(void)pamh;
+	(void)flags;
+	(void)argc;
+	(void)argv;
 	return PAM_IGNORE;
 }

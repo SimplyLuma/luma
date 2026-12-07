@@ -9,8 +9,10 @@ this session. If they say never, they are not asked again at all.
 
 What they are told depends on the account (see autounlock): one that signs
 in automatically and is not enrolled yet, or whose sealed key stopped
-opening, is asked for its password once; one that stopped signing in
-automatically is offered its login password back.
+opening, is asked for its password once. One that stopped signing in
+automatically is told nothing: its device seal keeps unlocking the keyring,
+and its next password sign-in moves the keyring onto that password by
+itself (pam_luma_keyring.so, autounlock.pam_login).
 
 The one case nothing else opens -- automatic sign-in, no device seal, the
 keyring locked -- does not wait: the unit is ordered before the graphical
@@ -323,7 +325,14 @@ class KeyringService(Adw.Application):
         elif reading.state is State.LOCKED:
             self._mode = Mode.RECOVER if sealed else Mode.MISMATCH
         elif reading.state is State.UNLOCKED and sealed and not autologin:
-            self._mode = Mode.LOGIN
+            # No longer signs in automatically, and the password sign-in did not
+            # move the keyring (no password, as with a fingerprint, or no key
+            # opened it). Nothing to ask: the seal keeps it unlocked, and the
+            # next password sign-in tries again.
+            log.info("login keyring: still on its device key; the next password "
+                     "sign-in moves it onto the password")
+            self._done()
+            return GLib.SOURCE_REMOVE
         elif reading.state is State.UNLOCKED and sealed and autounlock.wrap_is_stale():
             self._mode = Mode.REWRAP
         else:
@@ -348,12 +357,6 @@ class KeyringService(Adw.Application):
                 "You changed your password. Type it once so it can still recover "
                 "your saved passwords on other hardware.")
             notification.add_button("Type it", "app.open")
-        elif self._mode == Mode.LOGIN:
-            notification = Gio.Notification.new("Your saved passwords unlock without your password")
-            notification.set_body(
-                "This device no longer signs in automatically. Lock your saved "
-                "passwords with your login password instead?")
-            notification.add_button("Use my password", "app.open")
         elif self._mode in (Mode.DEVICE, Mode.RECOVER):
             notification = Gio.Notification.new("Let your saved passwords unlock by themselves")
             notification.set_body(
@@ -427,10 +430,7 @@ class KeyringService(Adw.Application):
         return False
 
     def _never_again(self) -> None:
-        from .window import Mode
-        # A keyring that still opens without a password on an account that
-        # now signs in with one is worth asking about again next session.
-        if self._settings is not None and self._mode != Mode.LOGIN:
+        if self._settings is not None:
             self._settings.set_boolean("ask-about-login-keyring", False)
         self.withdraw_notification(NOTIFICATION_ID)
         self._done()
