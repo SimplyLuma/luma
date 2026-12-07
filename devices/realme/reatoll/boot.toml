@@ -23,6 +23,15 @@ args = [
   # initramfs boot flow requires exactly one slot suffix; with a single
   # boot partition, slot a is the only slot link.
   "androidboot.slot_suffix=_a",
+  # The stock ramoops region (reserved-memory ramoops@b7e00000, 4 MiB)
+  # survives warm resets only partially: scattered single-bit errors
+  # land in the preserved bytes (measured on hardware: a deflate-
+  # compressed oops record and the persistent console both came back
+  # with single-byte flips). Deflate streams do not survive that, so
+  # keep oops and panic records uncompressed: the plaintext stays
+  # readable despite the flips, and the 256 KiB record zones dwarf
+  # the 10 KiB kmsg dump anyway.
+  "pstore.compress=none",
 ]
 # Filled in per image and per deployment by the image builder and libostree.
 generated = ["pmos_root_uuid", "pmos_boot_uuid", "ostree"]

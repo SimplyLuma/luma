@@ -71,6 +71,12 @@ class RealmeReatoll(unittest.TestCase):
         # fails without exactly one slot suffix.
         self.assertIn("androidboot.slot_suffix=_a", self.boot["cmdline"]["args"])
 
+    def test_pstore_records_stay_uncompressed(self):
+        # The stock ramoops region takes scattered single-bit errors
+        # across warm resets (measured on hardware); deflate-compressed
+        # oops records come back unreadable, so pstore must not compress.
+        self.assertIn("pstore.compress=none", self.boot["cmdline"]["args"])
+
     def test_boot_image_ships_ostree_prepare_root(self):
         # The donor ramdisk has no ostree tooling; without the shared
         # prepare-root wrapper in the overlay the boot fails in the initramfs.
