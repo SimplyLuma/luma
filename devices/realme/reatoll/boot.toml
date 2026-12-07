@@ -19,6 +19,10 @@ args = [
   "ro",
   "init=/init",
   "enforcing=1",
+  # LumaBoot passes the image's command line through unchanged and the
+  # initramfs boot flow requires exactly one slot suffix; with a single
+  # boot partition, slot a is the only slot link.
+  "androidboot.slot_suffix=_a",
 ]
 # Filled in per image and per deployment by the image builder and libostree.
 generated = ["pmos_root_uuid", "pmos_boot_uuid", "ostree"]

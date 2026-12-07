@@ -15,8 +15,13 @@
 # mounting LumaBoot there) and the shared OSTree boot resolver
 # (scripts/mobile/common/initramfs): /usr/lib/luma/ostree-boot.sh and
 # /hooks-extra/50-luma-ostree-default.sh, which point /ostree/root.<slot> at
-# ostree's default deployment on every boot. ostree=/ostree/root.a names the
-# slot link; the bootloader appends androidboot.slot_suffix. One boot image
+# ostree's default deployment on every boot, and /usr/lib/ostree/
+# ostree-prepare-root, the shared wrapper that runs the deployment's own
+# prepare-root binary through the deployment's loader (the donor ramdisk has
+# no ostree tooling and the initramfs none of the binary's shared libraries).
+# ostree=/ostree/root.a names the slot link and androidboot.slot_suffix=_a
+# the slot: LumaBoot passes the image's command line through unchanged
+# (verified on hardware), so the image carries both. One boot image
 # serves every nightly, rpm-ostree upgrade and rollback; it changes only with
 # the kernel or the initramfs.
 #
@@ -68,7 +73,7 @@ done
 if [ -n "$debug" ] || [ -n "$g_serial" ]; then
   { [ -n "$debug" ] && [ -n "$g_serial" ]; } || fail "--debug and --g-serial go together"
 fi
-for f in "$shared/luma-ostree-boot.sh" "$shared/hooks-extra/50-luma-ostree-default.sh"; do
+for f in "$shared/luma-ostree-boot.sh" "$shared/hooks-extra/50-luma-ostree-default.sh" "$shared/ostree-prepare-root"; do
   [ -f "$f" ] || fail "missing $f (the shared OSTree boot resolver)"
 done
 mkbootimg=${MKBOOTIMG:-mkbootimg.py} unpack=${UNPACK_BOOTIMG:-unpack_bootimg.py} avbtool=${AVBTOOL:-avbtool.py}
@@ -105,6 +110,10 @@ o="$work/overlay"
 install -D -m 0644 "$script" "$o/init_functions.sh"
 install -D -m 0644 "$shared/luma-ostree-boot.sh" "$o/usr/lib/luma/ostree-boot.sh"
 install -D -m 0755 "$shared/hooks-extra/50-luma-ostree-default.sh" "$o/hooks-extra/50-luma-ostree-default.sh"
+# The prepare-root the boot flow requires in the initramfs: the shared
+# wrapper that execs the deployment's own binary through the deployment's
+# loader, because the initramfs carries none of the binary's libraries.
+install -D -m 0755 "$shared/ostree-prepare-root" "$o/usr/lib/ostree/ostree-prepare-root"
 # The OSTree marker the shared resolver and init_functions.sh are gated on.
 # The pmOS donor ramdisk does not carry it; later archive entries win, so
 # the overlay adds it. Without the marker the resolver no-ops and the image
@@ -139,7 +148,7 @@ cat "$work/in/ramdisk" "$work/overlay.cpio.gz" >"$work/ramdisk"
 
 cmdline="$cmdline_fixed pmos_root_uuid=$root_uuid pmos_boot_uuid=$boot_uuid ostree=/ostree/root.a"
 [ -z "$debug" ] || cmdline="$cmdline console=ttyGS0,115200"
-for word in $forbidden androidboot.slot_suffix; do
+for word in $forbidden; do
   case " $cmdline " in *" $word"*) fail "forbidden argument $word in: $cmdline" ;; esac
 done
 
@@ -181,7 +190,7 @@ cmp -s "$work/check/kernel" "$kernel" && cmp -s "$work/check/dtb" "$dtb" || fail
 # The donor ramdisk is a zstd cpio, the appended overlay a gzip cpio; the
 # kernel unpacks both. Check the donor is a byte-exact prefix and parse the
 # overlay archive (later files replace earlier ones).
-python3 - "$work/check/ramdisk" "$work/in/ramdisk" "$script" "${debug:-0}" <<'PY' || fail "the ramdisk lacks the OSTree boot pieces"
+python3 - "$work/check/ramdisk" "$work/in/ramdisk" "$script" "$shared/ostree-prepare-root" "${debug:-0}" <<'PY' || fail "the ramdisk lacks the OSTree boot pieces"
 import gzip, sys
 final = open(sys.argv[1], "rb").read()
 donor = open(sys.argv[2], "rb").read()
@@ -202,10 +211,13 @@ assert files["init_functions.sh"][1] == script, "init_functions.sh"
 for name in ("hooks-extra/50-luma-ostree-default.sh",):
     assert files[name][0] & 0o111, name
 assert "etc/luma-fp6-ostree" in files, "etc/luma-fp6-ostree"
-if sys.argv[4] == "1":
+if sys.argv[5] == "1":
     assert files["usr/lib/modules/g_serial.ko"][1][:4] == b"\x7fELF", "g_serial.ko"
     assert files["hooks-extra/51-reatoll-debug-console.sh"][0] & 0o111, "51-reatoll-debug-console.sh"
 assert files["usr/lib/luma/ostree-boot.sh"][1], "ostree-boot.sh"
+wrapper = open(sys.argv[4], "rb").read()
+assert files["usr/lib/ostree/ostree-prepare-root"][0] & 0o111, "ostree-prepare-root"
+assert files["usr/lib/ostree/ostree-prepare-root"][1] == wrapper, "ostree-prepare-root"
 PY
 python3 "$avbtool" verify_image --image "$work/boot.img" >/dev/null
 [ "$(stat -c %s "$work/boot.img")" = "$partition_size" ] || fail "the image is not the boot partition's size"

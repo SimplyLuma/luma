@@ -65,6 +65,24 @@ class RealmeReatoll(unittest.TestCase):
         self.assertIn("selinux=0", self.boot["cmdline"]["forbidden"])
         self.assertIn("never changes `vbmeta`", self.guide)
 
+    def test_cmdline_carries_the_slot_suffix(self):
+        # LumaBoot appends nothing to the image's command line (the A/B slot
+        # logic left with the slot partitions), and the initramfs boot flow
+        # fails without exactly one slot suffix.
+        self.assertIn("androidboot.slot_suffix=_a", self.boot["cmdline"]["args"])
+
+    def test_boot_image_ships_ostree_prepare_root(self):
+        # The donor ramdisk has no ostree tooling; without the shared
+        # prepare-root wrapper in the overlay the boot fails in the initramfs.
+        script = (ROOT / "scripts" / "mobile" / "build-reatoll-boot-image.sh").read_text()
+        shared = ROOT / "scripts" / "mobile" / "common" / "initramfs"
+        self.assertIn("ostree-prepare-root", script)
+        wrapper = (shared / "ostree-prepare-root").read_text()
+        self.assertTrue(wrapper.startswith("#!/bin/sh"))
+        self.assertIn("readlink -f", wrapper)
+        self.assertIn("ld-linux-aarch64.so.1", wrapper)
+        self.assertIn("ostree-prepare-root", wrapper)
+
     def test_uses_the_shared_sm7125_kernel(self):
         self.assertEqual(self.device["soc"], "qcom/sm7125")
         self.assertEqual(self.soc["kernel"]["branch"], "sm7125")
