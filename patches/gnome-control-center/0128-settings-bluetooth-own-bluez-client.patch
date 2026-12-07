@@ -246,7 +246,7 @@ diff --git a/shell/test-luma-live-bluetooth.c b/shell/test-luma-live-bluetooth.c
 index 46440b2..8dbb577 100644
 --- a/shell/test-luma-live-bluetooth.c
 +++ b/shell/test-luma-live-bluetooth.c
-@@ -23,7 +23,7 @@ static const char xml[] =
+@@ -23,7 +23,7 @@
  "<interface name='org.bluez.AgentManager1'><method name='RegisterAgent'><arg type='o' direction='in'/><arg type='s' direction='in'/></method><method name='UnregisterAgent'><arg type='o' direction='in'/></method></interface>"
  "<interface name='org.gnome.SettingsDaemon.Rfkill'><property name='AirplaneMode' type='b' access='read'/><property name='BluetoothAirplaneMode' type='b' access='readwrite'/><property name='BluetoothHardwareAirplaneMode' type='b' access='read'/></interface>"
  "<interface name='org.freedesktop.hostname1'><property name='PrettyHostname' type='s' access='read'/></interface></node>";
@@ -255,7 +255,7 @@ index 46440b2..8dbb577 100644
  static void spin (guint ms) { gint64 end=g_get_monotonic_time()+ms*1000;do { while(g_main_context_iteration(NULL,FALSE));g_usleep(1000); } while(g_get_monotonic_time()<end); }
  /* Waits on owner readback (up to 5 s) instead of a fixed delay. */
  #define WAIT(cond) for(guint wait_=0;wait_<250&&!(cond);wait_++)spin(20)
-@@ -50,7 +50,7 @@ static void change (Owner *o,const char *path,const char *iface,const char *name
+@@ -50,7 +50,7 @@
   g_assert_true(g_dbus_connection_emit_signal(o->bus,NULL,path,"org.freedesktop.DBus.Properties","PropertiesChanged",g_variant_new("(sa{sv}as)",iface,&changed,&invalid),NULL));
  }
  static gboolean set (GDBusConnection *bus,const char *sender,const char *path,const char *iface,const char *name,GVariant *value,GError **error,gpointer data) {
@@ -264,7 +264,7 @@ index 46440b2..8dbb577 100644
  }
  static GVariant *props (Owner *o,const char *path,GDBusInterfaceInfo *iface) { GVariantBuilder b;g_variant_builder_init(&b,G_VARIANT_TYPE("a{sv}"));for(guint i=0;iface->properties&&iface->properties[i];i++)g_variant_builder_add(&b,"{sv}",iface->properties[i]->name,property(NULL,NULL,path,iface->name,iface->properties[i]->name,NULL,o));return g_variant_builder_end(&b); }
  static GDBusNodeInfo *info;
-@@ -68,9 +68,17 @@ static void method(GDBusConnection *bus,const char *sender,const char *path,cons
+@@ -68,9 +68,17 @@
    for(guint i=0;i<o->extra;i++){g_autofree char *p=g_strdup_printf(AP "/dev_EXTRA_%03u",i);GVariantBuilder interfaces;g_variant_builder_init(&interfaces,G_VARIANT_TYPE("a{sa{sv}}"));GDBusInterfaceInfo *in=g_dbus_node_info_lookup_interface(info,"org.bluez.Device1");g_variant_builder_add(&interfaces,"{s@a{sv}}",in->name,props(o,p,in));g_variant_builder_add(&objects,"{o@a{sa{sv}}}",p,g_variant_builder_end(&interfaces));}
    g_dbus_method_invocation_return_value(call,g_variant_new("(a{oa{sa{sv}}})",&objects));return;
   }
@@ -285,7 +285,7 @@ index 46440b2..8dbb577 100644
   else if(g_str_equal(name,"Connect")||g_str_equal(name,"Disconnect")) {
    o->connects++;if(o->refuse){g_dbus_method_invocation_return_dbus_error(call,"org.bluez.Error.Failed","Synthetic device refuses connection");return;}
    if(g_str_equal(path,DP)){o->connected=g_str_equal(name,"Connect");change(o,DP,"org.bluez.Device1","Connected",g_variant_new_boolean(o->connected));}
-@@ -79,7 +87,7 @@ static void method(GDBusConnection *bus,const char *sender,const char *path,cons
+@@ -79,7 +87,7 @@
    const char *removed;g_variant_get(args,"(&o)",&removed);g_assert_cmpstr(removed,==,DP);o->removed=TRUE;
    GVariantBuilder gone;g_variant_builder_init(&gone,G_VARIANT_TYPE("as"));g_variant_builder_add(&gone,"s","org.bluez.Device1");g_assert_true(g_dbus_connection_emit_signal(o->bus,NULL,"/","org.freedesktop.DBus.ObjectManager","InterfacesRemoved",g_variant_new("(oas)",DP,&gone),NULL));
   }
@@ -294,7 +294,7 @@ index 46440b2..8dbb577 100644
   g_dbus_method_invocation_return_value(call,NULL);
  }
  static const GDBusInterfaceVTable vtable={method,property,set,{0}};
-@@ -110,6 +118,7 @@ typedef struct {guint ticks;gint64 last,queued,max_gap;} Heartbeat;
+@@ -110,6 +118,7 @@
  static gboolean heartbeat(gpointer data){Heartbeat *h=data;gint64 now=g_get_monotonic_time(),queued=queued_us();if(h->last)h->max_gap=MAX(h->max_gap,(now-h->last)-(queued-h->queued));h->last=now;h->queued=queued;h->ticks++;return G_SOURCE_CONTINUE;}
  static guint delegates;
  static gboolean delegated (GtkWidget *root,const char *page,gpointer data){delegates++;return TRUE;}
@@ -302,7 +302,7 @@ index 46440b2..8dbb577 100644
  static gboolean flag(CcLumaFixture *m){return json_node_get_boolean(cc_luma_fixture_get(m,"bt"));}
  static void bus_child_setup (gpointer data) { prctl (PR_SET_PDEATHSIG, SIGTERM); }
  int main(int argc,char **argv){
-@@ -124,17 +133,24 @@ int main(int argc,char **argv){
+@@ -124,17 +133,24 @@
   g_autofree char *address=g_data_input_stream_read_line(output,NULL,NULL,NULL);g_assert_nonnull(address);g_assert_true(g_str_has_prefix(address,"unix:"));
   g_setenv("DBUS_SYSTEM_BUS_ADDRESS",address,TRUE);g_setenv("DBUS_SESSION_BUS_ADDRESS",address,TRUE);
   g_autofree char *runtime=g_dir_make_tmp("luma-bt-native-XXXXXX",NULL);g_assert_nonnull(runtime);g_setenv("XDG_RUNTIME_DIR",runtime,TRUE);
@@ -328,7 +328,17 @@ index 46440b2..8dbb577 100644
   g_assert_cmpuint(json_array_get_length(json_object_get_array_member(cc_luma_fixture_get_data(model),"CFNEAR")),==,181);
   GtkWidget *retained=named(view,"cf-pair-BB");g_assert_nonnull(retained);g_assert_true(gtk_widget_grab_focus(retained));
   GtkWidget *sw=named(view,"cf-body");GtkAdjustment *adjustment=gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(sw));gtk_adjustment_set_value(adjustment,500);spin(50);double scroll=gtk_adjustment_get_value(adjustment);
-@@ -205,9 +221,11 @@ int main(int argc,char **argv){
+@@ -176,6 +192,9 @@
+  g_assert_nonnull(strstr(json_node_get_string(cc_luma_fixture_get(model,"btError")),"Synthetic device refuses"));
+  /* The page renews discovery itself: this background lease must not dismiss
+   * an unrelated operation failure or its actual native UI notice. */
++ /* Renewals keep their own phase (power changes reschedule them): measure
++  * a whole renewal period, from one renewal to the next. */
++ {guint first=scan_writes;for(guint i=0;i<650&&scan_writes==first;i++)spin(20);g_assert_cmpuint(scan_writes,>,first);}
+  guint scans_before=scan_writes;Heartbeat renewal_beat={0};pulse=g_timeout_add(10,heartbeat,&renewal_beat);
+  for(guint i=0;i<650&&scan_writes==scans_before;i++)spin(20);
+  g_source_remove(pulse);g_assert_cmpuint(scan_writes,>,scans_before);spin(200);
+@@ -205,9 +224,11 @@
   g_assert_cmpuint(o.pairs,==,previous_pairs);g_assert_null(o.pair);g_assert_false(o.powered);g_assert_false(o.paired);
   g_signal_emit_by_name(named(view,"cf-bt-on"),"clicked");WAIT(o.powered&&flag(model)&&named(view,"cf-pair-BB"));
   g_signal_emit_by_name(named(view,"cf-pair-BB"),"clicked");WAIT(o.pair&&named(view,"cf-bt-pair-confirm"));g_assert_false(o.paired);g_signal_emit_by_name(named(view,"cf-bt-pair-confirm"),"clicked");WAIT(o.paired&&o.trusted);g_assert_true(o.paired);g_assert_true(o.trusted);
