@@ -26,6 +26,8 @@ class DocumentBlockLayout:
         # Otherwise the caret jumps by paragraph_after on that first insertion.
         view.set_pixels_above_lines(D['paragraph_after'])
         view.set_pixels_below_lines(0)
+        # The view's own margins, before a placed block lends them to that empty paragraph.
+        self.margins = (view.get_left_margin(), view.get_right_margin())
         self._queue()
 
     def set_breaks(self, breaks) -> None:
@@ -60,12 +62,15 @@ class DocumentBlockLayout:
             previous_after = 0
             previous_kind = None
             count = self.buffer.get_line_count()
-            self.view.set_pixels_above_lines(D['paragraph_after'] if count > 1 else 0)
+            trailing = (0, 0, 0)
             for line in range(count):
                 first = self.buffer.get_iter_at_line(line)[1]
                 last = first.copy()
                 if not last.forward_line(): last = self.buffer.get_end_iter()
-                if first.is_end(): break
+                if first.is_end():
+                    trailing = self.places.get(line, (0, 0, 0))
+                    trailing = (trailing[0], trailing[1], trailing[2] + self.breaks.get(line, 0))
+                    break
                 kind, level = self.classify(line)
                 listed = kind in ('checklist', 'bulleted', 'numbered')
                 before = D['heading_before'] if kind == 'heading' else D['quote_before'] if kind == 'quote' else D['list_gap'] if listed else 0
@@ -98,6 +103,14 @@ class DocumentBlockLayout:
                 tag.set_priority(self.buffer.get_tag_table().get_size()-1)
                 self.buffer.apply_tag(tag, first, last)
                 previous_after, previous_kind = after, kind
+            # The empty last paragraph takes the view's defaults (no character to tag): inside a placed
+            # block it borrows the block's margins and lift, so the caret shows where the next letter goes.
+            left, right, lift = trailing
+            self.view.set_pixels_above_lines((D['paragraph_after'] if count > 1 else 0) + lift)
+            if self.view.get_left_margin() != self.margins[0] + left:
+                self.view.set_left_margin(self.margins[0] + left)
+            if self.view.get_right_margin() != self.margins[1] + right:
+                self.view.set_right_margin(self.margins[1] + right)
             self.view.set_bottom_margin(previous_after)
         finally:
             self.applying = False

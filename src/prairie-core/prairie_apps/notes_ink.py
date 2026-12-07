@@ -860,7 +860,8 @@ class NoteInk:
         column = self._column()
         layout = self.frame.layout
         offset_x, offset_y = self.frame.offset
-        left = float(self.view.get_left_margin()) + offset_x
+        margins = getattr(self.block_layout, "margins", None)   # the view's own (a block may lend its own)
+        left = float(margins[0] if margins else self.view.get_left_margin()) + offset_x
         pitch = self.frame.pitch()
         text_h = page_text_size(self.frame.size)[1]
         places: dict[str, tuple] = {}

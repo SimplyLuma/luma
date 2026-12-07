@@ -178,7 +178,9 @@ class NotesTextView(Gtk.TextView):
             # and so the window's: a wide screenshot pushed the window past
             # the screen, then walked it back a few pixels a frame as the
             # pictures followed a column they were themselves holding open.
-            minimum = min(minimum, self.get_left_margin() + self.get_right_margin())
+            left, right = self.page.view_margins() if self.page is not None else (
+                self.get_left_margin(), self.get_right_margin())
+            minimum = min(minimum, left + right)
             natural = max(minimum, natural)
             minimum_baseline = natural_baseline = -1
         return minimum, natural, minimum_baseline, natural_baseline
@@ -476,7 +478,7 @@ class RichTextPage:
         _found, at = self.view.get_iter_at_location(bx, by)
         line = at.get_line()
         block = self.block_of_line(line)
-        marker_x = self.view.get_left_margin() + LEVEL_INDENT * level_of(block)
+        marker_x = self.view_margins()[0] + LEVEL_INDENT * level_of(block)
         if 'checklist' not in block or not marker_x <= bx < marker_x + LIST_INDENT:
             return
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
@@ -928,7 +930,7 @@ class RichTextPage:
         colour = Gdk.RGBA()
         colour.parse(lumaui.oklch_rgba(DOCUMENT_CARET['ink_lightness_ratio'], DOCUMENT_CARET['chroma_ratio'], hue))
         colour.alpha = 0.18
-        right = self.view.get_width() - self.view.get_right_margin()
+        right = self.view.get_width() - self.view_margins()[1]
         cursor = start.copy()
         while cursor.compare(end) < 0:
             line_end = cursor.copy()
@@ -945,9 +947,9 @@ class RichTextPage:
                 snapshot.append_color(colour, Graphene.Rect().init(first.x, first.y, max(2, right - first.x), first.height))
                 middle = first.y + first.height
                 if last.y > middle:
-                    snapshot.append_color(colour, Graphene.Rect().init(self.view.get_left_margin(), middle, right, last.y - middle))
-                snapshot.append_color(colour, Graphene.Rect().init(self.view.get_left_margin(), last.y,
-                                                                    max(2, last.x - self.view.get_left_margin()), last.height))
+                    snapshot.append_color(colour, Graphene.Rect().init(self.view_margins()[0], middle, right, last.y - middle))
+                snapshot.append_color(colour, Graphene.Rect().init(self.view_margins()[0], last.y,
+                                                                    max(2, last.x - self.view_margins()[0]), last.height))
             if not cursor.forward_line():
                 break
 
@@ -1112,7 +1114,7 @@ class RichTextPage:
                 location = view.get_iter_location(first)
                 padding = DOCUMENT_TEXT["quote_padding_y"]
                 y = location.y - padding
-                snapshot_document_quote(snapshot, view, view.get_left_margin(), y,
+                snapshot_document_quote(snapshot, view, self.view_margins()[0], y,
                                         top + height - y + padding,
                                         hue=getattr(self, "check_hue", None))
         # Dividers are paragraph blocks, separate from inline formatting.
@@ -1126,8 +1128,8 @@ class RichTextPage:
             if not found:
                 border = color
             thickness = max(1, view.get_scale_factor())
-            rect = Graphene.Rect().init(view.get_left_margin(), top + height / 2,
-                                        max(0, view.get_width() - view.get_left_margin() - view.get_right_margin()),
+            rect = Graphene.Rect().init(self.view_margins()[0], top + height / 2,
+                                        max(0, view.get_width() - self.view_margins()[0] - self.view_margins()[1]),
                                         thickness)
             snapshot.append_color(border, rect)
         if not markers:
@@ -1144,7 +1146,7 @@ class RichTextPage:
                 from luma_appkit.lumaui_tokens import DOCUMENT_CHECK
                 size = DOCUMENT_CHECK['size']
                 snapshot_document_check(snapshot, view,
-                    view.get_left_margin() + LEVEL_INDENT * level + DOCUMENT_CHECK['marker_offset'],
+                    self.view_margins()[0] + LEVEL_INDENT * level + DOCUMENT_CHECK['marker_offset'],
                     location.y + (location.height - size) / 2,
                     checked=text == "circle-check", hue=getattr(self, "check_hue", None))
                 continue
@@ -1159,7 +1161,7 @@ class RichTextPage:
                 attributes.insert(Pango.attr_scale_new(1.35))
             layout.set_attributes(attributes)
             _ink, logical = layout.get_pixel_extents()
-            text_x = view.get_left_margin() + LIST_INDENT + LEVEL_INDENT * level
+            text_x = self.view_margins()[0] + LIST_INDENT + LEVEL_INDENT * level
             x = text_x - MARKER_GAP - logical.width
             y = location.y + (location.height - logical.height) / 2
             snapshot.save()
@@ -1174,7 +1176,14 @@ class RichTextPage:
         width = self.view.get_width()
         if width <= 0:
             return 0
-        return max(1, width - self.view.get_left_margin() - self.view.get_right_margin() - 2)
+        left, right = self.view_margins()
+        return max(1, width - left - right - 2)
+
+    def view_margins(self) -> tuple:
+        """The view's own side margins (a placed block lends its own to an empty last paragraph)."""
+        layout = getattr(self.ink, "block_layout", None) if self.ink is not None else None
+        margins = getattr(layout, "margins", None)
+        return tuple(margins) if margins else (self.view.get_left_margin(), self.view.get_right_margin())
 
     def picture_room(self, picture: NotePicture, most: bool = False) -> int:
         """How wide a picture may be shown: the text column, or on Pages/Canvas its block's width

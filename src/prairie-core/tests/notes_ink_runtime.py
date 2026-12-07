@@ -537,6 +537,38 @@ class LayoutTest(InkWindow):
         pump(.4)
         self.assertEqual(self.w.document_layout.places, {})       # Scroll reads the blocks in order
 
+    def test_caret_on_an_empty_last_line_in_a_block_shows_in_the_block(self):
+        self.w._set_ink_layout('canvas')
+        pump(.5)
+        buffer, view = self.page.buffer, self.page.view
+        top, height = view.get_line_yrange(buffer.get_end_iter())
+        row = self.ink._body_line()
+
+        def caret():
+            where = view.get_iter_location(buffer.get_iter_at_mark(buffer.get_insert()))
+            return view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, where.x, where.y)
+
+        self.assertTrue(self.ink.type_at(611, top + height + 4.4 * row))
+        pump(.8)
+        _first, x, y, _w = self.page.place_blocks()[-1]
+        shown_x, shown_y = caret()                      # before the first letter: where it will go
+        self.assertAlmostEqual(shown_x, x, delta=2)
+        self.assertAlmostEqual(shown_y, y, delta=3)
+        buffer.insert_at_cursor('One line')
+        pump(.6)
+        _x, line_y = caret()
+        buffer.insert_at_cursor('\n')                 # a new, empty last line in the block
+        pump(.8)
+        shown_x, shown_y = caret()
+        self.assertAlmostEqual(shown_x, x, delta=2)
+        self.assertGreater(shown_y, line_y + row / 2)
+        buffer.insert_at_cursor('Two')
+        pump(.6)
+        self.assertAlmostEqual(caret()[1], shown_y, delta=3)   # typing does not move the line
+        self.w._set_ink_layout('scroll')
+        pump(.5)
+        self.assertLess(caret()[0], x - 100)            # Scroll: the text column again
+
     def test_title_sits_on_the_first_page_and_the_canvas(self):
         head, frame = self.w.note_head, self.ink.frame
         self.assertIs(head.get_parent(), self.w.head_slot)
