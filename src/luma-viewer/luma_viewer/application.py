@@ -1382,16 +1382,6 @@ class ViewerWindow(ViewerUI, AppWindow):
         elif value == self.tool:
             button.set_active(True)
 
-    def _ink_toggled(self, button: Gtk.ToggleButton, value: str) -> None:
-        if button.get_active():
-            self.ink = value
-            for name, other in self.ink_buttons.items():
-                if name != value and other.get_active():
-                    other.set_active(False)
-        elif value == self.ink:
-            button.set_active(True)
-
-
     def _choose_file(self) -> None:
         if self.fixture:
             Toast.show(self.host, "Fixture is read-only")

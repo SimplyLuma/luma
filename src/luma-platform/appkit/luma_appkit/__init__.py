@@ -275,6 +275,11 @@ __all__ = [
     "ZoomControl",
     "ZOOM_KINDS",
     "ToolPalette",
+    "MarkupTools",
+    "MarkupTool",
+    "MARKUP_TOOLS",
+    "MARKUP_INKS",
+    "MARKUP_WIDTHS",
     "FileSummaryRow",
     "SubjectAction",
     "DocumentHeader",
@@ -611,6 +616,9 @@ def __getattr__(name: str):
     if name == "ToolPalette":
         from .bar_palette import ToolPalette
         return ToolPalette
+    if name in {"MarkupTools", "MarkupTool", "MARKUP_TOOLS", "MARKUP_INKS", "MARKUP_WIDTHS"}:
+        from . import bar_markup
+        return getattr(bar_markup, name)
     if name in {"FileSummaryRow", "SubjectAction"}:
         from . import bar_file
         return getattr(bar_file, name)
