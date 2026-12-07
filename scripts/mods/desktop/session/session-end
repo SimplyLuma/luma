@@ -1,0 +1,124 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: Apache-2.0
+"""session-end PID SESSION: wait for a desktop Mod's session to end, then stop what it left running.
+
+Started by session-bound as a transient unit of the person's user manager, outside the session, so it
+outlives it. PID is the session's own process (session-bound, which became the desktop's session
+program); its end is the session's end, whatever ended it. A pidfd sees it even when it is killed.
+
+Then, unless another graphical session of this person still runs: graphical-session.target stops (what
+the desktop's own sign-out does), which stops every unit that is part of it. Then the Mod's own user units
+and the message bus's units for the Mod's D-Bus services stop (session-units, written by the build:
+"unit NAME" and "bus NAME" lines), which nothing else stops: services activated over D-Bus outlive the
+graphical session (COSMIC's status notifier watcher, KDE's kded6, notification and secret services).
+Those stop unless another session runs this same desktop.
+"""
+from __future__ import annotations
+
+import os
+import select
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+MOD = HERE.name.removeprefix("luma-mod-")
+UNITS = Path("/usr/share/luma/mods") / MOD / "session-units"
+ENV = {**os.environ, "LC_ALL": "C.UTF-8"}
+
+
+def run(*args: str) -> str:
+    result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=ENV,
+                            check=False, timeout=120)
+    return result.stdout
+
+
+def wait_for(pid: int, session: str) -> None:
+    try:
+        descriptor = os.pidfd_open(pid)
+    except OSError:
+        return  # already gone
+    try:
+        # A pid of this session's scope, not one reused since.
+        if f"/session-{session}.scope" not in Path(f"/proc/{pid}/cgroup").read_text():
+            return
+    except OSError:
+        return
+    poller = select.poll()
+    poller.register(descriptor, select.POLLIN)
+    poller.poll()
+    os.close(descriptor)
+
+
+def session_desktop(session: str) -> str:
+    """XDG_SESSION_DESKTOP of a session, from the environment of its own processes (logind leaves
+    Desktop= empty for sessions the display manager starts)."""
+    scope = Path(f"/sys/fs/cgroup/user.slice/user-{os.getuid()}.slice/session-{session}.scope/cgroup.procs")
+    try:
+        pids = scope.read_text().split()
+    except OSError:
+        return ""
+    for pid in pids:
+        try:
+            environment = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        for entry in environment:
+            if entry.startswith(b"XDG_SESSION_DESKTOP="):
+                return entry.split(b"=", 1)[1].decode("utf-8", "replace")
+    return ""
+
+
+def other_sessions(session: str) -> list[str]:
+    """This person's other graphical sessions that are not closing."""
+    found = []
+    for line in run("loginctl", "list-sessions", "--no-legend").splitlines():
+        fields = line.split()
+        if len(fields) < 2 or fields[0] == session or fields[1] != str(os.getuid()):
+            continue
+        shown = dict(item.split("=", 1) for item in run(
+            "loginctl", "show-session", fields[0], "-p", "Type", "-p", "Class", "-p", "State").splitlines()
+            if "=" in item)
+        if shown.get("Class") == "user" and shown.get("Type") in {"wayland", "x11"} \
+                and shown.get("State") in {"active", "online"}:
+            found.append(fields[0])
+    return found
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 3 or not argv[1].isdecimal() or not argv[2].isalnum():
+        print("usage: session-end PID SESSION", file=sys.stderr)
+        return 2
+    pid, session = int(argv[1]), argv[2]
+    desktop = session_desktop(session)
+    wait_for(pid, session)
+    others = other_sessions(session)
+    if not others:
+        run("systemctl", "--user", "stop", "graphical-session.target")
+    if desktop and any(session_desktop(other) == desktop for other in others):
+        return 0
+    patterns = []
+    try:
+        lines = UNITS.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        lines = []
+    for line in lines:
+        kind, _sep, name = line.partition(" ")
+        if kind == "unit" and name:
+            patterns.append(name)
+        elif kind == "bus" and name:
+            patterns += [f"dbus-*-{name}@*.service", f"dbus-*-{name}.service"]
+    units = []
+    if patterns:
+        # Only what is loaded: a stop naming a unit the manager doesn't know is refused.
+        listed = run("systemctl", "--user", "list-units", "--all", "--no-legend", "--plain", *patterns)
+        units = [line.split()[0] for line in listed.splitlines() if line.split()]
+    if units:
+        run("systemctl", "--user", "stop", *units)
+    print(f"session {session} ({desktop or 'unknown'}) ended; stopped graphical-session.target: "
+          f"{'no' if others else 'yes'}; Mod units stopped: {len(units)}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

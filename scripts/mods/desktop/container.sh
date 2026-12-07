@@ -236,14 +236,26 @@ cp -r --no-preserve=mode,ownership,xattr --preserve=timestamps,links "$CONF/laye
   if [ -d "$P/$f" ] || [ -x "$CONF/layer/sysext/$f" ]; then chmod 0755 "$P/$f"; else chmod 0644 "$P/$f"; fi
 done
 [ ! -f "$CONF/build-hook.sh" ] || . "$CONF/build-hook.sh"
-# Session files: the Mod's, through its wrapper when it has one.
+# Session files: the Mod's, through its wrapper when it has one, and through session-bound
+# (scripts/mods/desktop/session): however the session ends, its session-end watcher stops what the desktop
+# started in the person's user manager, listed in $MOD/session-units ("unit" lines: the Mod's user services;
+# "bus" lines: its session D-Bus services, whose bus-activated units nothing else stops).
+L=$P/usr/libexec/luma-mod-$MOD_NAME
+mkdir -p "$L"
+install -m 0755 "$SRC/scripts/mods/desktop/session/session-bound" "$SRC/scripts/mods/desktop/session/session-end" "$L/"
 n=0
 for f in "$P"/usr/share/wayland-sessions/*.desktop "$P"/usr/share/xsessions/*.desktop; do
   [ -f "$f" ] && grep -q "^Exec=.*$SESSION_EXEC" "$f" || continue
   [ -z "$SESSION_WRAPPER" ] || sed -i "s|^Exec=|Exec=/usr/libexec/luma-mod-$MOD_NAME/$SESSION_WRAPPER |" "$f"
+  sed -i "s|^Exec=|Exec=/usr/libexec/luma-mod-$MOD_NAME/session-bound |" "$f"
   n=$((n + 1))
 done
 [ "$n" -gt 0 ] || { echo "no $DESKTOP session file"; exit 4; }
+mkdir -p "$P$MOD"
+{ find "$P/usr/lib/systemd/user" -maxdepth 1 \( -type f -o -type l \) -name '*.service' ! -name '*@.service' \
+    -printf 'unit %f\n' 2>/dev/null || true
+  cat "$P"/usr/share/dbus-1/services/*.service 2>/dev/null | sed -n 's/^Name=\(.*\)/bus \1/p'; } | sort -u > "$P$MOD/session-units"
+cp "$P$MOD/session-units" "$O/session-units.txt"
 
 
 . "$B/os-release"
