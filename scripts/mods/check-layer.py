@@ -20,21 +20,41 @@
 #   OS update, wherever it sits. A Mod ships the inputs (MIME package XML, schema XML); Luma regenerates.
 #
 # Overlap: src/luma-mods luma_mods/layer_guard.py (the Mods engine's and Depot's guard) checks directory
-# metadata, special modes and caches too; this build-time check also refuses any shadowed base file.
+# metadata, special modes and caches too; this build-time check also refuses any shadowed base file. The
+# extended attribute checks below are the guard's own (xattr_problems), so the build refuses what the engine
+# and Depot would refuse.
 # - Anything outside /usr and /opt (a Mod never writes /etc).
 # - POSIX ACLs: a build host's default ACLs ride along with copied files and directories and, on a directory the
 #   base also has, override the base's access while merged.
-# - File capabilities (security.capability) on a path MANIFEST's "capabilities" does not declare. A package's
-#   %caps ride along with the files; the Mod declares each one (luma_mods/layer_guard.py checks the exact text).
+# - Overlay markers (trusted.overlay.* or user.overlay.*: an opaque directory, an xattr whiteout, a redirect) and
+#   device nodes (a 0:0 character device is an overlay whiteout): merged, they hide or redirect base files.
+# - File capabilities (security.capability) other than exactly what MANIFEST's "capabilities" declares for that
+#   path ({"/usr/bin/kwin_wayland": "cap_sys_nice=ep"}). A package's %caps ride along with the files; the Mod
+#   declares each one.
 #
 # Prints one line per problem; exit 1 when there is any.
 
 import argparse
 import fnmatch
+import importlib.util
 import json
 import os
+import pathlib
 import stat
 import sys
+
+
+def _layer_guard():
+    """The Mods engine's layer guard (src/luma-mods/luma_mods/layer_guard.py, standard library only)."""
+    path = pathlib.Path(__file__).resolve().parents[2] / 'src/luma-mods/luma_mods/layer_guard.py'
+    spec = importlib.util.spec_from_file_location('luma_mods_layer_guard', path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module  # dataclasses look their module up
+    spec.loader.exec_module(module)
+    return module
+
+
+guard = _layer_guard()
 
 CACHES = (
     'usr/share/glib-2.0/schemas/gschemas.compiled',
@@ -76,29 +96,29 @@ def generated(rel):
     return parts[-1] in ('gschemas.compiled', 'mime.cache') or any(fnmatch.fnmatch(rel, p) for p in CACHES)
 
 
-def acls(path):
-    """POSIX ACLs on a layer path. overlayfs shows a merged directory's ACLs from the top layer too, and a
-    file copied with its mode from a host checkout carries that checkout's (default) ACLs along."""
-    if not hasattr(os, 'listxattr'):  # not Linux: no POSIX ACLs to read
+def xattrs(path):
+    """A layer path's extended attributes as (name, value). overlayfs shows a merged directory's ACLs from the
+    top layer, and a file copied from a host checkout carries that checkout's (default) ACLs along. trusted.*
+    names are listed for root only: the build container runs as root."""
+    if not hasattr(os, 'listxattr'):  # not Linux: no extended attributes to read
         return []
+    found = []
     try:
-        names = os.listxattr(path, follow_symlinks=False)
+        for name in os.listxattr(path, follow_symlinks=False):
+            found.append((name, os.getxattr(path, name, follow_symlinks=False)))
     except OSError:
         return []
-    return sorted(n for n in names if n in ('system.posix_acl_access', 'system.posix_acl_default'))
+    return found
 
 
-def capabilities(path):
-    """Whether a layer path carries file capabilities."""
-    if not hasattr(os, 'listxattr'):
-        return False
-    try:
-        return 'security.capability' in os.listxattr(path, follow_symlinks=False)
-    except OSError:
-        return False
+def xattr_problems(path, rel, declared_caps):
+    entry = guard.Entry('/' + rel, 'f', 0, 0, 0, tuple(sorted(xattrs(path))))
+    return [problem[1:] for problem in guard.xattr_problems(entry, declared_caps)]
 
 
-def problems(tree, build_group=None, base=None, declared_caps=()):
+def problems(tree, build_group=None, base=None, declared_caps=None):
+    """declared_caps: {"/usr/bin/x": "cap_net_raw=ep"}, a manifest's "capabilities" (guard.declared_capabilities)."""
+    declared_caps = declared_caps or {}
     found = []
     for top in sorted(os.listdir(tree)):
         if top not in ('usr', 'opt'):
@@ -109,11 +129,10 @@ def problems(tree, build_group=None, base=None, declared_caps=()):
             path = os.path.join(root, name)
             rel = os.path.relpath(path, tree)
             info = os.lstat(path)
-            acl = acls(path)
-            if acl:
-                found.append(f'{rel}: POSIX ACL ({", ".join(acl)}), from the build host')
-            if capabilities(path) and '/' + rel not in declared_caps:
-                found.append(f'{rel}: file capabilities the Mod\'s manifest does not declare ("capabilities")')
+            found += xattr_problems(path, rel, declared_caps)
+            if stat.S_ISCHR(info.st_mode) or stat.S_ISBLK(info.st_mode):
+                found.append(f'{rel}: device node (an overlay whiteout would delete the base\'s file)')
+                continue
             if build_group is not None and info.st_gid == build_group:
                 found.append(f'{rel}: group {build_group} is the build host\'s')
             if base is not None and rel in base and (base[rel][0] != 'directory' or not stat.S_ISDIR(info.st_mode)):
@@ -144,10 +163,14 @@ def main(argv=None):
     parser.add_argument('--base')
     parser.add_argument('--manifest')
     args = parser.parse_args(argv)
-    caps = ()
+    caps = {}
     if args.manifest:
         with open(args.manifest) as handle:
-            caps = set(json.load(handle).get('capabilities') or {})
+            try:
+                caps = guard.declared_capabilities(json.load(handle))
+            except guard.LayerError as error:
+                print(f'REFUSED: {args.manifest}: {error}')
+                return 1
     found = problems(args.tree, args.build_group, base_listing(args.base) if args.base else None, caps)
     for line in found:
         print(f'REFUSED: {line}')

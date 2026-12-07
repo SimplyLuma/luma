@@ -6,6 +6,8 @@ import importlib.util
 import json
 import os
 import pathlib
+import stat
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -21,6 +23,14 @@ LNF = LAYER / 'usr/share/plasma/look-and-feel'
 spec = importlib.util.spec_from_file_location('check_layer', ROOT / 'scripts/mods/check-layer.py')
 check_layer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check_layer)
+
+
+SYS_ADMIN, SYS_NICE = 1 << 21, 1 << 23
+
+
+def caps_value(permitted):
+    """security.capability as setcap writes it (vfs_cap_data revision 2, effective)."""
+    return struct.pack('<5I', 0x02000000 | 1, permitted & 0xffffffff, 0, permitted >> 32, 0)
 
 
 def ini(path):
@@ -148,16 +158,70 @@ class LayerCheck(unittest.TestCase):
         (root / 'usr/share/glib-2.0/schemas/org.example.gschema.xml').write_bytes(b'')
         self.assertEqual(self.problems(root), [])
 
+    def with_xattrs(self, table):
+        """check_layer.xattrs answering from {relative path: [(name, value)]} (any platform, any user)."""
+        return unittest.mock.patch.object(
+            check_layer, 'xattrs', lambda path: table.get(self._rel(path), []))
+
+    def _rel(self, path):
+        return os.path.relpath(path, self.root)
+
     def test_file_capabilities_need_declaring(self):
-        root = self.tree()
+        root = self.root = self.tree()
         (root / 'usr/bin').mkdir(mode=0o755)
         (root / 'usr/bin/kwin_wayland').write_bytes(b'')
-        has_caps = lambda path: path.endswith('/usr/bin/kwin_wayland')
-        with unittest.mock.patch.object(check_layer, 'capabilities', has_caps):
+        with self.with_xattrs({'usr/bin/kwin_wayland': [('security.capability', caps_value(SYS_NICE))]}):
             self.assertEqual(self.problems(root),
-                             ['usr/bin/kwin_wayland: file capabilities the Mod\'s manifest does not declare ("capabilities")'])
-            declared = json.loads((MOD / 'manifest.json').read_text())['capabilities']
-            self.assertEqual(self.problems(root, declared_caps=set(declared)), [])
+                             ['usr/bin/kwin_wayland: file capabilities cap_sys_nice=ep, not declared by the Mod'])
+            manifest = json.loads((MOD / 'manifest.json').read_text())
+            declared = check_layer.guard.declared_capabilities(manifest)
+            self.assertEqual(self.problems(root, declared_caps=declared), [])
+
+    def test_file_capabilities_must_match_the_declaration(self):
+        root = self.root = self.tree()
+        (root / 'usr/bin').mkdir(mode=0o755)
+        (root / 'usr/bin/kwin_wayland').write_bytes(b'')
+        declared = check_layer.guard.declared_capabilities({'capabilities': {'/usr/bin/kwin_wayland': 'cap_sys_nice=ep'}})
+        # Declared path, other capabilities: a Mod can't widen what its manifest says.
+        with self.with_xattrs({'usr/bin/kwin_wayland': [('security.capability', caps_value(SYS_NICE | SYS_ADMIN))]}):
+            self.assertEqual(self.problems(root, declared_caps=declared),
+                             ['usr/bin/kwin_wayland: file capabilities cap_sys_admin,cap_sys_nice=ep, not declared by the Mod'])
+
+    def test_overlay_markers_and_acls_refused(self):
+        root = self.root = self.tree()
+        (root / 'usr/share/mime/packages').mkdir(mode=0o755)
+        (root / 'usr/share/mime/packages/kde5.xml').write_bytes(b'')
+        table = {'usr/share/glib-2.0': [('trusted.overlay.opaque', b'y')],
+                 'usr/share/mime/packages/kde5.xml': [('user.overlay.whiteout', b'')],
+                 'usr/share/mime': [('system.posix_acl_default', b'\x02\x00\x00\x00')],
+                 'usr/share/glib-2.0/schemas': [('security.selinux', b'system_u:object_r:usr_t:s0\x00')]}
+        with self.with_xattrs(table):
+            found = self.problems(root)
+        self.assertEqual(len(found), 3, found)
+        self.assertTrue(any(p.startswith('usr/share/glib-2.0: overlay marker trusted.overlay.opaque') for p in found))
+        self.assertTrue(any(p.startswith('usr/share/mime/packages/kde5.xml: overlay marker user.overlay.whiteout')
+                            for p in found))
+        self.assertTrue(any(p.startswith('usr/share/mime: POSIX ACL (system.posix_acl_default)') for p in found))
+
+    @unittest.skipUnless(hasattr(os, 'setxattr') and os.geteuid() == 0, 'trusted.* and device nodes need root on Linux')
+    def test_real_whiteout_and_opaque_directory(self):
+        root = self.tree()
+        os.setxattr(root / 'usr/share/glib-2.0', 'trusted.overlay.opaque', b'y')
+        os.mknod(root / 'usr/share/mime/kde.xml', 0o600 | stat.S_IFCHR, os.makedev(0, 0))
+        found = self.problems(root)
+        self.assertIn("usr/share/mime/kde.xml: device node (an overlay whiteout would delete the base's file)", found)
+        self.assertTrue(any(p.startswith('usr/share/glib-2.0: overlay marker trusted.overlay.opaque') for p in found))
+
+    def test_cli_refuses_an_unreadable_capability_declaration(self):
+        root = self.tree()
+        manifest = root.parent / (root.name + '.json')
+        self.addCleanup(manifest.unlink)
+        manifest.write_text(json.dumps({'capabilities': {'/usr/bin/kwin_wayland': 'cap_no_such=ep'}}))
+        run = subprocess.run(['python3', '-I', str(ROOT / 'scripts/mods/check-layer.py'), str(root), '--manifest', str(manifest)],
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn('REFUSED:', run.stdout)
+        self.assertIn('unknown capability', run.stdout)
 
     def test_private_directory(self):
         root = self.tree()
