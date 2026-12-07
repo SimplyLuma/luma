@@ -1346,3 +1346,10 @@ arms every outer edge on the picked side by the same rule
 `tests/gnome-shell/glide-pointer-policy.js` in `%check` and by
 `EDGES=1 tests/gnome-shell/hop-surfacing/run.sh` (three virtual monitors at
 1.0/1.0/2.0 and 1.0/1.25/1.5).
+
+`0428-quick-options-bluetooth-pairing-stays-in-its-sheet.patch`: tapping a
+nearby device no longer closes the Bluetooth sheet, which cancelled the
+pairing while RegisterAgent was in flight and left that agent registered in
+BlueZ (one per sender), so every later tap failed with AlreadyExists. Once
+RegisterAgent is sent the agent is always unregistered, and an AlreadyExists
+reply is replaced by unregistering and registering again.
