@@ -1,0 +1,13 @@
+# libinput pairs a touchpad with a keyboard for disable-while-typing only when
+# the keyboard is tagged AttrKeyboardIntegration=internal. libinput 1.31 tags
+# PS/2 keyboards only, so built-in I2C-HID keyboards (Snapdragon laptops and
+# others) never pair and the touchpad stays live while typing. I2C-HID has no
+# external connector. Same section as upstream libinput 2b2ea5da (MR !1557);
+# drop this file once the base libinput carries it. Sorts after
+# 10-generic-keyboard.quirks and before vendor/system quirks, so a per-device
+# quirk can still override it.
+
+[I2C Keyboards]
+MatchUdevType=keyboard
+MatchBus=i2c
+AttrKeyboardIntegration=internal
