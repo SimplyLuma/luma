@@ -763,6 +763,19 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         if self.current is None or not self.editor.get_editable():
             self.format_toolbar.hide_bar()
             return
+        if getattr(self, '_recorder', None) is not None:
+            # Recording: the bar is the recorder (v70 Memos): live chip with the time, Cancel, Done.
+            from luma_appkit import BarChip, BarWidget
+            from luma_appkit.action_center import make_control
+            self._record_chip = make_control(BarChip('Recording', meta=self._record_time(), live=True,
+                                                     well=getattr(self, 'phone', False)))
+            self._record_chip.set_name('nt-recording-chip')
+            self.format_toolbar.show_bar([
+                BarWidget(self._record_chip),
+                BarAction('x', 'Cancel', self._cancel_recording),
+                BarAction('square', 'Done', self._finish_recording, primary=True, record=True),
+            ], toolbar=getattr(self, 'phone', False))
+            return
         ink = getattr(self.page, 'ink', None)
         if ink is not None and ink.tools_shown():
             # In draw mode the bar is Draw (on), Undo, Redo, Insert; the tool row floats above it.
@@ -907,13 +920,14 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         registry = CommandRegistry((CommandGroup(None, (
             Command("insert.image", "Image…", self._choose_picture_file, "image"),
             Command("insert.file", "File…", self._choose_note_file, "paperclip"),
+            Command("insert.recording", "Recording", self._start_recording, "mic"),
             Command("insert.divider", "Divider", self._insert_divider, "minus"),
         )), CommandGroup(None, (
             Command("insert.note", "Note inside this one", self._new_inside, "file-text"),
         ))))
         menu = self._menu(registry, self.format_toolbar.bar_row.get_last_child())
         menu.set_name('nt-insert-menu')
-        names = {'Image…': 'nt-insert-image', 'File…': 'nt-insert-file',
+        names = {'Image…': 'nt-insert-image', 'File…': 'nt-insert-file', 'Recording': 'nt-insert-recording',
                  'Divider': 'nt-insert-divider', 'Note inside this one': 'nt-insert-note-inside'}
         self._label_menu_controls(names)
         return menu
@@ -935,8 +949,14 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
 
     def _file_widget(self, metadata):
         from .notes_files import file_path
+        from .notes_recording import recording_clip, recording_fields
         path = (self.store.path.parent / 'notes-v70' / metadata['src']) if self.fixture else file_path(metadata['src'])
         available = not self.fixture and path.is_file()
+        if recording_fields(metadata) is not None:
+            clip = recording_clip(metadata, path if path.is_file() else None,
+                                  lambda text: Toast.show(self.document_host, text, kind='warning'))
+            clip.set_name('nt-recording-' + metadata['src'][:12])
+            return clip
         def open_file():
             if self.fixture or not available:
                 Toast.show(self.document_host, 'File not available on this device', kind='warning')
@@ -947,6 +967,63 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                         tone=None if available else 'warning', on_open=open_file)
         card.set_name('nt-file-' + metadata['src'][:12])
         return card
+
+    # Recording: Insert > Recording records from the microphone (the Voice Memos route) into this note.
+    def _start_recording(self):
+        if self.current is None or not self.editor.get_editable() or getattr(self, '_recorder', None):
+            return
+        from .notes_recording import NoteRecorder
+        recorder = NoteRecorder(on_error=self._recording_failed)
+        try:
+            recorder.start()
+        except (OSError, RuntimeError) as error:
+            Toast.show(self.document_host, str(error), kind='error')
+            return
+        self._recorder, self._record_note = recorder, self.current.id
+        self._record_started = GLib.get_monotonic_time()
+        self._record_timer = GLib.timeout_add(250, self._recording_tick)
+        self._render_tools()
+
+    def _record_time(self):
+        from .audio_backend import format_duration
+        started = getattr(self, '_record_started', 0)
+        return format_duration(max(0, GLib.get_monotonic_time() - started) / 1e6 if started else 0)
+
+    def _recording_tick(self):
+        if getattr(self, '_recorder', None) is None:
+            self._record_timer = 0
+            return GLib.SOURCE_REMOVE
+        chip = getattr(self, '_record_chip', None)
+        if chip is not None and getattr(chip, 'time_label', None) is not None:
+            text = self._record_time()
+            if chip.time_label.get_label() != text:
+                chip.time_label.set_label(text)
+                chip.update_property([Gtk.AccessibleProperty.LABEL], [f'Recording {text}'])
+        return GLib.SOURCE_CONTINUE
+
+    def _end_recording(self):
+        recorder, self._recorder = getattr(self, '_recorder', None), None
+        if getattr(self, '_record_timer', 0):
+            GLib.source_remove(self._record_timer)
+        self._record_timer, self._record_chip = 0, None
+        self._render_tools()
+        return recorder
+
+    def _cancel_recording(self):
+        recorder = self._end_recording()
+        if recorder is not None:
+            recorder.cancel()
+
+    def _recording_failed(self, message):
+        recorder = self._end_recording()
+        if recorder is not None:
+            recorder.cancel()
+        Toast.show(self.document_host, message, kind='error')
+
+    def _finish_recording(self):
+        recorder, note_id = self._end_recording(), getattr(self, '_record_note', None)
+        if recorder is not None and note_id is not None:
+            recorder.finish(lambda metadata, error: self._note_file_ready(note_id, metadata, error))
 
     def _file_opened(self, launcher, result):
         try:

@@ -161,6 +161,49 @@ class LiveDocumentTest(unittest.TestCase):
         self.assertIsNone(notes_backend_ink(doc.materialize()[2]))
 
 
+class RecordingFormatTest(unittest.TestCase):
+    """A recording is a file run older apps show as a file card, with its length and shape."""
+
+    def test_peaks_pack_small_and_come_back(self):
+        from prairie_apps.notes_recording import PEAK_BINS, pack_peaks, unpack_peaks
+        peaks = [k / 179 for k in range(180)]
+        packed = pack_peaks(peaks)
+        self.assertLessEqual(len(packed), 4 * PEAK_BINS)
+        back = unpack_peaks(packed)
+        self.assertEqual(len(back), PEAK_BINS)
+        self.assertAlmostEqual(back[-1], 1.0, places=2)
+        self.assertIsNone(unpack_peaks('not base64!'))
+        self.assertIsNone(unpack_peaks(7))
+
+    def test_kept_recording_is_a_valid_file_run_everywhere(self):
+        from prairie_apps import notes_sync_metadata
+        from prairie_apps.notes_recording import keep_recording, recording_fields
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            made = folder / 'New recording.ogg'
+            made.write_bytes(b'OggS' + bytes(200))
+            (folder / 'New recording.ogg.memo.json').write_text('{}')
+            metadata = keep_recording(made, [0.1, 0.9, 0.4], 3.456, directory=folder / 'files')
+            self.assertFalse(made.exists())
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), ['files'])
+            self.assertTrue((folder / 'files' / metadata['src']).is_file())
+        self.assertTrue(metadata['src'].endswith('.ogg'))
+        self.assertEqual(metadata['seconds'], 3.46)
+        seconds, peaks = recording_fields(metadata)
+        self.assertEqual((seconds, len(peaks)), (3.46, 3))
+        self.assertIsNone(recording_fields({'src': metadata['src'], 'name': 'x.ogg', 'size': 1}))
+        body = 'Interview\n\ufffc\n'
+        run = dict(metadata, start=10, end=11, style='file')
+        _validate_runs(body, (run,))
+        value = {'version': 1, 'runs': [run], 'mark': None, 'order': 0, 'parent': None}
+        self.assertEqual(notes_sync_metadata.validate(body, value)['runs'][0]['kind'], 'recording')
+        try:
+            doc = notes_crdt.PageDoc.genesis('n1', 'T', body, (run,))
+        except (ImportError, RuntimeError):
+            self.skipTest('no pycrdt')
+        self.assertIn(run, doc.materialize()[2])
+
+
 def notes_backend_ink(runs):
     return ink_run(runs)
 

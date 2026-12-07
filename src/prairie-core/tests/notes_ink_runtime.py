@@ -643,6 +643,248 @@ class LayoutTest(InkWindow):
         self.assertEqual(opened, [ids])
 
 
+class Press:
+    """A press for the sheet's CAPTURE drag gesture, at (x, y) in the frame's coordinates."""
+    def __init__(self, x, y):
+        self.x, self.y, self.state = x, y, None
+    def get_current_button(self):
+        return 1
+    def set_state(self, state):
+        self.state = state
+    def get_start_point(self):
+        return True, self.x, self.y
+
+
+def press_drag(ink, x, y, dx, dy, steps=4):
+    """Press at (x, y) in the view's units and drag by (dx, dy) frame pixels; returns the press."""
+    frame = ink.frame
+    fx, fy = frame.from_sheet(frame.offset[0] + x, frame.offset[1] + y)
+    press = Press(fx, fy)
+    ink._edge_begin(press, fx, fy)
+    for k in range(1, steps + 1):
+        ink._edge_update(press, dx * k / steps, dy * k / steps)
+        pump(.1)
+    ink._edge_end(press, dx, dy)
+    pump(.4)
+    return press
+
+
+class MediaTest(InkWindow):
+    """Pictures and recordings on Scroll, Pages and Canvas."""
+
+    def saved(self):
+        self.w._flush_save()
+        return self.w.store.get_note('3')
+
+    def empty_spot(self, x=320, rows=3):
+        buffer, view = self.page.buffer, self.page.view
+        top, line_h = view.get_line_yrange(buffer.get_end_iter())
+        return x, top + line_h + rows * self.ink._body_line()
+
+    def shown(self, picture):
+        return self.ink._picture_at(*self.centre(picture))[1]
+
+    def centre(self, picture):
+        ok, b = picture.compute_bounds(self.page.view)
+        line = self.page.picture_line(picture)
+        return b.get_x() + b.get_width() / 2, b.get_y() + b.get_height() / 2 + self.ink._line_dy(line)
+
+    def test_picture_dropped_on_canvas_is_a_block_you_move_and_resize(self):
+        self.w._set_ink_layout('canvas')
+        pump(.5)
+        ink, page = self.ink, self.page
+        x, y = self.empty_spot()
+        self.assertTrue(ink.place_at(x, y))
+        self.w._choose_picture_file()                  # the fixture's Image command: a sample picture
+        pump(.8)
+        picture = page.pictures[-1]
+        line = page.picture_line(picture)
+        block = [b for b in page.place_blocks() if b[0] == line]
+        self.assertEqual(len(block), 1)
+        _line, bx, by, bw = block[0]
+        self.assertAlmostEqual(bx, x, delta=4)
+        self.assertLessEqual(picture.get_width(), bw)  # no wider than its block
+        px, py, pw, ph = self.shown(picture)
+        self.assertAlmostEqual(px, bx, delta=2)
+        # Drag the picture: its block goes with it, on the grid.
+        row = ink._body_line()
+        scale = ink.frame.scale
+        press = press_drag(ink, px + pw / 2, py + ph / 2, 96 * scale, 4 * row * scale)
+        self.assertEqual(press.state, Gtk.EventSequenceState.CLAIMED)
+        self.assertIs(page.chosen, picture)
+        _line, nx, ny, nw = [b for b in page.place_blocks() if b[0] == line][0]
+        self.assertEqual(nx, bx + 96)
+        self.assertAlmostEqual(ny, by + 4 * row, delta=1)
+        px, py, pw, ph = self.shown(picture)
+        self.assertAlmostEqual(px, nx, delta=2)
+        # Its corner resizes it; the block follows the picture's width.
+        press_drag(ink, px + pw - 6, py + ph - 6, -100 * scale, 0)
+        pump(.4)
+        self.assertAlmostEqual(picture.width, pw - 100, delta=2)
+        self.assertEqual([b for b in page.place_blocks() if b[0] == line][0][3], max(120, picture.width))
+        self.assertAlmostEqual(picture.get_width(), picture.width, delta=1)
+        # Saved as a picture in the text (older apps show it in reading order) inside a placed block.
+        note = self.saved()
+        image = [r for r in note.runs if r['style'] == 'image'][-1]
+        place = [r for r in note.runs if r['style'] == 'place' and r['start'] <= image['start'] < r['end']]
+        self.assertEqual(len(place), 1)
+        self.assertEqual(image.get('width'), picture.width)
+        self.assertEqual(note.body[image['start']], '\ufffc')
+
+    def test_picture_in_running_text_is_picked_out_where_it_is(self):
+        self.w._set_ink_layout('pages')
+        pump(.5)
+        ink, page = self.ink, self.page
+        buffer, view = page.buffer, page.view
+        body = buffer.get_text(*buffer.get_bounds(), True)
+        at = buffer.get_iter_at_offset(body.index('Two mics'))
+        at.forward_to_line_end()
+        buffer.place_cursor(at)
+        self.w._choose_picture_file()
+        pump(.8)
+        picture = page.pictures[-1]
+        line = page.picture_line(picture)
+        follows = line + 2
+        it = buffer.get_iter_at_line(follows)[1]
+        before = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, 0, view.get_iter_location(it).y)[1]
+        follow_text = buffer.get_text(it, buffer.get_iter_at_line(follows + 1)[1], True)
+        self.assertEqual(page.place_blocks(), [])
+        px, py, pw, ph = self.shown(picture)
+        row = ink._body_line()
+        press_drag(ink, px + pw / 2, py + ph / 2, 0, -2 * row * ink.frame.scale)
+        blocks = {b[0]: b for b in page.place_blocks()}
+        self.assertIn(line, blocks)
+        self.assertIn(follows, blocks)                   # the text after it stays where it was
+        boxes = {b[0]: b for b in ink.block_boxes()}
+        self.assertAlmostEqual(boxes[follows][5] + boxes[follows][7], before, delta=2)
+        it = buffer.get_iter_at_line(follows)[1]
+        self.assertEqual(buffer.get_text(it, buffer.get_iter_at_line(follows + 1)[1], True), follow_text)
+        self.assertLess(self.shown(picture)[1], py - row)
+
+    def test_scroll_keeps_pictures_in_the_text(self):
+        ink, page = self.ink, self.page
+        self.assertFalse(ink.place_at(*self.empty_spot()))
+        self.w._choose_picture_file()
+        pump(.6)
+        picture = page.pictures[-1]
+        self.assertIsNone(ink.picture_room(picture))
+        self.assertLessEqual(picture.get_width(), page.column_width())
+        self.assertEqual(page.place_blocks(), [])
+
+    def test_long_block_on_pages_continues_on_the_next_page(self):
+        from prairie_apps.notes_ink import page_text_size
+        self.w._set_ink_layout('pages')
+        pump(.5)
+        ink, page = self.ink, self.page
+        buffer, view = page.buffer, page.view
+        frame = ink.frame
+        row = ink._body_line()
+        text_h = page_text_size(frame.size)[1]
+        lead_end = view.get_line_yrange(buffer.get_end_iter())
+        pitch = frame.pitch()
+        k = 0
+        while k * pitch + text_h - 4 * row - frame.head_h < lead_end[0] + lead_end[1] + 2 * row:
+            k += 1
+        y = k * pitch + text_h - 4 * row - frame.head_h       # four rows above a page's foot
+        ink.place_text(240, y)
+        buffer.insert_at_cursor('\n'.join(f'Question {k} for Ari about the show' for k in range(12)))
+        for _ in range(6):
+            pump(.4)
+        first = page.place_blocks()[-1][0]
+        breaks = ink.page_breaks()
+        self.assertTrue(any(first < n for n in breaks))
+        self.assertNotIn(first, breaks)                      # the block itself stays where it was put
+        box = [b for b in ink.block_boxes() if b[0] == first][0]
+        self.assertAlmostEqual(page.place_blocks()[-1][2], math.floor(y / row) * row, delta=row)
+        for n in range(first, box[1] + 1):
+            it = buffer.get_iter_at_line(n)[1]
+            loc = view.get_iter_location(it)
+            top = loc.y + box[7] + frame.head_h
+            p = int(top // pitch)
+            self.assertLessEqual(top + loc.height, p * pitch + text_h + 1,
+                                 (n, first, box, breaks, pitch, text_h, frame.head_h, top, y,
+                                  view.get_line_yrange(it)))
+
+    def test_a_block_put_in_the_gap_between_pages_starts_the_next_page(self):
+        from prairie_apps.notes_ink import page_text_size
+        self.w._set_ink_layout('pages')
+        pump(.5)
+        ink, frame = self.ink, self.ink.frame
+        text_h = page_text_size(frame.size)[1]
+        pitch = frame.pitch()
+        ink.place_text(240, 2 * pitch + text_h + 10 - frame.head_h)
+        y = self.page.place_blocks()[-1][2]
+        self.assertGreaterEqual(y + frame.head_h, 3 * pitch)
+        self.assertLess(y + frame.head_h, 3 * pitch + ink._body_line())
+
+    def test_recording_records_into_the_note_and_plays_in_place(self):
+        from prairie_apps import notes_recording
+        from prairie_apps.notes_files import file_path
+        with mock.patch.dict(os.environ, {'NOTES_RECORD_SOURCE': 'audiotestsrc',
+                                          'NOTES_PLAYBACK_SINK': 'fakesink'}):
+            self.w._start_recording()
+            self.assertIsNotNone(self.w._recorder)
+            pump(.1)
+            chip = self.w._record_chip
+            self.assertEqual(chip.get_name(), 'nt-recording-chip')
+            pump(1.6)
+            self.assertNotEqual(chip.time_label.get_label(), '0:00')
+            self.w._finish_recording()
+            self.assertIsNone(self.w._recorder)
+            for _ in range(60):
+                pump(.2)
+                files = [m for _a, m in self.page.files if m.get('kind') == 'recording']
+                if files:
+                    break
+            self.assertEqual(len(files), 1)
+            metadata = files[0]
+            self.assertTrue(metadata['name'].startswith('Recording ') and metadata['src'].endswith('.ogg'))
+            self.assertAlmostEqual(metadata['seconds'], 1.7, delta=.8)
+            self.assertTrue(notes_recording.unpack_peaks(metadata['peaks']))
+            path = file_path(metadata['src'])
+            self.assertTrue(path.is_file())
+            self.assertEqual(list(notes_recording.recordings_scratch().iterdir()), [])
+            # Shown with the shared VoiceClip; it plays the kept file in place.
+            problems = []
+            box = notes_recording.recording_clip(metadata, path, problems.append)
+            holder = Gtk.Window(child=box)
+            holder.present()
+            box.clip.toggle()
+            pump(1.0)
+            self.assertEqual(problems, [])
+            self.assertTrue(box.clip.playing)
+            self.assertGreater(box.clip.position, 0)
+            box.clip.toggle()
+            holder.destroy()
+            pump(.2)
+        note = self.saved()
+        run = [r for r in note.runs if r['style'] == 'file'][-1]
+        self.assertEqual((run['kind'], run['src']), ('recording', metadata['src']))
+        widget = [c for c in _descendants(self.page.view) if c.get_name() == 'nt-recording-' + run['src'][:12]]
+        self.assertEqual(len(widget), 1)
+        path.unlink()
+
+    def test_cancelled_recording_leaves_nothing(self):
+        from prairie_apps import notes_recording
+        with mock.patch.dict(os.environ, {'NOTES_RECORD_SOURCE': 'audiotestsrc'}):
+            self.w._start_recording()
+            pump(.5)
+            self.w._cancel_recording()
+            pump(.3)
+        self.assertIsNone(self.w._recorder)
+        self.assertEqual(list(notes_recording.recordings_scratch().iterdir()), [])
+        self.assertEqual([m for _a, m in self.page.files if m.get('kind') == 'recording'], [])
+
+
+def _descendants(widget):
+    child = widget.get_first_child()
+    while child is not None:
+        yield child
+        yield from _descendants(child)
+        child = child.get_next_sibling()
+
+
+
 def render_window(window, path):
     paintable = Gtk.WidgetPaintable.new(window)
     width, height = window.get_width(), window.get_height()
@@ -652,6 +894,11 @@ def render_window(window, path):
     renderer = window.get_renderer() or Gsk.CairoRenderer.new()
     texture = renderer.render_texture(node, Graphene.Rect().init(0, 0, width, height))
     texture.save_to_png(str(path))
+
+
+MEDIA_RECORDING = {'src': 'c' * 64 + '.ogg', 'name': 'Recording 7 Dec 14.02.ogg', 'size': 48000, 'kind': 'recording',
+                   'seconds': 42.0, 'peaks': __import__('prairie_apps.notes_recording', fromlist=['x']).pack_peaks(
+                       [0.2 + 0.6 * abs(math.sin(k * 0.37)) * (0.5 + 0.5 * abs(math.sin(k * 0.11))) for k in range(64)])}
 
 
 @unittest.skipUnless(os.environ.get('NOTES_INK_SHOTS'), 'NOTES_INK_SHOTS not set')
@@ -728,6 +975,42 @@ class Pictures(InkWindow):
             pump(.3)
             self.ink.type_at(bx + 248, by + 2)                     # beside it
             buffer.insert_at_cursor('Questions for Ari: how long is the show, and who edits it?')
+        elif mode in ('media', 'media-scroll'):
+            if mode == 'media':
+                self.w._set_ink_layout('canvas')
+                pump(.4)
+            buffer, view = self.page.buffer, self.page.view
+            top, line_h = view.get_line_yrange(buffer.get_end_iter())
+            row = self.ink._body_line()
+            if mode == 'media':
+                self.ink.type_at(24, top + line_h + 6 * row)
+            else:
+                buffer.place_cursor(buffer.get_end_iter())
+            buffer.insert_at_cursor('Ari, after the call:')
+            self.page.insert_file(dict(MEDIA_RECORDING))
+            pump(.4)
+            if mode == 'media':
+                first, bx, by, _bw = self.page.place_blocks()[-1]
+                self.ink.size_block(len(self.page.place_blocks()) - 1, 320)
+                pump(.3)
+                self.ink.place_at(bx + 360, by)
+            self.w._choose_picture_file()
+            pump(.4)
+            if mode == 'media':
+                picture = self.page.pictures[-1]
+                picture.width = 300
+                self.ink.picture_resized(picture)
+                picture.fit()
+                pump(.3)
+                self.page.choose_picture(picture, show_bar=False)
+        elif mode == 'long-block':
+            from prairie_apps.notes_ink import page_text_size
+            self.w._set_ink_layout('pages')
+            pump(.4)
+            frame = self.ink.frame
+            row = self.ink._body_line()
+            self.ink.place_text(240, page_text_size(frame.size)[1] - frame.head_h - 4 * row)
+            self.page.buffer.insert_at_cursor('\n'.join(f'Question {k} for Ari about the show' for k in range(1, 11)))
         elif mode in ('lined', 'paper-menu', 'grid-canvas'):
             self.w._set_ink_layout('canvas' if mode == 'grid-canvas' else 'pages')
             self.ink.set_paper(paper='grid' if mode == 'grid-canvas' else 'lines')
@@ -757,16 +1040,24 @@ class Pictures(InkWindow):
             self.w.page.ink.over.select(blue[:1])
             pump(.3)
         scroll = self.w.body_scroll.get_vadjustment() if hasattr(self.w.body_scroll, 'get_vadjustment') else None
-        if mode in ('canvas', 'grid-canvas', 'blocks'):
+        if mode in ('canvas', 'grid-canvas', 'blocks', 'media'):
             frame = self.w.page.ink.frame
             pump(.4)
             self.w.body_scroll.get_hadjustment().set_value(frame.offset[0] * frame.scale - 60)
-            scroll.set_value((frame.offset[1] - frame.head_h) * frame.scale - 40 + (560 if mode == 'blocks' else 0))
+            scroll.set_value((frame.offset[1] - frame.head_h) * frame.scale - 40
+                             + (560 if mode in ('blocks', 'media') else 0))
             if mode == 'blocks':   # the pointer on the side block's right edge: its width handle
                 ink = self.w.page.ink
                 box = ink.block_boxes()[-1]
                 ink._edge_hover(None, *frame.from_sheet(frame.offset[0] + box[3],
                                                         frame.offset[1] + (box[5] + box[6]) / 2 + box[7]))
+        elif mode == 'long-block':
+            pump(1.2)
+            frame = self.w.page.ink.frame
+            scroll.set_value((frame.pitch() - 260) * frame.scale)
+        elif mode == 'media-scroll':
+            pump(.6)
+            scroll.set_value(scroll.get_upper())
         elif mode in ('pages', 'lined', 'paper-menu'):
             pump(.6)
             scroll.set_value(0)
@@ -836,6 +1127,21 @@ class Pictures(InkWindow):
 
     def test_desktop_light_canvas_blocks(self):
         self.shoot('desktop-light-canvas-blocks', False, 1180, 740, 'blocks')
+
+    def test_desktop_dark_canvas_blocks(self):
+        self.shoot('desktop-dark-canvas-blocks', True, 1180, 740, 'blocks')
+
+    def test_desktop_light_canvas_media(self):
+        self.shoot('desktop-light-canvas-media', False, 1180, 740, 'media')
+
+    def test_desktop_dark_canvas_media(self):
+        self.shoot('desktop-dark-canvas-media', True, 1180, 740, 'media')
+
+    def test_phone_light_media(self):
+        self.shoot('phone-light-media', False, 390, 844, 'media-scroll')
+
+    def test_desktop_light_pages_long_block(self):
+        self.shoot('desktop-light-pages-long-block', False, 1180, 740, 'long-block')
 
     def test_phone_dark_layout_menu(self):
         self.shoot('phone-dark-layout-menu', True, 390, 844, 'menu')

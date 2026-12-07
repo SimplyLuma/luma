@@ -299,7 +299,7 @@ class NotePicture(Gtk.Widget):
 
     def display_size(self) -> tuple[int, int]:
         """The size the picture is shown at in the page's current text column."""
-        return display_size(self.natural, self.width, self.page.column_width() if self.page else 0)
+        return display_size(self.natural, self.width, self.page.picture_room(self) if self.page else 0)
 
     def fit(self) -> None:
         """Measure again for the current text column and chosen width."""
@@ -355,8 +355,10 @@ class NotePicture(Gtk.Widget):
     def _resize_moves(self, _gesture, dx: float, _dy: float) -> None:
         if not self.page.view.get_editable():
             return
-        column = self.page.column_width() or 10_000
+        column = self.page.picture_room(self, most=True) or 10_000
         self.width = int(max(MIN_PICTURE_WIDTH, min(column, self._start_width + dx)))
+        if self.page.ink is not None:
+            self.page.ink.picture_resized(self)
         self.fit()
 
     def _resize_ends(self, _gesture, _dx: float, _dy: float) -> None:
@@ -1174,6 +1176,12 @@ class RichTextPage:
             return 0
         return max(1, width - self.view.get_left_margin() - self.view.get_right_margin() - 2)
 
+    def picture_room(self, picture: NotePicture, most: bool = False) -> int:
+        """How wide a picture may be shown: the text column, or on Pages/Canvas its block's width
+        (`most`: how wide resizing may make it, the block growing with it)."""
+        room = self.ink.picture_room(picture, most) if self.ink is not None else None
+        return int(room) if room else self.column_width()
+
     def fit_pictures(self) -> bool:
         for picture in self.pictures:
             picture.fit()
@@ -1468,6 +1476,8 @@ class RichTextPage:
         bx, by = self.view.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(x), int(y))
         found, at = self.view.get_iter_at_location(bx, by)
         at = at if found else self.buffer.get_end_iter()
+        if self.ink is not None and self.ink.place_at(x, y):
+            at = None                     # Pages/Canvas: dropped in empty space, a block starts there
         if isinstance(value, Gdk.Texture):
             return self.import_texture(value, at)
         files = value.get_files() if hasattr(value, "get_files") else []

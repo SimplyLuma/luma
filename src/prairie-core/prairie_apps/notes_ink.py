@@ -1230,7 +1230,23 @@ class NoteInk:
             lines.append((n, y - before + self.frame.head_h, h - push))
             before += push
         text_h = page_text_size(self.frame.size)[1]
-        self.block_layout.set_breaks(paginate(lines, text_h, self.frame.pitch()))
+        breaks = paginate(lines, text_h, self.frame.pitch())
+        # A placed block stays where it was put; its later paragraphs that would cross a page's foot move
+        # to the top of the next page, like the lead text's (where it shows: laid out + dy).
+        firsts = {b[0] for b in blocks}
+        for first, last, *_rest, dy in self.block_boxes():
+            if first not in firsts:
+                continue
+            lines, before = [], 0
+            for n in range(first + 1, last + 1):
+                it = buffer.get_iter_at_line(n)
+                it = it[1] if isinstance(it, tuple) else it
+                y, h = view.get_line_yrange(it)
+                push = have.get(n, 0)
+                lines.append((n, y - before + dy + self.frame.head_h, h - push))
+                before += push
+            breaks.update(paginate(lines, text_h, self.frame.pitch()))
+        self.block_layout.set_breaks(breaks)
         return False
 
     def _unpaginate(self) -> None:
@@ -1381,9 +1397,16 @@ class NoteInk:
             gesture.set_state(Gtk.EventSequenceState.DENIED)
             return
         vx, vy = self._view_point(x, y)
-        found = self.block_edge(vx, vy)
+        picture = self._picture_at(vx, vy)
+        found = self.block_edge(vx, vy) if picture is None else None
         if found is not None:
             self._edge = ("edge", found)
+        elif picture is not None:
+            # A picture on a sheet: press chooses it, a drag moves it (its own block), its corner resizes it.
+            picture, (px, py, pw, ph) = picture
+            self.page.choose_picture(picture, show_bar=False)
+            corner = vx >= px + pw - self.CORNER and vy >= py + ph - self.CORNER
+            self._edge = ("picture", [picture, "size" if corner else "move", picture.get_width(), None])
         else:
             boxes = self.block_boxes()
             hit = self._hit(vx, vy, boxes)
@@ -1414,6 +1437,20 @@ class NoteInk:
                 self.move_block(k, x + dx / self.frame.scale, y + dy / self.frame.scale)
             else:
                 self.size_block(k, w + dx / self.frame.scale)
+        elif kind == "picture":
+            picture, how, width, start = what
+            if how == "size":
+                most = self.page.picture_room(picture, most=True) or 10_000
+                picture.width = int(max(48, min(most, width + dx / self.frame.scale)))
+                self.picture_resized(picture)
+                picture.fit()
+                what[3] = True
+            elif start is not None or math.hypot(dx, dy) >= 4:
+                if start is None:
+                    start = what[3] = self._own_block(picture)
+                if start is not None:
+                    k, bx, by = start
+                    self.move_block(k, bx + dx / self.frame.scale, by + dy / self.frame.scale)
         elif kind == "select":
             moved, mark = what
             ok, sx, sy = gesture.get_start_point()
@@ -1426,7 +1463,10 @@ class NoteInk:
         if edge is None:
             return
         kind, what = edge
-        if kind == "edge":
+        if kind == "edge" or kind == "picture" and what[3] is not None:
+            if kind == "picture":
+                self.page.changed()
+                self.page.choose_picture(what[0], show_bar=False)
             self.on_changed()
         elif kind == "select":
             self.page.buffer.delete_mark(what[1])
@@ -1435,15 +1475,119 @@ class NoteInk:
 
     def _edge_hover(self, _motion, x, y) -> None:
         """A handle on the side of the block under the pointer: move on the left, width on the right."""
-        found = None
+        found = picture = None
         if self.frame.layout != "scroll" and not self.tools_shown() and x > -1e8:
-            found = self.block_edge(*self._view_point(x, y))
+            vx, vy = self._view_point(x, y)
+            picture = self._picture_at(vx, vy)
+            found = self.block_edge(vx, vy) if picture is None else None
         handle = (found[0], found[1]) if found is not None else None
-        if handle != self.frame.handle:
-            self.frame.handle = handle
-            self.frame.set_cursor_from_name(None if handle is None else
-                                            ("grab" if handle[1] == "left" else "ew-resize"))
+        cursor = None if handle is None else ("grab" if handle[1] == "left" else "ew-resize")
+        if picture is not None:
+            # A picture on a sheet: drag it anywhere; its corner resizes it.
+            px, py, pw, ph = picture[1]
+            cursor = "nwse-resize" if vx >= px + pw - self.CORNER and vy >= py + ph - self.CORNER else "grab"
+        if handle != self.frame.handle or cursor != getattr(self.frame, "cursor_name", None):
+            self.frame.handle, self.frame.cursor_name = handle, cursor
+            self.frame.set_cursor_from_name(cursor)
             self.frame.queue_draw()
+
+    # Pictures and recordings on Pages/Canvas live in placed blocks: older apps show them in reading order.
+    CORNER = 24.0                                 # a chosen picture's resize corner, in sheet units
+
+    def _block_of_line(self, line: int):
+        """(index, first line, x, y, w) of the placed block holding `line`, or None (the lead text)."""
+        found = None
+        for k, (first, x, y, w) in enumerate(self.blocks()):
+            if first <= line:
+                found = (k, first, x, y, w)
+        return found
+
+    def picture_room(self, picture, most: bool = False) -> float | None:
+        """How wide a picture in a placed block may be shown (`most`: may become, the block growing with
+        it); None in Scroll and in the lead text (the text column decides)."""
+        if self.frame.layout == "scroll":
+            return None
+        line = self.page.picture_line(picture)
+        block = self._block_of_line(line) if line is not None else None
+        if block is None:
+            return None
+        _k, _first, x, _y, w = block
+        if not most:
+            return w
+        return max(120.0, page_text_size(self.frame.size)[0] - x) if self.frame.layout == "pages" else 4000.0
+
+    def picture_resized(self, picture) -> None:
+        """A picture resized in a placed block: the block widens (or narrows) to hold it."""
+        line = self.page.picture_line(picture) if self.frame.layout != "scroll" else None
+        block = self._block_of_line(line) if line is not None else None
+        if block is None or not picture.width:
+            return
+        _k, first, x, y, w = block
+        wanted = max(120.0, float(picture.width))
+        if first == line or wanted > w:
+            self.page.add_place(first, x, y, wanted)
+            self.relayout()
+
+    def _picture_at(self, x: float, y: float):
+        """The picture drawn at (x, y) in the view's units: (picture, (x, y, w, h) where it shows)."""
+        for picture in reversed(self.page.pictures):
+            line = self.page.picture_line(picture)
+            ok, bounds = picture.compute_bounds(self.view)
+            if line is None or not ok:
+                continue
+            px, py = bounds.get_x(), bounds.get_y() + self._line_dy(line)
+            pw, ph = bounds.get_width(), bounds.get_height()
+            if px <= x <= px + pw and py <= y <= py + ph:
+                return picture, (px, py, pw, ph)
+        return None
+
+    def _own_block(self, picture):
+        """The placed block that starts with `picture`: (index, x, y). A picture in running text is picked
+        out of it where it is drawn; the text after it stays where it is (its own block)."""
+        Gtk = _gtk()[2]
+        buffer, view = self.page.buffer, self.view
+        line = self.page.picture_line(picture)
+        if line is None:
+            return None
+        for k, (first, x, y, _w) in enumerate(self.blocks()):
+            if first == line:
+                return k, x, y
+        box = next((b for b in self.block_boxes() if b[0] <= line <= b[1]), None)
+        if box is None:
+            return None
+        _f, last, x0, x1, _band, _top, _bottom, dy = box
+
+        def top(n: int) -> float:
+            it = buffer.get_iter_at_line(n)
+            it = it[1] if isinstance(it, tuple) else it
+            return view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, 0, view.get_iter_location(it).y)[1] + dy
+
+        blank = buffer.get_iter_at_line(line + 1) if line + 1 <= last else None
+        blank = blank[1] if isinstance(blank, tuple) else blank
+        after = line + 2 if blank is not None and blank.ends_line() else line + 1
+        # The picture's paragraph and the blank one after it (insert_picture) go; what follows stays put.
+        if after <= last and after < buffer.get_line_count():
+            self.page.add_place(after, x0, top(after), x1 - x0)
+        ok, bounds = picture.compute_bounds(view)
+        self.page.add_place(line, x0, top(line), max(120.0, bounds.get_width() if ok else x1 - x0))
+        self.relayout()
+        for k, (first, x, y, _w) in enumerate(self.blocks()):
+            if first == line:
+                return k, x, y
+        return None
+
+    def place_at(self, x: float, y: float) -> bool:
+        """Something dropped at (x, y) in the view's units: in empty space on Pages/Canvas a block starts
+        there (a paragraph for it and a blank one after) and the caret waits in it. False elsewhere."""
+        if self.frame.layout == "scroll" or not hasattr(self.page, "add_place") or self._hit(x, y) is not None:
+            return False
+        self.place_text(x, y)
+        buffer = self.page.buffer
+        buffer.insert_at_cursor("\n")
+        it = buffer.get_iter_at_mark(buffer.get_insert())
+        it.backward_char()
+        buffer.place_cursor(it)
+        return True
 
     def place_text(self, x: float, y: float) -> None:
         """Start a text block at (x, y) in the view's units: snapped to 8 pt across and to the body-line
@@ -1456,6 +1600,11 @@ class NoteInk:
         if self.frame.layout == "pages":
             w = max(120.0, page_text_size(self.frame.size)[0] - x)
             x = min(x, page_text_size(self.frame.size)[0] - w)
+            # Not in the gap between pages: a block whose first line would not fit starts the next page.
+            pitch, top = self.frame.pitch(), y + self.frame.head_h
+            page = int(top // pitch)
+            if top + row > page * pitch + page_text_size(self.frame.size)[1]:
+                y = math.ceil(((page + 1) * pitch - self.frame.head_h) / row) * row
         else:
             w = max(240.0, CANVAS_COLUMN - x)
         later = [b for b in self.blocks() if (b[2], b[1]) > (y, x)]
