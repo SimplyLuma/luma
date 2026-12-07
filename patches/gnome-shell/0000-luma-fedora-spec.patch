@@ -396,7 +396,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Patch1424:      0424-glide-offers-nothing-while-hop-hosts.patch
 +Patch1425:      0425-window-corners-leave-gtk-frames.patch
 +Patch1426:      0426-dock-menu-first-party-background-always-allowed.patch
-+Patch1427:      0427-quick-options-bluetooth-pairing-stays-in-its-sheet.patch
++Patch1428:      0428-quick-options-bluetooth-pairing-stays-in-its-sheet.patch
 +Source9000:     quick-options-page.js
 +Source9001:     quick-options-network.js
 +Source9002:     window-corners-first-commit.js

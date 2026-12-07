@@ -871,7 +871,7 @@ done < <(sed -n 's/^+Patch[0-9][0-9]*:[[:space:]]*\([^[:space:]]*\.patch\)$/\1/p
       ! grep -Fq "_openWindowsHeader" appMenu.js
       # A first-party agent shows no switch in the dock menu (0426).
       grep -Fq "_setSystem(Boolean(agent[" appMenu.js
-      # Quick Options pairing stays in its sheet and replaces its own stale agent (0427).
+      # Quick Options pairing stays in its sheet and replaces its own stale agent (0428).
       gresource extract usr/lib64/gnome-shell/libshell-18.so \
         /org/gnome/shell/ui/status/bluetooth.js >bluetooth.js
       grep -Fq "this._nearSection.itemActivated = () => {};" bluetooth.js

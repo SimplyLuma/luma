@@ -1326,7 +1326,7 @@ hides the switch and shows a plain "Always Allowed" label, and the row is
 neither reactive nor focusable. Agents without the key keep the switch.
 Checked in the packaged verification of `build-gnome-shell.sh`.
 
-`0427-quick-options-bluetooth-pairing-stays-in-its-sheet.patch`: tapping a
+`0428-quick-options-bluetooth-pairing-stays-in-its-sheet.patch`: tapping a
 nearby device no longer closes the Bluetooth sheet, which cancelled the
 pairing while RegisterAgent was in flight and left that agent registered in
 BlueZ (one per sender), so every later tap failed with AlreadyExists. Once
