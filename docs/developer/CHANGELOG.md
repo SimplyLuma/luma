@@ -10,6 +10,14 @@ section: Overview
 Changes to these docs that affect what you build, newest first. Platform API
 changes name the platform version they apply to.
 
+## December 7, 2026: handwriting ink
+
+**Added**
+
+- `InkCanvas`, `InkLayer`, `InkHistory`, `Stroke`, `StrokeBuilder`: pressure
+  strokes with pen, pencil and highlighter, stroke and partial erasing, undo,
+  and the ink layer format apps store and sync (`LUMAUI_API_LEVEL` 22).
+
 ## December 7, 2026: one markup tool row
 
 **Added**

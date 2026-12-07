@@ -48,7 +48,7 @@ easy to unit test.
 | [LumaUI](#lumaui) | `LUMAUI_API_LEVEL`, `install_lumaui`, `reduced_motion`, `lumaui_icon`, `LayerHost`, `Toast`, `ToastHost`, `TOAST_KINDS`, `DestructiveDialog`, `StackedButton`, `StackedButtons`, `CountBadge`, `count_text`, `CategoryPill`, `CATEGORIES`, `TypeLabel`, `apply_type`, `type_class`, `TYPE_ROLES` |
 | [Controls, insets and fields](#controls-insets-and-fields) | `TextButton`, `Button`, `IconOnlyButton`, `Switch`, `Checkbox`, `TextField`, `HeroTitleField`, `ParagraphField`, `ChoiceList`, `Disclosure`, `Tooltip`, `Inset`, `TwoColumnInset` |
 | [Phone structure and tabs](#phone-structure-and-tabs) | `ListFirst`, `TitleIsland`, `TabBar`, `ModeSwitch`, `SwipeRow`, `SwipeAction`, `AZIndex` |
-| [The action bar's panels and items](#the-action-bars-panels-and-items) | `ActionCenter`, `BarAction`, `BarWidget`, `BarModes`, `panel_list`, `PanelRow`, `PanelSwitch`, `PanelChoices`, `PanelField`, `PanelConfirm`, `BarTiles`, `ToolPalette`, `MarkupTools`, `MarkupTool`, `MARKUP_TOOLS`, `MARKUP_INKS`, `MARKUP_WIDTHS` |
+| [The action bar's panels and items](#the-action-bars-panels-and-items) | `ActionCenter`, `BarAction`, `BarWidget`, `BarModes`, `panel_list`, `PanelRow`, `PanelSwitch`, `PanelChoices`, `PanelField`, `PanelConfirm`, `BarTiles`, `ToolPalette`, `MarkupTools`, `MarkupTool`, `MARKUP_TOOLS`, `MARKUP_INKS`, `MARKUP_WIDTHS`, `InkCanvas`, `InkLayer`, `InkHistory`, `Stroke`, `StrokeBuilder` |
 
 ---
 
@@ -1185,6 +1185,27 @@ MarkupTools(tools, *, context, inks=MARKUP_INKS, widths=MARKUP_WIDTHS, ink=None,
   `set_tool(key)` lights it, `show_tools(keys)` sets the visible tools and
   their order, `set_ready(bool)` enables them, `open_style()` opens the ink
   and width menu (`widths_shown = False` leaves widths out). `LUMAUI_API_LEVEL` 21.
+
+```python
+InkCanvas(layer=None, history=None, role="all")   # handwriting on content; "under" / "over" split a layer
+InkLayer(id=None, layout="scroll", paper="plain", size="a4", width=0.0, device="local")
+InkHistory(layer)                                 # undo and redo, one step per gesture
+```
+
+- `InkCanvas` draws an `InkLayer` and edits it with a pen, mouse or finger:
+  `set_tool("pen" | "pencil" | "highlighter" | "eraser")`, `set_style(ink=,
+  width=)` (inks as in `MARKUP_INKS`, or `"ink"`: black on light paper, white
+  on dark), `eraser = "stroke" | "partial"`, `set_drawing(bool)` (the app's
+  Draw key: mouse, touchpad and finger draw only while it is on), `undo()`,
+  `redo()`, `refresh()` after the layer changed elsewhere. A pen's eraser end
+  always erases; touch never draws once a pen has been seen and is ignored
+  near the pen (palm rejection). Signals: `changed`, `pen-near(bool)` (show
+  the tool row; the canvas switches nothing itself). Finished ink is one
+  cached render node; a frame adds only the live stroke.
+- `InkLayer.to_blob()` / `from_blob()` is the stored form (gzip of canonical
+  JSON, `"lumaink": 1`, named `blob_name()` = `<sha256>.ink`); `merge(other)`
+  needs no base version. Items never change: erasing records the id, a
+  partial erase writes the pieces as new strokes. `LUMAUI_API_LEVEL` 22.
 
 - An icon-only `BarAction` needs a `tooltip`; it is the accessible name.
   `primary=True` on one action per bar.
