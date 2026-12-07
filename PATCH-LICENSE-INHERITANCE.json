@@ -111,6 +111,16 @@
       "note": ""
     },
     {
+      "family": "cinnamon-screensaver",
+      "path": "patches/cinnamon-screensaver/",
+      "status": "documented",
+      "observed_patch_headers": {},
+      "documented_component_licenses": [
+        "GPL-2.0-or-later"
+      ],
+      "note": "cinnamon-screensaver is GPL-2.0-or-later (its COPYING; Fedora's aggregate also lists LGPLv2+ for libcscreensaver). The patch changes src/manager.py only."
+    },
+    {
       "family": "cosmic-greeter",
       "path": "patches/cosmic-greeter/",
       "status": "documented",
