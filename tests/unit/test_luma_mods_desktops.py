@@ -141,6 +141,36 @@ class Service(unittest.TestCase):
             self.call(method, parameters).return_dbus_error.assert_called_once()
         self.service._authority.check.assert_not_called()
 
+    def test_the_gallery_is_still_itself_after_a_merge(self):
+        """A switch merges or unmerges /usr: the running gallery's Python is then named /bin/python3.14,
+        from the earlier /usr. The same program, byte for byte, is still the system Python."""
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            (root / "usr/bin").mkdir(parents=True)
+            (root / "old/bin").mkdir(parents=True)
+            (root / "usr/bin/python3.14").write_bytes(b"python")
+            os.symlink("python3.14", root / "usr/bin/python3")
+            (root / "old/bin/python3.14").write_bytes(b"python")
+            (root / "other").write_bytes(b"pythoN")
+            running = root / "exe"
+            os.symlink(root / "old/bin/python3.14", running)
+            pattern = system_service.re.compile(rf"{root}/usr/bin/python3(?:\.[0-9]+)?")
+            with mock.patch.object(system_service, "INTERPRETER", pattern), \
+                    mock.patch.object(system_service, "_root_owned", return_value=True), \
+                    mock.patch.object(system_service, "_root_program", return_value=True):
+                self.assertTrue(system_service.trusted_interpreter(running, str(root / "usr/bin/python3")))
+                running.unlink()
+                os.symlink(root / "other", running)
+                self.assertFalse(system_service.trusted_interpreter(running, str(root / "usr/bin/python3")))
+            with mock.patch.object(system_service, "INTERPRETER", pattern), \
+                    mock.patch.object(system_service, "_root_owned", return_value=True), \
+                    mock.patch.object(system_service, "_root_program", return_value=False):
+                running.unlink()
+                os.symlink(root / "old/bin/python3.14", running)
+                self.assertFalse(system_service.trusted_interpreter(running, str(root / "usr/bin/python3")))
+
     def test_the_policy_lets_the_person_at_the_computer_switch(self):
         policy = (ROOT / "src/luma-mods/data/org.projectluma.mods.policy").read_text()
         action = policy.split('<action id="org.projectluma.mods.switch-desktop">', 1)[1].split("</action>", 1)[0]

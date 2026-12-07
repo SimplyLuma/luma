@@ -49,6 +49,7 @@ DEPOT_CALLERS = frozenset({DEPOT_APP, "luma-depot"})
 DEPOT_METHODS = frozenset({"GetStatus", "ListBuiltin", "GetBuiltinTransaction", "RemoveBuiltin",
                            "ReinstallBuiltin"})
 INTERPRETER = re.compile(r"/usr/bin/python3(?:\.[0-9]+)?")
+SYSTEM_PYTHON = "/usr/bin/python3"
 PROC = Path("/proc")
 
 
@@ -86,6 +87,41 @@ def delivered_pidfd(values, fds) -> int:
     if not isinstance(descriptor, int) or descriptor < 0:
         raise TransactionError("the bus delivered an invalid process descriptor")
     return descriptor
+
+
+def _root_program(info: os.stat_result) -> bool:
+    return stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
+
+
+def trusted_interpreter(running: Path, system_python: str = SYSTEM_PYTHON) -> bool:
+    """Whether a process runs the system's root-owned Python. A process started before a system extension
+    merge or unmerge runs its program from the earlier /usr, which /proc names without /usr
+    (/bin/python3.14) on another st_dev: it is still the system Python when it is the same root-owned
+    program, byte for byte (as luma_installer's proxy check accepts the Flatpak proxy)."""
+    try:
+        executable = os.readlink(running)
+    except OSError:
+        return False
+    if INTERPRETER.fullmatch(executable) and _root_owned(executable):
+        return True
+    trusted_path = os.path.realpath(system_python)
+    if not INTERPRETER.fullmatch(trusted_path) or not _root_owned(trusted_path):
+        return False
+    try:
+        with open(running, "rb") as first, open(trusted_path, "rb", opener=lambda path, flags: os.open(
+                path, flags | os.O_NOFOLLOW | os.O_CLOEXEC)) as second:
+            left_info, right_info = os.fstat(first.fileno()), os.fstat(second.fileno())
+            if not _root_program(left_info) or left_info.st_size != right_info.st_size \
+                    or left_info.st_size > 64 << 20:
+                return False
+            while True:
+                left, right = first.read(1 << 20), second.read(1 << 20)
+                if left != right:
+                    return False
+                if not left:
+                    return True
+    except OSError:
+        return False
 
 
 def process_start(pid: int, proc: Path = PROC) -> str | None:
@@ -183,7 +219,7 @@ def sandbox_child(info, text: str, proxy_pid: int, uid: int, *, runtime: Path = 
 
 
 def admit_process(pid: int, uid: int, *, proc: Path = PROC, deployment=None, trusted_proxy=None,
-                  child_of=None) -> str:
+                  child_of=None, system_python: str = SYSTEM_PYTHON) -> str:
     """Who the caller is, if it may use this service at all: the signed Mods
     or Depot app (its Flatpak deployment checked as the installer checks it:
     the app ID alone proves nothing), the host Mods gallery, or root. Anything
@@ -222,13 +258,12 @@ def admit_process(pid: int, uid: int, *, proc: Path = PROC, deployment=None, tru
     if uid == 0:
         return "root"
     try:
-        executable = os.readlink(base / "exe")
         argv = (base / "cmdline").read_bytes().split(b"\0")
     except OSError as error:
         raise TransactionError("the caller could not be identified") from error
     script = argv[1].decode("utf-8", "replace") if len(argv) > 1 else ""
-    if (INTERPRETER.fullmatch(executable) and _root_owned(executable)
-            and script in TRUSTED_SCRIPTS and _root_owned(script)):
+    if (script in TRUSTED_SCRIPTS and _root_owned(script)
+            and trusted_interpreter(base / "exe", system_python)):
         return "luma-depot" if script == "/usr/bin/luma-depot" else "luma-mods"
     raise TransactionError("only Mods can use system Mod transactions")
 
