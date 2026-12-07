@@ -118,6 +118,8 @@ DEVICES_MAX_AGE = 300.0
 
 
 class Sync:
+    _signal_lock = threading.Lock()     # the long-poll and the sync thread both tell Glide, Hop and Nearby
+
     def __init__(self, apps=None) -> None:
         registration = load_registration()
         if registration is None:
@@ -148,6 +150,7 @@ class Sync:
         self._sizes: dict[str, tuple[float, int]] = {}
         self._settings_lock = threading.Lock()
         self._listing: dict[str, object] | None = None    # each zone's sequence at the last finished cycle
+        self._signalled: dict[str, object] | None = None  # each offer zone's sequence when Glide, Hop, Nearby were told
         self.listed_seq: int | None = None                  # the Hub sequence the zones were last listed for (list_zones)
         self.last: dict[str, object] = self.local.get("last", {})
         self.apps_api, self.apps_cycle = apps if apps is not None else make_apps()
@@ -332,6 +335,8 @@ class Sync:
                 # pass, no per-app requests: that pass ran ~27 Hub requests on every other device's window change.
                 return self._light(listing=listing, seq=seq_at_start, started=started, requests_at_start=requests_at_start)
             try:
+                if only_app is None:
+                    self.reseal_offers()            # before the apps pass, which can take minutes on a new device
                 self._joins()
                 if settings["categories"]["apps"] and not only_app:
                     self.sync_apps()
@@ -399,16 +404,57 @@ class Sync:
         return self._record("up_to_date", "", seconds=round(time.time() - started, 2),
                             requests=self.hub.requests - requests_at_start)
 
-    def _peers_changed(self, listing: dict) -> None:
+    def _peers_changed(self, listing: dict | None = None) -> None:
         """Glide, Hop and Nearby read the offers themselves (GlidePeers, HopPeers, NearbyPeers): tell each one whose
-        zone moved since the last finished cycle, light or full (a device's restart brings a full cycle)."""
-        if self._listing is None:
+        zone moved since it was last told. Called by every finished cycle, light or full, and by the long-poll as soon
+        as a listing shows an offer moved: a device that just joined has its first cycle (apps, app data) ahead of it,
+        and luma-hop, which asked before the sign-in and heard SignedOut, reads its peers again only on this signal.
+        The first listing after the start tells each one whose zone exists."""
+        listing = self._listed() if listing is None else listing
+        with self._signal_lock:
+            told = getattr(self, "_signalled", None)
+            told = told if told is not None else (self._listing or {})
+            now = dict(told)
+            for zone, signal in ((glide.ZONE, "GlidePeersChanged"), (hop.ZONE, "HopPeersChanged"),
+                                 (nearby.ZONE, "NearbyPeersChanged")):
+                zone_id = self.engine.zone_id(zone)
+                seq, was = listing.get(zone_id), told.get(zone_id)
+                if isinstance(seq, int) and isinstance(was, int) and seq < was:
+                    continue                # a cycle's listing from before the long-poll's: nothing new
+                if seq != was:
+                    self.emit(signal)
+                now[zone_id] = seq
+            self._signalled = now
+
+    def offers_heard(self) -> None:
+        """The long-poll heard another device's change (service.poller, after list_zones). When no listing was made for
+        it (a cycle is running: the first after a join can take minutes), the zones are listed here and the offer
+        zones' newer sequences handed to the engine, so GlidePeers, HopPeers and NearbyPeers fetch them; a newer
+        sequence only ever makes a read fetch. Then Glide, Hop and Nearby are told."""
+        if not self.account.activated():
             return
-        for zone, signal in ((glide.ZONE, "GlidePeersChanged"), (hop.ZONE, "HopPeersChanged"),
-                             (nearby.ZONE, "NearbyPeersChanged")):
-            zone_id = self.engine.zone_id(zone)
-            if listing.get(zone_id) != self._listing.get(zone_id):
-                self.emit(signal)
+        if self.engine.hub_seq is not None and self._listed_for(self.engine.hub_seq):
+            self._peers_changed()
+            return
+        listed = {zone["zone"]: zone for zone in self.hub.get("zones")["zones"]}
+        offers = {self.engine.zone_id(label) for label in (glide.ZONE, hop.ZONE, nearby.ZONE)}
+        known = dict(self.engine._zones)
+        for zone_id in offers & set(listed):
+            seq, was = listed[zone_id].get("seq"), (known.get(zone_id) or {}).get("seq")
+            if zone_id not in known or (isinstance(seq, int) and isinstance(was, int) and seq > was):
+                known[zone_id] = listed[zone_id]
+        self.engine._zones = known          # one rebind: the sync thread sees the old or the new listing, whole
+        self._peers_changed({zone_id: listed[zone_id].get("seq") for zone_id in offers if zone_id in listed})
+
+    def reseal_offers(self) -> None:
+        """A device joined or left: this device's Glide, Hop and Nearby offers are sealed again for the members now,
+        so a device that just joined can reach this one at once, not when luma-glide, luma-hop or luma-nearbyd next
+        renews (up to five minutes)."""
+        for offers in (self.glide, self.hop, self.nearby):
+            try:
+                offers.reseal()
+            except (Offline, HubError) as error:
+                log.info("%s: the offer is sealed again on the next cycle (%s)", offers.ZONE, error)
 
     def _only_light_zones_changed(self) -> bool:
         """Every zone with something new since this device last read it is the Continue, Glide, Hop or Nearby zone or a settings zone,
