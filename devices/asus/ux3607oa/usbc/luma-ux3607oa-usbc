@@ -1,10 +1,38 @@
 #!/bin/bash
 # SPDX-License-Identifier: Apache-2.0
-# USB-C partners that need Thunderbolt 3 or USB4, which this laptop cannot drive.
+# USB-C partners that only work over Thunderbolt 3 or USB4, which this laptop
+# cannot drive (no USB4 host router).
 #   udev PORT TUNNEL   (root, from 60-luma-ux3607oa-usbc.rules) record the port state
-#   notify             (user session) show one notification per port and plug
+#   notify             (user session) one notification per port and plug, only
+#                      when the port ends up with no screen and no USB device
+#
+# The kernel sends the legacy PAN_EN request on this board, so the firmware
+# runs such partners in DisplayPort alternate mode and USB3 where they offer
+# it. Override for testing: kernel argument pmic_glink_altmode.pan_en=1 (the
+# versioned request, firmware enters Thunderbolt 3) or =0 (legacy); default -1
+# picks per board. The argument in use is logged as "PAN_EN argument".
 set -u
 state=/run/luma/usbc-tunnel
+sys=${LUMA_USBC_SYSFS:-/sys}
+settle=${LUMA_USBC_SETTLE:-10}
+
+# USB-C port -> USB controller and DisplayPort connector
+# (glymur-asus-zenbook-a16-ux3607oa.dts: connector@0 = usb@a600000 + mdss_dp0
+# = DP-1, connector@1 = usb@a800000 + mdss_dp1 = DP-2).
+usb_ctrl=(a600000 a800000)
+
+port_works() {
+    local port=$1 d s
+    [ -n "${usb_ctrl[$port]:-}" ] || return 1
+    for d in "$sys"/bus/usb/devices/*-*; do
+        [[ ${d##*/} =~ ^[0-9]+-[0-9.]+$ ]] || continue
+        [[ $(readlink -f "$d") == */"${usb_ctrl[$port]}".usb/* ]] && return 0
+    done
+    for s in "$sys"/class/drm/card*-DP-$((port + 1))/status; do
+        [ "$(cat "$s" 2>/dev/null)" = connected ] && return 0
+    done
+    return 1
+}
 
 case ${1:-} in
 udev)
@@ -18,6 +46,8 @@ udev)
     ;;
 notify)
     seen=${XDG_RUNTIME_DIR:?}/luma-usbc-tunnel-seen
+    # Give USB and DisplayPort time to come up before deciding the port is dead.
+    [ -s "$state" ] && sleep "$settle"
     current=$( [ -f "$state" ] && cat "$state" )
     # Forget ports that left the state, so the next plug notifies again.
     if [ -f "$seen" ]; then
@@ -27,13 +57,15 @@ notify)
     while read -r port tunnel; do
         [ -n "${port:-}" ] || continue
         grep -Fxq "$port $tunnel" "$seen" 2>/dev/null && continue
+        port_works "$port" && continue
         if [ "$tunnel" = tbt3 ]; then
-            summary="This dock needs Thunderbolt"
+            summary="This dock won't work on this laptop"
+            body="It only works over Thunderbolt, and this laptop can't use Thunderbolt yet. Its screens and USB ports stay off."
         else
-            summary="This device needs USB4"
+            summary="This device won't work on this laptop"
+            body="It only works over USB4, and this laptop can't use USB4 yet. Its screens and USB ports stay off."
         fi
         # gdbus reads a bare -1 as an option; pass the timeout as GVariant text.
-        body="It can charge the laptop, but its screens and USB ports don't work on this laptop yet. A USB-C dock or USB-C display cable works."
         gdbus call --session --dest org.freedesktop.Notifications \
             --object-path /org/freedesktop/Notifications \
             --method org.freedesktop.Notifications.Notify \

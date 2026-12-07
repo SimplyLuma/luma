@@ -53,9 +53,13 @@
       {
         "path": "0005-drm-msm-Keep-the-link-bpp-fit-and-the-DP-dither-on-e.patch",
         "sha256": "a4c266fa8ec12e2b9c1a5da1b3ed2dee92b2559975ed49a3b35473958bc04d9a"
+      },
+      {
+        "path": "0006-soc-qcom-pmic_glink_altmode-Send-the-legacy-PAN_EN-o.patch",
+        "sha256": "90e68be34d0d511e61fcca14c86bf488506ec93ed58e1948568886675c8317cb"
       }
     ],
-    "result_tree": "7f6aee70e99970b0981cbe3cac83316c32deb9f8"
+    "result_tree": "1bee9de6390a6ea63b9bfa512ef33943818f3eef"
   },
   "base_config": {
     "source": "a16",

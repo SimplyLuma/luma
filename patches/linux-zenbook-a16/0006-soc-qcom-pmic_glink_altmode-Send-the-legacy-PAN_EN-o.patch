@@ -1,0 +1,119 @@
+From f426e01bc7e7589471f1730e054ddd88c8e10425 Mon Sep 17 00:00:00 2001
+From: Nick McMillen <153555205+nmcmil@users.noreply.github.com>
+Date: Mon, 7 Dec 2026 11:55:38 -0500
+Subject: [PATCH] soc: qcom: pmic_glink_altmode: Send the legacy PAN_EN on
+ Glymur without a host router
+
+Since the versioned PAN_EN request with the installer OS type, the
+firmware on a Zenbook A16 (Glymur, BIOS 309) still enters Thunderbolt 3
+with partners that offer it: a Thunderbolt 3 dock, and a USB-C monitor
+with a built-in hub. There is no USB4 host router, so the link carries
+nothing and both only exchange power. With the legacy request
+(pmic_glink_altmode.pan_en=0) the same monitor shows a picture over
+DisplayPort alternate mode; on the same kernel without it, and on the
+previous kernel, it does not.
+
+Send the legacy request by default on Glymur boards where no connector
+has a USB4 host router in its graph, and keep the versioned request on
+every other board. The pan_en parameter stays as an override: 0 legacy,
+1 versioned with the installer OS type, -1 (default) picks per board.
+---
+ drivers/soc/qcom/pmic_glink_altmode.c | 42 ++++++++++++++++++++-------
+ 1 file changed, 31 insertions(+), 11 deletions(-)
+
+diff --git a/drivers/soc/qcom/pmic_glink_altmode.c b/drivers/soc/qcom/pmic_glink_altmode.c
+index af9b9ae..8c4a545 100644
+--- a/drivers/soc/qcom/pmic_glink_altmode.c
++++ b/drivers/soc/qcom/pmic_glink_altmode.c
+@@ -38,14 +38,23 @@
+  #define PAN_EN_OS_INSTALLER	2
+ #define PAN_EN_VERSION		GENMASK(2, 0)
+ 
++#define PAN_EN_INSTALLER	(FIELD_PREP(PAN_EN_VERSION, 1) | \
++				 FIELD_PREP(PAN_EN_OS_TYPE, PAN_EN_OS_INSTALLER))
++
+ /*
+- * PAN_EN argument; -1 sends the versioned request with the installer OS type.
+- * 0 is the legacy request. Glymur firmware has been seen to enter TBT3 with the
+- * versioned one although no host router is present.
++ * PAN_EN request: 0 legacy, 1 versioned with the installer OS type, any other
++ * value (default -1) picks one per board.
++ *
++ * Glymur firmware that gets the versioned request still enters Thunderbolt 3
++ * when the partner offers it. Without a USB4 host router behind the port that
++ * link carries nothing, and the partner only exchanges power. With the legacy
++ * request the firmware uses DisplayPort alternate mode for such partners. So
++ * the legacy request is the default on Glymur boards where no port has a host
++ * router, and the versioned one everywhere else.
+  */
+ static int pan_en = -1;
+ module_param(pan_en, int, 0444);
+-MODULE_PARM_DESC(pan_en, "PAN_EN argument (-1: versioned, OS type installer; 0: legacy)");
++MODULE_PARM_DESC(pan_en, "PAN_EN request: -1 auto (legacy on Glymur without a USB4 host router), 0 legacy, 1 versioned with OS type installer");
+ 
+ struct usbc_write_req {
+ 	struct pmic_glink_hdr   hdr;
+@@ -155,6 +164,7 @@ struct pmic_glink_altmode {
+ 	struct pmic_glink_client *client;
+ 
+ 	struct work_struct enable_work;
++	bool legacy_pan_en;
+ 
+ 	struct pmic_glink_altmode_port ports[PMIC_GLINK_MAX_PORTS];
+ };
+@@ -606,14 +616,19 @@ static void pmic_glink_altmode_enable_worker(struct work_struct *work)
+ 	u32 arg;
+ 	int ret;
+ 
+-	/* Set OS to installer for now to restrict USB4/TBT negotiation */
+-	if (pan_en < 0)
+-		arg = FIELD_PREP(PAN_EN_VERSION, 1) |
+-		      FIELD_PREP(PAN_EN_OS_TYPE, PAN_EN_OS_INSTALLER);
+-	else
+-		arg = pan_en;
++	switch (pan_en) {
++	case 0:
++		arg = 0;
++		break;
++	case 1:
++		arg = PAN_EN_INSTALLER;
++		break;
++	default:
++		arg = altmode->legacy_pan_en ? 0 : PAN_EN_INSTALLER;
++		break;
++	}
+ 
+-	dev_info(altmode->dev, "PAN_EN argument %#x\n", arg);
++	dev_info(altmode->dev, "PAN_EN argument %#x (pan_en=%d)\n", arg, pan_en);
+ 
+ 	ret = pmic_glink_altmode_request(altmode, ALTMODE_PAN_EN, arg);
+ 	if (ret)
+@@ -667,6 +682,7 @@ static int pmic_glink_altmode_probe(struct auxiliary_device *adev,
+ 	const struct of_device_id *match;
+ 	struct fwnode_handle *fwnode;
+ 	struct device *dev = &adev->dev;
++	bool host_router = false;
+ 	u32 port;
+ 	int ret;
+ 
+@@ -709,6 +725,7 @@ static int pmic_glink_altmode_probe(struct auxiliary_device *adev,
+ 		alt_port->altmode = altmode;
+ 		alt_port->index = port;
+ 		alt_port->has_host_router = pmic_glink_altmode_has_host_router(fwnode);
++		host_router |= alt_port->has_host_router;
+ 		INIT_WORK(&alt_port->work, pmic_glink_altmode_worker);
+ 
+ 		alt_port->bridge = devm_drm_dp_hpd_bridge_alloc(dev, to_of_node(fwnode));
+@@ -771,6 +788,9 @@ static int pmic_glink_altmode_probe(struct auxiliary_device *adev,
+ 		}
+ 	}
+ 
++	altmode->legacy_pan_en = !host_router &&
++		of_device_is_compatible(dev->parent->of_node, "qcom,glymur-pmic-glink");
++
+ 	for (port = 0; port < ARRAY_SIZE(altmode->ports); port++) {
+ 		alt_port = &altmode->ports[port];
+ 		if (!alt_port->bridge)
+-- 
+2.55.0
+
