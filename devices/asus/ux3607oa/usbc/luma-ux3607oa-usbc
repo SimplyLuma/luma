@@ -32,12 +32,13 @@ notify)
         else
             summary="This device needs USB4"
         fi
+        # gdbus reads a bare -1 as an option; pass the timeout as GVariant text.
         body="It can charge the laptop, but its screens and USB ports don't work on this laptop yet. A USB-C dock or USB-C display cable works."
         gdbus call --session --dest org.freedesktop.Notifications \
             --object-path /org/freedesktop/Notifications \
             --method org.freedesktop.Notifications.Notify \
             "Settings" 0 "drive-removable-media-symbolic" "$summary" "$body" '[]' \
-            "{'urgency': <byte 1>, 'category': <'device'>}" -1 >/dev/null &&
+            "{'urgency': <byte 1>, 'category': <'device'>}" 'int32 -1' >/dev/null &&
             echo "$port $tunnel" >>"$seen"
     done <<<"$current"
     ;;

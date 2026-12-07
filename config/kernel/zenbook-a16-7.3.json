@@ -1,7 +1,7 @@
 {
   "schema": "org.projectluma.kernel-source/v1",
   "version": "7.3.6",
-  "release": "7.3.6-4.luma.zenbooka16.fc44.aarch64",
+  "release": "7.3.6-5.luma.zenbooka16.fc44.aarch64",
   "architecture": "aarch64",
   "device_tree": "qcom/glymur-asus-zenbook-a16-ux3607oa.dtb",
   "sources": {
@@ -49,9 +49,13 @@
       {
         "path": "0004-drm-msm-dp-Pick-the-eDP-bpp-from-the-link-caps-it-wi.patch",
         "sha256": "f3a23b6653bed6a94a50afb2301f9a5c4041e7338574d864718b0993d6d64e71"
+      },
+      {
+        "path": "0005-drm-msm-Keep-the-link-bpp-fit-and-the-DP-dither-on-e.patch",
+        "sha256": "a4c266fa8ec12e2b9c1a5da1b3ed2dee92b2559975ed49a3b35473958bc04d9a"
       }
     ],
-    "result_tree": "1b63aeab52fce0229df11461ed1b6bb23f63f3c6"
+    "result_tree": "7f6aee70e99970b0981cbe3cac83316c32deb9f8"
   },
   "base_config": {
     "source": "a16",
