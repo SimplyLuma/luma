@@ -9,6 +9,8 @@
 #
 #   run.sh OUTDIR                     desktop 1280x800, dark and light
 #   POSTURE=phone run.sh OUTDIR       phone 400x860 (needs the logind stand-in)
+#   EDGES=1 run.sh OUTDIR             Glide's edges on three monitors at mixed
+#                                     scales (dark only, no pictures)
 #   OVERLAY=dir run.sh OUTDIR         G_RESOURCE_OVERLAYS root (js/ui, data/theme)
 #                                     instead of the installed Shell
 #   BACKDROPS=dir run.sh OUTDIR       prism.png, meadow.png (Design Center wallpapers/)
@@ -22,8 +24,11 @@ set -euo pipefail
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 out=$1
 posture=${POSTURE:-desktop}
-monitor=1280x800
-[ "$posture" = phone ] && monitor=400x860
+monitors=(1280x800)
+[ "$posture" = phone ] && monitors=(400x860)
+[ -n "${EDGES:-}" ] && monitors=(1920x1200 2560x1440 2880x1800)
+virtual=()
+for m in "${monitors[@]}"; do virtual+=(--virtual-monitor "$m"); done
 rm -rf "$out/runtime" "$out/config"
 mkdir -p "$out/runtime" "$out/config/glib-2.0/settings"
 chmod 0700 "$out/runtime"
@@ -56,7 +61,9 @@ if [ "$posture" != desktop ]; then
   python3 "$here/../session-restore/fake-logind.py" --log "$out/logind.log" & logind=$!
   sleep 2
 fi
-for mode in ${MODES:-dark light}; do
+modes=${MODES:-dark light}
+[ -n "${EDGES:-}" ] && modes=dark
+for mode in $modes; do
   scheme=$([ "$mode" = dark ] && echo prefer-dark || echo prefer-light)
   backdrop=$([ "$mode" = dark ] && echo '#0f1218' || echo '#808080')
   picture=
@@ -84,11 +91,12 @@ KEYFILE
     XDG_RUNTIME_DIR="$out/runtime" XDG_CONFIG_HOME="$out/config" XDG_STATE_HOME="$out/state" \
     GSETTINGS_BACKEND=keyfile LIBGL_ALWAYS_SOFTWARE=1 LUMA_MUTTER_ALLOW_SOFTWARE_BLUR=1 GTK_A11Y=none NO_AT_BRIDGE=1 \
     HOP_OUT="$out" HOP_MODE="$mode" HOP_POSTURE="$posture" HOP_MOCK_LOG="$log" HOP_BACKDROPS="${BACKDROPS:-}" \
+    HOP_EDGES="${EDGES:+1}" \
     dbus-run-session -- bash -c '
       python3 "$0/mock-services.py" sync glide hop beam &
       sleep 1
-      timeout 200 gnome-shell --headless --virtual-monitor "$1" --automation-script="$0/driver.js"' \
-      "$here" "$monitor" >"$out/shell-$mode-$posture.log" 2>&1 || :
+      timeout 200 gnome-shell --headless "$@" --automation-script="$0/driver.js"' \
+      "$here" "${virtual[@]}" >"$out/shell-$mode-$posture.log" 2>&1 || :
 done
 [ -n "$logind" ] && kill "$logind"
 python3 - "$out" <<'PY'

@@ -4,6 +4,7 @@
 // the controlled device once the pointer has left it again, until it comes
 // back or this device's own pointer moves, also after the session ends.
 // While another device has Hopped in (0424), Glide offers no device.
+// Every monitor side no other monitor shares is an edge (0427).
 // Run: gjs -m glide-pointer-policy.js js/ui/lumaGlidePointer.js js/ui/lumaGlide.js
 // (node glide-pointer-policy.js ... works too).
 const gjs = typeof globalThis.ARGV !== 'undefined';
@@ -66,7 +67,7 @@ p.reset();
 check(!hidden(p, 'idle'), 'reset (lock, daemon gone) shows it');
 
 // lumaGlide.js asks the policy and watches the pointer only while waiting.
-check(/import \{PointerPolicy, offeredPeers\} from '\.\/lumaGlidePointer\.js';/.test(glide),
+check(/import \{PointerPolicy, offeredPeers, outerEdges\} from '\.\/lumaGlidePointer\.js';/.test(glide),
     'lumaGlide.js imports the policy');
 check(/_pointerPolicy\.crossed\(kind, this\._session\.state/.test(glide), 'Crossed feeds the policy');
 check(/_pointerPolicy\.hidden\(/.test(glide), '_syncPointer asks the policy');
@@ -105,5 +106,38 @@ check(/this\.hosting = list;/.test(setHosting) &&
     setHosting.indexOf('this.hosting = list;') < setHosting.indexOf('Main.lumaGlide?.hostingChanged?.()'),
     'Hop tells Glide after its sessions change');
 check(/s\.direction === 'incoming' && s\.state === 'active'/.test(hop), 'hosting is the active incoming sessions');
+
+// The edges (0427). Three monitors: left external, middle external (primary),
+// right the laptop panel, at different scales, so their heights differ and
+// they sit centred on each other. Only the edges on the layout's bounding box
+// were offered: the left one's top, left and bottom, the panel's right, and
+// nothing on the middle one.
+const at = (x, y, w, h, scale) => ({x, y, width: Math.round(w / scale), height: Math.round(h / scale)});
+const names = (monitors, edges) => edges.map(e => `${monitors.indexOf(e.monitor)}:${e.side}`).sort().join(' ');
+const everyOuter = '0:bottom 0:left 0:top 1:bottom 1:top 2:bottom 2:right 2:top';
+const layouts = {
+    '1.0 / 2.0 / 1.5': [at(0, 0, 2560, 1440, 1), at(2560, 180, 3840, 2160, 2), at(4480, 120, 2880, 1800, 1.5)],
+    '1.0 / 1.0 / 2.0': [at(0, 0, 2560, 1440, 1), at(2560, 180, 1920, 1080, 1), at(4480, 270, 2880, 1800, 2)],
+    '1.0 / 1.25 / 2.0': [at(0, 360, 1920, 1080, 1), at(1920, 0, 3200, 1800, 1.25), at(4480, 660, 2880, 1800, 2)],
+};
+for (const [scales, monitors] of Object.entries(layouts))
+    check(names(monitors, M.outerEdges(monitors)) === everyOuter,
+        `${scales}: the top and bottom of all three, the left one's left, the panel's right ` +
+        `(got ${names(monitors, M.outerEdges(monitors))})`);
+const one = [{x: 0, y: 0, width: 1920, height: 1200}];
+check(names(one, M.outerEdges(one)) === '0:bottom 0:left 0:right 0:top', 'one monitor: all four sides');
+const stacked = [{x: 0, y: 0, width: 2560, height: 1440}, {x: 1280, y: 1440, width: 1920, height: 1200}];
+check(names(stacked, M.outerEdges(stacked)) === '0:left 0:right 0:top 1:bottom 1:left 1:right',
+    'stacked half over: the shared bottom and top are not edges');
+const corner = [{x: 0, y: 0, width: 100, height: 100}, {x: 100, y: 100, width: 100, height: 100}];
+check(M.outerEdges(corner).length === 8, 'monitors meeting at a corner share no edge');
+const [, middle] = layouts['1.0 / 2.0 / 1.5'];
+const middleTop = M.outerEdges(layouts['1.0 / 2.0 / 1.5']).find(e => e.monitor === middle && e.side === 'top');
+check(middleTop.line === 180 && middleTop.from === 2560 && middleTop.to === 4480, 'the middle top is its own line and stretch');
+check(!/layoutBox/.test(glide), 'no edge is placed on the bounding box');
+check(/x2: vertical \? edge\.line : edge\.to - 1/.test(glide) && /y2: vertical \? edge\.to - 1 : edge\.line/.test(glide),
+    'barrier ends stop short of a neighbour');
+check(/\{left: edge\.line, right: edge\.line - 1\}\[edge\.side\] \?\? clamp\(along, edge\.from, edge\.to - 1\)/.test(body('enter(edge, along)')),
+    'a pick warps onto its own edge, not the bounding box');
 
 print(`glide-pointer-policy: ${passed} checks passed`);

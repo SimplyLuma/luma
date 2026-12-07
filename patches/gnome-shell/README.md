@@ -1325,3 +1325,14 @@ cannot turn them off); `BackgroundActivityItem.update()` reads that key,
 hides the switch and shows a plain "Always Allowed" label, and the row is
 neither reactive nor focusable. Agents without the key keep the switch.
 Checked in the packaged verification of `build-gnome-shell.sh`.
+`0427-glide-every-outer-screen-edge.patch`: every monitor side no other
+monitor shares is a Glide edge, not only the sides on the layout's bounding
+box. Monitors at different heights (modes or scales) sit offset from each
+other: with three, the middle one had no edge and the outer ones lost their
+tops or bottoms. `outerEdges()` moves to `lumaGlidePointer.js`; barriers end
+on their side's last pixel, a pick warps onto its own edge, and luma-glide
+arms every outer edge on the picked side by the same rule
+(`src/luma-glide/src/edges.rs`). Tested by
+`tests/gnome-shell/glide-pointer-policy.js` in `%check` and by
+`EDGES=1 tests/gnome-shell/hop-surfacing/run.sh` (three virtual monitors at
+1.0/1.0/2.0 and 1.0/1.25/1.5).
