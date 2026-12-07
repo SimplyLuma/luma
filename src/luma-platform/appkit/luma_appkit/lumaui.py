@@ -66,7 +66,8 @@ from . import lumaui_tokens as tokens  # noqa: E402
 # 20: the status-page empty state adapter for Python (empty_state_configure, empty_state_configure_inline)
 #     and on media (empty_state_set_on_media; C luma_empty_state_set_on_media).
 # 21: MarkupTools, MarkupTool, MARKUP_TOOLS, MARKUP_INKS, MARKUP_WIDTHS: the shared markup tool row (Viewer, Notes).
-LUMAUI_API_LEVEL = 21
+# 22: InkCanvas, InkLayer, InkHistory, Stroke, StrokeBuilder (luma_appkit.ink, .ink_canvas): handwriting ink.
+LUMAUI_API_LEVEL = 22
 
 _PACKAGE = Path(__file__).resolve().parent
 _portable_installed: set[int] = set()

@@ -280,6 +280,11 @@ __all__ = [
     "MARKUP_TOOLS",
     "MARKUP_INKS",
     "MARKUP_WIDTHS",
+    "InkCanvas",
+    "InkLayer",
+    "InkHistory",
+    "Stroke",
+    "StrokeBuilder",
     "FileSummaryRow",
     "SubjectAction",
     "DocumentHeader",
@@ -619,6 +624,12 @@ def __getattr__(name: str):
     if name in {"MarkupTools", "MarkupTool", "MARKUP_TOOLS", "MARKUP_INKS", "MARKUP_WIDTHS"}:
         from . import bar_markup
         return getattr(bar_markup, name)
+    if name == "InkCanvas":
+        from .ink_canvas import InkCanvas
+        return InkCanvas
+    if name in {"InkLayer", "InkHistory", "Stroke", "StrokeBuilder"}:
+        from . import ink
+        return getattr(ink, name)
     if name in {"FileSummaryRow", "SubjectAction"}:
         from . import bar_file
         return getattr(bar_file, name)
