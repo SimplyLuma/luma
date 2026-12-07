@@ -1307,6 +1307,17 @@ def cmd_record(args):
         result['reason'] = args.reason
     result['recorded_by'] = args.by
     hit[0]['result'] = result
+    if result['status'] == 'skip' and hit[0]['kind'] == 'build' and not (args.reason or '').startswith('runs on aarch64 cohort pin'):
+        # A skip "covered by" another commit's run holds only if some run built this commit's pins: on 20261207
+        # luma-keyring 1.luma.5 aarch64 was skipped as covered by a run that built luma-connect-sync alone.
+        coverage(out, record)
+        arch = hit[0]['arch']
+        orphans = [nevra for nevra, where in record.get('pins', {}).items()
+                   if where.startswith('unbuilt') and nevra.endswith('.' + arch)
+                   and not any(ARTIFACTS.glob(f'*/*/**/{re.sub(r"-[0-9]+:", "-", nevra, count=1)}.rpm'))]
+        if orphans:
+            raise SystemExit(f'refused: skipping {args.job} leaves {", ".join(orphans)} built nowhere; '
+                             f'run it instead (ci-arm.sh {args.commit[:8]} {args.job})')
     if result['status'] == 'pass' and hit[0]['kind'] == 'build':
         if not list((out / hit[0]['artifact']).rglob('*.rpm')):
             raise SystemExit(f'refused: {out / hit[0]["artifact"]} holds no RPMs')
