@@ -28,6 +28,7 @@ time, which ConditionNeedsUpdate=/etc compares).
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -200,6 +201,18 @@ def _label(path: Path) -> bytes | None:
         return None
 
 
+def _set_label(path: Path, label: bytes | None) -> None:
+    """Give path the label; a file system that keeps no SELinux labels (a
+    build container's /tmp, SELinux off) has none to carry."""
+    if not label:
+        return
+    try:
+        os.setxattr(path, SELINUX, label, follow_symlinks=False)
+    except OSError as error:
+        if error.errno != errno.EOPNOTSUPP:
+            raise
+
+
 def _label_for(root: Path, merged: str) -> bytes | None:
     """The SELinux label a regenerated file takes: that of the file it
     replaces, else a sibling file's, else its directory's."""
@@ -230,9 +243,7 @@ def _copy_directory(root: Path, stage: Path, relative: Path, times: dict[Path, t
         os.chmod(target, info.st_mode & 0o7777)
         if os.geteuid() == 0:
             os.chown(target, info.st_uid, info.st_gid)
-        label = _label(visible)
-        if label:
-            os.setxattr(target, SELINUX, label)
+        _set_label(target, _label(visible))
         times[target] = (info.st_atime_ns, info.st_mtime_ns)
 
 
@@ -294,9 +305,7 @@ def build(root: Path = ROOT, stage: Path | None = None, work: Path | None = None
                 target = stage / relative
                 shutil.copyfile(found[merged], target)
                 os.chmod(target, 0o644)
-                label = _label_for(root, merged)
-                if label:
-                    os.setxattr(target, SELINUX, label)
+                _set_label(target, _label_for(root, merged))
             files += changed
             seconds[family] = round(time.monotonic() - started, 2)
     finally:
@@ -306,9 +315,7 @@ def build(root: Path = ROOT, stage: Path | None = None, work: Path | None = None
         _copy_directory(root, stage, release.parent, times)
         (stage / release).write_text(_release(root))
         os.chmod(stage / release, 0o644)
-        label = _label_for(root, "/usr/lib/os-release")
-        if label:
-            os.setxattr(stage / release, SELINUX, label)
+        _set_label(stage / release, _label_for(root, "/usr/lib/os-release"))
     # Directory times last: writing into a directory moves its own.
     for target in sorted(times, key=lambda path: len(path.parts), reverse=True):
         os.utime(target, ns=times[target])
