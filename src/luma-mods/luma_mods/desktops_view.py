@@ -25,6 +25,7 @@ from . import desktops as model  # noqa: E402
 
 ICON = "monitor"
 POLL_MS = 700
+RETRY_MS = 3000
 
 
 def _text(value: str, role: str, *, muted: bool = False) -> Gtk.Label:
@@ -65,12 +66,17 @@ class DesktopsSection:
         self._listing = False
         if self._closed:
             return
-        self.loaded = True
         if error is not None:
-            self.unavailable = True
-            self.desktops = ()
-            self.changed()
+            if error.absent:
+                # No service here (a phone, an older Luma): the section is left out.
+                self.loaded, self.unavailable, self.desktops = True, True, ()
+                self.changed()
+            else:
+                # Busy or briefly gone (a change reloads the managers and buses): keep what the cards show
+                # and ask again.
+                self._retry()
             return
+        self.loaded = True
         self.unavailable = False
         self.desktops, transaction = value
         if transaction is not None and transaction.running and self._desktop(transaction.mod) is not None:
@@ -82,6 +88,17 @@ class DesktopsSection:
                 self.failures.setdefault(transaction.mod, model.failure_words(transaction))
             self.transaction = None
         self.changed()
+
+    def _retry(self) -> None:
+        if self._closed or self._poll:
+            return
+
+        def again() -> bool:
+            self._poll = 0
+            self.load()
+            return GLib.SOURCE_REMOVE
+
+        self._poll = GLib.timeout_add(RETRY_MS, again)
 
     def _follow(self) -> None:
         if self._poll or self._closed:

@@ -623,6 +623,9 @@ class DesktopMods(unittest.TestCase):
         self.assertEqual(engine.steps(android, "reinstall")[3], "Starting Android services")
         self.assertEqual(engine._plain("remove", engine.EngineError("it is busy"), desktop_manifest()),
                          "KDE Plasma could not be turned off: it is busy.")
+        self.assertEqual(engine._plain("reinstall", engine.EngineError(
+            "Luma found a problem after the change: 20-luma-shell-responsive.sh: no answer"), desktop_manifest()),
+            "KDE Plasma could not be turned on: Luma found a problem after the change.")
         self.assertEqual(engine._plain("remove", engine.EngineError("x")),
                          "Android on Luma could not be uninstalled: x.")
 

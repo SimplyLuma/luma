@@ -1059,8 +1059,14 @@ def _plain(action: str, error: Exception, manifest: dict | None = None) -> str:
         verb = "uninstalled" if action == "remove" else "reinstalled"
     title = manifest.get("title") or "The Mod"
     text = str(error).rstrip(".")
+    if is_desktop(manifest):
+        # The sentence only; the detail (a check's output, a path) stays in the journal.
+        text = text.split(": ", 1)[0].rstrip(".")
     if isinstance(error, EngineError) and text and not text.startswith(("systemctl", "systemd", "ostree", "/usr")):
-        return f"{title} could not be {verb}: {text[0].lower() + text[1:]}."
+        # Lower case after the colon, but not a name: "Luma found a problem…".
+        if not text.startswith(("Luma ", "Android ")):
+            text = text[0].lower() + text[1:]
+        return f"{title} could not be {verb}: {text}."
     return f"{title} could not be {verb}."
 
 
