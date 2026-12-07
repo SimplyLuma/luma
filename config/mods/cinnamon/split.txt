@@ -1,0 +1,6 @@
+# PACKAGE [PATH ...]: cinnamon requires these; the Mod carries only the listed files of Fedora's package
+# (scripts/mods/desktop/container.sh), so what only the rest needs stays out.
+# GTK 3's extra input methods (cedilla, Amharic, Inuktitut ...): Fedora's build requires its own gtk3 build,
+# and the base has Luma's; GTK loads input methods only from the immodules cache, which the base's gtk3 owns.
+# No files: Cinnamon's input methods come through IBus (in the base), as in Prairie.
+gtk3-immodules
