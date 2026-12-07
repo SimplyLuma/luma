@@ -1,0 +1,9 @@
+# cinnamon Mod: Luma's defaults over Fedora's (10_cinnamon-*): Luma's apps in the panel in Cinnamon's order
+# (browser, software, settings, terminal, files), Luma's logo for the menu and Luma's wallpaper.
+[org.cinnamon]
+favorite-apps=['viola-browser.desktop', 'org.projectluma.Depot.desktop', 'cinnamon-settings.desktop', 'org.projectluma.Terminal.desktop', 'nemo.desktop']
+app-menu-icon-name='luma-logo'
+system-icon='luma-logo'
+
+[org.cinnamon.desktop.background]
+picture-uri='file:///usr/share/backgrounds/luma/prism.png'

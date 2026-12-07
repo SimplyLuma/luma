@@ -269,6 +269,6 @@ if ! python3 -I "$SRC/scripts/mods/check-layer.py" --image "$O/$MOD_NAME.raw" --
 fi
 echo "layer guard: $(grep -c . "$O/layer-guard.txt") problems in $MOD_NAME.raw"
 (cd "$O" && sha256sum "$MOD_NAME.raw" > "$MOD_NAME.raw.sha256")
-grep -h '^Exec=' "$P"/usr/share/wayland-sessions/*.desktop
+cat "$P"/usr/share/wayland-sessions/*.desktop "$P"/usr/share/xsessions/*.desktop 2>/dev/null | grep '^Exec='
 echo "$(wc -l < "$O/added-packages.txt") packages, $(wc -l < "$O/files-sysext.txt") paths, $(du -sm --apparent-size "$P" | cut -f1) MiB tree"
 ls -l "$O/$MOD_NAME.raw"; cat "$O/$MOD_NAME.raw.sha256"
