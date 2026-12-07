@@ -14,11 +14,12 @@ KERNEL_PACKAGE=kernel-acer-a14-11m
 FEDORA_KERNEL=(kernel kernel-core kernel-modules kernel-modules-core kernel-modules-extra)
 TARGET=luma:luma/1/aarch64/nightly
 REPO=/var/lib/luma/device-repo/acer-a14-11m
-LOCK=/run/ostree/staged-deployment-locked
 say() { echo "a14-11m-join: $*"; }
 fail() { say "STOPPED: $*"; exit 1; }
 dry=0; [ "${1:-}" = --dry-run ] && dry=1
 run() { say "+ $*"; [ "$dry" = 1 ] || "$@"; }
+# ostree keeps the finalization lock inside /run/ostree/staged-deployment.
+staged_locked() { ostree admin status 2>/dev/null | grep -q '(finalization locked)'; }
 [ "$(id -u)" = 0 ] || fail "run as root"
 { tr '\0' '\n' </proc/device-tree/compatible | grep -qx 'acer,aspire-a14-11m'; } 2>/dev/null || grep -qw luma.a14=force /proc/cmdline || fail "not an Acer Aspire 14 AI (A14-11M)"
 st=$(rpm-ostree status --json)
@@ -28,7 +29,7 @@ for x in d["deployments"]:
         print(x.get("origin") or x.get("container-image-reference") or ""); break' "$1" <<<"$st"; }
 booted=$(field booted); staged=$(field staged)
 if [ "$booted" = "$TARGET" ]; then say "already on $TARGET"; exit 0; fi
-if [ "$staged" = "$TARGET" ] && [ ! -e "$LOCK" ]; then say "already staged; restart to finish"; exit 0; fi
+if [ "$staged" = "$TARGET" ] && ! staged_locked; then say "already staged; restart to finish"; exit 0; fi
 [ -s "$REPO/repodata/repomd.xml" ] || fail "device repository $REPO missing"
 [ -f /etc/yum.repos.d/luma-acer-a14-11m.repo ] || fail "luma-acer-a14-11m.repo missing"
 # A half-finished earlier attempt (staged rebase, no override) is dropped.
@@ -44,5 +45,6 @@ s=s[0]; pk=s.get("requested-local-packages",[])+s.get("requested-packages",[])
 assert s.get("origin")==sys.argv[1], s.get("origin")
 assert any(p.startswith(sys.argv[2]) for p in pk) or sys.argv[2] in str(s), "kernel package not requested"
 ' "$TARGET" "$KERNEL_PACKAGE" <<<"$st" || fail "staged deployment is not the expected result; left locked"
-rm -f "$LOCK"
+ostree admin lock-finalization --unlock
+staged_locked && fail "staged deployment still locked"
 say "STAGED: the next restart starts Luma nightly with $KERNEL_PACKAGE"

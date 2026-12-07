@@ -16,6 +16,8 @@ name=Luma device: Acer Aspire 14 AI (A14-11M), install medium copy
 baseurl=file:///var/lib/luma/device-repo/acer-a14-11m/
 enabled=1
 gpgcheck=1
-repo_gpgcheck=1
+# rpm-ostree cannot check repodata signatures of a file:// repository
+# ("Signing key not found"); the package signature is still checked.
+repo_gpgcheck=0
 gpgkey=file:///etc/pki/rpm-gpg/RPM-GPG-KEY-luma-os-release
 includepkgs=kernel-acer-a14-11m
