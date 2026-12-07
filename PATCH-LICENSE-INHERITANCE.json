@@ -353,6 +353,16 @@
       "note": "Ledger explicitly requires the complete Fedora mixed-source license expression; this list is partial."
     },
     {
+      "family": "hyprlock",
+      "path": "patches/hyprlock/",
+      "status": "documented",
+      "observed_patch_headers": {},
+      "documented_component_licenses": [
+        "BSD-3-Clause"
+      ],
+      "note": "hyprlock is BSD-3-Clause (its LICENSE). 0001 changes src/core/hyprlock.cpp only; 0002 is upstream commit 5a8cc099d6 (src/defines.hpp, src/renderer/AsyncResourceManager.hpp)."
+    },
+    {
       "family": "ibus",
       "path": "patches/ibus/",
       "status": "upstream-license-not-established-by-this-audit",

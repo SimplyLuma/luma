@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <builds@project-luma.local>
+Date: Sun, 6 Dec 2026 21:30:00 +0000
+Subject: [PATCH] core: set logind LockedHint while the session is locked
+
+hyprlock locks the session through ext-session-lock-v1 but never tells
+logind, so the session's LockedHint stays false while it is locked and
+anything that asks logind whether the session is locked is told it is
+not.
+
+Set LockedHint to true once the compositor reports the session locked
+and back to false once hyprlock has unlocked it. The call goes to
+/org/freedesktop/login1/session/auto, which is the caller's session or,
+when hyprlock runs outside one (started by hypridle from the user
+manager), the user's graphical session.
+---
+ src/core/hyprlock.cpp | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/src/core/hyprlock.cpp b/src/core/hyprlock.cpp
+index 8f7c500..229b9f7 100644
+--- a/src/core/hyprlock.cpp
++++ b/src/core/hyprlock.cpp
+@@ -26,6 +26,18 @@
+ 
+ using namespace Hyprutils::OS;
+ 
++// Tell logind whether this session is locked (its LockedHint), so services that ask logind see the lock.
++// /org/freedesktop/login1/session/auto is the caller's session, or the user's graphical session when the
++// caller runs outside one (started by hypridle from the user manager).
++static void setLogindLockedHint(bool locked) {
++    try {
++        auto connection = sdbus::createSystemBusConnection();
++        auto session    = sdbus::createProxy(*connection, sdbus::ServiceName{"org.freedesktop.login1"}, sdbus::ObjectPath{"/org/freedesktop/login1/session/auto"});
++        session->callMethod("SetLockedHint").onInterface("org.freedesktop.login1.Session").withArguments(locked);
++        Log::logger->log(Log::INFO, "logind: LockedHint set to {}", locked);
++    } catch (sdbus::Error& e) { Log::logger->log(Log::ERR, "logind: failed to set LockedHint to {} ({})", locked, e.what()); }
++}
++
+ static void setMallocThreshold() {
+ #ifdef M_TRIM_THRESHOLD
+     // The default is 128 pages,
+@@ -821,12 +833,16 @@ void CHyprlock::releaseSessionLock() {
+     m_sLockState.locked = false;
+ 
+     wl_display_roundtrip(m_sWaylandState.display);
++
++    setLogindLockedHint(false);
+ }
+ 
+ void CHyprlock::onLockLocked() {
+     Log::logger->log(Log::INFO, "onLockLocked called");
+ 
+     m_sLockState.locked = true;
++
++    setLogindLockedHint(true);
+ }
+ 
+ void CHyprlock::onLockFinished() {
+-- 
+2.55.0
+

@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: CC-BY-4.0
+# Hyprland and its companions as Luma builds them (scripts/packages/build-hyprland.sh), for the Hyprland
+# desktop Mod (config/mods/hyprland). Fedora 44 does not carry Hyprland; these are the source RPMs of the
+# COPR sdegler/hyprland (the maintained successor of solopasha/hyprland), rebuilt in Luma's pipeline on both
+# architectures: never COPR's binaries. Every upstream tarball inside them was checked byte for byte against
+# the project's own GitHub release (2026-12-06); only the spec files (and hyprland-qt-support's cmake.patch,
+# hyprland's macros.hyprland) are the COPR packager's. Fedora's own older hyprutils, hyprlang, hyprcursor and
+# hyprgraphics are never used: the build takes the ones built here.
+#
+# NAME SRPM-SHA256 SRPM-URL, in build order (a package's build dependencies come before it).
+hyprutils 1f5bdaf68b201218359aca7227bdc4ce50df4ef9423d3a5cf3975a4978ec38e5 https://download.copr.fedorainfracloud.org/results/sdegler/hyprland/fedora-44-x86_64/11219744-hyprutils/hyprutils-0.14.3-1.fc44.src.rpm
+hyprlang 64cc951370180037c5c750dd28672fc24909e63429fe9849afdcd8268a8bd74e https://download.copr.fedorainfracloud.org/results/sdegler/hyprland/fedora-44-x86_64/10741382-hyprlang/hyprlang-0.6.8-4.fc44.src.rpm
+hyprwayland-scanner 5e2393445ecdc1b7d3b070a819fdaca536cff0fdced8d571c50bed852cb211ce https://download.copr.fedorainfracloud.org/results/sdegler/hyprland/fedora-44-x86_64/10390906-hyprwayland-scanner/hyprwayland-scanner-0.4.5-1.fc44.src.rpm
+hyprland-protocols 8978eb9e028ee3cf772107a8ac9323f3581e4208bd0beaca465424fd769e62cf https://download.copr.fedorainfracloud.org/results/sdegler/hyprland/fedora-44-x86_64/11219577-hyprland-protocols/hyprland-protocols-0.8.0-1.fc44.src.rpm
+glaze de293043ebac9ac5a4fb4e3f81fe4373761c23bf5094a6a0a6ee53702c87ee8e https://download.copr.fedorainfracloud.org/results/sdegler/hyprland/fedora-44-x86_64/10576218-glaze/glaze-7.7.1-1.fc44.src.rpm
+hyprwire 2497341bd61b53323fea2bd9b65798798ef492815875d69d9b06540a002e9ecf https://download.copr.fedorainfracloud.org/results/sdegler/hyprland/fedora-44-x86_64/10741387-hyprwire/hyprwire-0.3.1-4.fc44.src.rpm
+hyprgraphics 0b0152bdcb79bca3218331a7b96fd27e35321c7e906c7bcc785138da9cd94575 https://download.copr.fedorainfracloud.org/results/sdegler/hyprland/srpm-builds/11440602/hyprgraphics-0.8.0-1.src.rpm
+hyprcursor 25962bd53665e96bda23d78426f0d2f830a659b7eed92ff97ccb2a22c4b061d1 https://download.copr.fedorainfracloud.org/results/sdegler/hyprland/fedora-44-x86_64/09959015-hyprcursor/hyprcursor-0.1.13-2.fc44.src.rpm
+aquamarine a562727bc1057ca4b26521de17af404b7947647bd7fd309fe199ee7fb5818ebe https://download.copr.fedorainfracloud.org/results/sdegler/hyprland/fedora-44-x86_64/11241982-aquamarine/aquamarine-0.16.0-1.fc44.src.rpm
+hyprtoolkit 0da2fe310afb4196447ed07953e6fa0a384fb8d84d8967cd7b00ff6b1bcac90d https://download.copr.fedorainfracloud.org/results/sdegler/hyprland/srpm-builds/11443698/hyprtoolkit-0.8.0-1.src.rpm
+hyprland-qt-support 086f680cad731179ab0172b6d09e285f95d41144e39c7815aacb764b1cd74314 https://download.copr.fedorainfracloud.org/results/sdegler/hyprland/fedora-44-x86_64/11220708-hyprland-qt-support/hyprland-qt-support-0.1.0-14.fc44.src.rpm
+hyprland-guiutils e6b1224b5f7126f2cc87b2c78d3c2a5be596743598fac26060df01edef69af9e https://download.copr.fedorainfracloud.org/results/sdegler/hyprland/srpm-builds/11443704/hyprland-guiutils-0.2.2-4.src.rpm
+hyprland 1b071be5afe21da45bb7d6bc036fa534778bbef0ab1a0ddf34a252b331491247 https://download.copr.fedorainfracloud.org/results/sdegler/hyprland/srpm-builds/11440622/hyprland-0.57.2-4.src.rpm
+hyprlock 7a0ce188b78fdf65bdbe4c0016e3722b3c82d7476ff0fc3a368425b778042721 https://download.copr.fedorainfracloud.org/results/sdegler/hyprland/srpm-builds/11391335/hyprlock-0.9.7-2.src.rpm
+hypridle a8e3f111737c4b01553b58d4cc3f8730940af7b0a45f7aee811ed9fbbb5da1c0 https://download.copr.fedorainfracloud.org/results/sdegler/hyprland/fedora-44-x86_64/10774877-hypridle/hypridle-0.1.8-1.fc44.src.rpm
+hyprpaper 7c832914901adce98f3c87e9f7dcedb45b8f74bbeeebb9b05f921a00d25862d4 https://download.copr.fedorainfracloud.org/results/sdegler/hyprland/srpm-builds/11443706/hyprpaper-0.8.5-3.src.rpm
+xdg-desktop-portal-hyprland 491826085329b8e5517558be4c54d4d1ef279077a4a73fe9eb6c47907550a175 https://download.copr.fedorainfracloud.org/results/sdegler/hyprland/srpm-builds/11443711/xdg-desktop-portal-hyprland-1.5.0-3.src.rpm
+hyprpolkitagent d758a8b9ec12a350db580c2a491b1907d69fc17b2c4ffb1ff0a326f4115e00b5 https://download.copr.fedorainfracloud.org/results/sdegler/hyprland/srpm-builds/11443707/hyprpolkitagent-0.2.0-3.src.rpm
+hyprlauncher ab0d2402b4e685ad3ee44b850f53737b662fdbca36e3e3de14476e8ece8808a2 https://download.copr.fedorainfracloud.org/results/sdegler/hyprland/srpm-builds/11443705/hyprlauncher-0.1.7-3.src.rpm

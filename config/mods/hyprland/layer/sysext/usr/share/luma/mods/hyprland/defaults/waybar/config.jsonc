@@ -1,0 +1,55 @@
+// hyprland Mod: Luma's default waybar config for Hyprland (yours wins: ~/.config/waybar/config.jsonc).
+// Workspaces and the focused window from Hyprland, then the tray (Luma's and apps' status icons), sound,
+// network, power profile, battery and the clock.
+{
+    "layer": "top",
+    "position": "top",
+    "height": 32,
+    "spacing": 4,
+    "modules-left": ["hyprland/workspaces"],
+    "modules-center": ["hyprland/window"],
+    "modules-right": ["tray", "idle_inhibitor", "pulseaudio", "network", "power-profiles-daemon", "battery", "clock"],
+    "hyprland/workspaces": {
+        "format": "{name}"
+    },
+    "hyprland/window": {
+        "max-length": 60,
+        "separate-outputs": true
+    },
+    "tray": {
+        "spacing": 10
+    },
+    "idle_inhibitor": {
+        "format": "{icon}",
+        "format-icons": {"activated": "Awake", "deactivated": "Idle"},
+        "tooltip-format-activated": "The screen stays on and does not lock",
+        "tooltip-format-deactivated": "The screen dims and locks when idle"
+    },
+    "pulseaudio": {
+        "format": "Vol {volume}%",
+        "format-muted": "Muted",
+        "on-click": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle",
+        "scroll-step": 5
+    },
+    "network": {
+        "format-wifi": "{essid} {signalStrength}%",
+        "format-ethernet": "Wired",
+        "format-linked": "{ifname} (no IP)",
+        "format-disconnected": "Offline",
+        "tooltip-format": "{ifname} {ipaddr}/{cidr} via {gwaddr}"
+    },
+    "power-profiles-daemon": {
+        "format": "{profile}",
+        "tooltip-format": "Power profile: {profile}"
+    },
+    "battery": {
+        "states": {"warning": 30, "critical": 15},
+        "format": "Bat {capacity}%",
+        "format-charging": "Charging {capacity}%",
+        "format-plugged": "Plugged {capacity}%"
+    },
+    "clock": {
+        "format": "{:%a %d %b  %H:%M}",
+        "tooltip-format": "<tt><small>{calendar}</small></tt>"
+    }
+}
