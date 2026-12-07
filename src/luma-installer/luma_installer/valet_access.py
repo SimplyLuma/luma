@@ -167,7 +167,13 @@ class Access:
 
     # reading
     def folders_line(self) -> str:
-        return ", ".join(self.folders) if self.folders else PICK_FOLDERS
+        """The chosen folders this person has, three by name: "Documents, Downloads, Desktop and 4 more"."""
+        if not self.folders:
+            return PICK_FOLDERS
+        shown = [name for name in self.folders if name in self.home_folders] or self.folders
+        if len(shown) > 3:
+            return f"{', '.join(shown[:3])} and {len(shown) - 3} more"
+        return ", ".join(shown)
 
     def level_detail(self, key: str) -> str:
         if key == "folders":
