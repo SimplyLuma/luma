@@ -1219,6 +1219,12 @@ InkHistory(layer)                                 # undo and redo, one step per 
   JSON, `"lumaink": 1`, named `blob_name()` = `<sha256>.ink`); `merge(other)`
   needs no base version. Items never change: erasing records the id, a
   partial erase writes the pieces as new strokes. `LUMAUI_API_LEVEL` 22.
+- Layout (`LUMAUI_API_LEVEL` 24): `InkLayer.set_view(layout=, paper=, size=)`
+  records the note's layout (`scroll`, `pages`, `canvas`), paper and page size
+  with a stamp (`view_at`); a merge keeps the latest choice. A layer that never
+  chose one writes no `view_at`, so its blob is unchanged.
+  `DocumentBlockLayout.set_breaks({line: pixels})` adds transient space above
+  paragraphs (a paged view's page breaks); it is never saved.
 - Editing (`LUMAUI_API_LEVEL` 23): the `lasso` tool selects whole strokes
   (`selection`, `select(ids)`, `clear_selection()`, `delete_selection()`,
   signal `selection-changed`); dragging inside the selection moves it and the

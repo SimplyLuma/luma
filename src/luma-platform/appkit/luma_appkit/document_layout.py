@@ -16,6 +16,7 @@ class DocumentBlockLayout:
         self.tags = {}
         self.pending = False
         self.applying = False
+        self.breaks = {}
         self.buffer.connect('changed', self._queue)
         self.buffer.connect_after('apply-tag', self._queue)
         self.buffer.connect_after('remove-tag', self._queue)
@@ -25,6 +26,14 @@ class DocumentBlockLayout:
         view.set_pixels_above_lines(D['paragraph_after'])
         view.set_pixels_below_lines(0)
         self._queue()
+
+    def set_breaks(self, breaks) -> None:
+        """Extra space above paragraphs, {line: pixels}: a paged view's page breaks. Like all of this
+        layout it is transient and never saved."""
+        breaks = {int(line): int(px) for line, px in breaks.items() if int(px) > 0}
+        if breaks != self.breaks:
+            self.breaks = breaks
+            self._queue()
 
     def _queue(self, *_args):
         if not self.pending and not self.applying:
@@ -53,7 +62,7 @@ class DocumentBlockLayout:
                 after = D['heading_after'] if kind == 'heading' else D['quote_after'] if kind == 'quote' else D['list_gap'] if listed else D['paragraph_after']
                 if previous_kind in ('checklist', 'bulleted', 'numbered') and not listed:
                     previous_after = D['paragraph_after']
-                above = max(previous_after, before)
+                above = max(previous_after, before) + self.breaks.get(line, 0)
                 indent = ((D['check_indent'] if kind == 'checklist' else D['list_indent']) * (level + 1)) if listed else D['quote_indent'] if kind == 'quote' else 0
                 key = (above, indent, kind)
                 if key not in self.tags:

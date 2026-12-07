@@ -527,6 +527,7 @@ class InkLayer:
                  width: float = 0.0, device: str = 'local'):
         self.id = id or str(uuid.uuid4())
         self.layout, self.paper, self.size, self.width = layout, paper, size, width
+        self.view_at = ''  # clock of the last layout/paper/size choice ('' = never chosen)
         self.device = device
         self.items: dict[str, dict] = {}
         self.erased: dict[str, str] = {}
@@ -585,8 +586,25 @@ class InkLayer:
         live.sort(key=lambda i: (_clock_key(self.items[i].get('at', '')), i))
         return [self.stroke(i) for i in live]
 
+    LAYOUTS = ('scroll', 'pages', 'canvas')
+    PAPERS = ('plain', 'lines', 'grid', 'dots')
+    SIZES = ('a4', 'letter')
+
+    def set_view(self, layout: str | None = None, paper: str | None = None, size: str | None = None,
+                 stamp: str | None = None) -> None:
+        """Choose the note's layout, paper or page size; the latest choice wins in a merge."""
+        for value, allowed in ((layout, self.LAYOUTS), (paper, self.PAPERS), (size, self.SIZES)):
+            if value is not None and value not in allowed:
+                raise ValueError(f'{value!r} is not one of {allowed}')
+        self.layout = layout or self.layout
+        self.paper = paper or self.paper
+        self.size = size or self.size
+        self.view_at = stamp or clock(self.device)
+
     def merge(self, other: 'InkLayer') -> 'InkLayer':
-        m = InkLayer(self.id, self.layout, self.paper, self.size, self.width or other.width, self.device)
+        view = other if _clock_key(other.view_at) > _clock_key(self.view_at) else self
+        m = InkLayer(self.id, view.layout, view.paper, view.size, self.width or other.width, self.device)
+        m.view_at = view.view_at
         m.items = {**other.items, **self.items}
         for src in (self.erased, other.erased):
             for i, st in src.items():
@@ -600,7 +618,8 @@ class InkLayer:
 
     def to_json(self) -> dict:
         return {'lumaink': FORMAT, 'id': self.id, 'layout': self.layout, 'paper': self.paper, 'size': self.size,
-                'width': self.width, 'items': self.items, 'erased': self.erased, 'moved': self.moved}
+                'width': self.width, 'items': self.items, 'erased': self.erased, 'moved': self.moved,
+                **({'view_at': self.view_at} if self.view_at else {})}
 
     def to_blob(self) -> bytes:
         text = json.dumps(self.to_json(), sort_keys=True, separators=(',', ':'), ensure_ascii=False)
@@ -618,6 +637,7 @@ class InkLayer:
         layer.items = dict(data.get('items', {}))
         layer.erased = dict(data.get('erased', {}))
         layer.moved = {k: list(v) for k, v in data.get('moved', {}).items()}
+        layer.view_at = str(data.get('view_at', ''))
         return layer
 
     @classmethod

@@ -445,6 +445,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         # A 700 px pad includes its 40 px margins; text is at most 620 px.
         clamp = Adw.Clamp(maximum_size=700, tightening_threshold=700)
         clamp.set_child(self.canvas)
+        self.page_clamp = clamp
         self.meta = Gtk.Box(spacing=10, margin_bottom=14)
         self.meta.set_name("nt-meta")
         self.meta.set_size_request(-1, 26)
@@ -557,6 +558,32 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         style.connect('notify::dark', lambda manager, _p: self.page.ink.set_dark(manager.get_dark()))
         self.page.ink.set_dark(style.get_dark())
         self.page.ink.set_style(ink='ink', width=3)
+        self.page.ink.on_layout = self._ink_layout_shown
+        self.page.ink.block_layout = getattr(self, 'document_layout', None)
+        self.page.ink.on_zoom = lambda zoom: self.ink_zoom.set_value(zoom) if self.ink_zoom else None
+        self.ink_zoom = None
+
+    LAYOUT_MODES = (('scroll', 'Scroll', 'scroll-text'), ('pages', 'Pages', 'file-stack'),
+                    ('canvas', 'Canvas', 'infinity'))
+
+    def _set_ink_layout(self, layout):
+        if self.current is None or self.page.ink.layout == layout:
+            return
+        self.page.ink.set_layout(layout)
+        self._render_tools()
+
+    def _ink_layout_shown(self, layout):
+        """Canvas pans sideways too and takes the whole pane; Scroll and Pages keep the reading column."""
+        canvas = layout == 'canvas'
+        if getattr(self, 'page_clamp', None) is not None:
+            self.page_clamp.set_maximum_size(100000 if canvas else 700)
+            self.page_clamp.set_tightening_threshold(100000 if canvas else 700)
+        if getattr(self, 'body_scroll', None) is not None:
+            self.body_scroll.set_policy(Gtk.PolicyType.AUTOMATIC if canvas else Gtk.PolicyType.NEVER,
+                                        Gtk.PolicyType.AUTOMATIC)
+        switch = getattr(self, 'layout_switch', None)
+        if switch is not None and switch.current != layout:
+            switch.set_current(layout)
 
     def _build_markup_tools(self):
         from luma_appkit import MarkupTools, MARKUP_INKS
@@ -681,6 +708,8 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             kind = 'heading' if 'heading-1' in block else next((kind for kind in ("heading", "quote", "checklist", "bulleted", "numbered") if kind in block), "paragraph")
             return kind, level_of(block)
         self.document_layout = DocumentBlockLayout(self.editor, block_layout)
+        if getattr(self.page, 'ink', None) is not None:
+            self.page.ink.block_layout = self.document_layout
 
     def _show_tools(self):
         self.style_picker = BarMenu("Text", self._style_menu, name="Paragraph style")
@@ -725,7 +754,15 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                 if item:
                     child.set_name("nt-tool-" + (item.tooltip or item.label).lower().replace(" ", "-"))
             return
-        self.format_toolbar.show_bar(self.tool_items)
+        items = self.tool_items
+        if self.page.ink.layout == 'canvas':
+            from luma_appkit.bar_items import ZoomControl
+            self.ink_zoom = ZoomControl(self.page.ink.frame.zoom, self.page.ink.set_zoom,
+                                        on_fit=lambda: self.page.ink.set_zoom(1.0), minimum=0.25, maximum=4.0)
+            items = items + [SEPARATOR, self.ink_zoom]
+        else:
+            self.ink_zoom = None
+        self.format_toolbar.show_bar(items)
         self.style_picker.widget.set_name("nt-tool-text")
         for child in _children(self.format_toolbar.bar_row):
             item = getattr(child, "bar_item", None)
@@ -1879,7 +1916,11 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                                     status=(names + ' is here') if len(here) == 1 else 'Here now',
                                     on_activate=self._share)
             presence.set_name('nt-presence')
-        self.corner = CornerPill(people=presence, share=self._share,
+        from luma_appkit import ModeSwitch
+        self.layout_switch = ModeSwitch(self.LAYOUT_MODES, current=self.page.ink.layout,
+                                        on_change=self._set_ink_layout, label='Layout')
+        self.layout_switch.set_name('nt-layout')
+        self.corner = CornerPill(modes=self.layout_switch, people=presence, share=self._share,
                                  states=[("pin", "Unpin" if note.favorite else "Pin", note.favorite,
                                           lambda _active: self._favorite_note(self.current))], more=more, labelled=True)
         self.corner.set_name("nt-corner")

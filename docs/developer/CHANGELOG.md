@@ -10,6 +10,14 @@ section: Overview
 Changes to these docs that affect what you build, newest first. Platform API
 changes name the platform version they apply to.
 
+## December 7, 2026: page layouts for handwriting
+
+**Added**
+
+- `InkLayer.set_view(layout=, paper=, size=)` with `view_at` (the latest
+  choice wins in a merge) and `DocumentBlockLayout.set_breaks({line: px})`,
+  transient space above paragraphs for paged views (`LUMAUI_API_LEVEL` 24).
+
 ## December 7, 2026: editing handwriting
 
 **Added**

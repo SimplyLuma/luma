@@ -26,7 +26,7 @@ os.environ.setdefault('LUMA_NOTES_INK_DIR', tempfile.mkdtemp(prefix='notes-ink-b
 
 from prairie_apps.notes import NotesApplication  # noqa: E402
 from prairie_apps.notes_lumaui import NotesLumaWindow  # noqa: E402
-from prairie_apps.notes_ink import ink_run, read_layer  # noqa: E402
+from prairie_apps.notes_ink import TOOL_ROOM, ink_run, page_text_size, read_layer  # noqa: E402
 
 ROOM = '\nThe room\nTwo mics across a small table. I sit facing the window.\n\n\n\n\n\n\n\n\n'
 
@@ -338,6 +338,118 @@ class InkTest(InkWindow):
         self.assertEqual(a.anchor, b.anchor)
 
 
+class LayoutTest(InkWindow):
+    def saved_layer(self):
+        self.w._flush_save()
+        note = self.w.store.get_note('3')
+        return note, read_layer(ink_run(note.runs), self.ink.directory)
+
+    def test_layout_is_saved_with_the_note_and_text_stays_intact(self):
+        body = self.page.serialize(with_ink=False)
+        self.assertEqual(self.w.layout_switch.current, 'scroll')
+        self.w._set_ink_layout('pages')
+        pump(.4)
+        note, layer = self.saved_layer()
+        self.assertEqual(layer.layout, 'pages')
+        self.assertTrue(layer.view_at)
+        self.assertEqual(self.page.serialize(with_ink=False), body)   # page breaks are never saved
+        self.w._open_note(self.w.store.get_note('1'))
+        pump(.2)
+        self.w._open_note(self.w.store.get_note('3'))
+        pump(.4)
+        self.assertEqual(self.w.page.ink.layout, 'pages')
+        self.assertEqual(self.w.layout_switch.current, 'pages')
+
+    def test_pages_paginate_paragraphs_and_zoom_to_fit(self):
+        buffer = self.page.buffer
+        buffer.insert(buffer.get_end_iter(), ''.join(f'Paragraph {k} of a long note that runs over pages.\n'
+                                                     for k in range(80)))
+        self.ink.set_layout('pages')
+        pump(1.0)
+        breaks = self.ink.page_breaks()
+        self.assertTrue(breaks)
+        frame, view = self.ink.frame, self.page.view
+        self.assertGreaterEqual(frame.pages, 2)
+        text_h = page_text_size('a4')[1]
+        for n in range(buffer.get_line_count() - 1):
+            y, h = view.get_line_yrange(buffer.get_iter_at_line(n)[1])
+            top = y + breaks.get(n, 0) + 0.0
+            page = int(top // frame.pitch())
+            self.assertLessEqual(y + h, page * frame.pitch() + text_h + 1, f'paragraph {n} crosses a page foot: {breaks} ' + str([(m, view.get_line_yrange(buffer.get_iter_at_line(m)[1])) for m in range(max(0, n - 4), n + 2)]))
+        self.assertEqual(view.get_width(), int(page_text_size('a4')[0]))
+        self.resize(390 + 400, 844)   # a narrow pane: the page zooms out rather than reflowing
+        self.assertLessEqual(frame.scale, 1.0)
+        self.assertEqual(view.get_width(), int(page_text_size('a4')[0]))
+        self.ink.set_layout('scroll')
+        pump(.4)
+        self.assertEqual(self.ink.page_breaks(), {})
+
+    def test_canvas_free_ink_pans_zooms_and_comes_back_to_scroll(self):
+        self.w._set_ink_layout('canvas')
+        pump(.5)
+        frame = self.ink.frame
+        ox, oy = frame.offset
+        self.assertGreater(ox, 0)   # room to pan left and up
+        self.assertEqual(self.w.body_scroll.get_policy()[0], Gtk.PolicyType.AUTOMATIC)
+        draw(self.ink.over, line(ox + 760, oy + 40, ox + 900, oy + 60))
+        self.ink._last_stroke = None
+        stroke = self.ink.layer.strokes()[-1]
+        self.assertIn('at', stroke.anchor)
+        self.assertEqual(self.ink.set_zoom(9), 4.0)
+        self.assertEqual(self.ink.set_zoom(0.5), 0.5)
+        pump(.3)
+        self.assertAlmostEqual(frame.scale, 0.5)
+        self.w._set_ink_layout('scroll')
+        pump(.4)
+        anchor = self.ink.layer.items[stroke.id]['anchor']
+        self.assertIn('after', anchor)
+        self.assertEqual(self.w.body_scroll.get_policy()[0], Gtk.PolicyType.NEVER)
+        _note, layer = self.saved_layer()
+        self.assertEqual(layer.layout, 'scroll')
+
+    def test_tapping_below_the_text_starts_a_line_on_the_grid(self):
+        self.ink.set_layout('pages')
+        pump(.4)
+        buffer, view = self.page.buffer, self.page.view
+        lines = buffer.get_line_count()
+        top, height = view.get_line_yrange(buffer.get_end_iter())
+        row = self.ink._body_line()
+        self.assertTrue(self.ink.type_at(20, top + height + 3 * row))
+        self.assertEqual(buffer.get_line_count(), lines + 3)
+        self.assertTrue(buffer.get_iter_at_mark(buffer.get_insert()).is_end())
+        self.assertFalse(self.ink.type_at(20, 4))
+
+    def test_draw_mode_adds_room_under_the_last_line(self):
+        before = self.ink.frame.measure(Gtk.Orientation.VERTICAL, 600)[1]
+        self.w._toggle_draw()
+        pump(.2)
+        after = self.ink.frame.measure(Gtk.Orientation.VERTICAL, 600)[1]
+        self.assertGreaterEqual(after - before, TOOL_ROOM - 1)
+        self.w._toggle_draw()
+
+    def test_spreading_two_fingers_on_a_shrunk_drawing_opens_it(self):
+        (x, y, w, h), _ = self.word_box('Two mics')
+        draw(self.ink.over, line(x, y + h + 40, x + 560, y + h + 90))
+        self.ink._last_stroke = None
+        self.resize(600, 740)
+        self.ink.shrunk_at(0, 0)
+        self.assertTrue(self.ink.shrunk)
+        (x0, y0, x1, y1), ids = self.ink.shrunk[0]
+        fx, fy = self.ink.frame.from_sheet((x0 + x1) / 2, (y0 + y1) / 2)
+
+        class Pinch:
+            def get_bounding_box_center(self):
+                return True, fx, fy
+        opened = []
+        with mock.patch.object(self.ink, 'open_full_size', side_effect=opened.append):
+            self.ink._pinch_begin(Pinch(), None)
+            self.ink._pinch(Pinch(), 1.1)
+            self.assertEqual(opened, [])
+            self.ink._pinch(Pinch(), 1.4)
+            self.ink._pinch(Pinch(), 1.8)
+        self.assertEqual(opened, [ids])
+
+
 def render_window(window, path):
     paintable = Gtk.WidgetPaintable.new(window)
     width, height = window.get_width(), window.get_height()
@@ -406,6 +518,8 @@ class Pictures(InkWindow):
         elif mode == 'lasso':
             self.w._toggle_draw()
             self.w._ink_tool('lasso')
+        elif mode in ('pages', 'canvas'):
+            self.w._set_ink_layout(mode)
         self.resize(width, height)
         if width < 560:  # the phone opens on the list: open the page
             self.w._flush_save()
@@ -416,6 +530,9 @@ class Pictures(InkWindow):
                 self.w._toggle_draw()
                 self.w._ink_tool('lasso')
             pump(.6)
+            if mode == 'menu':
+                self.w.phone_island.title_button.emit('clicked')
+                pump(.8)
         if mode == 'open':
             ink = self.w.page.ink
             ink.relayout()
@@ -429,7 +546,15 @@ class Pictures(InkWindow):
             self.w.page.ink.over.select(blue[:1])
             pump(.3)
         scroll = self.w.body_scroll.get_vadjustment() if hasattr(self.w.body_scroll, 'get_vadjustment') else None
-        if scroll is not None:
+        if mode == 'canvas':
+            frame = self.w.page.ink.frame
+            pump(.4)
+            self.w.body_scroll.get_hadjustment().set_value(frame.offset[0] * frame.scale - 60)
+            scroll.set_value(frame.offset[1] * frame.scale - 40)
+        elif mode == 'pages':
+            pump(.6)
+            scroll.set_value(60 if width > 600 else 120)
+        elif scroll is not None:
             scroll.set_value(140 if width > 600 else 260)
         pump(.6)
         render_window(self.w, Path(os.environ['NOTES_INK_SHOTS']) / f'notes-ink-app-{name}.png')
@@ -464,6 +589,25 @@ class Pictures(InkWindow):
 
     def test_tablet_dark_pen(self):
         self.shoot('tablet-dark', True, 1280, 800, 'pen')
+
+    # Step 5: Pages and Canvas, the layout switch (phone: in the note's details).
+    def test_desktop_light_pages(self):
+        self.shoot('desktop-light-pages', False, 1180, 740, 'pages')
+
+    def test_desktop_dark_canvas(self):
+        self.shoot('desktop-dark-canvas', True, 1180, 740, 'canvas')
+
+    def test_tablet_light_pages(self):
+        self.shoot('tablet-light-pages', False, 1280, 800, 'pages')
+
+    def test_tablet_dark_pages(self):
+        self.shoot('tablet-dark-pages', True, 1280, 800, 'pages')
+
+    def test_phone_light_pages(self):
+        self.shoot('phone-light-pages', False, 390, 844, 'pages')
+
+    def test_phone_dark_layout_menu(self):
+        self.shoot('phone-dark-layout-menu', True, 390, 844, 'menu')
 
 
 if __name__ == '__main__':

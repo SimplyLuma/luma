@@ -154,6 +154,19 @@ class LayerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ink.InkLayer.from_json({'lumaink': 2})
 
+    def test_layout_choice_is_kept_and_the_latest_wins_in_a_merge(self):
+        a, b = self.layer('a'), self.layer('b')
+        self.assertNotIn('view_at', a.to_json())   # an older blob stays byte-identical
+        a.set_view(layout='pages', size='letter', stamp='2000.a')
+        b.set_view(layout='canvas', paper='dots', stamp='3000.b')
+        back = ink.InkLayer.from_blob(a.to_blob())
+        self.assertEqual((back.layout, back.size, back.view_at), ('pages', 'letter', '2000.a'))
+        for merged in (a.merge(b), b.merge(a)):
+            self.assertEqual((merged.layout, merged.paper, merged.view_at), ('canvas', 'dots', '3000.b'))
+        self.assertEqual(a.merge(ink.InkLayer('L')).layout, 'pages')
+        with self.assertRaises(ValueError):
+            a.set_view(layout='spiral')
+
     def test_merge_is_a_union_commutative_and_idempotent(self):
         a, b = self.layer('a'), self.layer('b')
         b.erase([next(iter(b.items))], stamp='2000.b')
