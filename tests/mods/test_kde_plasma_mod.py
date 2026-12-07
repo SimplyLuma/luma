@@ -82,6 +82,17 @@ class StockKdeDefaults(unittest.TestCase):
         self.assertEqual((modes['/usr/libexec/utempter/utempter']['mode'], modes['/usr/libexec/utempter/utempter']['gid']),
                          ('2711', 22))
 
+    def test_file_capabilities_declared(self):
+        # Fedora's kwin, libksysguard and ksystemstats packages set these (rpm %caps); the Mods layer guard
+        # refuses a security.capability the manifest does not declare with exactly this text.
+        caps = json.loads((MOD / 'manifest.json').read_text())['capabilities']
+        self.assertEqual(caps, {
+            '/usr/bin/kwin_wayland': 'cap_sys_nice=ep',
+            '/usr/libexec/ksysguard/ksgrd_network_helper': 'cap_net_raw=ep',
+            '/usr/libexec/ksystemstats_intel_helper': 'cap_perfmon=ep',
+            '/usr/libexec/ksystemstats_xe_helper': 'cap_perfmon=ep',
+        })
+
     def test_no_etc_in_layer(self):
         self.assertEqual(sorted(p.name for p in LAYER.iterdir()), ['usr'])
 
