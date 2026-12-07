@@ -56,7 +56,10 @@ rm -rf "$V/lib/luma/device-repo/acer-a14-11m"
 cp -a "$A/device-repo" "$V/lib/luma/device-repo/acer-a14-11m"
 cp "$A/luma-acer-a14-11m.repo" "$D/etc/yum.repos.d/luma-acer-a14-11m.repo"
 chmod 0644 "$D/etc/yum.repos.d/luma-acer-a14-11m.repo"
-install -D -m 0644 "$A/RPM-GPG-KEY-luma-os-release" "$D/etc/pki/rpm-gpg/RPM-GPG-KEY-luma-os-release"
+# No install(1) in the installer environment.
+mkdir -p "$D/etc/pki/rpm-gpg"
+cp "$A/RPM-GPG-KEY-luma-os-release" "$D/etc/pki/rpm-gpg/"
+chmod 0644 "$D/etc/pki/rpm-gpg/RPM-GPG-KEY-luma-os-release"
 # Labels from the deployment's own policy (/etc written by Anaconda and the
 # copies above would otherwise keep etc_t / iso9660_t).
 mount --bind "$V" "$D/var"
@@ -71,10 +74,12 @@ umount "$D/var"
 # copy of the installer's entry with it, first in BootOrder; the installer's
 # own entry stays second.
 if command -v efibootmgr >/dev/null && mountpoint -q "$PHYS/boot/efi"; then
-    esp=$(findmnt -no SOURCE "$PHYS/boot/efi")
+    esp=$(findmnt -no SOURCE "$PHYS/boot/efi" | head -n1)
     disk=/dev/$(lsblk -no PKNAME "$esp" | head -n1); part=$(lsblk -no PARTN "$esp" | head -n1)
     first=$(efibootmgr | sed -n 's/^BootOrder: \([0-9A-Fa-f]*\).*/\1/p')
-    loader=$(efibootmgr -v | sed -n "s/^Boot$first[* ].*File(\([^)]*\)).*/\1/p" | head -n1)
+    # efibootmgr < 18 prints File(\path), 18 prints HD(...)/\path.
+    line=$(efibootmgr -v | grep "^Boot$first[* ]" | head -n1)
+    loader=$(printf '%s\n' "$line" | sed -n -e 's/.*File(\([^)]*\)).*/\1/p' -e t -e 's/.*)\/\(\\[^[:space:]]*\)$/\1/p')
     label=$(efibootmgr | sed -n "s/^Boot$first[* ] \(.*\)/\1/p" | sed 's/\t.*//' | head -n1)
     lpath=$PHYS/boot/efi$(printf '%s' "$loader" | tr '\\' /)
     if [ -n "$first" ] && [ -n "$part" ] && printf '%s' "$loader" | grep -qiE '\\(shim|grub)aa64\.efi$' && [ -f "$lpath" ]; then

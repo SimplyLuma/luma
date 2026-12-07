@@ -28,20 +28,36 @@ cp /tmp/*.log "$o/" 2>/dev/null; cp /tmp/luma-a14-11m.log "$o/" 2>/dev/null
 cp /run/luma-a14-11m-firmware/luma-acer-a14-firmware.json "$o/firmware.json" 2>/dev/null
 tar -C "$tmp" -czf "$tmp/out.tar.gz" "$(basename "$o")"
 pick() {  # FAT/exFAT partitions on USB disks; the install stick's own first
-  lsblk -rpno NAME,FSTYPE,TRAN,PKNAME,LABEL | awk '$2 ~ /^(vfat|exfat)$/' | while read -r dev fs tran pk label; do
+  # -r leaves empty columns blank, so only the last column (PKNAME, empty
+  # for a whole-disk volume) may be empty; TRAN and LABEL are read per device.
+  lsblk -rpno NAME,FSTYPE,PKNAME | awk '$2 ~ /^(vfat|exfat)$/ {print $1, $3}' | while read -r dev pk; do
     t=$(lsblk -dno TRAN "${pk:-$dev}" 2>/dev/null)
     [ "$t" = usb ] || continue
+    label=$(lsblk -dno LABEL "$dev" 2>/dev/null)
     [ "$label" = ANACONDA ] && echo "0 $dev" || echo "1 $dev"
   done | sort | awk '{print $2}'
 }
+loop=
+mount_fat() {  # Anaconda mounts the whole install stick (ISO 9660), so its
+  # appended FAT partition cannot be claimed; mount the same sectors through
+  # a loop device instead.
+  mount "$1" "$mnt" 2>/dev/null && return 0
+  local p=/sys/class/block/${1##*/} disk
+  disk=$(lsblk -dpno PKNAME "$1" 2>/dev/null)
+  [ -n "$disk" ] && [ -r "$p/start" ] && [ -r "$p/size" ] || return 1
+  loop=$(losetup -f --show -o $(( $(cat "$p/start") * 512 )) --sizelimit $(( $(cat "$p/size") * 512 )) "$disk") || { loop=; return 1; }
+  mount "$loop" "$mnt" 2>/dev/null && return 0
+  losetup -d "$loop"; loop=; return 1
+}
+umount_fat() { umount "$mnt" 2>/dev/null; [ -z "$loop" ] || losetup -d "$loop"; loop=; }
 mnt=$tmp/mnt; mkdir "$mnt"
 for dev in $(pick); do
-  mount "$dev" "$mnt" 2>/dev/null || continue
+  mount_fat "$dev" || continue
   if mkdir -p "$mnt/luma-logs" && cp "$tmp/out.tar.gz" "$mnt/luma-logs/luma-a14-$stamp-$tag.tar.gz"; then
-    sync; umount "$mnt"; echo "luma-a14-support-log: saved luma-logs/luma-a14-$stamp-$tag.tar.gz on $dev"
+    sync; umount_fat; echo "luma-a14-support-log: saved luma-logs/luma-a14-$stamp-$tag.tar.gz on $dev"
     rm -rf "$tmp"; exit 0
   fi
-  umount "$mnt" 2>/dev/null
+  umount_fat
 done
 mkdir -p /tmp/luma-logs && cp "$tmp/out.tar.gz" "/tmp/luma-logs/luma-a14-$stamp-$tag.tar.gz"
 echo "luma-a14-support-log: no writable USB stick; kept /tmp/luma-logs/luma-a14-$stamp-$tag.tar.gz"
