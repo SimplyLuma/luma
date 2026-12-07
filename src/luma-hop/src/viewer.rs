@@ -140,6 +140,10 @@ pub async fn run(device: &str, opts: Options) -> Result<(), String> {
         let key = crate::keys::load_or_create().await.0;
         if let Err(e) = crate::p2p::start(bus, &key, dir.admit(Arc::new(Notify::new()))).await { eprintln!("luma-hop: LAN only: {e}"); }
     }
+    // The terminal path runs outside the daemon's sessions: Wi-Fi low latency for the whole run (wifihold.rs).
+    let wifi = crate::wifihold::WifiHold::default();
+    wifi.spawn(crate::wifihold::SystemBus::default());
+    wifi.set(Some(&peer.name));
     session(peer.clone(), opts, None).await.inspect_err(|e| { failed(&peer, e); })
 }
 
