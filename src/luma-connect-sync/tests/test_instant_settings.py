@@ -230,6 +230,7 @@ class PeersChangedTests(ListedWakeTests):
         s.local.get.return_value = time.time()
         s.apps_cycle = None
         s._joins = s._cameras = s._publish_profile = lambda: None
+        s.glide = s.hop = s.nearby = __import__("unittest.mock").mock.Mock()
         s._setting_categories = lambda: set()
         s._parts = lambda: []
         s.clipboard_on = lambda: False
@@ -259,6 +260,46 @@ class PeersChangedTests(ListedWakeTests):
         s.list_zones(42)
         s.cycle(remote_seq=42)
         self.assertEqual([name for name, _args in s.events], ["HopPeersChanged"])
+
+
+class OffersHeardTests(ListedWakeTests):
+    """The long-poll tells Glide, Hop and Nearby of an offer that moved without waiting for a cycle: on a device that
+    just joined, the first cycle installs apps for minutes, and luma-hop (SignedOut at its start) waited for it."""
+
+    def setUp(self) -> None:
+        from luma_connect_sync import glide, hop, nearby
+        self.s = self.make()
+        self.s.engine.zone_id = lambda label: "z-" + label
+        self.s.engine.hub_seq = 60
+        self.s.engine.listed_for = None
+        self.s._signalled = None
+        self.ids = {"z-" + glide.ZONE, "z-" + hop.ZONE, "z-" + nearby.ZONE}
+        self.hop = "z-" + hop.ZONE
+
+    def test_mid_cycle_the_offer_zones_are_listed_and_handed_to_the_reads(self) -> None:
+        s = self.s
+        s._listing = None                       # the first cycle of this process is still running
+        s.last = {"state": "syncing"}
+        s.engine._zones = {"z-settings": {"zone": "z-settings", "seq": 9}, self.hop: {"zone": self.hop, "seq": 3}}
+        s.hub.get.return_value = {"zones": [{"zone": self.hop, "seq": 7}, {"zone": "z-settings", "seq": 12}]}
+        s.offers_heard()
+        s.hub.get.assert_called_once_with("zones")
+        self.assertEqual(s.engine._zones[self.hop]["seq"], 7, "HopPeers fetches the new offer")
+        self.assertEqual(s.engine._zones["z-settings"]["seq"], 9, "the cycle's own listing is left as it was")
+        self.assertEqual([name for name, _ in s.events], ["HopPeersChanged"])
+        s.events.clear()
+        s.offers_heard()
+        self.assertEqual(s.events, [], "told once")
+        s._peers_changed({self.hop: 3})
+        self.assertEqual(s.events, [], "the cycle's older listing says nothing new")
+
+    def test_a_listing_for_this_sequence_is_not_asked_again(self) -> None:
+        s = self.s
+        s.engine.listed_for = 60
+        s.engine._zones = {self.hop: {"zone": self.hop, "seq": 7}}
+        s.offers_heard()
+        s.hub.get.assert_not_called()
+        self.assertEqual([name for name, _ in s.events], ["HopPeersChanged"], "first sight after the start: told")
 
 
 class KeptConnectionTests(unittest.TestCase):

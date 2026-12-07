@@ -833,6 +833,63 @@ def pam_rewrap(user: str, new_password: str) -> bool:
     return _as_user(account, work)
 
 
+def pam_login(user: str, password: str, wait: float = DAEMON_WAIT_SECONDS) -> bool:
+    """A password sign-in: the login keyring follows how the account signs in, silently.
+
+    pam_luma_keyring.so runs this in the session phase of gdm-password,
+    after pam_gnome_keyring, and only once the password verified against
+    /etc/shadow, for an account that has slots or signs in automatically.
+    Everything runs as the account, over its session bus, as
+    pam_gnome_keyring itself keeps a keyring in step with the password:
+
+    * no longer signs in automatically, slots left: the keyring is re-keyed
+      onto the password and the slots are removed (repair.onto_login_password);
+    * signs in automatically: the keyring goes onto a sealed key, or stays on
+      it, and the recovery copy onto this password (repair.onto_device_key),
+      so the next automatic sign-in opens it and nobody is asked.
+
+    Where no key opens it, nothing changes and saved passwords keep working
+    as they did. Nothing is ever shown.
+
+    True when the keyring now follows the account (or there was nothing to do).
+    """
+    account = pwd.getpwnam(user)
+    if os.geteuid() not in (0, account.pw_uid):
+        raise KeyringError("refusing to re-key another account's keyring")
+    automatic = is_autologin(user)
+
+    def work() -> bool:
+        from .repair import onto_device_key, onto_login_password
+
+        credential = credential_path()  # HOME is the account's (_as_user)
+        sealed = os.path.lexists(credential) or os.path.lexists(pending(credential))
+        if not sealed and not automatic:
+            return True
+        from gi.repository import GLib
+
+        try:
+            keyring = Keyring()
+        except GLib.Error as error:
+            log.info("no session bus (%s); left on the device key", error.message)
+            return False
+        if not _wait_for_daemon(keyring, 0.5):
+            keyring.activate()
+            if not _wait_for_daemon(keyring, wait):
+                log.info("no keyring daemon on the session bus; left on the device key")
+                return False
+        if automatic:
+            outcome = onto_device_key(password, keyring)
+            log.info("password sign-in: %s", "keyring on the device key" if outcome.ok
+                     else "keyring left as it is")
+            return outcome.ok
+        outcome = onto_login_password(password, keyring)
+        log.info("password sign-in: %s", "keyring follows the password" if outcome.ok
+                 else "keyring left on the device key")
+        return outcome.ok
+
+    return _as_user(account, work)
+
+
 def stored_unencrypted() -> bool:
     """gnome-keyring writes a keyring with an empty password as plain text."""
     try:
@@ -979,10 +1036,53 @@ def ensure(keyring: Keyring | None = None, autologin: bool | None = None,
             return start_fresh_on_device(keyring)
         return result
 
+    if not keyring_path().exists():
+        # No login keyring yet: made now, on a key sealed to this device, rather
+        # than by the first app that stores a secret, which would ask for a password.
+        return seal_unattended(keyring, None)
     if stored_unencrypted():
         try:
             keyring.unlock_with("")
-            return Result.UNENCRYPTED
         except KeyringError:
             pass
+        else:
+            # Stored readable: onto a sealed key where the device can keep one.
+            result = seal_unattended(keyring, "")
+            return Result.UNLOCKED if result == Result.UNLOCKED else Result.UNENCRYPTED
     return Result.NEEDS_PASSWORD
+
+
+def seal_unattended(keyring: Keyring, current: str | None) -> str:
+    """An automatic sign-in with no seal: put the keyring on a new sealed key, no password asked.
+
+    `current` is what the keyring is on now ("" for one stored readable), or
+    None when there is no login keyring yet and it is made on the key. There
+    is no recovery copy until the password is given where it can be read:
+    the next password change (pam_rewrap) or password sign-in
+    (repair.onto_device_key) writes it. Nothing changes if the device
+    cannot seal a key.
+    """
+    key = new_key()
+    try:
+        sealed = seal_key(key)
+    except KeyringError as error:
+        log.info("nothing can be sealed on this device: %s", error)
+        return Result.SEAL_UNUSABLE if current is None else Result.UNENCRYPTED
+    credential = credential_path()
+    write_private(pending(credential), sealed)
+    try:
+        if current is None:
+            keyring.create_login(key)
+        else:
+            keyring.change_password(current, key)
+    except KeyringError as error:
+        discard_pending(credential)
+        log.info("the keyring could not be put on a sealed key: %s", error)
+        return Result.SEAL_UNUSABLE if current is None else Result.UNENCRYPTED
+    promote(credential)
+    install_recovery_tool()
+    try:
+        keyring.unlock_with(key)
+    except KeyringError as error:
+        log.info("the keyring did not open straight away: %s", error)
+    return Result.CREATED if current is None else Result.UNLOCKED

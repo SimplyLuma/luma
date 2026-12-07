@@ -59,6 +59,17 @@ callers.sandbox_reason = _sandbox_reason_in_build
 if os.getuid() == 0:
     _programs = tuple(path for path in os.environ.get("LUMA_CONNECT_SYNC_TRUSTED", "").split(":") if path.startswith("/"))
     callers.extra_callers = lambda *args, **kw: _programs
+if os.environ.get("LCS_TEST_SLOW_FIRST_APPS"):
+    # The first cycle after a join installs apps for minutes on a real device (the A16, 6 Dec: about four).
+    from luma_connect_sync import sync as _sync
+    _apps, _slow = _sync.Sync.sync_apps, [float(os.environ["LCS_TEST_SLOW_FIRST_APPS"])]
+
+    def _slow_apps(self, *args, **kwargs):
+        if _slow:
+            import time
+            time.sleep(_slow.pop())
+        return _apps(self, *args, **kwargs)
+    _sync.Sync.sync_apps = _slow_apps
 service.Service().run()
 """
 
@@ -91,7 +102,7 @@ class ServiceTests(unittest.TestCase):
         self.server.server_close()
         shutil.rmtree(self.root, ignore_errors=True)
 
-    def device(self, name: str, signed_in: bool = True):
+    def device(self, name: str, signed_in: bool = True, env: dict | None = None):
         home = self.root / name
         home.mkdir()
         device, token = enrol_fake(self.url, "owner", name)
@@ -108,7 +119,8 @@ class ServiceTests(unittest.TestCase):
                "LUMA_CONNECT_SYNC_KEYSTORE": f"file:{home / 'keys'}", "PATH": "/usr/bin:/bin",
                "LUMA_CONNECT_SYNC_TRUSTED": os.path.realpath(sys.executable),
                "GSETTINGS_BACKEND": "memory",   # synced settings never reach the machine's own dconf
-               "LUMA_SYNC_NETWORKMANAGER": "off"}   # nor synced networks the machine's NetworkManager
+               "LUMA_SYNC_NETWORKMANAGER": "off",   # nor synced networks the machine's NetworkManager
+               **(env or {})}
         (home / "run").mkdir(mode=0o700)
         child = subprocess.Popen([sys.executable, "-c", CHILD], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         self.children.append(child)
@@ -157,6 +169,52 @@ class ServiceTests(unittest.TestCase):
                 break
             time.sleep(0.3)
         self.assertEqual((state.get("attention") or {}).get("reason"), "not_enabled", state)
+
+    def test_a_device_that_joins_sees_the_others_online_during_its_first_cycle(self) -> None:
+        """The A16, 6 Dec: Sync and Hop turned on, and Devices showed every device offline, with no Hop, until a
+        restart. The others' offers were sealed before it joined (renewed every five minutes, and not kept at all
+        while a device was alone), and the first cycle, minutes of app installs, held back every PeersChanged."""
+        a, a_id = self.device("Desktop")
+        words, check = self.call(a, "BeginSetup", None, "(asai)")
+        self.call(a, "FinishSetup", GLib.Variant("(a{is})", ({i: words[i - 1] for i in check},)))
+        key = bytes(range(32))
+        self.assertEqual(self.call(a, "PublishGlideOffer", GLib.Variant("(uay)", (47120, key)), "(s)")[0], "no_readers")
+        self.assertEqual(self.call(a, "PublishHopOffer", GLib.Variant("(uay)", (47130, key)), "(s)")[0], "no_readers")
+        self.call(a, "SyncNow")
+
+        b, _b_id = self.device("Laptop", env={"LCS_TEST_SLOW_FIRST_APPS": "120"})
+        heard: list[str] = []
+        b.signal_subscribe(None, "org.projectluma.ConnectSync1", "HopPeersChanged", "/org/projectluma/ConnectSync1", None,
+                           Gio.DBusSignalFlags.NONE, lambda *args: heard.append(args[4]))
+        view = json.loads(self.call(b, "RequestJoin", None, "(s)")[0])
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline and view["state"] != "code":
+            self.call(a, "SyncNow")
+            time.sleep(0.3)
+            view = json.loads(self.call(b, "GetJoin", None, "(s)")[0])
+        requests = []
+        while time.monotonic() < deadline and not (requests and requests[0]["code"]):
+            requests = json.loads(self.call(a, "ListJoinRequests", None, "(s)")[0])
+            time.sleep(0.2)
+        self.approve_directly("Desktop", requests[0]["id"], view["code"])
+        self.assertEqual(json.loads(self.call(b, "ConfirmJoin", GLib.Variant("(b)", (True,)), "(s)")[0])["state"], "approved")
+        joined = time.monotonic()
+        self.call(b, "SyncNow")                         # its first cycle starts, and sleeps in the apps pass
+
+        context = GLib.MainContext.default()
+        glide_peers = hop_peers = []
+        while time.monotonic() - joined < 45 and not (glide_peers and hop_peers and heard):
+            while context.pending():
+                context.iteration(False)
+            glide_peers = json.loads(self.call(b, "GlidePeers", None, "(s)")[0])
+            hop_peers = json.loads(self.call(b, "HopPeers", None, "(s)")[0])
+            time.sleep(0.5)
+        took = time.monotonic() - joined
+        self.assertEqual([p["device"] for p in glide_peers], [a_id], f"Glide after {took:.0f} s")
+        self.assertEqual([p["device"] for p in hop_peers], [a_id], f"Hop after {took:.0f} s")
+        self.assertTrue(heard, "luma-hop is told (HopPeersChanged) while the first cycle still runs")
+        self.assertNotEqual(json.loads(self.call(b, "GetState", None, "(s)")[0])["state"], "up_to_date",
+                            "all of this while the first cycle is still installing apps")
 
     def test_signed_out_idles_then_signs_in(self) -> None:
         # A fresh install: no Connect registration yet. The service starts, its sync thread idles (it used to die on

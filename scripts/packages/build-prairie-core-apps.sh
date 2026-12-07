@@ -104,6 +104,11 @@ cp -R "$repo_root/src/prairie-core/prairie_apps" "$source_dir/"
 cp -R "$repo_root/src/prairie-core/bin" "$repo_root/src/prairie-core/data" \
   "$repo_root/src/prairie-core/style" "$source_dir/"
 cp -R "$repo_root/src/prairie-core/tests" "$source_dir/"
+# Each app's identity for hicolor, the same artwork its Flatpak exports.
+install -d "$source_dir/hicolor"
+for icon in org.projectluma.{Calendar,Camera,Clock,Contacts,Phone,Photos,Tasks,VoiceMemos,Weather,Depot} io.luma.Valet; do
+  install -m 0644 "$repo_root/assets/icon-theme/Prairie/scalable/apps/$icon.svg" "$source_dir/hicolor/"
+done
 install -m 0644 "$repo_root/tests/unit/test_prairie_photos_backend.py" \
   "$source_dir/tests/test_prairie_photos_backend.py"
 tar -C "$work_dir" -czf "$rpmbuild_dir/SOURCES/prairie-core-apps.tar.gz" \

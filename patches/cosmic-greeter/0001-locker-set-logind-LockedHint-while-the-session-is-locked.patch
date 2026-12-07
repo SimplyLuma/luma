@@ -1,0 +1,94 @@
+From 8dd4da6a6ce36d6876062adcce1e358c0e7294f7 Mon Sep 17 00:00:00 2001
+From: Project Luma <builds@project-luma.local>
+Date: Sun, 6 Dec 2026 19:00:00 +0000
+Subject: [PATCH] locker: set logind LockedHint while the session is locked
+
+The locker locks on logind's Lock signal and unlocks on Unlock, but never
+told logind that the session is locked: LockedHint stayed false the whole
+time the lock screen was up. Anything that asks logind whether a session is
+locked (loginctl show-session -p LockedHint, screen sharing, notification
+and other privacy policies) treated a locked COSMIC session as unlocked.
+
+Call SetLockedHint(true) on the session once the compositor reports the
+session locked, and SetLockedHint(false) once it reports it unlocked, as
+other lock screens (GNOME Shell, KDE's kscreenlocker) do. Only when logind
+is available; a failure is logged and does not affect locking.
+---
+ src/locker.rs | 18 ++++++++++++++++++
+ src/logind.rs | 17 +++++++++++++++++
+ 2 files changed, 35 insertions(+)
+
+diff --git a/src/locker.rs b/src/locker.rs
+index 23f538c..7785ee3 100644
+--- a/src/locker.rs
++++ b/src/locker.rs
+@@ -107,6 +107,15 @@ pub fn main(user: pwd::Passwd) -> Result<(), Box<dyn std::error::Error>> {
+     Ok(())
+ }
+ 
++#[cfg(feature = "logind")]
++fn locked_hint(locked: bool) -> Task<Message> {
++    cosmic::Task::future(async move { crate::logind::set_locked_hint(locked).await.err() })
++        .and_then(move |err| {
++            tracing::error!("failed to set logind LockedHint to {}: {}", locked, err);
++            Task::none()
++        })
++}
++
+ /// Convert PAM errors to user-friendly localized messages
+ fn pam_error_to_message(error: &pam_client::Error) -> String {
+     use pam_client::ErrorCode;
+@@ -1003,6 +1012,12 @@ impl cosmic::Application for App {
+                     // Allow suspend
+                     self.inhibit_opt = None;
+ 
++                    // Tell logind the session is locked
++                    #[cfg(feature = "logind")]
++                    if self.flags.logind_available {
++                        commands.push(locked_hint(true));
++                    }
++
+                     // Create lock surfaces
+                     for (output, surface_id) in self.common.surface_ids.iter() {
+                         commands.push(cosmic::task::message(cosmic::Action::Surface(
+@@ -1069,6 +1084,9 @@ impl cosmic::Application for App {
+                         commands.push(destroy_lock_surface(*surface_id));
+                     }
+                     if cfg!(feature = "logind") && self.flags.logind_available {
++                        // Tell logind the session is unlocked
++                        #[cfg(feature = "logind")]
++                        commands.push(locked_hint(false));
+                         return Task::batch(commands);
+                         // When logind is available, stick around for more lock signals
+                     } else {
+diff --git a/src/logind.rs b/src/logind.rs
+index 7b24f20..97d7e37 100644
+--- a/src/logind.rs
++++ b/src/logind.rs
+@@ -54,6 +54,23 @@ pub async fn suspend() -> zbus::Result<()> {
+     manager.suspend(false).await
+ }
+ 
++/// Sets LockedHint on this session in logind: true once the compositor has locked the session,
++/// false once it has unlocked it. Anything that asks logind whether the session is locked
++/// (`loginctl show-session -p LockedHint`, notification and screen-sharing policies) then sees the
++/// lock screen.
++pub async fn set_locked_hint(locked: bool) -> zbus::Result<()> {
++    let connection = Connection::system().await?;
++    let manager = ManagerProxy::new(&connection).await?;
++    let session_path = manager
++        .get_session_by_PID(std::os::unix::process::parent_id())
++        .await?;
++    let session = SessionProxy::builder(&connection)
++        .path(&session_path)
++        .build()
++        .await?;
++    session.set_locked_hint(locked).await
++}
++
+ async fn inhibit(manager: &ManagerProxy<'_>) -> zbus::Result<OwnedFd> {
+     let what = InhibitType::Sleep;
+     let who = "COSMIC Greeter";
+-- 
+2.55.0
+

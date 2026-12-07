@@ -21,3 +21,9 @@
 # and a release is never rebuilt (scripts/os/verify-drop.sh rule 7), so it is
 # listed by the change that next releases IBus, at the ibus pin's release; the
 # release commit moves it with the six image packages (patches/ibus/README.md).
+#
+# cosmic-greeter: Fedora's build with Luma's lock-state fix (the lock screen sets
+# logind's LockedHint while the session is locked; patches/cosmic-greeter). Only
+# the COSMIC desktop Mod uses it (its lock screen, config/mods/cosmic); never in
+# the image.
+cosmic-greeter-1.12.0-2.luma.1.fc44.x86_64

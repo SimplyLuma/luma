@@ -22,6 +22,7 @@ const mode = GLib.getenv('HOP_MODE') || 'dark';
 const posture = GLib.getenv('HOP_POSTURE') || 'desktop';
 const mockLog = GLib.getenv('HOP_MOCK_LOG');
 const backdrops = GLib.getenv('HOP_BACKDROPS') || '';
+const edgesOnly = GLib.getenv('HOP_EDGES') === '1';
 const checks = [];
 const geometry = [];
 const sleep = ms => new Promise(resolve => GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
@@ -480,6 +481,97 @@ async function glideWhileHosting(hop, g) {
     check('hosting over: Glide verb back', hop.find('surface')?.canGlide === true);
 }
 
+// Glide's edges on three monitors (run.sh EDGES=1: virtual monitors 1920x1200,
+// 2560x1440 and 2880x1800): left external, middle external (primary), right
+// the laptop panel, at mixed scales, offset so no two tops or bottoms line
+// up. Every monitor's top and bottom, the left one's left and the right one's
+// right are edges, and the shared sides are not. Before 0427 only edges on
+// the layout's bounding box were (the A16: the left monitor's top, left and
+// bottom, the panel's right, nothing on the middle one).
+const EDGE_LAYOUTS = [
+    {scales: '1.0 / 1.0 / 2.0', monitors: [
+        {mode: '1920x1200', x: 0, y: 120, scale: 1},
+        {mode: '2560x1440', x: 1920, y: 0, scale: 1, primary: true},
+        {mode: '2880x1800', x: 4480, y: 270, scale: 2},
+    ]},
+    {scales: '1.0 / 1.25 / 1.5', monitors: [
+        {mode: '1920x1200', x: 0, y: 0, scale: 1},
+        {mode: '2560x1440', x: 1920, y: 24, scale: 1.25, primary: true},
+        {mode: '2880x1800', x: 3968, y: 60, scale: 1.5},
+    ]},
+];
+
+function displayCall(method, args, sig) {
+    return new Promise((resolve, reject) => Gio.DBus.session.call('org.gnome.Mutter.DisplayConfig',
+        '/org/gnome/Mutter/DisplayConfig', 'org.gnome.Mutter.DisplayConfig', method,
+        args ? new GLib.Variant(sig, args) : null, null, Gio.DBusCallFlags.NONE, 10000, null,
+        (conn, res) => {
+            try {
+                resolve(conn.call_finish(res).deepUnpack());
+            } catch (e) {
+                reject(e);
+            }
+        }));
+}
+
+async function applyLayout(layout) {
+    const [serial, monitors] = await displayCall('GetCurrentState');
+    const logical = [];
+    for (const want of layout.monitors) {
+        const [[connector], modes] = monitors.find(([, ms]) => ms.some(m => m[0].startsWith(`${want.mode}@`)));
+        const mode = modes.find(m => m[0].startsWith(`${want.mode}@`));
+        const scale = mode[5].find(s => Math.abs(s - want.scale) < 0.01);
+        if (scale === undefined) {
+            check(`edges ${layout.scales}: ${want.mode} offers scale ${want.scale}`, false, JSON.stringify(mode[5]));
+            return false;
+        }
+        logical.push([want.x, want.y, scale, 0, !!want.primary, [[connector, mode[0], {}]]]);
+    }
+    const changed = new Promise(resolve => {
+        const id = Main.layoutManager.connect('monitors-changed', () => {
+            Main.layoutManager.disconnect(id);
+            resolve();
+        });
+    });
+    await displayCall('ApplyMonitorsConfig', [serial, 1, logical, {}], '(uua(iiduba(ssa{sv}))a{sv})');
+    await changed;
+    await sleep(500);
+    return true;
+}
+
+async function edges() {
+    const g = Main.lumaGlide;
+    await waitFor('edges: peers', () => g.peers.length === 2);
+    for (const layout of EDGE_LAYOUTS) {
+        // eslint-disable-next-line no-await-in-loop
+        if (!await applyLayout(layout))
+            continue;
+        const ms = Main.layoutManager.monitors;
+        const sizes = layout.monitors.map(want => {
+            const [w, h] = want.mode.split('x').map(Number);
+            return [want.x, want.y, Math.round(w / want.scale), Math.round(h / want.scale)];
+        });
+        const index = m => sizes.findIndex(([x, y, w, h]) => m.x === x && m.y === y && m.width === w && m.height === h);
+        check(`edges ${layout.scales}: the layout applied`, ms.length === 3 && ms.every(m => index(m) >= 0),
+            JSON.stringify(ms.map(m => [m.x, m.y, m.width, m.height])));
+        const got = g._barriers.map(({barrier, edge}) => ({name: `${index(edge.monitor)}:${edge.side}`, barrier, edge}));
+        const names = got.map(b => b.name).sort().join(' ');
+        check(`edges ${layout.scales}: every outer edge has a barrier, no shared one does`,
+            names === '0:bottom 0:left 0:top 1:bottom 1:top 2:bottom 2:right 2:top', names);
+        for (const {name, barrier, edge} of got) {
+            const m = edge.monitor;
+            const vertical = edge.side === 'left' || edge.side === 'right';
+            const line = {left: m.x, right: m.x + m.width, top: m.y, bottom: m.y + m.height}[edge.side];
+            const [from, last] = vertical ? [m.y, m.y + m.height - 1] : [m.x, m.x + m.width - 1];
+            const ok = vertical
+                ? barrier.x1 === line && barrier.x2 === line && barrier.y1 === from && barrier.y2 === last
+                : barrier.y1 === line && barrier.y2 === line && barrier.x1 === from && barrier.x2 === last;
+            check(`edges ${layout.scales}: ${name} lies on its own monitor`, ok,
+                JSON.stringify([barrier.x1, barrier.y1, barrier.x2, barrier.y2]));
+        }
+    }
+}
+
 function syncCall(method, sig, args) {
     return Gio.DBus.session.call('org.projectluma.ConnectSync1', '/org/projectluma/ConnectSync1',
         'org.projectluma.ConnectSync1', method, new GLib.Variant(sig, args), null, Gio.DBusCallFlags.NONE, 5000, null);
@@ -497,39 +589,46 @@ async function paused(hop) {
     await waitFor('paused: back to the usual line', () => toggle.subtitle === '2 nearby');
 }
 
+async function surfaces() {
+    if (posture === 'phone') {
+        // The phone posture holds for the whole run: a later snapshot from the
+        // rig's presentation service (no real device behind it) says desktop.
+        const p = Main.presentation;
+        const snapshot = p._snapshot.bind(p);
+        p._snapshot = state => snapshot({...(state ?? {}), presentation: {...(state?.presentation ?? {}),
+            effective: 'mobile', selected: 'mobile'}});
+        p._snapshot(p._state);
+        await sleep(1500);
+        check('phone: presentation', p.mode === 'mobile', p.mode);
+    }
+    const hop = Main.lumaHop;
+    check('hop: started', !!hop);
+    await waitFor('hop: devices merged', () => hop.devices.length === 4 && hop.devices.some(d => d.canHop));
+    await devices(hop);
+    await paused(hop);
+    hop.beamTo(hop.devices.find(d => d.device === 'surface'));
+    await waitFor('beam: Cast to the Surface\'s screen', () => mockCalls('Cast').length === 1);
+    check('beam: Cast(screen, mirror)', JSON.stringify(mockCalls('Cast')[0]?.args.slice(0, 2)) ===
+        '["scr-0000000000000001","mirror"]', JSON.stringify(mockCalls('Cast')[0]?.args));
+    await hopIn(hop);
+    if (posture === 'desktop')
+        await backdrop('surface-desk.jpg');
+    await host(hop);
+    await backdrop(mode === 'dark' ? 'prism.png' : 'meadow.png');
+    if (posture === 'desktop') {
+        await search(hop);
+        await glide(hop);
+    }
+}
+
 async function main() {
     try {
-        if (posture === 'phone') {
-            // The phone posture holds for the whole run: a later snapshot from the
-            // rig's presentation service (no real device behind it) says desktop.
-            const p = Main.presentation;
-            const snapshot = p._snapshot.bind(p);
-            p._snapshot = state => snapshot({...(state ?? {}), presentation: {...(state?.presentation ?? {}),
-                effective: 'mobile', selected: 'mobile'}});
-            p._snapshot(p._state);
-            await sleep(1500);
-            check('phone: presentation', p.mode === 'mobile', p.mode);
-        }
-        const hop = Main.lumaHop;
-        check('hop: started', !!hop);
-        await waitFor('hop: devices merged', () => hop.devices.length === 4 && hop.devices.some(d => d.canHop));
-        await devices(hop);
-        await paused(hop);
-        hop.beamTo(hop.devices.find(d => d.device === 'surface'));
-        await waitFor('beam: Cast to the Surface\'s screen', () => mockCalls('Cast').length === 1);
-        check('beam: Cast(screen, mirror)', JSON.stringify(mockCalls('Cast')[0]?.args.slice(0, 2)) ===
-            '["scr-0000000000000001","mirror"]', JSON.stringify(mockCalls('Cast')[0]?.args));
-        await hopIn(hop);
-        if (posture === 'desktop')
-            await backdrop('surface-desk.jpg');
-        await host(hop);
-        await backdrop(mode === 'dark' ? 'prism.png' : 'meadow.png');
-        if (posture === 'desktop') {
-            await search(hop);
-            await glide(hop);
-        }
+        if (edgesOnly)
+            await edges();
+        else
+            await surfaces();
     } catch (e) {
-        check('driver: no exception', false, e.stack);
+        check('driver: no exception', false, `${e.message}\n${e.stack}`);
     }
     GLib.file_set_contents(`${out}/checks-${mode}-${posture}.json`, JSON.stringify(checks, null, 1));
     GLib.file_set_contents(`${out}/geometry-${mode}-${posture}.json`, JSON.stringify(geometry, null, 1));
