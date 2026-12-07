@@ -298,7 +298,7 @@ index 46440b2..8dbb577 100644
  static gboolean heartbeat(gpointer data){Heartbeat *h=data;gint64 now=g_get_monotonic_time(),queued=queued_us();if(h->last)h->max_gap=MAX(h->max_gap,(now-h->last)-(queued-h->queued));h->last=now;h->queued=queued;h->ticks++;return G_SOURCE_CONTINUE;}
  static guint delegates;
  static gboolean delegated (GtkWidget *root,const char *page,gpointer data){delegates++;return TRUE;}
-+static const char *bt_error(CcLumaFixture *m){JsonNode *n=cc_luma_fixture_get(m,"btError");return n?json_node_get_string(n):"";}
++static const char *bt_error(CcLumaFixture *m){JsonNode *n=cc_luma_fixture_get(m,"btError");return n?json_node_get_string(n):"";}typedef struct {gboolean done;GVariant *reply;} Reply;static void replied(GObject *source,GAsyncResult *result,gpointer data){Reply *r=data;r->reply=g_dbus_connection_call_finish(G_DBUS_CONNECTION(source),result,NULL);r->done=TRUE;}
  static gboolean flag(CcLumaFixture *m){return json_node_get_boolean(cc_luma_fixture_get(m,"bt"));}
  static void bus_child_setup (gpointer data) { prctl (PR_SET_PDEATHSIG, SIGTERM); }
  int main(int argc,char **argv){
@@ -317,8 +317,8 @@ index 46440b2..8dbb577 100644
 + /* Settings' GNOME Bluetooth panel (BluetoothSettingsWidget, BluetoothClient) is
 +  * built first and kept: its agent and discovery are the shared connection's. */
 + g_autoptr(GDBusConnection) shared=g_bus_get_sync(G_BUS_TYPE_SYSTEM,NULL,NULL);g_assert_nonnull(shared);
-+ {g_autoptr(GVariant) r=g_dbus_connection_call_sync(shared,"org.bluez","/org/bluez","org.bluez.AgentManager1","RegisterAgent",g_variant_new("(os)","/org/gnome/bluetooth/settings","DisplayYesNo"),NULL,G_DBUS_CALL_FLAGS_NONE,3000,NULL,NULL);g_assert_nonnull(r);}
-+ {g_autoptr(GVariant) r=g_dbus_connection_call_sync(shared,"org.bluez",AP,"org.bluez.Adapter1","StartDiscovery",NULL,NULL,G_DBUS_CALL_FLAGS_NONE,3000,NULL,NULL);g_assert_nonnull(r);}
++ {Reply r={0};g_dbus_connection_call(shared,"org.bluez","/org/bluez","org.bluez.AgentManager1","RegisterAgent",g_variant_new("(os)","/org/gnome/bluetooth/settings","DisplayYesNo"),NULL,G_DBUS_CALL_FLAGS_NONE,3000,NULL,replied,&r);WAIT(r.done);g_assert_nonnull(r.reply);g_variant_unref(r.reply);}
++ {Reply r={0};g_dbus_connection_call(shared,"org.bluez",AP,"org.bluez.Adapter1","StartDiscovery",NULL,NULL,G_DBUS_CALL_FLAGS_NONE,3000,NULL,replied,&r);WAIT(r.done);g_assert_nonnull(r.reply);g_variant_unref(r.reply);}
 + g_assert_cmpuint(o.starts,==,1);o.starts=0;
   g_autoptr(JsonNode) on=json_node_init_boolean(json_node_alloc(),TRUE);g_autoptr(JsonNode) off=json_node_init_boolean(json_node_alloc(),FALSE);g_autoptr(GError) error=NULL;
   adw_init ();GtkWidget *view=cc_luma_view_new(model,"bluetooth",&error);g_assert_no_error(error);g_assert_nonnull(view);

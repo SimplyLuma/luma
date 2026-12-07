@@ -875,7 +875,7 @@ done < <(sed -n 's/^+Patch[0-9][0-9]*:[[:space:]]*\([^[:space:]]*\.patch\)$/\1/p
       gresource extract usr/lib64/gnome-shell/libshell-18.so \
         /org/gnome/shell/ui/status/bluetooth.js >bluetooth.js
       grep -Fq "this._nearSection.itemActivated = () => {};" bluetooth.js
-      grep -Fq "'org.bluez.Error.AlreadyExists'" bluetooth.js
+      grep -Fq "get_remote_error(error) !== org.bluez.Error.AlreadyExists) throw error;" <(tr -d "\047" <bluetooth.js)
       # The dock menu title is the app name in its own case (0137).
       grep -Fq "luma-menu-title" appMenu.js
       ! grep -Fq "toLocaleUpperCase" appMenu.js
