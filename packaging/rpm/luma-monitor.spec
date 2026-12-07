@@ -16,7 +16,7 @@
 # not relicensed here.
 Name:           luma-monitor
 Version:        0.1.0
-Release:        1.luma.22%{?dist}
+Release:        1.luma.23%{?dist}
 Summary:        Native application activity monitor for Luma
 License:        Apache-2.0
 URL:            https://projectluma.org/
