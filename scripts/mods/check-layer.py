@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: Apache-2.0
 #
-# check-layer.py TREE [--build-group GID] [--base LIST]
+# check-layer.py TREE [--build-group GID] [--base LIST] [--manifest MANIFEST]
 #
 # LIST: the base OS commit's /usr (and /opt), as `ostree ls -R COMMIT /usr` prints it ("d00755 0 0 0 /usr/bin",
 # "-00644 0 0 817 /usr/lib/os-release", "l00777 0 0 0 /usr/sbin -> bin"). With it, a directory the base has
@@ -24,11 +24,14 @@
 # - Anything outside /usr and /opt (a Mod never writes /etc).
 # - POSIX ACLs: a build host's default ACLs ride along with copied files and directories and, on a directory the
 #   base also has, override the base's access while merged.
+# - File capabilities (security.capability) on a path MANIFEST's "capabilities" does not declare. A package's
+#   %caps ride along with the files; the Mod declares each one (luma_mods/layer_guard.py checks the exact text).
 #
 # Prints one line per problem; exit 1 when there is any.
 
 import argparse
 import fnmatch
+import json
 import os
 import stat
 import sys
@@ -85,7 +88,17 @@ def acls(path):
     return sorted(n for n in names if n in ('system.posix_acl_access', 'system.posix_acl_default'))
 
 
-def problems(tree, build_group=None, base=None):
+def capabilities(path):
+    """Whether a layer path carries file capabilities."""
+    if not hasattr(os, 'listxattr'):
+        return False
+    try:
+        return 'security.capability' in os.listxattr(path, follow_symlinks=False)
+    except OSError:
+        return False
+
+
+def problems(tree, build_group=None, base=None, declared_caps=()):
     found = []
     for top in sorted(os.listdir(tree)):
         if top not in ('usr', 'opt'):
@@ -99,6 +112,8 @@ def problems(tree, build_group=None, base=None):
             acl = acls(path)
             if acl:
                 found.append(f'{rel}: POSIX ACL ({", ".join(acl)}), from the build host')
+            if capabilities(path) and '/' + rel not in declared_caps:
+                found.append(f'{rel}: file capabilities the Mod\'s manifest does not declare ("capabilities")')
             if build_group is not None and info.st_gid == build_group:
                 found.append(f'{rel}: group {build_group} is the build host\'s')
             if base is not None and rel in base and (base[rel][0] != 'directory' or not stat.S_ISDIR(info.st_mode)):
@@ -127,8 +142,13 @@ def main(argv=None):
     parser.add_argument('tree')
     parser.add_argument('--build-group', type=int)
     parser.add_argument('--base')
+    parser.add_argument('--manifest')
     args = parser.parse_args(argv)
-    found = problems(args.tree, args.build_group, base_listing(args.base) if args.base else None)
+    caps = ()
+    if args.manifest:
+        with open(args.manifest) as handle:
+            caps = set(json.load(handle).get('capabilities') or {})
+    found = problems(args.tree, args.build_group, base_listing(args.base) if args.base else None, caps)
     for line in found:
         print(f'REFUSED: {line}')
     return 1 if found else 0

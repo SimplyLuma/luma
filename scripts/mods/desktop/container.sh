@@ -256,7 +256,8 @@ printf 'ID=%s\nVERSION_ID=%s\nSYSEXT_SCOPE=system\nSYSEXT_ID=%s\n' "$ID" "$VERSI
 G=$(stat -c %g "$W")
 [ "$G" = 0 ] || find "$P" -group "$G" -exec chgrp -h 0 {} +
 find "$P" -type d -perm -2000 -exec chmod g-s {} +
-python3 -I "$SRC/scripts/mods/check-layer.py" "$P" --base "$B/usr.txt" $([ "$G" = 0 ] || echo --build-group "$G")
+python3 -I "$SRC/scripts/mods/check-layer.py" "$P" --base "$B/usr.txt" \
+  $([ ! -f "$CONF/manifest.json" ] || echo --manifest "$CONF/manifest.json") $([ "$G" = 0 ] || echo --build-group "$G")
 
 (cd "$P" && find . -mindepth 1 | sort) > "$O/files-sysext.txt"
 mkfs.erofs --quiet -zlz4hc -T0 --file-contexts="$B/selinux/file_contexts" "$O/$MOD_NAME.raw" "$P"
