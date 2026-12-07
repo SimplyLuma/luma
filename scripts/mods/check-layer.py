@@ -2,6 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # check-layer.py TREE [--build-group GID] [--base LIST] [--manifest MANIFEST]
+# check-layer.py --image IMAGE --base LIST [--manifest MANIFEST]
+#
+# --image: the packed image (EROFS, squashfs, GPT) as the Mods engine and Depot read it, checked with their guard
+# (luma_mods.layer_guard.check) against LIST: directory metadata, special modes and file capabilities the
+# manifest declares, ACLs, overlay markers, generated caches.
 #
 # LIST: the base OS commit's /usr (and /opt), as `ostree ls -R COMMIT /usr` prints it ("d00755 0 0 0 /usr/bin",
 # "-00644 0 0 817 /usr/lib/os-release", "l00777 0 0 0 /usr/sbin -> bin"). With it, a directory the base has
@@ -156,22 +161,52 @@ def problems(tree, build_group=None, base=None, declared_caps=None):
     return found
 
 
+GUARD_KINDS = {'directory': 'd', 'file': 'f', 'symlink': 'l'}
+
+
+def guard_base(base):
+    """A base_listing as the guard's base; /usr/etc is also the base's /etc (layer_guard.ostree_listing)."""
+    entries = []
+    for rel, (kind, mode, uid, gid) in base.items():
+        if kind not in GUARD_KINDS:
+            continue
+        entries.append(guard.Entry('/' + rel, GUARD_KINDS[kind], mode & 0o7777, uid, gid))
+        if rel == 'usr/etc' or rel.startswith('usr/etc/'):
+            entries.append(guard.Entry('/' + rel[4:], GUARD_KINDS[kind], mode & 0o7777, uid, gid))
+    return guard.ListingBase(entries)
+
+
+def image_problems(image, base, manifest):
+    return guard.check(guard.read_layer(image), guard_base(base), guard.declared_modes(manifest),
+                       guard.declared_capabilities(manifest))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('tree')
+    parser.add_argument('tree', nargs='?')
+    parser.add_argument('--image')
     parser.add_argument('--build-group', type=int)
     parser.add_argument('--base')
     parser.add_argument('--manifest')
     args = parser.parse_args(argv)
-    caps = {}
+    if bool(args.tree) == bool(args.image) or (args.image and not args.base):
+        parser.error('a TREE, or --image with --base')
+    manifest = None
     if args.manifest:
         with open(args.manifest) as handle:
-            try:
-                caps = guard.declared_capabilities(json.load(handle))
-            except guard.LayerError as error:
-                print(f'REFUSED: {args.manifest}: {error}')
-                return 1
-    found = problems(args.tree, args.build_group, base_listing(args.base) if args.base else None, caps)
+            manifest = json.load(handle)
+    try:
+        caps = guard.declared_capabilities(manifest)
+        if args.image:
+            base = base_listing(args.base)
+            if not base:
+                raise guard.LayerError(f'{args.base} lists nothing')
+            found = image_problems(args.image, base, manifest)
+        else:
+            found = problems(args.tree, args.build_group, base_listing(args.base) if args.base else None, caps)
+    except (guard.LayerError, ValueError, KeyError) as error:
+        print(f'REFUSED: {error}')
+        return 1
     for line in found:
         print(f'REFUSED: {line}')
     return 1 if found else 0

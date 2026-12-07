@@ -35,8 +35,7 @@ Layers are read without mounting or running anything: a directory, or a
 squashfs or EROFS image, bare or inside a GPT disk image, read with the
 standard library alone.
 
-  python3 -m luma_mods.layer_guard check LAYER (--base-root DIR | --base-listing FILE | --base-ostree-ls FILE)
-                                         [--manifest JSON]
+  python3 -m luma_mods.layer_guard check LAYER (--base-root DIR | --base-listing FILE) [--manifest JSON]
   python3 -m luma_mods.layer_guard listing (--root DIR | LAYER | --ostree-repo REPO --ref REF) > FILE
 """
 
@@ -562,14 +561,9 @@ def ostree_listing(repo: str, ref: str) -> list[Entry]:
     """The base from an OS commit: /usr as it is, /usr/etc as /etc."""
     result = subprocess.run(["ostree", "ls", f"--repo={repo}", "-R", ref, "/usr"], capture_output=True,
                             text=True, errors="surrogateescape", check=True)
-    return parse_ostree_ls(result.stdout)
-
-
-def parse_ostree_ls(text: str) -> list[Entry]:
-    """`ostree ls -R COMMIT /usr` output ("d00755 0 0 0 /usr/bin"), e.g. saved by a Mod build."""
     kinds = {"d": "d", "-": "f", "l": "l"}
     entries = []
-    for line in text.splitlines():
+    for line in result.stdout.splitlines():
         fields = line.split(None, 4)
         if len(fields) != 5 or fields[0][0] not in kinds:
             continue
@@ -788,7 +782,6 @@ def main(argv: list[str] | None = None) -> int:
     where = c.add_mutually_exclusive_group(required=True)
     where.add_argument("--base-root", type=Path)
     where.add_argument("--base-listing", type=Path)
-    where.add_argument("--base-ostree-ls", type=Path)
     c.add_argument("--manifest", type=Path)
     c.add_argument("--json", action="store_true")
     s = sub.add_parser("listing")
@@ -810,15 +803,7 @@ def main(argv: list[str] | None = None) -> int:
                 parser.error("listing needs --root, --ostree-repo or a layer")
             write_listing(entries, sys.stdout)
             return 0
-        if args.base_root:
-            base = RootBase(args.base_root)
-        elif args.base_ostree_ls:
-            listed = parse_ostree_ls(args.base_ostree_ls.read_text(encoding="utf-8", errors="surrogateescape"))
-            if not listed:
-                raise LayerError(f"{args.base_ostree_ls} lists nothing")
-            base = ListingBase(listed)
-        else:
-            base = ListingBase.load(args.base_listing)
+        base = RootBase(args.base_root) if args.base_root else ListingBase.load(args.base_listing)
         manifest = json.loads(args.manifest.read_text()) if args.manifest else None
         entries = read_layer(args.layer)
         problems = check(entries, base, declared_modes(manifest), declared_capabilities(manifest))

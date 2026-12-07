@@ -303,6 +303,35 @@ class LayerCheck(unittest.TestCase):
         self.assertEqual(run.returncode, 1)
         self.assertIn("REFUSED: usr/share/luma/mods/kde-plasma/data/mime/x: path over the base's file", run.stdout)
 
+    def test_image_check_is_the_guard(self):
+        # --image reads the layer with the Mods engine's guard (a directory reads like an image).
+        root = self.tree()
+        listing = root.parent / (root.name + '.img')
+        self.addCleanup(listing.unlink)
+        uid, gid = os.getuid(), os.getgid()
+        listing.write_text(f'd00755 {uid} {gid} 0 /usr\nd00755 {uid} {gid} 0 /usr/share\n'
+                           f'd00755 {uid} {gid} 0 /usr/share/mime\nd00755 0 0 0 /usr/etc/xdg\n')
+        cli = ['python3', '-I', str(ROOT / 'scripts/mods/check-layer.py'), '--image', str(root), '--base', str(listing)]
+        (root / 'usr/share/mime').chmod(0o700)
+        run = subprocess.run(cli, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn(f'REFUSED: /usr/share/mime: directory is {uid}:{gid} 0700 here but {uid}:{gid} 0755 in Luma',
+                      run.stdout)
+        (root / 'usr/share/mime').chmod(0o755)
+        if uid == 0:  # the tree's other directories are the runner's, not root's
+            self.assertEqual(subprocess.run(cli, capture_output=True, text=True).returncode, 0)
+        base = check_layer.guard_base(check_layer.base_listing(listing))
+        self.assertEqual(base.get('/etc/xdg').kind, 'd')
+        listing.write_text('')
+        run = subprocess.run(cli, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 1)
+        self.assertIn('lists nothing', run.stdout)
+
+    def test_cli_needs_a_tree_or_an_image(self):
+        run = subprocess.run(['python3', '-I', str(ROOT / 'scripts/mods/check-layer.py'), '--image', 'x'],
+                             capture_output=True, text=True)
+        self.assertEqual(run.returncode, 2)
+
     def test_etc_refused(self):
         root = self.tree()
         (root / 'etc').mkdir(mode=0o755)

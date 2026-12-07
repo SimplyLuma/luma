@@ -263,11 +263,11 @@ python3 -I "$SRC/scripts/mods/check-layer.py" "$P" --base "$B/usr.txt" \
 mkfs.erofs --quiet -zlz4hc -T0 --file-contexts="$B/selinux/file_contexts" "$O/$MOD_NAME.raw" "$P"
 # The image as the Mods engine and Depot read it, with their own guard (luma_mods/layer_guard.py) against the
 # base: directory metadata, special modes and file capabilities the manifest declares, ACLs, overlay markers.
-if ! python3 -I "$SRC/src/luma-mods/luma_mods/layer_guard.py" check "$O/$MOD_NAME.raw" --base-ostree-ls "$B/usr.txt" \
+if ! python3 -I "$SRC/scripts/mods/check-layer.py" --image "$O/$MOD_NAME.raw" --base "$B/usr.txt" \
     $([ ! -f "$CONF/manifest.json" ] || echo --manifest "$CONF/manifest.json") > "$O/layer-guard.txt" 2>&1; then
   cat "$O/layer-guard.txt"; echo "REFUSED: the Mods layer guard refuses $MOD_NAME.raw"; rm -f "$O/$MOD_NAME.raw"; exit 9
 fi
-tail -n 1 "$O/layer-guard.txt"
+echo "layer guard: $(grep -c . "$O/layer-guard.txt") problems in $MOD_NAME.raw"
 (cd "$O" && sha256sum "$MOD_NAME.raw" > "$MOD_NAME.raw.sha256")
 grep -h '^Exec=' "$P"/usr/share/wayland-sessions/*.desktop
 echo "$(wc -l < "$O/added-packages.txt") packages, $(wc -l < "$O/files-sysext.txt") paths, $(du -sm --apparent-size "$P" | cut -f1) MiB tree"

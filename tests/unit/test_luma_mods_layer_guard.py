@@ -358,40 +358,5 @@ class Directory(unittest.TestCase):
             self.assertTrue(any(p.startswith(f"/usr/share/mime: directory is {uid}:{gid} 0700") for p in found))
 
 
-class OstreeLsBase(unittest.TestCase):
-    """A base saved as `ostree ls -R COMMIT /usr` (a desktop Mod build keeps one as base/usr.txt)."""
-
-    def test_parse(self):
-        entries = {e.path: e for e in guard.parse_ostree_ls(
-            "d00755 0 0      0 /usr\n"
-            "l00777 0 0      0 /usr/sbin -> bin\n"
-            "-00644 0 0    817 /usr/lib/os-release\n"
-            "d00755 0 0      0 /usr/etc/xdg\n"
-            "d00755 0 0      0 /usr/share/my dir\n"
-            "not a listing line\n")}
-        self.assertEqual(entries["/usr/sbin"].kind, "l")
-        self.assertEqual(entries["/usr/lib/os-release"].kind, "f")
-        self.assertIn("/etc/xdg", entries)
-        self.assertIn("/usr/share/my dir", entries)
-
-    def test_cli_check_against_saved_listing(self):
-        module = Path(guard.__file__)
-        with tempfile.TemporaryDirectory() as directory:
-            layer = tree(Path(directory, "layer"))
-            uid, gid = os.getuid(), os.getgid()
-            listing = Path(directory, "usr.txt")
-            listing.write_text(f"d00755 {uid} {gid} 0 /usr\nd00755 {uid} {gid} 0 /usr/share\n"
-                               f"d00755 {uid} {gid} 0 /usr/share/mime\n")
-            run = subprocess.run(["python3", "-I", str(module), "check", str(layer), "--base-ostree-ls", str(listing)],
-                                 capture_output=True, text=True)
-            self.assertEqual(run.returncode, 1, run.stderr)
-            self.assertIn(f"/usr/share/mime: directory is {uid}:{gid} 0700", run.stdout)
-            listing.write_text("")
-            run = subprocess.run(["python3", "-I", str(module), "check", str(layer), "--base-ostree-ls", str(listing)],
-                                 capture_output=True, text=True)
-            self.assertEqual(run.returncode, 2)
-            self.assertIn("lists nothing", run.stderr)
-
-
 if __name__ == "__main__":
     unittest.main()
