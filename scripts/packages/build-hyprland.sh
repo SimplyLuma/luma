@@ -117,8 +117,9 @@ excludes=$(printf '%s,%s-devel,' "${names[@]}" "${names[@]}")
     # The lock screen sets logind LockedHint (patches/hyprlock).
     v=$(mktemp -d "$PWD/verify.XXXXXX")
     ( cd "$v" && rpm2cpio "$(ls "$OLDPWD"/repo/hyprlock-[0-9]*."$architecture".rpm)" | cpio -idm --quiet )
-    strings "$v/usr/bin/hyprlock" | grep -qF "logind: LockedHint set to {}"
-    rpm -qpl "$(ls pkgs/hyprlock/SRPMS/hyprlock-*.src.rpm)" | grep -qx 0001-core-set-logind-LockedHint-while-the-session-is-locked.patch
+    # grep reads all its input (no -q): with pipefail, a writer killed by SIGPIPE fails the build.
+    strings "$v/usr/bin/hyprlock" | grep -F "logind: LockedHint set to {}" >/dev/null
+    rpm -qpl "$(ls pkgs/hyprlock/SRPMS/hyprlock-*.src.rpm)" | grep -x 0001-core-set-logind-LockedHint-while-the-session-is-locked.patch >/dev/null
     rm -rf "$v"
   '
 
