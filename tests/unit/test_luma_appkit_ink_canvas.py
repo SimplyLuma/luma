@@ -159,6 +159,46 @@ class InkCanvasTest(unittest.TestCase):
         self.assertEqual(o(250, 100)[:3], (255, 255, 255))
         self.assertLess(o(250, 300)[0], 80)
 
+    def test_pair_draws_live_highlighter_under_and_erases_both(self):
+        under, over = self.canvas(role='under'), self.canvas(role='over')
+        over.pair(under)
+        self.assertIs(under.layer, over.layer)
+        over.set_style(ink='#ffb020', width=14)
+        over.begin(100, 100, 1.0, tool='highlighter')
+        for x in range(110, 400, 10):
+            over.extend(x, 100, 1.0)
+        # the live highlighter shows on the canvas behind the text, not on top
+        self.assertNotEqual(pixels(render(under))(250, 100)[:3], (255, 255, 255))
+        self.assertEqual(pixels(render(over))(250, 100)[:3], (255, 255, 255))
+        over.end()
+        over.set_tool('eraser')
+        pen(over, [(250, 60, 1.0), (250, 140, 1.0)], tool='eraser')
+        self.assertEqual(over.layer.strokes(), [])
+
+    def test_placement_moves_drawing_and_erasing(self):
+        c = self.canvas()
+        offset = {'x': 0.0}
+        def anchoring(stroke):
+            # stored relative to a frame at (100, 0)
+            return stroke.copy([(x - 100, y, p, t, dt) for x, y, p, t, dt in stroke.points])
+        c.anchoring = anchoring
+        c.placement = lambda stroke: (100 + offset['x'], 0.0, 1.0)
+        pen(c, hline(150, 300, 200, p=1.0))
+        self.assertLess(min(p[0] for p in c.layer.strokes()[0].points), 60)
+        px = pixels(render(c))
+        self.assertLess(px(200, 200)[0], 80)
+        offset['x'] = 200.0  # the words it sits on moved right
+        c.refresh()
+        px = pixels(render(c))
+        self.assertEqual(px(200, 200)[:3], (255, 255, 255))
+        self.assertLess(px(400, 200)[0], 80)
+        c.placement = lambda stroke: (300.0, 0.0, 0.5)  # shrunk to fit
+        c.refresh()
+        self.assertLess(pixels(render(c))(350, 100)[0], 160)  # half as thick
+        c.set_tool('eraser')
+        pen(c, [(325, 90, 1.0), (325, 110, 1.0)], tool='eraser')  # rub where it is shown
+        self.assertEqual(c.layer.strokes(), [])
+
     def test_draw_mode_starts_off(self):
         c = self.canvas()
         self.assertFalse(c.drawing)

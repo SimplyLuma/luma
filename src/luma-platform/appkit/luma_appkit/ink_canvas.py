@@ -11,6 +11,13 @@ while the pen is near or down and for half a second after (palm rejection). `pen
 pen comes into range or touches down, so the app can show its tool row; nothing is switched here.
 
 role= lets an app stack two canvases on one layer: "under" (highlighter, behind text) and "over" (the rest).
+`pair()` joins them: the one that takes input draws its live stroke on whichever canvas shows that tool, and
+erases from both.
+
+Placement: an app whose ink follows something else (Notes: words that reflow) stores strokes in their own
+frames. `placement(stroke)` returns where a frame sits now, `(x, y, scale)` (None hides the stroke);
+`anchoring(stroke)` turns a finished stroke, drawn in canvas coordinates, into its stored frame. Erasing and
+hit tests go through the same placement, so what you rub out is what you see.
 """
 from __future__ import annotations
 
@@ -50,6 +57,9 @@ class InkCanvas(Gtk.Widget):
         self._pen_busy_until = 0
         self._pen_down = False
         self._hover = None
+        self._partner: 'InkCanvas | None' = None
+        self.placement = None  # stroke -> (x, y, scale) | None
+        self.anchoring = None  # finished stroke (canvas coordinates) -> stroke as stored
         self.set_focusable(False)
         self._attach_input()
 
@@ -77,10 +87,26 @@ class InkCanvas(Gtk.Widget):
     def redo(self) -> bool:
         return self._changed(self.history.redo())
 
+    def pair(self, other: 'InkCanvas') -> None:
+        """Two canvases over one layer (role under + over): live strokes and erasing reach both."""
+        other.layer, other.history = self.layer, self.history
+        self._partner, other._partner = other, self
+
     def refresh(self) -> None:
-        """The layer changed from outside (sync, merge): rebuild the cached ink."""
-        self._node = None
+        """The layer changed from outside (sync, merge, reflow): rebuild the cached ink."""
+        for canvas in (self, self._partner):
+            if canvas is not None:
+                canvas._node = None
+                canvas.queue_draw()
+
+    def _redraw(self) -> None:
         self.queue_draw()
+        if self._partner is not None:
+            self._partner.queue_draw()
+
+    def place(self, stroke):
+        """Where a stored stroke's frame is drawn now: (x, y, scale), or None when hidden."""
+        return (0.0, 0.0, 1.0) if self.placement is None else self.placement(stroke)
 
     def _changed(self, did: bool = True) -> bool:
         if did:
@@ -99,16 +125,29 @@ class InkCanvas(Gtk.Widget):
     def _shows(self, tool: str) -> bool:
         return self.role == 'all' or (self.role == 'under') == (tool == 'highlighter')
 
-    def _fill(self, snapshot, stroke) -> None:
+    def _fill(self, snapshot, stroke, live: bool = False) -> None:
+        if not self._shows(stroke.tool):
+            return
+        where = (0.0, 0.0, 1.0) if live else self.place(stroke)
+        if where is None:
+            return
         shape = stroke.outline()
-        if len(shape) < 3 or not self._shows(stroke.tool):
+        if len(shape) < 3:
             return
         b = Gsk.PathBuilder.new()
         b.move_to(*shape[0])
         for x, y in shape[1:]:
             b.line_to(x, y)
         b.close()
+        x, y, scale = where
+        moved = (x, y, scale) != (0.0, 0.0, 1.0)
+        if moved:
+            snapshot.save()
+            snapshot.translate(Graphene.Point().init(x, y))
+            snapshot.scale(scale, scale)
         snapshot.append_fill(b.to_path(), Gsk.FillRule.WINDING, self.colour(stroke.ink, stroke.tool))
+        if moved:
+            snapshot.restore()
 
     def _ink_node(self):
         if self._node is None:
@@ -122,8 +161,10 @@ class InkCanvas(Gtk.Widget):
         node = self._ink_node()
         if node is not None:
             snapshot.append_node(node)
-        if self._builder is not None and len(self._builder.points) > 1:
-            self._fill(snapshot, self._builder.stroke())
+        for canvas in (self, self._partner):
+            builder = canvas._builder if canvas is not None else None
+            if builder is not None and len(builder.points) > 1:
+                self._fill(snapshot, builder.stroke(), live=True)
         if self._hover is not None and self.role != 'under':
             x, y, r = self._hover
             rect = Graphene.Rect().init(x - r, y - r, 2 * r, 2 * r)
@@ -236,7 +277,7 @@ class InkCanvas(Gtk.Widget):
             return
         self._builder = StrokeBuilder(tool, self.ink, self.width)
         self._builder.add(x, y, pressure, t_ms=t_ms)
-        self.queue_draw()
+        self._redraw()
 
     def extend(self, x: float, y: float, pressure: float | None = 1.0, t_ms: float | None = None) -> None:
         if self._erasing is not None:
@@ -244,18 +285,19 @@ class InkCanvas(Gtk.Widget):
             self._erasing = (x, y)
         elif self._builder is not None:
             self._builder.add(x, y, pressure, t_ms=t_ms)
-            self.queue_draw()
+            self._redraw()
 
     def end(self) -> None:
         if self._builder is not None:
             stroke = self._builder.finish()
             self._builder = None
+            if stroke is not None and self.anchoring is not None:
+                stroke = self.anchoring(stroke)
             if stroke is not None:
                 self.history.draw(stroke)
-                self._node = None
         self._erasing = None
         self.history.commit()
-        self.queue_draw()
+        self.refresh()
         self.emit('changed')
 
     def cancel(self) -> None:
@@ -263,19 +305,26 @@ class InkCanvas(Gtk.Widget):
         self._builder = None
         self._erasing = None
         self.history.commit()
-        self.queue_draw()
+        self._redraw()
 
     def _erase(self, a, b) -> None:
         hit = False
         for stroke in self.layer.strokes():
-            if not self._shows(stroke.tool):
+            if self._partner is None and not self._shows(stroke.tool):
                 continue
+            where = self.place(stroke)
+            if where is None:
+                continue
+            x, y, scale = where
+            la = ((a[0] - x) / scale, (a[1] - y) / scale)
+            lb = ((b[0] - x) / scale, (b[1] - y) / scale)
+            radius = ERASER_RADIUS / scale
             if self.eraser == 'partial':
-                pieces = erase_partial(stroke, a, b, ERASER_RADIUS)
+                pieces = erase_partial(stroke, la, lb, radius)
                 if pieces is not None:
                     self.history.split(stroke.id, pieces)
                     hit = True
-            elif hits(stroke, a, b, ERASER_RADIUS):
+            elif hits(stroke, la, lb, radius):
                 self.history.erase([stroke.id])
                 hit = True
         if hit:

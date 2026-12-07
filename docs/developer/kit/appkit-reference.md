@@ -1202,6 +1202,12 @@ InkHistory(layer)                                 # undo and redo, one step per 
   near the pen (palm rejection). Signals: `changed`, `pen-near(bool)` (show
   the tool row; the canvas switches nothing itself). Finished ink is one
   cached render node; a frame adds only the live stroke.
+- `under.pair(over)` stacks two canvases on one layer (highlighter behind the
+  content, the rest on top): the input canvas draws its live stroke on the
+  one that shows that tool and erases from both. Ink that follows content
+  stores strokes in their own frames: `anchoring(stroke)` converts a finished
+  stroke, `placement(stroke)` returns `(x, y, scale)` or None (hidden);
+  drawing and erasing both go through it. `refresh()` after a reflow.
 - `InkLayer.to_blob()` / `from_blob()` is the stored form (gzip of canonical
   JSON, `"lumaink": 1`, named `blob_name()` = `<sha256>.ink`); `merge(other)`
   needs no base version. Items never change: erasing records the id, a
