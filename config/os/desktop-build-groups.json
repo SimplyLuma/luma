@@ -363,6 +363,13 @@
         "src/luma-openh264/",
         "packaging/rpm/luma-openh264.spec"
       ]
+    },
+    "hyprland": {
+      "recipe": "scripts/packages/build-hyprland.sh",
+      "paths": [
+        "config/desktop/hyprland-sources.txt",
+        "patches/hyprlock/"
+      ]
     }
   }
 }

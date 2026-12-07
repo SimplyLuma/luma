@@ -1,0 +1,20 @@
+# hyprland Mod: Hyprland (compositor, hyprctl, start-hyprland, its dialogs) and what a Hyprland setup is
+# expected to have: lock screen (hyprlock), idle daemon (hypridle), wallpaper (hyprpaper), launcher
+# (hyprlauncher, Hyprland's default menu), polkit agent (hyprpolkitagent), its portal, a bar (waybar) and a
+# notification daemon (mako); playerctl and brightnessctl for the media and brightness keys of Hyprland's
+# example config. Hyprland's stack is Luma's build (desktop-mod.conf LUMA_BUILDS); waybar, mako, playerctl
+# and brightnessctl are Fedora's signed packages.
+# Apps stay apps: Luma's Terminal and Files fill Hyprland's terminal and file-manager slots; Depot is the
+# store; GDM stays Luma's display manager.
+hyprland
+hyprland-guiutils
+hyprlock
+hypridle
+hyprpaper
+hyprlauncher
+hyprpolkitagent
+xdg-desktop-portal-hyprland
+waybar
+mako
+playerctl
+brightnessctl

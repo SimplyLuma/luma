@@ -1,0 +1,9 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# hyprland Mod: starts Hyprland (the arguments) with the Mod's defaults after the person's own config.
+# Hyprland and its companions look in ~/.config first, then in XDG_CONFIG_DIRS: the person's ~/.config/hypr,
+# ~/.config/waybar ... always win; Luma's defaults (defaults/) come next, then what the packages ship (xdg/,
+# their /etc/xdg files). Only this session reads them; nothing is written to the person's config.
+mod=/usr/share/luma/mods/hyprland
+export XDG_CONFIG_DIRS="$mod/defaults:$mod/xdg:${XDG_CONFIG_DIRS:-/etc/xdg}"
+exec "$@"

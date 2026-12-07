@@ -1,0 +1,61 @@
+/* hyprland Mod: Luma's default waybar style (yours wins: ~/.config/waybar/style.css). Hyprland's own
+   colours (the border gradient of its example config) on a dark, translucent bar, in Luma's typeface. */
+* {
+    font-family: Figtree, "Noto Sans", sans-serif;
+    font-size: 13px;
+}
+
+window#waybar {
+    background-color: rgba(20, 22, 28, 0.82);
+    color: #e8eaf0;
+    border-bottom: 2px solid rgba(51, 204, 255, 0.55);
+}
+
+#workspaces button {
+    padding: 0 8px;
+    color: #c0c4cc;
+    background: transparent;
+    border-radius: 6px;
+    margin: 4px 2px;
+}
+
+#workspaces button.active {
+    color: #0d1117;
+    background: linear-gradient(45deg, rgba(51, 204, 255, 0.93), rgba(0, 255, 153, 0.93));
+}
+
+#workspaces button.urgent {
+    background-color: #ff6633;
+    color: #0d1117;
+}
+
+#window {
+    color: #c0c4cc;
+}
+
+#tray, #idle_inhibitor, #pulseaudio, #network, #power-profiles-daemon, #battery, #clock {
+    padding: 0 10px;
+    margin: 4px 0;
+    border-radius: 6px;
+    background-color: rgba(255, 255, 255, 0.06);
+}
+
+#idle_inhibitor.activated {
+    color: #00ff99;
+}
+
+#battery.warning:not(.charging) {
+    color: #ffcc66;
+}
+
+#battery.critical:not(.charging) {
+    color: #ff6633;
+}
+
+#pulseaudio.muted, #network.disconnected {
+    color: #8a8f98;
+}
+
+#tray > .needs-attention {
+    background-color: #ff6633;
+}

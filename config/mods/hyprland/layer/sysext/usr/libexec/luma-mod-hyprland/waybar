@@ -1,0 +1,11 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# hyprland Mod: waybar with the person's own config when they have one (waybar's own places:
+# ~/.config/waybar, ~/waybar), else Luma's default. waybar does not read XDG_CONFIG_DIRS.
+defaults=/usr/share/luma/mods/hyprland/defaults/waybar
+for dir in "${XDG_CONFIG_HOME:-$HOME/.config}/waybar" "$HOME/.config/waybar" "$HOME/waybar"; do
+    for f in config config.jsonc style.css; do
+        [ -e "$dir/$f" ] && exec waybar "$@"
+    done
+done
+exec waybar -c "$defaults/config.jsonc" -s "$defaults/style.css" "$@"
