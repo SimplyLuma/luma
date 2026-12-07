@@ -251,13 +251,14 @@ class CacheLayer:
         self.patches = [mock.patch.object(caches, "LAYER", self.layer), mock.patch.object(caches, "STAGE", top / "stage"),
                         mock.patch.object(caches, "RECORD", self.record), mock.patch.object(caches, "base_root", lambda: None),
                         mock.patch.object(caches, "build", self.build),
-                        mock.patch.object(engine, "shipped_set", lambda: self.shipped)]
+                        mock.patch.object(engine, "shipped_set", lambda: self.shipped),
+                        mock.patch.object(engine, "unmerged_default_icon_themes", set)]
         self.shipped = False
         for patch in self.patches:
             patch.start()
         return self
 
-    def build(self, root, base=None):
+    def build(self, root, base=None, stale=frozenset()):
         stage = engine.system_caches.STAGE
         stage.mkdir(parents=True)
         for path in self.files:
@@ -343,6 +344,24 @@ class Caches(unittest.TestCase):
         with mock.patch.object(engine.system_caches, "_tool", lambda *args, **kwargs: calls.append(args)):
             self.assertEqual(engine.system_caches.icons(self.root, self.work, base), ({}, []))
         self.assertEqual(calls, [])
+        # A removed default Mod's icons are still listed in the base's cache: rebuilt.
+        with mock.patch.object(engine.system_caches, "_tool", lambda *args, **kwargs: calls.append(args) or
+                               mock.Mock(returncode=0)):
+            found, _ = engine.system_caches.icons(self.root, self.work, base, frozenset({"hicolor"}))
+        self.assertEqual(list(found), ["/usr/share/icons/hicolor/icon-theme.cache"])
+
+    def test_icon_themes_of_unmerged_default_mods(self):
+        manifest = {"name": "android", "default_enabled": True, "layers": {"sysext": {"files": [
+            {"path": "/usr/share/icons/hicolor", "type": "directory"},
+            {"path": "/usr/share/icons/hicolor/512x512/apps/waydroid.png", "type": "file"},
+            {"path": "/usr/share/mime/packages/waydroid.xml", "type": "file"}]}}}
+        kde = dict(manifest, name="kde", default_enabled=False)
+        with mock.patch.object(engine, "names", lambda: ["android", "kde"]), \
+                mock.patch.object(engine, "load", {"android": manifest, "kde": kde}.get):
+            with mock.patch.object(engine, "merged_extensions", set):
+                self.assertEqual(engine.unmerged_default_icon_themes(), {"hicolor"})
+            with mock.patch.object(engine, "merged_extensions", lambda: {"android"}):
+                self.assertEqual(engine.unmerged_default_icon_themes(), set())
 
     @unittest.skipUnless(shutil.which("update-mime-database") and shutil.which("glib-compile-schemas"),
                          "needs shared-mime-info and glib2")

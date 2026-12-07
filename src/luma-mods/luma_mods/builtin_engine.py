@@ -452,7 +452,26 @@ def refresh(remerge: bool = True) -> dict:
     the new overlay over the old one, and the old overlay (with the removed
     image and its loop device) stays referenced; an unmerge first releases it
     wherever nothing still uses it. The managers are reloaded by the caller."""
-    return system_caches.regenerate(merge=_merge, unmerge=_unmerge, remerge=remerge, shipped=shipped_set)
+    return system_caches.regenerate(merge=_merge, unmerge=_unmerge, remerge=remerge, shipped=shipped_set,
+                                     stale=unmerged_default_icon_themes)
+
+
+def unmerged_default_icon_themes() -> set[str]:
+    """Icon themes whose base cache lists a default-enabled Mod's icons while
+    that Mod is not merged (system_caches.icons rebuilds them)."""
+    merged, themes = merged_extensions(), set()
+    for name in names():
+        try:
+            manifest = load(name)
+        except (EngineError, OSError, ValueError):
+            continue
+        if not manifest.get("default_enabled") or name in merged:
+            continue
+        for entry in layer(manifest).get("files", []):
+            parts = str(entry.get("path", "")).split("/") if isinstance(entry, dict) else []
+            if parts[:4] == ["", "usr", "share", "icons"] and len(parts) > 5 and entry.get("type") != "directory":
+                themes.add(parts[4])
+    return themes
 
 
 def shipped_set() -> bool:

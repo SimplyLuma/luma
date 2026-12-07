@@ -119,10 +119,13 @@ def _names(top: Path) -> set[str]:
     return found
 
 
-def icons(root: Path, work: Path, base: Path | None = None) -> tuple[dict[str, Path], list[str]]:
+def icons(root: Path, work: Path, base: Path | None = None,
+          stale: frozenset[str] = frozenset()) -> tuple[dict[str, Path], list[str]]:
     """Each theme that carries an icon cache in the merged view (the base's:
     the guard keeps Mods from shipping one over it). A cache only lists names,
-    so a theme whose names are the base's keeps the base's cache unread."""
+    so a theme whose names are the base's keeps the base's cache unread,
+    unless it is `stale`: the base's cache also lists the icons of a default
+    Mod that is not merged (the image composed it with them)."""
     top = root / ICONS
     if not top.is_dir():
         return {}, []
@@ -132,7 +135,8 @@ def icons(root: Path, work: Path, base: Path | None = None) -> tuple[dict[str, P
         source = top / theme
         if source.is_symlink() or not (source / "icon-theme.cache").is_file():
             continue
-        if base is not None and (base / ICONS / theme).is_dir() and _names(source) == _names(base / ICONS / theme):
+        if base is not None and theme not in stale and (base / ICONS / theme).is_dir() \
+                and _names(source) == _names(base / ICONS / theme):
             continue
         out = work / "icons" / theme
         _farm(source, out, skip="icon-theme.cache")
@@ -280,7 +284,8 @@ def _release(root: Path) -> str:
     return "\n".join(lines) + "\n"
 
 
-def build(root: Path = ROOT, stage: Path | None = None, work: Path | None = None, base: Path | None = None) -> dict:
+def build(root: Path = ROOT, stage: Path | None = None, work: Path | None = None, base: Path | None = None,
+          stale: frozenset[str] = frozenset()) -> dict:
     """Regenerate every family from the merged view at `root` (which must not
     include the cache layer) into `stage`. The record names the files that
     differ from the merged view and the problems (a cache that would not
@@ -294,7 +299,7 @@ def build(root: Path = ROOT, stage: Path | None = None, work: Path | None = None
     try:
         for family, generate in FAMILIES:
             started = time.monotonic()
-            found, trouble = generate(root, work, base) if family == "icons" else generate(root, work)
+            found, trouble = generate(root, work, base, stale) if family == "icons" else generate(root, work)
             problems += trouble
             changed = sorted(path for path, generated in found.items()
                              if not _same(generated, root / path.lstrip("/")))
@@ -369,7 +374,7 @@ def problems(path: Path | None = None) -> list[str]:
         return []
 
 
-def regenerate(merge, unmerge, root: Path = ROOT, remerge: bool = True, shipped=None) -> dict:
+def regenerate(merge, unmerge, root: Path = ROOT, remerge: bool = True, shipped=None, stale=None) -> dict:
     """The whole refresh: unmerge, drop the old cache layer, merge the Mods,
     rebuild the caches from that view and, when any differ, merge again with
     the new cache layer. `merge` and `unmerge` run systemd-sysext. At boot
@@ -390,7 +395,8 @@ def regenerate(merge, unmerge, root: Path = ROOT, remerge: bool = True, shipped=
         save(record)
         return record
     try:
-        record = build(root, base=base_root() if str(root) == "/" else None)
+        record = build(root, base=base_root() if str(root) == "/" else None,
+                       stale=frozenset(stale() if stale else ()))
     except BaseException:
         shutil.rmtree(STAGE, ignore_errors=True)
         raise
