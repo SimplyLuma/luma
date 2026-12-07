@@ -13,5 +13,9 @@ through the repository-only pins in `config/desktop/repository-packages.txt`.
   `SetLockedHint(false)` once it has unlocked it (`/org/freedesktop/login1/session/auto`: hypridle starts
   hyprlock from the user manager, outside the session scope). Written for upstream (hyprwm/hyprlock);
   drop it when a release carries it.
+- `0002-defines-remove-using-namespace-Hyprgraphcs.patch`: upstream commit 5a8cc099d6 (after 0.9.7, its
+  `flake.lock` change left out). hyprgraphics 0.8.0, which hyprtoolkit 0.8.0 requires, declares
+  `Hyprgraphics::CImage`, and hyprlock 0.9.7's global `using namespace Hyprgraphics` made its own `CImage`
+  widget ambiguous (the build fails). Drop it with the next release.
 
 The build adds the patch to the spec (`%autosetup -p1` applies it) and checks the built binary carries it.

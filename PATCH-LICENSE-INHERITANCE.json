@@ -360,7 +360,7 @@
       "documented_component_licenses": [
         "BSD-3-Clause"
       ],
-      "note": "hyprlock is BSD-3-Clause (its LICENSE). The patch changes src/core/hyprlock.cpp only."
+      "note": "hyprlock is BSD-3-Clause (its LICENSE). 0001 changes src/core/hyprlock.cpp only; 0002 is upstream commit 5a8cc099d6 (src/defines.hpp, src/renderer/AsyncResourceManager.hpp)."
     },
     {
       "family": "ibus",
