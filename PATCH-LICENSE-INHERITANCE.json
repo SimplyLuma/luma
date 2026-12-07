@@ -111,6 +111,16 @@
       "note": ""
     },
     {
+      "family": "cosmic-greeter",
+      "path": "patches/cosmic-greeter/",
+      "status": "documented",
+      "observed_patch_headers": {},
+      "documented_component_licenses": [
+        "GPL-3.0-only"
+      ],
+      "note": "cosmic-greeter is GPL-3.0-only (its LICENSE; Fedora's aggregate also lists the vendored crates' licenses). The patch changes src/locker.rs and src/logind.rs only."
+    },
+    {
       "family": "dash-to-dock",
       "path": "patches/dash-to-dock/",
       "status": "documented",

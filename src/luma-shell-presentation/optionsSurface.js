@@ -30,12 +30,62 @@ function roundControl(item) {
     button._title.get_parent().x_expand = false;
     button._title.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
     button._title.clutter_text.line_wrap = true;
-    if (item._menuButton) item._menuButton.hide();
+    if (item._menuButton) {
+        item._menuButton.hide();
+        addDisclosure(item);
+    }
+}
+
+// A round control hides the native chevron key, a menu toggle's only way into
+// its menu (Tiling's layouts, Power Mode's profiles): a click on the disc
+// switches. Such a control gets its name and a chevron under the disc as one
+// button that opens the menu, as the chevron key did; the disc keeps
+// switching. The button stands in for the name while the menu is enabled.
+function addDisclosure(item) {
+    const button = item._contents;
+    if (!item.menu || !item._box || !button?._title || item._lumaDisclosure) return;
+    const label = new St.Label({style_class: 'quick-toggle-title', y_align: Clutter.ActorAlign.CENTER});
+    label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
+    label.clutter_text.line_wrap = true;
+    const row = new St.BoxLayout({style_class: 'lumaui-round-disclosure-row', x_align: Clutter.ActorAlign.CENTER});
+    row.add_child(label);
+    row.add_child(new St.Icon({style_class: 'lumaui-round-disclosure-icon',
+        icon_name: 'lumaui-chevron-right-symbolic', y_align: Clutter.ActorAlign.CENTER}));
+    const disclosure = new St.Button({style_class: 'lumaui-round-disclosure', child: row,
+        can_focus: true, x_expand: true, x_align: Clutter.ActorAlign.FILL});
+    disclosure.connect('clicked', () => {
+        if (item.menu.isOpen) item.menu.close();
+        else item.menu.open();
+    });
+    const copy = button._title.get_parent();
+    const sync = () => {
+        label.text = item.title ?? '';
+        disclosure.accessible_name = item.menuButtonAccessibleName || label.text;
+        disclosure.visible = item.menuEnabled !== false;
+        copy.visible = !disclosure.visible;
+    };
+    item.connectObject('notify::title', sync, 'notify::menu-enabled', sync,
+        'notify::menu-button-accessible-name', sync, disclosure);
+    item._box.orientation = Clutter.Orientation.VERTICAL;
+    item._box.add_child(disclosure);
+    item._lumaDisclosure = disclosure;
+    sync();
+}
+
+function removeDisclosure(item) {
+    const disclosure = item._lumaDisclosure;
+    if (!disclosure) return;
+    delete item._lumaDisclosure;
+    item.disconnectObject(disclosure);
+    disclosure.destroy();
+    item._box.orientation = Clutter.Orientation.HORIZONTAL;
+    item._contents._title.get_parent().show();
 }
 
 // The inverse of roundControl: the native QuickToggle row of icon and title.
 function rowControl(item) {
     item.remove_style_class_name('lumaui-round-toggle');
+    removeDisclosure(item);
     const button = item._contents ?? item;
     if (!button._box || !button._icon) return;
     button._box.orientation = Clutter.Orientation.HORIZONTAL;
@@ -166,7 +216,12 @@ export class OptionsSurface {
         const visible = this._utilitySlots.filter(slot => slot.get_child()?.visible);
         for (const slot of this._utilitySlots) slot.get_parent()?.remove_child(slot);
         for (const row of this._utilityRows) row.destroy_all_children();
-        for (const [index, slot] of visible.entries()) this._utilityRows[Math.floor(index / 4)].add_child(slot);
+        // Slots sit at the top of their row: the discs line up when a name
+        // runs to two lines.
+        for (const [index, slot] of visible.entries()) {
+            slot.y_align = Clutter.ActorAlign.START;
+            this._utilityRows[Math.floor(index / 4)].add_child(slot);
+        }
         for (const slot of this._utilitySlots.filter(slot => !visible.includes(slot))) this._utilityParking.add_child(slot);
         for (const [index, row] of this._utilityRows.entries()) {
             row.visible = visible.length > index * 4;
@@ -240,6 +295,8 @@ export class OptionsSurface {
         }
         item.iconName = 'lumaui-columns-2-symbolic';
         item.menu._studioTitle = _('Window layouts');
+        // The page's header switch turns tiling on and off, as on Wi-Fi's page.
+        item.menu._studioRadio = item;
         // The native item owns its menu and tears itself down. A fixed shared
         // slot survives removal; no wrapper destroys the child recursively.
     }

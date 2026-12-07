@@ -25,6 +25,12 @@
         "patches/iio-sensor-proxy/"
       ]
     },
+    "cosmic-greeter": {
+      "recipe": "scripts/packages/build-cosmic-greeter.sh",
+      "paths": [
+        "patches/cosmic-greeter/"
+      ]
+    },
     "xdg-desktop-portal": {
       "recipe": "scripts/packages/build-xdg-desktop-portal.sh",
       "paths": [
@@ -143,6 +149,14 @@
         "src/luma-hop-viewer/",
         "packaging/rpm/luma-hop-viewer.spec",
         "scripts/packages/build-luma-hop-viewer.sh"
+      ]
+    },
+    "approvals": {
+      "recipe": "scripts/packages/build-luma-approvals.sh",
+      "paths": [
+        "src/luma-approvals/",
+        "packaging/rpm/luma-approvals.spec",
+        "scripts/packages/build-luma-approvals.sh"
       ]
     },
     "nearby-hand": {

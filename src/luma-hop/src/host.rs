@@ -38,6 +38,8 @@ pub struct State {
     pub events: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Event>>>,
     busy: tokio::sync::Mutex<()>,
     pub cert_sha256: Mutex<String>,
+    /// Wi-Fi low latency while any session is active, in either direction (wifihold.rs).
+    pub wifi: crate::wifihold::WifiHold,
 }
 
 pub fn now_us() -> i64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_micros() as i64).unwrap_or(0) }
@@ -49,19 +51,29 @@ impl State {
     pub fn update(&self, id: &str, f: impl FnOnce(&mut Session)) {
         let s = { let mut m = self.sessions.lock().unwrap(); m.get_mut(id).map(|(s, _)| { f(s); s.clone() }) };
         if let Some(s) = s { self.emit(Event::Changed(s)); }
+        self.sync_wifi();
     }
     pub fn add(&self, s: Session) -> Arc<Notify> {
         let stop = Arc::new(Notify::new());
         self.sessions.lock().unwrap().insert(s.id.clone(), (s.clone(), stop.clone()));
         self.emit(Event::Changed(s));
+        self.sync_wifi();
         stop
     }
     pub fn end(&self, id: &str, reason: &'static str) {
         self.passwords.lock().unwrap().remove(id);
         if self.sessions.lock().unwrap().remove(id).is_some() { self.emit(Event::Ended(id.into(), reason)); }
+        self.sync_wifi();
     }
     pub fn stop(&self, id: &str) { if let Some((_, n)) = self.sessions.lock().unwrap().get(id) { n.notify_one(); } }
     pub fn list(&self) -> Vec<Session> { self.sessions.lock().unwrap().values().map(|(s, _)| s.clone()).collect() }
+    fn sync_wifi(&self) {
+        let mut with: Vec<String> = self.sessions.lock().unwrap().values()
+            .filter(|(s, _)| s.state == "active").map(|(s, _)| s.name.clone()).collect();
+        with.sort();
+        let with = with.join(", ");
+        self.wifi.set((!with.is_empty()).then_some(with.as_str()));
+    }
 
 }
 
@@ -417,6 +429,76 @@ mod tests {
         assert!(!ops.iter().any(|o| o.contains("approval")), "{ops:?}");
         let at = |op: &str| ops.iter().position(|o| o == op).unwrap_or_else(|| panic!("{op} missing from {ops:?}"));
         assert!(at("audit:session-start") < at("end") && at("end") < at("audit:session-stop"), "{ops:?}");
+    }
+
+    /// Wi-Fi low latency on the host for the session's life: none while authenticating, held once it is active,
+    /// released when the tunnel dies under it (no Stop, no End from the viewer).
+    #[tokio::test]
+    async fn wifi_hold_lasts_the_session_and_ends_with_a_dead_tunnel() {
+        use crate::wifihold::testing::{next, nothing, record, Call};
+        let _env = crate::auth::TEST_SOCKET.lock().await;
+        let (path, _seen) = fake_auth_with("attended", "result=ok\naction=none\npresence=attended\napproval=none\n", vec!["ok"]);
+        std::env::set_var("LUMA_HOP_AUTH_SOCKET", &path);
+        let _grd = fake_grd();
+        let state = Arc::new(State::default());
+        let mut calls = record(&state.wifi, false);
+        *state.cert_sha256.lock().unwrap() = "ab".repeat(32);
+        let (viewer, host) = tokio::io::duplex(1 << 16);
+        let task = tokio::spawn(serve(state.clone(), own_device(), Route::Local, host, None));
+        let mut v = tokio::io::BufReader::new(viewer);
+        send(&mut v, &Msg::Hello { v: 1, name: "Viewer".into() }).await.unwrap();
+        let Msg::Auth { .. } = recv(&mut v).await.unwrap() else { panic!("no password request") };
+        assert_eq!(state.list()[0].state, "authenticating");
+        nothing(&mut calls, Duration::from_millis(50)).await;
+        send(&mut v, &Msg::Password { password: "right".into() }).await.unwrap();
+        let Msg::Ready { .. } = recv(&mut v).await.unwrap() else { panic!("not ready") };
+        assert_eq!(next(&mut calls).await, Call::Hold("hop".into(), "Hop session with Viewer".into(), 1));
+        drop(v);
+        tokio::time::timeout(Duration::from_secs(5), task).await.expect("session did not end").unwrap();
+        assert!(state.list().is_empty());
+        assert_eq!(next(&mut calls).await, Call::Release(1));
+    }
+
+    /// Both directions share one hold: an outgoing session (Hop1.Connect, this device viewing) holds from active to
+    /// its end like an incoming one; Wi-Fi goes back to power save only when the last one ends.
+    #[tokio::test]
+    async fn wifi_hold_covers_both_directions() {
+        use crate::wifihold::testing::{next, nothing, record, Call};
+        let state = State::default();
+        let mut calls = record(&state.wifi, false);
+        let session = |id: &str, direction, name: &str| Session {
+            id: id.into(), direction, device: name.into(), name: name.into(), state: "authenticating",
+            route: Route::Local, rtt_ms: 0.0, started: 0, auth: AuthInfo::default() };
+        state.add(session("out", "outgoing", "XPS"));
+        state.update("out", |s| s.state = "awaiting-approval");
+        nothing(&mut calls, Duration::from_millis(50)).await;
+        state.update("out", |s| s.state = "active");
+        assert_eq!(next(&mut calls).await, Call::Hold("hop".into(), "Hop session with XPS".into(), 1));
+        state.update("out", |s| s.rtt_ms = 3.0);
+        state.add(session("in", "incoming", "A16"));
+        state.update("in", |s| s.state = "active");
+        assert_eq!(next(&mut calls).await, Call::Hold("hop".into(), "Hop session with A16, XPS".into(), 2));
+        assert_eq!(next(&mut calls).await, Call::Release(1));
+        state.end("out", "error");
+        assert_eq!(next(&mut calls).await, Call::Hold("hop".into(), "Hop session with A16".into(), 3));
+        assert_eq!(next(&mut calls).await, Call::Release(2));
+        state.end("in", "closed");
+        assert_eq!(next(&mut calls).await, Call::Release(3));
+        nothing(&mut calls, Duration::from_millis(50)).await;
+    }
+
+    /// No WifiPower1 on this image: sessions run as before.
+    #[tokio::test]
+    async fn wifi_hold_service_absent() {
+        use crate::wifihold::testing::{next, nothing, record, Call};
+        let state = State::default();
+        let mut calls = record(&state.wifi, true);
+        state.add(Session { id: "s".into(), direction: "incoming", device: "d".into(), name: "XPS".into(), state: "active",
+                            route: Route::Local, rtt_ms: 0.0, started: 0, auth: AuthInfo::default() });
+        assert_eq!(next(&mut calls).await, Call::Absent);
+        state.end("s", "closed");
+        assert!(state.list().is_empty());
+        nothing(&mut calls, Duration::from_millis(50)).await;
     }
 
     /// The locked and signed-out targets take the same unattended path: luma-hop-auth unlocks or signs in on the

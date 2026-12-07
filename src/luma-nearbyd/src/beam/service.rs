@@ -14,7 +14,7 @@ use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 use super::routes::{self, Descriptor, ROUTE_IFACE, ROUTE_PATH};
 use super::screens::{Caps, Entry, RouteMeta, Table, View};
 use crate::core::Core;
-use crate::dbus::{check_caller, ov};
+use crate::dbus::{check_approval_caller, check_caller, ov};
 use crate::trust::{Reach, Trust};
 
 pub const BEAM_NAME: &str = "org.projectluma.Beam1";
@@ -1126,7 +1126,7 @@ impl ReceiverIface {
     }
 
     async fn get_pending_requests(&self, #[zbus(header)] hdr: Header<'_>, #[zbus(connection)] conn: &zbus::Connection) -> Result<Vec<Dict>, BeamError> {
-        check_caller(conn, &hdr, true).await?;
+        check_approval_caller(conn, &hdr).await?;
         let i = self.beam.inner.lock().await;
         Ok(i.approvals.iter().map(|(id, a)| {
             let mut d: Dict = a.request.iter().map(|(k, v)| (k.clone(), v.try_clone().unwrap())).collect();
@@ -1136,7 +1136,7 @@ impl ReceiverIface {
     }
 
     async fn respond(&self, request_id: String, response: String, _options: Dict, #[zbus(header)] hdr: Header<'_>, #[zbus(connection)] conn: &zbus::Connection) -> Result<(), BeamError> {
-        check_caller(conn, &hdr, true).await?;
+        check_approval_caller(conn, &hdr).await?;
         let decision = match response.as_str() {
             "allow" | "allow-always" => "allow",
             "deny" | "block" => "deny",

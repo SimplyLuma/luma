@@ -1,0 +1,10 @@
+# kde-plasma Mod: KDE's defaults, dark because the person's Luma appearance is dark (plasma-session picks this
+# directory at sign-in). Anything the person sets in System Settings (~/.config) wins.
+[KDE]
+LookAndFeelPackage=org.projectluma.plasma.breezedark.desktop
+
+[General]
+ColorScheme=BreezeDark
+
+[Icons]
+Theme=breeze-dark

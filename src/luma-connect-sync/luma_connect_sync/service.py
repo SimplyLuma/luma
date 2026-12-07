@@ -47,6 +47,9 @@ log = logging.getLogger("luma-connect-sync")
 # callers.py). The luma-sync command works in-process and never asks the service.
 TRUSTED_ONLY = {"ReplaceRecoveryKey", "ProbeAccount", "ConfirmJoin", "AcknowledgeRecoveryKey", "UseVersion", "ApproveJoin", "RemoveDevice", "JoinWithRecoveryKey", "RevealRecoveryKey", "BeginSetup", "FinishSetup", "ListJoinRequests", "GetJoin", "RequestJoin",
                 "DeleteAllSyncedData", "GetContinueOffer", "TakeContinue", "DeclineContinue", "PublishContinue", "ClearContinue"}
+# Join approvals: also Luma's approvals agent (luma-approvals, Approvers= in /usr/lib/luma-os/session-shells.d), which
+# shows them in sessions whose shell has no Luma approval card. It reaches nothing else here.
+APPROVAL_METHODS = {"ListJoinRequests", "ApproveJoin", "DenyJoin"}
 # Universal Clipboard: only the Shell reads and writes the clipboard (clipboard.py).
 TRUSTED_ONLY |= {"PublishClipboard", "GetClipboard", "TakeClipboard", "CopiedHere"}
 # Continuity Camera: only the Shell and Settings turn a camera on another device on.
@@ -256,6 +259,8 @@ class Service(OverviewMethods):
                     # read until the next change (Engine.listing_current).
                     try:
                         self.sync.list_zones(seq)
+                        self.sync.offers_heard()        # an offer that moved is read now, not after a long first cycle
+                        self._flush_events()
                     except (Offline, HubError):
                         pass                            # each pass then lists for itself
                     if not first:
@@ -360,7 +365,8 @@ class Service(OverviewMethods):
             invocation.return_dbus_error(f"{ERROR}.UnknownMethod", method)
             return
         kind, why, pid = callers.refusal(lambda: callers.broker_credentials(connection, sender), trusted_only=method in TRUSTED_ONLY,
-                                         name_owner=lambda name: callers.name_owner(connection, name), sender=sender, extra=self.extra_callers)
+                                         name_owner=lambda name: callers.name_owner(connection, name), sender=sender, extra=self.extra_callers,
+                                         approvers=callers.session_approvers() if method in APPROVAL_METHODS else None)
         if kind == "sandbox" and pid > 0 and method in SANDBOXED_CALLERS.get(callers.flatpak_app(pid), ()):
             kind = ""
         if kind:
@@ -453,6 +459,7 @@ class Service(OverviewMethods):
         self.sync.local.put("recovery_saved_at", int(time.time()))
         self.setup = None
         self.wake.set()
+        self.poll_wake.set()                # Sync is on: the long-poll starts now, not after the first cycle
         return None
 
     def m_CancelSetup(self, _sender):
@@ -496,6 +503,7 @@ class Service(OverviewMethods):
         with self.sync.exclusive():
             view = self.sync.account.confirm_join(bool(matched))
         self.wake.set()
+        self.poll_wake.set()                # in the account now: other devices' offers are heard as they move
         return self._join_json(view)
 
     def m_CancelJoin(self, _sender):
@@ -506,6 +514,7 @@ class Service(OverviewMethods):
         with self.sync.exclusive():
             self.sync.account.join_with_recovery(crypto.normalise_words(words))
         self.wake.set()
+        self.poll_wake.set()
         return None
 
     # Approving (other devices)

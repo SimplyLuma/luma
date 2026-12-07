@@ -13394,6 +13394,9 @@
     "scripts/packages/build-caveat-fonts.sh": [
       "Apache-2.0"
     ],
+    "scripts/packages/build-cosmic-greeter.sh": [
+      "Apache-2.0"
+    ],
     "scripts/packages/build-dash-to-dock.sh": [
       "Apache-2.0"
     ],

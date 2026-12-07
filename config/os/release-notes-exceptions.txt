@@ -34,3 +34,4 @@ luma-vitals-energy 0.1.0-1.luma.17.fc44 Rebuilt unchanged with luma-vitals 1.lum
 luma-vitals-crash-evidence 0.1.0-1.luma.17.fc44 Rebuilt unchanged with luma-vitals 1.luma.17; its payload is identical to 1.luma.16.
 luma-vitals-memory-guard 0.1.0-1.luma.17.fc44 Rebuilt unchanged with luma-vitals 1.luma.17; its payload is identical to 1.luma.16.
 luma-continuity 0.1.0-0.71.experiment.fc44 Rebuilt with the pinned xdg-desktop-portal staged in its build root; its payload is unchanged from 0.70.experiment.
+kf6-filesystem 6.32.0-1.fc44 Fedora 44 update pinned over the base image's 6.30.0 (x86_64) and 6.31.0 (aarch64) for desktop Mods; its payload, 16 directories, is identical.

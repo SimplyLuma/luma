@@ -93,11 +93,6 @@ def main() -> int:
                                    stdout=subprocess.PIPE, text=True) if another else None
     check("the service decides " + ("not to ask at start" if by_hand else "to ask") + ", before GTK loads",
           ask is not by_hand and "gi.repository.Gtk" not in sys.modules, f"ask={ask}")
-    schemas = os.path.join(folder, "schemas")
-    os.mkdir(schemas)
-    subprocess.run(["glib-compile-schemas", "--targetdir", schemas,
-                    str(Path(__file__).resolve().parents[1] / "data" / "glib-2.0")], check=True)
-    os.environ["GSETTINGS_SCHEMA_DIR"] = schemas
 
     from luma_keyring.service import KeyringService
     service = KeyringService(ask_first=ask, prompter=prompter)

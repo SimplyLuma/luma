@@ -18,6 +18,7 @@ mod service;
 mod tls;
 mod transport;
 mod viewer;
+mod wifihold;
 
 use std::sync::Arc;
 
@@ -98,6 +99,7 @@ async fn daemon() -> i32 {
     let dir = peers::Directory::default();
     dir.refresh(Some(&bus)).await;
     let state = Arc::new(host::State::default());
+    state.wifi.spawn(wifihold::SystemBus::default());
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     *state.events.lock().unwrap() = Some(tx);
     let iface = service::Hop { state: state.clone(), dir: dir.clone(), allowed: false, listening: false };

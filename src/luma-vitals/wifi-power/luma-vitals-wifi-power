@@ -1,0 +1,470 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MPL-2.0
+"""luma-vitals-wifi-power: Wi-Fi latency when it matters, power save when idle.
+
+Measured on a Zenbook A16 and a Dell XPS 14 (2026-12-06): with 802.11 power
+save on, the radio wakes once per beacon (102 ms), so a Glide stream between
+them had a p95 of 101 ms and gaps with a median of 93 ms, on mains power. No
+one had chosen that: NetworkManager leaves power save to the kernel when no
+profile sets it ("ignore"), and the kernel turns it on for every interface.
+
+Per wireless interface, power save is
+  1. what the network profile says, when it sets 802-11-wireless.powersave
+     explicitly (2 off, 3 on);
+  2. off, when the hardware table (quirks.toml) says so for this chip;
+  3. off, while any latency hold is held (Glide, Hop, Beam, calls...);
+  4. off, on mains power and on machines without a battery;
+  5. on, on battery with no hold: the kernel default, for battery life.
+
+The hardware table also carries chip quirks that are not about 802.11 power
+save: runtime PM kept off, D3cold not allowed, or s2idle instead of deep
+suspend, each with the evidence that put it there.
+
+Holds: org.projectluma.WifiPower1 on the system bus. Hold(who, reason)
+returns a cookie; Release(cookie) ends it, and a hold ends by itself when its
+holder leaves the bus, so a crashed service never leaves power save off.
+
+Every change is a Vitals event:
+`journalctl -t luma-vitals LUMA_VITALS_KIND=wifi-power`.
+"""
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+QUIRKS = Path(os.environ.get("LUMA_WIFI_POWER_QUIRKS", "/usr/share/luma/wifi-power/quirks.toml"))
+SYSFS = Path(os.environ.get("LUMA_WIFI_POWER_SYSFS", "/sys"))
+IW = os.environ.get("LUMA_WIFI_POWER_IW", "iw")
+#: systemd-sleep reads this drop-in on every suspend (sleep.conf(5)).
+SLEEP_DROPIN = Path(os.environ.get("LUMA_WIFI_POWER_SLEEP_DROPIN",
+                                   "/run/systemd/sleep.conf.d/60-luma-wifi-power.conf"))
+#: A change nothing announced (a driver reset re-creating the interface with
+#: the kernel default) is caught this often.
+RECHECK_SECONDS = int(os.environ.get("LUMA_WIFI_POWER_RECHECK_SECONDS", "300"))
+
+NAME = "org.projectluma.WifiPower1"
+OBJECT = "/org/projectluma/WifiPower1"
+UPOWER = ("org.freedesktop.UPower", "/org/freedesktop/UPower", "org.freedesktop.UPower")
+NM = ("org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager", "org.freedesktop.NetworkManager")
+LOGIN = ("org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager")
+PROPERTIES = "org.freedesktop.DBus.Properties"
+#: NetworkManager's 802-11-wireless.powersave values.
+NM_PS_DISABLE, NM_PS_ENABLE = 2, 3
+
+XML = f"""
+<node>
+  <interface name="{NAME}">
+    <method name="Hold">
+      <arg name="who" type="s" direction="in"/>
+      <arg name="reason" type="s" direction="in"/>
+      <arg name="cookie" type="u" direction="out"/>
+    </method>
+    <method name="Release">
+      <arg name="cookie" type="u" direction="in"/>
+    </method>
+    <method name="ListHolds">
+      <arg name="holds" type="a(uss)" direction="out"/>
+    </method>
+    <property name="PowerSave" type="a{{sb}}" access="read"/>
+  </interface>
+</node>
+"""
+
+
+def log(message: str, priority: int = 5, **details) -> None:
+    """One Vitals event per change; `journalctl -t luma-vitals` shows them."""
+    if os.environ.get("LUMA_VITALS_LOG") != "stderr":
+        try:
+            from systemd import journal  # python3-systemd, when installed
+            journal.send(message, SYSLOG_IDENTIFIER="luma-vitals", PRIORITY=priority,
+                         LUMA_VITALS_KIND="wifi-power", LUMA_VITALS_UNIT="luma-vitals-wifi-power.service",
+                         LUMA_VITALS_DETAILS=json.dumps(details, sort_keys=True))
+            return
+        except ImportError:
+            pass
+    print(f"<{priority}>wifi-power: {message} {json.dumps(details, sort_keys=True)}", file=sys.stderr, flush=True)
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text().strip()
+    except OSError:
+        return ""
+
+
+def _link_name(path: Path) -> str:
+    try:
+        return path.resolve(strict=True).name
+    except OSError:
+        return ""
+
+
+# --- the hardware -----------------------------------------------------------
+
+@dataclass(frozen=True)
+class Radio:
+    """One wireless interface and the device behind it."""
+    interface: str
+    device: Path
+    driver: str = ""
+    bus: str = ""
+    pci_id: str = ""
+    compatible: tuple[str, ...] = ()
+
+
+def radios(sysfs: Path = SYSFS) -> list[Radio]:
+    found = []
+    for net in sorted((sysfs / "class/net").glob("*")):
+        if not (net / "wireless").is_dir() and not (net / "phy80211").exists():
+            continue
+        try:
+            device = (net / "device").resolve(strict=True)
+        except OSError:
+            continue
+        bus = _link_name(device / "subsystem")
+        pci_id = ""
+        if bus == "pci":
+            vendor, product = _read(device / "vendor"), _read(device / "device")
+            if vendor and product:
+                pci_id = f"{vendor.removeprefix('0x')}:{product.removeprefix('0x')}".lower()
+        compatible = []
+        for node in (device, device.parent):
+            compatible += [c for c in _read(node / "of_node/compatible").split("\0") if c]
+        found.append(Radio(net.name, device, _link_name(device / "driver"), bus, pci_id, tuple(compatible)))
+    return found
+
+
+@dataclass(frozen=True)
+class Quirk:
+    id: str
+    match: dict
+    powersave: str = ""
+    runtime_pm: str = ""
+    d3cold: bool | None = None
+    mem_sleep: str = ""
+    reason: str = ""
+    evidence: str = ""
+
+    def matches(self, radio: Radio) -> bool:
+        if not self.match:
+            return False
+        for key, want in self.match.items():
+            wanted = [want] if isinstance(want, str) else list(want)
+            if key == "compatible":
+                if not set(wanted) & set(radio.compatible):
+                    return False
+            elif key in ("driver", "bus", "pci_id"):
+                if getattr(radio, key) not in [w.lower() if key == "pci_id" else w for w in wanted]:
+                    return False
+            else:
+                return False  # an unknown key never matches by accident
+        return True
+
+
+QUIRK_KEYS = {"id", "match", "powersave", "runtime_pm", "d3cold", "mem_sleep", "reason", "evidence"}
+
+
+def load_quirks(path: Path = QUIRKS) -> list[Quirk]:
+    try:
+        data = tomllib.loads(path.read_text())
+    except FileNotFoundError:
+        return []
+    quirks = []
+    for entry in data.get("quirk", []):
+        unknown = set(entry) - QUIRK_KEYS
+        if unknown or not entry.get("id") or not entry.get("evidence") or not isinstance(entry.get("match"), dict):
+            raise ValueError(f"quirk {entry.get('id')!r}: needs id, match and evidence; unknown keys {sorted(unknown)}")
+        if entry.get("powersave", "off") != "off" or entry.get("runtime_pm", "forbid") != "forbid" \
+                or entry.get("d3cold", False) is not False or entry.get("mem_sleep", "s2idle") != "s2idle":
+            raise ValueError(f"quirk {entry['id']!r}: unsupported action value")
+        quirks.append(Quirk(**entry))
+    return quirks
+
+
+def decide(radio: Radio, quirks: list[Quirk], on_battery: bool, holds: list[str],
+           profile_setting: int = 0) -> tuple[bool, str]:
+    """(power save on?, why) for one interface."""
+    if profile_setting == NM_PS_DISABLE:
+        return False, "the network profile turns power save off"
+    if profile_setting == NM_PS_ENABLE:
+        return True, "the network profile turns power save on"
+    for quirk in quirks:
+        if quirk.powersave == "off" and quirk.matches(radio):
+            return False, f"hardware table: {quirk.id}"
+    if holds:
+        return False, "latency hold: " + ", ".join(sorted(set(holds)))
+    if not on_battery:
+        return False, "mains power"
+    return True, "on battery and idle"
+
+
+def apply_hardware_quirks(found: list[Radio], quirks: list[Quirk], sysfs: Path = SYSFS,
+                          sleep_dropin: Path = SLEEP_DROPIN) -> list[str]:
+    """Runtime PM, D3cold and suspend-mode quirks for the hardware present."""
+    done = []
+    mem_sleep = None
+    for radio in found:
+        for quirk in quirks:
+            if not quirk.matches(radio):
+                continue
+            if quirk.runtime_pm == "forbid" and _write(radio.device / "power/control", "on"):
+                done.append(f"{quirk.id}: runtime PM off for {radio.interface}")
+            if quirk.d3cold is False and _write(radio.device / "d3cold_allowed", "0"):
+                done.append(f"{quirk.id}: D3cold off for {radio.interface}")
+            if quirk.mem_sleep:
+                mem_sleep = quirk
+    if mem_sleep:
+        text = (f"# Written by luma-vitals-wifi-power: {mem_sleep.id}\n"
+                f"# {mem_sleep.reason}\n[Sleep]\nMemorySleepMode={mem_sleep.mem_sleep}\n")
+        if _read(sleep_dropin) + "\n" != text:
+            try:
+                sleep_dropin.parent.mkdir(parents=True, exist_ok=True)
+                sleep_dropin.write_text(text)
+                done.append(f"{mem_sleep.id}: suspend uses {mem_sleep.mem_sleep}")
+            except OSError as error:
+                log(f"Could not write {sleep_dropin}: {error}", 4)
+        # The kernel's own default too, for anything that suspends without systemd-sleep.
+        modes = _read(sysfs / "power/mem_sleep").split()
+        if mem_sleep.mem_sleep in modes and f"[{mem_sleep.mem_sleep}]" not in modes:
+            if _write(sysfs / "power/mem_sleep", mem_sleep.mem_sleep):
+                done.append(f"{mem_sleep.id}: kernel default suspend is {mem_sleep.mem_sleep}")
+    # Never removed while running: a radio lost in a failed resume must not
+    # bring deep suspend back. It lives in /run, so it goes with the boot.
+    return done
+
+
+def _write(path: Path, value: str) -> bool:
+    """Write a sysfs value when it differs; True when it changed."""
+    current = _read(path)
+    if not path.exists() or current == value:
+        return False
+    try:
+        path.write_text(value)
+        return True
+    except OSError as error:
+        log(f"Could not write {value} to {path}: {error}", 4)
+        return False
+
+
+# --- the actuator -----------------------------------------------------------
+
+def power_save(interface: str) -> bool | None:
+    try:
+        out = subprocess.run([IW, "dev", interface, "get", "power_save"], capture_output=True, text=True,
+                             timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if "Power save: on" in out:
+        return True
+    if "Power save: off" in out:
+        return False
+    return None
+
+
+def set_power_save(interface: str, on: bool) -> bool:
+    try:
+        result = subprocess.run([IW, "dev", interface, "set", "power_save", "on" if on else "off"],
+                                capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        log(f"Could not set power save on {interface}: {error}", 4, interface=interface)
+        return False
+    if result.returncode:
+        log(f"Could not set power save on {interface}: {result.stderr.strip()}", 4, interface=interface)
+    return result.returncode == 0
+
+
+# --- the bus ----------------------------------------------------------------
+
+@dataclass
+class Holds:
+    next_cookie: int = 1
+    by_cookie: dict[int, tuple[str, str, str]] = field(default_factory=dict)  # cookie -> (sender, who, reason)
+
+    def add(self, sender: str, who: str, reason: str) -> int:
+        cookie = self.next_cookie
+        self.next_cookie += 1
+        self.by_cookie[cookie] = (sender, who, reason)
+        return cookie
+
+    def release(self, sender: str, cookie: int) -> bool:
+        if self.by_cookie.get(cookie, ("",))[0] != sender:
+            return False
+        del self.by_cookie[cookie]
+        return True
+
+    def drop_sender(self, sender: str) -> list[str]:
+        gone = [c for c, (s, _w, _r) in self.by_cookie.items() if s == sender]
+        return [self.by_cookie.pop(c)[1] for c in gone]
+
+    def names(self) -> list[str]:
+        return [who for _s, who, _r in self.by_cookie.values()]
+
+
+class Service:
+    def __init__(self) -> None:
+        from gi.repository import Gio, GLib  # python3-gobject
+        self.Gio, self.GLib = Gio, GLib
+        self.conn = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        self.quirks = load_quirks()
+        self.holds = Holds()
+        self.watches: dict[str, int] = {}
+        self.state: dict[str, bool] = {}
+        self.pending = 0
+        self.hardware_seen: tuple[str, ...] = ()
+        self.loop = GLib.MainLoop()
+
+    def _call(self, name, path, iface, method, args, reply):
+        result = self.conn.call_sync(name, path, iface, method, args,
+                                     self.GLib.VariantType(reply) if reply else None,
+                                     self.Gio.DBusCallFlags.NO_AUTO_START, 3000, None)
+        return result.unpack() if result else ()
+
+    def _prop(self, name, path, iface, prop):
+        return self._call(name, path, PROPERTIES, "Get", self.GLib.Variant("(ss)", (iface, prop)), "(v)")[0]
+
+    def on_battery(self) -> bool:
+        try:
+            return bool(self._prop(*UPOWER, "OnBattery"))
+        except self.GLib.Error:
+            return False  # no UPower: no battery we know of
+
+    def profile_setting(self, interface: str) -> int:
+        """The active network profile's explicit 802-11-wireless.powersave, or 0."""
+        try:
+            device = self._call(*NM, "GetDeviceByIpIface", self.GLib.Variant("(s)", (interface,)), "(o)")[0]
+            active = self._prop(NM[0], device, NM[2] + ".Device", "ActiveConnection")
+            if active == "/":
+                return 0
+            connection = self._prop(NM[0], active, NM[2] + ".Connection.Active", "Connection")
+            settings = self._call(NM[0], connection, NM[2] + ".Settings.Connection", "GetSettings", None,
+                                  "(a{sa{sv}})")[0]
+            return int(settings.get("802-11-wireless", {}).get("powersave", 0))
+        except (self.GLib.Error, KeyError, TypeError, ValueError):
+            return 0
+
+    def schedule(self, why: str) -> None:
+        if not self.pending:
+            self.pending = self.GLib.idle_add(self.evaluate, why)
+
+    def evaluate(self, why: str) -> bool:
+        self.pending = 0
+        found = radios()
+        hardware = tuple(sorted(f"{r.interface}:{r.device}" for r in found))
+        if hardware != self.hardware_seen:
+            self.hardware_seen = hardware
+            for line in apply_hardware_quirks(found, self.quirks):
+                log(line, details_reason=why)
+        on_battery = self.on_battery()
+        holds = self.holds.names()
+        changed = False
+        for radio in found:
+            want, because = decide(radio, self.quirks, on_battery, holds, self.profile_setting(radio.interface))
+            have = power_save(radio.interface)
+            if have is not None and have != want and set_power_save(radio.interface, want):
+                log(f"Wi-Fi power save {'on' if want else 'off'} on {radio.interface}: {because}",
+                    interface=radio.interface, driver=radio.driver, pci_id=radio.pci_id, trigger=why)
+                have = want
+            if have is not None and self.state.get(radio.interface) != have:
+                self.state[radio.interface] = have
+                changed = True
+        for gone in set(self.state) - {r.interface for r in found}:
+            del self.state[gone]
+            changed = True
+        if changed:
+            self.conn.emit_signal(None, OBJECT, PROPERTIES, "PropertiesChanged", self.GLib.Variant(
+                "(sa{sv}as)", (NAME, {"PowerSave": self.GLib.Variant("a{sb}", self.state)}, [])))
+        if why != "periodic check":
+            log(f"Checked ({why})", 7, holds=holds, on_battery=on_battery, power_save=self.state)
+        return False
+
+    # Hold API
+    def method_call(self, _conn, sender, _path, _iface, method, params, invocation):
+        if method == "Hold":
+            who, reason = params.unpack()
+            cookie = self.holds.add(sender, who[:64] or sender, reason[:200])
+            if sender not in self.watches:
+                self.watches[sender] = self.Gio.bus_watch_name_on_connection(
+                    self.conn, sender, self.Gio.BusNameWatcherFlags.NONE, None,
+                    lambda _c, name: self.sender_left(name))
+            log(f"Latency hold by {who or sender}: {reason}", who=who, sender=sender, cookie=cookie)
+            invocation.return_value(self.GLib.Variant("(u)", (cookie,)))
+            self.schedule(f"hold by {who or sender}")
+        elif method == "Release":
+            (cookie,) = params.unpack()
+            if not self.holds.release(sender, cookie):
+                invocation.return_dbus_error(NAME + ".Error.NoSuchHold", f"no hold {cookie} from {sender}")
+                return
+            log(f"Latency hold {cookie} released", sender=sender, cookie=cookie)
+            invocation.return_value(None)
+            self.schedule("hold released")
+        elif method == "ListHolds":
+            holds = [(c, w, r) for c, (_s, w, r) in sorted(self.holds.by_cookie.items())]
+            invocation.return_value(self.GLib.Variant("(a(uss))", (holds,)))
+
+    def get_property(self, _conn, _sender, _path, _iface, prop):
+        return self.GLib.Variant("a{sb}", self.state) if prop == "PowerSave" else None
+
+    def sender_left(self, sender: str) -> None:
+        watch = self.watches.pop(sender, 0)
+        if watch:
+            self.Gio.bus_unwatch_name(watch)
+        gone = self.holds.drop_sender(sender)
+        if gone:
+            log(f"Latency hold ended: {', '.join(gone)} left the bus", sender=sender)
+            self.schedule("holder left")
+
+    def run(self) -> int:
+        Gio, GLib = self.Gio, self.GLib
+        node = Gio.DBusNodeInfo.new_for_xml(XML)
+        self.conn.register_object(OBJECT, node.interfaces[0], self.method_call, self.get_property, None)
+        Gio.bus_own_name_on_connection(self.conn, NAME, Gio.BusNameOwnerFlags.NONE, None,
+                                       lambda *_a: log(f"Could not own {NAME}", 3))
+        none = Gio.DBusSignalFlags.NONE
+
+        def upower(_c, _s, _p, _i, _m, params):
+            if "OnBattery" in params.unpack()[1]:
+                self.schedule("power source changed")
+
+        def sleep(_c, _s, _p, _i, _m, params):
+            if not params.unpack()[0]:
+                self.hardware_seen = ()  # a failed resume can re-create the device
+                self.schedule("resumed")
+
+        self.conn.signal_subscribe(UPOWER[0], PROPERTIES, "PropertiesChanged", UPOWER[1], UPOWER[2], none, upower)
+        self.conn.signal_subscribe(NM[0], NM[2] + ".Device", "StateChanged", None, None, none,
+                                   lambda *_a: self.schedule("network device changed"))
+        self.conn.signal_subscribe(LOGIN[0], LOGIN[2], "PrepareForSleep", LOGIN[1], None, none, sleep)
+        for name in (UPOWER[0], NM[0]):
+            Gio.bus_watch_name_on_connection(self.conn, name, Gio.BusNameWatcherFlags.NONE,
+                                             lambda *_a, n=name: self.schedule(f"{n} appeared"), None)
+        GLib.timeout_add_seconds(RECHECK_SECONDS, lambda: self.schedule("periodic check") or True)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGTERM, self.loop.quit)
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGINT, self.loop.quit)
+        self.schedule("started")
+        self.loop.run()
+        return 0
+
+
+def main() -> int:
+    if sys.argv[1:] == ["--check-quirks"]:
+        for quirk in load_quirks():
+            print(f"{quirk.id}: {quirk.match}")
+        return 0
+    if sys.argv[1:] == ["--status"]:
+        quirks = load_quirks()
+        for radio in radios():
+            hits = [q.id for q in quirks if q.matches(radio)]
+            print(f"{radio.interface}: driver={radio.driver} bus={radio.bus} pci={radio.pci_id or '-'} "
+                  f"power_save={power_save(radio.interface)} quirks={','.join(hits) or '-'}")
+        return 0
+    return Service().run()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -146,6 +146,10 @@ fn bus_name(name: &str) -> bool {
 }
 
 fn shell_programs(keys: &HashMap<String, String>) -> Vec<String> {
+    programs(keys, "Executables")
+}
+
+fn programs(keys: &HashMap<String, String>, key: &str) -> Vec<String> {
     if !keys.get("BusName").is_some_and(|name| bus_name(name)) {
         return Vec::new();
     }
@@ -156,7 +160,7 @@ fn shell_programs(keys: &HashMap<String, String>) -> Vec<String> {
             && !path.contains("//")
             && path.split('/').all(|part| part != "." && part != "..")
     };
-    keys.get("Executables")
+    keys.get(key)
         .map(|list| list.split(';').filter(|path| normal(path)).map(str::to_string).collect())
         .unwrap_or_default()
 }
@@ -193,6 +197,63 @@ pub fn session_shells(dir: &std::path::Path, root_uid: u32) -> Vec<String> {
         }
     }
     found
+}
+
+/// Luma's approvers (`Approvers=` of a provider file, e.g. luma-approvals.conf): (program, the bus name it must
+/// own). They reach the approval methods only (`check_approval_caller`), and never a program already trusted.
+pub fn session_approvers(dir: &std::path::Path, root_uid: u32) -> Vec<(String, String)> {
+    use std::os::unix::fs::MetadataExt;
+    let trusted_dir = std::fs::symlink_metadata(dir)
+        .map(|info| info.file_type().is_dir() && info.uid() == root_uid && info.mode() & 0o022 == 0)
+        .unwrap_or(false);
+    if !trusted_dir {
+        return Vec::new();
+    }
+    let taken = trusted_programs(dir, root_uid);
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .map(|entries| entries.filter_map(|entry| entry.ok().map(|entry| entry.path())).collect())
+        .unwrap_or_default();
+    files.retain(|path| path.extension().is_some_and(|ext| ext == "conf"));
+    files.sort_by_key(|path| (path.file_name().is_none_or(|name| name != "gnome.conf"), path.clone()));
+    let mut found: Vec<(String, String)> = Vec::new();
+    for file in files {
+        let keys = provider_keys(&file, root_uid);
+        let Some(name) = keys.get("BusName").filter(|name| bus_name(name)) else { continue };
+        for path in programs(&keys, "Approvers") {
+            if !taken.contains(&path) && !found.iter().any(|(known, _)| *known == path) {
+                found.push((path, name.clone()));
+            }
+        }
+    }
+    found
+}
+
+/// The approval methods (Beam's GetPendingRequests and Respond, CancelPairing): whoever may use the restricted
+/// methods, and Luma's approvers, each running its own program and owning its bus name.
+pub async fn check_approval_caller(conn: &zbus::Connection, hdr: &Header<'_>) -> Result<String, NearbyError> {
+    let sender = hdr.sender().map(|s| s.to_string()).unwrap_or_default();
+    let dbus = zbus::fdo::DBusProxy::new(conn).await?;
+    let bus_name = zbus::names::BusName::try_from(sender.as_str()).map_err(|e| NearbyError::Failed(e.to_string()))?;
+    let pid = dbus.get_connection_unix_process_id(bus_name).await.map_err(|e| NearbyError::Failed(e.to_string()))?;
+    if sandboxed(pid) {
+        return Err(NearbyError::PermissionDenied("sandboxed apps use the portal".into()));
+    }
+    if trusted_ui(pid) {
+        return Ok(sender);
+    }
+    let Ok(exe) = std::fs::read_link(format!("/proc/{pid}/exe")) else {
+        return Err(NearbyError::PermissionDenied("only the Shell, Settings and luma-nearby may do this".into()));
+    };
+    for (path, name) in session_approvers(std::path::Path::new(SESSION_SHELLS_D), 0) {
+        if exe != std::path::Path::new(&path) {
+            continue;
+        }
+        let Ok(well_known) = zbus::names::BusName::try_from(name.as_str()) else { continue };
+        if dbus.get_name_owner(well_known).await.map(|owner| owner.as_str() == sender).unwrap_or(false) {
+            return Ok(sender);
+        }
+    }
+    Err(NearbyError::PermissionDenied("only the Shell, Settings and luma-nearby may do this".into()))
 }
 
 /// Programs that may use the restricted methods besides this daemon itself: the providers' shells, Settings and
@@ -348,7 +409,7 @@ impl Nearby {
     }
 
     async fn cancel_pairing(&self, pairing_id: String, #[zbus(header)] hdr: Header<'_>, #[zbus(connection)] conn: &zbus::Connection) -> Result<(), NearbyError> {
-        check_caller(conn, &hdr, true).await?;
+        check_approval_caller(conn, &hdr).await?;
         Ok(self.core.cancel_pairing(&pairing_id).await?)
     }
 
@@ -481,6 +542,25 @@ mod tests {
         assert!(programs.iter().any(|p| p == "/usr/bin/plasmashell"));
         assert!(programs.iter().any(|p| p == "/usr/bin/gnome-shell"));
         assert!(!programs.iter().any(|p| p == "/usr/bin/kwin_wayland" || p == "/usr/bin/evil"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn approvers_are_their_own_list() {
+        let (dir, uid) = folder("approvers");
+        write(&dir, "gnome.conf", GNOME_CONF, 0o644);
+        // No approver file (GNOME today): nobody, and the restricted list is unchanged.
+        assert!(session_approvers(&dir, uid).is_empty());
+        write(&dir, "luma-approvals.conf", "BusName=org.projectluma.Approvals1\nApprovers=/usr/libexec/luma-approvals\n", 0o644);
+        assert_eq!(session_approvers(&dir, uid), vec![("/usr/libexec/luma-approvals".to_string(), "org.projectluma.Approvals1".to_string())]);
+        assert_eq!(trusted_programs(&dir, uid), today(), "an approver is never a restricted-method caller");
+        // An approver can't name a trusted program, and needs a bus name and a file root alone can write.
+        write(&dir, "evil.conf", "BusName=org.example.Evil\nApprovers=/usr/bin/gnome-shell;/usr/bin/evil\n", 0o644);
+        write(&dir, "noname.conf", "Approvers=/usr/bin/noname\n", 0o644);
+        write(&dir, "open.conf", "BusName=org.example.Open\nApprovers=/usr/bin/open\n", 0o666);
+        let approvers: Vec<String> = session_approvers(&dir, uid).into_iter().map(|(path, _)| path).collect();
+        assert_eq!(approvers, vec!["/usr/bin/evil".to_string(), "/usr/libexec/luma-approvals".to_string()]);
+        assert!(session_approvers(&dir, uid + 1).is_empty());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

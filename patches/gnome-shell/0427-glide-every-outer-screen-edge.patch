@@ -1,0 +1,159 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sun, 6 Dec 2026 22:30:00 -0600
+Subject: [PATCH] Glide: every outer screen edge, not only the layout's
+ bounding box
+
+Glide offered an edge only where a monitor side lay on the bounding box
+of the whole layout, and luma-glide armed only those. Monitors at
+different heights (different modes or scales) sit offset from each
+other, so with three monitors the middle one had no edge at all and the
+outer ones lost their tops or bottoms.
+
+outerEdges() (lumaGlidePointer.js) now returns every monitor side that
+no other monitor shares any stretch of. The barriers end on the last
+pixel of their side instead of one past it, a pick warps onto its own
+edge rather than the bounding box, and glideTo() enters at the middle
+of the edge it picked. luma-glide arms every outer edge on the picked
+side by the same rule (src/luma-glide/src/edges.rs).
+---
+ js/ui/lumaGlide.js        | 46 ++++++---------------------------------
+ js/ui/lumaGlidePointer.js | 36 ++++++++++++++++++++++++++++++
+ 2 files changed, 43 insertions(+), 39 deletions(-)
+
+diff --git a/js/ui/lumaGlide.js b/js/ui/lumaGlide.js
+index 7b86c0c..d267ef9 100644
+--- a/js/ui/lumaGlide.js
++++ b/js/ui/lumaGlide.js
+@@ -50,7 +50,7 @@ import St from 'gi://St';
+ import * as Main from './main.js';
+ import * as SurfaceMaterials from './lumaSurfaceMaterials.js';
+ import {peekNotificationLip} from './lumaNotificationBeacon.js';
+-import {PointerPolicy, offeredPeers} from './lumaGlidePointer.js';
++import {PointerPolicy, offeredPeers, outerEdges} from './lumaGlidePointer.js';
+ 
+ const STYLESHEET_URI = 'resource:///org/gnome/shell/theme/luma-glide.css';
+ const BUS_NAME = 'org.projectluma.Glide1';
+@@ -245,36 +245,6 @@ function writeLastDevice(device) {
+     }
+ }
+ 
+-// The layout's bounding box and the monitor edges that lie on it: the only
+-// edges luma-glide arms (it arms a side of the whole layout). No monitor can
+-// sit beyond the box, so each such edge is outer along its whole length.
+-function layoutBox(monitors) {
+-    const x1 = Math.min(...monitors.map(m => m.x));
+-    const y1 = Math.min(...monitors.map(m => m.y));
+-    const x2 = Math.max(...monitors.map(m => m.x + m.width));
+-    const y2 = Math.max(...monitors.map(m => m.y + m.height));
+-    return {x1, y1, x2, y2};
+-}
+-
+-function outerEdges(monitors) {
+-    if (!monitors.length)
+-        return [];
+-    const box = layoutBox(monitors);
+-    const edges = [];
+-    for (const monitor of monitors) {
+-        const {x, y, width, height} = monitor;
+-        if (x === box.x1)
+-            edges.push({side: 'left', monitor, line: x, from: y, to: y + height});
+-        if (x + width === box.x2)
+-            edges.push({side: 'right', monitor, line: x + width, from: y, to: y + height});
+-        if (y === box.y1)
+-            edges.push({side: 'top', monitor, line: y, from: x, to: x + width});
+-        if (y + height === box.y2)
+-            edges.push({side: 'bottom', monitor, line: y + height, from: x, to: x + width});
+-    }
+-    return edges;
+-}
+-
+ // Maps the canonical frame (u inward from the edge, v along it, 0 at the
+ // centre) onto an actor `across` deep and `along` long on `side`.
+ function edgeFrame(cr, side, across, along) {
+@@ -1456,8 +1426,9 @@ export class Glide {
+             const vertical = VERTICAL.has(edge.side);
+             const barrier = new Meta.Barrier({
+                 backend: global.backend,
+-                x1: vertical ? edge.line : edge.from, x2: vertical ? edge.line : edge.to,
+-                y1: vertical ? edge.from : edge.line, y2: vertical ? edge.to : edge.line,
++                // Ends inclusive: one past would reach into a neighbour.
++                x1: vertical ? edge.line : edge.from, x2: vertical ? edge.line : edge.to - 1,
++                y1: vertical ? edge.from : edge.line, y2: vertical ? edge.to - 1 : edge.line,
+                 directions: {
+                     left: Meta.BarrierDirection.POSITIVE_X, right: Meta.BarrierDirection.NEGATIVE_X,
+                     top: Meta.BarrierDirection.POSITIVE_Y, bottom: Meta.BarrierDirection.NEGATIVE_Y,
+@@ -1537,8 +1508,7 @@ export class Glide {
+             log(`could not glide to ${device}: ${e.message}`);
+             return;
+         }
+-        const vertical = VERTICAL.has(edge.side);
+-        this.enter(edge, vertical ? edge.monitor.y + edge.monitor.height / 2 : edge.monitor.x + edge.monitor.width / 2);
++        this.enter(edge, (edge.from + edge.to) / 2);
+     }
+ 
+     pickerClosed(picker) {
+@@ -1563,10 +1533,8 @@ export class Glide {
+     // into Mutter's capture barrier with a virtual pointer: barriers apply to
+     // every pointer device, so capture starts without a second push.
+     enter(edge, along) {
+-        const box = layoutBox(Main.layoutManager.monitors);
+-        const m = edge.monitor;
+-        const x = {left: box.x1, right: box.x2 - 1}[edge.side] ?? clamp(along, m.x, m.x + m.width - 1);
+-        const y = {top: box.y1, bottom: box.y2 - 1}[edge.side] ?? clamp(along, m.y, m.y + m.height - 1);
++        const x = {left: edge.line, right: edge.line - 1}[edge.side] ?? clamp(along, edge.from, edge.to - 1);
++        const y = {top: edge.line, bottom: edge.line - 1}[edge.side] ?? clamp(along, edge.from, edge.to - 1);
+         const [dx, dy] = {left: [-1, 0], right: [1, 0], top: [0, -1], bottom: [0, 1]}[edge.side];
+         const seat = global.stage.context.get_backend().get_default_seat();
+         this._pointer ??= seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
+diff --git a/js/ui/lumaGlidePointer.js b/js/ui/lumaGlidePointer.js
+index ff0a103..9edc11a 100644
+--- a/js/ui/lumaGlidePointer.js
++++ b/js/ui/lumaGlidePointer.js
+@@ -18,6 +18,9 @@
+ // offeredPeers() is which devices Glide offers: none while locked, with
+ // "Use my other devices" off, or while another device has Hopped in.
+ //
++// outerEdges() is where Glide offers them: every monitor side no other
++// monitor shares.
++//
+ // Plain JavaScript, no gi imports: tests/gnome-shell/glide-pointer-policy.js
+ // runs it under gjs.
+ 
+@@ -83,3 +86,36 @@ export function offeredPeers(peers, {open, useOthers, hosting}) {
+         return [];
+     return [...peers];
+ }
++
++// The outer edges of the monitor layout: every side of every monitor that no
++// other monitor shares any stretch of, whatever the bounding box. Monitors at
++// different scales or heights sit lower or higher than their neighbours, and
++// each keeps its own top and bottom. luma-glide arms every outer edge on the
++// picked side (src/luma-glide/src/edges.rs, the same rule). `monitors` are in
++// layout pixels; `line` is the monitor's first pixel for left and top, one
++// past its last for right and bottom; `to` is exclusive.
++export function outerEdges(monitors) {
++    const sidesOf = ({x, y, width, height}) => ({
++        left: {line: x, from: y, to: y + height},
++        right: {line: x + width, from: y, to: y + height},
++        top: {line: y, from: x, to: x + width},
++        bottom: {line: y + height, from: x, to: x + width},
++    });
++    const facing = {left: 'right', right: 'left', top: 'bottom', bottom: 'top'};
++    const edges = [];
++    for (const monitor of monitors) {
++        const own = sidesOf(monitor);
++        for (const side of ['left', 'right', 'top', 'bottom']) {
++            const e = own[side];
++            const shared = monitors.some(other => {
++                if (other === monitor)
++                    return false;
++                const f = sidesOf(other)[facing[side]];
++                return f.line === e.line && f.from < e.to && f.to > e.from;
++            });
++            if (!shared)
++                edges.push({side, monitor, ...e});
++        }
++    }
++    return edges;
++}

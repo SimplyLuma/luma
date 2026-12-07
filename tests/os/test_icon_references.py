@@ -331,6 +331,33 @@ class IconReferenceTest(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertIn("FAIL icon excluded-only-symbolic", output)
 
+    def test_first_party_app_icon_must_be_in_hicolor(self):
+        icons = self.root / "usr/share/icons"
+        apps = self.root / "usr/share/applications"
+        self.write(icons / "Prairie/scalable/apps/org.projectluma.Depot.svg", SVG)
+        self.write(icons / "Prairie/scalable/apps/luma-v3-monitor.svg", SVG)
+        self.write(apps / "org.projectluma.Depot.desktop", "[Desktop Entry]\nName=Depot\nIcon=org.projectluma.Depot\n")
+        self.write(apps / "io.luma.Monitor.desktop", "[Desktop Entry]\nName=Monitor\nIcon=luma-v3-monitor\n")
+        # Generic names come from whichever theme the desktop uses.
+        self.write(apps / "org.projectluma.Mods.desktop", "[Desktop Entry]\nName=Mods\nIcon=edit-copy-symbolic\n")
+        # Not first-party: its icon is its own package's business.
+        self.write(apps / "org.other.App.desktop", "[Desktop Entry]\nName=Other\nIcon=org.other.App\n")
+        self.source.mkdir(parents=True, exist_ok=True)
+        code, output = self.run_check()
+        self.assertEqual(code, 0, output)
+        code, output = self.run_check("--hicolor-identities")
+        self.assertEqual(code, 1, output)
+        self.assertIn("FAIL app icon org.projectluma.Depot: /usr/share/applications/org.projectluma.Depot.desktop:3", output)
+        self.assertIn("FAIL app icon luma-v3-monitor:", output)
+        self.assertNotIn("edit-copy-symbolic", output)
+        self.assertNotIn("org.other.App", output)
+        # A candidate package that installs the hicolor copies fixes it.
+        overlay = Path(self.temporary.name) / "candidate"
+        self.write(overlay / "usr/share/icons/hicolor/scalable/apps/org.projectluma.Depot.svg", SVG)
+        self.write(overlay / "usr/share/icons/hicolor/scalable/apps/luma-v3-monitor.svg", SVG)
+        code, output = self.run_check("--hicolor-identities", "--overlay", str(overlay))
+        self.assertEqual(code, 0, output)
+
     def test_bad_root(self):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(icon_references.main(["--root", os.devnull]), 2)

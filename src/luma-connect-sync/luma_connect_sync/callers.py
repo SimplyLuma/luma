@@ -25,7 +25,7 @@ import os
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
-from .providers import DEFAULT_SHELLS, SESSION_SHELLS_D, session_shells
+from .providers import DEFAULT_SHELLS, SESSION_SHELLS_D, approver_programs, session_shells
 
 PROC = Path("/proc")
 CALLERS_D = Path("/etc/luma/connect-sync/callers.d")
@@ -48,6 +48,14 @@ def trusted_executables(folder: Path = SESSION_SHELLS_D, *, root_uid: int = 0) -
     for path, name in session_shells(folder, root_uid=root_uid).items():
         found.setdefault(path, name)
     return found
+
+
+def session_approvers(folder: Path = SESSION_SHELLS_D, *, root_uid: int = 0) -> dict[str, str]:
+    """Luma's approvals agent and any other Approvers= program: path -> the bus name it must own. They answer the
+    approval methods only (service.APPROVAL_METHODS), never the rest a shell may call, and can't take a program a
+    provider names as its shell or OTHER_EXECUTABLES names."""
+    taken = trusted_executables(folder, root_uid=root_uid)
+    return {path: name for path, name in approver_programs(folder, root_uid=root_uid).items() if path not in taken}
 
 
 # What the default session admits with no other provider installed (today's list).
@@ -240,10 +248,13 @@ Credentials = tuple[int, int, int, str]      # uid, pid, pidfd or -1, security l
 
 def refusal(credentials: Callable[[], Credentials], *, trusted_only: bool, name_owner: Callable[[str], str],
             sender: str, extra: Iterable[str] = (), trusted: Mapping[str, str] | None = None, proc: Path = PROC, uid: int | None = None,
-            root_uid: int = 0, read_pidfd: Callable[[int], int] = pidfd_pid) -> tuple[str, str, int]:
+            root_uid: int = 0, read_pidfd: Callable[[int], int] = pidfd_pid,
+            approvers: Mapping[str, str] | None = None) -> tuple[str, str, int]:
     """("", "", pid) when the caller may go ahead, else (kind, why, pid) with kind "sandbox" or "not_trusted".
 
-    ``credentials`` asks the broker (GetConnectionCredentials); the pidfd it returns is closed here."""
+    ``credentials`` asks the broker (GetConnectionCredentials); the pidfd it returns is closed here. ``approvers``
+    (session_approvers(), for an approval method only) are admitted like the shells: their own root-owned file,
+    owning their name."""
     kind, why, pid, pidfd = "", "", 0, -1
     try:
         own_uid, pid, pidfd, label = credentials()
@@ -262,6 +273,8 @@ def refusal(credentials: Callable[[], Credentials], *, trusted_only: bool, name_
         if label:
             found["label"] = label        # the label the broker took when the caller connected
         sandboxed = sandbox_reason(found)
+        if approvers and trusted_only:
+            trusted = {**dict(approvers), **(trusted_executables() if trusted is None else trusted)}
         name = required_name(found, trusted=trusted, extra=extra, root_uid=root_uid) if trusted_only and not sandboxed else ""
         # Everything above was read from /proc/PID: it describes the caller only if the caller still holds that pid.
         if not alive():
