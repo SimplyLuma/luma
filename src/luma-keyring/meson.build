@@ -42,6 +42,8 @@ shared_module('pam_luma_keyring', 'pam/pam_luma_keyring.c',
   install_dir: get_option('libdir') / 'security')
 # The tests drive pam_chauthtok as passwd does; never installed.
 executable('chauthtok', 'tests/pam/chauthtok.c', dependencies: [pam_dep], install: false)
+# ... and pam_open_session as gdm runs it at a password sign-in.
+executable('open-session', 'tests/pam/open_session.c', dependencies: [pam_dep], install: false)
 # Adds or removes the password-change hook in the passwd PAM stack.
 install_data('data/pam/luma-keyring-pam-setup', install_dir: get_option('libexecdir'),
              install_mode: 'rwxr-xr-x')

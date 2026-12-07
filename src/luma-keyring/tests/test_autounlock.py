@@ -700,6 +700,111 @@ class FlowTests(Paths):
         self.assertEqual(self.slot_names(), [])
 
 
+class PasswordSignInTests(Paths):
+    """Automatic sign-in turned off: the next password sign-in moves the keyring, silently."""
+
+    def onto(self, keyring, password=PASSWORD, unseal_with=unseal):
+        return repair.onto_login_password(password, keyring, unseal=unseal_with)
+
+    def test_a_keyring_already_on_the_password_only_loses_the_stale_slots(self):
+        self.keyring_file()
+        self.slots()
+        keyring = FakeKeyring(password=PASSWORD, locked=False, files=self.keyrings)
+        self.assertTrue(self.onto(keyring).ok)
+        self.assertEqual((keyring.password, keyring.locked), (PASSWORD, False))
+        self.assertEqual(self.slot_names(), [])
+        self.assertTrue(self.keyrings.joinpath("login.keyring").exists())
+
+    def test_a_keyring_on_the_device_key_moves_onto_the_password_and_unlocks(self):
+        self.keyring_file()
+        self.slots()
+        keyring = FakeKeyring(password=KEY, locked=True, files=self.keyrings)
+        self.assertTrue(self.onto(keyring).ok)
+        self.assertEqual((keyring.password, keyring.locked), (PASSWORD, False))
+        self.assertEqual(self.slot_names(), [])
+
+    def test_a_seal_that_no_longer_opens_falls_back_to_the_recovery_copy(self):
+        self.keyring_file()
+        self.slots()
+        autounlock.write_private(autounlock.credential_path(), b"from another board")
+        keyring = FakeKeyring(password=KEY, files=self.keyrings)
+        self.assertTrue(self.onto(keyring).ok)
+        self.assertEqual(keyring.password, PASSWORD)
+        self.assertEqual(self.slot_names(), [])
+
+    def test_a_pending_key_change_is_reached(self):
+        self.keyring_file()
+        self.slots(key="old-key")
+        autounlock.write_private(autounlock.pending(autounlock.credential_path()), seal(KEY))
+        keyring = FakeKeyring(password=KEY, files=self.keyrings)
+        self.assertTrue(self.onto(keyring).ok)
+        self.assertEqual(keyring.password, PASSWORD)
+        self.assertEqual(self.slot_names(), [])
+
+    def test_nothing_that_opens_it_changes_nothing(self):
+        self.keyring_file("kept")
+        self.slots()
+        keyring = FakeKeyring(password="something-else", files=self.keyrings)
+        self.assertFalse(self.onto(keyring).ok)
+        self.assertEqual((keyring.password, keyring.locked), ("something-else", True))
+        self.assertEqual(self.slot_names(), ["login.cred", "login.wrap"])
+        self.assertEqual(self.keyrings.joinpath("login.keyring").read_text(), "kept")
+
+    def test_no_keyring_is_never_made(self):
+        self.slots()
+        keyring = FakeKeyring(password=None, files=self.keyrings)
+        self.assertFalse(self.onto(keyring).ok)
+        self.assertEqual(keyring.created, [])
+        self.assertEqual(self.slot_names(), ["login.cred", "login.wrap"])
+
+    def test_a_crash_before_the_slots_go_is_finished_by_the_next_sign_in(self):
+        self.keyring_file()
+        self.slots()
+        keyring = FakeKeyring(password=KEY, files=self.keyrings)
+        real_unlink = Path.unlink
+
+        def crash(path, missing_ok=False):
+            raise Crash()
+        Path.unlink = crash
+        try:
+            with self.assertRaises(Crash):
+                self.onto(keyring)
+        finally:
+            Path.unlink = real_unlink
+        self.assertEqual(keyring.password, PASSWORD)
+        keyring.reboot()
+        # The seal no longer opens it; the session start leaves it to the password.
+        self.assertEqual(self.ensure(keyring, autologin=False), Result.SEAL_UNUSABLE)
+        self.assertTrue(self.onto(keyring).ok)
+        self.assertEqual(self.slot_names(), [])
+
+    def test_pam_login_runs_as_the_account_and_only_with_slots(self):
+        import getpass
+
+        if os.geteuid() == 0:
+            self.skipTest("as root the account's part runs in a child, in the account's real home")
+        made = []
+
+        def keyring_factory():
+            made.append(FakeKeyring(password=KEY, files=self.keyrings))
+            return made[-1]
+        self.patch(autounlock, "Keyring", keyring_factory)
+        self.assertTrue(autounlock.pam_login(getpass.getuser(), PASSWORD, wait=0))
+        self.assertEqual(made, [])  # no slots: the session bus is never touched
+        self.keyring_file()
+        self.slots()
+        self.assertTrue(autounlock.pam_login(getpass.getuser(), PASSWORD, wait=0))
+        self.assertEqual(made[0].password, PASSWORD)
+        self.assertEqual(self.slot_names(), [])
+
+    def test_the_window_still_checks_the_password_first(self):
+        self.keyring_file()
+        self.slots()
+        keyring = FakeKeyring(password=KEY, files=self.keyrings)
+        self.assertFalse(repair.use_login_password("wrong", keyring, unseal=unseal, verify=verify).ok)
+        self.assertEqual(keyring.password, KEY)
+
+
 class StandaloneRecoveryTests(Paths):
     """tools/luma-keyring-recover-standalone, for a system rolled back past 0.2."""
 

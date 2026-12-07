@@ -12,7 +12,9 @@ run as root on a disposable Fedora system or VM with systemd running
 Every case drives pam_chauthtok as set-user-ID passwd does (tests/pam/
 chauthtok.c) through a copy of Fedora's passwd stack with the module added,
 and, where a change fails, compares the prompts with the same stack without
-the module.
+the module. The sign-in cases drive pam_open_session as gdm does after a
+password sign-in (tests/pam/open_session.c), with a stand-in helper that
+records how it was run.
 """
 
 import json
@@ -42,7 +44,7 @@ NEWEST = "Newest-Pass-for-tests-5807"
 PAM_D = Path("/etc/pam.d")
 NO_SUBIDS = ("-K", "SUB_UID_COUNT=0", "-K", "SUB_GID_COUNT=0")
 SERVICES = ("luma-kt-passwd", "luma-kt-passwd-plain", "luma-kt-passwd-fail",
-            "luma-kt-passwd-fail-plain", "luma-kt-auth-fail")
+            "luma-kt-passwd-fail-plain", "luma-kt-auth-fail", "luma-kt-session")
 
 
 def run(*args, **kwargs):
@@ -70,6 +72,17 @@ class PamTests(unittest.TestCase):
             f"autounlock.RECOVERY_TOOL = Path(\"{SOURCE}/tools/luma-keyring-recover-standalone\")\n"
             "raise SystemExit(cli.dispatch(sys.argv))' luma-keyring \"$@\"\n")
         cls.helper.chmod(0o755)
+        # Stands in for the helper at sign-in: records its arguments, its
+        # environment and how long the password was (never the password).
+        cls.record = cls.work / "sign-in.json"
+        cls.stub = cls.work / "luma-keyring-stub"
+        cls.stub.write_text(
+            "#!/usr/bin/python3 -IB\n"
+            "import json, os, sys\n"
+            f"with open({str(cls.record)!r}, 'w') as out:\n"
+            "    json.dump({'argv': sys.argv[1:], 'env': dict(os.environ),\n"
+            "               'length': len(sys.stdin.read()), 'uid': os.getuid()}, out)\n")
+        cls.stub.chmod(0o755)
         line = f"-password   optional\t{cls.module} helper={cls.helper} debug\n"
         stacks = {
             # Fedora's /etc/pam.d/passwd, with and without the module.
@@ -83,6 +96,13 @@ class PamTests(unittest.TestCase):
                                   "password required pam_deny.so\n"),
             "luma-kt-passwd-fail": f"password substack luma-kt-auth-fail\n{line}",
             "luma-kt-passwd-fail-plain": "password substack luma-kt-auth-fail\n",
+            # gdm-password's session phase, after pam_gnome_keyring.
+            # pam_unix sets PAM_AUTHTOK from the prompt whether or not it is
+            # right, and is optional here, so the module's own check is tested.
+            "luma-kt-session": ("auth optional pam_unix.so\nauth required pam_permit.so\n"
+                                f"-auth optional {cls.module} debug\n"
+                                "session required pam_permit.so\n"
+                                f"-session optional {cls.module} helper={cls.stub} debug\n"),
         }
         for name, text in stacks.items():
             (PAM_D / name).write_text("#%PAM-1.0\n" + text)
@@ -150,14 +170,16 @@ class PamTests(unittest.TestCase):
                           "password   substack\tpostlogin\n")
         setup = SOURCE / "data" / "pam" / "luma-keyring-pam-setup"
         for _ in range(2):
-            run("sh", str(setup), "add", str(sample))
+            run("sh", str(setup), "add", str(sample), str(self.work / "no-gdm-password"))
+        self.assert_add_is_quiet_once_done(setup, sample, self.work / "no-gdm-password")
         lines = sample.read_text().splitlines()
         self.assertNotIn("expose_authtok", sample.read_text())
         self.assertEqual(sum("pam_luma_keyring.so" in l for l in lines), 1)
         self.assertEqual(lines.index("-password   optional\tpam_luma_keyring.so"),
                          lines.index("-password   optional\tpam_gnome_keyring.so use_authtok") + 1)
-        run("sh", str(setup), "remove", str(sample))
+        run("sh", str(setup), "remove", str(sample), str(self.work / "no-gdm-password"))
         self.assertNotIn("luma", sample.read_text())
+        self.assertFalse((self.work / "no-gdm-password").exists())
 
     def test_2_failed_change_with_a_token_keeps_the_wrap(self):
         before = (self.state / "login.wrap").read_bytes()
@@ -260,6 +282,84 @@ class PamTests(unittest.TestCase):
                             rekey=lambda old, new: taken.append(old) or old == key)
         self.assertEqual(name, "login.wrap")
         self.assertEqual(taken, ["wrong-key", key])
+
+    def test_9a_sign_in_wiring(self):
+        """The auth and session lines follow pam_gnome_keyring's in gdm-password, once each."""
+        passwd, gdm = self.work / "passwd-9a", self.work / "gdm-password"
+        passwd.write_text("#%PAM-1.0\npassword   substack\tsystem-auth\n"
+                          "password   substack\tpostlogin\n")
+        gdm.write_text("#%PAM-1.0\n"
+                       "auth        substack      password-auth\n"
+                       "auth        optional      pam_gnome_keyring.so\n"
+                       "session     required      pam_selinux.so open\n"
+                       "session     include       password-auth\n"
+                       "session     optional      pam_gnome_keyring.so auto_start\n"
+                       "session     include       postlogin\n")
+        setup = SOURCE / "data" / "pam" / "luma-keyring-pam-setup"
+        for _ in range(2):
+            run("sh", str(setup), "add", str(passwd), str(gdm))
+        self.assert_add_is_quiet_once_done(setup, passwd, gdm)
+        lines = gdm.read_text().splitlines()
+        self.assertEqual(sum("pam_luma_keyring.so" in l for l in lines), 2)
+        self.assertEqual(lines.index("-auth       optional      pam_luma_keyring.so"),
+                         lines.index("auth        optional      pam_gnome_keyring.so") + 1)
+        self.assertEqual(lines.index("-session    optional      pam_luma_keyring.so"),
+                         lines.index("session     optional      pam_gnome_keyring.so auto_start") + 1)
+        passwd_lines = passwd.read_text().splitlines()
+        self.assertEqual(passwd_lines.index("-password   optional\tpam_luma_keyring.so"),
+                         passwd_lines.index("password   substack\tpostlogin") - 1)
+        run("sh", str(setup), "remove", str(passwd), str(gdm))
+        self.assertNotIn("luma", gdm.read_text() + passwd.read_text())
+
+    def assert_add_is_quiet_once_done(self, setup, *files):
+        """A stack that already has its lines is left as it is, without a word."""
+        before = [(f.stat().st_ino, f.read_text()) for f in files if f.exists()]
+        done = run("sh", str(setup), "add", *map(str, files))
+        self.assertEqual(done.stderr, "")
+        self.assertEqual([(f.stat().st_ino, f.read_text()) for f in files if f.exists()], before)
+
+    def sign_in(self, password, runtime="/run/user/4242"):
+        self.record.unlink(missing_ok=True)
+        done = subprocess.run([str(BUILD / "open-session"), "luma-kt-session", USER, runtime],
+                              input=password + "\n", capture_output=True, text=True, timeout=60)
+        self.assertNotIn("prompt:", done.stdout)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return json.loads(self.record.read_text()) if self.record.exists() else None
+
+    def test_9b_password_sign_in_runs_the_helper_only_with_the_right_password(self):
+        current = NEWER  # set by test 8
+        seen = self.sign_in(current)
+        self.assertIsNotNone(seen)
+        self.assertEqual(seen["argv"], ["--pam-login"])
+        self.assertEqual(seen["length"], len(current))
+        env = seen["env"]
+        self.assertEqual((env["PAM_TYPE"], env["PAM_USER"]), ("open_session", USER))
+        self.assertEqual(env["XDG_RUNTIME_DIR"], "/run/user/4242")
+        self.assertEqual(env["DBUS_SESSION_BUS_ADDRESS"], "unix:path=/run/user/4242/bus")
+        self.assertFalse({"HOME", "DISPLAY"} & set(env))
+        # A password that is not the account's, none, or no session: nothing runs.
+        self.assertIsNone(self.sign_in(OLD))
+        self.assertIsNone(self.sign_in(""))
+        self.assertIsNone(self.sign_in(current, runtime="-"))
+        self.assertIsNone(self.sign_in(current, runtime="relative/run"))
+
+    def test_9c_password_sign_in_without_slots_runs_nothing(self):
+        credential = self.state / "login.cred"
+        aside = self.work / "login.cred.aside"
+        shutil.move(credential, aside)
+        try:
+            self.assertIsNone(self.sign_in(NEWER))
+        finally:
+            shutil.move(aside, credential)
+
+    def test_9d_the_real_helper_without_a_session_bus_changes_nothing(self):
+        before = sorted(p.name for p in self.state.iterdir())
+        done = subprocess.run([str(self.helper), "--pam-login"], input=NEWER,
+                              env={"PATH": "/usr/bin", "PAM_TYPE": "open_session", "PAM_USER": USER,
+                                   "DBUS_SESSION_BUS_ADDRESS": "unix:path=/nonexistent/bus"},
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertEqual(sorted(p.name for p in self.state.iterdir()), before)
 
 
 if __name__ == "__main__":

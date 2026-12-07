@@ -67,7 +67,9 @@ password for recovery. The password itself is never stored. The installer
 enrols the account when automatic sign-in is chosen; pam_luma_keyring.so in
 the passwd stack re-wraps the key when the password change really happened
 (the new password verifies against /etc/shadow); devices set up earlier are
-asked for the password once.
+asked for the password once. When automatic sign-in is turned off, the next
+password sign-in moves the keyring onto the password by itself
+(pam_luma_keyring.so in gdm-password).
 
 luma-keyring --check prints the state for the capability and first-boot
 checks: a login keyring that cannot be unlocked automatically is a broken
@@ -105,18 +107,20 @@ grep -Fq "auth       include      system-auth" %{buildroot}%{_sysconfdir}/pam.d/
 # No password may be written anywhere: they are arguments to a D-Bus call.
 ! grep -rn "log\.\(info\|warning\|error\)(.*password[^s]" %{buildroot}%{python3_sitelib}/luma_keyring/
 PYTHONPATH=%{buildroot}%{python3_sitelib} %{python3} -c "import luma_keyring.state, luma_keyring.repair, luma_keyring.secrets, luma_keyring.autounlock, luma_keyring.first_unlock, luma_keyring.ready, luma_keyring.prompt_gate"
-# The PAM module's only exported function is pam_sm_chauthtok (linker
-# symbols such as _edata or __bss_start are not functions).
+# The PAM module exports only its entry points (linker symbols such as
+# _edata or __bss_start are not functions).
 test "$(nm -D --defined-only --format=posix %{buildroot}%{_libdir}/security/pam_luma_keyring.so |
-        awk '$2 ~ /^[TtWi]$/ || $1 ~ /^pam_sm_/ { print $1 }')" = pam_sm_chauthtok
+        awk '$2 ~ /^[TtWi]$/ || $1 ~ /^pam_sm_/ { print $1 }' | sort | tr '\n' ' ')" = \
+     "pam_sm_authenticate pam_sm_chauthtok pam_sm_close_session pam_sm_open_session pam_sm_setcred "
 grep -Fq %{_libexecdir}/luma-keyring %{buildroot}%{_libdir}/security/pam_luma_keyring.so
 cd tests && PYTHONPATH=$PWD/.. %{python3} -m unittest discover -p "test_*.py" -v
 
 %post
 %{_libexecdir}/luma-keyring-pam-setup add || :
 
-%triggerin -- passwd, shadow-utils
-# Whichever owns /etc/pam.d/passwd may replace it on update.
+%triggerin -- passwd, shadow-utils, gdm
+# Whichever owns /etc/pam.d/passwd may replace it on update, and gdm
+# /etc/pam.d/gdm-password.
 %{_libexecdir}/luma-keyring-pam-setup add || :
 
 %preun
@@ -143,6 +147,12 @@ fi
 %config(noreplace) %{_sysconfdir}/pam.d/luma-keyring
 
 %changelog
+* Sun Dec 06 2026 Project Luma <maintainers@projectluma.org> - 0.3.0-@RELEASE@
+- A password sign-in on an account that used to sign in automatically
+  moves the login keyring onto that password by itself (pam_luma_keyring.so
+  in gdm-password) and removes the device key's slots; the notification
+  offering to do so is gone
+
 * Fri Nov 27 2026 Project Luma <maintainers@projectluma.org> - 0.3.0-1.luma.3
 - A TV never asks for a password: when its device seal no longer opens the
   login keyring (it was re-made under a password), it keeps that keyring

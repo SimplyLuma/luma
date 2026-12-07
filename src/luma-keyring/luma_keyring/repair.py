@@ -32,7 +32,8 @@ from . import autounlock
 
 __all__ = ("Outcome", "repair_in_place", "start_again", "enable_auto_unlock",
            "recover", "rewrap", "rewrap_current", "start_again_with_auto_unlock",
-           "use_login_password", "store_unencrypted", "password_quality_note")
+           "use_login_password", "onto_login_password", "store_unencrypted",
+           "password_quality_note")
 
 log = logging.getLogger("luma-keyring")
 
@@ -359,22 +360,71 @@ def start_again_with_auto_unlock(login_password: str, keyring: Keyring | None = 
 def use_login_password(login_password: str, keyring: Keyring | None = None,
                        unseal=None, verify=None) -> Outcome:
     """Automatic sign-in was turned off: back onto the login password."""
-    keyring = keyring or Keyring()
     wrong = _login_password_is_right(login_password, verify)
     if wrong is not None:
         return wrong
+    return onto_login_password(login_password, keyring, unseal)
+
+
+def _keys(login_password: str, unseal):
+    """Every key the slots hold, seals first, then the wraps the password opens."""
     credential, wrap = autounlock.credential_path(), autounlock.wrap_path()
-    try:
-        key = (unseal or autounlock.unseal_key)(credential)
-        keyring.change_password(key, login_password)
-    except KeyringError as error:
-        # Already moved (a crash before the slots were removed)?
+    for path in (credential, autounlock.pending(credential)):
+        if not path.exists():
+            continue
         try:
-            keyring.change_password(login_password, login_password)
+            yield unseal(path)
+        except KeyringError as error:
+            log.info("%s did not open: %s", path.name, error)
+    for path in (wrap, autounlock.pending(wrap), autounlock.previous(wrap)):
+        try:
+            data = autounlock.read_slot(path)
         except KeyringError:
-            return Outcome(False, f"The keyring could not be changed: {error}")
+            continue
+        if data is None:
+            continue
+        try:
+            yield autounlock.unwrap_key(data, login_password)
+        except (autounlock.WrongPassword, KeyringError):
+            continue
+
+
+def onto_login_password(login_password: str, keyring: Keyring | None = None,
+                        unseal=None) -> Outcome:
+    """Re-key the login keyring onto a login password already verified, and drop the slots.
+
+    The password sign-in's step (autounlock.pam_login, after the password
+    verified against /etc/shadow) and the window's. A keyring already on the
+    password (the slots outlived a key change, or the keyring was made at a
+    password sign-in) only loses the slots. Otherwise whichever key the slots
+    hold is tried: the device seal, then the recovery copy, which the same
+    password opens. The keyring is moved before the slots go, so a crash in
+    between leaves a keyring on the password and slots the next sign-in drops.
+    If no key opens it, nothing changes.
+    """
+    keyring = keyring or Keyring()
+    unseal = unseal or autounlock.unseal_key
+    moved = False
+    try:
+        keyring.change_password(login_password, login_password)
+        moved = True
+    except KeyringError:
+        for key in _keys(login_password, unseal):
+            try:
+                keyring.change_password(key, login_password)
+            except KeyringError:
+                continue
+            moved = True
+            break
+    if not moved:
+        return Outcome(False, "The keyring could not be changed: no key opens it.")
+    credential, wrap = autounlock.credential_path(), autounlock.wrap_path()
     for path in (credential, wrap, autounlock.previous(wrap)):
         path.unlink(missing_ok=True)
     autounlock.discard_pending(credential, wrap)
+    try:
+        keyring.unlock_with(login_password)
+    except KeyringError as error:
+        log.info("the login keyring did not unlock straight away: %s", error)
     return Outcome(True, "Your saved passwords now unlock with your login "
                          "password, and only with it.")
