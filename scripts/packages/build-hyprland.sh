@@ -108,7 +108,7 @@ excludes=$(printf '%s,%s-devel,' "${names[@]}" "${names[@]}")
     while read -r name; do
       top=$PWD/pkgs/$name
       createrepo_c -q repo
-      dnf5 -y --repofrompath=luma-hyprland,"file://$PWD/repo" --setopt=luma-hyprland.gpgcheck=0 \
+      dnf5 -y --repofrompath=luma-hyprland,"file://$PWD/repo" --setopt=luma-hyprland.gpgcheck=0 --setopt=luma-hyprland.metadata_expire=0 \
         --setopt=fedora.excludepkgs="'"$excludes"'" --setopt=updates.excludepkgs="'"$excludes"'" \
         builddep "$top/SPECS/$name.spec"
       rpmbuild -ba --define "_smp_ncpus_max ${LUMA_BUILD_JOBS:-16}" --define "_topdir $top" "$top/SPECS/$name.spec"
