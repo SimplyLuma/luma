@@ -378,6 +378,13 @@ class NotesPhone:
         for key, label, icon in self.LAYOUT_MODES:
             rows.append(PanelRow(label, icon=icon, selected=key == layout,
                                  on_activate=lambda k=key: self._phone_folded(lambda: self._set_ink_layout(k))))
+        if layout != 'scroll':
+            ink = self.page.ink
+            paper = dict(self.PAPERS).get(ink.layer.paper, 'Plain')
+            if layout == 'pages':
+                paper += ' · ' + dict(self.PAGE_SIZES).get(ink.layer.size, 'A4')
+            rows.append(PanelRow('Paper', icon='notebook', subtitle=paper,
+                                 on_activate=lambda: self._phone_folded(self._paper_menu)))
         rows.append(None)
         rows.append(PanelRow('Export as Markdown', icon='download',
                              on_activate=lambda: self._phone_folded(lambda: self._export_note(self.current))))

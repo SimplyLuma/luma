@@ -34,6 +34,7 @@ import gzip
 import hashlib
 import json
 import os
+import math
 import re
 import tempfile
 import time
@@ -236,6 +237,10 @@ def _frame_class():
             self.pages = 1
             self.extent = (0.0, 0.0, 1.0, 1.0)      # canvas: sheet box of everything, before the pan pad
             self.dark = False
+            self.paper = "plain"
+            self.head = None                        # Pages/Canvas: the note's icon and title, on the sheet
+            self.head_h = 0.0
+            self.lag = (0.0, 0.0)                   # Canvas grew left/up: drawn back until the scroll follows
 
         # sheet geometry
         def column(self, width: float) -> float:
@@ -249,7 +254,17 @@ def _frame_class():
             return PAPER_SIZES.get(self.size, PAPER_SIZES["a4"])[1] + PAGE_GAP
 
         def to_sheet(self, x: float, y: float) -> tuple[float, float]:
+            x, y = x + self.lag[0], y + self.lag[1]
             return (x - self.origin[0]) / self.scale, (y - self.origin[1]) / self.scale
+
+        def text_top(self) -> float:
+            """Pages: the top of a page's text area on the sheet (page breaks are measured from it)."""
+            return PAGE_MARGIN
+
+        def _head_height(self, column: float) -> float:
+            if self.head is None or self.head.get_parent() is not self or not self.head.get_visible():
+                return 0.0
+            return float(self.head.measure(Gtk.Orientation.VERTICAL, max(1, int(column)))[1])
 
         def from_sheet(self, x: float, y: float) -> tuple[float, float]:
             return x * self.scale + self.origin[0], y * self.scale + self.origin[1]
@@ -261,7 +276,7 @@ def _frame_class():
 
         def _content(self, column: float) -> tuple[float, float, float, float]:
             """The box of the text and every placed stroke, in the view's units (text at 0, 0)."""
-            x0, y0, x1, y1 = 0.0, 0.0, column, self._text_height(column)
+            x0, y0, x1, y1 = 0.0, -self.head_h, column, self._text_height(column)
             box = self.ink.ink_box()
             if box is not None:
                 ox, oy = self.offset
@@ -273,15 +288,16 @@ def _frame_class():
             """(scale, origin, view offset, sheet w, sheet h): the canvases' frame starts at `origin` (widget
             pixels) drawn at `scale`; the text view sits at `view offset` in it (sheet units)."""
             column = self.column(width)
+            self.head_h = self._head_height(column)
             x0, y0, x1, y1 = self._content(column)
             if self.layout == "pages":
                 page_w, _page_h = PAPER_SIZES.get(self.size, PAPER_SIZES["a4"])
                 scale = min(1.0, max(0.2, width / page_w)) if width > 0 else 1.0
                 pitch = self.pitch()
-                self.pages = max(1, int((max(y1, 1.0) + self.room) // pitch) + 1)
+                self.pages = max(1, int((max(y1, 1.0) + self.head_h + self.room) // pitch) + 1)
                 sheet_h = self.pages * pitch - PAGE_GAP
                 ox = max(0.0, (width - page_w * scale) / 2)
-                return scale, (ox, 0.0), (PAGE_MARGIN, PAGE_MARGIN), page_w, sheet_h
+                return scale, (ox, 0.0), (PAGE_MARGIN, PAGE_MARGIN + self.head_h), page_w, sheet_h
             if self.layout == "canvas":
                 self.extent = (x0, y0, x1, y1)
                 offset = (CANVAS_PAD - x0, CANVAS_PAD - y0)
@@ -311,12 +327,18 @@ def _frame_class():
                 dx, dy = (offset[0] - self.offset[0]) * scale, (offset[1] - self.offset[1]) * scale
                 scroller = self.get_ancestor(Gtk.ScrolledWindow)
                 if scroller is not None and (dx or dy):
+                    # Until the scroll follows, the sheet is drawn back by the growth, so nothing jumps.
+                    self.lag = (self.lag[0] + dx, self.lag[1] + dy)
+                    self.queue_draw()
                     from gi.repository import GLib
                     def keep():
-                        for adj, d in ((scroller.get_hadjustment(), dx), (scroller.get_vadjustment(), dy)):
+                        lag, self.lag = self.lag, (0.0, 0.0)
+                        for adj, d in ((scroller.get_hadjustment(), lag[0]), (scroller.get_vadjustment(), lag[1])):
                             adj.set_value(adj.get_value() + d)
+                        self.queue_draw()
                         return False
-                    GLib.idle_add(keep)
+                    if self.lag == (dx, dy):
+                        GLib.idle_add(keep, priority=GLib.PRIORITY_HIGH_IDLE)
             moved = self.offset != offset
             self.scale, self.origin, self.offset = scale, origin, offset
             if moved:
@@ -325,6 +347,9 @@ def _frame_class():
             def base():
                 return Gsk.Transform.new().translate(Graphene.Point().init(*origin)).scale(scale, scale)
             text_h = max(1, int(self._text_height(column)))
+            if self.head_h > 0:
+                self.head.allocate(max(1, int(column)), max(1, int(self.head_h)), -1,
+                                   base().translate(Graphene.Point().init(offset[0], offset[1] - self.head_h)))
             self.ink.view.allocate(max(1, int(column)), text_h, -1,
                                    base().translate(Graphene.Point().init(*offset)))
             wide = max(int(sheet_w), int(width / scale)) + 1
@@ -334,17 +359,59 @@ def _frame_class():
             self.ink.after_allocate()
 
         def do_dispose(self):
-            for child in (self.ink.under, self.ink.view, self.ink.over):
-                if child.get_parent() is self:
+            for child in (self.ink.under, self.head, self.ink.view, self.ink.over):
+                if child is not None and child.get_parent() is self:
                     child.unparent()
 
         def do_snapshot(self, snapshot):
+            lagging = self.lag != (0.0, 0.0)
+            if lagging:
+                snapshot.save()
+                snapshot.translate(Graphene.Point().init(-self.lag[0], -self.lag[1]))
             if self.layout == "pages":
                 self._paper(snapshot)
             elif self.layout == "canvas":
-                self._dots(snapshot)
-            for child in (self.ink.under, self.ink.view, self.ink.over):
-                self.snapshot_child(child, snapshot)
+                if self.paper == "plain":
+                    self._dots(snapshot)
+                else:
+                    self._rule(snapshot, 0.0, 0.0, float(self.get_width()) + abs(self.lag[0]),
+                               float(self.get_height()) + abs(self.lag[1]))
+            for child in (self.ink.under, self.head, self.ink.view, self.ink.over):
+                if child is not None and child.get_parent() is self:
+                    self.snapshot_child(child, snapshot)
+            if lagging:
+                snapshot.restore()
+
+        def _rule(self, snapshot, x0: float, y0: float, x1: float, y1: float) -> None:
+            """Lined, Grid or Dots paper over (x0, y0)-(x1, y1) in widget pixels: the baseline grid the
+            text snaps to (rows of the body line height from the text's top, 8 pt across)."""
+            row = self.ink.grid_row() * self.scale
+            if row < 4:
+                return
+            colour = self._rgba("rgba(255,255,255,0.10)" if self.dark else "rgba(40,60,120,0.13)")
+            top = self.origin[1] + self.offset[1] * self.scale
+            left = self.origin[0] + self.offset[0] * self.scale
+            first_y = top + math.ceil((y0 - top) / row) * row
+            first_x = left + math.ceil((x0 - left) / row) * row
+            if self.paper == "dots":
+                size = max(1.2, 1.6 * min(self.scale, 1.5))
+                y = first_y
+                while y < y1:
+                    x = first_x
+                    while x < x1:
+                        snapshot.append_color(colour, Graphene.Rect().init(x - size / 2, y - size / 2, size, size))
+                        x += row
+                    y += row
+                return
+            y = first_y
+            while y < y1:
+                snapshot.append_color(colour, Graphene.Rect().init(x0, y, x1 - x0, 1))
+                y += row
+            if self.paper == "grid":
+                x = first_x
+                while x < x1:
+                    snapshot.append_color(colour, Graphene.Rect().init(x, y0, 1, y1 - y0))
+                    x += row
 
         def _rgba(self, text: str):
             colour = Gdk.RGBA()
@@ -366,6 +433,10 @@ def _frame_class():
                 snapshot.append_outset_shadow(rounded, shade, 0, 2, 0, 14)
                 snapshot.push_rounded_clip(rounded)
                 snapshot.append_color(paper, rect)
+                if self.paper != "plain":
+                    margin = 28 * s
+                    self._rule(snapshot, x + margin, y + PAGE_MARGIN * s, x + (page_w * s) - margin,
+                               y + (page_h - PAGE_MARGIN / 2) * s)
                 snapshot.pop()
                 snapshot.append_border(rounded, [1.0] * 4, [edge] * 4)
             self.ink.page_numbers(snapshot, x, page_w * s, page_h * s, self.pitch() * s)
@@ -641,6 +712,8 @@ class NoteInk:
 
     def _changed(self, *_args) -> None:
         self._places = None
+        if self.frame.layout != "scroll":
+            self.frame.queue_resize()   # the sheet holds every stroke: it may have to grow
         self.on_changed()
 
     # ── anchors ──
@@ -765,7 +838,8 @@ class NoteInk:
                 if layout == "pages":
                     # Decided 4: a drawing that does not fit at the foot of a page starts the next one.
                     y1 = max(s.bounds()[3] for s, _ in members)
-                    top, foot = fy + y0 * scale - offset_y, fy + y1 * scale - offset_y
+                    text_top = self.frame.text_top()
+                    top, foot = fy + y0 * scale - text_top, fy + y1 * scale - text_top
                     page = int(top // pitch)
                     if foot - top <= text_h and foot > page * pitch + text_h + 0.5:
                         fy += (page + 1) * pitch - top
@@ -928,12 +1002,75 @@ class NoteInk:
         if layout == self.layout:
             return False
         if self.layout == "canvas":
+            # Leaving Canvas re-anchors its free ink; undo brings the canvas back as it was.
+            before = {i: json.loads(json.dumps(item.get("anchor"))) for i, item in self.layer.items.items()
+                      if isinstance(item.get("anchor"), dict) and "at" in item["anchor"]}
+            self._reanchor_free()
+            self.over.history.record(lambda: self._back_to_canvas(before),
+                                     lambda: self._switch(layout, reanchor=True))
+            self._layout_step = self.over.history.undo_steps[-1] if self.over.history.undo_steps else None
+        self._switch(layout)
+        return True
+
+    _layout_step = None
+
+    def undo_layout(self) -> bool:
+        """Undo the last Canvas -> Scroll/Pages switch, if nothing was undone or drawn since."""
+        steps = self.over.history.undo_steps
+        if self._layout_step is None or not steps or steps[-1] is not self._layout_step:
+            return False
+        self._layout_step = None
+        return self.undo()
+
+    def _switch(self, layout: str, reanchor: bool = False) -> None:
+        if reanchor and self.layout == "canvas":
             self._reanchor_free()
         self.layer.set_view(layout=layout)
         self._apply_layout()
         self.relayout()
         self.on_changed()
-        return True
+
+    def _back_to_canvas(self, anchors: dict) -> None:
+        for item_id, anchor in anchors.items():
+            if item_id in self.layer.items:
+                self.layer.items[item_id]["anchor"] = json.loads(json.dumps(anchor))
+                self.layer._strokes.pop(item_id, None)
+                self._marks.pop(item_id, None)
+        self._switch("canvas")
+
+    def set_paper(self, paper: str | None = None, size: str | None = None) -> None:
+        """Lined, Grid, Dots or plain paper, A4 or Letter pages; saved with the ink like the layout."""
+        if (paper in (None, self.layer.paper)) and (size in (None, self.layer.size)):
+            return
+        self.layer.set_view(paper=paper, size=size)
+        self._apply_layout()
+        self.relayout()
+        self.on_changed()
+
+    # The note's icon and title: above the text in Scroll, on the first page or the canvas otherwise.
+    head = None
+    head_slot = None
+
+    def set_head(self, head, slot) -> None:
+        self.head, self.head_slot = head, slot
+        self._place_head()
+
+    def _place_head(self) -> None:
+        head, slot, frame = self.head, self.head_slot, self.frame
+        if head is None:
+            return
+        inside = self.layout != "scroll"
+        if inside and head.get_parent() is not frame:
+            if head.get_parent() is not None:
+                head.get_parent().remove(head)
+            head.set_parent(frame)
+            frame.head = head
+        elif not inside and head.get_parent() is not slot:
+            if head.get_parent() is frame:
+                head.unparent()
+            frame.head = None
+            frame.head_h = 0.0
+            slot.append(head)
 
     def set_zoom(self, zoom: float) -> float:
         zoom = min(ZOOM_RANGE[1], max(ZOOM_RANGE[0], float(zoom)))
@@ -948,6 +1085,8 @@ class NoteInk:
     def _apply_layout(self) -> None:
         frame = self.frame
         frame.layout, frame.size = self.layout, self.layer.size if self.layer.size in PAPER_SIZES else "a4"
+        frame.paper = self.layer.paper if self.layer.paper in ("plain", "lines", "grid", "dots") else "plain"
+        self._place_head()
         if frame.layout != "canvas":
             frame.offset = (PAGE_MARGIN, PAGE_MARGIN) if frame.layout == "pages" else (0.0, 0.0)
         if frame.layout != "pages":
@@ -1024,7 +1163,7 @@ class NoteInk:
             it = it[1] if isinstance(it, tuple) else it
             y, h = view.get_line_yrange(it)
             push = have.get(n, 0)
-            lines.append((n, y - before, h - push))
+            lines.append((n, y - before + self.frame.head_h, h - push))
             before += push
         text_h = page_text_size(self.frame.size)[1]
         self.block_layout.set_breaks(paginate(lines, text_h, self.frame.pitch()))

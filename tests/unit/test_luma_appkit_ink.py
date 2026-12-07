@@ -191,6 +191,23 @@ class LayerTests(unittest.TestCase):
 
 
 class HistoryTests(unittest.TestCase):
+    def test_recorded_app_steps_undo_and_redo_in_order(self):
+        layer = ink.InkLayer()
+        h = ink.InkHistory(layer)
+        log = []
+        h.draw(ink.Stroke('pen', 'ink', 3, line()))
+        h.begin()
+        h.record(lambda: log.append('undo a'), lambda: log.append('redo a'))
+        h.record(lambda: log.append('undo b'), lambda: log.append('redo b'))
+        h.commit()
+        self.assertTrue(h.undo())
+        self.assertEqual(log, ['undo b', 'undo a'])
+        self.assertEqual(len(layer.strokes()), 1)
+        self.assertTrue(h.redo())
+        self.assertEqual(log[2:], ['redo a', 'redo b'])
+        self.assertTrue(h.undo())
+        self.assertEqual(log[4:], ['undo b', 'undo a'])
+
     def test_undo_redo_drawing(self):
         layer = ink.InkLayer()
         h = ink.InkHistory(layer)

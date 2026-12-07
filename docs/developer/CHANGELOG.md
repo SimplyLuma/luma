@@ -10,6 +10,14 @@ section: Overview
 Changes to these docs that affect what you build, newest first. Platform API
 changes name the platform version they apply to.
 
+## December 7, 2026: app steps in ink undo
+
+**Added**
+
+- `InkHistory.record(undo, redo)`: a step the app made outside the layer's
+  items (a layout change that re-anchored ink) undoes and redoes with the
+  strokes around it (`LUMAUI_API_LEVEL` 25).
+
 ## December 7, 2026: page layouts for handwriting
 
 **Added**

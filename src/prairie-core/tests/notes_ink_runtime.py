@@ -26,7 +26,7 @@ os.environ.setdefault('LUMA_NOTES_INK_DIR', tempfile.mkdtemp(prefix='notes-ink-b
 
 from prairie_apps.notes import NotesApplication  # noqa: E402
 from prairie_apps.notes_lumaui import NotesLumaWindow  # noqa: E402
-from prairie_apps.notes_ink import TOOL_ROOM, ink_run, page_text_size, read_layer  # noqa: E402
+from prairie_apps.notes_ink import PAGE_MARGIN, TOOL_ROOM, ink_run, page_text_size, read_layer  # noqa: E402
 
 ROOM = '\nThe room\nTwo mics across a small table. I sit facing the window.\n\n\n\n\n\n\n\n\n'
 
@@ -373,6 +373,7 @@ class LayoutTest(InkWindow):
         text_h = page_text_size('a4')[1]
         for n in range(buffer.get_line_count() - 1):
             y, h = view.get_line_yrange(buffer.get_iter_at_line(n)[1])
+            y += frame.head_h     # the title sits on page one above the text
             top = y + breaks.get(n, 0) + 0.0
             page = int(top // frame.pitch())
             self.assertLessEqual(y + h, page * frame.pitch() + text_h + 1, f'paragraph {n} crosses a page foot: {breaks} ' + str([(m, view.get_line_yrange(buffer.get_iter_at_line(m)[1])) for m in range(max(0, n - 4), n + 2)]))
@@ -418,6 +419,81 @@ class LayoutTest(InkWindow):
         self.assertEqual(buffer.get_line_count(), lines + 3)
         self.assertTrue(buffer.get_iter_at_mark(buffer.get_insert()).is_end())
         self.assertFalse(self.ink.type_at(20, 4))
+
+    def test_title_sits_on_the_first_page_and_the_canvas(self):
+        head, frame = self.w.note_head, self.ink.frame
+        self.assertIs(head.get_parent(), self.w.head_slot)
+        for layout in ('pages', 'canvas'):
+            self.w._set_ink_layout(layout)
+            pump(.5)
+            self.assertIs(head.get_parent(), frame, layout)
+            self.assertGreater(frame.head_h, 20)
+            ok, title = self.w.title_entry.compute_point(frame, Graphene.Point().init(0, 0))
+            ok2, text = self.page.view.compute_point(frame, Graphene.Point().init(0, 0))
+            self.assertTrue(ok and ok2)
+            self.assertLess(title.y, text.y)          # the title is above the text, on the sheet
+            if layout == 'pages':
+                self.assertAlmostEqual(frame.offset[1], PAGE_MARGIN + frame.head_h)
+                self.assertGreaterEqual(title.y, frame.origin[1] + PAGE_MARGIN * frame.scale - 1)   # on page one
+        self.w._set_ink_layout('scroll')
+        pump(.4)
+        self.assertIs(head.get_parent(), self.w.head_slot)
+        self.assertEqual(frame.head_h, 0.0)
+
+    def test_paper_and_page_size_are_saved_with_the_note(self):
+        self.w._set_ink_layout('pages')
+        pump(.4)
+        menu = self.w._paper_menu()
+        self.assertEqual(menu.get_name(), 'nt-paper-menu')
+        menu.popdown() if hasattr(menu, 'popdown') else None
+        self.ink.set_paper(paper='lines', size='letter')
+        pump(.5)
+        self.assertEqual(self.ink.frame.paper, 'lines')
+        self.assertEqual(self.page.view.get_width(), int(page_text_size('letter')[0]))
+        _note, layer = self.saved_layer()
+        self.assertEqual((layer.paper, layer.size), ('lines', 'letter'))
+        self.w._set_ink_layout('canvas')
+        self.ink.set_paper(paper='dots')
+        pump(.3)
+        self.assertEqual(self.ink.frame.paper, 'dots')
+
+    def test_leaving_canvas_is_undone_with_its_free_ink_in_place(self):
+        self.w._set_ink_layout('canvas')
+        pump(.5)
+        ox, oy = self.ink.frame.offset
+        draw(self.ink.over, line(ox + 760, oy + 40, ox + 900, oy + 60))
+        self.ink._last_stroke = None
+        stroke = self.ink.layer.strokes()[-1]
+        at = list(stroke.anchor['at'])
+        self.w._set_ink_layout('scroll')
+        pump(.3)
+        self.assertIn('after', self.ink.layer.items[stroke.id]['anchor'])
+        self.assertTrue(self.ink.undo_layout())
+        pump(.4)
+        self.assertEqual(self.ink.layout, 'canvas')
+        self.assertEqual(self.w.layout_switch.current, 'canvas')
+        self.assertEqual(self.ink.layer.items[stroke.id]['anchor']['at'], at)
+        self.assertFalse(self.ink.undo_layout())
+        self.assertTrue(self.ink.redo())
+        pump(.3)
+        self.assertEqual(self.ink.layout, 'scroll')
+
+    def test_canvas_growing_left_keeps_the_view_still(self):
+        self.w._set_ink_layout('canvas')
+        pump(.5)
+        frame = self.ink.frame
+        hadj = self.w.body_scroll.get_hadjustment()
+        hadj.set_value(400)
+        pump(.2)
+        ox, oy = frame.offset
+        before = hadj.get_value()
+        draw(self.ink.over, line(ox - 200, oy + 40, ox - 120, oy + 60))
+        self.ink._last_stroke = None
+        pump(.4)
+        grown = frame.offset[0] - ox
+        self.assertGreater(grown, 100)
+        self.assertEqual(frame.lag, (0.0, 0.0))
+        self.assertAlmostEqual(hadj.get_value() - before, grown * frame.scale, delta=2)
 
     def test_draw_mode_adds_room_under_the_last_line(self):
         before = self.ink.frame.measure(Gtk.Orientation.VERTICAL, 600)[1]
@@ -520,6 +596,9 @@ class Pictures(InkWindow):
             self.w._ink_tool('lasso')
         elif mode in ('pages', 'canvas'):
             self.w._set_ink_layout(mode)
+        elif mode in ('lined', 'paper-menu', 'grid-canvas'):
+            self.w._set_ink_layout('canvas' if mode == 'grid-canvas' else 'pages')
+            self.ink.set_paper(paper='grid' if mode == 'grid-canvas' else 'lines')
         self.resize(width, height)
         if width < 560:  # the phone opens on the list: open the page
             self.w._flush_save()
@@ -546,14 +625,17 @@ class Pictures(InkWindow):
             self.w.page.ink.over.select(blue[:1])
             pump(.3)
         scroll = self.w.body_scroll.get_vadjustment() if hasattr(self.w.body_scroll, 'get_vadjustment') else None
-        if mode == 'canvas':
+        if mode in ('canvas', 'grid-canvas'):
             frame = self.w.page.ink.frame
             pump(.4)
             self.w.body_scroll.get_hadjustment().set_value(frame.offset[0] * frame.scale - 60)
-            scroll.set_value(frame.offset[1] * frame.scale - 40)
-        elif mode == 'pages':
+            scroll.set_value((frame.offset[1] - frame.head_h) * frame.scale - 40)
+        elif mode in ('pages', 'lined', 'paper-menu'):
             pump(.6)
-            scroll.set_value(60 if width > 600 else 120)
+            scroll.set_value(0)
+            if mode == 'paper-menu':
+                pump(.3)
+                self.w._paper_menu()
         elif scroll is not None:
             scroll.set_value(140 if width > 600 else 260)
         pump(.6)
@@ -605,6 +687,15 @@ class Pictures(InkWindow):
 
     def test_phone_light_pages(self):
         self.shoot('phone-light-pages', False, 390, 844, 'pages')
+
+    def test_desktop_light_lined(self):
+        self.shoot('desktop-light-lined', False, 1180, 740, 'lined')
+
+    def test_desktop_dark_paper_menu(self):
+        self.shoot('desktop-dark-paper-menu', True, 1180, 740, 'paper-menu')
+
+    def test_tablet_light_grid_canvas(self):
+        self.shoot('tablet-light-grid-canvas', False, 1280, 800, 'grid-canvas')
 
     def test_phone_dark_layout_menu(self):
         self.shoot('phone-dark-layout-menu', True, 390, 844, 'menu')

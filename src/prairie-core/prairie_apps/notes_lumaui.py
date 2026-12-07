@@ -460,7 +460,14 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.mark.add_css_class("nt-mark")
         self.mark_slot = Gtk.Box(height_request=28, margin_bottom=6)
         self.mark_slot.append(self.mark)
-        self.canvas.append(self.mark_slot)
+        # The icon and title travel together: above the text in Scroll, on the first page or the canvas
+        # in Pages and Canvas (NoteInk moves `note_head` between `head_slot` and its sheet).
+        self.head_slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.note_head = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.note_head.set_name("nt-head")
+        self.head_slot.append(self.note_head)
+        self.canvas.append(self.head_slot)
+        self.note_head.append(self.mark_slot)
         # The title is the document's first editable block. HeroTitleField's
         # editable mode is the framed Contacts rename field, not this surface.
         self.title_entry = Gtk.Entry(placeholder_text="Title")
@@ -478,7 +485,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         title_keys = Gtk.EventControllerKey()
         title_keys.connect('key-pressed', self._title_key)
         self.title_entry.add_controller(title_keys)
-        self.canvas.append(self.title_entry)
+        self.note_head.append(self.title_entry)
         self.page = RichTextPage(on_changed=self._content_changed, on_caret=self._refresh_format_buttons,
                                  picture_commands=self._show_picture_bar,
                                  on_problem=lambda text: Toast.show(self.document_host, text, kind="error"))
@@ -513,6 +520,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                 button.set_name('nt-selection-' + button.get_tooltip_text().lower())
         self.picture_bar = None
         self._build_ink()
+        self.page.ink.set_head(self.note_head, self.head_slot)
         self.canvas.append(self.page.ink.widget)
         self.kids = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=28)
         self.kids.set_name("nt-kids")
@@ -566,11 +574,33 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
     LAYOUT_MODES = (('scroll', 'Scroll', 'scroll-text'), ('pages', 'Pages', 'file-stack'),
                     ('canvas', 'Canvas', 'infinity'))
 
+    PAPERS = (('plain', 'Plain'), ('lines', 'Lined'), ('grid', 'Grid'), ('dots', 'Dots'))
+    PAGE_SIZES = (('a4', 'A4'), ('letter', 'Letter'))
+
     def _set_ink_layout(self, layout):
         if self.current is None or self.page.ink.layout == layout:
             return
+        leaving_canvas = self.page.ink.layout == 'canvas'
         self.page.ink.set_layout(layout)
         self._render_tools()
+        if leaving_canvas and self.page.ink.layer.items:
+            label = dict((key, name) for key, name, _icon in self.LAYOUT_MODES)[layout]
+            Toast.show(self.document_host, 'Shown as ' + label, kind='done', undo=self.page.ink.undo_layout)
+
+    def _paper_menu(self, anchor=None):
+        """Pages and Canvas: plain, lined, grid or dotted paper (the baseline grid made visible), and the page size."""
+        ink = self.page.ink
+        rows = ['Paper'] + [MenuItem(label, selected=ink.layer.paper == key,
+                                     on_activate=lambda k=key: ink.set_paper(paper=k)) for key, label in self.PAPERS]
+        if ink.layout == 'pages':
+            rows += [None, 'Page size'] + [MenuItem(label, selected=ink.layer.size == key,
+                                                    on_activate=lambda k=key: ink.set_paper(size=k))
+                                           for key, label in self.PAGE_SIZES]
+        menu = FloatingMenu(rows, label='Paper')
+        menu.set_name('nt-paper-menu')
+        widget = anchor or (self.paper_picker.widget if getattr(self, 'paper_picker', None) else None)
+        menu.popup(widget or self.page.ink.widget, align='start')
+        return menu
 
     def _ink_layout_shown(self, layout):
         """Canvas pans sideways too and takes the whole pane; Scroll and Pages keep the reading column."""
@@ -755,6 +785,9 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                     child.set_name("nt-tool-" + (item.tooltip or item.label).lower().replace(" ", "-"))
             return
         items = self.tool_items
+        if self.page.ink.layout != 'scroll':
+            self.paper_picker = BarMenu('Paper', self._paper_menu, icon='notebook', name='Paper')
+            items = items + [SEPARATOR, self.paper_picker]
         if self.page.ink.layout == 'canvas':
             from luma_appkit.bar_items import ZoomControl
             self.ink_zoom = ZoomControl(self.page.ink.frame.zoom, self.page.ink.set_zoom,

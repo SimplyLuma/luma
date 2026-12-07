@@ -1219,6 +1219,9 @@ InkHistory(layer)                                 # undo and redo, one step per 
   JSON, `"lumaink": 1`, named `blob_name()` = `<sha256>.ink`); `merge(other)`
   needs no base version. Items never change: erasing records the id, a
   partial erase writes the pieces as new strokes. `LUMAUI_API_LEVEL` 22.
+- `InkHistory.record(undo, redo)` (`LUMAUI_API_LEVEL` 25) adds a step the app
+  made outside the layer's items, such as a layout change that re-anchored
+  ink; it undoes and redoes in order with the strokes around it.
 - Layout (`LUMAUI_API_LEVEL` 24): `InkLayer.set_view(layout=, paper=, size=)`
   records the note's layout (`scroll`, `pages`, `canvas`), paper and page size
   with a stamp (`view_at`); a merge keeps the latest choice. A layer that never

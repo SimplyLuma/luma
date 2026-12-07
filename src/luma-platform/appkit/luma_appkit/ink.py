@@ -663,7 +663,7 @@ class InkHistory:
 
     def commit(self) -> None:
         step, self._open = self._open, None
-        if step and (step['added'] or step['erased'] or step['moved']):
+        if step and (step['added'] or step['erased'] or step['moved'] or step.get('calls')):
             self.undo_steps.append(step)
             del self.undo_steps[:-self.limit]
             self.redo_steps.clear()
@@ -715,6 +715,13 @@ class InkHistory:
                     step['moved'].append((i, before, self.layer.matrix(i)))
         self._apply(run)
 
+    def record(self, undo, redo) -> None:
+        """A step the app made outside the layer's items (a layout change that re-anchored ink): undo
+        calls `undo()`, redo calls `redo()`. It joins the open step, if any."""
+        def run(step):
+            step.setdefault('calls', []).append((undo, redo))
+        self._apply(run)
+
     def _current(self, item_id: str) -> str:
         while item_id in self._alias:
             item_id = self._alias[item_id]
@@ -735,7 +742,11 @@ class InkHistory:
             i = self._current(i)
             self.layer.set_matrix(i, before)
             moved.append((i, after, before))
-        return {'added': restored, 'erased': [self._current(i) for i in step['added']], 'moved': moved}
+        calls = [(redo, undo) for undo, redo in reversed(step.get('calls', ()))]
+        for _redo, undo in calls:
+            undo()
+        return {'added': restored, 'erased': [self._current(i) for i in step['added']], 'moved': moved,
+                'calls': calls}
 
     def can_undo(self) -> bool:
         return bool(self.undo_steps)
