@@ -1058,7 +1058,9 @@ class NotesWindow(AppWindow):
                 saved = replace(self.current, title=_clean_note_title(title), body=body, runs=tuple(runs))
                 page_state = live.saving(title, body, runs, local_etag(saved))
             else:
-                self._keep_version_from_elsewhere(state)
+                if self._keep_version_from_elsewhere(state):
+                    state = self._page_state()  # their handwriting merged into this page
+                    title, body, runs = state
             self.current = self.store.update_note(self.current.id, title=title, body=body, runs=runs,
                                                   page_state=page_state)
         except (OSError, sqlite3.Error) as error:
@@ -1086,7 +1088,7 @@ class NotesWindow(AppWindow):
     def _has_local_edits(self) -> bool:
         return bool(self.save_source) or (self.current is not None and self._page_state() != self._saved_state)
 
-    def _keep_version_from_elsewhere(self, state: tuple) -> None:
+    def _keep_version_from_elsewhere(self, state: tuple) -> bool:
         """Before a save writes over the open page, look at it in the library.
 
         If it changed elsewhere since it was opened here (sync took another
@@ -1094,34 +1096,46 @@ class NotesWindow(AppWindow):
         what gets saved, and the other version is kept beside it as one
         "(other copy)". The copy goes through the guard sync uses, so a save
         retried after a failure never makes a second one.
+
+        Handwriting never makes a copy: the other version's ink layer merges
+        into this page's (notes_ink), and only different text keeps a copy.
+        True when ink was merged (the page state changed).
         """
+        from .notes_ink import ink_run, without_ink
         base = self.current
         try:
             stored = self.store.get_note(base.id)
         except KeyError:
             return
         if _content(stored) == _content(base):
-            return
+            return False
         title, body, runs = state
+        theirs = ink_run(stored.runs)
+        merged = False
+        if (theirs is not None and theirs != ink_run(base.runs) and stored.deleted_at is None
+                and getattr(self.page, "ink", None) is not None):
+            merged = self.page.ink.merge_from(theirs)
         if stored.deleted_at is not None:
             # Deleted elsewhere while being written here: the page comes back.
             self.store.restore_note(base.id)
             print(f"prairie-notes: page {base.id} was deleted elsewhere while being edited here; "
                   "keeping it", file=sys.stderr)
             self._reload_sidebar_soon(select_id=base.id)
-            return
-        if (stored.title, stored.body, stored.runs) == (_clean_note_title(title), body, tuple(runs)):
-            return  # The same change, made in both places.
+            return merged
+        if (stored.title, stored.body, without_ink(stored.runs)) == (_clean_note_title(title), body,
+                                                                     without_ink(runs)):
+            return merged  # The same text in both places (their ink, if any, is merged in).
         copy = keep_other_copy(self.store, stored)
         if copy is None:
             print(f"prairie-notes: the other version of page {base.id} is already kept", file=sys.stderr)
-            return
+            return merged
         print(f"prairie-notes: page {base.id} changed elsewhere while being edited here; "
               f"kept that version as page {copy.id}", file=sys.stderr)
         self.toast_overlay.add_toast(Adw.Toast(
             title=f"This page also changed on another device. That version is kept as “{copy.title}”.",
             timeout=6))
         self._reload_sidebar_soon(select_id=base.id)
+        return merged
 
     # ------------------------------------------------ live co-editing
 

@@ -162,6 +162,9 @@ class NotesTextView(Gtk.TextView):
     def do_snapshot_layer(self, layer: Gtk.TextViewLayer, snapshot: Gtk.Snapshot) -> None:
         if layer == Gtk.TextViewLayer.BELOW_TEXT and self.page is not None:
             self.page.draw_markers(snapshot)
+            if self.page.ink is not None:
+                # The text is drawn after every layout change: ink follows the words it sits on.
+                self.page.ink.check_layout()
         elif layer == Gtk.TextViewLayer.ABOVE_TEXT and self.page is not None:
             self.page.draw_collaborators(snapshot)
 
@@ -415,6 +418,9 @@ class RichTextPage:
         self.picture_bar: Gtk.Popover | None = None
         self.files = []
         self.file_widget_factory = None
+        # Handwriting (notes_ink.NoteInk) when the window offers it; otherwise the ink run is kept as read.
+        self.ink = None
+        self.ink_run: dict[str, object] | None = None
         # Inline formats set with no selection: on (True) or off (False) for
         # the next thing typed, until the caret moves.
         self.pending: dict[str, bool] = {}
@@ -1587,6 +1593,9 @@ class RichTextPage:
         self.buffer.place_cursor(self.buffer.get_start_iter())
         self._invalidate()
         self.fit_pictures()
+        self.ink_run = next((dict(run) for run in runs if run.get("style") == "ink"), None)
+        if self.ink is not None:
+            self.ink.load(self.ink_run, body)
 
     def link_tag(self, href: str) -> Gtk.TextTag:
         tag = self.buffer.create_tag(None, underline=Pango.Underline.SINGLE)
@@ -1594,8 +1603,8 @@ class RichTextPage:
         self.link_tags.append(tag)
         return tag
 
-    def serialize(self) -> tuple[str, tuple[dict[str, object], ...]]:
-        """The note as saved: text without carriers, and its formatting runs."""
+    def serialize(self, with_ink: bool = True) -> tuple[str, tuple[dict[str, object], ...]]:
+        """The note as saved: text without carriers, and its formatting runs (and its ink layer's run)."""
         start, end = self.buffer.get_bounds()
         raw = self.buffer.get_slice(start, end, True)
         placed = {found.get_offset() for picture in self.pictures
@@ -1639,6 +1648,10 @@ class RichTextPage:
             if found is not None:
                 at = plain(found.get_offset())
                 runs.append(dict(metadata, start=at, end=at + 1, style='file'))
+        if with_ink:
+            ink = self.ink.run(body) if self.ink is not None else self.ink_run
+            if ink is not None:
+                runs.append(dict(ink))
         return body, tuple(sorted(runs, key=lambda run: (int(run["start"]), int(run["end"]), str(run["style"]))))
 
 

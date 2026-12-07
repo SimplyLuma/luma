@@ -1,0 +1,169 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Notes handwriting, without a display: the page format, anchors found again after edits elsewhere, the
+layer blob beside the pictures, merging two saves of one page, and what older formats and sync accept."""
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from luma_appkit.ink import InkLayer, Stroke
+
+from prairie_apps import notes_crdt
+from prairie_apps.notes_backend import NotesStore, _validate_runs
+from prairie_apps.notes_ink import (
+    find_offset, ink_run, make_ctx, merge_ink_runs, read_layer, repair_anchors, valid_ink_run, without_ink,
+    write_run,
+)
+
+
+def stroke(x=0.0, y=0.0, anchor=None):
+    return Stroke('pen', 'ink', 3.0, ((x, y, 0.7, 0, 0), (x + 30, y + 4, 0.8, 0, 8)), anchor=anchor)
+
+
+class AnchorTest(unittest.TestCase):
+    TEXT = 'Two mics across a small table. I sit facing the window.'
+
+    def test_context_finds_the_word_after_edits_elsewhere(self):
+        at = self.TEXT.index('table')
+        ctx = make_ctx(self.TEXT, at)
+        self.assertEqual(find_offset(self.TEXT, at, ctx), at)
+        edited = 'Podcast. ' + self.TEXT.replace('small', 'tiny')
+        self.assertEqual(find_offset(edited, at, make_ctx(self.TEXT, at)), edited.index('table'))
+
+    def test_nearest_match_wins_and_lost_context_keeps_place(self):
+        text = 'aaaa window bbbb ' * 3
+        second = text.index('window', 10)
+        ctx = make_ctx(text, second)
+        self.assertEqual(find_offset('zz' + text, second, ctx), second + 2)
+        self.assertEqual(find_offset('completely different', 5, ctx), 5)
+        self.assertEqual(find_offset('short', 400, ctx), len('short'))
+        self.assertEqual(find_offset('anything', -1, ''), -1)
+
+    def test_repair_moves_only_what_moved(self):
+        layer = InkLayer()
+        at = self.TEXT.index('window')
+        layer.add(stroke(anchor={'on': [at, make_ctx(self.TEXT, at)], 'd': [0, 0]}))
+        layer.add(stroke(anchor={'after': [-1, ''], 'd': [4, 4]}))
+        self.assertEqual(repair_anchors(layer, self.TEXT), 0)
+        self.assertEqual(repair_anchors(layer, 'Note.\n' + self.TEXT), 1)
+        moved = [s.anchor for s in layer.strokes() if 'on' in s.anchor][0]
+        self.assertEqual(moved['on'][0], at + 6)
+
+
+class FormatTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix='notes-ink-'))
+
+    def test_layer_blob_round_trip_beside_pictures(self):
+        layer = InkLayer()
+        layer.add(stroke(anchor={'after': [-1, ''], 'd': [0, 0]}))
+        run = write_run(layer, self.dir)
+        self.assertTrue(valid_ink_run(run))
+        self.assertEqual(run['start'], 0)
+        self.assertEqual(run['end'], 0)
+        self.assertTrue((self.dir / run['src']).exists())
+        again = read_layer(run, self.dir)
+        self.assertEqual(again.items, layer.items)
+        self.assertEqual(write_run(again, self.dir)['src'], run['src'])  # the same ink, the same blob
+
+    def test_missing_or_damaged_blob_reads_as_none(self):
+        layer = InkLayer()
+        layer.add(stroke())
+        run = write_run(layer, self.dir)
+        (self.dir / run['src']).write_bytes(b'not ink')
+        self.assertIsNone(read_layer(run, self.dir))
+        self.assertIsNone(read_layer(dict(run, src='0' * 64 + '.ink'), self.dir))
+        self.assertIsNone(read_layer(None, self.dir))
+
+    def test_page_row_accepts_one_ink_run_only(self):
+        layer = InkLayer()
+        layer.add(stroke())
+        run = write_run(layer, self.dir)
+        _validate_runs('Hello', (run, {'start': 0, 'end': 5, 'style': 'bold'}))
+        for bad in (dict(run, start=1, end=1), dict(run, src='x.png'), dict(run, id=''), dict(run, end=2)):
+            with self.assertRaises(ValueError):
+                _validate_runs('Hello', (bad,))
+        with self.assertRaises(ValueError):
+            _validate_runs('Hello', (run, dict(run)))
+
+    def test_store_keeps_ink_and_backs_up_once(self):
+        store = NotesStore(self.dir / 'notes.sqlite3')
+        layer = InkLayer()
+        layer.add(stroke())
+        run = write_run(layer, self.dir)
+        note = store.create_note(title='Ink', body='Typed text stays', runs=(run,))
+        self.assertEqual(ink_run(store.get_note(note.id).runs), run)
+        self.assertEqual(len(list(self.dir.glob('notes.sqlite3.before-ink-*'))), 1)
+        store.update_note(note.id, title='Ink', body='Typed text stays', runs=(run,))
+        self.assertEqual(len(list(self.dir.glob('notes.sqlite3.before-ink-*'))), 1)
+        self.assertEqual(without_ink(store.get_note(note.id).runs), ())
+
+    def test_sync_details_keep_ink_for_new_devices(self):
+        from prairie_apps.notes_sync_metadata import validate
+        layer = InkLayer()
+        layer.add(stroke())
+        run = write_run(layer, self.dir)
+        meta = {'version': 1, 'runs': [run], 'mark': None, 'order': 0, 'parent': None}
+        self.assertEqual(validate('Text', meta)['runs'][0]['src'], run['src'])
+
+
+class MergeTest(unittest.TestCase):
+    """Two saves of one page each with new strokes: the page keeps both, never a second copy."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix='notes-ink-merge-'))
+        base = InkLayer(device='a')
+        base.add(stroke(0, 0))
+        self.base = base
+
+    def fork(self, device, x):
+        layer = InkLayer.from_json(json.loads(json.dumps(self.base.to_json())), device)
+        layer.add(stroke(x, 50))
+        return layer
+
+    def test_union_of_both_devices(self):
+        a, b = self.fork('a', 10), self.fork('b', 90)
+        b.erase([next(iter(self.base.items))])
+        mine = (write_run(a, self.dir), {'start': 0, 'end': 3, 'style': 'bold'})
+        theirs = (write_run(b, self.dir),)
+        merged = merge_ink_runs(mine, theirs, self.dir)
+        self.assertEqual(merged[1], mine[1])
+        layer = read_layer(ink_run(merged), self.dir)
+        self.assertEqual(set(layer.items), set(a.items) | set(b.items))
+        self.assertEqual(len(layer.strokes()), 2)  # the erased first stroke stays erased
+        self.assertEqual(ink_run(merged)['id'], self.base.id)
+        # Merging again changes nothing.
+        self.assertEqual(merge_ink_runs(merged, theirs, self.dir), merged)
+
+    def test_ink_arrives_on_a_page_without_any(self):
+        theirs = (write_run(self.base, self.dir),)
+        self.assertEqual(ink_run(merge_ink_runs(({'start': 0, 'end': 1, 'style': 'bold'},), theirs, self.dir)),
+                         theirs[0])
+
+    def test_a_layer_not_here_never_replaces_one_that_is(self):
+        mine = (write_run(self.fork('a', 10), self.dir),)
+        absent = ({'start': 0, 'end': 0, 'style': 'ink', 'src': 'f' * 64 + '.ink', 'id': self.base.id},)
+        self.assertEqual(merge_ink_runs(mine, absent, self.dir), mine)
+        self.assertEqual(merge_ink_runs(absent, mine, self.dir), mine)
+
+
+@unittest.skipUnless(notes_crdt.available(), 'pycrdt is not installed')
+class LiveDocumentTest(unittest.TestCase):
+    def test_ink_run_survives_the_live_document(self):
+        run = {'start': 0, 'end': 0, 'style': 'ink', 'src': 'a' * 64 + '.ink', 'id': 'layer'}
+        doc = notes_crdt.PageDoc.genesis('n1', 'T', 'Hello', (run,))
+        self.assertIn(run, doc.materialize()[2])
+        newer = dict(run, src='b' * 64 + '.ink')
+        self.assertTrue(doc.set_content('T', 'Hello there', (newer,)))
+        self.assertIn(newer, doc.materialize()[2])
+        self.assertNotIn(run, doc.materialize()[2])
+        self.assertTrue(doc.set_content('T', 'Hello there', ()))
+        self.assertIsNone(notes_backend_ink(doc.materialize()[2]))
+
+
+def notes_backend_ink(runs):
+    return ink_run(runs)
+
+
+if __name__ == '__main__':
+    unittest.main()

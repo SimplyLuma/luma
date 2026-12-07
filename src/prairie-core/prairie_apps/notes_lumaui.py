@@ -511,7 +511,8 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             if isinstance(button, Gtk.Button) and button.get_tooltip_text() in ('Bold', 'Italic', 'Highlight', 'Link'):
                 button.set_name('nt-selection-' + button.get_tooltip_text().lower())
         self.picture_bar = None
-        self.canvas.append(self.editor)
+        self._build_ink()
+        self.canvas.append(self.page.ink.widget)
         self.kids = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=28)
         self.kids.set_name("nt-kids")
         self.canvas.append(self.kids)
@@ -531,9 +532,70 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.format_toolbar.set_name("nt-bar")
         self.format_buttons = {}
         self.save_status = _SaveStatusBridge(self)
+        self.markup = self._build_markup_tools().attach(self.document_host)
         self._show_tools()
         GLib.idle_add(self._sync_editor_tag_colors)
         return self.document_host
+
+    # ── handwriting (notes_ink) ──
+    INK_TOOLS = (('pen', 'pen-tool', 'Pen'), ('pencil', 'pencil', 'Pencil'),
+                 ('highlighter', 'highlighter', 'Highlighter'), ('eraser', 'eraser', 'Eraser'))
+    INK_BLACK = '#111111'  # the "Ink" swatch: black on light paper, white on dark
+
+    def _ink_directory(self):
+        from pathlib import Path
+        if self.fixture:
+            return Path(os.environ.get('LUMA_NOTES_INK_DIR') or Path(GLib.get_user_cache_dir()) / 'luma-notes-fixture-ink')
+        from .notes_attachments import attachments_directory
+        return attachments_directory()
+
+    def _build_ink(self):
+        from .notes_ink import NoteInk
+        self.page.ink = NoteInk(self.page, self._ink_directory, on_tools=self._ink_tools_shown,
+                                on_changed=self._content_changed)
+        style = Adw.StyleManager.get_default()
+        style.connect('notify::dark', lambda manager, _p: self.page.ink.set_dark(manager.get_dark()))
+        self.page.ink.set_dark(style.get_dark())
+        self.page.ink.set_style(ink='ink', width=3)
+
+    def _build_markup_tools(self):
+        from luma_appkit import MarkupTools, MARKUP_INKS
+        from luma_appkit.context import AppContext
+        inks = ((self.INK_BLACK, 'Ink'),) + tuple(ink for ink in MARKUP_INKS if ink[1] != 'Black')
+        tools = MarkupTools(self.INK_TOOLS, context=AppContext.from_environment(), inks=inks, ink=self.INK_BLACK,
+                            widths=((2, 'Thin'), (3, 'Medium'), (6, 'Thick')), width=3,
+                            on_tool=self._ink_tool, on_ink=self._ink_colour,
+                            on_width=lambda width: self.page.ink.set_style(width=width))
+        tools.set_name('nt-ink-tools')
+        tools.set_tool('pen')
+        tools.set_shown(False)
+        return tools
+
+    def _ink_tool(self, key):
+        self.markup.set_tool(key)
+        self.page.ink.set_tool(key)
+
+    def _ink_colour(self, colour):
+        self.page.ink.set_style(ink='ink' if colour == self.INK_BLACK else colour)
+
+    def _ink_tools_shown(self, shown):
+        self.markup.set_shown(shown and self.current is not None)
+        self._render_tools()
+
+    def _toggle_draw(self):
+        if self.current is None or not self.editor.get_editable():
+            return
+        self.page.ink.set_drawing(not self.page.ink.drawing)
+
+    def _ink_undo(self, redo=False):
+        (self.page.ink.redo if redo else self.page.ink.undo)()
+
+    def _draw_items(self, insert):
+        ink = self.page.ink
+        return [BarAction('pen-line', tooltip='Draw', active=ink.drawing, on_activate=self._toggle_draw),
+                BarAction('undo', tooltip='Undo', on_activate=self._ink_undo),
+                BarAction('redo', tooltip='Redo', on_activate=lambda: self._ink_undo(True)),
+                insert]
 
     def _slash_key(self, _controller, keyval, _code, state):
         if keyval != Gdk.KEY_slash or state & (Gdk.ModifierType.CONTROL_MASK |
@@ -627,13 +689,27 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                                    ("bulleted", "list", "Bulleted list"),
                                    ("numbered", "list-ordered", "Numbered list")):
             items.append(BarAction(icon, tooltip=label, on_activate=lambda s=style: self._tool(s)))
-        items.extend([SEPARATOR, BarAction("plus", tooltip="Insert", on_activate=self._insert_menu)])
+        self.insert_item = BarAction("plus", tooltip="Insert", on_activate=self._insert_menu)
+        items.extend([SEPARATOR, BarAction("pen-line", tooltip="Draw", on_activate=self._toggle_draw),
+                      self.insert_item])
         self.tool_items = items
         self._render_tools()
 
     def _render_tools(self):
         if self.current is None or not self.editor.get_editable():
             self.format_toolbar.hide_bar()
+            return
+        ink = getattr(self.page, 'ink', None)
+        if ink is not None and ink.tools_shown():
+            # In draw mode the bar is Draw (on), Undo, Redo, Insert; the tool row floats above it.
+            phone = getattr(self, 'phone', False)
+            insert = (BarAction('image', tooltip='Add a photo', on_activate=self._choose_picture_file) if phone
+                      else self.insert_item)
+            self.format_toolbar.show_bar(self._draw_items(insert), toolbar=phone)
+            for child in _children(self.format_toolbar.bar_row):
+                item = getattr(child, "bar_item", None)
+                if item:
+                    child.set_name("nt-tool-" + (item.tooltip or item.label).lower().replace(" ", "-"))
             return
         if getattr(self, 'phone', False):
             block = self.page.block_of_line(self.page.cursor_line()) if self._document_selection else set()

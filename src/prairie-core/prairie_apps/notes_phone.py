@@ -423,6 +423,7 @@ class NotesPhone:
             BarAction('', 'Aa', tooltip='Formatting', text_glyph=True, panel=self._phone_format_panel, key='format'),
             BarAction('list-checks', tooltip='Checklist', active='checklist' in block,
                       on_activate=lambda: self._tool('checklist')),
+            BarAction('pen-line', tooltip='Draw', on_activate=self._toggle_draw),
             BarAction('image', tooltip='Add a photo', on_activate=self._choose_picture_file),
             RULE,
             BarAction('square-pen', tooltip='New note', primary=True, on_activate=self.create_note),

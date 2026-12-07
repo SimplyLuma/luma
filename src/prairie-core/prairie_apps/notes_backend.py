@@ -154,6 +154,8 @@ class NotesStore:
             self._backup_before_v70_write("files")
         if any(run.get("style") in V70_RUN_STYLES for run in runs):
             self._backup_before_v70_write()
+        if any(run.get('style') == 'ink' for run in runs):
+            self._backup_before_v70_write('ink')
         if folder_id is not None and self.connection.execute(
                 "SELECT 1 FROM folders WHERE id=?", (folder_id,)).fetchone() is None:
             folder_id = None
@@ -186,6 +188,8 @@ class NotesStore:
             self._backup_before_v70_write('files')
         if any(run.get('style') in V70_RUN_STYLES for run in runs):
             self._backup_before_v70_write()
+        if any(run.get('style') == 'ink' for run in runs):
+            self._backup_before_v70_write('ink')
         note_id, now = str(uuid.uuid4()), _now()
         with self.connection:
             order = self._next_order("notes", folder_id=folder_id)
@@ -272,6 +276,8 @@ class NotesStore:
             self._backup_before_v70_write("files")
         if any(run.get("style") in V70_RUN_STYLES for run in runs):
             self._backup_before_v70_write()
+        if any(run.get('style') == 'ink' for run in runs):
+            self._backup_before_v70_write('ink')
         with self.connection:
             if expected is not ...:
                 self.connection.execute('BEGIN IMMEDIATE')
@@ -304,6 +310,8 @@ class NotesStore:
             self._backup_before_v70_write("files")
         if any(run.get("style") in V70_RUN_STYLES for run in runs):
             self._backup_before_v70_write()
+        if any(run.get('style') == 'ink' for run in runs):
+            self._backup_before_v70_write('ink')
         with self.connection:
             if expected is not ...:
                 row = self.connection.execute("SELECT * FROM notes WHERE id=?", (note_id,)).fetchone()
@@ -338,7 +346,7 @@ class NotesStore:
         """Take a consistent SQLite snapshot once, before new format/mark writes."""
         if getattr(self, "fixture", False):
             return
-        if kind not in ("v70", "files"):
+        if kind not in ("v70", "files", "ink"):
             raise ValueError("unknown backup kind")
         key = kind + "-write-backup"
         if self.connection.execute("SELECT 1 FROM metadata WHERE key=?", (key,)).fetchone():
@@ -744,7 +752,9 @@ V70_RUN_STYLES = frozenset({'strike', 'highlight', 'checklist', 'checked', 'divi
 RUN_STYLES = V70_RUN_STYLES | frozenset({
     "bold", "italic", "underline", "heading", "heading-1", "quote", "bulleted", "numbered", "link", "image",
     "indent-1", "indent-2", "indent-3", "indent-4", "align-center", "align-right",
+    "ink",
 })
+INK_NAME = re.compile(r"^[0-9a-f]{64}\.ink$")
 PICTURE_NAME = re.compile(r"^[0-9a-f]{64}\.(png|jpg|gif|webp)$")
 
 
@@ -763,6 +773,12 @@ def _validate_runs(body: str, runs: tuple[dict[str, object], ...]) -> None:
                     or not isinstance(run.get("src"), str) or not PICTURE_NAME.match(run["src"])
                     or not isinstance(width, int) or not 0 <= width <= 20000):
                 raise ValueError("a picture must be one object character naming a stored picture")
+        if style == "ink":
+            # The page's handwriting: one zero-length run naming its layer blob (notes_ink).
+            if (start != 0 or end != 0 or not isinstance(run.get("src"), str) or not INK_NAME.match(run["src"])
+                    or not isinstance(run.get("id"), str) or not 0 < len(run["id"]) <= 64
+                    or sum(1 for other in runs if other.get("style") == "ink") != 1):
+                raise ValueError("handwriting must be one zero-length run naming a stored layer")
         if style == 'file':
             from .notes_files import validate_file
             if end != start + 1 or body[start] != '\ufffc':

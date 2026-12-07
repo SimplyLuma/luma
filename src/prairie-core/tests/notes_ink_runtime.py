@@ -1,0 +1,364 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Notes handwriting in a real Notes window (fixture library, private headless display).
+
+Ink on a word moves with the word when text is typed before it and when the window narrows; ink in open
+space keeps its place below its paragraph and shrinks to fit a narrow column; the page saves one ink run
+and its layer comes back on reload; Draw, the pen and typing switch the tools in and out; undo.
+NOTES_INK_SHOTS=<dir> also writes pictures (desktop, tablet, phone; light and dark).
+"""
+import math
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import gi
+gi.require_version('Gtk', '4.0')
+gi.require_version('Adw', '1')
+gi.require_version('Graphene', '1.0')
+gi.require_version('Gsk', '4.0')
+from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk
+
+ROOT = Path(__file__).resolve().parents[3]
+os.environ.setdefault('LUMA_NOTES_INK_DIR', tempfile.mkdtemp(prefix='notes-ink-blobs-'))
+
+from prairie_apps.notes import NotesApplication  # noqa: E402
+from prairie_apps.notes_lumaui import NotesLumaWindow  # noqa: E402
+from prairie_apps.notes_ink import ink_run, read_layer  # noqa: E402
+
+ROOM = '\nThe room\nTwo mics across a small table. I sit facing the window.\n\n\n\n\n\n\n\n\n'
+
+
+def pump(seconds=.1):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        while GLib.MainContext.default().pending():
+            GLib.MainContext.default().iteration(False)
+        time.sleep(.005)
+
+
+def draw(canvas, points, tool=None):
+    x, y = points[0][:2]
+    canvas.begin(x, y, 0.8, tool=tool, t_ms=0)
+    for i, (x, y) in enumerate(points[1:], 1):
+        canvas.extend(x, y, 0.55 + 0.4 * math.sin(i / 7) ** 2, t_ms=i * 4)
+    canvas.end()
+
+
+def line(x0, y0, x1, y1, n=40):
+    return [(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n) for i in range(n + 1)]
+
+
+def ellipse(cx, cy, rx, ry, n=90, start=0.3):
+    return [(cx + rx * math.cos(start + 2.1 * math.pi * i / n), cy + ry * math.sin(start + 2.1 * math.pi * i / n))
+            for i in range(n + 1)]
+
+
+def word(x, y, width, seed=0.0):
+    """A handwritten-looking word: cursive loops moving right, a taller stroke every few letters."""
+    letters = max(2, int(width / 9))
+    n = letters * 14
+    out = []
+    for i in range(n + 1):
+        t = i / n
+        phase = t * letters * 2 * math.pi + seed
+        tall = 1.0 + 0.9 * (int(t * letters + seed) % 3 == 1)
+        out.append((x + t * width + 3.5 * math.cos(phase), y - 6 * tall - 6 * tall * math.sin(phase)))
+    return out
+
+
+class InkWindow(unittest.TestCase):
+    size = (1180, 740)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.env = mock.patch.dict(os.environ, {
+            'LUMA_NOTES_FIXTURE': str(ROOT / 'tests/fixtures/notes-v70.json'),
+            'LUMA_NOTES_STYLE_PATH': str(ROOT / 'src/prairie-core/style/notes.css'),
+        })
+        cls.env.start()
+        cls.app = NotesApplication()
+        cls.app.set_application_id('org.projectluma.Notes.Ink.' + cls.__name__)
+        cls.app.set_flags(Gio.ApplicationFlags.NON_UNIQUE)
+        cls.app.register(None)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.app.run_dispose()
+        cls.env.stop()
+
+    def setUp(self):
+        with mock.patch.object(NotesLumaWindow, '_watch_store', side_effect=AssertionError('real store watcher')):
+            self.w = NotesLumaWindow(self.app)
+        self.w.set_default_size(*self.size)
+        self.w.present()
+        pump(.3)
+        self.w._open_note(self.w.store.get_note('3'))
+        pump(.2)
+        self.page, self.ink = self.w.page, self.w.page.ink
+        buffer = self.page.buffer
+        first = buffer.get_line_count()
+        buffer.insert(buffer.get_end_iter(), ROOM)
+        for line_no in range(first, buffer.get_line_count()):
+            self.page.set_line_block(line_no, frozenset({'heading'}) if line_no == first else frozenset())
+        pump(.3)
+
+    def tearDown(self):
+        self.w._flush_save()
+        self.w.destroy()
+        pump()
+
+    def resize(self, width, height):
+        self.w.set_default_size(width, height)
+        pump(.6)
+        self.ink.relayout()
+        pump(.1)
+
+    def word_box(self, text, nth=0):
+        """(x, y, width, height) of `text` in the ink canvas's coordinates, and its first character's offset."""
+        body = self.page.buffer.get_text(*self.page.buffer.get_bounds(), True)
+        at = -1
+        for _ in range(nth + 1):
+            at = body.index(text, at + 1)
+        view = self.page.view
+        a = view.get_iter_location(self.page.buffer.get_iter_at_offset(at))
+        b = view.get_iter_location(self.page.buffer.get_iter_at_offset(at + len(text)))
+        x, y = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, a.x, a.y)
+        x1, _ = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, b.x, b.y)
+        return (x, y, x1 - x, a.height), at
+
+    def shown_at(self, stroke):
+        """Where a stored stroke's first point is drawn now."""
+        x, y, s = self.ink._place(stroke)
+        return x + stroke.points[0][0] * s, y + stroke.points[0][1] * s
+
+    def underline(self, text, nth=0):
+        (x, y, w, h), at = self.word_box(text, nth)
+        draw(self.ink.over, line(x, y + h + 1, x + w, y + h + 2))
+        self.ink._last_stroke = None
+        return self.ink.layer.strokes()[-1], at
+
+
+class InkTest(InkWindow):
+    def test_ink_on_a_word_moves_with_it(self):
+        stroke, at = self.underline('table')
+        self.assertIn('on', stroke.anchor)
+        self.assertTrue(at <= stroke.anchor['on'][0] <= at + len('table'))
+        (x, y, w, h), _ = self.word_box('table')
+        before = self.shown_at(stroke)
+        self.assertAlmostEqual(before[0], x, delta=3)
+        # Typing before the word on its line moves the word and its ink.
+        it = self.page.buffer.get_iter_at_offset(at)
+        it.set_line_offset(0)
+        self.page.buffer.insert(it, 'Still: ')
+        pump(.2)
+        (x2, y2, _w, _h), _ = self.word_box('table')
+        after = self.shown_at(stroke)
+        self.assertGreater(after[0], before[0] + 20)
+        self.assertAlmostEqual(after[0], x2, delta=3)
+        self.assertAlmostEqual(after[1] - y2, before[1] - y, delta=2)
+
+    def test_narrow_window_reflows_ink_with_words(self):
+        stroke, _ = self.underline('window', nth=0)
+        self.resize(390, 820)
+        (x, y, w, h), _ = self.word_box('window', nth=0)
+        sx, sy = self.shown_at(stroke)
+        self.assertAlmostEqual(sx, x, delta=3)
+        self.assertAlmostEqual(sy, y + h + 1, delta=4)
+
+    def test_open_space_drawing_keeps_its_paragraph_and_shrinks_to_fit(self):
+        (x, y, w, h), _ = self.word_box('Two mics')
+        top = y + h + 24
+        width = self.page.column_width() - 4
+        draw(self.ink.over, line(x, top, x + width, top + 30))
+        stroke = self.ink.layer.strokes()[-1]
+        self.assertIn('after', stroke.anchor)
+        self.resize(390, 820)
+        sx, sy, scale = self.ink._place(stroke)
+        self.assertLess(scale, 1.0)
+        x0, _y0, x1, _y1 = stroke.bounds()
+        self.assertLessEqual(sx + x1 * scale, self.page.view.get_width() + 1)
+        (_x, y2, _w, h2), _ = self.word_box('Two mics')
+        self.assertGreater(sy, y2)  # still below its paragraph
+
+    def test_saved_once_and_back_on_reload(self):
+        stroke, _ = self.underline('table')
+        where = self.shown_at(stroke)
+        self.w._flush_save()
+        self.w._save()
+        note = self.w.store.get_note('3')
+        run = ink_run(note.runs)
+        self.assertIsNotNone(run)
+        self.assertEqual(sum(1 for r in note.runs if r['style'] == 'ink'), 1)
+        layer = read_layer(run, self.ink.directory)
+        self.assertEqual(len(layer.strokes()), 1)
+        self.assertNotIn('￼', note.body[-10:])  # no object character for ink
+        self.page.load(note.body, note.runs)
+        pump(.2)
+        again = self.ink.layer.strokes()
+        self.assertEqual(len(again), 1)
+        sx, sy = self.shown_at(again[0])
+        self.assertAlmostEqual(sx, where[0], delta=2)
+        self.assertAlmostEqual(sy, where[1], delta=2)
+
+    def test_note_without_ink_saves_no_ink_run(self):
+        self.w._flush_save()
+        self.w._save()
+        self.assertIsNone(ink_run(self.w.store.get_note('3').runs))
+
+    def names(self):
+        from prairie_apps.notes_lumaui import _children
+        return [c.get_name() for c in _children(self.w.format_toolbar.bar_row)]
+
+    def test_draw_key_and_draw_mode_bar(self):
+        self.assertIn('nt-tool-draw', self.names())
+        self.assertFalse(self.w.markup.get_visible())
+        self.w._toggle_draw()
+        pump()
+        self.assertTrue(self.ink.drawing)
+        self.assertTrue(self.ink.over.get_can_target())
+        self.assertTrue(self.w.markup.get_visible())
+        self.assertEqual(self.names(), ['nt-tool-draw', 'nt-tool-undo', 'nt-tool-redo', 'nt-tool-insert'])
+        self.w._toggle_draw()
+        pump()
+        self.assertFalse(self.w.markup.get_visible())
+        self.assertFalse(self.ink.over.get_can_target())
+
+    def test_pen_shows_tools_and_typing_steps_them_back(self):
+        self.ink.over.emit('pen-near', True)
+        pump()
+        self.assertTrue(self.w.markup.get_visible())
+        self.assertEqual(self.w.markup.tool, 'pen')
+        self.ink._key(None, Gdk.KEY_a, 0, 0)  # the pen was just here: tools stay
+        self.assertTrue(self.w.markup.get_visible())
+        self.ink._last_pen -= 10
+        self.ink._key(None, Gdk.KEY_a, 0, 0)
+        pump()
+        self.assertFalse(self.w.markup.get_visible())
+
+    def test_tools_and_undo(self):
+        self.w._toggle_draw()
+        self.w._ink_tool('highlighter')
+        self.assertEqual(self.ink.over.tool, 'highlighter')
+        self.w._ink_colour('#3ccf7c')
+        self.assertEqual(self.ink.over.ink, '#3ccf7c')
+        self.w._ink_colour(self.w.INK_BLACK)
+        self.assertEqual(self.ink.over.ink, 'ink')
+        self.underline('table')
+        self.underline('window')
+        self.assertEqual(len(self.ink.layer.strokes()), 2)
+        self.w._ink_undo()
+        self.assertEqual(len(self.ink.layer.strokes()), 1)
+        self.assertTrue(self.ink._key(None, Gdk.KEY_z, 0, Gdk.ModifierType.CONTROL_MASK
+                                      | Gdk.ModifierType.SHIFT_MASK))  # redo
+        self.assertEqual(len(self.ink.layer.strokes()), 2)
+        self.w._ink_tool('eraser')
+        (x, y, w, h), _ = self.word_box('table')
+        draw(self.ink.over, line(x + w / 2, y, x + w / 2, y + h + 8), tool='eraser')
+        self.assertEqual(len(self.ink.layer.strokes()), 1)
+
+    def test_words_written_together_share_one_anchor(self):
+        (x, y, w, h), _ = self.word_box('table')
+        draw(self.ink.over, word(x + w + 40, y + h - 2, 50))
+        draw(self.ink.over, word(x + w + 95, y + h - 2, 30, seed=1))
+        a, b = self.ink.layer.strokes()[-2:]
+        self.assertEqual(a.anchor, b.anchor)
+
+
+def render_window(window, path):
+    paintable = Gtk.WidgetPaintable.new(window)
+    width, height = window.get_width(), window.get_height()
+    snapshot = Gtk.Snapshot()
+    paintable.snapshot(snapshot, width, height)
+    node = snapshot.to_node()
+    renderer = window.get_renderer() or Gsk.CairoRenderer.new()
+    texture = renderer.render_texture(node, Graphene.Rect().init(0, 0, width, height))
+    texture.save_to_png(str(path))
+
+
+@unittest.skipUnless(os.environ.get('NOTES_INK_SHOTS'), 'NOTES_INK_SHOTS not set')
+class Pictures(InkWindow):
+    def scene(self):
+        ink = self.ink
+        over = ink.over
+        (x, y, w, h), _ = self.word_box('isn’t a catch')
+        over.set_style(ink='#3ccf7c', width=2.4)
+        ax = x + w + 18
+        draw(over, line(ax + 44, y + h / 2, ax, y + h / 2 + 1, 20))
+        draw(over, line(ax + 10, y + h / 2 - 6, ax, y + h / 2 + 1, 6))
+        draw(over, word(ax + 58, y + h - 3, 80))
+        ink._last_stroke = None
+        (x, y, w, h), _ = self.word_box('Two mics')
+        cx = x + 250
+        top = y + h + 30
+        over.set_style(ink='ink', width=2.4)
+        draw(over, line(cx - 170, top + 22, cx + 170, top + 22))
+        draw(over, line(cx - 170, top + 30, cx + 170, top + 31))
+        draw(over, word(cx - 30, top + 12, 60, seed=2))
+        draw(over, ellipse(cx, top + 66, 32, 17))
+        draw(over, ellipse(cx, top + 150, 150, 55))
+        draw(over, ellipse(cx, top + 240, 32, 17))
+        draw(over, line(cx + 210, top + 230, cx + 165, top + 175))
+        draw(over, line(cx + 165, top + 175, cx + 168, top + 190, 5))
+        draw(over, word(cx + 200, top + 262, 46, seed=3))
+        over.set_style(ink='#3d8bff', width=2.4)
+        draw(over, word(cx + 50, top + 72, 46, seed=4))
+        draw(over, word(cx + 50, top + 252, 30, seed=5))
+        over.set_style(ink='#ff5a4f', width=2.4)
+        draw(over, ellipse(cx - 55, top + 130, 10, 10))
+        draw(over, line(cx - 55, top + 140, cx - 55, top + 162, 8))
+        draw(over, line(cx + 55, top + 122, cx + 55, top + 146, 8))
+        draw(over, ellipse(cx + 55, top + 156, 10, 10))
+        over.set_style(ink='ink', width=3)
+        self.ink._last_stroke = None
+        pump(.2)
+
+    def shoot(self, name, dark, width, height, mode):
+        # Dark pictures run with ADW_DEBUG_COLOR_SCHEME=prefer-dark (the app follows the system).
+        if dark != Adw.StyleManager.get_default().get_dark():
+            self.skipTest('run the dark pictures with ADW_DEBUG_COLOR_SCHEME=prefer-dark')
+        self.scene()
+        if mode == 'draw':
+            self.w._toggle_draw()
+        elif mode == 'pen':
+            self.ink.over.emit('pen-near', True)
+        self.resize(width, height)
+        if width < 560:  # the phone opens on the list: open the page
+            self.w._flush_save()
+            self.w._phone_open(self.w.store.get_note('3'))
+            if mode == 'pen':
+                self.w.page.ink.over.emit('pen-near', True)
+            pump(.6)
+        scroll = self.w.body_scroll.get_vadjustment() if hasattr(self.w.body_scroll, 'get_vadjustment') else None
+        if scroll is not None:
+            scroll.set_value(140 if width > 600 else 260)
+        pump(.6)
+        render_window(self.w, Path(os.environ['NOTES_INK_SHOTS']) / f'notes-ink-app-{name}.png')
+
+    def test_desktop_light_draw(self):
+        self.shoot('desktop-light', False, 1180, 740, 'draw')
+
+    def test_desktop_dark_draw(self):
+        self.shoot('desktop-dark', True, 1180, 740, 'draw')
+
+    def test_desktop_light_scroll(self):
+        self.shoot('desktop-light-reading', False, 1180, 740, None)
+
+    def test_phone_light(self):
+        self.shoot('phone-light', False, 390, 844, None)
+
+    def test_phone_dark_pen(self):
+        self.shoot('phone-dark', True, 390, 844, 'pen')
+
+    # LUMA_DEVICE_CLASS=tablet (set before start): the tablet shape, pen near.
+    def test_tablet_light_pen(self):
+        self.shoot('tablet-light', False, 1280, 800, 'pen')
+
+    def test_tablet_dark_pen(self):
+        self.shoot('tablet-dark', True, 1280, 800, 'pen')
+
+
+if __name__ == '__main__':
+    unittest.main()

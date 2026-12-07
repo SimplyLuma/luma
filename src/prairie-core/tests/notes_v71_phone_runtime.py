@@ -86,7 +86,7 @@ class PhoneTests(unittest.TestCase):
         self.assertFalse(w.meta.get_visible())
         self.assertFalse(w.corner.get_visible())
         self.assertEqual(bar_names(w.format_toolbar),
-                         ['nt-tool-formatting', 'nt-tool-checklist', 'nt-tool-add-a-photo', 'nt-tool-new-note'])
+                         ['nt-tool-formatting', 'nt-tool-checklist', 'nt-tool-draw', 'nt-tool-add-a-photo', 'nt-tool-new-note'])
         self.assertTrue(w.phone_island.grow_into())
         pump()
         w.phone_island.fold()

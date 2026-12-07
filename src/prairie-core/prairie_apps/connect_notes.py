@@ -507,6 +507,10 @@ class NotesDeltaSync:
         favorite = bool(item.get("favorite"))
         details = self._usable_details(item, body, attachments)
         runs = tuple(details["runs"]) if details else self._runs_for(body, attachments, mine)
+        if mine is not None:
+            # Handwriting merges (notes_ink): this device's strokes join the host's, never a second page.
+            from .notes_ink import merge_ink_runs
+            runs = merge_ink_runs(runs, mine.runs, self.attachments)
         if note_etag(title, body, folder, favorite, [picture_digest(run["src"]) for run in runs
                                                       if run.get("style") == "image"]) != etag:
             _log(f"notes: page {note_id} from the host cannot be kept exactly here; left as it is")
