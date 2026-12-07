@@ -428,3 +428,157 @@ def onto_login_password(login_password: str, keyring: Keyring | None = None,
         log.info("the login keyring did not unlock straight away: %s", error)
     return Outcome(True, "Your saved passwords now unlock with your login "
                          "password, and only with it.")
+
+
+def onto_device_key(login_password: str, keyring: Keyring | None = None,
+                    unseal=None, seal=None) -> Outcome:
+    """A password sign-in on an account that signs in automatically.
+
+    The password sign-in's step (autounlock.pam_login, after the password
+    verified against /etc/shadow): the login keyring goes onto a key sealed
+    to this device, and the recovery copy onto this password, so automatic
+    sign-ins open it by themselves and nobody is asked anything.
+
+    * A keyring on the password (made, or re-made, at a password sign-in;
+      automatic sign-in turned on since) is enrolled: a new key, sealed and
+      wrapped, the keyring re-keyed onto it, contents kept.
+    * A keyring on its sealed key keeps it; a seal that no longer opens is
+      made again from the recovery copy, which the password opens.
+    * Either way a recovery copy that is missing or not on this password
+      (changed where the PAM module did not see it) is written again.
+
+    If no key opens the keyring, nothing changes.
+    """
+    keyring = keyring or Keyring()
+    unseal = unseal or autounlock.unseal_key
+    credential, wrap = autounlock.credential_path(), autounlock.wrap_path()
+    try:
+        keyring.change_password(login_password, login_password)
+    except KeyringError:
+        on_password = False
+    else:
+        on_password = True
+    if on_password:
+        # Old slots, if any, held a key this keyring no longer uses.
+        autounlock.discard_pending(credential, wrap)
+        outcome = _enrol(login_password, keyring,
+                         lambda key: keyring.change_password(login_password, key), seal)
+        if outcome.ok:
+            autounlock.previous(wrap).unlink(missing_ok=True)
+        return outcome
+    opened = autounlock.open_with_slots(keyring, unseal, create=False)
+    if opened != autounlock.Result.UNLOCKED:
+        outcome = recover(login_password, keyring, seal=seal, verify=lambda _password: True)
+        if not outcome.ok:
+            return Outcome(False, "The keyring could not be changed: no key opens it.")
+    if not wrap.exists() or autounlock.wrap_is_stale(unseal=unseal) or not _opens(wrap, login_password):
+        outcome = rewrap_current(login_password, unseal=unseal, verify=lambda _password: True)
+        if not outcome.ok:
+            return outcome
+    return Outcome(True, _UNLOCKS_BY_ITSELF)
+
+
+def _opens(path: Path, password: str) -> bool:
+    try:
+        data = autounlock.read_slot(path)
+        if data is None:
+            return False
+        autounlock.unwrap_key(data, password)
+    except (autounlock.WrongPassword, KeyringError):
+        return False
+    return True
+
+
+def hold_on_device_until_sign_in(old_password: str, keyring: Keyring | None = None,
+                                  seal=None) -> str | None:
+    """A keyring on an older password, just opened with it, where nothing else can.
+
+    The account's current password is not in hand here, so the keyring is
+    moved onto a new key sealed to this device, with a recovery copy under
+    the older password: the session start opens it by itself from then on,
+    and the next password sign-in moves it onto that password and removes
+    the slots (onto_login_password), as after automatic sign-in is turned
+    off. Contents are kept. Returns the key the keyring is on now, or None
+    when nothing could be sealed (the keyring stays on the older password).
+    """
+    keyring = keyring or Keyring()
+    key = autounlock.new_key()
+    try:
+        sealed = (seal or autounlock.seal_key)(key)
+    except KeyringError as error:
+        log.warning("nothing can be sealed on this device: %s", error)
+        return None
+    credential, wrap = autounlock.credential_path(), autounlock.wrap_path()
+    # Recorded as an older password (no password_id, no change day), so the
+    # session never takes it for a copy on the current one.
+    autounlock.write_private(autounlock.pending(wrap), autounlock.wrap_key(key, old_password, changed=0))
+    autounlock.write_private(autounlock.pending(credential), sealed)
+    try:
+        keyring.change_password(old_password, key)
+    except KeyringError as error:
+        autounlock.discard_pending(credential, wrap)
+        log.info("the keyring could not be moved: %s", error)
+        return None
+    autounlock.promote(wrap, credential)
+    autounlock.previous(wrap).unlink(missing_ok=True)
+    autounlock.install_recovery_tool()
+    try:
+        keyring.unlock_with(key)
+    except KeyringError as error:
+        log.info("the keyring did not open straight away: %s", error)
+    return key
+
+
+def _key_in_use(password: str, keyring: Keyring, unseal) -> str | None:
+    """Which of the slots' keys the (unlocked) keyring is on; the re-key to itself is the check."""
+    for key in _keys(password, unseal):
+        try:
+            keyring.change_password(key, key)
+        except KeyringError:
+            continue
+        return key
+    return None
+
+
+def unlock_when_used(password: str, keyring: Keyring | None = None, unseal=None,
+                     seal=None, verify=None) -> str | None:
+    """The one question left, asked when something needs a saved password.
+
+    The login keyring is locked and nothing on this device opens it: a seal
+    that no longer opens (new hardware), or a keyring on a password this
+    account no longer signs in with. `password` is whatever the person typed.
+    Returns the secret the keyring opens with now, for the prompts waiting on
+    it, or None when the password opens nothing (nothing changes then).
+
+    * An automatic sign-in: the recovery copy opens the key and the device
+      seals it again, or a keyring on the login password is enrolled
+      (recover); either way the next sign-in opens it by itself.
+    * A keyring on an older password, which this password is: it moves onto
+      a sealed key (hold_on_device_until_sign_in), and the next password
+      sign-in moves it onto the login password, so it is not asked again.
+    * A keyring on the login password itself (a sign-in that typed none,
+      such as a fingerprint) is only unlocked.
+
+    Contents are always kept; nothing is reset or deleted.
+    """
+    keyring = keyring or Keyring()
+    unseal = unseal or autounlock.unseal_key
+    if autounlock.is_autologin() and recover(password, keyring, seal=seal, verify=verify).ok:
+        return _key_in_use(password, keyring, unseal) or password
+    for key in _keys(password, unseal):
+        try:
+            keyring.unlock_with(key)
+        except KeyringError:
+            continue
+        # Opened from the slots of an account that no longer signs in
+        # automatically: the next password sign-in moves it (onto_login_password).
+        return key
+    try:
+        keyring.unlock_with(password)
+    except KeyringError:
+        return None
+    from .first_unlock import login_password_differs
+
+    if not login_password_differs(password, verify):
+        return password
+    return hold_on_device_until_sign_in(password, keyring, seal) or password

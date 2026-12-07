@@ -22,7 +22,6 @@ python.install_sources(
   'luma_keyring/sheet.py',
   'luma_keyring/sheet_tv.py',
   'luma_keyring/state.py',
-  'luma_keyring/window.py',
   subdir: 'luma_keyring',
 )
 
@@ -55,7 +54,5 @@ install_data('data/systemd/luma-keyring.service', 'data/systemd/luma-keyring-aut
              'data/systemd/luma-keyring-verify.socket', 'data/systemd/luma-keyring-verify@.service',
              install_dir: prefix / 'lib' / 'systemd' / 'user')
 install_data('data/applications/org.projectluma.Keyring.desktop', install_dir: datadir / 'applications')
-install_data('data/glib-2.0/org.projectluma.keyring.gschema.xml',
-             install_dir: datadir / 'glib-2.0' / 'schemas')
 # Checking a person's own login password needs a stack of its own.
 install_data('data/pam/luma-keyring', install_dir: sysconfdir / 'pam.d')

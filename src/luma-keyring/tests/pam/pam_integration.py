@@ -58,6 +58,8 @@ class PamTests(unittest.TestCase):
             raise unittest.SkipTest("needs root on a disposable system")
         cls.work = Path(tempfile.mkdtemp(prefix="luma-kt-"))
         os.chmod(cls.work, 0o755)
+        cls.gdm_conf = cls.work / "custom.conf"
+        cls.gdm_conf.write_text("")
         cls.module = BUILD / "pam_luma_keyring.so"
         cls.driver = BUILD / "chauthtok"
         # The real helper, with the source tree on its path and the recovery
@@ -100,9 +102,10 @@ class PamTests(unittest.TestCase):
             # pam_unix sets PAM_AUTHTOK from the prompt whether or not it is
             # right, and is optional here, so the module's own check is tested.
             "luma-kt-session": ("auth optional pam_unix.so\nauth required pam_permit.so\n"
-                                f"-auth optional {cls.module} debug\n"
+                                f"-auth optional {cls.module} autologin_config={cls.gdm_conf} debug\n"
                                 "session required pam_permit.so\n"
-                                f"-session optional {cls.module} helper={cls.stub} debug\n"),
+                                f"-session optional {cls.module} helper={cls.stub} "
+                                f"autologin_config={cls.gdm_conf} debug\n"),
         }
         for name, text in stacks.items():
             (PAM_D / name).write_text("#%PAM-1.0\n" + text)
@@ -350,6 +353,25 @@ class PamTests(unittest.TestCase):
         try:
             self.assertIsNone(self.sign_in(NEWER))
         finally:
+            shutil.move(aside, credential)
+
+    def test_9e_an_automatic_sign_in_without_slots_runs_the_helper(self):
+        """Automatic sign-in turned on, never sealed: the next password sign-in seals it."""
+        credential = self.state / "login.cred"
+        aside = self.work / "login.cred.aside"
+        shutil.move(credential, aside)
+        try:
+            for enable, user, runs in (("True", USER, True), ("false", USER, False),
+                                       ("True", "someone-else", False)):
+                self.gdm_conf.write_text(f"[daemon]\nAutomaticLoginEnable = {enable}\n"
+                                         f"AutomaticLogin={user}\n\n[security]\n")
+                seen = self.sign_in(NEWER)
+                self.assertEqual(seen is not None, runs, (enable, user))
+                if seen is not None:
+                    self.assertEqual(seen["argv"], ["--pam-login"])
+            self.assertIsNone(self.sign_in(OLD))  # still only the account's own password
+        finally:
+            self.gdm_conf.write_text("")
             shutil.move(aside, credential)
 
     def test_9d_the_real_helper_without_a_session_bus_changes_nothing(self):

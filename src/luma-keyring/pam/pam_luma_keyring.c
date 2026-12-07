@@ -25,18 +25,21 @@
  *     -session optional pam_luma_keyring.so
  *
  * placed in gdm-password after pam_gnome_keyring's lines. A password
- * sign-in on an account that still has a sealed keyring key (one that used
- * to sign in automatically) moves the login keyring onto that password, as
- * pam_gnome_keyring keeps the two in step, with `luma-keyring --pam-login`;
- * the key's slots are then removed. libpam clears PAM_AUTHTOK when
+ * sign-in hands the password to `luma-keyring --pam-login`, which keeps the
+ * login keyring in step with how the account signs in, as pam_gnome_keyring
+ * keeps it in step with the password: on an account that still has a sealed
+ * keyring key but no longer signs in automatically, the keyring moves onto
+ * the password and the key's slots are removed; on an account that signs in
+ * automatically (gdm's custom.conf), the keyring goes onto a sealed key and
+ * its recovery copy onto this password. libpam clears PAM_AUTHTOK when
  * pam_authenticate returns, so the auth line keeps a copy for the session
- * line, as pam_gnome_keyring does: only for accounts with slots, only once
- * it verified, in PAM's own data, wiped when the session line has used it
- * or the handle ends. The same rules hold: no conversation, the password
- * must verify against /etc/shadow (through unix_chkpwd, as pam_unix does,
- * where SELinux keeps gdm-session-worker from reading the file), nothing
- * runs for accounts without slots, and the result is always PAM_IGNORE, so
- * it can never fail a sign-in or delay it past its bound.
+ * line, as pam_gnome_keyring does: only for those accounts, only once it
+ * verified, in PAM's own data, wiped when the session line has used it or
+ * the handle ends. The same rules hold: no conversation, the password must
+ * verify against /etc/shadow (through unix_chkpwd, as pam_unix does, where
+ * SELinux keeps gdm-session-worker from reading the file), nothing runs for
+ * other accounts, and the result is always PAM_IGNORE, so it can never fail
+ * a sign-in or delay it past its bound.
  */
 
 #define _GNU_SOURCE
@@ -50,6 +53,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -72,24 +76,32 @@
 #define BUFFER_SIZE 16384
 #define CHKPWD_TIMEOUT_MS 5000
 
+#ifndef GDM_CONFIG
+#define GDM_CONFIG "/etc/gdm/custom.conf"
+#endif
+
 #ifndef UNIX_CHKPWD
 #define UNIX_CHKPWD "/usr/sbin/unix_chkpwd"
 #endif
 
 struct options {
 	const char *helper;
+	const char *autologin_config;
 	bool debug;
 };
 
 static void parse_options(pam_handle_t *pamh, int argc, const char **argv, struct options *options)
 {
 	options->helper = LUMA_KEYRING_HELPER;
+	options->autologin_config = GDM_CONFIG;
 	options->debug = false;
 	for (int i = 0; i < argc; i++) {
 		if (strcmp(argv[i], "debug") == 0)
 			options->debug = true;
 		else if (strncmp(argv[i], "helper=", 7) == 0 && argv[i][7] == '/')
 			options->helper = argv[i] + 7;
+		else if (strncmp(argv[i], "autologin_config=", 17) == 0 && argv[i][17] == '/')
+			options->autologin_config = argv[i] + 17;
 		else
 			pam_syslog(pamh, LOG_ERR, "unknown option: %s", argv[i]);
 	}
@@ -111,6 +123,58 @@ static bool has_slots(const struct passwd *account)
 			return true;
 	}
 	return false;
+}
+
+static bool config_true(const char *value)
+{
+	return strcasecmp(value, "true") == 0 || strcmp(value, "1") == 0 || strcasecmp(value, "yes") == 0;
+}
+
+static char *trimmed(char *text)
+{
+	char *end;
+
+	while (*text == ' ' || *text == '\t')
+		text++;
+	end = text + strlen(text);
+	while (end > text && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\n' || end[-1] == '\r'))
+		*--end = '\0';
+	return text;
+}
+
+/* Whether gdm signs USER in without a password: [daemon] AutomaticLogin or
+ * TimedLogin, enabled, in gdm's custom.conf (autounlock.autologin_users). */
+static bool signs_in_automatically(const struct options *options, const char *user)
+{
+	char line[1024], automatic[256] = "", timed[256] = "";
+	bool daemon = false, automatic_on = false, timed_on = false;
+	FILE *file = fopen(options->autologin_config, "re");
+
+	if (file == NULL)
+		return false;
+	while (fgets(line, sizeof(line), file) != NULL) {
+		char *text = trimmed(line), *equals, *key, *value;
+
+		if (text[0] == '[') {
+			daemon = strcmp(text, "[daemon]") == 0;
+			continue;
+		}
+		if (!daemon || text[0] == '#' || text[0] == ';' || (equals = strchr(text, '=')) == NULL)
+			continue;
+		*equals = '\0';
+		key = trimmed(text);
+		value = trimmed(equals + 1);
+		if (strcmp(key, "AutomaticLoginEnable") == 0)
+			automatic_on = config_true(value);
+		else if (strcmp(key, "TimedLoginEnable") == 0)
+			timed_on = config_true(value);
+		else if (strcmp(key, "AutomaticLogin") == 0)
+			snprintf(automatic, sizeof(automatic), "%s", value);
+		else if (strcmp(key, "TimedLogin") == 0)
+			snprintf(timed, sizeof(timed), "%s", value);
+	}
+	fclose(file);
+	return (automatic_on && strcmp(automatic, user) == 0) || (timed_on && strcmp(timed, user) == 0);
 }
 
 /* The account's own hash from /etc/shadow; NULL when it cannot be read. */
@@ -355,12 +419,13 @@ static bool run_helper(pam_handle_t *pamh, const char *user, const char *token,
 	return WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
 
-/* The account named by PAM_USER, with sealed keyring slots, if TOKEN is
- * that account's password now (checked when VERIFY; the session line's copy
- * was checked in the auth phase). False (nothing to do) otherwise. Never
- * starts a conversation. */
+/* The account named by PAM_USER, with sealed keyring slots (or, at a
+ * SIGN_IN, one that signs in automatically), if TOKEN is that account's
+ * password now (checked when VERIFY; the session line's copy was checked in
+ * the auth phase). False (nothing to do) otherwise. Never starts a
+ * conversation. */
 static bool account_and_password(pam_handle_t *pamh, const struct options *options,
-                                 const char *token, bool verify, struct passwd *account,
+                                 const char *token, bool verify, bool sign_in, struct passwd *account,
                                  char *buffer, size_t size, const char **user_out)
 {
 	const void *user = NULL;
@@ -376,7 +441,7 @@ static bool account_and_password(pam_handle_t *pamh, const struct options *optio
 		return false;
 	if (getpwnam_r(user, account, buffer, size, &found) != 0 || found == NULL)
 		return false;
-	if (!has_slots(account))
+	if (!has_slots(account) && !(sign_in && signs_in_automatically(options, user)))
 		return false;
 	if (verify && !password_is_set(pamh, user, token)) {
 		pam_syslog(pamh, LOG_NOTICE, "password of %s does not verify; keyring key left as it is",
@@ -418,7 +483,7 @@ pam_sm_chauthtok(pam_handle_t *pamh, int flags, int argc, const char **argv)
 	if (!(flags & PAM_UPDATE_AUTHTOK))
 		return PAM_IGNORE;
 	token = authtok(pamh);
-	if (!account_and_password(pamh, &options, token, true, &account, buffer, sizeof(buffer), &user))
+	if (!account_and_password(pamh, &options, token, true, false, &account, buffer, sizeof(buffer), &user))
 		return PAM_IGNORE;
 	if (run_helper(pamh, user, token, &options, &REWRAP)) {
 		if (options.debug)
@@ -447,7 +512,7 @@ pam_sm_authenticate(pam_handle_t *pamh, int flags, int argc, const char **argv)
 	(void)flags;
 	parse_options(pamh, argc, argv, &options);
 	token = authtok(pamh);
-	if (!account_and_password(pamh, &options, token, true, &account, buffer, sizeof(buffer), &user))
+	if (!account_and_password(pamh, &options, token, true, true, &account, buffer, sizeof(buffer), &user))
 		return PAM_IGNORE;
 	copy = strdup(token);
 	if (copy == NULL)
@@ -493,7 +558,7 @@ pam_sm_open_session(pam_handle_t *pamh, int flags, int argc, const char **argv)
 	if (pam_get_data(pamh, STASH_NAME, &stashed) != PAM_SUCCESS || stashed == NULL)
 		return PAM_IGNORE;
 	token = stashed;
-	if (!account_and_password(pamh, &options, token, false, &account, buffer, sizeof(buffer),
+	if (!account_and_password(pamh, &options, token, false, true, &account, buffer, sizeof(buffer),
 	                          &user))
 		goto done;
 	/* pam_systemd sets it once the account's user manager (and its bus) is up. */

@@ -115,9 +115,11 @@ Each account is enrolled at a point where its password is already in hand.
   - At the first sign-in, the session's keyring daemon makes the login
     keyring with the key.
   - New installs are never prompted.
-- **Devices set up earlier, or automatic sign-in turned on in Settings.** Luma
-  asks once, in its own sheet, at the start of the session (see "First
-  unlock" below).
+- **Devices set up earlier, or automatic sign-in turned on in Settings.** The
+  next password sign-in enrols the account without asking (see "Password
+  sign-ins" below). An automatic sign-in that comes first, with its keyring
+  still locked, asks once, in Luma's own sheet, at the start of the session
+  (see "First unlock" below).
   - The password is checked with PAM, and the keyring is re-keyed onto a new
     key that is sealed and wrapped. Its contents are kept.
   - The new seal and wrap are written before the keyring is re-keyed, and
@@ -125,6 +127,15 @@ Each account is enrolled at a point where its password is already in hand.
     key nothing holds.
   - Over SSH: `luma-keyring --enable-auto-unlock`, with the password on
     stdin, inside the person's session.
+- **No keyring to protect with the password.** An automatic sign-in with no
+  seal whose login keyring does not exist yet, or is stored readable (an
+  empty password), needs no password to move: `luma-keyring-autologin`
+  makes it, or re-keys it from the empty password, on a new key sealed to
+  the device, at the start of the session. Otherwise the first app to store
+  a secret would have gnome-keyring ask for a new keyring password. There is
+  no recovery copy until the password is typed where Luma sees it: the next
+  password change (pam_luma_keyring.so in passwd writes a wrap for every
+  seal) or password sign-in. If the device cannot seal, nothing changes.
 
 ## First unlock
 
@@ -213,10 +224,36 @@ the wrap's `password_id`:
 - Equal to the previous wrap's: the change did not stick (`/etc` rolled
   back), so the previous wrap is put back.
 - Neither: the password changed outside PAM (AccountsService,
-  `usermod -p`, `chpasswd`); the person is asked for the new password once.
+  `usermod -p`, `chpasswd`). Nothing is asked: the seal keeps opening the
+  keyring, and the next password sign-in (see below) or password change
+  writes the recovery copy again. Only if the seal stops opening before
+  then does the recovery copy's older password matter (see "When only a
+  password opens it").
 
 Without userdbd the change day (AccountsService) is compared instead, and
 only a later day counts. Other writes to `/etc/shadow` never raise a prompt.
+
+## Password sign-ins
+
+A password sign-in keeps the keyring in step with how the account signs
+in, the way `pam_gnome_keyring` keeps it in step with the password.
+Automatic sign-in turned off: the keyring moves onto the password (below).
+Automatic sign-in on (gdm's `custom.conf` names the account; the person
+signed out and back in, or signed in before the next automatic sign-in):
+`repair.onto_device_key` puts it onto a sealed key.
+
+- A keyring on the password (made at a password sign-in, or automatic
+  sign-in turned on since) is enrolled: a new key, sealed and wrapped with
+  this password, the keyring re-keyed onto it, contents kept.
+- A keyring on its sealed key keeps it; a seal that no longer opens is made
+  again from the recovery copy, which this password opens.
+- A recovery copy that is missing or not on this password is written again
+  from the sealed key.
+- If no key opens it, nothing changes.
+
+The PAM lines run for an account with slots, or one that `custom.conf`
+signs in automatically (AutomaticLogin or TimedLogin, enabled); for any
+other account they start nothing.
 
 ## Automatic sign-in turned off
 
@@ -272,6 +309,34 @@ is gone.
 Turning automatic sign-in on again later finds no slots, which is the
 "devices set up earlier" case of enrolment above.
 
+## When only a password opens it
+
+Some keyrings no key on the device opens: the seal stopped opening (new
+board, cleared TPM) and no password sign-in has come since, or the keyring
+is on a password the account no longer uses (changed outside PAM, so
+`pam_gnome_keyring` never re-keyed it). Nothing is said at sign-in. The
+session service becomes the keyring prompter (`org.gnome.keyring.SystemPrompter`,
+as for the first unlock) and waits. When something needs a saved password,
+it asks once, in Luma's sheet: "Unlock your saved passwords", the password
+field, nothing else. `repair.unlock_when_used` then:
+
+- on an automatic sign-in, tries the recovery copies with it and seals the
+  key again, or enrols a keyring that is on that password;
+- on a keyring on an older password, opens it with it and moves it onto a
+  new key sealed to the device, with a recovery copy under that older
+  password (recorded without a `password_id`, so it is never taken for the
+  current one). The next session opens it by itself, and the next password
+  sign-in moves it onto the login password and removes the slots, as when
+  automatic sign-in is turned off;
+- on a keyring on the login password itself (a sign-in that typed none,
+  such as a fingerprint), only unlocks it.
+
+The prompts that were waiting are answered with the key the keyring is on
+now, so the app that asked gets its secret. A wrong password changes
+nothing and stays on the sheet; Cancel dismisses the waiting prompts, and
+the next use asks again. No keyring is ever reset or deleted, and there is
+no notification, window or setting about any of this.
+
 ## Storage hygiene
 
 - The slots live in `~/.local/state/luma-keyring` (0700; the same path for
@@ -302,11 +367,12 @@ Turning automatic sign-in on again later finds no slots, which is the
 
 | Situation | What happens |
 | --- | --- |
-| Seal unusable (new board, cleared TPM, lost host key, Secure Boot change with FDE) or corrupt | Keyring left intact and locked; one notification asks for the password, which unwraps the key; the key is sealed again |
+| Seal unusable (new board, cleared TPM, lost host key, Secure Boot change with FDE) or corrupt | Keyring left intact and locked; the next password sign-in, or the password asked when something needs a saved password, unwraps the key; the key is sealed again |
 | Sealing fails | Nothing changes; the keyring stays on the password; Luma asks again later |
 | Crash during a key change | Some slot on disk always opens the keyring (see crash consistency) |
-| Wrap corrupt or missing | Keyring left intact; the person is told plainly; "Start a new keyring" keeps the old file aside |
-| Password changed | Re-wrapped at the change by pam_luma_keyring.so; the previous wrap is kept until the session confirms it; otherwise the session asks for the new password once |
+| Wrap missing | Written again from the seal at the next password sign-in or change |
+| Wrap corrupt or missing and the seal unusable | Keyring left intact and locked; nothing on the device opens it, and nothing is reset |
+| Password changed | Re-wrapped at the change by pam_luma_keyring.so; the previous wrap is kept until the session confirms it; a change outside PAM is re-wrapped at the next password sign-in, silently |
 | Password change fails | The new password does not verify against /etc/shadow; nothing is written; no extra prompt |
 | Automatic sign-in turned off | The next password sign-in moves the keyring onto the password and removes both slots, silently; until then the seal keeps unlocking it |
 | Wrong password at any prompt | Nothing changes |
