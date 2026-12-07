@@ -1,0 +1,59 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: MPL-2.0
+"""luma-wifi-latency: keep Wi-Fi in low-latency mode while a command runs.
+
+  luma-wifi-latency --who glide --reason "screen sharing" -- COMMAND [ARGS...]
+  luma-wifi-latency --status
+
+Like systemd-inhibit: the hold is taken on org.projectluma.WifiPower1 before
+COMMAND starts and ends when it exits (or when this process dies, since a hold
+lives as long as its holder's bus connection). Services that speak D-Bus call
+Hold(who, reason) themselves and keep the connection open instead.
+"""
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+
+NAME, PATH = "org.projectluma.WifiPower1", "/org/projectluma/WifiPower1"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="luma-wifi-latency")
+    parser.add_argument("--who", default="luma-wifi-latency")
+    parser.add_argument("--reason", default="")
+    parser.add_argument("--status", action="store_true")
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    from gi.repository import Gio, GLib
+    conn = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+
+    def call(method, params, reply):
+        return conn.call_sync(NAME, PATH, NAME, method, params, GLib.VariantType(reply) if reply else None,
+                              Gio.DBusCallFlags.NONE, 5000, None)
+
+    if args.status:
+        state = conn.call_sync(NAME, PATH, "org.freedesktop.DBus.Properties", "Get",
+                               GLib.Variant("(ss)", (NAME, "PowerSave")), GLib.VariantType("(v)"),
+                               Gio.DBusCallFlags.NONE, 5000, None).unpack()[0]
+        for interface, on in sorted(state.items()):
+            print(f"{interface}: power save {'on' if on else 'off'}")
+        for cookie, who, reason in call("ListHolds", None, "(a(uss))").unpack()[0]:
+            print(f"hold {cookie}: {who}: {reason}")
+        return 0
+    command = args.command[1:] if args.command[:1] == ["--"] else args.command
+    if not command:
+        parser.error("a command to run is required (or --status)")
+    (cookie,) = call("Hold", GLib.Variant("(ss)", (args.who, args.reason or " ".join(command))), "(u)").unpack()
+    try:
+        return subprocess.call(command)
+    finally:
+        try:
+            call("Release", GLib.Variant("(u)", (cookie,)), None)
+        except GLib.Error:
+            pass  # the hold ends with this connection anyway
+
+
+if __name__ == "__main__":
+    sys.exit(main())
