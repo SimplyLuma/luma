@@ -183,6 +183,31 @@ class InkTest(InkWindow):
         (_x, y2, _w, h2), _ = self.word_box('Two mics')
         self.assertGreater(sy, y2)  # still below its paragraph
 
+    def test_tapping_a_shrunk_drawing_opens_it_full_size(self):
+        (x, y, w, h), _ = self.word_box('Two mics')
+        top = y + h + 24
+        draw(self.ink.over, line(x, top, x + self.page.column_width() - 4, top + 30))
+        self.assertIsNone(self.ink.shrunk_at(x + 20, top + 2))   # fits: nothing to open
+        self.resize(600, 820)
+        ((x0, y0, x1, y1), ids), = self.ink.shrunk
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        self.assertEqual(self.ink.shrunk_at(cx, cy), ids)
+        self.ink.set_drawing(True)
+        gesture = mock.Mock()
+        self.ink._tap_pressed(gesture, 1, cx, cy)
+        self.assertIsNone(self.ink._tapped)                       # drawing: a tap is ink, not a viewer
+        self.ink.set_drawing(False)
+        with mock.patch.object(self.ink, 'open_full_size') as opened:
+            self.ink._tap_pressed(gesture, 1, cx, cy)
+            self.ink._tap_released(gesture, 1, cx, cy)
+        opened.assert_called_once_with(ids)
+        path = self.ink.open_full_size(ids)
+        texture = Gdk.Texture.new_from_filename(str(path))
+        self.assertGreater(texture.get_width(), 2 * (x1 - x0))     # full size, at 2x
+        from luma_appkit.lightbox import Lightbox
+        pump(.4)
+        self.assertTrue(Lightbox.for_window(self.w).get_visible())
+
     def test_saved_once_and_back_on_reload(self):
         stroke, _ = self.underline('table')
         where = self.shown_at(stroke)
@@ -391,6 +416,14 @@ class Pictures(InkWindow):
                 self.w._toggle_draw()
                 self.w._ink_tool('lasso')
             pump(.6)
+        if mode == 'open':
+            ink = self.w.page.ink
+            ink.relayout()
+            pump(.3)
+            ink.shrunk_at(0, 0)
+            biggest = max(ink.shrunk, key=lambda g: (g[0][2] - g[0][0]) * (g[0][3] - g[0][1]))
+            ink.open_full_size(biggest[1])
+            pump(.8)
         if mode == 'lasso':
             blue = [s.id for s in self.w.page.ink.layer.strokes() if s.ink == '#3d8bff']
             self.w.page.ink.over.select(blue[:1])
@@ -412,6 +445,9 @@ class Pictures(InkWindow):
 
     def test_phone_dark_lasso(self):
         self.shoot('phone-dark-lasso', True, 390, 844, 'lasso')
+
+    def test_phone_light_open_drawing(self):
+        self.shoot('phone-light-drawing-open', False, 390, 844, 'open')
 
     def test_desktop_light_scroll(self):
         self.shoot('desktop-light-reading', False, 1180, 740, None)

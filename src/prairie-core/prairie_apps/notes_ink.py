@@ -208,6 +208,13 @@ class NoteInk:
         watch.connect("motion", self._pen_watch_motion)
         watch.connect("up", self._pen_watch_up)
         self.widget.add_controller(watch)
+        # Decided 1: a drawing shrunk to fit a narrow column opens full size when tapped.
+        tap = Gtk.GestureClick(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        tap.connect("pressed", self._tap_pressed)
+        tap.connect("released", self._tap_released)
+        self.widget.add_controller(tap)
+        self._tapped = None
+        self.shrunk: list[tuple] = []             # (canvas box, stroke ids) of drawings drawn smaller
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._key)
         self.view.add_controller(keys)
@@ -458,6 +465,7 @@ class NoteInk:
         column = self._column()
         left = float(self.view.get_left_margin())
         places: dict[str, tuple] = {}
+        self.shrunk = []
         for (kind, _m, d), members in groups.items():
             mark = members[0][1]
             ox, oy, bottom = self._origin(kind, mark)
@@ -481,7 +489,57 @@ class NoteInk:
                 fx, fy = ox + dx * scale, oy + dy * scale
             for stroke, _ in members:
                 places[stroke.id] = (fx, fy, scale)
+            if kind == "after" and scale < 1.0:
+                y1 = max(s.bounds()[3] for s, _ in members)
+                box = (fx + x0 * scale, fy + y0 * scale, fx + x1 * scale, fy + y1 * scale)
+                self.shrunk.append((box, [stroke.id for stroke, _ in members]))
         return places
+
+    # ── a shrunk drawing opens full size ──
+    def shrunk_at(self, x: float, y: float) -> list | None:
+        """The stroke ids of the shrunk drawing under (x, y) in canvas coordinates, if any."""
+        if self._places is None:
+            self._places = self._layout()
+        for (x0, y0, x1, y1), ids in self.shrunk:
+            if x0 - 6 <= x <= x1 + 6 and y0 - 6 <= y <= y1 + 6:
+                return ids
+        return None
+
+    def _tap_pressed(self, gesture, n_press, x, y) -> None:
+        self._tapped = None
+        if self.tools_shown() or n_press != 1:
+            gesture.set_state(_gtk()[2].EventSequenceState.DENIED)
+            return
+        ids = self.shrunk_at(x, y)
+        if ids is None:
+            gesture.set_state(_gtk()[2].EventSequenceState.DENIED)
+            return
+        gesture.set_state(_gtk()[2].EventSequenceState.CLAIMED)
+        self._tapped = ids
+
+    def _tap_released(self, _gesture, _n_press, _x, _y) -> None:
+        ids, self._tapped = self._tapped, None
+        if ids:
+            self.open_full_size(ids)
+
+    def open_full_size(self, ids) -> Path | None:
+        """Shows the drawing made of `ids` at full size in the window's lightbox (zoom and pan there)."""
+        strokes = [self.layer.stroke(i) for i in ids if i in self.layer.items and i not in self.layer.erased]
+        texture = self.over.texture(strokes, scale=2.0, paper="#1e2026" if self.dark else "#ffffff")
+        if texture is None:
+            return None
+        from gi.repository import GLib
+        folder = Path(GLib.get_user_cache_dir()) / "luma-notes" / "drawings"
+        folder.mkdir(parents=True, exist_ok=True)
+        key = hashlib.sha256(("|".join(sorted(ids)) + repr(self.dark)).encode()).hexdigest()[:24]
+        path = folder / f"{key}.png"
+        texture.save_to_png(str(path))
+        window = self.widget.get_root()
+        if window is not None:
+            from luma_appkit.lightbox import Lightbox, LightboxItem
+            Lightbox.for_window(window).open([LightboxItem(path, "image/png", name="Drawing")],
+                                             return_focus=self.view)
+        return path
 
     def _place(self, stroke):
         if self._places is None:

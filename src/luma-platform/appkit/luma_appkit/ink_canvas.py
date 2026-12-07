@@ -224,6 +224,44 @@ class InkCanvas(Gtk.Widget):
         if moved:
             snapshot.restore()
 
+    def texture(self, strokes, scale: float = 2.0, pad: float = 16.0, paper: str | None = None):
+        """The strokes as stored (their own frames, no placement) on a picture of their size plus `pad`,
+        at `scale` pixels per point, on `paper` (a colour; None: transparent). For showing a drawing full
+        size elsewhere (Notes opens a shrunk drawing in the lightbox)."""
+        strokes = list(strokes)
+        if not strokes:
+            return None
+        x0 = min(s.bounds()[0] for s in strokes) - pad
+        y0 = min(s.bounds()[1] for s in strokes) - pad
+        x1 = max(s.bounds()[2] for s in strokes) + pad
+        y1 = max(s.bounds()[3] for s in strokes) + pad
+        w, h = int((x1 - x0) * scale + 0.5), int((y1 - y0) * scale + 0.5)
+        snap = Gtk.Snapshot()
+        if paper is not None:
+            rgba = Gdk.RGBA()
+            rgba.parse(paper)
+            snap.append_color(rgba, Graphene.Rect().init(0, 0, w, h))
+        snap.scale(scale, scale)
+        snap.translate(Graphene.Point().init(-x0, -y0))
+        role, self.role = self.role, 'all'
+        try:
+            for stroke in strokes:
+                self._fill(snap, stroke, live=True)
+        finally:
+            self.role = role
+        node = snap.to_node()
+        native = self.get_native()
+        renderer = native.get_renderer() if native is not None else None
+        own = renderer is None
+        if own:
+            renderer = Gsk.CairoRenderer.new()
+            renderer.realize_for_display(Gdk.Display.get_default())
+        try:
+            return renderer.render_texture(node, Graphene.Rect().init(0, 0, w, h))
+        finally:
+            if own:
+                renderer.unrealize()
+
     def _ink_node(self):
         if self._node is None:
             snap = Gtk.Snapshot()

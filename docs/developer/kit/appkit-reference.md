@@ -1228,6 +1228,9 @@ InkHistory(layer)                                 # undo and redo, one step per 
   anchor. Holding the pen still at the end of a stroke (or the `shapes` tool)
   snaps it to a line, rectangle, ellipse, triangle or arrow
   (`ink.recognize`, `ink.snap`); `set_eraser("stroke" | "partial")`.
+  `texture(strokes, scale=2.0, pad=16.0, paper=None)` renders strokes as
+  stored (no placement) to a `Gdk.Texture`, for showing a drawing elsewhere
+  (Notes opens a shrunk drawing in the `Lightbox`).
 
 - An icon-only `BarAction` needs a `tooltip`; it is the accessible name.
   `primary=True` on one action per bar.
