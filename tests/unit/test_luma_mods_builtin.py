@@ -250,7 +250,9 @@ class CacheLayer:
         caches = engine.system_caches
         self.patches = [mock.patch.object(caches, "LAYER", self.layer), mock.patch.object(caches, "STAGE", top / "stage"),
                         mock.patch.object(caches, "RECORD", self.record), mock.patch.object(caches, "base_root", lambda: None),
-                        mock.patch.object(caches, "build", self.build)]
+                        mock.patch.object(caches, "build", self.build),
+                        mock.patch.object(engine, "shipped_set", lambda: self.shipped)]
+        self.shipped = False
         for patch in self.patches:
             patch.start()
         return self
@@ -426,6 +428,46 @@ class Units(unittest.TestCase):
             self.assertEqual([call[1] for call in calls], ["unmerge", "merge", "unmerge", "merge"])
             self.assertTrue((caches.layer / "usr/share/mime/mime.cache").is_file())
             self.assertEqual(engine.system_caches.problems(caches.record), [])
+
+    def test_the_shipped_set_keeps_the_base_caches(self):
+        calls = []
+        with CacheLayer() as caches, mock.patch.object(engine, "run", lambda *args, **kwargs: calls.append(args)):
+            caches.files = ["/usr/share/mime/mime.cache"]
+            caches.layer.mkdir(parents=True)
+            caches.shipped = True
+            record = engine.refresh()
+            # One merge, no build: the image composed its caches with exactly these Mods.
+            self.assertEqual([call[1] for call in calls], ["unmerge", "merge"])
+            self.assertFalse(caches.layer.exists())
+            self.assertTrue(record["shipped"])
+            calls.clear()
+            self.assertEqual(engine.refresh(remerge=False)["files"], [])
+            self.assertEqual(calls, [])
+
+    def test_shipped_set_is_the_default_enabled_mods_from_their_images(self):
+        with tempfile.TemporaryDirectory() as top:
+            top = Path(top)
+            builtin, etc = top / "builtin", top / "etc"
+            builtin.mkdir(); etc.mkdir()
+            image = top / "android.raw"
+            image.write_bytes(b"")
+            for name, default in (("android", True), ("drill", False)):
+                (builtin / f"{name}.json").write_text(json.dumps({
+                    "name": name, "default_enabled": default,
+                    "layers": {"sysext": {"path": str(image), "enable": str(etc / f"{name}.raw")}}}))
+            os.symlink(image, etc / "android.raw")
+            merged = {"android"}
+            with mock.patch.object(engine, "BUILTIN", builtin), \
+                    mock.patch.object(engine, "merged_extensions", lambda: set(merged)):
+                self.assertTrue(engine.shipped_set())
+                merged.clear()  # android removed: the base caches still carry it
+                self.assertFalse(engine.shipped_set())
+                merged.update({"android", "kde"})
+                self.assertFalse(engine.shipped_set())
+                merged.discard("kde")
+                (etc / "android.raw").unlink()
+                os.symlink(top / "other.raw", etc / "android.raw")
+                self.assertFalse(engine.shipped_set())
 
     def test_boot_merge_is_not_repeated_without_a_cache_layer(self):
         calls = []

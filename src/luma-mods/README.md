@@ -35,7 +35,10 @@ contains:
   merge and unmerge the MIME database, compiled schemas, base icon theme caches
   and font caches are rebuilt from the merged `/usr` into a cache layer under
   `/run/extensions` (only the caches that differ from the base's), and every
-  service manager and message bus reloads; and
+  service manager and message bus reloads. Nothing is rebuilt while exactly the
+  image's default-enabled built-in Mods are merged: the image composed its
+  caches with their files. `luma-mod-caches.service` does the same at boot, so a
+  removed default Mod's types and icons stay gone after a restart; and
 - a data-only, polkit-gated system boundary whose rpm-ostree adapter stays
   closed until recovery readiness is independently proven. The boundary now
   journals known-good/candidate deployments before activation and packages

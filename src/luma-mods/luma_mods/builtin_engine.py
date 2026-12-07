@@ -452,7 +452,33 @@ def refresh(remerge: bool = True) -> dict:
     the new overlay over the old one, and the old overlay (with the removed
     image and its loop device) stays referenced; an unmerge first releases it
     wherever nothing still uses it. The managers are reloaded by the caller."""
-    return system_caches.regenerate(merge=_merge, unmerge=_unmerge, remerge=remerge)
+    return system_caches.regenerate(merge=_merge, unmerge=_unmerge, remerge=remerge, shipped=shipped_set)
+
+
+def shipped_set() -> bool:
+    """Whether exactly the image's default-enabled built-in Mods are merged,
+    each from its own image: the set the image's caches were composed with
+    (the Mods' files are moved into their layers after the compose), so the
+    base's caches already fit and none are rebuilt. A removed default Mod or
+    any other extension needs rebuilt caches."""
+    defaults = {}
+    for name in names():
+        try:
+            manifest = load(name)
+        except (EngineError, OSError, ValueError):
+            return False
+        if manifest.get("default_enabled"):
+            defaults[name] = manifest
+    if merged_extensions() != set(defaults):
+        return False
+    for manifest in defaults.values():
+        link = Path(layer(manifest)["enable"])
+        try:
+            if os.path.realpath(link) != os.path.realpath(layer(manifest)["path"]):
+                return False
+        except OSError:
+            return False
+    return True
 
 
 def set_link(manifest: dict, present: bool) -> None:

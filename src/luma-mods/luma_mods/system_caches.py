@@ -369,18 +369,26 @@ def problems(path: Path | None = None) -> list[str]:
         return []
 
 
-def regenerate(merge, unmerge, root: Path = ROOT, remerge: bool = True) -> dict:
+def regenerate(merge, unmerge, root: Path = ROOT, remerge: bool = True, shipped=None) -> dict:
     """The whole refresh: unmerge, drop the old cache layer, merge the Mods,
     rebuild the caches from that view and, when any differ, merge again with
     the new cache layer. `merge` and `unmerge` run systemd-sysext. At boot
     (remerge False) the Mods are already merged by systemd-sysext.service and
-    there is no cache layer yet, so the first merge is skipped."""
+    there is no cache layer yet, so the first merge is skipped. `shipped`
+    says whether what is merged now is what the image composed its caches
+    with (its default-enabled Mods); then the base's caches are already
+    right and nothing is built."""
     started = time.monotonic()
     if remerge or os.path.lexists(LAYER):
         unmerge()
         drop()
         merge()
     merged = time.monotonic()
+    if shipped is not None and shipped():
+        record = {"files": [], "problems": [], "changed": {}, "seconds": {"merge": round(merged - started, 2)},
+                  "shipped": True}
+        save(record)
+        return record
     try:
         record = build(root, base=base_root() if str(root) == "/" else None)
     except BaseException:
