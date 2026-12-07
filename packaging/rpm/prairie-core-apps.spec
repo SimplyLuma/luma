@@ -175,7 +175,8 @@ install -D -m 0644 data/org.projectluma.Messages.svg \
   %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Messages.svg
 install -D -m 0644 data/org.projectluma.Notes.svg \
   %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Notes.svg
-# The other apps' identities in hicolor, the fallback any desktop without Prairie reads.
+# The other apps' identities in hicolor (Depot's and Valet's launchers ship in
+# luma-application-installer, whose source is in Depot's baseline fingerprint).
 install -m 0644 hicolor/*.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/
 # Weather's wide TV tile, named by X-Luma-TV-Tile in its desktop entry.
 install -D -m 0644 data/org.projectluma.Weather-tv.svg \
@@ -680,7 +681,8 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
 %{_datadir}/applications/org.projectluma.*.desktop
 %{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Messages.svg
 %{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Notes.svg
-%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.{Calendar,Camera,Clock,Contacts,Phone,Photos,Tasks,VoiceMemos,Weather}.svg
+%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.{Calendar,Camera,Clock,Contacts,Phone,Photos,Tasks,VoiceMemos,Weather,Depot}.svg
+%{_datadir}/icons/hicolor/scalable/apps/io.luma.Valet.svg
 %{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Weather-tv.svg
 %{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Photos-tv.svg
 %{_datadir}/icons/hicolor/scalable/actions/luma-folder-symbolic.svg

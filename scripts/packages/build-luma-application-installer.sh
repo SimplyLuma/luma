@@ -56,10 +56,6 @@ cp -R "$repo_root/src/luma-depot/data/screenshots" "$repo_root/src/luma-depot/da
 install -D -m 0644 "$repo_root/src/luma-depot/data/icons/hicolor/scalable/actions/lumaui-code-xml-symbolic.svg" "$source_dir/data/icons/hicolor/scalable/actions/lumaui-code-xml-symbolic.svg"
 install -D -m 0644 "$repo_root/src/luma-depot/data/icons/hicolor/scalable/apps/org.projectluma.Depot-tv.svg" \
   "$source_dir/data/icons/hicolor/scalable/apps/org.projectluma.Depot-tv.svg"
-# Depot's and Valet's identities for hicolor, the same artwork Depot's Flatpak exports.
-for icon in org.projectluma.Depot io.luma.Valet; do
-  install -D -m 0644 "$repo_root/assets/icon-theme/Prairie/scalable/apps/$icon.svg" "$source_dir/data/icons/hicolor/scalable/apps/$icon.svg"
-done
 # Depot's code ships inside this package, so Depot's tests have to come with
 # it. They did not, which meant the only package that ships luma_depot could
 # not run a single test of it: tools/check-unreached-tests.py found this.
