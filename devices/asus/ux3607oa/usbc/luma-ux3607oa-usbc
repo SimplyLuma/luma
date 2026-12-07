@@ -1,0 +1,48 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# USB-C partners that need Thunderbolt 3 or USB4, which this laptop cannot drive.
+#   udev PORT TUNNEL   (root, from 60-luma-ux3607oa-usbc.rules) record the port state
+#   notify             (user session) show one notification per port and plug
+set -u
+state=/run/luma/usbc-tunnel
+
+case ${1:-} in
+udev)
+    port=${2:-}; tunnel=${3:-}
+    [[ $port =~ ^[0-9]+$ && $tunnel =~ ^(tbt3|usb4|none)$ ]] || exit 0
+    mkdir -p "${state%/*}"
+    tmp=$(mktemp "$state.XXXXXX") || exit 0
+    { [ -f "$state" ] && grep -v "^$port " "$state"; [ "$tunnel" = none ] || echo "$port $tunnel"; } >"$tmp"
+    chmod 0644 "$tmp"
+    mv -f "$tmp" "$state"
+    ;;
+notify)
+    seen=${XDG_RUNTIME_DIR:?}/luma-usbc-tunnel-seen
+    current=$( [ -f "$state" ] && cat "$state" )
+    # Forget ports that left the state, so the next plug notifies again.
+    if [ -f "$seen" ]; then
+        grep -Fxf <(printf '%s\n' "$current") "$seen" >"$seen.new" || true
+        mv -f "$seen.new" "$seen"
+    fi
+    while read -r port tunnel; do
+        [ -n "${port:-}" ] || continue
+        grep -Fxq "$port $tunnel" "$seen" 2>/dev/null && continue
+        if [ "$tunnel" = tbt3 ]; then
+            summary="This dock needs Thunderbolt"
+        else
+            summary="This device needs USB4"
+        fi
+        body="It can charge the laptop, but its screens and USB ports don't work on this laptop yet. A USB-C dock or USB-C display cable works."
+        gdbus call --session --dest org.freedesktop.Notifications \
+            --object-path /org/freedesktop/Notifications \
+            --method org.freedesktop.Notifications.Notify \
+            "Settings" 0 "drive-removable-media-symbolic" "$summary" "$body" '[]' \
+            "{'urgency': <byte 1>, 'category': <'device'>}" -1 >/dev/null &&
+            echo "$port $tunnel" >>"$seen"
+    done <<<"$current"
+    ;;
+*)
+    echo "usage: ${0##*/} udev PORT TUNNEL | notify" >&2
+    exit 2
+    ;;
+esac

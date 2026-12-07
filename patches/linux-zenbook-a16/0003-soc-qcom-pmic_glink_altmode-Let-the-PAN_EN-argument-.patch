@@ -1,0 +1,66 @@
+From f07655a7474eac13ef7df8fd2126abe5b511d1ab Mon Sep 17 00:00:00 2001
+From: Nick McMillen <153555205+nmcmil@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 23:41:15 -0500
+Subject: [PATCH 3/3] soc: qcom: pmic_glink_altmode: Let the PAN_EN argument be
+ set at boot
+
+The versioned PAN_EN request with the installer OS type is meant to keep
+the firmware out of TBT3 and USB4. On a Zenbook A16 (BIOS 309) the
+firmware still enters TBT3 with a Thunderbolt 3 dock, which then cannot
+work because there is no host router. Whether the legacy request (0)
+makes the firmware fall back to DisplayPort alternate mode and USB3 is
+not known yet.
+
+Add a pan_en module parameter, pmic_glink_altmode.pan_en=0 on the
+kernel command line, to compare both on the hardware without a rebuild,
+and log the argument that was sent. The default is unchanged.
+---
+ drivers/soc/qcom/pmic_glink_altmode.c | 22 +++++++++++++++++++---
+ 1 file changed, 19 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/soc/qcom/pmic_glink_altmode.c b/drivers/soc/qcom/pmic_glink_altmode.c
+index 2c9600e..af9b9ae 100644
+--- a/drivers/soc/qcom/pmic_glink_altmode.c
++++ b/drivers/soc/qcom/pmic_glink_altmode.c
+@@ -38,6 +38,15 @@
+  #define PAN_EN_OS_INSTALLER	2
+ #define PAN_EN_VERSION		GENMASK(2, 0)
+ 
++/*
++ * PAN_EN argument; -1 sends the versioned request with the installer OS type.
++ * 0 is the legacy request. Glymur firmware has been seen to enter TBT3 with the
++ * versioned one although no host router is present.
++ */
++static int pan_en = -1;
++module_param(pan_en, int, 0444);
++MODULE_PARM_DESC(pan_en, "PAN_EN argument (-1: versioned, OS type installer; 0: legacy)");
++
+ struct usbc_write_req {
+ 	struct pmic_glink_hdr   hdr;
+ 	__le32 cmd;
+@@ -594,12 +603,19 @@ static void pmic_glink_altmode_put_switch(void *data)
+ static void pmic_glink_altmode_enable_worker(struct work_struct *work)
+ {
+ 	struct pmic_glink_altmode *altmode = work_to_altmode(work);
++	u32 arg;
+ 	int ret;
+ 
+ 	/* Set OS to installer for now to restrict USB4/TBT negotiation */
+-	ret = pmic_glink_altmode_request(altmode, ALTMODE_PAN_EN,
+-					 FIELD_PREP(PAN_EN_VERSION, 1) |
+-					 FIELD_PREP(PAN_EN_OS_TYPE, PAN_EN_OS_INSTALLER));
++	if (pan_en < 0)
++		arg = FIELD_PREP(PAN_EN_VERSION, 1) |
++		      FIELD_PREP(PAN_EN_OS_TYPE, PAN_EN_OS_INSTALLER);
++	else
++		arg = pan_en;
++
++	dev_info(altmode->dev, "PAN_EN argument %#x\n", arg);
++
++	ret = pmic_glink_altmode_request(altmode, ALTMODE_PAN_EN, arg);
+ 	if (ret)
+ 		dev_err(altmode->dev, "failed to request altmode notifications: %d\n", ret);
+ }
+-- 
+2.55.0
+

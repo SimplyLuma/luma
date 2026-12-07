@@ -1,0 +1,10 @@
+[Unit]
+Description=Tell the user about USB-C partners that need Thunderbolt or USB4
+After=graphical-session.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/luma/luma-ux3607oa-usbc notify
+
+[Install]
+WantedBy=graphical-session.target

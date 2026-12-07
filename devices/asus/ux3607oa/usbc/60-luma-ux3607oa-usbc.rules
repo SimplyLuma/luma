@@ -1,0 +1,2 @@
+# pmic_glink_altmode reports partners in TBT3/USB4 that no host router serves.
+ACTION=="change", SUBSYSTEM=="auxiliary", KERNEL=="pmic_glink.altmode.*", ENV{PORT}=="?*", ENV{TUNNEL}=="?*", RUN+="/usr/libexec/luma/luma-ux3607oa-usbc udev $env{PORT} $env{TUNNEL}"

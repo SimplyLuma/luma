@@ -6,11 +6,11 @@
 %global __requires_exclude_from ^/usr/lib/modules/.*$
 # modules_install strips before signing; RPM must not strip again.
 %global __spec_install_post %{nil}
-%global kver 7.3.6-3.luma.zenbooka16.fc44.aarch64
+%global kver 7.3.6-4.luma.zenbooka16.fc44.aarch64
 %global dtb qcom/glymur-asus-zenbook-a16-ux3607oa.dtb
 Name: kernel-zenbook-a16
 Version: 7.3.6
-Release: 3.luma.zenbooka16%{?dist}
+Release: 4.luma.zenbooka16%{?dist}
 Summary: Linux for the ASUS Zenbook A16 (UX3607OA, Snapdragon X2 Elite)
 License: GPL-2.0-only
 URL: https://www.kernel.org
@@ -80,6 +80,13 @@ install -m 0644 devices/asus/ux3607oa/rtc/luma-ux3607oa-rtc-restore.service \
     devices/asus/ux3607oa/rtc/luma-ux3607oa-rtc-save.timer %{buildroot}%{_unitdir}/
 ln -s ../luma-ux3607oa-rtc-restore.service %{buildroot}%{_unitdir}/sysinit.target.wants/
 ln -s ../luma-ux3607oa-rtc-save.timer %{buildroot}%{_unitdir}/timers.target.wants/
+install -D -m 0755 devices/asus/ux3607oa/usbc/luma-ux3607oa-usbc %{buildroot}/usr/libexec/luma/luma-ux3607oa-usbc
+install -D -m 0644 devices/asus/ux3607oa/usbc/60-luma-ux3607oa-usbc.rules %{buildroot}%{_udevrulesdir}/60-luma-ux3607oa-usbc.rules
+install -d -m 0755 %{buildroot}%{_userunitdir}/default.target.wants %{buildroot}%{_userunitdir}/graphical-session.target.wants
+install -m 0644 devices/asus/ux3607oa/usbc/luma-ux3607oa-usbc-notice.path \
+    devices/asus/ux3607oa/usbc/luma-ux3607oa-usbc-notice.service %{buildroot}%{_userunitdir}/
+ln -s ../luma-ux3607oa-usbc-notice.path %{buildroot}%{_userunitdir}/default.target.wants/
+ln -s ../luma-ux3607oa-usbc-notice.service %{buildroot}%{_userunitdir}/graphical-session.target.wants/
 install -d -m 0755 %{buildroot}/usr/share/licenses/%{name}
 install -m 0644 "$source_dir/COPYING" "$source_dir/LICENSES/preferred/GPL-2.0" \
     "$source_dir/LICENSES/exceptions/Linux-syscall-note" %{buildroot}/usr/share/licenses/%{name}/
@@ -90,6 +97,7 @@ grep -Fxq 'CONFIG_SECURITY_SELINUX=y' %{buildroot}/usr/lib/modules/%{kver}/confi
 grep -Fxq 'CONFIG_ANDROID_BINDERFS=y' %{buildroot}/usr/lib/modules/%{kver}/config
 grep -Fxq '# CONFIG_RTC_DRV_QCOM_GLINK is not set' %{buildroot}/usr/lib/modules/%{kver}/config
 bash -n %{buildroot}/usr/libexec/luma/luma-ux3607oa-rtc
+bash -n %{buildroot}/usr/libexec/luma/luma-ux3607oa-usbc
 grep -Fxq 'kernel/fs/squashfs/squashfs.ko' %{buildroot}/usr/lib/modules/%{kver}/modules.builtin
 file %{buildroot}/usr/lib/modules/%{kver}/vmlinuz | grep -E 'ARM64|Aarch64|aarch64'
 cmp %{buildroot}/usr/lib/modules/%{kver}/devicetree %{buildroot}/usr/lib/modules/%{kver}/dtb/%{dtb}
@@ -119,3 +127,9 @@ PY
 %{_unitdir}/luma-ux3607oa-rtc-save.timer
 %{_unitdir}/sysinit.target.wants/luma-ux3607oa-rtc-restore.service
 %{_unitdir}/timers.target.wants/luma-ux3607oa-rtc-save.timer
+%attr(0755,root,root) /usr/libexec/luma/luma-ux3607oa-usbc
+%{_udevrulesdir}/60-luma-ux3607oa-usbc.rules
+%{_userunitdir}/luma-ux3607oa-usbc-notice.path
+%{_userunitdir}/luma-ux3607oa-usbc-notice.service
+%{_userunitdir}/default.target.wants/luma-ux3607oa-usbc-notice.path
+%{_userunitdir}/graphical-session.target.wants/luma-ux3607oa-usbc-notice.service

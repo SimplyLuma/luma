@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for USB-C partners that need Thunderbolt or USB4
+
+[Path]
+PathChanged=/run/luma/usbc-tunnel
+
+[Install]
+WantedBy=default.target

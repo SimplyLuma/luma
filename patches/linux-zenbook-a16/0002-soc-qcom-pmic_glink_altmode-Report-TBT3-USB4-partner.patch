@@ -1,0 +1,134 @@
+From f161d02ea3f11c367902e40ee2cd9891cbd9092a Mon Sep 17 00:00:00 2001
+From: Nick McMillen <153555205+nmcmil@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 23:40:56 -0500
+Subject: [PATCH 2/3] soc: qcom: pmic_glink_altmode: Report TBT3/USB4 partners
+ without a host router
+
+The PD firmware enters Thunderbolt 3 or USB4 on its own when the partner
+offers it, and reports MUX_CTRL_STATE_TUNNELING. The driver then hands a
+TBT3 or USB4 mux state to the port's mode switch. When no USB4 host
+router is connected to the port, the combo PHY takes that state as USB3
+only, the partner keeps talking Thunderbolt or USB4, and the port is
+dead: no USB device, no DisplayPort, only power, and nothing in the log.
+
+This is what happens with a Thunderbolt 3 dock on Glymur, whose firmware
+enters TBT3 although no host router is described:
+
+  UCSI GET_CURRENT_CAM:  0 (port alternate mode 0, SVID 0x8087)
+  xHCI port status:      RxDetect, no connect on USB2 or USB3
+
+Look for a USB4 host router among the remote endpoints of each connector
+at probe time. When a partner enters TBT3 or USB4 on a port without one,
+warn once and send a change uevent with PORT=<n> and TUNNEL=tbt3|usb4,
+and TUNNEL=none when the port leaves that state, so that user space can
+tell the user why the port does not work.
+---
+ drivers/soc/qcom/pmic_glink_altmode.c | 64 +++++++++++++++++++++++++++
+ 1 file changed, 64 insertions(+)
+
+diff --git a/drivers/soc/qcom/pmic_glink_altmode.c b/drivers/soc/qcom/pmic_glink_altmode.c
+index b1cec8a..2c9600e 100644
+--- a/drivers/soc/qcom/pmic_glink_altmode.c
++++ b/drivers/soc/qcom/pmic_glink_altmode.c
+@@ -127,6 +127,9 @@ struct pmic_glink_altmode_port {
+ 	u8 hpd_state;
+ 	u8 hpd_irq;
+ 	u8 mux_ctrl;
++
++	bool has_host_router;
++	bool tunnel_unserved;
+ };
+ 
+ #define work_to_altmode(w) container_of((w), struct pmic_glink_altmode, enable_work)
+@@ -352,6 +355,38 @@ static void pmic_glink_altmode_safe(struct pmic_glink_altmode *altmode,
+ 		dev_err(altmode->dev, "failed to setup retimer to USB: %d\n", ret);
+ }
+ 
++/*
++ * The firmware enters Thunderbolt 3 or USB4 on its own when the partner offers
++ * it. Without a USB4 host router behind the port nothing takes the link: no
++ * USB device or display appears and the partner only exchanges power. Say so
++ * in the log and with a uevent, so that user space can tell the user, instead
++ * of leaving the port silently dead.
++ */
++static void pmic_glink_altmode_report_tunnel(struct pmic_glink_altmode *altmode,
++					     struct pmic_glink_altmode_port *alt_port)
++{
++	bool unserved = alt_port->mux_ctrl == MUX_CTRL_STATE_TUNNELING &&
++			!alt_port->has_host_router;
++	const char *mode = alt_port->svid == USB_TYPEC_TBT_SID ? "tbt3" : "usb4";
++	char port_env[16], mode_env[16];
++	char *envp[] = { port_env, mode_env, NULL };
++
++	if (unserved == alt_port->tunnel_unserved)
++		return;
++
++	alt_port->tunnel_unserved = unserved;
++
++	if (unserved)
++		dev_warn(altmode->dev,
++			 "port %u: partner entered %s, but no USB4 host router serves this port; only power is available\n",
++			 alt_port->index,
++			 alt_port->svid == USB_TYPEC_TBT_SID ? "Thunderbolt 3" : "USB4");
++
++	snprintf(port_env, sizeof(port_env), "PORT=%u", alt_port->index);
++	snprintf(mode_env, sizeof(mode_env), "TUNNEL=%s", unserved ? mode : "none");
++	kobject_uevent_env(&altmode->dev->kobj, KOBJ_CHANGE, envp);
++}
++
+ static void pmic_glink_altmode_worker(struct work_struct *work)
+ {
+ 	struct pmic_glink_altmode_port *alt_port = work_to_altmode_port(work);
+@@ -396,6 +431,8 @@ static void pmic_glink_altmode_worker(struct work_struct *work)
+ 		pmic_glink_altmode_safe(altmode, alt_port);
+ 	}
+ 
++	pmic_glink_altmode_report_tunnel(altmode, alt_port);
++
+ 	pmic_glink_altmode_request(altmode, ALTMODE_PAN_ACK, alt_port->index);
+ }
+ 
+@@ -575,6 +612,32 @@ static void pmic_glink_altmode_pdr_notify(void *priv, int state)
+ 		schedule_work(&altmode->enable_work);
+ }
+ 
++/* USB4 host routers that take TBT3/USB4 links from the connector's SS port */
++static const struct of_device_id pmic_glink_altmode_host_routers[] = {
++	{ .compatible = "qcom,glymur-usb4" },
++	{ .compatible = "qcom,x1e80100-usb4-hr" },
++	{}
++};
++
++static bool pmic_glink_altmode_has_host_router(struct fwnode_handle *connector)
++{
++	struct fwnode_handle *ep, *remote;
++	bool found = false;
++
++	fwnode_graph_for_each_endpoint(connector, ep) {
++		remote = fwnode_graph_get_remote_port_parent(ep);
++		if (remote && of_match_node(pmic_glink_altmode_host_routers, to_of_node(remote)))
++			found = true;
++		fwnode_handle_put(remote);
++		if (found) {
++			fwnode_handle_put(ep);
++			break;
++		}
++	}
++
++	return found;
++}
++
+ static const struct of_device_id pmic_glink_altmode_of_quirks[] = {
+ 	{ .compatible = "qcom,sc8180x-pmic-glink", .data = (void *)PMIC_GLINK_OWNER_USBC },
+ 	{}
+@@ -629,6 +692,7 @@ static int pmic_glink_altmode_probe(struct auxiliary_device *adev,
+ 		alt_port = &altmode->ports[port];
+ 		alt_port->altmode = altmode;
+ 		alt_port->index = port;
++		alt_port->has_host_router = pmic_glink_altmode_has_host_router(fwnode);
+ 		INIT_WORK(&alt_port->work, pmic_glink_altmode_worker);
+ 
+ 		alt_port->bridge = devm_drm_dp_hpd_bridge_alloc(dev, to_of_node(fwnode));
+-- 
+2.55.0
+

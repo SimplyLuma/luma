@@ -1,0 +1,109 @@
+From c5716f80a31755e53e950fd98325bbf0c0c6c69d Mon Sep 17 00:00:00 2001
+From: Nick McMillen <153555205+nmcmil@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 23:56:52 -0500
+Subject: [PATCH] drm/msm/dp: Pick the eDP bpp from the link caps it will train
+ with
+
+msm_dp_display_set_mode() runs in .atomic_pre_enable() and picks the bpp
+from panel->link_info. For eDP the link caps are read only later, in
+.atomic_enable(): msm_dp_display_prepare_link() calls
+msm_dp_hpd_plug_handle(). On the first enable after boot link_info is
+still zero, so msm_dp_panel_get_supported_bpp() finds no bpp that fits
+a 0 kb/s link and returns its minimum, 18. The link then trains at full
+rate and runs at 6 bpc until the next full modeset, which sees the caps
+read by the previous enable.
+
+Zenbook A16 (2880x1800@120, 709633 kHz pixel clock, 10 bpc panel,
+HBR2 x 4 lanes = 17.28 Gb/s, so 24 bpp = 17.03 Gb/s fits), dp_debug:
+
+  after boot:                          rate 540000, num_lanes 4, bpp = 18
+  after a modeset (external monitor
+  unplugged), same kernel:             rate 540000, num_lanes 4, bpp = 24
+
+Read the eDP sink caps in .atomic_pre_enable(), before the mode is set,
+instead of in .atomic_enable(). The number of plug calls per enable is
+unchanged.
+
+Link training can also fall back to a lower rate or lane count than
+the caps. After training, lower the bpp until the mode fits the trained
+link, before the stream is configured, and warn when that happens.
+---
+ drivers/gpu/drm/msm/dp/dp_display.c | 41 ++++++++++++++++++++++++++---
+ 1 file changed, 38 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index a0d0e2f..d4d9acb 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -624,6 +624,33 @@ static int msm_dp_display_set_mode(struct msm_dp *msm_dp_display,
+ 	return 0;
+ }
+ 
++/*
++ * Link training can fall back to a lower rate or lane count than the link
++ * caps the bpp was chosen from. Lower the bpp until the mode fits the trained
++ * link, before the stream is configured with it.
++ */
++static void msm_dp_display_fit_trained_link(struct msm_dp_display_private *dp)
++{
++	const struct msm_dp_link_info *link = &dp->link->link_params;
++	struct msm_dp_panel *panel = dp->panel;
++	u64 link_kbps = (u64)link->num_lanes * link->rate * 8;
++	u32 pclk_khz = panel->msm_dp_mode.drm_mode.clock;
++	u32 bpp = panel->msm_dp_mode.bpp;
++
++	if (panel->msm_dp_mode.out_fmt_is_yuv_420)
++		pclk_khz /= 2;
++
++	while (bpp > 18 && (u64)pclk_khz * bpp > link_kbps)
++		bpp -= 6;
++
++	if (bpp == panel->msm_dp_mode.bpp)
++		return;
++
++	drm_warn(dp->drm_dev, "link trained at %u kHz x %u lanes: %u -> %u bpp\n",
++		 link->rate, link->num_lanes, panel->msm_dp_mode.bpp, bpp);
++	panel->msm_dp_mode.bpp = bpp;
++}
++
+ static int msm_dp_display_prepare_link(struct msm_dp_display_private *dp)
+ {
+ 	struct msm_dp *msm_dp_display = &dp->msm_dp_display;
+@@ -634,9 +661,6 @@ static int msm_dp_display_prepare_link(struct msm_dp_display_private *dp)
+ 
+ 	drm_dbg_dp(dp->drm_dev, "sink_count=%d\n", dp->link->sink_count);
+ 
+-	if (msm_dp_display->is_edp)
+-		msm_dp_hpd_plug_handle(dp);
+-
+ 	rc = pm_runtime_resume_and_get(&msm_dp_display->pdev->dev);
+ 	if (rc) {
+ 		DRM_ERROR("failed to pm_runtime_resume\n");
+@@ -658,6 +682,8 @@ static int msm_dp_display_prepare_link(struct msm_dp_display_private *dp)
+ 		goto error;
+ 	}
+ 
++	msm_dp_display_fit_trained_link(dp);
++
+ 	link_prepared = !msm_dp_display->power_on;
+ 	rc = msm_dp_ctrl_prepare_stream_on(dp->ctrl, dp->panel, force_link_train);
+ 	if (!rc)
+@@ -1479,6 +1505,15 @@ void msm_dp_display_atomic_pre_enable(struct msm_dp *msm_dp_display,
+ 
+ 	dp = container_of(msm_dp_display, struct msm_dp_display_private, msm_dp_display);
+ 
++	/*
++	 * eDP has no HPD: the sink caps are read on every enable. Read them
++	 * before msm_dp_display_set_mode() picks the bpp from them. On the
++	 * first enable after boot they are not known yet, and the bpp would
++	 * fall to 18.
++	 */
++	if (msm_dp_display->is_edp)
++		msm_dp_hpd_plug_handle(dp);
++
+ 	crtc = drm_atomic_get_new_crtc_for_encoder(state, msm_dp_display->bridge->encoder);
+ 	if (!crtc)
+ 		return;
+-- 
+2.55.0
+
