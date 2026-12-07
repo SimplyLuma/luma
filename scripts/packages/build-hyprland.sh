@@ -63,7 +63,11 @@ while read -r name sha256 url; do
   }
   top="$work_dir/pkgs/$name"
   mkdir -p "$top"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} "$work_dir/x/$name"
-  ( cd "$work_dir/x/$name" && rpm2cpio "$srpm" | cpio -idm --quiet )
+  # Not a pipe: cpio stops reading at the archive trailer, and under pipefail
+  # rpm2cpio's padding write after it can die of SIGPIPE (exit 141).
+  rpm2cpio "$srpm" >"$work_dir/payload.cpio"
+  ( cd "$work_dir/x/$name" && cpio -idm --quiet <"$work_dir/payload.cpio" )
+  rm -f "$work_dir/payload.cpio"
   spec="$top/SPECS/$name.spec"
   mv "$work_dir/x/$name/$name.spec" "$spec"
   find "$work_dir/x/$name" -maxdepth 1 -type f -exec mv -t "$top/SOURCES" {} +
@@ -116,11 +120,12 @@ excludes=$(printf '%s,%s-devel,' "${names[@]}" "${names[@]}")
     done < order.txt
     # The lock screen sets logind LockedHint (patches/hyprlock).
     v=$(mktemp -d "$PWD/verify.XXXXXX")
-    ( cd "$v" && rpm2cpio "$(ls "$OLDPWD"/repo/hyprlock-[0-9]*."$architecture".rpm)" | cpio -idm --quiet )
+    rpm2cpio "$(ls repo/hyprlock-[0-9]*."$architecture".rpm)" >"$v.cpio"
+    ( cd "$v" && cpio -idm --quiet <"$v.cpio" )
     # grep reads all its input (no -q): with pipefail, a writer killed by SIGPIPE fails the build.
     strings "$v/usr/bin/hyprlock" | grep -F "logind: LockedHint set to {}" >/dev/null
     rpm -qpl "$(ls pkgs/hyprlock/SRPMS/hyprlock-*.src.rpm)" | grep -x 0001-core-set-logind-LockedHint-while-the-session-is-locked.patch >/dev/null
-    rm -rf "$v"
+    rm -rf "$v" "$v.cpio"
   '
 
 rm -rf "$output_dir/RPMS" "$output_dir/SRPMS"
