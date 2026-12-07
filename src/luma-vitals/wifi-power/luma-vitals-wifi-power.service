@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: MPL-2.0
+[Unit]
+Description=Luma Vitals: Wi-Fi low latency on mains power and during live sessions, power save when idle on battery
+Documentation=https://projectluma.org/vitals
+After=dbus.service upower.service NetworkManager.service
+
+[Service]
+Type=dbus
+BusName=org.projectluma.WifiPower1
+ExecStart=/usr/libexec/luma-vitals-wifi-power
+Restart=on-failure
+RestartSec=5
+Nice=10
+CPUWeight=10
+MemoryMax=64M
+# nl80211 power save needs CAP_NET_ADMIN; the hardware table writes sysfs
+# (power/control, d3cold_allowed, /sys/power/mem_sleep) and one systemd-sleep
+# drop-in in /run.
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/run/systemd/sleep.conf.d
+ProtectHome=yes
+PrivateTmp=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

@@ -29,6 +29,19 @@ install_data('power-guard/luma-vitals-power-guard', install_dir: get_option('lib
 install_data('power-guard/luma-vitals-power-guard.service',
              install_dir: get_option('prefix') / 'lib/systemd/system')
 
+# Wi-Fi power: system-wide, packaged as luma-vitals-wifi-power. 802.11 power
+# save off on mains power and while a latency hold is held (Glide, Hop, Beam,
+# calls), on when idle on battery; plus the known-bad Wi-Fi hardware table.
+install_data('wifi-power/luma-vitals-wifi-power', install_dir: get_option('libexecdir'),
+             install_mode: 'rwxr-xr-x')
+install_data('wifi-power/luma-wifi-latency', install_dir: get_option('bindir'), install_mode: 'rwxr-xr-x')
+install_data('wifi-power/luma-vitals-wifi-power.service',
+             install_dir: get_option('prefix') / 'lib/systemd/system')
+install_data('wifi-power/luma-vitals-wifi-power.tmpfiles', install_dir: get_option('prefix') / 'lib/tmpfiles.d',
+             rename: 'luma-vitals-wifi-power.conf')
+install_data('wifi-power/org.projectluma.WifiPower1.conf', install_dir: get_option('datadir') / 'dbus-1/system.d')
+install_data('wifi-power/quirks.toml', install_dir: get_option('datadir') / 'luma/wifi-power')
+
 # Charger mode: system-wide, packaged as luma-vitals-charger. A boot the
 # bootloader started for a charger (androidboot.mode=charger) gets
 # luma-charger.target instead of the session.

@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: MPL-2.0
+# Known-bad Wi-Fi hardware for luma-vitals-wifi-power.
+#
+# Every entry names the hardware it matches, what the service does about it,
+# why, and the evidence. An entry without measured evidence (journal lines or a
+# before/after measurement) does not belong here.
+#
+# match keys (all given keys must match one wireless interface's device):
+#   driver      kernel driver bound to the device (string or list)
+#   bus         sysfs subsystem of the device: pci, sdio, platform, usb
+#   pci_id      "vendor:device" in hex, PCI devices only
+#   compatible  a devicetree compatible of the device or its parent
+# actions:
+#   powersave   "off": 802.11 power save stays off on this hardware
+#   runtime_pm  "forbid": runtime suspend stays off (power/control = on)
+#   d3cold      false: the device is never put in D3cold (d3cold_allowed = 0)
+#   mem_sleep   "s2idle": system suspend uses s2idle, never deep
+
+[[quirk]]
+id = "ath12k-qcc2072-deep-suspend"
+match = { bus = "pci", pci_id = "17cb:1112" }
+mem_sleep = "s2idle"
+reason = """\
+Deep suspend (PSCI SYSTEM_SUSPEND) powers the QCC2072 down; ath12k expects \
+its MHI state kept and cannot bring the chip back, and the machine then hangs \
+in the next suspend attempt."""
+evidence = """\
+ASUS Zenbook A16 UX3607OA, kernel 7.3.6, 2026-12-06, 2 of 2 deep suspends: \
+"failed to set mhi state INIT(0) in current mhi state (0x1)", \
+"failed to start mhi: -110", "pci_pm_resume_early returns -110", \
+"Hardware became unavailable upon resume", then "PM: suspend entry (s2idle)"; \
+one boot's journal ends there (forced power-off), the other re-probes with \
+"probe with driver ath12k_wifi7_pci failed with error -110"."""
+
+[[quirk]]
+id = "ath11k-wcn6750-powersave"
+match = { driver = "ath11k", compatible = "qcom,wcn6750-wifi" }
+powersave = "off"
+reason = """\
+With 802.11 power save on, the WCN6750 stays associated but stops receiving \
+after a few minutes idle."""
+evidence = """\
+Fairphone 6, 2026-11-10: 65% of pings lost from the seventh idle minute with \
+power save on, none with it off (SimplyLuma/luma#324)."""
+
+[[quirk]]
+id = "brcmfmac-sdio-powersave"
+match = { driver = "brcmfmac", bus = "sdio" }
+powersave = "off"
+reason = """\
+With 802.11 power save on, brcmfmac over SDIO loses most received frames; \
+TLS handshakes to the Hub time out."""
+evidence = """\
+Raspberry Pi 5 (CYW43455), 2026-11: LAN packet loss 75% with power save on, \
+about 10% with it off (iw, then nmcli 802-11-wireless.powersave 2)."""

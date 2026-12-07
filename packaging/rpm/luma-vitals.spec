@@ -27,6 +27,9 @@ Requires:       %{name}-power-guard = %{version}-%{release}
 # A phone the bootloader powers on for a charger charges instead of starting;
 # anywhere else the generator finds no androidboot.mode=charger and does nothing.
 Requires:       %{name}-charger = %{version}-%{release}
+# 802.11 power save made Wi-Fi wake once per beacon on mains power (Glide p95
+# 101 ms between two laptops); a machine without Wi-Fi gets an idle service.
+Requires:       %{name}-wifi-power = %{version}-%{release}
 # A laptop's battery report is only complete with the processor's own energy
 # counters, which no session may read; a machine without a battery loses
 # nothing by having it, and the service stops itself where there is no RAPL.
@@ -102,6 +105,30 @@ was drawing. It measures only while the machine is running off its battery; on
 mains power it wakes twice a minute to read one file, and on a machine with no
 battery, or none of those counters, it does not stay running. It does nothing
 else and holds no capability.
+
+%package wifi-power
+Summary:        Wi-Fi low latency on mains power and during live sessions
+License:        MPL-2.0
+Requires:       python3 >= 3.11
+Requires:       python3-gobject-base
+Requires:       iw
+Requires:       dbus-common
+Recommends:     upower
+Recommends:     NetworkManager
+Recommends:     python3-systemd
+Requires(post): systemd
+Requires(preun): systemd
+
+%description wifi-power
+Keeps 802.11 power save off while the computer runs on mains power, and on
+battery while a service holds low latency (screen sharing, file transfers,
+casting, calls, game streaming), so the radio no longer wakes only once per
+beacon. On battery with nothing holding it, power save stays on. A setting
+made on a network profile always wins. Holds are taken on the system bus
+(org.projectluma.WifiPower1) or with luma-wifi-latency, and end when their
+holder exits. A table of Wi-Fi hardware with known power-management faults,
+each with its evidence, keeps power save, runtime suspend, D3cold or deep
+suspend off where they are known to break the radio.
 
 %package power-guard
 Summary:        Step Performance down to Balanced while running on battery
@@ -187,6 +214,7 @@ install -d %{buildroot}%{_unitdir}/multi-user.target.wants
 ln -s ../luma-crash-evidence.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-crash-evidence.service
 ln -s ../luma-vitals-energy.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-vitals-energy.service
 ln -s ../luma-vitals-power-guard.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-vitals-power-guard.service
+ln -s ../luma-vitals-wifi-power.service %{buildroot}%{_unitdir}/multi-user.target.wants/luma-vitals-wifi-power.service
 
 %check
 PYTHONPATH=$PWD %{python3} -m unittest discover -s tests -p "test_*.py" -v >unit.log 2>&1 || { cat unit.log; exit 1; }
@@ -195,6 +223,8 @@ cat unit.log
 # against a fake UPower and profiles service, must each have passed.
 guard_ok=$(grep -c '(test_power_guard\.PowerGuardTest\.test_[a-z_]*) \.\.\. ok$' unit.log || :)
 [ "$guard_ok" -eq 12 ] || { echo "power guard: 12 tests must pass, $guard_ok did" >&2; exit 1; }
+wifi_ok=$(grep -c '(test_wifi_power\.[A-Za-z]*Test\.test_[a-z_0-9]*) \.\.\. ok$' unit.log || :)
+[ "$wifi_ok" -eq 14 ] || { echo "wifi power: 14 tests must pass, $wifi_ok did" >&2; exit 1; }
 grep -q '(test_charger\.ChargerTest\.test_charger_removed_powers_off_after_ten_seconds) \.\.\. ok$' unit.log
 grep -q '(test_charger\.GeneratorTest\.test_charger_boot_defaults_to_the_charger_target) \.\.\. ok$' unit.log
 test -x %{buildroot}%{_prefix}/lib/systemd/system-generators/luma-charger-generator
@@ -239,6 +269,13 @@ grep -qx 'ExecStart=/usr/libexec/luma-vitals-power-guard' %{buildroot}%{_unitdir
 grep -qx 'StateDirectory=luma-vitals-power-guard' %{buildroot}%{_unitdir}/luma-vitals-power-guard.service
 # It switches through the profiles API; it must never drive tuned itself.
 if grep -nE 'tuned-adm|com\.redhat\.tuned|/sys/firmware/acpi/platform_profile|energy_performance_preference' %{buildroot}%{_libexecdir}/luma-vitals-power-guard; then exit 1; fi
+for helper in luma-vitals-wifi-power; do
+  %{python3} -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' %{buildroot}%{_libexecdir}/$helper
+done
+%{python3} -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' %{buildroot}%{_bindir}/luma-wifi-latency
+grep -qx 'CapabilityBoundingSet=CAP_NET_ADMIN' %{buildroot}%{_unitdir}/luma-vitals-wifi-power.service
+grep -qx 'BusName=org.projectluma.WifiPower1' %{buildroot}%{_unitdir}/luma-vitals-wifi-power.service
+LUMA_WIFI_POWER_QUIRKS=%{buildroot}%{_datadir}/luma/wifi-power/quirks.toml %{python3} %{buildroot}%{_libexecdir}/luma-vitals-wifi-power --check-quirks
 grep -qx 'SyncIntervalSec=15s' %{buildroot}%{_prefix}/lib/systemd/journald.conf.d/60-luma-crash-evidence.conf
 grep -qx 'kernel.softlockup_panic = 0' %{buildroot}%{_prefix}/lib/sysctl.d/60-luma-crash-evidence.conf
 grep -qx 'kernel.hardlockup_panic = 1' %{buildroot}%{_prefix}/lib/sysctl.d/60-luma-crash-evidence.conf
@@ -282,6 +319,28 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 
 %postun power-guard
 %systemd_postun_with_restart luma-vitals-power-guard.service
+
+%post wifi-power
+%tmpfiles_create luma-vitals-wifi-power.conf
+%systemd_post luma-vitals-wifi-power.service
+
+%preun wifi-power
+%systemd_preun luma-vitals-wifi-power.service
+
+%postun wifi-power
+%systemd_postun_with_restart luma-vitals-wifi-power.service
+
+%files wifi-power
+%license LICENSE.md
+%{_libexecdir}/luma-vitals-wifi-power
+%{_bindir}/luma-wifi-latency
+%{_unitdir}/luma-vitals-wifi-power.service
+%{_unitdir}/multi-user.target.wants/luma-vitals-wifi-power.service
+%{_tmpfilesdir}/luma-vitals-wifi-power.conf
+%{_datadir}/dbus-1/system.d/org.projectluma.WifiPower1.conf
+%dir %{_datadir}/luma
+%dir %{_datadir}/luma/wifi-power
+%{_datadir}/luma/wifi-power/quirks.toml
 
 %files power-guard
 %license LICENSE.md
@@ -329,6 +388,13 @@ if [ "$1" -eq 0 ]; then /usr/sbin/semodule -r luma_oomd; fi
 %{_prefix}/lib/bootc/kargs.d/60-luma-crash-evidence.toml
 
 %changelog
+* Sun Dec 06 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Add luma-vitals-wifi-power: 802.11 power save off on mains power and while
+  a service holds low latency (org.projectluma.WifiPower1, luma-wifi-latency),
+  on when idle on battery; a network profile's own setting wins. Ships the
+  known-bad Wi-Fi hardware table: QCC2072 suspends with s2idle (deep loses
+  the chip), WCN6750 and brcmfmac over SDIO keep power save off.
+
 * Sat Nov 28 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.19
 - "Holds a quarter of memory", idle-hog and memory-pressure notices, event
   details and the per-unit report count what a unit holds (anonymous, shared
