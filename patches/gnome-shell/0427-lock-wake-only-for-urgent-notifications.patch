@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sun, 6 Dec 2026 23:59:00 -0600
+Subject: [PATCH] Lock screen: only an urgent notification wakes the display
+
+PosterNotifications turned the display on for every notification a
+source may show on the lock screen. The suspend countdown from
+gnome-settings-daemon (Automatic Suspend, system scope), update notices
+and other background work lit the panel of a locked, idle machine. Only a
+notification its sender marked urgent, and not a system one, wakes it now;
+the rest are listed when the person next looks.
+
+diff --git a/js/ui/unlockDialog.js b/js/ui/unlockDialog.js
+index 91ca672..5c11ad0 100644
+--- a/js/ui/unlockDialog.js
++++ b/js/ui/unlockDialog.js
+@@ -10,6 +10,7 @@ import St from 'gi://St';
+ 
+ import * as Layout from './layout.js';
+ import * as Main from './main.js';
++import * as MessageTray from './messageTray.js';
+ import * as PrairieLogin from './prairieLogin.js';
+ import * as SwipeTracker from './swipeTracker.js';
+ import {TimeLimitsState} from '../misc/timeLimitsManager.js';
+@@ -66,6 +67,14 @@ class PosterNotifications extends St.BoxLayout {
+         return this._notificationSettings.get_boolean('show-banners');
+     }
+ 
++    // The panel is lit only by a notification its sender marked urgent. A
++    // routine one (a refresh, an update, the suspend countdown) is listed
++    // when the person next looks and never turns the display on.
++    _mayWake(notification) {
++        return notification.urgency === MessageTray.Urgency.CRITICAL &&
++            notification.privacyScope !== MessageTray.PrivacyScope.SYSTEM;
++    }
++
+     _watchSource(source) {
+         if (this._sources.has(source))
+             return;
+@@ -79,7 +88,8 @@ class PosterNotifications extends St.BoxLayout {
+                 this._rebuild();
+                 // Do Not Disturb holds banners back, and it holds the screen
+                 // dark too: only wake it while banners are shown.
+-                if (source.policy.showInLockScreen && this._bannersShown())
++                if (source.policy.showInLockScreen && this._bannersShown() &&
++                    this._mayWake(notification))
+                     this._wakeUp();
+             },
+             'notification-removed', (_source, notification) => {

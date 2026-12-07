@@ -1325,3 +1325,11 @@ cannot turn them off); `BackgroundActivityItem.update()` reads that key,
 hides the switch and shows a plain "Always Allowed" label, and the row is
 neither reactive nor focusable. Agents without the key keep the switch.
 Checked in the packaged verification of `build-gnome-shell.sh`.
+`0427-lock-wake-only-for-urgent-notifications.patch`: the locked screen is
+lit only by a notification whose sender marked it urgent and that is not
+system scope (`PosterNotifications._mayWake()`). Routine notifications, such
+as the Automatic Suspend countdown from gnome-settings-daemon (system scope)
+and update or sync notices, are still listed on the lock screen but no longer
+turn the display on. Do Not Disturb still keeps it dark (0237). Tested by
+`tests/gnome-shell/lock-wake-policy.js`; checked in the packaged verification
+of `build-gnome-shell.sh`.

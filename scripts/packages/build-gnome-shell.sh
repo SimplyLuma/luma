@@ -382,6 +382,7 @@ install -m 0644 "$repo_root/tests/gnome-shell/window-corners/first-commit.js" "$
 install -m 0644 "$repo_root/tests/gnome-shell/quick-options-page.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/quick-options-network.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/notification-lip-outside-click.js" "$rpmbuild_dir/SOURCES/"
+install -m 0644 "$repo_root/tests/gnome-shell/lock-wake-policy.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/shelf-arrangement.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/monitor-introspection.js" "$rpmbuild_dir/SOURCES/"
 install -m 0644 "$repo_root/tests/gnome-shell/media-selection.js" "$rpmbuild_dir/SOURCES/"
@@ -1210,6 +1211,11 @@ done < <(sed -n 's/^+Patch[0-9][0-9]*:[[:space:]]*\([^[:space:]]*\.patch\)$/\1/p
       # Do Not Disturb keeps the locked screen dark (0237); a refused power
       # action says so (0238).
       grep -aFq "source.policy.showInLockScreen && this._bannersShown()" usr/lib64/gnome-shell/libshell-18.so
+      # Only an urgent, non-system notification wakes the locked screen (0427).
+      grep -aFq "this._mayWake(notification)" usr/lib64/gnome-shell/libshell-18.so
+      gresource extract usr/lib64/gnome-shell/libshell-18.so \
+        /org/gnome/shell/ui/unlockDialog.js >unlockDialog-0427.js
+      gjs -m "$OLDPWD/SOURCES/lock-wake-policy.js" unlockDialog-0427.js
       grep -aFq "The system did not allow it." usr/lib64/gnome-shell/libshell-18.so
       grep -aFq "this._refused(" usr/lib64/gnome-shell/libshell-18.so
       # The sign-in fingerprint hint draws a glyph the image provides (0240).
