@@ -202,6 +202,18 @@ def remote_info(ref: str, what: str, runner=subprocess.run) -> str:
 
 # ── what Depot leaves for the person ───────────────────────────────────
 
+def first_party(app_id: str, installation: Path = INSTALLATION) -> bool:
+    """Luma's own app as installed here (first_party.is_first_party): never asked about permissions.
+
+    What a new build of a first-party app needs, the system grants, so its update never waits for
+    the person's review (the same rule Depot applies to the updates it lists)."""
+    from .first_party import is_first_party
+    try:
+        return is_first_party(app_id, installation=installation)
+    except OSError:
+        return False
+
+
 def asks_for_more(before: str, after: str, app_id: str) -> bool:
     """Depot's rule: an update that adds or widens a permission waits; one that can't be compared waits too."""
     from . import depot_permissions
@@ -274,7 +286,8 @@ def sort_out(refs, *, runner, installation: Path, paused: set[str], check_host: 
             continue
         if kind == 'app':
             metadata = remote_info(ref, 'metadata', runner)
-            if asks_for_more(installed_metadata(ref, installation), metadata, name):
+            if not first_party(name, installation) and \
+                    asks_for_more(installed_metadata(ref, installation), metadata, name):
                 held.append({'ref': ref, 'reason': 'asks-for-more'})
                 continue
             if check_host and needs_newer_host(metadata):
@@ -402,7 +415,8 @@ def deploy(*, runner=subprocess.run, installation: Path = INSTALLATION, state: P
         if ref.startswith('app/'):
             metadata = commit_metadata(entry['to'], installation, runner)
             name = ref.split('/')[1]
-            if asks_for_more(installed_metadata(ref, installation), metadata, name):
+            if not first_party(name, installation) and \
+                    asks_for_more(installed_metadata(ref, installation), metadata, name):
                 skipped.append({'ref': ref, 'reason': 'asks-for-more'})
                 continue
             if needs_newer_host(metadata):
