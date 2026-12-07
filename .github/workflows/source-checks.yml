@@ -50,6 +50,8 @@ jobs:
         run: gjs -m tests/gnome-shell/presentation/mobile-work-area.js
       - name: Quick Options' Experience picker stays footer text
         run: gjs -m tests/gnome-shell/presentation/options-mode-picker.js
+      - name: Quick Options' round menu toggles open their menus
+        run: gjs -m tests/gnome-shell/presentation/options-menu-toggles.js
   public-source-contracts:
     strategy:
       fail-fast: false
