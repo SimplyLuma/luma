@@ -526,6 +526,19 @@ def activated_units(manifest: dict, scope: tuple[str, ...] = ()) -> list[str]:
     return [line.split()[0] for line in listed.stdout.splitlines() if line.split()]
 
 
+def running_units(units: list[str], scope: tuple[str, ...] = ()) -> list[str]:
+    """The units that are up or have a job queued: the only ones to give a stop job. A stop job on an
+    inactive unit still propagates: Hyprland's hyprland-session.target has
+    PropagatesStopTo=graphical-session.target, so stopping it while Hyprland was not running ended the
+    Plasma session Hyprland was turned off from."""
+    if not units:
+        return []
+    states = run("systemctl", *scope, "is-active", *units, check=False).stdout.split()
+    jobs = run("systemctl", *scope, "list-jobs", "--no-legend", "--plain", check=False).stdout
+    queued = {line.split()[1] for line in jobs.splitlines() if len(line.split()) > 1}
+    return [unit for unit, state in zip(units, states) if state not in {"inactive", "failed"} or unit in queued]
+
+
 def stop_units(manifest: dict) -> None:
     units = mod_units(manifest)
     for user in user_managers():
@@ -538,7 +551,9 @@ def stop_units(manifest: dict) -> None:
     still = []
     for user in user_managers():
         if units["user"]:
-            run("systemctl", *_user(user), "stop", *units["user"], check=False, timeout=180)
+            running = running_units(units["user"], _user(user))
+            if running:
+                run("systemctl", *_user(user), "stop", *running, check=False, timeout=180)
             states = run("systemctl", *_user(user), "is-active", *units["user"], check=False).stdout.split()
             still += [unit for unit, state in zip(units["user"], states) if state in {"active", "activating",
                                                                                       "deactivating", "reloading"}]
@@ -547,8 +562,9 @@ def stop_units(manifest: dict) -> None:
     # unmounted while they still hold it (dev-binderfs.mount: "target is
     # busy" while waydroid-container still had its binder devices open).
     late = (".mount", ".automount", ".swap")
-    for batch in ([unit for unit in units["system"] if not unit.endswith(late)],
-                  [unit for unit in units["system"] if unit.endswith(late)]):
+    running = running_units(units["system"])
+    for batch in ([unit for unit in running if not unit.endswith(late)],
+                  [unit for unit in running if unit.endswith(late)]):
         if batch:
             run("systemctl", "stop", *batch, check=False, timeout=300)
     still += [unit for unit in units["system"]

@@ -384,8 +384,9 @@ class Caches(unittest.TestCase):
 
 class Commands:
     """A fake `run` that answers systemctl the way a live session would."""
-    def __init__(self, active=(), loaded=(), users=("1000 luma no active",)):
+    def __init__(self, active=(), loaded=(), users=("1000 luma no active",), stoppable=False, jobs=()):
         self.active, self.loaded, self.users, self.calls = set(active), set(loaded), list(users), []
+        self.stoppable, self.jobs = stoppable, set(jobs)
 
     def __call__(self, *args, check=True, timeout=600):
         import subprocess
@@ -400,6 +401,10 @@ class Commands:
             out = "\n".join("active" if unit in self.active else "inactive" for unit in words[2:])
         elif words[1:4] == ["show", "-P", "LoadState"]:
             out = "\n".join("loaded" if unit in self.loaded else "not-found" for unit in words[4:])
+        elif words[1:2] == ["list-jobs"]:
+            out = "\n".join(f"{number} {unit} start waiting" for number, unit in enumerate(sorted(self.jobs)))
+        elif words[1:2] == ["stop"] and self.stoppable:
+            self.active -= set(words[2:])
         return subprocess.CompletedProcess(args, code, out, "")
 
     def starts(self):
@@ -516,13 +521,25 @@ class Units(unittest.TestCase):
     def test_stop_unmounts_after_the_services(self):
         units = UNITS + ["/usr/lib/systemd/system/dev-binderfs.mount",
                          "/usr/lib/systemd/system/waydroid-container.service"]
-        fake = Commands()
+        fake = Commands(active={"dev-binderfs.mount", "waydroid-container.service"}, stoppable=True)
         with mock.patch.object(engine, "run", fake):
             engine.stop_units({"units": units})
         stops = [call for call in fake.calls if "stop" in call and "--user" not in call]
         self.assertEqual(stops[-1], ("systemctl", "stop", "dev-binderfs.mount"))
         self.assertIn("waydroid-container.service", stops[0])
         self.assertNotIn("dev-binderfs.mount", stops[0])
+
+    def test_stop_leaves_units_that_are_not_running(self):
+        # hyprland-session.target: PropagatesStopTo=graphical-session.target, so a stop job on it, even
+        # inactive, stops the session someone else is in.
+        units = ["/usr/lib/systemd/user/hyprland-session.target", "/usr/lib/systemd/user/mako.service",
+                 "/usr/lib/systemd/user/waybar.service", "/usr/lib/systemd/system/waydroid-container.service"]
+        fake = Commands(active={"mako.service"}, stoppable=True, jobs={"waybar.service"})
+        with mock.patch.object(engine, "run", fake):
+            engine.stop_units({"units": units})
+        stops = [call for call in fake.calls if "stop" in call]
+        self.assertEqual(stops, [("systemctl", "--user", "--machine=luma@.host", "stop", "mako.service",
+                                  "waybar.service")])
 
     def test_user_tmpfiles_run_in_the_user_manager(self):
         fake = Commands(active={"graphical-session.target"})
