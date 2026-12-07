@@ -86,7 +86,8 @@ install -D -m 0644 $app/data/org.projectluma.MonitorHost1.service %{buildroot}%{
 install -D -m 0644 $app/data/luma-monitor-host.service %{buildroot}%{_userunitdir}/luma-monitor-host.service
 install -D -m 0644 $app/data/io.luma.Monitor.service %{buildroot}%{_datadir}/dbus-1/services/io.luma.Monitor.service
 desktop-file-install --dir=%{buildroot}%{_datadir}/applications $app/data/io.luma.Monitor.desktop
-install -D -m 0644 $app/data/luma-v3-monitor.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/luma-v3-monitor.svg
+# Its identity in hicolor, the same artwork its Flatpak exports.
+install -D -m 0644 assets/icon-theme/Prairie/scalable/apps/luma-v3-monitor.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/luma-v3-monitor.svg
 %py_byte_compile %{python3} %{buildroot}%{_datadir}/%{name}/luma_monitor
 
 %check

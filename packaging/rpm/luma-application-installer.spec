@@ -142,11 +142,10 @@ ln -s luma-installer %{buildroot}%{_bindir}/luma-install
 install -D -m 0755 bin/luma-depot %{buildroot}%{_bindir}/luma-depot
 install -D -m 0644 data/org.projectluma.Depot.desktop %{buildroot}%{_datadir}/applications/org.projectluma.Depot.desktop
 install -D -m 0644 data/icons/hicolor/scalable/apps/org.projectluma.Depot-tv.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Depot-tv.svg
-%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Depot.svg
-%{_datadir}/icons/hicolor/scalable/apps/io.luma.Valet.svg
 # Depot's and Valet's identities in hicolor, the fallback any desktop without Prairie reads.
-install -D -m 0644 data/icons/hicolor/scalable/apps/org.projectluma.Depot.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Depot.svg
-install -D -m 0644 data/icons/hicolor/scalable/apps/io.luma.Valet.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/io.luma.Valet.svg
+for icon in org.projectluma.Depot io.luma.Valet; do
+  install -D -m 0644 data/icons/hicolor/scalable/apps/$icon.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/$icon.svg
+done
 install -D -m 0644 data/depot-catalog.json %{buildroot}%{_datadir}/luma/installer/depot-catalog.json
 install -D -m 0644 data/depot-catalog-4.json %{buildroot}%{_datadir}/luma/installer/depot-catalog-4.json
 # Pinned minisign key of the signed Depot catalogue v1 (third-party apps).
@@ -361,6 +360,8 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_bindir}/luma-depot
 %{_datadir}/applications/org.projectluma.Depot.desktop
 %{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Depot-tv.svg
+%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Depot.svg
+%{_datadir}/icons/hicolor/scalable/apps/io.luma.Valet.svg
 %{_datadir}/luma/installer/depot-catalog.json
 %{_datadir}/luma/installer/depot-catalogue-v1.pub
 %dir %{_datadir}/luma/firmware

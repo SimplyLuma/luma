@@ -46,7 +46,7 @@ case "$package" in
     ;;
   luma-monitor)
     title=Monitor
-    extra_paths=(tests/fixtures/monitor-v70.json LICENSE.md)
+    extra_paths=(tests/fixtures/monitor-v70.json LICENSE.md assets/icon-theme/Prairie/scalable/apps/luma-v3-monitor.svg)
     builder_packages=''
     ;;
   *)

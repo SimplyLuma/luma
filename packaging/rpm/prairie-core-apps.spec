@@ -175,11 +175,8 @@ install -D -m 0644 data/org.projectluma.Messages.svg \
   %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Messages.svg
 install -D -m 0644 data/org.projectluma.Notes.svg \
   %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Notes.svg
-# Every app's identity in hicolor too, the fallback any desktop without Prairie reads.
-for app in Calendar Camera Clock Contacts Phone Photos Tasks VoiceMemos Weather; do
-  install -D -m 0644 data/org.projectluma.$app.svg \
-    %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.$app.svg
-done
+# The other apps' identities in hicolor, the fallback any desktop without Prairie reads.
+install -m 0644 hicolor/*.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/
 # Weather's wide TV tile, named by X-Luma-TV-Tile in its desktop entry.
 install -D -m 0644 data/org.projectluma.Weather-tv.svg \
   %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.Weather-tv.svg

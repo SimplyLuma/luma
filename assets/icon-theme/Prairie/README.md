@@ -26,12 +26,9 @@ a second clip. Runtime App Kit treatments remain owned by the shared
 application-icon component.
 
 An application that bundles its own hicolor identity lists that path under
-`bundled` in `application-manifest.json`. Entries with a `bundled_source`
-retain the approved revision 40 geometry for App Kit, while Prairie's dock
-aliases use the larger revision 41 treatment; the others bundle the displayed
-artwork. Each package installs its bundled identity into hicolor, the theme
-every desktop reads when Prairie is not its theme (`icon_references.py
---hicolor-identities` fails the image otherwise). The generator verifies both source hashes
+`bundled` in `application-manifest.json`. The eight bundled paths retain the
+approved revision 40 geometry for App Kit, while Prairie's dock aliases use
+the larger revision 41 treatment. The generator verifies both source hashes
 and keeps each output in sync.
 
 Identities without a supplied replacement retain their existing artwork.

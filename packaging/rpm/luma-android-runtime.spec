@@ -90,7 +90,6 @@ install -D -m 0644 data/Waydroid.desktop \
   %{buildroot}%{_datadir}/luma/desktop-overrides/applications/Waydroid.desktop
 install -D -m 0644 data/org.projectluma.AndroidSettings.desktop \
   %{buildroot}%{_datadir}/applications/org.projectluma.AndroidSettings.desktop
-%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.AndroidSettings.svg
 install -D -m 0644 data/org.projectluma.AndroidSettings.svg \
   %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.AndroidSettings.svg
 install -D -m 0644 data/application-vnd.android.package-archive.xml \
@@ -202,6 +201,7 @@ update-desktop-database %{_datadir}/luma/desktop-overrides/applications >/dev/nu
 %{python3_sitelib}/luma_android/
 %{_datadir}/applications/org.projectluma.AndroidInstaller.desktop
 %{_datadir}/applications/org.projectluma.AndroidSettings.desktop
+%{_datadir}/icons/hicolor/scalable/apps/org.projectluma.AndroidSettings.svg
 %{_datadir}/luma/desktop-overrides/applications/Waydroid.desktop
 %{_datadir}/mime/packages/luma-android.xml
 %{_datadir}/dbus-1/services/org.projectluma.Android1.service
