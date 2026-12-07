@@ -247,7 +247,7 @@ def _frame_class():
             if self.layout == "pages":
                 return page_text_size(self.size)[0]
             if self.layout == "canvas":
-                return CANVAS_COLUMN
+                return max([CANVAS_COLUMN] + [x + w for _l, x, _y, w in self.ink.blocks()])
             return max(1.0, width)
 
         def pitch(self) -> float:
@@ -531,6 +531,13 @@ class NoteInk:
         empty = Gtk.GestureClick()
         empty.connect("released", self._empty_tap)
         self.widget.add_controller(empty)
+        # Pages/Canvas: drag a placed block by its left edge; the ink on its words goes with it.
+        edge = Gtk.GestureDrag(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        edge.connect("drag-begin", self._edge_begin)
+        edge.connect("drag-update", self._edge_update)
+        edge.connect("drag-end", self._edge_end)
+        self.widget.add_controller(edge)
+        self._edge = None
         self.drawing = False
         self.pen_mode = False
         self._forwarding = False
@@ -1146,6 +1153,9 @@ class NoteInk:
     # Pages: a paragraph that would cross the foot of a page starts the next one. The break is extra
     # space above it in the editor's transient block layout (LumaUI DocumentBlockLayout); never saved.
     def after_allocate(self) -> None:
+        if self.frame.layout != "scroll" and not self._placing:
+            self._placing = True
+            _gtk()[1].idle_add(self._place_blocks)
         if self.frame.layout == "pages" and self._paginated != self._page_serial and not self._paginating:
             self._paginating = True
             _gtk()[1].idle_add(self._paginate, priority=_gtk()[1].PRIORITY_LOW)
@@ -1172,6 +1182,115 @@ class NoteInk:
     def _unpaginate(self) -> None:
         if self.block_layout is not None:
             self.block_layout.set_breaks({})
+            if self.frame.layout == "scroll":
+                self.block_layout.set_places({})   # Scroll shows the blocks in reading order
+
+    # Placed text blocks (Pages, Canvas): every line of a block gets its margins, its first line the space
+    # that brings it down to its row. Blocks follow each other in reading order, so one that would start
+    # above the end of the previous block starts right under it.
+    _placing = False
+
+    def blocks(self) -> list:
+        return self.page.place_blocks() if hasattr(self.page, "place_blocks") else []
+
+    def _place_blocks(self) -> bool:
+        self._placing = False
+        layout = self.block_layout
+        if self.frame.layout == "scroll" or layout is None:
+            return False
+        blocks = self.blocks()
+        column = self._column()
+        buffer, view = self.page.buffer, self.view
+        have = layout.places
+        wanted, cum_old, cum_new = {}, 0, 0
+        k = -1
+        for n in range(buffer.get_line_count()):
+            while k + 1 < len(blocks) and blocks[k + 1][0] <= n:
+                k += 1
+            cum_old += have.get(n, (0, 0, 0))[2]
+            if k < 0:
+                continue
+            first, x, y, w = blocks[k]
+            x = max(0.0, min(x, column - 40))
+            right = max(0.0, column - x - w)
+            above = 0
+            if n == first:
+                it = buffer.get_iter_at_line(n)
+                top = view.get_iter_location(it[1] if isinstance(it, tuple) else it).y   # the glyphs' top
+                natural = top - cum_old + cum_new
+                above = max(0, int(round(y - natural)))
+                cum_new += above
+            wanted[n] = (int(x), int(right), above)
+        layout.set_places(wanted)
+        return False
+
+    def block_at_edge(self, x: float, y: float):
+        """The placed block whose left edge is at (x, y) in the view's units: (index, x, y, w) or None."""
+        blocks = self.blocks()
+        buffer, view = self.page.buffer, self.view
+        for k, (line, bx, by, bw) in enumerate(blocks):
+            last = (blocks[k + 1][0] - 1) if k + 1 < len(blocks) else buffer.get_line_count() - 1
+            first_it = buffer.get_iter_at_line(line)
+            last_it = buffer.get_iter_at_line(last)
+            top = view.get_iter_location(first_it[1] if isinstance(first_it, tuple) else first_it).y
+            y1, h1 = view.get_line_yrange(last_it[1] if isinstance(last_it, tuple) else last_it)
+            left = self.block_layout.places.get(line, (bx, 0, 0))[0] if self.block_layout else bx
+            if abs(x - left) <= 12 and top - 4 <= y <= y1 + h1 + 4:
+                return k, bx, by, bw
+        return None
+
+    def move_block(self, index: int, x: float, y: float) -> None:
+        """Put block `index` at (x, y), snapped to the grid."""
+        line, _x, _y, w = self.blocks()[index]
+        row = self._body_line()
+        self.page.add_place(line, max(0.0, round(x / GRID_X) * GRID_X), max(0.0, round(y / row) * row), w)
+        self.relayout()
+
+    def _edge_begin(self, gesture, x, y) -> None:
+        self._edge = None
+        if self.frame.layout == "scroll" or self.tools_shown():
+            gesture.set_state(_gtk()[2].EventSequenceState.DENIED)
+            return
+        sx, sy = self.frame.to_sheet(x, y)
+        found = self.block_at_edge(sx - self.frame.offset[0], sy - self.frame.offset[1])
+        if found is None:
+            gesture.set_state(_gtk()[2].EventSequenceState.DENIED)
+            return
+        self._edge = found
+        gesture.set_state(_gtk()[2].EventSequenceState.CLAIMED)
+
+    def _edge_update(self, _gesture, dx, dy) -> None:
+        if self._edge is not None:
+            k, x, y, _w = self._edge
+            self.move_block(k, x + dx / self.frame.scale, y + dy / self.frame.scale)
+
+    def _edge_end(self, _gesture, _dx, _dy) -> None:
+        if self._edge is not None:
+            self._edge = None
+            self.on_changed()
+
+    def place_text(self, x: float, y: float) -> None:
+        """Start a text block at (x, y) in the view's units: snapped to 8 pt across and to the body-line
+        grid down, on a new last paragraph, caret in it."""
+        buffer = self.page.buffer
+        row = self._body_line()
+        x = max(0.0, round(x / GRID_X) * GRID_X)
+        y = max(0.0, round(y / row) * row)
+        if self.frame.layout == "pages":
+            w = max(120.0, page_text_size(self.frame.size)[0] - x)
+            x = min(x, page_text_size(self.frame.size)[0] - w)
+        else:
+            w = max(240.0, CANVAS_COLUMN - x)
+        buffer.begin_user_action()
+        end = buffer.get_end_iter()
+        if end.get_line_offset() > 0 or buffer.get_line_count() == 1 and buffer.get_char_count():
+            buffer.insert(end, "\n")
+        buffer.end_user_action()
+        self.page.add_place(buffer.get_line_count() - 1, x, y, w)
+        buffer.place_cursor(buffer.get_end_iter())
+        self.view.grab_focus()
+        self.relayout()
+        self.on_changed()
 
     def page_breaks(self) -> dict:
         """{paragraph: pixels added above it} for the paragraphs Pages moved to a new page."""
@@ -1196,6 +1315,9 @@ class NoteInk:
         bottom = top + height
         if y <= bottom + 2:
             return False
+        if self.frame.layout != "scroll" and hasattr(self.page, "add_place"):
+            self.place_text(x, y)
+            return True
         row = self._body_line()
         lines = max(1, int(round((y - bottom) / row)))
         buffer.begin_user_action()
@@ -1210,7 +1332,8 @@ class NoteInk:
             return
         sx, sy = self.frame.to_sheet(x, y)
         ox, oy = self.frame.offset
-        if -GRID_X * 4 <= sx - ox <= self._column() + GRID_X * 4 and self.type_at(sx - ox, sy - oy):
+        right = float("inf") if self.frame.layout == "canvas" else self._column() + GRID_X * 4
+        if -GRID_X * 4 <= sx - ox <= right and self.type_at(sx - ox, sy - oy):
             gesture.set_state(_gtk()[2].EventSequenceState.CLAIMED)
 
     # Two fingers

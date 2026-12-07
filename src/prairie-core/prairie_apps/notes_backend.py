@@ -752,7 +752,7 @@ V70_RUN_STYLES = frozenset({'strike', 'highlight', 'checklist', 'checked', 'divi
 RUN_STYLES = V70_RUN_STYLES | frozenset({
     "bold", "italic", "underline", "heading", "heading-1", "quote", "bulleted", "numbered", "link", "image",
     "indent-1", "indent-2", "indent-3", "indent-4", "align-center", "align-right",
-    "ink",
+    "ink", "place",
 })
 INK_NAME = re.compile(r"^[0-9a-f]{64}\.ink$")
 PICTURE_NAME = re.compile(r"^[0-9a-f]{64}\.(png|jpg|gif|webp)$")
@@ -779,6 +779,11 @@ def _validate_runs(body: str, runs: tuple[dict[str, object], ...]) -> None:
                     or not isinstance(run.get("id"), str) or not 0 < len(run["id"]) <= 64
                     or sum(1 for other in runs if other.get("style") == "ink") != 1):
                 raise ValueError("handwriting must be one zero-length run naming a stored layer")
+        if style == "place":
+            # Pages/Canvas: a text block placed on the sheet, from this paragraph to the next block.
+            if not all(isinstance(run.get(k), (int, float)) and not isinstance(run.get(k), bool)
+                       and abs(run[k]) <= 1_000_000 for k in ("x", "y", "w")) or not run["w"] > 0:
+                raise ValueError("a placed block needs a position and a width")
         if style == 'file':
             from .notes_files import validate_file
             if end != start + 1 or body[start] != '\ufffc':

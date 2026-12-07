@@ -17,6 +17,7 @@ class DocumentBlockLayout:
         self.pending = False
         self.applying = False
         self.breaks = {}
+        self.places = {}
         self.buffer.connect('changed', self._queue)
         self.buffer.connect_after('apply-tag', self._queue)
         self.buffer.connect_after('remove-tag', self._queue)
@@ -33,6 +34,15 @@ class DocumentBlockLayout:
         breaks = {int(line): int(px) for line, px in breaks.items() if int(px) > 0}
         if breaks != self.breaks:
             self.breaks = breaks
+            self._queue()
+
+    def set_places(self, places) -> None:
+        """Placed text blocks, {line: (left, right, above)}: margins in pixels for every line of a block,
+        `above` extra space over its first line. Transient like the breaks; the app saves the blocks."""
+        places = {int(line): (max(0, int(left)), max(0, int(right)), max(0, int(above)))
+                  for line, (left, right, above) in places.items()}
+        if places != self.places:
+            self.places = places
             self._queue()
 
     def _queue(self, *_args):
@@ -62,12 +72,15 @@ class DocumentBlockLayout:
                 after = D['heading_after'] if kind == 'heading' else D['quote_after'] if kind == 'quote' else D['list_gap'] if listed else D['paragraph_after']
                 if previous_kind in ('checklist', 'bulleted', 'numbered') and not listed:
                     previous_after = D['paragraph_after']
-                above = max(previous_after, before) + self.breaks.get(line, 0)
+                left, right, lift = self.places.get(line, (0, 0, 0))
+                above = max(previous_after, before) + self.breaks.get(line, 0) + lift
                 indent = ((D['check_indent'] if kind == 'checklist' else D['list_indent']) * (level + 1)) if listed else D['quote_indent'] if kind == 'quote' else 0
-                key = (above, indent, kind)
+                indent += left
+                key = (above, indent, kind, right)
                 if key not in self.tags:
                     self.tags[key] = self.buffer.create_tag(None, pixels_above_lines=above,
-                                                          pixels_below_lines=0, left_margin=indent)
+                                                          pixels_below_lines=0, left_margin=indent,
+                                                          right_margin=right)
                     if kind == "quote":
                         font = Pango.FontDescription()
                         font.set_family(D["quote_family"])

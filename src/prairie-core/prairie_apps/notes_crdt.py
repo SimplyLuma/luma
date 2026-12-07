@@ -47,6 +47,7 @@ MAX_VERSIONS = 32
 END = "end"                 # a position at the end of the page
 # A run attribute whose value is the run's own field rather than true.
 VALUED = {"link": "href"}
+PACKED = {"place": ("x", "y", "w")}   # several fields carried as one attribute value
 
 
 def available() -> bool:
@@ -105,7 +106,10 @@ def _embed_payload(run: dict) -> tuple[str, str]:
 
 
 def _run_value(run: dict):
-    field = VALUED.get(str(run["style"]))
+    style = str(run["style"])
+    if style in PACKED:
+        return json.dumps([run.get(k) for k in PACKED[style]], separators=(",", ":"))
+    field = VALUED.get(style)
     return str(run.get(field, "")) if field else True
 
 
@@ -465,6 +469,11 @@ def _run(key: tuple[str, object], start: int, end: int) -> dict:
     field = VALUED.get(style)
     if field:
         run[field] = value
+    elif style in PACKED and isinstance(value, str):
+        try:
+            run.update(zip(PACKED[style], json.loads(value)))
+        except (ValueError, TypeError):
+            pass
     return run
 
 

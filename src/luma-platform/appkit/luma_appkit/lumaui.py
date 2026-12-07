@@ -67,7 +67,7 @@ from . import lumaui_tokens as tokens  # noqa: E402
 #     and on media (empty_state_set_on_media; C luma_empty_state_set_on_media).
 # 21: MarkupTools, MarkupTool, MARKUP_TOOLS, MARKUP_INKS, MARKUP_WIDTHS: the shared markup tool row (Viewer, Notes).
 # 22: InkCanvas, InkLayer, InkHistory, Stroke, StrokeBuilder (luma_appkit.ink, .ink_canvas): handwriting ink.
-LUMAUI_API_LEVEL = 25
+LUMAUI_API_LEVEL = 26
 
 _PACKAGE = Path(__file__).resolve().parent
 _portable_installed: set[int] = set()

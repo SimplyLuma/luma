@@ -10,6 +10,14 @@ section: Overview
 Changes to these docs that affect what you build, newest first. Platform API
 changes name the platform version they apply to.
 
+## December 7, 2026: placed text blocks
+
+**Added**
+
+- `DocumentBlockLayout.set_places({line: (left, right, above)})`: transient
+  margins and space above for text blocks placed on a sheet
+  (`LUMAUI_API_LEVEL` 26).
+
 ## December 7, 2026: app steps in ink undo
 
 **Added**

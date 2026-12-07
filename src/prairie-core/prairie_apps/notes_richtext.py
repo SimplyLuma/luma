@@ -421,6 +421,9 @@ class RichTextPage:
         # Handwriting (notes_ink.NoteInk) when the window offers it; otherwise the ink run is kept as read.
         self.ink = None
         self.ink_run: dict[str, object] | None = None
+        # Pages/Canvas text blocks: [mark at the block's first paragraph, x, y, w] (sheet units from the
+        # text's origin); a block runs to the next one. Saved as `place` runs; Scroll shows them in order.
+        self.places: list[list] = []
         # Inline formats set with no selection: on (True) or off (False) for
         # the next thing typed, until the caret moves.
         self.pending: dict[str, bool] = {}
@@ -1594,8 +1597,53 @@ class RichTextPage:
         self._invalidate()
         self.fit_pictures()
         self.ink_run = next((dict(run) for run in runs if run.get("style") == "ink"), None)
+        self._load_places(runs)
         if self.ink is not None:
             self.ink.load(self.ink_run, body)
+
+    def _load_places(self, runs) -> None:
+        for mark, *_rest in self.places:
+            if not mark.get_deleted():
+                self.buffer.delete_mark(mark)
+        self.places = []
+        carriers = self._carriers()
+        for run in runs:
+            if run.get("style") == "place":
+                it = self.buffer.get_iter_at_offset(min(self.buffer_offset(int(run["start"]), carriers),
+                                                        self.buffer.get_char_count()))
+                self.add_place(it.get_line(), float(run["x"]), float(run["y"]), float(run["w"]))
+
+    def add_place(self, line: int, x: float, y: float, w: float) -> None:
+        """Start a placed block at paragraph `line` (replacing one that starts there)."""
+        self.places = [p for p in self.places if p[0].get_deleted() or
+                       self.buffer.get_iter_at_mark(p[0]).get_line() != line]
+        it = self.buffer.get_iter_at_line(line)
+        it = it[1] if isinstance(it, tuple) else it
+        self.places.append([self.buffer.create_mark(None, it, True), float(x), float(y), float(w)])
+
+    def place_blocks(self) -> list[tuple[int, float, float, float]]:
+        """(first line, x, y, w) of every placed block, in reading order, one per line."""
+        found: dict[int, tuple] = {}
+        for mark, x, y, w in self.places:
+            if not mark.get_deleted():
+                line = self.buffer.get_iter_at_mark(mark).get_line()
+                found.setdefault(line, (line, x, y, w))
+        return [found[line] for line in sorted(found)]
+
+    def _place_runs(self, plain, body_length: int) -> list[dict]:
+        blocks = self.place_blocks()
+        runs = []
+        for k, (line, x, y, w) in enumerate(blocks):
+            start = self.buffer.get_iter_at_line(line)
+            start = start[1] if isinstance(start, tuple) else start
+            if k + 1 < len(blocks):
+                end = self.buffer.get_iter_at_line(blocks[k + 1][0])
+                end = plain((end[1] if isinstance(end, tuple) else end).get_offset())
+            else:
+                end = body_length
+            runs.append({"start": plain(start.get_offset()), "end": end, "style": "place",
+                         "x": round(x, 1), "y": round(y, 1), "w": round(w, 1)})
+        return runs
 
     def link_tag(self, href: str) -> Gtk.TextTag:
         tag = self.buffer.create_tag(None, underline=Pango.Underline.SINGLE)
@@ -1648,6 +1696,7 @@ class RichTextPage:
             if found is not None:
                 at = plain(found.get_offset())
                 runs.append(dict(metadata, start=at, end=at + 1, style='file'))
+        runs.extend(self._place_runs(plain, len(body)))
         if with_ink:
             ink = self.ink.run(body) if self.ink is not None else self.ink_run
             if ink is not None:

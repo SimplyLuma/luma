@@ -52,6 +52,22 @@ def exchange(a: PageDoc, b: PageDoc) -> None:
     b.apply_update(a.update_since(b_sv))
 
 
+class PlacedBlocks(unittest.TestCase):
+    def test_place_fields_travel_as_one_attribute(self):
+        run = {"start": 0, "end": 5, "style": "place", "x": 48.0, "y": 312.5, "w": 360.0}
+        key = ("place", notes_crdt._run_value(run))
+        self.assertEqual(notes_crdt._run(key, 0, 5), run)
+        self.assertIn(key, notes_crdt.attribute_ranges("hello world", [run]))
+
+    @unittest.skipUnless(notes_crdt.available(), "pycrdt is not installed")
+    def test_place_round_trip(self):
+        body = "first\nsecond block\nthird"
+        runs = [{"start": 6, "end": 19, "style": "place", "x": 48.0, "y": 312.0, "w": 360.0},
+                {"start": 19, "end": 24, "style": "place", "x": 400.0, "y": 600.0, "w": 240.0}]
+        page = PageDoc.genesis("n9", "", body, runs)
+        self.assertEqual(normal(page.materialize()[2], body), normal(runs, body))
+
+
 @unittest.skipUnless(notes_crdt.available(), "pycrdt is not installed")
 class Conversion(unittest.TestCase):
     def test_sample_round_trip(self):

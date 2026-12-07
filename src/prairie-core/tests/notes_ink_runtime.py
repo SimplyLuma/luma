@@ -416,9 +416,60 @@ class LayoutTest(InkWindow):
         top, height = view.get_line_yrange(buffer.get_end_iter())
         row = self.ink._body_line()
         self.assertTrue(self.ink.type_at(20, top + height + 3 * row))
-        self.assertEqual(buffer.get_line_count(), lines + 3)
+        self.assertLessEqual(buffer.get_line_count(), lines + 1)   # at most one new paragraph, placed on the row
+        self.assertEqual(self.page.place_blocks()[-1][0], buffer.get_line_count() - 1)
         self.assertTrue(buffer.get_iter_at_mark(buffer.get_insert()).is_end())
         self.assertFalse(self.ink.type_at(20, 4))
+
+    def test_typing_in_empty_space_lands_where_you_tap(self):
+        self.w._set_ink_layout('canvas')
+        pump(.5)
+        buffer, view = self.page.buffer, self.page.view
+        top, height = view.get_line_yrange(buffer.get_end_iter())
+        row = self.ink._body_line()
+        tap_x, tap_y = 803, top + height + 4.4 * row
+        self.assertTrue(self.ink.type_at(tap_x, tap_y))
+        buffer.insert_at_cursor('Placed here')
+        pump(.8)
+        first, x, y, w = self.page.place_blocks()[-1]
+        self.assertEqual((x % 8, round(y / row, 6) % 1), (0, 0))   # on the grid
+        self.assertAlmostEqual(x, tap_x, delta=4)
+        self.assertAlmostEqual(y, tap_y, delta=row / 2 + 1)
+        it = buffer.get_iter_at_line(first)[1]
+        where = view.get_iter_location(it)
+        shown_x, shown_y = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, where.x, where.y)
+        self.assertAlmostEqual(shown_x, x, delta=2)
+        self.assertAlmostEqual(shown_y, y, delta=3)
+        note, _layer = self.saved_layer()
+        place = [r for r in note.runs if r['style'] == 'place']
+        self.assertEqual(len(place), 1)
+        self.assertEqual(note.body[place[0]['start']:place[0]['end']], 'Placed here')
+        self.assertTrue(note.body.endswith('\nPlaced here'))    # older apps read it in order
+        self.w._open_note(self.w.store.get_note('1'))
+        pump(.2)
+        self.w._open_note(self.w.store.get_note('3'))
+        pump(.8)
+        self.assertEqual(self.w.page.place_blocks()[-1][1:], (x, y, w))
+        # Drag the block by its left edge: it lands on the grid, the ink on its words goes with it.
+        ink, page = self.w.page.ink, self.w.page
+        box, _at = self.word_box('Placed')
+        draw(ink.over, line(box[0] + ink.frame.offset[0], box[1] + box[3] + ink.frame.offset[1] + 2,
+                            box[0] + box[2] + ink.frame.offset[0], box[1] + box[3] + ink.frame.offset[1] + 3))
+        ink._last_stroke = None
+        under = ink.layer.strokes()[-1]
+        self.assertIn('on', under.anchor)
+        before = self.shown_at(under)
+        k, bx, by, _bw = ink.block_at_edge(x + 1, y + 2)
+        ink.move_block(k, bx - 203, by + 3 * row)
+        pump(.8)
+        _line, nx, ny, _nw = page.place_blocks()[-1]
+        self.assertEqual((nx, ny), (bx - 200, by + 3 * row))
+        after = self.shown_at(under)
+        self.assertAlmostEqual(after[0] - before[0], -200, delta=3)
+        self.assertAlmostEqual(after[1] - before[1], 3 * row, delta=3)
+        self.w._set_ink_layout('scroll')
+        pump(.4)
+        self.assertEqual(self.w.document_layout.places, {})       # Scroll reads the blocks in order
 
     def test_title_sits_on_the_first_page_and_the_canvas(self):
         head, frame = self.w.note_head, self.ink.frame
@@ -596,6 +647,18 @@ class Pictures(InkWindow):
             self.w._ink_tool('lasso')
         elif mode in ('pages', 'canvas'):
             self.w._set_ink_layout(mode)
+        elif mode == 'blocks':
+            self.w._set_ink_layout('canvas')
+            pump(.4)
+            buffer, view = self.page.buffer, self.page.view
+            top, height = view.get_line_yrange(buffer.get_end_iter())
+            row = self.ink._body_line()
+            self.ink.type_at(24, top + height + 2 * row)
+            buffer.insert_at_cursor('Bring the spare mic.')
+            pump(.4)
+            top, height = view.get_line_yrange(buffer.get_end_iter())
+            self.ink.type_at(648, top + height + 3 * row)
+            buffer.insert_at_cursor('Questions for Ari: how long is the show, and who edits it?')
         elif mode in ('lined', 'paper-menu', 'grid-canvas'):
             self.w._set_ink_layout('canvas' if mode == 'grid-canvas' else 'pages')
             self.ink.set_paper(paper='grid' if mode == 'grid-canvas' else 'lines')
@@ -625,11 +688,11 @@ class Pictures(InkWindow):
             self.w.page.ink.over.select(blue[:1])
             pump(.3)
         scroll = self.w.body_scroll.get_vadjustment() if hasattr(self.w.body_scroll, 'get_vadjustment') else None
-        if mode in ('canvas', 'grid-canvas'):
+        if mode in ('canvas', 'grid-canvas', 'blocks'):
             frame = self.w.page.ink.frame
             pump(.4)
             self.w.body_scroll.get_hadjustment().set_value(frame.offset[0] * frame.scale - 60)
-            scroll.set_value((frame.offset[1] - frame.head_h) * frame.scale - 40)
+            scroll.set_value((frame.offset[1] - frame.head_h) * frame.scale - 40 + (560 if mode == 'blocks' else 0))
         elif mode in ('pages', 'lined', 'paper-menu'):
             pump(.6)
             scroll.set_value(0)
@@ -696,6 +759,9 @@ class Pictures(InkWindow):
 
     def test_tablet_light_grid_canvas(self):
         self.shoot('tablet-light-grid-canvas', False, 1280, 800, 'grid-canvas')
+
+    def test_desktop_light_canvas_blocks(self):
+        self.shoot('desktop-light-canvas-blocks', False, 1180, 740, 'blocks')
 
     def test_phone_dark_layout_menu(self):
         self.shoot('phone-dark-layout-menu', True, 390, 844, 'menu')

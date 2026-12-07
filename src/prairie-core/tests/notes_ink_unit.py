@@ -167,3 +167,14 @@ def notes_backend_ink(runs):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class PlaceRunTest(unittest.TestCase):
+    def test_backend_takes_placed_blocks_and_refuses_bad_ones(self):
+        from prairie_apps.notes_backend import _validate_runs
+        body = "first\nsecond"
+        _validate_runs(body, ({"start": 6, "end": 12, "style": "place", "x": 40, "y": 320.5, "w": 300},))
+        _validate_runs(body, ({"start": 12, "end": 12, "style": "place", "x": 0, "y": 0, "w": 240},))
+        for bad in ({"x": 40, "y": 3}, {"x": "40", "y": 3, "w": 9}, {"x": 1, "y": 2, "w": 0}, {"x": True, "y": 1, "w": 2}):
+            with self.assertRaises(ValueError):
+                _validate_runs(body, ({"start": 6, "end": 12, "style": "place", **bad},))
