@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Mon, 7 Dec 2026 12:00:00 -0600
+Subject: [PATCH] clutter/paint-context: Let introspection read the paint
+ flags
+
+clutter_paint_context_get_paint_flags() was (skip), so GJS had no
+ClutterPaintContext.get_paint_flags(). Shell code that keeps an actor out
+of captures asks whether a paint carries CLUTTER_PAINT_FLAG_CAPTURE (0036)
+from its paint vfunc; the call threw a TypeError on every such paint.
+Annotate it so the GIR and typelib carry the method.
+---
+ clutter/clutter/clutter-paint-context.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/clutter/clutter/clutter-paint-context.c b/clutter/clutter/clutter-paint-context.c
+--- a/clutter/clutter/clutter-paint-context.c
++++ b/clutter/clutter/clutter-paint-context.c
+@@ -224,7 +224,11 @@
+ }
+ 
+ /**
+- * clutter_paint_context_get_paint_flags: (skip)
++ * clutter_paint_context_get_paint_flags:
++ * @paint_context: The #ClutterPaintContext
++ *
++ * Returns: the flags of this paint; %CLUTTER_PAINT_FLAG_CAPTURE marks a
++ *   paint of the stage for a capture rather than for one of its views
+  */
+ ClutterPaintFlag
+ clutter_paint_context_get_paint_flags (ClutterPaintContext *paint_context)
+-- 
+2.47.0
+

@@ -868,6 +868,9 @@ framebuffer, which hid the pill on screen whenever an ancestor was redirected
 the stage rather than copy the screen (the pill was in shared screens). The
 pill gains Dismiss: the pill goes away for the running shares, the status
 cluster's sharing mark stays and brings it back. Shell .191.
+`paintsOnScreen()` reads the flag only where the Clutter typelib has
+`ClutterPaintContext.get_paint_flags()` (Mutter 0059); without it, a call on
+every paint threw a TypeError, and it keeps the framebuffer test.
 
 `0355-screen-share-ends-with-the-share.patch`: a share's ring and pill end
 when its Mutter screen cast session closes (`mutter-session` from
