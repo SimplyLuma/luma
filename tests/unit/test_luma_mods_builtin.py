@@ -543,5 +543,32 @@ class Units(unittest.TestCase):
             self.assertEqual(problems, ["units still loaded: luma-android.service (luma)"])
 
 
+
+class LoopDevicesHidden(unittest.TestCase):
+    """90-luma-mods-loop.rules: a Mod layer's loop device is never a volume."""
+
+    def test_mod_stores_match_and_nothing_else(self):
+        import fnmatch
+        import re
+        rules = Path(engine.__file__).resolve().parent.parent / "data" / "90-luma-mods-loop.rules"
+        text = rules.read_text()
+        match = re.search(r'^ATTRS\{loop/backing_file\}=="([^"]+)", ENV\{UDISKS_IGNORE\}="1"$', text, re.M)
+        self.assertIsNotNone(match, text)
+        self.assertIn('KERNEL!="loop*", GOTO="luma_mods_loop_end"', text)
+        patterns = match.group(1).split("|")
+
+        def hidden(path):
+            return any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
+
+        # As the kernel reports them: full paths, or relative to the mount
+        # systemd-sysext's namespace saw (/var/lib/... as /lib/...).
+        for path in ("/usr/lib/luma/mods/available/android.raw", "/var/lib/luma/mods/available/cosmic.raw",
+                     "/lib/luma/mods/available/cosmic.raw", "/var/lib/luma/mods/artifacts/sha256/ab/abcdef.raw"):
+            self.assertTrue(hidden(path), path)
+        for path in ("/home/luma/Downloads/disk.img", "/var/lib/libvirt/images/vm.img",
+                     "/run/media/luma/stick/luma.iso"):
+            self.assertFalse(hidden(path), path)
+
+
 if __name__ == "__main__":
     unittest.main()

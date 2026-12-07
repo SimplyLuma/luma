@@ -54,6 +54,7 @@ install -D -m 0755 bin/luma-mod-recover %{buildroot}%{_bindir}/luma-mod-recover
 install -D -m 0755 bin/luma-mod-data %{buildroot}%{_bindir}/luma-mod-data
 install -D -m 0755 bin/luma-mod-sysext-units %{buildroot}%{_libexecdir}/luma-mod-sysext-units
 install -D -m 0755 bin/luma-mod-builtin %{buildroot}%{_libexecdir}/luma-mod-builtin
+install -D -m 0644 data/90-luma-mods-loop.rules %{buildroot}%{_udevrulesdir}/90-luma-mods-loop.rules
 for unit in luma-mod-builtin.service luma-mod-builtin-recover.service luma-mod-builtin-recover-early.service; do
   install -D -m 0644 data/$unit %{buildroot}%{_unitdir}/$unit
 done
@@ -151,6 +152,7 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_bindir}/luma-mod-data
 %{_libexecdir}/luma-mod-sysext-units
 %{_libexecdir}/luma-mod-builtin
+%{_udevrulesdir}/90-luma-mods-loop.rules
 %{_unitdir}/luma-mod-builtin.service
 %{_unitdir}/luma-mod-builtin-recover.service
 %{_unitdir}/luma-mod-builtin-recover-early.service

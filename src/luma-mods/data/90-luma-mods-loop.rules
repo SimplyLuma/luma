@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: Apache-2.0
+# A loop device that backs a Mod's layer is part of the system, not a volume:
+# udisks (and so Files) ignores it. systemd-sysext attaches one per merged image
+# from the Mods' stores, /usr/lib/luma/mods (built-in) and /var/lib/luma/mods
+# (installed). The kernel reports the backing path relative to the mount the
+# opener saw (systemd-sysext opens images in its own namespace, so
+# /var/lib/luma/mods/... reads /lib/luma/mods/...), hence the suffix match.
+# ATTRS also covers the partitions of an image with a partition table.
+ACTION=="remove", GOTO="luma_mods_loop_end"
+SUBSYSTEM!="block", GOTO="luma_mods_loop_end"
+KERNEL!="loop*", GOTO="luma_mods_loop_end"
+ATTRS{loop/backing_file}=="*/luma/mods/*", ENV{UDISKS_IGNORE}="1"
+LABEL="luma_mods_loop_end"
