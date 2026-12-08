@@ -85,6 +85,10 @@ KEPT = ".local/share/luma/mods/kept"
 #: Desktop Mods delivered to this computer (not in the OS commit): DELIVERED/<name>.raw, described by the
 #: root-owned DELIVERED/<name>.json that came with it (scripts/mods/desktop/engine-manifest.py).
 DELIVERED = Path(os.environ.get("LUMA_MODS_DELIVERED", "/var/lib/luma/mods/available"))
+#: A turned-off desktop's image that a loop device still backed, kept until nothing does (free_parked).
+PARKED = Path(os.environ.get("LUMA_MODS_PARKED", "/var/lib/luma/mods/freeing"))
+#: Services whose idle worker processes load code from /usr on demand and outlive a merge (restart_worker_pools).
+WORKER_POOLS = ("systemd-userdbd.service", "systemd-nsresourced.service")
 #: A desktop Mod: a session the person picks at sign-in. Switched on and off, never "uninstalled".
 DESKTOP = "desktop"
 MANIFEST_LIMIT = 32 << 20
@@ -654,8 +658,94 @@ def refresh(remerge: bool = True) -> dict:
     the new overlay over the old one, and the old overlay (with the removed
     image and its loop device) stays referenced; an unmerge first releases it
     wherever nothing still uses it. The managers are reloaded by the caller."""
-    return system_caches.regenerate(merge=_merge, unmerge=_unmerge, remerge=remerge, shipped=shipped_set,
-                                     stale=unmerged_default_icon_themes)
+    record = system_caches.regenerate(merge=_merge, unmerge=_unmerge, remerge=remerge, shipped=shipped_set,
+                                       stale=unmerged_default_icon_themes)
+    if remerge:
+        restart_worker_pools()
+    return record
+
+
+def restart_worker_pools() -> None:
+    """systemd-userdbd and systemd-nsresourced keep idle worker processes (systemd-userwork,
+    systemd-nsresourcework) that load NSS modules and run their own binaries from /usr. A worker that
+    started, or loaded a module, while a Mod was merged runs from that merge's /usr overlay, which an
+    unmerge only detaches: the overlay, the Mod image's file system and the loop device under it stay
+    until the worker exits, and an idle pool keeps its workers. Both services are socket-activated and
+    hold no state, so a restart after every merge change moves their workers onto the /usr merged now."""
+    run("systemctl", "try-restart", *WORKER_POOLS, check=False, timeout=120)
+
+
+def image_loops(path: Path) -> list[str]:
+    """Loop devices whose backing file is PATH (matched by device and inode, as losetup -j does: the
+    kernel names the backing file by the path the opener saw, which differs in systemd-sysext's namespace)."""
+    try:
+        result = run("losetup", "--noheadings", "--output", "NAME", "--associated", str(path), check=False)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [line.strip() for line in (result.stdout or "").splitlines() if line.strip()]
+
+
+def release_image(path: Path, wait: float = 15.0) -> list[str]:
+    """Wait (at most WAIT seconds) until no loop device backs PATH; the loops still attached then."""
+    deadline = time.monotonic() + wait
+    while True:
+        loops = image_loops(path)
+        if not loops or time.monotonic() >= deadline:
+            return loops
+        time.sleep(0.5)
+
+
+def detached_processes(limit: int = 20) -> list[str]:
+    """Processes whose program is on a /usr no longer mounted (an unmerged overlay): what can keep an
+    unmerged image's loop device attached."""
+    found = []
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdigit():
+            continue
+        try:
+            exe = os.readlink(proc / "exe")
+            if exe.startswith("/usr/") and not exe.endswith(" (deleted)"):
+                continue
+            comm = (proc / "comm").read_text().strip()
+        except OSError:
+            continue
+        found.append(f"{proc.name}:{comm}:{exe}")
+        if len(found) >= limit:
+            break
+    return found
+
+
+def park_image(path: Path, name: str) -> Path | None:
+    """Move an image a loop device still backs out of the delivered set, so the Mod reads as off and its
+    space stays visible; free_parked deletes it once nothing backs it (at the next transaction or boot)."""
+    if not path.is_file():
+        return None
+    PARKED.mkdir(mode=0o700, parents=True, exist_ok=True)
+    target = PARKED / f"{name}.raw"
+    serial = 1
+    while os.path.lexists(target):
+        serial += 1
+        target = PARKED / f"{name}.{serial}.raw"
+    os.rename(path, target)
+    return target
+
+
+def free_parked() -> list[str]:
+    """Delete the parked images no loop device backs any more; the ones still backed stay."""
+    freed = []
+    try:
+        entries = sorted(PARKED.iterdir())
+    except OSError:
+        return freed
+    for entry in entries:
+        if entry.is_file() and not entry.is_symlink() and not image_loops(entry):
+            entry.unlink(missing_ok=True)
+            freed.append(entry.name)
+    try:
+        PARKED.rmdir()
+    except OSError:
+        pass
+    return freed
 
 
 def unmerged_default_icon_themes() -> set[str]:
@@ -1146,7 +1236,14 @@ def finish(journal: Journal, manifest: dict) -> None:
         if is_desktop(manifest):
             record["sessions_forgotten"] = forget_sessions(manifest)
             if mod_refs.offer(name) or mod_refs.fetched(name):
-                # A downloaded desktop goes completely; turning it on again downloads it again.
+                # A downloaded desktop goes completely; turning it on again downloads it again. Its image is
+                # deleted only once no loop device backs it: deleting it under an attached loop would hide
+                # its space until the loop went (a reboot), so an image still backed is parked instead.
+                image = Path(layer(manifest)["path"])
+                held = release_image(image)
+                if held:
+                    record["image_held"] = {"loops": held, "processes": detached_processes()}
+                    record["image_parked"] = str(park_image(image, name))
                 drop_download(name)
         if manifest.get("data") or record.get("delete_data"):
             data_tool("drop-data", name, *(["--delete-data"] if record.get("delete_data") else []))
@@ -1292,6 +1389,7 @@ def transact(name: str, action: str, delete_data: bool = False, transaction_id: 
 
 def recover() -> str:
     """An interrupted transaction: roll back before the commit, finish after."""
+    free_parked()
     record = read_journal()
     if not record or record.get("result") != "running":
         return "none"

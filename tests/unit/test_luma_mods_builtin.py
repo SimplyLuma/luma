@@ -445,13 +445,15 @@ class Units(unittest.TestCase):
         with CacheLayer() as caches, mock.patch.object(engine, "run", lambda *args, **kwargs: calls.append(args)):
             caches.files = []
             engine.refresh()
-            self.assertEqual([call[1] for call in calls], ["unmerge", "merge"])
+            # The worker pools restart onto the new /usr (else an idle worker pins the old overlay's loop).
+            self.assertEqual([call[1] for call in calls], ["unmerge", "merge", "try-restart"])
+            self.assertEqual(calls[-1][2:], engine.WORKER_POOLS)
             self.assertFalse(caches.layer.exists())
             calls.clear()
             caches.files = ["/usr/share/mime/mime.cache"]
             engine.refresh()
             # The caches are built from the Mods' merge, then merged as one more layer.
-            self.assertEqual([call[1] for call in calls], ["unmerge", "merge", "unmerge", "merge"])
+            self.assertEqual([call[1] for call in calls], ["unmerge", "merge", "unmerge", "merge", "try-restart"])
             self.assertTrue((caches.layer / "usr/share/mime/mime.cache").is_file())
             self.assertEqual(engine.system_caches.problems(caches.record), [])
 
@@ -463,7 +465,7 @@ class Units(unittest.TestCase):
             caches.shipped = True
             record = engine.refresh()
             # One merge, no build: the image composed its caches with exactly these Mods.
-            self.assertEqual([call[1] for call in calls], ["unmerge", "merge"])
+            self.assertEqual([call[1] for call in calls], ["unmerge", "merge", "try-restart"])
             self.assertFalse(caches.layer.exists())
             self.assertTrue(record["shipped"])
             calls.clear()

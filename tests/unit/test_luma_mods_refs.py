@@ -252,10 +252,40 @@ class Engine(Base):
         journal = engine.Journal({"mod": "hyprland", "action": "remove", "phases": [], "steps": ["a"] * 5})
         with mock.patch.object(engine.Journal, "save", lambda self: None), \
                 mock.patch.object(engine, "forget_sessions", lambda manifest: []), \
+                mock.patch.object(engine, "image_loops", lambda path: []), \
                 mock.patch.object(mod_refs, "drop", lambda name, delivered: dropped.append(name)):
             engine.finish(journal, record("hyprland", self.delivered, b"layer"))
         self.assertEqual(dropped, ["hyprland"])
         self.assertEqual(journal.record["result"], "done")
+        self.assertNotIn("image_held", journal.record)
+
+    def test_an_image_a_loop_still_backs_is_parked_until_the_loop_goes(self):
+        """Never delete an image under an attached loop device: its space would stay held, out of sight."""
+        (self.delivered / "hyprland.raw").write_bytes(b"layer")
+        parked, loops = self.root / "freeing", {"/dev/loop0"}
+        journal = engine.Journal({"mod": "hyprland", "action": "remove", "phases": [], "steps": ["a"] * 5})
+        with mock.patch.object(engine.Journal, "save", lambda self: None), \
+                mock.patch.object(engine, "forget_sessions", lambda manifest: []), \
+                mock.patch.object(engine, "PARKED", parked), \
+                mock.patch.object(engine, "image_loops", lambda path: sorted(loops)), \
+                mock.patch.object(engine, "release_image", lambda path: engine.image_loops(path)), \
+                mock.patch.object(engine, "detached_processes", lambda: ["42:systemd-userwor:/lib/systemd/systemd-userwork"]):
+            engine.finish(journal, record("hyprland", self.delivered, b"layer"))
+            self.assertEqual(journal.record["result"], "done")
+            self.assertEqual(journal.record["image_held"]["loops"], ["/dev/loop0"])
+            self.assertFalse((self.delivered / "hyprland.raw").exists())
+            self.assertEqual((parked / "hyprland.raw").read_bytes(), b"layer")
+            self.assertEqual(engine.free_parked(), [])
+            loops.clear()
+            self.assertEqual(engine.free_parked(), ["hyprland.raw"])
+            self.assertFalse(parked.exists())
+
+    def test_image_loops_match_by_losetup_associated(self):
+        result = subprocess.CompletedProcess([], 0, stdout="/dev/loop3\n", stderr="")
+        with mock.patch.object(engine, "run", lambda *args, **kwargs: result):
+            self.assertEqual(engine.image_loops(self.delivered / "hyprland.raw"), ["/dev/loop3"])
+        with mock.patch.object(engine, "run", side_effect=FileNotFoundError("losetup")):
+            self.assertEqual(engine.image_loops(self.delivered / "hyprland.raw"), [])
 
 
 @unittest.skipUnless(os.getuid() == 0 and shutil.which("ostree") and shutil.which("gpg"),
