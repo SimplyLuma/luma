@@ -2,7 +2,7 @@
 
 Name:           luma-relay
 Version:        0.1.0
-Release:        1.luma.12%{?dist}
+Release:        1.luma.13%{?dist}
 Summary:        Project Luma application compatibility integration
 License:        Apache-2.0
 URL:            https://projectluma.org/relay

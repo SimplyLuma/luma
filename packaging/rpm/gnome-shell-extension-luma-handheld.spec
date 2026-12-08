@@ -4,7 +4,7 @@
 
 Name:           gnome-shell-extension-luma-handheld
 Version:        0.1.0
-Release:        1.luma.39%{?dist}
+Release:        1.luma.40%{?dist}
 Summary:        Luma handheld interaction policy
 License:        Apache-2.0
 URL:            https://project-luma.local/
@@ -87,7 +87,7 @@ install -D -m 0644 %{SOURCE14} \
 glib-compile-schemas %{_datadir}/glib-2.0/schemas &>/dev/null || :
 
 %changelog
-* Mon Dec 07 2026 Project Luma <builds@project-luma.local> - 0.1.0-@RELEASE@
+* Mon Dec 07 2026 Project Luma <builds@project-luma.local> - 0.1.0-1.luma.40
 - Build requires systemd-rpm-macros for the udev and user unit paths
 
 * Sun Aug 16 2026 Project Luma <builds@project-luma.local> - 0.1.0-1.luma.39
