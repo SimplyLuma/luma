@@ -58,7 +58,7 @@ verify_integration_payload() {
   (
     set -e
     cd "$verify_dir"
-    rpm2cpio "$integration_rpm" | cpio -idm --quiet
+    { rpm2cpio "$integration_rpm" || [ $? -eq 141 ]; } | cpio -idm --quiet
     test -x usr/libexec/luma-relay/wine/x86_64-windows/explorer.exe
     # PE DLLs are data payloads to the Linux filesystem and Fedora correctly
     # ships them without Unix execute bits.
@@ -143,7 +143,7 @@ rpmbuild_dir="$work_dir/rpmbuild"
 mkdir -p "$extract_dir" "$rpmbuild_dir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
 (
   cd "$extract_dir"
-  rpm2cpio "$srpm" | cpio -idm --quiet
+  { rpm2cpio "$srpm" || [ $? -eq 141 ]; } | cpio -idm --quiet
 )
 mv "$extract_dir/wine.spec" "$rpmbuild_dir/SPECS/"
 find "$extract_dir" -maxdepth 1 -type f -exec mv -t "$rpmbuild_dir/SOURCES" {} +
@@ -153,6 +153,11 @@ install -m 0644 "$repo_root/patches/wine/0001-luma-relay-native-notifications.pa
   cd "$rpmbuild_dir/SPECS"
   git apply "$repo_root/patches/wine/0000-luma-fedora-spec.patch"
 )
+
+# Native CI builds run directly inside the checkout. Wine Staging applies its
+# patches with `git apply`, which silently skips every file outside the tracked
+# tree of an enclosing repository, so hide the checkout from git.
+export GIT_CEILING_DIRECTORIES="$work_dir"
 
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" \
   "$rpmbuild_dir" "$FEDORA_RPM_BUILD_CONTAINER" '

@@ -59,14 +59,15 @@ install -m 0644 "$repo_root/packaging/rpm/gnome-shell-extension-luma-handheld.sp
 
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" \
   "$rpmbuild_dir" \
-  "$FEDORA_RPM_BUILD_CONTAINER" '
+  "$FEDORA_RPM_BUILD_CONTAINER" "$(cat <<'RPMBUILD_SCRIPT'
     set -euo pipefail
-    dnf5 -y install rpm-build
+    dnf5 -y install rpm-build dnf5-plugins
+    dnf5 -y builddep SPECS/gnome-shell-extension-luma-handheld.spec
     rpmbuild -ba --define "_topdir $PWD" SPECS/gnome-shell-extension-luma-handheld.spec
     rpm=$(find RPMS/noarch -name "gnome-shell-extension-luma-handheld-*.rpm" -print -quit)
     verify=$(mktemp -d)
     cd "$verify"
-    rpm2cpio "$OLDPWD/$rpm" | cpio -idm --quiet
+    { rpm2cpio "$OLDPWD/$rpm" || [ $? -eq 141 ]; } | cpio -idm --quiet
     js=usr/share/gnome-shell/extensions/handheld@project-luma.local/extension.js
     grep -Fq "enabled only by the mobile capability overlay" "$js"
     grep -Fq "Main.overview.show();" "$js"
@@ -153,7 +154,8 @@ install -m 0644 "$repo_root/packaging/rpm/gnome-shell-extension-luma-handheld.sp
     test -x usr/libexec/luma-kwin-keyboard-engine
     grep -Fq "SetExternalKeyboardVisible" usr/libexec/luma-keyboard-lab-session
     grep -Fq "Test temporarily" usr/libexec/luma-mobile-input-settings
-  '
+RPMBUILD_SCRIPT
+)"
 
 rm -rf "$output_dir"
 install -d -m 0755 "$output_dir/RPMS/noarch" "$output_dir/SRPMS"

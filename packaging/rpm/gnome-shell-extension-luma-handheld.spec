@@ -8,6 +8,7 @@ Release:        1.luma.39%{?dist}
 Summary:        Luma handheld interaction policy
 License:        Apache-2.0
 URL:            https://project-luma.local/
+BuildRequires:  systemd-rpm-macros
 Source0:        extension.js
 Source1:        metadata.json
 Source2:        README.md
@@ -86,6 +87,9 @@ install -D -m 0644 %{SOURCE14} \
 glib-compile-schemas %{_datadir}/glib-2.0/schemas &>/dev/null || :
 
 %changelog
+* Mon Dec 07 2026 Project Luma <builds@project-luma.local> - 0.1.0-@RELEASE@
+- Build requires systemd-rpm-macros for the udev and user unit paths
+
 * Sun Aug 16 2026 Project Luma <builds@project-luma.local> - 0.1.0-1.luma.39
 - Observe bottom navigation without claiming or delaying application touches
 - Preserve release-versus-hold after dock or application gesture consumption
