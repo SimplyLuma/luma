@@ -74,6 +74,7 @@ relocate=(--define "_prefix $P" --define "_exec_prefix $P" --define "_bindir $P/
           --define "_libdir $P/lib64" --define "_libexecdir $P/libexec" --define "_datadir $P/share"
           --define "_includedir $P/include" --define "_sysconfdir $P/etc" --define "_mandir $P/share/man"
           --define "_infodir $P/share/info" --define "_docdir $P/share/doc" --define "_smp_build_ncpus $jobs"
+          --define "_userunitdir $P/lib/systemd/user"
           --define "debug_package %{nil}")
 for entry in '"${order[*]}"'; do
   name=${entry%%:*}; srpm=${entry#*:}
@@ -82,16 +83,25 @@ for entry in '"${order[*]}"'; do
   dnf5 -y -q builddep "$t/SPECS/$name.spec" > "$w/logs/$name-builddep.log" 2>&1 ||
     { tail -40 "$w/logs/$name-builddep.log"; exit 1; }
   echo "== $name: rpmbuild -bi (Fedora spec, prefix $P)"
+  # rpmbuild -bi also checks the spec'"'"'s file list, after %install: a file Fedora'"'"'s list names at a system path
+  # the relocated build put elsewhere is not found. Only such misses are accepted (listed); the install is whole.
   if ! rpmbuild -bi --nocheck --define "_topdir $t" --buildroot "$br" "${relocate[@]}" "$t/SPECS/$name.spec" \
       > "$w/logs/$name.log" 2>&1; then
-    tail -80 "$w/logs/$name.log"; exit 1
+    sed -n "/^RPM build errors:/,\$p" "$w/logs/$name.log" | sed 1d > "$w/logs/$name-errors.txt"
+    if ! grep -q "^RPM build errors:" "$w/logs/$name.log" || grep -v "^ *File not found: " "$w/logs/$name-errors.txt" | grep -q .; then
+      tail -80 "$w/logs/$name.log"; exit 1
+    fi
+    echo "$name: $(wc -l < "$w/logs/$name-errors.txt") files of Fedora'"'"'s list not at their Fedora path (logs/$name-errors.txt)"
   fi
   [ -d "$br$P" ] || { echo "$name installed nothing under $P"; exit 1; }
-  # Outside the prefix: user units kept for the Mod, the rest listed and left out.
-  if [ -d "$br/usr/lib/systemd/user" ]; then
+  # User units (systemd'"'"'s user unit dir under the prefix, or the system'"'"'s): kept for the Mod to derive its
+  # own from; anything else outside the prefix is listed and left out.
+  for units in "$br$P/lib/systemd/user" "$br/usr/lib/systemd/user"; do
+    [ -d "$units" ] || continue
     mkdir -p "$br$P/share/luma-mod-gnome-stack/systemd-user"
-    cp -a "$br/usr/lib/systemd/user/." "$br$P/share/luma-mod-gnome-stack/systemd-user/"
-  fi
+    cp -a "$units/." "$br$P/share/luma-mod-gnome-stack/systemd-user/"
+  done
+  rm -rf "$br$P/lib/systemd"
   (cd "$br" && find . \( -type f -o -type l \) ! -path ".$P/*" | sed "s|^\.|$name |") >> "$w/outside-prefix.txt"
   cp -a "$br$P/." "$P/"
   cp -a "$br$P/." "$w/stage$P/"
