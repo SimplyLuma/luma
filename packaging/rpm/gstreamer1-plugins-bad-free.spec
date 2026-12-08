@@ -33,7 +33,7 @@
 
 Name:           gstreamer1-plugins-bad-free
 Version:        1.28.8
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        GStreamer streaming media framework "bad" plugins
 
 # main code is LGPL-2.1-or-later AND LGPL-2.0-or-later

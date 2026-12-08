@@ -4,7 +4,7 @@
 
 Name:           luma-beam-web
 Version:        0.1.0
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        Beam to any browser over WebRTC with a room code
 # luma-beam-web: MPL-2.0. The page's inline icons are Lucide (ISC), parts of which
 # come from Feather (MIT).

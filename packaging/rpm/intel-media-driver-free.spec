@@ -12,7 +12,7 @@
 
 Name:       intel-media-driver-free
 Version:    26.3.5
-Release:    1.luma.1%{?dist}
+Release:    1.luma.2%{?dist}
 Summary:    The Intel Media Driver for VAAPI
 License:    MIT and BSD
 URL:        https://github.com/intel/media-driver

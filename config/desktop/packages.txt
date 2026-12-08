@@ -56,9 +56,9 @@ iio-sensor-proxy-3.8-2.luma.1.fc44.x86_64
 xdg-desktop-portal-1.22.1-1.luma.8.fc44.x86_64
 
 # Camera stack (replace Fedora base packages)
-libcamera-0.7.2-2.luma.3.fc44.x86_64
-libcamera-ipa-0.7.2-2.luma.3.fc44.x86_64
-libcamera-gstreamer-0.7.2-2.luma.3.fc44.x86_64
+libcamera-0.7.2-2.luma.4.fc44.x86_64
+libcamera-ipa-0.7.2-2.luma.4.fc44.x86_64
+libcamera-gstreamer-0.7.2-2.luma.4.fc44.x86_64
 
 NetworkManager-1:1.56.1-2.luma.2.fc44.x86_64
 NetworkManager-adsl-1:1.56.1-2.luma.2.fc44.x86_64
@@ -181,7 +181,7 @@ mesa-libEGL-26.2.5-1.luma.5.fc44.x86_64
 mesa-libGL-26.2.5-1.luma.5.fc44.x86_64
 mesa-libgbm-26.2.5-1.luma.5.fc44.x86_64
 mesa-vulkan-drivers-26.2.5-1.luma.5.fc44.x86_64
-libva-intel-media-driver-26.3.5-1.luma.1.fc44.x86_64
+libva-intel-media-driver-26.3.5-1.luma.2.fc44.x86_64
 
 # Raspberry Pi 5 hardware target only (config/os/desktop-targets.json
 # hardware_targets): the Luma Pi kernel replaces Fedora's, platform support,
@@ -189,5 +189,5 @@ libva-intel-media-driver-26.3.5-1.luma.1.fc44.x86_64
 kernel-luma-rpi-7.2.15-1.luma.rpi.fc44.aarch64
 luma-rpi5-platform-0.4.0-1.luma.2.fc44.noarch
 luma-rpi-bluetooth-firmware-0-1.20251002gitcdf61dc.luma.1.fc44.noarch
-gstreamer1-plugins-bad-free-1.28.8-1.luma.1.fc44.aarch64
-gstreamer1-plugins-bad-free-libs-1.28.8-1.luma.1.fc44.aarch64
+gstreamer1-plugins-bad-free-1.28.8-1.luma.2.fc44.aarch64
+gstreamer1-plugins-bad-free-libs-1.28.8-1.luma.2.fc44.aarch64

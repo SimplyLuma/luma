@@ -2,7 +2,7 @@
 # README). Rebase on Fedora's spec when Fedora updates the package.
 Name:    libcamera
 Version: 0.7.2
-Release: 2.luma.3%{?dist}
+Release: 2.luma.4%{?dist}
 Summary: A library to support complex camera ISPs
 # see .reuse/dep5 and COPYING for details
 License: LGPL-2.1-or-later
