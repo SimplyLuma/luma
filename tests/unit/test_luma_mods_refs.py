@@ -87,6 +87,8 @@ class Offers(Base):
             self.assertEqual(mod_refs.remote_options("luma")["gpgkeypath"], "/etc/pki/ostree/luma-release.gpg")
 
 
+@unittest.skipUnless((ROOT / "image/luma-desktop/scripts/build-mod-layers.py").is_file(),
+                     "needs the whole source tree (not in the package build)")
 class ImageOffers(Base):
     def test_the_image_offers_every_desktop_mod_in_the_source(self):
         import importlib.util

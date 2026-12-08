@@ -66,7 +66,7 @@ tar -C "$repo_root" --exclude=__pycache__ --exclude='*.pyc' --exclude=.pytest_ca
   src/luma-mods/data src/luma-mods/README.md packaging/rpm/luma-mods.spec \
   tests/unit/test_luma_mods.py tests/unit/test_luma_mods_profile_boundary.py tests/unit/test_luma_mods_profile_client.py \
   tests/unit/test_luma_mods_builtin.py tests/unit/test_luma_mods_drop_data.py tests/unit/test_luma_mods_layer_guard.py \
-  tests/unit/test_luma_mods_desktops.py \
+  tests/unit/test_luma_mods_desktops.py tests/unit/test_luma_mods_refs.py \
   tests/fixtures/mods \
   config/desktop/packages.txt config/shared/application-packages.txt \
   examples/mods LICENSE.md | tar -xf - -C "$archive_dir"
@@ -81,6 +81,7 @@ install -m 0644 "$archive_dir/tests/unit/test_luma_mods.py" \
   "$archive_dir/tests/unit/test_luma_mods_profile_boundary.py" "$archive_dir/tests/unit/test_luma_mods_profile_client.py" \
   "$archive_dir/tests/unit/test_luma_mods_builtin.py" "$archive_dir/tests/unit/test_luma_mods_drop_data.py" \
   "$archive_dir/tests/unit/test_luma_mods_layer_guard.py" "$archive_dir/tests/unit/test_luma_mods_desktops.py" \
+  "$archive_dir/tests/unit/test_luma_mods_refs.py" \
   "$work_dir/luma-mods/tests/unit/"
 cp -R "$archive_dir/examples/mods" "$work_dir/luma-mods/examples/"
 mkdir -p "$work_dir/luma-mods/tests/fixtures"
