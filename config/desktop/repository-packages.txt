@@ -55,3 +55,10 @@ hyprpaper-0.8.5-3.luma.1.fc44.x86_64
 xdg-desktop-portal-hyprland-1:1.5.0-3.luma.1.fc44.x86_64
 hyprpolkitagent-0.2.0-3.luma.1.fc44.x86_64
 hyprlauncher-0.1.7-3.luma.1.fc44.x86_64
+#
+# Stock GNOME for the GNOME desktop Mod: Fedora 44's gtk4, libadwaita, mutter,
+# gnome-shell, nautilus and gnome-control-center without Luma's patches, built
+# under /usr/lib/luma-mod-gnome (config/desktop/gnome-stack-sources.txt,
+# scripts/packages/build-gnome-stack.sh). Only the GNOME Mod uses it
+# (config/mods/gnome); never in the image.
+luma-mod-gnome-stack-50.6-1.luma.1.fc44.x86_64

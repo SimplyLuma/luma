@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# gnome Mod: the luma-gnome session's environment, then gnome-session (the arguments), which hands it to the
+# session's services. Only this session reads any of it; nothing is written to /usr or the home.
+# - The stack's data first (XDG_DATA_DIRS): stock GNOME Shell, Files and Settings and their desktop files.
+# - GNOME's own settings defaults: the schemas are compiled at each sign-in into the runtime dir from the base's
+#   schema XML with the stack's over it, and no override but the stack's and the Mod's (Luma's wallpaper and
+#   apps), so none of Prairie's defaults apply.
+# - GNOME's own settings database (dconf profile luma-gnome): what the person changes here stays here; their
+#   own settings beneath it are read, never changed.
+stack=/usr/lib/luma-mod-gnome
+mod=/usr/share/luma/mods/gnome
+run=${XDG_RUNTIME_DIR:?}/luma-mod-gnome
+rm -rf "$run" && mkdir -p "$run/schemas.src" "$run/schemas" || exit 1
+for f in /usr/share/glib-2.0/schemas/*.xml "$stack"/share/glib-2.0/schemas/*.xml \
+         "$stack"/share/glib-2.0/schemas/*.override "$mod"/schemas/*.override; do
+  [ -f "$f" ] && ln -sf "$f" "$run/schemas.src/"
+done
+glib-compile-schemas --targetdir="$run/schemas" "$run/schemas.src" || exit 1
+export GSETTINGS_SCHEMA_DIR="$run/schemas"
+export XDG_DATA_DIRS="$stack/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+export DCONF_PROFILE=luma-gnome
+exec "$@"

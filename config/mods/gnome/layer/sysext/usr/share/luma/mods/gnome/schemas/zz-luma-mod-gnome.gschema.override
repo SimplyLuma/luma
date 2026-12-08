@@ -1,0 +1,11 @@
+# gnome Mod: Luma's wallpaper, and Luma's apps in the dash slots GNOME fills with its own (browser, calendar,
+# music, files, software, editor), as a distribution ships GNOME. Everything else is GNOME's own default.
+[org.gnome.desktop.background]
+picture-uri='file:///usr/share/backgrounds/luma/prism.png'
+picture-uri-dark='file:///usr/share/backgrounds/luma/prism.png'
+
+[org.gnome.desktop.screensaver]
+picture-uri='file:///usr/share/backgrounds/luma/prism.png'
+
+[org.gnome.shell]
+favorite-apps=['viola-browser.desktop', 'org.projectluma.Calendar.desktop', 'org.projectluma.Tide.desktop', 'org.gnome.Nautilus.desktop', 'org.projectluma.Depot.desktop', 'org.projectluma.Terminal.desktop']

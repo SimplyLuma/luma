@@ -1,0 +1,2 @@
+# GNOME's own wallpapers, in its background picker (the base has them today).
+gnome-backgrounds

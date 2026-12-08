@@ -376,6 +376,14 @@
         "config/desktop/hyprland-sources.txt",
         "patches/hyprlock/"
       ]
+    },
+    "gnome-mod-stack": {
+      "recipe": "scripts/packages/build-gnome-stack.sh",
+      "spec": "packaging/rpm/luma-mod-gnome-stack.spec",
+      "paths": [
+        "config/desktop/gnome-stack-sources.txt",
+        "packaging/rpm/luma-mod-gnome-stack.spec"
+      ]
     }
   }
 }
