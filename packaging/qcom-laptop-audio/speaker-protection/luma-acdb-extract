@@ -1,0 +1,253 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: BSD-3-Clause
+"""Build an AudioReach module calibration file (*-cal.bin) from the board's own
+vendor ACDB, on the machine that owns it. Nothing it reads or writes is ever
+redistributed.
+
+  luma-acdb-extract inspect ACDB [--iid 0x411a ...]
+  luma-acdb-extract build --board BOARD --acdb ACDB --out CAL [--boards boards.tsv]
+
+build refuses (exit 1, no output file) when the ACDB hash differs from the
+board row, a mapped module is missing or has the wrong module id, a required
+parameter is absent, a tag selection is not exactly one entry, or a record
+would carry a kernel-owned parameter. Without the file the kernel refuses to
+open the speaker graph, so every refusal leaves the speakers off.
+
+Calibration file (little endian): header {u32 magic "ARCL", u32 version 1,
+u32 num_records, u32 file_size}; records {u32 module_instance_id,
+u32 param_id, u32 param_size, u32 flags 0, data, zero pad to 8 bytes}.
+"""
+
+import argparse
+import hashlib
+import os
+import struct
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import luma_acdb  # noqa: E402
+
+MAGIC = 0x4C435241
+VERSION = 1
+MAX_FILE = 1 << 20
+MAX_RECORDS = 512
+MAX_PARAM = 1 << 16
+# Run-time state the kernel owns: op modes, R0/T0, VI ex mode.
+KERNEL_OWNED = {0x080011E9, 0x080011F4, 0x080011F5, 0x080011FF}
+PARAM_ID_SP_VI_STATIC_CFG = 0x080011F6
+PARAM_ID_SP_VI_CHANNEL_MAP_CFG = 0x08001203
+MODULE_ID_SP = 0x070010E2
+MODULE_ID_SP_VI = 0x070010E3
+
+BOARD_COLUMNS = ("source", "firmware", "speakers", "amps", "acdb_path", "acdb_sha256",
+                 "sp_subgraph", "sp_map", "sp_tags", "vi_rate")
+
+
+class Refuse(Exception):
+    pass
+
+
+def parse_int(s):
+    return int(s, 0)
+
+
+def read_board(path, board):
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if not line.strip() or line.startswith("#"):
+                continue
+            cols = line.rstrip("\n").split("\t")
+            if os.path.basename(cols[0]).removesuffix(".m4") != board:
+                continue
+            if len(cols) != len(BOARD_COLUMNS):
+                raise Refuse(f"{path}: {board} has {len(cols)} columns, want {len(BOARD_COLUMNS)}")
+            return dict(zip(BOARD_COLUMNS, cols))
+    raise Refuse(f"{path}: no row for {board}")
+
+
+def parse_map(text):
+    """'acdb_iid:module_id:topology_iid,...' -> {acdb_iid: (module_id, topology_iid)}"""
+    out = {}
+    for item in text.split(","):
+        a, m, t = (parse_int(x) for x in item.split(":"))
+        out[a] = (m, t)
+    return out
+
+
+def parse_tags(text):
+    """'tag=v/v/v;tag=v' -> {tag: (v, v, v)}"""
+    out = {}
+    for item in filter(None, text.split(";")):
+        tag, values = item.split("=")
+        out[parse_int(tag)] = tuple(parse_int(v) for v in values.split("/"))
+    return out
+
+
+def select(acdb, row):
+    sg = parse_int(row["sp_subgraph"])
+    mapping = parse_map(row["sp_map"])
+    tags = parse_tags(row["sp_tags"])
+    amps = parse_int(row["amps"])
+    vi_rate = parse_int(row["vi_rate"])
+    if vi_rate not in (8000, 48000):
+        raise Refuse(f"vi_rate {vi_rate} is not 8000 or 48000")
+    modules = acdb.subgraph_modules().get(sg)
+    if modules is None:
+        raise Refuse(f"subgraph {sg:#x} not in the ACDB")
+    for aiid, (mid, _) in mapping.items():
+        if modules.get(aiid) != mid:
+            raise Refuse(f"iid {aiid:#x} is module {modules.get(aiid, 0):#x}, want {mid:#x}")
+    if sorted(m for m, _ in mapping.values()).count(MODULE_ID_SP) != 1 or \
+            [m for m, _ in mapping.values()].count(MODULE_ID_SP_VI) != 1:
+        raise Refuse("sp_map needs exactly one SP and one SP VI module")
+
+    defaults = [e for e in acdb.subgraph_cal() if e.subgraph == sg and not e.ckv]
+    if len(defaults) != 1:
+        raise Refuse(f"subgraph {sg:#x}: {len(defaults)} default calibration entries, want 1")
+    params = {}
+    for p in defaults[0].params:
+        if p.iid in mapping:
+            params[(p.iid, p.pid)] = p.data
+    tagged = [e for e in acdb.tag_cal() if e.subgraph == sg]
+    for tag, values in tags.items():
+        hits = [e for e in tagged if e.tag == tag and e.keys == values]
+        if len(hits) != 1:
+            raise Refuse(f"tag {tag:#x} {values}: {len(hits)} entries, want 1")
+        for p in hits[0].params:
+            if p.iid in mapping:
+                params[(p.iid, p.pid)] = p.data
+    for tag in {e.tag for e in tagged if any(p.iid in mapping for p in e.params)} - set(tags):
+        raise Refuse(f"tag {tag:#x} tunes a mapped module but sp_tags does not select it")
+
+    vi = next(a for a, (m, _) in mapping.items() if m == MODULE_ID_SP_VI)
+    for aiid, (mid, _) in mapping.items():
+        if mid in (MODULE_ID_SP, MODULE_ID_SP_VI) and not any(k[0] == aiid for k in params):
+            raise Refuse(f"no calibration for {aiid:#x}")
+    static = params.get((vi, PARAM_ID_SP_VI_STATIC_CFG))
+    chmap = params.get((vi, PARAM_ID_SP_VI_CHANNEL_MAP_CFG))
+    if static is None or chmap is None:
+        raise Refuse("SP VI static config or channel map missing")
+    if struct.unpack_from("<I", static)[0] != amps:
+        raise Refuse(f"SP VI static config is for {struct.unpack_from('<I', static)[0]} speakers, board has {amps}")
+    if struct.unpack_from("<I", chmap)[0] != 2 * amps:
+        raise Refuse(f"VI channel map has {struct.unpack_from('<I', chmap)[0]} entries, want {2 * amps}")
+    # The VI rate on the Linux SoundWire bus is a board decision (see the
+    # proof plan); sampling_rate is the second word of the static config.
+    params[(vi, PARAM_ID_SP_VI_STATIC_CFG)] = static[:4] + struct.pack("<I", vi_rate) + static[8:]
+
+    records = []
+    for (aiid, pid), data in sorted(params.items()):
+        if pid in KERNEL_OWNED:
+            raise Refuse(f"{aiid:#x}: parameter {pid:#x} is kernel-owned")
+        records.append((mapping[aiid][1], pid, data))
+    return records
+
+
+def encode(records):
+    if not 1 <= len(records) <= MAX_RECORDS:
+        raise Refuse(f"{len(records)} records")
+    body = b""
+    for iid, pid, data in records:
+        if not iid or not pid or not 1 <= len(data) <= MAX_PARAM:
+            raise Refuse(f"bad record {iid:#x}/{pid:#x} size {len(data)}")
+        body += struct.pack("<4I", iid, pid, len(data), 0) + data + b"\0" * (-len(data) % 8)
+    size = 16 + len(body)
+    if size > MAX_FILE:
+        raise Refuse(f"calibration file would be {size} bytes")
+    return struct.pack("<4I", MAGIC, VERSION, len(records), size) + body
+
+
+def decode(blob):
+    """Inverse of encode with the kernel's checks; used by tests and the guard."""
+    if len(blob) < 16:
+        raise Refuse("short file")
+    magic, version, n, size = struct.unpack_from("<4I", blob)
+    if magic != MAGIC or version != VERSION or size != len(blob) or size > MAX_FILE \
+            or not 1 <= n <= MAX_RECORDS:
+        raise Refuse("bad header")
+    off, out = 16, []
+    for _ in range(n):
+        if off + 16 > size:
+            raise Refuse("truncated record")
+        iid, pid, psize, flags = struct.unpack_from("<4I", blob, off)
+        end = off + 16 + psize + (-psize % 8)
+        if not iid or not pid or flags or not 1 <= psize <= MAX_PARAM or end > size \
+                or pid in KERNEL_OWNED or any(blob[off + 16 + psize:end]):
+            raise Refuse(f"bad record at {off}")
+        out.append((iid, pid, blob[off + 16:off + 16 + psize]))
+        off = end
+    if off != size:
+        raise Refuse("trailing bytes")
+    return out
+
+
+def write_atomic(path, blob):
+    d = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(dir=d, prefix=".cal.")
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(blob)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def cmd_build(args):
+    row = read_board(args.boards, args.board)
+    with open(args.acdb, "rb") as f:
+        blob = f.read()
+    digest = hashlib.sha256(blob).hexdigest()
+    if digest != row["acdb_sha256"]:
+        raise Refuse(f"{args.acdb}: sha256 {digest} is not the pinned {row['acdb_sha256']}")
+    cal = encode(select(luma_acdb.Acdb(blob), row))
+    decode(cal)
+    write_atomic(args.out, cal)
+    print(f"{args.out}: {len(decode(cal))} records, sha256 {hashlib.sha256(cal).hexdigest()}")
+
+
+def cmd_inspect(args):
+    acdb = luma_acdb.load(args.acdb)
+    want = set(args.iid or [])
+    mods = acdb.subgraph_modules()
+    for e in acdb.subgraph_cal():
+        hit = [p for p in e.params if not want or p.iid in want]
+        if hit:
+            print(f"sg {e.subgraph:#x} ckv {[(hex(k), hex(v)) for k, v in e.ckv]}")
+            for p in hit:
+                mid = mods.get(e.subgraph, {}).get(p.iid, 0)
+                print(f"  iid {p.iid:#x} module {mid:#x} param {p.pid:#x} {len(p.data)} B")
+    for e in acdb.tag_cal():
+        hit = [p for p in e.params if not want or p.iid in want]
+        if hit:
+            print(f"sg {e.subgraph:#x} tag {e.tag:#x} keys {[hex(v) for v in e.keys]}")
+            for p in hit:
+                print(f"  iid {p.iid:#x} param {p.pid:#x} {len(p.data)} B")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="luma-acdb-extract")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("build")
+    b.add_argument("--board", required=True)
+    b.add_argument("--acdb", required=True)
+    b.add_argument("--out", required=True)
+    b.add_argument("--boards", default="/usr/share/luma/qcom-laptop-audio/boards.tsv")
+    i = sub.add_parser("inspect")
+    i.add_argument("acdb")
+    i.add_argument("--iid", type=parse_int, action="append")
+    args = ap.parse_args(argv)
+    try:
+        (cmd_build if args.cmd == "build" else cmd_inspect)(args)
+    except (Refuse, luma_acdb.AcdbError, OSError, ValueError) as e:
+        print(f"luma-acdb-extract: refused: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
