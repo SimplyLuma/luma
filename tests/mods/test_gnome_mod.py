@@ -53,7 +53,7 @@ class Stack(unittest.TestCase):
         self.assertIn('%global __provides_exclude_from ^%{prefix}/', text)
         self.assertIn('%global __requires_exclude ^(%{private_sonames})\\\\.so', text)
         files = text.split('%files', 1)[1].split()
-        self.assertEqual(files, ['%{prefix}/'])
+        self.assertEqual(files, ['%defattr(-,root,root,0755)', '%{prefix}/'])
 
     def test_pinned_and_built(self):
         self.assertEqual(re.search(r'^LUMA=(.*)$', conf(), re.M).group(1).split(), ['luma-mod-gnome-stack'])

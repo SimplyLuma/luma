@@ -31,6 +31,10 @@ session; the base system's GNOME (Prairie) is not touched.
 %install
 mkdir -p %{buildroot}%{prefix}
 cp -a %{stage}%{prefix}/. %{buildroot}%{prefix}/
+# Modes as Fedora ships them, whatever the build directory's: directories 0755, nothing writable but by root.
+find %{buildroot}%{prefix} -type d -exec chmod 0755 {} +
+find %{buildroot}%{prefix} -type f -exec chmod u+rw,go+r,go-w {} +
 
 %files
+%defattr(-,root,root,0755)
 %{prefix}/
