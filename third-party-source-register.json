@@ -11370,6 +11370,9 @@
     "packaging/rpm/luma-charlie.spec": [
       "Apache-2.0"
     ],
+    "packaging/rpm/luma-mod-gnome-stack.spec": [
+      "Apache-2.0"
+    ],
     "packaging/rpm/luma-continuity.spec": [
       "Apache-2.0"
     ],
@@ -13401,6 +13404,9 @@
       "Apache-2.0"
     ],
     "scripts/packages/build-hyprland.sh": [
+      "Apache-2.0"
+    ],
+    "scripts/packages/build-gnome-stack.sh": [
       "Apache-2.0"
     ],
     "scripts/packages/build-dash-to-dock.sh": [

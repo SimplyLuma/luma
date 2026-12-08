@@ -1,0 +1,12 @@
+# gnome Mod: gnome-session hands the luma-gnome session's environment to the person's user manager, which
+# outlives the session. When the session ends, the manager's values from before it come back, so the next
+# session (and its bus) never reads GNOME's data dirs or settings.
+[Unit]
+Description=GNOME (Mod) session environment
+PartOf=gnome-session@luma-gnome.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/true
+ExecStop=/usr/libexec/luma-mod-gnome/gnome-session-env --end

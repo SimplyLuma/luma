@@ -1,0 +1,10 @@
+# GNOME Mod stack (config/mods/gnome): Fedora 44 source RPMs, built without Luma's patches under
+# /usr/lib/luma-mod-gnome (design: gnome-on-luma-design.md). Build order; sha256 of the SRPM as Koji serves it
+# (kojipkgs.fedoraproject.org/packages/NAME/VERSION/RELEASE/src/, unsigned).
+gtk4-4.22.5-2.fc44.src.rpm 643fd9b54bc4b846ab89c1a8a0542365aa901d9b18c744a934f84a552d8b80a9
+libadwaita-1.9.4-1.fc44.src.rpm 29e427927f1ec4c6fa3c10822aa71218fa20c969c8680b4ff03177c7aade5ae5
+mutter-50.6-2.fc44.src.rpm 00d9e8406577605c1ba4cfad8f8c7fb9d143c62c0e153c11d0c916b3f546aa3b
+gnome-shell-50.6-1.fc44.src.rpm 8f70ef7bee8c979a2057365026527efd6afd06845c858f2857c3dfe998edc40c
+nautilus-50.4-2.fc44.src.rpm dcec17e8f304ee20d16e71ec92f70048ef753bdcbf2d34b6da2d0443f49c79be
+gnome-control-center-50.4-1.fc44.src.rpm 0f36a87b3fa4ee951def25bb5a684e7f64f5e9318001e001481062f7958f7fdc
+xdg-desktop-portal-gnome-50.0-1.fc44.src.rpm a85e4043e213f3aeaeb7086f017467de7dbb1787e48abf93013d0ca4e2c37b09

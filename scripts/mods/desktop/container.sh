@@ -83,7 +83,11 @@ standin() {
   local name=$1 ver=$2 rel=$3 summary=$4 rpmf=$5; shift 5
   local d; d=$(mktemp -d); mkdir -p "$d/files"
   rpm -K "$rpmf" >> "$O/tools.log"
-  (cd "$d/files" && { rpm2cpio "$rpmf" || [ $? -eq 141 ]; } | cpio -idm --quiet)
+  # Not a pipe: cpio stops reading at the archive trailer, and under pipefail rpm2cpio's padding write after
+  # it can die of SIGPIPE (exit 141).
+  rpm2cpio "$rpmf" > "$d/payload.cpio"
+  (cd "$d/files" && cpio -idm --quiet < "$d/payload.cpio")
+  rm -f "$d/payload.cpio"
   local keep=$d/keep; : > "$keep"
   for p in "$@"; do
     [ -e "$d/files$p" ] || [ -L "$d/files$p" ] || { echo "stand-in $name: $p is not in $(basename "$rpmf")"; exit 4; }
@@ -219,7 +223,8 @@ if [ -d "$R/etc/xdg" ] && [ -n "$(ls -A "$R/etc/xdg")" ]; then
   mkdir -p "$P$MOD/xdg"; cp -a "$R/etc/xdg/." "$P$MOD/xdg/"
 fi
 [ -d "$R/etc/pam.d" ] && { mkdir -p "$P/usr/lib/pam.d"; cp -a "$R/etc/pam.d/." "$P/usr/lib/pam.d/"; }
-(cd "$R/etc" && find . -mindepth 1 \( -path ./xdg -o -path './xdg/*' -o -path ./pam.d -o -path './pam.d/*' \) -prune -o -print | sort) > "$O/etc-dropped.txt"
+: > "$O/etc-dropped.txt"
+[ ! -d "$R/etc" ] || (cd "$R/etc" && find . -mindepth 1 \( -path ./xdg -o -path './xdg/*' -o -path ./pam.d -o -path './pam.d/*' \) -prune -o -print | sort) > "$O/etc-dropped.txt"
 
 # Units the packages enable on targets every session or the system reaches (default.target.wants ...) would
 # run in Prairie too: user units move to SESSION_TARGET (the Mod's sessions only); anything else refuses.
@@ -258,7 +263,7 @@ done
 mkdir -p "$P$MOD"
 { find "$P/usr/lib/systemd/user" -maxdepth 1 \( -type f -o -type l \) -name '*.service' ! -name '*@.service' \
     -printf 'unit %f\n' 2>/dev/null || true
-  cat "$P"/usr/share/dbus-1/services/*.service 2>/dev/null | sed -n 's/^Name=\(.*\)/bus \1/p'; } | sort -u > "$P$MOD/session-units"
+  { cat "$P"/usr/share/dbus-1/services/*.service 2>/dev/null || true; } | sed -n 's/^Name=\(.*\)/bus \1/p'; } | sort -u > "$P$MOD/session-units"
 cp "$P$MOD/session-units" "$O/session-units.txt"
 
 
