@@ -138,7 +138,8 @@ PY
   rm -rf "$tree"; install -d -m 0755 "$tree"
   install -m 0644 "$out/$mod.raw" "$out/$mod.json" "$tree/"
   # The ref's history is the builds for earlier OS commits: a device that has
-  # not updated yet still finds the build for its own commit.
+  # not updated yet still finds the build for its own commit. The ref moves only
+  # once the commit is signed (luma_os_mod_data_sign), hence --orphan.
   parent_args=() parent=
   if [ -f "$published_repo/config" ]; then
     parent=$(ostree rev-parse --repo="$published_repo" "$mod_ref" 2>/dev/null || true)
@@ -149,7 +150,7 @@ PY
   fi
   size=$(stat -c %s "$out/$mod.raw")
   title=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["title"])' "$out/$mod.json")
-  commit=$(ostree commit --repo="$candidate_repo" --tree=dir="$tree" --owner-uid=0 --owner-gid=0 \
+  commit=$(ostree commit --repo="$candidate_repo" --orphan --tree=dir="$tree" --owner-uid=0 --owner-gid=0 \
     --subject="$title for $LUMA_OS_VERSION" --body= "${parent_args[@]}" \
     --add-metadata-string=org.projectluma.mod.name="$mod" \
     --add-metadata-string=org.projectluma.mod.kind=desktop \
