@@ -140,9 +140,13 @@ for name in "${LUMA_BUILDS[@]}"; do
   nevra=$(grep -E "^$name-[^-]+-[^-]+\.(x86_64|aarch64|noarch)$" "$SRC/config/desktop/repository-packages.txt" |
     sed -E "s/\.(x86_64|aarch64)$/.$(uname -m)/") || true
   [ "$(printf '%s\n' "$nevra" | grep -c .)" = 1 ] || { echo "LUMA_BUILDS: no single repository-only pin for $name"; exit 4; }
+  # A pin carries the package's epoch (NAME-E:V-R.A); the pipeline's pool names the file after the pin,
+  # rpmbuild's output after NAME-V-R.A.
   rpmf=/w/luma-rpms/$nevra.rpm
+  [ -f "$rpmf" ] || rpmf=/w/luma-rpms/$(printf '%s' "$nevra" | sed -E 's/-[0-9]+:/-/').rpm
   [ -f "$rpmf" ] || { echo "LUMA_BUILDS: $nevra.rpm is not in --luma-rpms"; exit 4; }
-  [ "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$rpmf")" = "$nevra" ] || { echo "LUMA_BUILDS: $rpmf is not $nevra"; exit 4; }
+  [ "$(rpm -qp --qf '%{NAME}-%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}.%{ARCH}' "$rpmf")" = "$nevra" ] ||
+    { echo "LUMA_BUILDS: $rpmf is not $nevra"; exit 4; }
   rpm -K "$rpmf" >> "$O/tools.log"
   luma_rpm[$name]=$rpmf
   echo "$nevra $(sha256sum "$rpmf" | cut -d' ' -f1)" >> "$O/luma-builds.txt"
