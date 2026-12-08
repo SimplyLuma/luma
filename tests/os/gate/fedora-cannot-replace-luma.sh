@@ -52,16 +52,16 @@ not_installed=
 by_mod=
 not_names=
 for name in "${owned[@]}"; do
-  # configure-system.sh (images of 20261207) let rpm's "package X is not installed"
-  # line for a Mod data package into the list; it names no package.
+  # Every line names one package (20261207 images had rpm's "package X is not
+  # installed" line for a Mod data package in the list and in excludepkgs).
   case $name in *[[:space:]]*) not_names="$not_names [$name]"; continue ;; esac
   rpm -q "$name" >/dev/null 2>&1 && continue
   if grep -qxF -- "$name" <<<"$mod_provided"; then by_mod="$by_mod $name"
   else not_installed="$not_installed $name"; fi
 done
-if [ -n "$not_installed" ]; then emit owned-installed fail "listed but not installed:$not_installed"
-elif [ -n "$by_mod" ]; then emit owned-installed pass "every listed package is installed or provided by a built-in Mod:$by_mod${not_names:+; not package names:$not_names}"
-else emit owned-installed pass "every listed package is installed${not_names:+; not package names:$not_names}"; fi
+if [ -n "$not_installed$not_names" ]; then emit owned-installed fail "listed but not installed:${not_installed:- none}${not_names:+; not package names:$not_names}"
+elif [ -n "$by_mod" ]; then emit owned-installed pass "every listed package is installed or provided by a built-in Mod:$by_mod"
+else emit owned-installed pass "every listed package is installed"; fi
 
 # Every repository section in /etc/yum.repos.d excludes every owned name.
 out=$(python3 - "$list" <<'CHECK'

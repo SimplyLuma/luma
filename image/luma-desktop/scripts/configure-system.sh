@@ -257,7 +257,8 @@ PYMODDATA
 mapfile -t owned < <(
   python3 "$src/scripts/os/lib/desktop_target.py" --arch "$architecture" --profile "$profile" pins |
     while read -r nevra; do
-      rpm -q --qf '%{NAME}\n' "$nevra" 2>/dev/null && continue
+      # rpm -q prints "package X is not installed" on stdout: only a success names a package.
+      name=$(rpm -q --qf '%{NAME}\n' "$nevra" 2>/dev/null) && { echo "$name"; continue; }
       data_name=
       for name in $mod_data_names; do
         [[ $nevra == "$name"-[0-9]* ]] && data_name=$name
