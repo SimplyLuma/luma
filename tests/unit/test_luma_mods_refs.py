@@ -112,7 +112,7 @@ class FakeOstree:
     """The repository as `ostree` would answer: a ref whose history is COMMITS (newest first)."""
 
     def __init__(self, test, commits, image=b"layer"):
-        self.test, self.commits, self.image, self.calls = test, commits, image, []
+        self.test, self.commits, self.image, self.calls, self.refs = test, commits, image, [], set()
 
     def __call__(self, *args, check=True, timeout=0):
         self.calls.append(args)
@@ -132,8 +132,14 @@ class FakeOstree:
             staging.mkdir(parents=True)
             (staging / "hyprland.raw").write_bytes(self.image)
             (staging / "hyprland.json").write_text(json.dumps(record("hyprland", self.test.delivered, b"layer")))
+        elif args[0] == "pull" and args[1] == "--commit-metadata-only":
+            self.refs.add(f"{args[-2]}:{args[-1]}")
+        elif args[0] == "refs" and args[1:2] == ("--create",):
+            self.refs.add(args[2])
+        elif args[0] == "refs" and args[1:2] == ("--delete",):
+            self.refs.discard(args[2])
         elif args[0] == "refs" and args[1:] == ():
-            out = ""
+            out = "\n".join(sorted(self.refs))
         if check and code:
             raise mod_refs.RefError("failed")
         return subprocess.CompletedProcess(args, code, out, "")
@@ -173,15 +179,18 @@ class Fetch(Base):
             self.fetch(fake)
         self.assertFalse(any(call[0] == "pull" and len(call) == 3 for call in fake.calls))
         self.assertFalse(self.delivered.exists() and any(self.delivered.iterdir()))
+        self.assertFalse(self.repo.exists())
 
     def test_another_mods_commit_on_the_ref_is_refused(self):
         with self.assertRaisesRegex(mod_refs.RefError, "not this Mod"):
             self.fetch(FakeOstree(self, [commit("a", BOOTED, name="cosmic")]))
+        self.assertFalse(self.repo.exists())
 
     def test_an_image_that_does_not_match_its_record_is_not_delivered(self):
         with self.assertRaisesRegex(mod_refs.RefError, "does not match"):
             self.fetch(FakeOstree(self, [commit("a", BOOTED)], image=b"other"))
         self.assertFalse((self.delivered / "hyprland.raw").exists())
+        self.assertFalse(self.repo.exists())
 
     def test_drop_removes_the_pair_and_the_repository(self):
         fake = FakeOstree(self, [commit("a", BOOTED)])

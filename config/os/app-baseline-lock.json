@@ -130,7 +130,7 @@
       "pending": {
         "reason": "desktop Mod downloads (luma_mods.mod_refs); rebuild and reseal after merge",
         "expires": "2026-12-15",
-        "source_sha256": "38ba39f799d812fb59fbbdff7f16d62cf9c073ae274b3e383c71f49eba5f2af8"
+        "source_sha256": "9a3863c362e83da42d930a72bdb1885bd4817a218745c3d5044d894d45828eca"
       }
     },
     "org.projectluma.Notes": {

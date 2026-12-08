@@ -244,13 +244,20 @@ def fetch(name: str, remote: str, os_ref: str, booted: str, delivered: Path) -> 
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         if not (delivered / f"{name}.json").exists():
+            # The remote-tracking ref goes first, or the repository is not empty and stays.
+            forget_remote_ref(remote, ref)
             drop(name, delivered)
         raise
     finally:
-        # The remote-tracking ref (and the history fetched for the search) would keep objects.
+        forget_remote_ref(remote, ref)
+    return {"ref": ref, "commit": commit, "size": size, "built_for": record.get("built_for", {})}
+
+
+def forget_remote_ref(remote: str, ref: str) -> None:
+    """The remote-tracking ref (and the history fetched for the search) would keep objects."""
+    if (REPO / "config").is_file():
         ostree("refs", "--delete", f"{remote}:{ref}", check=False)
         ostree("prune", "--refs-only", check=False)
-    return {"ref": ref, "commit": commit, "size": size, "built_for": record.get("built_for", {})}
 
 
 def drop(name: str, delivered: Path) -> None:
