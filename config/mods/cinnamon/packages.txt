@@ -1,0 +1,15 @@
+# cinnamon Mod: the Cinnamon session (Muffin, the Cinnamon shell with its panel, menu, applets, desklets and
+# notifications, cinnamon-session, cinnamon-settings-daemon, Cinnamon's lock screen), System Settings
+# (cinnamon-settings, cinnamon-control-center) and Nemo, which draws the desktop and is the file manager every
+# Cinnamon part opens folders with, from Fedora's signed packages. Mint-Y theme and icons, Cinnamon's portal.
+# The Mod's applications show in Cinnamon only (build-hook.sh): Prairie's app grid is unchanged.
+cinnamon
+cinnamon-control-center
+nemo
+xdg-desktop-portal-xapp
+mint-themes
+mint-y-icons
+# Cinnamon runs on X11 (its Wayland session is experimental and has no lock screen): GDM starts the session
+# on the X.Org server (gdm-x-session, rootless through logind); libinput for keyboards, mice and touchpads.
+xorg-x11-server-Xorg
+xorg-x11-drv-libinput

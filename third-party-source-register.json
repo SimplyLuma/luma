@@ -13397,6 +13397,9 @@
     "scripts/packages/build-cosmic-greeter.sh": [
       "Apache-2.0"
     ],
+    "scripts/packages/build-cinnamon-screensaver.sh": [
+      "Apache-2.0"
+    ],
     "scripts/packages/build-hyprland.sh": [
       "Apache-2.0"
     ],

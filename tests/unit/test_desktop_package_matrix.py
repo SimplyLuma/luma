@@ -193,6 +193,7 @@ class NativeMatrix(unittest.TestCase):
                 ('PRAIRIE_ICON_THEME_RELEASE', {'icon-theme', 'ari'}),
                 ('IIO_SENSOR_PROXY_LUMA_RELEASE', {'iio-sensor-proxy'}),
                 ('COSMIC_GREETER_LUMA_RELEASE', {'cosmic-greeter'}),
+                ('CINNAMON_SCREENSAVER_LUMA_RELEASE', {'cinnamon-screensaver'}),
                 ('PYGOBJECT3_LUMA_RELEASE', {'pygobject3'}),
                 ('XDG_DESKTOP_PORTAL_LUMA_RELEASE', {'xdg-desktop-portal'}),
                 ('FLATPAK_LUMA_RELEASE', {'flatpak'}),

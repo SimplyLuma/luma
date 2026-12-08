@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <builds@project-luma.local>
+Date: Mon, 7 Dec 2026 23:00:00 +0000
+Subject: [PATCH] manager: set logind LockedHint while the session is locked
+
+The screensaver locks on logind's Lock signal and unlocks on Unlock, but
+never told logind that the session is locked: LockedHint stayed false the
+whole time the lock screen was up. Anything that asks logind whether a
+session is locked (loginctl show-session -p LockedHint, screen sharing,
+notification and other privacy policies) treated a locked Cinnamon session
+as unlocked.
+
+Call the session's SetLockedHint(true) when the lock engages and
+SetLockedHint(false) when it is released, asynchronously, through logind's
+"auto" session path (the caller's session).
+---
+--- a/src/manager.py
++++ b/src/manager.py
+@@ -71,7 +71,28 @@
+             status.Locked = False
+             if status.UseFallback:
+                 self.kill_fallback_window()
++        self.set_locked_hint(locked)
+ 
++    def set_locked_hint(self, locked):
++        """
++        Tell logind whether this session is locked (its LockedHint), as other lock
++        screens do, so services that act differently on a locked session know.
++        """
++        try:
++            Gio.bus_get_sync(Gio.BusType.SYSTEM, None).call(
++                "org.freedesktop.login1", "/org/freedesktop/login1/session/auto",
++                "org.freedesktop.login1.Session", "SetLockedHint",
++                GLib.Variant("(b)", (locked,)), None, Gio.DBusCallFlags.NONE, -1, None,
++                self.on_locked_hint_set, locked)
++        except GLib.Error as e:
++            print("could not set the session's LockedHint: %s" % e.message, flush=True)
++
++    def on_locked_hint_set(self, connection, result, locked):
++        try:
++            connection.call_finish(result)
++        except GLib.Error as e:
++            print("could not set the session's LockedHint to %s: %s" % (locked, e.message), flush=True)
++
+     def lock(self, msg=""):
+         """
+         Initiate locking (activating first if necessary.)  Return True if we were
+-- 
+2.47.0

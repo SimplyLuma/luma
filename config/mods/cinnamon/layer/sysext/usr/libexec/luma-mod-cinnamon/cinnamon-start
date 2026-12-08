@@ -1,0 +1,10 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# cinnamon Mod: starts Cinnamon (the arguments) with the Mod's config dir (Fedora's /etc/xdg files for
+# Cinnamon: its settings daemons' autostart entries and its menu) before the system's, and Cinnamon's own dconf
+# profile: what Cinnamon writes, its own settings and the GNOME keys it syncs (fonts, the clock format), stays
+# in ~/.config/dconf/cinnamon; it reads the person's other settings as they are. Only this session reads either.
+mod=/usr/share/luma/mods/cinnamon
+export XDG_CONFIG_DIRS="$mod/xdg:${XDG_CONFIG_DIRS:-/etc/xdg}"
+export DCONF_PROFILE=cinnamon
+exec "$@"

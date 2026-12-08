@@ -28,6 +28,12 @@
 # the image.
 cosmic-greeter-1.12.0-2.luma.1.fc44.x86_64
 #
+# cinnamon-screensaver: Fedora's build with Luma's lock-state fix (the lock screen
+# sets logind's LockedHint while the session is locked;
+# patches/cinnamon-screensaver). Only the Cinnamon desktop Mod uses it (its lock
+# screen, config/mods/cinnamon); never in the image.
+cinnamon-screensaver-6.6.1-5.luma.1.fc44.x86_64
+#
 # Hyprland and its libraries and companions: Luma's build from the pinned source
 # RPMs (config/desktop/hyprland-sources.txt, scripts/packages/build-hyprland.sh;
 # Fedora carries no Hyprland). hyprlock carries Luma's lock-state fix (it sets
