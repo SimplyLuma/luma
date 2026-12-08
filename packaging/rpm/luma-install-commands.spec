@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MPL-2.0
 Name:           luma-install-commands
 Version:        0.1.0
-Release:        1.luma.7%{?dist}
+Release:        1.luma.8%{?dist}
 Summary:        dnf, yum, apt and Flathub on Luma, without hurdles
 License:        MPL-2.0
 URL:            https://projectluma.org
@@ -129,7 +129,7 @@ fi
 %{_presetdir}/60-luma-snapd-seeded.preset
 
 %changelog
-* Mon Dec 07 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Mon Dec 07 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.8
 - dnf install/remove unmerge the system extensions around rpm-ostree
   apply-live and merge the enabled built-in Mods again after it
   (luma-mod-builtin refresh), so the Mods stay merged.
