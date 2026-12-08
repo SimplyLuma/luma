@@ -1,6 +1,6 @@
 # gnome Mod: gnome-session hands the luma-gnome session's environment to the person's user manager, which
-# outlives the session. When the session ends, the variables only this session sets leave with it, so the next
-# session (Prairie's sets its own XDG_DATA_DIRS and DCONF_PROFILE) never reads GNOME's settings.
+# outlives the session. When the session ends, the manager's values from before it come back, so the next
+# session (and its bus) never reads GNOME's data dirs or settings.
 [Unit]
 Description=GNOME (Mod) session environment
 PartOf=gnome-session@luma-gnome.target
@@ -9,4 +9,4 @@ PartOf=gnome-session@luma-gnome.target
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/bin/true
-ExecStop=/usr/bin/systemctl --user unset-environment GSETTINGS_SCHEMA_DIR DCONF_PROFILE
+ExecStop=/usr/libexec/luma-mod-gnome/gnome-session-env --end

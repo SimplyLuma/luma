@@ -98,6 +98,15 @@ class Session(unittest.TestCase):
         self.assertNotIn('/usr/share/glib-2.0/schemas/*.override', wrapper)
         subprocess.run(['sh', '-n', str(LAYER / 'usr/libexec/luma-mod-gnome/gnome-session-env')], check=True)
 
+    def test_environment_restored_when_the_session_ends(self):
+        unit = keys(LAYER / 'usr/lib/systemd/user/luma-mod-gnome-environment.service')
+        self.assertIn('PartOf=gnome-session@luma-gnome.target', unit)
+        self.assertIn('ExecStop=/usr/libexec/luma-mod-gnome/gnome-session-env --end', unit)
+        wrapper = (LAYER / 'usr/libexec/luma-mod-gnome/gnome-session-env').read_text()
+        self.assertIn('vars="XDG_DATA_DIRS GSETTINGS_SCHEMA_DIR DCONF_PROFILE"', wrapper)
+        dropin = keys(LAYER / 'usr/lib/systemd/user/gnome-session@luma-gnome.target.d/luma-mod-gnome.conf')
+        self.assertIn('Wants=luma-mod-gnome-environment.service', dropin)
+
     def test_own_settings_database_without_prairie_defaults(self):
         profile = (LAYER / 'usr/share/dconf/profile/luma-gnome').read_text().split()
         # A dconf database name is a D-Bus object path element: letters, digits, underscores.

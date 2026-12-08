@@ -8,10 +8,28 @@
 #   apps), so none of Prairie's defaults apply.
 # - GNOME's own settings database (dconf profile luma-gnome, ~/.config/dconf/gnome): what the person changes
 #   here stays here; their own settings beneath it are read, never changed.
+# gnome-session hands this environment to the person's user manager, which outlives the session (and starts
+# the next session's bus with it): `gnome-session-env --end` (luma-mod-gnome-environment.service, when the
+# session ends) puts the manager's values from before the session back.
 stack=/usr/lib/luma-mod-gnome
 mod=/usr/share/luma/mods/gnome
 run=${XDG_RUNTIME_DIR:?}/luma-mod-gnome
+vars="XDG_DATA_DIRS GSETTINGS_SCHEMA_DIR DCONF_PROFILE"
+if [ "${1:-}" = --end ]; then
+  [ -f "$run/manager-env" ] || exit 0
+  for v in $vars; do
+    if grep -q "^$v=" "$run/manager-env"; then
+      systemctl --user set-environment "$(grep "^$v=" "$run/manager-env")"
+    else
+      systemctl --user unset-environment "$v"
+    fi
+  done
+  exit 0
+fi
 rm -rf "$run" && mkdir -p "$run/schemas.src" "$run/schemas" || exit 1
+# (never this session's own values, should an earlier one have been left behind)
+systemctl --user show-environment | grep -E "^($(echo $vars | tr ' ' '|'))=" |
+  sed -e "s#$stack/share:##g" -e "\#^GSETTINGS_SCHEMA_DIR=$run/#d" -e '/^DCONF_PROFILE=luma-gnome$/d' > "$run/manager-env" || :
 for f in /usr/share/glib-2.0/schemas/*.xml "$stack"/share/glib-2.0/schemas/*.xml \
          "$stack"/share/glib-2.0/schemas/*.override "$mod"/schemas/*.override; do
   [ -f "$f" ] && ln -sf "$f" "$run/schemas.src/"
