@@ -15,6 +15,10 @@ import subprocess
 from pathlib import Path
 
 RPM_OSTREE = "/usr/bin/rpm-ostree"
+# The built-in Mods engine (luma-mods). Its refresh merges the enabled Mods
+# again, rebuilds their caches and reloads the managers.
+MOD_ENGINE = "/usr/libexec/luma-mod-builtin"
+SYSTEMD_SYSEXT = "/usr/bin/systemd-sysext"
 DNF5 = "/usr/bin/dnf5"
 RPM = "/usr/bin/rpm"
 OSTREE_BOOTED = Path("/run/ostree-booted")
@@ -27,6 +31,21 @@ def image_based(root: Path = Path("/")) -> bool:
     and keeps dnf5's ordinary behaviour.
     """
     return root.joinpath(str(OSTREE_BOOTED).lstrip("/")).exists()
+
+
+def merged_extensions(run=subprocess.run) -> list[str]:
+    """The system extensions merged now (built-in Mods, their cache layer);
+    empty without the Mods engine or when nothing is merged."""
+    if not os.path.exists(MOD_ENGINE):
+        return []
+    result = run([SYSTEMD_SYSEXT, "status", "--json=short"], stdout=subprocess.PIPE,
+                 stderr=subprocess.DEVNULL, text=True, check=False)
+    try:
+        hierarchies = json.loads(result.stdout or "[]")
+    except json.JSONDecodeError:
+        return []
+    return sorted({name for hierarchy in hierarchies if isinstance(hierarchy, dict)
+                   and isinstance(hierarchy.get("extensions"), list) for name in hierarchy["extensions"]})
 
 
 def _names(values) -> list[str]:

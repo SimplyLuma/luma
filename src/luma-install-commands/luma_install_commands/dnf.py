@@ -211,6 +211,29 @@ def rpm_ostree(ctx: Context, arguments: list[str], *, quiet: bool = False) -> tu
     return process.wait(), "\n".join(collected)
 
 
+def apply_live(ctx: Context, arguments: list[str], *, quiet: bool = False) -> tuple[int, str]:
+    """`rpm-ostree apply-live ARGUMENTS`, with merged built-in Mods kept merged.
+    A merged system extension makes /usr its read-only overlay: apply-live's
+    transient overlay of the deployment's /usr would go over it, hiding every
+    Mod until a restart, and the next apply-live would fail (EROFS). So the
+    extensions are unmerged first and the Mods engine merges the enabled set
+    again afterwards (luma-mod-builtin refresh). Programs a Mod runs keep the
+    files they have open."""
+    if not system.merged_extensions(ctx.run):
+        return rpm_ostree(ctx, ["apply-live", *arguments], quiet=quiet)
+    unmerge = ctx.run([system.SYSTEMD_SYSEXT, "unmerge", "--no-reload"], stdout=subprocess.PIPE,
+                      stderr=subprocess.STDOUT, text=True, check=False)
+    if unmerge.returncode != 0:
+        return unmerge.returncode, f"error: systemd-sysext unmerge: {(unmerge.stdout or '').strip()}"
+    try:
+        return rpm_ostree(ctx, ["apply-live", *arguments], quiet=quiet)
+    finally:
+        merge = ctx.run([system.MOD_ENGINE, "refresh"], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                        text=True, check=False)
+        if merge.returncode != 0:
+            ctx.warn(f"  Mods are off until a restart ({(merge.stderr or '').strip() or 'luma-mod-builtin refresh failed'}).")
+
+
 def last_error(output: str) -> str:
     for line in reversed(output.splitlines()):
         if line.strip().startswith("error:"):
@@ -423,8 +446,7 @@ def install(ctx: Context, parsed: options.Parsed, args: list[str] | None = None,
             return 1
     applied_live = False
     if live_possible:
-        code, output = rpm_ostree(ctx, ["apply-live"] + (["--allow-replacement"] if restore else []),
-                                  quiet=True)
+        code, output = apply_live(ctx, ["--allow-replacement"] if restore else [], quiet=True)
         applied_live = code == 0
         if applied_live:
             live.refresh(before, ctx.run)
@@ -512,7 +534,7 @@ def remove(ctx: Context, parsed: options.Parsed) -> int:
             return 1
     applied_live = False
     if live_possible:
-        code, output = rpm_ostree(ctx, ["apply-live", "--allow-replacement"], quiet=True)
+        code, output = apply_live(ctx, ["--allow-replacement"], quiet=True)
         applied_live = code == 0
         if applied_live:
             live.refresh(before, ctx.run)

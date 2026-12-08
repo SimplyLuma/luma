@@ -213,6 +213,41 @@ class DnfTest(NoLive):
         self.assertIn("ready to use", world.out.getvalue())
         self.assertIn("Installing:", world.out.getvalue())
 
+    def test_live_apply_keeps_merged_mods_merged(self):
+        # A merged system extension (a built-in Mod) makes /usr read-only:
+        # the extensions are unmerged around apply-live and the Mods engine
+        # merges the enabled set again afterwards, also when apply-live fails.
+        for code in (0, 1):
+            with tempfile.TemporaryDirectory() as temp:
+                engine = Path(temp, "luma-mod-builtin")
+                engine.write_text("")
+                world = World(previews={"install htop": fixture("install-htop.txt")},
+                              rpm_ostree_codes={"apply-live": code})
+                world_run = world.run
+
+                def run(argv, **kwargs):
+                    if list(argv[:2]) == [dnf.system.SYSTEMD_SYSEXT, "status"]:
+                        world.calls.append(list(argv))
+                        status = [{"hierarchy": "/usr", "extensions": ["android", "luma-mods-cache"]},
+                                  {"hierarchy": "/opt", "extensions": "none"}]
+                        return subprocess.CompletedProcess(argv, 0, json.dumps(status), "")
+                    return world_run(argv, **kwargs)
+                world.run = run
+                with mock.patch.object(dnf.system, "MOD_ENGINE", str(engine)):
+                    self.assertEqual(dnf.main(["install", "-y", "htop"], world.context()), 0)
+                order = [call[:2] for call in world.calls
+                         if call[0] in (dnf.system.SYSTEMD_SYSEXT, str(engine)) or call[1:2] == ["apply-live"]]
+                self.assertEqual(order, [[dnf.system.SYSTEMD_SYSEXT, "status"],
+                                         [dnf.system.SYSTEMD_SYSEXT, "unmerge"],
+                                         [dnf.RPM_OSTREE, "apply-live"],
+                                         [str(engine), "refresh"]])
+                self.assertIn("ready to use" if code == 0 else "Couldn't apply", world.out.getvalue())
+
+    def test_live_apply_without_merged_mods_is_plain(self):
+        world = World(previews={"install htop": fixture("install-htop.txt")})
+        self.assertEqual(dnf.main(["install", "-y", "htop"], world.context()), 0)
+        self.assertFalse(any(call[0] in (dnf.system.SYSTEMD_SYSEXT, dnf.system.MOD_ENGINE) for call in world.calls))
+
     def test_install_asks_like_dnf_and_no_means_no(self):
         world = World(previews={"install htop": fixture("install-htop.txt")})
         self.assertEqual(dnf.main(["install", "htop"], world.context(answer="n\n")), 1)

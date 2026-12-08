@@ -168,9 +168,26 @@ if [ -n "$parent" ]; then
     "$published_repo" "$parent" >>"$log" 2>&1
 fi
 
-# rpm-ostree's package list metadata, from the build's own inventory.
+# rpm-ostree's package list metadata, from the build's own inventory minus the
+# packages built-in Mods carry (build-mod-layers.py takes them out of the rpm
+# database; their manifests in the tree are the record). rpm-ostree diffs this
+# list against the rpm database of each deployment it layers on the commit and
+# refuses a live install when packages seem to go ("packages would be
+# removed"), so the list must be exactly the tree's rpm database: checked here.
+pkg_check=$(mktemp -d "$build_dir/.pkglist-check.XXXXXX")
+# Copies, never hardlinks: rpm may write beside the database it opens.
+ostree checkout --repo="$import_repo" -U --force-copy --subpath=/usr/share/rpm "$merge" "$pkg_check/rpm"
+mods_dir=
+if ostree ls --repo="$import_repo" "$merge" /usr/share/luma/mods/builtin >/dev/null 2>&1; then
+  ostree checkout --repo="$import_repo" -U --force-copy --subpath=/usr/share/luma/mods/builtin "$merge" "$pkg_check/mods"
+  mods_dir=$pkg_check/mods
+fi
+python3 "$luma_os_repo_root/scripts/os/lib/ostree_metadata.py" rpmdb-check \
+  "$build_dir/packages-installed.tsv" "$pkg_check/rpm" ${mods_dir:+"$mods_dir"} >>"$log" 2>&1 ||
+  luma_os_die "the package list is not the tree's rpm database (see $log)"
 pkglist=$(python3 "$luma_os_repo_root/scripts/os/lib/ostree_metadata.py" pkglist \
-  "$build_dir/packages-installed.tsv")
+  "$build_dir/packages-installed.tsv" ${mods_dir:+"$mods_dir"})
+rm -rf "$pkg_check"
 bootable=$(ostree show --repo="$import_repo" --print-metadata-key=ostree.bootable "$merge" 2>/dev/null || echo true)
 linux=$(ostree show --repo="$import_repo" --print-metadata-key=ostree.linux "$merge" 2>/dev/null || printf "'%s'" "$kver")
 provenance_sha=$(luma_os_sha256 "$build_dir/provenance.json")

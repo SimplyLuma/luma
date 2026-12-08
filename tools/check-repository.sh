@@ -24,3 +24,5 @@ python3 -B -m unittest tests.unit.test_luma_notes_store tests.unit.test_luma_app
 python3 -B tools/check-devices.py
 python3 -B -m unittest tests.unit.test_device_tree tests.unit.test_device_kit tests.unit.test_device_kernels
 python3 -B -m unittest discover -s tests/os -p test_media_vm_iso.py
+python3 -B -m unittest discover -s tests/os -p test_ostree_pkglist.py
+python3 -B -m unittest discover -s tests/os -p test_prepared_export.py

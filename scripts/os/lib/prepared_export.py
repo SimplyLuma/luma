@@ -8,6 +8,10 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ostree_metadata  # noqa: E402
 
 SCHEMA = 'org.projectluma.prepared-os-export/v1'
 FILES = ('build.env', 'provenance.json', 'sbom.spdx.json', 'packages-installed.tsv',
@@ -160,13 +164,24 @@ def verify_commit(repository, directory, document):
     actual_parent = bytes(commit.get_child_value(1).unpack()).hex()
     if actual_parent != document['parent']:
         raise ValueError('Candidate commit has a different parent')
-    rows = []
-    for line in (directory / 'packages-installed.tsv').read_text().splitlines():
-        fields = line.split('\t')
-        if len(fields) >= 5 and fields[0] != 'gpg-pubkey':
-            name, epoch, version, release, arch = fields[:5]
-            rows.append((name, str(int(epoch or 0)), version, release, arch))
-    rows.sort(key=lambda row: (row[0].encode(), row[4].encode(), int(row[1]), row[2], row[3]))
+    # The package list is the tree's rpm database: the inventory minus the
+    # packages built-in Mods carry (their manifests in the tree record them).
+    _, root, _ = repo.read_commit(document['candidate'], None)
+    builtin = root.resolve_relative_path('usr/share/luma/mods/builtin')
+    manifests = []
+    if builtin.query_exists(None):
+        for info in builtin.enumerate_children('standard::name', Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS, None):
+            if not info.get_name().endswith('.json'):
+                continue
+            child = builtin.get_child(info.get_name())
+            child.ensure_resolved()
+            _, stream, _info, _xattrs = repo.load_file(child.get_checksum(), None)
+            body = bytearray()
+            while chunk := stream.read_bytes(1 << 20, None).get_data():
+                body += chunk
+            manifests.append(body.decode())
+    rows = ostree_metadata.inventory_rows(directory / 'packages-installed.tsv',
+                                          ostree_metadata.mod_packages(manifests))
     if not rows or metadata.get('rpmostree.rpmdb.pkglist') != rows:
         raise ValueError('Candidate package inventory differs from the native build')
     return {'result': 'PASS_NATIVE_CANDIDATE_METADATA', 'candidate': document['candidate']}

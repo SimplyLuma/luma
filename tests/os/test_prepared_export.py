@@ -116,13 +116,18 @@ class PreparedExportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.capture()
 
-    def make_commit(self, overrides=None, parent=''):
+    def make_commit(self, overrides=None, parent='', pkglist="[('example', '0', '1', '1', 'aarch64')]", mods=None):
         repo = Path(self.temp.name) / 'repo'
         if not repo.exists():
             subprocess.run(['ostree', 'init', '--repo=' + str(repo), '--mode=archive'], check=True)
         tree = Path(self.temp.name) / 'tree'
         tree.mkdir(exist_ok=True)
         (tree / 'payload').write_text('actual native test payload\n')
+        builtin = tree / 'usr/share/luma/mods/builtin'
+        shutil.rmtree(tree / 'usr', ignore_errors=True)
+        for name, packages in (mods or {}).items():
+            builtin.mkdir(parents=True, exist_ok=True)
+            (builtin / (name + '.json')).write_text(json.dumps({'name': name, 'packages': [{'name': package} for package in packages]}))
         metadata = {
             'version': self.values['LUMA_OS_VERSION'],
             'org.projectluma.build-id': '20261026.1',
@@ -140,7 +145,7 @@ class PreparedExportTests(unittest.TestCase):
         args = ['ostree', 'commit', '--repo=' + str(repo), '--orphan',
                 '--tree=dir=' + str(tree), '--subject=native export test',
                 '--bind-ref=luma/1/aarch64/nightly',
-                '--add-metadata=rpmostree.rpmdb.pkglist=@a(sssss) [(\'example\', \'0\', \'1\', \'1\', \'aarch64\')]']
+                '--add-metadata=rpmostree.rpmdb.pkglist=@a(sssss) ' + pkglist]
         if parent:
             args.append('--parent=' + parent)
         args.extend('--add-metadata-string=' + key + '=' + value for key, value in metadata.items())
@@ -161,6 +166,25 @@ class PreparedExportTests(unittest.TestCase):
         _repo, child = self.make_commit(parent=candidate)
         with self.assertRaises(ValueError):
             export.verify_commit(repo, self.directory, self.capture(candidate=child))
+
+    @unittest.skipUnless(shutil.which('ostree'), 'Requires actual native OSTree')
+    def test_package_list_leaves_out_builtin_mod_packages(self):
+        # A built-in Mod's packages are in the inventory (its manifest) but not
+        # in the tree's rpm database; the commit's package list must match the
+        # database, or rpm-ostree refuses live installs ("would be removed").
+        (self.directory / 'packages-installed.tsv').write_text(
+            'example\t0\t1\t1\taarch64\nwaydroid\t0\t1.6.3\t1.fc44\tnoarch\n')
+        self.provenance['installed_packages']['inventory_sha256'] = export.sha(self.directory / 'packages-installed.tsv')
+        self.write_json('provenance.json', self.provenance)
+        with_mod = "[('example', '0', '1', '1', 'aarch64'), ('waydroid', '0', '1.6.3', '1.fc44', 'noarch')]"
+        repo, candidate = self.make_commit(mods={'android': ['waydroid']})
+        self.assertEqual(export.verify_commit(repo, self.directory, self.capture(candidate=candidate))['result'],
+                         'PASS_NATIVE_CANDIDATE_METADATA')
+        for pkglist, mods in ((with_mod, {'android': ['waydroid']}),
+                              ("[('example', '0', '1', '1', 'aarch64')]", None)):
+            _repo, other = self.make_commit(pkglist=pkglist, mods=mods)
+            with self.subTest(pkglist=pkglist, mods=mods), self.assertRaises(ValueError):
+                export.verify_commit(repo, self.directory, self.capture(candidate=other))
 
     def test_signer_refuses_symlink_or_writable_input_before_loading_environment(self):
         path = self.directory / 'build.env'
