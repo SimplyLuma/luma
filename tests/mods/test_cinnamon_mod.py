@@ -101,6 +101,9 @@ class Cinnamon(unittest.TestCase):
             (apps / 'hidden.desktop').write_text('[Desktop Entry]\nNoDisplay=true\n')
             (apps / 'cs.desktop').write_text('[Desktop Entry]\nOnlyShowIn=X-Cinnamon;\n')
             (sessions / 'cinnamon.desktop').write_text('[Desktop Entry]\nName=Cinnamon\nExec=x\n')
+            gwl = p / 'usr/share/cinnamon/applets/grouped-window-list@cinnamon.org/settings-schema.json'
+            gwl.parent.mkdir(parents=True)
+            gwl.write_text(json.dumps({'pinned-apps': {'type': 'generic', 'default': ['org.mozilla.firefox.desktop']}}))
             subprocess.run(['bash', '-c', 'set -euo pipefail; P=$1; O=$2; . "$3"', 'hook', str(p), str(o),
                             str(MOD / 'build-hook.sh')], check=True)
             self.assertEqual((schemas / '10_x.gschema.override').read_text(), '[org.cinnamon]\na=1\n\n')
@@ -111,6 +114,8 @@ class Cinnamon(unittest.TestCase):
             self.assertNotIn('OnlyShowIn', (apps / 'hidden.desktop').read_text())
             self.assertEqual((apps / 'cs.desktop').read_text().count('OnlyShowIn'), 1)
             self.assertIn('DesktopNames=X-Cinnamon', (sessions / 'cinnamon.desktop').read_text())
+            self.assertEqual(json.loads(gwl.read_text())['pinned-apps']['default'],
+                             ['nemo.desktop', 'viola-browser.desktop', 'org.projectluma.Terminal.desktop'])
 
     def test_manifest(self):
         m = json.loads((MOD / 'manifest.json').read_text())

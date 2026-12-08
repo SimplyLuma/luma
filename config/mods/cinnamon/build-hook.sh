@@ -32,3 +32,13 @@ done
 #    it to know the Mod's sessions. Cinnamon's own name (its cinnamon.session DesktopName).
 s=$P/usr/share/xsessions/cinnamon.desktop
 grep -q '^DesktopNames=' "$s" || sed -i '0,/^\[Desktop Entry\]/s//[Desktop Entry]\nDesktopNames=X-Cinnamon/' "$s"
+# 4. The panel's pinned launchers are the grouped window list's own default (Fedora: Nemo, Firefox, Thunderbird,
+#    GNOME Terminal; none but Nemo exist on Luma, so the panel showed Nemo alone). Same order with Luma's apps:
+#    files, browser, terminal (Luma has no mail app).
+python3 -I - "$P/usr/share/cinnamon/applets/grouped-window-list@cinnamon.org/settings-schema.json" <<'PY'
+import json, pathlib, sys
+f = pathlib.Path(sys.argv[1])
+d = json.loads(f.read_text())
+d["pinned-apps"]["default"] = ["nemo.desktop", "viola-browser.desktop", "org.projectluma.Terminal.desktop"]
+f.write_text(json.dumps(d, indent=2) + "\n")
+PY
