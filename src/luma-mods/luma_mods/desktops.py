@@ -48,6 +48,8 @@ class Desktop:
     size: int = 0
     sessions: tuple[str, ...] = ()
     desktop_names: tuple[str, ...] = ()
+    held: bool = False
+    download: bool = False
 
     def current(self, environ=os.environ) -> bool:
         """Whether this window's own session is this desktop."""
@@ -120,6 +122,7 @@ def parse_listing(text: str) -> tuple[tuple[Desktop, ...], Transaction | None]:
             name=entry["name"], title=_string(entry.get("title")) or entry["name"],
             summary=_string(entry.get("summary")), on=state == "installed", needs_repair=state == "needs-repair",
             in_use=entry.get("in_use") is True, size=_count(entry.get("code_bytes")),
+            held=state == "held", download=entry.get("download") is True,
             sessions=tuple(item for item in entry.get("sessions") or () if isinstance(item, str)),
             desktop_names=tuple(item for item in entry.get("desktop_names") or () if isinstance(item, str))))
     desktops.sort(key=lambda desktop: desktop.title.casefold())
@@ -162,9 +165,13 @@ def status_words(desktop: Desktop, current: bool) -> str:
         return "In use · sign out of it to turn it off"
     if desktop.needs_repair:
         return "Needs repair · turn it on again"
+    if desktop.held:
+        return "Paused after an update · turn it on to download it again"
     if desktop.on:
         return "On · pick it when you sign in"
     size = size_words(desktop.size)
+    if desktop.download:
+        return f"Off · {size} download" if size else "Off · downloads when you turn it on"
     return f"Off · {size}" if size else "Off"
 
 

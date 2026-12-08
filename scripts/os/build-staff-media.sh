@@ -112,6 +112,9 @@ ostree refs --repo="$payload" --create="$ref" "$head"
 # luma/mods ref into the new system).
 for data_ref in $(ostree refs --repo="$source_repo" | grep -E "^luma/mods/$LUMA_OS_MAJOR/$LUMA_OS_ARCH/[^/]+/$channel\$" || true); do
   data_commit=$(ostree rev-parse --repo="$source_repo" "$data_ref")
+  # Desktop Mods are downloads, never on the medium (export-desktop-mods.sh).
+  [ "$(ostree show --repo="$source_repo" --print-metadata-key=org.projectluma.mod.kind "$data_commit" 2>/dev/null)" != "'desktop'" ] ||
+    continue
   ostree pull-local --repo="$payload" "$source_repo" "$data_commit" >/dev/null
   ostree refs --repo="$payload" --create="$data_ref" "$data_commit"
   luma_os_log "payload: Mod data $data_ref ($data_commit)"

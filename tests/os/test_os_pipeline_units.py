@@ -208,7 +208,8 @@ class ReleaseIdentityTests(unittest.TestCase):
         self.assertEqual(fields["VERSION"], '"Prairie, Beta 0, Nightly 20260930"')
         self.assertEqual(fields["PRETTY_NAME"], '"Luma (Prairie, Beta 0, Nightly 20260930)"')
         self.assertEqual(fields["RELEASE_TYPE"], "development")
-        self.assertEqual((fields["BUILD_ID"], fields["IMAGE_VERSION"]), ("20261001.1", "20261001.1"))
+        self.assertEqual((fields["BUILD_ID"], fields["IMAGE_VERSION"], fields["SYSEXT_LEVEL"]),
+                         ("20261001.1", "20261001.1", "20261001.1"))
         self.assertEqual(fields["PLATFORM_ID"], "platform:f44")
         self.assertEqual(fields["LOGO"], "luma-logo")
         self.assertEqual(fields["DEFAULT_HOSTNAME"], "luma")

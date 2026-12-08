@@ -61,6 +61,13 @@ fi
 # Built-in Mod data refs this build carries ("ref=commit,..." from export).
 mod_data=()
 [ -z "${LUMA_EXPORT_MOD_DATA:-}" ] || IFS=',' read -r -a mod_data <<<"$LUMA_EXPORT_MOD_DATA"
+# Desktop Mods built against this candidate (export-desktop-mods.sh): signed
+# refs published the same way. A build without them publishes without them.
+if [ -s "$build_dir/desktop-mods.env" ]; then
+  while read -r desktop_ref desktop_commit; do
+    [ -n "$desktop_ref" ] && mod_data+=("$desktop_ref=$desktop_commit")
+  done <"$build_dir/desktop-mods.env"
+fi
 mod_data_refs=" "
 for entry in "${mod_data[@]}"; do
   case "$entry" in luma/mods/*=*) ;; *) luma_os_die "invalid Mod data entry: $entry" ;; esac

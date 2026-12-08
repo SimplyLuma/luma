@@ -176,6 +176,33 @@ matches the base it runs on:
   free what nothing else holds; the person's state stays unless `--delete-data`. `enable`
   reverses it live (merge, reload, data, `luma-mod-sysext-units`).
 
+## Desktop Mods (first-party, downloaded)
+
+A desktop Mod (KDE Plasma, COSMIC, Hyprland, Cinnamon, GNOME) is not in the OS commit and not on
+the installer. Each is still built against exactly one OS commit:
+
+- The OS offers it: the image build writes `/usr/share/luma/mods/desktops/<name>.json` (identity,
+  title, summary, ref template) for every `config/mods/<name>/desktop-mod.conf`, so the offer is
+  covered by the OS commit's signature.
+- Export builds each desktop Mod against the candidate (`scripts/os/export-desktop-mods.sh`:
+  `scripts/mods/desktop/build.sh` on a host of the candidate's CPU) and commits `<name>.raw` and
+  `<name>.json` on `luma/mods/<major>/<arch>/<name>/<channel>`, signed with the OS release key,
+  bound to that ref and the OS collection, its parent the previous published build. Metadata names
+  the OS commit and build it was made for. `publish-channel.sh` publishes these refs with the OS ref
+  (as Mod data); the installer medium leaves them out; nightly retention keeps as many builds as OS
+  commits.
+- The layer's `extension-release` carries the OS build's `SYSEXT_LEVEL` (os-release sets it to the
+  build ID), so `systemd-sysext` merges it only on that build. Built-in layers set no
+  `SYSEXT_LEVEL` and keep matching on `ID` and `VERSION_ID`.
+- Turning one on (`SetDesktop`) pulls, into `/var/lib/luma/mods/repo` with the OS remote's own URL
+  and keys, the commit objects of the ref's newest builds, picks the one whose OS commit is the
+  booted one, pulls it, checks it out with hard links to `/var/lib/luma/mods/available` and checks
+  the record against the image's sha256; then the built-in transaction runs as for any delivered
+  desktop. Turning it off removes the image, the record, the ref and every object only it held.
+- After an OS update or rollback the layer is held: not merged, shown as paused, until it is turned
+  on again, which fetches the build for the running commit. Its people sign in to Prairie meanwhile.
+- The same fetcher can carry a built-in Mod's data ref later; Android keeps its delivery for now.
+
 ## Android on Luma (the first proof)
 
 - Layers: `luma-android-runtime`, `waydroid`, `waydroid-selinux`, `lxc`, `lxc-libs`,

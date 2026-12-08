@@ -126,7 +126,12 @@
         "x86_64": "1006f8fadac16f47c2ffd63a7b03ebf9dce1f6422bf0af788bfca363e0bb2612"
       },
       "source_sha256": "c45e633e5ce01a6a077a31d276c08420d9872e6c5869ad06657daa0fa84c9287",
-      "version": "0.1.6"
+      "version": "0.1.6",
+      "pending": {
+        "reason": "desktop Mod downloads (luma_mods.mod_refs); rebuild and reseal after merge",
+        "expires": "2026-12-15",
+        "source_sha256": "38ba39f799d812fb59fbbdff7f16d62cf9c073ae274b3e383c71f49eba5f2af8"
+      }
     },
     "org.projectluma.Notes": {
       "commits": {

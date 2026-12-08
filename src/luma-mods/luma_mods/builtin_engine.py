@@ -8,11 +8,15 @@ large data as an OSTree ref, see data_refs.py). It is enabled by one link,
 /etc/extensions/<name>, which belongs to the deployment's /etc.
 
 A desktop Mod (kind "desktop": KDE Plasma, COSMIC, Hyprland) is the same
-transaction under other words (on and off). It is not in the OS commit: its
-image and its root-owned record come together to /var/lib/luma/mods/available
-(DELIVERED), and the record may point only at that image (checked against its
-sha256). It is never turned off while someone is signed in to it, and turning
-it off forgets it as anyone's saved session, so the next sign-in is Prairie.
+transaction under other words (on and off). It is not in the OS commit: the OS
+offers it (mod_refs.py), and turning it on downloads the signed build made for
+the running OS commit; its image and its root-owned record come together to
+/var/lib/luma/mods/available (DELIVERED), and the record may point only at
+that image (checked against its sha256). Turning it off removes the download.
+After an OS update its layer is held (never merged) until the build for the
+new commit is fetched. It is never turned off while someone is signed in to
+it, and turning it off forgets it as anyone's saved session, so the next
+sign-in is Prairie.
 
 Every change is one transaction with a journal in /var/lib/luma/mods/builtin:
 
@@ -57,7 +61,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import layer_guard, system_caches
+from . import layer_guard, mod_refs, system_caches
 
 BUILTIN = Path(os.environ.get("LUMA_MODS_BUILTIN", "/usr/share/luma/mods/builtin"))
 STATE = Path(os.environ.get("LUMA_MODS_BUILTIN_STATE", "/var/lib/luma/mods/builtin"))
@@ -202,11 +206,34 @@ def load(name: str) -> dict:
     return manifest
 
 
+def delivered(name: str) -> bool:
+    return (DELIVERED / f"{name}.json").is_file() and (DELIVERED / f"{name}.raw").is_file()
+
+
 def names() -> list[str]:
     shipped = {path.stem for path in BUILTIN.glob("*.json") if valid_name(path.stem)}
-    delivered = {path.stem for path in DELIVERED.glob("*.json")
-                 if valid_name(path.stem) and path.with_suffix(".raw").is_file()} if DELIVERED.is_dir() else set()
-    return sorted(shipped | delivered)
+    found = {path.stem for path in DELIVERED.glob("*.json")
+             if valid_name(path.stem) and path.with_suffix(".raw").is_file()} if DELIVERED.is_dir() else set()
+    offered = {name for name in mod_refs.offers() if valid_name(name)}
+    return sorted(shipped | found | offered)
+
+
+def load_or_offer(name: str) -> dict:
+    """The Mod's manifest, or for a desktop Mod the OS offers but this computer has not downloaded, the
+    offer (no layers: describe and the transaction's words only)."""
+    if not (BUILTIN / f"{name}.json").is_file() and not delivered(name) and mod_refs.offer(name):
+        return mod_refs.offer_manifest(name)
+    return load(name)
+
+
+def offered_only(manifest: dict) -> bool:
+    return bool(manifest.get("offered"))
+
+
+def held(manifest: dict) -> bool:
+    """A delivered desktop layer built for another OS commit (the OS was updated or rolled back): never
+    merged (its extension-release names the OS's SYSEXT_LEVEL) until the build for this one is fetched."""
+    return is_desktop(manifest) and not offered_only(manifest) and not mod_refs.built_for_host(manifest)
 
 
 def is_desktop(manifest: dict) -> bool:
@@ -322,10 +349,16 @@ def kept_data(manifest: dict) -> bool:
 
 
 def describe(name: str) -> dict:
-    manifest = load(name)
+    manifest = load_or_offer(name)
+    if offered_only(manifest):
+        return {"name": name, "id": manifest["id"], "title": manifest["title"], "kind": DESKTOP,
+                "summary": manifest["summary"], "state": "removed", "code_bytes": 0, "data_bytes": 0,
+                "kept_data": False, "download": True, "sessions": [], "desktop_names": [], "in_use": False}
     merged = name in merged_extensions()
     is_enabled = enabled(manifest)
     state = "installed" if is_enabled and merged else "removed" if not is_enabled and not merged else "needs-repair"
+    if state == "needs-repair" and is_enabled and not merged and held(manifest):
+        state = "held"
     if state == "installed" and manifest.get("data"):
         for data in manifest["data"]:
             current = Path(data["checkout"]) / "current"
@@ -341,7 +374,8 @@ def describe(name: str) -> dict:
         desktop = manifest.get("desktop", {})
         described.update(sessions=[Path(path).stem for path in desktop.get("sessions", [])],
                          desktop_names=list(desktop.get("desktop_names", [])),
-                         in_use=state != "removed" and bool(desktop_sessions(manifest)))
+                         in_use=state not in {"removed", "held"} and bool(desktop_sessions(manifest)),
+                         download=bool(mod_refs.offer(name)))
     return described
 
 
@@ -350,7 +384,7 @@ def listing(desktops: bool = False) -> dict:
     mods = []
     for name in names():
         try:
-            if is_desktop(load(name)) == desktops:
+            if is_desktop(load_or_offer(name)) == desktops:
                 mods.append(describe(name))
         except (EngineError, OSError, ValueError, KeyError) as error:
             print(f"luma-mod-builtin: {name}: {error}", file=sys.stderr)
@@ -952,6 +986,41 @@ def snapshot(manifest: dict, name: str) -> dict:
             "units": active_units(manifest), "data_refs": data_ref(manifest, name)}
 
 
+def drop_download(name: str) -> None:
+    try:
+        mod_refs.drop(name, DELIVERED)
+    except mod_refs.RefError as error:
+        raise EngineError(str(error)) from error
+
+
+def fetch_download(journal: Journal, manifest: dict) -> dict:
+    """Turning on a desktop Mod the OS offers: download the build for the running OS commit unless the one
+    here is it. A held layer (built for another commit) is not merged, so it is unlinked and replaced."""
+    record, name = journal.record, journal.record["mod"]
+    if not offered_only(manifest) and not held(manifest):
+        return manifest
+    journal.phase("downloading", 1)
+    if not offered_only(manifest):
+        set_link(manifest, False)
+        record["unheld"] = True
+    remote, os_ref, _ = mod_refs_origin()
+    try:
+        result = mod_refs.fetch(name, remote, os_ref, record["booted"], DELIVERED)
+    except mod_refs.RefError as error:
+        raise EngineError(str(error)) from error
+    record["fetched"] = {"ref": result["ref"], "commit": result["commit"], "size": result["size"]}
+    journal.save()
+    return load(name)
+
+
+def mod_refs_origin() -> tuple[str, str, list[str]]:
+    from . import data_refs
+    try:
+        return data_refs.booted_origin()
+    except data_refs.DataError as error:
+        raise EngineError("Luma could not tell where its updates come from") from error
+
+
 def data_tool(*args: str, timeout: int = 3600) -> None:
     run(DATA_TOOL, *args, timeout=timeout)
 
@@ -973,6 +1042,8 @@ def _restore(journal: Journal, manifest: dict, name: str) -> None:
     reload_managers()
     if action == "remove":
         start_units(manifest, shot.get("units"))
+    elif journal.record.get("fetched"):
+        drop_download(name)
     elif not journal.record.get("drill"):
         # Drop only what this transaction fetched: refs that did not exist.
         fresh = [ref for ref, commit in shot.get("data_refs", {}).items() if not commit]
@@ -1074,6 +1145,9 @@ def finish(journal: Journal, manifest: dict) -> None:
         journal.phase("freeing", 4)
         if is_desktop(manifest):
             record["sessions_forgotten"] = forget_sessions(manifest)
+            if mod_refs.offer(name) or mod_refs.fetched(name):
+                # A downloaded desktop goes completely; turning it on again downloads it again.
+                drop_download(name)
         if manifest.get("data") or record.get("delete_data"):
             data_tool("drop-data", name, *(["--delete-data"] if record.get("delete_data") else []))
         if record.get("delete_data"):
@@ -1168,7 +1242,7 @@ def transact(name: str, action: str, delete_data: bool = False, transaction_id: 
     with open(LOCK, "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         recover()
-        manifest = load(name)
+        manifest = load_or_offer(name) if action == "reinstall" else load(name)
         record = new_record(name, action, delete_data, manifest=manifest)
         if transaction_id:
             record["id"] = transaction_id
@@ -1179,6 +1253,9 @@ def transact(name: str, action: str, delete_data: bool = False, transaction_id: 
         except OSError:
             pass
         try:
+            if action == "reinstall" and is_desktop(manifest) and (offered_only(manifest) or held(manifest)):
+                record["booted"] = booted_checksum()
+                manifest = fetch_download(journal, manifest)
             if (action == "remove") != enabled(manifest):
                 done = ("off" if action == "remove" else "on") if is_desktop(manifest) else \
                     ("removed" if action == "remove" else "installed")
@@ -1199,6 +1276,13 @@ def transact(name: str, action: str, delete_data: bool = False, transaction_id: 
             record["snapshot"] = snapshot(manifest, name)
             journal.phase("prepared")
         except Exception as error:  # noqa: BLE001 -- nothing changed yet
+            try:
+                if record.get("fetched"):
+                    drop_download(name)
+                elif record.get("unheld"):
+                    set_link(manifest, True)
+            except (EngineError, OSError):
+                pass
             record.update(result="failed", message=_plain(action, error, manifest) + " Nothing was changed.",
                           error=str(error), finished=_now())
             journal.save()
@@ -1212,6 +1296,14 @@ def recover() -> str:
     if not record or record.get("result") != "running":
         return "none"
     journal = Journal(record)
+    if "snapshot" not in record and record.get("phase") not in {"committed", "freeing"}:
+        if record.get("phase") == "downloading" or record.get("fetched"):
+            # Interrupted while downloading: nothing was linked or merged; the partial download goes.
+            drop_download(record["mod"])
+        record.update(result="failed", message="The change was interrupted before it started. Nothing was changed.",
+                      finished=_now())
+        journal.save()
+        return "cancelled"
     manifest = load(record["mod"])
     if record.get("phase") in {"committed", "freeing"}:
         finish(journal, manifest)
