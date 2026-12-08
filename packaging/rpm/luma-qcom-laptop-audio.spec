@@ -17,7 +17,7 @@
 
 Name:           luma-qcom-laptop-audio
 Version:        1
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        AudioReach topologies and UCM profiles for Snapdragon laptops
 License:        BSD-3-Clause AND Apache-2.0
 URL:            https://github.com/linux-msm/audioreach-topology
@@ -58,7 +58,8 @@ install -d %{buildroot}%{_datadir}/alsa
 cp -a qcom-laptop-audio/ucm2 %{buildroot}%{_datadir}/alsa/
 
 %check
-python3 qcom-laptop-audio/check-topology.py GLYMUR-ASUS-Zenbook-A16-UX3607OA.decoded.conf
+python3 qcom-laptop-audio/check-topology.py GLYMUR-ASUS-Zenbook-A16-UX3607OA.decoded.conf \
+  qcom-laptop-audio/ucm2/Qualcomm/glymur/luma/ZenbookA16-HiFi.conf
 grep -P '\toff$' qcom-laptop-audio/boards.tsv | grep -q GLYMUR-ASUS-Zenbook-A16-UX3607OA
 python3 qcom-laptop-audio/check-ucm-speakers.py $(find %{buildroot}%{_datadir}/alsa/ucm2 -name '*.conf')
 grep -q 'Qualcomm/glymur/luma/ASUS-Zenbook-A16-UX3607OA.conf' \
@@ -76,5 +77,8 @@ grep -q 'Qualcomm/glymur/luma/ASUS-Zenbook-A16-UX3607OA.conf' \
 %{_datadir}/alsa/ucm2/Qualcomm/glymur/luma/ZenbookA16-HiFi.conf
 
 %changelog
+* Sun Dec 06 2026 Luma <packages@simplyluma.com> - 1-1.luma.2
+- Check UCM PCM device numbers against the topology PCM ids
+
 * Sun Dec 06 2026 Luma <packages@simplyluma.com> - 1-1.luma.1
 - ASUS Zenbook A16 (UX3607OA): topology, microphones and DisplayPort/HDMI
