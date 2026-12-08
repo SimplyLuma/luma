@@ -603,12 +603,21 @@ class InkCanvas(Gtk.Widget):
             return
         m, self._sel['preview'], self._grab = self._sel['preview'], None, None
         picked = self.picked
-        if picked:
-            self._pickables().pick_move(picked, m if m is not None else affine(), True)
-        if m is not None and m != affine() and self.selection:
-            self.transform_selection(m)
-        else:
-            self.refresh()
+        # One undo step for the whole lasso move: the picked blocks (recorded by the app) and the strokes.
+        history = self.history
+        opened = history is not None and history._open is None
+        if opened:
+            history.begin()
+        try:
+            if picked:
+                self._pickables().pick_move(picked, m if m is not None else affine(), True)
+            if m is not None and m != affine() and self.selection:
+                self.transform_selection(m)
+            else:
+                self.refresh()
+        finally:
+            if opened:
+                history.commit()
 
     def _erase(self, a, b) -> None:
         hit = False

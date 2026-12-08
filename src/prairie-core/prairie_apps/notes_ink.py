@@ -1659,9 +1659,30 @@ class NoteInk:
                 item.fit()
             self.move_block(index, k * (x + ox) + ex - ox, k * (y + oy) + fy - oy)
         if final:
+            before = list(self._pick)
+            after = [(item, own[1], own[2], getattr(item, "width", 0) or 0)
+                     for item, *_rest in before if (own := self._own_block(item)) is not None]
             self._pick = None
+            history = self.over.history
+            if history is not None and after != before:
+                # Undo puts the blocks back where (and as wide as) they were picked up; redo moves them again.
+                history.record(lambda: self._place_picked(before), lambda: self._place_picked(after))
             self.page.changed()
             self.on_changed()
+
+    def _place_picked(self, states) -> None:
+        for item, x, y, width in states:
+            line = self._item_line(item)
+            index = next((n for n, block in enumerate(self.blocks()) if block[0] == line), None)
+            if index is None:
+                continue
+            if width and getattr(item, "width", width) != width:
+                item.width = width
+                self.picture_resized(item)
+                item.fit()
+            self.move_block(index, x, y)
+        self.page.changed()
+        self.on_changed()
 
     def pick_delete(self, items) -> None:
         for item in items:

@@ -960,6 +960,14 @@ class MediaTest(InkWindow):
         for what in ('picture', 'recording'):
             self.assertAlmostEqual(after[what][0] - before[what][0], 96, delta=8)
             self.assertAlmostEqual(after[what][1] - before[what][1], 4 * row, delta=row / 2 + 1)
+        # One undo puts both blocks back; redo moves them again.
+        self.assertTrue(ink.undo())
+        pump(.4)
+        undone = {lines[b[0]]: b[1:3] for b in page.place_blocks() if b[0] in lines}
+        self.assertEqual(undone, before)
+        self.assertTrue(ink.redo())
+        pump(.4)
+        self.assertEqual({lines[b[0]]: b[1:3] for b in page.place_blocks() if b[0] in lines}, after)
         self.assertIn('nt-tool-delete-selection', [c.get_name() for c in _children(self.w.format_toolbar.bar_row)])
         self.assertTrue(ink.over.delete_selection())
         pump(.4)
