@@ -20,6 +20,8 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
+  # Voice notes: the recorder captures through pulsesrc.
+  - --socket=pulseaudio
   - --share=network
   - --talk-name=org.projectluma.Connect1
   # Live co-editing between the person's own devices (luma-coeditd, luma-connect-sync).
