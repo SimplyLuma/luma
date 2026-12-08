@@ -115,9 +115,13 @@ class NotesLibrarySync:
             meta = validate(item['body'], item['meta'] if not legacy else {
                 'version':1, 'runs':[], 'mark':None, 'order':0, 'parent':None})
             refs = sorted({name.split('.',1)[0] for name in attachment_references(meta)})
-            if refs != item['attachments']:
+            # Luma's own Notes lists only pictures in attachments; its recordings (and ink) are named by
+            # the details alone, which older Notes never see. Both ways are the same page.
+            from .connect_notes import detail_blobs
+            listed = item['attachments']
+            if listed != refs and not (set(listed) <= set(refs) and set(refs) - set(listed) <= set(detail_blobs(meta['runs']))):
                 raise ValueError()
-            if note_etag(item['title'], item['body'], item.get('folder_id'), item['favorite'], refs) != item['etag']:
+            if note_etag(item['title'], item['body'], item.get('folder_id'), item['favorite'], listed) != item['etag']:
                 raise ValueError()
             if (item.get('meta_etag') is not None if legacy else
                     not isinstance(item.get('meta_etag'), str) or not SHA256.fullmatch(item['meta_etag'])):

@@ -37,6 +37,13 @@ a person's own machine, say) without the device changing how it talks.
   taken with that picture shown as missing, and the picture is asked for
   again every few minutes until the device that has it sends it.
 - Only what changed since the last acknowledgement travels, in one request.
+- Handwriting and voice recordings travel like pictures (content-addressed
+  blobs: ``<sha>.ink``, ``<sha>.ogg``) but are named only by the page's
+  details (``meta`` runs), never in ``attachments``: older Notes count
+  attachments in a page's version and fetch each one as a picture. The host
+  keeps every blob a page's attachments or details name. A recording that is
+  not here yet never holds a page back; an ink layer from the host is merged
+  with this device's (notes_ink), so both devices end on the same snapshot.
 - Changes travel both ways. Before sending, the device asks whether the
   account moved since it last looked; if so it reads the host's pages and
   takes every page added or changed elsewhere, with its pictures. A page
@@ -99,10 +106,37 @@ HOST_LIST_LIMIT = 5000
 # An empty list from the host never empties a library of this many synced pages.
 MASS_DELETE_FLOOR = 5
 OBJECT = "\ufffc"
+# Media types of the blobs a page uses: pictures, its ink layer, its recordings.
+INK_TYPE = "application/vnd.luma.ink+gzip"
+BLOB_TYPES = {**MIME_TYPES, "ink": INK_TYPE, "ogg": "audio/ogg"}
+# The host does not take this kind of blob (an older host): asked again a day later.
+UNSUPPORTED = "unsupported"
 
 
 def note_attachments(note: Note) -> list[str]:
     return sorted({picture_digest(name) for name in referenced_pictures(note.runs)})
+
+
+def _recording(run: dict) -> bool:
+    return (run.get("style") == "file" and run.get("kind") == "recording"
+            and isinstance(run.get("src"), str) and run["src"].endswith(".ogg"))
+
+
+def detail_blobs(runs) -> dict[str, str]:
+    """The blobs a page's details name besides pictures: {sha: "ink" | "ogg"}."""
+    from .notes_ink import INK_STYLE, valid_ink_run
+    found = {}
+    for run in runs:
+        if run.get("style") == INK_STYLE and valid_ink_run(run):
+            found[run["src"][:64]] = "ink"
+        elif _recording(run) and _is_sha(run["src"][:64]) and run["src"] == run["src"][:64] + ".ogg":
+            found[run["src"][:64]] = "ogg"
+    return found
+
+
+def note_blobs(note: Note) -> list[str]:
+    """Every blob this page needs on the host: pictures, its ink layer, its recordings."""
+    return sorted(set(note_attachments(note)) | set(detail_blobs(note.runs)))
 
 
 def note_etag(title: str, body: str, folder_id: str | None, favorite: bool, attachments) -> str:
@@ -308,7 +342,7 @@ class NotesDeltaSync:
             described = {note.id: self._describe(store, note, names) for note in live}
         finally:
             store.close()
-        self._referenced = {picture_digest(name) for note in live for name in note_attachments(note)}
+        self._referenced = {sha for note in live for sha in note_blobs(note)}
         upserts, pending_sent, bases, pending_meta = [], {}, {}, {}
         for note in live:
             item = described[note.id]
@@ -413,8 +447,14 @@ class NotesDeltaSync:
                         # there; taken when nothing changed here.
                         if (_details_digest(item) is not None and (not known or unchanged_here)
                                 and (known or {}).get("meta") != _details_digest(item)):
-                            if self._take_details(store, item, mine, names):
+                            if self._fetch_details_blobs(item) == PICTURE_LATER:
+                                deferred += 1
+                            elif self._take_details(store, item, mine, names):
                                 counts["received"] += 1
+                            continue
+                        if (_details_digest(item) is not None and (known or {}).get("meta") != _details_digest(item)
+                                and self._merge_host_ink(store, item, mine) is None):
+                            deferred += 1
                             continue
                         if not known or known.get("etag") != etag or not known.get("sent"):
                             acked[note_id] = {"etag": etag, "sent": sent, **_meta_fields(known, item.get("meta"))}
@@ -495,6 +535,9 @@ class NotesDeltaSync:
         if PICTURE_LATER in fetched.values():
             _log(f"notes: page {note_id} waits for a picture from the host")
             return False
+        if self._fetch_details_blobs(item) == PICTURE_LATER:
+            _log(f"notes: page {note_id} waits for its handwriting from the host")
+            return False
         absent = [sha for sha, state in fetched.items() if state == PICTURE_ABSENT]
         if absent:
             # The host has the page but not the picture (the device that has
@@ -507,14 +550,15 @@ class NotesDeltaSync:
         favorite = bool(item.get("favorite"))
         details = self._usable_details(item, body, attachments)
         runs = tuple(details["runs"]) if details else self._runs_for(body, attachments, mine)
-        if mine is not None:
-            # Handwriting merges (notes_ink): this device's strokes join the host's, never a second page.
-            from .notes_ink import merge_ink_runs
-            runs = merge_ink_runs(runs, mine.runs, self.attachments)
         if note_etag(title, body, folder, favorite, [picture_digest(run["src"]) for run in runs
                                                       if run.get("style") == "image"]) != etag:
             _log(f"notes: page {note_id} from the host cannot be kept exactly here; left as it is")
             return False
+        host_runs = runs
+        if mine is not None:
+            # Handwriting merges (notes_ink): this device's strokes join the host's, never a second page.
+            from .notes_ink import merge_ink_runs
+            runs = merge_ink_runs(runs, mine.runs, self.attachments)
         now = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(self.clock()))
         try:
             # Only over the page as it was read: one saved in Notes meanwhile
@@ -532,7 +576,9 @@ class NotesDeltaSync:
         names = {entry.id: entry.name for entry in store.list_folders()}
         self.record["notes"][note_id] = {"etag": etag, **_meta_fields(None, item.get("meta"),
                                                                        lossy=isinstance(item.get("meta"), dict) and not details)}
-        self.record["notes"][note_id]["sent"] = self._sent(store, store.get_note(note_id), names)
+        # The merged layer differs from the host's: it goes up on this pass.
+        self.record["notes"][note_id]["sent"] = (self._sent(store, store.get_note(note_id), names)
+                                                 if runs == host_runs or not details else "")
         if isinstance(item.get("origin_device_id"), str):
             # Notes, editing this page live, waits for that device's edits rather than merging its page as one.
             store.set_page_taken_from(note_id, item["origin_device_id"])
@@ -566,7 +612,7 @@ class NotesDeltaSync:
             return None
         runs = []
         for run in details["runs"]:
-            if run.get("style") == "file":
+            if run.get("style") == "file" and not _recording(run):
                 return None   # files arrive only through the standalone app's sync
             if run.get("style") == "image":
                 sha = picture_digest(str(run.get("src", "")))
@@ -593,8 +639,11 @@ class NotesDeltaSync:
             acked[item["id"]] = {"etag": item["etag"], **_meta_fields(None, item.get("meta"), lossy=True)}
             acked[item["id"]]["sent"] = self._sent(store, mine, names)
             return False
+        from .notes_ink import merge_ink_runs
+        host_runs = tuple(details["runs"])
+        runs = merge_ink_runs(host_runs, mine.runs, self.attachments)
         try:
-            store.put_synced_note(mine.id, title=mine.title, body=mine.body, runs=tuple(details["runs"]),
+            store.put_synced_note(mine.id, title=mine.title, body=mine.body, runs=runs,
                                   folder_id=mine.folder_id, folder_name=names.get(mine.folder_id or "", ""),
                                   favorite=mine.favorite, created_at=mine.created_at,
                                   modified_at=mine.modified_at, expected=mine)
@@ -602,8 +651,50 @@ class NotesDeltaSync:
             return False
         self._apply_details(store, mine.id, details)
         acked[item["id"]] = {"etag": item["etag"], **_meta_fields(None, item.get("meta"))}
-        acked[item["id"]]["sent"] = self._sent(store, store.get_note(mine.id), names)
+        acked[item["id"]]["sent"] = self._sent(store, store.get_note(mine.id), names) if runs == host_runs else ""
         return True
+
+    def _merge_host_ink(self, store: NotesStore, item: dict, mine: Note) -> Note | bool | None:
+        """The page changed here and its details there: the host's ink joins this device's before this
+        device's version goes up, so neither side's strokes are lost. None while the host's layer is not
+        here yet (asked again on the next pull), False when there was nothing to merge."""
+        from .notes_ink import ink_run, merge_ink_runs
+        meta = item.get("meta")
+        theirs = next((run for run in (meta.get("runs") or []) if isinstance(run, dict)
+                       and run.get("style") == "ink"), None) if isinstance(meta, dict) else None
+        if theirs is None or theirs == ink_run(mine.runs):
+            return False
+        if self._fetch_details_blobs(item, kinds=("ink",)) == PICTURE_LATER:
+            return None
+        runs = merge_ink_runs(mine.runs, (theirs,), self.attachments)
+        if runs == tuple(mine.runs):
+            return False
+        try:
+            return store.put_synced_note(mine.id, title=mine.title, body=mine.body, runs=runs,
+                                         folder_id=mine.folder_id, folder_name=store_folder_name(store, mine),
+                                         favorite=mine.favorite, created_at=mine.created_at,
+                                         modified_at=mine.modified_at, expected=mine)
+        except NoteChangedError:
+            return False
+
+    def _fetch_details_blobs(self, item: dict, kinds=("ink", "ogg")) -> str:
+        """Have the ink layer and recordings the host's details name. PICTURE_LATER when the ink layer
+        could not be fetched for now (the page waits); a recording never holds a page back: one not here
+        is asked for again every few minutes, the page shows it as missing meanwhile."""
+        meta = item.get("meta")
+        runs = [run for run in meta.get("runs") or [] if isinstance(run, dict)] if isinstance(meta, dict) else []
+        state = PICTURE_HERE
+        for sha, kind in sorted(detail_blobs(runs).items()):
+            if kind not in kinds:
+                continue
+            got = self._fetch_picture(sha)
+            if got == PICTURE_HERE:
+                continue
+            if kind == "ink" and got == PICTURE_LATER:
+                state = PICTURE_LATER
+            else:
+                self.record["absent"][sha] = self.clock()
+        return state
 
     @staticmethod
     def _settle_parents(store: NotesStore) -> None:
@@ -645,11 +736,44 @@ class NotesDeltaSync:
                 return found.name
         return None
 
+    @property
+    def files(self) -> Path:
+        """Notes' files/ beside attachments/: recordings live there."""
+        return self.attachments.parent / "files"
+
+    def _local_blob(self, sha: str) -> Path | None:
+        """This device's copy of a blob a page uses: a picture or ink layer in attachments/, a recording in files/."""
+        for found in sorted(self.attachments.glob(f"{sha}.*")):
+            if found.suffix.lstrip(".") in BLOB_TYPES and found.suffix != ".ogg":
+                return found
+        found = self.files / f"{sha}.ogg"
+        return found if found.is_file() else None
+
+    def _keep_blob(self, data: bytes, sha: str) -> None:
+        """Keep a fetched blob where Notes looks for it, by what its bytes are."""
+        from .notes_attachments import picture_kind
+        from .notes_ink import store_ink
+        if picture_kind(data):
+            store_picture(data, self.attachments)
+        elif data[:2] == b"\x1f\x8b":
+            store_ink(data, self.attachments)
+        elif data[:4] == b"OggS":
+            from .notes_files import store_file
+            self.files.mkdir(mode=0o700, parents=True, exist_ok=True)
+            staged = self.files / f".incoming-{sha}.ogg"
+            try:
+                staged.write_bytes(data)
+                store_file(staged, self.files)
+            finally:
+                staged.unlink(missing_ok=True)
+        else:
+            raise PictureError("not a picture, an ink layer or a recording")
+
     def _fetch_picture(self, sha: str) -> str:
-        """Have the picture here, fetching it from the host if need be:
+        """Have the blob (picture, ink layer, recording) here, fetching it from the host if need be:
         PICTURE_HERE, PICTURE_LATER, or PICTURE_ABSENT when the host has none."""
         from .connect_sync import ConnectError, HubResponseError
-        if self._picture_name(sha):
+        if self._local_blob(sha):
             return PICTURE_HERE
         self.attachments.mkdir(mode=0o700, parents=True, exist_ok=True)
         temporary = self.attachments / f".incoming-{sha}"
@@ -659,7 +783,7 @@ class NotesDeltaSync:
             if hashlib.sha256(data).hexdigest() != sha:
                 _log(f"notes: the host's picture {sha[:12]} did not match its name; not kept")
                 return PICTURE_LATER
-            store_picture(data, self.attachments)
+            self._keep_blob(data, sha)
             return PICTURE_HERE
         except HubResponseError as error:
             if error.status == 429 or error.status >= 500:
@@ -766,7 +890,7 @@ class NotesDeltaSync:
                 break
             if sha in owed or self.clock() - float(on_host.get(sha, 0) or 0) < BLOB_RECHECK_SECONDS:
                 continue
-            if self._picture_name(sha) is None:
+            if self._local_blob(sha) is None:
                 continue  # Not kept here: nothing this device could send.
             checked += 1
             try:
@@ -864,6 +988,8 @@ class NotesDeltaSync:
                     # (as the copy just kept); this device stops deleting it.
                     acked.pop(note_id, None)
                     continue
+                if mine is not None and not conflict.get("deleted"):
+                    self._merge_host_ink(store, conflict, mine)   # their strokes join ours; no copy for ink
                 # Ours goes up next time on top of the version the host has.
                 acked[note_id] = {"etag": theirs_etag, "sent": ""}
         finally:
@@ -904,10 +1030,12 @@ class NotesDeltaSync:
             reason = entry.get("reason", "")
             if reason == TOO_LARGE:
                 continue
+            if reason == UNSUPPORTED and self.clock() - float(entry.get("at", 0) or 0) < BLOB_RECHECK_SECONDS:
+                continue
             if reason == STORAGE_FULL and not freed_here and not (
                     isinstance(used_now, int) and isinstance(entry.get("used"), int) and used_now < entry["used"]):
                 continue
-            found = next(iter(sorted(self.attachments.glob(f"{sha}.*"))), None)
+            found = self._local_blob(sha)
             data = found.read_bytes() if found is not None else b""
             if found is None or hashlib.sha256(data).hexdigest() != sha:
                 # Not kept here (or damaged): nothing this device can send.
@@ -916,7 +1044,7 @@ class NotesDeltaSync:
             extension = found.suffix.lstrip(".")
             try:
                 self.http.put_bytes(f"{self.address}/api/hub/sync/notes/blobs/{sha}", data,
-                                    MIME_TYPES.get(extension, "application/octet-stream"), token=self.token)
+                                    BLOB_TYPES.get(extension, "application/octet-stream"), token=self.token)
             except HubResponseError as error:
                 if error.status == 429:
                     raise
@@ -931,6 +1059,10 @@ class NotesDeltaSync:
                     break
                 if error.status == 413 or error.code == TOO_LARGE:
                     entry.update(reason=TOO_LARGE)
+                    continue
+                if error.status == 415:
+                    # A host that does not keep this kind yet (ink, recordings): text and details still sync.
+                    entry.update(reason=UNSUPPORTED, at=self.clock())
                     continue
                 if error.status >= 500:
                     break
@@ -967,6 +1099,10 @@ def _item(note: Note, names: dict, details: dict | None = None) -> dict:
 PARENT_KEY = "connect-parent:"
 
 
+def store_folder_name(store: NotesStore, note: Note) -> str:
+    return {folder.id: folder.name for folder in store.list_folders()}.get(note.folder_id or "", "")
+
+
 def _details(store: NotesStore, note: Note) -> dict | None:
     """This page's details as the host keeps them, or None when they cannot travel from here."""
     from .notes_sync_metadata import metadata
@@ -974,7 +1110,7 @@ def _details(store: NotesStore, note: Note) -> dict | None:
         details = metadata(store, note)
     except (ValueError, TypeError, KeyError):
         return None
-    if any(run.get("style") == "file" for run in details["runs"]):
+    if any(run.get("style") == "file" and not _recording(run) for run in details["runs"]):
         return None
     return details
 

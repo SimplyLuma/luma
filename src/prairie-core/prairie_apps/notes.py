@@ -1176,6 +1176,13 @@ class NotesWindow(AppWindow):
         """Another device's change is in the editor: save it like any other (a write, not an undo step)."""
         self._content_changed()
 
+    def live_ink(self, run: dict) -> None:
+        """Another device's handwriting reached the live document: merge it into the open layer, then save
+        (the merged layer goes back into the document, so both devices end on the same snapshot)."""
+        ink = getattr(self.page, "ink", None)
+        if ink is not None and ink.merge_from(run):
+            self._content_changed()
+
     def live_peers(self, live) -> None:
         """Who else has the page open changed (the LumaUI window shows them)."""
 
