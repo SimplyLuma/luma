@@ -61,7 +61,8 @@ install -m 0644 "$repo_root/packaging/rpm/gnome-shell-extension-luma-handheld.sp
   "$rpmbuild_dir" \
   "$FEDORA_RPM_BUILD_CONTAINER" "$(cat <<'RPMBUILD_SCRIPT'
     set -euo pipefail
-    dnf5 -y install rpm-build
+    dnf5 -y install rpm-build dnf5-plugins
+    dnf5 -y builddep SPECS/gnome-shell-extension-luma-handheld.spec
     rpmbuild -ba --define "_topdir $PWD" SPECS/gnome-shell-extension-luma-handheld.spec
     rpm=$(find RPMS/noarch -name "gnome-shell-extension-luma-handheld-*.rpm" -print -quit)
     verify=$(mktemp -d)
