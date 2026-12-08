@@ -91,6 +91,56 @@ def attachment_references(value):
     return {run['src']: run for run in value['runs'] if run['style'] in ('image', 'file')}
 
 
+# Handwriting and voice recordings are blobs like pictures, but a page names them only by its
+# details (runs), never in ``attachments``: older Notes count attachments in a page's version
+# and fetch each one as a picture. Shared by the OS sync (connect_notes) and the standalone app.
+INK_TYPE = 'application/vnd.luma.ink+gzip'
+RECORDING_TYPE = 'audio/ogg'
+
+
+def is_recording(run):
+    return (run.get('style') == 'file' and run.get('kind') == 'recording'
+            and isinstance(run.get('src'), str) and run['src'].endswith('.ogg'))
+
+
+def detail_blobs(runs):
+    """The blobs a page's details name besides pictures and files: {sha: 'ink' | 'ogg'}."""
+    from .notes_ink import INK_STYLE, valid_ink_run
+    found = {}
+    for run in runs:
+        if run.get('style') == INK_STYLE and valid_ink_run(run):
+            found[run['src'][:64]] = 'ink'
+        elif is_recording(run) and SHA256.fullmatch(run['src'][:64]) and run['src'] == run['src'][:64] + '.ogg':
+            found[run['src'][:64]] = 'ogg'
+    return found
+
+
+def blob_references(value):
+    """Every blob a page uses, {name: run}: pictures, files, recordings and its ink layer."""
+    found = attachment_references(value)
+    shas = detail_blobs(value['runs'])
+    found.update({run['src']: run for run in value['runs']
+                  if run.get('style') == 'ink' and shas.get(run['src'][:64]) == 'ink'})
+    return found
+
+
+def listed_attachments(value):
+    """What a page lists in ``attachments`` (and its version): pictures and files, not recordings or ink."""
+    shas = detail_blobs(value['runs'])
+    return sorted({name.split('.', 1)[0] for name in attachment_references(value)} - set(shas))
+
+
+def blob_mime(run):
+    from .notes_attachments import MIME_TYPES
+    if run['style'] == 'ink':
+        return INK_TYPE
+    if is_recording(run):
+        return RECORDING_TYPE
+    if run['style'] == 'file':
+        return 'application/octet-stream'
+    return MIME_TYPES[run['src'].rsplit('.', 1)[1]]
+
+
 def payload(store, note):
     value = metadata(store, note)
     folder = store.get_folder(note.folder_id) if note.folder_id is not None else None
@@ -98,7 +148,7 @@ def payload(store, note):
             'folder_id': identifier(note.folder_id, optional=True),
             'folder_name': folder.name if folder else '', 'favorite': bool(note.favorite),
             'created_at': note.created_at, 'modified_at': note.modified_at,
-            'attachments': sorted({name.split('.', 1)[0] for name in attachment_references(value)}),
+            'attachments': listed_attachments(value),
             'meta': value}
 
 

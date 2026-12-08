@@ -77,6 +77,7 @@ from .notes_attachments import (
     referenced_pictures, store_picture, write_sync_status,
 )
 from .notes_backend import Note, NoteChangedError, NotesStore, _clean_note_title
+from .notes_sync_metadata import INK_TYPE, RECORDING_TYPE, detail_blobs, is_recording as _recording
 from .notes_crdt import covers as _covers, unb64 as _unb64
 
 CAPABILITY_TTL_SECONDS = 6 * 3600
@@ -107,31 +108,13 @@ HOST_LIST_LIMIT = 5000
 MASS_DELETE_FLOOR = 5
 OBJECT = "\ufffc"
 # Media types of the blobs a page uses: pictures, its ink layer, its recordings.
-INK_TYPE = "application/vnd.luma.ink+gzip"
-BLOB_TYPES = {**MIME_TYPES, "ink": INK_TYPE, "ogg": "audio/ogg"}
+BLOB_TYPES = {**MIME_TYPES, "ink": INK_TYPE, "ogg": RECORDING_TYPE}
 # The host does not take this kind of blob (an older host): asked again a day later.
 UNSUPPORTED = "unsupported"
 
 
 def note_attachments(note: Note) -> list[str]:
     return sorted({picture_digest(name) for name in referenced_pictures(note.runs)})
-
-
-def _recording(run: dict) -> bool:
-    return (run.get("style") == "file" and run.get("kind") == "recording"
-            and isinstance(run.get("src"), str) and run["src"].endswith(".ogg"))
-
-
-def detail_blobs(runs) -> dict[str, str]:
-    """The blobs a page's details name besides pictures: {sha: "ink" | "ogg"}."""
-    from .notes_ink import INK_STYLE, valid_ink_run
-    found = {}
-    for run in runs:
-        if run.get("style") == INK_STYLE and valid_ink_run(run):
-            found[run["src"][:64]] = "ink"
-        elif _recording(run) and _is_sha(run["src"][:64]) and run["src"] == run["src"][:64] + ".ogg":
-            found[run["src"][:64]] = "ogg"
-    return found
 
 
 def note_blobs(note: Note) -> list[str]:

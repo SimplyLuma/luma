@@ -23,6 +23,39 @@ class FixtureClient:
         raise AssertionError('No mutation should occur before the failing boundary')
 
 
+class HubFake:
+    """A Hub that takes changes and blobs (unit scale): what the standalone app sends and fetches."""
+    MAX_BYTES=20*1024*1024
+    def __init__(self,client):
+        self.client,self.changes,self.blobs,self.types=client,[],{},{}
+        self.layout={'items':[],'revision':0}
+    def request(self,method,path,*,token,payload=None):
+        if path.endswith('/capabilities'):return self.client.cap
+        if path.endswith('/collections/notes-layout'):
+            if method=='POST':
+                items={item['uid']:item for item in self.layout['items']}
+                for change in payload['changes']:
+                    if change['op']=='delete':items.pop(change['uid'],None)
+                    else:items[change['uid']]={'uid':change['uid'],'data':change['data']}
+                self.layout={'items':list(items.values()),'revision':self.layout['revision']+1}
+            return self.layout
+        if path.endswith('/notes') and method=='GET':return {'items':self.client.items}
+        if path.endswith('/notes/changes'):
+            from prairie_apps.connect_notes import note_etag
+            from prairie_apps.notes_sync_metadata import blob_references, digest
+            self.changes.append(payload)
+            missing=sorted({name.split('.',1)[0] for change in payload['upserts'] for name in blob_references(change['meta'])}-set(self.blobs))
+            return {'accepted':[{'id':c['id'],'etag':note_etag(c['title'],c['body'],c['folder_id'],c['favorite'],c['attachments']),
+                                 'meta_etag':digest(c['meta'])} for c in payload['upserts']],
+                    'conflicts':[],'missing_blobs':missing,'deleted':[d['id'] for d in payload['deletes']]}
+        raise AssertionError(path)
+    def transfer(self,method,sha,token,*,data=None,mime='application/octet-stream'):
+        if method=='PUT':
+            self.blobs[sha],self.types[sha]=data,mime;return {'stored':True,'sha256':sha}
+        if sha not in self.blobs:raise HubResponseError(404,'Missing fixture attachment')
+        return self.blobs[sha]
+
+
 class SyncBoundaryTests(unittest.TestCase):
     def setUp(self):
         self.temp=TemporaryDirectory()
@@ -78,7 +111,8 @@ class SyncBoundaryTests(unittest.TestCase):
     def test_invalid_cloud_metadata_cannot_replace_local_formatting(self):
         remote=self.remote();remote['meta']['runs'][0]['end']=999
         self.client.items=[remote]
-        with self.assertRaises(ConnectError):self.sync.run()
+        self.client.request=HubFake(self.client).request
+        self.assertIn('newer version of Notes',self.sync.run())
         self.assertEqual(self.store.get_note(self.note.id),self.note)
     def test_a_save_between_read_and_apply_wins(self):
         item=self.remote()
@@ -94,7 +128,8 @@ class SyncBoundaryTests(unittest.TestCase):
         item['etag'],item['meta_etag']=version(item)
         def refused(*args,**kwargs):raise HubResponseError(404,'Missing fixture attachment')
         self.sync.blobs.transfer=refused
-        with self.assertRaises(HubResponseError):self.sync._write(self.store,item,self.sync._fingerprint(payload(self.store,self.note)))
+        from prairie_apps.notes_library_sync import BlobLater
+        with self.assertRaises(BlobLater):self.sync._write(self.store,item,self.sync._fingerprint(payload(self.store,self.note)))
         self.assertEqual(self.store.get_note(self.note.id),self.note)
         self.assertIsNone(self.sync._ack(self.store,self.note.id))
     def test_conflict_copy_and_guard_are_kept_once(self):
@@ -106,6 +141,94 @@ class SyncBoundaryTests(unittest.TestCase):
         self.assertEqual(len(self.store.list_notes()),2)
         self.assertTrue(self.store.has_kept_version(guard))
         self.assertEqual(self.store.get_note(self.note.id),self.note)
+
+
+class HandwritingTests(unittest.TestCase):
+    """The standalone app carries a page's ink layer like the OS Notes: named by the details only."""
+    def setUp(self):
+        import gzip,hashlib
+        self.temp=TemporaryDirectory()
+        self.client=FixtureClient()
+        self.hub=HubFake(self.client)
+        self.client.request=self.hub.request
+        self.session=NotesSession('00000000-0000-0000-0000-000000000001','synthetic-notes-token','a'*64,'Notes fixture',self.client.origin)
+        self.blob=gzip.compress(b'{"strokes":[]}')
+        self.sha=hashlib.sha256(self.blob).hexdigest()
+    def tearDown(self):
+        self.temp.cleanup()
+    def library(self,name):
+        directory=Path(self.temp.name)/name
+        directory.mkdir()
+        sync=NotesLibrarySync(self.session,self.client,directory)
+        sync.blobs=self.hub
+        return directory,sync
+    def ink_page(self,directory):
+        from prairie_apps.notes_ink import store_ink
+        self.assertEqual(store_ink(self.blob,directory/'attachments'),self.sha+'.ink')
+        store=NotesStore(directory/'notes.sqlite3')
+        note=store.create_note(title='Sketch')
+        note=store.update_note(note.id,title='Sketch',body='hello',
+                               runs=({'start':0,'end':0,'style':'ink','src':self.sha+'.ink','id':'layer-1'},))
+        store.close()
+        return note
+    def test_ink_goes_up_and_comes_down_without_listing_it_in_attachments(self):
+        first,sync=self.library('first')
+        note=self.ink_page(first)
+        self.assertEqual(sync.run(),'Notes synced')
+        sent=self.hub.changes[-1]['upserts'][0]
+        self.assertEqual(sent['attachments'],[])
+        self.assertEqual(self.hub.types[self.sha],'application/vnd.luma.ink+gzip')
+        from prairie_apps.notes_sync_metadata import version
+        item=dict(sent);item['etag'],item['meta_etag']=version(sent)
+        self.client.items=[item]
+        second,other=self.library('second')
+        self.assertEqual(other.run(),'Notes synced')
+        self.assertEqual((second/'attachments'/(self.sha+'.ink')).read_bytes(),self.blob)
+        store=NotesStore(second/'notes.sqlite3')
+        try:
+            self.assertEqual(store.get_note(note.id).runs[0]['src'],self.sha+'.ink')
+        finally:
+            store.close()
+    def test_a_page_whose_ink_is_not_on_the_hub_waits_alone(self):
+        first,sync=self.library('first')
+        note=self.ink_page(first)
+        sync.run()
+        from prairie_apps.notes_sync_metadata import payload, version
+        sent=self.hub.changes[-1]['upserts'][0]
+        item=dict(sent);item['etag'],item['meta_etag']=version(sent)
+        plain=dict(item,id='plain-page',title='Plain',body='text',meta=dict(item['meta'],runs=[]))
+        plain['etag'],plain['meta_etag']=version(plain)
+        self.client.items=[item,plain]
+        del self.hub.blobs[self.sha]
+        second,other=self.library('second')
+        self.assertIn('waiting',other.run())
+        store=NotesStore(second/'notes.sqlite3')
+        try:
+            self.assertEqual(store.get_note('plain-page').body,'text')
+            with self.assertRaises(KeyError):store.get_note(note.id)
+        finally:
+            store.close()
+        self.assertNotIn(note.id,[c['id'] for change in self.hub.changes[1:] for c in change['upserts']])
+    def test_a_page_this_version_cannot_read_never_stops_the_library(self):
+        first,sync=self.library('first')
+        self.ink_page(first)
+        sync.run()
+        from prairie_apps.notes_sync_metadata import version
+        sent=self.hub.changes[-1]['upserts'][0]
+        future=dict(sent,meta=dict(sent['meta'],runs=[{'start':0,'end':5,'style':'sparkle'}]))
+        future['etag'],future['meta_etag']=version(sent)
+        plain=dict(sent,id='plain-page',title='Plain',body='text',meta=dict(sent['meta'],runs=[]))
+        plain['etag'],plain['meta_etag']=version(plain)
+        self.client.items=[future,plain]
+        before=len(self.hub.changes)
+        self.assertIn('1 cloud page needs a newer version',sync.run())
+        store=NotesStore(first/'notes.sqlite3')
+        try:
+            self.assertEqual(store.get_note('plain-page').body,'text')
+            self.assertEqual(store.get_note(sent['id']).runs[0]['style'],'ink')
+        finally:
+            store.close()
+        self.assertNotIn(sent['id'],[c['id'] for change in self.hub.changes[before:] for c in change['upserts']])
 
 
 if __name__=='__main__':unittest.main()
