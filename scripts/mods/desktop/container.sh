@@ -259,7 +259,7 @@ done
 mkdir -p "$P$MOD"
 { find "$P/usr/lib/systemd/user" -maxdepth 1 \( -type f -o -type l \) -name '*.service' ! -name '*@.service' \
     -printf 'unit %f\n' 2>/dev/null || true
-  cat "$P"/usr/share/dbus-1/services/*.service 2>/dev/null | sed -n 's/^Name=\(.*\)/bus \1/p'; } | sort -u > "$P$MOD/session-units"
+  { cat "$P"/usr/share/dbus-1/services/*.service 2>/dev/null || true; } | sed -n 's/^Name=\(.*\)/bus \1/p'; } | sort -u > "$P$MOD/session-units"
 cp "$P$MOD/session-units" "$O/session-units.txt"
 
 
