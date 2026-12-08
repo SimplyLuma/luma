@@ -1,0 +1,432 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Nick McMillen <153555205+nmcmil@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 18:00:00 -0500
+Subject: [PATCH] ASoC: qcom: audioreach: add speaker protection interlock
+ checks
+
+Add the checks a machine driver needs to keep the speakers of a board
+silent unless they are protected: whether a playback graph holds a
+speaker protection module that requires calibration and is fed by a VI
+module of the topology, whether a VI graph feeding it is running, and
+the decision when to stop playback (no feedback within a deadline, or
+feedback that stopped). The decision and graph checks are in the helper
+library and covered by KUnit tests.
+
+Luma: carry; upstream candidate (not sent)
+---
+ sound/soc/qcom/qdsp6/audioreach-lib-test.c | 131 +++++++++++++++++++++
+ sound/soc/qcom/qdsp6/audioreach-lib.c      | 108 +++++++++++++++++
+ sound/soc/qcom/qdsp6/audioreach-lib.h      |  30 +++++
+ sound/soc/qcom/qdsp6/q6apm.c               |  58 +++++++++
+ sound/soc/qcom/qdsp6/q6apm.h               |   2 +
+ 5 files changed, 329 insertions(+)
+
+diff --git a/sound/soc/qcom/qdsp6/audioreach-lib-test.c b/sound/soc/qcom/qdsp6/audioreach-lib-test.c
+index 9b6b1a1..61dd6ef 100644
+--- a/sound/soc/qcom/qdsp6/audioreach-lib-test.c
++++ b/sound/soc/qcom/qdsp6/audioreach-lib-test.c
+@@ -5,9 +5,11 @@
+ 
+ #include <kunit/test.h>
+ #include <linux/align.h>
++#include <linux/idr.h>
+ #include <linux/string.h>
+ #include <linux/unaligned.h>
+ 
++#include "audioreach.h"
+ #include "audioreach-lib.h"
+ 
+ static void put_rec(u8 *p, u32 iid, u32 pid, u32 size, u32 err)
+@@ -285,6 +287,132 @@ static void ar_sp_r0t0(struct kunit *test)
+ 	KUNIT_EXPECT_EQ(test, audioreach_sp_r0t0_check(buf, sizeof(buf), 2), 0);
+ }
+ 
++static void ar_sp_guard(struct kunit *test)
++{
++	bool seen = false;
++
++	/* waits for feedback until the deadline, then stops */
++	KUNIT_EXPECT_EQ(test, audioreach_sp_guard_decide(false, &seen, 0, 500), AR_SP_GUARD_WAIT);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_guard_decide(false, &seen, 499, 500), AR_SP_GUARD_WAIT);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_guard_decide(false, &seen, 500, 500), AR_SP_GUARD_STOP);
++	KUNIT_EXPECT_FALSE(test, seen);
++
++	/* feedback in time, then lost: stop at once, deadline or not */
++	KUNIT_EXPECT_EQ(test, audioreach_sp_guard_decide(true, &seen, 200, 500), AR_SP_GUARD_OK);
++	KUNIT_EXPECT_TRUE(test, seen);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_guard_decide(true, &seen, 90000, 500), AR_SP_GUARD_OK);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_guard_decide(false, &seen, 300, 500), AR_SP_GUARD_STOP);
++}
++
++/* A small topology: playback graph with SP RX, VI graph with SP VI */
++struct ar_test_topo {
++	struct audioreach_graph_info rx, vi;
++	struct audioreach_sub_graph rx_sg, vi_sg;
++	struct audioreach_container rx_c, vi_c;
++	struct audioreach_module sp, dma, vi_mod;
++	struct idr modules;
++	bool vi_started;
++};
++
++static void ar_topo_add(struct audioreach_graph_info *info, struct audioreach_sub_graph *sg,
++			struct audioreach_container *c)
++{
++	INIT_LIST_HEAD(&info->sg_list);
++	INIT_LIST_HEAD(&sg->container_list);
++	INIT_LIST_HEAD(&c->modules_list);
++	sg->info = info;
++	c->sub_graph = sg;
++	list_add_tail(&sg->node, &info->sg_list);
++	list_add_tail(&c->node, &sg->container_list);
++}
++
++static int ar_topo_mod(struct ar_test_topo *t, struct audioreach_container *c,
++		       struct audioreach_module *m, u32 module_id, u32 iid)
++{
++	m->module_id = module_id;
++	m->instance_id = iid;
++	m->container = c;
++	list_add_tail(&m->node, &c->modules_list);
++
++	return idr_alloc_u32(&t->modules, m, &iid, iid, GFP_KERNEL);
++}
++
++static struct ar_test_topo *ar_topo_init(struct kunit *test)
++{
++	struct ar_test_topo *t = kunit_kzalloc(test, sizeof(*t), GFP_KERNEL);
++
++	KUNIT_ASSERT_NOT_NULL(test, t);
++	idr_init(&t->modules);
++	ar_topo_add(&t->rx, &t->rx_sg, &t->rx_c);
++	ar_topo_add(&t->vi, &t->vi_sg, &t->vi_c);
++	KUNIT_ASSERT_EQ(test, ar_topo_mod(t, &t->rx_c, &t->sp,
++					  MODULE_ID_SPEAKER_PROTECTION, 0x411a), 0);
++	KUNIT_ASSERT_EQ(test, ar_topo_mod(t, &t->rx_c, &t->dma,
++					  MODULE_ID_CODEC_DMA_SINK, 0x4157), 0);
++	KUNIT_ASSERT_EQ(test, ar_topo_mod(t, &t->vi_c, &t->vi_mod,
++					  MODULE_ID_SPEAKER_PROTECTION_VI, 0x4121), 0);
++	t->sp.cal_required = true;
++	t->vi_mod.ctrl_link = (struct audioreach_ctrl_link) {
++		.peer1_iid = 0x4121, .peer1_port = 0x80000000,
++		.peer2_iid = 0x411a, .peer2_port = 0x80000000,
++		.intent = 0x08001204,
++	};
++
++	return t;
++}
++
++static bool ar_topo_started(const struct audioreach_graph_info *info, void *priv)
++{
++	struct ar_test_topo *t = priv;
++
++	return info == &t->vi && t->vi_started;
++}
++
++static void ar_sp_rx_check(struct kunit *test)
++{
++	struct ar_test_topo *t = ar_topo_init(test);
++
++	KUNIT_EXPECT_EQ(test, audioreach_sp_rx_check(&t->rx, &t->modules), 0);
++
++	/* VI graph has no protection module to feed */
++	KUNIT_EXPECT_EQ(test, audioreach_sp_rx_check(&t->vi, &t->modules), -EPERM);
++
++	/* protection without calibration */
++	t->sp.cal_required = false;
++	KUNIT_EXPECT_EQ(test, audioreach_sp_rx_check(&t->rx, &t->modules), -EPERM);
++	t->sp.cal_required = true;
++
++	/* VI module not linked, or linked elsewhere */
++	t->vi_mod.ctrl_link.peer2_iid = 0;
++	KUNIT_EXPECT_EQ(test, audioreach_sp_rx_check(&t->rx, &t->modules), -EPERM);
++	t->vi_mod.ctrl_link.peer2_iid = 0x4157;
++	KUNIT_EXPECT_EQ(test, audioreach_sp_rx_check(&t->rx, &t->modules), -EPERM);
++	t->vi_mod.ctrl_link.peer2_iid = 0x411a;
++
++	/* playback graph without the protection module */
++	list_del(&t->sp.node);
++	KUNIT_EXPECT_EQ(test, audioreach_sp_rx_check(&t->rx, &t->modules), -EPERM);
++
++	idr_destroy(&t->modules);
++}
++
++static void ar_sp_vi_running(struct kunit *test)
++{
++	struct ar_test_topo *t = ar_topo_init(test);
++
++	KUNIT_EXPECT_FALSE(test, audioreach_sp_vi_running(&t->rx, &t->modules,
++							  ar_topo_started, t));
++	t->vi_started = true;
++	KUNIT_EXPECT_TRUE(test, audioreach_sp_vi_running(&t->rx, &t->modules,
++							 ar_topo_started, t));
++	/* a running VI module linked to something else does not count */
++	t->vi_mod.ctrl_link.peer2_iid = 0x4157;
++	KUNIT_EXPECT_FALSE(test, audioreach_sp_vi_running(&t->rx, &t->modules,
++							  ar_topo_started, t));
++
++	idr_destroy(&t->modules);
++}
++
+ static struct kunit_case audioreach_lib_cases[] = {
+ 	KUNIT_CASE(ar_blob_good),
+ 	KUNIT_CASE(ar_blob_bad),
+@@ -293,6 +421,9 @@ static struct kunit_case audioreach_lib_cases[] = {
+ 	KUNIT_CASE(ar_ctrl_link),
+ 	KUNIT_CASE(ar_sp_vi_chmap),
+ 	KUNIT_CASE(ar_sp_r0t0),
++	KUNIT_CASE(ar_sp_guard),
++	KUNIT_CASE(ar_sp_rx_check),
++	KUNIT_CASE(ar_sp_vi_running),
+ 	{}
+ };
+ 
+diff --git a/sound/soc/qcom/qdsp6/audioreach-lib.c b/sound/soc/qcom/qdsp6/audioreach-lib.c
+index fc08a49..53a755c 100644
+--- a/sound/soc/qcom/qdsp6/audioreach-lib.c
++++ b/sound/soc/qcom/qdsp6/audioreach-lib.c
+@@ -10,10 +10,12 @@
+ #include <linux/array_size.h>
+ #include <linux/errno.h>
+ #include <linux/export.h>
++#include <linux/idr.h>
+ #include <linux/module.h>
+ #include <linux/string.h>
+ #include <linux/unaligned.h>
+ 
++#include "audioreach.h"
+ #include "audioreach-lib.h"
+ 
+ /**
+@@ -352,5 +354,111 @@ int audioreach_sp_r0t0_check(const void *buf, size_t size, u32 num_speakers)
+ }
+ EXPORT_SYMBOL_GPL(audioreach_sp_r0t0_check);
+ 
++/**
++ * audioreach_sp_guard_decide() - speaker protection interlock decision
++ * @vi_running: a VI graph linked to the playback graph is running
++ * @vi_seen: set once feedback was seen for this playback; once seen it must
++ *	     not go away
++ * @elapsed_ms: time since playback started
++ * @deadline_ms: time allowed for feedback to start
++ *
++ * Return: whether to keep waiting, carry on, or stop playback.
++ */
++enum audioreach_sp_guard audioreach_sp_guard_decide(bool vi_running, bool *vi_seen,
++						    unsigned int elapsed_ms,
++						    unsigned int deadline_ms)
++{
++	if (vi_running) {
++		*vi_seen = true;
++		return AR_SP_GUARD_OK;
++	}
++
++	if (*vi_seen || elapsed_ms >= deadline_ms)
++		return AR_SP_GUARD_STOP;
++
++	return AR_SP_GUARD_WAIT;
++}
++EXPORT_SYMBOL_GPL(audioreach_sp_guard_decide);
++
++static struct audioreach_module *
++audioreach_graph_info_find_module(const struct audioreach_graph_info *info, u32 module_id)
++{
++	struct audioreach_container *container;
++	struct audioreach_sub_graph *sg;
++	struct audioreach_module *module;
++
++	list_for_each_entry(sg, &info->sg_list, node)
++		list_for_each_entry(container, &sg->container_list, node)
++			list_for_each_entry(module, &container->modules_list, node)
++				if (module->module_id == module_id)
++					return module;
++
++	return NULL;
++}
++
++/**
++ * audioreach_sp_rx_check() - check a playback graph for speaker protection
++ * @rx: playback graph
++ * @modules: all modules of the topology
++ *
++ * Return: 0 if @rx holds a speaker protection module that requires
++ * calibration and a VI module of the topology feeds it through a control
++ * link, -EPERM otherwise.
++ */
++int audioreach_sp_rx_check(const struct audioreach_graph_info *rx,
++			   struct idr *modules)
++{
++	struct audioreach_module *sp, *module;
++	int id;
++
++	sp = audioreach_graph_info_find_module(rx, MODULE_ID_SPEAKER_PROTECTION);
++	if (!sp || !sp->cal_required)
++		return -EPERM;
++
++	idr_for_each_entry(modules, module, id)
++		if (module->module_id == MODULE_ID_SPEAKER_PROTECTION_VI &&
++		    module->ctrl_link.peer2_iid == sp->instance_id)
++			return 0;
++
++	return -EPERM;
++}
++EXPORT_SYMBOL_GPL(audioreach_sp_rx_check);
++
++/**
++ * audioreach_sp_vi_running() - is the feedback for a playback graph running
++ * @rx: playback graph
++ * @modules: all modules of the topology
++ * @started: tells whether a graph is open and started
++ * @priv: passed to @started
++ *
++ * Return: true if a graph holding a VI module linked to the speaker
++ * protection module of @rx is started.
++ */
++bool audioreach_sp_vi_running(const struct audioreach_graph_info *rx,
++			      struct idr *modules,
++			      bool (*started)(const struct audioreach_graph_info *info,
++					      void *priv),
++			      void *priv)
++{
++	struct audioreach_module *sp, *module;
++	int id;
++
++	sp = audioreach_graph_info_find_module(rx, MODULE_ID_SPEAKER_PROTECTION);
++	if (!sp)
++		return false;
++
++	idr_for_each_entry(modules, module, id) {
++		if (module->module_id != MODULE_ID_SPEAKER_PROTECTION_VI ||
++		    module->ctrl_link.peer2_iid != sp->instance_id)
++			continue;
++
++		if (started(module->container->sub_graph->info, priv))
++			return true;
++	}
++
++	return false;
++}
++EXPORT_SYMBOL_GPL(audioreach_sp_vi_running);
++
+ MODULE_DESCRIPTION("Qualcomm AudioReach helpers");
+ MODULE_LICENSE("GPL");
+diff --git a/sound/soc/qcom/qdsp6/audioreach-lib.h b/sound/soc/qcom/qdsp6/audioreach-lib.h
+index b036d9a..611cf19 100644
+--- a/sound/soc/qcom/qdsp6/audioreach-lib.h
++++ b/sound/soc/qcom/qdsp6/audioreach-lib.h
+@@ -81,4 +81,34 @@ int audioreach_sp_vi_default_chmap(u32 num_speakers, u32 *map);
+ 
+ int audioreach_sp_r0t0_check(const void *buf, size_t size, u32 num_speakers);
+ 
++/*
++ * Speaker protection interlock. A board that requires protection only
++ * plays through a graph that holds a calibrated speaker protection module
++ * fed by a VI module; once playback starts the VI graph must start within
++ * a deadline and keep running.
++ */
++#define AR_SP_GUARD_DEADLINE_MS		500
++#define AR_SP_GUARD_PERIOD_MS		100
++
++enum audioreach_sp_guard {
++	AR_SP_GUARD_WAIT,	/* no feedback yet, still within the deadline */
++	AR_SP_GUARD_OK,		/* feedback running */
++	AR_SP_GUARD_STOP,	/* no feedback by the deadline, or it stopped */
++};
++
++enum audioreach_sp_guard audioreach_sp_guard_decide(bool vi_running, bool *vi_seen,
++						    unsigned int elapsed_ms,
++						    unsigned int deadline_ms);
++
++struct audioreach_graph_info;
++struct idr;
++
++int audioreach_sp_rx_check(const struct audioreach_graph_info *rx,
++			   struct idr *modules);
++bool audioreach_sp_vi_running(const struct audioreach_graph_info *rx,
++			      struct idr *modules,
++			      bool (*started)(const struct audioreach_graph_info *info,
++					      void *priv),
++			      void *priv);
++
+ #endif /* __AUDIOREACH_LIB_H__ */
+diff --git a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
+index 192071d..a370f80 100644
+--- a/sound/soc/qcom/qdsp6/q6apm.c
++++ b/sound/soc/qcom/qdsp6/q6apm.c
+@@ -306,6 +306,64 @@ u32 q6apm_sp_rx_op_mode(struct q6apm *apm, const struct audioreach_module *sp)
+ 	return PARAM_ID_SP_OP_MODE_NORMAL;
+ }
+ 
++/**
++ * q6apm_sp_rx_check() - check a playback graph for speaker protection
++ * @dev: device of a DAI of the APM (its parent is the APM)
++ * @graph_id: playback graph
++ *
++ * For boards that must not play through their speakers without protection.
++ *
++ * Return: 0 if the graph holds a speaker protection module with calibration
++ * fed by a VI module, -EPERM otherwise.
++ */
++int q6apm_sp_rx_check(struct device *dev, int graph_id)
++{
++	struct q6apm *apm = dev_get_drvdata(dev->parent);
++	struct audioreach_graph_info *info;
++
++	guard(mutex)(&apm->lock);
++	info = idr_find(&apm->graph_info_idr, graph_id);
++	if (!info)
++		return -EPERM;
++
++	return audioreach_sp_rx_check(info, &apm->modules_idr);
++}
++EXPORT_SYMBOL_GPL(q6apm_sp_rx_check);
++
++/* Called with apm->lock held */
++static bool q6apm_graph_info_started(const struct audioreach_graph_info *info, void *priv)
++{
++	struct q6apm *apm = priv;
++	struct audioreach_graph *graph;
++
++	graph = idr_find(&apm->graph_idr, info->id);
++
++	return graph && READ_ONCE(graph->start_count) > 0;
++}
++
++/**
++ * q6apm_sp_vi_running() - is the speaker protection feedback running
++ * @dev: device of a DAI of the APM (its parent is the APM)
++ * @graph_id: playback graph
++ *
++ * Return: true if a graph with a VI module feeding the speaker protection
++ * module of @graph_id is started.
++ */
++bool q6apm_sp_vi_running(struct device *dev, int graph_id)
++{
++	struct q6apm *apm = dev_get_drvdata(dev->parent);
++	struct audioreach_graph_info *info;
++
++	guard(mutex)(&apm->lock);
++	info = idr_find(&apm->graph_info_idr, graph_id);
++	if (!info)
++		return false;
++
++	return audioreach_sp_vi_running(info, &apm->modules_idr,
++					q6apm_graph_info_started, apm);
++}
++EXPORT_SYMBOL_GPL(q6apm_sp_vi_running);
++
+ /**
+  * q6apm_get_module_param() - read a parameter from a module
+  * @apm: APM
+diff --git a/sound/soc/qcom/qdsp6/q6apm.h b/sound/soc/qcom/qdsp6/q6apm.h
+index a23e501..676db63 100644
+--- a/sound/soc/qcom/qdsp6/q6apm.h
++++ b/sound/soc/qcom/qdsp6/q6apm.h
+@@ -173,6 +173,8 @@ bool q6apm_is_adsp_ready(void);
+ bool q6apm_module_graph_started(struct q6apm *apm, const struct audioreach_module *module);
+ int q6apm_get_module_param(struct q6apm *apm, u32 iid, u32 pid, void *data, size_t size);
+ u32 q6apm_sp_rx_op_mode(struct q6apm *apm, const struct audioreach_module *sp);
++int q6apm_sp_rx_check(struct device *dev, int graph_id);
++bool q6apm_sp_vi_running(struct device *dev, int graph_id);
+ 
+ int q6apm_enable_compress_module(struct device *dev, struct q6apm_graph *graph, bool en);
+ int q6apm_remove_initial_silence(struct device *dev, struct q6apm_graph *graph, uint32_t samples);

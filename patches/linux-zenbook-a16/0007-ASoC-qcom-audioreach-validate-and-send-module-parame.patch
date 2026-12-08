@@ -1,0 +1,396 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Nick McMillen <153555205+nmcmil@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 18:00:00 -0500
+Subject: [PATCH] ASoC: qcom: audioreach: validate and send module parameter
+ blobs
+
+Topology can attach a parameter blob to a module (private data of type
+SND_SOC_AR_TPLG_MODULE_CFG_TYPE), but only SMECNS_V2 sends it, and it is
+sent without checks: a module of that type without a blob dereferences a
+NULL pointer, a blob size that is not a multiple of four makes the copy
+read past the allocation, and the records inside the blob reach the DSP
+unchecked.
+
+Send the blob of any module that has one, after the module's own media
+format configuration. Reject blob sizes that are not whole words when the
+topology is loaded, and check before sending that the blob is a sequence
+of complete parameter records (instance id, parameter id, size, error
+code, data padded to 8 bytes) that fills it exactly. A record may leave
+the instance id zero; it is set to the module's instance id.
+
+The checks live in a small helper library without DSP dependencies so
+that they can be unit tested; add KUnit tests for them.
+
+Luma: carry; upstream candidate (not sent)
+---
+ sound/soc/qcom/Kconfig                     | 16 +++++
+ sound/soc/qcom/Makefile                    |  1 +
+ sound/soc/qcom/qdsp6/.kunitconfig          |  5 ++
+ sound/soc/qcom/qdsp6/Makefile              |  3 +
+ sound/soc/qcom/qdsp6/audioreach-lib-test.c | 74 ++++++++++++++++++++
+ sound/soc/qcom/qdsp6/audioreach-lib.c      | 79 ++++++++++++++++++++++
+ sound/soc/qcom/qdsp6/audioreach-lib.h      | 17 +++++
+ sound/soc/qcom/qdsp6/audioreach.c          | 36 +++++++---
+ sound/soc/qcom/qdsp6/topology.c            |  8 ++-
+ 9 files changed, 229 insertions(+), 10 deletions(-)
+ create mode 100644 sound/soc/qcom/qdsp6/.kunitconfig
+ create mode 100644 sound/soc/qcom/qdsp6/audioreach-lib-test.c
+ create mode 100644 sound/soc/qcom/qdsp6/audioreach-lib.c
+ create mode 100644 sound/soc/qcom/qdsp6/audioreach-lib.h
+
+diff --git a/sound/soc/qcom/Kconfig b/sound/soc/qcom/Kconfig
+index e6e24f3..376ebdf 100644
+--- a/sound/soc/qcom/Kconfig
++++ b/sound/soc/qcom/Kconfig
+@@ -108,6 +108,7 @@ config SND_SOC_QDSP6_APM_LPASS_DAI
+ 
+ config SND_SOC_QDSP6_APM
+ 	tristate
++	select SND_SOC_QDSP6_AUDIOREACH_LIB
+ 	select SND_SOC_QDSP6_APM_DAI
+ 	select SND_SOC_QDSP6_APM_LPASS_DAI
+ 
+@@ -253,3 +254,18 @@ config SND_SOC_X1E80100
+ 	  Say Y or M if you want to use audio device on this SoCs.
+ 
+ endif #SND_SOC_QCOM
++
++config SND_SOC_QDSP6_AUDIOREACH_LIB
++	tristate
++
++config SND_SOC_QDSP6_AUDIOREACH_KUNIT_TEST
++	tristate "KUnit tests for the Qualcomm AudioReach helpers" if !KUNIT_ALL_TESTS
++	depends on KUNIT
++	select SND_SOC_QDSP6_AUDIOREACH_LIB
++	default KUNIT_ALL_TESTS
++	help
++	  Unit tests for the parts of the AudioReach driver that do not need
++	  a DSP: parameter blob and calibration file validation, control link
++	  packing and the speaker protection checks.
++
++	  If unsure, say N.
+diff --git a/sound/soc/qcom/Makefile b/sound/soc/qcom/Makefile
+index 985ce2a..895c243 100644
+--- a/sound/soc/qcom/Makefile
++++ b/sound/soc/qcom/Makefile
+@@ -47,3 +47,4 @@ obj-$(CONFIG_SND_SOC_QCOM_OFFLOAD_UTILS) += snd-soc-qcom-offload-utils.o
+ 
+ #DSP lib
+ obj-$(CONFIG_SND_SOC_QDSP6) += qdsp6/
++obj-$(CONFIG_SND_SOC_QDSP6_AUDIOREACH_LIB) += qdsp6/
+diff --git a/sound/soc/qcom/qdsp6/.kunitconfig b/sound/soc/qcom/qdsp6/.kunitconfig
+new file mode 100644
+index 0000000..d3da7e1
+--- /dev/null
++++ b/sound/soc/qcom/qdsp6/.kunitconfig
+@@ -0,0 +1,5 @@
++CONFIG_KUNIT=y
++CONFIG_SOUND=y
++CONFIG_SND=y
++CONFIG_SND_SOC=y
++CONFIG_SND_SOC_QDSP6_AUDIOREACH_KUNIT_TEST=y
+diff --git a/sound/soc/qcom/qdsp6/Makefile b/sound/soc/qcom/qdsp6/Makefile
+index 6726730..4284936 100644
+--- a/sound/soc/qcom/qdsp6/Makefile
++++ b/sound/soc/qcom/qdsp6/Makefile
+@@ -1,6 +1,7 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+ snd-q6dsp-common-y := q6dsp-common.o q6dsp-lpass-ports.o q6dsp-lpass-clocks.o
+ snd-q6apm-y := q6apm.o audioreach.o topology.o
++snd-q6apm-lib-y := audioreach-lib.o
+ 
+ obj-$(CONFIG_SND_SOC_QDSP6_COMMON) += snd-q6dsp-common.o
+ obj-$(CONFIG_SND_SOC_QDSP6_CORE) += q6core.o
+@@ -13,6 +14,8 @@ obj-$(CONFIG_SND_SOC_QDSP6_ASM) += q6asm.o
+ obj-$(CONFIG_SND_SOC_QDSP6_ASM_DAI) += q6asm-dai.o
+ 
+ obj-$(CONFIG_SND_SOC_QDSP6_APM) += snd-q6apm.o
++obj-$(CONFIG_SND_SOC_QDSP6_AUDIOREACH_LIB) += snd-q6apm-lib.o
++obj-$(CONFIG_SND_SOC_QDSP6_AUDIOREACH_KUNIT_TEST) += audioreach-lib-test.o
+ obj-$(CONFIG_SND_SOC_QDSP6_APM_DAI) += q6apm-dai.o
+ obj-$(CONFIG_SND_SOC_QDSP6_APM_LPASS_DAI) += q6apm-lpass-dais.o
+ obj-$(CONFIG_SND_SOC_QDSP6_PRM) += q6prm.o
+diff --git a/sound/soc/qcom/qdsp6/audioreach-lib-test.c b/sound/soc/qcom/qdsp6/audioreach-lib-test.c
+new file mode 100644
+index 0000000..cc2075b
+--- /dev/null
++++ b/sound/soc/qcom/qdsp6/audioreach-lib-test.c
+@@ -0,0 +1,74 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * KUnit tests for the AudioReach helpers.
++ */
++
++#include <kunit/test.h>
++#include <linux/unaligned.h>
++
++#include "audioreach-lib.h"
++
++static void put_rec(u8 *p, u32 iid, u32 pid, u32 size, u32 err)
++{
++	put_unaligned_le32(iid, p);
++	put_unaligned_le32(pid, p + 4);
++	put_unaligned_le32(size, p + 8);
++	put_unaligned_le32(err, p + 12);
++}
++
++static void ar_blob_good(struct kunit *test)
++{
++	u8 blob[16 + 8 + 16 + 16] = { 0 };
++	u8 out[sizeof(blob)];
++
++	put_rec(blob, 0, 0x08001000, 4, 0);
++	put_rec(blob + 24, 0x4000, 0x08001001, 12, 0);
++
++	KUNIT_EXPECT_EQ(test, audioreach_param_blob_check(blob, sizeof(blob), 0x4000, out), 2);
++	KUNIT_EXPECT_EQ(test, get_unaligned_le32(out), 0x4000);
++	KUNIT_EXPECT_EQ(test, get_unaligned_le32(out + 24), 0x4000);
++	KUNIT_EXPECT_EQ(test, get_unaligned_le32(blob), 0);
++}
++
++static void ar_blob_bad(struct kunit *test)
++{
++	u8 blob[32] = { 0 };
++
++	/* empty, unaligned, no instance id */
++	KUNIT_EXPECT_EQ(test, audioreach_param_blob_check(blob, 0, 1, NULL), -EINVAL);
++	KUNIT_EXPECT_EQ(test, audioreach_param_blob_check(blob, 20, 1, NULL), -EINVAL);
++	put_rec(blob, 0, 0x08001000, 4, 0);
++	KUNIT_EXPECT_EQ(test, audioreach_param_blob_check(blob, 24, 0, NULL), -EINVAL);
++	/* record for another module */
++	put_rec(blob, 7, 0x08001000, 4, 0);
++	KUNIT_EXPECT_EQ(test, audioreach_param_blob_check(blob, 24, 1, NULL), -EINVAL);
++	/* zero param id, zero size, error code set */
++	put_rec(blob, 1, 0, 4, 0);
++	KUNIT_EXPECT_EQ(test, audioreach_param_blob_check(blob, 24, 1, NULL), -EINVAL);
++	put_rec(blob, 1, 0x08001000, 0, 0);
++	KUNIT_EXPECT_EQ(test, audioreach_param_blob_check(blob, 24, 1, NULL), -EINVAL);
++	put_rec(blob, 1, 0x08001000, 4, 1);
++	KUNIT_EXPECT_EQ(test, audioreach_param_blob_check(blob, 24, 1, NULL), -EINVAL);
++	/* size runs past the blob, or leaves trailing bytes */
++	put_rec(blob, 1, 0x08001000, 17, 0);
++	KUNIT_EXPECT_EQ(test, audioreach_param_blob_check(blob, 32, 1, NULL), -EINVAL);
++	put_rec(blob, 1, 0x08001000, 0xfffffff8, 0);
++	KUNIT_EXPECT_EQ(test, audioreach_param_blob_check(blob, 32, 1, NULL), -EINVAL);
++	put_rec(blob, 1, 0x08001000, 4, 0);
++	KUNIT_EXPECT_EQ(test, audioreach_param_blob_check(blob, 32, 1, NULL), -EINVAL);
++}
++
++static struct kunit_case audioreach_lib_cases[] = {
++	KUNIT_CASE(ar_blob_good),
++	KUNIT_CASE(ar_blob_bad),
++	{}
++};
++
++static struct kunit_suite audioreach_lib_suite = {
++	.name = "audioreach-lib",
++	.test_cases = audioreach_lib_cases,
++};
++kunit_test_suite(audioreach_lib_suite);
++
++MODULE_DESCRIPTION("KUnit tests for the Qualcomm AudioReach helpers");
++MODULE_LICENSE("GPL");
+diff --git a/sound/soc/qcom/qdsp6/audioreach-lib.c b/sound/soc/qcom/qdsp6/audioreach-lib.c
+new file mode 100644
+index 0000000..f9333ef
+--- /dev/null
++++ b/sound/soc/qcom/qdsp6/audioreach-lib.c
+@@ -0,0 +1,79 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * AudioReach helpers that do not talk to the DSP: validation of module
++ * parameter blobs and related packing. Everything here works on plain
++ * buffers so that it can be unit tested without hardware.
++ */
++
++#include <linux/align.h>
++#include <linux/errno.h>
++#include <linux/export.h>
++#include <linux/module.h>
++#include <linux/string.h>
++#include <linux/unaligned.h>
++
++#include "audioreach-lib.h"
++
++/**
++ * audioreach_param_blob_check() - validate a module parameter blob
++ * @blob: parameter records, as sent in the payload of APM_CMD_SET_CFG
++ * @size: size of @blob in bytes
++ * @iid: instance id of the module the blob belongs to
++ * @out: optional buffer of @size bytes that receives a copy of @blob in which
++ *	 a zero module instance id is replaced by @iid
++ *
++ * A blob is a sequence of records, each a struct apm_module_param_data header
++ * (instance id, parameter id, parameter size, error code) followed by
++ * parameter size bytes of data, padded with zeroes to a multiple of 8 bytes.
++ * The records must fill @size exactly. A record may name the module by its
++ * instance id or leave it zero; a record for another module is rejected.
++ *
++ * Return: number of records, or -EINVAL if the blob is malformed.
++ */
++int audioreach_param_blob_check(const void *blob, size_t size, u32 iid,
++				void *out)
++{
++	const u8 *p = blob;
++	size_t off = 0;
++	int n = 0;
++
++	if (!size || !IS_ALIGNED(size, 8) || !iid)
++		return -EINVAL;
++
++	if (out)
++		memcpy(out, blob, size);
++
++	while (off < size) {
++		u32 rec_iid, pid, psize, err;
++		size_t len;
++
++		if (size - off < AR_PARAM_HDR_SIZE)
++			return -EINVAL;
++
++		rec_iid = get_unaligned_le32(p + off);
++		pid = get_unaligned_le32(p + off + 4);
++		psize = get_unaligned_le32(p + off + 8);
++		err = get_unaligned_le32(p + off + 12);
++
++		if (!pid || !psize || err)
++			return -EINVAL;
++		if (rec_iid && rec_iid != iid)
++			return -EINVAL;
++
++		len = AR_PARAM_HDR_SIZE + ALIGN((size_t)psize, 8);
++		if (psize > size || len > size - off)
++			return -EINVAL;
++
++		if (out && !rec_iid)
++			put_unaligned_le32(iid, (u8 *)out + off);
++
++		off += len;
++		n++;
++	}
++
++	return n;
++}
++EXPORT_SYMBOL_GPL(audioreach_param_blob_check);
++
++MODULE_DESCRIPTION("Qualcomm AudioReach helpers");
++MODULE_LICENSE("GPL");
+diff --git a/sound/soc/qcom/qdsp6/audioreach-lib.h b/sound/soc/qcom/qdsp6/audioreach-lib.h
+new file mode 100644
+index 0000000..a749dfa
+--- /dev/null
++++ b/sound/soc/qcom/qdsp6/audioreach-lib.h
+@@ -0,0 +1,17 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++/*
++ * AudioReach helpers that do not talk to the DSP. They are kept apart from
++ * audioreach.c so that they can be unit tested without hardware.
++ */
++#ifndef __AUDIOREACH_LIB_H__
++#define __AUDIOREACH_LIB_H__
++
++#include <linux/types.h>
++
++/* struct apm_module_param_data: instance id, param id, size, error code */
++#define AR_PARAM_HDR_SIZE		16
++
++int audioreach_param_blob_check(const void *blob, size_t size, u32 iid,
++				void *out);
++
++#endif /* __AUDIOREACH_LIB_H__ */
+diff --git a/sound/soc/qcom/qdsp6/audioreach.c b/sound/soc/qcom/qdsp6/audioreach.c
+index fb9a96c..2b00054 100644
+--- a/sound/soc/qcom/qdsp6/audioreach.c
++++ b/sound/soc/qcom/qdsp6/audioreach.c
+@@ -11,6 +11,7 @@
+ #include <dt-bindings/soc/qcom,gpr.h>
+ #include "q6apm.h"
+ #include "audioreach.h"
++#include "audioreach-lib.h"
+ 
+ /* SubGraph Config */
+ struct apm_sub_graph_data {
+@@ -831,20 +832,36 @@ static int audioreach_gapless_set_media_format(struct q6apm_graph *graph,
+ 					 EARLY_EOS_DELAY_MS);
+ }
+ 
+-static int audioreach_set_module_config(struct q6apm_graph *graph,
+-					const struct audioreach_module *module,
+-					const struct audioreach_module_config *cfg)
++/*
++ * Send the parameter blob that topology attached to a module, if any. The
++ * blob holds complete parameter records; validate them against the blob
++ * size before handing them to the DSP.
++ */
++static int audioreach_send_module_blob(struct q6apm_graph *graph,
++				       const struct audioreach_module *module)
+ {
+-	int size = le32_to_cpu(module->data->size);
++	size_t size;
++	int rc;
+ 	void *p;
+ 
++	if (!module->data)
++		return 0;
++
++	size = le32_to_cpu(module->data->size);
++
+ 	struct gpr_pkt *pkt __free(kfree) = audioreach_alloc_apm_cmd_pkt(size, APM_CMD_SET_CFG, 0);
+ 	if (IS_ERR(pkt))
+ 		return PTR_ERR(pkt);
+ 
+ 	p = (void *)pkt + GPR_HDR_SIZE + APM_CMD_HDR_SIZE;
+ 
+-	memcpy(p, module->data->data, size);
++	rc = audioreach_param_blob_check(module->data->data, size,
++					 module->instance_id, p);
++	if (rc < 0) {
++		dev_err(graph->dev, "Invalid parameter blob for module 0x%08x\n",
++			module->instance_id);
++		return rc;
++	}
+ 
+ 	return q6apm_send_cmd_sync(graph->apm, pkt, 0);
+ }
+@@ -1474,9 +1491,6 @@ int audioreach_set_media_format(struct q6apm_graph *graph,
+ 	case MODULE_ID_DISPLAY_PORT_SINK:
+ 		rc = audioreach_display_port_set_media_format(graph, module, cfg);
+ 		break;
+-	case  MODULE_ID_SMECNS_V2:
+-		rc = audioreach_set_module_config(graph, module, cfg);
+-		break;
+ 	case MODULE_ID_I2S_SOURCE:
+ 	case MODULE_ID_I2S_SINK:
+ 		rc = audioreach_i2s_set_media_format(graph, module, cfg);
+@@ -1524,7 +1538,11 @@ int audioreach_set_media_format(struct q6apm_graph *graph,
+ 		rc = 0;
+ 	}
+ 
+-	return rc;
++	if (rc)
++		return rc;
++
++	/* Topology tuning goes after the module's own configuration */
++	return audioreach_send_module_blob(graph, module);
+ }
+ EXPORT_SYMBOL_GPL(audioreach_set_media_format);
+ 
+diff --git a/sound/soc/qcom/qdsp6/topology.c b/sound/soc/qcom/qdsp6/topology.c
+index 612d8f0..bc7737c 100644
+--- a/sound/soc/qcom/qdsp6/topology.c
++++ b/sound/soc/qcom/qdsp6/topology.c
+@@ -321,7 +321,13 @@ audioreach_get_module_priv_data(const struct snd_soc_tplg_private *private)
+ 			struct audioreach_module_priv_data *pdata;
+ 			u32 nwords;
+ 
+-			/* size is the byte count of the __le32 data[] */
++			/*
++			 * size is the byte count of the __le32 data[]; it is
++			 * sent to the DSP as is, so it must be whole words.
++			 */
++			if (!array_size || !IS_ALIGNED(array_size, sizeof(__le32)))
++				return ERR_PTR(-EINVAL);
++
+ 			nwords = array_size / sizeof(__le32);
+ 
+ 			/* the blob must lie within the private data */

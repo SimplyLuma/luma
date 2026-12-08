@@ -1,7 +1,7 @@
 {
   "schema": "org.projectluma.kernel-source/v1",
   "version": "7.3.6",
-  "release": "7.3.6-5.luma.zenbooka16.fc44.aarch64",
+  "release": "7.3.6-6.luma.zenbooka16.fc44.aarch64",
   "architecture": "aarch64",
   "device_tree": "qcom/glymur-asus-zenbook-a16-ux3607oa.dtb",
   "sources": {
@@ -57,9 +57,69 @@
       {
         "path": "0006-soc-qcom-pmic_glink_altmode-Send-the-legacy-PAN_EN-o.patch",
         "sha256": "90e68be34d0d511e61fcca14c86bf488506ec93ed58e1948568886675c8317cb"
+      },
+      {
+        "path": "0007-ASoC-qcom-audioreach-validate-and-send-module-parame.patch",
+        "sha256": "112b5c9cb9f3f64402cd94163b7bcb0ed72abfd4968c0cfb846a86ed47693135"
+      },
+      {
+        "path": "0008-ASoC-qcom-audioreach-load-per-board-module-calibrati.patch",
+        "sha256": "222a7101bf93101e9eea1b9068714493702675f46f2ed54d27ae69085d67b972"
+      },
+      {
+        "path": "0009-ASoC-qcom-audioreach-add-module-control-links.patch",
+        "sha256": "3e11503d1fea4e4043ecf75d8788c4b08454274d3e272b07b4e844006003d15c"
+      },
+      {
+        "path": "0010-ASoC-qcom-audioreach-support-up-to-four-speakers-in-.patch",
+        "sha256": "be7087d04ef69025d34f2020320e4f19b3abc575a4212a7f40aafe748230367a"
+      },
+      {
+        "path": "0011-ASoC-qcom-audioreach-add-speaker-protection-calibrat.patch",
+        "sha256": "9071248e3325d719db155c0d8c2b9524f39cd86b5340b9797034c36b522b63ad"
+      },
+      {
+        "path": "0012-ASoC-qcom-q6apm-dai-add-S32_LE-capture.patch",
+        "sha256": "2b588af5858000c4e7bfe3bf6db1316d9883fe20b3dc2717f8d897fd66cf10d9"
+      },
+      {
+        "path": "0013-ASoC-dt-bindings-qcom-wsa8840-add-the-VI-sense-captu.patch",
+        "sha256": "91b8db49053c64ab680fb5b6a8cdae3bd7ee749a3301d4f52c869c139759ca7c"
+      },
+      {
+        "path": "0014-ASoC-codecs-wsa884x-add-VI-sense-capture-DAI.patch",
+        "sha256": "2674865a84fbbc6b8c821ecd95e8b48568b369bababd8117f5470b6b8758dd24"
+      },
+      {
+        "path": "0015-ASoC-codecs-lpass-wsa-macro-allow-16-24-and-32-kHz-V.patch",
+        "sha256": "7120787f79a08ff9fe8aa3995fbaf091e1e373c37f95039cda63b6dc0319c90d"
+      },
+      {
+        "path": "0016-ASoC-qcom-x1e80100-configure-the-WSA-VI-feedback-bac.patch",
+        "sha256": "2b4d6c75d0e740730ea0cabd51f2b7e93b9fdbebde9e0823dce3d1c66f9a8912"
+      },
+      {
+        "path": "0017-ASoC-dt-bindings-qcom-sm8250-add-qcom-speaker-protec.patch",
+        "sha256": "984fd30ca9bd35e5f872564144aad7b81326a4266f2f1eab0883e5228ad82fc7"
+      },
+      {
+        "path": "0018-ASoC-qcom-audioreach-add-speaker-protection-interloc.patch",
+        "sha256": "3b36505c68a69f635ea5534876d5b7e3c58e3236297166f39b2ac4ef44a24eea"
+      },
+      {
+        "path": "0019-ASoC-qcom-x1e80100-require-speaker-protection-where-.patch",
+        "sha256": "5fdd33b2644ce551018087a06e731f2fbf1490ef3cf206cf54b9f9d563ffd1f8"
+      },
+      {
+        "path": "0020-arm64-dts-qcom-glymur-asus-zenbook-a16-add-speaker-V.patch",
+        "sha256": "35e06e9e5c708297b49bf00051db567dcf7b9601a21d5f74436c78baaece382a"
+      },
+      {
+        "path": "0021-arm64-dts-qcom-glymur-asus-zenbook-a16-require-speak.patch",
+        "sha256": "cfc9da2294f4ef38d3abe804ae48e455c24559d1b9df6b4e27dd133125e1c435"
       }
     ],
-    "result_tree": "1bee9de6390a6ea63b9bfa512ef33943818f3eef"
+    "result_tree": "b8a5c74c60c390d038dec0ef00e7e176d7c8bb43"
   },
   "base_config": {
     "source": "a16",

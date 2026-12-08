@@ -6,11 +6,11 @@
 %global __requires_exclude_from ^/usr/lib/modules/.*$
 # modules_install strips before signing; RPM must not strip again.
 %global __spec_install_post %{nil}
-%global kver 7.3.6-5.luma.zenbooka16.fc44.aarch64
+%global kver 7.3.6-6.luma.zenbooka16.fc44.aarch64
 %global dtb qcom/glymur-asus-zenbook-a16-ux3607oa.dtb
 Name: kernel-zenbook-a16
 Version: 7.3.6
-Release: 5.luma.zenbooka16%{?dist}
+Release: 6.luma.zenbooka16%{?dist}
 Summary: Linux for the ASUS Zenbook A16 (UX3607OA, Snapdragon X2 Elite)
 License: GPL-2.0-only
 URL: https://www.kernel.org
@@ -133,3 +133,15 @@ PY
 %{_userunitdir}/luma-ux3607oa-usbc-notice.service
 %{_userunitdir}/default.target.wants/luma-ux3607oa-usbc-notice.path
 %{_userunitdir}/graphical-session.target.wants/luma-ux3607oa-usbc-notice.service
+
+%changelog
+* Tue Dec 08 2026 Project Luma <builder@simplyluma.com> - 7.3.6-6.luma.zenbooka16
+- AudioReach speaker protection support (patches 0007-0021): module parameter
+  blobs, per-board calibration file (qcom/glymur/<board>-cal.bin, fail closed),
+  module control links, SP VI for up to four speakers, R0T0/mode/calibration
+  result controls with safe R0/T0 by default, S32_LE capture, WSA884x VI sense
+  capture DAI, WSA VI feedback backend and A16 VI link
+- Speakers only play with protection on boards flagged
+  qcom,speaker-protection-required (the A16): playback needs a calibrated SP
+  graph with VI feedback that starts within 500 ms and keeps running
+- KUnit tests for the AudioReach helpers (modules, not run at boot)

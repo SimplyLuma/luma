@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Nick McMillen <153555205+nmcmil@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 18:00:00 -0500
+Subject: [PATCH] ASoC: codecs: lpass-wsa-macro: allow 16, 24 and 32 kHz VI
+ feedback
+
+The VI feedback path is programmed for 8, 16, 24, 32 and 48 kHz, but the
+DAI only offers 8 and 48 kHz. Offer every rate the path supports.
+
+Luma: carry; upstream candidate (not sent)
+---
+ sound/soc/codecs/lpass-wsa-macro.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/sound/soc/codecs/lpass-wsa-macro.c b/sound/soc/codecs/lpass-wsa-macro.c
+index de9add3..c7918e7 100644
+--- a/sound/soc/codecs/lpass-wsa-macro.c
++++ b/sound/soc/codecs/lpass-wsa-macro.c
+@@ -1438,7 +1438,9 @@ static struct snd_soc_dai_driver wsa_macro_dai[] = {
+ 		.id = WSA_MACRO_AIF_VI,
+ 		.capture = {
+ 			.stream_name = "WSA_AIF_VI Capture",
+-			.rates = SNDRV_PCM_RATE_8000 | SNDRV_PCM_RATE_48000,
++			.rates = SNDRV_PCM_RATE_8000 | SNDRV_PCM_RATE_16000 |
++				 SNDRV_PCM_RATE_24000 | SNDRV_PCM_RATE_32000 |
++				 SNDRV_PCM_RATE_48000,
+ 			.formats = WSA_MACRO_RX_FORMATS,
+ 			.rate_max = 48000,
+ 			.rate_min = 8000,

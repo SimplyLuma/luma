@@ -1,0 +1,758 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Nick McMillen <153555205+nmcmil@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 18:00:00 -0500
+Subject: [PATCH] ASoC: qcom: audioreach: load per-board module calibration
+
+Speaker protection needs tuning that is specific to the speakers of a
+board (thermal and excursion models). It cannot live in the topology,
+which is shared and redistributable, and a protection module running
+without it is worse than no output at all.
+
+Add a board calibration file next to the topology: for
+qcom/<soc>/<board>-tplg.bin the kernel reads qcom/<soc>/<board>-cal.bin.
+It holds parameter records keyed by module instance id and parameter id
+(little endian; a 16 byte header with magic "ARCL", version 1, record
+count and file size, then records of instance id, parameter id, size,
+flags and data padded to 8 bytes). The file is validated as a whole: size
+limits, exact size, zero padding, no flags, and none of the parameters the
+kernel sets at run time (speaker protection operating modes and R0/T0).
+
+A new module token, AR_TKN_U32_MODULE_CAL_REQUIRED, marks modules that
+must be calibrated. Opening a graph that holds such a module reads the
+file; if it is missing, invalid, or has no record for one of these
+modules, the graph does not open. The file is read on every such open and
+held until the graph closes. Records for the modules of the graph are
+sent after each module's own configuration and topology blob, and before
+run-time state such as the speaker protection operating mode.
+
+Luma: carry until a calibration interface is agreed upstream (RFC candidate, not sent)
+---
+ include/uapi/sound/snd_ar_tokens.h         |   8 ++
+ sound/soc/qcom/qdsp6/audioreach-lib-test.c | 109 +++++++++++++++++
+ sound/soc/qcom/qdsp6/audioreach-lib.c      | 129 ++++++++++++++++++++-
+ sound/soc/qcom/qdsp6/audioreach-lib.h      |  26 +++++
+ sound/soc/qcom/qdsp6/audioreach.c          |  79 +++++++++++--
+ sound/soc/qcom/qdsp6/audioreach.h          |   3 +
+ sound/soc/qcom/qdsp6/q6apm.c               |  96 +++++++++++++++
+ sound/soc/qcom/qdsp6/q6apm.h               |   7 ++
+ sound/soc/qcom/qdsp6/topology.c            |  28 +++++
+ 9 files changed, 476 insertions(+), 9 deletions(-)
+
+diff --git a/include/uapi/sound/snd_ar_tokens.h b/include/uapi/sound/snd_ar_tokens.h
+index cf8ab6b..689443a 100644
+--- a/include/uapi/sound/snd_ar_tokens.h
++++ b/include/uapi/sound/snd_ar_tokens.h
+@@ -310,6 +310,14 @@ enum ar_event_types {
+ #define AR_TKN_U8_MODULE_INV_INT_BIT_CLK	275
+ #define AR_TKN_U8_MODULE_INV_EXT_BIT_CLK	276
+ 
++/* Speaker protection and calibration
++ *
++ * %AR_TKN_U32_MODULE_CAL_REQUIRED:	1 if the module must receive parameters
++ *					from the board calibration file before
++ *					its graph may open
++ */
++#define AR_TKN_U32_MODULE_CAL_REQUIRED		277
++
+ #define AR_AUDIO_IF_SYNC_SRC_EXTERNAL		0
+ #define AR_AUDIO_IF_SYNC_SRC_INTERNAL		1
+ #define AR_AUDIO_IF_CTRL_DATA_OE_DISABLE	0
+diff --git a/sound/soc/qcom/qdsp6/audioreach-lib-test.c b/sound/soc/qcom/qdsp6/audioreach-lib-test.c
+index cc2075b..c443bd0 100644
+--- a/sound/soc/qcom/qdsp6/audioreach-lib-test.c
++++ b/sound/soc/qcom/qdsp6/audioreach-lib-test.c
+@@ -4,6 +4,8 @@
+  */
+ 
+ #include <kunit/test.h>
++#include <linux/align.h>
++#include <linux/string.h>
+ #include <linux/unaligned.h>
+ 
+ #include "audioreach-lib.h"
+@@ -58,9 +60,116 @@ static void ar_blob_bad(struct kunit *test)
+ 	KUNIT_EXPECT_EQ(test, audioreach_param_blob_check(blob, 32, 1, NULL), -EINVAL);
+ }
+ 
++/* Build a calibration file with records of the given parameter sizes */
++static size_t build_cal(u8 *buf, const u32 *psizes, int n)
++{
++	size_t pos = AR_CAL_HDR_SIZE;
++	int i;
++
++	for (i = 0; i < n; i++) {
++		put_rec(buf + pos, 0x4121, 0x08001203 + i, psizes[i], 0);
++		memset(buf + pos + 16, 0xa5, psizes[i]);
++		pos += 16 + ALIGN(psizes[i], 8);
++	}
++	put_unaligned_le32(AR_CAL_MAGIC, buf);
++	put_unaligned_le32(AR_CAL_VERSION, buf + 4);
++	put_unaligned_le32(n, buf + 8);
++	put_unaligned_le32(pos, buf + 12);
++
++	return pos;
++}
++
++static void ar_cal_good(struct kunit *test)
++{
++	static const u32 ps[] = { 36, 8, 1 };
++	struct audioreach_cal_record rec;
++	size_t size, pos = 0;
++	u8 *buf;
++	int n = 0;
++
++	buf = kunit_kzalloc(test, 256, GFP_KERNEL);
++	KUNIT_ASSERT_NOT_NULL(test, buf);
++	size = build_cal(buf, ps, ARRAY_SIZE(ps));
++	KUNIT_EXPECT_EQ(test, size, 16 + 56 + 24 + 24);
++	KUNIT_ASSERT_EQ(test, audioreach_cal_validate(buf, size), 3);
++
++	while (audioreach_cal_next(buf, size, &pos, &rec)) {
++		KUNIT_EXPECT_EQ(test, rec.iid, 0x4121);
++		KUNIT_EXPECT_EQ(test, rec.pid, 0x08001203 + n);
++		KUNIT_EXPECT_EQ(test, rec.size, ps[n]);
++		KUNIT_EXPECT_EQ(test, rec.data[0], 0xa5);
++		n++;
++	}
++	KUNIT_EXPECT_EQ(test, n, 3);
++}
++
++static void ar_cal_bad(struct kunit *test)
++{
++	static const u32 ps[] = { 36, 4 };
++	size_t size;
++	u8 *buf;
++
++	buf = kunit_kzalloc(test, 256, GFP_KERNEL);
++	KUNIT_ASSERT_NOT_NULL(test, buf);
++
++#define REBUILD() (memset(buf, 0, 256), size = build_cal(buf, ps, 2))
++	REBUILD();
++	KUNIT_EXPECT_EQ(test, audioreach_cal_validate(buf, size), 2);
++	/* short, trailing byte, size field mismatch */
++	KUNIT_EXPECT_EQ(test, audioreach_cal_validate(buf, 15), -EINVAL);
++	KUNIT_EXPECT_EQ(test, audioreach_cal_validate(buf, size + 1), -EINVAL);
++	KUNIT_EXPECT_EQ(test, audioreach_cal_validate(buf, size - 8), -EINVAL);
++	/* bad magic and version */
++	buf[0] ^= 1;
++	KUNIT_EXPECT_EQ(test, audioreach_cal_validate(buf, size), -EINVAL);
++	REBUILD();
++	put_unaligned_le32(2, buf + 4);
++	KUNIT_EXPECT_EQ(test, audioreach_cal_validate(buf, size), -EINVAL);
++	/* record count 0, too many, more than present */
++	REBUILD();
++	put_unaligned_le32(0, buf + 8);
++	KUNIT_EXPECT_EQ(test, audioreach_cal_validate(buf, size), -EINVAL);
++	put_unaligned_le32(513, buf + 8);
++	KUNIT_EXPECT_EQ(test, audioreach_cal_validate(buf, size), -EINVAL);
++	put_unaligned_le32(3, buf + 8);
++	KUNIT_EXPECT_EQ(test, audioreach_cal_validate(buf, size), -EINVAL);
++	/* zero iid, zero pid, flags, reserved pids */
++	REBUILD();
++	put_unaligned_le32(0, buf + 16);
++	KUNIT_EXPECT_EQ(test, audioreach_cal_validate(buf, size), -EINVAL);
++	REBUILD();
++	put_unaligned_le32(0, buf + 20);
++	KUNIT_EXPECT_EQ(test, audioreach_cal_validate(buf, size), -EINVAL);
++	REBUILD();
++	put_unaligned_le32(1, buf + 28);
++	KUNIT_EXPECT_EQ(test, audioreach_cal_validate(buf, size), -EINVAL);
++	REBUILD();
++	put_unaligned_le32(0x080011f5, buf + 20);
++	KUNIT_EXPECT_EQ(test, audioreach_cal_validate(buf, size), -EINVAL);
++	KUNIT_EXPECT_TRUE(test, audioreach_cal_pid_reserved(0x080011e9));
++	KUNIT_EXPECT_TRUE(test, audioreach_cal_pid_reserved(0x080011f4));
++	KUNIT_EXPECT_TRUE(test, audioreach_cal_pid_reserved(0x080011ff));
++	KUNIT_EXPECT_FALSE(test, audioreach_cal_pid_reserved(0x08001203));
++	/* param size 0, too large, past the end */
++	REBUILD();
++	put_unaligned_le32(0, buf + 24);
++	KUNIT_EXPECT_EQ(test, audioreach_cal_validate(buf, size), -EINVAL);
++	put_unaligned_le32(65537, buf + 24);
++	KUNIT_EXPECT_EQ(test, audioreach_cal_validate(buf, size), -EINVAL);
++	put_unaligned_le32(200, buf + 24);
++	KUNIT_EXPECT_EQ(test, audioreach_cal_validate(buf, size), -EINVAL);
++	/* non-zero padding (36 bytes of data, padded to 40) */
++	REBUILD();
++	buf[16 + 16 + 37] = 1;
++	KUNIT_EXPECT_EQ(test, audioreach_cal_validate(buf, size), -EINVAL);
++#undef REBUILD
++}
++
+ static struct kunit_case audioreach_lib_cases[] = {
+ 	KUNIT_CASE(ar_blob_good),
+ 	KUNIT_CASE(ar_blob_bad),
++	KUNIT_CASE(ar_cal_good),
++	KUNIT_CASE(ar_cal_bad),
+ 	{}
+ };
+ 
+diff --git a/sound/soc/qcom/qdsp6/audioreach-lib.c b/sound/soc/qcom/qdsp6/audioreach-lib.c
+index f9333ef..ef0ea10 100644
+--- a/sound/soc/qcom/qdsp6/audioreach-lib.c
++++ b/sound/soc/qcom/qdsp6/audioreach-lib.c
+@@ -1,11 +1,13 @@
+ // SPDX-License-Identifier: GPL-2.0
+ /*
+  * AudioReach helpers that do not talk to the DSP: validation of module
+- * parameter blobs and related packing. Everything here works on plain
+- * buffers so that it can be unit tested without hardware.
++ * parameter blobs and calibration files, and related packing. Everything
++ * here works on plain buffers so that it can be unit tested without
++ * hardware.
+  */
+ 
+ #include <linux/align.h>
++#include <linux/array_size.h>
+ #include <linux/errno.h>
+ #include <linux/export.h>
+ #include <linux/module.h>
+@@ -75,5 +77,128 @@ int audioreach_param_blob_check(const void *blob, size_t size, u32 iid,
+ }
+ EXPORT_SYMBOL_GPL(audioreach_param_blob_check);
+ 
++/* Parameters the kernel owns; a calibration file must not override them */
++static const u32 audioreach_cal_reserved_pids[] = {
++	0x080011e9,	/* PARAM_ID_SP_OP_MODE */
++	0x080011f4,	/* PARAM_ID_SP_VI_OP_MODE_CFG */
++	0x080011f5,	/* PARAM_ID_SP_TH_VI_R0T0_CFG */
++	0x080011ff,	/* PARAM_ID_SP_VI_EX_MODE_CFG */
++};
++
++/**
++ * audioreach_cal_pid_reserved() - check for a kernel owned parameter id
++ * @pid: parameter id
++ *
++ * Return: true if @pid is set by the kernel at run time and must not come
++ * from a calibration file.
++ */
++bool audioreach_cal_pid_reserved(u32 pid)
++{
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(audioreach_cal_reserved_pids); i++)
++		if (pid == audioreach_cal_reserved_pids[i])
++			return true;
++
++	return false;
++}
++EXPORT_SYMBOL_GPL(audioreach_cal_pid_reserved);
++
++/**
++ * audioreach_cal_validate() - validate a calibration file
++ * @buf: file contents
++ * @size: file size in bytes
++ *
++ * Checks the header, every record and the padding, so that a file which is
++ * truncated, padded, or carries anything the kernel does not expect is
++ * rejected as a whole.
++ *
++ * Return: number of records, or -EINVAL.
++ */
++int audioreach_cal_validate(const void *buf, size_t size)
++{
++	const u8 *p = buf;
++	u32 num, i;
++	size_t pos;
++
++	if (size < AR_CAL_HDR_SIZE || size > AR_CAL_MAX_FILE_SIZE)
++		return -EINVAL;
++
++	if (get_unaligned_le32(p) != AR_CAL_MAGIC ||
++	    get_unaligned_le32(p + 4) != AR_CAL_VERSION ||
++	    get_unaligned_le32(p + 12) != size)
++		return -EINVAL;
++
++	num = get_unaligned_le32(p + 8);
++	if (num < 1 || num > AR_CAL_MAX_RECORDS)
++		return -EINVAL;
++
++	pos = AR_CAL_HDR_SIZE;
++	for (i = 0; i < num; i++) {
++		u32 iid, pid, psize, flags;
++		size_t len, j;
++
++		if (size - pos < AR_CAL_REC_HDR_SIZE)
++			return -EINVAL;
++
++		iid = get_unaligned_le32(p + pos);
++		pid = get_unaligned_le32(p + pos + 4);
++		psize = get_unaligned_le32(p + pos + 8);
++		flags = get_unaligned_le32(p + pos + 12);
++
++		if (!iid || !pid || flags || audioreach_cal_pid_reserved(pid))
++			return -EINVAL;
++		if (psize < 1 || psize > AR_CAL_MAX_PARAM_SIZE)
++			return -EINVAL;
++
++		len = AR_CAL_REC_HDR_SIZE + ALIGN((size_t)psize, 8);
++		if (len > size - pos)
++			return -EINVAL;
++
++		for (j = AR_CAL_REC_HDR_SIZE + psize; j < len; j++)
++			if (p[pos + j])
++				return -EINVAL;
++
++		pos += len;
++	}
++
++	if (pos != size)
++		return -EINVAL;
++
++	return num;
++}
++EXPORT_SYMBOL_GPL(audioreach_cal_validate);
++
++/**
++ * audioreach_cal_next() - iterate over the records of a validated file
++ * @buf: file contents, already checked with audioreach_cal_validate()
++ * @size: file size in bytes
++ * @pos: iterator, start with 0
++ * @rec: receives the next record
++ *
++ * Return: true if @rec was filled, false at the end of the file.
++ */
++bool audioreach_cal_next(const void *buf, size_t size, size_t *pos,
++			 struct audioreach_cal_record *rec)
++{
++	const u8 *p = buf;
++
++	if (*pos == 0)
++		*pos = AR_CAL_HDR_SIZE;
++
++	if (*pos >= size || size - *pos < AR_CAL_REC_HDR_SIZE)
++		return false;
++
++	rec->iid = get_unaligned_le32(p + *pos);
++	rec->pid = get_unaligned_le32(p + *pos + 4);
++	rec->size = get_unaligned_le32(p + *pos + 8);
++	rec->data = p + *pos + AR_CAL_REC_HDR_SIZE;
++
++	*pos += AR_CAL_REC_HDR_SIZE + ALIGN((size_t)rec->size, 8);
++
++	return true;
++}
++EXPORT_SYMBOL_GPL(audioreach_cal_next);
++
+ MODULE_DESCRIPTION("Qualcomm AudioReach helpers");
+ MODULE_LICENSE("GPL");
+diff --git a/sound/soc/qcom/qdsp6/audioreach-lib.h b/sound/soc/qcom/qdsp6/audioreach-lib.h
+index a749dfa..e16fab3 100644
+--- a/sound/soc/qcom/qdsp6/audioreach-lib.h
++++ b/sound/soc/qcom/qdsp6/audioreach-lib.h
+@@ -14,4 +14,30 @@
+ int audioreach_param_blob_check(const void *blob, size_t size, u32 iid,
+ 				void *out);
+ 
++/*
++ * Calibration file: a 16 byte header (magic, version, number of records,
++ * file size) followed by records of a 16 byte header (module instance id,
++ * parameter id, parameter size, flags), the parameter data and zero padding
++ * up to a multiple of 8 bytes. All fields are little endian.
++ */
++#define AR_CAL_MAGIC			0x4C435241	/* "ARCL" */
++#define AR_CAL_VERSION			1
++#define AR_CAL_HDR_SIZE			16
++#define AR_CAL_REC_HDR_SIZE		16
++#define AR_CAL_MAX_FILE_SIZE		(1024 * 1024)
++#define AR_CAL_MAX_RECORDS		512
++#define AR_CAL_MAX_PARAM_SIZE		65536
++
++struct audioreach_cal_record {
++	u32 iid;
++	u32 pid;
++	u32 size;
++	const u8 *data;
++};
++
++bool audioreach_cal_pid_reserved(u32 pid);
++int audioreach_cal_validate(const void *buf, size_t size);
++bool audioreach_cal_next(const void *buf, size_t size, size_t *pos,
++			 struct audioreach_cal_record *rec);
++
+ #endif /* __AUDIOREACH_LIB_H__ */
+diff --git a/sound/soc/qcom/qdsp6/audioreach.c b/sound/soc/qcom/qdsp6/audioreach.c
+index 2b00054..58a044c 100644
+--- a/sound/soc/qcom/qdsp6/audioreach.c
++++ b/sound/soc/qcom/qdsp6/audioreach.c
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: GPL-2.0
+ // Copyright (c) 2020, Linaro Limited
+ 
++#include <linux/firmware.h>
+ #include <linux/kernel.h>
+ #include <linux/slab.h>
+ #include <linux/soc/qcom/apr.h>
+@@ -866,6 +867,65 @@ static int audioreach_send_module_blob(struct q6apm_graph *graph,
+ 	return q6apm_send_cmd_sync(graph->apm, pkt, 0);
+ }
+ 
++/*
++ * Send the parameters the board calibration file holds for a module. The
++ * file was validated when the graph opened.
++ */
++static int audioreach_send_module_cal(struct q6apm_graph *graph,
++				      const struct audioreach_module *module)
++{
++	const struct firmware *fw = graph->ar_graph->cal;
++	struct apm_module_param_data *param_data;
++	struct audioreach_cal_record rec;
++	size_t pos = 0;
++	int rc;
++
++	if (!fw)
++		return 0;
++
++	while (audioreach_cal_next(fw->data, fw->size, &pos, &rec)) {
++		if (rec.iid != module->instance_id)
++			continue;
++
++		struct gpr_pkt *pkt __free(kfree) =
++			audioreach_alloc_apm_cmd_pkt(APM_MODULE_PARAM_DATA_SIZE +
++						     ALIGN(rec.size, 8),
++						     APM_CMD_SET_CFG, 0);
++		if (IS_ERR(pkt))
++			return PTR_ERR(pkt);
++
++		param_data = (void *)pkt + GPR_HDR_SIZE + APM_CMD_HDR_SIZE;
++		param_data->module_instance_id = rec.iid;
++		param_data->error_code = 0;
++		param_data->param_id = rec.pid;
++		param_data->param_size = rec.size;
++		memcpy((void *)param_data + APM_MODULE_PARAM_DATA_SIZE, rec.data,
++		       rec.size);
++
++		rc = q6apm_send_cmd_sync(graph->apm, pkt, 0);
++		if (rc) {
++			dev_err(graph->dev, "Failed to set calibration 0x%08x on module 0x%08x\n",
++				rec.pid, rec.iid);
++			return rc;
++		}
++	}
++
++	return 0;
++}
++
++/* Topology and board tuning, sent after a module's own configuration */
++static int audioreach_send_module_tuning(struct q6apm_graph *graph,
++					 const struct audioreach_module *module)
++{
++	int rc;
++
++	rc = audioreach_send_module_blob(graph, module);
++	if (rc)
++		return rc;
++
++	return audioreach_send_module_cal(graph, module);
++}
++
+ static int audioreach_mfc_set_media_format(struct q6apm_graph *graph,
+ 					   const struct audioreach_module *module,
+ 					   const struct audioreach_module_config *cfg)
+@@ -1518,17 +1578,23 @@ int audioreach_set_media_format(struct q6apm_graph *graph,
+ 		rc = audioreach_gapless_set_media_format(graph, module, cfg);
+ 		break;
+ 	case MODULE_ID_SPEAKER_PROTECTION:
+-		rc = audioreach_speaker_protection(graph, module,
+-						   PARAM_ID_SP_OP_MODE_NORMAL);
++		/* Tuning first, the operating mode is run-time state */
++		rc = audioreach_send_module_tuning(graph, module);
++		if (!rc)
++			rc = audioreach_speaker_protection(graph, module,
++							   PARAM_ID_SP_OP_MODE_NORMAL);
+ 		if (!rc)
+ 			rc = audioreach_module_enable(graph, module, true);
+ 
+-		break;
++		return rc;
+ 	case MODULE_ID_SPEAKER_PROTECTION_VI:
+-		rc = audioreach_speaker_protection_vi(graph, module, cfg);
++		rc = audioreach_send_module_tuning(graph, module);
++		if (!rc)
++			rc = audioreach_speaker_protection_vi(graph, module, cfg);
+ 		if (!rc)
+ 			rc = audioreach_module_enable(graph, module, true);
+-		break;
++
++		return rc;
+ 	case MODULE_ID_AUDIO_IF_SOURCE:
+ 	case MODULE_ID_AUDIO_IF_SINK:
+ 		rc = audioreach_audio_if_set_media_format(graph, module, cfg);
+@@ -1541,8 +1607,7 @@ int audioreach_set_media_format(struct q6apm_graph *graph,
+ 	if (rc)
+ 		return rc;
+ 
+-	/* Topology tuning goes after the module's own configuration */
+-	return audioreach_send_module_blob(graph, module);
++	return audioreach_send_module_tuning(graph, module);
+ }
+ EXPORT_SYMBOL_GPL(audioreach_set_media_format);
+ 
+diff --git a/sound/soc/qcom/qdsp6/audioreach.h b/sound/soc/qcom/qdsp6/audioreach.h
+index 6becde9..a28dc38 100644
+--- a/sound/soc/qcom/qdsp6/audioreach.h
++++ b/sound/soc/qcom/qdsp6/audioreach.h
+@@ -975,6 +975,9 @@ struct audioreach_module {
+ 	uint32_t log_tap_point_id;
+ 	uint32_t log_mode;
+ 
++	/* Calibration: parameters must come from the board calibration file */
++	bool cal_required;
++
+ 	/* bookkeeping */
+ 	struct list_head node;
+ 	struct audioreach_container *container;
+diff --git a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
+index dce2f29..b1a875c 100644
+--- a/sound/soc/qcom/qdsp6/q6apm.c
++++ b/sound/soc/qcom/qdsp6/q6apm.c
+@@ -3,6 +3,7 @@
+ 
+ #include <dt-bindings/soc/qcom,gpr.h>
+ #include <linux/delay.h>
++#include <linux/firmware.h>
+ #include <linux/jiffies.h>
+ #include <linux/kernel.h>
+ #include <linux/module.h>
+@@ -16,6 +17,7 @@
+ #include <sound/soc-dapm.h>
+ #include <sound/pcm.h>
+ #include "audioreach.h"
++#include "audioreach-lib.h"
+ #include "q6apm.h"
+ 
+ /* Graph Management */
+@@ -46,8 +48,90 @@ int q6apm_send_cmd_sync(struct q6apm *apm, const struct gpr_pkt *pkt,
+ 	return q6apm_send_cmd_sync_timeout(apm, pkt, rsp_opcode, 5 * HZ, false);
+ }
+ 
++static bool q6apm_graph_has_cal_module(struct audioreach_graph_info *info)
++{
++	struct audioreach_container *container;
++	struct audioreach_sub_graph *sgs;
++	struct audioreach_module *module;
++
++	list_for_each_entry(sgs, &info->sg_list, node)
++		list_for_each_entry(container, &sgs->container_list, node)
++			list_for_each_entry(module, &container->modules_list, node)
++				if (module->cal_required)
++					return true;
++
++	return false;
++}
++
++static bool q6apm_cal_has_iid(const struct firmware *fw, u32 iid)
++{
++	struct audioreach_cal_record rec;
++	size_t pos = 0;
++
++	while (audioreach_cal_next(fw->data, fw->size, &pos, &rec))
++		if (rec.iid == iid)
++			return true;
++
++	return false;
++}
++
++/*
++ * A graph with a module that requires calibration only opens if the board
++ * calibration file is present, valid, and has parameters for each such
++ * module. The file is read on every open, so that a file installed or
++ * removed at run time takes effect with the next stream.
++ */
++static int q6apm_graph_load_cal(struct q6apm *apm, struct audioreach_graph *graph)
++{
++	struct audioreach_container *container;
++	struct audioreach_sub_graph *sgs;
++	struct audioreach_module *module;
++	const struct firmware *fw;
++	int ret;
++
++	if (!q6apm_graph_has_cal_module(graph->info))
++		return 0;
++
++	if (!apm->cal_fw_name)
++		return -ENOENT;
++
++	ret = request_firmware(&fw, apm->cal_fw_name, apm->dev);
++	if (ret) {
++		dev_err(apm->dev, "Graph %d needs calibration, %s not loaded (%d)\n",
++			graph->id, apm->cal_fw_name, ret);
++		return -ENOENT;
++	}
++
++	ret = audioreach_cal_validate(fw->data, fw->size);
++	if (ret < 0) {
++		dev_err(apm->dev, "Invalid calibration file %s\n", apm->cal_fw_name);
++		release_firmware(fw);
++		return ret;
++	}
++
++	list_for_each_entry(sgs, &graph->info->sg_list, node) {
++		list_for_each_entry(container, &sgs->container_list, node) {
++			list_for_each_entry(module, &container->modules_list, node) {
++				if (!module->cal_required ||
++				    q6apm_cal_has_iid(fw, module->instance_id))
++					continue;
++
++				dev_err(apm->dev, "No calibration for module 0x%08x in %s\n",
++					module->instance_id, apm->cal_fw_name);
++				release_firmware(fw);
++				return -ENOENT;
++			}
++		}
++	}
++
++	graph->cal = fw;
++
++	return 0;
++}
++
+ static struct audioreach_graph *q6apm_get_audioreach_graph(struct q6apm *apm, uint32_t graph_id)
+ {
++	int ret;
+ 	struct audioreach_graph_info *info;
+ 	struct audioreach_graph *graph;
+ 	int id;
+@@ -74,10 +158,17 @@ static struct audioreach_graph *q6apm_get_audioreach_graph(struct q6apm *apm, ui
+ 	graph->info = info;
+ 	graph->id = graph_id;
+ 
++	ret = q6apm_graph_load_cal(apm, graph);
++	if (ret) {
++		kfree(graph);
++		return ERR_PTR(ret);
++	}
++
+ 	graph->graph = audioreach_alloc_graph_pkt(apm, info);
+ 	if (IS_ERR(graph->graph)) {
+ 		void *err = graph->graph;
+ 
++		release_firmware(graph->cal);
+ 		kfree(graph);
+ 		return ERR_CAST(err);
+ 	}
+@@ -86,6 +177,7 @@ static struct audioreach_graph *q6apm_get_audioreach_graph(struct q6apm *apm, ui
+ 	id = idr_alloc(&apm->graph_idr, graph, graph_id, graph_id + 1, GFP_KERNEL);
+ 	if (id < 0) {
+ 		dev_err(apm->dev, "Unable to allocate graph id (%d)\n", graph_id);
++		release_firmware(graph->cal);
+ 		kfree(graph->graph);
+ 		kfree(graph);
+ 		mutex_unlock(&apm->lock);
+@@ -143,6 +235,7 @@ static void q6apm_put_audioreach_graph(struct kref *ref)
+ 	graph = idr_remove(&apm->graph_idr, graph->id);
+ 	mutex_unlock(&apm->lock);
+ 
++	release_firmware(graph->cal);
+ 	kfree(graph->graph);
+ 	kfree(graph);
+ }
+@@ -892,6 +985,9 @@ static void q6apm_audio_remove(struct snd_soc_component *component)
+ 
+ 	/* remove topology */
+ 	snd_soc_tplg_component_remove(component);
++
++	kfree(apm->cal_fw_name);
++	apm->cal_fw_name = NULL;
+ }
+ 
+ #define APM_AUDIO_DRV_NAME "q6apm-audio"
+diff --git a/sound/soc/qcom/qdsp6/q6apm.h b/sound/soc/qcom/qdsp6/q6apm.h
+index 3fdaa9c..012eb03 100644
+--- a/sound/soc/qcom/qdsp6/q6apm.h
++++ b/sound/soc/qcom/qdsp6/q6apm.h
+@@ -17,6 +17,8 @@
+ #include "../common.h"
+ #include "audioreach.h"
+ 
++struct firmware;
++
+ #define APM_PORT_MAX		LPASS_MAX_PORT
+ #define APM_PORT_MAX_AUDIO_CHAN_CNT 8
+ #define PCM_CHANNEL_NULL 0
+@@ -68,6 +70,9 @@ struct q6apm {
+ 	struct idr sub_graphs_idr;
+ 	struct idr containers_idr;
+ 	struct idr modules_idr;
++
++	/* Board calibration file, named after the topology */
++	char *cal_fw_name;
+ };
+ 
+ struct audio_buffer {
+@@ -89,6 +94,8 @@ struct audioreach_graph {
+ 	int start_count;
+ 	/* Cached Graph data */
+ 	void *graph;
++	/* Calibration file, held while the graph is open */
++	const struct firmware *cal;
+ 	struct kref refcount;
+ 	struct q6apm *apm;
+ };
+diff --git a/sound/soc/qcom/qdsp6/topology.c b/sound/soc/qcom/qdsp6/topology.c
+index bc7737c..ea6604e 100644
+--- a/sound/soc/qcom/qdsp6/topology.c
++++ b/sound/soc/qcom/qdsp6/topology.c
+@@ -466,6 +466,7 @@ static struct audioreach_module *audioreach_parse_common_tokens(struct q6apm *ap
+ 	uint32_t dst_mod_inst_id[AR_MAX_MOD_LINKS] = { 0, };
+ 	uint32_t dst_mod_ip_port_id[AR_MAX_MOD_LINKS] = { 0, };
+ 	uint32_t src_mod_inst_id = 0;
++	bool cal_required = false;
+ 
+ 	int module_id = 0, instance_id = 0, tkn_count = 0;
+ 	const struct snd_soc_tplg_vendor_value_elem *mod_elem;
+@@ -579,6 +580,9 @@ static struct audioreach_module *audioreach_parse_common_tokens(struct q6apm *ap
+ 		case AR_TKN_U32_MODULE_DST_IN_PORT_ID7:
+ 			dst_mod_ip_port_id[7] = le32_to_cpu(mod_elem->value);
+ 			break;
++		case AR_TKN_U32_MODULE_CAL_REQUIRED:
++			cal_required = !!le32_to_cpu(mod_elem->value);
++			break;
+ 		default:
+ 			break;
+ 
+@@ -594,6 +598,7 @@ static struct audioreach_module *audioreach_parse_common_tokens(struct q6apm *ap
+ 		mod->max_ip_port = max_ip_port;
+ 		mod->max_op_port = max_op_port;
+ 		mod->src_mod_inst_id = src_mod_inst_id;
++		mod->cal_required = cal_required;
+ 		for (pn = 0; pn < mod->max_op_port; pn++) {
+ 			if (src_mod_op_port_id[pn] && dst_mod_inst_id[pn] &&
+ 			    dst_mod_ip_port_id[pn]) {
+@@ -1439,6 +1444,25 @@ static const struct snd_soc_tplg_ops audioreach_tplg_ops = {
+ 	.dapm_route_unload	= audioreach_route_unload,
+ };
+ 
++/*
++ * The board calibration file sits next to the topology:
++ * qcom/<soc>/<board>-tplg.bin -> qcom/<soc>/<board>-cal.bin
++ */
++static int audioreach_set_cal_name(struct q6apm *apm, const char *tplg_fw_name)
++{
++	size_t len = strlen(tplg_fw_name) - strlen("-tplg.bin");
++	char *name;
++
++	name = kasprintf(GFP_KERNEL, "%.*s-cal.bin", (int)len, tplg_fw_name);
++	if (!name)
++		return -ENOMEM;
++
++	kfree(apm->cal_fw_name);
++	apm->cal_fw_name = name;
++
++	return 0;
++}
++
+ int audioreach_tplg_init(struct snd_soc_component *component)
+ {
+ 	struct snd_soc_card *card = component->card;
+@@ -1459,6 +1483,10 @@ int audioreach_tplg_init(struct snd_soc_component *component)
+ 		return ret;
+ 	}
+ 
++	ret = audioreach_set_cal_name(dev_get_drvdata(dev), tplg_fw_name);
++	if (ret)
++		return ret;
++
+ 	ret = snd_soc_tplg_component_load(component, &audioreach_tplg_ops, fw);
+ 	if (ret < 0) {
+ 		if (ret != -EPROBE_DEFER)

@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Nick McMillen <153555205+nmcmil@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 18:00:00 -0500
+Subject: [PATCH] ASoC: dt-bindings: qcom,wsa8840: add the VI sense capture DAI
+
+The amplifier has a VI sense (speaker protection feedback) port next to
+its speaker port. Allow one DAI cell to select between the playback DAI
+(0) and the VI sense capture DAI (1).
+
+Luma: carry; replace with Qualcomm's WSA884x speaker protection feedback series once posted
+---
+ Documentation/devicetree/bindings/sound/qcom,wsa8840.yaml | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/Documentation/devicetree/bindings/sound/qcom,wsa8840.yaml b/Documentation/devicetree/bindings/sound/qcom,wsa8840.yaml
+index 866c5e7..decdae7 100644
+--- a/Documentation/devicetree/bindings/sound/qcom,wsa8840.yaml
++++ b/Documentation/devicetree/bindings/sound/qcom,wsa8840.yaml
+@@ -41,7 +41,10 @@ properties:
+     maxItems: 6
+ 
+   '#sound-dai-cells':
+-    const: 0
++    description:
++      0 selects the speaker playback DAI. With 1 cell, 0 is the speaker
++      playback DAI and 1 the speaker protection (VI sense) capture DAI.
++    enum: [0, 1]
+ 
+   vdd-1p8-supply: true
+   vdd-io-supply: true
