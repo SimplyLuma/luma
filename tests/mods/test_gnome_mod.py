@@ -34,7 +34,8 @@ class Stack(unittest.TestCase):
     def test_sources_are_fedora_44_srpms_pinned(self):
         rows = sources()
         self.assertEqual([r[0].rsplit('-', 2)[0] for r in rows],
-                         ['gtk4', 'libadwaita', 'mutter', 'gnome-shell', 'nautilus', 'gnome-control-center'])
+                         ['gtk4', 'libadwaita', 'mutter', 'gnome-shell', 'nautilus', 'gnome-control-center',
+                          'xdg-desktop-portal-gnome'])
         for srpm, sha256 in rows:
             self.assertRegex(srpm, r'\.fc44\.src\.rpm$')
             self.assertRegex(sha256, r'^[0-9a-f]{64}$')

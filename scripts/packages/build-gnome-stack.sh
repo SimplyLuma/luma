@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The GNOME desktop Mod's stock GNOME (config/mods/gnome, packaging/rpm/luma-mod-gnome-stack.spec): Fedora
-# 44's gtk4, libadwaita, mutter, gnome-shell, nautilus and gnome-control-center, from the source RPMs pinned
-# in config/desktop/gnome-stack-sources.txt, each built with Fedora's own spec (its patches, its meson
-# options) and none of Luma's patches, under /usr/lib/luma-mod-gnome. Built in order in one one-shot
+# 44's gtk4, libadwaita, mutter, gnome-shell, nautilus, gnome-control-center and xdg-desktop-portal-gnome,
+# from the source RPMs pinned in config/desktop/gnome-stack-sources.txt, each built with Fedora's own spec
+# (its patches, its meson options) and none of Luma's patches, under /usr/lib/luma-mod-gnome. Built in order in one one-shot
 # Fedora container, each project against the ones before it; every program and library finds the stack's
 # libraries first by RUNPATH. One RPM: build/packages/luma-mod-gnome-stack/<arch>/RPMS.
 #
@@ -55,7 +55,7 @@ while read -r srpm sha; do
   cp "$cache_dir/$srpm" "$work_dir/srpms/"
   order+=("$name:$srpm")
 done < "$sources"
-[ "${#order[@]}" = 6 ] || { printf 'error: %s: expected 6 sources\n' "$sources" >&2; exit 1; }
+[ "${#order[@]}" = 7 ] || { printf 'error: %s: expected 7 sources\n' "$sources" >&2; exit 1; }
 install -m 0644 "$repo_root/packaging/rpm/$package.spec" "$work_dir/"
 
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" "$work_dir" "$builder_container" '
@@ -137,11 +137,11 @@ done
 unset LD_LIBRARY_PATH
 cp -a "$S/." "$P/"
 ldd "$P/bin/gnome-shell" | grep -E "libmutter-18\.so.* => $P/lib64/libmutter-18" >/dev/null
-for prog in nautilus gnome-control-center; do
-  ldd "$P/bin/$prog" | grep -E "libgtk-4\.so\.1 => $P/lib64/" >/dev/null || { echo "$prog: libgtk-4 not from $P"; ldd "$P/bin/$prog"; exit 1; }
+for prog in bin/nautilus bin/gnome-control-center libexec/xdg-desktop-portal-gnome; do
+  ldd "$P/$prog" | grep -E "libgtk-4\.so\.1 => $P/lib64/" >/dev/null || { echo "$prog: libgtk-4 not from $P"; ldd "$P/bin/$prog"; exit 1; }
 done
-for prog in nautilus gnome-control-center; do
-  ldd "$P/bin/$prog" | grep -E "libadwaita-1\.so\.0 => $P/lib64/" >/dev/null || { echo "$prog: libadwaita not from $P"; exit 1; }
+for prog in bin/nautilus bin/gnome-control-center libexec/xdg-desktop-portal-gnome; do
+  ldd "$P/$prog" | grep -E "libadwaita-1\.so\.0 => $P/lib64/" >/dev/null || { echo "$prog: libadwaita not from $P"; exit 1; }
 done
 
 # The stack'"'"'s own sonames: never required from (or provided to) anything else.
