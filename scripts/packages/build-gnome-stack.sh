@@ -113,9 +113,14 @@ S=$w/stage$P
 rm -rf "$S/include" "$S/lib64/pkgconfig" "$S/share/pkgconfig" "$S/share/gir-1.0" "$S/share/doc" "$S/share/man" \
   "$S/share/gtk-doc" "$S/share/installed-tests" "$S/libexec/installed-tests" "$S/share/aclocal"
 find "$S" \( -name "*.a" -o -name "*.la" -o -name "*.gir" \) -delete
-for demo in gtk4-demo gtk4-demo-application gtk4-widget-factory gtk4-print-editor gtk4-node-editor adwaita-1-demo; do
+for demo in gtk4-demo gtk4-demo-application gtk4-widget-factory gtk4-print-editor gtk4-node-editor gtk4-icon-editor \
+    adwaita-1-demo; do
   rm -f "$S/bin/$demo"; done
-for id in org.gtk.Demo4 org.gtk.WidgetFactory4 org.gtk.PrintEditor4 org.gtk.gtk4.NodeEditor org.gnome.Adwaita1.Demo; do
+# mutter'"'"'s test library (it alone needs umockdev) and its development kit.
+rm -f "$S"/lib64/libmutter-test-18.so* "$S/lib64/mutter-18/MetaTest-18.typelib" "$S/libexec/mutter-devkit" \
+  "$S/share/glib-2.0/schemas/org.gnome.mutter.devkit.gschema.xml" "$S/share/glib-2.0/schemas/org.gtk.Demo4.gschema.xml"
+for id in org.gtk.Demo4 org.gtk.WidgetFactory4 org.gtk.PrintEditor4 org.gtk.gtk4.NodeEditor org.gtk.Shaper \
+    org.gnome.Adwaita1.Demo org.gnome.Mutter.Mdk; do
   rm -f "$S/share/applications/$id.desktop" "$S/share/metainfo/$id.appdata.xml" "$S/share/metainfo/$id.metainfo.xml"
   find "$S/share/icons" -name "$id*" -delete 2>/dev/null || true
 done
@@ -149,7 +154,7 @@ rpmbuild -bb --define "_topdir $w/pkg" --define "stage $w/stage" --define "stack
 rpm=$(ls "$w"/pkg/RPMS/*/'"$package"'-*.rpm)
 rpm -qp --requires "$rpm" > "$w/requires.txt"
 rpm -qp --provides "$rpm" > "$w/provides.txt"
-! grep -E "^($sonames)\.so" "$w/requires.txt"
+! grep -E "^($sonames)\.so|umockdev" "$w/requires.txt"
 cat "$w/requires.txt"; ls -l "$rpm"
 '
 

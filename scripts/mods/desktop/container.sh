@@ -219,7 +219,8 @@ if [ -d "$R/etc/xdg" ] && [ -n "$(ls -A "$R/etc/xdg")" ]; then
   mkdir -p "$P$MOD/xdg"; cp -a "$R/etc/xdg/." "$P$MOD/xdg/"
 fi
 [ -d "$R/etc/pam.d" ] && { mkdir -p "$P/usr/lib/pam.d"; cp -a "$R/etc/pam.d/." "$P/usr/lib/pam.d/"; }
-(cd "$R/etc" && find . -mindepth 1 \( -path ./xdg -o -path './xdg/*' -o -path ./pam.d -o -path './pam.d/*' \) -prune -o -print | sort) > "$O/etc-dropped.txt"
+: > "$O/etc-dropped.txt"
+[ ! -d "$R/etc" ] || (cd "$R/etc" && find . -mindepth 1 \( -path ./xdg -o -path './xdg/*' -o -path ./pam.d -o -path './pam.d/*' \) -prune -o -print | sort) > "$O/etc-dropped.txt"
 
 # Units the packages enable on targets every session or the system reaches (default.target.wants ...) would
 # run in Prairie too: user units move to SESSION_TARGET (the Mod's sessions only); anything else refuses.

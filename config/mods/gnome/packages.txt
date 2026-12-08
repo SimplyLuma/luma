@@ -1,2 +1,2 @@
-# GNOME's own wallpapers, in its background picker (the base has them today).
+# GNOME's own wallpapers, in its background picker (the base has none; Luma's stays the default).
 gnome-backgrounds
