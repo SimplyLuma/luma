@@ -49,6 +49,7 @@ DEPOT_CALLERS = frozenset({DEPOT_APP, "luma-depot"})
 DEPOT_METHODS = frozenset({"GetStatus", "ListBuiltin", "GetBuiltinTransaction", "RemoveBuiltin",
                            "ReinstallBuiltin"})
 INTERPRETER = re.compile(r"/usr/bin/python3(?:\.[0-9]+)?")
+SYSTEM_PYTHON = "/usr/bin/python3"
 PROC = Path("/proc")
 
 
@@ -86,6 +87,41 @@ def delivered_pidfd(values, fds) -> int:
     if not isinstance(descriptor, int) or descriptor < 0:
         raise TransactionError("the bus delivered an invalid process descriptor")
     return descriptor
+
+
+def _root_program(info: os.stat_result) -> bool:
+    return stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
+
+
+def trusted_interpreter(running: Path, system_python: str = SYSTEM_PYTHON) -> bool:
+    """Whether a process runs the system's root-owned Python. A process started before a system extension
+    merge or unmerge runs its program from the earlier /usr, which /proc names without /usr
+    (/bin/python3.14) on another st_dev: it is still the system Python when it is the same root-owned
+    program, byte for byte (as luma_installer's proxy check accepts the Flatpak proxy)."""
+    try:
+        executable = os.readlink(running)
+    except OSError:
+        return False
+    if INTERPRETER.fullmatch(executable) and _root_owned(executable):
+        return True
+    trusted_path = os.path.realpath(system_python)
+    if not INTERPRETER.fullmatch(trusted_path) or not _root_owned(trusted_path):
+        return False
+    try:
+        with open(running, "rb") as first, open(trusted_path, "rb", opener=lambda path, flags: os.open(
+                path, flags | os.O_NOFOLLOW | os.O_CLOEXEC)) as second:
+            left_info, right_info = os.fstat(first.fileno()), os.fstat(second.fileno())
+            if not _root_program(left_info) or left_info.st_size != right_info.st_size \
+                    or left_info.st_size > 64 << 20:
+                return False
+            while True:
+                left, right = first.read(1 << 20), second.read(1 << 20)
+                if left != right:
+                    return False
+                if not left:
+                    return True
+    except OSError:
+        return False
 
 
 def process_start(pid: int, proc: Path = PROC) -> str | None:
@@ -183,7 +219,7 @@ def sandbox_child(info, text: str, proxy_pid: int, uid: int, *, runtime: Path = 
 
 
 def admit_process(pid: int, uid: int, *, proc: Path = PROC, deployment=None, trusted_proxy=None,
-                  child_of=None) -> str:
+                  child_of=None, system_python: str = SYSTEM_PYTHON) -> str:
     """Who the caller is, if it may use this service at all: the signed Mods
     or Depot app (its Flatpak deployment checked as the installer checks it:
     the app ID alone proves nothing), the host Mods gallery, or root. Anything
@@ -222,13 +258,12 @@ def admit_process(pid: int, uid: int, *, proc: Path = PROC, deployment=None, tru
     if uid == 0:
         return "root"
     try:
-        executable = os.readlink(base / "exe")
         argv = (base / "cmdline").read_bytes().split(b"\0")
     except OSError as error:
         raise TransactionError("the caller could not be identified") from error
     script = argv[1].decode("utf-8", "replace") if len(argv) > 1 else ""
-    if (INTERPRETER.fullmatch(executable) and _root_owned(executable)
-            and script in TRUSTED_SCRIPTS and _root_owned(script)):
+    if (script in TRUSTED_SCRIPTS and _root_owned(script)
+            and trusted_interpreter(base / "exe", system_python)):
         return "luma-depot" if script == "/usr/bin/luma-depot" else "luma-mods"
     raise TransactionError("only Mods can use system Mod transactions")
 
@@ -432,7 +467,8 @@ class ModTransactionService:
             )
 
 
-BUILTIN_METHODS = {"ListBuiltin", "GetBuiltinTransaction", "RemoveBuiltin", "ReinstallBuiltin"}
+BUILTIN_METHODS = {"ListBuiltin", "GetBuiltinTransaction", "RemoveBuiltin", "ReinstallBuiltin", "ListDesktops",
+                   "SetDesktop"}
 BUILTIN_RUNNER = "luma-mod-builtin.service"
 
 
@@ -443,26 +479,41 @@ def _builtin(self, sender, method_name, parameters, invocation) -> None:
     host's mount namespace (this service's own namespace could not merge
     /usr for anyone else)."""
     from . import builtin_engine as engine
-    if method_name == "ListBuiltin":
-        invocation.return_value(GLib.Variant("(s)", (json.dumps(engine.listing(), sort_keys=True),)))
+    if method_name in {"ListBuiltin", "ListDesktops"}:
+        listing = engine.listing(desktops=method_name == "ListDesktops")
+        invocation.return_value(GLib.Variant("(s)", (json.dumps(listing, sort_keys=True),)))
         return
     if method_name == "GetBuiltinTransaction":
         value = engine.public(engine.current())
         invocation.return_value(GLib.Variant("(s)", (json.dumps(value, sort_keys=True),)))
         return
-    if method_name == "RemoveBuiltin":
+    if method_name == "SetDesktop":
+        # A desktop Mod on or off: one plain switch, no password (org.projectluma.mods.switch-desktop is
+        # yes for the person at the computer). Its layer is checked like any built-in Mod's.
+        name, on, allow_interaction = parameters.unpack()
+        delete_data, action, polkit_action = False, "reinstall" if on else "remove", "org.projectluma.mods.switch-desktop"
+    elif method_name == "RemoveBuiltin":
         name, delete_data, allow_interaction = parameters.unpack()
-        action = "remove"
+        action, polkit_action = "remove", "org.projectluma.mods.change-builtin"
     else:
         name, allow_interaction = parameters.unpack()
-        delete_data, action = False, "reinstall"
+        delete_data, action, polkit_action = False, "reinstall", "org.projectluma.mods.change-builtin"
     if not engine.valid_name(name) or name not in engine.names():
         raise TransactionError("That Mod is not part of this version of Luma")
+    try:
+        manifest = engine.load(name)
+    except (engine.EngineError, OSError, ValueError) as error:
+        raise TransactionError(str(error)) from error
+    if engine.is_desktop(manifest) != (method_name == "SetDesktop"):
+        raise TransactionError("Desktops are switched on and off in Mods" if engine.is_desktop(manifest)
+                               else "That Mod is not a desktop")
     current = engine.read_journal()
     if (current and current.get("result") == "running") or engine.REQUEST.exists():
         raise TransactionError("Another Mod change is still running")
-    self._authority.check(sender, "org.projectluma.mods.change-builtin", allow_interaction)
-    pending = engine.new_record(name, action, bool(delete_data))
+    if method_name == "SetDesktop" and not on and engine.desktop_sessions(manifest):
+        raise TransactionError(f"{engine.short_title(manifest)} is in use. Sign out of it first.")
+    self._authority.check(sender, polkit_action, allow_interaction)
+    pending = engine.new_record(name, action, bool(delete_data), manifest=manifest)
     engine._write_json(engine.REQUEST, pending)
     self._connection.call_sync(
         "org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager",

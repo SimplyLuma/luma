@@ -2,10 +2,10 @@
   "schema": "org.projectluma.os-app-baseline-lock/v1",
   "baselines": {
     "aarch64": {
-      "manifest_sha256": "e2fd8db40c98ca66340ce75d7d24dcc8de3611355e47d18c51107b9b305111fd"
+      "manifest_sha256": "52947facc543a479f4bdf9b51168f8ab8f9cb7991d85ca0a639a5520cf970d99"
     },
     "x86_64": {
-      "manifest_sha256": "cd84b0fecbf443bab0d48735f04b7befb73e8eb5ff890a344ed7e3153a95f3d5"
+      "manifest_sha256": "ae5bbe09e5a4954b859f4727115ffac34fe6b2449dbd1a631b2b942e2bf6e704"
     }
   },
   "applications": {
@@ -122,11 +122,11 @@
     },
     "org.projectluma.Mods": {
       "commits": {
-        "aarch64": "50bca3ab8ff3be79820ce0a86f834dde203a555647f942e7814a5c2c600c7a2a",
-        "x86_64": "2772a3784f77566b6a886b86ba316228d07575478668a02e45034d7db57d3c91"
+        "aarch64": "f2014132743c26e6734c75fe420ed086253a1b57cd35d0dcc0fddf14baebaf26",
+        "x86_64": "1006f8fadac16f47c2ffd63a7b03ebf9dce1f6422bf0af788bfca363e0bb2612"
       },
-      "source_sha256": "a4ceae17fa421402d3fa1f84c099e233e4e106c8ff8b00548c9d107969684a3b",
-      "version": "0.1.5"
+      "source_sha256": "c45e633e5ce01a6a077a31d276c08420d9872e6c5869ad06657daa0fa84c9287",
+      "version": "0.1.6"
     },
     "org.projectluma.Notes": {
       "commits": {

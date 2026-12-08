@@ -1,4 +1,7 @@
 {
+  "id": "org.projectluma.mod.kde-plasma",
+  "title": "KDE Plasma",
+  "summary": "KDE's desktop, the way KDE makes it.",
   "special_modes": {
     "/usr/libexec/utempter": {
       "mode": "0755",

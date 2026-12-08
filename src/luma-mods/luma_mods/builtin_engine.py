@@ -7,6 +7,13 @@ code as an unmerged system extension under /usr/lib/luma/mods/available; its
 large data as an OSTree ref, see data_refs.py). It is enabled by one link,
 /etc/extensions/<name>, which belongs to the deployment's /etc.
 
+A desktop Mod (kind "desktop": KDE Plasma, COSMIC, Hyprland) is the same
+transaction under other words (on and off). It is not in the OS commit: its
+image and its root-owned record come together to /var/lib/luma/mods/available
+(DELIVERED), and the record may point only at that image (checked against its
+sha256). It is never turned off while someone is signed in to it, and turning
+it off forgets it as anyone's saved session, so the next sign-in is Prairie.
+
 Every change is one transaction with a journal in /var/lib/luma/mods/builtin:
 
   remove     drill gate -> snapshot -> stop units -> park launchers -> unlink
@@ -64,16 +71,27 @@ GREENBOOT_REQUIRED = Path("/usr/lib/greenboot/check/required.d")
 DATA_TOOL = "/usr/bin/luma-mod-data"
 SYSTEM_REPO = "/sysroot/ostree/repo"
 SCHEMA = "org.luma.builtin-mods/v1"
+DESKTOPS_SCHEMA = "org.luma.desktop-mods/v1"
 TRANSACTION_SCHEMA = "org.luma.builtin-mod-transaction/v1"
 DRILL_SCHEMA = "org.luma.builtin-mod-drill/v1"
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8"}
 NAME_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789-")
 KEPT = ".local/share/luma/mods/kept"
 
-REMOVE_STEPS = ("Checking that Luma can undo this", "Stopping Android", "Removing Android from the system",
+#: Desktop Mods delivered to this computer (not in the OS commit): DELIVERED/<name>.raw, described by the
+#: root-owned DELIVERED/<name>.json that came with it (scripts/mods/desktop/engine-manifest.py).
+DELIVERED = Path(os.environ.get("LUMA_MODS_DELIVERED", "/var/lib/luma/mods/available"))
+#: A desktop Mod: a session the person picks at sign-in. Switched on and off, never "uninstalled".
+DESKTOP = "desktop"
+MANIFEST_LIMIT = 32 << 20
+REMOVE_STEPS = ("Checking that Luma can undo this", "Stopping {short}", "Removing {short} from the system",
                 "Checking the system", "Freeing space")
-REINSTALL_STEPS = ("Checking that Luma can undo this", "Getting Android ready", "Adding Android to the system",
-                   "Starting Android services", "Checking the system")
+REINSTALL_STEPS = ("Checking that Luma can undo this", "Getting {short} ready", "Adding {short} to the system",
+                   "Starting {short} services", "Checking the system")
+OFF_STEPS = ("Checking that Luma can undo this", "Stopping what {short} left running", "Turning {short} off",
+             "Checking the system", "Finishing")
+ON_STEPS = ("Checking that Luma can undo this", "Getting {short} ready", "Turning {short} on",
+            "Getting the sign-in screen ready", "Checking the system")
 
 
 class EngineError(RuntimeError):
@@ -126,16 +144,22 @@ def _write_json(path: Path, value: dict) -> None:
         os.close(directory)
 
 
-def _read_json(path: Path) -> dict | None:
+def _read_json(path: Path, limit: int = 1 << 20) -> dict | None:
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
     except FileNotFoundError:
         return None
     try:
         info = os.fstat(descriptor)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or info.st_size > 1 << 20:
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022 or info.st_size > limit:
             raise EngineError(f"{path} is not a root-owned record")
-        return json.loads(os.read(descriptor, info.st_size + 1))
+        data = bytearray()
+        while len(data) <= info.st_size:
+            chunk = os.read(descriptor, info.st_size + 1 - len(data))
+            if not chunk:
+                break
+            data += chunk
+        return json.loads(bytes(data))
     finally:
         os.close(descriptor)
 
@@ -147,21 +171,60 @@ def manifest_path(name: str) -> Path:
         return DRILL_MANIFEST
     if not valid_name(name):
         raise EngineError("That is not a built-in Mod")
-    return BUILTIN / f"{name}.json"
+    shipped = BUILTIN / f"{name}.json"
+    return shipped if shipped.is_file() else DELIVERED / f"{name}.json"
+
+
+def delivered_layer(name: str) -> dict:
+    """Where a delivered desktop Mod's layer must be: nothing in its manifest may point elsewhere."""
+    return {"path": str(DELIVERED / f"{name}.raw"), "enable": f"/etc/extensions/{name}.raw"}
 
 
 def load(name: str) -> dict:
     path = manifest_path(name)
     if not path.is_file():
         raise EngineError("That Mod is not part of this version of Luma")
-    manifest = json.loads(path.read_text(encoding="utf-8"))
+    if path.parent == DELIVERED:
+        # Not in the signed OS commit: a root-owned record beside its image, for a desktop Mod only, whose
+        # layer is that image (checked against the sha256 here before every change) and nothing else.
+        manifest = _read_json(path, MANIFEST_LIMIT) or {}
+        sysext = manifest.get("layers", {}).get("sysext", {}) if isinstance(manifest.get("layers"), dict) else {}
+        expected = delivered_layer(name)
+        if manifest.get("kind") != DESKTOP or set(manifest.get("layers", {})) != {"sysext"} \
+                or any(sysext.get(key) != value for key, value in expected.items()) \
+                or not isinstance(sysext.get("sha256"), str) or len(sysext["sha256"]) != 64 \
+                or manifest.get("data") or manifest.get("default_enabled"):
+            raise EngineError("This Mod's manifest is not one Luma can use")
+    else:
+        manifest = json.loads(path.read_text(encoding="utf-8"))
     if manifest.get("name") != name or "sysext" not in manifest.get("layers", {}):
         raise EngineError("This Mod's manifest is not one Luma can use")
     return manifest
 
 
 def names() -> list[str]:
-    return sorted(path.stem for path in BUILTIN.glob("*.json") if valid_name(path.stem))
+    shipped = {path.stem for path in BUILTIN.glob("*.json") if valid_name(path.stem)}
+    delivered = {path.stem for path in DELIVERED.glob("*.json")
+                 if valid_name(path.stem) and path.with_suffix(".raw").is_file()} if DELIVERED.is_dir() else set()
+    return sorted(shipped | delivered)
+
+
+def is_desktop(manifest: dict) -> bool:
+    return manifest.get("kind") == DESKTOP
+
+
+def short_title(manifest: dict) -> str:
+    """The name steps and messages use: "Android" for "Android on Luma", "KDE Plasma" for "KDE Plasma"."""
+    title = str(manifest.get("title") or manifest.get("name") or "The Mod")
+    return str(manifest.get("short_title") or title.removesuffix(" on Luma"))
+
+
+def steps(manifest: dict, action: str) -> list[str]:
+    if is_desktop(manifest):
+        template = OFF_STEPS if action == "remove" else ON_STEPS
+    else:
+        template = REMOVE_STEPS if action == "remove" else REINSTALL_STEPS
+    return [step.format(short=short_title(manifest)) for step in template]
 
 
 def _sha256(path: Path) -> str:
@@ -222,7 +285,8 @@ def enabled(manifest: dict) -> bool:
 
 
 def code_bytes(manifest: dict) -> int:
-    return sum(int(entry.get("size", 0)) for entry in layer(manifest).get("files", []))
+    return sum(int(entry.get("size", 0)) for entry in layer(manifest).get("files", [])) \
+        or int(layer(manifest).get("size", 0))
 
 
 def data_bytes(manifest: dict) -> int:
@@ -267,22 +331,30 @@ def describe(name: str) -> dict:
             current = Path(data["checkout"]) / "current"
             if not current.is_dir():
                 state = "needs-repair"
-    return {
+    described = {
         "name": name, "id": manifest.get("id", ""), "title": manifest.get("title", name),
         "kind": manifest.get("kind", ""), "summary": manifest.get("summary", ""),
         "state": state, "code_bytes": code_bytes(manifest), "data_bytes": data_bytes(manifest),
         "kept_data": state == "removed" and kept_data(manifest),
     }
+    if is_desktop(manifest):
+        desktop = manifest.get("desktop", {})
+        described.update(sessions=[Path(path).stem for path in desktop.get("sessions", [])],
+                         desktop_names=list(desktop.get("desktop_names", [])),
+                         in_use=state != "removed" and bool(desktop_sessions(manifest)))
+    return described
 
 
-def listing() -> dict:
+def listing(desktops: bool = False) -> dict:
+    """The built-in Mods (Depot's Mods place), or with `desktops` the desktop Mods (the Mods app)."""
     mods = []
     for name in names():
         try:
-            mods.append(describe(name))
+            if is_desktop(load(name)) == desktops:
+                mods.append(describe(name))
         except (EngineError, OSError, ValueError, KeyError) as error:
             print(f"luma-mod-builtin: {name}: {error}", file=sys.stderr)
-    return {"schema": SCHEMA, "mods": mods, "transaction": public(current())}
+    return {"schema": DESKTOPS_SCHEMA if desktops else SCHEMA, "mods": mods, "transaction": public(current())}
 
 
 # ── Journal ──────────────────────────────────────────────────────────────
@@ -321,9 +393,10 @@ class Journal:
     def phase(self, phase: str, step_index: int | None = None) -> None:
         self.record["phase"] = phase
         if step_index is not None:
-            steps = REMOVE_STEPS if self.record["action"] == "remove" else REINSTALL_STEPS
-            self.record["step"] = steps[step_index]
-            self.record["progress"] = round(step_index / len(steps), 2)
+            named = self.record.get("steps") or [step.format(short="Android") for step in (
+                REMOVE_STEPS if self.record["action"] == "remove" else REINSTALL_STEPS)]
+            self.record["step"] = named[step_index]
+            self.record["progress"] = round(step_index / len(named), 2)
         self.record.setdefault("phases", []).append([phase, _now()])
         self.save()
         injected = os.environ.get("LUMA_MOD_INJECT") or (INJECT.read_text().strip() if INJECT.is_file() else "")
@@ -338,6 +411,65 @@ def user_managers() -> list[str]:
     result = run("loginctl", "list-users", "--no-legend", check=False)
     return [fields[1] for fields in map(str.split, result.stdout.splitlines())
             if len(fields) > 1 and (len(fields) < 4 or fields[3] != "closing")]
+
+
+def desktop_keys(manifest: dict) -> set[str]:
+    """What logind and the display manager call a desktop Mod's sessions: its session files' names and
+    their DesktopNames, lower case."""
+    desktop = manifest.get("desktop", {}) if is_desktop(manifest) else {}
+    keys = {Path(path).stem for path in desktop.get("sessions", [])}
+    keys |= set(desktop.get("desktop_names", []))
+    return {str(key).casefold() for key in keys if key}
+
+
+CGROUP = Path("/sys/fs/cgroup")
+
+
+def session_desktops(scope_procs: Path) -> set[str]:
+    """XDG_SESSION_DESKTOP and XDG_CURRENT_DESKTOP of a session, read from its own processes' environment:
+    logind leaves Desktop= empty for the sessions GDM starts."""
+    found: set[str] = set()
+    try:
+        pids = scope_procs.read_text().split()
+    except OSError:
+        return found
+    for pid in pids:
+        try:
+            environment = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
+        except OSError:
+            continue
+        for entry in environment:
+            key, _sep, value = entry.partition(b"=")
+            if key == b"XDG_SESSION_DESKTOP" and value:
+                found.add(value.decode("utf-8", "replace").casefold())
+            elif key == b"XDG_CURRENT_DESKTOP" and value:
+                found |= {part.casefold() for part in value.decode("utf-8", "replace").split(":") if part}
+    return found
+
+
+def desktop_sessions(manifest: dict) -> list[str]:
+    """Sign-in sessions (not closing) running one of the desktop Mod's sessions."""
+    keys = desktop_keys(manifest)
+    if not keys:
+        return []
+    listed = run("loginctl", "list-sessions", "--no-legend", check=False).stdout
+    ids = [line.split()[0] for line in listed.splitlines() if line.split()]
+    if not ids:
+        return []
+    shown = run("loginctl", "show-session", *ids, "-p", "Id", "-p", "User", "-p", "Scope", "-p", "Class",
+                "-p", "Type", "-p", "State", check=False).stdout
+    running = []
+    for block in shown.split("\n\n"):
+        values = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
+        scope, user = values.get("Scope", ""), values.get("User", "")
+        if values.get("Class") != "user" or values.get("Type") not in {"wayland", "x11"} \
+                or values.get("State") not in {"active", "online"} or not user.isdecimal() \
+                or not scope.startswith("session-") or "/" in scope:
+            continue
+        procs = CGROUP / "user.slice" / f"user-{user}.slice" / scope / "cgroup.procs"
+        if session_desktops(procs) & keys:
+            running.append(values.get("Id", ""))
+    return running
 
 
 def mod_units(manifest: dict) -> dict[str, list[str]]:
@@ -381,12 +513,47 @@ def active_units(manifest: dict) -> dict:
     return active
 
 
+def activated_units(manifest: dict, scope: tuple[str, ...] = ()) -> list[str]:
+    """Units the message bus made for the Mod's D-Bus services that have no unit of their own (KDE's
+    KAuth helpers on the system bus: dbus-:1.5-org.kde.kded.smart@0.service, in system-dbus…slice)."""
+    patterns = []
+    for name in manifest.get("dbus_names", []):
+        if set(name) <= set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"):
+            patterns += [f"dbus-*-{name}@*.service", f"dbus-*-{name}.service"]
+    if not patterns:
+        return []
+    listed = run("systemctl", *scope, "list-units", "--all", "--no-legend", "--plain", *patterns, check=False)
+    return [line.split()[0] for line in listed.stdout.splitlines() if line.split()]
+
+
+def running_units(units: list[str], scope: tuple[str, ...] = ()) -> list[str]:
+    """The units that are up or have a job queued: the only ones to give a stop job. A stop job on an
+    inactive unit still propagates: Hyprland's hyprland-session.target has
+    PropagatesStopTo=graphical-session.target, so stopping it while Hyprland was not running ended the
+    Plasma session Hyprland was turned off from."""
+    if not units:
+        return []
+    states = run("systemctl", *scope, "is-active", *units, check=False).stdout.split()
+    jobs = run("systemctl", *scope, "list-jobs", "--no-legend", "--plain", check=False).stdout
+    queued = {line.split()[1] for line in jobs.splitlines() if len(line.split()) > 1}
+    return [unit for unit, state in zip(units, states) if state not in {"inactive", "failed"} or unit in queued]
+
+
 def stop_units(manifest: dict) -> None:
     units = mod_units(manifest)
+    for user in user_managers():
+        activated = activated_units(manifest, _user(user))
+        if activated:
+            run("systemctl", *_user(user), "stop", *activated, check=False, timeout=180)
+    activated = activated_units(manifest)
+    if activated:
+        run("systemctl", "stop", *activated, check=False, timeout=180)
     still = []
     for user in user_managers():
         if units["user"]:
-            run("systemctl", *_user(user), "stop", *units["user"], check=False, timeout=180)
+            running = running_units(units["user"], _user(user))
+            if running:
+                run("systemctl", *_user(user), "stop", *running, check=False, timeout=180)
             states = run("systemctl", *_user(user), "is-active", *units["user"], check=False).stdout.split()
             still += [unit for unit, state in zip(units["user"], states) if state in {"active", "activating",
                                                                                       "deactivating", "reloading"}]
@@ -395,14 +562,15 @@ def stop_units(manifest: dict) -> None:
     # unmounted while they still hold it (dev-binderfs.mount: "target is
     # busy" while waydroid-container still had its binder devices open).
     late = (".mount", ".automount", ".swap")
-    for batch in ([unit for unit in units["system"] if not unit.endswith(late)],
-                  [unit for unit in units["system"] if unit.endswith(late)]):
+    running = running_units(units["system"])
+    for batch in ([unit for unit in running if not unit.endswith(late)],
+                  [unit for unit in running if unit.endswith(late)]):
         if batch:
             run("systemctl", "stop", *batch, check=False, timeout=300)
     still += [unit for unit in units["system"]
               if run("systemctl", "is-active", "--quiet", unit, check=False).returncode == 0]
     if still:
-        raise EngineError("Android services did not stop: " + ", ".join(dict.fromkeys(still)))
+        raise EngineError(f"{short_title(manifest)} services did not stop: " + ", ".join(dict.fromkeys(still)))
 
 
 def layer_processes(manifest: dict) -> list[str]:
@@ -691,11 +859,27 @@ def activatable(user: str | None) -> set[str]:
         return set()
 
 
+def shared_with_merged(name: str) -> set[str]:
+    """Paths the layers of the other merged Mods ship too (desktop Mods share libraries such as
+    libqalculate and ibus-ui-gtk3): they stay on the system, from those layers, once this one is unmerged."""
+    merged = merged_extensions() - {name}
+    paths: set[str] = set()
+    for other in names():
+        if other == name or other not in merged:
+            continue
+        try:
+            manifest = load(other)
+        except (EngineError, OSError, ValueError):
+            continue
+        paths.update(entry["path"] for entry in layer(manifest).get("files", []) if entry.get("type") != "directory")
+    return paths
+
+
 def removal_health(manifest: dict, name: str) -> list[str]:
     problems = []
     if name in merged_extensions():
         problems.append("the extension is still merged")
-    shared = set(manifest.get("shared_with_base", []))
+    shared = set(manifest.get("shared_with_base", [])) | shared_with_merged(name)
     for entry in layer(manifest).get("files", []):
         path = entry["path"]
         if entry.get("type") != "directory" and path.startswith("/usr/") and path not in shared \
@@ -727,7 +911,7 @@ def removal_health(manifest: dict, name: str) -> list[str]:
             left |= names & activatable(user)
         if left:
             problems.append("D-Bus names still activatable: " + ", ".join(sorted(left)))
-    running = layer_processes(manifest)
+    running = [entry for entry in layer_processes(manifest) if entry.split(":", 1)[1] not in shared]
     if running:
         problems.append("still running: " + ", ".join(running[:5]))
     return problems + system_caches.problems() + base_health()
@@ -840,11 +1024,11 @@ def execute(journal: Journal) -> dict:
         try:
             _restore(journal, manifest, name)
             record["result"] = "rolled-back"
-            record["message"] = _plain(action, error) + " Nothing was changed."
+            record["message"] = _plain(action, error, manifest) + " Nothing was changed."
         except Exception as second:  # noqa: BLE001
             record["result"] = "failed"
             record["rollback_error"] = str(second)
-            record["message"] = (_plain(action, error) + " Luma could not put everything back; "
+            record["message"] = (_plain(action, error, manifest) + " Luma could not put everything back; "
                                  "restart the computer to finish restoring it.")
         record["finished"] = _now()
         journal.save()
@@ -853,12 +1037,43 @@ def execute(journal: Journal) -> dict:
     return record
 
 
+def forget_sessions(manifest: dict) -> list[str]:
+    """A desktop Mod that is off can't be anyone's saved session: the display manager would sign them in
+    to a session that is gone. Each person whose saved session (AccountsService Session or XSession) is
+    one of the Mod's goes back to the default, Prairie."""
+    keys = {Path(path).stem.casefold() for path in manifest.get("desktop", {}).get("sessions", [])}
+    forgotten = []
+    accounts = ("org.freedesktop.Accounts", "/org/freedesktop/Accounts", "org.freedesktop.Accounts")
+    for user in homes():
+        if user.pw_uid == 0:
+            continue
+        found = run("busctl", "--json=short", "call", *accounts, "FindUserById", "x", str(user.pw_uid), check=False)
+        try:
+            path = json.loads(found.stdout)["data"][0]
+        except (ValueError, KeyError, IndexError, TypeError):
+            continue
+        for prop, method in (("Session", "SetSession"), ("XSession", "SetXSession")):
+            value = run("busctl", "--json=short", "get-property", accounts[0], path,
+                        "org.freedesktop.Accounts.User", prop, check=False)
+            try:
+                saved = json.loads(value.stdout)["data"]
+            except (ValueError, KeyError, TypeError):
+                continue
+            if isinstance(saved, str) and saved.casefold() in keys:
+                run("busctl", "call", accounts[0], path, "org.freedesktop.Accounts.User", method, "s", "",
+                    check=False)
+                forgotten.append(f"{user.pw_name}:{saved}")
+    return forgotten
+
+
 def finish(journal: Journal, manifest: dict) -> None:
     """After the commit point: free the data (and the person's data if asked)."""
     record = journal.record
     name = record["mod"]
     if record["action"] == "remove" and not record.get("drill"):
         journal.phase("freeing", 4)
+        if is_desktop(manifest):
+            record["sessions_forgotten"] = forget_sessions(manifest)
         if manifest.get("data") or record.get("delete_data"):
             data_tool("drop-data", name, *(["--delete-data"] if record.get("delete_data") else []))
         if record.get("delete_data"):
@@ -868,19 +1083,35 @@ def finish(journal: Journal, manifest: dict) -> None:
     journal.phase("done")
 
 
-def _plain(action: str, error: Exception) -> str:
-    verb = "uninstalled" if action == "remove" else "reinstalled"
-    text = str(error)
-    if isinstance(error, EngineError) and not text.startswith(("systemctl", "systemd", "ostree", "/usr")):
-        return f"Android on Luma could not be {verb}: {text[0].lower() + text[1:]}."
-    return f"Android on Luma could not be {verb}."
+def _plain(action: str, error: Exception, manifest: dict | None = None) -> str:
+    manifest = manifest or {"title": "Android on Luma"}
+    if is_desktop(manifest):
+        verb = "turned off" if action == "remove" else "turned on"
+    else:
+        verb = "uninstalled" if action == "remove" else "reinstalled"
+    title = manifest.get("title") or "The Mod"
+    text = str(error).rstrip(".")
+    if is_desktop(manifest):
+        # The sentence only; the detail (a check's output, a path) stays in the journal.
+        text = text.split(": ", 1)[0].rstrip(".")
+    if isinstance(error, EngineError) and text and not text.startswith(("systemctl", "systemd", "ostree", "/usr")):
+        # Lower case after the colon, but not a name: "Luma found a problem…".
+        if not text.startswith(("Luma ", "Android ")):
+            text = text[0].lower() + text[1:]
+        return f"{title} could not be {verb}: {text}."
+    return f"{title} could not be {verb}."
 
 
-def new_record(name: str, action: str, delete_data: bool, *, drill: bool = False) -> dict:
-    return {"schema": TRANSACTION_SCHEMA, "id": uuid.uuid4().hex, "mod": name, "action": action,
-            "delete_data": bool(delete_data and action == "remove"), "drill": drill,
-            "result": "running", "message": "", "step": REMOVE_STEPS[0] if action == "remove" else REINSTALL_STEPS[0],
-            "progress": 0.0, "started": _now(), "booted": "", "phase": "prepared"}
+def new_record(name: str, action: str, delete_data: bool, *, drill: bool = False,
+               manifest: dict | None = None) -> dict:
+    named = steps(manifest, action) if manifest else []
+    record = {"schema": TRANSACTION_SCHEMA, "id": uuid.uuid4().hex, "mod": name, "action": action,
+              "delete_data": bool(delete_data and action == "remove"), "drill": drill,
+              "result": "running", "message": "", "step": REMOVE_STEPS[0] if action == "remove" else REINSTALL_STEPS[0],
+              "progress": 0.0, "started": _now(), "booted": "", "phase": "prepared"}
+    if named:
+        record["steps"] = named
+    return record
 
 
 def drill_ready(booted: str) -> bool:
@@ -938,7 +1169,7 @@ def transact(name: str, action: str, delete_data: bool = False, transaction_id: 
         fcntl.flock(lock, fcntl.LOCK_EX)
         recover()
         manifest = load(name)
-        record = new_record(name, action, delete_data)
+        record = new_record(name, action, delete_data, manifest=manifest)
         if transaction_id:
             record["id"] = transaction_id
         journal = Journal(record)
@@ -949,7 +1180,12 @@ def transact(name: str, action: str, delete_data: bool = False, transaction_id: 
             pass
         try:
             if (action == "remove") != enabled(manifest):
-                raise EngineError("Android on Luma is already " + ("removed" if action == "remove" else "installed"))
+                done = ("off" if action == "remove" else "on") if is_desktop(manifest) else \
+                    ("removed" if action == "remove" else "installed")
+                raise EngineError(f"{manifest.get('title', name)} is already {done}")
+            if action == "remove" and is_desktop(manifest) and desktop_sessions(manifest):
+                # Its session would lose the files it runs from: switch to another desktop first.
+                raise EngineError(f"someone is using it right now. Sign out of {short_title(manifest)} first")
             record["booted"] = booted_checksum()
             if action == "reinstall":
                 problems = base_problems(manifest, record["booted"])
@@ -963,7 +1199,7 @@ def transact(name: str, action: str, delete_data: bool = False, transaction_id: 
             record["snapshot"] = snapshot(manifest, name)
             journal.phase("prepared")
         except Exception as error:  # noqa: BLE001 -- nothing changed yet
-            record.update(result="failed", message=_plain(action, error) + " Nothing was changed.",
+            record.update(result="failed", message=_plain(action, error, manifest) + " Nothing was changed.",
                           error=str(error), finished=_now())
             journal.save()
             return record
@@ -1009,16 +1245,16 @@ def recover_early() -> str:
 def main(argv: list[str] | None = None) -> int:
     import argparse
     parser = argparse.ArgumentParser(prog="luma-mod-builtin")
-    parser.add_argument("command", choices=("list", "run", "remove", "reinstall", "recover", "recover-early",
-                                            "drill", "health", "refresh", "caches"))
+    parser.add_argument("command", choices=("list", "desktops", "run", "remove", "reinstall", "on", "off", "recover",
+                                            "recover-early", "drill", "health", "refresh", "caches"))
     parser.add_argument("name", nargs="?")
     parser.add_argument("--delete-data", action="store_true")
     args = parser.parse_args(argv)
     try:
-        if args.command not in {"list", "health", "recover-early"}:
+        if args.command not in {"list", "desktops", "health", "recover-early"}:
             STATE.mkdir(mode=0o755, parents=True, exist_ok=True)
-        if args.command == "list":
-            print(json.dumps(listing(), indent=1))
+        if args.command in {"list", "desktops"}:
+            print(json.dumps(listing(desktops=args.command == "desktops"), indent=1))
         elif args.command == "run":
             request = _read_json(REQUEST)
             if not request:
@@ -1030,8 +1266,10 @@ def main(argv: list[str] | None = None) -> int:
                 REQUEST.unlink(missing_ok=True)
             print(json.dumps(public(result)))
             return 0 if result["result"] == "done" else 1
-        elif args.command in {"remove", "reinstall"}:
-            result = transact(args.name, args.command, args.delete_data)
+        elif args.command in {"remove", "reinstall", "on", "off"}:
+            # on/off: a desktop Mod's words for reinstall/remove.
+            action = {"on": "reinstall", "off": "remove"}.get(args.command, args.command)
+            result = transact(args.name, action, args.delete_data)
             print(json.dumps(public(result)))
             return 0 if result["result"] == "done" else 1
         elif args.command == "recover":

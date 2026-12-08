@@ -39,6 +39,15 @@ contains:
   image's default-enabled built-in Mods are merged: the image composed its
   caches with their files. `luma-mod-caches.service` does the same at boot, so a
   removed default Mod's types and icons stay gone after a restart; and
+- desktop Mods (KDE Plasma, COSMIC, Hyprland): a desktop Mod's image and the
+  engine's record of it (`scripts/mods/desktop/engine-manifest.py`) are
+  delivered to `/var/lib/luma/mods/available/<name>.{raw,json}`; the same
+  built-in engine switches it on and off (layer guard, drill, journal,
+  health), refuses to turn off a desktop someone is signed in to, and makes a
+  person whose saved session was the desktop sign in to Prairie next. Mods
+  lists them (`ListDesktops`) with one switch each (`SetDesktop`, polkit
+  `org.projectluma.mods.switch-desktop`: yes for the person at the computer,
+  no password); Depot's Mods place does not list them; and
 - a data-only, polkit-gated system boundary whose rpm-ostree adapter stays
   closed until recovery readiness is independently proven. The boundary now
   journals known-good/candidate deployments before activation and packages

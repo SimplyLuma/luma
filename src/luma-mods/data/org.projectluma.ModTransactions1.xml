@@ -37,5 +37,14 @@
       <arg name="allow_user_interaction" type="b" direction="in"/>
       <arg name="transaction_id" type="s" direction="out"/>
     </method>
+    <method name="ListDesktops">
+      <arg name="desktops_json" type="s" direction="out"/>
+    </method>
+    <method name="SetDesktop">
+      <arg name="name" type="s" direction="in"/>
+      <arg name="on" type="b" direction="in"/>
+      <arg name="allow_user_interaction" type="b" direction="in"/>
+      <arg name="transaction_id" type="s" direction="out"/>
+    </method>
   </interface>
 </node>
