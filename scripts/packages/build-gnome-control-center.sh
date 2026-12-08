@@ -10,7 +10,7 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 # Build Settings at the revision pinned by this source tree.
 surface_candidate_release=$GNOME_CONTROL_CENTER_LUMA_RELEASE
 
-for tool in cpio dnf5 git mktemp podman rpm2cpio sha256sum; do
+for tool in cpio curl git mktemp podman rpm2cpio sha256sum; do
   command -v "$tool" >/dev/null 2>&1 || {
     printf 'error: required RPM build tool is missing: %s\n' "$tool" >&2
     exit 1
@@ -35,16 +35,8 @@ output_dir="$repo_root/build/packages/gnome-control-center"
 mkdir -p "$cache_dir" "$output_dir"
 
 srpm="$cache_dir/$GNOME_CONTROL_CENTER_SRPM"
-if [ ! -f "$srpm" ]; then
-  dnf5 download --source --destdir "$cache_dir" \
-    "gnome-control-center-50.4-1.fc44"
-fi
-
-printf '%s  %s\n' "$GNOME_CONTROL_CENTER_SRPM_SHA256" "$srpm" |
-  sha256sum --check --status || {
-    printf 'error: GNOME Control Center source RPM checksum mismatch\n' >&2
-    exit 1
-  }
+bash "$repo_root/scripts/packages/fetch-source-rpm.sh" \
+  "$srpm" "$GNOME_CONTROL_CENTER_SRPM_SHA256" "$GNOME_CONTROL_CENTER_SRPM_URL"
 
 work_dir=$(mktemp -d "$output_dir/work.XXXXXX")
 rpmbuild_dir="$work_dir/rpmbuild"
