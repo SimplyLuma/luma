@@ -383,7 +383,10 @@ RECIPE_CALLS = {
     # build-fp6-esim-rpm.sh / build-rmtfs-fp6.sh [OUTPUT_DIR] (native aarch64): default output is under
     # build/mobile; RPMs in OUTPUT_DIR/rpmbuild.
     'lpac-fp6': {'recipe': 'scripts/mobile/build-fp6-esim-rpm.sh', 'args': ['{work}'], 'paths': [], 'output': '{work}/rpmbuild'},
-    'rmtfs': {'recipe': 'scripts/mobile/build-rmtfs-fp6.sh', 'args': ['{work}'], 'paths': [], 'output': '{work}/rpmbuild'},
+    # The recipe checks for its spec's BuildRequires (gcc, make, qrtr-devel...) instead of installing them, and the
+    # job's image carries only the CI tools: 'builddep' names the spec the job installs them from before the recipe.
+    'rmtfs': {'recipe': 'scripts/mobile/build-rmtfs-fp6.sh', 'args': ['{work}'], 'paths': [], 'output': '{work}/rpmbuild',
+              'builddep': 'packaging/rpm/rmtfs-fp6.spec'},
     # build-luma-mod-recovery-drill.sh writes a test package to build/tests/luma-mod-recovery-drill.
     'luma-mod-recovery-drill': {'recipe': 'scripts/packages/build-luma-mod-recovery-drill.sh', 'args': [], 'paths': [],
                                 'output': 'build/tests/luma-mod-recovery-drill'},
@@ -716,7 +719,9 @@ def package_check_jobs(src, base, head, changed, covered):
                                  f'test "$(rpm --eval \'%{{_arch}}\')" = "$LUMA_TARGET_ARCHITECTURE"',
                                  'mkdir -p build && git -c safe.directory="$PWD" rev-parse HEAD > build/SOURCE-REVISION',
                                  'export SOURCE_DATE_EPOCH=$(git -c safe.directory="$PWD" log -1 --format=%ct HEAD)',
-                                 *exports, command])}],
+                                 *exports,
+                                 *([f'dnf5 -y -q builddep {shlex.quote(call["builddep"])}'] if call and call.get('builddep') else []),
+                                 command])}],
                              artifact=f'package-check-{name}-{arch}',
                              # Every RPM the recipe leaves, wherever under its output it lands.
                              paths=[f'{output or "build/packages"}/**/*.rpm', f'{output or "build/packages"}/**/SHA256SUMS',
