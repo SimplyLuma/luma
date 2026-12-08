@@ -602,18 +602,30 @@ class InkLayer:
         self.view_at = stamp or clock(self.device)
 
     def merge(self, other: 'InkLayer') -> 'InkLayer':
-        view = other if _clock_key(other.view_at) > _clock_key(self.view_at) else self
-        m = InkLayer(self.id, view.layout, view.paper, view.size, self.width or other.width, self.device)
+        """The union of two saves of one layer. Order-independent: a.merge(b) and b.merge(a) write the same
+        bytes, so two devices merging the same pair agree on one blob (no ping-pong of snapshots)."""
+        def view_key(layer):
+            return (_clock_key(layer.view_at), layer.view_at, layer.layout, layer.paper, layer.size, layer.width)
+        view, rest = (other, self) if view_key(other) > view_key(self) else (self, other)
+        ids = [i for i in (self.id, other.id) if i]
+        m = InkLayer(min(ids) if ids else None, view.layout, view.paper, view.size,
+                     view.width or rest.width, self.device)
         m.view_at = view.view_at
-        m.items = {**other.items, **self.items}
+
+        def later(a, b, key):
+            return b if (key(b), json.dumps(b, sort_keys=True)) > (key(a), json.dumps(a, sort_keys=True)) else a
+        for src in (self.items, other.items):
+            for i, item in src.items():
+                # items never change once written; a damaged copy still resolves the same way everywhere
+                m.items[i] = later(m.items[i], item, lambda _v: 0) if i in m.items else item
         for src in (self.erased, other.erased):
             for i, st in src.items():
-                if i not in m.erased or _clock_key(st) < _clock_key(m.erased[i]):
-                    m.erased[i] = st
+                # the earliest erase stands
+                m.erased[i] = st if i not in m.erased else min(
+                    (m.erased[i], st), key=lambda v: (_clock_key(v), v))
         for src in (self.moved, other.moved):
             for i, mv in src.items():
-                if i not in m.moved or _clock_key(mv[0]) > _clock_key(m.moved[i][0]):
-                    m.moved[i] = list(mv)
+                m.moved[i] = list(mv) if i not in m.moved else list(later(m.moved[i], mv, lambda v: _clock_key(v[0])))
         return m
 
     def to_json(self) -> dict:

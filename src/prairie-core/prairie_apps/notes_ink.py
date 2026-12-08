@@ -175,8 +175,7 @@ def merge_ink_runs(mine, theirs, directory: Path) -> tuple:
     if la is None or lb is None:
         keep = a if la is not None or lb is None else b
     else:
-        keep = write_run(la.merge(lb), directory)
-        keep["id"] = a["id"]
+        keep = write_run(la.merge(lb), directory)   # the same bytes whichever side merges
     return tuple(keep if run is a else run for run in mine)
 
 
@@ -662,7 +661,8 @@ class NoteInk:
             return False
         merged = self.layer.merge(other)
         if (set(merged.items) == set(self.layer.items) and merged.erased == self.layer.erased
-                and merged.view_at == self.layer.view_at):
+                and merged.moved == self.layer.moved and merged.view_at == self.layer.view_at
+                and (merged.id, merged.width) == (self.layer.id, self.layer.width)):
             return False
         keep_history = self.over.history
         for item_id in set(merged.items) - set(self.layer.items):
@@ -670,6 +670,7 @@ class NoteInk:
         self.layer.items, self.layer.erased, self.layer.moved = merged.items, merged.erased, merged.moved
         self.layer.layout, self.layer.paper, self.layer.size = merged.layout, merged.paper, merged.size
         self.layer.view_at = merged.view_at
+        self.layer.id, self.layer.width = merged.id, merged.width
         self._apply_layout()
         self.layer._strokes.clear()
         self.kept_run = None
