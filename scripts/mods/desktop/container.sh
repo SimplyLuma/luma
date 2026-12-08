@@ -83,7 +83,11 @@ standin() {
   local name=$1 ver=$2 rel=$3 summary=$4 rpmf=$5; shift 5
   local d; d=$(mktemp -d); mkdir -p "$d/files"
   rpm -K "$rpmf" >> "$O/tools.log"
-  (cd "$d/files" && { rpm2cpio "$rpmf" || [ $? -eq 141 ]; } | cpio -idm --quiet)
+  # Not a pipe: cpio stops reading at the archive trailer, and under pipefail rpm2cpio's padding write after
+  # it can die of SIGPIPE (exit 141).
+  rpm2cpio "$rpmf" > "$d/payload.cpio"
+  (cd "$d/files" && cpio -idm --quiet < "$d/payload.cpio")
+  rm -f "$d/payload.cpio"
   local keep=$d/keep; : > "$keep"
   for p in "$@"; do
     [ -e "$d/files$p" ] || [ -L "$d/files$p" ] || { echo "stand-in $name: $p is not in $(basename "$rpmf")"; exit 4; }
