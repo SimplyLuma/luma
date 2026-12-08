@@ -154,6 +154,11 @@ install -m 0644 "$repo_root/patches/wine/0001-luma-relay-native-notifications.pa
   git apply "$repo_root/patches/wine/0000-luma-fedora-spec.patch"
 )
 
+# Native CI builds run directly inside the checkout. Wine Staging applies its
+# patches with `git apply`, which silently skips every file outside the tracked
+# tree of an enclosing repository, so hide the checkout from git.
+export GIT_CEILING_DIRECTORIES="$work_dir"
+
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" \
   "$rpmbuild_dir" "$FEDORA_RPM_BUILD_CONTAINER" '
     set -euo pipefail

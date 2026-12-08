@@ -61,11 +61,7 @@ if [ "${LUMA_RPM_BUILDER_DIRECT:-0}" = 1 ]; then
     printf 'error: direct builder architecture %s differs from %s\n' "$actual_architecture" "$expected_architecture" >&2
     exit 1
   }
-  # The workdir sits inside the CI checkout. Build tools that call git (the
-  # Wine Staging patch installer applies its patches with `git apply`) must not
-  # discover that outer repository: git apply silently skips every patch for
-  # files outside the repository's tracked tree. Hide it.
-  (cd "$host_workdir" && GIT_CEILING_DIRECTORIES=$host_workdir /bin/bash -lc "$builder_command")
+  (cd "$host_workdir" && /bin/bash -lc "$builder_command")
   exit
 fi
 
