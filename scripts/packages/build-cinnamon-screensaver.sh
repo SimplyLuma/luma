@@ -74,9 +74,9 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/$package.spec" \
     architecture=$(rpm --eval "%{_arch}")
     dnf5 -y install rpm-build dnf5-plugins cpio
     dnf5 -y builddep SPECS/'"$package"'.spec
-    # The buildroot lives in the container, not under the mounted work directory: a default ACL or setgid bit
-    # on the host directory would otherwise reach the packaged directories (seen: 2770 dirs in /usr/share).
-    rpmbuild -ba --define "_topdir $PWD" --define "_buildrootdir /var/tmp/luma-buildroot" SPECS/'"$package"'.spec
+    # Build and buildroot (rpm 6: BUILD/NAME-VERSION-build/BUILDROOT) live in the container, not under the
+    # mounted work directory: a default ACL or setgid bit there reached the packaged directories (2770).
+    rpmbuild -ba --define "_topdir $PWD" --define "_builddir /var/tmp/luma-build" SPECS/'"$package"'.spec
     # The Luma patch is in the source package and the binaries were built.
     rpm -qpl "SRPMS/'"$nevr"'.src.rpm" >srpm-files.txt
     grep -xF 0001-manager-set-logind-LockedHint-while-the-session-is-locked.patch srpm-files.txt >/dev/null
