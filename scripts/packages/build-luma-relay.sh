@@ -37,6 +37,9 @@ cp "$repo_root/config/relay/relay.conf" "$repo_root/config/relay/fex.json" "$sou
 tar -C "$work_dir" -czf "$rpmbuild_dir/SOURCES/luma-relay.tar.gz" luma-relay
 install -m 0644 "$repo_root/LICENSE.md" "$rpmbuild_dir/SOURCES/LICENSE.md"
 install -m 0644 "$repo_root/packaging/rpm/luma-relay.spec" "$rpmbuild_dir/SPECS/"
+# The builder sees the platform RPM beside the sources, wherever it mounts the build tree.
+mkdir -p "$rpmbuild_dir/platform"
+cp "$platform_rpm" "$rpmbuild_dir/platform/"
 chmod -R a+rX "$rpmbuild_dir"
 
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" \
@@ -44,15 +47,13 @@ chmod -R a+rX "$rpmbuild_dir"
     set -euo pipefail
     dnf5 -y install desktop-file-utils rpm-build shared-mime-info python3-devel \
       dbus-daemon xorg-x11-server-Xvfb python3-gobject-base \
-      /build/packages/luma-developer-platform/x86_64/RPMS/'"$LUMA_DEVELOPER_PLATFORM_X86_64_NEVRA"'.rpm
+      platform/*.rpm
     rpmbuild -ba --define "_topdir $PWD" SPECS/luma-relay.spec
     rpm_path=$(find RPMS/noarch -name "luma-relay-[0-9]*.rpm" -print -quit)
     test -n "$rpm_path"
     verify=$(mktemp -d)
     cd "$verify"
-    set +o pipefail
-    rpm2cpio "$OLDPWD/$rpm_path" | cpio -idm --quiet
-    set -o pipefail
+    { rpm2cpio "$OLDPWD/$rpm_path" || [ $? -eq 141 ]; } | cpio -idm --quiet
     python3 -m py_compile usr/lib/python3*/site-packages/luma_relay/*.py
     test -x usr/bin/luma-relay
     test -x usr/bin/luma-relay-installer
