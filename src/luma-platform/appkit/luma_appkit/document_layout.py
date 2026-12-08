@@ -16,6 +16,8 @@ class DocumentBlockLayout:
         self.tags = {}
         self.pending = False
         self.applying = False
+        self.breaks = {}
+        self.places = {}
         self.buffer.connect('changed', self._queue)
         self.buffer.connect_after('apply-tag', self._queue)
         self.buffer.connect_after('remove-tag', self._queue)
@@ -24,7 +26,26 @@ class DocumentBlockLayout:
         # Otherwise the caret jumps by paragraph_after on that first insertion.
         view.set_pixels_above_lines(D['paragraph_after'])
         view.set_pixels_below_lines(0)
+        # The view's own margins, before a placed block lends them to that empty paragraph.
+        self.margins = (view.get_left_margin(), view.get_right_margin())
         self._queue()
+
+    def set_breaks(self, breaks) -> None:
+        """Extra space above paragraphs, {line: pixels}: a paged view's page breaks. Like all of this
+        layout it is transient and never saved."""
+        breaks = {int(line): int(px) for line, px in breaks.items() if int(px) > 0}
+        if breaks != self.breaks:
+            self.breaks = breaks
+            self._queue()
+
+    def set_places(self, places) -> None:
+        """Placed text blocks, {line: (left, right, above)}: margins in pixels for every line of a block,
+        `above` extra space over its first line. Transient like the breaks; the app saves the blocks."""
+        places = {int(line): (max(0, int(left)), max(0, int(right)), max(0, int(above)))
+                  for line, (left, right, above) in places.items()}
+        if places != self.places:
+            self.places = places
+            self._queue()
 
     def _queue(self, *_args):
         if not self.pending and not self.applying:
@@ -41,24 +62,30 @@ class DocumentBlockLayout:
             previous_after = 0
             previous_kind = None
             count = self.buffer.get_line_count()
-            self.view.set_pixels_above_lines(D['paragraph_after'] if count > 1 else 0)
+            trailing = (0, 0, 0)
             for line in range(count):
                 first = self.buffer.get_iter_at_line(line)[1]
                 last = first.copy()
                 if not last.forward_line(): last = self.buffer.get_end_iter()
-                if first.is_end(): break
+                if first.is_end():
+                    trailing = self.places.get(line, (0, 0, 0))
+                    trailing = (trailing[0], trailing[1], trailing[2] + self.breaks.get(line, 0))
+                    break
                 kind, level = self.classify(line)
                 listed = kind in ('checklist', 'bulleted', 'numbered')
                 before = D['heading_before'] if kind == 'heading' else D['quote_before'] if kind == 'quote' else D['list_gap'] if listed else 0
                 after = D['heading_after'] if kind == 'heading' else D['quote_after'] if kind == 'quote' else D['list_gap'] if listed else D['paragraph_after']
                 if previous_kind in ('checklist', 'bulleted', 'numbered') and not listed:
                     previous_after = D['paragraph_after']
-                above = max(previous_after, before)
+                left, right, lift = self.places.get(line, (0, 0, 0))
+                above = max(previous_after, before) + self.breaks.get(line, 0) + lift
                 indent = ((D['check_indent'] if kind == 'checklist' else D['list_indent']) * (level + 1)) if listed else D['quote_indent'] if kind == 'quote' else 0
-                key = (above, indent, kind)
+                indent += left
+                key = (above, indent, kind, right)
                 if key not in self.tags:
                     self.tags[key] = self.buffer.create_tag(None, pixels_above_lines=above,
-                                                          pixels_below_lines=0, left_margin=indent)
+                                                          pixels_below_lines=0, left_margin=indent,
+                                                          right_margin=right)
                     if kind == "quote":
                         font = Pango.FontDescription()
                         font.set_family(D["quote_family"])
@@ -76,6 +103,14 @@ class DocumentBlockLayout:
                 tag.set_priority(self.buffer.get_tag_table().get_size()-1)
                 self.buffer.apply_tag(tag, first, last)
                 previous_after, previous_kind = after, kind
+            # The empty last paragraph takes the view's defaults (no character to tag): inside a placed
+            # block it borrows the block's margins and lift, so the caret shows where the next letter goes.
+            left, right, lift = trailing
+            self.view.set_pixels_above_lines((D['paragraph_after'] if count > 1 else 0) + lift)
+            if self.view.get_left_margin() != self.margins[0] + left:
+                self.view.set_left_margin(self.margins[0] + left)
+            if self.view.get_right_margin() != self.margins[1] + right:
+                self.view.set_right_margin(self.margins[1] + right)
             self.view.set_bottom_margin(previous_after)
         finally:
             self.applying = False

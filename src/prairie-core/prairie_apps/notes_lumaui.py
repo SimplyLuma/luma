@@ -445,6 +445,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         # A 700 px pad includes its 40 px margins; text is at most 620 px.
         clamp = Adw.Clamp(maximum_size=700, tightening_threshold=700)
         clamp.set_child(self.canvas)
+        self.page_clamp = clamp
         self.meta = Gtk.Box(spacing=10, margin_bottom=14)
         self.meta.set_name("nt-meta")
         self.meta.set_size_request(-1, 26)
@@ -459,7 +460,14 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.mark.add_css_class("nt-mark")
         self.mark_slot = Gtk.Box(height_request=28, margin_bottom=6)
         self.mark_slot.append(self.mark)
-        self.canvas.append(self.mark_slot)
+        # The icon and title travel together: above the text in Scroll, on the first page or the canvas
+        # in Pages and Canvas (NoteInk moves `note_head` between `head_slot` and its sheet).
+        self.head_slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.note_head = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self.note_head.set_name("nt-head")
+        self.head_slot.append(self.note_head)
+        self.canvas.append(self.head_slot)
+        self.note_head.append(self.mark_slot)
         # The title is the document's first editable block. HeroTitleField's
         # editable mode is the framed Contacts rename field, not this surface.
         self.title_entry = Gtk.Entry(placeholder_text="Title")
@@ -477,7 +485,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         title_keys = Gtk.EventControllerKey()
         title_keys.connect('key-pressed', self._title_key)
         self.title_entry.add_controller(title_keys)
-        self.canvas.append(self.title_entry)
+        self.note_head.append(self.title_entry)
         self.page = RichTextPage(on_changed=self._content_changed, on_caret=self._refresh_format_buttons,
                                  picture_commands=self._show_picture_bar,
                                  on_problem=lambda text: Toast.show(self.document_host, text, kind="error"))
@@ -511,7 +519,9 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             if isinstance(button, Gtk.Button) and button.get_tooltip_text() in ('Bold', 'Italic', 'Highlight', 'Link'):
                 button.set_name('nt-selection-' + button.get_tooltip_text().lower())
         self.picture_bar = None
-        self.canvas.append(self.editor)
+        self._build_ink()
+        self.page.ink.set_head(self.note_head, self.head_slot)
+        self.canvas.append(self.page.ink.widget)
         self.kids = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_top=28)
         self.kids.set_name("nt-kids")
         self.canvas.append(self.kids)
@@ -531,9 +541,124 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.format_toolbar.set_name("nt-bar")
         self.format_buttons = {}
         self.save_status = _SaveStatusBridge(self)
+        self.markup = self._build_markup_tools().attach(self.document_host)
         self._show_tools()
         GLib.idle_add(self._sync_editor_tag_colors)
         return self.document_host
+
+    # ── handwriting (notes_ink) ──
+    INK_TOOLS = ('pen', 'pencil', 'highlighter', 'eraser', 'lasso', 'shapes')
+    INK_BLACK = '#111111'  # the "Ink" swatch: black on light paper, white on dark
+
+    def _ink_directory(self):
+        from pathlib import Path
+        if self.fixture:
+            return Path(os.environ.get('LUMA_NOTES_INK_DIR') or Path(GLib.get_user_cache_dir()) / 'luma-notes-fixture-ink')
+        from .notes_attachments import attachments_directory
+        return attachments_directory()
+
+    def _build_ink(self):
+        from .notes_ink import NoteInk
+        self.page.ink = NoteInk(self.page, self._ink_directory, on_tools=self._ink_tools_shown,
+                                on_changed=self._content_changed)
+        self.page.ink.over.connect('selection-changed', lambda *_: self._render_tools())
+        style = Adw.StyleManager.get_default()
+        style.connect('notify::dark', lambda manager, _p: self.page.ink.set_dark(manager.get_dark()))
+        self.page.ink.set_dark(style.get_dark())
+        self.page.ink.set_style(ink='ink', width=3)
+        self.page.ink.on_layout = self._ink_layout_shown
+        self.page.ink.block_layout = getattr(self, 'document_layout', None)
+        self.page.ink.on_zoom = lambda zoom: self.ink_zoom.set_value(zoom) if self.ink_zoom else None
+        self.ink_zoom = None
+
+    LAYOUT_MODES = (('scroll', 'Scroll', 'scroll-text'), ('pages', 'Pages', 'file-stack'),
+                    ('canvas', 'Canvas', 'infinity'))
+
+    PAPERS = (('plain', 'Plain'), ('lines', 'Lined'), ('grid', 'Grid'), ('dots', 'Dots'))
+    PAGE_SIZES = (('a4', 'A4'), ('letter', 'Letter'))
+
+    def _set_ink_layout(self, layout):
+        if self.current is None or self.page.ink.layout == layout:
+            return
+        leaving_canvas = self.page.ink.layout == 'canvas'
+        self.page.ink.set_layout(layout)
+        self._render_tools()
+        if leaving_canvas and self.page.ink.layer.items:
+            label = dict((key, name) for key, name, _icon in self.LAYOUT_MODES)[layout]
+            Toast.show(self.document_host, 'Shown as ' + label, kind='done', undo=self.page.ink.undo_layout)
+
+    def _paper_menu(self, anchor=None):
+        """Pages and Canvas: plain, lined, grid or dotted paper (the baseline grid made visible), and the page size."""
+        ink = self.page.ink
+        rows = ['Paper'] + [MenuItem(label, selected=ink.layer.paper == key,
+                                     on_activate=lambda k=key: ink.set_paper(paper=k)) for key, label in self.PAPERS]
+        if ink.layout == 'pages':
+            rows += [None, 'Page size'] + [MenuItem(label, selected=ink.layer.size == key,
+                                                    on_activate=lambda k=key: ink.set_paper(size=k))
+                                           for key, label in self.PAGE_SIZES]
+        menu = FloatingMenu(rows, label='Paper')
+        menu.set_name('nt-paper-menu')
+        widget = anchor or (self.paper_picker.widget if getattr(self, 'paper_picker', None) else None)
+        menu.popup(widget or self.page.ink.widget, align='start')
+        return menu
+
+    def _ink_layout_shown(self, layout):
+        """Canvas pans sideways too and takes the whole pane; Scroll and Pages keep the reading column."""
+        canvas = layout == 'canvas'
+        if getattr(self, 'page_clamp', None) is not None:
+            self.page_clamp.set_maximum_size(100000 if canvas else 700)
+            self.page_clamp.set_tightening_threshold(100000 if canvas else 700)
+        if getattr(self, 'body_scroll', None) is not None:
+            self.body_scroll.set_policy(Gtk.PolicyType.AUTOMATIC if canvas else Gtk.PolicyType.NEVER,
+                                        Gtk.PolicyType.AUTOMATIC)
+        switch = getattr(self, 'layout_switch', None)
+        if switch is not None and switch.current != layout:
+            switch.set_current(layout)
+
+    def _build_markup_tools(self):
+        from luma_appkit import MarkupTools, MARKUP_INKS
+        from luma_appkit.bar_markup import ERASER_MODES
+        from luma_appkit.context import AppContext
+        inks = ((self.INK_BLACK, 'Ink'),) + tuple(ink for ink in MARKUP_INKS if ink[1] != 'Black')
+        tools = MarkupTools(self.INK_TOOLS, context=AppContext.from_environment(), inks=inks, ink=self.INK_BLACK,
+                            widths=((2, 'Thin'), (3, 'Medium'), (6, 'Thick')), width=3,
+                            on_tool=self._ink_tool, on_ink=self._ink_colour,
+                            on_width=lambda width: self.page.ink.set_style(width=width),
+                            swatch=True, text_ink=self.INK_BLACK, options={'eraser': ERASER_MODES},
+                            on_option=lambda _tool, mode: self.page.ink.set_eraser(mode))
+        tools.set_name('nt-ink-tools')
+        tools.set_tool('pen')
+        tools.set_shown(False)
+        return tools
+
+    def _ink_tool(self, key):
+        self.markup.set_tool(key)
+        self.page.ink.set_tool(key)
+
+    def _ink_colour(self, colour):
+        self.page.ink.set_style(ink='ink' if colour == self.INK_BLACK else colour)
+
+    def _ink_tools_shown(self, shown):
+        self.markup.set_shown(shown and self.current is not None)
+        self._render_tools()
+
+    def _toggle_draw(self):
+        if self.current is None or not self.editor.get_editable():
+            return
+        self.page.ink.set_drawing(not self.page.ink.drawing)
+
+    def _ink_undo(self, redo=False):
+        (self.page.ink.redo if redo else self.page.ink.undo)()
+
+    def _draw_items(self, insert):
+        ink = self.page.ink
+        items = [BarAction('pen-line', tooltip='Draw', active=ink.drawing, on_activate=self._toggle_draw),
+                 BarAction('undo', tooltip='Undo', on_activate=self._ink_undo),
+                 BarAction('redo', tooltip='Redo', on_activate=lambda: self._ink_undo(True))]
+        if ink.over.has_selection:
+            items.append(BarAction('trash-2', tooltip='Delete selection', on_activate=ink.over.delete_selection))
+        # The mic records in place (design: the bar's mic in draw mode), like Insert > Recording.
+        return items + [BarAction('mic', tooltip='Record', on_activate=self._start_recording), insert]
 
     def _slash_key(self, _controller, keyval, _code, state):
         if keyval != Gdk.KEY_slash or state & (Gdk.ModifierType.CONTROL_MASK |
@@ -614,6 +739,8 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             kind = 'heading' if 'heading-1' in block else next((kind for kind in ("heading", "quote", "checklist", "bulleted", "numbered") if kind in block), "paragraph")
             return kind, level_of(block)
         self.document_layout = DocumentBlockLayout(self.editor, block_layout)
+        if getattr(self.page, 'ink', None) is not None:
+            self.page.ink.block_layout = self.document_layout
 
     def _show_tools(self):
         self.style_picker = BarMenu("Text", self._style_menu, name="Paragraph style")
@@ -627,13 +754,40 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                                    ("bulleted", "list", "Bulleted list"),
                                    ("numbered", "list-ordered", "Numbered list")):
             items.append(BarAction(icon, tooltip=label, on_activate=lambda s=style: self._tool(s)))
-        items.extend([SEPARATOR, BarAction("plus", tooltip="Insert", on_activate=self._insert_menu)])
+        self.insert_item = BarAction("plus", tooltip="Insert", on_activate=self._insert_menu)
+        items.extend([SEPARATOR, BarAction("pen-line", tooltip="Draw", on_activate=self._toggle_draw),
+                      self.insert_item])
         self.tool_items = items
         self._render_tools()
 
     def _render_tools(self):
         if self.current is None or not self.editor.get_editable():
             self.format_toolbar.hide_bar()
+            return
+        if getattr(self, '_recorder', None) is not None:
+            # Recording: the bar is the recorder (v70 Memos): live chip with the time, Cancel, Done.
+            from luma_appkit import BarChip, BarWidget
+            from luma_appkit.action_center import make_control
+            self._record_chip = make_control(BarChip('Recording', meta=self._record_time(), live=True,
+                                                     well=getattr(self, 'phone', False)))
+            self._record_chip.set_name('nt-recording-chip')
+            self.format_toolbar.show_bar([
+                BarWidget(self._record_chip),
+                BarAction('x', 'Cancel', self._cancel_recording),
+                BarAction('square', 'Done', self._finish_recording, primary=True, record=True),
+            ], toolbar=getattr(self, 'phone', False))
+            return
+        ink = getattr(self.page, 'ink', None)
+        if ink is not None and ink.tools_shown():
+            # In draw mode the bar is Draw (on), Undo, Redo, Insert; the tool row floats above it.
+            phone = getattr(self, 'phone', False)
+            insert = (BarAction('image', tooltip='Add a photo', on_activate=self._choose_picture_file) if phone
+                      else self.insert_item)
+            self.format_toolbar.show_bar(self._draw_items(insert), toolbar=phone)
+            for child in _children(self.format_toolbar.bar_row):
+                item = getattr(child, "bar_item", None)
+                if item:
+                    child.set_name("nt-tool-" + (item.tooltip or item.label).lower().replace(" ", "-"))
             return
         if getattr(self, 'phone', False):
             block = self.page.block_of_line(self.page.cursor_line()) if self._document_selection else set()
@@ -644,7 +798,18 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                 if item:
                     child.set_name("nt-tool-" + (item.tooltip or item.label).lower().replace(" ", "-"))
             return
-        self.format_toolbar.show_bar(self.tool_items)
+        items = self.tool_items
+        if self.page.ink.layout != 'scroll':
+            self.paper_picker = BarMenu('Paper', self._paper_menu, icon='notebook', name='Paper')
+            items = items + [SEPARATOR, self.paper_picker]
+        if self.page.ink.layout == 'canvas':
+            from luma_appkit.bar_items import ZoomControl
+            self.ink_zoom = ZoomControl(self.page.ink.frame.zoom, self.page.ink.set_zoom,
+                                        on_fit=lambda: self.page.ink.set_zoom(1.0), minimum=0.25, maximum=4.0)
+            items = items + [SEPARATOR, self.ink_zoom]
+        else:
+            self.ink_zoom = None
+        self.format_toolbar.show_bar(items)
         self.style_picker.widget.set_name("nt-tool-text")
         for child in _children(self.format_toolbar.bar_row):
             item = getattr(child, "bar_item", None)
@@ -756,13 +921,14 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         registry = CommandRegistry((CommandGroup(None, (
             Command("insert.image", "Image…", self._choose_picture_file, "image"),
             Command("insert.file", "File…", self._choose_note_file, "paperclip"),
+            Command("insert.recording", "Recording", self._start_recording, "mic"),
             Command("insert.divider", "Divider", self._insert_divider, "minus"),
         )), CommandGroup(None, (
             Command("insert.note", "Note inside this one", self._new_inside, "file-text"),
         ))))
         menu = self._menu(registry, self.format_toolbar.bar_row.get_last_child())
         menu.set_name('nt-insert-menu')
-        names = {'Image…': 'nt-insert-image', 'File…': 'nt-insert-file',
+        names = {'Image…': 'nt-insert-image', 'File…': 'nt-insert-file', 'Recording': 'nt-insert-recording',
                  'Divider': 'nt-insert-divider', 'Note inside this one': 'nt-insert-note-inside'}
         self._label_menu_controls(names)
         return menu
@@ -784,8 +950,14 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
 
     def _file_widget(self, metadata):
         from .notes_files import file_path
+        from .notes_recording import recording_clip, recording_fields
         path = (self.store.path.parent / 'notes-v70' / metadata['src']) if self.fixture else file_path(metadata['src'])
         available = not self.fixture and path.is_file()
+        if recording_fields(metadata) is not None:
+            clip = recording_clip(metadata, path if path.is_file() else None,
+                                  lambda text: Toast.show(self.document_host, text, kind='warning'))
+            clip.set_name('nt-recording-' + metadata['src'][:12])
+            return clip
         def open_file():
             if self.fixture or not available:
                 Toast.show(self.document_host, 'File not available on this device', kind='warning')
@@ -796,6 +968,63 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                         tone=None if available else 'warning', on_open=open_file)
         card.set_name('nt-file-' + metadata['src'][:12])
         return card
+
+    # Recording: Insert > Recording (the mic in draw mode and on the phone bar) records from the microphone (the Voice Memos route) into this note.
+    def _start_recording(self):
+        if self.current is None or not self.editor.get_editable() or getattr(self, '_recorder', None):
+            return
+        from .notes_recording import NoteRecorder
+        recorder = NoteRecorder(on_error=self._recording_failed)
+        try:
+            recorder.start()
+        except (OSError, RuntimeError) as error:
+            Toast.show(self.document_host, str(error), kind='error')
+            return
+        self._recorder, self._record_note = recorder, self.current.id
+        self._record_started = GLib.get_monotonic_time()
+        self._record_timer = GLib.timeout_add(250, self._recording_tick)
+        self._render_tools()
+
+    def _record_time(self):
+        from .audio_backend import format_duration
+        started = getattr(self, '_record_started', 0)
+        return format_duration(max(0, GLib.get_monotonic_time() - started) / 1e6 if started else 0)
+
+    def _recording_tick(self):
+        if getattr(self, '_recorder', None) is None:
+            self._record_timer = 0
+            return GLib.SOURCE_REMOVE
+        chip = getattr(self, '_record_chip', None)
+        if chip is not None and getattr(chip, 'time_label', None) is not None:
+            text = self._record_time()
+            if chip.time_label.get_label() != text:
+                chip.time_label.set_label(text)
+                chip.update_property([Gtk.AccessibleProperty.LABEL], [f'Recording {text}'])
+        return GLib.SOURCE_CONTINUE
+
+    def _end_recording(self):
+        recorder, self._recorder = getattr(self, '_recorder', None), None
+        if getattr(self, '_record_timer', 0):
+            GLib.source_remove(self._record_timer)
+        self._record_timer, self._record_chip = 0, None
+        self._render_tools()
+        return recorder
+
+    def _cancel_recording(self):
+        recorder = self._end_recording()
+        if recorder is not None:
+            recorder.cancel()
+
+    def _recording_failed(self, message):
+        recorder = self._end_recording()
+        if recorder is not None:
+            recorder.cancel()
+        Toast.show(self.document_host, message, kind='error')
+
+    def _finish_recording(self):
+        recorder, note_id = self._end_recording(), getattr(self, '_record_note', None)
+        if recorder is not None and note_id is not None:
+            recorder.finish(lambda metadata, error: self._note_file_ready(note_id, metadata, error))
 
     def _file_opened(self, launcher, result):
         try:
@@ -1798,7 +2027,11 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                                     status=(names + ' is here') if len(here) == 1 else 'Here now',
                                     on_activate=self._share)
             presence.set_name('nt-presence')
-        self.corner = CornerPill(people=presence, share=self._share,
+        from luma_appkit import ModeSwitch
+        self.layout_switch = ModeSwitch(self.LAYOUT_MODES, current=self.page.ink.layout,
+                                        on_change=self._set_ink_layout, label='Layout')
+        self.layout_switch.set_name('nt-layout')
+        self.corner = CornerPill(modes=self.layout_switch, people=presence, share=self._share,
                                  states=[("pin", "Unpin" if note.favorite else "Pin", note.favorite,
                                           lambda _active: self._favorite_note(self.current))], more=more, labelled=True)
         self.corner.set_name("nt-corner")

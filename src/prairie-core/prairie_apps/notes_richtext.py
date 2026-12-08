@@ -162,6 +162,9 @@ class NotesTextView(Gtk.TextView):
     def do_snapshot_layer(self, layer: Gtk.TextViewLayer, snapshot: Gtk.Snapshot) -> None:
         if layer == Gtk.TextViewLayer.BELOW_TEXT and self.page is not None:
             self.page.draw_markers(snapshot)
+            if self.page.ink is not None:
+                # The text is drawn after every layout change: ink follows the words it sits on.
+                self.page.ink.check_layout()
         elif layer == Gtk.TextViewLayer.ABOVE_TEXT and self.page is not None:
             self.page.draw_collaborators(snapshot)
 
@@ -175,7 +178,9 @@ class NotesTextView(Gtk.TextView):
             # and so the window's: a wide screenshot pushed the window past
             # the screen, then walked it back a few pixels a frame as the
             # pictures followed a column they were themselves holding open.
-            minimum = min(minimum, self.get_left_margin() + self.get_right_margin())
+            left, right = self.page.view_margins() if self.page is not None else (
+                self.get_left_margin(), self.get_right_margin())
+            minimum = min(minimum, left + right)
             natural = max(minimum, natural)
             minimum_baseline = natural_baseline = -1
         return minimum, natural, minimum_baseline, natural_baseline
@@ -296,7 +301,7 @@ class NotePicture(Gtk.Widget):
 
     def display_size(self) -> tuple[int, int]:
         """The size the picture is shown at in the page's current text column."""
-        return display_size(self.natural, self.width, self.page.column_width() if self.page else 0)
+        return display_size(self.natural, self.width, self.page.picture_room(self) if self.page else 0)
 
     def fit(self) -> None:
         """Measure again for the current text column and chosen width."""
@@ -352,8 +357,10 @@ class NotePicture(Gtk.Widget):
     def _resize_moves(self, _gesture, dx: float, _dy: float) -> None:
         if not self.page.view.get_editable():
             return
-        column = self.page.column_width() or 10_000
+        column = self.page.picture_room(self, most=True) or 10_000
         self.width = int(max(MIN_PICTURE_WIDTH, min(column, self._start_width + dx)))
+        if self.page.ink is not None:
+            self.page.ink.picture_resized(self)
         self.fit()
 
     def _resize_ends(self, _gesture, _dx: float, _dy: float) -> None:
@@ -415,6 +422,12 @@ class RichTextPage:
         self.picture_bar: Gtk.Popover | None = None
         self.files = []
         self.file_widget_factory = None
+        # Handwriting (notes_ink.NoteInk) when the window offers it; otherwise the ink run is kept as read.
+        self.ink = None
+        self.ink_run: dict[str, object] | None = None
+        # Pages/Canvas text blocks: [mark at the block's first paragraph, x, y, w] (sheet units from the
+        # text's origin); a block runs to the next one. Saved as `place` runs; Scroll shows them in order.
+        self.places: list[list] = []
         # Inline formats set with no selection: on (True) or off (False) for
         # the next thing typed, until the caret moves.
         self.pending: dict[str, bool] = {}
@@ -465,7 +478,7 @@ class RichTextPage:
         _found, at = self.view.get_iter_at_location(bx, by)
         line = at.get_line()
         block = self.block_of_line(line)
-        marker_x = self.view.get_left_margin() + LEVEL_INDENT * level_of(block)
+        marker_x = self.view_margins()[0] + LEVEL_INDENT * level_of(block)
         if 'checklist' not in block or not marker_x <= bx < marker_x + LIST_INDENT:
             return
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
@@ -917,7 +930,7 @@ class RichTextPage:
         colour = Gdk.RGBA()
         colour.parse(lumaui.oklch_rgba(DOCUMENT_CARET['ink_lightness_ratio'], DOCUMENT_CARET['chroma_ratio'], hue))
         colour.alpha = 0.18
-        right = self.view.get_width() - self.view.get_right_margin()
+        right = self.view.get_width() - self.view_margins()[1]
         cursor = start.copy()
         while cursor.compare(end) < 0:
             line_end = cursor.copy()
@@ -934,9 +947,9 @@ class RichTextPage:
                 snapshot.append_color(colour, Graphene.Rect().init(first.x, first.y, max(2, right - first.x), first.height))
                 middle = first.y + first.height
                 if last.y > middle:
-                    snapshot.append_color(colour, Graphene.Rect().init(self.view.get_left_margin(), middle, right, last.y - middle))
-                snapshot.append_color(colour, Graphene.Rect().init(self.view.get_left_margin(), last.y,
-                                                                    max(2, last.x - self.view.get_left_margin()), last.height))
+                    snapshot.append_color(colour, Graphene.Rect().init(self.view_margins()[0], middle, right, last.y - middle))
+                snapshot.append_color(colour, Graphene.Rect().init(self.view_margins()[0], last.y,
+                                                                    max(2, last.x - self.view_margins()[0]), last.height))
             if not cursor.forward_line():
                 break
 
@@ -1101,7 +1114,7 @@ class RichTextPage:
                 location = view.get_iter_location(first)
                 padding = DOCUMENT_TEXT["quote_padding_y"]
                 y = location.y - padding
-                snapshot_document_quote(snapshot, view, view.get_left_margin(), y,
+                snapshot_document_quote(snapshot, view, self.view_margins()[0], y,
                                         top + height - y + padding,
                                         hue=getattr(self, "check_hue", None))
         # Dividers are paragraph blocks, separate from inline formatting.
@@ -1115,8 +1128,8 @@ class RichTextPage:
             if not found:
                 border = color
             thickness = max(1, view.get_scale_factor())
-            rect = Graphene.Rect().init(view.get_left_margin(), top + height / 2,
-                                        max(0, view.get_width() - view.get_left_margin() - view.get_right_margin()),
+            rect = Graphene.Rect().init(self.view_margins()[0], top + height / 2,
+                                        max(0, view.get_width() - self.view_margins()[0] - self.view_margins()[1]),
                                         thickness)
             snapshot.append_color(border, rect)
         if not markers:
@@ -1133,7 +1146,7 @@ class RichTextPage:
                 from luma_appkit.lumaui_tokens import DOCUMENT_CHECK
                 size = DOCUMENT_CHECK['size']
                 snapshot_document_check(snapshot, view,
-                    view.get_left_margin() + LEVEL_INDENT * level + DOCUMENT_CHECK['marker_offset'],
+                    self.view_margins()[0] + LEVEL_INDENT * level + DOCUMENT_CHECK['marker_offset'],
                     location.y + (location.height - size) / 2,
                     checked=text == "circle-check", hue=getattr(self, "check_hue", None))
                 continue
@@ -1148,7 +1161,7 @@ class RichTextPage:
                 attributes.insert(Pango.attr_scale_new(1.35))
             layout.set_attributes(attributes)
             _ink, logical = layout.get_pixel_extents()
-            text_x = view.get_left_margin() + LIST_INDENT + LEVEL_INDENT * level
+            text_x = self.view_margins()[0] + LIST_INDENT + LEVEL_INDENT * level
             x = text_x - MARKER_GAP - logical.width
             y = location.y + (location.height - logical.height) / 2
             snapshot.save()
@@ -1163,7 +1176,20 @@ class RichTextPage:
         width = self.view.get_width()
         if width <= 0:
             return 0
-        return max(1, width - self.view.get_left_margin() - self.view.get_right_margin() - 2)
+        left, right = self.view_margins()
+        return max(1, width - left - right - 2)
+
+    def view_margins(self) -> tuple:
+        """The view's own side margins (a placed block lends its own to an empty last paragraph)."""
+        layout = getattr(self.ink, "block_layout", None) if self.ink is not None else None
+        margins = getattr(layout, "margins", None)
+        return tuple(margins) if margins else (self.view.get_left_margin(), self.view.get_right_margin())
+
+    def picture_room(self, picture: NotePicture, most: bool = False) -> int:
+        """How wide a picture may be shown: the text column, or on Pages/Canvas its block's width
+        (`most`: how wide resizing may make it, the block growing with it)."""
+        room = self.ink.picture_room(picture, most) if self.ink is not None else None
+        return int(room) if room else self.column_width()
 
     def fit_pictures(self) -> bool:
         for picture in self.pictures:
@@ -1459,6 +1485,8 @@ class RichTextPage:
         bx, by = self.view.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(x), int(y))
         found, at = self.view.get_iter_at_location(bx, by)
         at = at if found else self.buffer.get_end_iter()
+        if self.ink is not None and self.ink.place_at(x, y):
+            at = None                     # Pages/Canvas: dropped in empty space, a block starts there
         if isinstance(value, Gdk.Texture):
             return self.import_texture(value, at)
         files = value.get_files() if hasattr(value, "get_files") else []
@@ -1587,6 +1615,54 @@ class RichTextPage:
         self.buffer.place_cursor(self.buffer.get_start_iter())
         self._invalidate()
         self.fit_pictures()
+        self.ink_run = next((dict(run) for run in runs if run.get("style") == "ink"), None)
+        self._load_places(runs)
+        if self.ink is not None:
+            self.ink.load(self.ink_run, body)
+
+    def _load_places(self, runs) -> None:
+        for mark, *_rest in self.places:
+            if not mark.get_deleted():
+                self.buffer.delete_mark(mark)
+        self.places = []
+        carriers = self._carriers()
+        for run in runs:
+            if run.get("style") == "place":
+                it = self.buffer.get_iter_at_offset(min(self.buffer_offset(int(run["start"]), carriers),
+                                                        self.buffer.get_char_count()))
+                self.add_place(it.get_line(), float(run["x"]), float(run["y"]), float(run["w"]))
+
+    def add_place(self, line: int, x: float, y: float, w: float) -> None:
+        """Start a placed block at paragraph `line` (replacing one that starts there)."""
+        self.places = [p for p in self.places if p[0].get_deleted() or
+                       self.buffer.get_iter_at_mark(p[0]).get_line() != line]
+        it = self.buffer.get_iter_at_line(line)
+        it = it[1] if isinstance(it, tuple) else it
+        self.places.append([self.buffer.create_mark(None, it, True), float(x), float(y), float(w)])
+
+    def place_blocks(self) -> list[tuple[int, float, float, float]]:
+        """(first line, x, y, w) of every placed block, in reading order, one per line."""
+        found: dict[int, tuple] = {}
+        for mark, x, y, w in self.places:
+            if not mark.get_deleted():
+                line = self.buffer.get_iter_at_mark(mark).get_line()
+                found.setdefault(line, (line, x, y, w))
+        return [found[line] for line in sorted(found)]
+
+    def _place_runs(self, plain, body_length: int) -> list[dict]:
+        blocks = self.place_blocks()
+        runs = []
+        for k, (line, x, y, w) in enumerate(blocks):
+            start = self.buffer.get_iter_at_line(line)
+            start = start[1] if isinstance(start, tuple) else start
+            if k + 1 < len(blocks):
+                end = self.buffer.get_iter_at_line(blocks[k + 1][0])
+                end = plain((end[1] if isinstance(end, tuple) else end).get_offset())
+            else:
+                end = body_length
+            runs.append({"start": plain(start.get_offset()), "end": end, "style": "place",
+                         "x": round(x, 1), "y": round(y, 1), "w": round(w, 1)})
+        return runs
 
     def link_tag(self, href: str) -> Gtk.TextTag:
         tag = self.buffer.create_tag(None, underline=Pango.Underline.SINGLE)
@@ -1594,8 +1670,8 @@ class RichTextPage:
         self.link_tags.append(tag)
         return tag
 
-    def serialize(self) -> tuple[str, tuple[dict[str, object], ...]]:
-        """The note as saved: text without carriers, and its formatting runs."""
+    def serialize(self, with_ink: bool = True) -> tuple[str, tuple[dict[str, object], ...]]:
+        """The note as saved: text without carriers, and its formatting runs (and its ink layer's run)."""
         start, end = self.buffer.get_bounds()
         raw = self.buffer.get_slice(start, end, True)
         placed = {found.get_offset() for picture in self.pictures
@@ -1639,6 +1715,11 @@ class RichTextPage:
             if found is not None:
                 at = plain(found.get_offset())
                 runs.append(dict(metadata, start=at, end=at + 1, style='file'))
+        runs.extend(self._place_runs(plain, len(body)))
+        if with_ink:
+            ink = self.ink.run(body) if self.ink is not None else self.ink_run
+            if ink is not None:
+                runs.append(dict(ink))
         return body, tuple(sorted(runs, key=lambda run: (int(run["start"]), int(run["end"]), str(run["style"]))))
 
 

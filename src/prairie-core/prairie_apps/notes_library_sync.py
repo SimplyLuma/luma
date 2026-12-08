@@ -7,11 +7,16 @@ import time
 import uuid
 
 from .connect_notes import note_etag
-from .connect_sync import ConnectError
+from .connect_sync import ConnectError, HubResponseError
 from .notes_account import NotesBlobClient
-from .notes_attachments import MIME_TYPES, store_picture
+from .notes_attachments import store_picture
 from .notes_backend import NotesStore
-from .notes_sync_metadata import attachment_references, digest, encoded, identifier, payload, validate, SHA256
+from .notes_sync_metadata import (IDENTIFIER, blob_mime, blob_references, detail_blobs, digest, encoded, identifier,
+                                  listed_attachments, payload, validate, SHA256)
+
+
+class BlobLater(ConnectError):
+    """A blob this page uses is not on the Hub yet: the page waits for a later sync."""
 
 
 class NotesLibrarySync:
@@ -45,9 +50,10 @@ class NotesLibrarySync:
                                  ('cloud-ack:' + note_id, json.dumps(value, allow_nan=False)))
 
     def _attachments(self, item, *, upload, store=None, force=False):
-        for name, run in attachment_references(item['meta']).items():
+        for name, run in blob_references(item['meta']).items():
             self._check_cancelled()
             sha = name.split('.', 1)[0]
+            # Pictures and ink layers live in attachments/, files and recordings in files/.
             folder = self.directory / ('files' if run['style'] == 'file' else 'attachments')
             from .notes_files import file_path
             target = file_path(name,folder)
@@ -61,8 +67,7 @@ class NotesLibrarySync:
                     data = stream.read(self.blobs.MAX_BYTES + 1)
                 if run['style'] == 'file' and len(data) != run['size']:
                     raise ConnectError('A Notes attachment changed on this computer. The page has not been uploaded.')
-                mime = 'application/octet-stream' if run['style'] == 'file' else MIME_TYPES[name.rsplit('.', 1)[1]]
-                self.blobs.transfer('PUT', sha, self.session.access_token, data=data, mime=mime)
+                self.blobs.transfer('PUT', sha, self.session.access_token, data=data, mime=blob_mime(run))
                 if store is not None:
                     with store.connection:
                         store.connection.execute('INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)',(cache_key,str(time.time())))
@@ -74,8 +79,18 @@ class NotesLibrarySync:
                     if (len(data) <= self.blobs.MAX_BYTES and hashlib.sha256(data).hexdigest() == sha
                             and (run['style'] != 'file' or len(data) == run['size'])):
                         continue
-                data = self.blobs.transfer('GET', sha, self.session.access_token)
-                if run['style'] == 'file':
+                try:
+                    data = self.blobs.transfer('GET', sha, self.session.access_token)
+                except HubResponseError as error:
+                    if error.status == 404:
+                        # The device that has it has not sent it yet; this page alone waits.
+                        raise BlobLater('A Notes page is waiting for an attachment from another device.') from None
+                    raise
+                if run['style'] == 'ink':
+                    from .notes_ink import store_ink
+                    if store_ink(data, folder) != name:
+                        raise ConnectError('The downloaded Notes handwriting has an invalid format.')
+                elif run['style'] == 'file':
                     if len(data) != run['size']:
                         raise ConnectError('The downloaded Notes file has an invalid size.')
                     self._store_bytes(target, data)
@@ -114,10 +129,14 @@ class NotesLibrarySync:
                 raise ValueError()
             meta = validate(item['body'], item['meta'] if not legacy else {
                 'version':1, 'runs':[], 'mark':None, 'order':0, 'parent':None})
-            refs = sorted({name.split('.',1)[0] for name in attachment_references(meta)})
-            if refs != item['attachments']:
+            # Recordings and ink are named by the details alone (notes_sync_metadata.detail_blobs), which
+            # older Notes never see; a recording also listed in attachments is the same page.
+            refs = listed_attachments(meta)
+            listed = item['attachments']
+            extra = set(listed) - set(refs) if isinstance(listed, list) and all(isinstance(sha, str) for sha in listed) else None
+            if extra is None or not extra <= set(detail_blobs(meta['runs'])) or listed != sorted(set(refs) | extra):
                 raise ValueError()
-            if note_etag(item['title'], item['body'], item.get('folder_id'), item['favorite'], refs) != item['etag']:
+            if note_etag(item['title'], item['body'], item.get('folder_id'), item['favorite'], listed) != item['etag']:
                 raise ValueError()
             if (item.get('meta_etag') is not None if legacy else
                     not isinstance(item.get('meta_etag'), str) or not SHA256.fullmatch(item['meta_etag'])):
@@ -142,6 +161,8 @@ class NotesLibrarySync:
         store._backup_before_v70_write()
         if any(run['style']=='file' for run in item['meta']['runs']):
             store._backup_before_v70_write('files')
+        if any(run['style'] in ('ink','place') for run in item['meta']['runs']):
+            store._backup_before_v70_write('ink')
         connection = store.connection
         connection.execute('BEGIN IMMEDIATE')
         try:
@@ -193,8 +214,21 @@ class NotesLibrarySync:
         items = reply.get('items')
         if not isinstance(items,list) or len(items) >= 5000:
             raise ConnectError('The Hub did not return a complete Notes library. Local notes are unchanged.')
-        remote = {item['id']:item for item in (self._validate_remote(raw) for raw in items)}
-        if len(remote) != len(items):
+        # A page this version cannot read (a newer Notes wrote it) is left as it is, here and on the Hub,
+        # and never stops the rest of the library: it is neither taken, uploaded over, nor removed here.
+        remote, held = {}, set()
+        for raw in items:
+            try:
+                item = self._validate_remote(raw)
+            except ConnectError:
+                note_id = raw.get('id') if isinstance(raw, dict) else None
+                if not isinstance(note_id, str) or not IDENTIFIER.fullmatch(note_id):
+                    raise
+                held.add(note_id)
+                continue
+            remote[item['id']] = item
+        unreadable = set(held)
+        if len(remote) + len(held) != len(items) or remote.keys() & held:
             raise ConnectError('The Hub returned duplicate Notes identifiers.')
         store = NotesStore(self.directory / 'notes.sqlite3')
         pending = 0
@@ -215,25 +249,32 @@ class NotesLibrarySync:
                 if not changed_remote:
                     continue
                 if mine is not None and mine.deleted_at is not None:
-                    self._write(store,item,expected)
+                    try:
+                        self._write(store,item,expected)
+                    except BlobLater:
+                        held.add(note_id)
                     continue
                 mine_content = self._content(payload(store,mine)) if mine else None
-                if mine and mine_content != (known or {}).get('content') and mine_content != self._content(item):
-                    # Keep the remote version exactly before rebasing local changes.
-                    guard = note_id + '|' + item['etag'] + '|' + (item['meta_etag'] or 'plain')
-                    if not store.has_kept_version(guard):
-                        if not self._write(store,item,expected,copy=True,guard=guard):
-                            continue
-                    with store.connection:
-                        self._remember(store,note_id,{'etag':item['etag'],'meta_etag':item['meta_etag'],'sent':'','content':self._content(item)})
-                elif mine is None or expected != self._fingerprint(item):
-                    self._write(store,item,expected)
+                try:
+                    if mine and mine_content != (known or {}).get('content') and mine_content != self._content(item):
+                        # Keep the remote version exactly before rebasing local changes.
+                        guard = note_id + '|' + item['etag'] + '|' + (item['meta_etag'] or 'plain')
+                        if not store.has_kept_version(guard):
+                            if not self._write(store,item,expected,copy=True,guard=guard):
+                                continue
+                        with store.connection:
+                            self._remember(store,note_id,{'etag':item['etag'],'meta_etag':item['meta_etag'],'sent':'','content':self._content(item)})
+                    elif mine is None or expected != self._fingerprint(item):
+                        self._write(store,item,expected)
+                except BlobLater:
+                    held.add(note_id)
+                    continue
                 else:
                     with store.connection:
                         self._remember(store,note_id,{'etag':item['etag'],'meta_etag':item['meta_etag'],'sent':expected,'content':self._content(item)})
             self._parents(store)
             live = store.list_notes()
-            missing = [note for note in live if note.id not in remote and self._ack(store,note.id)]
+            missing = [note for note in live if note.id not in remote and note.id not in held and self._ack(store,note.id)]
             if not remote and len(missing) >= 3:
                 raise ConnectError('The cloud returned an empty library unexpectedly. No local pages were removed.')
             for note in missing:
@@ -245,7 +286,7 @@ class NotesLibrarySync:
             # Only explicit local trash entries become remote deletions.
             for note in store.list_notes(deleted=True):
                 known = self._ack(store,note.id)
-                if known is None:
+                if known is None or note.id in held:
                     continue
                 result = self._request('POST','notes/changes',{'device_id':self.session.device_id,'observed_at':int(time.time()*1000),
                     'upserts':[],'deletes':[{'id':note.id,'base_etag':known['etag'],'base_meta_etag':known['meta_etag']}]})
@@ -264,7 +305,7 @@ class NotesLibrarySync:
                     raise ConnectError('The Hub returned an invalid Notes receipt.')
                 receipts = {row.get('id'):row for row in accepted if isinstance(row,dict)}
                 refused = {row.get('id') for row in conflicts if isinstance(row,dict)}
-                references = {name.split('.',1)[0]:run for change,_sent in batch for name,run in attachment_references(change['meta']).items()}
+                references = {name.split('.',1)[0]:run for change,_sent in batch for name,run in blob_references(change['meta']).items()}
                 with store.connection:
                     for sha in missing:
                         if sha not in references:
@@ -286,6 +327,8 @@ class NotesLibrarySync:
                         self._remember(store,note_id,{'etag':receipt['etag'],'meta_etag':receipt['meta_etag'],'sent':sent,'content':self._content(change)})
                 batch, batch_bytes = [], 0
             for note in store.list_notes():
+                if note.id in held:
+                    continue   # This page's cloud version is not here yet: nothing goes up over it.
                 item = payload(store,note)
                 sent = self._fingerprint(item)
                 known = self._ack(store,note.id)
@@ -301,6 +344,12 @@ class NotesLibrarySync:
             NotesLayoutSync(self._request).run(store)
             if pending:
                 raise ConnectError('Notes changed on another device during sync. The next sync will preserve both versions.')
+            if unreadable:
+                count = len(unreadable)
+                return (f'Notes synced. {count} cloud page{"s" if count != 1 else ""} need{"s" if count == 1 else ""} '
+                        'a newer version of Notes and stay as they are.')
+            if held:
+                return 'Notes synced. Some pages are waiting for attachments from another device.'
             return 'Notes synced'
         finally:
             store.close()

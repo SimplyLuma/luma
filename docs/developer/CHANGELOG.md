@@ -10,6 +10,63 @@ section: Overview
 Changes to these docs that affect what you build, newest first. Platform API
 changes name the platform version they apply to.
 
+## December 7, 2026: the lasso picks up pictures
+
+**Added**
+
+- `InkCanvas.set_pickables(obj)`, `picked`, `has_selection`: the lasso selects
+  the app's own things on the sheet (pictures, recordings) with the ink, and
+  moves, resizes or deletes them through `obj` (`LUMAUI_API_LEVEL` 27).
+
+## December 7, 2026: placed text blocks
+
+**Added**
+
+- `DocumentBlockLayout.set_places({line: (left, right, above)})`: transient
+  margins and space above for text blocks placed on a sheet
+  (`LUMAUI_API_LEVEL` 26).
+
+## December 7, 2026: app steps in ink undo
+
+**Added**
+
+- `InkHistory.record(undo, redo)`: a step the app made outside the layer's
+  items (a layout change that re-anchored ink) undoes and redoes with the
+  strokes around it (`LUMAUI_API_LEVEL` 25).
+
+## December 7, 2026: page layouts for handwriting
+
+**Added**
+
+- `InkLayer.set_view(layout=, paper=, size=)` with `view_at` (the latest
+  choice wins in a merge) and `DocumentBlockLayout.set_breaks({line: px})`,
+  transient space above paragraphs for paged views (`LUMAUI_API_LEVEL` 24).
+
+## December 7, 2026: editing handwriting
+
+**Added**
+
+- `InkCanvas` lasso selection (move, resize, delete), held-stroke shape snap
+  and the `shapes` tool, `set_eraser()`; `InkLayer.move()`; `MarkupTools`
+  `swatch`, `text_ink`, `options` and `on_option`, `ERASER_MODES`, and the
+  handwriting tools in `MARKUP_TOOLS` (`LUMAUI_API_LEVEL` 23).
+
+## December 7, 2026: handwriting ink
+
+**Added**
+
+- `InkCanvas`, `InkLayer`, `InkHistory`, `Stroke`, `StrokeBuilder`: pressure
+  strokes with pen, pencil and highlighter, stroke and partial erasing, undo,
+  and the ink layer format apps store and sync (`LUMAUI_API_LEVEL` 22).
+
+## December 7, 2026: one markup tool row
+
+**Added**
+
+- `MarkupTools`, `MarkupTool`, `MARKUP_TOOLS`, `MARKUP_INKS`, `MARKUP_WIDTHS`:
+  the markup and drawing tool row with its Color and width menu, shared by
+  Viewer and Notes (`LUMAUI_API_LEVEL` 21).
+
 ## November 25, 2026: editors that work on content in place
 
 **Added**

@@ -266,7 +266,8 @@ class NotesBlobClient:
                 or not isinstance(token, str) or not 1 <= len(token) <= 16384
                 or any(ord(c) < 33 or ord(c) > 126 for c in token)):
             raise ConnectError('Invalid Notes attachment request.')
-        if mime not in ('application/octet-stream', 'image/png', 'image/jpeg', 'image/gif', 'image/webp'):
+        if mime not in ('application/octet-stream', 'image/png', 'image/jpeg', 'image/gif', 'image/webp',
+                        'application/vnd.luma.ink+gzip', 'audio/ogg'):
             raise ConnectError('Unsupported Notes attachment type.')
         if method == 'PUT' and (not isinstance(data, bytes) or len(data) > self.MAX_BYTES
                                or hashlib.sha256(data).hexdigest() != sha):

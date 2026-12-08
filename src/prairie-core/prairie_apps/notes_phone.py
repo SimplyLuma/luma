@@ -374,6 +374,18 @@ class NotesPhone:
         rows.append(PanelRow('Add people', icon='user-plus', appearance='person', subtitle='By name, @username or email',
                              on_activate=lambda: self._phone_folded(lambda: self._share(self.phone_island))))
         rows.append(None)
+        layout = self.page.ink.layout if getattr(self.page, 'ink', None) is not None else 'scroll'
+        for key, label, icon in self.LAYOUT_MODES:
+            rows.append(PanelRow(label, icon=icon, selected=key == layout,
+                                 on_activate=lambda k=key: self._phone_folded(lambda: self._set_ink_layout(k))))
+        if layout != 'scroll':
+            ink = self.page.ink
+            paper = dict(self.PAPERS).get(ink.layer.paper, 'Plain')
+            if layout == 'pages':
+                paper += ' · ' + dict(self.PAGE_SIZES).get(ink.layer.size, 'A4')
+            rows.append(PanelRow('Paper', icon='notebook', subtitle=paper,
+                                 on_activate=lambda: self._phone_folded(self._paper_menu)))
+        rows.append(None)
         rows.append(PanelRow('Export as Markdown', icon='download',
                              on_activate=lambda: self._phone_folded(lambda: self._export_note(self.current))))
         rows.append(PanelRow('Delete note', icon='trash-2', danger=True,
@@ -423,7 +435,9 @@ class NotesPhone:
             BarAction('', 'Aa', tooltip='Formatting', text_glyph=True, panel=self._phone_format_panel, key='format'),
             BarAction('list-checks', tooltip='Checklist', active='checklist' in block,
                       on_activate=lambda: self._tool('checklist')),
+            BarAction('pen-line', tooltip='Draw', on_activate=self._toggle_draw),
             BarAction('image', tooltip='Add a photo', on_activate=self._choose_picture_file),
+            BarAction('mic', tooltip='Record', on_activate=self._start_recording),
             RULE,
             BarAction('square-pen', tooltip='New note', primary=True, on_activate=self.create_note),
         ]

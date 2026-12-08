@@ -95,7 +95,7 @@ class DocumentTests(unittest.TestCase):
         w.buffer.place_cursor(w.buffer.get_end_iter())
         menu = w._insert_menu()
         pump()
-        menu.buttons[2].emit('clicked')
+        next(b for b in menu.buttons if b.get_name() == 'nt-insert-divider').emit('clicked')
         pump()
         w._flush_save()
         self.assertTrue(any(r['style'] == 'divider' for r in w.store.get_note('1').runs))

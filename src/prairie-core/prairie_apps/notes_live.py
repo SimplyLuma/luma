@@ -121,6 +121,7 @@ class LivePage:
         self.genesis = 0
         self.was_editable: bool | None = None
         self.hold_source = 0
+        self.remote_ink: dict | None = None   # the last ink run another device put in the document
 
     # ------------------------------------------------------------ opening
     def open(self) -> None:
@@ -218,7 +219,8 @@ class LivePage:
     def _bind(self) -> None:
         self.ready = True
         self.subscriptions = [(self.doc.body, self.doc.body.observe(self._body_event)),
-                              (self.doc.title, self.doc.title.observe(self._title_event))]
+                              (self.doc.title, self.doc.title.observe(self._title_event)),
+                              (self.doc.meta, self.doc.meta.observe(self._meta_event))]
         from pycrdt import UndoManager
         self.undo = UndoManager(scopes=[self.doc.title, self.doc.body], capture_timeout_millis=500)
         self.undo.include_origin(LOCAL)
@@ -353,6 +355,16 @@ class LivePage:
         edits = notes_crdt.delta_edits(event.delta, self._before)
         self.window.page.apply_remote_edits(edits)
 
+    def _meta_event(self, event) -> None:
+        """Another device's handwriting: its layer joins the open one (notes_ink merge). Its snapshot
+        arrives through sync; until it is here the merge waits, and is tried again when sync writes the page."""
+        if event.transaction.origin == LOCAL:
+            return
+        run = self.doc.ink()
+        if run is not None and run != self.remote_ink:
+            self.remote_ink = run
+            self.window.live_ink(run)
+
     def _title_event(self, event) -> None:
         if event.transaction.origin == LOCAL:
             return
@@ -429,6 +441,8 @@ class LivePage:
         if not self.ready:
             return
         self.flush()
+        if self.remote_ink is not None:
+            self.window.live_ink(self.remote_ink)   # its snapshot may have come with this write
         title, body, runs = self.doc.materialize()
         if (title, body) == (stored.title, stored.body) and \
                 notes_crdt.attribute_ranges(body, runs) == notes_crdt.attribute_ranges(stored.body, stored.runs):

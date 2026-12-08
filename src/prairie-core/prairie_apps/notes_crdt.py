@@ -47,6 +47,7 @@ MAX_VERSIONS = 32
 END = "end"                 # a position at the end of the page
 # A run attribute whose value is the run's own field rather than true.
 VALUED = {"link": "href"}
+PACKED = {"place": ("x", "y", "w")}   # several fields carried as one attribute value
 
 
 def available() -> bool:
@@ -105,7 +106,10 @@ def _embed_payload(run: dict) -> tuple[str, str]:
 
 
 def _run_value(run: dict):
-    field = VALUED.get(str(run["style"]))
+    style = str(run["style"])
+    if style in PACKED:
+        return json.dumps([run.get(k) for k in PACKED[style]], separators=(",", ":"))
+    field = VALUED.get(style)
     return str(run.get(field, "")) if field else True
 
 
@@ -165,7 +169,7 @@ def _subtract(ranges: list[tuple[int, int]], minus: list[tuple[int, int]]) -> li
 
 def trailing_styles(body: str, runs: Iterable[dict]) -> list[str]:
     return sorted({str(run["style"]) for run in runs
-                   if int(run.get("start", -1)) == int(run.get("end", -2)) == len(body) and run.get("style") not in EMBEDS})
+                   if int(run.get("start", -1)) == int(run.get("end", -2)) == len(body) and run.get("style") not in (*EMBEDS, "ink")})
 
 
 def chars_attributes(body: str, runs: Iterable[dict]) -> list[dict]:
@@ -230,6 +234,7 @@ class PageDoc:
             trailing = trailing_styles(body, runs)
             if trailing:
                 page.meta["trailing"] = json.dumps(trailing)
+            page._set_ink(runs)
             page.meta["schema"] = SCHEMA
         # The genesis client never writes again: later edits here take a fresh id.
         page.doc = _reopen(page.doc)
@@ -292,8 +297,29 @@ class PageDoc:
                     runs.append({**fields, "start": index, "end": index + 1, "style": kind})
         for style in self.trailing():
             runs.append({"start": len(body), "end": len(body), "style": style})
+        ink = self.ink()
+        if ink is not None:
+            runs.append(ink)
         runs.sort(key=lambda run: (int(run["start"]), int(run["end"]), str(run["style"])))
         return str(self.title), body, tuple(runs)
+
+    def ink(self) -> dict | None:
+        """The page's handwriting run (notes_ink): kept beside the text, not on a character."""
+        try:
+            value = json.loads(self.meta.get("ink") or "null")
+        except (TypeError, ValueError):
+            return None
+        return value if isinstance(value, dict) and value.get("style") == "ink" else None
+
+    def _set_ink(self, runs) -> bool:
+        ink = next((dict(run) for run in runs if run.get("style") == "ink"), None)
+        if ink == self.ink():
+            return False
+        if ink is not None:
+            self.meta["ink"] = json.dumps(ink, sort_keys=True)
+        elif "ink" in self.meta:
+            del self.meta["ink"]
+        return True
 
     def trailing(self) -> list[str]:
         try:
@@ -361,6 +387,7 @@ class PageDoc:
                     for a, b in _subtract([(start, end)], others):
                         self.body.format(offsets[a], offsets[b], {style: None})
                         changed = True
+            changed |= self._set_ink(runs)
             trailing = trailing_styles(body, runs)
             if trailing != self.trailing():
                 if trailing:
@@ -442,6 +469,11 @@ def _run(key: tuple[str, object], start: int, end: int) -> dict:
     field = VALUED.get(style)
     if field:
         run[field] = value
+    elif style in PACKED and isinstance(value, str):
+        try:
+            run.update(zip(PACKED[style], json.loads(value)))
+        except (ValueError, TypeError):
+            pass
     return run
 
 

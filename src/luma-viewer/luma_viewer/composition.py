@@ -9,7 +9,7 @@ import gi
 gi.require_version('Gtk','4.0');gi.require_version('Adw','1')
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 from luma_appkit import (
-    ActionCenter, AdjustmentPanel, ValueSlider, ZoomControl, SplitAction, ImageViewport, ToolPalette, FileSummaryRow, PanelRow, PanelHeading, DetailsFacts,
+    ActionCenter, AdjustmentPanel, ValueSlider, ZoomControl, SplitAction, ImageViewport, MarkupTools, MARKUP_INKS, FileSummaryRow, PanelRow, PanelHeading, DetailsFacts,
     ShareSheet, ShareSubject, ShareTarget, Person, SidebarRow, RowLead, BarChip, BarAction, Card, ColorSwatch, Command, CommandGroup,
     CommandRegistry, ConnectedButtonGroup, CornerPill, DetailsPane,
     EmptyState, IconButton, Island, ListEmptyState, Menu, MenuSection, ModeSwitch,
@@ -25,13 +25,8 @@ from .annotations import History, Mark
 from .fixture import FixtureRecents
 from .recents import Recents, format_size
 
-INKS=('#ff5a4f','#ffb020','#3ccf7c','#3d8bff','#111111')
-TOOLS=(('select','mouse-pointer-2','Select and move'),('ink','pencil','Pen'),
-       ('highlight','highlighter','Highlighter'),('box','square','Rectangle'),
-       ('ellipse','circle','Ellipse'),('arrow','arrow-up-right','Arrow'),
-       ('text','type','Text'),('step','list-ordered','Numbered steps'),
-       ('blur','droplets','Blur'),('redact','eye-off','Redact (removed for good when you save)'),
-       ('sign','signature','Signature'))
+INKS=tuple(colour for colour,_name in MARKUP_INKS)
+TOOLS=('select','ink','highlight','box','ellipse','arrow','text','step','blur','redact','sign')
 ADJUSTMENTS=(('exp','Exposure','Light',100),('con','Contrast','Light',100),
              ('hi','Highlights','Light',100),('sh','Shadows','Light',100),
              ('sat','Saturation','Color',100),('vib','Vibrance','Color',100),
@@ -334,35 +329,22 @@ class ViewerUI:
         return self.host
 
     def _build_tools(self):
-        items=[BarAction(icon,tooltip=title,on_activate=lambda k=key:self._select_tool(k)) for key,icon,title in TOOLS]
-        items.append(BarAction('chevron-down',tooltip='Color and width',
-            on_activate=lambda:self._style_menu(self.tools_box.get_last_child())))
-        palette=ToolPalette(items)
+        palette=MarkupTools(TOOLS,context=self.context,ink=self.ink,width=self.stroke_width,
+            on_tool=self._select_tool,on_ink=lambda colour:setattr(self,'ink',colour),
+            on_width=lambda value:setattr(self,'stroke_width',value))
         palette.set_name('vw-palette')
         self.tools_box=palette.row
-        self.tool_buttons={key:button for (key,_icon,_title),button in zip(TOOLS,palette.buttons)}
+        self.tool_buttons=palette.tool_buttons
         for key,button in self.tool_buttons.items():button.set_name('vw-tool-'+key)
-        palette.buttons[-1].set_name('vw-style')
+        palette.style_button.set_name('vw-style')
         return palette
 
     def _select_tool(self,key):
         self._cancel_drag();self.tool=key;self.selected=None;self._refresh_actions()
 
     def _style_menu(self,anchor):
-        # Shared menu framing preserves the desktop card and phone bar presentation.
-        content=Gtk.Box(orientation=Gtk.Orientation.VERTICAL,spacing=10)
-        colours=ConnectedButtonGroup();self.ink_buttons={}
-        for colour,title in zip(INKS,('Red','Gold','Green','Blue','Black')):
-            swatch=ColorSwatch(colour,title,context=self.context);swatch.set_active(colour==self.ink)
-            swatch.connect('toggled',self._ink_toggled,colour);colours.append(swatch);self.ink_buttons[colour]=swatch
-        content.append(colours)
-        if not self.document:
-            width=ConnectedButtonGroup()
-            for value,title in ((3,'Thin'),(6,'Medium'),(12,'Thick')):
-                b=Gtk.Button(label=title);apply_type(b,'caption')
-                b.connect('clicked',lambda _b,v=value:setattr(self,'stroke_width',v));width.append(b)
-            content.append(width)
-        self.style_menu=bar_menu(anchor,[MenuSection(content)],label="Color and width")
+        self.style_menu=self.tools.open_style(anchor)
+        self.ink_buttons=self.tools.ink_buttons
 
     def _build_adjustments(self):
         sections=[];self.adjust_controls={}
@@ -436,20 +418,12 @@ class ViewerUI:
             self.corner_slot.set_visible(True)
             return
         pdf=self.document is not None
-        for key,b in self.tool_buttons.items():
-            b.set_visible(not pdf or key in ('select','highlight','text','sign','redact','ink'))
-            b.set_sensitive(self.loaded and not self.saving)
-            if key==self.tool:
-                b.add_css_class('on')
-            else:
-                b.remove_css_class('on')
-            b.update_state([Gtk.AccessibleState.PRESSED], [int(Gtk.AccessibleTristate.TRUE if key==self.tool else Gtk.AccessibleTristate.FALSE)])
-        order=('select','ink','highlight','text','redact','sign') if pdf else tuple(key for key,_icon,_title in TOOLS)
-        previous=None
-        for key in order:
-            self.tools_box.reorder_child_after(self.tool_buttons[key],previous);previous=self.tool_buttons[key]
+        order=('select','ink','highlight','text','redact','sign') if pdf else TOOLS
+        self.tools.show_tools(order)
+        self.tools.set_ready(self.loaded and not self.saving)
+        self.tools.widths_shown=not pdf
         self.tools.set_shown(self.mode=='markup' and not self.compare)
-        self.tools.set_current(self.tool_buttons.get(self.tool))
+        self.tools.set_tool(self.tool)
         self.adjust_panel.set_shown(self.mode=='adjust' and not self.cropping and not self.compare)
         self._sync_adjustments()
         if self.compare:

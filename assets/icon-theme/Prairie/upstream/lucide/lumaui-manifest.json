@@ -942,6 +942,15 @@
       "gtk_symbolic_sha256": "f717a79f45fc24beda5077a9130e890f0ac42f2ec30f3865df5e2b32fe409b92"
     },
     {
+      "lucide": "file-stack",
+      "icon": "lumaui-file-stack-symbolic",
+      "source": "upstream/lucide/lumaui/file-stack.svg",
+      "sha256": "0935f69808c9c72015d4b9c4bc5e0607cd5cf149dc6839c718338339d8ca8927",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "be09429c3d444b153250e91a6b59eae2f82406ad53d6edc62bb8ca9797087217",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/file-stack.svg"
+    },
+    {
       "lucide": "file-text",
       "icon": "lumaui-file-text-symbolic",
       "source": "upstream/lucide/lumaui/file-text.svg",
@@ -1248,6 +1257,15 @@
       "gtk_symbolic_sha256": "74374a4fc89f405901bee0f46ede5d2c6c798e54857d3f4663c2200fba1c25b1"
     },
     {
+      "lucide": "infinity",
+      "icon": "lumaui-infinity-symbolic",
+      "source": "upstream/lucide/lumaui/infinity.svg",
+      "sha256": "c60fab02ce2809ca29c77f8dee3dbb24a68b830dff36c49b80eceb120b47874c",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "9d1af3fbaac4376d3f0ca1f79106dc120cca2aa68124a99473dbc5ab40ab4677",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/infinity.svg"
+    },
+    {
       "lucide": "info",
       "icon": "lumaui-info-symbolic",
       "source": "upstream/lucide/lumaui/info.svg",
@@ -1303,6 +1321,15 @@
       "upstream_version": "1.48.0",
       "gtk_symbolic_sha256": "b2b7a65c7b683d3f86abe07765de724cc59997d050da8e01c9bb855c5e1d28a4",
       "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/laptop.svg"
+    },
+    {
+      "lucide": "lasso",
+      "icon": "lumaui-lasso-symbolic",
+      "source": "upstream/lucide/lumaui/lasso.svg",
+      "sha256": "29c3244e38a177aadb9f7b5766fc374aeee6713cc947819db8488328b5d724d8",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "d7a5073c872cb5e3955781f519671caa46bfa9e4d84b650e4cea33bf6decb5d0",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/lasso.svg"
     },
     {
       "lucide": "layers",
@@ -2173,6 +2200,15 @@
       "upstream_version": "1.48.0",
       "gtk_symbolic_sha256": "744b60b105afd274c2c6b4358369f1f5530f38e4f51041dcf6a573027b82957c",
       "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/screen-share.svg"
+    },
+    {
+      "lucide": "scroll-text",
+      "icon": "lumaui-scroll-text-symbolic",
+      "source": "upstream/lucide/lumaui/scroll-text.svg",
+      "sha256": "b7a3a8f514f13d9278a611d762bfc14759e91d06bce383ba3ef5eb743abeeb08",
+      "upstream_version": "1.48.0",
+      "gtk_symbolic_sha256": "fed2900e94666587d2f1c075b8f820b54b0cd342424d8e10e4b4609e3a1cd9c2",
+      "source_origin": "https://cdn.jsdelivr.net/npm/lucide-static@1.48.0/icons/scroll-text.svg"
     },
     {
       "lucide": "search",

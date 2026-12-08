@@ -1,0 +1,1837 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Handwriting on a Notes page: one ink layer per note, drawn around the text view.
+
+The page row keeps the typed text as it always has. The ink is one zero-length run
+``{"style": "ink", "start": 0, "end": 0, "src": "<sha256>.ink", "id": <layer id>}`` naming the layer's
+current snapshot, a gzip blob kept beside the pictures (luma_appkit.ink.InkLayer). An older Notes skips the
+run, shows the text and, through sync's lossy rule, never sends details back, so the ink survives.
+
+Ink follows the words it was written on. Each stroke is stored in its own frame and anchored at pen-up:
+- ``{"on": [offset, ctx], "d": [dx, dy]}``: the stroke touches a line of text (or the half-line margin beside
+  it); its frame is rigid with the character at ``offset``.
+- ``{"after": [offset, ctx], "d": [dx, dy]}``: open space; the frame sits below the paragraph that starts at
+  ``offset`` (-1: the top of the note). A drawing wider than the column shrinks to fit, like a picture.
+``ctx`` is the text around ``offset`` (up to 12 characters each side), so an anchor is found again after
+an edit by a device that does not know about ink. Strokes of one word written within 1.5 s share one
+anchor, so a handwritten word never splits. While a note is open the anchors ride text marks.
+
+- ``{"at": [x, y]}``: free ink on a Canvas, away from the text, in sheet units. Leaving Canvas anchors it
+  ``after`` the paragraph above it again.
+
+Layouts (the layer's ``layout``): Scroll (text flows at the window's width), Pages (paper pages at the
+paper's text width, zoomed to fit, paragraphs that cross a page's foot start the next page) and Canvas
+(the text column at the origin of a sheet that pans in every direction and zooms 25-400 %). NoteFrame lays
+the text view and both canvases out in one sheet and scales it; typing in empty space below the text in
+Pages and Canvas starts on the tapped row of the baseline grid (body line height down, 8 pt across).
+
+Two InkCanvas widgets share the layer: ``under`` (highlighter, behind the text) and ``over`` (everything
+else, on top; it takes the pen, and the mouse or finger while Draw is on).
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+import os
+import math
+import re
+import tempfile
+import time
+from pathlib import Path
+from typing import Callable
+
+INK_STYLE = "ink"
+INK_NAME = re.compile(r"^[0-9a-f]{64}\.ink$")
+CTX = 12
+GROUP_MS = 1500
+MAX_INK_BYTES = 8 * 1024 * 1024
+PEN_AWAY_S = 3.0
+LAYOUTS = ("scroll", "pages", "canvas")
+PAPER_SIZES = {"a4": (595.0, 842.0), "letter": (612.0, 792.0)}   # points; 1 pt draws as 1 px at 100 %
+PAGE_MARGIN = 72.0
+PAGE_GAP = 32.0
+CANVAS_COLUMN = 600.0
+CANVAS_PAD = 640.0      # room to pan past the content on every side
+ZOOM_RANGE = (0.25, 4.0)
+GRID_X = 8.0
+TOOL_ROOM = 96.0        # draw mode: blank room under the last line, so the tool row never covers ink
+
+
+def page_text_size(size: str) -> tuple[float, float]:
+    """The text area of a page of `size` ('a4' or 'letter'), in points."""
+    w, h = PAPER_SIZES.get(size, PAPER_SIZES["a4"])
+    return w - 2 * PAGE_MARGIN, h - 2 * PAGE_MARGIN
+
+
+def paginate(lines, text_h: float, pitch: float) -> dict:
+    """Where paragraphs must start a new page: `lines` are (key, top, height) laid out without breaks, top
+    down. Returns {key: pixels to add above it}. A paragraph that would cross the foot of a page's text area
+    (or start in the gap between pages) moves to the next page; one taller than a page stays where it is."""
+    pushes, shift = {}, 0.0
+    for key, top, height in lines:
+        top += shift
+        page = int(top // pitch)
+        foot = page * pitch + text_h
+        if height <= text_h and top > page * pitch + 0.5 and top + height > foot + 0.5:
+            push = (page + 1) * pitch - top
+            pushes[key] = round(push)
+            shift += round(push)
+    return pushes
+
+
+# ── the note format (no GTK) ────────────────────────────────────────────────────────────────────────────
+
+def ink_run(runs) -> dict | None:
+    return next((run for run in runs if run.get("style") == INK_STYLE), None)
+
+
+def without_ink(runs) -> tuple:
+    return tuple(run for run in runs if run.get("style") != INK_STYLE)
+
+
+def valid_ink_run(run: dict) -> bool:
+    return (run.get("start") == 0 and run.get("end") == 0 and isinstance(run.get("src"), str)
+            and bool(INK_NAME.match(run["src"])) and isinstance(run.get("id"), str) and 0 < len(run["id"]) <= 64)
+
+
+def make_ctx(text: str, offset: int) -> str:
+    if offset < 0:
+        return ""
+    return text[max(0, offset - CTX):offset + CTX]
+
+
+def find_offset(text: str, offset: int, ctx: str) -> int:
+    """Where an anchor is now: the old offset if its context still matches there, else the match of the
+    context nearest the old offset, else the old offset clamped to the text."""
+    if offset < 0:
+        return -1
+    split = min(CTX, offset)
+    if not ctx or text[offset - split:offset - split + len(ctx)] == ctx:
+        return min(offset, len(text))
+    best = None
+    for found in re.finditer(re.escape(ctx), text):
+        at = found.start() + split
+        if best is None or abs(at - offset) < abs(best - offset):
+            best = at
+    if best is None and len(ctx) > split:  # the text after the anchor alone
+        after = ctx[split:]
+        for found in re.finditer(re.escape(after), text):
+            if best is None or abs(found.start() - offset) < abs(best - offset):
+                best = found.start()
+    return min(len(text), offset if best is None else best)
+
+
+def store_ink(blob: bytes, directory: Path) -> str:
+    """Keep a layer snapshot by its content address, like a picture (write, flush, rename)."""
+    name = hashlib.sha256(blob).hexdigest() + ".ink"
+    target = directory / name
+    if target.exists() and target.stat().st_size == len(blob):
+        return name
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(prefix=".ink-", dir=directory)
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(blob)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, target)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+    return name
+
+
+def read_layer(run: dict | None, directory: Path, device: str = "local"):
+    """The layer a run names, or None when there is no run or its blob is not on this device."""
+    from luma_appkit.ink import InkLayer
+    if run is None or not valid_ink_run(run):
+        return None
+    path = directory / run["src"]
+    try:
+        data = path.read_bytes()
+        if len(data) > MAX_INK_BYTES or hashlib.sha256(data).hexdigest() + ".ink" != run["src"]:
+            return None
+        return InkLayer.from_blob(data, device)
+    except (OSError, ValueError, gzip.BadGzipFile, json.JSONDecodeError):
+        return None
+
+
+def write_run(layer, directory: Path) -> dict:
+    return {"start": 0, "end": 0, "style": INK_STYLE, "src": store_ink(layer.to_blob(), directory), "id": layer.id}
+
+
+def merge_ink_runs(mine, theirs, directory: Path) -> tuple:
+    """`mine` with its ink merged with the ink of `theirs` (two saves of one page): the union of both
+    layers, so neither device's strokes are lost and no second page is needed. A layer whose blob is not
+    here is left out of the merge; the run this device can show wins."""
+    a, b = ink_run(mine), ink_run(theirs)
+    if b is None or (a is not None and a.get("src") == b.get("src")):
+        return tuple(mine)
+    if a is None:
+        return tuple(sorted((*mine, b), key=lambda r: (int(r["start"]), int(r["end"]), str(r["style"]))))
+    la, lb = read_layer(a, directory), read_layer(b, directory)
+    if la is None or lb is None:
+        keep = a if la is not None or lb is None else b
+    else:
+        keep = write_run(la.merge(lb), directory)   # the same bytes whichever side merges
+    return tuple(keep if run is a else run for run in mine)
+
+
+def repair_anchors(layer, text: str) -> int:
+    """Find every anchor again in `text` (another device edited it without knowing the ink); returns how
+    many moved."""
+    moved = 0
+    for item in layer.items.values():
+        anchor = item.get("anchor")
+        if not isinstance(anchor, dict):
+            continue
+        for kind in ("on", "after"):
+            spot = anchor.get(kind)
+            if isinstance(spot, list) and len(spot) == 2:
+                now = find_offset(text, int(spot[0]), str(spot[1]))
+                if now != spot[0]:
+                    anchor[kind] = [now, make_ctx(text, now)]
+                    moved += 1
+    if moved:
+        layer._strokes.clear()
+    return moved
+
+
+# ── the editor (GTK) ────────────────────────────────────────────────────────────────────────────────────
+
+def _gtk():
+    import gi
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gdk, GLib, Gtk
+    return Gdk, GLib, Gtk
+
+
+def _frame_class():
+    """NoteFrame, defined on first use (the module imports without GTK)."""
+    global _NoteFrame
+    if _NoteFrame is not None:
+        return _NoteFrame
+    import gi
+    gi.require_version("Gsk", "4.0")
+    from gi.repository import Gdk, Graphene, Gsk, Gtk
+
+    class NoteFrame(Gtk.Widget):
+        """The note's sheet: the text view at the column width, the two ink canvases over the whole sheet,
+        laid out in sheet units and drawn at ``scale`` from ``origin``; Pages draws paper behind it."""
+
+        __gtype_name__ = "NotesInkFrame"
+
+        def __init__(self, ink: "NoteInk") -> None:
+            super().__init__(hexpand=True)
+            self.ink = ink
+            self.layout = "scroll"
+            self.size = "a4"
+            self.zoom = 1.0
+            self.room = 0.0
+            self.scale = 1.0
+            self.origin = (0.0, 0.0)
+            self.offset = (0.0, 0.0)               # where the text view sits on the canvases (sheet units)
+            self.pages = 1
+            self.extent = (0.0, 0.0, 1.0, 1.0)      # canvas: sheet box of everything, before the pan pad
+            self.dark = False
+            self.paper = "plain"
+            self.head = None                        # Pages/Canvas: the note's icon and title, on the sheet
+            self.head_h = 0.0
+            self.lag = (0.0, 0.0)                   # Canvas grew left/up: drawn back until the scroll follows
+            self.handle = None                      # (block, "left"|"right") under the pointer
+
+        # sheet geometry
+        def column(self, width: float) -> float:
+            if self.layout == "pages":
+                return page_text_size(self.size)[0]
+            if self.layout == "canvas":
+                return max([CANVAS_COLUMN] + [x + w for _l, x, _y, w in self.ink.blocks()])
+            return max(1.0, width)
+
+        def pitch(self) -> float:
+            return PAPER_SIZES.get(self.size, PAPER_SIZES["a4"])[1] + PAGE_GAP
+
+        def to_sheet(self, x: float, y: float) -> tuple[float, float]:
+            x, y = x + self.lag[0], y + self.lag[1]
+            return (x - self.origin[0]) / self.scale, (y - self.origin[1]) / self.scale
+
+        def text_top(self) -> float:
+            """Pages: the top of a page's text area on the sheet (page breaks are measured from it)."""
+            return PAGE_MARGIN
+
+        def _head_height(self, column: float) -> float:
+            if self.head is None or self.head.get_parent() is not self or not self.head.get_visible():
+                return 0.0
+            return float(self.head.measure(Gtk.Orientation.VERTICAL, max(1, int(column)))[1])
+
+        def from_sheet(self, x: float, y: float) -> tuple[float, float]:
+            return x * self.scale + self.origin[0], y * self.scale + self.origin[1]
+
+        def _text_height(self, column: float) -> float:
+            view = self.ink.view
+            _m, natural, _b, _n = view.measure(Gtk.Orientation.VERTICAL, max(1, int(column)))
+            return float(natural)
+
+        def _content(self, column: float) -> tuple[float, float, float, float]:
+            """The box of the text and every placed stroke, in the view's units (text at 0, 0)."""
+            x0, y0, x1, y1 = 0.0, -self.head_h, column, self._text_height(column)
+            box = self.ink.ink_box()
+            if box is not None:
+                ox, oy = self.offset
+                x0, y0 = min(x0, box[0] - ox), min(y0, box[1] - oy)
+                x1, y1 = max(x1, box[2] - ox), max(y1, box[3] - oy)
+            return x0, y0, x1, y1
+
+        def _geometry(self, width: float):
+            """(scale, origin, view offset, sheet w, sheet h): the canvases' frame starts at `origin` (widget
+            pixels) drawn at `scale`; the text view sits at `view offset` in it (sheet units)."""
+            column = self.column(width)
+            self.head_h = self._head_height(column)
+            x0, y0, x1, y1 = self._content(column)
+            if self.layout == "pages":
+                page_w, _page_h = PAPER_SIZES.get(self.size, PAPER_SIZES["a4"])
+                scale = min(1.0, max(0.2, width / page_w)) if width > 0 else 1.0
+                pitch = self.pitch()
+                self.pages = max(1, int((max(y1, 1.0) + self.head_h + self.room) // pitch) + 1)
+                sheet_h = self.pages * pitch - PAGE_GAP
+                ox = max(0.0, (width - page_w * scale) / 2)
+                return scale, (ox, 0.0), (PAGE_MARGIN, PAGE_MARGIN + self.head_h), page_w, sheet_h
+            if self.layout == "canvas":
+                self.extent = (x0, y0, x1, y1)
+                offset = (CANVAS_PAD - x0, CANVAS_PAD - y0)
+                return (self.zoom, (0.0, 0.0), offset, x1 - x0 + 2 * CANVAS_PAD,
+                        y1 - y0 + 2 * CANVAS_PAD + self.room)
+            return 1.0, (0.0, 0.0), (0.0, 0.0), column, max(y1, 1.0) + self.room
+
+        def do_get_request_mode(self):
+            return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
+
+        def do_measure(self, orientation, for_size):
+            if orientation == Gtk.Orientation.HORIZONTAL:
+                if self.layout == "canvas":
+                    scale, _o, _off, sheet_w, _h = self._geometry(CANVAS_COLUMN)
+                    natural = int(sheet_w * scale)
+                    return natural, natural, -1, -1
+                return 1, 1, -1, -1
+            width = for_size if for_size > 0 else (self.get_width() or 600)
+            scale, origin, _off, _w, sheet_h = self._geometry(width)
+            natural = int(origin[1] + sheet_h * scale) + 1
+            return natural, natural, -1, -1
+
+        def do_size_allocate(self, width, height, _baseline):
+            scale, origin, offset, sheet_w, sheet_h = self._geometry(width)
+            if self.layout == "canvas" and self.offset != offset and self.get_mapped():
+                # Ink drawn past the left or top edge grew the sheet: keep what is on screen where it is.
+                dx, dy = (offset[0] - self.offset[0]) * scale, (offset[1] - self.offset[1]) * scale
+                scroller = self.get_ancestor(Gtk.ScrolledWindow)
+                if scroller is not None and (dx or dy):
+                    # Until the scroll follows, the sheet is drawn back by the growth, so nothing jumps.
+                    self.lag = (self.lag[0] + dx, self.lag[1] + dy)
+                    self.queue_draw()
+                    from gi.repository import GLib
+                    def keep():
+                        lag, self.lag = self.lag, (0.0, 0.0)
+                        for adj, d in ((scroller.get_hadjustment(), lag[0]), (scroller.get_vadjustment(), lag[1])):
+                            adj.set_value(adj.get_value() + d)
+                        self.queue_draw()
+                        return False
+                    if self.lag == (dx, dy):
+                        GLib.idle_add(keep, priority=GLib.PRIORITY_HIGH_IDLE)
+            moved = self.offset != offset
+            self.scale, self.origin, self.offset = scale, origin, offset
+            if moved:
+                self.ink.relayout(resize=False)
+            column = self.column(width)
+            def base():
+                return Gsk.Transform.new().translate(Graphene.Point().init(*origin)).scale(scale, scale)
+            text_h = max(1, int(self._text_height(column)))
+            if self.head_h > 0:
+                self.head.allocate(max(1, int(column)), max(1, int(self.head_h)), -1,
+                                   base().translate(Graphene.Point().init(offset[0], offset[1] - self.head_h)))
+            self.ink.view.allocate(max(1, int(column)), text_h, -1,
+                                   base().translate(Graphene.Point().init(*offset)))
+            wide = max(int(sheet_w), int(width / scale)) + 1
+            tall = max(int(sheet_h), int(height / scale)) + 1
+            for canvas in (self.ink.under, self.ink.over):
+                canvas.allocate(wide, tall, -1, base())
+            self.ink.after_allocate()
+
+        def do_dispose(self):
+            for child in (self.ink.under, self.head, self.ink.view, self.ink.over):
+                if child is not None and child.get_parent() is self:
+                    child.unparent()
+
+        def do_snapshot(self, snapshot):
+            lagging = self.lag != (0.0, 0.0)
+            if lagging:
+                snapshot.save()
+                snapshot.translate(Graphene.Point().init(-self.lag[0], -self.lag[1]))
+            if self.layout == "pages":
+                self._paper(snapshot)
+            elif self.layout == "canvas":
+                if self.paper == "plain":
+                    self._dots(snapshot)
+                else:
+                    self._rule(snapshot, 0.0, 0.0, float(self.get_width()) + abs(self.lag[0]),
+                               float(self.get_height()) + abs(self.lag[1]))
+            for child in (self.ink.under, self.head, self.ink.view, self.ink.over):
+                if child is self.ink.view and self.layout != "scroll":
+                    self._snapshot_text(snapshot)
+                elif child is not None and child.get_parent() is self:
+                    self.snapshot_child(child, snapshot)
+            if self.handle is not None:
+                self._handle(snapshot)
+            if lagging:
+                snapshot.restore()
+
+        def _snapshot_text(self, snapshot) -> None:
+            """The text, each block's share of it moved to where the block is (beside an earlier block)."""
+            view = self.ink.view
+            boxes = self.ink.block_boxes()
+            if not any(box[7] for box in boxes):
+                self.snapshot_child(view, snapshot)
+                return
+            top = self.origin[1] + self.offset[1] * self.scale
+            far = float(max(self.get_width(), self.get_height())) + 4096.0
+            for k, box in enumerate(boxes):
+                y0 = top + box[4] * self.scale if k else -far
+                y1 = top + boxes[k + 1][4] * self.scale if k + 1 < len(boxes) else far
+                if y1 <= y0:
+                    continue
+                snapshot.save()
+                snapshot.translate(Graphene.Point().init(0, box[7] * self.scale))
+                snapshot.push_clip(Graphene.Rect().init(-far, y0, 2 * far, y1 - y0))
+                self.snapshot_child(view, snapshot)
+                snapshot.pop()
+                snapshot.restore()
+
+        def _handle(self, snapshot) -> None:
+            """The side of the block under the pointer: a short bar to drag (move on the left, width on
+            the right)."""
+            k, side = self.handle
+            placed = {line for line, *_rest in self.ink.blocks()}
+            boxes = [box for box in self.ink.block_boxes() if box[0] in placed]
+            if k >= len(boxes):
+                return
+            _f, _l, x0, x1, _band, top, bottom, dy = boxes[k]
+            x, y = self.from_sheet(self.offset[0] + (x0 - 6 if side == "left" else x1 + 6),   # in the gutter
+                                   self.offset[1] + (top + bottom) / 2 + dy)
+            h = min(28.0, max(12.0, (bottom - top) * self.scale))
+            rect = Gsk.RoundedRect()
+            rect.init_from_rect(Graphene.Rect().init(x - 2, y - h / 2, 4, h), 2)
+            snapshot.push_rounded_clip(rect)
+            snapshot.append_color(self._rgba("rgba(61,139,255,0.9)"),
+                                  Graphene.Rect().init(x - 2, y - h / 2, 4, h))
+            snapshot.pop()
+
+        def _rule(self, snapshot, x0: float, y0: float, x1: float, y1: float) -> None:
+            """Lined, Grid or Dots paper over (x0, y0)-(x1, y1) in widget pixels: the baseline grid the
+            text snaps to (rows of the body line height from the text's top, 8 pt across)."""
+            row = self.ink.grid_row() * self.scale
+            if row < 4:
+                return
+            colour = self._rgba("rgba(255,255,255,0.10)" if self.dark else "rgba(40,60,120,0.13)")
+            top = self.origin[1] + self.offset[1] * self.scale
+            left = self.origin[0] + self.offset[0] * self.scale
+            first_y = top + math.ceil((y0 - top) / row) * row
+            first_x = left + math.ceil((x0 - left) / row) * row
+            if self.paper == "dots":
+                size = max(1.2, 1.6 * min(self.scale, 1.5))
+                y = first_y
+                while y < y1:
+                    x = first_x
+                    while x < x1:
+                        snapshot.append_color(colour, Graphene.Rect().init(x - size / 2, y - size / 2, size, size))
+                        x += row
+                    y += row
+                return
+            y = first_y
+            while y < y1:
+                snapshot.append_color(colour, Graphene.Rect().init(x0, y, x1 - x0, 1))
+                y += row
+            if self.paper == "grid":
+                x = first_x
+                while x < x1:
+                    snapshot.append_color(colour, Graphene.Rect().init(x, y0, 1, y1 - y0))
+                    x += row
+
+        def _rgba(self, text: str):
+            colour = Gdk.RGBA()
+            colour.parse(text)
+            return colour
+
+        def _paper(self, snapshot):
+            page_w, page_h = PAPER_SIZES.get(self.size, PAPER_SIZES["a4"])
+            s = self.scale
+            x = self.origin[0]
+            paper = self._rgba("#2e3038" if self.dark else "#ffffff")
+            edge = self._rgba("rgba(255,255,255,0.12)" if self.dark else "rgba(0,0,0,0.12)")
+            shade = self._rgba("rgba(0,0,0,0.40)" if self.dark else "rgba(30,30,60,0.16)")
+            for k in range(self.pages):
+                y = k * self.pitch() * s
+                rect = Graphene.Rect().init(x, y, page_w * s, page_h * s)
+                rounded = Gsk.RoundedRect()
+                rounded.init_from_rect(rect, 6 * s)
+                snapshot.append_outset_shadow(rounded, shade, 0, 2, 0, 14)
+                snapshot.push_rounded_clip(rounded)
+                snapshot.append_color(paper, rect)
+                if self.paper != "plain":
+                    margin = 28 * s
+                    self._rule(snapshot, x + margin, y + PAGE_MARGIN * s, x + (page_w * s) - margin,
+                               y + (page_h - PAGE_MARGIN / 2) * s)
+                snapshot.pop()
+                snapshot.append_border(rounded, [1.0] * 4, [edge] * 4)
+            self.ink.page_numbers(snapshot, x, page_w * s, page_h * s, self.pitch() * s)
+
+        def _dots(self, snapshot):
+            width, height = self.get_width(), self.get_height()
+            step = 24.0 * self.scale
+            if step < 6:
+                return
+            dot = self._rgba("rgba(255,255,255,0.13)" if self.dark else "rgba(0,0,0,0.13)")
+            ox, oy = self.origin[0] % step, self.origin[1] % step
+            size = max(1.0, 1.4 * min(self.scale, 1.5))
+            y = oy
+            while y < height:
+                x = ox
+                while x < width:
+                    snapshot.append_color(dot, Graphene.Rect().init(x, y, size, size))
+                    x += step
+                y += step
+
+    _NoteFrame = NoteFrame
+    return NoteFrame
+
+
+_NoteFrame = None
+
+
+class NoteInk:
+    """The ink of the open note, drawn around a RichTextPage's text view.
+
+    ``widget`` replaces the text view in the window. ``on_tools(bool)`` is told when the markup tools
+    should show (pen near, Draw on) and step back (typing after the pen left); ``on_changed()`` when the
+    ink changed (the window saves).
+    """
+
+    def __init__(self, page, directory: Path | Callable[[], Path], on_tools: Callable[[bool], None] = lambda _on: None,
+                 on_changed: Callable[[], None] = lambda: None, device: str = "local") -> None:
+        Gdk, GLib, Gtk = _gtk()
+        from luma_appkit import InkCanvas
+        from luma_appkit.ink import InkHistory, InkLayer
+        self.page, self.view = page, page.view
+        self._directory = directory
+        self.device = device
+        self.on_tools, self.on_changed = on_tools, on_changed
+        self.under = InkCanvas(role="under")
+        self.over = InkCanvas(role="over")
+        self.under.pair(self.over)
+        for canvas in (self.under, self.over):
+            canvas.placement = self._place
+            canvas.set_can_target(False)
+        self.over.anchoring = self._anchor
+        self.over.set_pickables(self)            # the lasso picks up pictures and recordings too
+        self._pick = None                        # [(item, x, y, width)] as picked up, while a lasso drag lasts
+        self.over.connect("changed", self._changed)
+        self.over.connect("pen-near", lambda _c, near: self._pen(near))
+        self.frame = _frame_class()(self)
+        for child in (self.under, self.view, self.over):
+            child.set_parent(self.frame)
+        self.widget = self.frame
+        self.widget.set_name("nt-ink")
+        # A pen near the page (or touching it) wakes the tools even while the text view has the pointer.
+        watch = Gtk.GestureStylus(stylus_only=True)
+        watch.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+        watch.connect("proximity", self._pen_watch)
+        watch.connect("down", self._pen_watch_down)
+        watch.connect("motion", self._pen_watch_motion)
+        watch.connect("up", self._pen_watch_up)
+        self.widget.add_controller(watch)
+        # Decided 1: a drawing shrunk to fit a narrow column opens full size when tapped.
+        tap = Gtk.GestureClick(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        tap.connect("pressed", self._tap_pressed)
+        tap.connect("released", self._tap_released)
+        self.widget.add_controller(tap)
+        self._tapped = None
+        # Two fingers: Canvas zooms; elsewhere spreading them on a shrunk drawing opens it full size.
+        pinch = Gtk.GestureZoom()
+        pinch.connect("begin", self._pinch_begin)
+        pinch.connect("scale-changed", self._pinch)
+        self.widget.add_controller(pinch)
+        self._pinch_from = None
+        zoom_keys = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.VERTICAL)
+        zoom_keys.connect("scroll", self._ctrl_scroll)
+        self.widget.add_controller(zoom_keys)
+        self.on_layout: Callable[[str], None] = lambda _layout: None
+        self._page_serial, self._paginated = 0, -1
+        self._paginating = False
+        self.block_layout = None                  # the editor's DocumentBlockLayout (page breaks)
+        self.shrunk: list[tuple] = []             # (canvas box, stroke ids) of drawings drawn smaller
+        keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        keys.connect("key-pressed", self._key)
+        self.view.add_controller(keys)
+        self.page.buffer.connect_after("changed", lambda *_: self.relayout())
+        self.view.connect("notify::width", lambda *_: self.relayout())
+        # Pages/Canvas, one press gesture before the text sees it: a block's left edge moves the block (its
+        # ink goes with it), its right edge sets its width, a tap in empty space starts a block there, and a
+        # press on a block drawn beside an earlier one puts the caret (or a drag the selection) in its text.
+        edge = Gtk.GestureDrag(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        edge.connect("drag-begin", self._edge_begin)
+        edge.connect("drag-update", self._edge_update)
+        edge.connect("drag-end", self._edge_end)
+        self.widget.add_controller(edge)
+        self._edge = None
+        hover = Gtk.EventControllerMotion()
+        hover.connect("motion", self._edge_hover)
+        hover.connect("leave", lambda *_: self._edge_hover(None, -1e9, -1e9))
+        self.widget.add_controller(hover)
+        self.drawing = False
+        self.pen_mode = False
+        self._forwarding = False
+        self._last_pen = 0.0
+        self._last_stroke: tuple[float, dict, tuple] | None = None
+        self._marks: dict[str, object] = {}       # item id -> Gtk.TextMark (None: top of note)
+        self._mark_at: dict[tuple, object] = {}   # (kind, buffer offset) -> mark, while placing
+        self._places: dict[str, tuple] | None = None
+        self.kept_run: dict | None = None         # a run whose blob is not here: kept as it is
+        self.dark = False
+        self._new_layer = lambda: InkLayer(device=self.device)
+        self._history = InkHistory
+        self.set_layer(self._new_layer())
+
+    # ── the layer ──
+    @property
+    def directory(self) -> Path:
+        return self._directory() if callable(self._directory) else self._directory
+
+    @property
+    def layer(self):
+        return self.over.layer
+
+    def set_layer(self, layer) -> None:
+        history = self._history(layer)
+        for canvas in (self.under, self.over):
+            canvas.layer, canvas.history = layer, history
+        self._places = None
+        self.under.refresh()
+
+    def load(self, run: dict | None, body: str) -> None:
+        """Show the ink of a note just loaded into the page (after RichTextPage.load)."""
+        self._clear_marks()
+        layer = read_layer(run, self.directory, self.device)
+        self.kept_run = run if run is not None and layer is None else None
+        if layer is None:
+            layer = self._new_layer()
+            if run is not None and isinstance(run.get("id"), str):
+                layer.id = run["id"]
+        else:
+            repair_anchors(layer, body)
+        self.set_layer(layer)
+        self._last_stroke = None
+        for item_id, item in layer.items.items():
+            self._bind(item_id, item.get("anchor"))
+        self._apply_layout()
+        self.relayout()
+
+    def run(self, body: str) -> dict | None:
+        """The ink run for saving `body`: anchors brought up to date from their marks, the snapshot stored."""
+        layer = self.layer
+        if not layer.items and not layer.view_at:
+            return self.kept_run
+        carriers = self.page._carriers()
+        for item_id, item in layer.items.items():
+            anchor, mark = item.get("anchor"), self._marks.get(item_id)
+            if not isinstance(anchor, dict) or mark is None or mark.get_deleted() or "at" in anchor:
+                continue
+            kind = "on" if "on" in anchor else "after"
+            offset = self.page.body_index(self.page.buffer.get_iter_at_mark(mark).get_offset(), carriers)
+            if anchor[kind][0] != offset:
+                anchor[kind] = [offset, make_ctx(body, offset)]
+                layer._strokes.pop(item_id, None)
+        if self.kept_run is not None:
+            layer.id = self.kept_run.get("id", layer.id)
+        return write_run(layer, self.directory)
+
+    def merge_from(self, run: dict | None) -> bool:
+        """Another save of this page (sync) has ink too: take the union into the open layer."""
+        other = read_layer(run, self.directory, self.device)
+        if other is None or run.get("src") == (self.kept_run or {}).get("src"):
+            return False
+        merged = self.layer.merge(other)
+        if (set(merged.items) == set(self.layer.items) and merged.erased == self.layer.erased
+                and merged.moved == self.layer.moved and merged.view_at == self.layer.view_at
+                and (merged.id, merged.width) == (self.layer.id, self.layer.width)):
+            return False
+        keep_history = self.over.history
+        for item_id in set(merged.items) - set(self.layer.items):
+            self._bind(item_id, merged.items[item_id].get("anchor"))
+        self.layer.items, self.layer.erased, self.layer.moved = merged.items, merged.erased, merged.moved
+        self.layer.layout, self.layer.paper, self.layer.size = merged.layout, merged.paper, merged.size
+        self.layer.view_at = merged.view_at
+        self.layer.id, self.layer.width = merged.id, merged.width
+        self._apply_layout()
+        self.layer._strokes.clear()
+        self.kept_run = None
+        self.over.history = self.under.history = keep_history
+        self.relayout()
+        return True
+
+    # ── modes ──
+    def set_drawing(self, on: bool) -> None:
+        self.drawing = bool(on)
+        self.over.set_drawing(self.drawing)
+        self._target()
+        self._tools(self.drawing or self.pen_mode)
+
+    def _tools(self, shown: bool) -> None:
+        # Decided 4: while the tools show, the sheet ends with room under the last line, so the tool row
+        # never covers the end of the note.
+        self.frame.room = TOOL_ROOM if shown else 0.0
+        self.frame.queue_resize()
+        self.on_tools(shown)
+
+    def set_dark(self, dark: bool) -> None:
+        self.dark = dark
+        self.frame.dark = dark
+        self.frame.queue_draw()
+        self.under.set_dark(dark)
+        self.over.set_dark(dark)
+
+    def set_tool(self, tool: str) -> None:
+        self.over.set_tool(tool)
+
+    def set_style(self, ink: str | None = None, width: float | None = None) -> None:
+        self.over.set_style(ink=ink, width=width)
+
+    def set_eraser(self, mode: str) -> None:
+        """'stroke' (whole strokes) or 'partial'."""
+        self.over.set_eraser(mode)
+
+    def tools_shown(self) -> bool:
+        return self.drawing or self.pen_mode
+
+    def undo(self) -> bool:
+        return self.over.undo()
+
+    def redo(self) -> bool:
+        return self.over.redo()
+
+    def _target(self) -> None:
+        self.over.set_can_target(self.drawing or self.pen_mode)
+
+    def _pen(self, near: bool) -> None:
+        self._last_pen = time.monotonic()
+        if near and not self.pen_mode:
+            self.pen_mode = True
+            self._target()
+            self._tools(True)
+
+    def _pen_watch(self, gesture, _x, _y) -> None:
+        self._pen(True)
+
+    def _pen_watch_down(self, gesture, x, y) -> None:
+        # A pen with no hover touches down on the text: that first stroke is ink, not a caret move.
+        if self.over.get_can_target():
+            return
+        self._pen(True)
+        self._forwarding = True
+        gesture.set_state(_gtk()[2].EventSequenceState.CLAIMED)
+        ok, pressure = gesture.get_axis(_gtk()[0].AxisUse.PRESSURE)
+        self.over.begin(*self.frame.to_sheet(x, y), pressure if ok else 1.0)
+
+    def _pen_watch_motion(self, gesture, x, y) -> None:
+        self._last_pen = time.monotonic()
+        if self._forwarding:
+            ok, pressure = gesture.get_axis(_gtk()[0].AxisUse.PRESSURE)
+            self.over.extend(*self.frame.to_sheet(x, y), pressure if ok else 1.0)
+
+    def _pen_watch_up(self, _gesture, _x, _y) -> None:
+        if self._forwarding:
+            self._forwarding = False
+            self.over.end()
+
+    def _key(self, _controller, keyval, _code, state) -> bool:
+        Gdk = _gtk()[0]
+        control = bool(state & Gdk.ModifierType.CONTROL_MASK)
+        if control and keyval in (Gdk.KEY_z, Gdk.KEY_Z) and self.tools_shown():
+            done = self.redo() if state & Gdk.ModifierType.SHIFT_MASK else self.undo()
+            return done
+        if keyval in (Gdk.KEY_Delete, Gdk.KEY_BackSpace) and self.tools_shown() and self.over.has_selection:
+            return self.over.delete_selection()
+        if (self.pen_mode and not self.drawing and not control
+                and time.monotonic() - self._last_pen > PEN_AWAY_S):
+            # Typing after the pen was put away: the tools step back.
+            self.pen_mode = False
+            self._target()
+            self._tools(False)
+        return False
+
+    def _changed(self, *_args) -> None:
+        self._places = None
+        if self.frame.layout != "scroll":
+            self.frame.queue_resize()   # the sheet holds every stroke: it may have to grow
+        self.on_changed()
+
+    # ── anchors ──
+    def _clear_marks(self) -> None:
+        for mark in {id(m): m for m in self._marks.values() if m is not None}.values():
+            if not mark.get_deleted():
+                self.page.buffer.delete_mark(mark)
+        self._marks.clear()
+        self._mark_at.clear()
+
+    def _bind(self, item_id: str, anchor) -> None:
+        if not isinstance(anchor, dict):
+            return
+        kind = "on" if "on" in anchor else "after" if "after" in anchor else None
+        if kind is None:
+            return
+        offset = int(anchor[kind][0])
+        if offset < 0:
+            self._marks[item_id] = None
+            return
+        buffer = self.page.buffer
+        at = min(self.page.buffer_offset(offset), buffer.get_char_count())
+        key = (kind, at)
+        mark = self._mark_at.get(key)
+        if mark is None or mark.get_deleted():
+            mark = buffer.create_mark(None, buffer.get_iter_at_offset(at), kind == "after")
+            self._mark_at[key] = mark
+        self._marks[item_id] = mark
+
+    def relayout(self, resize: bool = True) -> None:
+        self._places = None
+        self._page_serial += 1
+        self.under.refresh()
+        if resize:
+            self.frame.queue_resize()
+
+    def check_layout(self) -> None:
+        """Called as the text draws: when its layout moved anchored words, the ink is placed again."""
+        if self._places is None or not self.layer.items:
+            return
+        places = self._layout()
+        if places != self._places:
+            self._places = places
+            self.under.refresh()
+            self.frame.queue_resize()
+
+    def _column(self) -> float:
+        width = self.page.column_width() if hasattr(self.page, "column_width") else 0
+        return float(width or self.view.get_width() or 1)
+
+    def _origin(self, kind: str, mark):
+        """(x, y, line bottom) of an anchor in canvas coordinates."""
+        x, y, bottom = self._view_origin(kind, mark)
+        ox, oy = self.frame.offset
+        return x + ox, y + oy, bottom + oy
+
+    def _view_origin(self, kind: str, mark):
+        Gtk = _gtk()[2]
+        view = self.view
+        if mark is None or mark.get_deleted():
+            x, y = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, 0, 0)
+            return float(x), float(y), float(y)
+        it = self.page.buffer.get_iter_at_mark(mark)
+        dy = self._line_dy(it.get_line())
+        if kind == "on":
+            rect = view.get_iter_location(it)
+            x, y = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, rect.x, rect.y)
+            line_y, line_h = view.get_line_yrange(it)
+            _, bottom = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, 0, line_y + line_h)
+            return float(x), float(y) + dy, float(bottom) + dy
+        line_y, line_h = view.get_line_yrange(it)  # the whole paragraph, every wrapped line
+        x, y = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, 0, line_y + line_h)
+        return float(x), float(y) + dy, float(y) + dy
+
+    def _layout(self) -> dict:
+        """Every stroke's frame position: groups (strokes sharing one anchor) placed together."""
+        groups: dict[tuple, list] = {}
+        for stroke in self.layer.strokes():
+            anchor = stroke.anchor if isinstance(stroke.anchor, dict) else None
+            if anchor is None:
+                continue
+            if "at" in anchor:
+                groups.setdefault(("at", tuple(anchor["at"]), (0, 0)), []).append((stroke, None))
+                continue
+            kind = "on" if "on" in anchor else "after"
+            mark = self._marks.get(stroke.id)
+            d = tuple(anchor.get("d", (0, 0)))
+            groups.setdefault((kind, id(mark), d), []).append((stroke, mark))
+        column = self._column()
+        layout = self.frame.layout
+        offset_x, offset_y = self.frame.offset
+        margins = getattr(self.block_layout, "margins", None)   # the view's own (a block may lend its own)
+        left = float(margins[0] if margins else self.view.get_left_margin()) + offset_x
+        pitch = self.frame.pitch()
+        text_h = page_text_size(self.frame.size)[1]
+        places: dict[str, tuple] = {}
+        self.shrunk = []
+        for (kind, at, d), members in groups.items():
+            if kind == "at":
+                fx, fy = float(at[0]) + offset_x, float(at[1]) + offset_y
+                for stroke, _ in members:
+                    places[stroke.id] = (fx, fy, 1.0)
+                continue
+            mark = members[0][1]
+            ox, oy, bottom = self._origin(kind, mark)
+            x0 = min(s.bounds()[0] for s, _ in members)
+            y0 = min(s.bounds()[1] for s, _ in members)
+            x1 = max(s.bounds()[2] for s, _ in members)
+            dx, dy = float(d[0]), float(d[1])
+            scale = 1.0
+            if kind == "on":
+                fx, fy = ox + dx, oy + dy
+                if fx + x1 > left + column and layout != "canvas":
+                    # No room beside the word on this column: under its line, still with it.
+                    width = x1 - x0
+                    scale = min(1.0, column / width) if width > 0 else 1.0
+                    fx = max(left, min(ox, left + column - width * scale)) - x0 * scale
+                    fy = bottom + 2 - y0 * scale
+            else:
+                right = dx + x1
+                if right > column and layout != "canvas":
+                    scale = column / right
+                fx, fy = ox + dx * scale, oy + dy * scale
+                if layout == "pages":
+                    # Decided 4: a drawing that does not fit at the foot of a page starts the next one.
+                    y1 = max(s.bounds()[3] for s, _ in members)
+                    text_top = self.frame.text_top()
+                    top, foot = fy + y0 * scale - text_top, fy + y1 * scale - text_top
+                    page = int(top // pitch)
+                    if foot - top <= text_h and foot > page * pitch + text_h + 0.5:
+                        fy += (page + 1) * pitch - top
+            for stroke, _ in members:
+                places[stroke.id] = (fx, fy, scale)
+            if kind == "after" and scale < 1.0:
+                y1 = max(s.bounds()[3] for s, _ in members)
+                box = (fx + x0 * scale, fy + y0 * scale, fx + x1 * scale, fy + y1 * scale)
+                self.shrunk.append((box, [stroke.id for stroke, _ in members]))
+        return places
+
+    # ── a shrunk drawing opens full size ──
+    def shrunk_at(self, x: float, y: float) -> list | None:
+        """The stroke ids of the shrunk drawing under (x, y) in canvas coordinates, if any."""
+        if self._places is None:
+            self._places = self._layout()
+        for (x0, y0, x1, y1), ids in self.shrunk:
+            if x0 - 6 <= x <= x1 + 6 and y0 - 6 <= y <= y1 + 6:
+                return ids
+        return None
+
+    def _tap_pressed(self, gesture, n_press, x, y) -> None:
+        self._tapped = None
+        if self.tools_shown() or n_press != 1:
+            gesture.set_state(_gtk()[2].EventSequenceState.DENIED)
+            return
+        ids = self.shrunk_at(*self.frame.to_sheet(x, y))
+        if ids is None:
+            gesture.set_state(_gtk()[2].EventSequenceState.DENIED)
+            return
+        gesture.set_state(_gtk()[2].EventSequenceState.CLAIMED)
+        self._tapped = ids
+
+    def _tap_released(self, _gesture, _n_press, _x, _y) -> None:
+        ids, self._tapped = self._tapped, None
+        if ids:
+            self.open_full_size(ids)
+
+    def open_full_size(self, ids) -> Path | None:
+        """Shows the drawing made of `ids` at full size in the window's lightbox (zoom and pan there)."""
+        strokes = [self.layer.stroke(i) for i in ids if i in self.layer.items and i not in self.layer.erased]
+        texture = self.over.texture(strokes, scale=2.0, paper="#1e2026" if self.dark else "#ffffff")
+        if texture is None:
+            return None
+        from gi.repository import GLib
+        folder = Path(GLib.get_user_cache_dir()) / "luma-notes" / "drawings"
+        folder.mkdir(parents=True, exist_ok=True)
+        key = hashlib.sha256(("|".join(sorted(ids)) + repr(self.dark)).encode()).hexdigest()[:24]
+        path = folder / f"{key}.png"
+        texture.save_to_png(str(path))
+        window = self.widget.get_root()
+        if window is not None:
+            from luma_appkit.lightbox import Lightbox, LightboxItem
+            Lightbox.for_window(window).open([LightboxItem(path, "image/png", name="Drawing")],
+                                             return_focus=self.view)
+        return path
+
+    def _place(self, stroke):
+        if self._places is None:
+            self._places = self._layout()
+        return self._places.get(stroke.id, (0.0, 0.0, 1.0))
+
+    def _anchor(self, stroke):
+        """A finished stroke (canvas coordinates) -> stored in its frame, anchored to the text."""
+        x0, y0, x1, y1 = stroke.bounds()
+        now = time.monotonic() * 1000
+        group = self._last_stroke
+        anchor = None
+        if group is not None and now - group[0] < GROUP_MS:
+            gx0, gy0, gx1, gy1 = group[2]
+            reach = 40.0
+            if x0 < gx1 + reach and x1 > gx0 - reach and y0 < gy1 + reach and y1 > gy0 - reach:
+                anchor = group[1]
+        if anchor is None:
+            anchor = self._new_anchor(stroke)
+        kind = "on" if "on" in anchor else "after" if "after" in anchor else "at"
+        mark = self._marks.get(anchor["_key"]) if "_key" in anchor else None
+        if kind == "at":
+            fx, fy = anchor["at"][0] + self.frame.offset[0], anchor["at"][1] + self.frame.offset[1]
+        else:
+            ox, oy, _ = self._origin(kind, mark)
+            dx, dy = anchor["d"]
+            fx, fy = ox + dx, oy + dy
+        stored = stroke.copy([(x - fx, y - fy, p, t, dt) for x, y, p, t, dt in stroke.points])
+        stored.anchor = {"at": list(anchor["at"])} if kind == "at" else {kind: list(anchor[kind]), "d": [dx, dy]}
+        self._marks[stored.id] = mark
+        box = (x0, y0, x1, y1)
+        if group is not None and anchor is group[1]:
+            box = (min(x0, group[2][0]), min(y0, group[2][1]), max(x1, group[2][2]), max(y1, group[2][3]))
+        self._last_stroke = (now, anchor, box)
+        return stored
+
+    def _new_anchor(self, stroke, free: bool = False) -> dict:
+        Gtk = _gtk()[2]
+        view, buffer = self.view, self.page.buffer
+        ox, oy = self.frame.offset
+        x0, y0, x1, y1 = stroke.bounds()
+        if self.frame.layout == "canvas" and not free:
+            column, text_h = self._column(), float(view.get_height())
+            if x0 - ox > column + 24 or x1 - ox < -24 or y0 - oy > text_h + 8 or y1 - oy < -8:
+                return {"at": [round(x0 - ox, 2), round(y0 - oy, 2)], "d": [0, 0]}
+        x0, y0, x1, y1 = x0 - ox, y0 - oy, x1 - ox, y1 - oy
+        fx, fy = stroke.points[0][0] - ox, stroke.points[0][1] - oy
+        hit = self._hit(fx, fy)
+        moved = hit[1] if hit is not None else 0.0     # look up the words where the text lays them out
+        y0, y1, fy = y0 - moved, y1 - moved, fy - moved
+        bx0, by0 = view.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(x0), int(y0))
+        bx1, by1 = view.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(x1), int(y1))
+        bfx, bfy = view.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(fx), int(fy))
+        body = self.page.serialize(with_ink=False)[0]
+        carriers = self.page._carriers()
+        # Does the stroke touch a line of text (or the half-line margin beside it)? Display lines, top down.
+        on_iter = None
+        y = max(0, by0)
+        while y <= by1 and on_iter is None:
+            _ok, first = view.get_iter_at_location(0, y)
+            if not view.starts_display_line(first):
+                view.backward_display_line_start(first)
+            rect = view.get_iter_location(first)
+            last = first.copy()
+            view.forward_display_line_end(last)
+            text = buffer.get_text(first, last, False).replace("\u200b", "").replace("\ufffc", "").strip()
+            half = rect.height / 2
+            if (text and by1 >= rect.y and by0 <= rect.y + rect.height
+                    and bx1 >= rect.x - half and bx0 <= view.get_iter_location(last).x + half):
+                cy = min(max(bfy, rect.y), rect.y + rect.height - 1)
+                _ok, on_iter = view.get_iter_at_location(bfx, cy)
+            y = rect.y + rect.height if rect.y + rect.height > y else y + 4
+        if on_iter is not None:
+            kind, at = "on", on_iter.get_offset()
+        else:
+            if by0 <= 0:
+                kind, at = "after", -1
+            else:
+                start, _top = view.get_line_at_y(by0 - 1)
+                start.set_line_offset(0)
+                first_top = view.get_line_yrange(buffer.get_start_iter())[0]
+                kind, at = "after", (start.get_offset() if by0 - 1 >= first_top else -1)
+        offset = -1 if at < 0 else self.page.body_index(at, carriers)
+        mark = None
+        if at >= 0:
+            key = (kind, at)
+            mark = self._mark_at.get(key)
+            if mark is None or mark.get_deleted():
+                mark = buffer.create_mark(None, buffer.get_iter_at_offset(at), kind == "after")
+                self._mark_at[key] = mark
+        vx, vy, _ = self._view_origin(kind, mark)
+        key = f"new:{id(mark)}"
+        self._marks[key] = mark
+        return {kind: [offset, make_ctx(body, offset)], "d": [round(x0 - vx, 2), round(y0 + moved - vy, 2)],
+                "_key": key}
+
+
+    # ── layouts (Scroll, Pages, Canvas) ──
+    @property
+    def layout(self) -> str:
+        return self.layer.layout if self.layer.layout in LAYOUTS else "scroll"
+
+    def set_layout(self, layout: str) -> bool:
+        """Show the note as Scroll, Pages or Canvas; the choice is saved with the ink and syncs. Nothing
+        is converted: leaving Canvas anchors its free ink after the paragraph above it again."""
+        if layout not in LAYOUTS:
+            raise ValueError(layout)
+        if layout == self.layout:
+            return False
+        if self.layout == "canvas":
+            # Leaving Canvas re-anchors its free ink; undo brings the canvas back as it was.
+            before = {i: json.loads(json.dumps(item.get("anchor"))) for i, item in self.layer.items.items()
+                      if isinstance(item.get("anchor"), dict) and "at" in item["anchor"]}
+            self._reanchor_free()
+            self.over.history.record(lambda: self._back_to_canvas(before),
+                                     lambda: self._switch(layout, reanchor=True))
+            self._layout_step = self.over.history.undo_steps[-1] if self.over.history.undo_steps else None
+        self._switch(layout)
+        return True
+
+    _layout_step = None
+
+    def undo_layout(self) -> bool:
+        """Undo the last Canvas -> Scroll/Pages switch, if nothing was undone or drawn since."""
+        steps = self.over.history.undo_steps
+        if self._layout_step is None or not steps or steps[-1] is not self._layout_step:
+            return False
+        self._layout_step = None
+        return self.undo()
+
+    def _switch(self, layout: str, reanchor: bool = False) -> None:
+        if reanchor and self.layout == "canvas":
+            self._reanchor_free()
+        self.layer.set_view(layout=layout)
+        self._apply_layout()
+        self.relayout()
+        self.on_changed()
+
+    def _back_to_canvas(self, anchors: dict) -> None:
+        for item_id, anchor in anchors.items():
+            if item_id in self.layer.items:
+                self.layer.items[item_id]["anchor"] = json.loads(json.dumps(anchor))
+                self.layer._strokes.pop(item_id, None)
+                self._marks.pop(item_id, None)
+        self._switch("canvas")
+
+    def set_paper(self, paper: str | None = None, size: str | None = None) -> None:
+        """Lined, Grid, Dots or plain paper, A4 or Letter pages; saved with the ink like the layout."""
+        if (paper in (None, self.layer.paper)) and (size in (None, self.layer.size)):
+            return
+        self.layer.set_view(paper=paper, size=size)
+        self._apply_layout()
+        self.relayout()
+        self.on_changed()
+
+    # The note's icon and title: above the text in Scroll, on the first page or the canvas otherwise.
+    head = None
+    head_slot = None
+
+    def set_head(self, head, slot) -> None:
+        self.head, self.head_slot = head, slot
+        self._place_head()
+
+    def _place_head(self) -> None:
+        head, slot, frame = self.head, self.head_slot, self.frame
+        if head is None:
+            return
+        inside = self.layout != "scroll"
+        if inside and head.get_parent() is not frame:
+            if head.get_parent() is not None:
+                head.get_parent().remove(head)
+            head.set_parent(frame)
+            frame.head = head
+        elif not inside and head.get_parent() is not slot:
+            if head.get_parent() is frame:
+                head.unparent()
+            frame.head = None
+            frame.head_h = 0.0
+            slot.append(head)
+
+    def set_zoom(self, zoom: float) -> float:
+        zoom = min(ZOOM_RANGE[1], max(ZOOM_RANGE[0], float(zoom)))
+        if abs(zoom - self.frame.zoom) > 1e-4:
+            self.frame.zoom = zoom
+            self.frame.queue_resize()
+            self.on_zoom(zoom)
+        return zoom
+
+    on_zoom: Callable[[float], None] = staticmethod(lambda _zoom: None)
+
+    def _apply_layout(self) -> None:
+        frame = self.frame
+        frame.layout, frame.size = self.layout, self.layer.size if self.layer.size in PAPER_SIZES else "a4"
+        frame.paper = self.layer.paper if self.layer.paper in ("plain", "lines", "grid", "dots") else "plain"
+        self._place_head()
+        if frame.layout != "canvas":
+            frame.offset = (PAGE_MARGIN, PAGE_MARGIN) if frame.layout == "pages" else (0.0, 0.0)
+        if frame.layout != "pages":
+            self._unpaginate()
+        self._page_serial += 1
+        frame.queue_resize()
+        self.on_layout(frame.layout)
+
+    def _reanchor_free(self) -> None:
+        groups: dict[tuple, list] = {}
+        for item_id, item in self.layer.items.items():
+            anchor = item.get("anchor")
+            if isinstance(anchor, dict) and isinstance(anchor.get("at"), list):
+                groups.setdefault(tuple(anchor["at"]), []).append(item_id)
+        ox, oy = self.frame.offset
+        for (x, y), ids in groups.items():
+            spot = _Spot(x + ox, y + oy)
+            anchor = self._new_anchor(spot, free=True)
+            kind = "on" if "on" in anchor else "after"
+            mark = self._marks.get(anchor.pop("_key", ""), None)
+            dx, dy = anchor["d"]
+            for item_id in ids:
+                self.layer.items[item_id]["anchor"] = {kind: list(anchor[kind]), "d": [max(0.0, dx), dy]}
+                self.layer._strokes.pop(item_id, None)
+                self._marks[item_id] = mark
+
+    def ink_box(self):
+        """The box of every placed stroke in canvas coordinates, or None."""
+        box = None
+        for stroke in self.layer.strokes():
+            place = self._place(stroke)
+            if place is None:
+                continue
+            fx, fy, scale = place
+            x0, y0, x1, y1 = stroke.bounds()
+            b = (fx + x0 * scale, fy + y0 * scale, fx + x1 * scale, fy + y1 * scale)
+            box = b if box is None else (min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3]))
+        return box
+
+    def page_numbers(self, snapshot, x: float, width: float, height: float, pitch: float) -> None:
+        if self.frame.pages < 2:
+            return
+        from gi.repository import Gdk, Graphene
+        colour = Gdk.RGBA()
+        colour.parse("rgba(255,255,255,0.45)" if self.dark else "rgba(0,0,0,0.45)")
+        for k in range(self.frame.pages):
+            layout = self.view.create_pango_layout(f"{k + 1} of {self.frame.pages}")
+            from gi.repository import Pango
+            font = Pango.FontDescription.from_string("Figtree 9")
+            layout.set_font_description(font)
+            w, h = layout.get_pixel_size()
+            snapshot.save()
+            snapshot.translate(Graphene.Point().init(x + (width - w) / 2, k * pitch + height - 36 * self.frame.scale - h / 2))
+            snapshot.append_layout(layout, colour)
+            snapshot.restore()
+
+    # Pages: a paragraph that would cross the foot of a page starts the next one. The break is extra
+    # space above it in the editor's transient block layout (LumaUI DocumentBlockLayout); never saved.
+    def after_allocate(self) -> None:
+        if self.frame.layout != "scroll" and not self._placing:
+            self._placing = True
+            _gtk()[1].idle_add(self._place_blocks)
+        if self.frame.layout == "pages" and self._paginated != self._page_serial and not self._paginating:
+            self._paginating = True
+            _gtk()[1].idle_add(self._paginate, priority=_gtk()[1].PRIORITY_LOW)
+
+    def _paginate(self) -> bool:
+        self._paginating = False
+        if self.frame.layout != "pages" or self.block_layout is None:
+            return False
+        self._paginated = self._page_serial
+        buffer, view = self.page.buffer, self.view
+        have = self.block_layout.breaks
+        lines, before = [], 0
+        blocks = self.blocks()
+        for n in range(blocks[0][0] if blocks else buffer.get_line_count()):
+            it = buffer.get_iter_at_line(n)
+            it = it[1] if isinstance(it, tuple) else it
+            y, h = view.get_line_yrange(it)
+            push = have.get(n, 0)
+            lines.append((n, y - before + self.frame.head_h, h - push))
+            before += push
+        text_h = page_text_size(self.frame.size)[1]
+        breaks = paginate(lines, text_h, self.frame.pitch())
+        # A placed block stays where it was put; its later paragraphs that would cross a page's foot move
+        # to the top of the next page, like the lead text's (where it shows: laid out + dy).
+        firsts = {b[0] for b in blocks}
+        for first, last, *_rest, dy in self.block_boxes():
+            if first not in firsts:
+                continue
+            lines, before = [], 0
+            for n in range(first + 1, last + 1):
+                it = buffer.get_iter_at_line(n)
+                it = it[1] if isinstance(it, tuple) else it
+                y, h = view.get_line_yrange(it)
+                push = have.get(n, 0)
+                lines.append((n, y - before + dy + self.frame.head_h, h - push))
+                before += push
+            breaks.update(paginate(lines, text_h, self.frame.pitch()))
+        self.block_layout.set_breaks(breaks)
+        return False
+
+    def _unpaginate(self) -> None:
+        if self.block_layout is not None:
+            self.block_layout.set_breaks({})
+            if self.frame.layout == "scroll":
+                self.block_layout.set_places({})   # Scroll shows the blocks in reading order
+
+    # Placed text blocks (Pages, Canvas): one text view lays the blocks out one after another; every line
+    # of a block gets its margins, its first line the space that brings it down to its row. A block whose
+    # row is above where the text puts it (beside an earlier block) is drawn moved up by `dy` instead.
+    _placing = False
+    EDGE = 12.0                                   # how near a block's side a press takes the side
+
+    def blocks(self) -> list:
+        return self.page.place_blocks() if hasattr(self.page, "place_blocks") else []
+
+    def _lead_right(self, column: float) -> float:
+        """Canvas: the text before the first block keeps the first column's width as blocks widen the sheet."""
+        return max(0.0, column - CANVAS_COLUMN) if self.frame.layout == "canvas" else 0.0
+
+    def _place_blocks(self) -> bool:
+        self._placing = False
+        layout = self.block_layout
+        if self.frame.layout == "scroll" or layout is None:
+            return False
+        blocks = self.blocks()
+        column = self._column()
+        buffer, view = self.page.buffer, self.view
+        have = layout.places
+        wanted, cum_old, cum_new = {}, 0, 0
+        lead = int(self._lead_right(column))
+        k = -1
+        for n in range(buffer.get_line_count()):
+            while k + 1 < len(blocks) and blocks[k + 1][0] <= n:
+                k += 1
+            cum_old += have.get(n, (0, 0, 0))[2]
+            if k < 0:
+                if lead:
+                    wanted[n] = (0, lead, 0)
+                continue
+            first, x, y, w = blocks[k]
+            x = max(0.0, min(x, column - 40))
+            right = max(0.0, column - x - w)
+            above = 0
+            if n == first:
+                it = buffer.get_iter_at_line(n)
+                top = view.get_iter_location(it[1] if isinstance(it, tuple) else it).y   # the glyphs' top
+                natural = top - cum_old + cum_new
+                above = max(0, int(round(y - natural)))
+                cum_new += above
+            wanted[n] = (int(x), int(right), above)
+        layout.set_places(wanted)
+        return False
+
+    def block_boxes(self) -> list:
+        """Where the text is drawn, in the view's units: [(first line, last line, x0, x1, band top, top,
+        bottom, dy)] for the text before the first block (if any) and each placed block. `band top`..next
+        band top is the block's share of the laid-out text, drawn `dy` lower (dy <= 0 beside an earlier
+        block); `top`..`bottom` is its text as laid out (add dy for where it shows)."""
+        if self.frame.layout == "scroll" or not hasattr(self.page, "place_blocks"):
+            return []
+        Gtk = _gtk()[2]
+        buffer, view = self.page.buffer, self.view
+        count = buffer.get_line_count()
+        column = self._column()
+        blocks = self.blocks()
+        starts = [(0, 0.0, None, column - self._lead_right(column))] if not blocks or blocks[0][0] > 0 else []
+        starts += [(line, max(0.0, min(x, column - 40)), y, w) for line, x, y, w in blocks]
+        boxes = []
+        for k, (first, x, y, w) in enumerate(starts):
+            last = (starts[k + 1][0] - 1) if k + 1 < len(starts) else count - 1
+            first_it = buffer.get_iter_at_line(first)
+            first_it = first_it[1] if isinstance(first_it, tuple) else first_it
+            last_it = buffer.get_iter_at_line(last)
+            last_it = last_it[1] if isinstance(last_it, tuple) else last_it
+            band = view.get_line_yrange(first_it)[0]
+            top = view.get_iter_location(first_it).y
+            y1, h1 = view.get_line_yrange(last_it)
+            band = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, 0, band)[1]
+            top = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, 0, top)[1]
+            bottom = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, 0, y1 + h1)[1]
+            dy = 0.0 if y is None else float(y) - top
+            if abs(dy) < 1:
+                dy = 0.0
+            boxes.append((first, last, x, min(column, x + w), float(band), float(top), float(bottom), dy))
+        return boxes
+
+    def _hit(self, x: float, y: float, boxes=None):
+        """The text block drawn at (x, y) in the view's units: (box index, dy) or None for empty space."""
+        boxes = self.block_boxes() if boxes is None else boxes
+        for k in range(len(boxes) - 1, -1, -1):
+            _f, _l, x0, x1, _band, top, bottom, dy = boxes[k]
+            if x0 <= x <= x1 and top + dy - 2 <= y <= bottom + dy:
+                return k, dy
+        return None
+
+    def _line_dy(self, line: int) -> float:
+        for first, last, *_rest, dy in self.block_boxes():
+            if first <= line <= last:
+                return dy
+        return 0.0
+
+    def block_edge(self, x: float, y: float):
+        """The placed block with a side at (x, y) in the view's units: (index, "left"|"right", x, y, w)."""
+        blocks = self.blocks()
+        boxes = [box for box in self.block_boxes() if box[0] in {b[0] for b in blocks}]
+        for k in range(len(boxes) - 1, -1, -1):
+            _f, _l, x0, x1, _band, top, bottom, dy = boxes[k]
+            if not top + dy - 4 <= y <= bottom + dy + 4:
+                continue
+            _line, bx, by, bw = blocks[k]
+            if abs(x - x0) <= self.EDGE:
+                return k, "left", bx, by, bw
+            if abs(x - x1) <= self.EDGE:
+                return k, "right", bx, by, bw
+        return None
+
+    def block_at_edge(self, x: float, y: float):
+        """The placed block whose left edge is at (x, y) in the view's units: (index, x, y, w) or None."""
+        found = self.block_edge(x, y)
+        return (found[0], *found[2:]) if found is not None and found[1] == "left" else None
+
+    def move_block(self, index: int, x: float, y: float) -> None:
+        """Put block `index` at (x, y), snapped to the grid."""
+        line, _x, _y, w = self.blocks()[index]
+        row = self._body_line()
+        self.page.add_place(line, max(0.0, round(x / GRID_X) * GRID_X), max(0.0, round(y / row) * row), w)
+        self.relayout()
+
+    def size_block(self, index: int, w: float) -> None:
+        """Make block `index` `w` wide (8 pt steps, at least 120; on a page, no wider than its text)."""
+        line, x, y, _w = self.blocks()[index]
+        w = max(120.0, round(w / GRID_X) * GRID_X)
+        if self.frame.layout == "pages":
+            w = min(w, max(120.0, page_text_size(self.frame.size)[0] - x))
+        self.page.add_place(line, x, y, w)
+        self.relayout()
+
+    def _view_point(self, x: float, y: float) -> tuple[float, float]:
+        sx, sy = self.frame.to_sheet(x, y)
+        return sx - self.frame.offset[0], sy - self.frame.offset[1]
+
+    def _edge_begin(self, gesture, x, y) -> None:
+        Gtk = _gtk()[2]
+        self._edge = None
+        if self.frame.layout == "scroll" or self.tools_shown() or gesture.get_current_button() not in (0, 1):
+            gesture.set_state(Gtk.EventSequenceState.DENIED)
+            return
+        vx, vy = self._view_point(x, y)
+        picture = self._picture_at(vx, vy)
+        found = self.block_edge(vx, vy) if picture is None else None
+        if found is not None:
+            self._edge = ("edge", found)
+        elif picture is not None:
+            # A picture on a sheet: press chooses it, a drag moves it (its own block), its corner resizes it.
+            picture, (px, py, pw, ph) = picture
+            self.page.choose_picture(picture, show_bar=False)
+            corner = vx >= px + pw - self.CORNER and vy >= py + ph - self.CORNER
+            self._edge = ("picture", [picture, "size" if corner else "move", picture.get_width(), None])
+        else:
+            boxes = self.block_boxes()
+            hit = self._hit(vx, vy, boxes)
+            right = float("inf") if self.frame.layout == "canvas" else self._column() + GRID_X * 4
+            if hit is None and -GRID_X * 4 <= vx <= right and vy >= 0:
+                self._edge = ("tap", (vx, vy))
+            elif hit is not None and hit[1]:
+                # Drawn beside an earlier block: the text view would find other words under the press.
+                it = self._iter_at(vx, vy - hit[1])
+                self.page.buffer.place_cursor(it)
+                self.view.grab_focus()
+                self._edge = ("select", (hit[1], self.page.buffer.create_mark(None, it, True)))
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED if self._edge else Gtk.EventSequenceState.DENIED)
+
+    def _iter_at(self, x: float, y: float):
+        Gtk = _gtk()[2]
+        bx, by = self.view.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(x), int(y))
+        found = self.view.get_iter_at_location(bx, by)
+        return found[1] if isinstance(found, tuple) else found
+
+    def _edge_update(self, gesture, dx, dy) -> None:
+        if self._edge is None:
+            return
+        kind, what = self._edge
+        if kind == "edge":
+            k, side, x, y, w = what
+            if side == "left":
+                self.move_block(k, x + dx / self.frame.scale, y + dy / self.frame.scale)
+            else:
+                self.size_block(k, w + dx / self.frame.scale)
+        elif kind == "picture":
+            picture, how, width, start = what
+            if how == "size":
+                most = self.page.picture_room(picture, most=True) or 10_000
+                picture.width = int(max(48, min(most, width + dx / self.frame.scale)))
+                self.picture_resized(picture)
+                picture.fit()
+                what[3] = True
+            elif start is not None or math.hypot(dx, dy) >= 4:
+                if start is None:
+                    start = what[3] = self._own_block(picture)
+                if start is not None:
+                    k, bx, by = start
+                    self.move_block(k, bx + dx / self.frame.scale, by + dy / self.frame.scale)
+        elif kind == "select":
+            moved, mark = what
+            ok, sx, sy = gesture.get_start_point()
+            vx, vy = self._view_point(sx + dx, sy + dy)
+            buffer = self.page.buffer
+            buffer.select_range(self._iter_at(vx, vy - moved), buffer.get_iter_at_mark(mark))
+
+    def _edge_end(self, _gesture, dx, dy) -> None:
+        edge, self._edge = self._edge, None
+        if edge is None:
+            return
+        kind, what = edge
+        if kind == "edge" or kind == "picture" and what[3] is not None:
+            if kind == "picture":
+                self.page.changed()
+                self.page.choose_picture(what[0], show_bar=False)
+            self.on_changed()
+        elif kind == "select":
+            self.page.buffer.delete_mark(what[1])
+        elif kind == "tap" and abs(dx) < 6 and abs(dy) < 6:
+            self.type_at(*what)
+
+    def _edge_hover(self, _motion, x, y) -> None:
+        """A handle on the side of the block under the pointer: move on the left, width on the right."""
+        found = picture = None
+        if self.frame.layout != "scroll" and not self.tools_shown() and x > -1e8:
+            vx, vy = self._view_point(x, y)
+            picture = self._picture_at(vx, vy)
+            found = self.block_edge(vx, vy) if picture is None else None
+        handle = (found[0], found[1]) if found is not None else None
+        cursor = None if handle is None else ("grab" if handle[1] == "left" else "ew-resize")
+        if picture is not None:
+            # A picture on a sheet: drag it anywhere; its corner resizes it.
+            px, py, pw, ph = picture[1]
+            cursor = "nwse-resize" if vx >= px + pw - self.CORNER and vy >= py + ph - self.CORNER else "grab"
+        if handle != self.frame.handle or cursor != getattr(self.frame, "cursor_name", None):
+            self.frame.handle, self.frame.cursor_name = handle, cursor
+            self.frame.set_cursor_from_name(cursor)
+            self.frame.queue_draw()
+
+    # Pictures and recordings on Pages/Canvas live in placed blocks: older apps show them in reading order.
+    CORNER = 24.0                                 # a chosen picture's resize corner, in sheet units
+
+    def _block_of_line(self, line: int):
+        """(index, first line, x, y, w) of the placed block holding `line`, or None (the lead text)."""
+        found = None
+        for k, (first, x, y, w) in enumerate(self.blocks()):
+            if first <= line:
+                found = (k, first, x, y, w)
+        return found
+
+    def picture_room(self, picture, most: bool = False) -> float | None:
+        """How wide a picture in a placed block may be shown (`most`: may become, the block growing with
+        it); None in Scroll and in the lead text (the text column decides)."""
+        if self.frame.layout == "scroll":
+            return None
+        line = self.page.picture_line(picture)
+        block = self._block_of_line(line) if line is not None else None
+        if block is None:
+            return None
+        _k, _first, x, _y, w = block
+        if not most:
+            return w
+        return max(120.0, page_text_size(self.frame.size)[0] - x) if self.frame.layout == "pages" else 4000.0
+
+    def picture_resized(self, picture) -> None:
+        """A picture resized in a placed block: the block widens (or narrows) to hold it."""
+        line = self.page.picture_line(picture) if self.frame.layout != "scroll" else None
+        block = self._block_of_line(line) if line is not None else None
+        if block is None or not picture.width:
+            return
+        _k, first, x, y, w = block
+        wanted = max(120.0, float(picture.width))
+        if first == line or wanted > w:
+            self.page.add_place(first, x, y, wanted)
+            self.relayout()
+
+    def _picture_at(self, x: float, y: float):
+        """The picture drawn at (x, y) in the view's units: (picture, (x, y, w, h) where it shows)."""
+        for picture in reversed(self.page.pictures):
+            line = self.page.picture_line(picture)
+            ok, bounds = picture.compute_bounds(self.view)
+            if line is None or not ok:
+                continue
+            px, py = bounds.get_x(), bounds.get_y() + self._line_dy(line)
+            pw, ph = bounds.get_width(), bounds.get_height()
+            if px <= x <= px + pw and py <= y <= py + ph:
+                return picture, (px, py, pw, ph)
+        return None
+
+    def _own_block(self, picture):
+        """The placed block that starts with `picture` (or a recording's anchor): (index, x, y). One in
+        running text is picked out of it where it is drawn; the text after it stays where it is (its own
+        block)."""
+        Gtk = _gtk()[2]
+        buffer, view = self.page.buffer, self.view
+        line = self._item_line(picture)
+        if line is None:
+            return None
+        for k, (first, x, y, _w) in enumerate(self.blocks()):
+            if first == line:
+                return k, x, y
+        box = next((b for b in self.block_boxes() if b[0] <= line <= b[1]), None)
+        if box is None:
+            return None
+        _f, last, x0, x1, _band, _top, _bottom, dy = box
+
+        def top(n: int) -> float:
+            it = buffer.get_iter_at_line(n)
+            it = it[1] if isinstance(it, tuple) else it
+            return view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, 0, view.get_iter_location(it).y)[1] + dy
+
+        blank = buffer.get_iter_at_line(line + 1) if line + 1 <= last else None
+        blank = blank[1] if isinstance(blank, tuple) else blank
+        after = line + 2 if blank is not None and blank.ends_line() else line + 1
+        # The picture's paragraph and the blank one after it (insert_picture) go; what follows stays put.
+        if after <= last and after < buffer.get_line_count():
+            self.page.add_place(after, x0, top(after), x1 - x0)
+        bounds = self._item_bounds(picture)
+        self.page.add_place(line, x0, top(line), max(120.0, bounds[2] if bounds else x1 - x0))
+        self.relayout()
+        for k, (first, x, y, _w) in enumerate(self.blocks()):
+            if first == line:
+                return k, x, y
+        return None
+
+    # The lasso picks up pictures and recordings (InkCanvas pickables): they move as their own blocks.
+    def _items(self) -> list:
+        """Pictures and recordings in the note (NotePicture, or a recording's TextChildAnchor)."""
+        return list(self.page.pictures) + [anchor for anchor, meta in getattr(self.page, "files", ())
+                                           if meta.get("kind") == "recording"]
+
+    def _item_line(self, item):
+        if hasattr(item, "anchor"):
+            return self.page.picture_line(item)
+        found = self.page._anchor_iter(item)
+        return found.get_line() if found is not None else None
+
+    def _item_bounds(self, item):
+        """(x, y, w, h) as laid out in the view (add the line's dy for where it shows)."""
+        widgets = [item] if hasattr(item, "anchor") else list(item.get_widgets())
+        for widget in widgets:
+            ok, b = widget.compute_bounds(self.view)
+            if ok and b.get_width() > 0:
+                return b.get_x(), b.get_y(), b.get_width(), b.get_height()
+        return None
+
+    def pick_boxes(self) -> dict:
+        if self.frame.layout == "scroll":
+            return {}                             # Scroll: they are in the text
+        ox, oy = self.frame.offset
+        boxes = {}
+        for item in self._items():
+            line, b = self._item_line(item), self._item_bounds(item)
+            if line is None or b is None:
+                continue
+            x, y, w, h = b
+            y += self._line_dy(line)
+            boxes[item] = (x + ox, y + oy, x + w + ox, y + h + oy)
+        return boxes
+
+    def pick_carried(self, items) -> list:
+        """Ink anchored to the lines of these items' blocks moves with the blocks."""
+        lines = set()
+        for item in items:
+            line = self._item_line(item)
+            block = self._block_of_line(line) if line is not None else None
+            if line is not None:
+                lines.update((line, line + 1) if block is None or block[1] != line else
+                             range(line, self._block_end(block[0])))
+        carried = []
+        for stroke_id, mark in self._marks.items():
+            if mark is not None and not mark.get_deleted() and \
+                    self.page.buffer.get_iter_at_mark(mark).get_line() in lines:
+                carried.append(stroke_id)
+        return carried
+
+    def _block_end(self, index: int) -> int:
+        blocks = self.blocks()
+        return blocks[index + 1][0] if index + 1 < len(blocks) else self.page.buffer.get_line_count()
+
+    def pick_move(self, items, m, final: bool) -> None:
+        """Move/resize the picked items by the canvas affine `m` since pick-up (live while dragging)."""
+        if self._pick is None:
+            if final and m == (1.0, 0.0, 0.0, 1.0, 0.0, 0.0):
+                return
+            self._pick = []
+            for item in items:
+                start = self._own_block(item)
+                if start is not None:
+                    self._pick.append((item, start[1], start[2], getattr(item, "width", 0) or 0))
+        k, _b, _c, _d, ex, fy = m
+        ox, oy = self.frame.offset
+        for item, x, y, width in self._pick:
+            line = self._item_line(item)
+            index = next((n for n, block in enumerate(self.blocks()) if block[0] == line), None)
+            if index is None:
+                continue
+            if k != 1.0 and width:
+                item.width = int(max(48, width * k))
+                self.picture_resized(item)
+                item.fit()
+            self.move_block(index, k * (x + ox) + ex - ox, k * (y + oy) + fy - oy)
+        if final:
+            before = list(self._pick)
+            after = [(item, own[1], own[2], getattr(item, "width", 0) or 0)
+                     for item, *_rest in before if (own := self._own_block(item)) is not None]
+            self._pick = None
+            history = self.over.history
+            if history is not None and after != before:
+                # Undo puts the blocks back where (and as wide as) they were picked up; redo moves them again.
+                history.record(lambda: self._place_picked(before), lambda: self._place_picked(after))
+            self.page.changed()
+            self.on_changed()
+
+    def _place_picked(self, states) -> None:
+        for item, x, y, width in states:
+            line = self._item_line(item)
+            index = next((n for n, block in enumerate(self.blocks()) if block[0] == line), None)
+            if index is None:
+                continue
+            if width and getattr(item, "width", width) != width:
+                item.width = width
+                self.picture_resized(item)
+                item.fit()
+            self.move_block(index, x, y)
+        self.page.changed()
+        self.on_changed()
+
+    def pick_delete(self, items) -> None:
+        for item in items:
+            if hasattr(item, "anchor"):
+                self.page.delete_picture(item)
+                continue
+            found = self.page._anchor_iter(item)
+            if found is None:
+                continue
+            end = found.copy()
+            end.forward_char()
+            if end.get_char() == "\n":
+                end.forward_char()
+            self.page.buffer.begin_user_action()
+            self.page.buffer.delete(found, end)
+            self.page.buffer.end_user_action()
+        self.page.changed()
+        self.relayout()
+        self.on_changed()
+
+    def place_at(self, x: float, y: float) -> bool:
+        """Something dropped at (x, y) in the view's units: in empty space on Pages/Canvas a block starts
+        there (a paragraph for it and a blank one after) and the caret waits in it. False elsewhere."""
+        if self.frame.layout == "scroll" or not hasattr(self.page, "add_place") or self._hit(x, y) is not None:
+            return False
+        self.place_text(x, y)
+        buffer = self.page.buffer
+        buffer.insert_at_cursor("\n")
+        it = buffer.get_iter_at_mark(buffer.get_insert())
+        it.backward_char()
+        buffer.place_cursor(it)
+        return True
+
+    def place_text(self, x: float, y: float) -> None:
+        """Start a text block at (x, y) in the view's units: snapped to 8 pt across and to the body-line
+        grid down, as a new paragraph in reading order (top, then left: what Scroll and older apps show),
+        caret in it."""
+        buffer = self.page.buffer
+        row = self._body_line()
+        x = max(0.0, round(x / GRID_X) * GRID_X)
+        y = max(0.0, round(y / row) * row)
+        if self.frame.layout == "pages":
+            w = max(120.0, page_text_size(self.frame.size)[0] - x)
+            x = min(x, page_text_size(self.frame.size)[0] - w)
+            # Not in the gap between pages: a block whose first line would not fit starts the next page.
+            pitch, top = self.frame.pitch(), y + self.frame.head_h
+            page = int(top // pitch)
+            if top + row > page * pitch + page_text_size(self.frame.size)[1]:
+                y = math.ceil(((page + 1) * pitch - self.frame.head_h) / row) * row
+        else:
+            w = max(240.0, CANVAS_COLUMN - x)
+        later = [b for b in self.blocks() if (b[2], b[1]) > (y, x)]
+        buffer.begin_user_action()
+        if later:
+            line, *before = later[0]
+            if line == 0:
+                # The new paragraph goes in front of everything: the block that started the text moves down.
+                buffer.insert(buffer.get_start_iter(), "\n")
+                self.page.add_place(1, *before)
+            else:
+                at = buffer.get_iter_at_line(line)
+                at = at[1] if isinstance(at, tuple) else at
+                at.backward_char()
+                buffer.insert(at, "\n")
+        else:
+            end = buffer.get_end_iter()
+            if end.get_line_offset() > 0 or buffer.get_line_count() == 1 and buffer.get_char_count():
+                buffer.insert(end, "\n")
+            line = buffer.get_line_count() - 1
+        buffer.end_user_action()
+        self.page.add_place(line, x, y, w)
+        at = buffer.get_iter_at_line(line)
+        buffer.place_cursor(at[1] if isinstance(at, tuple) else at)
+        self.view.grab_focus()
+        self.relayout()
+        self.on_changed()
+
+    def page_breaks(self) -> dict:
+        """{paragraph: pixels added above it} for the paragraphs Pages moved to a new page."""
+        return dict(self.block_layout.breaks) if self.block_layout is not None else {}
+
+    # Typing in empty space: Pages and Canvas start a line on the tapped row of the baseline grid.
+    def grid_row(self) -> float:
+        it = self.page.buffer.get_start_iter()
+        return float(max(12, self.view.get_line_yrange(it)[1] if self.page.buffer.get_char_count() == 0
+                         else self._body_line()))
+
+    def _body_line(self) -> float:
+        layout = self.view.create_pango_layout("Ag")
+        return layout.get_pixel_size()[1] + self.view.get_pixels_inside_wrap()
+
+    def type_at(self, x: float, y: float) -> bool:
+        """A tap at (x, y) in the view's units below the text: blank lines down to that grid row, caret
+        there. Returns whether it did."""
+        buffer, view = self.page.buffer, self.view
+        if self.frame.layout != "scroll" and hasattr(self.page, "add_place"):
+            if self._hit(x, y) is not None:
+                return False
+            self.place_text(x, y)
+            return True
+        end = buffer.get_end_iter()
+        top, height = view.get_line_yrange(end)
+        bottom = top + height
+        if y <= bottom + 2:
+            return False
+        row = self._body_line()
+        lines = max(1, int(round((y - bottom) / row)))
+        buffer.begin_user_action()
+        buffer.insert(buffer.get_end_iter(), "\n" * lines)
+        buffer.end_user_action()
+        buffer.place_cursor(buffer.get_end_iter())
+        view.grab_focus()
+        return True
+
+    # Two fingers
+    def _pinch_begin(self, gesture, _sequence) -> None:
+        self._pinch_from = (self.frame.zoom, False)
+
+    def _pinch(self, gesture, scale: float) -> None:
+        if self._pinch_from is None:
+            return
+        zoom, opened = self._pinch_from
+        if self.frame.layout == "canvas":
+            self.set_zoom(zoom * scale)
+            return
+        if opened or scale < 1.25:
+            return
+        ok, x, y = gesture.get_bounding_box_center()
+        ids = self.shrunk_at(*self.frame.to_sheet(x, y)) if ok else None
+        if ids:
+            self._pinch_from = (zoom, True)
+            self.open_full_size(ids)
+
+    def _ctrl_scroll(self, controller, _dx, dy) -> bool:
+        if self.frame.layout != "canvas":
+            return False
+        state = controller.get_current_event_state()
+        if not state & _gtk()[0].ModifierType.CONTROL_MASK:
+            return False
+        self.set_zoom(self.frame.zoom * (1.1 ** -dy))
+        return True
+
+
+class _Spot:
+    """A point standing in for a stroke when free ink is anchored again."""
+
+    def __init__(self, x: float, y: float) -> None:
+        self.points = [(x, y, 1.0, 0, 0)]
+
+    def bounds(self):
+        x, y = self.points[0][:2]
+        return x, y, x + 1, y + 1
