@@ -62,11 +62,21 @@ run_check selinux-enforcing '^Enforcing$' getenforce
 # dnf and apt, live.
 # Start from a computer without htop, whatever an earlier run left.
 if rpm -q htop >/dev/null 2>&1; then as_user sudo dnf remove -y htop >/dev/null 2>&1; fi
+# Built-in Mods (system extensions) stay merged through live changes: a merged
+# sysext makes /usr read-only, so a bare apply-live hid every Mod until a
+# restart and failed the next time (nightly 20261207).
+merged_mods() { systemd-sysext status --json=short 2>/dev/null | python3 -c 'import json, sys
+print(" ".join(sorted(e for h in json.load(sys.stdin) if isinstance(h.get("extensions"), list) for e in h["extensions"])))'; }
+mods_before=$(merged_mods)
 run_check sudo-dnf-install-htop 'Complete! htop is ready to use' as_user sudo dnf install -y htop
 run_check htop-runs-now '^htop ' as_user htop --version
+if [ "$(merged_mods)" = "$mods_before" ]; then emit mods-merged-after-live-install pass "${mods_before:-no Mods}"
+else emit mods-merged-after-live-install fail "before: ${mods_before:-none}; after: $(merged_mods)"; fi
 run_check sudo-dnf-install-luma-terminal-installed 'is already installed' as_user sudo dnf install -y luma-terminal
 run_check sudo-dnf-remove-htop 'Complete! htop removed' as_user sudo dnf remove -y htop
 if command -v htop >/dev/null 2>&1; then emit htop-gone-now fail "$(command -v htop)"; else emit htop-gone-now pass ""; fi
+if [ "$(merged_mods)" = "$mods_before" ]; then emit mods-merged-after-live-remove pass "${mods_before:-no Mods}"
+else emit mods-merged-after-live-remove fail "before: ${mods_before:-none}; after: $(merged_mods)"; fi
 run_check sudo-apt-install-htop 'Luma uses dnf; running: sudo dnf install -y htop' as_user sudo apt install -y htop
 run_check htop-runs-after-apt '^htop ' as_user htop --version
 run_check sudo-apt-get-install-htop 'Luma uses dnf; running: sudo dnf install -y htop' as_user sudo apt-get install -y htop

@@ -12,7 +12,6 @@ mkdir -p "$work"/{SOURCES,SPECS}
 stage="$work/stage/luma-install-commands"
 mkdir -p "$stage"
 cp -R "$repo_root/src/luma-install-commands/." "$stage/"
-cp "$repo_root/docs/decisions/038-no-install-hurdles.md" "$stage/"
 find "$stage" -name __pycache__ -type d -prune -exec rm -rf {} +
 tar -C "$work/stage" --owner=0 --group=0 --numeric-owner -czf "$work/SOURCES/luma-install-commands.tar.gz" luma-install-commands
 install -m0644 "$repo_root/packaging/rpm/luma-install-commands.spec" "$work/SPECS/"

@@ -65,7 +65,6 @@ printf '# SPDX-License-Identifier: MPL-2.0\n# Luma is built on Fedora %{fedora}:
 # Snap seeds at boot, so the first snap command never meets an unseeded snapd.
 install -D -m 0644 data/60-luma-snapd-seeded.preset %{buildroot}%{_presetdir}/60-luma-snapd-seeded.preset
 install -D -m 0644 README.md %{buildroot}%{_docdir}/%{name}/README.md
-install -D -m 0644 038-no-install-hurdles.md %{buildroot}%{_docdir}/%{name}/038-no-install-hurdles.md
 %py_byte_compile %{python3} %{buildroot}%{python3_sitelib}/luma_install_commands
 
 %check
@@ -110,7 +109,6 @@ fi
 %files
 %license LICENSES/MPL-2.0.txt
 %doc %{_docdir}/%{name}/README.md
-%doc %{_docdir}/%{name}/038-no-install-hurdles.md
 %{python3_sitelib}/luma_install_commands/
 %dir %{_libexecdir}/%{name}
 %{_libexecdir}/%{name}/dnf
@@ -131,6 +129,13 @@ fi
 %{_presetdir}/60-luma-snapd-seeded.preset
 
 %changelog
+* Mon Dec 07 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- dnf install/remove unmerge the system extensions around rpm-ostree
+  apply-live and merge the enabled built-in Mods again after it
+  (luma-mod-builtin refresh), so the Mods stay merged.
+- The package no longer carries the ADR-038 text, which is not part of
+  the public source.
+
 * Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.7
 - apt install FILE.deb installs it with luma-appctl at the suggested
   permissions; the review is offered afterwards (ADR-052). Without
