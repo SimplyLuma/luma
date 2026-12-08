@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# A desktop Mod's sessions start through this (scripts/mods/desktop/container.sh puts it in front of every
+# session file's Exec): it hands this process to the Mod's session-end watcher, a unit of the person's user
+# manager, then becomes the session (the arguments). However the session ends (sign out, a crash, the
+# display manager restarting), the watcher then stops what the desktop started in the user manager, so
+# nothing of it is left running in the next session, whichever desktop that is.
+here=$(dirname "$0")
+if [ -n "${XDG_SESSION_ID:-}" ]; then
+    systemd-run --user --quiet --collect --no-block --unit="luma-mod-session-end-$XDG_SESSION_ID" \
+        --description="End of the desktop Mod's session $XDG_SESSION_ID" \
+        "$here/session-end" "$$" "$XDG_SESSION_ID" || :
+fi
+exec "$@"
