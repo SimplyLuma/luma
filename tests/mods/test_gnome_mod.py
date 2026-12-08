@@ -104,9 +104,28 @@ class Session(unittest.TestCase):
         self.assertIn('PartOf=gnome-session@luma-gnome.target', unit)
         self.assertIn('ExecStop=/usr/libexec/luma-mod-gnome/gnome-session-env --end', unit)
         wrapper = (LAYER / 'usr/libexec/luma-mod-gnome/gnome-session-env').read_text()
-        self.assertIn('vars="XDG_DATA_DIRS GSETTINGS_SCHEMA_DIR DCONF_PROFILE"', wrapper)
+        self.assertIn('vars="XDG_DATA_DIRS XDG_CONFIG_DIRS GSETTINGS_SCHEMA_DIR DCONF_PROFILE"', wrapper)
         dropin = keys(LAYER / 'usr/lib/systemd/user/gnome-session@luma-gnome.target.d/luma-mod-gnome.conf')
         self.assertIn('Wants=luma-mod-gnome-environment.service', dropin)
+
+    def test_stack_bus_services_for_this_session_only(self):
+        wrapper = (LAYER / 'usr/libexec/luma-mod-gnome/gnome-session-env').read_text()
+        # The runtime service directory is read before every other; the bus reloads; nothing in /usr.
+        self.assertIn('services=$XDG_RUNTIME_DIR/dbus-1/services', wrapper)
+        self.assertIn("grep -v '^SystemdService=' \"$f\" > \"$services/$name.service\"", wrapper)
+        self.assertEqual(wrapper.count('reload_bus\n'), 2)
+        end = wrapper.split('if [ "${1:-}" = --end ]; then', 1)[1].split('\nfi\n', 1)[0]
+        self.assertIn('rm -f "$services/$name.service"', end)
+        self.assertIn('stop_owners stack', end)
+
+    def test_gnome_portal_choices(self):
+        conf = keys(LAYER / 'usr/share/luma/mods/gnome/xdg/xdg-desktop-portal/gnome-portals.conf')
+        self.assertIn('default=gnome;gtk;', conf)
+        # GNOME's own app chooser and screen sharing dialogs, not Luma's.
+        self.assertNotIn('AppChooser', conf)
+        self.assertNotIn('ScreenCast', conf)
+        wrapper = (LAYER / 'usr/libexec/luma-mod-gnome/gnome-session-env').read_text()
+        self.assertIn('export XDG_CONFIG_DIRS="$mod/xdg:', wrapper)
 
     def test_own_settings_database_without_prairie_defaults(self):
         profile = (LAYER / 'usr/share/dconf/profile/luma-gnome').read_text().split()

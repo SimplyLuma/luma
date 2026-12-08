@@ -3,8 +3,8 @@
 #
 # The session's shell unit is Fedora's org.gnome.Shell@.service as the stack built it (its ExecStart already
 # runs the stack's gnome-shell), under the Mod's own name, so only the luma-gnome session reaches it and
-# Prairie's unit is never shadowed. The stack's desktop files start its own programs by path: on the bus,
-# org.gnome.Nautilus and org.gnome.Settings are the base's (Luma Files, Luma Settings).
+# Prairie's unit is never shadowed. The stack's desktop files start its own programs by path; on the bus the
+# stack's services answer only in this session (gnome-session-env puts them in the runtime service directory).
 S=$P/usr/lib/luma-mod-gnome
 units=$S/share/luma-mod-gnome-stack/systemd-user
 U=$P/usr/lib/systemd/user
