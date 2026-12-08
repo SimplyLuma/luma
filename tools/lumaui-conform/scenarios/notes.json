@@ -1932,10 +1932,10 @@
           "click": "[data-nmark=\"f:launch\"]"
         },
         {
-          "click": "[data-lphue=\"220\"]"
+          "click": "[data-lphue][title=\"Blue\"]"
         },
         {
-          "eval": "if(document.querySelector('#lpick')||Number(document.querySelector('#w-notes').style.getPropertyValue('--nh'))!==220)throw new Error('Dot colour must apply to folder and close picker');"
+          "eval": "if(document.querySelector('#lpick')||Number(document.querySelector('#w-notes').style.getPropertyValue('--nh'))!==250)throw new Error('Dot colour must apply to folder and close picker');"
         }
       ],
       "gtk": [
