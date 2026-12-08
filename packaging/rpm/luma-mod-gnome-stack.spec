@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Stock GNOME for the GNOME desktop Mod (config/mods/gnome): Fedora 44's gtk4, libadwaita, mutter,
+# gnome-shell, nautilus and gnome-control-center, built from Fedora's source RPMs with Fedora's own patches
+# and none of Luma's, under their own prefix. Built only by scripts/packages/build-gnome-stack.sh, which
+# passes the staged tree (stage), the licences of the six sources (stack_license) and the private sonames
+# (private_sonames, a regex alternation).
+#
+# Nothing outside /usr/lib/luma-mod-gnome: no other package can resolve to these libraries (no provides),
+# and the stack's own sonames are never required from the base.
+
+%global prefix /usr/lib/luma-mod-gnome
+%global __provides_exclude_from ^%{prefix}/
+%global __requires_exclude ^(%{private_sonames})\\.so
+%global debug_package %{nil}
+%global _build_id_links none
+%global __os_install_post %{nil}
+
+Name:           luma-mod-gnome-stack
+Version:        50.6
+Release:        1.luma.1%{?dist}
+Summary:        Stock GNOME Shell, mutter, GTK 4, libadwaita, Files and Settings for the GNOME Mod
+License:        %{stack_license}
+URL:            https://www.gnome.org/
+
+%description
+GNOME as Fedora 44 ships it, without Luma's changes, under %{prefix}: GNOME Shell and mutter, GTK 4 and
+libadwaita, Files (nautilus) and Settings (gnome-control-center). Used only by the GNOME desktop Mod's
+session; the base system's GNOME (Prairie) is not touched.
+
+%install
+mkdir -p %{buildroot}%{prefix}
+cp -a %{stage}%{prefix}/. %{buildroot}%{prefix}/
+
+%files
+%{prefix}/
