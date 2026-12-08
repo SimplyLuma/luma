@@ -24,4 +24,9 @@
     <message>Authentication is required to change a Mod that comes with Luma</message>
     <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>auth_admin_keep</allow_active></defaults>
   </action>
+  <action id="org.projectluma.mods.switch-desktop">
+    <description>Turn a desktop on or off</description>
+    <message>Authentication is required to turn a desktop on or off</message>
+    <defaults><allow_any>no</allow_any><allow_inactive>no</allow_inactive><allow_active>yes</allow_active></defaults>
+  </action>
 </policyconfig>

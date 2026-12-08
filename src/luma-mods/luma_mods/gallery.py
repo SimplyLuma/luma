@@ -14,6 +14,8 @@ from gi.repository import Adw, Gio, Gtk  # noqa: E402
 
 from luma_appkit import AppWindow, CommandRegistry, EmptyState, Island, TabBar
 
+from .desktops import DesktopsClient
+from .desktops_view import DesktopsSection
 from .catalog_runtime import (
     SYSTEM_CLIENT_CONFIG,
     CatalogClientConfig,
@@ -54,6 +56,13 @@ class ModsWindow(AppWindow):
         self._trusted_catalog = trusted_catalog
         self._query = ""
         self._discover_results: Gtk.Box | None = None
+        # Desktops (desktop Mods: KDE Plasma, COSMIC, Hyprland) come from the system service, not the
+        # catalog: drawn into a slot on Discover (all) and Installed (the ones turned on).
+        self._desktop_slots: dict[str, Gtk.Box] = {}
+        self._installed_empty: Gtk.Widget | None = None
+        self._desktops = DesktopsSection(DesktopsClient(), changed=self._draw_desktops,
+                                         toast=lambda text: self._toasts.add_toast(Adw.Toast(title=text, timeout=4)))
+        self.connect("close-request", lambda *_a: self._desktops.close() or False)
 
         self._stack = Adw.ViewStack()
         self._pages: dict[str, Gtk.Box] = {}
@@ -115,6 +124,24 @@ class ModsWindow(AppWindow):
         self._fill_installed(state)
         self._fill_updates(state)
         self._fill_history(state)
+        self._draw_desktops()
+
+    def _desktop_slot(self, box: Gtk.Box, name: str) -> None:
+        slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        self._desktop_slots[name] = slot
+        box.append(slot)
+
+    def _draw_desktops(self) -> None:
+        shown = False
+        for name, slot in self._desktop_slots.items():
+            _clear(slot)
+            section = self._desktops.build(only_on=name == "installed")
+            slot.set_visible(section is not None)
+            if section is not None:
+                slot.append(section)
+                shown = shown or name == "installed"
+        if self._installed_empty is not None:
+            self._installed_empty.set_visible(not shown)
 
     def _heading(self, box: Gtk.Box, title: str, subtitle: str) -> None:
         label = Gtk.Label(label=title, xalign=0)
@@ -162,6 +189,7 @@ class ModsWindow(AppWindow):
             "Make Luma yours",
             "Mods are reviewed, bounded changes that Luma can explain and undo.",
         )
+        self._desktop_slot(box, "discover")
         search = Gtk.SearchEntry(placeholder_text="Search Mods")
         search.set_text(self._query)
         search.connect("search-changed", self._search_changed)
@@ -213,8 +241,11 @@ class ModsWindow(AppWindow):
     def _fill_installed(self, state: dict) -> None:
         box = self._content("installed")
         self._heading(box, "Installed", "Active, disabled, and shared dependency Mods.")
+        self._desktop_slot(box, "installed")
+        self._installed_empty = None
         if not state["installed"]:
-            box.append(Adw.StatusPage(title="No Mods installed", icon_name="application-x-addon-symbolic"))
+            self._installed_empty = Adw.StatusPage(title="No Mods installed", icon_name="application-x-addon-symbolic")
+            box.append(self._installed_empty)
             return
         group = Adw.PreferencesGroup()
         for identifier, record in sorted(state["installed"].items()):

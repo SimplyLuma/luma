@@ -4,7 +4,7 @@
 
 Name:           luma-mods
 Version:        0.1.0
-Release:        1.luma.28%{?dist}
+Release:        1.luma.29%{?dist}
 Summary:        Project Luma Mod inspection and lifecycle foundation
 License:        Apache-2.0
 URL:            https://github.com/SimplyLuma/luma
@@ -135,6 +135,7 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_boundary.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_builtin.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_layer_guard.py
+PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_desktops.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_drop_data.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 

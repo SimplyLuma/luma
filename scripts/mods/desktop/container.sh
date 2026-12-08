@@ -7,7 +7,8 @@
 #   /w     the work directory (dnf cache, out/); /w/base holds the base OS's rpm database (rpm/), os-release,
 #          SELinux file contexts (selinux/) and /usr and /opt listing (usr.txt), from the OS commit the Mod
 #          is built against
-# Output in /w/out: MOD_NAME.raw (erofs sysext, /usr only) and the lists that describe it.
+# Output in /w/out: MOD_NAME.raw (erofs sysext, /usr only), MOD_NAME.json (the Mods engine's record of it,
+# scripts/mods/desktop/engine-manifest.py) and the lists that describe it.
 #
 # The Mod is Fedora's signed packages (config/mods/MOD_NAME/packages.txt) resolved against the base's rpm
 # database with the base's builds fixed, so it carries only what the base lacks and never a second build of a
@@ -284,6 +285,10 @@ if ! python3 -I "$SRC/scripts/mods/check-layer.py" --image "$O/$MOD_NAME.raw" --
 fi
 echo "layer guard: $(grep -c . "$O/layer-guard.txt") problems in $MOD_NAME.raw"
 (cd "$O" && sha256sum "$MOD_NAME.raw" > "$MOD_NAME.raw.sha256")
+# The engine's record of the Mod (identity from manifest.json, file list, units, D-Bus services, sessions),
+# delivered with the image to /var/lib/luma/mods/available/MOD_NAME.{raw,json}.
+python3 -I "$SRC/scripts/mods/desktop/engine-manifest.py" "$MOD_NAME" --tree "$P" --image "$O/$MOD_NAME.raw" \
+  --config "$CONF" --out "$O/$MOD_NAME.json"
 find "$P/usr/share/wayland-sessions" "$P/usr/share/xsessions" -name '*.desktop' -exec grep -h '^Exec=' {} + 2>/dev/null || true
 echo "$(wc -l < "$O/added-packages.txt") packages, $(wc -l < "$O/files-sysext.txt") paths, $(du -sm --apparent-size "$P" | cut -f1) MiB tree"
 ls -l "$O/$MOD_NAME.raw"; cat "$O/$MOD_NAME.raw.sha256"

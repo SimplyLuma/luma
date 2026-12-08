@@ -12,6 +12,8 @@ from unittest import mock
 
 from luma_mods import builtin_engine as engine
 
+READ_JSON = engine._read_json
+
 
 def make_manifest(root: Path, name: str = "android") -> dict:
     top = root / "available" / name
@@ -382,8 +384,9 @@ class Caches(unittest.TestCase):
 
 class Commands:
     """A fake `run` that answers systemctl the way a live session would."""
-    def __init__(self, active=(), loaded=(), users=("1000 luma no active",)):
+    def __init__(self, active=(), loaded=(), users=("1000 luma no active",), stoppable=False, jobs=()):
         self.active, self.loaded, self.users, self.calls = set(active), set(loaded), list(users), []
+        self.stoppable, self.jobs = stoppable, set(jobs)
 
     def __call__(self, *args, check=True, timeout=600):
         import subprocess
@@ -398,6 +401,10 @@ class Commands:
             out = "\n".join("active" if unit in self.active else "inactive" for unit in words[2:])
         elif words[1:4] == ["show", "-P", "LoadState"]:
             out = "\n".join("loaded" if unit in self.loaded else "not-found" for unit in words[4:])
+        elif words[1:2] == ["list-jobs"]:
+            out = "\n".join(f"{number} {unit} start waiting" for number, unit in enumerate(sorted(self.jobs)))
+        elif words[1:2] == ["stop"] and self.stoppable:
+            self.active -= set(words[2:])
         return subprocess.CompletedProcess(args, code, out, "")
 
     def starts(self):
@@ -514,13 +521,25 @@ class Units(unittest.TestCase):
     def test_stop_unmounts_after_the_services(self):
         units = UNITS + ["/usr/lib/systemd/system/dev-binderfs.mount",
                          "/usr/lib/systemd/system/waydroid-container.service"]
-        fake = Commands()
+        fake = Commands(active={"dev-binderfs.mount", "waydroid-container.service"}, stoppable=True)
         with mock.patch.object(engine, "run", fake):
             engine.stop_units({"units": units})
         stops = [call for call in fake.calls if "stop" in call and "--user" not in call]
         self.assertEqual(stops[-1], ("systemctl", "stop", "dev-binderfs.mount"))
         self.assertIn("waydroid-container.service", stops[0])
         self.assertNotIn("dev-binderfs.mount", stops[0])
+
+    def test_stop_leaves_units_that_are_not_running(self):
+        # hyprland-session.target: PropagatesStopTo=graphical-session.target, so a stop job on it, even
+        # inactive, stops the session someone else is in.
+        units = ["/usr/lib/systemd/user/hyprland-session.target", "/usr/lib/systemd/user/mako.service",
+                 "/usr/lib/systemd/user/waybar.service", "/usr/lib/systemd/system/waydroid-container.service"]
+        fake = Commands(active={"mako.service"}, stoppable=True, jobs={"waybar.service"})
+        with mock.patch.object(engine, "run", fake):
+            engine.stop_units({"units": units})
+        stops = [call for call in fake.calls if "stop" in call]
+        self.assertEqual(stops, [("systemctl", "--user", "--machine=luma@.host", "stop", "mako.service",
+                                  "waybar.service")])
 
     def test_user_tmpfiles_run_in_the_user_manager(self):
         fake = Commands(active={"graphical-session.target"})
@@ -542,6 +561,196 @@ class Units(unittest.TestCase):
                 problems = engine.removal_health(manifest, "android")
             self.assertEqual(problems, ["units still loaded: luma-android.service (luma)"])
 
+
+
+def desktop_manifest(name: str = "kde-plasma") -> dict:
+    return {"schema": "org.projectluma.builtin-mod-manifest/v1", "id": f"org.projectluma.mod.{name}", "name": name,
+            "kind": "desktop", "title": "KDE Plasma", "summary": "KDE's desktop.",
+            "layers": {"sysext": {**engine.delivered_layer(name), "sha256": "a" * 64, "size": 254_000_000,
+                                  "files": [{"path": "/usr", "type": "directory", "mode": "0755"}]}},
+            "units": [], "dbus_names": [], "user_data": [], "user_launchers": [], "data": [],
+            "desktop": {"sessions": ["/usr/share/wayland-sessions/plasma.desktop"], "desktop_names": ["KDE"]}}
+
+
+class DesktopMods(unittest.TestCase):
+    """Desktop Mods delivered to /var/lib/luma/mods/available: switched on and off by the same engine."""
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        root = Path(self.directory.name)
+        self.builtin, self.delivered = root / "builtin", root / "available"
+        self.builtin.mkdir()
+        self.delivered.mkdir()
+        for patch in (mock.patch.object(engine, "BUILTIN", self.builtin),
+                      mock.patch.object(engine, "DELIVERED", self.delivered),
+                      # Records are root-owned on a system; the tests run as a person.
+                      mock.patch.object(engine, "_read_json", lambda path, limit=1 << 20: json.loads(
+                          Path(path).read_text()) if Path(path).is_file() else None)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def deliver(self, manifest: dict) -> None:
+        name = manifest["name"]
+        (self.delivered / f"{name}.json").write_text(json.dumps(manifest))
+        (self.delivered / f"{name}.raw").write_bytes(b"image")
+
+    def test_a_delivered_desktop_is_a_mod_beside_the_shipped_ones(self):
+        (self.builtin / "android.json").write_text(json.dumps(make_manifest(Path(self.directory.name))))
+        self.deliver(desktop_manifest())
+        (self.delivered / "stray.json").write_text("{}")  # no image beside it: not a Mod
+        self.assertEqual(engine.names(), ["android", "kde-plasma"])
+        manifest = engine.load("kde-plasma")
+        self.assertTrue(engine.is_desktop(manifest))
+        self.assertEqual(engine.code_bytes(manifest), 254_000_000)
+
+    def test_a_delivered_record_may_point_only_at_its_own_image(self):
+        for change in ({"kind": "compatibility"}, {"data": [{"name": "images"}]}, {"default_enabled": True},
+                       {"layers": {"sysext": {**desktop_manifest()["layers"]["sysext"], "path": "/usr/bin/x.raw"}}},
+                       {"layers": {"sysext": {**desktop_manifest()["layers"]["sysext"], "enable": "/etc/x"}}},
+                       {"layers": {"sysext": {**desktop_manifest()["layers"]["sysext"], "sha256": ""}}}):
+            with self.subTest(change=change):
+                self.deliver({**desktop_manifest(), **change})
+                with self.assertRaises(engine.EngineError):
+                    engine.load("kde-plasma")
+
+    @unittest.skipIf(os.getuid() == 0, "a record written by a person")
+    def test_a_record_a_person_could_write_is_refused(self):
+        path = self.delivered / "kde-plasma.json"
+        path.write_text(json.dumps(desktop_manifest()))
+        with self.assertRaises(engine.EngineError):
+            READ_JSON(path, engine.MANIFEST_LIMIT)
+
+    def test_desktops_and_built_in_mods_are_listed_apart(self):
+        (self.builtin / "android.json").write_text(json.dumps(make_manifest(Path(self.directory.name))))
+        self.deliver(desktop_manifest())
+        with mock.patch.object(engine, "describe", lambda name: {"name": name}):
+            self.assertEqual([mod["name"] for mod in engine.listing()["mods"]], ["android"])
+            desktops = engine.listing(desktops=True)
+        self.assertEqual(desktops["schema"], engine.DESKTOPS_SCHEMA)
+        self.assertEqual([mod["name"] for mod in desktops["mods"]], ["kde-plasma"])
+
+    def test_off_leaves_what_another_merged_desktop_ships_too(self):
+        shared = {"path": "/usr/bin/env", "type": "file", "mode": "0755"}
+        for name in ("kde-plasma", "cosmic"):
+            manifest = desktop_manifest(name)
+            manifest["layers"]["sysext"]["files"].append(shared)
+            self.deliver(manifest)
+        for merged, expected in (({"cosmic"}, []),
+                                 (set(), ["/usr/bin/env is still on the system", "still running: 42:/usr/bin/env"])):
+            with self.subTest(merged=merged), \
+                    mock.patch.object(engine, "merged_extensions", lambda: set(merged)), \
+                    mock.patch.object(engine, "user_managers", lambda: []), \
+                    mock.patch.object(engine, "layer_processes", lambda manifest: ["42:/usr/bin/env"]), \
+                    mock.patch.object(engine.system_caches, "problems", lambda: []), \
+                    mock.patch.object(engine, "base_health", lambda: []):
+                self.assertEqual(engine.removal_health(engine.load("kde-plasma"), "kde-plasma"), expected)
+
+    def test_steps_name_the_desktop_and_android_keeps_its_words(self):
+        self.assertEqual(engine.steps(desktop_manifest(), "reinstall")[2], "Turning KDE Plasma on")
+        self.assertEqual(engine.steps(desktop_manifest(), "remove")[2], "Turning KDE Plasma off")
+        android = {"title": "Android on Luma", "kind": "compatibility"}
+        self.assertEqual(engine.steps(android, "remove"),
+                         ["Checking that Luma can undo this", "Stopping Android", "Removing Android from the system",
+                          "Checking the system", "Freeing space"])
+        self.assertEqual(engine.steps(android, "reinstall")[3], "Starting Android services")
+        self.assertEqual(engine._plain("remove", engine.EngineError("it is busy"), desktop_manifest()),
+                         "KDE Plasma could not be turned off: it is busy.")
+        self.assertEqual(engine._plain("reinstall", engine.EngineError(
+            "Luma found a problem after the change: 20-luma-shell-responsive.sh: no answer"), desktop_manifest()),
+            "KDE Plasma could not be turned on: Luma found a problem after the change.")
+        self.assertEqual(engine._plain("remove", engine.EngineError("x")),
+                         "Android on Luma could not be uninstalled: x.")
+
+    def test_a_desktop_in_use_is_not_turned_off(self):
+        self.deliver(desktop_manifest())
+        Path(self.directory.name, "etc/extensions").mkdir(parents=True)
+        with mock.patch.object(engine, "STATE", Path(self.directory.name) / "state"), \
+                mock.patch.object(engine, "JOURNAL", Path(self.directory.name) / "state/transaction.json"), \
+                mock.patch.object(engine, "LOCK", Path(self.directory.name) / "state/lock"), \
+                mock.patch.object(engine, "REQUEST", Path(self.directory.name) / "state/request.json"), \
+                mock.patch.object(engine, "enabled", lambda manifest: True), \
+                mock.patch.object(engine, "desktop_sessions", lambda manifest: ["4"]), \
+                mock.patch.object(engine, "execute") as execute:
+            record = engine.transact("kde-plasma", "remove")
+        execute.assert_not_called()
+        self.assertEqual(record["result"], "failed")
+        self.assertEqual(record["message"], "KDE Plasma could not be turned off: someone is using it right now. "
+                                            "Sign out of KDE Plasma first. Nothing was changed.")
+        self.assertEqual(record["steps"][1], "Stopping what KDE Plasma left running")
+
+    @unittest.skipUnless(Path("/proc/self/environ").is_file(), "needs /proc")
+    def test_a_session_is_known_by_its_processes_environment(self):
+        import subprocess
+        child = subprocess.Popen(["sleep", "30"], env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+                                                       "XDG_SESSION_DESKTOP": "plasma", "XDG_CURRENT_DESKTOP": "KDE"})
+        self.addCleanup(child.wait)
+        self.addCleanup(child.kill)
+        procs = Path(self.directory.name, "cgroup.procs")
+        procs.write_text(f"{child.pid}\n")
+        import time
+        deadline = time.monotonic() + 5
+        # Popen may return before the child's exec (posix_spawn): its environment is the new one after.
+        while engine.session_desktops(procs) != {"plasma", "kde"} and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(engine.session_desktops(procs), {"plasma", "kde"})
+        self.assertEqual(engine.desktop_keys(desktop_manifest()), {"plasma", "kde"})
+
+    def test_sessions_are_read_from_logind_and_their_scopes(self):
+        cgroup = Path(self.directory.name, "cgroup")
+        for session in ("3", "4", "5"):
+            scope = cgroup / "user.slice/user-1000.slice" / f"session-{session}.scope"
+            scope.mkdir(parents=True)
+            (scope / "cgroup.procs").write_text(session)
+        shown = "\n\n".join(
+            f"Id={session}\nUser=1000\nScope=session-{session}.scope\nClass={klass}\nType={kind}\nState={state}"
+            for session, klass, kind, state in (("3", "user", "wayland", "active"), ("4", "user", "tty", "active"),
+                                                ("5", "user", "wayland", "closing")))
+
+        def fake_run(*args, check=True, timeout=600):
+            out = "3 1000 luma\n4 1000 luma\n5 1000 luma\n" if args[1] == "list-sessions" else shown
+            return mock.Mock(stdout=out, returncode=0)
+
+        with mock.patch.object(engine, "CGROUP", cgroup), mock.patch.object(engine, "run", fake_run), \
+                mock.patch.object(engine, "session_desktops",
+                                  lambda procs: {"plasma"} if procs.read_text() in {"3", "4", "5"} else set()):
+            self.assertEqual(engine.desktop_sessions(desktop_manifest()), ["3"])
+            self.assertEqual(engine.desktop_sessions({"kind": "compatibility"}), [])
+
+    def test_turning_off_forgets_it_as_anyones_saved_session(self):
+        calls = []
+
+        def fake_run(*args, check=True, timeout=600):
+            calls.append(args)
+            if "FindUserById" in args:
+                return mock.Mock(stdout='{"type":"o","data":["/org/freedesktop/Accounts/User1000"]}')
+            if "get-property" in args:
+                return mock.Mock(stdout='{"type":"s","data":"plasma"}' if args[-1] == "Session"
+                                 else '{"type":"s","data":""}')
+            return mock.Mock(stdout="")
+
+        person = pwd.struct_passwd(("luma", "x", 1000, 1000, "", "/home/luma", "/bin/bash"))
+        with mock.patch.object(engine, "run", fake_run), mock.patch.object(engine, "homes", lambda: [person]):
+            self.assertEqual(engine.forget_sessions(desktop_manifest()), ["luma:plasma"])
+        self.assertIn(("busctl", "call", "org.freedesktop.Accounts", "/org/freedesktop/Accounts/User1000",
+                       "org.freedesktop.Accounts.User", "SetSession", "s", ""), calls)
+        self.assertFalse(any("SetXSession" in call for call in calls))
+
+    def test_stop_includes_units_the_bus_made_for_the_mods_services(self):
+        manifest = {**desktop_manifest(), "dbus_names": ["org.kde.kded6", "bad name"]}
+        calls = []
+
+        def fake_run(*args, check=True, timeout=600):
+            calls.append(args)
+            if "list-units" in args:
+                return mock.Mock(stdout="dbus-:1.5-org.kde.kded6@0.service loaded active running x\n")
+            return mock.Mock(stdout="", returncode=1)
+
+        with mock.patch.object(engine, "run", fake_run), mock.patch.object(engine, "user_managers", lambda: []):
+            engine.stop_units(manifest)
+        listed = next(call for call in calls if "list-units" in call)
+        self.assertEqual(listed[-2:], ("dbus-*-org.kde.kded6@*.service", "dbus-*-org.kde.kded6.service"))
+        self.assertIn(("systemctl", "stop", "dbus-:1.5-org.kde.kded6@0.service"), calls)
 
 
 class LoopDevicesHidden(unittest.TestCase):
