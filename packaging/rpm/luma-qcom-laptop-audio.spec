@@ -17,7 +17,7 @@
 
 Name:           luma-qcom-laptop-audio
 Version:        1
-Release:        1.luma.2%{?dist}
+Release:        1.luma.3%{?dist}
 Summary:        AudioReach topologies and UCM profiles for Snapdragon laptops
 License:        BSD-3-Clause AND Apache-2.0
 URL:            https://github.com/linux-msm/audioreach-topology
@@ -33,8 +33,8 @@ Requires:       alsa-ucm >= 1.2.16.1
 %description
 AudioReach DSP topologies for Snapdragon X and X2 laptop sound cards, built
 from linux-msm/audioreach-topology, and Luma's ALSA UCM profiles for them.
-Internal microphones and DisplayPort/HDMI audio are enabled; speakers stay
-off on boards without speaker protection.
+Internal microphones are enabled. DisplayPort/HDMI audio is not exposed yet,
+and speakers stay off on boards without speaker protection.
 
 %prep
 %setup -q -c -T -a 0 -a 1
@@ -77,6 +77,11 @@ grep -q 'Qualcomm/glymur/luma/ASUS-Zenbook-A16-UX3607OA.conf' \
 %{_datadir}/alsa/ucm2/Qualcomm/glymur/luma/ZenbookA16-HiFi.conf
 
 %changelog
+* Tue Dec 08 2026 Luma <packages@simplyluma.com> - 1-1.luma.3
+- A16 HiFi: drop the DisplayPort devices; their PCMs fail to open without a
+  route, which made PipeWire reject the whole HiFi profile (no microphones)
+- Check that every UCM device PCM has a backend route in the verb
+
 * Sun Dec 06 2026 Luma <packages@simplyluma.com> - 1-1.luma.2
 - Check UCM PCM device numbers against the topology PCM ids
 

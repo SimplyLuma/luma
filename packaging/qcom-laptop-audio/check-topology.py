@@ -5,7 +5,11 @@ MM3/MM4/MM7 to DISPLAY_PORT_RX_0/1/2.
 
 With UCM files after the topology, also check that every
 PlaybackPCM/CapturePCM "hw:${CardId},N" names a topology PCM with id N and
-the same direction (the card's PCM device numbers are the topology ids)."""
+the same direction (the card's PCM device numbers are the topology ids),
+and that the SectionVerb EnableSequence already routes that PCM's front end
+to a backend: PipeWire/ACP opens every device PCM with only the verb applied,
+an FE without a backend fails with EINVAL, and one failing PCM drops the
+whole profile."""
 import re
 import sys
 
@@ -40,7 +44,14 @@ for path in sys.argv[2:]:
         name = pcms.get((int(number), kind.lower()))
         if name is None:
             bad.append(f"{path}: {kind}PCM hw:,{number} has no {kind.lower()} PCM {number} in the topology")
-        else:
-            print(f"{path}: {kind}PCM hw:,{number} = {name}")
+            continue
+        print(f"{path}: {kind}PCM hw:,{number} = {name}")
+        fe = re.sub(r" (Playback|Capture)$", "", name)
+        verb = re.search(r"SectionVerb\s*\{.*?EnableSequence\s*\[(.*?)\]", ucm, re.S)
+        routed = verb and re.search(
+            rf"cset \"name='(?:\S+ Audio Mixer {re.escape(fe)}|{re.escape(fe)} Mixer \S+)' 1\"",
+            verb.group(1))
+        if not routed:
+            bad.append(f"{path}: {kind}PCM hw:,{number} ({name}) has no backend route on in the verb")
 if bad:
     sys.exit("\n".join(bad))
