@@ -6,8 +6,8 @@
 # - GNOME's own settings defaults: the schemas are compiled at each sign-in into the runtime dir from the base's
 #   schema XML with the stack's over it, and no override but the stack's and the Mod's (Luma's wallpaper and
 #   apps), so none of Prairie's defaults apply.
-# - GNOME's own settings database (dconf profile luma-gnome): what the person changes here stays here; their
-#   own settings beneath it are read, never changed.
+# - GNOME's own settings database (dconf profile luma-gnome, ~/.config/dconf/gnome): what the person changes
+#   here stays here; their own settings beneath it are read, never changed.
 stack=/usr/lib/luma-mod-gnome
 mod=/usr/share/luma/mods/gnome
 run=${XDG_RUNTIME_DIR:?}/luma-mod-gnome
@@ -18,6 +18,9 @@ for f in /usr/share/glib-2.0/schemas/*.xml "$stack"/share/glib-2.0/schemas/*.xml
 done
 glib-compile-schemas --targetdir="$run/schemas" "$run/schemas.src" || exit 1
 export GSETTINGS_SCHEMA_DIR="$run/schemas"
-export XDG_DATA_DIRS="$stack/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+dirs=:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:
+while case $dirs in *":$stack/share:"*) true ;; *) false ;; esac; do dirs=${dirs%%":$stack/share:"*}:${dirs#*":$stack/share:"}; done
+dirs=${dirs#:}
+export XDG_DATA_DIRS="$stack/share:${dirs%:}"
 export DCONF_PROFILE=luma-gnome
 exec "$@"

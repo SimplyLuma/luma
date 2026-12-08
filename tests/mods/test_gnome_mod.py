@@ -100,7 +100,9 @@ class Session(unittest.TestCase):
 
     def test_own_settings_database_without_prairie_defaults(self):
         profile = (LAYER / 'usr/share/dconf/profile/luma-gnome').read_text().split()
-        self.assertEqual(profile[0], 'user-db:luma-gnome')
+        # A dconf database name is a D-Bus object path element: letters, digits, underscores.
+        self.assertRegex(profile[0], r'^user-db:[A-Za-z0-9_]+$')
+        self.assertEqual(profile[0], 'user-db:gnome')
         self.assertIn('user-db:user', profile)
         self.assertNotIn('system-db:luma', profile)
 
