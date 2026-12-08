@@ -78,7 +78,7 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/$package.spec" \
     # The compiled light poller carries the floor.
     verify_dir=$(mktemp -d "$PWD/verify.XXXXXX")
     ( cd "$verify_dir" &&
-      rpm2cpio "$OLDPWD/RPMS/$architecture/'"$package"'-debugsource-'"${nevr#"$package-"}"'.${architecture}.rpm" | cpio -idm --quiet )
+      { rpm2cpio "$OLDPWD/RPMS/$architecture/'"$package"'-debugsource-'"${nevr#"$package-"}"'.${architecture}.rpm" || [ $? -eq 141 ]; } | cpio -idm --quiet )
     grep -qF "return MAX (time, DEFAULT_POLL_TIME) * 1000;" \
       "$(find "$verify_dir" -name drv-iio-poll-light.c -print -quit)"
     rm -rf "$verify_dir"

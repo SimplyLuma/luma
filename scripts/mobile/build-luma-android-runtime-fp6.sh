@@ -67,7 +67,7 @@ rpm -Kv "$rpm_path" >/dev/null || die 'runtime RPM validation failed'
 verify_dir=$(mktemp -d "$work_dir/verify.XXXXXX")
 (
   cd "$verify_dir"
-  rpm2cpio "$rpm_path" | cpio -idm --quiet
+  { rpm2cpio "$rpm_path" || [ $? -eq 141 ]; } | cpio -idm --quiet
   python3 -m py_compile usr/lib/python3*/site-packages/luma_android/*.py
   test -x usr/lib/systemd/system-generators/luma-android-policy-generator
   grep -Fqx 'KEEP_WARM=false' usr/share/luma/android/profiles/handheld.conf

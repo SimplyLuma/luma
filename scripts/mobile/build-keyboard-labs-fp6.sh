@@ -32,7 +32,7 @@ podman run --rm --arch arm64 \
     set -euo pipefail
     dnf5 -y install rpm-build cpio >/dev/null
     cd /work/squeekboard
-    rpm2cpio /work/squeekboard.rpm | cpio -idm --quiet
+    { rpm2cpio /work/squeekboard.rpm || [ $? -eq 141 ]; } | cpio -idm --quiet
     test -x usr/bin/squeekboard
     test -f usr/share/glib-2.0/schemas/sm.puri.Squeekboard.gschema.xml
     install -D -m 0755 usr/bin/squeekboard /work/squeekboard.bin

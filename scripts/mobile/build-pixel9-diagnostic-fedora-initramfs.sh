@@ -78,7 +78,7 @@ extract_rpm() {
 	filename=$1
 	(
 		cd "$root"
-		rpm2cpio "$rpm_dir/$filename" </dev/null |
+		{ rpm2cpio "$rpm_dir/$filename" </dev/null || [ $? -eq 141 ]; } |
 			cpio --quiet --extract --make-directories --unconditional
 	)
 }

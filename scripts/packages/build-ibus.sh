@@ -96,11 +96,11 @@ done
     verify_dir=$(mktemp -d "$PWD/verify.XXXXXX")
     (
       cd "$verify_dir"
-      rpm2cpio "$OLDPWD/RPMS/$architecture/ibus-1.5.34-${release}.${architecture}.rpm" |
+      { rpm2cpio "$OLDPWD/RPMS/$architecture/ibus-1.5.34-${release}.${architecture}.rpm" || [ $? -eq 141 ]; } |
         cpio -idm --quiet ./usr/libexec/ibus-extension-gtk3 ./usr/share/ibus/dicts/unicode-names.dict
       test -x ./usr/libexec/ibus-extension-gtk3 || fail "ibus-extension-gtk3 not packaged"
       test -s ./usr/share/ibus/dicts/unicode-names.dict || fail "unicode-names.dict not packaged"
-      rpm2cpio "$OLDPWD/RPMS/$architecture/ibus-panel-1.5.34-${release}.${architecture}.rpm" |
+      { rpm2cpio "$OLDPWD/RPMS/$architecture/ibus-panel-1.5.34-${release}.${architecture}.rpm" || [ $? -eq 141 ]; } |
         cpio -idm --quiet ./usr/libexec/ibus-ui-gtk3
       test -x ./usr/libexec/ibus-ui-gtk3 || fail "ibus-ui-gtk3 not packaged in ibus-panel"
     )

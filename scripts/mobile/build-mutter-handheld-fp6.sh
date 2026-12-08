@@ -36,7 +36,7 @@ install -d -m 0700 "$output_dir"
 topdir=$output_dir/rpmbuild
 extract=$output_dir/source-rpm
 install -d -m 0700 "$extract" "$topdir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
-(cd "$extract" && rpm2cpio "$source_rpm" | cpio -idm --quiet)
+(cd "$extract" && { rpm2cpio "$source_rpm" || [ $? -eq 141 ]; } | cpio -idm --quiet)
 mv "$extract/mutter.spec" "$topdir/SPECS/"
 find "$extract" -maxdepth 1 -type f -exec mv -t "$topdir/SOURCES" {} +
 install -m 0644 "$patch_file" "$topdir/SOURCES/0001-luma-handheld-scales.patch"
@@ -59,7 +59,7 @@ rpm_path=$(find "$topdir/RPMS/aarch64" -maxdepth 1 -type f \
 
 payload=$output_dir/payload
 install -d -m 0700 "$payload"
-rpm2cpio "$rpm_path" | (cd "$payload" && cpio -idm --quiet)
+{ rpm2cpio "$rpm_path" || [ $? -eq 141 ]; } | (cd "$payload" && cpio -idm --quiet)
 strings "$payload/usr/lib64/libmutter-18.so.0.0.0" |
   grep -Fqx LUMA_DEVICE_CLASS || die 'handheld policy marker missing from runtime'
 

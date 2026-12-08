@@ -60,7 +60,7 @@ mkdir -p "$extract_dir" "$rpmbuild_dir/BUILD" "$rpmbuild_dir/BUILDROOT" \
 
 (
   cd "$extract_dir"
-  rpm2cpio "$srpm" | cpio -idm --quiet
+  { rpm2cpio "$srpm" || [ $? -eq 141 ]; } | cpio -idm --quiet
 )
 
 mv "$extract_dir/gnome-shell.spec" "$rpmbuild_dir/SPECS/"
@@ -117,7 +117,7 @@ done
 verify_dir=$(mktemp -d "$output_dir/verify.XXXXXX")
 (
   cd "$verify_dir"
-  rpm2cpio "$shell_rpm" | cpio -idm --quiet
+  { rpm2cpio "$shell_rpm" || [ $? -eq 141 ]; } | cpio -idm --quiet
   gresource extract usr/share/gnome-shell/gnome-shell-theme.gresource \
     /org/gnome/shell/theme/gnome-shell-light.css >gnome-shell-light.css
   grep -Fq '.luma-secondary-status-text' gnome-shell-light.css

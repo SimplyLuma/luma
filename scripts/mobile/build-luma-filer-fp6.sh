@@ -55,7 +55,7 @@ done
 verify_dir=$(mktemp -d "$output_dir/verify.XXXXXX")
 (
   cd "$verify_dir"
-  rpm2cpio "$main_rpm" | cpio -idm --quiet
+  { rpm2cpio "$main_rpm" || [ $? -eq 141 ]; } | cpio -idm --quiet
   grep -aFq 'You’ve reached the system root' usr/bin/nautilus
   grep -aFq 'personal-storage-only' usr/bin/nautilus
   grep -aFq 'org.projectluma.ApplicationInstaller1' usr/bin/nautilus

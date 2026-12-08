@@ -70,7 +70,7 @@ test -f "$rpm_path"
 verify_dir=$(mktemp -d "$output_dir/verify.XXXXXX")
 (
   cd "$verify_dir"
-  rpm2cpio "$rpm_path" | cpio -idm --quiet
+  { rpm2cpio "$rpm_path" || [ $? -eq 141 ]; } | cpio -idm --quiet
   js=usr/share/gnome-shell/extensions/handheld@project-luma.local/extension.js
   grep -Fq 'this._bottomGesture = null' "$js"
   grep -Fq '_observeBottomNavigation(event)' "$js"

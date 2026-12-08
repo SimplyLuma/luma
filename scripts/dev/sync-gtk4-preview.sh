@@ -50,7 +50,7 @@ printf '%s  %s\n' "$GTK4_SRPM_SHA256" "$srpm" |
 mkdir -p "$sync_root/srpm"
 (
   cd "$sync_root/srpm"
-  rpm2cpio "$srpm" | cpio -idm --quiet
+  { rpm2cpio "$srpm" || [ $? -eq 141 ]; } | cpio -idm --quiet
   tar -xf gtk-4.22.4.tar.xz -C "$sync_root"
 )
 mv "$sync_root/gtk-4.22.4" "$sync_root/gtk4"

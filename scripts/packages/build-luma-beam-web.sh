@@ -50,7 +50,7 @@ chmod -R a+rX "$rpmbuild_dir"
     verify=$(mktemp -d)
     cd "$verify"
     set +o pipefail
-    rpm2cpio "$OLDPWD/$rpm_path" | cpio -idm --quiet
+    { rpm2cpio "$OLDPWD/$rpm_path" || [ $? -eq 141 ]; } | cpio -idm --quiet
     set -o pipefail
     test -x usr/bin/luma-beam-web
     test -f usr/share/luma-beam-web/web/index.html

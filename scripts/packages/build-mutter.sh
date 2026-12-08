@@ -120,7 +120,7 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/mutter.spec" \
     verify_dir=$(mktemp -d "$PWD/verify.XXXXXX")
     (
       cd "$verify_dir"
-      rpm2cpio "$OLDPWD/$rpm" |
+      { rpm2cpio "$OLDPWD/$rpm" || [ $? -eq 141 ]; } |
         cpio -idm --quiet ./usr/lib64/libmutter-18.so.0.0.0
       grep -aFq "LUMA_MUTTER_ALLOW_SOFTWARE_BLUR" \
         ./usr/lib64/libmutter-18.so.0.0.0

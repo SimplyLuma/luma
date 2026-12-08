@@ -31,7 +31,7 @@ mkdir -p "$rpmbuild_dir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS} "$work_dir/f
 curl -fsSL --retry 3 -o "$work_dir/$fedora_srpm" "$fedora_srpm_url"
 echo "$fedora_srpm_sha256  $work_dir/$fedora_srpm" | sha256sum -c --quiet - || {
   printf 'error: %s differs from the recorded source RPM\n' "$fedora_srpm" >&2; exit 1; }
-(cd "$work_dir/fedora" && rpm2cpio "../$fedora_srpm" | cpio -idm --quiet)
+(cd "$work_dir/fedora" && { rpm2cpio "../$fedora_srpm" || [ $? -eq 141 ]; } | cpio -idm --quiet)
 for file in "$work_dir"/fedora/*; do
   case "$(basename "$file")" in *.spec) ;; *) install -m 0644 "$file" "$rpmbuild_dir/SOURCES/" ;; esac
 done
@@ -52,7 +52,7 @@ install -m 0644 "$spec" "$rpmbuild_dir/SPECS/"
     # The driver must carry the VDEnc H.264/H.265 encoder pipelines (their
     # RTTI names); Fedora's build has neither.
     rm -rf check && mkdir check
-    (cd check && rpm2cpio ../RPMS/$architecture/libva-intel-media-driver-$version-*.rpm | cpio -idm --quiet)
+    (cd check && { rpm2cpio ../RPMS/$architecture/libva-intel-media-driver-$version-*.rpm || [ $? -eq 141 ]; } | cpio -idm --quiet)
     for class in AvcVdencPipeline HevcVdencPipeline; do
       grep -aq \"\$class\" check/usr/lib64/dri/iHD_drv_video.so || {
         printf 'error: iHD_drv_video.so lacks %s\\n' \"\$class\" >&2; exit 1; }

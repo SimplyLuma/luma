@@ -161,7 +161,7 @@ else
 fi
 echo "$uboot_rpm_sha256  $work/uboot.rpm" | sha256sum -c --quiet - || fail "U-Boot RPM differs from $uboot_nevra"
 mkdir "$work/uboot"
-(cd "$work/uboot" && rpm2cpio ../uboot.rpm | cpio -idm --quiet ./usr/share/uboot/rpi_arm64/u-boot.bin)
+(cd "$work/uboot" && { rpm2cpio ../uboot.rpm || [ $? -eq 141 ]; } | cpio -idm --quiet ./usr/share/uboot/rpi_arm64/u-boot.bin)
 echo "$uboot_bin_sha256  $work/uboot/usr/share/uboot/rpi_arm64/u-boot.bin" | sha256sum -c --quiet - ||
   fail "rpi_arm64/u-boot.bin differs from the pinned build"
 install -m 0644 "$work/uboot/usr/share/uboot/rpi_arm64/u-boot.bin" "$fat/u-boot.bin"
