@@ -685,6 +685,13 @@ class NoteInk:
         self._target()
         self._tools(self.drawing or self.pen_mode)
 
+    def set_markup(self, on: bool) -> None:
+        """The note's Draw toggle: on draws with any pointer (pen, finger, mouse); off is typing, and a
+        pen that woke the tools steps back too until it comes near again."""
+        if not on:
+            self.pen_mode = False
+        self.set_drawing(on)
+
     def _tools(self, shown: bool) -> None:
         # Decided 4: while the tools show, the sheet ends with room under the last line, so the tool row
         # never covers the end of the note.

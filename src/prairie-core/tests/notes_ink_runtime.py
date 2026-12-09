@@ -252,6 +252,31 @@ class InkTest(InkWindow):
         self.assertFalse(self.w.markup.get_visible())
         self.assertFalse(self.ink.over.get_can_target())
 
+    def test_corner_draw_toggle_for_any_pointer(self):
+        toggle = self.w.draw_toggle
+        self.assertEqual(toggle.get_name(), 'nt-draw')
+        self.assertIs(toggle, self.w.corner.controls['states.0'])
+        self.assertTrue(toggle.get_visible() and toggle.get_sensitive())
+        self.assertFalse(toggle.get_active())
+        toggle.set_active(True)              # markup without a pen: mouse, finger, any stylus
+        pump()
+        self.assertTrue(self.ink.drawing)
+        self.assertTrue(self.ink.over.get_can_target())
+        self.assertTrue(self.w.markup.get_visible())
+        self.assertEqual(toggle.get_tooltip_text(), 'Type')
+        toggle.set_active(False)             # typing
+        pump()
+        self.assertFalse(self.ink.tools_shown())
+        self.assertFalse(self.w.markup.get_visible())
+        self.ink.over.emit('pen-near', True)  # a pen that is noticed lights it too ...
+        pump()
+        self.assertTrue(toggle.get_active())
+        self.w._toggle_draw()                 # ... and the toggle (or the bar's Draw) takes the tools away
+        pump()
+        self.assertFalse(toggle.get_active())
+        self.assertFalse(self.ink.pen_mode)
+        self.assertFalse(self.w.markup.get_visible())
+
     def test_pen_shows_tools_and_typing_steps_them_back(self):
         self.ink.over.emit('pen-near', True)
         pump()
