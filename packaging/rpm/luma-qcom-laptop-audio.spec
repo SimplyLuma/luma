@@ -35,9 +35,10 @@ BuildRequires:  python3
 BuildRequires:  systemd-rpm-macros
 Requires:       alsa-ucm >= 1.2.16.1
 Requires:       alsa-utils
-# The A16 topology's VI backend (WSA_CODEC_DMA_TX_0) needs the kernel's WSA VI
-# DAI link, calibration file loading and control links (7.3.6-6); an older
-# kernel fails to load the topology and the card has no audio at all.
+# The speaker protection topology relies on the 7.3.6-6 kernel: it loads the
+# calibration file and refuses SP graphs without it, sends the VI control
+# link, runs the WSA VI backend and gates WSA playback on VI. An older kernel
+# would ignore the calibration tokens and run SP untuned.
 Requires:       kernel-zenbook-a16 >= 7.3.6-6
 Requires:       python3
 %{?systemd_requires}
