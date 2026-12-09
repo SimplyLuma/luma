@@ -531,6 +531,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self._shared_comment_drafts = {}
         self.body_scroll = ScrollView(clamp, vexpand=True)
         self.body_scroll.set_name("nt-scroll")
+        self.page.ink.watch_pen(self.body_scroll)
         document.append(self.body_scroll)
         self.empty_state = EmptyState("No notes yet", "", "lumaui-file-text-symbolic",
                                       primary=("New note", self.create_note))

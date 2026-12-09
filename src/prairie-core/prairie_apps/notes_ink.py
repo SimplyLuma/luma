@@ -541,7 +541,9 @@ class NoteInk:
             child.set_parent(self.frame)
         self.widget = self.frame
         self.widget.set_name("nt-ink")
-        # A pen near the page (or touching it) wakes the tools even while the text view has the pointer.
+        # A pen touching the text while the tools are away: that stroke is ink (pens that do not hover).
+        # A GestureStylus handles every pen event it sees and so stops it there; it steps aside (phase NONE)
+        # while the tools show, so the ink canvas gets the pen (_target).
         watch = Gtk.GestureStylus(stylus_only=True)
         watch.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
         watch.connect("proximity", self._pen_watch)
@@ -549,6 +551,13 @@ class NoteInk:
         watch.connect("motion", self._pen_watch_motion)
         watch.connect("up", self._pen_watch_up)
         self.widget.add_controller(watch)
+        self._pen_watch_ctl = watch
+        # A pen hovering anywhere over the note wakes the tools: a motion controller only looks (never
+        # stops the event), so it can watch the whole page (watch_pen) and not just the text column.
+        self._pen_hover_ctl = Gtk.EventControllerMotion(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        self._pen_hover_ctl.connect("motion", self._pen_hover)
+        self._pen_hover_ctl.connect("enter", self._pen_hover)
+        self.widget.add_controller(self._pen_hover_ctl)
         # Decided 1: a drawing shrunk to fit a narrow column opens full size when tapped.
         tap = Gtk.GestureClick(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         tap.connect("pressed", self._tap_pressed)
@@ -726,7 +735,21 @@ class NoteInk:
         return self.over.redo()
 
     def _target(self) -> None:
-        self.over.set_can_target(self.drawing or self.pen_mode)
+        shown = self.drawing or self.pen_mode
+        self.over.set_can_target(shown)
+        Gtk = _gtk()[2]
+        self._pen_watch_ctl.set_propagation_phase(Gtk.PropagationPhase.NONE if shown else Gtk.PropagationPhase.CAPTURE)
+
+    def watch_pen(self, host) -> None:
+        """Notice a hovering pen anywhere over ``host`` (the note's scroller), not only over the text."""
+        self._pen_hover_ctl.get_widget().remove_controller(self._pen_hover_ctl)
+        host.add_controller(self._pen_hover_ctl)
+
+    def _pen_hover(self, controller, _x, _y) -> None:
+        Gdk = _gtk()[0]
+        device = controller.get_current_event_device()
+        if device is not None and device.get_source() == Gdk.InputSource.PEN:
+            self._pen(True)
 
     def _pen(self, near: bool) -> None:
         self._last_pen = time.monotonic()
