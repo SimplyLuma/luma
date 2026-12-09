@@ -1,0 +1,37 @@
+#!/bin/bash
+# SPDX-License-Identifier: BSD-3-Clause
+# Build each board's speaker protection calibration file from the vendor ACDB
+# the installer placed in the firmware store (never shipped by Luma).
+# A board whose ACDB is missing, differs from the pinned hash or does not
+# decode gets no calibration file; the kernel then refuses to open its speaker
+# graphs. Boards marked off never get one.
+# usage: luma-speaker-cal [BOARDS.TSV [FIRMWARE_DIR]]
+set -uo pipefail
+boards=${1:-/usr/share/luma/qcom-laptop-audio/boards.tsv}
+store=${2:-${LUMA_FIRMWARE_DIR:-/etc/luma/device-firmware}}
+extract=${LUMA_ACDB_EXTRACT:-/usr/libexec/luma/speaker-protection/luma-acdb-extract}
+status=0
+while IFS=$'\t' read -r source firmware speakers amps acdb_path rest; do
+  case $source in ''|'#'*) continue ;; esac
+  board=$(basename "$source" .m4)
+  cal="$store/${firmware%-tplg.bin}-cal.bin"
+  acdb="$store/$acdb_path"
+  if [ "$speakers" = off ]; then
+    rm -f "$cal"
+    continue
+  fi
+  if [ ! -f "$acdb" ]; then
+    [ -e "$cal" ] && echo "luma-speaker-cal: $board: no ACDB, removing $cal"
+    rm -f "$cal"
+    continue
+  fi
+  mkdir -p "$(dirname "$cal")"
+  if "$extract" build --board "$board" --acdb "$acdb" --out "$cal" --boards "$boards"; then
+    echo "luma-speaker-cal: $board: calibration ready"
+  else
+    echo "luma-speaker-cal: $board: refused, speakers stay off" >&2
+    rm -f "$cal"
+    status=1
+  fi
+done <"$boards"
+exit $status

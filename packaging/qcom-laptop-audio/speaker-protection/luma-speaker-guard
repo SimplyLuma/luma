@@ -1,0 +1,600 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: BSD-3-Clause
+"""Speaker protection watchdog for Snapdragon laptops with WSA884x amplifiers.
+
+  luma-speaker-guard run                    system service (Restart=always)
+  luma-speaker-guard status                 print /run/luma/speaker-protection/state
+  luma-speaker-guard calibrate [--force-board-state]
+                                            measure R0/T0 (amps powered: only with
+                                            the hardware proof plan, see design s4)
+
+The ADSP runs the protection (SP RX + SP VI, kernel + topology + calibration
+file). The guard is a second, independent layer:
+- whenever a playback FE that is routed to a WSA backend runs, it opens the VI
+  tap FE (S32_LE, 2 x amps channels) so the VI graph starts (the kernel stops
+  WSA playback when VI does not run) and checks the feedback: data within
+  200 ms, no channel stuck, nothing pinned at full scale, and (once the board's
+  scales are known) V/I in the coil's range;
+- on a fault it mutes in the kernel (WSA digital volumes 0, WSA routes 0),
+  closes the tap, logs, retries once after 5 s, then holds the speakers off
+  until the next boot (routes forced back to 0 whenever something sets them);
+- it applies the stored per-unit R0/T0 calibration before the VI graph runs,
+  or clears it (the DSP then uses its safe default);
+- it publishes its state for Settings (read only: no toggle).
+"""
+
+import argparse
+import datetime
+import hashlib
+import json
+import os
+import re
+import select
+import signal
+import struct
+import subprocess
+import sys
+import time
+
+BOARDS = "/usr/share/luma/qcom-laptop-audio/boards.tsv"
+GUARD_CONF = "/usr/share/luma/qcom-laptop-audio/speaker-guard.json"
+FIRMWARE_DIR = "/etc/luma/device-firmware"
+RUN_DIR = "/run/luma/speaker-protection"
+LIB_DIR = "/var/lib/luma/speaker-protection"
+BOARD_COLUMNS = ("source", "firmware", "speakers", "amps", "acdb_path", "acdb_sha256",
+                 "sp_subgraph", "sp_map", "sp_tags", "vi_rate")
+MODULE_ID_SP_VI = 0x070010E3
+
+POLL = 0.05
+RECHECK = 0.25
+VI_START_TIMEOUT = 0.2
+WINDOW = 0.1
+RETRY_AFTER = 5.0
+MAX_SPEAKERS = 4
+R0T0_SIZE = 4 + MAX_SPEAKERS * 8
+CALIB_RESULT_SIZE = 8 + MAX_SPEAKERS * 4
+CALIB_STATE_INACTIVE = 1
+FULL_SCALE = 0x7FFFFF00
+COOL_DOWN = 180
+CALIB_MAX_AGE_DAYS = 90
+
+MUTE_PATTERNS = (r"^WSA2? WSA_RX\d Digital Volume$", r"^WSA_CODEC_DMA_RX_\d Audio Mixer \S+$")
+ROUTE_PATTERN = r"^WSA_CODEC_DMA_RX_\d Audio Mixer (\S+)$"
+VI_SWITCH_PATTERNS = (r"^WSA2? WSA_AIF_VI Mixer WSA_SPKR_VI_\d$", r"^\S+ VISENSE Switch$")
+
+
+def log(msg):
+    print(f"luma-speaker-guard: {msg}", flush=True)
+
+
+class GuardError(Exception):
+    pass
+
+
+# --- board data ---------------------------------------------------------------
+
+def read_boards(path=BOARDS):
+    rows = []
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            if line.startswith("#") or not line.strip():
+                continue
+            cols = line.rstrip("\n").split("\t")
+            if len(cols) != len(BOARD_COLUMNS):
+                raise GuardError(f"{path}: row with {len(cols)} columns")
+            row = dict(zip(BOARD_COLUMNS, cols))
+            row["board"] = os.path.basename(row["source"]).removesuffix(".m4")
+            rows.append(row)
+    return rows
+
+
+def vi_iid(row):
+    for item in row["sp_map"].split(","):
+        _, mid, tiid = (int(x, 0) for x in item.split(":"))
+        if mid == MODULE_ID_SP_VI:
+            return tiid
+    raise GuardError(f"{row['board']}: no SP VI in sp_map")
+
+
+def vi_controls(row):
+    base = f"SP VI {vi_iid(row):08x}"
+    return {"r0t0": f"{base} R0T0", "mode": f"{base} Mode", "result": f"{base} Calib Result"}
+
+
+def load_conf(path=GUARD_CONF):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+
+
+# --- VI analysis ----------------------------------------------------------------
+
+def analyze(frames, channels, scales=None):
+    """Check one window of S32_LE interleaved VI words (V1 I1 V2 I2 ...).
+    Returns a list of faults (empty = plausible)."""
+    n = len(frames) // (4 * channels)
+    if n == 0:
+        return ["no VI data"]
+    words = struct.unpack_from(f"<{n * channels}i", frames)
+    faults = []
+    for ch in range(channels):
+        s = words[ch::channels]
+        kind = "V" if ch % 2 == 0 else "I"
+        name = f"{kind}{ch // 2 + 1}"
+        if min(s) == max(s):
+            faults.append(f"{name} stuck at {s[0] & 0xFFFFFFFF:#010x}")
+            continue
+        pinned = sum(1 for x in s if x >= FULL_SCALE or x <= -FULL_SCALE)
+        if pinned * 100 > n:
+            faults.append(f"{name} at full scale in {pinned}/{n} samples")
+    if scales and not faults:
+        faults += check_impedance(words, channels, scales)
+    return faults
+
+
+def rms(seq):
+    seq = list(seq)
+    mean = sum(seq) / len(seq)
+    return (sum((x - mean) ** 2 for x in seq) / len(seq)) ** 0.5
+
+
+def check_impedance(words, channels, scales):
+    """scales: {"v_volts_per_lsb", "i_amps_per_lsb", "ohm_min", "ohm_max",
+    "v_floor_volts"} measured in hardware step 2; never assumed."""
+    faults = []
+    for spk in range(channels // 2):
+        v = rms(words[2 * spk::channels]) * scales["v_volts_per_lsb"]
+        i = rms(words[2 * spk + 1::channels]) * scales["i_amps_per_lsb"]
+        if v < scales["v_floor_volts"]:
+            continue
+        if i <= 0 or not scales["ohm_min"] <= v / i <= scales["ohm_max"]:
+            faults.append(f"speaker {spk + 1}: V/I {v:.3g} V / {i:.3g} A outside the coil range")
+    return faults
+
+
+# --- R0/T0 ----------------------------------------------------------------------
+
+def encode_r0t0(entries):
+    """entries: [(r0_ohm, t0_celsius)] -> R0T0 control bytes (36 B)."""
+    if len(entries) > MAX_SPEAKERS:
+        raise GuardError("too many speakers")
+    out = struct.pack("<I", len(entries))
+    for r0, t0 in entries:
+        if not 0 < r0 < 64 or not -30 <= t0 <= 80:
+            raise GuardError(f"R0 {r0} ohm / T0 {t0} C out of range")
+        out += struct.pack("<ihh", round(r0 * (1 << 24)), round(t0 * (1 << 6)), 0)
+    return out + b"\0" * (R0T0_SIZE - len(out))
+
+
+def decode_calib_result(data, speakers):
+    if len(data) < CALIB_RESULT_SIZE:
+        raise GuardError("short calibration result")
+    num, state = struct.unpack_from("<II", data)
+    if num != speakers:
+        raise GuardError(f"calibration result for {num} speakers, want {speakers}")
+    r0 = struct.unpack_from(f"<{num}i", data, 8)
+    return state, [x / (1 << 24) for x in r0]
+
+
+def file_sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def stored_calibration(row, now=None, kernel=None):
+    """Validated stored R0/T0 entries, or None (safe default)."""
+    path = os.path.join(LIB_DIR, row["board"], "r0t0.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        amps = int(row["amps"])
+        entries = [(float(e["r0_ohm"]), float(e["t0_celsius"])) for e in data["speakers"]]
+        if len(entries) != amps or data["acdb_sha256"] != row["acdb_sha256"]:
+            return None
+        if kernel is not None and data.get("kernel") != kernel:
+            return None
+        age = (now or time.time()) - float(data["time"])
+        if not 0 <= age <= CALIB_MAX_AGE_DAYS * 86400:
+            return None
+        encode_r0t0(entries)
+        return entries
+    except (OSError, ValueError, KeyError, TypeError, GuardError):
+        return None
+
+
+# --- ALSA access (amixer / arecord / procfs) --------------------------------------
+
+class Alsa:
+    def __init__(self, card):
+        self.card = str(card)
+
+    def controls(self):
+        out = subprocess.run(["amixer", "-c", self.card, "controls"], capture_output=True,
+                             text=True, check=True).stdout
+        return re.findall(r"name='([^']*)'", out)
+
+    def get(self, name):
+        out = subprocess.run(["amixer", "-c", self.card, "cget", f"name={name}"], capture_output=True,
+                             text=True, check=True).stdout
+        m = re.search(r"^\s*: values=(.*)$", out, re.M)
+        if not m:
+            raise GuardError(f"cannot read {name}")
+        return m.group(1).strip()
+
+    def set(self, name, value):
+        subprocess.run(["amixer", "-q", "-c", self.card, "cset", f"name={name}", str(value)],
+                       capture_output=True, check=True)
+
+    def get_bytes(self, name):
+        return bytes(int(x, 0) for x in self.get(name).split(","))
+
+    def set_bytes(self, name, data):
+        self.set(name, ",".join(str(b) for b in data))
+
+    def running_playback(self):
+        """FE names of playback PCMs with a running substream."""
+        out = []
+        base = f"/proc/asound/card{self.card}"
+        for pcm in sorted(os.listdir(base)):
+            if not re.fullmatch(r"pcm\d+p", pcm):
+                continue
+            name = pcm_name(os.path.join(base, pcm))
+            for sub in os.listdir(os.path.join(base, pcm)):
+                try:
+                    with open(os.path.join(base, pcm, sub, "status"), encoding="utf-8") as f:
+                        if "state: RUNNING" in f.read():
+                            out.append(name)
+                except OSError:
+                    pass
+        return out
+
+    def capture_device(self, fe):
+        base = f"/proc/asound/card{self.card}"
+        for pcm in os.listdir(base):
+            if re.fullmatch(r"pcm\d+c", pcm) and pcm_name(os.path.join(base, pcm)) == fe:
+                return int(pcm[3:-1])
+        raise GuardError(f"no capture PCM for {fe}")
+
+    def open_tap(self, device, channels, rate):
+        return subprocess.Popen(["arecord", "-q", "-D", f"hw:{self.card},{device}", "-t", "raw",
+                                 "-f", "S32_LE", "-c", str(channels), "-r", str(rate)],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    @staticmethod
+    def read_tap(tap):
+        """Bytes available now (b"" for none), None once the tap has ended."""
+        if tap.poll() is not None:
+            return None
+        data = b""
+        fd = tap.stdout.fileno()
+        while select.select([fd], [], [], 0)[0]:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                return None
+            data += chunk
+        return data
+
+
+def pcm_name(pcm_dir):
+    """'MultiMedia8' from the PCM's info id ('MultiMedia8 (*)' and the like)."""
+    for sub in sorted(os.listdir(pcm_dir)):
+        try:
+            with open(os.path.join(pcm_dir, sub, "info"), encoding="utf-8") as f:
+                m = re.search(r"^id: (\S+)", f.read(), re.M)
+                if m:
+                    return m.group(1)
+        except OSError:
+            pass
+    return ""
+
+
+def find_card(rows):
+    """(card number, board row) for the first card that has a board's SP VI controls."""
+    for line in open("/proc/asound/cards", encoding="utf-8"):
+        m = re.match(r"\s*(\d+) \[", line)
+        if not m:
+            continue
+        names = set(Alsa(m.group(1)).controls())
+        for row in rows:
+            if row["speakers"] != "off" and vi_controls(row)["mode"] in names:
+                return m.group(1), row
+    return None, None
+
+
+# --- the guard --------------------------------------------------------------------
+
+class Guard:
+    def __init__(self, alsa, row, conf, clock=time.monotonic, run_dir=RUN_DIR):
+        self.alsa, self.row, self.conf, self.clock, self.run_dir = alsa, row, conf, clock, run_dir
+        self.amps = int(row["amps"])
+        self.channels = 2 * self.amps
+        self.rate = int(row["vi_rate"])
+        self.ctl = vi_controls(row)
+        self.tap = None
+        self.tap_started = 0.0
+        self.buf = b""
+        self.got_data = False
+        self.next_check = 0.0
+        self.faults = 0
+        self.saved = {}
+        self.retry_at = None
+        self.held = os.path.exists(os.path.join(run_dir, "held"))
+        self.state = "held" if self.held else "inactive"
+        self.reason = "held since an earlier fault this boot" if self.held else ""
+        self.calibrated = False
+        names = alsa.controls()
+        self.mute_names = [n for n in names if any(re.match(p, n) for p in MUTE_PATTERNS)]
+        self.vi_switches = [n for n in names if any(re.match(p, n) for p in VI_SWITCH_PATTERNS)]
+        self.tap_fe = conf.get("vi_fe", "MultiMedia8")
+        self.tap_route = f"{self.tap_fe} Mixer WSA_CODEC_DMA_TX_0"
+        missing = [c for c in list(self.ctl.values()) + [self.tap_route] if c not in names]
+        if missing or len(self.vi_switches) != 2 * self.amps:
+            raise GuardError(f"card lacks speaker protection controls: {missing or self.vi_switches}")
+
+    # state
+    def publish(self):
+        os.makedirs(self.run_dir, exist_ok=True)
+        tmp = os.path.join(self.run_dir, ".state")
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"board": self.row["board"], "state": self.state, "reason": self.reason,
+                       "faults": self.faults, "calibrated": self.calibrated,
+                       "board_state": self.row["speakers"]}, f)
+        os.replace(tmp, os.path.join(self.run_dir, "state"))
+
+    def set_state(self, state, reason=""):
+        if (state, reason) != (self.state, self.reason):
+            self.state, self.reason = state, reason
+            log(f"{state}{': ' + reason if reason else ''}")
+            self.publish()
+
+    # calibration data
+    def apply_calibration(self, kernel=None):
+        entries = stored_calibration(self.row, kernel=kernel)
+        self.alsa.set_bytes(self.ctl["r0t0"], encode_r0t0(entries or []))
+        self.calibrated = bool(entries)
+        log("per-unit R0/T0 applied" if entries else "no valid R0/T0: DSP safe default")
+
+    # actions
+    def wsa_playback(self):
+        running = set(self.alsa.running_playback())
+        if not running:
+            return False
+        for name in self.mute_names:
+            m = re.match(ROUTE_PATTERN, name)
+            if m and m.group(1) in running and self.alsa.get(name) not in ("off", "0"):
+                return True
+        return False
+
+    def routes_on(self):
+        return [n for n in self.mute_names if re.match(ROUTE_PATTERN, n)
+                and self.alsa.get(n) not in ("off", "0")]
+
+    def mute(self):
+        for name in self.mute_names:
+            value = self.alsa.get(name)
+            self.saved.setdefault(name, value)
+            self.alsa.set(name, 0)
+
+    def restore(self):
+        for name, value in self.saved.items():
+            self.alsa.set(name, value)
+        self.saved = {}
+
+    def start_tap(self):
+        for name in self.vi_switches + [self.tap_route]:
+            self.alsa.set(name, 1)
+        self.tap = self.alsa.open_tap(self.alsa.capture_device(self.tap_fe), self.channels, self.rate)
+        self.tap_started = self.clock()
+        self.buf, self.got_data = b"", False
+        self.set_state("watching")
+
+    def stop_tap(self):
+        if self.tap:
+            self.tap.terminate()
+            try:
+                self.tap.wait(1)
+            except subprocess.TimeoutExpired:
+                self.tap.kill()
+            self.tap = None
+        self.alsa.set(self.tap_route, 0)
+        self.mark_playback()
+
+    def mark_playback(self):
+        os.makedirs(self.run_dir, exist_ok=True)
+        with open(os.path.join(self.run_dir, "last-playback"), "w", encoding="utf-8") as f:
+            f.write(f"{time.time():.0f}\n")
+
+    def read_tap(self):
+        return self.alsa.read_tap(self.tap)
+
+    def fault(self, reason):
+        self.faults += 1
+        self.mute()
+        self.stop_tap()
+        if self.faults == 1:
+            self.retry_at = self.clock() + RETRY_AFTER
+            self.set_state("fault", f"{reason}; speakers muted, retry in {RETRY_AFTER:.0f} s")
+        else:
+            self.held = True
+            os.makedirs(self.run_dir, exist_ok=True)
+            open(os.path.join(self.run_dir, "held"), "w").close()
+            self.set_state("held", f"{reason}; speakers off until the next boot")
+
+    def step(self):
+        now = self.clock()
+        if self.held:
+            if self.routes_on():
+                log("speaker route set while held: forcing it off")
+                self.mute()
+            return
+        if self.retry_at is not None:
+            if now < self.retry_at:
+                return
+            self.retry_at = None
+            log("retrying once")
+            self.restore()
+            self.set_state("inactive")
+        if self.tap is None:
+            if self.wsa_playback():
+                self.start_tap()
+            return
+        data = self.read_tap()
+        if data is None:
+            self.fault("VI tap closed")
+            return
+        self.buf += data
+        frame = 4 * self.channels
+        window = int(self.rate * WINDOW) * frame
+        if self.buf:
+            self.got_data = True
+        elif not self.got_data and now - self.tap_started > VI_START_TIMEOUT:
+            self.fault(f"no VI data within {VI_START_TIMEOUT * 1000:.0f} ms")
+            return
+        while len(self.buf) >= window:
+            faults = analyze(self.buf[:window], self.channels, self.conf.get("scales"))
+            self.buf = self.buf[window:]
+            if faults:
+                self.fault(", ".join(faults))
+                return
+        if now >= self.next_check:
+            self.next_check = now + RECHECK
+            if not self.wsa_playback():
+                self.stop_tap()
+                self.set_state("inactive")
+
+
+# --- calibration ----------------------------------------------------------------
+
+def hwmon_temps(name="wsa884x"):
+    temps = []
+    base = "/sys/class/hwmon"
+    for h in sorted(os.listdir(base)):
+        try:
+            with open(os.path.join(base, h, "name"), encoding="utf-8") as f:
+                if f.read().strip() != name:
+                    continue
+            with open(os.path.join(base, h, "temp1_input"), encoding="utf-8") as f:
+                temps.append(int(f.read()) / 1000)
+        except OSError:
+            continue
+    return temps
+
+
+def calibration_ready(row, conf, temps, idle_seconds, force=False):
+    """Reasons calibration must not run now (empty = may run)."""
+    bad = []
+    if row["speakers"] != "on" and not force:
+        bad.append(f"board state {row['speakers']}: calibration only on proven boards")
+    calib = conf.get("calibration") or {}
+    for key in ("seconds", "done_state", "r0_safe_ohm"):
+        if calib.get(key) is None:
+            bad.append(f"calibration.{key} not measured yet (hardware proof plan step 5)")
+    if len(temps) != int(row["amps"]):
+        bad.append(f"{len(temps)} amplifier temperatures, want {row['amps']}")
+    elif not all(15 <= t <= 40 for t in temps) or max(temps) - min(temps) > 3:
+        bad.append(f"amplifier temperatures {temps} not within 15-40 C and 3 C of each other")
+    if idle_seconds < COOL_DOWN:
+        bad.append(f"speakers idle {idle_seconds:.0f} s, need {COOL_DOWN} s")
+    return bad
+
+
+def accept_calibration(row, conf, r0_dsp, r0_vi):
+    """Both R0 estimates agree within 3 % and lie in [R0_safe, 1.3 R0_safe]."""
+    safe = conf["calibration"]["r0_safe_ohm"]
+    if len(r0_dsp) != int(row["amps"]) or len(r0_vi) != len(r0_dsp):
+        return False
+    return all(safe <= a <= 1.3 * safe and abs(a - b) <= 0.03 * a for a, b in zip(r0_dsp, r0_vi))
+
+
+def store_calibration(row, r0, t0, kernel, lib_dir=LIB_DIR):
+    d = os.path.join(lib_dir, row["board"])
+    os.makedirs(d, exist_ok=True)
+    tmp = os.path.join(d, ".r0t0.json")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"speakers": [{"r0_ohm": a, "t0_celsius": b} for a, b in zip(r0, t0)],
+                   "acdb_sha256": row["acdb_sha256"], "kernel": kernel, "time": time.time(),
+                   "date": datetime.datetime.now(datetime.timezone.utc).isoformat()}, f)
+    os.replace(tmp, os.path.join(d, "r0t0.json"))
+
+
+def cmd_calibrate(args):
+    rows = read_boards(args.boards)
+    card, row = find_card(rows)
+    if row is None:
+        raise GuardError("no speaker protection card")
+    conf = load_conf(args.conf).get(row["board"], {})
+    try:
+        idle = time.time() - os.path.getmtime(os.path.join(RUN_DIR, "last-playback"))
+    except OSError:
+        idle = 0
+    bad = calibration_ready(row, conf, hwmon_temps(), idle, args.force_board_state)
+    if bad:
+        raise GuardError("calibration refused: " + "; ".join(bad))
+    # The measurement itself (Mode=Calibration, silence on the WSA FE, tap V/I at the
+    # pilot, Calib Result until done_state) runs only once step 5 of the proof plan
+    # has measured the constants above; until then this point is unreachable.
+    raise GuardError("calibration measurement not enabled for this board")
+
+
+def cmd_run(args):
+    rows = read_boards(args.boards)
+    card, row = find_card(rows)
+    if row is None:
+        log("no card with speaker protection controls: nothing to guard")
+        signal.pause()
+        return
+    conf = load_conf(args.conf).get(row["board"], {})
+    # If the guard cannot start, nothing opens the VI tap and the kernel stops
+    # any WSA playback (no VI within 500 ms): the failure stays closed.
+    guard = Guard(Alsa(card), row, conf)
+    log(f"card {card}, board {row['board']} ({row['speakers']})")
+    guard.mark_playback()
+    try:
+        guard.apply_calibration(kernel=os.uname().release)
+    except (GuardError, subprocess.CalledProcessError) as e:
+        log(f"could not apply R0/T0 ({e}); DSP keeps its safe default")
+    guard.publish()
+    while True:
+        try:
+            guard.step()
+        except (GuardError, OSError, subprocess.CalledProcessError) as e:
+            try:
+                guard.fault(f"guard error: {e}")
+            except (GuardError, OSError, subprocess.CalledProcessError) as e2:
+                log(f"cannot mute ({e2}); exiting so systemd restarts the guard")
+                raise
+        time.sleep(POLL)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="luma-speaker-guard")
+    ap.add_argument("--boards", default=BOARDS)
+    ap.add_argument("--conf", default=GUARD_CONF)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("run")
+    sub.add_parser("status")
+    c = sub.add_parser("calibrate")
+    c.add_argument("--force-board-state", action="store_true",
+                   help="allow on a board still validating (proof plan step 5 only)")
+    args = ap.parse_args(argv)
+    try:
+        if args.cmd == "run":
+            cmd_run(args)
+        elif args.cmd == "status":
+            with open(os.path.join(RUN_DIR, "state"), encoding="utf-8") as f:
+                print(f.read())
+        else:
+            cmd_calibrate(args)
+    except (GuardError, OSError, subprocess.CalledProcessError) as e:
+        print(f"luma-speaker-guard: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

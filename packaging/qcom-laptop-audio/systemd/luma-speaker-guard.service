@@ -1,0 +1,21 @@
+[Unit]
+Description=Speaker protection watchdog (VI feedback check, mute on fault)
+After=luma-speaker-cal.service sound.target
+Wants=luma-speaker-cal.service
+
+[Service]
+ExecStart=/usr/libexec/luma/speaker-protection/luma-speaker-guard run
+Restart=always
+RestartSec=1
+RuntimeDirectory=luma/speaker-protection
+RuntimeDirectoryPreserve=yes
+StateDirectory=luma/speaker-protection
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+Nice=-5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,2 @@
+enable luma-speaker-cal.service
+enable luma-speaker-guard.service

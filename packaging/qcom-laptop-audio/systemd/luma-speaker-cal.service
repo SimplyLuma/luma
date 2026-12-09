@@ -1,0 +1,22 @@
+[Unit]
+Description=Speaker protection calibration from the vendor ACDB
+Documentation=file:///usr/share/luma/qcom-laptop-audio/boards.tsv
+DefaultDependencies=no
+After=local-fs.target
+Before=sound.target luma-speaker-guard.service
+ConditionPathIsDirectory=/etc/luma/device-firmware
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/luma/speaker-protection/luma-speaker-cal
+ProtectSystem=strict
+ReadWritePaths=/etc/luma/device-firmware
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+UMask=0022
+
+[Install]
+WantedBy=sound.target
