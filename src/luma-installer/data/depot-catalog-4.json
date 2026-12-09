@@ -1,6 +1,6 @@
 {
   "schema_version": 4,
-  "generated_at": "2026-11-08T04:40:00Z",
+  "generated_at": "2026-12-09T21:05:38Z",
   "collections": [
     {
       "id": "office",
@@ -294,10 +294,10 @@
       "distribution": "publisher",
       "homepage": "https://simplyluma.com/apps/ari",
       "icon": {
-        "url": "https://dl.simplyluma.com/media/listings/ari/icon-512-f2b40aa313e735c6.png",
-        "sha256": "f2b40aa313e735c675707f0d5502ee76eb33722dac666611cad48d31b3a8c028",
-        "width": 512,
-        "height": 512
+        "url": "https://dl.simplyluma.com/media/listings/ari/59696b3328a917f2e7e3850340a26ad470d6546bece8e4ac455e233b28fc689c.svg",
+        "sha256": "59696b3328a917f2e7e3850340a26ad470d6546bece8e4ac455e233b28fc689c",
+        "width": 1024,
+        "height": 1024
       },
       "id": "ari",
       "license": "Apache-2.0",
@@ -446,7 +446,7 @@
         "name": "nmcmil"
       },
       "distribution": "publisher",
-      "homepage": "https://github.com/nmcmil/Aura",
+      "homepage": "https://gitlab.com/simplyluma/apps/aura",
       "icon": {
         "url": "https://dl.simplyluma.com/media/listings/aura/icon-512-97739525cf2815a1.png",
         "sha256": "97739525cf2815a1d0da1bb6f684a421ed097df2e63e1056c2f4107dbee4452a",
@@ -491,7 +491,7 @@
       ],
       "sign_in": "none",
       "source_id": "io.github.nmcmil.Aura",
-      "source_url": "https://github.com/nmcmil/Aura",
+      "source_url": "https://gitlab.com/simplyluma/apps/aura",
       "sources": {
         "flatpak": {
           "repository": "luma",
@@ -911,10 +911,10 @@
       "distribution": "publisher",
       "homepage": "https://simplyluma.com/apps/calendar",
       "icon": {
-        "url": "https://dl.simplyluma.com/media/listings/calendar/icon-512-1c00af7613f748ff.png",
-        "sha256": "1c00af7613f748ff205a7cbc4e7fbf68a9c5fc17a0dcb5a46ab26625d39132aa",
-        "width": 512,
-        "height": 512
+        "url": "https://dl.simplyluma.com/media/listings/calendar/8ad10af2947db3b384f96ec54d03b33666acac098b5b3739e963a449db0dfcbb.svg",
+        "sha256": "8ad10af2947db3b384f96ec54d03b33666acac098b5b3739e963a449db0dfcbb",
+        "width": 1024,
+        "height": 1024
       },
       "id": "calendar",
       "keywords": [
@@ -995,10 +995,10 @@
       "distribution": "publisher",
       "homepage": "https://simplyluma.com/apps/camera",
       "icon": {
-        "url": "https://dl.simplyluma.com/media/listings/camera/icon-512-5c971d0a329ce08d.png",
-        "sha256": "5c971d0a329ce08d798ba71d25c3a9486e6576fe79bdc53f44099acacef58470",
-        "width": 512,
-        "height": 512
+        "url": "https://dl.simplyluma.com/media/listings/camera/a0a122f2122bae1a7835adb19200bad9c8befb7768eb2bf2a8780c031135f69b.svg",
+        "sha256": "a0a122f2122bae1a7835adb19200bad9c8befb7768eb2bf2a8780c031135f69b",
+        "width": 1024,
+        "height": 1024
       },
       "id": "camera",
       "license": "Apache-2.0 AND CC-BY-SA-4.0",
@@ -1094,7 +1094,7 @@
         "verified": "organization"
       },
       "distribution": "publisher",
-      "homepage": "https://github.com/SimplyLuma/Canvas",
+      "homepage": "https://simplyluma.com/apps/canvas",
       "icon": {
         "url": "https://dl.simplyluma.com/media/listings/canvas/icon-512-f80b2078bed5b927.png",
         "sha256": "f80b2078bed5b927b8ca8a76790d02c2e74caa6db74da280a151622be9356eb8",
@@ -1137,7 +1137,7 @@
       ],
       "sign_in": "none",
       "source_id": "org.projectluma.Canvas",
-      "source_url": "https://github.com/SimplyLuma/Canvas",
+      "source_url": "https://gitlab.com/simplyluma/apps/canvas",
       "sources": {
         "flatpak": {
           "repository": "luma",
@@ -1175,10 +1175,10 @@
       "distribution": "publisher",
       "homepage": "https://simplyluma.com/apps/charlie",
       "icon": {
-        "url": "https://dl.simplyluma.com/media/listings/charlie/icon-256-2c04f4b762a7e035.png",
-        "sha256": "2c04f4b762a7e035862e79d2be92e308b7ea127103141cd0338a06672a126ca2",
-        "width": 256,
-        "height": 256
+        "url": "https://dl.simplyluma.com/media/listings/charlie/0bd4e8a2750f599cf686c79e78410d6f8a735b8226d9289312f90b88d797f209.svg",
+        "sha256": "0bd4e8a2750f599cf686c79e78410d6f8a735b8226d9289312f90b88d797f209",
+        "width": 1024,
+        "height": 1024
       },
       "id": "charlie",
       "keywords": [
@@ -1576,10 +1576,10 @@
       "distribution": "publisher",
       "homepage": "https://simplyluma.com/apps/clock",
       "icon": {
-        "url": "https://dl.simplyluma.com/media/listings/clock/icon-512-0bda36311c40b68d.png",
-        "sha256": "0bda36311c40b68d35b44df1e77ef79840714fc2522149956d1111d436bdbb19",
-        "width": 512,
-        "height": 512
+        "url": "https://dl.simplyluma.com/media/listings/clock/2b0a6759fc1879b5303694dcb0c4e67dd1d00f4aafad675585ba356f3ff2dc0c.svg",
+        "sha256": "2b0a6759fc1879b5303694dcb0c4e67dd1d00f4aafad675585ba356f3ff2dc0c",
+        "width": 1024,
+        "height": 1024
       },
       "id": "clock",
       "license": "Apache-2.0 AND CC-BY-SA-4.0",
@@ -1627,6 +1627,87 @@
       "visibility": "public"
     },
     {
+      "app_id": "io.github.nmcmil.Coffer",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "backend": "flatpak",
+      "branch": "stable",
+      "categories": [],
+      "channel": {
+        "kind": "luma",
+        "title": "Luma Depot",
+        "publisher": "nmcmildotcom"
+      },
+      "description": "Personal finance for Luma. Type a transaction in words, like \"$10 at the vet yesterday\", and Coffer fills in the amount, category, account and date. Set monthly budgets per category, see each month with a balance chart, keep several accounts, search and filter, and import or export CSV. Everything stays on your device. One app for desktop, tablet and phone.",
+      "developer": {
+        "id": "dev_TFEA7H8gz7Sm",
+        "name": "nmcmildotcom",
+        "verified": "organization"
+      },
+      "distribution": "publisher",
+      "homepage": "https://github.com/nmcmil/coffer",
+      "icon": {
+        "url": "https://dl.simplyluma.com/media/listings/coffer/997d66a8c7f485889cb85356bbf4502e623923437f04bfc7e4de6aa2140e3e69.png",
+        "sha256": "997d66a8c7f485889cb85356bbf4502e623923437f04bfc7e4de6aa2140e3e69",
+        "width": 1024,
+        "height": 1024
+      },
+      "id": "coffer",
+      "license": "Apache-2.0",
+      "name": "Coffer",
+      "qualification": "admitted",
+      "qualification_reason": "Reviewed by Luma before 0.1.0 was published.",
+      "reference_url": "https://github.com/nmcmil/coffer",
+      "release": {
+        "version": "0.1.0",
+        "date": "2026-11-18",
+        "download_bytes": 213384
+      },
+      "repository": "luma",
+      "screenshots": [
+        {
+          "url": "https://dl.simplyluma.com/media/listings/coffer/83e1246a07d00da05d39446d6d79652579685ed8fd46816c09c299fa422ed42e.png",
+          "sha256": "83e1246a07d00da05d39446d6d79652579685ed8fd46816c09c299fa422ed42e",
+          "width": 1280,
+          "height": 760
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/coffer/813e6152171b3e17232fdd4880d7de6e80e7e2589ae4f383269438ef1b44b6f6.png",
+          "sha256": "813e6152171b3e17232fdd4880d7de6e80e7e2589ae4f383269438ef1b44b6f6",
+          "width": 1280,
+          "height": 760
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/coffer/95d1628d8a3c9ea62e17d082bc3814bbad4ffedbe3f6a99aeeb2e172b4985487.png",
+          "sha256": "95d1628d8a3c9ea62e17d082bc3814bbad4ffedbe3f6a99aeeb2e172b4985487",
+          "width": 1170,
+          "height": 2532
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/coffer/06c6193ee6a6695d116639381a34bf7da8cae5a472a87d365af03e90f399603d.png",
+          "sha256": "06c6193ee6a6695d116639381a34bf7da8cae5a472a87d365af03e90f399603d",
+          "width": 1170,
+          "height": 2532
+        }
+      ],
+      "sign_in": "none",
+      "source_id": "io.github.nmcmil.Coffer",
+      "source_url": "https://github.com/nmcmil/coffer",
+      "sources": {
+        "flatpak": {
+          "repository": "luma",
+          "source_id": "io.github.nmcmil.Coffer",
+          "branch": "stable"
+        }
+      },
+      "summary": "Track spending, income and budgets",
+      "support_url": "https://github.com/nmcmil/coffer/issues",
+      "tier": "verified",
+      "visibility": "public"
+    },
+    {
       "app_id": "org.projectluma.Connect",
       "architectures": [
         "x86_64",
@@ -1651,10 +1732,10 @@
       "distribution": "publisher",
       "homepage": "https://simplyluma.com/apps/connect",
       "icon": {
-        "url": "https://dl.simplyluma.com/media/listings/connect/icon-512-5deeaf0e3181321c.png",
-        "sha256": "5deeaf0e3181321c693399466663150a710cd529f54f6a7857adaa4568ac21ed",
-        "width": 512,
-        "height": 512
+        "url": "https://dl.simplyluma.com/media/listings/connect/ea1e7aa81da0f0210d5c1cff73329a7c370391ffa460ba5a5e19779f1edaec13.svg",
+        "sha256": "ea1e7aa81da0f0210d5c1cff73329a7c370391ffa460ba5a5e19779f1edaec13",
+        "width": 1024,
+        "height": 1024
       },
       "id": "connect",
       "license": "Apache-2.0",
@@ -1702,6 +1783,10 @@
       "summary": "Your Luma account, its devices and your phones.",
       "support_url": "https://hub.simplyluma.com/forum",
       "tier": "luma",
+      "tv": {
+        "runs": true,
+        "input": "remote"
+      },
       "visibility": "public"
     },
     {
@@ -1729,10 +1814,10 @@
       "distribution": "publisher",
       "homepage": "https://simplyluma.com/apps/contacts",
       "icon": {
-        "url": "https://dl.simplyluma.com/media/listings/contacts/icon-512-4e5a7caa73cc92d4.png",
-        "sha256": "4e5a7caa73cc92d41d0100d47c03aed55ccbbaa3259a88e9200933eebbd346c8",
-        "width": 512,
-        "height": 512
+        "url": "https://dl.simplyluma.com/media/listings/contacts/25ca1be2ffc44129af9a878127d4efdc5e13f236be320e5fc1f3624eaee8bf48.svg",
+        "sha256": "25ca1be2ffc44129af9a878127d4efdc5e13f236be320e5fc1f3624eaee8bf48",
+        "width": 1024,
+        "height": 1024
       },
       "id": "contacts",
       "license": "Apache-2.0 AND CC-BY-SA-4.0",
@@ -1806,12 +1891,12 @@
         "verified": "organization"
       },
       "distribution": "publisher",
-      "homepage": "https://github.com/SimplyLuma/Focus",
+      "homepage": "https://simplyluma.com/apps/focus",
       "icon": {
-        "url": "https://dl.simplyluma.com/media/listings/darkroom/icon-512-2185cebd91d9df96.png",
-        "sha256": "2185cebd91d9df9645fb4d4b561f050468ad8eb92362143342dc9501d24c067a",
-        "width": 512,
-        "height": 512
+        "url": "https://dl.simplyluma.com/media/listings/darkroom/b4ddb7ea7660eb7b11cb64830ece1605ac0124f5a8b4d430a08043422448c19d.svg",
+        "sha256": "b4ddb7ea7660eb7b11cb64830ece1605ac0124f5a8b4d430a08043422448c19d",
+        "width": 1024,
+        "height": 1024
       },
       "id": "darkroom",
       "keywords": [
@@ -1855,7 +1940,7 @@
       ],
       "sign_in": "none",
       "source_id": "org.projectluma.Darkroom",
-      "source_url": "https://github.com/SimplyLuma/Focus",
+      "source_url": "https://gitlab.com/simplyluma/apps/focus",
       "sources": {
         "flatpak": {
           "repository": "luma",
@@ -2096,6 +2181,95 @@
       "visibility": "public"
     },
     {
+      "app_id": "com.charleshartmann.Earshot",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "backend": "flatpak",
+      "branch": "stable",
+      "categories": [],
+      "channel": {
+        "kind": "luma",
+        "title": "Luma Depot",
+        "publisher": "Hartmann Studios"
+      },
+      "description": "Find, follow and play podcasts on Luma. Browse Apple Podcasts charts, search for shows, or add any public RSS feed. Keep your place, queue episodes, listen offline, and use chapters, playback speed and a sleep timer. Free with no ads or account. Optional Earshot Plus adds voice boost, intro and outro skips, auto-downloads and stats. Stripe handles checkout. An email is used only for purchases and restores.",
+      "developer": {
+        "id": "dev_uq7G1EDedDbe",
+        "name": "Hartmann Studios",
+        "verified": "organization"
+      },
+      "distribution": "publisher",
+      "homepage": "https://github.com/chartmann1590/earshot",
+      "icon": {
+        "url": "https://dl.simplyluma.com/media/listings/earshot/e4233cf299d33f9969dc8e297e910e6ad2611893f2905b656cadad899d71e339.png",
+        "sha256": "e4233cf299d33f9969dc8e297e910e6ad2611893f2905b656cadad899d71e339",
+        "width": 1024,
+        "height": 1024
+      },
+      "id": "earshot",
+      "license": "GPL-3.0-or-later",
+      "name": "Earshot",
+      "qualification": "admitted",
+      "qualification_reason": "Reviewed by Luma before 1.2.2 was published.",
+      "reference_url": "https://github.com/chartmann1590/earshot",
+      "release": {
+        "version": "1.2.2",
+        "date": "2026-11-24",
+        "download_bytes": 119696
+      },
+      "repository": "luma",
+      "screenshots": [
+        {
+          "url": "https://dl.simplyluma.com/media/listings/earshot/bcc65403536cc83c8263945ce5efb94a3966d6e9446b770665c51314ad12eaad.png",
+          "sha256": "bcc65403536cc83c8263945ce5efb94a3966d6e9446b770665c51314ad12eaad",
+          "width": 1286,
+          "height": 800
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/earshot/a82f58a033f7764ed369e9ab590ce7973a72cef451447bae3108ef23f5aead9e.png",
+          "sha256": "a82f58a033f7764ed369e9ab590ce7973a72cef451447bae3108ef23f5aead9e",
+          "width": 1170,
+          "height": 2532
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/earshot/9d77919359098fa6f1d0d94f16b88c2c408393f29cfede435dff812b7d9af931.png",
+          "sha256": "9d77919359098fa6f1d0d94f16b88c2c408393f29cfede435dff812b7d9af931",
+          "width": 1286,
+          "height": 800
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/earshot/0a69b637742c7beee32973a83e35535a70eafcc4e8222d0a999b16a476ede356.png",
+          "sha256": "0a69b637742c7beee32973a83e35535a70eafcc4e8222d0a999b16a476ede356",
+          "width": 1286,
+          "height": 800
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/earshot/05a426593e3660c5d1c8523248070fc54648ec9cefabcf8b6677547de82c6f20.png",
+          "sha256": "05a426593e3660c5d1c8523248070fc54648ec9cefabcf8b6677547de82c6f20",
+          "width": 1280,
+          "height": 886
+        }
+      ],
+      "sign_in": "none",
+      "source_id": "com.charleshartmann.Earshot",
+      "sources": {
+        "flatpak": {
+          "repository": "luma",
+          "source_id": "com.charleshartmann.Earshot",
+          "branch": "stable"
+        }
+      },
+      "summary": "Find, follow and listen to podcasts",
+      "support_url": "https://github.com/chartmann1590/earshot/issues",
+      "tier": "verified",
+      "tv": {
+        "runs": true
+      },
+      "visibility": "public"
+    },
+    {
       "architectures": [],
       "backend": "download",
       "categories": [
@@ -2251,10 +2425,10 @@
       "distribution": "publisher",
       "homepage": "https://simplyluma.com/apps/filer",
       "icon": {
-        "url": "https://dl.simplyluma.com/media/listings/filer/icon-512-6a0f10574a839941.png",
-        "sha256": "6a0f10574a83994177538ffbabccc21956a8f7ec48bb410a3c2a97f9792c190e",
-        "width": 512,
-        "height": 512
+        "url": "https://dl.simplyluma.com/media/listings/filer/2105167ab3aa5bcae377fa3bcfc4fc0376634d5d80b6ee478a9bc5de160b470b.svg",
+        "sha256": "2105167ab3aa5bcae377fa3bcfc4fc0376634d5d80b6ee478a9bc5de160b470b",
+        "width": 1024,
+        "height": 1024
       },
       "id": "filer",
       "keywords": [
@@ -2447,6 +2621,78 @@
       "summary": "Fast, Private & Safe Web Browser.",
       "support_url": "https://support.mozilla.org/",
       "tier": "listed",
+      "visibility": "public"
+    },
+    {
+      "app_id": "io.github.elomkdn.Gambit",
+      "architectures": [
+        "x86_64"
+      ],
+      "backend": "flatpak",
+      "branch": "stable",
+      "categories": [],
+      "channel": {
+        "kind": "luma",
+        "title": "Luma Depot",
+        "publisher": "Elom"
+      },
+      "description": "Gambit is a calm chess board for Luma. Play the computer at five levels, from learning the moves to full-strength Stockfish, or play a friend on the same device. Solve puzzles from real games, picked near your level, with a rating that follows you. The opening is named as you play, and every finished game can be reviewed: each side's accuracy, and the moves that cost the most, with the better move. Everything works offline.",
+      "developer": {
+        "id": "dev_hSyjcwfABGox",
+        "name": "Elom",
+        "verified": "organization"
+      },
+      "distribution": "publisher",
+      "homepage": "https://github.com/elomkdn/gambit",
+      "icon": {
+        "url": "https://dl.simplyluma.com/media/listings/gambit/c63e2a767d1c8148853dbe8dbb5e412adb065a4b7a11cb24a75c08d720e0261e.png",
+        "sha256": "c63e2a767d1c8148853dbe8dbb5e412adb065a4b7a11cb24a75c08d720e0261e",
+        "width": 512,
+        "height": 512
+      },
+      "id": "gambit",
+      "license": "GPL-3.0-or-later",
+      "name": "Gambit",
+      "qualification": "admitted",
+      "qualification_reason": "Reviewed by Luma before 0.1.0 was published.",
+      "reference_url": "https://github.com/elomkdn/gambit",
+      "release": {
+        "version": "0.1.0",
+        "date": "2026-11-25",
+        "download_bytes": 476888
+      },
+      "repository": "luma",
+      "screenshots": [
+        {
+          "url": "https://dl.simplyluma.com/media/listings/gambit/d9a4b37736129b1f76f358d5b395118d72073ac4bb5e8ba8148d3721fce97480.png",
+          "sha256": "d9a4b37736129b1f76f358d5b395118d72073ac4bb5e8ba8148d3721fce97480",
+          "width": 1280,
+          "height": 800
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/gambit/30b842d20ab72b89dd0b85720b872ba7b8e5dd44d7325bc39124453ddcde8e01.png",
+          "sha256": "30b842d20ab72b89dd0b85720b872ba7b8e5dd44d7325bc39124453ddcde8e01",
+          "width": 1280,
+          "height": 800
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/gambit/5a3bce4c2bdd9c7aafee6144a284cc9dfe0bd1c7577745ca81a9c9565ba6f25b.png",
+          "sha256": "5a3bce4c2bdd9c7aafee6144a284cc9dfe0bd1c7577745ca81a9c9565ba6f25b",
+          "width": 1170,
+          "height": 2532
+        }
+      ],
+      "sign_in": "none",
+      "source_id": "io.github.elomkdn.Gambit",
+      "sources": {
+        "flatpak": {
+          "repository": "luma",
+          "source_id": "io.github.elomkdn.Gambit",
+          "branch": "stable"
+        }
+      },
+      "summary": "Play chess against the computer or a friend",
+      "tier": "verified",
       "visibility": "public"
     },
     {
@@ -3091,6 +3337,10 @@
       "summary": "Ultimate entertainment center.",
       "support_url": "https://forum.kodi.tv/",
       "tier": "listed",
+      "tv": {
+        "runs": true,
+        "input": "remote"
+      },
       "visibility": "public"
     },
     {
@@ -3118,10 +3368,10 @@
       "distribution": "publisher",
       "homepage": "https://simplyluma.com/apps/leaf",
       "icon": {
-        "url": "https://dl.simplyluma.com/media/listings/leaf/icon-512-194e661ca7b55651.png",
-        "sha256": "194e661ca7b55651177af61714d813f4ae20ae61bfab4c0432086d9368425198",
-        "width": 512,
-        "height": 512
+        "url": "https://dl.simplyluma.com/media/listings/leaf/f966c2b3b5ffe3a935f4b17f48a9e50eefe4837d5a1f1636a9a73901a737e1e3.svg",
+        "sha256": "f966c2b3b5ffe3a935f4b17f48a9e50eefe4837d5a1f1636a9a73901a737e1e3",
+        "width": 1024,
+        "height": 1024
       },
       "id": "leaf",
       "license": "Apache-2.0 AND MIT AND ISC",
@@ -3400,10 +3650,10 @@
       "distribution": "publisher",
       "homepage": "https://simplyluma.com/apps/messages",
       "icon": {
-        "url": "https://dl.simplyluma.com/media/listings/messages/icon-512-3d266899e1e2671f.png",
-        "sha256": "3d266899e1e2671fb6386f7cf919c37ae35e74200bedc85a45cbd8ec78094463",
-        "width": 512,
-        "height": 512
+        "url": "https://dl.simplyluma.com/media/listings/messages/46ab0575ae22e0b6ec7fc07b33c594ad6bb166e215325fda3f4dc7ebde8a7811.svg",
+        "sha256": "46ab0575ae22e0b6ec7fc07b33c594ad6bb166e215325fda3f4dc7ebde8a7811",
+        "width": 1024,
+        "height": 1024
       },
       "id": "messages",
       "keywords": [
@@ -3511,10 +3761,10 @@
       "distribution": "publisher",
       "homepage": "https://simplyluma.com/apps/monitor",
       "icon": {
-        "url": "https://dl.simplyluma.com/media/listings/monitor/icon-512-41db4b43bbf1c317.png",
-        "sha256": "41db4b43bbf1c31768f6fc4e55999b7fc68bf609fc39a36c54bfe2a3ad469dd1",
-        "width": 512,
-        "height": 512
+        "url": "https://dl.simplyluma.com/media/listings/monitor/a72f23f25c1d7fa1273e721573c100abd2da4a5e367faec3898006a51dc80667.svg",
+        "sha256": "a72f23f25c1d7fa1273e721573c100abd2da4a5e367faec3898006a51dc80667",
+        "width": 1024,
+        "height": 1024
       },
       "id": "monitor",
       "keywords": [
@@ -3671,6 +3921,10 @@
       "summary": "Stream games and other applications from another PC running Sunshine or GeForce Experience.",
       "support_url": "https://github.com/moonlight-stream/moonlight-docs/wiki/Setup-Guide",
       "tier": "listed",
+      "tv": {
+        "runs": true,
+        "input": "controller"
+      },
       "visibility": "public"
     },
     {
@@ -3795,10 +4049,10 @@
       "distribution": "publisher",
       "homepage": "https://simplyluma.com/apps/notes",
       "icon": {
-        "url": "https://dl.simplyluma.com/media/listings/notes/icon-512-3616a7bea5a57310.png",
-        "sha256": "3616a7bea5a57310aa2c9a09e0bda7c6f376ad5c379f0d775f94b153d7f5f8c8",
-        "width": 512,
-        "height": 512
+        "url": "https://dl.simplyluma.com/media/listings/notes/a5d86f8bfd6b71d62c22995e4a9ae72c612b3e448c255f4332fa5a07d7217740.svg",
+        "sha256": "a5d86f8bfd6b71d62c22995e4a9ae72c612b3e448c255f4332fa5a07d7217740",
+        "width": 1024,
+        "height": 1024
       },
       "id": "notes",
       "keywords": [
@@ -4087,6 +4341,125 @@
       "visibility": "public"
     },
     {
+      "app_id": "com.charleshartmann.Office",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "backend": "flatpak",
+      "branch": "stable",
+      "categories": [],
+      "channel": {
+        "kind": "luma",
+        "title": "Luma Depot",
+        "publisher": "Hartmann Studios"
+      },
+      "description": "Hartmann Office is a free office suite for Luma that works offline. Write documents, build spreadsheets with formulas, and make slide decks with speaker notes. Open and save OpenDocument files, import CSV and Markdown, and export to PDF or print. Your work saves automatically, and deleted files can be restored for 30 days. No account is required. Optional Office Pro through Stripe adds templates, premium slide themes, version history, and headers, footers and page numbers. Your files stay on your device.",
+      "developer": {
+        "id": "dev_uq7G1EDedDbe",
+        "name": "Hartmann Studios",
+        "verified": "organization"
+      },
+      "distribution": "publisher",
+      "homepage": "https://github.com/chartmann1590/hartmann-office/releases/tag/v1.0.0",
+      "icon": {
+        "url": "https://dl.simplyluma.com/media/listings/office/3454ec1f194d00552583b2086d7c478e56ffbb4017d13d466f96caab3e1adc9e.svg",
+        "sha256": "3454ec1f194d00552583b2086d7c478e56ffbb4017d13d466f96caab3e1adc9e",
+        "width": 1024,
+        "height": 1024
+      },
+      "id": "office",
+      "license": "GPL-3.0-or-later",
+      "name": "Hartmann Office",
+      "qualification": "admitted",
+      "qualification_reason": "Reviewed by Luma before 1.2.2 was published.",
+      "reference_url": "https://github.com/chartmann1590/hartmann-office/releases/tag/v1.0.0",
+      "release": {
+        "version": "1.2.2",
+        "date": "2026-11-25",
+        "download_bytes": 132616
+      },
+      "repository": "luma",
+      "screenshots": [
+        {
+          "url": "https://dl.simplyluma.com/media/listings/office/a5ec5118fc78124995ff3516fced0ccd1511a5c445878e83e45116b56b842fa9.png",
+          "sha256": "a5ec5118fc78124995ff3516fced0ccd1511a5c445878e83e45116b56b842fa9",
+          "width": 1280,
+          "height": 800
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/office/708fc42f0595f8ee056dcaf91034866f3d57218fb8b036a5c828fd31f3ef8f9b.png",
+          "sha256": "708fc42f0595f8ee056dcaf91034866f3d57218fb8b036a5c828fd31f3ef8f9b",
+          "width": 1280,
+          "height": 800
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/office/80fccc2d9b2c43c5c0ce754b46f86a353b314d83dc7bbccf9aac26b1a22cdcae.png",
+          "sha256": "80fccc2d9b2c43c5c0ce754b46f86a353b314d83dc7bbccf9aac26b1a22cdcae",
+          "width": 1280,
+          "height": 800
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/office/606af5079dff4f2610d5b2c6162eaa30f2ae8e401bf7be116a234421a683137a.png",
+          "sha256": "606af5079dff4f2610d5b2c6162eaa30f2ae8e401bf7be116a234421a683137a",
+          "width": 1170,
+          "height": 2532
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/office/1b6f0c78fb8c4db23b68260b3181822c3a17e2e123e43d8f965c9d27b6c387bc.png",
+          "sha256": "1b6f0c78fb8c4db23b68260b3181822c3a17e2e123e43d8f965c9d27b6c387bc",
+          "width": 1286,
+          "height": 800
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/office/16e053bb67d0ac000f8ac7efefb672ecdf7b5037361c5a9eb0e7d6d1fe70f03c.png",
+          "sha256": "16e053bb67d0ac000f8ac7efefb672ecdf7b5037361c5a9eb0e7d6d1fe70f03c",
+          "width": 1286,
+          "height": 800
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/office/ce8cda28f146d4c37c38d434ede97ae8bbe9888ae29e37a8348b9f9bb896c816.png",
+          "sha256": "ce8cda28f146d4c37c38d434ede97ae8bbe9888ae29e37a8348b9f9bb896c816",
+          "width": 1286,
+          "height": 800
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/office/fe4420285582824b480ebad002ea3342048eba752fc4c99273532aa71beca609.png",
+          "sha256": "fe4420285582824b480ebad002ea3342048eba752fc4c99273532aa71beca609",
+          "width": 1280,
+          "height": 886
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/office/11888e35087b9394f1d2ebb6478de5f58878f5052ff943e725b050272c927299.png",
+          "sha256": "11888e35087b9394f1d2ebb6478de5f58878f5052ff943e725b050272c927299",
+          "width": 1431,
+          "height": 800
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/office/48577a9da773dfae378f4d45797fe158ce7b05a1a05cd1d3980b6153e74c55cf.png",
+          "sha256": "48577a9da773dfae378f4d45797fe158ce7b05a1a05cd1d3980b6153e74c55cf",
+          "width": 1170,
+          "height": 2532
+        }
+      ],
+      "sign_in": "none",
+      "source_id": "com.charleshartmann.Office",
+      "sources": {
+        "flatpak": {
+          "repository": "luma",
+          "source_id": "com.charleshartmann.Office",
+          "branch": "stable"
+        }
+      },
+      "summary": "Documents, spreadsheets and presentations",
+      "support_url": "https://github.com/chartmann1590/hartmann-office/issues",
+      "tier": "verified",
+      "tv": {
+        "runs": true
+      },
+      "visibility": "public"
+    },
+    {
       "age_rating": "oars-1.1:none",
       "app_id": "com.onepassword.OnePassword",
       "architectures": [
@@ -4174,6 +4547,122 @@
       "source_id": "com.onepassword.OnePassword",
       "summary": "Password manager and secure wallet.",
       "tier": "listed",
+      "visibility": "public"
+    },
+    {
+      "app_id": "io.github.nmcmil.OpenLator",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "backend": "flatpak",
+      "branch": "stable",
+      "categories": [],
+      "channel": {
+        "kind": "luma",
+        "title": "Luma Depot",
+        "publisher": "nmcmildotcom"
+      },
+      "description": "OpenLator is a game library and emulator front end, picking up where OpenEmu left off. It organizes the games you own by console, finds their cover art, and plays them with built-in emulator cores.\n\nBrowse your library as a grid, a list or Cover Flow. Each game keeps its own save states, battery saves and screenshots, and a saved game can be continued or started over. Play with a keyboard, a game controller or touch; on phones, each console gets on-screen controls styled after its original hardware.\n\nBuilt-in cores cover consoles from Nintendo, Sega, Sony, NEC, Atari, SNK, Bandai and others. Every bundled core is free software.\n\nNo games, BIOS files or other copyrighted content are included. Bring games you own.\n\nOpenLator is a fork and spiritual successor of OpenEmu. All original work from the OpenEmu project, including code, illustrations, designs and artwork, belongs to its original developers, artists and designers. OpenLator is not affiliated with or endorsed by the OpenEmu project.",
+      "developer": {
+        "id": "dev_TFEA7H8gz7Sm",
+        "name": "nmcmildotcom",
+        "verified": "organization"
+      },
+      "distribution": "publisher",
+      "homepage": "https://github.com/nmcmil/OpenLator",
+      "icon": {
+        "url": "https://dl.simplyluma.com/media/listings/openlator/707b1cce75a0e4cc0d41e291b68e9bbb1d8bc69bb310d528f4ef75df74ad8419.png",
+        "sha256": "707b1cce75a0e4cc0d41e291b68e9bbb1d8bc69bb310d528f4ef75df74ad8419",
+        "width": 1024,
+        "height": 1024
+      },
+      "id": "openlator",
+      "license": "BSD-3-Clause",
+      "name": "OpenLator",
+      "qualification": "admitted",
+      "qualification_reason": "Reviewed by Luma before 0.3.1 was published.",
+      "reference_url": "https://github.com/nmcmil/OpenLator",
+      "release": {
+        "version": "0.3.1",
+        "date": "2026-11-27",
+        "download_bytes": 66645184
+      },
+      "repository": "luma",
+      "screenshots": [
+        {
+          "url": "https://dl.simplyluma.com/media/listings/openlator/57ecfbd0f61c31c750f99cfe9f5cbecbf97aa4cc423df71003fe201f3ad3290d.png",
+          "sha256": "57ecfbd0f61c31c750f99cfe9f5cbecbf97aa4cc423df71003fe201f3ad3290d",
+          "width": 1600,
+          "height": 1000
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/openlator/472d60ac413e6c00b2e83c696f9e80b8100929bd547900f0dcf9f4ecec0064e5.png",
+          "sha256": "472d60ac413e6c00b2e83c696f9e80b8100929bd547900f0dcf9f4ecec0064e5",
+          "width": 1600,
+          "height": 1000
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/openlator/ca30f2f24983dca082d172d039227c3dbe88649d994107238788565c56db800d.png",
+          "sha256": "ca30f2f24983dca082d172d039227c3dbe88649d994107238788565c56db800d",
+          "width": 1600,
+          "height": 1000
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/openlator/d276e7a6e8c459d7350c78f08d9c1c4ee5f0420b9ce5235fb551c53d22206848.png",
+          "sha256": "d276e7a6e8c459d7350c78f08d9c1c4ee5f0420b9ce5235fb551c53d22206848",
+          "width": 1600,
+          "height": 1000
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/openlator/8bbf00a7caa21fbe8e7c8305616aae8ebf1e053a08fe2c8500eb446edcc3051f.png",
+          "sha256": "8bbf00a7caa21fbe8e7c8305616aae8ebf1e053a08fe2c8500eb446edcc3051f",
+          "width": 1600,
+          "height": 1000
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/openlator/06255114495c1c00e4e3149dd9822bb3d31186c8e25ac6149606fa0ba8f7a82d.png",
+          "sha256": "06255114495c1c00e4e3149dd9822bb3d31186c8e25ac6149606fa0ba8f7a82d",
+          "width": 1170,
+          "height": 2532
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/openlator/eb6e55771b1f60846e4f1361cfa5b61f9016ee3048019593a36e306679fa6a3c.png",
+          "sha256": "eb6e55771b1f60846e4f1361cfa5b61f9016ee3048019593a36e306679fa6a3c",
+          "width": 1170,
+          "height": 2532
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/openlator/c9dd6ba9dff786f2c0f1f28e81475d57aba57389c48a067370378a1da9e9f6b4.png",
+          "sha256": "c9dd6ba9dff786f2c0f1f28e81475d57aba57389c48a067370378a1da9e9f6b4",
+          "width": 1170,
+          "height": 2532
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/openlator/c6221ade668055ff4a7d6a221705feb4d024a2dba037793c95910cf888db3c34.png",
+          "sha256": "c6221ade668055ff4a7d6a221705feb4d024a2dba037793c95910cf888db3c34",
+          "width": 1170,
+          "height": 2532
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/openlator/ddbd27dbf500f04036df14799eef78acedaa8a298cf359fcc03ecfbd35e8a249.png",
+          "sha256": "ddbd27dbf500f04036df14799eef78acedaa8a298cf359fcc03ecfbd35e8a249",
+          "width": 1170,
+          "height": 2532
+        }
+      ],
+      "sign_in": "none",
+      "source_id": "io.github.nmcmil.OpenLator",
+      "sources": {
+        "flatpak": {
+          "repository": "luma",
+          "source_id": "io.github.nmcmil.OpenLator",
+          "branch": "stable"
+        }
+      },
+      "summary": "Organize and play your game library",
+      "support_url": "https://github.com/nmcmil/OpenLator/issues",
+      "tier": "verified",
       "visibility": "public"
     },
     {
@@ -4359,10 +4848,10 @@
       "distribution": "publisher",
       "homepage": "https://simplyluma.com/apps/phone",
       "icon": {
-        "url": "https://dl.simplyluma.com/media/listings/phone/icon-512-970fda059abe48e0.png",
-        "sha256": "970fda059abe48e05d5f37a3c14a202a71eda971d88a259fe70468bb2a818e28",
-        "width": 512,
-        "height": 512
+        "url": "https://dl.simplyluma.com/media/listings/phone/0129e21658848ff1b20cb832fcdafb1f496f96327d2dfc35cbf8ad740bce5426.svg",
+        "sha256": "0129e21658848ff1b20cb832fcdafb1f496f96327d2dfc35cbf8ad740bce5426",
+        "width": 1024,
+        "height": 1024
       },
       "id": "phone",
       "license": "Apache-2.0 AND CC-BY-SA-4.0",
@@ -4427,10 +4916,10 @@
       "distribution": "publisher",
       "homepage": "https://simplyluma.com/apps/photos",
       "icon": {
-        "url": "https://dl.simplyluma.com/media/listings/photos/icon-512-9138310c5ac5e641.png",
-        "sha256": "9138310c5ac5e6412e1d99929ac069e740fd5754aa8f739319d460d431ce95b9",
-        "width": 512,
-        "height": 512
+        "url": "https://dl.simplyluma.com/media/listings/photos/b0fb477f17be1aa4e818258744df0365db1b277cc43a8bd3e032f97f879cd2ad.svg",
+        "sha256": "b0fb477f17be1aa4e818258744df0365db1b277cc43a8bd3e032f97f879cd2ad",
+        "width": 1024,
+        "height": 1024
       },
       "id": "photos",
       "keywords": [
@@ -4524,6 +5013,10 @@
       "summary": "Browse and view photos.",
       "support_url": "https://hub.simplyluma.com/forum",
       "tier": "luma",
+      "tv": {
+        "runs": true,
+        "input": "remote"
+      },
       "visibility": "public"
     },
     {
@@ -5091,6 +5584,86 @@
       "visibility": "public"
     },
     {
+      "app_id": "com.charleshartmann.Simmer",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "backend": "flatpak",
+      "branch": "stable",
+      "categories": [],
+      "channel": {
+        "kind": "luma",
+        "title": "Luma Depot",
+        "publisher": "Hartmann Studios"
+      },
+      "description": "Simmer keeps your recipes, cooking steps and shopping list in one place. Import recipes from supported sites, paste one in, or write your own. Cook one big step at a time with built-in timers, scale servings, and tick off ingredients on a shopping list sorted by aisle. Simmer adapts to a computer, tablet, phone or TV. You can back up your recipe box to a file. The optional community is text only: browse other cooks' recipes or share one you wrote.\n\nSimmer is free. Optional Simmer Plus adds meal planning, a weekly shopping list, metric and US unit conversion, and a cooking log. Prices and trial terms are shown before checkout.",
+      "developer": {
+        "id": "dev_uq7G1EDedDbe",
+        "name": "Hartmann Studios",
+        "verified": "organization"
+      },
+      "distribution": "publisher",
+      "homepage": "https://github.com/chartmann1590/simmer",
+      "icon": {
+        "url": "https://dl.simplyluma.com/media/listings/simmer/c1b167d4ffca3d1f7f7a3fd5a38ceea098470577e9d226c87270f19f00199566.png",
+        "sha256": "c1b167d4ffca3d1f7f7a3fd5a38ceea098470577e9d226c87270f19f00199566",
+        "width": 512,
+        "height": 512
+      },
+      "id": "simmer",
+      "license": "GPL-3.0-or-later",
+      "name": "Simmer",
+      "qualification": "admitted",
+      "qualification_reason": "Reviewed by Luma before 1.0.1 was published.",
+      "reference_url": "https://github.com/chartmann1590/simmer",
+      "release": {
+        "version": "1.0.1",
+        "date": "2026-11-25",
+        "download_bytes": 118576
+      },
+      "repository": "luma",
+      "screenshots": [
+        {
+          "url": "https://dl.simplyluma.com/media/listings/simmer/6cc9997d73368fae8d6b0c225b89530d14c31f3b87f5ff2ce24802af7fe37e0c.png",
+          "sha256": "6cc9997d73368fae8d6b0c225b89530d14c31f3b87f5ff2ce24802af7fe37e0c",
+          "width": 1287,
+          "height": 800
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/simmer/84a4991f093b8d8efdbb58773f188bfae701b5fc106e8a45eaeb6bf3a4e69298.png",
+          "sha256": "84a4991f093b8d8efdbb58773f188bfae701b5fc106e8a45eaeb6bf3a4e69298",
+          "width": 1287,
+          "height": 800
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/simmer/9d2f4d809bb500e9f94ad9e171f7a9896993c0934c896378eb2e221d041cf2b4.png",
+          "sha256": "9d2f4d809bb500e9f94ad9e171f7a9896993c0934c896378eb2e221d041cf2b4",
+          "width": 1620,
+          "height": 1420
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/simmer/e7925d24365b057269c8beeafd920bcc8a31e743d21834aa7149aee5c96e5098.png",
+          "sha256": "e7925d24365b057269c8beeafd920bcc8a31e743d21834aa7149aee5c96e5098",
+          "width": 1510,
+          "height": 840
+        }
+      ],
+      "sign_in": "none",
+      "source_id": "com.charleshartmann.Simmer",
+      "sources": {
+        "flatpak": {
+          "repository": "luma",
+          "source_id": "com.charleshartmann.Simmer",
+          "branch": "stable"
+        }
+      },
+      "summary": "Your recipes, a hands-free cook mode and a shopping list",
+      "support_url": "https://github.com/chartmann1590/simmer/issues",
+      "tier": "verified",
+      "visibility": "public"
+    },
+    {
       "age_rating": "age:15",
       "app_id": "com.slack.Slack",
       "architectures": [
@@ -5487,6 +6060,11 @@
       "summary": "Launcher for the Steam software distribution service.",
       "support_url": "https://github.com/flathub/com.valvesoftware.Steam/wiki",
       "tier": "listed",
+      "tv": {
+        "runs": true,
+        "input": "controller",
+        "action": "BigPicture"
+      },
       "visibility": "public"
     },
     {
@@ -5631,10 +6209,10 @@
       "distribution": "publisher",
       "homepage": "https://simplyluma.com/apps/tasks",
       "icon": {
-        "url": "https://dl.simplyluma.com/media/listings/tasks/icon-512-cb387c494cccd057.png",
-        "sha256": "cb387c494cccd05741d2baf599c86b5de3687ae547b52189dbe22f52189da146",
-        "width": 512,
-        "height": 512
+        "url": "https://dl.simplyluma.com/media/listings/tasks/1ffb14305854231008606216ad8734859f4f5d816c06741f79a641426a537077.svg",
+        "sha256": "1ffb14305854231008606216ad8734859f4f5d816c06741f79a641426a537077",
+        "width": 1024,
+        "height": 1024
       },
       "id": "tasks",
       "license": "Apache-2.0 AND CC-BY-SA-4.0",
@@ -6146,10 +6724,10 @@
       "distribution": "publisher",
       "homepage": "https://simplyluma.com/apps/tide",
       "icon": {
-        "url": "https://dl.simplyluma.com/media/listings/tide/icon-512-9b99de25c1c29ca9.png",
-        "sha256": "9b99de25c1c29ca95259cd71995bb6d1e05652924012685205aa668f73bdada4",
-        "width": 512,
-        "height": 512
+        "url": "https://dl.simplyluma.com/media/listings/tide/7e0dc5fc3407ca83142e1c66ba9898884a234ef4387ec275dd2276b643ce0f14.svg",
+        "sha256": "7e0dc5fc3407ca83142e1c66ba9898884a234ef4387ec275dd2276b643ce0f14",
+        "width": 1024,
+        "height": 1024
       },
       "id": "tide",
       "keywords": [
@@ -6204,6 +6782,91 @@
       "summary": "Play music from every place it lives.",
       "support_url": "https://hub.simplyluma.com/forum",
       "tier": "luma",
+      "tv": {
+        "runs": true,
+        "input": "remote"
+      },
+      "visibility": "public"
+    },
+    {
+      "app_id": "io.github.nmcmil.Tiles",
+      "architectures": [
+        "x86_64",
+        "aarch64"
+      ],
+      "backend": "flatpak",
+      "branch": "stable",
+      "categories": [],
+      "channel": {
+        "kind": "luma",
+        "title": "Luma Depot",
+        "publisher": "nmcmildotcom"
+      },
+      "description": "A 2048-inspired tile game built for Luma. Swipe or use the arrow keys to slide the tiles; matching numbers merge. Undo a move any time. One app for desktop, tablet and phone.",
+      "developer": {
+        "id": "dev_TFEA7H8gz7Sm",
+        "name": "nmcmildotcom",
+        "verified": "organization"
+      },
+      "distribution": "publisher",
+      "homepage": "https://github.com/nmcmil/Tiles",
+      "icon": {
+        "url": "https://dl.simplyluma.com/media/listings/tiles/f481031b234b49610ed5b191261289e259b3893e6cfc4902ed676b58e6ae3110.png",
+        "sha256": "f481031b234b49610ed5b191261289e259b3893e6cfc4902ed676b58e6ae3110",
+        "width": 1024,
+        "height": 1024
+      },
+      "id": "tiles",
+      "license": "Apache-2.0",
+      "name": "Tiles",
+      "qualification": "admitted",
+      "qualification_reason": "Reviewed by Luma before 0.1.0 was published.",
+      "reference_url": "https://github.com/nmcmil/Tiles",
+      "release": {
+        "version": "0.1.0",
+        "date": "2026-11-17",
+        "download_bytes": 169504
+      },
+      "repository": "luma",
+      "screenshots": [
+        {
+          "url": "https://dl.simplyluma.com/media/listings/tiles/ed99fd67b8fadce594f49f50a647fe7fe62dc856ca758abff03c455749b01116.png",
+          "sha256": "ed99fd67b8fadce594f49f50a647fe7fe62dc856ca758abff03c455749b01116",
+          "width": 1280,
+          "height": 760
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/tiles/867e0ebeaf39d5e6915f5ae13be848711ccea060a7db339102b16e98d51c1579.png",
+          "sha256": "867e0ebeaf39d5e6915f5ae13be848711ccea060a7db339102b16e98d51c1579",
+          "width": 1280,
+          "height": 760
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/tiles/9991e34b739f4ff34531736d09a504b3f555616e7b108e5281e8e857b9576244.png",
+          "sha256": "9991e34b739f4ff34531736d09a504b3f555616e7b108e5281e8e857b9576244",
+          "width": 1170,
+          "height": 2532
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/tiles/f51233f7f398b2b060941a76243f1a1e339101c799b6713abcc0536a55e905e3.png",
+          "sha256": "f51233f7f398b2b060941a76243f1a1e339101c799b6713abcc0536a55e905e3",
+          "width": 1170,
+          "height": 2532
+        }
+      ],
+      "sign_in": "none",
+      "source_id": "io.github.nmcmil.Tiles",
+      "source_url": "https://github.com/nmcmil/Tiles",
+      "sources": {
+        "flatpak": {
+          "repository": "luma",
+          "source_id": "io.github.nmcmil.Tiles",
+          "branch": "stable"
+        }
+      },
+      "summary": "Slide and merge tiles to reach 2048",
+      "support_url": "https://github.com/nmcmil/Tiles/issues",
+      "tier": "verified",
       "visibility": "public"
     },
     {
@@ -6505,6 +7168,78 @@
       "visibility": "public"
     },
     {
+      "app_id": "io.github.elomkdn.Vesper",
+      "architectures": [
+        "x86_64"
+      ],
+      "backend": "flatpak",
+      "branch": "stable",
+      "categories": [],
+      "channel": {
+        "kind": "luma",
+        "title": "Luma Depot",
+        "publisher": "Elom"
+      },
+      "description": "Vesper shows the sky over where you are: the stars in their true colours, the constellations, the Moon in its real phase, the planets and the Milky Way, exactly as they stand at this moment.\n\n- Drag to look around, pinch or scroll to zoom, tap anything to learn what it is\n- Tap the time and turn the hour and minute wheels to see the sky at any moment\n- Tonight lists what is worth looking at, and when\n- Find any planet, named star or constellation\n- Use your location, or pick from 34,000 cities\n\nEverything is worked out on your device. Vesper needs no account and no connection, and it stays dark so it never spoils your eyes for the night.",
+      "developer": {
+        "id": "dev_hSyjcwfABGox",
+        "name": "Elom",
+        "verified": "organization"
+      },
+      "distribution": "publisher",
+      "homepage": "https://github.com/elomkdn/vesper",
+      "icon": {
+        "url": "https://dl.simplyluma.com/media/listings/vesper/ae60bc4fb1816b2a3b909ced6f2ca2c66769fec7eba1fe99ecc4a689117dfdaa.png",
+        "sha256": "ae60bc4fb1816b2a3b909ced6f2ca2c66769fec7eba1fe99ecc4a689117dfdaa",
+        "width": 512,
+        "height": 512
+      },
+      "id": "vesper",
+      "license": "GPL-3.0-or-later",
+      "name": "Vesper",
+      "qualification": "admitted",
+      "qualification_reason": "Reviewed by Luma before 0.1.0 was published.",
+      "reference_url": "https://github.com/elomkdn/vesper",
+      "release": {
+        "version": "0.1.0",
+        "date": "2026-11-25",
+        "download_bytes": 1112800
+      },
+      "repository": "luma",
+      "screenshots": [
+        {
+          "url": "https://dl.simplyluma.com/media/listings/vesper/20da730fe61d0fd3728c8b6221d5791fc9f674f4eddeb84e48925d6c8f0ca771.png",
+          "sha256": "20da730fe61d0fd3728c8b6221d5791fc9f674f4eddeb84e48925d6c8f0ca771",
+          "width": 1280,
+          "height": 800
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/vesper/b448a27c4ff8e1616482717c00c2a50834a2e4f70f9ffd4c3d25d0497eb045fa.png",
+          "sha256": "b448a27c4ff8e1616482717c00c2a50834a2e4f70f9ffd4c3d25d0497eb045fa",
+          "width": 1280,
+          "height": 800
+        },
+        {
+          "url": "https://dl.simplyluma.com/media/listings/vesper/85c69ce7af1952ae8a29010045c3d639313fc13df5fb8fcdd731cb690bfca635.png",
+          "sha256": "85c69ce7af1952ae8a29010045c3d639313fc13df5fb8fcdd731cb690bfca635",
+          "width": 1170,
+          "height": 2532
+        }
+      ],
+      "sign_in": "none",
+      "source_id": "io.github.elomkdn.Vesper",
+      "sources": {
+        "flatpak": {
+          "repository": "luma",
+          "source_id": "io.github.elomkdn.Vesper",
+          "branch": "stable"
+        }
+      },
+      "summary": "See the sky above you, right now",
+      "tier": "verified",
+      "visibility": "public"
+    },
+    {
       "app_id": "org.projectluma.Viewer",
       "architectures": [
         "x86_64",
@@ -6529,10 +7264,10 @@
       "distribution": "publisher",
       "homepage": "https://simplyluma.com/apps/viewer",
       "icon": {
-        "url": "https://dl.simplyluma.com/media/listings/viewer/icon-512-17715c671e91e84a.png",
-        "sha256": "17715c671e91e84a3b8c3e6d5192956c12fd208567d5c165f509582b31c02ee6",
-        "width": 512,
-        "height": 512
+        "url": "https://dl.simplyluma.com/media/listings/viewer/dec79964524aaa7817a1cb81bd62b883465d71b76afc89ba62426240a195dd00.svg",
+        "sha256": "dec79964524aaa7817a1cb81bd62b883465d71b76afc89ba62426240a195dd00",
+        "width": 1024,
+        "height": 1024
       },
       "id": "viewer",
       "license": "Apache-2.0",
@@ -6683,7 +7418,7 @@
       ],
       "sign_in": "none",
       "source_id": "com.rhyme.viola",
-      "source_url": "https://github.com/SimplyLuma/luma/tree/main/src/external/viola",
+      "source_url": "https://gitlab.com/simplyluma/luma/-/tree/main/src/external/viola",
       "sources": {
         "luma_system": {
           "package": "viola-browser-stable",
@@ -7065,10 +7800,10 @@
       "distribution": "publisher",
       "homepage": "https://simplyluma.com/apps/voice-memos",
       "icon": {
-        "url": "https://dl.simplyluma.com/media/listings/voice-memos/icon-512-2f20823c18cb0e54.png",
-        "sha256": "2f20823c18cb0e5441425dcef9ed01e7b60349b8bec1df358b5a2e484bd6b1e5",
-        "width": 512,
-        "height": 512
+        "url": "https://dl.simplyluma.com/media/listings/voice-memos/0c22a17e451017bc86b8efd5ee365cd0e80c941e038c39a6f16c2636ba5106c2.svg",
+        "sha256": "0c22a17e451017bc86b8efd5ee365cd0e80c941e038c39a6f16c2636ba5106c2",
+        "width": 1024,
+        "height": 1024
       },
       "id": "voice-memos",
       "license": "Apache-2.0 AND CC-BY-SA-4.0",
@@ -7118,10 +7853,10 @@
       "distribution": "publisher",
       "homepage": "https://simplyluma.com/apps/weather",
       "icon": {
-        "url": "https://dl.simplyluma.com/media/listings/weather/icon-512-66598ca635242cbd.png",
-        "sha256": "66598ca635242cbdad50b8d22bcca4dbf24f800ee6d10743536f89236edb9775",
-        "width": 512,
-        "height": 512
+        "url": "https://dl.simplyluma.com/media/listings/weather/d91ca0d52c77ad119afaf4974db272212915fd216333a74d413743c95c7afd37.svg",
+        "sha256": "d91ca0d52c77ad119afaf4974db272212915fd216333a74d413743c95c7afd37",
+        "width": 1024,
+        "height": 1024
       },
       "id": "weather",
       "license": "Apache-2.0 AND CC-BY-SA-4.0",
@@ -7171,6 +7906,10 @@
       "summary": "View forecasts for saved places.",
       "support_url": "https://hub.simplyluma.com/forum",
       "tier": "luma",
+      "tv": {
+        "runs": true,
+        "input": "remote"
+      },
       "visibility": "public"
     },
     {
@@ -7195,7 +7934,7 @@
         "verified": "organization"
       },
       "distribution": "publisher",
-      "homepage": "https://github.com/SimplyLuma/Write",
+      "homepage": "https://simplyluma.com/apps/write",
       "icon": {
         "url": "https://dl.simplyluma.com/media/listings/write/icon-512-4024bbffb1d4302c.png",
         "sha256": "4024bbffb1d4302ce2df52ac5fe13d39bde9bcc0d0a183541a28acbcf4d002c9",
@@ -7232,7 +7971,7 @@
       ],
       "sign_in": "none",
       "source_id": "org.projectluma.Write",
-      "source_url": "https://github.com/SimplyLuma/Write",
+      "source_url": "https://gitlab.com/simplyluma/apps/write",
       "sources": {
         "luma_system": {
           "package": "luma-write",
