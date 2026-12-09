@@ -61,6 +61,9 @@ class InkCanvas(Gtk.Widget):
         self.history = history or InkHistory(self.layer)
         self.role = role
         self.tool, self.ink, self.width = 'pen', 'ink', 3.0
+        # Pixels per canvas unit the host draws this canvas at (its zoom). A tool's width, the eraser and the
+        # handles are screen sizes: a stroke stores width / view_scale, so it looks the same at any zoom.
+        self.view_scale = 1.0
         self.eraser = 'stroke'  # or 'partial'
         self.drawing = False
         self.dark = False
@@ -174,6 +177,9 @@ class InkCanvas(Gtk.Widget):
             self.history.move([i], (k, 0.0, 0.0, k, (k * tx + ex - tx) / s, (k * ty + fy - ty) / s))
         self.history.commit()
         self._changed()
+
+    def _k(self) -> float:
+        return self.view_scale if self.view_scale > 0 else 1.0
 
     def set_style(self, ink: str | None = None, width: float | None = None) -> None:
         if ink is not None:
@@ -409,7 +415,7 @@ class InkCanvas(Gtk.Widget):
         first = not self.pen_seen
         self.pen_seen = True
         self._pen_busy_until = self._now() + _PALM_MS
-        r = ERASER_RADIUS if self._tool_of(gesture) == 'eraser' else max(2.0, self.width / 2)
+        r = (ERASER_RADIUS if self._tool_of(gesture) == 'eraser' else max(2.0, self.width / 2)) / self._k()
         self._hover = (x, y, r)
         self.queue_draw()
         if first or not self._pen_down:
@@ -479,7 +485,7 @@ class InkCanvas(Gtk.Widget):
             self._erasing = (x, y)
             self._erase((x, y), (x, y))
             return
-        self._builder = StrokeBuilder('pen' if tool == 'shapes' else tool, self.ink, self.width)
+        self._builder = StrokeBuilder('pen' if tool == 'shapes' else tool, self.ink, round(self.width / self._k(), 3))
         self._builder.add(x, y, pressure, t_ms=t_ms)
         self._shape_tool = tool == 'shapes'
         self._snapped = None
@@ -630,7 +636,7 @@ class InkCanvas(Gtk.Widget):
             x, y, scale = where
             la = ((a[0] - x) / scale, (a[1] - y) / scale)
             lb = ((b[0] - x) / scale, (b[1] - y) / scale)
-            radius = ERASER_RADIUS / scale
+            radius = ERASER_RADIUS / self._k() / scale
             if self.eraser == 'partial':
                 pieces = erase_partial(stroke, la, lb, radius)
                 if pieces is not None:
