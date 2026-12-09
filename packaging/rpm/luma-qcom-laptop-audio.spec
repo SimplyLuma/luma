@@ -35,6 +35,10 @@ BuildRequires:  python3
 BuildRequires:  systemd-rpm-macros
 Requires:       alsa-ucm >= 1.2.16.1
 Requires:       alsa-utils
+# The A16 topology's VI backend (WSA_CODEC_DMA_TX_0) needs the kernel's WSA VI
+# DAI link, calibration file loading and control links (7.3.6-6); an older
+# kernel fails to load the topology and the card has no audio at all.
+Requires:       kernel-zenbook-a16 >= 7.3.6-6
 Requires:       python3
 %{?systemd_requires}
 
@@ -154,6 +158,7 @@ grep -q 'Qualcomm/glymur/luma/ASUS-Zenbook-A16-UX3607OA.conf' \
 - luma-speaker-cal: calibration file from the machine's own vendor ACDB
 - luma-speaker-guard: VI feedback watchdog, mutes and holds on a fault
 - Build checks: protected paths, VI links, tap format, board instance ids
+- Requires kernel-zenbook-a16 7.3.6-6 (WSA VI DAI link, calibration file)
 
 * Tue Dec 08 2026 Luma <packages@simplyluma.com> - 1-1.luma.3
 - A16 HiFi: drop the DisplayPort devices; their PCMs fail to open without a
