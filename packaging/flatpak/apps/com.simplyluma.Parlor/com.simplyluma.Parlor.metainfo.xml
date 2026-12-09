@@ -38,6 +38,7 @@
   <supports><control>pointing</control><control>keyboard</control><control>touch</control></supports>
   <requires><display_length compare="ge">360</display_length></requires>
   <releases>
+    <release version="0.7.1" date="2026-12-09"><description><p>Fix: opening a server, channel or message on a phone no longer goes blank or shifts, and is faster. Fix: the member list on a phone opens as a sheet over the conversation. Fix: renaming from Diskord keeps you signed in.</p></description></release>
     <release version="0.7.0" date="2026-12-09"><description><p>First public release.</p></description></release>
   </releases>
 </component>
