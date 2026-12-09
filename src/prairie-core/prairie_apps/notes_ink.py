@@ -305,9 +305,7 @@ def _frame_class():
                 self.extent = (x0, y0, x1, y1)
                 # Room to pan past the content: at least a window's worth at this zoom, so zooming out
                 # can keep any point where it is instead of falling back to the top-left corner.
-                scroller = self.get_ancestor(Gtk.ScrolledWindow)
-                seen = (scroller.get_width(), scroller.get_height()) if scroller is not None else (0, 0)
-                pad_x, pad_y = (max(CANVAS_PAD, round(n / self.zoom / 64) * 64) for n in seen)
+                pad_x = pad_y = CANVAS_PAD
                 offset = (pad_x - x0, pad_y - y0)
                 return (self.zoom, (0.0, 0.0), offset, x1 - x0 + 2 * pad_x,
                         y1 - y0 + 2 * pad_y + self.room)
@@ -596,7 +594,7 @@ class NoteInk:
         self.widget.add_controller(tap)
         self._tapped = None
         # Two fingers: Canvas zooms; elsewhere spreading them on a shrunk drawing opens it full size.
-        pinch = Gtk.GestureZoom(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        pinch = Gtk.GestureZoom()
         pinch.connect("begin", self._pinch_begin)
         pinch.connect("scale-changed", self._pinch)
         pinch.connect("end", self._pinch_end)
@@ -782,9 +780,8 @@ class NoteInk:
 
     def watch_pen(self, host) -> None:
         """Notice a hovering pen anywhere over ``host`` (the note's scroller), not only over the text."""
-        for controller in (self._pen_hover_ctl, self._pinch_ctl):
-            controller.get_widget().remove_controller(controller)
-            host.add_controller(controller)
+        self._pen_hover_ctl.get_widget().remove_controller(self._pen_hover_ctl)
+        host.add_controller(self._pen_hover_ctl)
 
     def _pen_hover(self, controller, _x, _y) -> None:
         Gdk = _gtk()[0]
@@ -1913,9 +1910,6 @@ class NoteInk:
     def _pinch_begin(self, gesture, _sequence) -> None:
         at = self._pinch_point(gesture)
         self._pinch_from = (self.frame.zoom, False, self.sheet_point(*at) if at is not None else None)
-        if self.frame.layout == "canvas":
-            # Two fingers on the Canvas zoom in every mode: the text and the drawing tools let go of them.
-            gesture.set_state(_gtk()[2].EventSequenceState.CLAIMED)
 
     def _pinch(self, gesture, scale: float) -> None:
         if self._pinch_from is None:
