@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Tue, 8 Dec 2026 20:54:41 -0500
+Subject: [PATCH] thunderbolt: qcom-usb4-host: Stop the router for
+ suspend-to-idle
+
+Keeping a connected router across suspend-to-idle (MCU halted with its
+RAM retained) hung the Zenbook A16 in suspend with a Thunderbolt 3 dock
+attached; it never woke. Stop the router before suspend and reconnect
+the partner after resume, as for hibernation. The keep path stays
+available through the keep_router_in_sleep module parameter.
+---
+ drivers/thunderbolt/qcom-usb4-host.c | 15 ++++++++++++++-
+ 1 file changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/thunderbolt/qcom-usb4-host.c b/drivers/thunderbolt/qcom-usb4-host.c
+index a792e0b2e..8a81878ed 100644
+--- a/drivers/thunderbolt/qcom-usb4-host.c
++++ b/drivers/thunderbolt/qcom-usb4-host.c
+@@ -88,6 +88,18 @@
+ #define QCOM_USB4_IDLE_STOP_MS		500
+ /* Bound for the DisplayPort tunnel release before system sleep. */
+ #define QCOM_USB4_SLEEP_STOP_MS		5000
++
++/*
++ * Suspend-to-idle with a connected partner stops the router before sleep and
++ * reconnects the partner after resume, as for hibernation. Keeping it across
++ * sleep (MCU halted with its RAM retained) left the A16 hung in suspend with a
++ * Thunderbolt 3 dock attached.
++ */
++static bool keep_router_in_sleep;
++module_param(keep_router_in_sleep, bool, 0644);
++MODULE_PARM_DESC(keep_router_in_sleep,
++		 "keep a connected router across suspend-to-idle (default: false: stop it and reconnect after resume)");
++
+ #define QCOM_USB4_MAX_ROUTERS		3
+ 
+ /*
+@@ -1468,7 +1480,8 @@ static int qcom_usb4_host_pm_notify(struct notifier_block *nb, unsigned long act
+ 	case PM_SUSPEND_PREPARE:
+ 	case PM_HIBERNATION_PREPARE:
+ 	case PM_RESTORE_PREPARE:
+-		ret = qcom_usb4_host_sleep_prepare(host, action == PM_SUSPEND_PREPARE);
++		ret = qcom_usb4_host_sleep_prepare(host, action == PM_SUSPEND_PREPARE &&
++						    READ_ONCE(keep_router_in_sleep));
+ 		if (ret) {
+ 			/* The robust notifier chain unwinds earlier callbacks, not
+ 			 * this failing callback. Undo our own preparation here.

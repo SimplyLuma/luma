@@ -149,9 +149,13 @@
       {
         "path": "0029-Add-the-Omarchy-prerequisites-of-the-Glymur-USB4-sta.patch",
         "sha256": "60eb23f8d17c6c9dc3262955f5ccac083bd5fbc90aeb0d540e3c2a2d95e77827"
+      },
+      {
+        "path": "0030-thunderbolt-qcom-usb4-host-Stop-the-router-for-suspe.patch",
+        "sha256": "79bca82d019fff53553bedf1aac2f11648e674dfe5c1cba115e564bb8348c92f"
       }
     ],
-    "result_tree": "256e41ceb3aaadeaaeb339e469c808e4d82f0134"
+    "result_tree": "676721ba0e5a4e21135f16a00d7ed8b32b81eee5"
   },
   "base_config": {
     "source": "a16",

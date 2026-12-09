@@ -88,6 +88,7 @@ install -m 0644 devices/asus/ux3607oa/usb4/luma-ux3607oa-usb4-firmware.service \
     devices/asus/ux3607oa/usb4/luma-ux3607oa-usb4-firmware.path %{buildroot}%{_unitdir}/
 ln -s ../luma-ux3607oa-usb4-firmware.service %{buildroot}%{_unitdir}/sysinit.target.wants/
 ln -s ../luma-ux3607oa-usb4-firmware.path %{buildroot}%{_unitdir}/paths.target.wants/
+install -D -m 0644 devices/asus/ux3607oa/usb4/luma-ux3607oa-usb4.conf %{buildroot}/usr/lib/modprobe.d/luma-ux3607oa-usb4.conf
 install -d -m 0755 %{buildroot}/usr/share/licenses/%{name}
 install -m 0644 "$source_dir/COPYING" "$source_dir/LICENSES/preferred/GPL-2.0" \
     "$source_dir/LICENSES/exceptions/Linux-syscall-note" %{buildroot}/usr/share/licenses/%{name}/
@@ -137,6 +138,7 @@ PY
 %{_unitdir}/luma-ux3607oa-usb4-firmware.path
 %{_unitdir}/sysinit.target.wants/luma-ux3607oa-usb4-firmware.service
 %{_unitdir}/paths.target.wants/luma-ux3607oa-usb4-firmware.path
+/usr/lib/modprobe.d/luma-ux3607oa-usb4.conf
 
 %changelog
 * Wed Dec 09 2026 Project Luma <builder@simplyluma.com> - 7.3.6-7.luma.zenbooka16
@@ -148,6 +150,9 @@ PY
 - pmic_glink_altmode resyncs port state after resume; msm DP retries link
   training with LTTPRs in transparent mode
 - WSA VI backend takes 2 to 8 channels
+- Suspend-to-idle stops the USB4 host router and reconnects the partner
+  after resume (keeping it across sleep hung the machine with a dock)
+- No CL low-power link states on USB4/Thunderbolt links (thunderbolt clx=0)
 - The USB-C "dock won't work" notice is gone: Thunderbolt docks work
 
 * Tue Dec 08 2026 Project Luma <builder@simplyluma.com> - 7.3.6-6.luma.zenbooka16
