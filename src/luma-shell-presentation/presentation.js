@@ -1076,10 +1076,12 @@ export class Presentation {
         const hint = this._statusActions?.get_action_state('luma-status-ink')?.deep_unpack();
         const treatment = this._settings.get_user_value('surface-treatment')?.deep_unpack();
         const darkSurface = treatment ? treatment === 'dark' : this._state?.appearance === 'prefer-dark';
+        const tint = this._home.visible ? null : this._statusTint;
         this._statusInk = this._home.visible ? 'light' :
             ['light', 'dark'].includes(hint) ? hint : this._sampledInk?.all ?? (darkSurface ? 'light' : 'dark');
         this._status.set_style(`padding: 0 ${this._safeStatus?.right ?? this._statusInset ?? 24}px 0 ${this._safeStatus?.left ?? this._statusInset ?? 24}px;` +
-            `color: ${this._statusInk === 'light' ? '#ffffff' : '#191b1f'};`);
+            `color: ${this._statusInk === 'light' ? '#ffffff' : '#191b1f'};` +
+            (tint ? `background-color: rgb(${tint.red}, ${tint.green}, ${tint.blue});` : ''));
         this._tasks?.updateInk();
     }
 
@@ -1116,6 +1118,33 @@ export class Presentation {
     // get ink for the colour under the bar: its top pixel row, clear of the
     // clock, indicators and the centred island. The gesture handle follows
     // the bottom row beside it.
+    // An ordinary application placed below the status bar and filling the
+    // screen (Mobile) lends the bar its top colour, as a phone's status bar
+    // takes the app's: the bar paints that colour and its ink follows it.
+    // Android task windows already draw under the bar, a client fullscreen
+    // has no bar, and Home shows the wallpaper.
+    _tintsStatus(window) {
+        if (!window || this._home.visible || !this._status.visible || !this._placesInWorkArea(window) ||
+            clientFullscreen(window) || window.minimized)
+            return false;
+        const work = Main.layoutManager.getWorkAreaForMonitor(window.get_monitor());
+        const frame = window.get_frame_rect();
+        return frame.x <= work.x && frame.y <= work.y && frame.x + frame.width >= work.x + work.width;
+    }
+
+    // The bar's colour from the app's top row: the colour most of the four
+    // samples share.
+    _tintFrom(colors) {
+        const near = (a, b) => Math.abs(a.red - b.red) + Math.abs(a.green - b.green) + Math.abs(a.blue - b.blue) <= 24;
+        let best = [];
+        for (const color of colors) {
+            const group = colors.filter(other => near(color, other));
+            if (group.length > best.length) best = group;
+        }
+        const mean = key => Math.round(best.reduce((sum, color) => sum + color[key], 0) / best.length);
+        return {red: mean('red'), green: mean('green'), blue: mean('blue')};
+    }
+
     _sampleInk() {
         const display = Main.layoutManager.primaryMonitor;
         if (!display || this._home.visible || !this._statusWindow || this.mode === 'desktop') return;
@@ -1124,17 +1153,26 @@ export class Presentation {
             this._screenshot ??= new Shell.Screenshot();
             const edge = Math.round(this._scale ?? 1);
             const point = (fraction, y) => [display.x + Math.round(display.width * fraction), y];
-            const points = [0.06, 0.3, 0.7, 0.94].map(fraction => point(fraction, display.y + edge));
+            const tints = this._tintsStatus(this._statusWindow);
+            // Tinting reads the app's own top row, just under the bar;
+            // otherwise the row under the bar itself.
+            const topRow = tints ? Math.round(this._status.y + this._status.height) + edge : display.y + edge;
+            const points = [0.06, 0.3, 0.7, 0.94].map(fraction => point(fraction, topRow));
             points.push(...[0.06, 0.94].map(fraction => point(fraction,
                 display.y + display.height - 1 - edge)));
             const pixels = this._screenshot.pick_colors(new GLib.Variant('a(ii)', points))?.deep_unpack();
             if (pixels?.length !== points.length) throw Error('Status ink capture failed');
             const colors = pixels.slice(0, 4).map(([red, green, blue]) => ({red, green, blue}));
             const bottom = pixels.slice(4).map(([red, green, blue]) => ({red, green, blue}));
-            const sampled = {all: inkFor(colors), left: inkFor(colors.slice(0, 2)),
-                right: inkFor(colors.slice(2)), bottom: inkFor(bottom)};
-            if (!this._destroyed && JSON.stringify(sampled) !== JSON.stringify(this._sampledInk)) {
+            const tint = tints ? this._tintFrom(colors) : null;
+            const ink = tint ? inkFor([tint]) : null;
+            const sampled = tint
+                ? {all: ink, left: ink, right: ink, bottom: inkFor(bottom)}
+                : {all: inkFor(colors), left: inkFor(colors.slice(0, 2)), right: inkFor(colors.slice(2)), bottom: inkFor(bottom)};
+            if (!this._destroyed && (JSON.stringify(sampled) !== JSON.stringify(this._sampledInk) ||
+                JSON.stringify(tint) !== JSON.stringify(this._statusTint ?? null))) {
                 this._sampledInk = sampled;
+                this._statusTint = tint;
                 this._updateStatusStyle();
             }
         } catch (error) {

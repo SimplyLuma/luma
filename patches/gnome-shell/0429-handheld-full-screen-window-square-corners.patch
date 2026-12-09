@@ -1,0 +1,48 @@
+diff --git a/js/ui/lumaWindowCorners.js b/js/ui/lumaWindowCorners.js
+--- a/js/ui/lumaWindowCorners.js
++++ b/js/ui/lumaWindowCorners.js
+@@ -319,7 +319,7 @@
+ 
+     _sync(window, actor) {
+         let effect = actor.get_effect(EFFECT_NAME);
+-        const masked = wantsMask(window);
++        const masked = wantsMask(window) && !fillsHandheldScreen(window);
+         if (actor._lumaCornersLogged !== masked && this._decisionIsWorthLogging(window, actor, masked)) {
+             actor._lumaCornersLogged = masked;
+             const frame = window.get_frame_rect();
+@@ -364,6 +364,26 @@
+         effect.set_uniform_float(effect.get_uniform_location('far_shadow'), 4, elevation.far);
+         effect.queue_repaint();
+     }
++}
++
++// A handheld in portrait shows one app at a time across the whole work area:
++// that window is the screen, so it keeps square corners. The status bar above
++// it takes its colour, and rounded corners would cut notches of wallpaper into
++// that seam.
++const HANDHELD = GLib.getenv('LUMA_DEVICE_CLASS') === 'handheld';
++function fillsHandheldScreen(window) {
++    if (!HANDHELD)
++        return false;
++    const index = window.get_monitor();
++    if (index < 0)
++        return false;
++    const geometry = global.display.get_monitor_geometry(index);
++    if (geometry.height <= geometry.width)
++        return false;
++    const work = window.get_work_area_for_monitor(index);
++    const frame = window.get_frame_rect();
++    return frame.x <= work.x && frame.y <= work.y &&
++        frame.x + frame.width >= work.x + work.width && frame.y + frame.height >= work.y + work.height;
+ }
+ 
+ /**
+@@ -378,7 +398,7 @@
+  * @returns {number}
+  */
+ export function windowCornerRadius(window) {
+-    if (window.is_fullscreen())
++    if (window.is_fullscreen() || fillsHandheldScreen(window))
+         return 0;
+     if ((window.get_wm_class() ?? '').toLowerCase().startsWith('waydroid'))
+         return 0;

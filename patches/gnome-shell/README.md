@@ -1353,3 +1353,14 @@ pairing while RegisterAgent was in flight and left that agent registered in
 BlueZ (one per sender), so every later tap failed with AlreadyExists. Once
 RegisterAgent is sent the agent is always unregistered, and an AlreadyExists
 reply is replaced by unregistering and registering again.
+
+`0429-handheld-full-screen-window-square-corners.patch`: on a handheld in
+portrait, a window covering the whole work area is the screen and keeps square
+corners (`fillsHandheldScreen()`, used by the mask and `windowCornerRadius()`).
+The status bar above it takes the app's top colour
+(`src/luma-shell-presentation/presentation.js`: `_tintsStatus()` and
+`_tintFrom()`, read in the same `pick_colors` capture as the ink, from the
+app's top row just under the bar); rounded corners would cut notches of
+wallpaper into that seam. Android task windows, a client fullscreen and Home
+are unchanged. Tested by `tests/gnome-shell/presentation/status-ink-capture.js`
+and `tests/gnome-shell/window-corners/first-commit.js`.

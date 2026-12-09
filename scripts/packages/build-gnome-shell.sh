@@ -871,6 +871,14 @@ done < <(sed -n 's/^+Patch[0-9][0-9]*:[[:space:]]*\([^[:space:]]*\.patch\)$/\1/p
       ! grep -Fq "_openWindowsHeader" appMenu.js
       # A first-party agent shows no switch in the dock menu (0426).
       grep -Fq "_setSystem(Boolean(agent[" appMenu.js
+      # Handheld: an app filling the screen lends the status bar its top colour and keeps square corners (0429).
+      gresource extract usr/lib64/gnome-shell/libshell-18.so \
+        /org/gnome/shell/ui/lumaPresentation/presentation.js >handheld-presentation.js
+      grep -Fq "_tintsStatus(window)" handheld-presentation.js
+      grep -Fq "background-color: rgb(" handheld-presentation.js
+      gresource extract usr/lib64/gnome-shell/libshell-18.so \
+        /org/gnome/shell/ui/lumaWindowCorners.js >handheld-window-corners.js
+      grep -Fq "fillsHandheldScreen(window)" handheld-window-corners.js
       # Quick Options pairing stays in its sheet and replaces its own stale agent (0428).
       gresource extract usr/lib64/gnome-shell/libshell-18.so \
         /org/gnome/shell/ui/status/bluetooth.js >bluetooth.js
