@@ -1996,6 +1996,18 @@ class NoteInk:
         self.relayout()
         self.on_changed()
 
+    PDF_GAP = PAGE_GAP
+
+    def free_row(self) -> float:
+        """The first row (view units) below every block of text and all the ink: where pages go."""
+        bottom = 0.0
+        for box in self.block_boxes():
+            bottom = max(bottom, box[6] + box[7])
+        drawn = self.ink_box()
+        if drawn is not None:
+            bottom = max(bottom, drawn[3] - self.frame.offset[1])
+        return bottom + self._body_line()
+
     def place_at(self, x: float, y: float) -> bool:
         """Something dropped at (x, y) in the view's units: in empty space on Pages/Canvas a block starts
         there (a paragraph for it and a blank one after) and the caret waits in it. False elsewhere."""

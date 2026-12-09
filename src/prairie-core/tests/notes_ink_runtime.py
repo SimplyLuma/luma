@@ -1023,6 +1023,51 @@ class MediaTest(InkWindow):
         names = {child.get_name() for child in _descendants(self.w.format_toolbar)}
         self.assertNotIn('nt-picture-rotate', names)
 
+    def test_pdf_pages_stack_on_the_canvas_to_write_on(self):
+        import io
+        import cairo
+        out = io.BytesIO()
+        surface = cairo.PDFSurface(out, 595, 842)
+        context = cairo.Context(surface)
+        for n in range(2):
+            context.set_source_rgb(0.2, 0.3, 0.8)
+            context.rectangle(60, 60 + 300 * n, 300, 120)
+            context.fill()
+            context.show_page()
+        surface.finish()
+        self.w._set_ink_layout('canvas')
+        pump(.5)
+        ink, page = self.ink, self.page
+        before = len(page.pictures)
+        finished = []
+        self.assertTrue(page.import_pdf(out.getvalue(), finished.append))
+        for _ in range(40):
+            pump(.1)
+            if finished:
+                break
+        self.assertEqual(finished, [2])
+        pump(.5)
+        pdf = page.pictures[before:]
+        self.assertEqual([p.width for p in pdf], [595, 595])
+        (x0, y0, w0), (x1, y1, w1) = (ink._block_of_line(page.picture_line(p))[2:] for p in pdf)
+        self.assertEqual((x0, x1, w0, w1), (0, 0, 595, 595))
+        self.assertGreaterEqual(y1 - y0, 842)                     # one under the other
+        px, py, pw, ph = self.shown(pdf[0])
+        self.assertAlmostEqual(pw, 595, delta=1)
+        self.assertAlmostEqual(ph, 842, delta=2)
+        ox, oy = ink.frame.offset
+        draw(ink.over, line(ox + px + 80, oy + py + 100, ox + px + 300, oy + py + 140))
+        ink._last_stroke = None
+        self.assertIn('at', ink.layer.strokes()[-1].anchor)        # ink on the page stays where it is drawn
+        if os.environ.get('NOTES_INK_SHOTS'):
+            fx, fy = ink.frame.from_sheet(ox + px - 200, oy + py - 100)
+            self.w.body_scroll.get_hadjustment().set_value(fx)
+            self.w.body_scroll.get_vadjustment().set_value(fy)
+            pump(.4)
+            render_window(self.w, Path(os.environ['NOTES_INK_SHOTS']) / 'pdf-pages.png')
+        note = self.saved()
+        self.assertEqual(sum(1 for r in note.runs if r['style'] == 'image'), before + 2)
+
     def test_picture_in_running_text_is_picked_out_where_it_is(self):
         self.w._set_ink_layout('pages')
         pump(.5)

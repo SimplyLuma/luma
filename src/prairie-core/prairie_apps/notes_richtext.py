@@ -31,6 +31,7 @@ gi.require_version("Graphene", "1.0")
 gi.require_version("Gsk", "4.0")
 from gi.repository import Gdk, Gio, GLib, GObject, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
+from .notes_pdf import MAX_PDF_BYTES  # noqa: E402
 from .notes_attachments import (  # noqa: E402
     MAX_PICTURE_BYTES, NAME_PATTERN, STORAGE_FULL, TOO_LARGE, PictureError, picture_digest, picture_kind,
     picture_path, read_sync_status, shrink_picture, store_picture, sync_status_path,
@@ -1442,6 +1443,66 @@ class RichTextPage:
         self.insert_picture(name, at)
         return True
 
+    def import_pdf(self, data: bytes, done: Callable[[int], None] = lambda _count: None) -> bool:
+        """Every page of a PDF as a picture to write on, one page per idle step (the window keeps
+        drawing). On a Canvas the pages stack at their own size below everything; elsewhere they follow
+        the caret, a column wide. `done(pages)` when the last one is in."""
+        if not self.loading and not self.view.get_editable():
+            return False
+        from .notes_pdf import MAX_PAGES, page_png, pdf_document
+        document = pdf_document(data)
+        if document is None:
+            self.on_problem("That PDF could not be opened.")
+            return False
+        count = document.get_n_pages()
+        if count > MAX_PAGES:
+            self.on_problem(f"Only the first {MAX_PAGES} pages are added.")
+        count = min(count, MAX_PAGES)
+        ink = self.ink if self.ink is not None and self.ink.layout == "canvas" else None
+        state = {"next": 0, "y": ink.free_row() if ink is not None else 0.0}
+
+        def step() -> bool:
+            index = state["next"]
+            if index >= count or (not self.loading and not self.view.get_editable()):
+                done(index)
+                return False
+            png, width, height = page_png(document, index)
+            try:
+                name = self._store_picture(png)
+            except (PictureError, OSError) as error:
+                self.on_problem(str(error) if isinstance(error, PictureError) else "The page could not be saved.")
+                done(index)
+                return False
+            if ink is not None:
+                row = ink._body_line()
+                for _ in range(400):            # below the lines the last page's block still holds
+                    if ink._hit(0.0, state["y"]) is None:
+                        break
+                    state["y"] += row
+            if ink is not None and ink.place_at(0.0, state["y"]):
+                line = self.buffer.get_iter_at_mark(self.buffer.get_insert()).get_line()
+                found = ink._block_of_line(line)
+                if found is not None:
+                    _k, first, bx, by, _w = found
+                    self.add_place(first, bx, by, max(120.0, width))
+                    state["y"] = by + height + ink.PDF_GAP
+            picture = self.insert_picture(name, width=int(round(width)))
+            if picture is not None:
+                picture.fit()
+            state["next"] = index + 1
+            return True
+
+        GLib.idle_add(step)
+        return True
+
+    def _store_picture(self, data: bytes) -> str:
+        if hasattr(self, "picture_paths"):      # the fixture library: a scratch copy, never the real store
+            directory = self.ink.directory if self.ink is not None else Path(GLib.get_tmp_dir())
+            name = store_picture(data, directory)
+            self.picture_paths[name] = directory / name
+            return name
+        return store_picture(data)
+
     def import_texture(self, texture: Gdk.Texture, at: Gtk.TextIter | None = None) -> bool:
         if not self.loading and not self.view.get_editable():
             return False
@@ -1457,7 +1518,8 @@ class RichTextPage:
             if not path:
                 continue
             try:
-                data = Path(path).read_bytes() if Path(path).stat().st_size <= MAX_PICTURE_BYTES else b""
+                limit = MAX_PDF_BYTES if path.lower().endswith(".pdf") else MAX_PICTURE_BYTES
+                data = Path(path).read_bytes() if Path(path).stat().st_size <= limit else b""
             except OSError:
                 continue
             if not data:
@@ -1470,6 +1532,9 @@ class RichTextPage:
         return count
 
     def _import_any(self, data: bytes, at: Gtk.TextIter | None) -> bool:
+        from .notes_pdf import is_pdf
+        if is_pdf(data):
+            return self.import_pdf(data)
         if picture_kind(data) is None:
             # Anything else GTK can read (TIFF, BMP, AVIF...) is kept as PNG.
             try:
@@ -1912,4 +1977,5 @@ _KEPT_AS_IS = ("image/png", "image/jpeg", "image/gif", "image/webp")
 
 def _looks_like_picture(file) -> bool:
     name = (file.get_basename() or "").lower()
-    return name.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".avif", ".heic"))
+    return name.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".avif", ".heic",
+                          ".pdf"))

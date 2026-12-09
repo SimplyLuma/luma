@@ -955,6 +955,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             return
         registry = CommandRegistry((CommandGroup(None, (
             Command("insert.image", "Image…", self._choose_picture_file, "image"),
+            Command("insert.pdf", "PDF pages…", self._choose_pdf_file, "file-stack"),
             Command("insert.file", "File…", self._choose_note_file, "paperclip"),
             Command("insert.recording", "Recording", self._start_recording, "mic"),
             Command("insert.divider", "Divider", self._insert_divider, "minus"),
@@ -963,7 +964,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         ))))
         menu = self._menu(registry, self.format_toolbar.bar_row.get_last_child())
         menu.set_name('nt-insert-menu')
-        names = {'Image…': 'nt-insert-image', 'File…': 'nt-insert-file', 'Recording': 'nt-insert-recording',
+        names = {'Image…': 'nt-insert-image', 'PDF pages…': 'nt-insert-pdf', 'File…': 'nt-insert-file', 'Recording': 'nt-insert-recording',
                  'Divider': 'nt-insert-divider', 'Note inside this one': 'nt-insert-note-inside'}
         self._label_menu_controls(names)
         return menu
@@ -982,6 +983,28 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         name = next(iter(parser.pictures))
         self.editor.grab_focus()
         self.page.insert_picture(name, width=620)
+
+    def _choose_pdf_file(self):
+        """A PDF's pages as pictures to write on (Pages and Canvas notes: paper you annotate)."""
+        if self.current is None or not self.editor.get_editable():
+            return
+        dialog = Gtk.FileDialog(title="Add PDF Pages")
+        pdfs = Gtk.FileFilter(name="PDF documents")
+        pdfs.add_mime_type("application/pdf")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(pdfs)
+        dialog.set_filters(filters)
+        dialog.set_default_filter(pdfs)
+        dialog.open(self, None, self._pdf_chosen)
+
+    def _pdf_chosen(self, dialog, result):
+        if self.current is None or not self.editor.get_editable():
+            return
+        try:
+            data = dialog.open_finish(result).load_bytes(None)[0].get_data()
+        except GLib.Error:
+            return
+        self.page.import_pdf(data)
 
     def _file_widget(self, metadata):
         from .notes_files import file_path
