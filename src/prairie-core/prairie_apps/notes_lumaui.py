@@ -502,6 +502,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.editor.set_bottom_margin(0)
         self.editor.set_hexpand(True)
         self.page.on_picture_menu = self._picture_menu
+        self.page.on_chosen = lambda: self._render_tools() if hasattr(self, "tool_items") else None
         self._apply_document_roles()
         slash_keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         slash_keys.connect("key-pressed", self._slash_key)
@@ -806,6 +807,22 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                 item = getattr(child, "bar_item", None)
                 if item:
                     child.set_name("nt-tool-" + (item.tooltip or item.label).lower().replace(" ", "-"))
+            return
+        chosen = getattr(self.page, 'chosen', None)
+        if chosen is not None and chosen in self.page.pictures:
+            # A chosen picture: the bar is the picture's (turn it, its place among the layers, More).
+            items = [BarAction('rotate-cw', tooltip='Rotate', on_activate=lambda: self._turn_picture(chosen))]
+            if self.page.ink.layout == 'canvas':
+                items += [BarAction('bring-to-front', tooltip='Bring forward',
+                                    on_activate=lambda: self.page.restack(chosen, 1)),
+                          BarAction('send-to-back', tooltip='Send backward',
+                                    on_activate=lambda: self.page.restack(chosen, -1))]
+            items += [SEPARATOR, BarAction('ellipsis', tooltip='More', on_activate=lambda: self._show_picture_bar(chosen))]
+            self.format_toolbar.show_bar(items, toolbar=getattr(self, 'phone', False))
+            for child in _children(self.format_toolbar.bar_row):
+                item = getattr(child, "bar_item", None)
+                if item:
+                    child.set_name("nt-picture-" + (item.tooltip or item.label).lower().replace(" ", "-"))
             return
         if getattr(self, 'phone', False):
             block = self.page.block_of_line(self.page.cursor_line()) if self._document_selection else set()
@@ -1216,6 +1233,11 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
 
     def _picture_menu(self, picture, _x, _y):
         self._show_picture_bar(picture)
+
+    def _turn_picture(self, picture):
+        """A quarter turn clockwise (a free turn is the handle at the picture's top)."""
+        picture.set_rotation((picture.rotation // 90 + 1) * 90)
+        self.page.changed()
 
     def _label_menu_controls(self, names):
         for widget in _descendants(self):

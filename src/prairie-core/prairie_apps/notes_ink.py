@@ -414,8 +414,13 @@ def _frame_class():
                     self._rule(snapshot, 0.0, 0.0, float(self.get_width()) + abs(self.lag[0]),
                                float(self.get_height()) + abs(self.lag[1]))
             for child in (self.ink.under, self.head, self.ink.view, self.ink.over):
-                if child is self.ink.view and self.layout != "scroll":
-                    self._snapshot_text(snapshot)
+                if child is self.ink.view:
+                    self.ink.paint_pictures(snapshot, front=False)   # pictures sit behind the text...
+                    if self.layout != "scroll":
+                        self._snapshot_text(snapshot)
+                    else:
+                        self.snapshot_child(child, snapshot)
+                    self.ink.paint_pictures(snapshot, front=True)    # ...unless brought in front of it
                 elif child is not None and child.get_parent() is self:
                     self.snapshot_child(child, snapshot)
             if self.handle is not None:
@@ -1640,20 +1645,25 @@ class NoteInk:
     def _edge_begin(self, gesture, x, y) -> None:
         Gtk = _gtk()[2]
         self._edge, self._carry = None, None
+        vx, vy = self._view_point(x, y)
+        picture = self._picture_at(vx, vy)
+        if picture is None and getattr(self.page, "chosen", None) is not None:
+            self.page.choose_picture(None)          # a press anywhere else lets go of the chosen picture
         if self.frame.layout == "scroll" or self.tools_shown() or gesture.get_current_button() not in (0, 1):
             gesture.set_state(Gtk.EventSequenceState.DENIED)
             return
-        vx, vy = self._view_point(x, y)
-        picture = self._picture_at(vx, vy)
         found = self.block_edge(vx, vy) if picture is None else None
         if found is not None:
             self._edge = ("edge", found)
         elif picture is not None:
             # A picture on a sheet: press chooses it, a drag moves it (its own block), its corner resizes it.
-            picture, (px, py, pw, ph) = picture
+            zone = self._picture_zone(picture)
+            picture, (px, py, pw, ph), (lx, ly) = picture
             self.page.choose_picture(picture, show_bar=False)
-            corner = vx >= px + pw - self.CORNER and vy >= py + ph - self.CORNER
-            self._edge = ("picture", [picture, "size" if corner else "move", picture.get_width(), None])
+            # rotate: the press's angle about the middle on screen, and the turn it started from
+            start = ((math.atan2(ly - ph / 2, lx - pw / 2) + math.radians(picture.rotation), picture.rotation)
+                     if zone == "rotate" else None)
+            self._edge = ("picture", [picture, zone, picture.get_width(), None, start, (px + pw / 2, py + ph / 2)])
         else:
             boxes = self.block_boxes()
             hit = self._hit(vx, vy, boxes)
@@ -1687,8 +1697,14 @@ class NoteInk:
             else:
                 self.size_block(k, w + dx / self.frame.scale)
         elif kind == "picture":
-            picture, how, width, start = what
-            if how == "size":
+            picture, how, width, start = what[:4]
+            if how == "rotate":
+                (angle, turned), (cx, cy) = what[4], what[5]
+                ok, sx, sy = gesture.get_start_point()
+                vx, vy = self._view_point(sx + dx, sy + dy)
+                picture.set_rotation(_snap_turn(turned + math.degrees(math.atan2(vy - cy, vx - cx) - angle)))
+                what[3] = True
+            elif how == "size":
                 most = self.page.picture_room(picture, most=True) or 10_000
                 picture.width = int(max(48, min(most, width + dx / self.frame.scale)))
                 self.picture_resized(picture)
@@ -1741,9 +1757,8 @@ class NoteInk:
         handle = (found[0], found[1]) if found is not None else None
         cursor = None if handle is None else ("grab" if handle[1] == "left" else "ew-resize")
         if picture is not None:
-            # A picture on a sheet: drag it anywhere; its corner resizes it.
-            px, py, pw, ph = picture[1]
-            cursor = "nwse-resize" if vx >= px + pw - self.CORNER and vy >= py + ph - self.CORNER else "grab"
+            # A picture on a sheet: drag it anywhere; its corner resizes it, its top handle turns it.
+            cursor = {"size": "nwse-resize", "rotate": "grabbing"}.get(self._picture_zone(picture), "grab")
         if handle != self.frame.handle or cursor != getattr(self.frame, "cursor_name", None):
             self.frame.handle, self.frame.cursor_name = handle, cursor
             self.frame.set_cursor_from_name(cursor)
@@ -1787,17 +1802,41 @@ class NoteInk:
             self.relayout()
 
     def _picture_at(self, x: float, y: float):
-        """The picture drawn at (x, y) in the view's units: (picture, (x, y, w, h) where it shows)."""
-        for picture in reversed(self.page.pictures):
+        """The picture drawn at (x, y) in the view's units, the top one first: (picture, (x, y, w, h) of its
+        box, (x, y) in the picture's own unturned units)."""
+        for picture in reversed(self.page.stacked_pictures()):
             line = self.page.picture_line(picture)
             ok, bounds = picture.compute_bounds(self.view)
             if line is None or not ok:
                 continue
             px, py = bounds.get_x(), bounds.get_y() + self._line_dy(line)
             pw, ph = bounds.get_width(), bounds.get_height()
-            if px <= x <= px + pw and py <= y <= py + ph:
-                return picture, (px, py, pw, ph)
+            lx, ly = _unturn(x - px - pw / 2, y - py - ph / 2, picture.rotation)
+            lx, ly = lx + pw / 2, ly + ph / 2
+            if 0 <= lx <= pw and 0 <= ly <= ph:
+                return picture, (px, py, pw, ph), (lx, ly)
         return None
+
+    def _picture_zone(self, found) -> str:
+        """What a press on a picture does: "rotate" (its top handle, while chosen), "size" (its corner)
+        or "move"."""
+        picture, (_px, _py, pw, ph), (lx, ly) = found
+        if picture.rotate_handle.get_visible() and abs(lx - pw / 2) <= 20 and ly <= 44:
+            return "rotate"
+        return "size" if lx >= pw - self.CORNER and ly >= ph - self.CORNER else "move"
+
+    def paint_pictures(self, snapshot, front: bool) -> None:
+        if not getattr(self.page, "pictures", None):
+            return
+        boxes = self.block_boxes()
+
+        def dy(picture):
+            line = self.page.picture_line(picture)
+            for first, last, *_rest, shift in boxes:
+                if line is not None and first <= line <= last:
+                    return shift
+            return 0.0
+        self.page.paint_pictures(snapshot, self.frame, front, dy)
 
     def _own_block(self, picture):
         """The placed block that starts with `picture` (or a recording's anchor): (index, x, y). One in
@@ -2200,6 +2239,17 @@ class NoteInk:
 
     def _pointer_moved(self, _motion, x, y) -> None:
         self._pointer = (x, y)
+
+def _unturn(x: float, y: float, degrees: float) -> tuple[float, float]:
+    """(x, y) about a middle, turned back by `degrees` (clockwise on screen)."""
+    a = -math.radians(degrees)
+    return x * math.cos(a) - y * math.sin(a), x * math.sin(a) + y * math.cos(a)
+
+
+def _snap_turn(degrees: float) -> int:
+    from .notes_richtext import snap_turn
+    return snap_turn(degrees)
+
 
 class _Spot:
     """A point standing in for a stroke when free ink is anchored again."""

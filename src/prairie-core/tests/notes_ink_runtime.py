@@ -970,6 +970,59 @@ class MediaTest(InkWindow):
         self.assertEqual(image.get('width'), picture.width)
         self.assertEqual(note.body[image['start']], '\ufffc')
 
+    def test_chosen_picture_turns_and_changes_layers(self):
+        self.w._set_ink_layout('canvas')
+        pump(.5)
+        ink, page = self.ink, self.page
+        x, y = self.empty_spot()
+        self.assertTrue(ink.place_at(x, y))
+        self.w._choose_picture_file()
+        pump(.8)
+        picture = page.pictures[-1]
+        px, py, pw, ph = self.shown(picture)
+        press_drag(ink, px + pw / 2, py + ph / 2, 0, 0)
+        self.assertIs(page.chosen, picture)
+        names = {child.get_name() for child in _descendants(self.w.format_toolbar)}
+        self.assertTrue({'nt-picture-rotate', 'nt-picture-bring-forward', 'nt-picture-send-backward',
+                         'nt-picture-more'} <= names, names)
+        # The handle at its top turns it about its middle; near a right angle it settles on it.
+        scale = ink.frame.scale
+        press_drag(ink, px + pw / 2, py + 20, (pw / 2 + 3) * scale, (ph / 2 - 20) * scale, steps=6)
+        self.assertEqual(picture.rotation, 90)
+        self.assertEqual(self.shown(picture), (px, py, pw, ph))   # the text keeps its box
+        self.w._turn_picture(picture)
+        self.assertEqual(picture.rotation, 180)
+        self.assertTrue(page.restack(picture, 1))                   # in front of the text
+        self.assertEqual(picture.z, 1)
+        if os.environ.get('NOTES_INK_SHOTS'):
+            page.restack(picture, -1)
+            self.w._turn_picture(picture)                           # 270, behind the text, chosen
+            picture.set_rotation(200)
+            pump(.4)
+            fx, fy = ink.frame.from_sheet(ink.frame.offset[0] + px - 300, ink.frame.offset[1] + py - 200)
+            self.w.body_scroll.get_hadjustment().set_value(fx)
+            self.w.body_scroll.get_vadjustment().set_value(fy)
+            pump(.4)
+            render_window(self.w, Path(os.environ['NOTES_INK_SHOTS']) / 'picture-turned.png')
+            picture.set_rotation(180)
+            page.restack(picture, 1)
+        note = self.saved()
+        image = [r for r in note.runs if r['style'] == 'image'][-1]
+        self.assertEqual((image.get('rot'), image.get('z')), (180, 1))
+        self.page.load(note.body, note.runs)
+        pump(.6)
+        again = self.page.pictures[-1]
+        self.assertEqual((again.rotation, again.z), (180, 1))
+        self.assertTrue(page.restack(again, -1))                    # behind the text again
+        self.assertEqual(again.z, 0)
+        self.assertFalse(page.restack(again, -1))
+        page.choose_picture(again, show_bar=False)
+        ex, ey = self.empty_spot(x=40, rows=12)
+        press_drag(ink, ex, ey, 0, 0)                               # a press elsewhere lets go of it
+        self.assertIsNone(page.chosen)
+        names = {child.get_name() for child in _descendants(self.w.format_toolbar)}
+        self.assertNotIn('nt-picture-rotate', names)
+
     def test_picture_in_running_text_is_picked_out_where_it_is(self):
         self.w._set_ink_layout('pages')
         pump(.5)

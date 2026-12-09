@@ -60,3 +60,11 @@ button.nt-phone-card > box { border-spacing: 4px; }
 /* v71 phone: the island's details and the Aa panel (.nislp, .nfmt) */
 .nt-island-details { border-spacing: 10px; }
 .nt-format-panel { border-spacing: 10px; }
+/* The note's frame paints the image (behind or in front of the text, turned); the widget keeps the box. */
+.notes-picture-frame.painted { box-shadow: none; }
+.notes-picture-rotate {
+  min-width: 30px; min-height: 30px; border-radius: 999px;
+  background: @luma_accent; color: @luma_primary_ink;
+  box-shadow: 0 1px 4px alpha(@luma_media_shadow, 0.28);
+}
+.notes-picture-rotate image { margin: 7px; }
