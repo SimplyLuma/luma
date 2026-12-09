@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # merge-branch.sh [--pr N] [--arm-later] [--checks-only] [--full] [--detach] [--resume MERGE] BRANCH
 #
-# Merge queue on luma-build for gitlab.com/simplyluma/luma (source of truth since
-# 2026-11-26). gitlab-sync.sh pulls GitLab branches into the interim repo; its
-# post-receive hook pushes main and tags back to GitLab, which marks the MR merged.
-# --pr N is the GitLab merge request number (!N). Merges BRANCH of the
+# Merge queue on luma-build for github.com/SimplyLuma/luma. LUMA_MERGE_VIA names the forge
+# whose job called this: github (github-ci-job.sh, from .github/workflows/luma-merge-queue.yml)
+# or gitlab (gitlab-ci-job.sh, LUMA_VIA_GITLAB=1, until GitLab is only a mirror).
+# <forge>-sync.sh pulls that forge's branches into the interim repo; its post-receive hook
+# pushes main and tags to GitHub and the GitLab mirror, which marks the pull request merged.
+# --pr N is that forge's number (#N on GitHub, !N on GitLab). Merges BRANCH of the
 # interim repo (/srv/dev-storage/git/luma.git) into its main with a merge commit
 # (never a squash, so toolkit pins stay ancestors) and the rules GitHub enforced.
 # Releases are assigned at merge (docs/decisions/056-release-at-merge.md): on the
@@ -29,7 +31,9 @@
 # The merge commit waits at refs/interim/merge/BRANCH until main is moved.
 set -euo pipefail
 unset XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
-[ "${LUMA_VIA_GITLAB:-}" = 1 ] || { echo "REFUSED: merges moved to GitLab - open a merge request at https://gitlab.com/simplyluma/luma/-/merge_requests and use its merge job" >&2; exit 1; }
+via=${LUMA_MERGE_VIA:-}; [ "${LUMA_VIA_GITLAB:-}" = 1 ] && via=${via:-gitlab}
+case "$via" in github|gitlab) ;; *) echo "REFUSED: merges run from pull requests - open one at https://github.com/SimplyLuma/luma/pulls and run its merge job" >&2; exit 1 ;; esac
+export LUMA_MERGE_VIA=$via
 HERE=$(cd "$(dirname "$0")" && pwd)
 REPO=${LUMA_INTERIM_REPO:-/srv/dev-storage/git/luma.git}
 ROOT=/srv/dev-storage/projects/luma-interim
@@ -50,8 +54,9 @@ while [ $# -gt 0 ]; do
     *) break ;;
   esac
 done
-[ -x "$ROOT/gitlab-sync.sh" ] && "$ROOT/gitlab-sync.sh" >/dev/null 2>&1 || true
+[ -x "$ROOT/$via-sync.sh" ] && "$ROOT/$via-sync.sh" >/dev/null 2>&1 || true
 branch=${1:?usage: merge-branch.sh [--pr N] [--arm-later] [--checks-only] [--detach] BRANCH}
+case "$via" in github) ref="#$pr" see="See pull request SimplyLuma/luma#$pr" ;; *) ref="!$pr" see="See merge request simplyluma/luma!$pr" ;; esac; [ -n "$pr" ] || ref=-
 say() { echo "$(date -u +%FT%TZ) $*"; }
 die() { say "REFUSED: $*"; exit 1; }
 [ -d "$REPO" ] && mountpoint -q /srv/dev-storage || die "run on luma-build (no $REPO)"
@@ -92,7 +97,7 @@ podman image exists localhost/luma-interim-ci:2 || nice -n 10 ionice -c3 podman 
 
 merge_onto() { # merge_onto MAIN: the branch merged onto MAIN and its release commit, checked out
   git -c advice.detachedHead=false checkout -q --detach "$1"
-  git merge -q --no-ff --no-edit -m "$title" -m "$([ -n "$pr" ] && echo "See merge request simplyluma/luma!$pr" || echo "Branch head ${head:0:12}")" "$head" \
+  git merge -q --no-ff --no-edit -m "$title" -m "$([ -n "$pr" ] && echo "$see" || echo "Branch head ${head:0:12}")" "$head" \
     || { git merge --abort || true; die "merge conflict with main ${1:0:8}: rebase $branch onto interim main"; }
   [ -f scripts/os/release-at-merge.py ] || return 0
   python3 -B scripts/os/release-at-merge.py commit > "$W/release.log" 2>&1 \
@@ -239,7 +244,7 @@ while :; do
 done
 # Move main (the repo's hook accepts only this path, and only fast-forward).
 LUMA_INTERIM_MERGE=1 git push -q origin "$merge:refs/heads/main" 8>&- || die "main push refused"
-printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$merge" "$branch" "$head" "${pr:--}" "${owed:-none}" >> "$ROOT/merged.tsv"
+printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%FT%TZ)" "$merge" "$branch" "$head" "$ref" "${owed:-none}" >> "$ROOT/merged.tsv"
 # Keep the server tools checkout on main.
 [ -d "$ROOT/tools/.git" ] && git -C "$ROOT/tools" pull -q --ff-only origin main 8>&- || true
 say "MERGED $branch as ${merge:0:8} on interim main${owed:+ (ARM owed: $owed)}"

@@ -1,0 +1,88 @@
+# Merge queue for github.com/SimplyLuma/luma, run on luma-build.
+#
+# checks: every pull request to main. The branch is merged onto main, releases are assigned
+# (docs/decisions/056-release-at-merge.md), the release rules and source checks run, and every
+# package the change touches is built on x86_64 in the pinned Fedora builder container, so its
+# %check suite runs (tools/interim/merge-branch.sh --checks-only). A red test fails the pull
+# request through the luma-build/checks status on its head commit.
+# merge: run this workflow with the pull request number (tools/interim/luma-pr.sh merge N).
+# Package builds on the release commit, then main moves on luma-build and is pushed here,
+# which marks the pull request merged. aarch64 package jobs are owed to tools/interim/ci-arm.sh.
+#
+# Both jobs call one fixed root script on luma-build
+# (/srv/dev-storage/projects/luma-interim/github-ci-job.sh); the runner user can run nothing
+# else as root. pull_request_target reads this file from main and no pull request code is
+# checked out here. A pull request from a fork gets no job until a maintainer has read the
+# diff and pushed its commits to a branch of this repository (luma-pr.sh adopt).
+# The other workflows in this directory define the jobs tools/interim/ci.py runs; GitHub's
+# hosted runners do not run them.
+name: Merge queue
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+concurrency:
+  group: merge-queue-${{ github.event_name }}-${{ github.event.pull_request.number || inputs.pr }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request_target' }}
+
+jobs:
+  checks:
+    if: >-
+      github.repository == 'SimplyLuma/luma' && github.event_name == 'pull_request_target' &&
+      github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
+    runs-on: [self-hosted, luma-build]
+    timeout-minutes: 720
+    env:
+      PR: ${{ github.event.pull_request.number }}
+      BRANCH: ${{ github.event.pull_request.head.ref }}
+      SHA: ${{ github.event.pull_request.head.sha }}
+      GH_TOKEN: ${{ github.token }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Checks on luma-build
+        run: |
+          status() {
+            curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+              -d "{\"state\":\"$1\",\"context\":\"luma-build/checks\",\"target_url\":\"$RUN_URL\",\"description\":\"merge queue checks: $1\"}" > /dev/null
+          }
+          status pending
+          rc=0; sudo -n /srv/dev-storage/projects/luma-interim/github-ci-job.sh checks "$PR" "$BRANCH" "$SHA" || rc=$?
+          [ $rc = 0 ] && status success || status failure
+          exit $rc
+      - name: Status after a cancel
+        if: cancelled()
+        run: |
+          curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GITHUB_REPOSITORY/statuses/$SHA" \
+            -d "{\"state\":\"error\",\"context\":\"luma-build/checks\",\"target_url\":\"$RUN_URL\",\"description\":\"merge queue checks: cancelled\"}" > /dev/null
+
+  merge:
+    if: github.repository == 'SimplyLuma/luma' && github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, luma-build]
+    timeout-minutes: 720
+    env:
+      PR: ${{ inputs.pr }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Merge on luma-build
+        run: |
+          case "$PR" in ''|*[!0-9]*) echo "bad pull request number" >&2; exit 2 ;; esac
+          read -r state same branch sha < <(curl -fsS -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$GITHUB_REPOSITORY/pulls/$PR" |
+            python3 -c 'import json,sys; p=json.load(sys.stdin); print(p["state"], str(p["head"]["repo"] and p["head"]["repo"]["full_name"]==p["base"]["repo"]["full_name"]).lower(), p["head"]["ref"], p["head"]["sha"]) if p["base"]["ref"]=="main" else print("not-main x x x")')
+          [ "$state" = open ] || { echo "#$PR is $state" >&2; exit 1; }
+          [ "$same" = true ] || { echo "#$PR comes from a fork: adopt it first (luma-pr.sh adopt $PR)" >&2; exit 1; }
+          sudo -n /srv/dev-storage/projects/luma-interim/github-ci-job.sh merge "$PR" "$branch" "$sha"
