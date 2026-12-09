@@ -100,6 +100,10 @@ grep -q 'luma-ssc-layout.sh' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
 grep -q 'ExecStart=/usr/bin/hexagonrpcd' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
 ! grep -qE 'Requires=.*\.mount|After=.*\.mount' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
 test -x %{buildroot}/usr/sbin/luma-ssc-layout.sh
+test -x %{buildroot}/usr/sbin/luma-audio-bootguard.sh
+grep -q remoteproc2 %{buildroot}/usr/sbin/luma-audio-bootguard.sh
+test -f %{buildroot}%{_unitdir}/luma-audio-bootguard.service
+test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-audio-bootguard.service
 test -x %{buildroot}/usr/sbin/luma-remoteproc-quiet.sh
 test -f %{buildroot}%{_unitdir}/iio-sensor-proxy.service.d/50-reatoll-boot.conf
 grep -q 'Restart=always' %{buildroot}%{_unitdir}/iio-sensor-proxy.service.d/50-reatoll-boot.conf
@@ -170,6 +174,9 @@ grep -q 'ccms' %{buildroot}/etc/libcamera/ipa/simple/s5kgw1.yaml
 /usr/lib/udev/rules.d/10-fastrpc.rules
 %{_unitdir}/reatoll-gpu-floor.service
 %{_unitdir}/multi-user.target.wants/reatoll-gpu-floor.service
+/usr/sbin/luma-audio-bootguard.sh
+%{_unitdir}/luma-audio-bootguard.service
+%{_unitdir}/multi-user.target.wants/luma-audio-bootguard.service
 %{_unitdir}/iio-sensor-proxy.service.d/10-reatoll.conf
 %{_unitdir}/iio-sensor-proxy.service.d/50-reatoll-boot.conf
 /usr/lib/modprobe.d/reatoll-sensors.conf
