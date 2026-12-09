@@ -153,9 +153,25 @@
       {
         "path": "0030-thunderbolt-qcom-usb4-host-Stop-the-router-for-suspe.patch",
         "sha256": "79bca82d019fff53553bedf1aac2f11648e674dfe5c1cba115e564bb8348c92f"
+      },
+      {
+        "path": "0031-thunderbolt-qcom-usb4-Keep-tunnelled-DP-within-the-c.patch",
+        "sha256": "8f5743cbd73748aaf6a78cadd59aa51edba63e73d29d77cb9c4760e7baceafdb"
+      },
+      {
+        "path": "0032-thunderbolt-qcom-usb4-Answer-DP-IN-release-without-w.patch",
+        "sha256": "2bb490a222335f5bd938a2428a4e4cfca6f8e32cead398adac889f89ca9e0532"
+      },
+      {
+        "path": "0033-thunderbolt-qcom-usb4-Finish-DP-IN-release-on-unconf.patch",
+        "sha256": "c22acc88b7ce525bb007f734bd603d509d0fdd6d70200b4b4ffc2b92babc88d6"
+      },
+      {
+        "path": "0034-thunderbolt-qcom-usb4-host-Make-the-PHY-preset-mask-.patch",
+        "sha256": "7b4787408dacb715f1981dfa5a774796902e3e712cab5c1488fc0812fa6386de"
       }
     ],
-    "result_tree": "65a9feb9d437c980c808ffee6bc2c6418ea755d4"
+    "result_tree": "66bc29e572146dd248b148d8877c56400a976af6"
   },
   "base_config": {
     "source": "a16",

@@ -154,6 +154,12 @@ PY
   after resume (keeping it across sleep hung the machine with a dock)
 - No CL low-power link states on USB4/Thunderbolt links (thunderbolt clx=0)
 - The USB-C "dock won't work" notice is gone: Thunderbolt docks work
+- DP through Thunderbolt docks: rate and lanes in router AUX replies are kept
+  within the tunnel's common link caps (patch 0031)
+- DP IN release no longer waits for DRM; it completes when msm stops the
+  stream's link and the CM retries the DP tunnel (patches 0032-0033)
+- thunderbolt_qcom.preset_mask selects the router TxFFE preset mask
+  (0 keeps 0x4421) (patch 0034)
 
 * Tue Dec 08 2026 Project Luma <builder@simplyluma.com> - 7.3.6-6.luma.zenbooka16
 - AudioReach speaker protection support (patches 0007-0021): module parameter

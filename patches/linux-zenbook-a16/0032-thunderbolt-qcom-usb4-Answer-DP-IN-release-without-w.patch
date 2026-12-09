@@ -1,0 +1,409 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Tue, 8 Dec 2026 22:13:49 -0500
+Subject: [PATCH 32/34] thunderbolt: qcom-usb4: Answer DP IN release without
+ waiting for DRM
+
+When the USB4 link to a dock drops, the connection manager deactivates
+the DP tunnel and deallocates the DP IN resource. The router firmware
+forwards that as a release request to the display owner, which waited
+up to 1 s in msm_dp_usb4_hpd_sync() for userspace to disable the CRTC
+before answering. Userspace takes seconds after a hotplug, the router
+operation times out after 500 ms ("failed to de-allocate DP resource"),
+the release was marked failed, and the next allocation after the dock
+came back waited for DRM again and was refused as well ("failed to
+allocate DP resource ... not tunneling"). Nothing retried the tunnel, so
+video stayed off until the dock dropped and returned once more.
+
+Answer the release at once: report the unplug, clear the resource and
+reply. A delayed work keeps the route until DRM has stopped the stream,
+then releases it. Resource requests that arrive meanwhile are refused
+without waiting, and once the release completes the connection manager
+is asked to retry its DP tunnels through a new domain callback, since
+the router reports no event for a freed DP IN resource.
+
+msm reports a repeated USB4 unplug to userspace only once.
+---
+ drivers/gpu/drm/msm/dp/dp_display.c  |   6 ++
+ drivers/thunderbolt/qcom-usb4-dp.c   | 129 ++++++++++++++++++---------
+ drivers/thunderbolt/qcom-usb4-dp.h   |   3 +
+ drivers/thunderbolt/qcom-usb4-host.c |  16 ++++
+ drivers/thunderbolt/tb.c             |  24 +++++
+ drivers/thunderbolt/tb.h             |   1 +
+ 6 files changed, 137 insertions(+), 42 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index 5000e2a99..5f1685640 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -619,6 +619,12 @@ static void msm_dp_usb4_hpd_work(struct work_struct *work)
+ 
+ 	/* Never block the host's mailbox worker behind a modeset or AUX I/O. */
+ 	msm_dp_aux_usb4_set_hpd(dp->aux, connected);
++	/*
++	 * A release waiting for the stream to stop repeats the unplug: report
++	 * a change only once, so userspace is not kept busy re-probing.
++	 */
++	if (!connected && !READ_ONCE(dp->plugged))
++		return;
+ 	if (connected) {
+ 		if (!dp->plugged)
+ 			ret = msm_dp_hpd_plug_handle(dp);
+diff --git a/drivers/thunderbolt/qcom-usb4-dp.c b/drivers/thunderbolt/qcom-usb4-dp.c
+index 6fb7cd97f..ffdd382d1 100644
+--- a/drivers/thunderbolt/qcom-usb4-dp.c
++++ b/drivers/thunderbolt/qcom-usb4-dp.c
+@@ -67,6 +67,7 @@
+ #define DP_CAPS_POLL_MS		20
+ #define DP_CAPS_MAX_POLLS	500
+ #define DP_SLEEP_READY_MS	15000
++#define DP_RELEASE_RETRY_MS	250
+ 
+ struct qcom_usb4_dp {
+ 	struct device *dev;
+@@ -95,11 +96,23 @@ struct qcom_usb4_dp {
+ 	u32 pending_reply[2];
+ 	struct delayed_work mailbox_work;
+ 	struct delayed_work caps_work;
++	/* Finishes a release once DRM has stopped the stream it fed. */
++	struct delayed_work release_work;
++	/* Serialises the connection manager retry against its removal. */
++	struct mutex retry_lock;
++	/* The connection manager is being removed: no DP tunnel retry. */
++	bool cm_gone;
+ 	bool enabled;
+ 	bool allocated;
+ 	bool ready;
+ 	bool fifo_fault;
+-	bool release_failed;
++	/*
++	 * Firmware was told DP IN 0 is free, but DRM has not yet stopped the
++	 * stream: the route stays until it has, and the adapter is refused.
++	 */
++	bool release_pending;
++	/* A resource request was refused while the release was pending. */
++	bool refused;
+ 	bool runtime_held;
+ 	unsigned int caps_polls;
+ };
+@@ -257,7 +270,7 @@ static int dp_control(void *ctx, const u8 tx[4], u8 rx[4])
+ 	mutex_lock(&dp->fifo_lock);
+ 	if (!READ_ONCE(dp->enabled) || !READ_ONCE(dp->allocated) ||
+ 	    READ_ONCE(dp->fifo_fault) ||
+-	    READ_ONCE(dp->release_failed)) {
++	    READ_ONCE(dp->release_pending)) {
+ 		ret = -ENODEV;
+ 		goto out;
+ 	}
+@@ -321,7 +334,7 @@ static ssize_t dp_aux_transfer(struct drm_dp_aux *aux, struct drm_dp_aux_msg *ms
+ 
+ 	mutex_lock(&dp->fifo_lock);
+ 	if (!READ_ONCE(dp->enabled) || !READ_ONCE(dp->allocated) ||
+-	    READ_ONCE(dp->fifo_fault) || READ_ONCE(dp->release_failed)) {
++	    READ_ONCE(dp->fifo_fault) || READ_ONCE(dp->release_pending)) {
+ 		ret = -ENODEV;
+ 		goto out;
+ 	}
+@@ -387,7 +400,7 @@ static int dp_dpsw(void *ctx, u32 command)
+ 	mutex_lock(&dp->command_lock);
+ 	if (!READ_ONCE(dp->enabled) ||
+ 	    (command == 5 ? READ_ONCE(dp->allocated) : !READ_ONCE(dp->allocated)) ||
+-	    READ_ONCE(dp->fifo_fault) || READ_ONCE(dp->release_failed) ||
++	    READ_ONCE(dp->fifo_fault) || READ_ONCE(dp->release_pending) ||
+ 	    dp->pending_reply[0] ||
+ 	    readl(base + DP_MCU_REQUEST) || readl(base + DP_MCU_REPLY)) {
+ 		ret = -EBUSY;
+@@ -525,25 +538,45 @@ static void dp_caps_work(struct work_struct *work)
+ }
+ 
+ /*
+- * A release that timed out waiting for DRM retained the adapter. DRM may have
+- * disabled the stream since: finish the release, so that the next resource
+- * request can be granted.
++ * DRM disables the stream only when userspace commits after the unplug,
++ * which can take seconds; the firmware's release request is answered long
++ * before. Keep the route until DRM has stopped, then make the connection
++ * manager retry the DP tunnel it may have been refused meanwhile.
+  */
+-static void dp_finish_release(struct qcom_usb4_dp *dp)
++static void dp_release_work(struct work_struct *work)
+ {
++	struct qcom_usb4_dp *dp = container_of(to_delayed_work(work),
++					      struct qcom_usb4_dp, release_work);
++	bool refused;
+ 	int ret;
+ 
++	if (!READ_ONCE(dp->enabled) || !READ_ONCE(dp->release_pending))
++		return;
+ 	ret = msm_dp_usb4_hpd_sync(dp->display, false, false);
+ 	if (!ret)
+ 		ret = msm_dp_usb4_route(dp->display, dp->route, false);
+-	mutex_lock(&dp->state_lock);
+-	if (!ret && dp->release_failed) {
+-		dp->release_failed = false;
+-		dp->allocated = false;
++	if (ret) {
++		dev_dbg(dp->dev, "DP release waits for the display: %d\n", ret);
++		queue_delayed_work(system_unbound_wq, &dp->release_work,
++				   msecs_to_jiffies(DP_RELEASE_RETRY_MS));
++		return;
+ 	}
++	mutex_lock(&dp->state_lock);
++	dp->release_pending = false;
++	refused = dp->refused;
++	dp->refused = false;
+ 	mutex_unlock(&dp->state_lock);
+-	dev_info(dp->dev, "retained DP release %s (%d)\n",
+-		 ret ? "still incomplete" : "completed", ret);
++	dev_dbg(dp->dev, "USB4 release: display stopped, route released\n");
++	if (READ_ONCE(dp->stopping) || READ_ONCE(dp->sleeping))
++		return;
++	schedule_work(&dp->link_work);
++	if (!refused)
++		return;
++	dev_info(dp->dev, "DP IN released by the display, retrying the DP tunnel\n");
++	mutex_lock(&dp->retry_lock);
++	if (!dp->cm_gone)
++		qcom_usb4_host_dp_resource_available(dp->dev);
++	mutex_unlock(&dp->retry_lock);
+ }
+ 
+ static void dp_mailbox_work(struct work_struct *work)
+@@ -588,18 +621,22 @@ static void dp_mailbox_work(struct work_struct *work)
+ 		/* Reserve this adapter's response slot while callbacks execute. */
+ 		dp->pending_reply[adapter] = U32_MAX;
+ 		mutex_unlock(&dp->command_lock);
+-		/* Like the release below, this waits on DRM without state_lock. */
+-		if (!adapter && (request == 0x1004 || request == 0x1104) &&
+-		    READ_ONCE(dp->release_failed))
+-			dp_finish_release(dp);
+ 		mutex_lock(&dp->state_lock);
++		/* Never wait on DRM here: the connection manager gives up after
++		 * 500 ms. The release work retries the tunnel once it is free.
++		 */
++		if (!adapter && (request == 0x1004 || request == 0x1104) &&
++		    dp->release_pending && !dp->refused) {
++			dp->refused = true;
++			dev_info(dp->dev, "DP IN busy until the display stops the previous stream\n");
++		}
+ 		switch (request) {
+ 		case 0x1004:
+ 			reply = !adapter && !dp->allocated && !dp->fifo_fault &&
+-				!dp->release_failed ? 0x1006 : 0x11006;
++				!dp->release_pending ? 0x1006 : 0x11006;
+ 			break;
+ 		case 0x1104:
+-			if (!adapter && !dp->fifo_fault && !dp->release_failed) {
++			if (!adapter && !dp->fifo_fault && !dp->release_pending) {
+ 				ret = msm_dp_usb4_route(dp->display, dp->route, true);
+ 				if (!ret) {
+ 					writel(readl(base + DP_IRQ_ENABLE) | DP_IRQ_RESOURCE,
+@@ -620,6 +657,7 @@ static void dp_mailbox_work(struct work_struct *work)
+ 			if (!adapter && dp->allocated) {
+ 				dp->allocated = false;
+ 				dp->ready = false;
++				dp->release_pending = true;
+ 				release = true;
+ 			}
+ 			reply = 0x1206;
+@@ -631,31 +669,18 @@ static void dp_mailbox_work(struct work_struct *work)
+ 		mutex_unlock(&dp->state_lock);
+ 		if (release) {
+ 			/* The capability worker takes state_lock at completion. Do
+-			 * not hold it while draining work or stopping the producer.
++			 * not hold it while draining work. Report the unplug, answer
++			 * the firmware, and leave the stream to the release work.
+ 			 */
+ 			dev_dbg(dp->dev, "USB4 release: drain caps\n");
+ 			cancel_delayed_work_sync(&dp->caps_work);
+-			dev_dbg(dp->dev, "USB4 release: HPD sync enter\n");
+-			ret = msm_dp_usb4_hpd_sync(dp->display, false, false);
+-			dev_dbg(dp->dev, "USB4 release: HPD sync return %d\n", ret);
+-			if (!ret)
+-				ret = msm_dp_usb4_route(dp->display, dp->route, false);
+-			dev_dbg(dp->dev, "USB4 release: route return %d, clear resource\n", ret);
++			ret = msm_dp_usb4_hpd(dp->display, false, false);
++			if (ret)
++				dev_warn(dp->dev, "DP release: unplug not reported: %d\n", ret);
+ 			writel(readl(dp->router + 0x84078) & ~BIT(31),
+ 			       dp->router + 0x84078);
+ 			dev_dbg(dp->dev, "USB4 release: resource cleared\n");
+-			mutex_lock(&dp->state_lock);
+-			dp->release_failed = !!ret;
+-			if (ret) {
+-				dp->allocated = true;
+-				/* Failure status uses the observed opcode-6 layout;
+-				 * this negative release encoding is not hardware-tested.
+-				 */
+-				reply = 0x11206;
+-				dev_warn(dp->dev, "DP release incomplete (%d); ownership retained\n",
+-					 ret);
+-			}
+-			mutex_unlock(&dp->state_lock);
++			queue_delayed_work(system_unbound_wq, &dp->release_work, 0);
+ 		}
+ 		mutex_lock(&dp->command_lock);
+ 		dp->pending_reply[adapter] = reply;
+@@ -664,8 +689,6 @@ static void dp_mailbox_work(struct work_struct *work)
+ 			dp->pending_reply[adapter] = 0;
+ 		}
+ 		mutex_unlock(&dp->command_lock);
+-		if (release && !ret && !READ_ONCE(dp->stopping) && !READ_ONCE(dp->sleeping))
+-			schedule_work(&dp->link_work);
+ 		dev_dbg(dp->dev, "DP%u request %#x reply %#x\n", adapter, request, reply);
+ 	}
+ 	if (READ_ONCE(dp->enabled))
+@@ -777,7 +800,11 @@ void qcom_usb4_dp_restart(struct qcom_usb4_dp *dp)
+ 	mutex_lock(&dp->lifecycle_lock);
+ 	WARN_ON(dp->enabled || dp->child);
+ 	WRITE_ONCE(dp->fifo_fault, false);
+-	WRITE_ONCE(dp->release_failed, false);
++	WRITE_ONCE(dp->release_pending, false);
++	dp->refused = false;
++	mutex_lock(&dp->retry_lock);
++	dp->cm_gone = false;
++	mutex_unlock(&dp->retry_lock);
+ 	WRITE_ONCE(dp->connected, false);
+ 	WRITE_ONCE(dp->stopping, false);
+ 	WRITE_ONCE(dp->sleeping, false);
+@@ -804,6 +831,8 @@ struct qcom_usb4_dp *qcom_usb4_dp_create(struct device *dev, void __iomem *route
+ 	INIT_WORK(&dp->link_work, qcom_usb4_dp_link_work);
+ 	INIT_DELAYED_WORK(&dp->mailbox_work, dp_mailbox_work);
+ 	INIT_DELAYED_WORK(&dp->caps_work, dp_caps_work);
++	INIT_DELAYED_WORK(&dp->release_work, dp_release_work);
++	mutex_init(&dp->retry_lock);
+ 	dp->aux.name = devm_kasprintf(dev, GFP_KERNEL, "USB4 router %u DP IN 0", port);
+ 	if (!dp->aux.name)
+ 		return ERR_PTR(-ENOMEM);
+@@ -890,6 +919,7 @@ int qcom_usb4_dp_disable(struct qcom_usb4_dp *dp, bool force)
+ 	mutex_unlock(&dp->state_lock);
+ 	cancel_delayed_work_sync(&dp->mailbox_work);
+ 	cancel_delayed_work_sync(&dp->caps_work);
++	cancel_delayed_work_sync(&dp->release_work);
+ 	msm_dp_usb4_detach(dp->display);
+ 	msm_dp_usb4_route(dp->display, dp->route, false);
+ 	writel(readl(dp->router + 0x84078) & ~BIT(31), dp->router + 0x84078);
+@@ -898,6 +928,8 @@ int qcom_usb4_dp_disable(struct qcom_usb4_dp *dp, bool force)
+ 	mutex_unlock(&dp->fifo_lock);
+ 	dp->allocated = false;
+ 	dp->ready = false;
++	dp->release_pending = false;
++	dp->refused = false;
+ 	if (dp->runtime_held) {
+ 		pm_runtime_put(dp->dev);
+ 		dp->runtime_held = false;
+@@ -910,6 +942,19 @@ int qcom_usb4_dp_disable(struct qcom_usb4_dp *dp, bool force)
+ 	return ret;
+ }
+ 
++/*
++ * The connection manager is about to be removed: a release completing from
++ * now on must not call into it. Waits for a retry in progress.
++ */
++void qcom_usb4_dp_cm_stop(struct qcom_usb4_dp *dp)
++{
++	if (!dp)
++		return;
++	mutex_lock(&dp->retry_lock);
++	dp->cm_gone = true;
++	mutex_unlock(&dp->retry_lock);
++}
++
+ bool qcom_usb4_dp_active(struct qcom_usb4_dp *dp)
+ {
+ 	return dp && READ_ONCE(dp->enabled);
+diff --git a/drivers/thunderbolt/qcom-usb4-dp.h b/drivers/thunderbolt/qcom-usb4-dp.h
+index 81d7bf478..ca54bc396 100644
+--- a/drivers/thunderbolt/qcom-usb4-dp.h
++++ b/drivers/thunderbolt/qcom-usb4-dp.h
+@@ -11,6 +11,9 @@ extern struct platform_driver qcom_usb4_dp_driver;
+ void qcom_usb4_dp_set_connected(struct qcom_usb4_dp *dp, bool connected);
+ void qcom_usb4_dp_stop(struct qcom_usb4_dp *dp);
+ void qcom_usb4_dp_restart(struct qcom_usb4_dp *dp);
++void qcom_usb4_dp_cm_stop(struct qcom_usb4_dp *dp);
++/* In the host glue: retry DP tunnels after a refused DP IN became free. */
++void qcom_usb4_host_dp_resource_available(struct device *dev);
+ 
+ /*
+  * @port is the router's index; @display the platform device name of the DP
+diff --git a/drivers/thunderbolt/qcom-usb4-host.c b/drivers/thunderbolt/qcom-usb4-host.c
+index 8a81878ed..fd4e8e3ad 100644
+--- a/drivers/thunderbolt/qcom-usb4-host.c
++++ b/drivers/thunderbolt/qcom-usb4-host.c
+@@ -1146,6 +1146,8 @@ static int qcom_usb4_host_probe_nhi(struct qcom_usb4_host *host)
+ static void qcom_usb4_host_stop_all(struct qcom_usb4_host *host)
+ {
+ 	if (host->nhi_probed) {
++		/* No DP tunnel retry into a connection manager being removed. */
++		qcom_usb4_dp_cm_stop(host->dp);
+ 		/* Domain removal ends in our NHI shutdown, which stops the hardware. */
+ 		nhi_remove(&host->qnhi.nhi);
+ 		host->nhi_probed = false;
+@@ -1701,6 +1703,20 @@ static int qcom_usb4_host_resume_noirq(struct device *dev)
+ 	return ret;
+ }
+ 
++/*
++ * The display owner refused a DP IN resource while it still released the
++ * previous stream; the router reports no event once the resource is free.
++ * Called without host locks; qcom_usb4_dp_cm_stop() keeps the domain alive.
++ */
++void qcom_usb4_host_dp_resource_available(struct device *dev)
++{
++	struct qcom_usb4_host *host = qcom_usb4_host_from_dev(dev);
++
++	if (!host || !READ_ONCE(host->nhi_probed))
++		return;
++	tb_domain_dp_resource_available(dev_get_drvdata(dev));
++}
++
+ /* The USB3 tunnel, now that the USB controller it leads to runs again. */
+ static int qcom_usb4_host_resume(struct device *dev)
+ {
+diff --git a/drivers/thunderbolt/tb.c b/drivers/thunderbolt/tb.c
+index a23bba671..2de468400 100644
+--- a/drivers/thunderbolt/tb.c
++++ b/drivers/thunderbolt/tb.c
+@@ -3602,6 +3602,30 @@ static const struct tb_cm_ops tb_cm_ops = {
+ 	.disconnect_xdomain_paths = tb_disconnect_xdomain_paths,
+ };
+ 
++/**
++ * tb_domain_dp_resource_available() - Retry the DP tunnels of a domain
++ * @tb: Domain
++ *
++ * For a host router whose DP IN resource is granted by its display owner:
++ * the glue calls this when a resource it had to refuse became available,
++ * which the router does not report with a hot plug event.
++ */
++void tb_domain_dp_resource_available(struct tb *tb)
++{
++	struct tb_cm *tcm;
++
++	if (!tb || tb->cm_ops != &tb_cm_ops)
++		return;
++	tcm = tb_priv(tb);
++	mutex_lock(&tb->lock);
++	if (tcm->hotplug_active) {
++		tb_dbg(tb, "DP IN resource available again, retrying DP tunnels\n");
++		tb_tunnel_dp(tb);
++	}
++	mutex_unlock(&tb->lock);
++}
++EXPORT_SYMBOL_NS_GPL(tb_domain_dp_resource_available, "THUNDERBOLT_NHI");
++
+ /*
+  * During suspend the Thunderbolt controller is reset and all PCIe
+  * tunnels are lost. The NHI driver will try to reestablish all tunnels
+diff --git a/drivers/thunderbolt/tb.h b/drivers/thunderbolt/tb.h
+index e3f071e5a..3199dc40d 100644
+--- a/drivers/thunderbolt/tb.h
++++ b/drivers/thunderbolt/tb.h
+@@ -788,6 +788,7 @@ void tb_domain_remove(struct tb *tb);
+ int tb_domain_suspend_noirq(struct tb *tb);
+ int tb_domain_resume_noirq(struct tb *tb);
+ int tb_domain_resume_usb3(struct tb *tb);
++void tb_domain_dp_resource_available(struct tb *tb);
+ int tb_domain_suspend(struct tb *tb);
+ int tb_domain_freeze_noirq(struct tb *tb);
+ int tb_domain_thaw_noirq(struct tb *tb);

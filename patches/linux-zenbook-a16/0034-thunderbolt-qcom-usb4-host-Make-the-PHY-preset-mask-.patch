@@ -1,0 +1,79 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Tue, 8 Dec 2026 22:51:15 -0500
+Subject: [PATCH 34/34] thunderbolt: qcom-usb4-host: Make the PHY preset mask a
+ module parameter
+
+The router was always given TxFFE preset mask 0x4421 (presets 0, 5, 10
+and 14), a value taken from another board. Add preset_mask (0 keeps
+0x4421) so other masks can be tested per board, log the mask used at
+each cold start, and let the startup validator accept any non-zero
+16-bit mask.
+---
+ drivers/thunderbolt/qcom-usb4-host.c    | 25 ++++++++++++++++++++++++-
+ drivers/thunderbolt/qcom-usb4-startup.c |  2 +-
+ 2 files changed, 25 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/thunderbolt/qcom-usb4-host.c b/drivers/thunderbolt/qcom-usb4-host.c
+index fd4e8e3ad..fac69a97c 100644
+--- a/drivers/thunderbolt/qcom-usb4-host.c
++++ b/drivers/thunderbolt/qcom-usb4-host.c
+@@ -100,6 +100,15 @@ module_param(keep_router_in_sleep, bool, 0644);
+ MODULE_PARM_DESC(keep_router_in_sleep,
+ 		 "keep a connected router across suspend-to-idle (default: false: stop it and reconnect after resume)");
+ 
++/*
++ * TxFFE presets (bit n = preset n) the router may try in link training.
++ * 0 keeps the built-in mask. Read at each cold start of the router.
++ */
++static unsigned int preset_mask;
++module_param(preset_mask, uint, 0644);
++MODULE_PARM_DESC(preset_mask,
++		 "USB4 PHY TxFFE preset mask, 1..0xffff (0 = default 0x4421)");
++
+ #define QCOM_USB4_MAX_ROUTERS		3
+ 
+ /*
+@@ -1042,6 +1051,20 @@ static void qcom_usb4_host_power_off(struct qcom_usb4_host *host)
+ 	host->powered = false;
+ }
+ 
++static u32 qcom_usb4_host_preset(struct qcom_usb4_host *host)
++{
++	unsigned int mask = READ_ONCE(preset_mask);
++
++	if (!mask || mask > 0xffff) {
++		if (mask)
++			dev_warn(host->dev, "preset_mask %#x out of range, using %#x\n",
++				 mask, QCOM_USB4_SURFACE_PRESET);
++		mask = QCOM_USB4_SURFACE_PRESET;
++	}
++	dev_info(host->dev, "PHY preset mask %#06x\n", mask);
++	return mask;
++}
++
+ static void qcom_usb4_host_start_config(struct qcom_usb4_host *host,
+ 					struct qcom_usb4_start_config *cfg)
+ {
+@@ -1052,7 +1075,7 @@ static void qcom_usb4_host_start_config(struct qcom_usb4_host *host,
+ 		.firmware = host->fw->data,
+ 		.firmware_size = host->fw->size,
+ 		.serial = host->serial,
+-		.preset = QCOM_USB4_SURFACE_PRESET,
++		.preset = qcom_usb4_host_preset(host),
+ 		.command_timeout_us = QCOM_USB4_COMMAND_TIMEOUT_US,
+ 		.connection = {
+ 			.mode = QCOM_USB4_TUNNEL_USB4,
+diff --git a/drivers/thunderbolt/qcom-usb4-startup.c b/drivers/thunderbolt/qcom-usb4-startup.c
+index 0fbdd2ee4..e0a7aeb51 100644
+--- a/drivers/thunderbolt/qcom-usb4-startup.c
++++ b/drivers/thunderbolt/qcom-usb4-startup.c
+@@ -214,7 +214,7 @@ static int start_validate(const struct qcom_usb4_start_config *cfg,
+ 	    (cfg->pcie_policy != QCOM_USB4_START_PCIE_SKIP &&
+ 	     cfg->pcie_policy != QCOM_USB4_START_PCIE_ENABLE))
+ 		return -EINVAL;
+-	if (cfg->preset != 0x4421 || !cfg->command_timeout_us ||
++	if (!cfg->preset || cfg->preset > 0xffff || !cfg->command_timeout_us ||
+ 	    cfg->command_timeout_us > 1000000 || cfg->connection.board_retimer != 1)
+ 		return -EINVAL;
+ 	mcu = cfg->mcu;

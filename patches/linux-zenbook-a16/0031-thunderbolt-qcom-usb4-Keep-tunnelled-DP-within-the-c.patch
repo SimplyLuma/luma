@@ -1,0 +1,185 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Tue, 8 Dec 2026 21:54:31 -0500
+Subject: [PATCH 31/34] thunderbolt: qcom-usb4: Keep tunnelled DP within the
+ common link caps
+
+The DPTX reads the receiver capabilities through the router AUX, which
+returns the sink's own DPCD. Behind a dock whose DP OUT adapter is
+limited to HBR2 (Titan Ridge), the sink still reports HBR3, msm trains
+at 8.1 Gb/s and qcom_usb4_dp_configure_link() refuses the rate because
+it exceeds the common capabilities: atomic_enable fails with -EINVAL
+and the monitor stays dark.
+
+Once the common capabilities are published, clamp MAX_LINK_RATE and
+MAX_LANE_COUNT (00001h/00002h and 02201h/02202h) in router AUX read
+replies to them, and log the common caps when configure_link refuses a
+link.
+
+The failed enable also kept the link's runtime-PM reference until
+userspace disabled the CRTC. A dock drop then made the DP IN release
+wait in msm_dp_usb4_hpd_sync() for 1 s, time out, and set
+release_failed, after which every DP IN resource request was refused
+until the router restarted. Drop the reference when the link never came
+up, and finish a retained release before answering the next resource
+request.
+---
+ drivers/gpu/drm/msm/dp/dp_display.c     | 12 ++++++++
+ drivers/thunderbolt/qcom-usb4-dp-link.c | 39 ++++++++++++++++++++++++-
+ drivers/thunderbolt/qcom-usb4-dp-link.h |  2 ++
+ drivers/thunderbolt/qcom-usb4-dp.c      | 29 ++++++++++++++++++
+ 4 files changed, 81 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index 7a1113a71..5000e2a99 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -2253,6 +2253,8 @@ void msm_dp_display_atomic_pre_enable(struct msm_dp *msm_dp_display,
+ 	msm_dp_display_set_mode(msm_dp_display, &crtc_state->adjusted_mode, dp->panel);
+ }
+ 
++static void msm_dp_display_unprepare(struct msm_dp_display_private *dp);
++
+ void msm_dp_display_atomic_enable(struct msm_dp *msm_dp_display,
+ 				  struct drm_atomic_commit *state)
+ {
+@@ -2268,6 +2270,16 @@ void msm_dp_display_atomic_enable(struct msm_dp *msm_dp_display,
+ 	rc = msm_dp_display_prepare_link(dp);
+ 	if (rc) {
+ 		DRM_ERROR("DP display prepare failed, rc=%d\n", rc);
++		/*
++		 * The link never came up: drop its runtime-PM reference now,
++		 * as atomic_post_disable() would, rather than when userspace
++		 * disables the CRTC. A USB4 router releasing its DP IN adapter
++		 * waits for this reference in msm_dp_usb4_hpd_sync().
++		 */
++		if (!msm_dp_display->power_on) {
++			msm_dp_display_unprepare(dp);
++			wake_up_all(&dp->usb4_stop_wait);
++		}
+ 		return;
+ 	}
+ 
+diff --git a/drivers/thunderbolt/qcom-usb4-dp-link.c b/drivers/thunderbolt/qcom-usb4-dp-link.c
+index 2676f72ec..1c9c34e18 100644
+--- a/drivers/thunderbolt/qcom-usb4-dp-link.c
++++ b/drivers/thunderbolt/qcom-usb4-dp-link.c
+@@ -122,6 +122,40 @@ int qcom_usb4_dp_negotiate_caps(void __iomem *router, struct drm_dp_aux *aux,
+ 	return 0;
+ }
+ 
++/*
++ * The producer accepts no link above the common capabilities (see
++ * qcom_usb4_dp_configure_link()), which also cover the DP OUT adapter. Once
++ * they are published, report at most their rate and lane count in the
++ * receiver capabilities read through the router AUX, so that the DPTX picks
++ * a link the tunnel can carry.
++ */
++void qcom_usb4_dp_clamp_caps(void __iomem *router, unsigned int address,
++			     u8 *buf, size_t len)
++{
++	static const u8 bw[] = {
++		DP_LINK_BW_1_62, DP_LINK_BW_2_7, DP_LINK_BW_5_4, DP_LINK_BW_8_1,
++	};
++	static const unsigned int base[] = { DP_DPCD_REV, DP_DP13_DPCD_REV };
++	u32 common = readl(router + DP_COMMON);
++	u32 rate = field(common, GENMASK(11, 8));
++	u32 lanes = field(common, GENMASK(14, 12));
++	unsigned int i, at;
++
++	if (!(common & BIT(31)) || rate >= ARRAY_SIZE(bw) || lanes > 2)
++		return;
++	lanes = 1U << lanes;
++	for (i = 0; i < ARRAY_SIZE(base); i++) {
++		at = base[i] + DP_MAX_LINK_RATE;
++		if (at >= address && at - address < len && buf[at - address] > bw[rate])
++			buf[at - address] = bw[rate];
++		at = base[i] + DP_MAX_LANE_COUNT;
++		if (at >= address && at - address < len &&
++		    (buf[at - address] & DP_MAX_LANE_COUNT_MASK) > lanes)
++			buf[at - address] = (buf[at - address] &
++					     ~DP_MAX_LANE_COUNT_MASK) | lanes;
++	}
++}
++
+ int qcom_usb4_dp_configure_link(void __iomem *router,
+ 			       qcom_usb4_dp_dpsw_fn dpsw, void *ctx,
+ 			       unsigned int rate_khz, unsigned int lanes)
+@@ -132,8 +166,11 @@ int qcom_usb4_dp_configure_link(void __iomem *router,
+ 	if (rate < 0 || (lanes != 1 && lanes != 2 && lanes != 4))
+ 		return -EINVAL;
+ 	if (!(common & BIT(31)) || rate > field(common, GENMASK(11, 8)) ||
+-	    lanes > (1U << field(common, GENMASK(14, 12))))
++	    lanes > (1U << field(common, GENMASK(14, 12)))) {
++		pr_warn("qcom-usb4-dp: %u kHz x%u exceeds common capabilities %#x\n",
++			rate_khz, lanes, common);
+ 		return -EINVAL;
++	}
+ 	update(router, 0x85000, BIT(0), rate < 2 ? BIT(0) : 0);
+ 
+ 	/* Native producer reset acknowledgment, after its clocks/PHY are ready. */
+diff --git a/drivers/thunderbolt/qcom-usb4-dp-link.h b/drivers/thunderbolt/qcom-usb4-dp-link.h
+index 44c33bed8..524c358ec 100644
+--- a/drivers/thunderbolt/qcom-usb4-dp-link.h
++++ b/drivers/thunderbolt/qcom-usb4-dp-link.h
+@@ -17,4 +17,6 @@ int qcom_usb4_dp_configure_link(void __iomem *router,
+ int qcom_usb4_dp_train_link(void __iomem *router,
+ 			    qcom_usb4_dp_control_fn control, void *ctx,
+ 			    unsigned int rate_khz, unsigned int lanes);
++void qcom_usb4_dp_clamp_caps(void __iomem *router, unsigned int address,
++			     u8 *buf, size_t len);
+ #endif
+diff --git a/drivers/thunderbolt/qcom-usb4-dp.c b/drivers/thunderbolt/qcom-usb4-dp.c
+index b2dadf444..6fb7cd97f 100644
+--- a/drivers/thunderbolt/qcom-usb4-dp.c
++++ b/drivers/thunderbolt/qcom-usb4-dp.c
+@@ -358,6 +358,9 @@ static ssize_t dp_aux_transfer(struct drm_dp_aux *aux, struct drm_dp_aux_msg *ms
+ 		}
+ 		memcpy(msg->buffer, rx + 1, count - 1);
+ 		ret = count - 1;
++		if (request == DP_AUX_NATIVE_READ)
++			qcom_usb4_dp_clamp_caps(dp->router, msg->address,
++						msg->buffer, ret);
+ 	} else if (count == 1) {
+ 		ret = msg->size;
+ 	} else if (count == 2 && rx[1] <= msg->size) {
+@@ -521,6 +524,28 @@ static void dp_caps_work(struct work_struct *work)
+ 	wake_up_all(&dp->ready_wait);
+ }
+ 
++/*
++ * A release that timed out waiting for DRM retained the adapter. DRM may have
++ * disabled the stream since: finish the release, so that the next resource
++ * request can be granted.
++ */
++static void dp_finish_release(struct qcom_usb4_dp *dp)
++{
++	int ret;
++
++	ret = msm_dp_usb4_hpd_sync(dp->display, false, false);
++	if (!ret)
++		ret = msm_dp_usb4_route(dp->display, dp->route, false);
++	mutex_lock(&dp->state_lock);
++	if (!ret && dp->release_failed) {
++		dp->release_failed = false;
++		dp->allocated = false;
++	}
++	mutex_unlock(&dp->state_lock);
++	dev_info(dp->dev, "retained DP release %s (%d)\n",
++		 ret ? "still incomplete" : "completed", ret);
++}
++
+ static void dp_mailbox_work(struct work_struct *work)
+ {
+ 	struct qcom_usb4_dp *dp = container_of(to_delayed_work(work),
+@@ -563,6 +588,10 @@ static void dp_mailbox_work(struct work_struct *work)
+ 		/* Reserve this adapter's response slot while callbacks execute. */
+ 		dp->pending_reply[adapter] = U32_MAX;
+ 		mutex_unlock(&dp->command_lock);
++		/* Like the release below, this waits on DRM without state_lock. */
++		if (!adapter && (request == 0x1004 || request == 0x1104) &&
++		    READ_ONCE(dp->release_failed))
++			dp_finish_release(dp);
+ 		mutex_lock(&dp->state_lock);
+ 		switch (request) {
+ 		case 0x1004:

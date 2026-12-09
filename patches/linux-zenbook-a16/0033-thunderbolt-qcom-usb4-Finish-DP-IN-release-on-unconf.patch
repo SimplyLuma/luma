@@ -1,0 +1,175 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Tue, 8 Dec 2026 22:48:02 -0500
+Subject: [PATCH 33/34] thunderbolt: qcom-usb4: Finish DP IN release on
+ unconfigure_link
+
+The release work retried msm_dp_usb4_hpd_sync() every 250 ms while DRM
+still drove the stream. Each call reports another USB4 unplug, so msm
+needed a change to send only one hotplug event, and msm also carried the
+link_pm_ref drop for a failed enable. Both made msm.ko a moving part of
+every DP IN release test.
+
+Track the producer link instead: configure_link marks it up, and the
+unconfigure_link callback, which msm calls when it stops the link clocks
+of that stream, marks it down and kicks a pending release. While the
+link is up the release work only re-checks the flag; it reports the
+unplug again through msm_dp_usb4_hpd_sync() once the stream has
+stopped, or after 15 s as a fallback. A display that still holds its
+link after that is retried every 2 s.
+
+Restore dp_display.c to its previous state: the release no longer
+depends on msm changes, and with the link caps clamped in router AUX
+replies a failed enable no longer holds link_pm_ref in practice.
+---
+ drivers/gpu/drm/msm/dp/dp_display.c | 18 ------------
+ drivers/thunderbolt/qcom-usb4-dp.c  | 43 +++++++++++++++++++++++++++--
+ 2 files changed, 41 insertions(+), 20 deletions(-)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.c b/drivers/gpu/drm/msm/dp/dp_display.c
+index 5f1685640..7a1113a71 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.c
++++ b/drivers/gpu/drm/msm/dp/dp_display.c
+@@ -619,12 +619,6 @@ static void msm_dp_usb4_hpd_work(struct work_struct *work)
+ 
+ 	/* Never block the host's mailbox worker behind a modeset or AUX I/O. */
+ 	msm_dp_aux_usb4_set_hpd(dp->aux, connected);
+-	/*
+-	 * A release waiting for the stream to stop repeats the unplug: report
+-	 * a change only once, so userspace is not kept busy re-probing.
+-	 */
+-	if (!connected && !READ_ONCE(dp->plugged))
+-		return;
+ 	if (connected) {
+ 		if (!dp->plugged)
+ 			ret = msm_dp_hpd_plug_handle(dp);
+@@ -2259,8 +2253,6 @@ void msm_dp_display_atomic_pre_enable(struct msm_dp *msm_dp_display,
+ 	msm_dp_display_set_mode(msm_dp_display, &crtc_state->adjusted_mode, dp->panel);
+ }
+ 
+-static void msm_dp_display_unprepare(struct msm_dp_display_private *dp);
+-
+ void msm_dp_display_atomic_enable(struct msm_dp *msm_dp_display,
+ 				  struct drm_atomic_commit *state)
+ {
+@@ -2276,16 +2268,6 @@ void msm_dp_display_atomic_enable(struct msm_dp *msm_dp_display,
+ 	rc = msm_dp_display_prepare_link(dp);
+ 	if (rc) {
+ 		DRM_ERROR("DP display prepare failed, rc=%d\n", rc);
+-		/*
+-		 * The link never came up: drop its runtime-PM reference now,
+-		 * as atomic_post_disable() would, rather than when userspace
+-		 * disables the CRTC. A USB4 router releasing its DP IN adapter
+-		 * waits for this reference in msm_dp_usb4_hpd_sync().
+-		 */
+-		if (!msm_dp_display->power_on) {
+-			msm_dp_display_unprepare(dp);
+-			wake_up_all(&dp->usb4_stop_wait);
+-		}
+ 		return;
+ 	}
+ 
+diff --git a/drivers/thunderbolt/qcom-usb4-dp.c b/drivers/thunderbolt/qcom-usb4-dp.c
+index ffdd382d1..cbbf0ef85 100644
+--- a/drivers/thunderbolt/qcom-usb4-dp.c
++++ b/drivers/thunderbolt/qcom-usb4-dp.c
+@@ -67,7 +67,9 @@
+ #define DP_CAPS_POLL_MS		20
+ #define DP_CAPS_MAX_POLLS	500
+ #define DP_SLEEP_READY_MS	15000
+-#define DP_RELEASE_RETRY_MS	250
++#define DP_RELEASE_RETRY_MS	2000
++#define DP_RELEASE_POLL_MS	500
++#define DP_RELEASE_STREAM_MS	15000
+ 
+ struct qcom_usb4_dp {
+ 	struct device *dev;
+@@ -114,6 +116,10 @@ struct qcom_usb4_dp {
+ 	/* A resource request was refused while the release was pending. */
+ 	bool refused;
+ 	bool runtime_held;
++	/* The DPTX configured the producer and has not unconfigured it yet. */
++	bool link_up;
++	/* When the firmware was told DP IN 0 is free. */
++	unsigned long release_start;
+ 	unsigned int caps_polls;
+ };
+ 
+@@ -440,8 +446,25 @@ static int dp_discover(struct qcom_usb4_dp *dp)
+ static int dp_configure_link(void *ctx, unsigned int rate, unsigned int lanes)
+ {
+ 	struct qcom_usb4_dp *dp = ctx;
++	int ret;
+ 
+-	return qcom_usb4_dp_configure_link(dp->router, dp_dpsw, dp, rate, lanes);
++	ret = qcom_usb4_dp_configure_link(dp->router, dp_dpsw, dp, rate, lanes);
++	if (!ret)
++		WRITE_ONCE(dp->link_up, true);
++	return ret;
++}
++
++/*
++ * The DPTX stops its link clocks: the stream that fed DP IN 0 has ended. A
++ * pending release only waited for this; finish it now.
++ */
++static void dp_unconfigure_link(void *ctx)
++{
++	struct qcom_usb4_dp *dp = ctx;
++
++	WRITE_ONCE(dp->link_up, false);
++	if (READ_ONCE(dp->release_pending))
++		mod_delayed_work(system_unbound_wq, &dp->release_work, 0);
+ }
+ 
+ /* Called under the producer AUX mutex before training, with source FEC off. */
+@@ -502,6 +525,7 @@ static const struct msm_dp_usb4_ops dp_producer_ops = {
+ 	.configure_link = dp_configure_link,
+ 	.train_link = dp_train_link,
+ 	.set_fec_ready = dp_set_fec_ready,
++	.unconfigure_link = dp_unconfigure_link,
+ };
+ 
+ static void dp_caps_work(struct work_struct *work)
+@@ -552,6 +576,18 @@ static void dp_release_work(struct work_struct *work)
+ 
+ 	if (!READ_ONCE(dp->enabled) || !READ_ONCE(dp->release_pending))
+ 		return;
++	/*
++	 * The unplug was reported when the firmware asked for the release.
++	 * While the stream still runs, wait for dp_unconfigure_link() instead
++	 * of reporting it again: each report is another hotplug uevent.
++	 */
++	if (READ_ONCE(dp->link_up) &&
++	    time_before(jiffies, dp->release_start +
++			msecs_to_jiffies(DP_RELEASE_STREAM_MS))) {
++		queue_delayed_work(system_unbound_wq, &dp->release_work,
++				   msecs_to_jiffies(DP_RELEASE_POLL_MS));
++		return;
++	}
+ 	ret = msm_dp_usb4_hpd_sync(dp->display, false, false);
+ 	if (!ret)
+ 		ret = msm_dp_usb4_route(dp->display, dp->route, false);
+@@ -658,6 +694,7 @@ static void dp_mailbox_work(struct work_struct *work)
+ 				dp->allocated = false;
+ 				dp->ready = false;
+ 				dp->release_pending = true;
++				dp->release_start = jiffies;
+ 				release = true;
+ 			}
+ 			reply = 0x1206;
+@@ -802,6 +839,7 @@ void qcom_usb4_dp_restart(struct qcom_usb4_dp *dp)
+ 	WRITE_ONCE(dp->fifo_fault, false);
+ 	WRITE_ONCE(dp->release_pending, false);
+ 	dp->refused = false;
++	WRITE_ONCE(dp->link_up, false);
+ 	mutex_lock(&dp->retry_lock);
+ 	dp->cm_gone = false;
+ 	mutex_unlock(&dp->retry_lock);
+@@ -930,6 +968,7 @@ int qcom_usb4_dp_disable(struct qcom_usb4_dp *dp, bool force)
+ 	dp->ready = false;
+ 	dp->release_pending = false;
+ 	dp->refused = false;
++	WRITE_ONCE(dp->link_up, false);
+ 	if (dp->runtime_held) {
+ 		pm_runtime_put(dp->dev);
+ 		dp->runtime_held = false;
