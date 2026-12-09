@@ -31,7 +31,7 @@
 # workaround).
 Name:           luma-reatoll-platform
 Version:        0.6.0
-Release:        3.luma.1%{?dist}
+Release:        4.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
 URL:            https://gitlab.com/arielrossolato/luma/-/tree/device/realme-reatoll
@@ -104,6 +104,23 @@ test -x %{buildroot}/usr/sbin/luma-audio-bootguard.sh
 grep -q remoteproc2 %{buildroot}/usr/sbin/luma-audio-bootguard.sh
 test -f %{buildroot}%{_unitdir}/luma-audio-bootguard.service
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-audio-bootguard.service
+/usr/sbin/luma-uim-select.sh
+%{_unitdir}/luma-uim-select.service
+%{_unitdir}/multi-user.target.wants/luma-uim-select.service
+/usr/sbin/rmtfs-reatoll
+%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
+
+test -x %{buildroot}/usr/sbin/luma-uim-select.sh
+grep -q change-provisioning-session %{buildroot}/usr/sbin/luma-uim-select.sh
+test -f %{buildroot}%{_unitdir}/luma-uim-select.service
+grep -q Before=ModemManager.service %{buildroot}%{_unitdir}/luma-uim-select.service
+test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-uim-select.service
+test -x %{buildroot}/usr/sbin/rmtfs-reatoll
+grep -q oppostanvbk %{buildroot}/usr/sbin/rmtfs-reatoll
+! grep -q oem_stanvbk %{buildroot}/usr/sbin/rmtfs-reatoll
+test -f %{buildroot}%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
+grep -q rmtfs-reatoll %{buildroot}%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
+
 test -x %{buildroot}/usr/sbin/luma-remoteproc-quiet.sh
 test -f %{buildroot}%{_unitdir}/iio-sensor-proxy.service.d/50-reatoll-boot.conf
 grep -q 'Restart=always' %{buildroot}%{_unitdir}/iio-sensor-proxy.service.d/50-reatoll-boot.conf
@@ -194,6 +211,15 @@ grep -q 'ccms' %{buildroot}/etc/libcamera/ipa/simple/s5kgw1.yaml
 %config(noreplace) /etc/libcamera/ipa/simple/*.yaml
 
 %changelog
+* Wed Dec 09 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.0-4.luma.1
+- Modem (M6): luma-uim-select provisions the primary GW UIM session
+  early at boot (the stock SM7125 firmware boots with the SIM app
+  detected and no session, like pmOS msm-modem-uim-selection), so
+  ModemManager initializes modem0 instead of failing sim-missing;
+  rmtfs-reatoll is the rmtfs 1.3 binary patched to serve the Realme
+  oppostanvbk partition for the modem /oppo/oem_partion standby-NV
+  request (oem_stanvbk does not exist on this device), run writable
+  via the rmtfs.service.d drop-in
 * Wed Dec 09 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.0-3.luma.1
 - Canonical device name is reatoll (one t), matching the kernel kver,
   the kit package names and the UCM paths. The SSC sensors udev rule

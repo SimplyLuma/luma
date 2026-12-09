@@ -1,0 +1,13 @@
+[Unit]
+Description=Luma reatoll UIM (SIM) selection
+After=rmtfs.service tqftpserv.service
+Before=ModemManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/luma-uim-select.sh
+TimeoutStartSec=120
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
