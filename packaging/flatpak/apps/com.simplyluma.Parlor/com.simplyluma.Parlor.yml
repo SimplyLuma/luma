@@ -74,19 +74,19 @@
         },
         {
           "type": "file",
-          "path": "media/a80ebce54bbe315ee0a82ee2d0b3a68cdcc35d93bce0c82d40ab75c8b7d0b989.png"
+          "path": "media/b53b9956fd7a17f08b8e5825bfea034fb5a24ccc01375c1c4a85418cc8378642.png"
         },
         {
           "type": "file",
-          "path": "media/9cfd17974e4d472ba22edc19fa79096033287cc4358b3c51756f76bb3542c1ca.png"
+          "path": "media/759adfc930a0192289f1b2250a26b4bb2dcc5b4cc749f1c63c832094a3bbe7aa.png"
         },
         {
           "type": "file",
-          "path": "media/44a8dada2cd36a79598fb895b7675dd9712dbb602285a818a0ac9fbe847702cc.png"
+          "path": "media/2952700c29c28ffeed13581dcd7ab7714b4a149fe9d44782f556aeaf0d6c4f6e.png"
         },
         {
           "type": "file",
-          "path": "media/c2cccae4576c4f81a53cc326a0c0add9cbaf3acb7255276f162cbc51b2101f9d.png"
+          "path": "media/0b9f8a034c62a82b8eb2046f5f6f5a30952b108f639ec7bfde29a52bf88647d3.png"
         }
       ],
       "build-commands": [
@@ -101,10 +101,10 @@
         "install -Dm644 depot.metainfo.xml /app/share/metainfo/com.simplyluma.Parlor.metainfo.xml",
         "install -Dm644 assets/parlor-512.png /app/share/icons/hicolor/512x512/apps/com.simplyluma.Parlor.png",
         "install -Dm644 assets/parlor.svg /app/share/icons/hicolor/scalable/apps/com.simplyluma.Parlor.svg",
-        "install -Dm644 a80ebce54bbe315ee0a82ee2d0b3a68cdcc35d93bce0c82d40ab75c8b7d0b989.png /app/share/luma-app-media/a80ebce54bbe315ee0a82ee2d0b3a68cdcc35d93bce0c82d40ab75c8b7d0b989.png",
-        "install -Dm644 9cfd17974e4d472ba22edc19fa79096033287cc4358b3c51756f76bb3542c1ca.png /app/share/luma-app-media/9cfd17974e4d472ba22edc19fa79096033287cc4358b3c51756f76bb3542c1ca.png",
-        "install -Dm644 44a8dada2cd36a79598fb895b7675dd9712dbb602285a818a0ac9fbe847702cc.png /app/share/luma-app-media/44a8dada2cd36a79598fb895b7675dd9712dbb602285a818a0ac9fbe847702cc.png",
-        "install -Dm644 c2cccae4576c4f81a53cc326a0c0add9cbaf3acb7255276f162cbc51b2101f9d.png /app/share/luma-app-media/c2cccae4576c4f81a53cc326a0c0add9cbaf3acb7255276f162cbc51b2101f9d.png"
+        "install -Dm644 b53b9956fd7a17f08b8e5825bfea034fb5a24ccc01375c1c4a85418cc8378642.png /app/share/luma-app-media/b53b9956fd7a17f08b8e5825bfea034fb5a24ccc01375c1c4a85418cc8378642.png",
+        "install -Dm644 759adfc930a0192289f1b2250a26b4bb2dcc5b4cc749f1c63c832094a3bbe7aa.png /app/share/luma-app-media/759adfc930a0192289f1b2250a26b4bb2dcc5b4cc749f1c63c832094a3bbe7aa.png",
+        "install -Dm644 2952700c29c28ffeed13581dcd7ab7714b4a149fe9d44782f556aeaf0d6c4f6e.png /app/share/luma-app-media/2952700c29c28ffeed13581dcd7ab7714b4a149fe9d44782f556aeaf0d6c4f6e.png",
+        "install -Dm644 0b9f8a034c62a82b8eb2046f5f6f5a30952b108f639ec7bfde29a52bf88647d3.png /app/share/luma-app-media/0b9f8a034c62a82b8eb2046f5f6f5a30952b108f639ec7bfde29a52bf88647d3.png"
       ]
     }
   ]

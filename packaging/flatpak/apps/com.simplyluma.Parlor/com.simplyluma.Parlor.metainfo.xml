@@ -15,19 +15,19 @@
   <screenshots>
     <screenshot type="default">
       <caption>A server channel with the member list, in LumaUI's dark style</caption>
-      <image type="source" width="1600" height="1000">https://dl.simplyluma.com/media/com.simplyluma.Parlor/a80ebce54bbe315ee0a82ee2d0b3a68cdcc35d93bce0c82d40ab75c8b7d0b989.png</image>
+      <image type="source" width="1600" height="1000">https://dl.simplyluma.com/media/com.simplyluma.Parlor/b53b9956fd7a17f08b8e5825bfea034fb5a24ccc01375c1c4a85418cc8378642.png</image>
     </screenshot>
     <screenshot>
-      <caption>A voice room, with the call controls in one floating bar</caption>
-      <image type="source" width="1600" height="1000">https://dl.simplyluma.com/media/com.simplyluma.Parlor/9cfd17974e4d472ba22edc19fa79096033287cc4358b3c51756f76bb3542c1ca.png</image>
+      <caption>A development channel with a code block, a bot post and replies</caption>
+      <image type="source" width="1600" height="1000">https://dl.simplyluma.com/media/com.simplyluma.Parlor/759adfc930a0192289f1b2250a26b4bb2dcc5b4cc749f1c63c832094a3bbe7aa.png</image>
     </screenshot>
     <screenshot>
       <caption>A server's channels on a phone</caption>
-      <image type="source" width="1080" height="2340">https://dl.simplyluma.com/media/com.simplyluma.Parlor/44a8dada2cd36a79598fb895b7675dd9712dbb602285a818a0ac9fbe847702cc.png</image>
+      <image type="source" width="1080" height="2340">https://dl.simplyluma.com/media/com.simplyluma.Parlor/2952700c29c28ffeed13581dcd7ab7714b4a149fe9d44782f556aeaf0d6c4f6e.png</image>
     </screenshot>
     <screenshot>
       <caption>A conversation on a phone</caption>
-      <image type="source" width="1080" height="2340">https://dl.simplyluma.com/media/com.simplyluma.Parlor/c2cccae4576c4f81a53cc326a0c0add9cbaf3acb7255276f162cbc51b2101f9d.png</image>
+      <image type="source" width="1080" height="2340">https://dl.simplyluma.com/media/com.simplyluma.Parlor/0b9f8a034c62a82b8eb2046f5f6f5a30952b108f639ec7bfde29a52bf88647d3.png</image>
     </screenshot>
   </screenshots>
   <launchable type="desktop-id">com.simplyluma.Parlor.desktop</launchable>
