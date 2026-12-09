@@ -1,4 +1,4 @@
-H	6	-	-	-
+H	7	-	-	-
 D	755	-	qcom	-
 D	755	-	qcom/glymur	-
 D	755	-	qcom/glymur/ASUSTeK	-
@@ -8,6 +8,7 @@ F	644	9bee104a48d4aac647287d6c1454df170c1cff7158a2352711fd1e2163ea6d1d	qcom/glym
 F	644	67b4e129d4d60fccd05d85be3754168f46535549a03a3627c598d634e73df49d	qcom/glymur/ASUSTeK/UX3607OA/qcadsp8480.mbn	-
 F	644	acf13d29288d283793f418a36650e8a261eed927d30de109a59cb2210f458794	qcom/glymur/ASUSTeK/UX3607OA/qccdsp8480.mbn	-
 F	644	cb696e6dd56a7e5ec2d1b09295c26ac5b6c239f63c6114a66a5839d89d3b1fd1	qcom/glymur/ASUSTeK/UX3607OA/qcvss8480.mbn	-
+F	644	bdad94c161883a9f5554a97f18a0d6e603dcd4ffd89a824ef6403482fab1f263	qcom/glymur/ASUSTeK/UX3607OA/acdb_cal.acdb	-
 D	755	-	ath12k	-
 D	755	-	ath12k/QCC2072	-
 D	755	-	ath12k/QCC2072/hw1.0	-

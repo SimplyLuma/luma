@@ -26,12 +26,14 @@ build = "scripts/devices/build-ux3607oa-kernel-package.sh"
 config = "boot.toml"
 
 [firmware]
-# Board-signed DSP, video and Wi-Fi board files from ASUS's UX3607OA driver
-# package (SOCPackage 1.312.4500.0, sha256 e8f2389a...). Personal input, never
-# published: /etc/luma/device-firmware, in the initramfs via rpm-ostree
-# initramfs-etc, found through firmware_class.path.
+# Board-signed DSP, video and Wi-Fi board files and the audio calibration
+# database (acdb_cal.acdb: speaker protection tuning, read on the machine by
+# luma-acdb-extract) from ASUS's UX3607OA driver package (SOCPackage
+# 1.312.4500.0, sha256 e8f2389a...). Personal input, never published:
+# /etc/luma/device-firmware, in the initramfs via rpm-ostree initramfs-etc,
+# found through firmware_class.path.
 manifest = "firmware.manifest"
-files = 6
+files = 7
 store = "/etc/luma/device-firmware"
 
 [install]
@@ -46,7 +48,7 @@ ostree_ref = "luma/1/aarch64/nightly"
 id = "luma-asus-ux3607oa"
 url = "file:///var/lib/luma/device-repo/asus-ux3607oa/"
 remove = ["kernel", "kernel-core", "kernel-modules", "kernel-modules-core", "kernel-modules-extra"]
-# luma-qcom-laptop-audio: AudioReach topology and UCM profile (microphones,
-# DisplayPort/HDMI). Speakers stay off until the WSA884x amplifiers have
-# speaker protection.
+# luma-qcom-laptop-audio: AudioReach topology and UCM profile (microphones),
+# speaker protection calibration and guard. Speakers stay off (no UCM Speaker
+# device) until protection is proven on the hardware.
 install = ["kernel-zenbook-a16", "luma-qcom-laptop-audio"]
