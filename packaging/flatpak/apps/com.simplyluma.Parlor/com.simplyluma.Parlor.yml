@@ -38,8 +38,8 @@
         {
           "type": "git",
           "url": "https://github.com/nmcmil/Parlor.git",
-          "tag": "v0.7.0",
-          "commit": "41070d8284b13d53ccbaf70cb4881d262bbedc3c"
+          "tag": "v0.7.1",
+          "commit": "f4c9276b3b3a3c12ef25bec6965870b45bdaa69f"
         },
         {
           "type": "archive",
@@ -63,8 +63,8 @@
         },
         {
           "type": "file",
-          "url": "https://github.com/nmcmil/Parlor/releases/download/v0.7.0/parlor-0.7.0-app.asar",
-          "sha256": "ba0fe919df358a09304b1f4362a1aabaf89549722f207a29a7d0913a48959ad0",
+          "url": "https://github.com/nmcmil/Parlor/releases/download/v0.7.1/parlor-0.7.1-app.asar",
+          "sha256": "8fca75f73a8b37cbe6488c3819951e15382dede678dadb9a2041345f84897f6b",
           "dest-filename": "app.asar"
         },
         {
