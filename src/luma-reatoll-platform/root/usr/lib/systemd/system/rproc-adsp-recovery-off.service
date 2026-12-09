@@ -1,0 +1,11 @@
+[Unit]
+Description=Disable ADSP remoteproc auto-recovery (s2idle survival workaround, session21)
+After=multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo disabled > /sys/class/remoteproc/remoteproc2/recovery'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

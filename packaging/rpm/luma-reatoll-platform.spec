@@ -20,12 +20,17 @@
 # panel-orientation-managed with the accelerometer already discovered.
 # Source0 is devices/realme/reatoll/platform/ as a tar of usr (scripts,
 # units, drop-ins and configs, MIT-licensed, from postmarketOS). The
-# reatoll bring-up modprobe blacklist keeps qrtr_smd (glink smem tx
-# crash: alias autoload stays blocked, the boot chain loads it by hand
-# once the modem and CDSP are stopped) and the camera stack out of the
-# boot until they are fixed.
+# reatoll bring-up modprobe blacklist keeps qrtr_smd out (glink smem
+# tx crash: alias autoload stays blocked, the boot chain loads it by
+# hand once the modem and CDSP are stopped). The camera stack is now
+# brought up at boot: the luma-camera-bringup service powers titan_top,
+# binds the CCI and camss drivers and modprobes the sensor modules (the
+# fixed qcom-camss module ships in the kernel-modules kit), and the
+# libcamera simple IPA tuning files for the six sensors ship under
+# /etc. The ADSP remoteproc auto-recovery is disabled (s2idle survival
+# workaround).
 Name:           luma-reatoll-platform
-Version:        0.5.0
+Version:        0.6.0
 Release:        1.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
@@ -52,8 +57,13 @@ postmarketOS msm-firmware-loader with the dynamic-partition mappings,
 the enablement of rmtfs, tqftpserv and the hexagonrpcd FastRPC
 servers for the ADSP, and the SSC sensors boot chain (remoteproc
 quiet, qrtr-smd, the hexagonrpc layout, the sensors protection domain
-server and the self-healing iio-sensor-proxy). Installed from the
-Realme 6 Pro device repository as a client-side layer.
+server and the self-healing iio-sensor-proxy). The camera stack comes
+up at boot: the camera bring-up service powers the camera island,
+binds the CCI and camss drivers and modprobes the sensor modules, and
+the libcamera simple IPA tuning files for the six sensors ship under
+/etc. The ADSP remoteproc auto-recovery is disabled to survive
+suspend. Installed from the Realme 6 Pro device repository as a
+client-side layer.
 
 %prep
 %setup -q -c -T
@@ -68,7 +78,7 @@ cp -a root/. %{buildroot}/
 # and the rmtfs, tqftpserv and hexagonrpcd units come from other
 # packages.
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants %{buildroot}%{_unitdir}/sysinit.target.wants
-for unit in rmtfs tqftpserv hexagonrpcd-adsp-rootpd hexagonrpcd-ssc hexagonrpcd-sdsp msm-firmware-loader-unpack; do
+for unit in rmtfs tqftpserv hexagonrpcd-adsp-rootpd hexagonrpcd-ssc hexagonrpcd-sdsp msm-firmware-loader-unpack luma-camera-bringup rproc-adsp-recovery-off; do
   ln -s ../$unit.service %{buildroot}%{_unitdir}/multi-user.target.wants/$unit.service
 done
 ln -s ../msm-firmware-loader.service %{buildroot}%{_unitdir}/sysinit.target.wants/msm-firmware-loader.service
@@ -111,12 +121,34 @@ test -f %{buildroot}%{_unitdir}/gdm.service.d/50-reatoll-sensors.conf
 grep -q 'luma-ssc-sensor-ready.service' %{buildroot}%{_unitdir}/gdm.service.d/50-reatoll-sensors.conf
 grep -q '0, 0, 1' %{buildroot}/usr/lib/udev/rules.d/81-libssc-realme-reatoll.rules
 
+test -x %{buildroot}/usr/sbin/luma-camera-bringup.sh
+grep -q 'bu64253 qcom-camss' %{buildroot}/usr/sbin/luma-camera-bringup.sh
+! grep -q 'insmod' %{buildroot}/usr/sbin/luma-camera-bringup.sh
+grep -q 'power/control' %{buildroot}/usr/sbin/luma-camera-bringup.sh
+test -f %{buildroot}%{_unitdir}/luma-camera-bringup.service
+grep -q 'ExecStart=/usr/sbin/luma-camera-bringup.sh' %{buildroot}%{_unitdir}/luma-camera-bringup.service
+test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-camera-bringup.service
+grep -qF 'grep -q "^qrtr_smd " /proc/modules' %{buildroot}/usr/sbin/luma-remoteproc-quiet.sh
+test -f %{buildroot}%{_unitdir}/rproc-adsp-recovery-off.service
+grep -q 'remoteproc2/recovery' %{buildroot}%{_unitdir}/rproc-adsp-recovery-off.service
+test -L %{buildroot}%{_unitdir}/multi-user.target.wants/rproc-adsp-recovery-off.service
+! grep -q 'blacklist qcom_camss' %{buildroot}/usr/lib/modprobe.d/reatoll-bringup.conf
+! grep -q 'blacklist s5kjn1' %{buildroot}/usr/lib/modprobe.d/reatoll-bringup.conf
+for f in imx471 gc8054 s5kgw1 s5k3m5 gc2375h hi846; do
+  test -f %{buildroot}/etc/libcamera/ipa/simple/$f.yaml
+done
+grep -q 'blackLevel' %{buildroot}/etc/libcamera/ipa/simple/imx471.yaml
+grep -q 'ccms' %{buildroot}/etc/libcamera/ipa/simple/s5kgw1.yaml
+
 %files
 /usr/sbin/msm-firmware-loader.sh
 /usr/sbin/luma-ssc-layout.sh
 /usr/sbin/luma-remoteproc-quiet.sh
 /usr/sbin/luma-ssc-sensor-ready.sh
+/usr/sbin/luma-camera-bringup.sh
 %{_unitdir}/luma-ssc-sensor-ready.service
+%{_unitdir}/luma-camera-bringup.service
+%{_unitdir}/rproc-adsp-recovery-off.service
 %{_unitdir}/gdm.service.d/50-reatoll-sensors.conf
 /usr/bin/msm-firmware-loader-unpack.sh
 %{_unitdir}/msm-firmware-loader.service
@@ -130,6 +162,8 @@ grep -q '0, 0, 1' %{buildroot}/usr/lib/udev/rules.d/81-libssc-realme-reatoll.rul
 %{_unitdir}/multi-user.target.wants/hexagonrpcd-ssc.service
 %{_unitdir}/multi-user.target.wants/hexagonrpcd-sdsp.service
 %{_unitdir}/multi-user.target.wants/msm-firmware-loader-unpack.service
+%{_unitdir}/multi-user.target.wants/luma-camera-bringup.service
+%{_unitdir}/multi-user.target.wants/rproc-adsp-recovery-off.service
 %{_unitdir}/sysinit.target.wants/msm-firmware-loader.service
 /usr/lib/udev/rules.d/10-fastrpc.rules
 %{_unitdir}/reatoll-gpu-floor.service
@@ -148,8 +182,23 @@ grep -q '0, 0, 1' %{buildroot}/usr/lib/udev/rules.d/81-libssc-realme-reatoll.rul
 /usr/share/device-realme-reatoll/socinfo/platform_subtype_id
 /usr/share/device-realme-reatoll/socinfo/platform_version
 /usr/share/device-realme-reatoll/socinfo/revision
+%config(noreplace) /etc/libcamera/ipa/simple/*.yaml
 
 %changelog
+* Tue Dec 08 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.0-1.luma.1
+- The camera stack at boot, validated on the phone: the
+  luma-camera-bringup service powers titan_top, binds the CCI and
+  camss drivers and modprobes the six sensor modules (the fixed
+  qcom-camss module ships in the kernel-modules kit), the camera
+  blacklists leave the bring-up modprobe config, and the libcamera
+  simple IPA tuning files for the six sensors ship under
+  /etc/libcamera/ipa/simple
+- The remoteproc quiet script with the restart shortcut (qrtr_smd
+  already loaded after suspend/resume: do not wait for a modem
+  crash) and the ADSP remoteproc auto-recovery disabled for s2idle
+  survival
+* Mon Dec 07 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.5.0-1.luma.1
+- The validated UCM HiFi.conf analog mic capture route
 * Sun Dec 06 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.4.0-1.luma.1
 - The SSC sensors boot chain, validated on the phone: stop the modem
   and CDSP remoteprocs before qrtr-smd loads (the known glink smem tx
