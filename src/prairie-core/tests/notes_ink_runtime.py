@@ -465,6 +465,32 @@ class LayoutTest(InkWindow):
         _note, layer = self.saved_layer()
         self.assertEqual(layer.layout, 'scroll')
 
+    def test_canvas_zoom_holds_the_point_under_the_fingers(self):
+        self.w._set_ink_layout('canvas')
+        pump(.5)
+        frame, scroller = self.ink.frame, self.w.body_scroll
+        h, v = scroller.get_hadjustment(), scroller.get_vadjustment()
+        h.set_value(h.get_value() + 200)
+        pump(.2)
+        spot = (300.0, 200.0)                                   # in the window's view of the note
+        def under():
+            return self.ink.sheet_point(h.get_value() + spot[0], v.get_value() + spot[1])
+        before = under()
+        for zoom in (2.0, 3.1, 0.6):
+            self.ink.set_zoom(zoom, at=(h.get_value() + spot[0], v.get_value() + spot[1]))
+            pump(.4)
+            self.assertAlmostEqual(frame.scale, zoom)
+            self.assertEqual(frame.lag, (0.0, 0.0))
+            for a, b in zip(under(), before):
+                self.assertAlmostEqual(a, b, delta=1.5)
+        # A tool's width looks the same at any zoom: the stroke stores width / zoom.
+        self.ink.set_zoom(2.0)
+        pump(.4)
+        self.ink.set_style(width=6.0)
+        x, y = frame.to_sheet(h.get_value() + 400, v.get_value() + 300)
+        draw(self.ink.over, line(x, y, x + 40, y + 10))
+        self.assertAlmostEqual(self.ink.layer.strokes()[-1].width, 3.0)
+
     def test_tapping_below_the_text_starts_a_line_on_the_grid(self):
         self.ink.set_layout('pages')
         pump(.4)

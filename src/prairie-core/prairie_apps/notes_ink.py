@@ -54,6 +54,7 @@ PAGE_GAP = 32.0
 CANVAS_COLUMN = 600.0
 CANVAS_PAD = 640.0      # room to pan past the content on every side
 ZOOM_RANGE = (0.25, 4.0)
+ZOOM_SNAP = 0.08        # a pinch that ends this close to 100 % settles there
 GRID_X = 8.0
 TOOL_ROOM = 96.0        # draw mode: blank room under the last line, so the tool row never covers ink
 
@@ -240,6 +241,8 @@ def _frame_class():
             self.head = None                        # Pages/Canvas: the note's icon and title, on the sheet
             self.head_h = 0.0
             self.lag = (0.0, 0.0)                   # Canvas grew left/up: drawn back until the scroll follows
+            self._keeping = False
+            self.focus = None                       # zooming: (sheet point less offset, viewport point) to hold
             self.handle = None                      # (block, "left"|"right") under the pointer
 
         # sheet geometry
@@ -300,9 +303,14 @@ def _frame_class():
                 return scale, (ox, 0.0), (PAGE_MARGIN, PAGE_MARGIN + self.head_h), page_w, sheet_h
             if self.layout == "canvas":
                 self.extent = (x0, y0, x1, y1)
-                offset = (CANVAS_PAD - x0, CANVAS_PAD - y0)
-                return (self.zoom, (0.0, 0.0), offset, x1 - x0 + 2 * CANVAS_PAD,
-                        y1 - y0 + 2 * CANVAS_PAD + self.room)
+                # Room to pan past the content: at least a window's worth at this zoom, so zooming out
+                # can keep any point where it is instead of falling back to the top-left corner.
+                scroller = self.get_ancestor(Gtk.ScrolledWindow)
+                seen = (scroller.get_width(), scroller.get_height()) if scroller is not None else (0, 0)
+                pad_x, pad_y = (max(CANVAS_PAD, round(n / self.zoom / 64) * 64) for n in seen)
+                offset = (pad_x - x0, pad_y - y0)
+                return (self.zoom, (0.0, 0.0), offset, x1 - x0 + 2 * pad_x,
+                        y1 - y0 + 2 * pad_y + self.room)
             return 1.0, (0.0, 0.0), (0.0, 0.0), column, max(y1, 1.0) + self.room
 
         def do_get_request_mode(self):
@@ -320,25 +328,47 @@ def _frame_class():
             natural = int(origin[1] + sheet_h * scale) + 1
             return natural, natural, -1, -1
 
+        def _scroll_by(self, scroller, dx: float, dy: float) -> None:
+            """Scroll the note by (dx, dy) widget pixels. Until the scroll follows (next idle), the sheet is
+            drawn back by that much, so nothing on screen jumps in between."""
+            if not (dx or dy):
+                return
+            self.lag = (self.lag[0] + dx, self.lag[1] + dy)
+            self.queue_draw()
+            if self._keeping:
+                return
+            self._keeping = True
+            from gi.repository import GLib
+            def keep():
+                self._keeping = False
+                lag, self.lag = self.lag, (0.0, 0.0)
+                for adj, d in ((scroller.get_hadjustment(), lag[0]), (scroller.get_vadjustment(), lag[1])):
+                    adj.set_value(adj.get_value() + d)
+                self.queue_draw()
+                return False
+            GLib.idle_add(keep, priority=GLib.PRIORITY_HIGH_IDLE)
+
+        def _hold_focus(self, scroller, scale, origin, offset) -> None:
+            """Zooming: the sheet point under the fingers (or pointer) stays under them."""
+            (sx, sy), (vx, vy) = self.focus
+            self.focus = None
+            want = ((sx + offset[0]) * scale + origin[0] - vx, (sy + offset[1]) * scale + origin[1] - vy)
+            move = []
+            for adj, target, lag in zip((scroller.get_hadjustment(), scroller.get_vadjustment()), want, self.lag):
+                now = adj.get_value() + lag              # where the scroll is headed already
+                top = max(adj.get_lower(), adj.get_upper() - adj.get_page_size())
+                move.append(min(top, max(adj.get_lower(), target)) - now)
+            self._scroll_by(scroller, *move)
+
         def do_size_allocate(self, width, height, _baseline):
             scale, origin, offset, sheet_w, sheet_h = self._geometry(width)
-            if self.layout == "canvas" and self.offset != offset and self.get_mapped():
+            scroller = self.get_ancestor(Gtk.ScrolledWindow) if self.get_mapped() else None
+            if self.focus is not None and scroller is not None:
+                self._hold_focus(scroller, scale, origin, offset)
+            elif self.layout == "canvas" and self.offset != offset and scroller is not None:
                 # Ink drawn past the left or top edge grew the sheet: keep what is on screen where it is.
-                dx, dy = (offset[0] - self.offset[0]) * scale, (offset[1] - self.offset[1]) * scale
-                scroller = self.get_ancestor(Gtk.ScrolledWindow)
-                if scroller is not None and (dx or dy):
-                    # Until the scroll follows, the sheet is drawn back by the growth, so nothing jumps.
-                    self.lag = (self.lag[0] + dx, self.lag[1] + dy)
-                    self.queue_draw()
-                    from gi.repository import GLib
-                    def keep():
-                        lag, self.lag = self.lag, (0.0, 0.0)
-                        for adj, d in ((scroller.get_hadjustment(), lag[0]), (scroller.get_vadjustment(), lag[1])):
-                            adj.set_value(adj.get_value() + d)
-                        self.queue_draw()
-                        return False
-                    if self.lag == (dx, dy):
-                        GLib.idle_add(keep, priority=GLib.PRIORITY_HIGH_IDLE)
+                self._scroll_by(scroller, (offset[0] - self.offset[0]) * scale, (offset[1] - self.offset[1]) * scale)
+            self.focus = None
             moved = self.offset != offset
             self.scale, self.origin, self.offset = scale, origin, offset
             if moved:
@@ -355,6 +385,7 @@ def _frame_class():
             wide = max(int(sheet_w), int(width / scale)) + 1
             tall = max(int(sheet_h), int(height / scale)) + 1
             for canvas in (self.ink.under, self.ink.over):
+                canvas.view_scale = scale            # tool widths are screen sizes at every zoom
                 canvas.allocate(wide, tall, -1, base())
             self.ink.after_allocate()
 
@@ -565,11 +596,20 @@ class NoteInk:
         self.widget.add_controller(tap)
         self._tapped = None
         # Two fingers: Canvas zooms; elsewhere spreading them on a shrunk drawing opens it full size.
-        pinch = Gtk.GestureZoom()
+        pinch = Gtk.GestureZoom(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         pinch.connect("begin", self._pinch_begin)
         pinch.connect("scale-changed", self._pinch)
+        pinch.connect("end", self._pinch_end)
+        pinch.connect("cancel", self._pinch_end)
         self.widget.add_controller(pinch)
+        self._pinch_ctl = pinch
         self._pinch_from = None
+        self._pointer = None                      # the pointer over the note (frame pixels): Ctrl+scroll zooms there
+        pointer = Gtk.EventControllerMotion()
+        pointer.connect("motion", self._pointer_moved)
+        pointer.connect("enter", self._pointer_moved)
+        pointer.connect("leave", lambda *_: setattr(self, "_pointer", None))
+        self.widget.add_controller(pointer)
         zoom_keys = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.VERTICAL)
         zoom_keys.connect("scroll", self._ctrl_scroll)
         self.widget.add_controller(zoom_keys)
@@ -742,8 +782,9 @@ class NoteInk:
 
     def watch_pen(self, host) -> None:
         """Notice a hovering pen anywhere over ``host`` (the note's scroller), not only over the text."""
-        self._pen_hover_ctl.get_widget().remove_controller(self._pen_hover_ctl)
-        host.add_controller(self._pen_hover_ctl)
+        for controller in (self._pen_hover_ctl, self._pinch_ctl):
+            controller.get_widget().remove_controller(controller)
+            host.add_controller(controller)
 
     def _pen_hover(self, controller, _x, _y) -> None:
         Gdk = _gtk()[0]
@@ -1166,13 +1207,39 @@ class NoteInk:
             frame.head_h = 0.0
             slot.append(head)
 
-    def set_zoom(self, zoom: float) -> float:
+    def set_zoom(self, zoom: float, at: tuple[float, float] | None = None,
+                 hold: tuple[float, float] | None = None) -> float:
+        """Zoom the Canvas. `at` (frame pixels, e.g. the pointer) stays where it is on screen; without it the
+        middle of the window does. `hold` (sheet units less the offset) is put under `at` instead (a pinch
+        keeps the point it started on under the fingers as they move)."""
         zoom = min(ZOOM_RANGE[1], max(ZOOM_RANGE[0], float(zoom)))
-        if abs(zoom - self.frame.zoom) > 1e-4:
+        changed = abs(zoom - self.frame.zoom) > 1e-4
+        if changed or hold is not None:
+            self._focus(at, hold)
+        if changed:
             self.frame.zoom = zoom
-            self.frame.queue_resize()
             self.on_zoom(zoom)
+        if changed or hold is not None:
+            self.frame.queue_resize()
         return zoom
+
+    def _focus(self, at, hold) -> None:
+        frame = self.frame
+        scroller = frame.get_ancestor(_gtk()[2].ScrolledWindow)
+        if scroller is None:
+            return
+        adj = (scroller.get_hadjustment().get_value(), scroller.get_vadjustment().get_value())
+        if at is None:   # the middle of what shows
+            at = (adj[0] + scroller.get_width() / 2, adj[1] + scroller.get_height() / 2)
+        if hold is None:
+            sx, sy = frame.to_sheet(*at)
+            hold = (sx - frame.offset[0], sy - frame.offset[1])
+        frame.focus = (hold, (at[0] - adj[0], at[1] - adj[1]))
+
+    def sheet_point(self, x: float, y: float) -> tuple[float, float]:
+        """Frame pixels -> sheet units less the offset (stable while the Canvas grows or zooms)."""
+        sx, sy = self.frame.to_sheet(x, y)
+        return sx - self.frame.offset[0], sy - self.frame.offset[1]
 
     on_zoom: Callable[[float], None] = staticmethod(lambda _zoom: None)
 
@@ -1827,24 +1894,49 @@ class NoteInk:
         view.grab_focus()
         return True
 
-    # Two fingers
+    # Two fingers (touch or touchpad), on the note's scroller before anything inside sees them
+    def _pinch_point(self, gesture):
+        ok, x, y = gesture.get_bounding_box_center()
+        if not ok:
+            return None
+        host = gesture.get_widget() if hasattr(gesture, "get_widget") else self.frame
+        if host is not self.frame:
+            found = host.translate_coordinates(self.frame, x, y)
+            if len(found) == 3:
+                ok, x, y = found
+                if not ok:
+                    return None
+            else:
+                x, y = found
+        return x, y
+
     def _pinch_begin(self, gesture, _sequence) -> None:
-        self._pinch_from = (self.frame.zoom, False)
+        at = self._pinch_point(gesture)
+        self._pinch_from = (self.frame.zoom, False, self.sheet_point(*at) if at is not None else None)
+        if self.frame.layout == "canvas":
+            # Two fingers on the Canvas zoom in every mode: the text and the drawing tools let go of them.
+            gesture.set_state(_gtk()[2].EventSequenceState.CLAIMED)
 
     def _pinch(self, gesture, scale: float) -> None:
         if self._pinch_from is None:
             return
-        zoom, opened = self._pinch_from
+        zoom, opened, hold = self._pinch_from
         if self.frame.layout == "canvas":
-            self.set_zoom(zoom * scale)
+            at = self._pinch_point(gesture)
+            self.set_zoom(zoom * scale, at=at, hold=hold if at is not None else None)
             return
         if opened or scale < 1.25:
             return
-        ok, x, y = gesture.get_bounding_box_center()
-        ids = self.shrunk_at(*self.frame.to_sheet(x, y)) if ok else None
+        at = self._pinch_point(gesture)
+        ids = self.shrunk_at(*self.frame.to_sheet(*at)) if at is not None else None
         if ids:
-            self._pinch_from = (zoom, True)
+            self._pinch_from = (zoom, True, hold)
             self.open_full_size(ids)
+
+    def _pinch_end(self, _gesture, _sequence) -> None:
+        self._pinch_from = None
+        if self.frame.layout == "canvas" and abs(self.frame.zoom - 1.0) < ZOOM_SNAP:
+            self.set_zoom(1.0, at=self._pointer)        # close to 100 %: settle there
 
     def _ctrl_scroll(self, controller, _dx, dy) -> bool:
         if self.frame.layout != "canvas":
@@ -1852,9 +1944,11 @@ class NoteInk:
         state = controller.get_current_event_state()
         if not state & _gtk()[0].ModifierType.CONTROL_MASK:
             return False
-        self.set_zoom(self.frame.zoom * (1.1 ** -dy))
+        self.set_zoom(self.frame.zoom * (1.1 ** -dy), at=self._pointer)
         return True
 
+    def _pointer_moved(self, _motion, x, y) -> None:
+        self._pointer = (x, y)
 
 class _Spot:
     """A point standing in for a stroke when free ink is anchored again."""
