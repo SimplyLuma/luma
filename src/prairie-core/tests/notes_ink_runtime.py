@@ -252,6 +252,62 @@ class InkTest(InkWindow):
         self.assertFalse(self.w.markup.get_visible())
         self.assertFalse(self.ink.over.get_can_target())
 
+    def test_corner_draw_toggle_for_any_pointer(self):
+        toggle = self.w.draw_toggle
+        self.assertEqual(toggle.get_name(), 'nt-draw')
+        self.assertIs(toggle, self.w.corner.controls['states.0'])
+        self.assertTrue(toggle.get_visible() and toggle.get_sensitive())
+        self.assertFalse(toggle.get_active())
+        toggle.set_active(True)              # markup without a pen: mouse, finger, any stylus
+        pump()
+        self.assertTrue(self.ink.drawing)
+        self.assertTrue(self.ink.over.get_can_target())
+        self.assertTrue(self.w.markup.get_visible())
+        self.assertEqual(toggle.get_tooltip_text(), 'Type')
+        toggle.set_active(False)             # typing
+        pump()
+        self.assertFalse(self.ink.tools_shown())
+        self.assertFalse(self.w.markup.get_visible())
+        self.ink.over.emit('pen-near', True)  # a pen that is noticed lights it too ...
+        pump()
+        self.assertTrue(toggle.get_active())
+        self.w._toggle_draw()                 # ... and the toggle (or the bar's Draw) takes the tools away
+        pump()
+        self.assertFalse(toggle.get_active())
+        self.assertFalse(self.ink.pen_mode)
+        self.assertFalse(self.w.markup.get_visible())
+
+    def test_pen_is_noticed_over_the_whole_note(self):
+        # Hover: a look-only motion controller on the note's scroller, so a pen beside or below a short
+        # note's text wakes the tools; a mouse does not.
+        ctl = self.ink._pen_hover_ctl
+        self.assertIs(ctl.get_widget(), self.w.body_scroll)
+
+        class Source:
+            def __init__(self, source): self.source = source
+            def get_current_event_device(self): return self
+            def get_source(self): return self.source
+        self.ink._pen_hover(Source(Gdk.InputSource.MOUSE), 5, 900)
+        pump()
+        self.assertFalse(self.w.markup.get_visible())
+        self.ink._pen_hover(Source(Gdk.InputSource.PEN), 5, 900)
+        pump()
+        self.assertTrue(self.w.markup.get_visible())
+
+    def test_stylus_watch_steps_aside_for_the_ink_canvas(self):
+        # GestureStylus stops every pen event it handles: while the tools show it must not see the pen,
+        # or the ink canvas under it never gets a stroke.
+        watch = self.ink._pen_watch_ctl
+        self.assertEqual(watch.get_propagation_phase(), Gtk.PropagationPhase.CAPTURE)
+        self.ink.over.emit('pen-near', True)
+        pump()
+        self.assertEqual(watch.get_propagation_phase(), Gtk.PropagationPhase.NONE)
+        self.w._toggle_draw()                           # typing
+        pump()
+        self.assertEqual(watch.get_propagation_phase(), Gtk.PropagationPhase.CAPTURE)
+        self.w._toggle_draw()                           # Draw with a mouse or finger
+        self.assertEqual(watch.get_propagation_phase(), Gtk.PropagationPhase.NONE)
+
     def test_pen_shows_tools_and_typing_steps_them_back(self):
         self.ink.over.emit('pen-near', True)
         pump()

@@ -531,6 +531,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self._shared_comment_drafts = {}
         self.body_scroll = ScrollView(clamp, vexpand=True)
         self.body_scroll.set_name("nt-scroll")
+        self.page.ink.watch_pen(self.body_scroll)
         document.append(self.body_scroll)
         self.empty_state = EmptyState("No notes yet", "", "lumaui-file-text-symbolic",
                                       primary=("New note", self.create_note))
@@ -640,19 +641,36 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
 
     def _ink_tools_shown(self, shown):
         self.markup.set_shown(shown and self.current is not None)
+        self._sync_draw_toggle()
         self._render_tools()
 
     def _toggle_draw(self):
         if self.current is None or not self.editor.get_editable():
             return
-        self.page.ink.set_drawing(not self.page.ink.drawing)
+        self.page.ink.set_markup(not self.page.ink.tools_shown())
+
+    def _draw_toggled(self, active):
+        # The corner's Draw: lit = markup (any pointer draws), off = typing.
+        if active != self.page.ink.tools_shown():
+            self._toggle_draw()
+        self._sync_draw_toggle()
+
+    def _sync_draw_toggle(self):
+        toggle = getattr(self, 'draw_toggle', None)
+        if toggle is None:
+            return
+        shown = self.page.ink.tools_shown()
+        if toggle.get_active() != shown:
+            toggle.set_active(shown)
+        toggle.set_tooltip_text('Type' if shown else 'Draw')
+        toggle.set_sensitive(self.current is not None and self.editor.get_editable())
 
     def _ink_undo(self, redo=False):
         (self.page.ink.redo if redo else self.page.ink.undo)()
 
     def _draw_items(self, insert):
         ink = self.page.ink
-        items = [BarAction('pen-line', tooltip='Draw', active=ink.drawing, on_activate=self._toggle_draw),
+        items = [BarAction('pen-line', tooltip='Draw', active=ink.tools_shown(), on_activate=self._toggle_draw),
                  BarAction('undo', tooltip='Undo', on_activate=self._ink_undo),
                  BarAction('redo', tooltip='Redo', on_activate=lambda: self._ink_undo(True))]
         if ink.over.has_selection:
@@ -1445,6 +1463,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.editor.set_editable(editable)
         self.title_entry.set_editable(editable)
         self.format_toolbar.set_sensitive(editable)
+        self._sync_draw_toggle()
         self._render_tools()
         self._refresh_collaboration_comments()
 
@@ -1801,6 +1820,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         if self.corner is not None:
             self.document_host.remove_overlay(self.corner)
             self.corner = None
+        self.draw_toggle = None
         self.light.set_visible(False)
         self.grain.set_visible(False)
 
@@ -2032,9 +2052,14 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                                         on_change=self._set_ink_layout, label='Layout')
         self.layout_switch.set_name('nt-layout')
         self.corner = CornerPill(modes=self.layout_switch, people=presence, share=self._share,
-                                 states=[("pin", "Unpin" if note.favorite else "Pin", note.favorite,
+                                 states=[("pen-line", "Draw", self.page.ink.tools_shown(), self._draw_toggled),
+                                         ("pin", "Unpin" if note.favorite else "Pin", note.favorite,
                                           lambda _active: self._favorite_note(self.current))], more=more, labelled=True)
         self.corner.set_name("nt-corner")
+        # Draw or type, whatever the pointer: always here while a note is open (the pen only wakes it sooner).
+        self.draw_toggle = self.corner.controls["states.0"]
+        self.draw_toggle.set_name("nt-draw")
+        self._sync_draw_toggle()
         # v71 phone: the title island replaces the corner (faces, Share, Pin and ⋯ live in it).
         self.corner.set_visible(not self.phone)
         self.corner.controls["more"].set_name("nt-more")
