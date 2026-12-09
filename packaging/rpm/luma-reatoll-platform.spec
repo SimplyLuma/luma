@@ -121,6 +121,17 @@ grep -q oppostanvbk %{buildroot}/usr/sbin/rmtfs-reatoll
 test -f %{buildroot}%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
 grep -q rmtfs-reatoll %{buildroot}%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
 
+# luma-adsp-start: deferred ADSP boot (M2 apr_audio_svc race fix)
+/usr/sbin/luma-adsp-start.sh
+%{_unitdir}/luma-adsp-start.service
+%{_unitdir}/sysinit.target.wants/luma-adsp-start.service
+
+test -x %{buildroot}/usr/sbin/luma-adsp-start.sh
+grep -q no-auto-boot %{buildroot}/usr/sbin/luma-adsp-start.sh
+test -f %{buildroot}%{_unitdir}/luma-adsp-start.service
+grep -q After=msm-firmware-loader.service %{buildroot}%{_unitdir}/luma-adsp-start.service
+test -L %{buildroot}%{_unitdir}/sysinit.target.wants/luma-adsp-start.service
+
 test -x %{buildroot}/usr/sbin/luma-remoteproc-quiet.sh
 test -f %{buildroot}%{_unitdir}/iio-sensor-proxy.service.d/50-reatoll-boot.conf
 grep -q 'Restart=always' %{buildroot}%{_unitdir}/iio-sensor-proxy.service.d/50-reatoll-boot.conf
@@ -212,6 +223,9 @@ grep -q 'ccms' %{buildroot}/etc/libcamera/ipa/simple/s5kgw1.yaml
 
 %changelog
 * Wed Dec 09 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.0-4.luma.1
+- ADSP (M2): luma-adsp-start.service starts the ADSP remoteproc in
+  sysinit after msm-firmware-loader (kernel honors qcom,no-auto-boot on
+  the reatoll ADSP DT node; kills the kernel-init apr_audio_svc race)
 - Modem (M6): luma-uim-select provisions the primary GW UIM session
   early at boot (the stock SM7125 firmware boots with the SIM app
   detected and no session, like pmOS msm-modem-uim-selection), so
