@@ -1,0 +1,11 @@
+[Unit]
+Description=Luma reatoll: load the patched qcom_q6v5_pas remoteproc module
+Before=luma-adsp-start.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/luma-pas-module.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

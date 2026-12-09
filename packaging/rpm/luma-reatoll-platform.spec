@@ -104,11 +104,6 @@ test -x %{buildroot}/usr/sbin/luma-audio-bootguard.sh
 grep -q remoteproc2 %{buildroot}/usr/sbin/luma-audio-bootguard.sh
 test -f %{buildroot}%{_unitdir}/luma-audio-bootguard.service
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-audio-bootguard.service
-/usr/sbin/luma-uim-select.sh
-%{_unitdir}/luma-uim-select.service
-%{_unitdir}/multi-user.target.wants/luma-uim-select.service
-/usr/sbin/rmtfs-reatoll
-%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
 
 test -x %{buildroot}/usr/sbin/luma-uim-select.sh
 grep -q change-provisioning-session %{buildroot}/usr/sbin/luma-uim-select.sh
@@ -122,15 +117,20 @@ test -f %{buildroot}%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
 grep -q rmtfs-reatoll %{buildroot}%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
 
 # luma-adsp-start: deferred ADSP boot (M2 apr_audio_svc race fix)
-/usr/sbin/luma-adsp-start.sh
-%{_unitdir}/luma-adsp-start.service
-%{_unitdir}/sysinit.target.wants/luma-adsp-start.service
 
 test -x %{buildroot}/usr/sbin/luma-adsp-start.sh
 grep -q no-auto-boot %{buildroot}/usr/sbin/luma-adsp-start.sh
 test -f %{buildroot}%{_unitdir}/luma-adsp-start.service
 grep -q After=msm-firmware-loader.service %{buildroot}%{_unitdir}/luma-adsp-start.service
 test -L %{buildroot}%{_unitdir}/sysinit.target.wants/luma-adsp-start.service
+# luma-pas-module: patched qcom_q6v5_pas loader (M2)
+test -f %{buildroot}/etc/luma-modules/qcom_q6v5_pas.ko
+test -x %{buildroot}/usr/sbin/luma-pas-module.sh
+grep -q 'blacklist qcom_q6v5_pas' %{buildroot}/usr/lib/modprobe.d/luma-pas-blacklist.conf
+test -f %{buildroot}%{_unitdir}/luma-pas-module.service
+grep -q Before=luma-adsp-start.service %{buildroot}%{_unitdir}/luma-pas-module.service
+grep -q luma-pas-module.service %{buildroot}%{_unitdir}/luma-adsp-start.service
+test -L %{buildroot}%{_unitdir}/sysinit.target.wants/luma-pas-module.service
 
 test -x %{buildroot}/usr/sbin/luma-remoteproc-quiet.sh
 test -f %{buildroot}%{_unitdir}/iio-sensor-proxy.service.d/50-reatoll-boot.conf
@@ -220,12 +220,32 @@ grep -q 'ccms' %{buildroot}/etc/libcamera/ipa/simple/s5kgw1.yaml
 /usr/share/device-realme-reatoll/socinfo/platform_version
 /usr/share/device-realme-reatoll/socinfo/revision
 %config(noreplace) /etc/libcamera/ipa/simple/*.yaml
+# M6 modem: UIM session provisioning + rmtfs oppostanvbk
+/usr/sbin/luma-uim-select.sh
+%{_unitdir}/luma-uim-select.service
+%{_unitdir}/multi-user.target.wants/luma-uim-select.service
+/usr/sbin/rmtfs-reatoll
+%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
+# M2: deferred ADSP boot (patched qcom_q6v5_pas honors qcom,no-auto-boot)
+/usr/sbin/luma-adsp-start.sh
+%{_unitdir}/luma-adsp-start.service
+%{_unitdir}/sysinit.target.wants/luma-adsp-start.service
+/etc/luma-modules/qcom_q6v5_pas.ko
+/usr/lib/modprobe.d/luma-pas-blacklist.conf
+/usr/sbin/luma-pas-module.sh
+%{_unitdir}/luma-pas-module.service
+%{_unitdir}/sysinit.target.wants/luma-pas-module.service
 
 %changelog
 * Wed Dec 09 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.0-4.luma.1
 - ADSP (M2): luma-adsp-start.service starts the ADSP remoteproc in
   sysinit after msm-firmware-loader (kernel honors qcom,no-auto-boot on
   the reatoll ADSP DT node; kills the kernel-init apr_audio_svc race)
+- ADSP (M2): the stock qcom_q6v5_pas module is blacklisted
+  (luma-pas-blacklist.conf) and replaced by the fork build that honors
+  qcom,no-auto-boot (fork commit a92ff64b), loaded by
+  luma-pas-module.service Before luma-adsp-start.service; the module
+  ships at /etc/luma-modules until it moves to the kernel-modules kit
 - Modem (M6): luma-uim-select provisions the primary GW UIM session
   early at boot (the stock SM7125 firmware boots with the SIM app
   detected and no session, like pmOS msm-modem-uim-selection), so
