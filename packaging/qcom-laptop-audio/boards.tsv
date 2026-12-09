@@ -1,4 +1,22 @@
-# AudioReach topologies built from linux-msm/audioreach-topology for Snapdragon
-# laptops whose topology linux-firmware does not ship yet.
-# m4 source (relative to the archive)	firmware path	speakers
-glymur/GLYMUR-ASUS-Zenbook-A16-UX3607OA.m4	qcom/glymur/GLYMUR-ASUS-Zenbook-A16-UX3607OA-tplg.bin	off
+# AudioReach topologies built from linux-msm/audioreach-topology (plus
+# topology-patches/) for Snapdragon laptops whose topology linux-firmware does
+# not ship yet, and their speaker protection data.
+#
+# Columns (tab separated; luma-acdb-extract BOARD_COLUMNS):
+#   source       m4 board file, relative to the audioreach-topology archive
+#   firmware     topology path under the firmware search path; the kernel
+#                loads the calibration file from the same name with
+#                -tplg.bin replaced by -cal.bin
+#   speakers     off: no Speaker device, WSA paths held off, no protection
+#                modules; validating: protected topology and calibration, still
+#                no Speaker device in UCM; on: protection proven on hardware
+#   amps         speaker amplifiers on the VI path
+#   acdb_path    vendor ACDB, relative to /etc/luma/device-firmware (installed
+#                from the vendor package on the machine, never shipped)
+#   acdb_sha256  the only ACDB build that is accepted
+#   sp_subgraph  ACDB subgraph holding the speaker protection tuning
+#   sp_map       acdb_iid:module_id:topology_iid for the SP and SP VI modules
+#   sp_tags      tag=key/key;...: tuning selected by stream format (the WSA
+#                backend format) and speaker count
+#   vi_rate      SP VI sampling rate on the Linux SoundWire bus
+glymur/GLYMUR-ASUS-Zenbook-A16-UX3607OA.m4	qcom/glymur/GLYMUR-ASUS-Zenbook-A16-UX3607OA-tplg.bin	validating	4	qcom/glymur/ASUSTeK/UX3607OA/acdb_cal.acdb	bdad94c161883a9f5554a97f18a0d6e603dcd4ffd89a824ef6403482fab1f263	0xb0000001	0x411a:0x070010e2:0x6052,0x4121:0x070010e3:0x61b2	0x401000a=16/4;0x401000b=4	48000

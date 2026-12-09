@@ -1,0 +1,77 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Tue, 8 Dec 2026 18:00:00 -0600
+Subject: [PATCH 2/2] GLYMUR-ASUS-Zenbook-A16-UX3607OA: speaker protection
+
+WSA_CODEC_DMA_RX_0 runs through speaker protection, S16_LE 4 ch.
+WSA_CODEC_DMA_TX_0 (codec DMA intf 1) carries the VI sense of the four
+WSA884x, 8 ch S32_LE, into SP VI; MultiMedia8 taps it.
+---
+ glymur/GLYMUR-ASUS-Zenbook-A16-UX3607OA.m4 | 29 +++++++++++++++++++---
+ 1 file changed, 26 insertions(+), 3 deletions(-)
+
+diff --git a/glymur/GLYMUR-ASUS-Zenbook-A16-UX3607OA.m4 b/glymur/GLYMUR-ASUS-Zenbook-A16-UX3607OA.m4
+index 67022f3..9c1e07e 100644
+--- a/glymur/GLYMUR-ASUS-Zenbook-A16-UX3607OA.m4
++++ b/glymur/GLYMUR-ASUS-Zenbook-A16-UX3607OA.m4
+@@ -10,6 +10,13 @@
+ #   hw:,4  MM5 -> RX_CODEC_DMA_RX_0    Headphones (WCD9378)
+ #   hw:,5  MM6 <- TX_CODEC_DMA_TX_3    Headset mic (WCD9378)
+ #   hw:,6  MM7 -> DISPLAY_PORT_RX_2    DP2
++#   hw:,7  MM8 <- WSA_CODEC_DMA_TX_0   Speaker VI sense tap (speaker guard only)
++#
++# Speakers: the only path to WSA_CODEC_DMA_RX_0 runs through speaker
++# protection (SP, 0x00006052), whose VI feedback module (0x000061B2) sits in
++# the WSA_CODEC_DMA_TX_0 subgraph. Both need the board's calibration file
++# (GLYMUR-ASUS-Zenbook-A16-UX3607OA-cal.bin), built on the machine from its
++# own vendor ACDB; without it the kernel does not open either graph.
+ #
+ # MM1..MM6 follow the MAHUA-LENOVO-ThinkPad-T14s-Gen7 layout.
+ include(`audioreach/audioreach.m4')
+@@ -54,6 +61,10 @@ dnl Playback MultiMedia7 (DP2)
+ STREAM_SG_PCM_ADD(audioreach/subgraph-stream-vol-playback.m4, FRONTEND_DAI_MULTIMEDIA7,
+ 	`S16_LE', 48000, 48000, 2, 2,
+ 	0x00004013, 0x00004013, 0x00006130, `110000')
++dnl Capture MultiMedia8 (speaker VI tap: V and I per speaker, 32-bit words)
++STREAM_SG_PCM_ADD(audioreach/subgraph-stream-capture.m4, FRONTEND_DAI_MULTIMEDIA8,
++	`S32_LE', 48000, 48000, 8, 8,
++	0x0000401A, 0x0000401A, 0x000061A0, `110000')
+ #
+ #
+ # Device SubGraph  for WSA RX0 Backend
+@@ -67,9 +78,9 @@ dnl DEVICE_SG_ADD(stream, stream-dai-id, stream-index,
+ dnl 	format, min-rate, max-rate, min-channels, max-channels,
+ dnl	interface-type, interface-index, data-format,
+ dnl	sg-iid-start, cont-iid-start, mod-iid-start
+-dnl WSA Playback
+-DEVICE_SG_ADD(audioreach/subgraph-device-codec-dma-playback.m4, `WSA_CODEC_DMA_RX_0', WSA_CODEC_DMA_RX_0,
+-	`S16_LE', 48000, 48000, 2, 4,
++dnl WSA Playback, speaker protection (4 speakers, S16_LE 4 ch as tuned)
++DEVICE_SG_ADD(audioreach/subgraph-device-codec-dma-playback-sp.m4, `WSA_CODEC_DMA_RX_0', WSA_CODEC_DMA_RX_0,
++	`S16_LE', 48000, 48000, 4, 4,
+ 	LPAIF_INTF_TYPE_WSA, CODEC_INTF_IDX_RX0, 0, DATA_FORMAT_FIXED_POINT,
+ 	0x00004005, 0x00004005, 0x00006050)
+ dnl
+@@ -104,6 +115,16 @@ DEVICE_SG_ADD(audioreach/subgraph-device-codec-dma-capture.m4, `VA_CODEC_DMA_TX_
+ 	LPAIF_INTF_TYPE_VA, CODEC_INTF_IDX_TX0, 0, DATA_FORMAT_FIXED_POINT,
+ 	0x00004018, 0x00004018, 0x00006180)
+ dnl
++dnl WSA VI sense: 4 speakers x (V, I), one 32-bit word each, feeding SP 0x00006052
++define(`SP_VI_RX_IID', `0x00006052') dnl
++define(`SP_VI_NUM_SPEAKERS', `4') dnl
++define(`SP_VI_CTRL_PROP_ID', `0x0800136F') dnl
++define(`SP_VI_CTRL_PROP_VALUE', `1') dnl
++DEVICE_SG_ADD(audioreach/subgraph-device-codec-dma-capture-vi.m4, `WSA_CODEC_DMA_TX_0', WSA_CODEC_DMA_TX_0,
++	`S32_LE', 48000, 48000, 8, 8,
++	LPAIF_INTF_TYPE_WSA, CODEC_INTF_IDX_TX0, 0, DATA_FORMAT_FIXED_POINT,
++	0x0000401B, 0x0000401B, 0x000061B0)
++dnl
+ dnl WCD TX Capture (WCD9378 headset mic)
+ DEVICE_SG_ADD(audioreach/subgraph-device-codec-dma-capture.m4, `TX_CODEC_DMA_TX_3', TX_CODEC_DMA_TX_3,
+ 	`S16_LE', 48000, 48000, 1, 2,
+@@ -129,3 +150,5 @@ dnl STREAM_DEVICE_CAPTURE_ROUTE(stream-index, mixer-name, route1, route2.. route
+ STREAM_DEVICE_CAPTURE_ROUTE(FRONTEND_DAI_MULTIMEDIA2, ``MultiMedia2 Mixer'', ``VA_CODEC_DMA_TX_0, device110.logger1'')
+ STREAM_DEVICE_CAPTURE_MIXER(FRONTEND_DAI_MULTIMEDIA6, ``TX_CODEC_DMA_TX_3'')
+ STREAM_DEVICE_CAPTURE_ROUTE(FRONTEND_DAI_MULTIMEDIA6, ``MultiMedia6 Mixer'', ``TX_CODEC_DMA_TX_3, device120.logger1'')
++STREAM_DEVICE_CAPTURE_MIXER(FRONTEND_DAI_MULTIMEDIA8, ``WSA_CODEC_DMA_TX_0'')
++STREAM_DEVICE_CAPTURE_ROUTE(FRONTEND_DAI_MULTIMEDIA8, ``MultiMedia8 Mixer'', ``WSA_CODEC_DMA_TX_0, device106.logger1'')

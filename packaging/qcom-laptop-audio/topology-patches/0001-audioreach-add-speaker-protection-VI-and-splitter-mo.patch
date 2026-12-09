@@ -1,0 +1,402 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Tue, 8 Dec 2026 18:00:00 -0600
+Subject: [PATCH 1/2] audioreach: add speaker protection, VI and splitter
+ modules
+
+Speaker protection (0x070010E2) and its VI feedback module (0x070010E3)
+carry AR_TKN_U32_MODULE_CAL_REQUIRED: their tuning comes from a per-board
+calibration file the kernel loads, not from the topology. The VI module
+links to the protection module with a control link (tokens 278-283,
+intent 0x08001204) and names its speaker count (284).
+
+subgraph-device-codec-dma-playback-sp.m4 puts SP between MFC and the codec
+DMA sink. subgraph-device-codec-dma-capture-vi.m4 splits the VI codec DMA
+source to SP VI and to a logger that a capture FE can tap.
+---
+ audioreach/audioreach.m4                      |  6 ++
+ audioreach/module_sp.m4                       | 40 +++++++++
+ audioreach/module_sp_vi.m4                    | 49 +++++++++++
+ audioreach/module_splitter.m4                 | 41 +++++++++
+ .../subgraph-device-codec-dma-capture-vi.m4   | 87 +++++++++++++++++++
+ .../subgraph-device-codec-dma-playback-sp.m4  | 81 +++++++++++++++++
+ audioreach/tokens.m4                          | 11 +++
+ 7 files changed, 315 insertions(+)
+ create mode 100644 audioreach/module_sp.m4
+ create mode 100644 audioreach/module_sp_vi.m4
+ create mode 100644 audioreach/module_splitter.m4
+ create mode 100644 audioreach/subgraph-device-codec-dma-capture-vi.m4
+ create mode 100644 audioreach/subgraph-device-codec-dma-playback-sp.m4
+
+diff --git a/audioreach/audioreach.m4 b/audioreach/audioreach.m4
+index 0569c6b..2da5f96 100644
+--- a/audioreach/audioreach.m4
++++ b/audioreach/audioreach.m4
+@@ -162,6 +162,12 @@ define(`MODULE_ID_MFC', `0x07001015') dnl
+ define(`MODULE_ID_VOL_CTRL', `0x0700101B') dnl
+ define(`MODULE_ID_SMECNS_V2', `0x07001031') dnl
+ define(`MODULE_ID_DISPLAY_PORT_SINK', `0x07001069') dnl
++define(`MODULE_ID_SPLITTER', `0x07001011') dnl
++define(`MODULE_ID_SPEAKER_PROTECTION', `0x070010E2') dnl
++define(`MODULE_ID_SPEAKER_PROTECTION_VI', `0x070010E3') dnl
++dnl Speaker protection control link: VI feedback to the RX module
++define(`SP_CTRL_PORT_ID', `0x80000000') dnl
++define(`INTENT_ID_SP', `0x08001204') dnl
+ dnl Linux frontend dai ids
+ define(`FRONTEND_DAI_MULTIMEDIA1', `0') dnl
+ define(`FRONTEND_DAI_MULTIMEDIA2', `1') dnl
+diff --git a/audioreach/module_sp.m4 b/audioreach/module_sp.m4
+new file mode 100644
+index 0000000..5a0a2ed
+--- /dev/null
++++ b/audioreach/module_sp.m4
+@@ -0,0 +1,40 @@
++# SPDX-License-Identifier: BSD-3-Clause
++include(`util/util.m4') dnl
++dnl Speaker protection (RX). Its tuning is not part of the topology: with
++dnl AR_TKN_U32_MODULE_CAL_REQUIRED the kernel loads it from the board's
++dnl calibration file and refuses to open the graph without it.
++dnl
++dnl AR_MODULE_SP(index, sgidx, container-idx, iid, maxip-ports, max-op-ports, src-port, dst-port, dst-iid)
++define(`AR_MODULE_SP',
++`'
++`SectionVendorTuples."NAME_PREFIX.sp$1_tuples" {'
++`        tokens "audioreach_tokens"'
++`'
++`        tuples."word.u32_data" {'
++`                AR_TKN_U32_MODULE_INSTANCE_ID STR($4)'
++`                AR_TKN_U32_MODULE_ID STR(MODULE_ID_SPEAKER_PROTECTION)'
++`                AR_TKN_U32_MODULE_MAX_IP_PORTS STR($5)'
++`                AR_TKN_U32_MODULE_MAX_OP_PORTS STR($6)'
++`                AR_TKN_U32_MODULE_SRC_OP_PORT_ID STR($7)'
++`                AR_TKN_U32_MODULE_DST_IN_PORT_ID STR($8)'
++`                AR_TKN_U32_MODULE_SRC_INSTANCE_ID STR($4)'
++`                AR_TKN_U32_MODULE_DST_INSTANCE_ID STR($9)'
++`                AR_TKN_U32_MODULE_CAL_REQUIRED "1"'
++`        }'
++`}'
++`'
++`SectionData."NAME_PREFIX.sp$1_data" {'
++`        tuples "NAME_PREFIX.sp$1_tuples"'
++`}'
++`'
++`SectionWidget."NAME_PREFIX.sp$1" {'
++`        index STR($1)'
++`        type "src"'
++`        no_pm "true"'
++`        subseq "10"'
++`        data ['
++`                "NAME_PREFIX.sub_graph$2_data"'
++`                "NAME_PREFIX.container$3_data"'
++`                "NAME_PREFIX.sp$1_data"'
++`        ]'
++`}') dnl
+diff --git a/audioreach/module_sp_vi.m4 b/audioreach/module_sp_vi.m4
+new file mode 100644
+index 0000000..bee63a4
+--- /dev/null
++++ b/audioreach/module_sp_vi.m4
+@@ -0,0 +1,49 @@
++# SPDX-License-Identifier: BSD-3-Clause
++include(`util/util.m4') dnl
++dnl Speaker protection VI (feedback). Consumes the amplifiers' voltage and
++dnl current sense and feeds its estimates to the RX module through a control
++dnl link (intent INTENT_ID_SP). Tuning comes from the calibration file
++dnl (AR_TKN_U32_MODULE_CAL_REQUIRED), as for AR_MODULE_SP.
++dnl
++dnl AR_MODULE_SP_VI(index, sgidx, container-idx, iid, maxip-ports, max-op-ports, src-port, dst-port, dst-iid,
++dnl sp-rx-iid, num-speakers, ctrl-prop-id, ctrl-prop-value)
++define(`AR_MODULE_SP_VI',
++`'
++`SectionVendorTuples."NAME_PREFIX.sp_vi$1_tuples" {'
++`        tokens "audioreach_tokens"'
++`'
++`        tuples."word.u32_data" {'
++`                AR_TKN_U32_MODULE_INSTANCE_ID STR($4)'
++`                AR_TKN_U32_MODULE_ID STR(MODULE_ID_SPEAKER_PROTECTION_VI)'
++`                AR_TKN_U32_MODULE_MAX_IP_PORTS STR($5)'
++`                AR_TKN_U32_MODULE_MAX_OP_PORTS STR($6)'
++`                AR_TKN_U32_MODULE_SRC_OP_PORT_ID STR($7)'
++`                AR_TKN_U32_MODULE_DST_IN_PORT_ID STR($8)'
++`                AR_TKN_U32_MODULE_SRC_INSTANCE_ID STR($4)'
++`                AR_TKN_U32_MODULE_DST_INSTANCE_ID STR($9)'
++`                AR_TKN_U32_MODULE_CAL_REQUIRED "1"'
++`                AR_TKN_U32_MODULE_CTRL_SRC_PORT_ID STR(SP_CTRL_PORT_ID)'
++`                AR_TKN_U32_MODULE_CTRL_DST_INSTANCE_ID STR($10)'
++`                AR_TKN_U32_MODULE_CTRL_DST_PORT_ID STR(SP_CTRL_PORT_ID)'
++`                AR_TKN_U32_MODULE_CTRL_INTENT_ID STR(INTENT_ID_SP)'
++`                AR_TKN_U32_MODULE_CTRL_PROP_ID STR($12)'
++`                AR_TKN_U32_MODULE_CTRL_PROP_VALUE STR($13)'
++`                AR_TKN_U32_MODULE_SP_NUM_SPEAKERS STR($11)'
++`        }'
++`}'
++`'
++`SectionData."NAME_PREFIX.sp_vi$1_data" {'
++`        tuples "NAME_PREFIX.sp_vi$1_tuples"'
++`}'
++`'
++`SectionWidget."NAME_PREFIX.sp_vi$1" {'
++`        index STR($1)'
++`        type "src"'
++`        no_pm "true"'
++`        subseq "10"'
++`        data ['
++`                "NAME_PREFIX.sub_graph$2_data"'
++`                "NAME_PREFIX.container$3_data"'
++`                "NAME_PREFIX.sp_vi$1_data"'
++`        ]'
++`}') dnl
+diff --git a/audioreach/module_splitter.m4 b/audioreach/module_splitter.m4
+new file mode 100644
+index 0000000..b72977f
+--- /dev/null
++++ b/audioreach/module_splitter.m4
+@@ -0,0 +1,41 @@
++# SPDX-License-Identifier: BSD-3-Clause
++include(`util/util.m4') dnl
++dnl Simple splitter: one input, two outputs carrying the same data.
++dnl
++dnl AR_MODULE_SPLITTER(index, sgidx, container-idx, iid, maxip-ports, max-op-ports,
++dnl src-port0, dst-port0, dst-iid0, src-port1, dst-port1, dst-iid1)
++define(`AR_MODULE_SPLITTER',
++`'
++`SectionVendorTuples."NAME_PREFIX.splitter$1_tuples" {'
++`        tokens "audioreach_tokens"'
++`'
++`        tuples."word.u32_data" {'
++`                AR_TKN_U32_MODULE_INSTANCE_ID STR($4)'
++`                AR_TKN_U32_MODULE_ID STR(MODULE_ID_SPLITTER)'
++`                AR_TKN_U32_MODULE_MAX_IP_PORTS STR($5)'
++`                AR_TKN_U32_MODULE_MAX_OP_PORTS STR($6)'
++`                AR_TKN_U32_MODULE_SRC_INSTANCE_ID STR($4)'
++`                AR_TKN_U32_MODULE_SRC_OP_PORT_ID STR($7)'
++`                AR_TKN_U32_MODULE_DST_IN_PORT_ID STR($8)'
++`                AR_TKN_U32_MODULE_DST_INSTANCE_ID STR($9)'
++`                AR_TKN_U32_MODULE_SRC_OP_PORT_ID1 STR($10)'
++`                AR_TKN_U32_MODULE_DST_IN_PORT_ID1 STR($11)'
++`                AR_TKN_U32_MODULE_DST_INSTANCE_ID1 STR($12)'
++`        }'
++`}'
++`'
++`SectionData."NAME_PREFIX.splitter$1_data" {'
++`        tuples "NAME_PREFIX.splitter$1_tuples"'
++`}'
++`'
++`SectionWidget."NAME_PREFIX.splitter$1" {'
++`        index STR($1)'
++`        type "src"'
++`        no_pm "true"'
++`        subseq "10"'
++`        data ['
++`                "NAME_PREFIX.sub_graph$2_data"'
++`                "NAME_PREFIX.container$3_data"'
++`                "NAME_PREFIX.splitter$1_data"'
++`        ]'
++`}') dnl
+diff --git a/audioreach/subgraph-device-codec-dma-capture-vi.m4 b/audioreach/subgraph-device-codec-dma-capture-vi.m4
+new file mode 100644
+index 0000000..ef12c51
+--- /dev/null
++++ b/audioreach/subgraph-device-codec-dma-capture-vi.m4
+@@ -0,0 +1,87 @@
++# SPDX-License-Identifier: BSD-3-Clause
++# Based on subgraph-device-codec-dma-capture.m4, Copyright, Linaro Ltd, 2023
++include(`audioreach/audioreach.m4') dnl
++include(`util/pcm.m4') dnl
++include(`audioreach/subgraph.m4') dnl
++include(`audioreach/container.m4') dnl
++include(`audioreach/module_log.m4') dnl
++include(`audioreach/module_splitter.m4') dnl
++include(`audioreach/module_sp_vi.m4') dnl
++include(`audioreach/module_codec_dma.m4') dnl
++include(`util/mixer.m4') dnl
++dnl
++#
++# SubGraph for the speaker VI (voltage/current sense) Device Backend
++#
++#             ________________________________________________
++#             |   Sub Graph                                  |
++# [KControl]->| [DEVICE-TX] -> [SPLITTER] -> [SP VI]         |
++#  Switch     |                     \-----> [LOGGER] -> FE    |
++#             |______________________________________________|
++#
++# SP VI feeds the speaker protection module SP_VI_RX_IID (control link,
++# intent INTENT_ID_SP). The logger output is the tap the speaker guard reads
++# through a capture FE. The board defines before DEVICE_SG_ADD:
++#   SP_VI_RX_IID        instance id of the SP module of the playback backend
++#   SP_VI_NUM_SPEAKERS  number of speakers (amplifiers) the VI path carries
++#   SP_VI_CTRL_PROP_ID, SP_VI_CTRL_PROP_VALUE  optional control link property
++undefine(`CDC_DMA_MODULE_IID') dnl
++undefine(`LOG_MODULE_IID') dnl
++undefine(`SPLITTER_MODULE_IID') dnl
++undefine(`SP_VI_MODULE_IID') dnl
++undefine(`SG_INDEX') dnl
++undefine(`CONTAINER_INDEX') dnl
++undefine(`MOD_INDEX') dnl
++
++undefine(`DEVICE_PERF_MODE') dnl
++undefine(`DEVICE_DIRECTION') dnl
++undefine(`CONT_SENARIO_ID') dnl
++undefine(`CONT_CAP') dnl
++undefine(`CONT_POSITION') dnl
++undefine(`DEVICE_DOMAIN_ID') dnl
++undefine(`CONT_STACK_SIZE') dnl
++define(`DEVICE_PERF_MODE', APM_SG_PERF_MODE_LOW_LATENCY) dnl'
++define(`DEVICE_DIRECTION', APM_SUB_GRAPH_DIRECTION_TX) dnl'
++define(`CONT_SENARIO_ID', APM_SUB_GRAPH_SID_AUDIO_RECORD) dnl'
++define(`CONT_CAP', `ifelse(LPASS_VER_COMPAT, 110000, APM_CONTAINER_TYPE_ID_GC, APM_CONTAINER_CAP_ID_EP)') dnl'
++define(`CONT_POSITION', APM_CONT_GRAPH_POS_GLOBAL_DEV)dnl'
++define(`DEVICE_DOMAIN_ID', ifdef(`AR_SELECTED_PROC_DOMAIN_ID', `AR_SELECTED_PROC_DOMAIN_ID', `APM_PROC_DOMAIN_ID_ADSP')) dnl'
++define(`CONT_STACK_SIZE', 8192) dnl'
++
++define(`CDC_DMA_MODULE_IID', MOD_IID_START) dnl
++define(`LOG_MODULE_IID', eval(MOD_IID_START + 1)) dnl
++define(`SP_VI_MODULE_IID', eval(MOD_IID_START + 2)) dnl
++define(`SPLITTER_MODULE_IID', eval(MOD_IID_START + 3)) dnl
++ifdef(`SP_VI_RX_IID', , `errprint(`SP_VI_RX_IID is not defined
++')m4exit(1)') dnl
++ifdef(`SP_VI_NUM_SPEAKERS', , `errprint(`SP_VI_NUM_SPEAKERS is not defined
++')m4exit(1)') dnl
++define(`SG_INDEX', 1) dnl
++define(`CONTAINER_INDEX', 1) dnl
++define(`MOD_INDEX', 1) dnl
++dnl
++dnl DEVICE_CAPTURE_ROUTE(stream-index, dai-id)
++define(`DEVICE_CAPTURE_ROUTE',
++`'
++`SectionGraph."NAME_PREFIX.$1 $2 Graph" {'
++`        index STR($1)'
++`        lines ['
++`                "NAME_PREFIX.codec_dma_tx$1, , $2 Capture"'
++`                "NAME_PREFIX.splitter$1, , NAME_PREFIX.codec_dma_tx$1"'
++`                "NAME_PREFIX.sp_vi$1, , NAME_PREFIX.splitter$1"'
++`                "NAME_PREFIX.logger$1, , NAME_PREFIX.splitter$1"'
++`        ]'
++`}')
++
++AR_SUBGRAPH(SG_INDEX, DEVICE_DAI_ID, SG_IID_START, DEVICE_PERF_MODE, DEVICE_DIRECTION, CONT_SENARIO_ID)
++
++AR_CONTAINER(CONTAINER_INDEX, CONT_IID_START, CONT_CAP, CONT_STACK_SIZE, CONT_POSITION, DEVICE_DOMAIN_ID)
++
++AR_MODULE_CODEC_DMA_TX(MOD_INDEX, SG_INDEX, CONTAINER_INDEX, CDC_DMA_MODULE_IID, 0, 1, 1, 2, DEVICE_INTF_TYPE, DEVICE_INTF_INDEX, DEVICE_DATA_FORMAT, `DEVICE_NAME', SPLITTER_MODULE_IID)
++AR_MODULE_SPLITTER(MOD_INDEX, SG_INDEX, CONTAINER_INDEX, SPLITTER_MODULE_IID, 1, 2, 1, 2, SP_VI_MODULE_IID, 3, 2, LOG_MODULE_IID)
++AR_MODULE_SP_VI(MOD_INDEX, SG_INDEX, CONTAINER_INDEX, SP_VI_MODULE_IID, 1, 0, 0, 0, NONE_IID, SP_VI_RX_IID, SP_VI_NUM_SPEAKERS,
++	ifdef(`SP_VI_CTRL_PROP_ID', `SP_VI_CTRL_PROP_ID', 0), ifdef(`SP_VI_CTRL_PROP_VALUE', `SP_VI_CTRL_PROP_VALUE', 0))
++AR_MODULE_LOG(   MOD_INDEX, SG_INDEX,       CONTAINER_INDEX, LOG_MODULE_IID,     1, 1, 1, 2, 0x000019ab, 1, 0, NONE_IID)
++dnl kcontrol switch
++DEVICE_CAPTURE_MIXER(SG_INDEX, `DEVICE_NAME')
++DEVICE_CAPTURE_ROUTE(MOD_INDEX, `DEVICE_NAME')
+diff --git a/audioreach/subgraph-device-codec-dma-playback-sp.m4 b/audioreach/subgraph-device-codec-dma-playback-sp.m4
+new file mode 100644
+index 0000000..01805b2
+--- /dev/null
++++ b/audioreach/subgraph-device-codec-dma-playback-sp.m4
+@@ -0,0 +1,81 @@
++# SPDX-License-Identifier: BSD-3-Clause
++# Based on subgraph-device-codec-dma-playback.m4, Copyright, Linaro Ltd, 2023
++include(`audioreach/audioreach.m4') dnl
++include(`util/pcm.m4') dnl
++include(`audioreach/subgraph.m4') dnl
++include(`audioreach/container.m4') dnl
++include(`audioreach/module_mfc.m4') dnl
++include(`audioreach/module_sp.m4') dnl
++include(`audioreach/module_log.m4') dnl
++include(`audioreach/module_codec_dma.m4') dnl
++include(`util/mixer.m4') dnl
++dnl
++#
++# SubGraph for a speaker Device Backend with speaker protection
++#
++#  _______________________________________
++# |   Sub Graph                           |
++# | [LOG] -> [MFC] -> [SP] -> [DEVICE EP] |
++# |_______________________________________|
++#
++# SP is the only route to the device endpoint. Its VI feedback module lives in
++# the backend's VI capture subgraph (subgraph-device-codec-dma-capture-vi.m4),
++# which links to SP_MODULE_IID.
++
++undefine(`CDC_DMA_MODULE_IID') dnl
++undefine(`LOG_MODULE_IID') dnl
++undefine(`MFC_MODULE_IID') dnl
++undefine(`SP_MODULE_IID') dnl
++undefine(`SG_INDEX') dnl
++undefine(`CONTAINER_INDEX') dnl
++undefine(`MOD_INDEX') dnl
++
++undefine(`DEVICE_PERF_MODE') dnl
++undefine(`DEVICE_DIRECTION') dnl
++undefine(`CONT_SENARIO_ID') dnl
++undefine(`CONT_CAP') dnl
++undefine(`CONT_POSITION') dnl
++undefine(`DEVICE_DOMAIN_ID') dnl
++undefine(`CONT_STACK_SIZE') dnl
++
++define(`PCM_PERF_MODE', APM_SG_PERF_MODE_LOW_LATENCY) dnl'
++define(`PCM_DIRECTION', APM_SUB_GRAPH_DIRECTION_RX) dnl'
++define(`DEVICE_PERF_MODE', APM_SG_PERF_MODE_LOW_LATENCY) dnl'
++define(`DEVICE_DIRECTION', APM_SUB_GRAPH_DIRECTION_TX) dnl'
++define(`CONT_SENARIO_ID', APM_SUB_GRAPH_SID_AUDIO_PLAYBACK) dnl'
++define(`CONT_CAP', `ifelse(LPASS_VER_COMPAT, 110000, APM_CONTAINER_TYPE_ID_GC, APM_CONTAINER_CAP_ID_EP)') dnl'
++define(`CONT_POSITION', APM_CONT_GRAPH_POS_STREAM)dnl'
++define(`DEVICE_DOMAIN_ID', ifdef(`AR_SELECTED_PROC_DOMAIN_ID', `AR_SELECTED_PROC_DOMAIN_ID', `APM_PROC_DOMAIN_ID_ADSP')) dnl'
++define(`CONT_STACK_SIZE', 8192) dnl'
++dnl
++define(`LOG_MODULE_IID', MOD_IID_START) dnl
++define(`MFC_MODULE_IID', eval(MOD_IID_START + 1)) dnl
++define(`SP_MODULE_IID', eval(MOD_IID_START + 2)) dnl
++define(`CDC_DMA_MODULE_IID', eval(MOD_IID_START + 3)) dnl
++define(`SG_INDEX', 1) dnl
++define(`CONTAINER_INDEX', 1) dnl
++define(`MOD_INDEX', 1) dnl
++dnl
++dnl DEVICE_PLAYBACK_ROUTE(stream-index, dai-id)
++define(`DEVICE_PLAYBACK_ROUTE',
++`'
++`SectionGraph."NAME_PREFIX.$1 $2 Graph" {'
++`        index STR($1)'
++`        lines ['
++`                "NAME_PREFIX.logger$1, , $2 Audio Mixer"'
++`                "NAME_PREFIX.mfc$1, , NAME_PREFIX.logger$1"'
++`                "NAME_PREFIX.sp$1, , NAME_PREFIX.mfc$1"'
++`                "NAME_PREFIX.codec_dma_rx$1, , NAME_PREFIX.sp$1"'
++`                "$2 Playback, , NAME_PREFIX.codec_dma_rx$1"'
++`        ]'
++`}')
++
++
++AR_SUBGRAPH(SG_INDEX, DEVICE_DAI_ID, SG_IID_START, DEVICE_PERF_MODE, DEVICE_DIRECTION, CONT_SENARIO_ID)
++AR_CONTAINER(CONTAINER_INDEX, CONT_IID_START, CONT_CAP, CONT_STACK_SIZE, CONT_POSITION, DEVICE_DOMAIN_ID)
++AR_MODULE_LOG(MOD_INDEX, SG_INDEX, CONTAINER_INDEX, 		LOG_MODULE_IID,     1, 1, 1, 2, 0x000019ab, 1, 0, MFC_MODULE_IID)
++AR_MODULE_MFC(MOD_INDEX, SG_INDEX, CONTAINER_INDEX,	MFC_MODULE_IID, 1, 1, 1, 2, SP_MODULE_IID)
++AR_MODULE_SP(MOD_INDEX, SG_INDEX, CONTAINER_INDEX,	SP_MODULE_IID, 1, 1, 1, 2, CDC_DMA_MODULE_IID)
++AR_MODULE_CODEC_DMA_RX(MOD_INDEX, SG_INDEX, CONTAINER_INDEX, CDC_DMA_MODULE_IID, 1, 0, 1, 0, DEVICE_INTF_TYPE, DEVICE_INTF_INDEX, DEVICE_DATA_FORMAT, `DEVICE_NAME', NONE_IID) 
++DEVICE_PLAYBACK_ROUTE(MOD_INDEX, `DEVICE_NAME') 
++
+diff --git a/audioreach/tokens.m4 b/audioreach/tokens.m4
+index f0b6d9c..005b6d4 100644
+--- a/audioreach/tokens.m4
++++ b/audioreach/tokens.m4
+@@ -19,6 +19,9 @@
+ `	AR_TKN_U32_MODULE_DST_IN_PORT_ID "207"'
+ `	AR_TKN_U32_MODULE_SRC_INSTANCE_ID "208"'
+ `	AR_TKN_U32_MODULE_DST_INSTANCE_ID "209"'
++`	AR_TKN_U32_MODULE_SRC_OP_PORT_ID1 "210"'
++`	AR_TKN_U32_MODULE_DST_IN_PORT_ID1 "211"'
++`	AR_TKN_U32_MODULE_DST_INSTANCE_ID1 "212"'
+ `	AR_TKN_U32_MODULE_HW_IF_IDX "250"'
+ `	AR_TKN_U32_MODULE_HW_IF_TYPE "251"'
+ `	AR_TKN_U32_MODULE_FMT_INTERLEAVE "252"'
+@@ -46,4 +49,12 @@
+ `	AR_TKN_U32_MODULE_BIT_CLK_TYPE "274"'
+ `	AR_TKN_U32_MODULE_INV_INT_BIT_CLK "275"'
+ `	AR_TKN_U32_MODULE_INV_EXT_BIT_CLK "276"'
++`	AR_TKN_U32_MODULE_CAL_REQUIRED "277"'
++`	AR_TKN_U32_MODULE_CTRL_SRC_PORT_ID "278"'
++`	AR_TKN_U32_MODULE_CTRL_DST_INSTANCE_ID "279"'
++`	AR_TKN_U32_MODULE_CTRL_DST_PORT_ID "280"'
++`	AR_TKN_U32_MODULE_CTRL_INTENT_ID "281"'
++`	AR_TKN_U32_MODULE_CTRL_PROP_ID "282"'
++`	AR_TKN_U32_MODULE_CTRL_PROP_VALUE "283"'
++`	AR_TKN_U32_MODULE_SP_NUM_SPEAKERS "284"'
+ `}' dnl
