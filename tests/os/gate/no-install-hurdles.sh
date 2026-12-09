@@ -64,9 +64,11 @@ run_check selinux-enforcing '^Enforcing$' getenforce
 if rpm -q htop >/dev/null 2>&1; then as_user sudo dnf remove -y htop >/dev/null 2>&1; fi
 # Built-in Mods (system extensions) stay merged through live changes: a merged
 # sysext makes /usr read-only, so a bare apply-live hid every Mod until a
-# restart and failed the next time (nightly 20261207).
+# restart and failed the next time (nightly 20261207). luma-mods-caches is the
+# engine's cache layer, not a Mod: it comes and goes with the icons and MIME
+# data a live install adds (ADR-064), so it is left out.
 merged_mods() { systemd-sysext status --json=short 2>/dev/null | python3 -c 'import json, sys
-print(" ".join(sorted(e for h in json.load(sys.stdin) if isinstance(h.get("extensions"), list) for e in h["extensions"])))'; }
+print(" ".join(sorted(e for h in json.load(sys.stdin) if isinstance(h.get("extensions"), list) for e in h["extensions"] if e != "luma-mods-caches")))'; }
 mods_before=$(merged_mods)
 run_check sudo-dnf-install-htop 'Complete! htop is ready to use' as_user sudo dnf install -y htop
 run_check htop-runs-now '^htop ' as_user htop --version
