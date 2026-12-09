@@ -1,7 +1,7 @@
 {
   "schema": "org.projectluma.kernel-source/v1",
   "version": "7.3.6",
-  "release": "7.3.6-7.luma.zenbooka16.fc44.aarch64",
+  "release": "7.3.6-8.luma.zenbooka16.fc44.aarch64",
   "architecture": "aarch64",
   "device_tree": "qcom/glymur-asus-zenbook-a16-ux3607oa.dtb",
   "sources": {
@@ -169,9 +169,17 @@
       {
         "path": "0034-thunderbolt-qcom-usb4-host-Make-the-PHY-preset-mask-.patch",
         "sha256": "7b4787408dacb715f1981dfa5a774796902e3e712cab5c1488fc0812fa6386de"
+      },
+      {
+        "path": "0035-PCI-host-common-Respect-no_d3cold-and-d3cold_allowed.patch",
+        "sha256": "acb5ae739e979e9f3ea485ea15c765868fb877d67f15a601a2017c285eed5da3"
+      },
+      {
+        "path": "0036-wifi-ath12k-Disable-D3cold-for-QCC2072.patch",
+        "sha256": "a0c714c405d7e7755a761d2330d092ea119cc967c3acfa8057a19889713982ff"
       }
     ],
-    "result_tree": "66bc29e572146dd248b148d8877c56400a976af6"
+    "result_tree": "96b44128f714c387f5691b6613a9ad67f6cc829b"
   },
   "base_config": {
     "source": "a16",

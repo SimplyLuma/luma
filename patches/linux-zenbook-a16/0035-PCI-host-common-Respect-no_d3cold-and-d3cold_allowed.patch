@@ -1,0 +1,43 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Wed, 9 Dec 2026 11:48:09 -0500
+Subject: [PATCH 35/36] PCI: host-common: Respect no_d3cold and d3cold_allowed
+
+pci_host_common_d3cold_possible() only checks that every active endpoint
+is in D3hot. A driver that called pci_d3cold_disable() or a user who
+cleared d3cold_allowed still gets the endpoint powered off: DWC hosts
+then send PME_Turn_Off, assert PERST# and power the slot down via
+pwrctrl in dw_pcie_suspend_noirq().
+
+Treat an endpoint with D3cold disabled like one that is not in D3hot.
+---
+ drivers/pci/controller/pci-host-common.c | 9 +++++++--
+ 1 file changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/pci/controller/pci-host-common.c b/drivers/pci/controller/pci-host-common.c
+index a23907a87..59a489c1b 100644
+--- a/drivers/pci/controller/pci-host-common.c
++++ b/drivers/pci/controller/pci-host-common.c
+@@ -274,6 +274,10 @@ static int __pci_host_common_d3cold_possible(struct pci_dev *pdev,
+ 	if (!pdev->dev.driver && !pci_is_enabled(pdev))
+ 		return 0;
+ 
++	/* D3cold forbidden by the driver or by the user */
++	if (pdev->no_d3cold || !pdev->d3cold_allowed)
++		goto exit;
++
+ 	if (pdev->current_state != PCI_D3hot)
+ 		goto exit;
+ 
+@@ -304,8 +308,9 @@ static int __pci_host_common_d3cold_possible(struct pci_dev *pdev,
+  * is permitted to transition the devices into D3cold.
+  *
+  * Devices under host bridge can enter D3cold only if all active PCIe
+- * endpoints are in PCI_D3hot and any wakeup-enabled endpoint is capable of
+- * generating PME from D3cold.  Inactive endpoints are ignored.
++ * endpoints are in PCI_D3hot, none of them has D3cold disabled (no_d3cold or
++ * d3cold_allowed) and any wakeup-enabled endpoint is capable of generating PME
++ * from D3cold.  Inactive endpoints are ignored.
+  *
+  * The @pme_capable output allows PCIe controller drivers to apply
+  * platform-specific handling to preserve wakeup functionality.
