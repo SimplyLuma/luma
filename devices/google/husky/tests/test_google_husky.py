@@ -171,6 +171,7 @@ class HuskyProfile(unittest.TestCase):
                                 "AllowHibernation=no", "AllowSuspendThenHibernate=no",
                                 "AllowHybridSleep=no"])
         self.assertNotIn("no-sleep", init)
+        self.assertIn("mem_sleep_default=s2idle", load("boot.toml")["cmdline"]["args"])
 
     def test_idle_suspend_on_battery_only(self):
         init = (ROOT / "scripts/mobile/husky/initramfs/init").read_text()

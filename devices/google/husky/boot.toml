@@ -23,6 +23,10 @@ args = [
   # MTE tag storage is not enabled by the firmware; Android sets this too.
   "arm64.nomte",
   "fbcon=font:TER16x32",
+  # Deep suspend (PSCI SYSTEM_SUSPEND) never wakes, not even on the power
+  # key; s2idle does. systemd's MemorySleepMode only covers its own path,
+  # so make s2idle the kernel default for every writer of /sys/power/state.
+  "mem_sleep_default=s2idle",
   # The bootloader's slot suffix never reaches the kernel: the OSTree aboot
   # link is always root.a.
   "androidboot.slot_suffix=_a",
