@@ -491,6 +491,35 @@ class LayoutTest(InkWindow):
         draw(self.ink.over, line(x, y, x + 40, y + 10))
         self.assertAlmostEqual(self.ink.layer.strokes()[-1].width, 3.0)
 
+    def test_two_fingers_zoom_and_pan_about_their_middle(self):
+        self.w._set_ink_layout('canvas')
+        pump(.5)
+        ink, scroller = self.ink, self.w.body_scroll
+        h, v = scroller.get_hadjustment(), scroller.get_vadjustment()
+        h.set_value(h.get_value() + 200)
+        pump(.2)
+        def under(x, y):
+            return ink.sheet_point(h.get_value() + x, v.get_value() + y)
+        ink._touches = {'a': (300.0, 200.0), 'b': (400.0, 200.0)}
+        before = under(350, 200)
+        ink._two_begin()
+        ink._touches.update(a=(250.0, 220.0), b=(450.0, 220.0))   # spread to twice as far, 20 px lower
+        ink._two_update()
+        pump(.4)
+        self.assertAlmostEqual(ink.frame.zoom, 2.0)
+        for a, b in zip(under(350, 220), before):
+            self.assertAlmostEqual(a, b, delta=1.5)
+        ink._touches.update(a=(200.0, 220.0), b=(400.0, 220.0))   # same spread, 50 px left: a pan
+        ink._two_update()
+        pump(.3)
+        for a, b in zip(under(300, 220), before):
+            self.assertAlmostEqual(a, b, delta=1.5)
+        ink._touches.update(a=(290.0, 220.0), b=(395.0, 220.0))   # back near 100 %: settles there
+        ink._two_update()
+        ink._two_end()
+        pump(.3)
+        self.assertEqual(ink.frame.zoom, 1.0)
+
     def test_there_is_always_a_way_out_of_typing(self):
         self.w._set_ink_layout('canvas')
         pump(.5)
