@@ -1,0 +1,111 @@
+{
+  "app-id": "com.simplyluma.Parlor",
+  "runtime": "org.projectluma.Platform",
+  "runtime-version": "44",
+  "sdk": "org.projectluma.Sdk",
+  "command": "parlor",
+  "finish-args": [
+    "--share=ipc",
+    "--share=network",
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--socket=pulseaudio",
+    "--device=all",
+    "--talk-name=org.freedesktop.Notifications",
+    "--talk-name=org.kde.StatusNotifierWatcher",
+    "--filesystem=xdg-download",
+    "--env=ELECTRON_OZONE_PLATFORM_HINT=auto"
+  ],
+  "modules": [
+    {
+      "name": "parlor",
+      "buildsystem": "simple",
+      "modules": [
+        {
+          "name": "zypak",
+          "buildsystem": "autotools",
+          "sources": [
+            {
+              "type": "git",
+              "url": "https://github.com/refi64/zypak",
+              "tag": "v2025.09",
+              "commit": "693a71c5ffa80ec9c9ce2ae03b1ccc493c698e53"
+            }
+          ]
+        }
+      ],
+      "sources": [
+        {
+          "type": "git",
+          "url": "https://github.com/nmcmil/Parlor.git",
+          "tag": "v0.7.0",
+          "commit": "41070d8284b13d53ccbaf70cb4881d262bbedc3c"
+        },
+        {
+          "type": "archive",
+          "only-arches": [
+            "x86_64"
+          ],
+          "url": "https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-linux-x64.zip",
+          "sha256": "c0970f342bf3d1483195437015f1bb0d319478f6c3d210d538ed21e4222f6a3c",
+          "dest": "electron",
+          "strip-components": 0
+        },
+        {
+          "type": "archive",
+          "only-arches": [
+            "aarch64"
+          ],
+          "url": "https://github.com/electron/electron/releases/download/v45.6.1/electron-v45.6.1-linux-arm64.zip",
+          "sha256": "1943c907c218ad10579a0cab7b2a0e19c4ad3c3c0206f571de58b1cdba536213",
+          "dest": "electron",
+          "strip-components": 0
+        },
+        {
+          "type": "file",
+          "url": "https://github.com/nmcmil/Parlor/releases/download/v0.7.0/parlor-0.7.0-app.asar",
+          "sha256": "ba0fe919df358a09304b1f4362a1aabaf89549722f207a29a7d0913a48959ad0",
+          "dest-filename": "app.asar"
+        },
+        {
+          "type": "file",
+          "path": "com.simplyluma.Parlor.metainfo.xml",
+          "dest-filename": "depot.metainfo.xml"
+        },
+        {
+          "type": "file",
+          "path": "media/a80ebce54bbe315ee0a82ee2d0b3a68cdcc35d93bce0c82d40ab75c8b7d0b989.png"
+        },
+        {
+          "type": "file",
+          "path": "media/9cfd17974e4d472ba22edc19fa79096033287cc4358b3c51756f76bb3542c1ca.png"
+        },
+        {
+          "type": "file",
+          "path": "media/44a8dada2cd36a79598fb895b7675dd9712dbb602285a818a0ac9fbe847702cc.png"
+        },
+        {
+          "type": "file",
+          "path": "media/c2cccae4576c4f81a53cc326a0c0add9cbaf3acb7255276f162cbc51b2101f9d.png"
+        }
+      ],
+      "build-commands": [
+        "install -d /app/parlor",
+        "cp -R electron/. /app/parlor/",
+        "mv /app/parlor/electron /app/parlor/parlor",
+        "rm -f /app/parlor/resources/default_app.asar",
+        "find /app/parlor/locales -name '*.pak' ! -name 'en-US.pak' -delete",
+        "install -Dm644 app.asar /app/parlor/resources/app.asar",
+        "install -Dm755 flatpak/parlor.sh /app/bin/parlor",
+        "install -Dm644 flatpak/com.simplyluma.Parlor.desktop /app/share/applications/com.simplyluma.Parlor.desktop",
+        "install -Dm644 depot.metainfo.xml /app/share/metainfo/com.simplyluma.Parlor.metainfo.xml",
+        "install -Dm644 assets/parlor-512.png /app/share/icons/hicolor/512x512/apps/com.simplyluma.Parlor.png",
+        "install -Dm644 assets/parlor.svg /app/share/icons/hicolor/scalable/apps/com.simplyluma.Parlor.svg",
+        "install -Dm644 a80ebce54bbe315ee0a82ee2d0b3a68cdcc35d93bce0c82d40ab75c8b7d0b989.png /app/share/luma-app-media/a80ebce54bbe315ee0a82ee2d0b3a68cdcc35d93bce0c82d40ab75c8b7d0b989.png",
+        "install -Dm644 9cfd17974e4d472ba22edc19fa79096033287cc4358b3c51756f76bb3542c1ca.png /app/share/luma-app-media/9cfd17974e4d472ba22edc19fa79096033287cc4358b3c51756f76bb3542c1ca.png",
+        "install -Dm644 44a8dada2cd36a79598fb895b7675dd9712dbb602285a818a0ac9fbe847702cc.png /app/share/luma-app-media/44a8dada2cd36a79598fb895b7675dd9712dbb602285a818a0ac9fbe847702cc.png",
+        "install -Dm644 c2cccae4576c4f81a53cc326a0c0add9cbaf3acb7255276f162cbc51b2101f9d.png /app/share/luma-app-media/c2cccae4576c4f81a53cc326a0c0add9cbaf3acb7255276f162cbc51b2101f9d.png"
+      ]
+    }
+  ]
+}
