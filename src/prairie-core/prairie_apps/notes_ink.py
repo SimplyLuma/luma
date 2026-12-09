@@ -737,6 +737,8 @@ class NoteInk:
         pen that woke the tools steps back too until it comes near again."""
         if not on:
             self.pen_mode = False
+        else:
+            self.leave_text()
         self.set_drawing(on)
 
     def _tools(self, shown: bool) -> None:
@@ -820,8 +822,50 @@ class NoteInk:
             self._forwarding = False
             self.over.end()
 
+    def leave_text(self) -> bool:
+        """Typing ends: the caret and the on-screen keyboard go away, and a block a tap started that is
+        still empty goes too. Returns whether the text had the focus."""
+        self._drop_started()
+        if not self.view.has_focus():
+            return False
+        buffer = self.page.buffer
+        buffer.select_range(buffer.get_iter_at_mark(buffer.get_insert()), buffer.get_iter_at_mark(buffer.get_insert()))
+        root = self.widget.get_root()
+        if root is not None:
+            root.set_focus(None)
+        return True
+
+    _started = None                               # mark: the paragraph a tap on empty space just started
+
+    def _drop_started(self) -> None:
+        started, self._started = self._started, None
+        if started is None or started[0].get_deleted():
+            return
+        mark, inserted = started
+        buffer = self.page.buffer
+        it = buffer.get_iter_at_mark(mark)
+        buffer.delete_mark(mark)
+        line = it.get_line()
+        if not it.ends_line():
+            return                                # written in: it stays
+        self.page.places = [p for p in self.page.places if p[0].get_deleted()
+                            or buffer.get_iter_at_mark(p[0]).get_line() != line]
+        if inserted and buffer.get_line_count() > 1:
+            other = it.copy()
+            if it.is_end():
+                other.backward_char()             # the last paragraph: the line break before it
+            else:
+                other.forward_char()              # its own line break
+            buffer.begin_user_action()
+            buffer.delete(other, it)
+            buffer.end_user_action()
+        self.relayout()
+        self.on_changed()
+
     def _key(self, _controller, keyval, _code, state) -> bool:
         Gdk = _gtk()[0]
+        if keyval == Gdk.KEY_Escape and not self.over.has_selection:
+            return self.leave_text()
         control = bool(state & Gdk.ModifierType.CONTROL_MASK)
         if control and keyval in (Gdk.KEY_z, Gdk.KEY_Z) and self.tools_shown():
             done = self.redo() if state & Gdk.ModifierType.SHIFT_MASK else self.undo()
@@ -1157,6 +1201,7 @@ class NoteInk:
     def _switch(self, layout: str, reanchor: bool = False) -> None:
         if reanchor and self.layout == "canvas":
             self._reanchor_free()
+        self.leave_text()
         self.layer.set_view(layout=layout)
         self._apply_layout()
         self.relayout()
@@ -1510,7 +1555,8 @@ class NoteInk:
             hit = self._hit(vx, vy, boxes)
             right = float("inf") if self.frame.layout == "canvas" else self._column() + GRID_X * 4
             if hit is None and -GRID_X * 4 <= vx <= right and vy >= 0:
-                self._edge = ("tap", (vx, vy))
+                # Typing: a tap on empty space ends it (caret and keyboard go away); otherwise it starts a block.
+                self._edge = ("leave" if self.view.has_focus() else "tap", (vx, vy))
             elif hit is not None and hit[1]:
                 # Drawn beside an earlier block: the text view would find other words under the press.
                 it = self._iter_at(vx, vy - hit[1])
@@ -1568,6 +1614,8 @@ class NoteInk:
             self.on_changed()
         elif kind == "select":
             self.page.buffer.delete_mark(what[1])
+        elif kind == "leave" and abs(dx) < 6 and abs(dy) < 6:
+            self.leave_text()
         elif kind == "tap" and abs(dx) < 6 and abs(dy) < 6:
             self.type_at(*what)
 
@@ -1814,6 +1862,7 @@ class NoteInk:
         """Start a text block at (x, y) in the view's units: snapped to 8 pt across and to the body-line
         grid down, as a new paragraph in reading order (top, then left: what Scroll and older apps show),
         caret in it."""
+        self._drop_started()
         buffer = self.page.buffer
         row = self._body_line()
         x = max(0.0, round(x / GRID_X) * GRID_X)
@@ -1829,6 +1878,7 @@ class NoteInk:
         else:
             w = max(240.0, CANVAS_COLUMN - x)
         later = [b for b in self.blocks() if (b[2], b[1]) > (y, x)]
+        count = buffer.get_char_count()
         buffer.begin_user_action()
         if later:
             line, *before = later[0]
@@ -1849,7 +1899,9 @@ class NoteInk:
         buffer.end_user_action()
         self.page.add_place(line, x, y, w)
         at = buffer.get_iter_at_line(line)
-        buffer.place_cursor(at[1] if isinstance(at, tuple) else at)
+        at = at[1] if isinstance(at, tuple) else at
+        buffer.place_cursor(at)
+        self._started = (buffer.create_mark(None, at, True), buffer.get_char_count() > count)
         self.view.grab_focus()
         self.relayout()
         self.on_changed()

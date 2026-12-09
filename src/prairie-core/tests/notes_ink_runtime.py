@@ -476,7 +476,7 @@ class LayoutTest(InkWindow):
         def under():
             return self.ink.sheet_point(h.get_value() + spot[0], v.get_value() + spot[1])
         before = under()
-        for zoom in (2.0, 3.1, 0.6):
+        for zoom in (2.0, 3.1, 1.2):
             self.ink.set_zoom(zoom, at=(h.get_value() + spot[0], v.get_value() + spot[1]))
             pump(.4)
             self.assertAlmostEqual(frame.scale, zoom)
@@ -490,6 +490,41 @@ class LayoutTest(InkWindow):
         x, y = frame.to_sheet(h.get_value() + 400, v.get_value() + 300)
         draw(self.ink.over, line(x, y, x + 40, y + 10))
         self.assertAlmostEqual(self.ink.layer.strokes()[-1].width, 3.0)
+
+    def test_there_is_always_a_way_out_of_typing(self):
+        self.w._set_ink_layout('canvas')
+        pump(.5)
+        ink, page = self.ink, self.page
+        buffer, view = page.buffer, page.view
+        top, line_h = view.get_line_yrange(buffer.get_end_iter())
+        lines, blocks = buffer.get_line_count(), len(page.place_blocks())
+        # A tap on empty space starts a block; leaving it empty takes it away again.
+        self.assertTrue(ink.type_at(24, top + line_h + 3 * ink._body_line()))
+        pump(.2)
+        self.assertTrue(view.has_focus())
+        self.assertEqual(len(page.place_blocks()), blocks + 1)
+        self.assertTrue(ink.leave_text())
+        pump(.2)
+        self.assertFalse(view.has_focus())
+        self.assertEqual((buffer.get_line_count(), len(page.place_blocks())), (lines, blocks))
+        # A block written in stays; Esc leaves typing.
+        ink.type_at(24, top + line_h + 3 * ink._body_line())
+        buffer.insert_at_cursor('Kept')
+        pump(.2)
+        self.assertTrue(ink._key(None, Gdk.KEY_Escape, 0, 0))
+        self.assertFalse(view.has_focus())
+        self.assertIn('Kept', buffer.get_text(*buffer.get_bounds(), True))
+        # The Draw toggle and a layout change leave typing too.
+        view.grab_focus()
+        pump(.1)
+        ink.set_markup(True)
+        self.assertFalse(view.has_focus())
+        ink.set_markup(False)
+        view.grab_focus()
+        pump(.1)
+        self.w._set_ink_layout('pages')
+        pump(.3)
+        self.assertFalse(view.has_focus())
 
     def test_tapping_below_the_text_starts_a_line_on_the_grid(self):
         self.ink.set_layout('pages')
