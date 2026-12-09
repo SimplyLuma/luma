@@ -42,6 +42,17 @@ class EngineManifest(unittest.TestCase):
                                str(self.image), '--config', str(self.config), *extra],
                               capture_output=True, text=True)
 
+    def test_the_record_names_the_os_build_it_was_made_for(self):
+        base = pathlib.Path(self.directory.name) / 'base'
+        base.mkdir()
+        (base / 'os-release').write_text('ID=luma\nVERSION_ID=1\nIMAGE_VERSION=20261208.1\nSYSEXT_LEVEL=20261208.1\n')
+        (base / 'commit').write_text('c' * 64 + ' luma/1/x86_64/nightly\n')
+        result = self.build('--base', str(base))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['built_for'],
+                         {'commit': 'c' * 64, 'image_version': '20261208.1', 'sysext_level': '20261208.1'})
+        self.assertNotIn('built_for', json.loads(self.build().stdout))
+
     def test_the_record_lists_what_the_layer_brings(self):
         result = self.build()
         self.assertEqual(result.returncode, 0, result.stderr)

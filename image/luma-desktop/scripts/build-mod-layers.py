@@ -49,6 +49,7 @@ PACKAGES = Path(os.environ.get('LUMA_PACKAGES', '/run/luma/packages'))
 ROOT = Path(os.environ.get('LUMA_IMAGE_ROOT', '/'))
 AVAILABLE = '/usr/lib/luma/mods/available'
 BUILTIN = '/usr/share/luma/mods/builtin'
+DESKTOP_OFFERS = '/usr/share/luma/mods/desktops'
 RPMFILE_GHOST = 1 << 6
 TSV_FORMAT = '%{NAME}\t%{EPOCHNUM}\t%{VERSION}\t%{RELEASE}\t%{ARCH}\t%{SHA256HEADER}\t%{SOURCERPM}\t%{LICENSE}\n'
 
@@ -467,6 +468,28 @@ def refresh():
         path.write_text(json.dumps(manifest, indent=1, sort_keys=True) + '\n')
 
 
+def desktop_offers():
+    """The desktop Mods this OS offers (config/mods/<name>/desktop-mod.conf): one record each in
+    /usr/share/luma/mods/desktops, covered by the OS commit's signature. Their layers are not in the image:
+    export builds each against the OS commit and publishes it signed on its own ref beside the OS ref
+    (scripts/os/export-desktop-mods.sh), and the Mods engine downloads it when it is turned on
+    (src/luma-mods/luma_mods/mod_refs.py)."""
+    target = at(DESKTOP_OFFERS)
+    shutil.rmtree(target, ignore_errors=True)
+    for conf in sorted((SRC / 'config/mods').glob('*/desktop-mod.conf')):
+        name = conf.parent.name
+        declared = json.loads((conf.parent / 'manifest.json').read_text())
+        for key in ('id', 'title', 'summary'):
+            if not isinstance(declared.get(key), str) or not declared[key]:
+                fail(f'{conf.parent}/manifest.json: "{key}" is missing')
+        offer = {'schema': 'org.luma.desktop-mod-offer/v1', 'name': name, 'kind': 'desktop',
+                 'id': declared['id'], 'title': declared['title'], 'summary': declared['summary'],
+                 'ref': 'luma/mods/{major}/{arch}/' + name + '/{channel}'}
+        target.mkdir(mode=0o755, parents=True, exist_ok=True)
+        (target / f'{name}.json').write_text(json.dumps(offer, indent=1, sort_keys=True) + '\n')
+        os.chmod(target / f'{name}.json', 0o644)
+
+
 def main():
     if sys.argv[1:] == ['--refresh']:
         refresh()
@@ -481,6 +504,7 @@ def main():
         if not selection['capabilities'].get(spec['capability']):
             continue
         build(spec, architecture, profile_name)
+    desktop_offers()
 
 
 if __name__ == '__main__':

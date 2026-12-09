@@ -152,6 +152,19 @@ if [ -f "$preview/config" ]; then
     do_or_say ostree prune --repo="$preview" --refs-only \
       --only-branch="$nightly_ref" --depth=$((keep_nightlies - 1))
   fi
+  # Desktop Mod refs (scripts/os/export-desktop-mods.sh) keep one build per OS
+  # commit in their history; they keep as many as the OS ref keeps (plus the
+  # build for the oldest kept commit, which may be one older).
+  desktop_branches=()
+  while read -r mod_ref; do
+    [ -n "$mod_ref" ] || continue
+    head=$(ostree rev-parse --repo="$preview" "$mod_ref")
+    [ "$(ostree show --repo="$preview" --print-metadata-key=org.projectluma.mod.kind "$head" 2>/dev/null)" = "'desktop'" ] &&
+      desktop_branches+=(--only-branch="$mod_ref")
+  done < <(ostree refs --repo="$preview" | grep -E "^luma/mods/[^/]+/[^/]+/[^/]+/nightly\$" || true)
+  if [ "${#desktop_branches[@]}" -gt 0 ]; then
+    do_or_say ostree prune --repo="$preview" --refs-only "${desktop_branches[@]}" --depth="$keep_nightlies"
+  fi
 fi
 
 # Static deltas the delta contract no longer wants (release.env: deltas from

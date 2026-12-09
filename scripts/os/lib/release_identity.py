@@ -206,6 +206,10 @@ def os_release_fields(identity: Identity, channel: str, build_id: str, nightly: 
         ("BUILD_ID", build_id),
         ("IMAGE_ID", "luma-desktop"),
         ("IMAGE_VERSION", build_id),
+        # systemd-sysext merges a layer that declares SYSEXT_LEVEL only on this exact build: desktop Mods are
+        # built per OS commit (scripts/os/export-desktop-mods.sh), so one built for another build is held.
+        # Built-in Mod layers (no SYSEXT_LEVEL) still match on ID and VERSION_ID.
+        ("SYSEXT_LEVEL", build_id),
         ("VARIANT", "Desktop"),
         ("VARIANT_ID", "desktop"),
         ("ANSI_COLOR", "0;38;2;60;110;180"),

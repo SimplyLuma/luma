@@ -41,7 +41,13 @@ contains:
   removed default Mod's types and icons stay gone after a restart; and
 - desktop Mods (KDE Plasma, COSMIC, Hyprland): a desktop Mod's image and the
   engine's record of it (`scripts/mods/desktop/engine-manifest.py`) are
-  delivered to `/var/lib/luma/mods/available/<name>.{raw,json}`; the same
+  delivered to `/var/lib/luma/mods/available/<name>.{raw,json}`. The OS
+  offers each desktop it builds (`/usr/share/luma/mods/desktops/<name>.json`);
+  turning one on downloads the signed build for the booted OS commit from
+  `luma/mods/<major>/<arch>/<name>/<channel>` on the OS remote
+  (`luma_mods.mod_refs`, published by `scripts/os/export-desktop-mods.sh`),
+  turning it off removes the download, and a layer built for another OS
+  commit is held (state `held`) until turned on again. The same
   built-in engine switches it on and off (layer guard, drill, journal,
   health), refuses to turn off a desktop someone is signed in to, and makes a
   person whose saved session was the desktop sign in to Prairie next. Mods

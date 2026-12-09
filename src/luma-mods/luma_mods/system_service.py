@@ -501,7 +501,7 @@ def _builtin(self, sender, method_name, parameters, invocation) -> None:
     if not engine.valid_name(name) or name not in engine.names():
         raise TransactionError("That Mod is not part of this version of Luma")
     try:
-        manifest = engine.load(name)
+        manifest = engine.load_or_offer(name)
     except (engine.EngineError, OSError, ValueError) as error:
         raise TransactionError(str(error)) from error
     if engine.is_desktop(manifest) != (method_name == "SetDesktop"):
@@ -510,6 +510,8 @@ def _builtin(self, sender, method_name, parameters, invocation) -> None:
     current = engine.read_journal()
     if (current and current.get("result") == "running") or engine.REQUEST.exists():
         raise TransactionError("Another Mod change is still running")
+    if method_name == "SetDesktop" and not on and engine.offered_only(manifest):
+        raise TransactionError(f"{engine.short_title(manifest)} is already off")
     if method_name == "SetDesktop" and not on and engine.desktop_sessions(manifest):
         raise TransactionError(f"{engine.short_title(manifest)} is in use. Sign out of it first.")
     self._authority.check(sender, polkit_action, allow_interaction)

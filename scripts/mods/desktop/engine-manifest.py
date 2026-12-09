@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: Apache-2.0
-"""engine-manifest.py MOD --tree DIR --image RAW --config DIR [--out FILE]
+"""engine-manifest.py MOD --tree DIR --image RAW --config DIR [--base DIR] [--out FILE]
 
 The Mods engine's record of a desktop Mod (src/luma-mods/luma_mods/builtin_engine.py): written by the
 desktop Mod build (scripts/mods/desktop/container.sh) beside MOD.raw, and delivered with it to
@@ -10,7 +10,9 @@ DIR is the layer's tree (the build's tree, or the image mounted read-only); RAW 
 by its sha256. The config dir's manifest.json gives the Mod's identity ("id", "title", "summary") and the
 layer guard's declarations ("special_modes", "capabilities"). Everything else is read from the tree: the
 file list (path, type, mode), the systemd units, the D-Bus services, and the session files with their
-DesktopNames, which tell the engine which sign-in sessions are the Mod's.
+DesktopNames, which tell the engine which sign-in sessions are the Mod's. --base is build.sh's base dir: its
+os-release and commit say which OS build the layer was made for ("built_for"); the engine holds a layer
+built for another one.
 """
 from __future__ import annotations
 
@@ -65,7 +67,20 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def manifest(mod: str, tree: Path, image: Path, config: Path) -> dict:
+def built_for(base: Path | None) -> dict:
+    if base is None:
+        return {}
+    release = {}
+    for line in (base / "os-release").read_text(encoding="utf-8").splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            release[key.strip()] = value.strip().strip('"')
+    commit = (base / "commit").read_text(encoding="utf-8").split()
+    return {"commit": commit[0] if commit else "", "image_version": release.get("IMAGE_VERSION", ""),
+            "sysext_level": release.get("SYSEXT_LEVEL", "")}
+
+
+def manifest(mod: str, tree: Path, image: Path, config: Path, base: Path | None = None) -> dict:
     declared = json.loads((config / "manifest.json").read_text(encoding="utf-8"))
     for key in ("id", "title", "summary"):
         if not isinstance(declared.get(key), str) or not declared[key]:
@@ -89,6 +104,7 @@ def manifest(mod: str, tree: Path, image: Path, config: Path) -> dict:
         # A desktop's settings are the person's: kept when it is turned off, never deleted by the engine.
         "user_data": [], "user_launchers": [], "state_directories": [], "data": [], "shared_with_base": [],
         "special_modes": declared.get("special_modes", {}), "capabilities": declared.get("capabilities", {}),
+        **({"built_for": built_for(base)} if base is not None else {}),
     }
 
 
@@ -98,11 +114,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--tree", type=Path, required=True)
     parser.add_argument("--image", type=Path, required=True)
     parser.add_argument("--config", type=Path, required=True)
+    parser.add_argument("--base", type=Path, help="build.sh's base dir (os-release, commit)")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args(argv)
     if not args.mod or set(args.mod) - set("abcdefghijklmnopqrstuvwxyz0123456789-") or args.mod.startswith("-"):
         parser.error("bad Mod name")
-    text = json.dumps(manifest(args.mod, args.tree, args.image, args.config), indent=1, sort_keys=True) + "\n"
+    text = json.dumps(manifest(args.mod, args.tree, args.image, args.config, args.base), indent=1, sort_keys=True) + "\n"
     if args.out:
         args.out.write_text(text, encoding="utf-8")
     else:

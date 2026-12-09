@@ -140,9 +140,13 @@ for name in "${LUMA_BUILDS[@]}"; do
   nevra=$(grep -E "^$name-[^-]+-[^-]+\.(x86_64|aarch64|noarch)$" "$SRC/config/desktop/repository-packages.txt" |
     sed -E "s/\.(x86_64|aarch64)$/.$(uname -m)/") || true
   [ "$(printf '%s\n' "$nevra" | grep -c .)" = 1 ] || { echo "LUMA_BUILDS: no single repository-only pin for $name"; exit 4; }
+  # A pin carries the package's epoch (NAME-E:V-R.A); the pipeline's pool names the file after the pin,
+  # rpmbuild's output after NAME-V-R.A.
   rpmf=/w/luma-rpms/$nevra.rpm
+  [ -f "$rpmf" ] || rpmf=/w/luma-rpms/$(printf '%s' "$nevra" | sed -E 's/-[0-9]+:/-/').rpm
   [ -f "$rpmf" ] || { echo "LUMA_BUILDS: $nevra.rpm is not in --luma-rpms"; exit 4; }
-  [ "$(rpm -qp --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}' "$rpmf")" = "$nevra" ] || { echo "LUMA_BUILDS: $rpmf is not $nevra"; exit 4; }
+  [ "$(rpm -qp --qf '%{NAME}-%|EPOCH?{%{EPOCH}:}:{}|%{VERSION}-%{RELEASE}.%{ARCH}' "$rpmf")" = "$nevra" ] ||
+    { echo "LUMA_BUILDS: $rpmf is not $nevra"; exit 4; }
   rpm -K "$rpmf" >> "$O/tools.log"
   luma_rpm[$name]=$rpmf
   echo "$nevra $(sha256sum "$rpmf" | cut -d' ' -f1)" >> "$O/luma-builds.txt"
@@ -267,10 +271,13 @@ mkdir -p "$P$MOD"
 cp "$P$MOD/session-units" "$O/session-units.txt"
 
 
-. "$B/os-release"
+unset SYSEXT_LEVEL; . "$B/os-release"
 mkdir -p "$P/usr/lib/extension-release.d"
 printf 'ID=%s\nVERSION_ID=%s\nSYSEXT_SCOPE=system\nSYSEXT_ID=%s\n' "$ID" "$VERSION_ID" "$MOD_NAME" \
   > "$P/usr/lib/extension-release.d/extension-release.$MOD_NAME"
+# The OS build's SYSEXT_LEVEL (scripts/os/lib/release_identity.py): systemd-sysext merges the layer on exactly
+# the OS build it was made for, so an OS update holds it until the build for the new OS is fetched.
+[ -z "${SYSEXT_LEVEL:-}" ] || printf 'SYSEXT_LEVEL=%s\n' "$SYSEXT_LEVEL" >> "$P/usr/lib/extension-release.d/extension-release.$MOD_NAME"
 
 # Directory metadata of the layer wins over the base's while merged: no build-host group, no setgid, and
 # every directory the base has keeps the base's mode and owner. Refuse whatever still would change the base.
@@ -293,7 +300,7 @@ echo "layer guard: $(grep -c . "$O/layer-guard.txt") problems in $MOD_NAME.raw"
 # The engine's record of the Mod (identity from manifest.json, file list, units, D-Bus services, sessions),
 # delivered with the image to /var/lib/luma/mods/available/MOD_NAME.{raw,json}.
 python3 -I "$SRC/scripts/mods/desktop/engine-manifest.py" "$MOD_NAME" --tree "$P" --image "$O/$MOD_NAME.raw" \
-  --config "$CONF" --out "$O/$MOD_NAME.json"
+  --config "$CONF" --base "$B" --out "$O/$MOD_NAME.json"
 find "$P/usr/share/wayland-sessions" "$P/usr/share/xsessions" -name '*.desktop' -exec grep -h '^Exec=' {} + 2>/dev/null || true
 echo "$(wc -l < "$O/added-packages.txt") packages, $(wc -l < "$O/files-sysext.txt") paths, $(du -sm --apparent-size "$P" | cut -f1) MiB tree"
 ls -l "$O/$MOD_NAME.raw"; cat "$O/$MOD_NAME.raw.sha256"

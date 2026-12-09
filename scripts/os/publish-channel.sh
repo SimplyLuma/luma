@@ -61,6 +61,13 @@ fi
 # Built-in Mod data refs this build carries ("ref=commit,..." from export).
 mod_data=()
 [ -z "${LUMA_EXPORT_MOD_DATA:-}" ] || IFS=',' read -r -a mod_data <<<"$LUMA_EXPORT_MOD_DATA"
+# Desktop Mods built against this candidate (export-desktop-mods.sh): signed
+# refs published the same way. A build without them publishes without them.
+if [ -s "$build_dir/desktop-mods.env" ]; then
+  while read -r desktop_ref desktop_commit; do
+    [ -n "$desktop_ref" ] && mod_data+=("$desktop_ref=$desktop_commit")
+  done <"$build_dir/desktop-mods.env"
+fi
 mod_data_refs=" "
 for entry in "${mod_data[@]}"; do
   case "$entry" in luma/mods/*=*) ;; *) luma_os_die "invalid Mod data entry: $entry" ;; esac
@@ -150,7 +157,10 @@ for entry in "${mod_data[@]}"; do
     luma_os_die "Mod data commit $data_commit is not signed"
   luma_os_log "copying Mod data $data_commit for $data_ref into $repo"
   ostree pull-local --repo="$repo" --untrusted "$candidate_repo" "$data_commit" >/dev/null
-  if [ -n "$previous" ]; then
+  # A desktop Mod's layer is a compressed image rebuilt for each OS commit: a
+  # delta from the previous build saves little and costs its own size again.
+  if [ -n "$previous" ] && [ "$(ostree show --repo="$repo" --print-metadata-key=org.projectluma.mod.kind \
+      "$data_commit" 2>/dev/null)" != "'desktop'" ]; then
     ostree static-delta generate --repo="$repo" --from="$previous" --to="$data_commit" >/dev/null
   fi
   ostree refs --repo="$repo" --create="$data_ref" --force "$data_commit" >/dev/null
