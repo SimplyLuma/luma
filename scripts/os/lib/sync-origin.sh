@@ -68,7 +68,9 @@ prune_repo() {
   "${fetch[@]}" "$DL_RSYNC_DEST:$destination/summary" "$work/served-summary" >/dev/null 2>&1 || true
   if [ -f "$work/served-summary" ]; then
     for generation_dir in "${sources[@]}"; do
-      cmp -s "$work/served-summary" "$generation_dir/summary" && { served_match=1; break; }
+      [ -f "$generation_dir/summary" ] || continue
+      [ "$(sha256sum < "$work/served-summary")" = "$(sha256sum < "$generation_dir/summary")" ] &&
+        { served_match=1; break; }
     done
   fi
   [ "$served_match" = 1 ] ||
