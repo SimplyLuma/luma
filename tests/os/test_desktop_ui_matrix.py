@@ -23,7 +23,7 @@ class SelectionTests(unittest.TestCase):
     def test_unrelated(self):
         self.assertEqual(m.select(['BUILDING.md', 'scripts/os/build-staff-media.sh', 'scripts/packages/build-luma-messages-bridges.sh']), [])
     def test_selector_only(self):
-        self.assertEqual(m.select(['.github/workflows/desktop-ui.yml', 'scripts/os/desktop-ui-matrix.py', 'tests/os/test_desktop_ui_matrix.py']), [])
+        self.assertEqual(m.select(['ci/workflows/desktop-ui.yml', 'scripts/os/desktop-ui-matrix.py', 'tests/os/test_desktop_ui_matrix.py']), [])
     def test_multiple(self):
         self.assertEqual(m.select(['scripts/packages/build-nautilus.sh', 'patches/gnome-shell/clock.patch']), ['nautilus', 'gnome-shell'])
 

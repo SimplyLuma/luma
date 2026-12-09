@@ -9,10 +9,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 REGISTRY = 'config/os/desktop-build-groups.json'
-WORKFLOW = '.github/workflows/desktop-components.yml'
+WORKFLOW = 'ci/workflows/desktop-components.yml'
 SHARED = {'config/desktop/inputs.env',
           'scripts/packages/run-in-rpm-builder.sh', 'scripts/packages/spec-release.sh',
-          '.github/workflows/desktop-components.yml'}
+          'ci/workflows/desktop-components.yml'}
 
 
 def routing_only_workflow_additions(previous, current):
@@ -135,10 +135,12 @@ def main():
             previous_inputs = dict(line.split('=', 1) for line in old_inputs.splitlines()
                                    if line and not line.startswith('#') and '=' in line)
         if WORKFLOW in changed:
-            old_workflow = subprocess.run(['git', '-C', str(ROOT), 'show', f'{args.base}:{WORKFLOW}'],
-                                          text=True, capture_output=True)
-            if old_workflow.returncode == 0:
-                previous_workflow = old_workflow.stdout
+            for old_path in (WORKFLOW, '.github/workflows/desktop-components.yml'):  # its place before the move
+                old_workflow = subprocess.run(['git', '-C', str(ROOT), 'show', f'{args.base}:{old_path}'],
+                                              text=True, capture_output=True)
+                if old_workflow.returncode == 0:
+                    previous_workflow = old_workflow.stdout
+                    break
         if REGISTRY in changed:
             old = subprocess.run(['git', '-C', str(ROOT), 'show', f'{args.base}:{REGISTRY}'],
                                  text=True, capture_output=True)

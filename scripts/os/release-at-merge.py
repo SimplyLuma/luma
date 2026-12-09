@@ -16,7 +16,7 @@ release and pins alone. The release on main plus one is written at merge.
   release-at-merge.py pending [--at REV]
       main commits whose source changes have no release yet; exit 1 if any
   release-at-merge.py release [--dry-run]
-      the release job (.github/workflows/package-releases.yml)
+      the release job (ci/workflows/package-releases.yml)
   release-at-merge.py commit
       a local forge without GitHub (tools/interim/merge-branch.sh): release
       what HEAD merged in a release commit on top of it; that commit is what
@@ -322,13 +322,13 @@ def workflow_paths(root=None):
     """{workflow file: [pull_request path globs]} for workflows that build RPMs."""
     root = root or ROOT
     found = {}
-    for path in sorted((root / '.github/workflows').glob('*.yml')):
+    for path in sorted((root / 'ci/workflows').glob('*.yml')):
         text = path.read_text()
         match = re.search(r'^  pull_request:\n    paths:\n((?:      - .*\n)+)', text, re.M)
         builds = 'upload-artifact' in text and ('build/packages/' in text or 'RPMS' in text)
         if not match or not builds or 'workflow_dispatch' not in text:
             continue
-        found[f'.github/workflows/{path.name}'] = [line.split('- ', 1)[1].strip().strip("'\"")
+        found[f'ci/workflows/{path.name}'] = [line.split('- ', 1)[1].strip().strip("'\"")
                                                    for line in match.group(1).splitlines()]
     return found
 

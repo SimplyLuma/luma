@@ -27,7 +27,7 @@ check 'desktop package manifest carries the exact x86_64 pin' \
   "$repo_root/config/desktop/packages.txt"
 check 'developer-platform CI uses the canonical x86_64 Fedora builder digest' \
   grep -Fq "container: $FEDORA_RPM_BUILD_CONTAINER" \
-  "$repo_root/.github/workflows/luma-developer-platform.yml"
+  "$repo_root/ci/workflows/luma-developer-platform.yml"
 check 'desktop build produces the platform before core applications' \
   awk '
     /build-luma-developer-platform.sh/ { platform = NR }

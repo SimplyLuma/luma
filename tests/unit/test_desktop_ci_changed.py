@@ -38,7 +38,7 @@ class NativeProviderScope(unittest.TestCase):
 
     def test_provider_build_metadata_does_not_recompile_product(self):
         for provider in ('webkit', 'browser'):
-            self.assertFalse(scope.affected(provider, ['.github/workflows/desktop-webkit.yml',
+            self.assertFalse(scope.affected(provider, ['ci/workflows/desktop-webkit.yml',
                              'scripts/os/desktop-ci-changed.py', 'README.md']))
 
     def test_shared_build_inputs_recheck_both_providers(self):

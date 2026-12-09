@@ -8,7 +8,7 @@
   ci.py record --commit SHA --job NAME --status pass|fail
   ci.py show --commit SHA
 
-`run` reproduces the pull-request checks of .github/workflows:
+`run` reproduces the pull-request checks of ci/workflows:
   - Source checks: every `run:` step of source-checks.yml (tool installs and
     `uses:` actions excepted), in a Fedora image with the same tools;
   - Desktop packages, Native desktop components and Native desktop UI: the

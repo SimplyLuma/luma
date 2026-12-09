@@ -4,14 +4,14 @@ on:
   push:
     branches: [main]
     paths:
-      - '.github/workflows/streamy-media.yml'
+      - 'ci/workflows/streamy-media.yml'
       - 'src/luma-streamy/**'
       - 'packaging/rpm/luma-streamy.spec'
       - 'scripts/packages/build-luma-streamy.sh'
       - 'scripts/packages/build-luma-streamy-source.sh'
   pull_request:
     paths:
-      - '.github/workflows/streamy-media.yml'
+      - 'ci/workflows/streamy-media.yml'
       - 'src/luma-streamy/**'
       - 'packaging/rpm/luma-streamy.spec'
       - 'scripts/packages/build-luma-streamy.sh'
@@ -147,7 +147,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # The releases this change gets at merge (docs/decisions/056-release-at-merge.md).
-      - uses: ./.github/actions/release-candidate
+      - uses: ./ci/actions/release-candidate
         with:
           name: streamy-${{ matrix.architecture }}
       - name: Admit the checked LumaUI toolkit

@@ -3,8 +3,9 @@
 # merge-branch.sh [--pr N] [--arm-later] [--checks-only] [--full] [--detach] [--resume MERGE] BRANCH
 #
 # Merge queue on luma-build for github.com/SimplyLuma/luma. LUMA_MERGE_VIA names the forge
-# whose job called this: github (github-ci-job.sh, from .github/workflows/luma-merge-queue.yml)
-# or gitlab (gitlab-ci-job.sh, LUMA_VIA_GITLAB=1, until GitLab is only a mirror).
+# whose pull request this is: github (github-pr-job.sh, run by luma-github-prs.timer for checks and
+# by tools/interim/luma-pr.sh merge; no GitHub Actions) or gitlab (gitlab-ci-job.sh, LUMA_VIA_GITLAB=1,
+# until GitLab is only a mirror). The job definitions ci.py runs are in ci/workflows.
 # <forge>-sync.sh pulls that forge's branches into the interim repo; its post-receive hook
 # pushes main and tags to GitHub and the GitLab mirror, which marks the pull request merged.
 # --pr N is that forge's number (#N on GitHub, !N on GitLab). Merges BRANCH of the

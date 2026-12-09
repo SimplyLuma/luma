@@ -3,7 +3,7 @@ name: Native desktop browser
 on:
   pull_request:
     paths:
-      - '.github/workflows/desktop-browser.yml'
+      - 'ci/workflows/desktop-browser.yml'
       - 'scripts/os/build-desktop-browser.sh'
       - 'scripts/packages/build-viola-browser.sh'
       - 'packaging/rpm/viola-browser-stable.spec'
@@ -92,7 +92,7 @@ jobs:
         with:
           fetch-depth: 0
       # The releases this change gets at merge (docs/decisions/056-release-at-merge.md).
-      - uses: ./.github/actions/release-candidate
+      - uses: ./ci/actions/release-candidate
         with:
           name: browser-${{ matrix.architecture }}
       - name: Admit the checked toolkit packages
@@ -143,18 +143,18 @@ jobs:
           retention-days: 14
   runtime-probe:
     if: github.event_name == 'workflow_dispatch' && inputs.runtime_probe == true && inputs.public_readback != true && inputs.media_readback != true
-    uses: ./.github/workflows/desktop-browser-runtime.yml
+    uses: ./ci/workflows/desktop-browser-runtime.yml
     with:
       signed_input_url: ${{ inputs.signed_input_url }}
       signed_input_sha256: ${{ inputs.signed_input_sha256 }}
 
   public-readback:
     if: github.event_name == 'workflow_dispatch' && inputs.public_readback == true && inputs.runtime_probe != true && inputs.media_readback != true
-    uses: ./.github/workflows/depot-public-readback.yml
+    uses: ./ci/workflows/depot-public-readback.yml
 
   media-readback:
     if: github.event_name == 'workflow_dispatch' && inputs.media_readback == true && inputs.runtime_probe != true && inputs.public_readback != true
-    uses: ./.github/workflows/media-public-readback.yml
+    uses: ./ci/workflows/media-public-readback.yml
     with:
       profile_json: ${{ inputs.media_profile_json }}
       profile_sha256: ${{ inputs.media_profile_sha256 }}

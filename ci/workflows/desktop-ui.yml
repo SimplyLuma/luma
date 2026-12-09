@@ -3,7 +3,7 @@ name: Native desktop UI
 on:
   pull_request:
     paths:
-      - '.github/workflows/desktop-ui.yml'
+      - 'ci/workflows/desktop-ui.yml'
       - 'scripts/os/build-desktop-ui.sh'
       - 'scripts/os/admit-desktop-toolkit.py'
       - 'config/os/desktop-toolkit-cohort.json'
@@ -123,7 +123,7 @@ jobs:
         with:
           fetch-depth: 0
       # The releases this change gets at merge (docs/decisions/056-release-at-merge.md).
-      - uses: ./.github/actions/release-candidate
+      - uses: ./ci/actions/release-candidate
         with:
           name: ui-${{ matrix.component }}-${{ matrix.target.architecture }}
       - name: Admit already checked matching toolkit
