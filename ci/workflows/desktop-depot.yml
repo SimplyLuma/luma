@@ -3,7 +3,7 @@ name: Native Depot tooling
 on:
   pull_request:
     paths:
-      - '.github/workflows/desktop-depot.yml'
+      - 'ci/workflows/desktop-depot.yml'
       - 'scripts/depot/install-tools-packages.sh'
       - 'scripts/depot/probe-native-tools.sh'
       - 'scripts/depot/tools-container.sh'
@@ -98,4 +98,4 @@ jobs:
 
   filer:
     if: github.event_name == 'workflow_dispatch' && inputs.operation == 'filer' && inputs.architecture == 'aarch64'
-    uses: ./.github/workflows/native-arm-filer.yml
+    uses: ./ci/workflows/native-arm-filer.yml

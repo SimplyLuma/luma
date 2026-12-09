@@ -3,7 +3,7 @@ name: Native desktop WebKit
 on:
   pull_request:
     paths:
-      - '.github/workflows/desktop-webkit.yml'
+      - 'ci/workflows/desktop-webkit.yml'
       - 'scripts/packages/build-webkitgtk-luma.sh'
       - 'scripts/packages/run-in-rpm-builder.sh'
       - 'packaging/rpm/webkitgtk-luma.spec'
@@ -59,7 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       # The releases this change gets at merge (docs/decisions/056-release-at-merge.md).
-      - uses: ./.github/actions/release-candidate
+      - uses: ./ci/actions/release-candidate
         with:
           name: webkit-${{ matrix.architecture }}
       - name: Prepare scratch on the disposable hosted worker

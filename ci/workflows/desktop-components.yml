@@ -3,7 +3,7 @@ name: Native desktop components
 on:
   pull_request:
     paths:
-      - '.github/workflows/desktop-components.yml'
+      - 'ci/workflows/desktop-components.yml'
       - 'config/os/desktop-build-groups.json'
       - 'config/desktop/inputs.env'
       - 'scripts/os/desktop-package-matrix.py'
@@ -104,7 +104,7 @@ jobs:
         with:
           fetch-depth: 0
       # The releases this change gets at merge (docs/decisions/056-release-at-merge.md).
-      - uses: ./.github/actions/release-candidate
+      - uses: ./ci/actions/release-candidate
         with:
           name: components-${{ matrix.component }}-${{ matrix.architecture }}
       - name: Admit already checked matching toolkit

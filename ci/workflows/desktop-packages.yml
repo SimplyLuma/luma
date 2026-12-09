@@ -3,7 +3,7 @@ name: Desktop packages
 on:
   pull_request:
     paths:
-      - '.github/workflows/desktop-packages.yml'
+      - 'ci/workflows/desktop-packages.yml'
       - 'scripts/packages/run-in-rpm-builder.sh'
       - 'scripts/packages/build-gtk3.sh'
       - 'patches/gtk3/**'
@@ -87,7 +87,7 @@ jobs:
         run: dnf5 -y install git podman cpio curl patch rpm-build rpmdevtools dnf5-plugins python3 findutils glibc-langpack-en
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       # The releases this change gets at merge (docs/decisions/056-release-at-merge.md).
-      - uses: ./.github/actions/release-candidate
+      - uses: ./ci/actions/release-candidate
         with:
           name: packages-${{ matrix.architecture }}
       - name: Check native architecture
@@ -144,7 +144,7 @@ jobs:
         run: dnf5 -y install git cpio curl rpm-build dnf5-plugins python3 findutils glibc-langpack-en
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       # The releases this change gets at merge (docs/decisions/056-release-at-merge.md).
-      - uses: ./.github/actions/release-candidate
+      - uses: ./ci/actions/release-candidate
         with:
           name: intel-media-driver
       - name: Build and check intel-media-driver-free
@@ -180,7 +180,7 @@ jobs:
         run: dnf5 -y install git cpio curl rpm-build dnf5-plugins python3 findutils glibc-langpack-en
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       # The releases this change gets at merge (docs/decisions/056-release-at-merge.md).
-      - uses: ./.github/actions/release-candidate
+      - uses: ./ci/actions/release-candidate
         with:
           name: libcamera-${{ matrix.architecture }}
       - name: Build and check libcamera (swstats-cpu test in %check)
@@ -218,7 +218,7 @@ jobs:
         run: dnf5 -y install git cpio curl rpm-build dnf5-plugins python3 findutils glibc-langpack-en
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       # The releases this change gets at merge (docs/decisions/056-release-at-merge.md).
-      - uses: ./.github/actions/release-candidate
+      - uses: ./ci/actions/release-candidate
         with:
           name: luma-cast-${{ matrix.architecture }}
       - name: Check native architecture
@@ -265,7 +265,7 @@ jobs:
         run: dnf5 -y install git cpio curl rpm-build dnf5-plugins python3 findutils glibc-langpack-en
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       # The releases this change gets at merge (docs/decisions/056-release-at-merge.md).
-      - uses: ./.github/actions/release-candidate
+      - uses: ./ci/actions/release-candidate
         with:
           name: pyatv-${{ matrix.architecture }}
       - name: Check native architecture

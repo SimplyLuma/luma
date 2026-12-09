@@ -423,15 +423,15 @@ class Workflows(unittest.TestCase):
     def test_builders(self):
         flows = ram.workflow_paths(ROOT)
         found = pr.packages(pr.Tree(ROOT, 'HEAD'))
-        self.assertEqual(ram.builders(found['gnome-shell'], flows), ['.github/workflows/desktop-ui.yml'])
-        self.assertIn('.github/workflows/desktop-toolkit.yml', ram.builders(found['luma-developer-platform'], flows))
-        self.assertIn('.github/workflows/desktop-components.yml', ram.builders(found['mutter'], flows))
+        self.assertEqual(ram.builders(found['gnome-shell'], flows), ['ci/workflows/desktop-ui.yml'])
+        self.assertIn('ci/workflows/desktop-toolkit.yml', ram.builders(found['luma-developer-platform'], flows))
+        self.assertIn('ci/workflows/desktop-components.yml', ram.builders(found['mutter'], flows))
 
     def test_every_rpm_build_records_its_candidate(self):
         for path in ram.workflow_paths(ROOT):
             text = (ROOT / path).read_text()
             builds = len(re.findall(r'uses: actions/upload-artifact@', text))
-            self.assertIn('uses: ./.github/actions/release-candidate', text, path)
+            self.assertIn('uses: ./ci/actions/release-candidate', text, path)
             self.assertGreater(builds, 0)
 
 

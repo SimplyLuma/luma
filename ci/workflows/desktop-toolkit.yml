@@ -3,7 +3,7 @@ name: Native desktop toolkit
 on:
   pull_request:
     paths:
-      - '.github/workflows/desktop-toolkit.yml'
+      - 'ci/workflows/desktop-toolkit.yml'
       - 'scripts/os/build-desktop-toolkit.sh'
       - 'scripts/packages/build-gtk4.sh'
       - 'scripts/packages/build-libadwaita.sh'
@@ -58,7 +58,7 @@ jobs:
         with:
           fetch-depth: 0
       # The releases this change gets at merge (docs/decisions/056-release-at-merge.md).
-      - uses: ./.github/actions/release-candidate
+      - uses: ./ci/actions/release-candidate
         with:
           name: toolkit-${{ matrix.architecture }}
       - name: Build and check the toolkit cohort

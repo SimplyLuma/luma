@@ -62,7 +62,7 @@ class GateChecksRevisionTests(unittest.TestCase):
 
     def test_keyring_fixture_does_not_admit_unrelated_ci(self):
         self.write('tests/os/gate/browser-fixture-keyring.py', 'fixture setup\n')
-        self.write('.github/workflows/native-desktop.yml', 'changed CI\n')
+        self.write('ci/workflows/native-desktop.yml', 'changed CI\n')
         with self.assertRaisesRegex(ValueError, 'outside gate fixtures'):
             MODULE.admit(self.repo, self.source, self.commit())
 
