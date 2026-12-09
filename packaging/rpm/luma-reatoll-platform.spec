@@ -31,7 +31,7 @@
 # workaround).
 Name:           luma-reatoll-platform
 Version:        0.6.0
-Release:        2.luma.1%{?dist}
+Release:        3.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
 URL:            https://gitlab.com/arielrossolato/luma/-/tree/device/realme-reatoll
@@ -103,7 +103,7 @@ test -x %{buildroot}/usr/sbin/luma-ssc-layout.sh
 test -x %{buildroot}/usr/sbin/luma-remoteproc-quiet.sh
 test -f %{buildroot}%{_unitdir}/iio-sensor-proxy.service.d/50-reatoll-boot.conf
 grep -q 'Restart=always' %{buildroot}%{_unitdir}/iio-sensor-proxy.service.d/50-reatoll-boot.conf
-grep -q 'ssc-accel' %{buildroot}/usr/lib/udev/rules.d/81-ssc-reattoll-sensors.rules
+grep -q 'ssc-accel' %{buildroot}/usr/lib/udev/rules.d/81-ssc-reatoll-sensors.rules
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/reatoll-gpu-floor.service
 test -f %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
 test -L %{buildroot}/usr/share/alsa/ucm2/conf.d/sm8250/Realme-reatoll.conf
@@ -175,7 +175,7 @@ grep -q 'ccms' %{buildroot}/etc/libcamera/ipa/simple/s5kgw1.yaml
 /usr/lib/modprobe.d/reatoll-sensors.conf
 /usr/lib/modprobe.d/reatoll-bringup.conf
 /usr/lib/udev/rules.d/81-libssc-realme-reatoll.rules
-/usr/lib/udev/rules.d/81-ssc-reattoll-sensors.rules
+/usr/lib/udev/rules.d/81-ssc-reatoll-sensors.rules
 /usr/share/alsa/ucm2/Realme/reatoll/reatoll.conf
 /usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
 /usr/share/alsa/ucm2/conf.d/sm8250/Realme-reatoll.conf
@@ -187,6 +187,13 @@ grep -q 'ccms' %{buildroot}/etc/libcamera/ipa/simple/s5kgw1.yaml
 %config(noreplace) /etc/libcamera/ipa/simple/*.yaml
 
 %changelog
+* Wed Dec 09 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.0-3.luma.1
+- Canonical device name is reatoll (one t), matching the kernel kver,
+  the kit package names and the UCM paths. The SSC sensors udev rule
+  81-ssc-reattoll-sensors.rules is renamed 81-ssc-reatoll-sensors.rules
+  (content unchanged). The reattoll spelling survives only in
+  already-built artifacts: kit 1.6-1.9 RPM release tags and the ostree
+  LocalOverride tag.
 * Wed Dec 09 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.0-2.luma.1
 - The stereo dual-mic UCM: the Mic device carries both capture chains
   (main ADC1 via SWR ADC0 + NC ADC2/INP3) and the verb is capture-only:
