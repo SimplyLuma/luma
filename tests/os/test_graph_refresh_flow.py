@@ -138,6 +138,7 @@ else:
         elif args[0]=='rsync':
             source,dest=Path(args[-2]),args[-1]
             assert dest.startswith('publisher@fixture.invalid:')
+            assert '--delay-updates' in args and not any(a.startswith('--partial-dir') for a in args)
             target=self.origin/dest.split(':',1)[1]/source.name
             target.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(source,target)
             self.uploads.append((str(source),str(target)))

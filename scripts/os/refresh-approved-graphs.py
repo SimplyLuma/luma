@@ -232,9 +232,11 @@ def main():
             if not re.fullmatch(r'[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:',destination): raise ValueError('Invalid publisher destination')
             ssh='ssh -i '+shlex.quote(str(key))+' -oBatchMode=yes -oConnectTimeout=20 -oStrictHostKeyChecking=yes'
             files=[graphdir/(channel+'.json'+s) for s in ('.minisig','')]
+            # rsync 3.2.8 on the origin discards files sent with --partial-dir and
+            # --delay-updates together; --delay-updates stages in its own .~tmp~.
             for prefix in bucket.public_prefixes():
                 for path in files:
-                    subprocess.run(['rsync','--delay-updates','--partial-dir=.rsync-partial','--timeout=60',
+                    subprocess.run(['rsync','--delay-updates','--timeout=60',
                         '--mkpath','-e',ssh,str(path),destination+prefix+'/'],env=environment,check=True)
             actual_snapshots=served()
             actual=actual_snapshots[bucket.public_prefix()][0]
