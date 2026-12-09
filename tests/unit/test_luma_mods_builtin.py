@@ -432,11 +432,11 @@ class Units(unittest.TestCase):
             engine.start_units({"units": UNITS})
         self.assertFalse([call for call in fake.starts() if "--no-block" in call])
 
-    def test_user_manager_calls_keep_stderr(self):
+    def test_user_manager_calls_hand_pid1_dev_null(self):
         with mock.patch.object(engine.subprocess, "run") as run:
             run.return_value = mock.Mock(returncode=0, stdout="", stderr=None)
             engine.run("systemctl", "--user", "--machine=luma@.host", "daemon-reload", check=False)
-            self.assertIsNone(run.call_args.kwargs["stderr"])
+            self.assertEqual(run.call_args.kwargs["stderr"], engine.subprocess.DEVNULL)
             engine.run("systemctl", "daemon-reload", check=False)
             self.assertEqual(run.call_args.kwargs["stderr"], engine.subprocess.PIPE)
 
