@@ -31,7 +31,7 @@
 # workaround).
 Name:           luma-reatoll-platform
 Version:        0.6.0
-Release:        1.luma.1%{?dist}
+Release:        2.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
 URL:            https://gitlab.com/arielrossolato/luma/-/tree/device/realme-reatoll
@@ -112,7 +112,9 @@ test "$(cat %{buildroot}/usr/share/device-realme-reatoll/socinfo/platform_subtyp
 grep -q 'softdep qcom_q6v5_pas pre: oplus_sensor_devinfo' %{buildroot}/usr/lib/modprobe.d/reatoll-sensors.conf
 test -f %{buildroot}/usr/lib/modprobe.d/reatoll-bringup.conf
 grep -q 'blacklist qrtr_smd' %{buildroot}/usr/lib/modprobe.d/reatoll-bringup.conf
-grep -q 'TERT_MI2S_RX Audio Mixer MultiMedia1' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
+grep -q 'TX SMIC MUX1' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
+grep -q 'MultiMedia2 Mixer TX_CODEC_DMA_TX_3' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
+test $(grep -c '^SectionDevice' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf) = 1
 test -x %{buildroot}/usr/sbin/luma-ssc-sensor-ready.sh
 grep -q 'b true' %{buildroot}/usr/sbin/luma-ssc-sensor-ready.sh
 test -f %{buildroot}%{_unitdir}/luma-ssc-sensor-ready.service
@@ -185,6 +187,14 @@ grep -q 'ccms' %{buildroot}/etc/libcamera/ipa/simple/s5kgw1.yaml
 %config(noreplace) /etc/libcamera/ipa/simple/*.yaml
 
 %changelog
+* Wed Dec 09 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.0-2.luma.1
+- The stereo dual-mic UCM: the Mic device carries both capture chains
+  (main ADC1 via SWR ADC0 + NC ADC2/INP3) and the verb is capture-only:
+  the playback FE (BE TERT_MI2S_RX) is not wired in the fork DT yet
+  and ACP rejects the whole HiFi profile when the Speaker mapping
+  cannot probe, so the Speaker device is dropped until the playback
+  DPCM path exists. PipeWire now selects the HiFi profile and exposes
+  a stereo alsa_input source with both microphones live.
 * Tue Dec 08 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.0-1.luma.1
 - The camera stack at boot, validated on the phone: the
   luma-camera-bringup service powers titan_top, binds the CCI and
