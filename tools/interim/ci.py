@@ -127,9 +127,18 @@ def triggered(workflow, changed):
     return any(r.match(path) for r in regexes for path in changed)
 
 
+# Job definitions: ci/workflows (GitHub Actions does not run them); .github/workflows before the move.
+WORKFLOW_DIRS = ('ci/workflows', '.github/workflows')
+ACTION_DIRS = ('ci/actions/', '.github/actions/')
+
+
+def workflow_dir(src):
+    return next((d for d in WORKFLOW_DIRS if (src / d).is_dir()), WORKFLOW_DIRS[-1])
+
+
 def load(src, name):
     import yaml  # luma-build has PyYAML; exec-job (ARM VM) does not need it
-    return yaml.safe_load((src / '.github/workflows' / name).read_text())
+    return yaml.safe_load((src / workflow_dir(src) / name).read_text())
 
 
 def inputs_env(src):
@@ -183,15 +192,22 @@ def inert(src, base, path):
     """A workflow or action edit that cannot change what interim CI builds: it
     writes its own build steps and runs no `uses:` action, except the run steps
     it reads from desktop-packages.yml, which count when they differ."""
-    if path == '.github/workflows/desktop-packages.yml':
+    if path in tuple(f'{d}/desktop-packages.yml' for d in WORKFLOW_DIRS):
         import yaml
 
         def runs(text):
             workflow = yaml.safe_load(text) if text else {}
             return [step['run'] for job in (workflow or {}).get('jobs', {}).values() for step in job.get('steps', []) if 'run' in step]
-        done = subprocess.run(['git', '-C', str(src), 'show', f'{base}:{path}'], text=True, capture_output=True)
-        return runs(done.stdout if done.returncode == 0 else '') == runs((src / path).read_text())
-    return path.startswith(('.github/workflows/', '.github/actions/'))
+        if not (src / path).exists():
+            return True  # moved: the file at its new place is compared instead
+        old = ''
+        for d in WORKFLOW_DIRS:  # the base's copy, wherever the base kept it
+            done = subprocess.run(['git', '-C', str(src), 'show', f'{base}:{d}/desktop-packages.yml'], text=True, capture_output=True)
+            if done.returncode == 0:
+                old = done.stdout
+                break
+        return runs(old) == runs((src / path).read_text())
+    return path.startswith(tuple(f'{d}/' for d in WORKFLOW_DIRS) + ACTION_DIRS)
 
 
 def cohort_record_arches(src, base, changed):
@@ -257,8 +273,8 @@ def package_jobs(src, base, changed, full=False):
 
     # Desktop packages: fixed jobs, recipes and uploads read from the workflow.
     workflow = load(src, 'desktop-packages.yml')
-    recipes = set(re.findall(r'scripts/packages/build-([\w.-]+)\.sh', (src / '.github/workflows/desktop-packages.yml').read_text()))
-    shared = full or any(p in ('scripts/packages/run-in-rpm-builder.sh', '.github/workflows/desktop-packages.yml',
+    recipes = set(re.findall(r'scripts/packages/build-([\w.-]+)\.sh', (src / workflow_dir(src) / 'desktop-packages.yml').read_text()))
+    shared = full or any(p in ('scripts/packages/run-in-rpm-builder.sh', *(f'{d}/desktop-packages.yml' for d in WORKFLOW_DIRS),
                                'scripts/packages/spec-release.sh') for p in narrow)
     if triggered(workflow, narrow) or any(hit(r) for r in recipes):
         for name, job in workflow['jobs'].items():
