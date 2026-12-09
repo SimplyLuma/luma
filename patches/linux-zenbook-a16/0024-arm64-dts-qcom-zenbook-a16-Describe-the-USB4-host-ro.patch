@@ -1,0 +1,637 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Tue, 8 Dec 2026 20:33:59 -0500
+Subject: [PATCH 24/29] arm64: dts: qcom: zenbook-a16: Describe the USB4 host
+ routers
+
+Add both Glymur USB4 host routers with their PCIe tunnel root complexes,
+sideband pad states, pmic-glink Type-C endpoints, the USB4 host
+interface of both DWC3s, the P2RR2P pipe clock, the DP producer/AUX
+blocks and RX equalisation of both combo PHYs, and the DP IN/USB router
+link clocks of DP0 and DP1.
+---
+ .../qcom/glymur-asus-zenbook-a16-ux3607oa.dts | 537 +++++++++++++++++-
+ 1 file changed, 535 insertions(+), 2 deletions(-)
+
+diff --git a/arch/arm64/boot/dts/qcom/glymur-asus-zenbook-a16-ux3607oa.dts b/arch/arm64/boot/dts/qcom/glymur-asus-zenbook-a16-ux3607oa.dts
+index 716baeac0..917aaed54 100644
+--- a/arch/arm64/boot/dts/qcom/glymur-asus-zenbook-a16-ux3607oa.dts
++++ b/arch/arm64/boot/dts/qcom/glymur-asus-zenbook-a16-ux3607oa.dts
+@@ -18,6 +18,7 @@
+ #include <dt-bindings/leds/common.h>
+ #include <dt-bindings/media/video-interfaces.h>
+ #include <dt-bindings/pinctrl/qcom,pmic-gpio.h>
++#include <dt-bindings/reset/qcom,glymur-usb4.h>
+ 
+ /delete-node/ &pmh0104_l_e1;
+ /delete-node/ &pmh0104_l1_thermal;
+@@ -170,9 +171,19 @@ pmic_glink_hs_in: endpoint {
+ 				port@1 {
+ 					reg = <1>;
+ 
+-					pmic_glink_ss_in: endpoint {
++					#address-cells = <1>;
++					#size-cells = <0>;
++
++					pmic_glink_ss_in: endpoint@0 {
++						reg = <0>;
+ 						remote-endpoint = <&usb_0_qmpphy_out>;
+ 					};
++
++					/* USB4 host router 0 serves this port */
++					pmic_glink_usb4_in: endpoint@1 {
++						reg = <1>;
++						remote-endpoint = <&usb4_0_typec_out>;
++					};
+ 				};
+ 			};
+ 		};
+@@ -199,9 +210,19 @@ pmic_glink_hs_in1: endpoint {
+ 				port@1 {
+ 					reg = <1>;
+ 
+-					pmic_glink_ss_in1: endpoint {
++					#address-cells = <1>;
++					#size-cells = <0>;
++
++					pmic_glink_ss_in1: endpoint@0 {
++						reg = <0>;
+ 						remote-endpoint = <&usb_1_qmpphy_out>;
+ 					};
++
++					/* USB4 host router 1 serves this port */
++					pmic_glink_usb4_in1: endpoint@1 {
++						reg = <1>;
++						remote-endpoint = <&usb4_1_typec_out>;
++					};
+ 				};
+ 			};
+ 		};
+@@ -1054,6 +1075,24 @@ &mdss {
+ 
+ &mdss_dp0 {
+ 	status = "okay";
++
++	/* DP IN and USB router link clocks for DisplayPort tunnelled by USB4 router 0 */
++	clocks = <&dispcc DISP_CC_MDSS_AHB_CLK>,
++		 <&dispcc DISP_CC_MDSS_DPTX0_AUX_CLK>,
++		 <&dispcc DISP_CC_MDSS_DPTX0_LINK_CLK>,
++		 <&dispcc DISP_CC_MDSS_DPTX0_LINK_INTF_CLK>,
++		 <&dispcc DISP_CC_MDSS_DPTX0_PIXEL0_CLK>,
++		 <&dispcc DISP_CC_MDSS_DPTX0_PIXEL1_CLK>,
++		 <&dispcc DISP_CC_MDSS_DPTX0_LINK_DPIN_CLK>,
++		 <&dispcc DISP_CC_MDSS_DPTX0_USB_ROUTER_LINK_INTF_CLK>;
++	clock-names = "core_iface",
++		      "core_aux",
++		      "ctrl_link",
++		      "ctrl_link_iface",
++		      "stream_pixel",
++		      "stream_1_pixel",
++		      "ctrl_link_dpin",
++		      "ctrl_usb4_link_iface";
+ };
+ 
+ &mdss_dp0_out {
+@@ -1062,6 +1101,24 @@ &mdss_dp0_out {
+ 
+ &mdss_dp1 {
+ 	status = "okay";
++
++	/* DP IN and USB router link clocks for DisplayPort tunnelled by USB4 router 1 */
++	clocks = <&dispcc DISP_CC_MDSS_AHB_CLK>,
++		 <&dispcc DISP_CC_MDSS_DPTX1_AUX_CLK>,
++		 <&dispcc DISP_CC_MDSS_DPTX1_LINK_CLK>,
++		 <&dispcc DISP_CC_MDSS_DPTX1_LINK_INTF_CLK>,
++		 <&dispcc DISP_CC_MDSS_DPTX1_PIXEL0_CLK>,
++		 <&dispcc DISP_CC_MDSS_DPTX1_PIXEL1_CLK>,
++		 <&dispcc DISP_CC_MDSS_DPTX1_LINK_DPIN_CLK>,
++		 <&dispcc DISP_CC_MDSS_DPTX1_USB_ROUTER_LINK_INTF_CLK>;
++	clock-names = "core_iface",
++		      "core_aux",
++		      "ctrl_link",
++		      "ctrl_link_iface",
++		      "stream_pixel",
++		      "stream_1_pixel",
++		      "ctrl_link_dpin",
++		      "ctrl_usb4_link_iface";
+ };
+ 
+ &mdss_dp1_out {
+@@ -1278,6 +1335,344 @@ right_tweeter: speaker@0,1 {
+ 	};
+ };
+ 
++&soc {
++	/*
++	 * USB4 host router 0, for USB-C port 0 (ACPI \_SB.UBF0.PRT0: 0x1563f000,
++	 * interrupts SPI 70 "nhi" and SPI 121 "mcu").
++	 */
++	usb4_0: usb4@15600000 {
++		compatible = "qcom,glymur-usb4";
++		reg = <0x0 0x15600000 0x0 0x100000>;
++
++		interrupts = <GIC_SPI 70 IRQ_TYPE_LEVEL_HIGH>,
++			     <GIC_SPI 121 IRQ_TYPE_LEVEL_HIGH>;
++		interrupt-names = "nhi", "mcu";
++
++		clocks = <&gcc GCC_CFG_NOC_USB_ANOC_AHB_CLK>,
++			 <&gcc GCC_CFG_NOC_USB_ANOC_SOUTH_AHB_CLK>,
++			 <&gcc GCC_AGGRE_USB4_0_AXI_CLK>,
++			 <&gcc GCC_USB4_0_CFG_AHB_CLK>,
++			 <&gcc GCC_USB4_0_MASTER_CLK>,
++			 <&gcc GCC_USB4_0_SB_IF_CLK>,
++			 <&gcc GCC_USB4_0_TMU_CLK>,
++			 <&gcc GCC_USB4_0_SYS_CLK>,
++			 <&gcc GCC_USB4_0_UC_HRR_CLK>,
++			 <&gcc GCC_USB4_0_DP0_CLK>,
++			 <&gcc GCC_USB4_0_DP1_CLK>,
++			 <&gcc GCC_USB4_0_PHY_PCIE_PIPE_CLK>,
++			 <&gcc GCC_USB4_0_PHY_USB_PIPE_CLK>;
++		clock-names = "anoc_ahb",
++			      "anoc_south_ahb",
++			      "aggre_axi",
++			      "cfg_ahb",
++			      "master",
++			      "sb_if",
++			      "tmu",
++			      "sys",
++			      "uc_hrr",
++			      "dp0",
++			      "dp1",
++			      "pcie_pipe",
++			      "usb_pipe";
++		assigned-clocks = <&gcc GCC_USB4_0_MASTER_CLK_SRC>,
++				  <&gcc GCC_USB4_0_TMU_CLK_SRC>;
++		assigned-clock-rates = <355333500>, <250000000>;
++
++		resets = <&gcc GCC_USB4_0_BCR>,
++			 <&gcc GCC_USB4PHY_0_PHY_PRIM_BCR>,
++			 <&gcc GCC_USB4_0_DP0_PHY_PRIM_BCR>;
++		reset-names = "router", "phy", "dp";
++
++		power-domains = <&gcc GCC_USB4_0_GDSC>,
++				<&gcc GCC_PCIE_0_TUNNEL_GDSC>;
++		power-domain-names = "usb4", "pcie-tunnel";
++		required-opps = <&rpmhpd_opp_nom>;
++
++		interconnects = <&aggre4_noc MASTER_USB4_0 QCOM_ICC_TAG_ALWAYS
++				 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ALWAYS>,
++				<&hsc_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ACTIVE_ONLY
++				 &config_noc SLAVE_USB4_0 QCOM_ICC_TAG_ACTIVE_ONLY>;
++		interconnect-names = "usb4-ddr", "apps-usb4";
++
++		iommus = <&apps_smmu 0x1440 0x0>;
++
++		phys = <&usb_0_qmpphy QMP_USB43DP_USB4_PHY>;
++		phy-names = "usb4";
++
++		pinctrl-names = "rx-prepare", "txb-prepare", "txa-prepare",
++				"rx-active", "txb-active", "txa-active";
++		pinctrl-0 = <&usb4_0_sbrx_prepare>;
++		pinctrl-1 = <&usb4_0_sbtx_b_prepare>;
++		pinctrl-2 = <&usb4_0_sbtx_a_prepare>;
++		pinctrl-3 = <&usb4_0_sbrx_active>;
++		pinctrl-4 = <&usb4_0_sbtx_b_active>;
++		pinctrl-5 = <&usb4_0_sbtx_a_active>;
++
++		qcom,tcsr = <&tcsr>;
++		qcom,router-index = <0>;
++		firmware-name = "qcom/glymur/ASUSTeK/UX3607OA/usb4-router-legacy.bin";
++
++		mode-switch;
++		orientation-switch;
++
++		#reset-cells = <1>;
++		#address-cells = <2>;
++		#size-cells = <2>;
++		ranges;
++		dma-ranges;
++
++		port {
++			usb4_0_typec_out: endpoint {
++				remote-endpoint = <&pmic_glink_usb4_in>;
++			};
++		};
++
++		/*
++		 * The root complex this router tunnels PCIe into (created by the
++		 * router driver while a tunnel exists): ACPI PCI0, segment 0.
++		 */
++		usb4_0_pcie: pcie@1c28000 {
++			device_type = "pci";
++			compatible = "qcom,glymur-pcie-usb4";
++			reg = <0x0 0x01c28000 0x0 0x3000>,
++			      <0x4 0x00000000 0x0 0xf20>,
++			      <0x4 0x00000f40 0x0 0xa8>,
++			      <0x4 0x10000000 0x0 0x10000>,
++			      <0x0 0x40000000 0x0 0x100000>;
++			reg-names = "parf",
++				    "dbi",
++				    "elbi",
++				    "atu",
++				    "config";
++			#address-cells = <3>;
++			#size-cells = <2>;
++			ranges = <0x02000000 0x0 0x40100000 0x0 0x40100000 0x0 0x0ff00000>,
++				 <0x03000000 0x40 0x00000000 0x40 0x00000000 0x10 0x00000000>;
++			bus-range = <0x00 0xff>;
++			dma-coherent;
++			linux,pci-domain = <0>;
++			msi-map = <0x0 &gic_its 0x80000 0x10000>;
++			iommu-map = <0x0 &pcie_smmu 0x0 0x10000>;
++			interrupts = <GIC_SPI 152 IRQ_TYPE_LEVEL_HIGH>;
++			interrupt-names = "global";
++			#interrupt-cells = <1>;
++			interrupt-map-mask = <0 0 0 0x7>;
++			interrupt-map = <0 0 0 1 &intc 0 0 GIC_SPI 148 IRQ_TYPE_LEVEL_HIGH>,
++					<0 0 0 2 &intc 0 0 GIC_SPI 149 IRQ_TYPE_LEVEL_HIGH>,
++					<0 0 0 3 &intc 0 0 GIC_SPI 150 IRQ_TYPE_LEVEL_HIGH>,
++					<0 0 0 4 &intc 0 0 GIC_SPI 151 IRQ_TYPE_LEVEL_HIGH>;
++			clocks = <&gcc GCC_PCIE_0_AUX_CLK>,
++				 <&gcc GCC_PCIE_0_CFG_AHB_CLK>,
++				 <&gcc GCC_PCIE_0_MSTR_AXI_CLK>,
++				 <&gcc GCC_PCIE_0_SLV_AXI_CLK>,
++				 <&gcc GCC_PCIE_0_SLV_Q2A_AXI_CLK>,
++				 <&gcc GCC_PCIE_0_PIPE_CLK>;
++			clock-names = "aux",
++				      "cfg",
++				      "bus_master",
++				      "bus_slave",
++				      "slave_q2a",
++				      "pipe";
++			assigned-clocks = <&gcc GCC_PCIE_0_AUX_CLK>;
++			assigned-clock-rates = <19200000>;
++			interconnects = <&pcie_east_anoc MASTER_PCIE_0 QCOM_ICC_TAG_ALWAYS
++					 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ALWAYS>,
++					<&hsc_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ALWAYS
++					 &pcie_east_slv_noc SLAVE_PCIE_0 QCOM_ICC_TAG_ALWAYS>;
++			interconnect-names = "pcie-mem",
++					     "cpu-pcie";
++			resets = <&gcc GCC_PCIE_0_TUNNEL_BCR>,
++				 <&usb4_0 QCOM_GLYMUR_USB4_PCIE_PIPE>,
++				 <&usb4_0 QCOM_GLYMUR_USB4_PCIE_PERST>;
++			reset-names = "pci",
++				      "pipe",
++				      "perst";
++			power-domains = <&gcc GCC_PCIE_0_TUNNEL_GDSC>;
++			required-opps = <&rpmhpd_opp_nom>;
++
++			/* Root port: external facing, its devices untrusted (IOMMU). */
++			pcie@0 {
++				device_type = "pci";
++				reg = <0x0 0x0 0x0 0x0 0x0>;
++				bus-range = <0x01 0xff>;
++				#address-cells = <3>;
++				#size-cells = <2>;
++				ranges;
++				external-facing;
++				usb4-host-interface = <&usb4_0>;
++			};
++		};
++	};
++
++	/*
++	 * USB4 host router 1, for USB-C port 1 (ACPI \_SB.UBF0.PRT1: 0x1583f000,
++	 * interrupts SPI 736 "nhi" and SPI 941 "mcu").
++	 */
++	usb4_1: usb4@15800000 {
++		compatible = "qcom,glymur-usb4";
++		reg = <0x0 0x15800000 0x0 0x100000>;
++
++		interrupts = <GIC_SPI 736 IRQ_TYPE_LEVEL_HIGH>,
++			     <GIC_SPI 941 IRQ_TYPE_LEVEL_HIGH>;
++		interrupt-names = "nhi", "mcu";
++
++		clocks = <&gcc GCC_CFG_NOC_USB_ANOC_AHB_CLK>,
++			 <&gcc GCC_CFG_NOC_USB_ANOC_SOUTH_AHB_CLK>,
++			 <&gcc GCC_AGGRE_USB4_1_AXI_CLK>,
++			 <&gcc GCC_USB4_1_CFG_AHB_CLK>,
++			 <&gcc GCC_USB4_1_MASTER_CLK>,
++			 <&gcc GCC_USB4_1_SB_IF_CLK>,
++			 <&gcc GCC_USB4_1_TMU_CLK>,
++			 <&gcc GCC_USB4_1_SYS_CLK>,
++			 <&gcc GCC_USB4_1_UC_HRR_CLK>,
++			 <&gcc GCC_USB4_1_DP0_CLK>,
++			 <&gcc GCC_USB4_1_DP1_CLK>,
++			 <&gcc GCC_USB4_1_PHY_PCIE_PIPE_CLK>,
++			 <&gcc GCC_USB4_1_PHY_USB_PIPE_CLK>;
++		clock-names = "anoc_ahb",
++			      "anoc_south_ahb",
++			      "aggre_axi",
++			      "cfg_ahb",
++			      "master",
++			      "sb_if",
++			      "tmu",
++			      "sys",
++			      "uc_hrr",
++			      "dp0",
++			      "dp1",
++			      "pcie_pipe",
++			      "usb_pipe";
++		assigned-clocks = <&gcc GCC_USB4_1_MASTER_CLK_SRC>,
++				  <&gcc GCC_USB4_1_TMU_CLK_SRC>;
++		assigned-clock-rates = <355333500>, <250000000>;
++
++		resets = <&gcc GCC_USB4_1_BCR>,
++			 <&gcc GCC_USB4PHY_1_PHY_SEC_BCR>,
++			 <&gcc GCC_USB4_1_DP0_PHY_SEC_BCR>;
++		reset-names = "router", "phy", "dp";
++
++		power-domains = <&gcc GCC_USB4_1_GDSC>,
++				<&gcc GCC_PCIE_1_TUNNEL_GDSC>;
++		power-domain-names = "usb4", "pcie-tunnel";
++		required-opps = <&rpmhpd_opp_nom>;
++
++		interconnects = <&aggre4_noc MASTER_USB4_1 QCOM_ICC_TAG_ALWAYS
++				 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ALWAYS>,
++				<&hsc_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ACTIVE_ONLY
++				 &config_noc SLAVE_USB4_1 QCOM_ICC_TAG_ACTIVE_ONLY>;
++		interconnect-names = "usb4-ddr", "apps-usb4";
++
++		iommus = <&apps_smmu 0x1600 0x0>;
++
++		phys = <&usb_1_qmpphy QMP_USB43DP_USB4_PHY>;
++		phy-names = "usb4";
++
++		pinctrl-names = "rx-prepare", "txb-prepare", "txa-prepare",
++				"rx-active", "txb-active", "txa-active";
++		pinctrl-0 = <&usb4_1_sbrx_prepare>;
++		pinctrl-1 = <&usb4_1_sbtx_b_prepare>;
++		pinctrl-2 = <&usb4_1_sbtx_a_prepare>;
++		pinctrl-3 = <&usb4_1_sbrx_active>;
++		pinctrl-4 = <&usb4_1_sbtx_b_active>;
++		pinctrl-5 = <&usb4_1_sbtx_a_active>;
++
++		qcom,tcsr = <&tcsr>;
++		qcom,router-index = <1>;
++		firmware-name = "qcom/glymur/ASUSTeK/UX3607OA/usb4-router-v2.bin";
++
++		mode-switch;
++		orientation-switch;
++
++		#reset-cells = <1>;
++		#address-cells = <2>;
++		#size-cells = <2>;
++		ranges;
++		dma-ranges;
++
++		port {
++			usb4_1_typec_out: endpoint {
++				remote-endpoint = <&pmic_glink_usb4_in1>;
++			};
++		};
++
++		/*
++		 * The root complex this router tunnels PCIe into (created by the
++		 * router driver while a tunnel exists): ACPI PCI1, segment 1.
++		 */
++		usb4_1_pcie: pcie@1c20000 {
++			device_type = "pci";
++			compatible = "qcom,glymur-pcie-usb4";
++			reg = <0x0 0x01c20000 0x0 0x3000>,
++			      <0x5 0x00000000 0x0 0xf20>,
++			      <0x5 0x00000f40 0x0 0xa8>,
++			      <0x5 0x10000000 0x0 0x10000>,
++			      <0x0 0x50000000 0x0 0x100000>;
++			reg-names = "parf",
++				    "dbi",
++				    "elbi",
++				    "atu",
++				    "config";
++			#address-cells = <3>;
++			#size-cells = <2>;
++			ranges = <0x02000000 0x0 0x50100000 0x0 0x50100000 0x0 0x0ff00000>,
++				 <0x03000000 0x50 0x00000000 0x50 0x00000000 0x10 0x00000000>;
++			bus-range = <0x00 0xff>;
++			dma-coherent;
++			linux,pci-domain = <1>;
++			msi-map = <0x0 &gic_its 0x90000 0x10000>;
++			iommu-map = <0x0 &pcie_smmu 0x10000 0x10000>;
++			interrupts = <GIC_SPI 939 IRQ_TYPE_LEVEL_HIGH>;
++			interrupt-names = "global";
++			#interrupt-cells = <1>;
++			interrupt-map-mask = <0 0 0 0x7>;
++			interrupt-map = <0 0 0 1 &intc 0 0 GIC_SPI 918 IRQ_TYPE_LEVEL_HIGH>,
++					<0 0 0 2 &intc 0 0 GIC_SPI 919 IRQ_TYPE_LEVEL_HIGH>,
++					<0 0 0 3 &intc 0 0 GIC_SPI 920 IRQ_TYPE_LEVEL_HIGH>,
++					<0 0 0 4 &intc 0 0 GIC_SPI 921 IRQ_TYPE_LEVEL_HIGH>;
++			clocks = <&gcc GCC_PCIE_1_AUX_CLK>,
++				 <&gcc GCC_PCIE_1_CFG_AHB_CLK>,
++				 <&gcc GCC_PCIE_1_MSTR_AXI_CLK>,
++				 <&gcc GCC_PCIE_1_SLV_AXI_CLK>,
++				 <&gcc GCC_PCIE_1_SLV_Q2A_AXI_CLK>,
++				 <&gcc GCC_PCIE_1_PIPE_CLK>;
++			clock-names = "aux",
++				      "cfg",
++				      "bus_master",
++				      "bus_slave",
++				      "slave_q2a",
++				      "pipe";
++			assigned-clocks = <&gcc GCC_PCIE_1_AUX_CLK>;
++			assigned-clock-rates = <19200000>;
++			interconnects = <&pcie_east_anoc MASTER_PCIE_1 QCOM_ICC_TAG_ALWAYS
++					 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ALWAYS>,
++					<&hsc_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ALWAYS
++					 &pcie_east_slv_noc SLAVE_PCIE_1 QCOM_ICC_TAG_ALWAYS>;
++			interconnect-names = "pcie-mem",
++					     "cpu-pcie";
++			resets = <&gcc GCC_PCIE_1_TUNNEL_BCR>,
++				 <&usb4_1 QCOM_GLYMUR_USB4_PCIE_PIPE>,
++				 <&usb4_1 QCOM_GLYMUR_USB4_PCIE_PERST>;
++			reset-names = "pci",
++				      "pipe",
++				      "perst";
++			power-domains = <&gcc GCC_PCIE_1_TUNNEL_GDSC>;
++			required-opps = <&rpmhpd_opp_nom>;
++
++			/* Root port: external facing, its devices untrusted (IOMMU). */
++			pcie@0 {
++				device_type = "pci";
++				reg = <0x0 0x0 0x0 0x0 0x0>;
++				bus-range = <0x01 0xff>;
++				#address-cells = <3>;
++				#size-cells = <2>;
++				ranges;
++				external-facing;
++				usb4-host-interface = <&usb4_1>;
++			};
++		};
++	};
++};
++
+ &tcsr {
+ 	vdda-qrefrpt0-0p9-supply = <&vreg_l2f_e1>;
+ 	vdda-qrefrpt1-0p9-supply = <&vreg_l2f_e1>;
+@@ -1305,6 +1700,93 @@ &tlmm {
+ 			       <65 1>, /* EC reset */
+ 			       <90 1>; /* TPM */
+ 
++	/* USB4 router 0 sideband pads: prepare states before the router reset, active after it. */
++	usb4_0_sbrx_prepare: usb4-0-sbrx-prepare-state {
++		pins = "gpio163";
++		function = "gpio";
++		bias-pull-down;
++		output-disable;
++	};
++
++	usb4_0_sbtx_b_prepare: usb4-0-sbtx-b-prepare-state {
++		pins = "gpio165";
++		drive-strength = <10>;
++		output-high;
++	};
++
++	usb4_0_sbtx_a_prepare: usb4-0-sbtx-a-prepare-state {
++		pins = "gpio164";
++		function = "gpio";
++		drive-strength = <10>;
++		bias-pull-down;
++		output-low;
++	};
++
++	usb4_0_sbrx_active: usb4-0-sbrx-active-state {
++		pins = "gpio163";
++		function = "usb0_sbrx";
++		bias-disable;
++		output-disable;
++	};
++
++	usb4_0_sbtx_b_active: usb4-0-sbtx-b-active-state {
++		pins = "gpio165";
++		function = "usb0_sbtx";
++		drive-strength = <10>;
++	};
++
++	usb4_0_sbtx_a_active: usb4-0-sbtx-a-active-state {
++		pins = "gpio164";
++		function = "usb0_sbtx";
++		drive-strength = <10>;
++		bias-pull-up;
++		output-disable;
++	};
++
++
++	/* USB4 router 1 sideband pads: prepare states before the router reset, active after it. */
++	usb4_1_sbrx_prepare: usb4-1-sbrx-prepare-state {
++		pins = "gpio172";
++		function = "gpio";
++		bias-pull-down;
++		output-disable;
++	};
++
++	usb4_1_sbtx_b_prepare: usb4-1-sbtx-b-prepare-state {
++		pins = "gpio174";
++		drive-strength = <10>;
++		output-high;
++	};
++
++	usb4_1_sbtx_a_prepare: usb4-1-sbtx-a-prepare-state {
++		pins = "gpio173";
++		function = "gpio";
++		drive-strength = <10>;
++		bias-pull-down;
++		output-low;
++	};
++
++	usb4_1_sbrx_active: usb4-1-sbrx-active-state {
++		pins = "gpio172";
++		function = "usb1_sbrx";
++		bias-disable;
++		output-disable;
++	};
++
++	usb4_1_sbtx_b_active: usb4-1-sbtx-b-active-state {
++		pins = "gpio174";
++		function = "usb1_sbtx";
++		drive-strength = <10>;
++	};
++
++	usb4_1_sbtx_a_active: usb4-1-sbtx-a-active-state {
++		pins = "gpio173";
++		function = "usb1_sbtx";
++		drive-strength = <10>;
++		bias-pull-up;
++		output-disable;
++	};
++
+ 	tpad_default: tpad-default-state {
+ 		pins = "gpio3";
+ 		function = "gpio";
+@@ -1493,6 +1975,11 @@ &usb_0 {
+ 	/delete-property/ usb-role-switch;
+ 	dr_mode = "host";
+ 
++	/* U2/U3 exit across a USB4 tunnel needs GUSB3PIPECTL.DEPOCHANGE clear. */
++	snps,dis-del-phy-power-chg-quirk;
++	/* The SuperSpeed port can be tunnelled through USB4 router 0 */
++	usb4-host-interface = <&usb4_0>;
++
+ 	status = "okay";
+ };
+ 
+@@ -1514,6 +2001,26 @@ &usb_0_qmpphy {
+ 	vdda-pll-supply = <&vreg_l4c_e0>;
+ 	refgen-supply = <&vreg_l2f_e0>;
+ 
++	/* USB4 DP producer/AUX block(s) written during USB4 PHY setup */
++	reg = <0x0 0x00fd5000 0x0 0x8000>,
++	      <0x0 0x00fe6000 0x0 0xcc>;
++	reg-names = "phy", "usb4-dp-aux";
++
++	/* USB4 mode also needs the P2RR2P pipe clock. */
++	clocks = <&gcc GCC_USB3_PRIM_PHY_AUX_CLK>,
++		 <&rpmhcc RPMH_CXO_CLK>,
++		 <&gcc GCC_USB3_PRIM_PHY_COM_AUX_CLK>,
++		 <&gcc GCC_USB3_PRIM_PHY_PIPE_CLK>,
++		 <&gcc GCC_USB4_0_PHY_P2RR2P_PIPE_CLK>;
++	clock-names = "aux",
++		      "ref",
++		      "com_aux",
++		      "usb3_pipe",
++		      "p2rr2p_pipe";
++
++	/* USB4 receiver equalisation: ACPI UBF0 PRT0 RXEQ 0x6F */
++	qcom,usb4-rx-eq = <0x6f>;
++
+ 	status = "okay";
+ };
+ 
+@@ -1527,6 +2034,11 @@ &usb_1 {
+ 	/delete-property/ usb-role-switch;
+ 	dr_mode = "host";
+ 
++	/* U2/U3 exit across a USB4 tunnel needs GUSB3PIPECTL.DEPOCHANGE clear. */
++	snps,dis-del-phy-power-chg-quirk;
++	/* The SuperSpeed port can be tunnelled through USB4 router 1 */
++	usb4-host-interface = <&usb4_1>;
++
+ 	status = "okay";
+ };
+ 
+@@ -1548,6 +2060,27 @@ &usb_1_qmpphy {
+ 	vdda-pll-supply = <&vreg_l4c_e0>;
+ 	refgen-supply = <&vreg_l2f_e0>;
+ 
++	/* USB4 DP producer/AUX block(s) written during USB4 PHY setup */
++	reg = <0x0 0x00fde000 0x0 0x8000>,
++	      <0x0 0x00fe6000 0x0 0xcc>,
++	      <0x0 0x088f0000 0x0 0xcc>;
++	reg-names = "phy", "usb4-dp-aux", "usb4-dp-aux2";
++
++	/* USB4 mode also needs the P2RR2P pipe clock. */
++	clocks = <&gcc GCC_USB3_SEC_PHY_AUX_CLK>,
++		 <&tcsr TCSR_USB4_1_CLKREF_EN>,
++		 <&gcc GCC_USB3_SEC_PHY_COM_AUX_CLK>,
++		 <&gcc GCC_USB3_SEC_PHY_PIPE_CLK>,
++		 <&gcc GCC_USB4_1_PHY_P2RR2P_PIPE_CLK>;
++	clock-names = "aux",
++		      "ref",
++		      "com_aux",
++		      "usb3_pipe",
++		      "p2rr2p_pipe";
++
++	/* USB4 receiver equalisation: ACPI UBF0 PRT1 RXEQ 0x6F */
++	qcom,usb4-rx-eq = <0x6f>;
++
+ 	status = "okay";
+ };
+ 

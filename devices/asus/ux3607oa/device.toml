@@ -30,9 +30,10 @@ config = "boot.toml"
 # Board-signed DSP, video and Wi-Fi board files from ASUS's UX3607OA driver
 # package (SOCPackage 1.312.4500.0, sha256 e8f2389a...). Personal input, never
 # published: /etc/luma/device-firmware, in the initramfs via rpm-ostree
-# initramfs-etc, found through firmware_class.path.
+# initramfs-etc, found through firmware_class.path. QcUsb4Filter8480.sys (USB4
+# driver): luma-ux3607oa-usb4-firmware writes the two router images beside it.
 manifest = "firmware.manifest"
-files = 6
+files = 7
 store = "/etc/luma/device-firmware"
 
 [install]

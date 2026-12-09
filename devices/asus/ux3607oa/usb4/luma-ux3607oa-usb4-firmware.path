@@ -1,0 +1,8 @@
+[Unit]
+Description=Watch for the ASUS USB4 driver file
+
+[Path]
+PathExists=/etc/luma/device-firmware/qcom/glymur/ASUSTeK/UX3607OA/QcUsb4Filter8480.sys
+
+[Install]
+WantedBy=paths.target

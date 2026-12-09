@@ -6,11 +6,11 @@
 %global __requires_exclude_from ^/usr/lib/modules/.*$
 # modules_install strips before signing; RPM must not strip again.
 %global __spec_install_post %{nil}
-%global kver 7.3.6-6.luma.zenbooka16.fc44.aarch64
+%global kver 7.3.6-7.luma.zenbooka16.fc44.aarch64
 %global dtb qcom/glymur-asus-zenbook-a16-ux3607oa.dtb
 Name: kernel-zenbook-a16
 Version: 7.3.6
-Release: 6.luma.zenbooka16%{?dist}
+Release: 7.luma.zenbooka16%{?dist}
 Summary: Linux for the ASUS Zenbook A16 (UX3607OA, Snapdragon X2 Elite)
 License: GPL-2.0-only
 URL: https://www.kernel.org
@@ -80,13 +80,14 @@ install -m 0644 devices/asus/ux3607oa/rtc/luma-ux3607oa-rtc-restore.service \
     devices/asus/ux3607oa/rtc/luma-ux3607oa-rtc-save.timer %{buildroot}%{_unitdir}/
 ln -s ../luma-ux3607oa-rtc-restore.service %{buildroot}%{_unitdir}/sysinit.target.wants/
 ln -s ../luma-ux3607oa-rtc-save.timer %{buildroot}%{_unitdir}/timers.target.wants/
-install -D -m 0755 devices/asus/ux3607oa/usbc/luma-ux3607oa-usbc %{buildroot}/usr/libexec/luma/luma-ux3607oa-usbc
-install -D -m 0644 devices/asus/ux3607oa/usbc/60-luma-ux3607oa-usbc.rules %{buildroot}%{_udevrulesdir}/60-luma-ux3607oa-usbc.rules
-install -d -m 0755 %{buildroot}%{_userunitdir}/default.target.wants %{buildroot}%{_userunitdir}/graphical-session.target.wants
-install -m 0644 devices/asus/ux3607oa/usbc/luma-ux3607oa-usbc-notice.path \
-    devices/asus/ux3607oa/usbc/luma-ux3607oa-usbc-notice.service %{buildroot}%{_userunitdir}/
-ln -s ../luma-ux3607oa-usbc-notice.path %{buildroot}%{_userunitdir}/default.target.wants/
-ln -s ../luma-ux3607oa-usbc-notice.service %{buildroot}%{_userunitdir}/graphical-session.target.wants/
+# USB4 host router images, extracted on the machine from ASUS's USB4 driver
+# (QcUsb4Filter8480.sys) in the device firmware store; see the helper.
+install -D -m 0755 devices/asus/ux3607oa/usb4/luma-ux3607oa-usb4-firmware %{buildroot}/usr/libexec/luma/luma-ux3607oa-usb4-firmware
+install -d -m 0755 %{buildroot}%{_unitdir}/paths.target.wants
+install -m 0644 devices/asus/ux3607oa/usb4/luma-ux3607oa-usb4-firmware.service \
+    devices/asus/ux3607oa/usb4/luma-ux3607oa-usb4-firmware.path %{buildroot}%{_unitdir}/
+ln -s ../luma-ux3607oa-usb4-firmware.service %{buildroot}%{_unitdir}/sysinit.target.wants/
+ln -s ../luma-ux3607oa-usb4-firmware.path %{buildroot}%{_unitdir}/paths.target.wants/
 install -d -m 0755 %{buildroot}/usr/share/licenses/%{name}
 install -m 0644 "$source_dir/COPYING" "$source_dir/LICENSES/preferred/GPL-2.0" \
     "$source_dir/LICENSES/exceptions/Linux-syscall-note" %{buildroot}/usr/share/licenses/%{name}/
@@ -97,7 +98,11 @@ grep -Fxq 'CONFIG_SECURITY_SELINUX=y' %{buildroot}/usr/lib/modules/%{kver}/confi
 grep -Fxq 'CONFIG_ANDROID_BINDERFS=y' %{buildroot}/usr/lib/modules/%{kver}/config
 grep -Fxq '# CONFIG_RTC_DRV_QCOM_GLINK is not set' %{buildroot}/usr/lib/modules/%{kver}/config
 bash -n %{buildroot}/usr/libexec/luma/luma-ux3607oa-rtc
-bash -n %{buildroot}/usr/libexec/luma/luma-ux3607oa-usbc
+python3 -I -m py_compile %{buildroot}/usr/libexec/luma/luma-ux3607oa-usb4-firmware
+rm -rf %{buildroot}/usr/libexec/luma/__pycache__
+grep -Fxq 'CONFIG_USB4_QCOM=m' %{buildroot}/usr/lib/modules/%{kver}/config
+grep -Fxq 'CONFIG_PCIE_QCOM_USB4=y' %{buildroot}/usr/lib/modules/%{kver}/config
+test "$(dtc -I dtb -O dts %{buildroot}/usr/lib/modules/%{kver}/devicetree 2>/dev/null | grep -c '"qcom,glymur-usb4"')" = 2
 grep -Fxq 'kernel/fs/squashfs/squashfs.ko' %{buildroot}/usr/lib/modules/%{kver}/modules.builtin
 file %{buildroot}/usr/lib/modules/%{kver}/vmlinuz | grep -E 'ARM64|Aarch64|aarch64'
 cmp %{buildroot}/usr/lib/modules/%{kver}/devicetree %{buildroot}/usr/lib/modules/%{kver}/dtb/%{dtb}
@@ -127,14 +132,24 @@ PY
 %{_unitdir}/luma-ux3607oa-rtc-save.timer
 %{_unitdir}/sysinit.target.wants/luma-ux3607oa-rtc-restore.service
 %{_unitdir}/timers.target.wants/luma-ux3607oa-rtc-save.timer
-%attr(0755,root,root) /usr/libexec/luma/luma-ux3607oa-usbc
-%{_udevrulesdir}/60-luma-ux3607oa-usbc.rules
-%{_userunitdir}/luma-ux3607oa-usbc-notice.path
-%{_userunitdir}/luma-ux3607oa-usbc-notice.service
-%{_userunitdir}/default.target.wants/luma-ux3607oa-usbc-notice.path
-%{_userunitdir}/graphical-session.target.wants/luma-ux3607oa-usbc-notice.service
+%attr(0755,root,root) /usr/libexec/luma/luma-ux3607oa-usb4-firmware
+%{_unitdir}/luma-ux3607oa-usb4-firmware.service
+%{_unitdir}/luma-ux3607oa-usb4-firmware.path
+%{_unitdir}/sysinit.target.wants/luma-ux3607oa-usb4-firmware.service
+%{_unitdir}/paths.target.wants/luma-ux3607oa-usb4-firmware.path
 
 %changelog
+* Wed Dec 09 2026 Project Luma <builder@simplyluma.com> - 7.3.6-7.luma.zenbooka16
+- USB4/Thunderbolt host routers (patches 0022-): Glymur USB4 host router,
+  tunnelled PCIe, DP tunnels and Type-C handover from the Omarchy kernel, both
+  A16 routers in the devicetree; router firmware loaded on first use
+- Router images extracted on the machine from ASUS's QcUsb4Filter8480.sys in
+  the device firmware store (luma-ux3607oa-usb4-firmware)
+- pmic_glink_altmode resyncs port state after resume; msm DP retries link
+  training with LTTPRs in transparent mode
+- WSA VI backend takes 2 to 8 channels
+- The USB-C "dock won't work" notice is gone: Thunderbolt docks work
+
 * Tue Dec 08 2026 Project Luma <builder@simplyluma.com> - 7.3.6-6.luma.zenbooka16
 - AudioReach speaker protection support (patches 0007-0021): module parameter
   blobs, per-board calibration file (qcom/glymur/<board>-cal.bin, fail closed),

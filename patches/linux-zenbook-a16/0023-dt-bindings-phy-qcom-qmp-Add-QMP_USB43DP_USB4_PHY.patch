@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Tue, 8 Dec 2026 20:34:06 -0500
+Subject: [PATCH 23/29] dt-bindings: phy: qcom,qmp: Add QMP_USB43DP_USB4_PHY
+
+Omarchy 2315-dt-bindings-phy-qcom-qmp-usb3-dp-Extend-X1E-descript.patch, header part: the USB4 PHY index of the USB43DP combo PHY.
+---
+ include/dt-bindings/phy/phy-qcom-qmp.h | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/include/dt-bindings/phy/phy-qcom-qmp.h b/include/dt-bindings/phy/phy-qcom-qmp.h
+index 6b43ea9e0..1c3ce0c02 100644
+--- a/include/dt-bindings/phy/phy-qcom-qmp.h
++++ b/include/dt-bindings/phy/phy-qcom-qmp.h
+@@ -16,6 +16,7 @@
+ /* QMP USB4-USB3-DP PHYs */
+ #define QMP_USB43DP_USB3_PHY		0
+ #define QMP_USB43DP_DP_PHY		1
++#define QMP_USB43DP_USB4_PHY		2
+ 
+ /* QMP PCIE PHYs */
+ #define QMP_PCIE_PIPE_CLK		0

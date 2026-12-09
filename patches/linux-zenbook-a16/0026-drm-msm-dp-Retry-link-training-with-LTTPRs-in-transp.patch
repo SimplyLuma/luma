@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Tue, 8 Dec 2026 20:37:10 -0500
+Subject: [PATCH 26/29] drm/msm/dp: Retry link training with LTTPRs in
+ transparent mode
+
+At a cold plug or at boot a repeater can time out in non-transparent
+mode ("link training of LTTPR(s) failed. ret=-110"), and the link stays
+down until the cable is replugged. When repeater training fails, switch
+the LTTPRs to transparent mode and train the sink through them, without
+using up a rate or lane fallback step.
+---
+ drivers/gpu/drm/msm/dp/dp_ctrl.c | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/drivers/gpu/drm/msm/dp/dp_ctrl.c b/drivers/gpu/drm/msm/dp/dp_ctrl.c
+index 1792e88ff..7b34dc409 100644
+--- a/drivers/gpu/drm/msm/dp/dp_ctrl.c
++++ b/drivers/gpu/drm/msm/dp/dp_ctrl.c
+@@ -196,6 +196,8 @@ struct msm_dp_ctrl_private {
+ 	bool lttpr_tps4_eq_failed;
+ 	/* Equalize repeaters with TPS3 instead of TPS4 for this link. */
+ 	bool lttpr_eq_tps3;
++	/* Training of a repeater (not the sink) failed on the last attempt. */
++	bool lttpr_train_failed;
+ 	bool phy_powered_on;
+ };
+ 
+@@ -2141,6 +2143,7 @@ static int msm_dp_ctrl_link_train(struct msm_dp_ctrl_private *ctrl,
+ 	}
+ 
+ 	ret = 0;
++	ctrl->lttpr_train_failed = false;
+ 	for (i = ctrl->link->lttpr_count - 1; i >= 0; i--) {
+ 		enum drm_dp_phy dp_phy = DP_PHY_LTTPR(i);
+ 
+@@ -2152,6 +2155,7 @@ static int msm_dp_ctrl_link_train(struct msm_dp_ctrl_private *ctrl,
+ 	}
+ 
+ 	if (ret) {
++		ctrl->lttpr_train_failed = true;
+ 		DRM_ERROR("link training of LTTPR(s) failed. ret=%d\n", ret);
+ 		goto end;
+ 	}
+@@ -3081,6 +3085,19 @@ int msm_dp_ctrl_on_link(struct msm_dp_ctrl *msm_dp_ctrl,
+ 		} else if (msm_dp_aux_usb4_attached(ctrl->aux)) {
+ 			/* Native voltage/rate retries do not own the tunneled receiver. */
+ 			break;
++		} else if (ctrl->lttpr_train_failed && ctrl->link->lttpr_count > 0 &&
++			   msm_dp_aux_link_plugged(ctrl->aux)) {
++			/*
++			 * A repeater that is not ready yet, e.g. right after a
++			 * cold plug or at boot, times out in non-transparent mode.
++			 * Fall back to transparent mode and train the sink through
++			 * it, without using up a fallback step.
++			 */
++			dev_info(ctrl->dev, "LTTPR training failed (%d), retrying in transparent mode\n", rc);
++			drm_dp_lttpr_set_transparent_mode(ctrl->aux, true);
++			ctrl->link->lttpr_count = 0;
++			link_train_max_retries++;
++			msleep(20);
+ 		} else if (training_step == DP_TRAINING_1) {
+ 			/* link train_1 failed */
+ 			if (!msm_dp_aux_link_plugged(ctrl->aux))

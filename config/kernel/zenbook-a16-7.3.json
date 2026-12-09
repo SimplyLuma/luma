@@ -1,7 +1,7 @@
 {
   "schema": "org.projectluma.kernel-source/v1",
   "version": "7.3.6",
-  "release": "7.3.6-6.luma.zenbooka16.fc44.aarch64",
+  "release": "7.3.6-7.luma.zenbooka16.fc44.aarch64",
   "architecture": "aarch64",
   "device_tree": "qcom/glymur-asus-zenbook-a16-ux3607oa.dtb",
   "sources": {
@@ -117,9 +117,41 @@
       {
         "path": "0021-arm64-dts-qcom-glymur-asus-zenbook-a16-require-speak.patch",
         "sha256": "cfc9da2294f4ef38d3abe804ae48e455c24559d1b9df6b4e27dd133125e1c435"
+      },
+      {
+        "path": "0022-Add-the-Glymur-USB4-host-router-stack-from-Omarchy.patch",
+        "sha256": "ec1ab48f0baf8b45873d3f34d6df32bd2c95c1f531181b2b8b280b85c5908379"
+      },
+      {
+        "path": "0023-dt-bindings-phy-qcom-qmp-Add-QMP_USB43DP_USB4_PHY.patch",
+        "sha256": "29cd0c7f95158481959f4b1483d566baef7f707c5fb2719904a106df76be2335"
+      },
+      {
+        "path": "0024-arm64-dts-qcom-zenbook-a16-Describe-the-USB4-host-ro.patch",
+        "sha256": "0cc8e8087e3ee24ba49b5e3ea5327aeac1dacbc435f69d1f14a136b3fe0ae50c"
+      },
+      {
+        "path": "0025-soc-qcom-pmic_glink_altmode-Resync-port-state-after-.patch",
+        "sha256": "6e9e337344a243985828e43fc734649212dbaacc64bf1c0f3fc5e986a6694599"
+      },
+      {
+        "path": "0026-drm-msm-dp-Retry-link-training-with-LTTPRs-in-transp.patch",
+        "sha256": "c0607f8583eb96086ceedd906fc40517e33b654ef0ca4809dc4f92df4be7c14f"
+      },
+      {
+        "path": "0027-ASoC-qcom-x1e80100-Allow-2-to-8-channels-on-the-WSA-.patch",
+        "sha256": "2531f9264a02f42e52ee1c11f899661d9da1f1bfb688d5faaa26d7eab903ab1e"
+      },
+      {
+        "path": "0028-thunderbolt-qcom-usb4-host-Load-the-router-firmware-.patch",
+        "sha256": "74429e6a42cc60871ad64680cb3cad2cd4a6012beb02a458959566b8d8f459cb"
+      },
+      {
+        "path": "0029-Add-the-Omarchy-prerequisites-of-the-Glymur-USB4-sta.patch",
+        "sha256": "60eb23f8d17c6c9dc3262955f5ccac083bd5fbc90aeb0d540e3c2a2d95e77827"
       }
     ],
-    "result_tree": "b8a5c74c60c390d038dec0ef00e7e176d7c8bb43"
+    "result_tree": "256e41ceb3aaadeaaeb339e469c808e4d82f0134"
   },
   "base_config": {
     "source": "a16",

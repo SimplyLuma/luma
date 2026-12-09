@@ -1,0 +1,14 @@
+[Unit]
+Description=USB4 host router firmware from the ASUS USB4 driver
+Documentation=file:///usr/share/luma/kernel/source-lock.json
+DefaultDependencies=no
+After=local-fs.target
+Before=sysinit.target shutdown.target
+Conflicts=shutdown.target
+ConditionPathExists=/etc/luma/device-firmware/qcom/glymur/ASUSTeK/UX3607OA/QcUsb4Filter8480.sys
+ConditionPathExists=|!/etc/luma/device-firmware/qcom/glymur/ASUSTeK/UX3607OA/usb4-router-legacy.bin
+ConditionPathExists=|!/etc/luma/device-firmware/qcom/glymur/ASUSTeK/UX3607OA/usb4-router-v2.bin
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/luma/luma-ux3607oa-usb4-firmware /etc/luma/device-firmware/qcom/glymur/ASUSTeK/UX3607OA/QcUsb4Filter8480.sys /etc/luma/device-firmware

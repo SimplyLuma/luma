@@ -1,0 +1,78 @@
+#!/usr/bin/python3 -I
+# SPDX-License-Identifier: Apache-2.0
+"""Copy the A16's USB4 host router MCU images out of Qualcomm's Windows filter
+driver (QcUsb4Filter8480.sys from ASUS's UX3607OA driver package) into the
+Luma device firmware store. Only images whose SHA-256 is pinned below are
+written; nothing is downloaded or redistributed.
+
+Usage: luma-ux3607oa-usb4-firmware QcUsb4Filter8480.sys [STORE]
+STORE defaults to /etc/luma/device-firmware. Exit 0 = both images present.
+"""
+import hashlib, os, struct, sys
+
+MCU_MEMORY = 0x100000
+DIR = 'qcom/glymur/ASUSTeK/UX3607OA'
+# (file, sha256, size): router 0 = legacy MCU layout (port 0), router 1 = v2 (port 1).
+IMAGES = (
+    ('usb4-router-legacy.bin', '0f2eb991490ce26b7d3932f2af44987f61e033f5b689e5bf7642f457a13cbb1d', 39152),
+    ('usb4-router-v2.bin', '2fc59d3dba382135defd85dc303052c85aefb22001f675f33ade0b7f6a52963f', 48268),
+)
+
+
+def is_record_run(data, start, size):
+    """data[start:start+size] is exactly a chain of (address, count, words)
+    MCU load records that starts at address 0 and only moves upwards."""
+    pos, end, top = start, start + size, 0
+    while pos < end:
+        if end - pos < 8:
+            return False
+        address, count = struct.unpack_from('<II', data, pos)
+        if (pos == start and address) or not count or address % 4 or address < top \
+                or address + 4 * count > MCU_MEMORY:
+            return False
+        top = address + 4 * count
+        pos += 8 + 4 * count
+    return pos == end
+
+
+def find(data, sha, size):
+    for start in range(0, len(data) - size + 1, 4):
+        if data[start:start + 4] == b'\0\0\0\0' and is_record_run(data, start, size):
+            blob = data[start:start + size]
+            if hashlib.sha256(blob).hexdigest() == sha:
+                return blob
+    return None
+
+
+def main():
+    if len(sys.argv) not in (2, 3):
+        print(__doc__, file=sys.stderr)
+        return 1
+    data = open(sys.argv[1], 'rb').read()
+    store = sys.argv[2] if len(sys.argv) == 3 else '/etc/luma/device-firmware'
+    target_dir = os.path.join(store, DIR)
+    missing = 0
+    for name, sha, size in IMAGES:
+        target = os.path.join(target_dir, name)
+        try:
+            if hashlib.sha256(open(target, 'rb').read()).hexdigest() == sha:
+                print(f'{target}: already present (sha256 OK)')
+                continue
+        except OSError:
+            pass
+        blob = find(data, sha, size)
+        if blob is None:
+            print(f'{name}: pinned image not in {sys.argv[1]}', file=sys.stderr)
+            missing += 1
+            continue
+        os.makedirs(target_dir, mode=0o755, exist_ok=True)
+        with open(target + '.new', 'wb') as out:
+            out.write(blob)
+        os.chmod(target + '.new', 0o644)
+        os.replace(target + '.new', target)
+        print(f'{target}: written, sha256 {sha}')
+    return 2 if missing else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

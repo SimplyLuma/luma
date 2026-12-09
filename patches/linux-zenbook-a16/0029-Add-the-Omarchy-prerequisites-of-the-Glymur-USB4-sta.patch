@@ -1,0 +1,200 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Tue, 8 Dec 2026 20:41:48 -0500
+Subject: [PATCH 29/29] Add the Omarchy prerequisites of the Glymur USB4 stack
+
+From Omarchy linux-omarchy-aarch64 (omarchy-pkgs 52458e21612c), outside
+the USB4 patch set: 2448 driver core: platform: Add option to skip
+delay applying clock defaults (used by msm dp, 2449), the msm dp display
+header, and the Thunderbolt switch/tunnel/quirk changes the tested
+kernel ran with.
+---
+ drivers/base/platform.c             |  8 ++++--
+ drivers/gpu/drm/msm/dp/dp_display.h |  1 +
+ drivers/thunderbolt/quirks.c        | 44 +++++++++++++++++++++++++++++
+ drivers/thunderbolt/switch.c        |  8 ++++++
+ drivers/thunderbolt/tunnel.c        | 28 ++++++++++++++++++
+ include/linux/platform_device.h     |  6 ++++
+ 6 files changed, 92 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/base/platform.c b/drivers/base/platform.c
+index 66f9ec73d..b7b7a2c63 100644
+--- a/drivers/base/platform.c
++++ b/drivers/base/platform.c
+@@ -1494,9 +1494,11 @@ static int platform_probe(struct device *_dev)
+ 	if (unlikely(drv->probe == platform_probe_fail))
+ 		return -ENXIO;
+ 
+-	ret = of_clk_set_defaults(_dev->of_node, false);
+-	if (ret < 0)
+-		return ret;
++	if (!drv->driver_managed_clk_defaults) {
++		ret = of_clk_set_defaults(_dev->of_node, false);
++		if (ret < 0)
++			return ret;
++	}
+ 
+ 	ret = dev_pm_domain_attach(_dev, PD_FLAG_ATTACH_POWER_ON |
+ 					 PD_FLAG_DETACH_POWER_OFF);
+diff --git a/drivers/gpu/drm/msm/dp/dp_display.h b/drivers/gpu/drm/msm/dp/dp_display.h
+index 83117e761..86176ee47 100644
+--- a/drivers/gpu/drm/msm/dp/dp_display.h
++++ b/drivers/gpu/drm/msm/dp/dp_display.h
+@@ -42,5 +42,6 @@ void msm_dp_display_atomic_enable(struct msm_dp *dp_display,
+ enum drm_mode_status msm_dp_display_mode_valid(struct msm_dp *dp,
+ 					       const struct drm_display_info *info,
+ 					       const struct drm_display_mode *mode);
++void msm_dp_display_edp_read_caps_early(struct msm_dp *msm_dp_display);
+ 
+ #endif /* _DP_DISPLAY_H_ */
+diff --git a/drivers/thunderbolt/quirks.c b/drivers/thunderbolt/quirks.c
+index 96b7fe038..d9dd3095a 100644
+--- a/drivers/thunderbolt/quirks.c
++++ b/drivers/thunderbolt/quirks.c
+@@ -30,6 +30,24 @@ static void quirk_clx_disable(struct tb_switch *sw)
+ 	tb_sw_dbg(sw, "disabling CL states\n");
+ }
+ 
++static void quirk_no_system_sleep(struct tb_switch *sw)
++{
++	sw->quirks |= QUIRK_NO_SYSTEM_SLEEP;
++	tb_sw_dbg(sw, "keeping routers awake in system sleep\n");
++}
++
++static void quirk_dp_in_retry(struct tb_switch *sw)
++{
++	sw->quirks |= QUIRK_DP_IN_RETRY;
++	tb_sw_dbg(sw, "retrying DP IN adapters after DPRX failures\n");
++}
++
++static void quirk_dp_teardown_delay(struct tb_switch *sw)
++{
++	sw->quirks |= QUIRK_DP_TEARDOWN_DELAY;
++	tb_sw_dbg(sw, "spacing out DP tunnel teardowns\n");
++}
++
+ static void quirk_usb3_maximum_bandwidth(struct tb_switch *sw)
+ {
+ 	struct tb_port *port;
+@@ -117,6 +135,32 @@ static const struct tb_quirk tb_quirks[] = {
+ 	{ 0x0438, 0x0209, 0x0000, 0x0000, quirk_clx_disable },
+ 	{ 0x0438, 0x020a, 0x0000, 0x0000, quirk_clx_disable },
+ 	{ 0x0438, 0x020b, 0x0000, 0x0000, quirk_clx_disable },
++	/*
++	 * With CL states on the links of the NVIDIA N1x host router, a
++	 * monitor behind a DisplayPort tunnel never syncs to the first link
++	 * training and keeps dropping HPD.
++	 */
++	{ 0x0955, 0x1372, 0x0000, 0x0000, quirk_clx_disable },
++	/*
++	 * The NVIDIA N1x keeps its host routers powered through system sleep,
++	 * so a router asked to sleep never gets the reset that brings it back
++	 * and stops answering once a device is connected.
++	 */
++	{ 0x0955, 0x1372, 0x0000, 0x0000, quirk_no_system_sleep },
++	/*
++	 * The DP IN adapters of the NVIDIA N1x host router are wired to the
++	 * GPU on the same chip and never report hotplug, so one DPRX
++	 * negotiation that does not finish (the GPU missed a monitor's HPD)
++	 * would leave them unused until the router is reset.
++	 */
++	{ 0x0955, 0x1372, 0x0000, 0x0000, quirk_dp_in_retry },
++	/*
++	 * When a dock with two monitors is unplugged, the N1x GPU firmware
++	 * misses the second of two HPD drops that arrive within a few
++	 * milliseconds and keeps reporting that monitor as connected until
++	 * the next system sleep, so it cannot be used again after a replug.
++	 */
++	{ 0x0955, 0x1372, 0x0000, 0x0000, quirk_dp_teardown_delay },
+ };
+ 
+ /**
+diff --git a/drivers/thunderbolt/switch.c b/drivers/thunderbolt/switch.c
+index cf571a7c9..41485bfee 100644
+--- a/drivers/thunderbolt/switch.c
++++ b/drivers/thunderbolt/switch.c
+@@ -3689,6 +3689,14 @@ void tb_switch_suspend(struct tb_switch *sw, bool runtime)
+ 
+ 	tb_switch_set_wake(sw, flags, runtime);
+ 
++	/*
++	 * A router leaves sleep through the reset it gets when the host
++	 * interface is powered off. Where that does not happen in system
++	 * sleep, keep the routers awake instead.
++	 */
++	if (!runtime && (sw->tb->root_switch->quirks & QUIRK_NO_SYSTEM_SLEEP))
++		return;
++
+ 	if (tb_switch_is_usb4(sw))
+ 		usb4_switch_set_sleep(sw);
+ 	else
+diff --git a/drivers/thunderbolt/tunnel.c b/drivers/thunderbolt/tunnel.c
+index ffd2d04b3..b1794c557 100644
+--- a/drivers/thunderbolt/tunnel.c
++++ b/drivers/thunderbolt/tunnel.c
+@@ -361,6 +361,32 @@ static int tb_pci_set_ext_encapsulation(struct tb_tunnel *tunnel, bool enable)
+ 	return 0;
+ }
+ 
++static void tb_pci_destroy(struct tb_tunnel *tunnel)
++{
++	struct tb_nhi *nhi = tunnel->tb->nhi;
++
++	if (nhi->ops->pcie_tunnel_put)
++		nhi->ops->pcie_tunnel_put(nhi);
++}
++
++/*
++ * Some hosts' PCIe ports cannot signal a hotplug once they have runtime
++ * suspended, so the link of a tunnel that comes up behind one goes unnoticed.
++ * Let the NHI glue keep them powered for as long as the tunnel exists.
++ */
++static void tb_pci_hold_ports(struct tb_tunnel *tunnel)
++{
++	struct tb_nhi *nhi;
++
++	if (!tunnel->tb)
++		return;
++
++	nhi = tunnel->tb->nhi;
++	if (nhi->ops->pcie_tunnel_get)
++		nhi->ops->pcie_tunnel_get(nhi);
++	tunnel->destroy = tb_pci_destroy;
++}
++
+ static int tb_pci_activate(struct tb_tunnel *tunnel, bool activate)
+ {
+ 	int res;
+@@ -467,6 +493,7 @@ struct tb_tunnel *tb_tunnel_discover_pci(struct tb *tb, struct tb_port *down,
+ 
+ 	tunnel->activate = tb_pci_activate;
+ 	tunnel->src_port = down;
++	tb_pci_hold_ports(tunnel);
+ 
+ 	/*
+ 	 * Discover both paths even if they are not complete. We will
+@@ -547,6 +574,7 @@ struct tb_tunnel *tb_tunnel_alloc_pci(struct tb *tb, struct tb_port *up,
+ 	tunnel->activate = tb_pci_activate;
+ 	tunnel->src_port = down;
+ 	tunnel->dst_port = up;
++	tb_pci_hold_ports(tunnel);
+ 
+ 	path = tb_path_alloc(tb, down, TB_PCI_HOPID, up, TB_PCI_HOPID, 0,
+ 			     "PCIe Down");
+diff --git a/include/linux/platform_device.h b/include/linux/platform_device.h
+index 3d5bbcbae..b2204237e 100644
+--- a/include/linux/platform_device.h
++++ b/include/linux/platform_device.h
+@@ -292,6 +292,12 @@ struct platform_driver {
+ 	 * to setup and manage their own I/O address space.
+ 	 */
+ 	bool driver_managed_dma;
++	/*
++	 * Skip calling of_clk_set_defaults() before calling the probe function.
++	 * Use this if the driver needs to perform some initialization before
++	 * clock defaults (parent, rates) are applied.
++	 */
++	bool driver_managed_clk_defaults;
+ };
+ 
+ #define to_platform_driver(drv)	(container_of((drv), struct platform_driver, \

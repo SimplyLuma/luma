@@ -1,0 +1,128 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Tue, 8 Dec 2026 20:37:10 -0500
+Subject: [PATCH 25/29] soc: qcom: pmic_glink_altmode: Resync port state after
+ system resume
+
+A partner plugged or unplugged during s2idle leaves the DP connector
+disconnected until it is replugged: no new notification arrives after
+resume and the HPD bridge saw nothing while the display was suspended.
+
+On PM_POST_SUSPEND, re-run the worker of every DisplayPort port with its
+last state and re-send PAN_EN so the firmware reports all ports again.
+A repeated tunnelling state is not handed to the mux again, so an active
+USB4/Thunderbolt link is left alone.
+---
+ drivers/soc/qcom/pmic_glink_altmode.c | 57 ++++++++++++++++++++++++++-
+ 1 file changed, 56 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/soc/qcom/pmic_glink_altmode.c b/drivers/soc/qcom/pmic_glink_altmode.c
+index e0bf316eb..49c87f6ce 100644
+--- a/drivers/soc/qcom/pmic_glink_altmode.c
++++ b/drivers/soc/qcom/pmic_glink_altmode.c
+@@ -11,6 +11,7 @@
+ #include <linux/of_device.h>
+ #include <linux/mutex.h>
+ #include <linux/property.h>
++#include <linux/suspend.h>
+ #include <linux/soc/qcom/pdr.h>
+ #include <drm/bridge/aux-bridge.h>
+ 
+@@ -128,6 +129,10 @@ struct pmic_glink_altmode_port {
+ 
+ 	enum typec_orientation orientation;
+ 	u16 svid;
++	/* Last tunnelling state handed to the mux, to drop repeated notifications */
++	bool tunnel_applied;
++	u16 tunnel_svid;
++	enum typec_orientation tunnel_orientation;
+ 	struct usbc_sc8280x_tbt_data tbt_data;
+ 	u8 dp_data;
+ 	u8 mode;
+@@ -151,6 +156,7 @@ struct pmic_glink_altmode {
+ 	struct pmic_glink_client *client;
+ 
+ 	struct work_struct enable_work;
++	struct notifier_block pm_nb;
+ 
+ 	struct pmic_glink_altmode_port ports[PMIC_GLINK_MAX_PORTS];
+ };
+@@ -415,6 +421,11 @@ static void pmic_glink_altmode_worker(struct work_struct *work)
+ 			conn_status = connector_status_disconnected;
+ 
+ 		drm_aux_hpd_bridge_notify(&alt_port->bridge->dev, conn_status);
++	} else if (alt_port->mux_ctrl == MUX_CTRL_STATE_TUNNELING &&
++		   alt_port->tunnel_applied && alt_port->tunnel_svid == alt_port->svid &&
++		   alt_port->tunnel_orientation == alt_port->orientation) {
++		/* Same tunnel as before, e.g. the state re-sent after resume. */
++		dev_dbg(altmode->dev, "port %u: tunnelling state unchanged\n", alt_port->index);
+ 	} else if (alt_port->mux_ctrl == MUX_CTRL_STATE_TUNNELING) {
+ 		if (alt_port->svid == USB_TYPEC_TBT_SID)
+ 			pmic_glink_altmode_enable_tbt(altmode, alt_port);
+@@ -430,6 +441,10 @@ static void pmic_glink_altmode_worker(struct work_struct *work)
+ 		pmic_glink_altmode_safe(altmode, alt_port);
+ 	}
+ 
++	alt_port->tunnel_applied = alt_port->mux_ctrl == MUX_CTRL_STATE_TUNNELING;
++	alt_port->tunnel_svid = alt_port->svid;
++	alt_port->tunnel_orientation = alt_port->orientation;
++
+ 	pmic_glink_altmode_request(altmode, ALTMODE_PAN_ACK, alt_port->index);
+ }
+ 
+@@ -624,6 +639,41 @@ static void pmic_glink_altmode_pdr_notify(void *priv, int state)
+ 		schedule_work(&altmode->enable_work);
+ }
+ 
++/*
++ * A partner plugged or unplugged during system sleep can leave the DP
++ * controller without the HPD state: the notification is not repeated and
++ * the HPD bridge saw nothing while the display was suspended. After resume,
++ * hand every DisplayPort port's last state to the HPD bridge again and ask
++ * the firmware for the current state of all ports.
++ */
++static int pmic_glink_altmode_pm_notify(struct notifier_block *nb,
++					unsigned long action, void *data)
++{
++	struct pmic_glink_altmode *altmode = container_of(nb, struct pmic_glink_altmode, pm_nb);
++	unsigned int port;
++
++	if (action != PM_POST_SUSPEND)
++		return NOTIFY_DONE;
++
++	for (port = 0; port < ARRAY_SIZE(altmode->ports); port++) {
++		struct pmic_glink_altmode_port *alt_port = &altmode->ports[port];
++
++		if (alt_port->altmode && alt_port->svid == USB_TYPEC_DP_SID)
++			schedule_work(&alt_port->work);
++	}
++	schedule_work(&altmode->enable_work);
++
++	return NOTIFY_OK;
++}
++
++static void pmic_glink_altmode_pm_unregister(void *data)
++{
++	struct pmic_glink_altmode *altmode = data;
++
++	unregister_pm_notifier(&altmode->pm_nb);
++	cancel_work_sync(&altmode->enable_work);
++}
++
+ static const struct of_device_id pmic_glink_altmode_of_quirks[] = {
+ 	{ .compatible = "qcom,sc8180x-pmic-glink", .data = (void *)PMIC_GLINK_OWNER_USBC },
+ 	{}
+@@ -778,7 +828,12 @@ static int pmic_glink_altmode_probe(struct auxiliary_device *adev,
+ 
+ 	pmic_glink_client_register(altmode->client);
+ 
+-	return 0;
++	altmode->pm_nb.notifier_call = pmic_glink_altmode_pm_notify;
++	ret = register_pm_notifier(&altmode->pm_nb);
++	if (ret)
++		return ret;
++
++	return devm_add_action_or_reset(dev, pmic_glink_altmode_pm_unregister, altmode);
+ }
+ 
+ static const struct auxiliary_device_id pmic_glink_altmode_id_table[] = {

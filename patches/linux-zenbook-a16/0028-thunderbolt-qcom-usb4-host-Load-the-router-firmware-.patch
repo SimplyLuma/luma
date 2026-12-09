@@ -1,0 +1,69 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Tue, 8 Dec 2026 20:38:05 -0500
+Subject: [PATCH 28/29] thunderbolt: qcom-usb4-host: Load the router firmware
+ on first use if missing at probe
+
+The router image is extracted from the vendor driver on the machine and
+can arrive after the router probed (or after the initramfs ran). Probe
+no longer gives up on the router when the file is missing: it is
+requested again when the first USB4 or Thunderbolt partner starts the
+router.
+---
+ drivers/thunderbolt/qcom-usb4-host.c | 29 +++++++++++++++++++++-------
+ 1 file changed, 22 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/thunderbolt/qcom-usb4-host.c b/drivers/thunderbolt/qcom-usb4-host.c
+index a9ecf8438..a792e0b2e 100644
+--- a/drivers/thunderbolt/qcom-usb4-host.c
++++ b/drivers/thunderbolt/qcom-usb4-host.c
+@@ -169,6 +169,7 @@ struct qcom_usb4_host {
+ 	struct device *dev;
+ 	unsigned int port;
+ 	const struct qcom_usb4_router_desc *desc;
++	const char *fw_name;
+ 	void __iomem *router;
+ 
+ 	struct qcom_usb4_nhi qnhi;
+@@ -1235,6 +1236,14 @@ static int qcom_usb4_host_acquire(struct qcom_usb4_host *host)
+ 	int ret;
+ 
+ 	dev_dbg(host->dev, "USB4 partner: starting USB4 host router %u\n", host->port);
++	if (!host->fw) {
++		ret = request_firmware(&host->fw, host->fw_name, host->dev);
++		if (ret) {
++			dev_err(host->dev, "router firmware %s unavailable: %d\n",
++				host->fw_name, ret);
++			return ret;
++		}
++	}
+ 	ret = qcom_usb4_nhi_reset(&host->qnhi);
+ 	if (ret)
+ 		return ret;
+@@ -1844,13 +1853,19 @@ static int qcom_usb4_host_probe(struct platform_device *pdev)
+ 	if (ret)
+ 		goto err_unlist;
+ 
+-	ret = request_firmware(&host->fw, fw_name, dev);
+-	if (ret) {
+-		dev_err(dev, "router firmware %s unavailable: %d\n", fw_name, ret);
+-		goto out_stopped;
+-	}
+-	dev_dbg(dev, "router firmware %s: %zu bytes, SoC serial %#x\n", fw_name,
+-		host->fw->size, host->serial);
++	/*
++	 * The router image can be installed after boot (it is extracted on
++	 * the machine): without it, keep going and load it on the first
++	 * USB4 or Thunderbolt connection instead.
++	 */
++	host->fw_name = fw_name;
++	ret = firmware_request_nowarn(&host->fw, fw_name, dev);
++	if (ret)
++		dev_info(dev, "router firmware %s not available yet (%d), loading it on first use\n",
++			 fw_name, ret);
++	else
++		dev_dbg(dev, "router firmware %s: %zu bytes, SoC serial %#x\n", fw_name,
++			host->fw->size, host->serial);
+ 
+ 	/* Not suspended: the router is halted and warm-started in the noirq phase. */
+ 	ret = devm_request_threaded_irq(dev, host->mcu_irq, NULL, qcom_usb4_host_mcu_irq,
