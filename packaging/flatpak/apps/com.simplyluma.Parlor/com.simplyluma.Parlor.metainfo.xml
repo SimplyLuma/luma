@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.simplyluma.Parlor</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Parlor</name>
+  <summary>An unofficial LumaUI client for Discord</summary>
+  <developer id="com.simplyluma"><name>Luma</name></developer>
+  <description>
+    <p>Parlor opens Discord's own web client in a calm LumaUI window: Luma's materials, the Figtree typeface and Lucide icons, with notifications, an unread badge and a tray entry.</p>
+    <p>Discord's page is loaded exactly as Discord serves it. Parlor only adds a stylesheet, the same thing a userstyle does in a browser: no client modification, no plugins and no use of Discord's API. It follows your system's light and dark appearance and becomes a one-column phone layout on small screens.</p>
+    <p>Use Parlor at your own risk. Parlor is not made by, affiliated with or endorsed by Discord Inc. Discord's Terms of Service do not allow third-party clients or modifications to Discord's client, and Parlor is one, even though it only restyles Discord's real web client. Discord could limit or close an account that uses it.</p>
+    <p>Parlor builds on Vesktop's approach to a desktop Discord shell, without Vencord. Discord is a trademark of Discord Inc.</p>
+  </description>
+  <screenshots>
+    <screenshot type="default">
+      <caption>A server channel with the member list, in LumaUI's dark style</caption>
+      <image type="source" width="1600" height="1000">https://dl.simplyluma.com/media/com.simplyluma.Parlor/b53b9956fd7a17f08b8e5825bfea034fb5a24ccc01375c1c4a85418cc8378642.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A development channel with a code block, a bot post and replies</caption>
+      <image type="source" width="1600" height="1000">https://dl.simplyluma.com/media/com.simplyluma.Parlor/759adfc930a0192289f1b2250a26b4bb2dcc5b4cc749f1c63c832094a3bbe7aa.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A server's channels on a phone</caption>
+      <image type="source" width="1080" height="2340">https://dl.simplyluma.com/media/com.simplyluma.Parlor/2952700c29c28ffeed13581dcd7ab7714b4a149fe9d44782f556aeaf0d6c4f6e.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A conversation on a phone</caption>
+      <image type="source" width="1080" height="2340">https://dl.simplyluma.com/media/com.simplyluma.Parlor/0b9f8a034c62a82b8eb2046f5f6f5a30952b108f639ec7bfde29a52bf88647d3.png</image>
+    </screenshot>
+  </screenshots>
+  <launchable type="desktop-id">com.simplyluma.Parlor.desktop</launchable>
+  <url type="homepage">https://github.com/nmcmil/Parlor</url>
+  <url type="bugtracker">https://github.com/nmcmil/Parlor/issues</url>
+  <categories><category>Network</category><category>InstantMessaging</category></categories>
+  <content_rating type="oars-1.1"><content_attribute id="social-chat">intense</content_attribute><content_attribute id="social-audio">intense</content_attribute></content_rating>
+  <supports><control>pointing</control><control>keyboard</control><control>touch</control></supports>
+  <requires><display_length compare="ge">360</display_length></requires>
+  <releases>
+    <release version="0.7.0" date="2026-12-09"><description><p>First public release.</p></description></release>
+  </releases>
+</component>
