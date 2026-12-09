@@ -13,10 +13,13 @@ Ink follows the words it was written on. Each stroke is stored in its own frame 
   ``offset`` (-1: the top of the note). A drawing wider than the column shrinks to fit, like a picture.
 ``ctx`` is the text around ``offset`` (up to 12 characters each side), so an anchor is found again after
 an edit by a device that does not know about ink. Strokes of one word written within 1.5 s share one
-anchor, so a handwritten word never splits. While a note is open the anchors ride text marks.
+anchor, so a handwritten word never splits. While a note is open the anchors ride text marks (a line
+started at a paragraph's start pushes the paragraph and its ink down together).
 
-- ``{"at": [x, y]}``: free ink on a Canvas, away from the text, in sheet units. Leaving Canvas anchors it
-  ``after`` the paragraph above it again.
+- ``{"at": [x, y]}``: ink on a Canvas, in sheet units. Every stroke drawn on a Canvas is free, and ink
+  anchored to the text (drawn in Scroll or Pages, or saved before Canvas ink was free) is freed where it
+  shows once the Canvas is laid out, so editing the text never moves it. Leaving Canvas anchors it to
+  the text again (``on`` a word it covers, else ``after`` the paragraph above it).
 
 Layouts (the layer's ``layout``): Scroll (text flows at the window's width), Pages (paper pages at the
 paper's text width, zoomed to fit, paragraphs that cross a page's foot start the next page) and Canvas
@@ -683,6 +686,7 @@ class NoteInk:
             repair_anchors(layer, body)
         self.set_layer(layer)
         self._last_stroke = None
+        self._unfree_tries = 0
         for item_id, item in layer.items.items():
             self._bind(item_id, item.get("anchor"))
         self._apply_layout()
@@ -700,8 +704,9 @@ class NoteInk:
                 continue
             kind = "on" if "on" in anchor else "after"
             offset = self.page.body_index(self.page.buffer.get_iter_at_mark(mark).get_offset(), carriers)
-            if anchor[kind][0] != offset:
-                anchor[kind] = [offset, make_ctx(body, offset)]
+            now = [offset, make_ctx(body, offset)]
+            if anchor[kind] != now:   # the context too: text typed at the mark leaves the offset alone
+                anchor[kind] = now
                 layer._strokes.pop(item_id, None)
         if self.kept_run is not None:
             layer.id = self.kept_run.get("id", layer.id)
@@ -724,6 +729,7 @@ class NoteInk:
         self.layer.layout, self.layer.paper, self.layer.size = merged.layout, merged.paper, merged.size
         self.layer.view_at = merged.view_at
         self.layer.id, self.layer.width = merged.id, merged.width
+        self._unfree_tries = 0
         self._apply_layout()
         self.layer._strokes.clear()
         self.kept_run = None
@@ -925,7 +931,7 @@ class NoteInk:
         key = (kind, at)
         mark = self._mark_at.get(key)
         if mark is None or mark.get_deleted():
-            mark = buffer.create_mark(None, buffer.get_iter_at_offset(at), kind == "after")
+            mark = buffer.create_mark(None, buffer.get_iter_at_offset(at), False)
             self._mark_at[key] = mark
         self._marks[item_id] = mark
 
@@ -1125,10 +1131,8 @@ class NoteInk:
         view, buffer = self.view, self.page.buffer
         ox, oy = self.frame.offset
         x0, y0, x1, y1 = stroke.bounds()
-        if self.frame.layout == "canvas" and not free:
-            column, text_h = self._column(), float(view.get_height())
-            if x0 - ox > column + 24 or x1 - ox < -24 or y0 - oy > text_h + 8 or y1 - oy < -8:
-                return {"at": [round(x0 - ox, 2), round(y0 - oy, 2)], "d": [0, 0]}
+        if self.frame.layout == "canvas" and not free:   # Canvas ink stays where it is drawn
+            return {"at": [round(x0 - ox, 2), round(y0 - oy, 2)], "d": [0, 0]}
         x0, y0, x1, y1 = x0 - ox, y0 - oy, x1 - ox, y1 - oy
         fx, fy = stroke.points[0][0] - ox, stroke.points[0][1] - oy
         hit = self._hit(fx, fy)
@@ -1172,7 +1176,7 @@ class NoteInk:
             key = (kind, at)
             mark = self._mark_at.get(key)
             if mark is None or mark.get_deleted():
-                mark = buffer.create_mark(None, buffer.get_iter_at_offset(at), kind == "after")
+                mark = buffer.create_mark(None, buffer.get_iter_at_offset(at), False)
                 self._mark_at[key] = mark
         vx, vy, _ = self._view_origin(kind, mark)
         key = f"new:{id(mark)}"
@@ -1187,8 +1191,8 @@ class NoteInk:
         return self.layer.layout if self.layer.layout in LAYOUTS else "scroll"
 
     def set_layout(self, layout: str) -> bool:
-        """Show the note as Scroll, Pages or Canvas; the choice is saved with the ink and syncs. Nothing
-        is converted: leaving Canvas anchors its free ink after the paragraph above it again."""
+        """Show the note as Scroll, Pages or Canvas; the choice is saved with the ink and syncs. Canvas frees
+        the ink where it shows; leaving Canvas anchors it to the text again."""
         if layout not in LAYOUTS:
             raise ValueError(layout)
         if layout == self.layout:
@@ -1312,6 +1316,8 @@ class NoteInk:
             frame.offset = (PAGE_MARGIN, PAGE_MARGIN) if frame.layout == "pages" else (0.0, 0.0)
         if frame.layout != "pages":
             self._unpaginate()
+        if frame.layout == "canvas":
+            self._unfree_tries = 0
         self._page_serial += 1
         frame.queue_resize()
         self.on_layout(frame.layout)
@@ -1370,9 +1376,47 @@ class NoteInk:
         if self.frame.layout != "scroll" and not self._placing:
             self._placing = True
             _gtk()[1].idle_add(self._place_blocks)
+        if self.frame.layout == "canvas" and self._unfree_tries is not None and not self._freeing:
+            self._freeing = True
+            GLib = _gtk()[1]
+            GLib.timeout_add(80, self._free_canvas_ink, priority=GLib.PRIORITY_LOW)
         if self.frame.layout == "pages" and self._paginated != self._page_serial and not self._paginating:
             self._paginating = True
             _gtk()[1].idle_add(self._paginate, priority=_gtk()[1].PRIORITY_LOW)
+
+    _unfree_tries: int | None = None    # Canvas ink may still be anchored to the text (None: none is)
+    _freeing = False
+
+    def _free_canvas_ink(self) -> bool:
+        """Canvas: ink still anchored to the text becomes free ink exactly where it is drawn now (sheet
+        units), so typing or tapping in a new paragraph never moves it. Waits until the text, its blocks
+        and the ink have been drawn with the same places; idempotent (free ink is left alone)."""
+        self._freeing = False
+        if self.frame.layout != "canvas" or self._unfree_tries is None:
+            return False
+        bound = [s for s in self.layer.strokes() if isinstance(s.anchor, dict) and "at" not in s.anchor]
+        if not bound:
+            self._unfree_tries = None
+            return False
+        places = self._layout() if self.view.get_width() > 1 and not self._placing else None
+        if places is None or places != self._places or any(places[s.id][2] != 1.0 for s in bound):
+            self._unfree_tries += 1
+            if self._unfree_tries < 40:   # not drawn like this yet: look again after the next frame
+                self._freeing = True
+                GLib = _gtk()[1]
+                GLib.timeout_add(80, self._free_canvas_ink, priority=GLib.PRIORITY_LOW)
+            return False
+        ox, oy = self.frame.offset
+        for stroke in bound:
+            fx, fy, _scale = places[stroke.id]
+            self.layer.items[stroke.id]["anchor"] = {"at": [round(fx - ox, 2), round(fy - oy, 2)]}
+            self.layer._strokes.pop(stroke.id, None)
+            self.layer._shown.pop(stroke.id, None)
+            self._marks.pop(stroke.id, None)
+        self._unfree_tries = None
+        self.relayout()
+        self.on_changed()
+        return False
 
     def _paginate(self) -> bool:
         self._paginating = False
@@ -1532,11 +1576,53 @@ class NoteInk:
         return (found[0], *found[2:]) if found is not None and found[1] == "left" else None
 
     def move_block(self, index: int, x: float, y: float) -> None:
-        """Put block `index` at (x, y), snapped to the grid."""
-        line, _x, _y, w = self.blocks()[index]
+        """Put block `index` at (x, y), snapped to the grid. Canvas ink drawn on the block goes with it
+        (the strokes on it when the drag began)."""
+        line, bx, by, w = self.blocks()[index]
         row = self._body_line()
-        self.page.add_place(line, max(0.0, round(x / GRID_X) * GRID_X), max(0.0, round(y / row) * row), w)
+        nx, ny = max(0.0, round(x / GRID_X) * GRID_X), max(0.0, round(y / row) * row)
+        carry = self._carry if self._carry is not None and self._carry[0] == line else None
+        if carry is None:
+            carry = (line, self._ink_on_block(index))
+            if self._edge is not None:
+                self._carry = carry
+        self.page.add_place(line, nx, ny, w)
+        if (nx, ny) != (bx, by):
+            for item_id in carry[1]:
+                anchor = self.layer.items[item_id]["anchor"]
+                anchor["at"] = [round(anchor["at"][0] + nx - bx, 2), round(anchor["at"][1] + ny - by, 2)]
+                self.layer._strokes.pop(item_id, None)
+                self.layer._shown.pop(item_id, None)
         self.relayout()
+
+    _carry: tuple | None = None   # (block line, stroke ids) carried along while a block drag lasts
+
+    def _ink_on_block(self, index: int) -> list:
+        """Canvas: the free strokes at least half on block `index` as it shows."""
+        if self.frame.layout != "canvas":
+            return []
+        boxes = [box for box in self.block_boxes() if box[0] in {b[0] for b in self.blocks()}]
+        if index >= len(boxes):
+            return []
+        _f, _l, x0, x1, _band, top, bottom, dy = boxes[index]
+        top, bottom = top + dy, bottom + dy
+        ox, oy = self.frame.offset
+        found = []
+        for stroke in self.layer.strokes():
+            if not isinstance(stroke.anchor, dict) or "at" not in stroke.anchor:
+                continue
+            fx, fy, scale = self._place(stroke)
+            sx0, sy0, sx1, sy1 = stroke.bounds()
+            sx0, sx1 = fx - ox + sx0 * scale, fx - ox + sx1 * scale
+            sy0, sy1 = fy - oy + sy0 * scale, fy - oy + sy1 * scale
+            area = max(1.0, (sx1 - sx0) * (sy1 - sy0))
+            inside = max(0.0, min(sx1, x1) - max(sx0, x0)) * max(0.0, min(sy1, bottom) - max(sy0, top))
+            if (sx1 - sx0) * (sy1 - sy0) < 1:   # a dot or a straight line: its middle
+                cx, cy = (sx0 + sx1) / 2, (sy0 + sy1) / 2
+                inside = area if x0 <= cx <= x1 and top <= cy <= bottom else 0.0
+            if inside >= area / 2:
+                found.append(stroke.id)
+        return found
 
     def size_block(self, index: int, w: float) -> None:
         """Make block `index` `w` wide (8 pt steps, at least 120; on a page, no wider than its text)."""
@@ -1553,7 +1639,7 @@ class NoteInk:
 
     def _edge_begin(self, gesture, x, y) -> None:
         Gtk = _gtk()[2]
-        self._edge = None
+        self._edge, self._carry = None, None
         if self.frame.layout == "scroll" or self.tools_shown() or gesture.get_current_button() not in (0, 1):
             gesture.set_state(Gtk.EventSequenceState.DENIED)
             return
@@ -1626,6 +1712,7 @@ class NoteInk:
             self.frame.hold_extent = False
             self.frame.queue_resize()
         edge, self._edge = self._edge, None
+        self._carry = None
         if edge is None:
             return
         kind, what = edge
@@ -1986,6 +2073,8 @@ class NoteInk:
 
     def _touch_route(self, _controller, event) -> bool:
         Gdk = _gtk()[0]
+        if event is None:   # synthesized crossing events carry none
+            return False
         kind = event.get_event_type()
         if kind not in (Gdk.EventType.TOUCH_BEGIN, Gdk.EventType.TOUCH_UPDATE, Gdk.EventType.TOUCH_END,
                         Gdk.EventType.TOUCH_CANCEL):

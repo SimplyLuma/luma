@@ -26,7 +26,8 @@ os.environ.setdefault('LUMA_NOTES_INK_DIR', tempfile.mkdtemp(prefix='notes-ink-b
 
 from prairie_apps.notes import NotesApplication  # noqa: E402
 from prairie_apps.notes_lumaui import NotesLumaWindow  # noqa: E402
-from prairie_apps.notes_ink import PAGE_MARGIN, TOOL_ROOM, ink_run, page_text_size, read_layer  # noqa: E402
+from prairie_apps.notes_ink import (PAGE_MARGIN, TOOL_ROOM, ink_run, make_ctx, page_text_size, read_layer,  # noqa: E402
+                                    write_run)
 
 ROOM = '\nThe room\nTwo mics across a small table. I sit facing the window.\n\n\n\n\n\n\n\n\n'
 
@@ -670,13 +671,14 @@ class LayoutTest(InkWindow):
                             box[0] + box[2] + ink.frame.offset[0], box[1] + box[3] + ink.frame.offset[1] + 3))
         ink._last_stroke = None
         under = ink.layer.strokes()[-1]
-        self.assertIn('on', under.anchor)
+        self.assertIn('at', under.anchor)                         # Canvas ink is free ink
         before = self.shown_at(under)
         k, bx, by, _bw = ink.block_at_edge(x + 1, y + 2)
         ink.move_block(k, bx - 203, by + 3 * row)
         pump(.8)
         _line, nx, ny, _nw = page.place_blocks()[-1]
         self.assertEqual((nx, ny), (bx - 200, by + 3 * row))
+        under = ink.layer.strokes()[-1]
         after = self.shown_at(under)
         self.assertAlmostEqual(after[0] - before[0], -200, delta=3)
         self.assertAlmostEqual(after[1] - before[1], 3 * row, delta=3)
@@ -773,6 +775,64 @@ class LayoutTest(InkWindow):
         self.assertTrue(self.ink.redo())
         pump(.3)
         self.assertEqual(self.ink.layout, 'scroll')
+
+    def test_a_line_started_above_open_space_ink_keeps_it_with_its_paragraph(self):
+        (x, y, w, h), at = self.word_box('Two mics')
+        draw(self.ink.over, line(x, y + h + 24, x + 120, y + h + 40))
+        self.ink._last_stroke = None
+        stroke = self.ink.layer.strokes()[-1]
+        self.assertIn('after', stroke.anchor)
+        before = self.shown_at(stroke)
+        buffer = self.page.buffer
+        buffer.insert(buffer.get_iter_at_offset(at), 'Fresh\n')   # a new line at the paragraph's start
+        pump(.3)
+        where = self.shown_at(stroke)
+        (_x, y2, _w, h2), _ = self.word_box('Two mics')
+        self.assertAlmostEqual(where[1] - before[1], y2 - y, delta=1)   # it went down with its paragraph
+        note, _layer = self.saved_layer()
+        self.page.load(note.body, note.runs)
+        pump(.3)
+        again = self.ink.layer.strokes()[-1]
+        self.assertAlmostEqual(self.shown_at(again)[1], where[1], delta=2)
+
+    def free_spot(self, stroke):
+        x, y = self.shown_at(stroke)
+        return x - self.ink.frame.offset[0], y - self.ink.frame.offset[1]
+
+    def test_canvas_frees_text_anchored_ink_where_it_shows(self):
+        """Ink saved anchored to a paragraph (an older Notes, or drawn in Scroll) is freed on a Canvas where
+        it shows, found by its context like any anchor; once, and then it stays put."""
+        self.w._set_ink_layout('canvas')
+        pump(.5)
+        ox, oy = self.ink.frame.offset
+        draw(self.ink.over, line(ox + 40, oy + 300, ox + 160, oy + 320))
+        self.ink._last_stroke = None
+        stroke_id = self.ink.layer.strokes()[-1].id
+        self.assertIn('at', self.ink.layer.items[stroke_id]['anchor'])
+        note, layer = self.saved_layer()
+        body = note.body
+        room, mics = body.index('The room'), body.index('Two mics')
+        # Saved by a Notes that kept the offset but not the context: the context is the "Two mics" paragraph.
+        layer.items[stroke_id]['anchor'] = {'after': [room, make_ctx(body, mics)], 'd': [40, 6]}
+        layer._strokes.clear()
+        runs = tuple(write_run(layer, self.ink.directory) if r.get('style') == 'ink' else r for r in note.runs)
+        self.page.load(body, runs)
+        pump(1.2)
+        anchor = self.ink.layer.items[stroke_id]['anchor']
+        self.assertEqual(list(anchor), ['at'])
+        (_x, my, _w, mh), _ = self.word_box('Two mics')
+        self.assertGreater(anchor['at'][1], my + mh)                # below "Two mics", where it was drawn
+        spot = self.free_spot(self.ink.layer.strokes()[-1])
+        buffer = self.page.buffer
+        buffer.insert(buffer.get_start_iter(), 'A new line\n\n')   # typing above never moves it
+        pump(.5)
+        self.assertEqual(self.free_spot(self.ink.layer.strokes()[-1]), spot)
+        note, layer = self.saved_layer()
+        self.assertEqual(layer.items[stroke_id]['anchor'], anchor)
+        self.page.load(note.body, note.runs)                        # idempotent
+        pump(1.0)
+        self.assertEqual(self.ink.layer.items[stroke_id]['anchor'], anchor)
+        self.assertEqual(self.free_spot(self.ink.layer.strokes()[-1]), spot)
 
     def test_canvas_growing_left_keeps_the_view_still(self):
         self.w._set_ink_layout('canvas')
