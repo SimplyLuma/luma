@@ -113,8 +113,9 @@ class CatalogueFields(unittest.TestCase):
         catalog = depot_catalog.load_catalog(REPO_ROOT / "src/luma-installer/data/depot-catalog-4.json")
         tide = next(entry for entry in catalog.applications if entry.id == "tide")
         self.assertIn("iTunes", tide.keywords)
-        self.assertTrue(all(entry.tv is None for entry in catalog.applications),
-                        "no catalogue entry offers a download on a TV yet")
+        # The seed is the Hub's export: TV facts come from the Hub and parse as TvFacts.
+        self.assertTrue(all(entry.tv is None or isinstance(entry.tv, depot_catalog.TvFacts)
+                            for entry in catalog.applications))
 
 
 class SeedKeywords(unittest.TestCase):
