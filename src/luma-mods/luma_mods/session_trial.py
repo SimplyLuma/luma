@@ -194,6 +194,18 @@ def provider_answers(uid: int, session: str, stem: str) -> bool:
                *query).returncode == 0
 
 
+def saved_session(uid: int) -> str:
+    """The person's AccountsService session (what GDM signs in to), casefolded; "" when unknown."""
+    accounts = ("org.freedesktop.Accounts", "/org/freedesktop/Accounts", "org.freedesktop.Accounts")
+    try:
+        path = json.loads(run("busctl", "--json=short", "call", *accounts, "FindUserById", "x", str(uid)).stdout)["data"][0]
+        value = json.loads(run("busctl", "--json=short", "get-property", accounts[0], path,
+                               "org.freedesktop.Accounts.User", "Session").stdout)["data"]
+    except (ValueError, KeyError, IndexError, TypeError):
+        return ""
+    return value.casefold() if isinstance(value, str) else ""
+
+
 def session_stem(uid: int, session: str) -> str:
     """XDG_SESSION_DESKTOP of a session (the session file's name under GDM), from its processes."""
     procs = Path(f"/sys/fs/cgroup/user.slice/user-{uid}.slice/session-{session}.scope/cgroup.procs")
@@ -255,27 +267,33 @@ def main() -> int:
     loop = GLib.MainLoop()
     trials = Trials(set_session=accounts_set_session, provider_answers=provider_answers, pause=pause,
                     end_session=lambda session: run("loginctl", "terminate-session", session), titles=title)
-    waiting: dict[str, tuple[int, float]] = {}
+    waiting: dict[str, tuple[int, float, str]] = {}
 
     def identify(now: float) -> None:
         known = mod_sessions()
-        for session, (uid, seen) in list(waiting.items()):
+        for session, (uid, seen, saved) in list(waiting.items()):
             stem = session_stem(uid, session)
             if stem or now - seen > SHORT:
                 del waiting[session]
+                stem = stem or saved
                 trials.session_new(session, uid, known.get(stem), stem, seen)
 
     def signal(_bus, _sender, _path, _interface, name, parameters) -> None:
         session, path = parameters.unpack()
         if name == "SessionRemoved":
-            waiting.pop(session, None)
+            pending = waiting.pop(session, None)
+            if pending is not None:
+                # It ended before its processes could be read (a shell that exits at once): judged by the
+                # session the person signed in to, which GDM saved before starting it.
+                uid, seen, saved = pending
+                trials.session_new(session, uid, mod_sessions().get(saved), saved, seen)
             trials.session_removed(session, time.monotonic())
             return
         shown = run("loginctl", "show-session", session, "-p", "User", "-p", "Class", "-p", "Type").stdout
         values = dict(line.split("=", 1) for line in shown.splitlines() if "=" in line)
         if values.get("Class") == "user" and values.get("Type") in {"wayland", "x11"} \
                 and values.get("User", "").isdecimal():
-            waiting[session] = (int(values["User"]), time.monotonic())
+            waiting[session] = (int(values["User"]), time.monotonic(), saved_session(int(values["User"])))
 
     for member in ("SessionNew", "SessionRemoved"):
         bus.signal_subscribe("org.freedesktop.login1", "org.freedesktop.login1.Manager", member,

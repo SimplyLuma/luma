@@ -342,6 +342,21 @@ class SessionCommand(unittest.TestCase):
             with self.assertRaisesRegex(sessions.SessionError, "is off"):
                 sessions.session_name("phosh")
 
+    def test_a_person_asks_the_mods_service(self):
+        listing = json.dumps({"schema": desktops.SCHEMA, "presentation": "tablet", "mods": [
+            {"name": "phosh", "title": "Phosh", "state": "installed",
+             "sessions": ["phosh"]}]})
+        refused = mock.Mock(side_effect=engine.EngineError("That Mod is not part of this version of Luma"))
+        with mock.patch.object(engine, "load", refused), mock.patch.object(sessions.os, "geteuid", lambda: 1000), \
+                mock.patch.object(sessions, "list_desktops", lambda: listing), \
+                mock.patch.object(sessions.os.path, "exists", lambda path: True):
+            self.assertEqual(sessions.session_name("phosh"), "phosh")
+            with self.assertRaisesRegex(sessions.SessionError, "not a desktop or shell"):
+                sessions.session_name("cosmic")
+        with mock.patch.object(engine, "load", refused), mock.patch.object(sessions.os, "geteuid", lambda: 0):
+            with self.assertRaisesRegex(sessions.SessionError, "not a desktop or shell"):
+                sessions.session_name("phosh")
+
 
 if __name__ == "__main__":
     unittest.main()
