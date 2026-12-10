@@ -50,6 +50,7 @@ class Desktop:
     desktop_names: tuple[str, ...] = ()
     held: bool = False
     download: bool = False
+    paused: bool = False
 
     def current(self, environ=os.environ) -> bool:
         """Whether this window's own session is this desktop."""
@@ -108,8 +109,28 @@ def parse_transaction(value: object) -> Transaction | None:
                        result=result if result in RESULTS else "failed", message=_string(value.get("message")))
 
 
-def parse_listing(text: str) -> tuple[tuple[Desktop, ...], Transaction | None]:
-    """ListDesktops' JSON: the desktop Mods on this computer and the change in flight (or the last one)."""
+@dataclass(frozen=True)
+class Listing:
+    desktops: tuple[Desktop, ...]
+    transaction: Transaction | None
+    presentation: str = "desktop"
+
+    def __iter__(self):
+        # (desktops, transaction), as callers unpack it.
+        return iter((self.desktops, self.transaction))
+
+    def __getitem__(self, index: int):
+        return (self.desktops, self.transaction)[index]
+
+    @property
+    def shells(self) -> bool:
+        """A phone lists mobile shells, and Mods titles the section Shells."""
+        return self.presentation == "mobile"
+
+
+def parse_listing(text: str) -> Listing:
+    """ListDesktops' JSON: the desktop Mods offered on this device (made for its presentation, or still on
+    it), the change in flight (or the last one), and the device's presentation profile."""
     data = json.loads(text)
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         raise ValueError("not a desktop Mods list")
@@ -122,11 +143,13 @@ def parse_listing(text: str) -> tuple[tuple[Desktop, ...], Transaction | None]:
             name=entry["name"], title=_string(entry.get("title")) or entry["name"],
             summary=_string(entry.get("summary")), on=state == "installed", needs_repair=state == "needs-repair",
             in_use=entry.get("in_use") is True, size=_count(entry.get("code_bytes")),
-            held=state == "held", download=entry.get("download") is True,
+            held=state == "held", download=entry.get("download") is True, paused=state == "paused",
             sessions=tuple(item for item in entry.get("sessions") or () if isinstance(item, str)),
             desktop_names=tuple(item for item in entry.get("desktop_names") or () if isinstance(item, str))))
     desktops.sort(key=lambda desktop: desktop.title.casefold())
-    return tuple(desktops), parse_transaction(data.get("transaction"))
+    presentation = data.get("presentation")
+    return Listing(tuple(desktops), parse_transaction(data.get("transaction")),
+                   presentation if presentation in ("desktop", "tablet", "mobile") else "desktop")
 
 
 def split_remote_error(message: str) -> tuple[str, str]:
@@ -167,12 +190,22 @@ def status_words(desktop: Desktop, current: bool) -> str:
         return "Needs repair · turn it on again"
     if desktop.held:
         return "Paused after an update · turn it on to download it again"
+    if desktop.paused:
+        return "Paused · it didn't start twice · turn it on to try again"
     if desktop.on:
         return "On · pick it when you sign in"
     size = size_words(desktop.size)
     if desktop.download:
         return f"Off · {size} download" if size else "Off · downloads when you turn it on"
     return f"Off · {size}" if size else "Off"
+
+
+def use_words(desktop_title: str) -> tuple[str, str]:
+    """The Use now sheet: its question and its one line."""
+    if desktop_title == PRAIRIE:
+        return "Go back to Prairie?", "Your apps will close, and you'll sign in to Prairie."
+    return (f"Use {desktop_title} now?",
+            "Your apps will close. You can come back to Prairie from the shell's app list or the sign-in screen.")
 
 
 def finished_words(desktop_title: str, transaction: Transaction) -> str:

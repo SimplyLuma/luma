@@ -53,7 +53,14 @@ contains:
   person whose saved session was the desktop sign in to Prairie next. Mods
   lists them (`ListDesktops`) with one switch each (`SetDesktop`, polkit
   `org.projectluma.mods.switch-desktop`: yes for the person at the computer,
-  no password); Depot's Mods place does not list them; and
+  no password); Depot's Mods place does not list them. A desktop Mod names
+  the presentations it is made for (`PRESENTATIONS`); a phone lists mobile
+  shells only, under Shells. `luma-mods session NAME|prairie` (Use now, Use
+  Prairie) switches the next sign-in and signs out; the session trial
+  (`luma-mod-session-trial.service`, `session_trial.py`) sends a person whose
+  Mod session did not start back to Prairie and pauses the Mod after two
+  failures; `session_scope.py` keeps a shell's declared dconf paths to its
+  own sessions (ADR-064, "Mobile shells"); and
 - a data-only, polkit-gated system boundary whose rpm-ostree adapter stays
   closed until recovery readiness is independently proven. The boundary now
   journals known-good/candidate deployments before activation and packages

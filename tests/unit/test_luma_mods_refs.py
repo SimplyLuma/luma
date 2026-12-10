@@ -106,6 +106,19 @@ class ImageOffers(Base):
             self.assertEqual(mod_refs.offers(), expected)
             self.assertEqual(mod_refs.published_ref(mod_refs.offer("hyprland")["ref"], "luma/1/x86_64/nightly"),
                              "luma/mods/1/x86_64/hyprland/nightly")
+            # Every desktop shipped so far is made for desktops and tablets (PRESENTATIONS' default).
+            for name in expected:
+                self.assertEqual(mod_refs.offer(name)["presentations"], ["desktop", "tablet"])
+                self.assertEqual(mod_refs.offer_manifest(name)["presentations"], ["desktop", "tablet"])
+        conf = self.root / "desktop-mod.conf"
+        for text, presentations in (("DESKTOP=X\n", ["desktop", "tablet"]),
+                                    ("PRESENTATIONS=(mobile tablet)  # a shell\n", ["mobile", "tablet"])):
+            conf.write_text(text)
+            self.assertEqual(module.conf_presentations(conf), presentations)
+        for text in ("PRESENTATIONS=(phone)\n", "PRESENTATIONS=(mobile mobile)\n", "PRESENTATIONS=()\n"):
+            conf.write_text(text)
+            with self.assertRaises(SystemExit):
+                module.conf_presentations(conf)
 
 
 class FakeOstree:

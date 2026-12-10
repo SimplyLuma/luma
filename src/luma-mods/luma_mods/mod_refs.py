@@ -91,8 +91,10 @@ def offers() -> list[str]:
 def offer_manifest(name: str) -> dict:
     """What the engine shows of an offered Mod that is not on this computer yet."""
     data = offer(name) or {}
+    shown = data.get("presentations")
     return {"name": name, "id": data.get("id", ""), "title": data.get("title", name),
             "summary": data.get("summary", ""), "kind": "desktop", "offered": True,
+            "presentations": [item for item in shown if isinstance(item, str)] if isinstance(shown, list) else [],
             "layers": {}, "desktop": {"sessions": [], "desktop_names": []}}
 
 

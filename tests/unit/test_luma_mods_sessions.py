@@ -1,0 +1,347 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Mobile shells in the generic engine: presentations, shared paths, session trial, scoped settings."""
+
+import importlib.util
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from luma_mods import builtin_engine as engine
+from luma_mods import desktops, session_scope, session_trial, sessions
+
+
+def record(name: str, files: list[dict], presentations: list[str] | None = None) -> dict:
+    value = {"name": name, "kind": "desktop", "title": name.replace("-", " ").title(),
+             "layers": {"sysext": {"path": f"/var/lib/luma/mods/available/{name}.raw",
+                                   "enable": f"/etc/extensions/{name}.raw", "sha256": "0" * 64, "files": files}},
+             "desktop": {"sessions": [f"/usr/share/wayland-sessions/{name}.desktop"], "desktop_names": [name]},
+             "units": [], "dbus_names": [], "data": [], "user_data": [], "state_directories": []}
+    if presentations is not None:
+        value["presentations"] = presentations
+    return value
+
+
+def kwin(package: str = "kwin-6.6.4-1.fc44.x86_64", sha: str = "a" * 64) -> dict:
+    return {"path": "/usr/bin/kwin_wayland", "type": "file", "mode": "0755", "uid": 0, "gid": 0,
+            "sha256": sha, "package": package}
+
+
+class Engine(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        root = Path(self.directory.name)
+        self.records: dict[str, dict] = {}
+        self.enabled: set[str] = set()
+        for patch in (mock.patch.object(engine, "names", lambda: sorted(self.records)),
+                      mock.patch.object(engine, "load", lambda name: self.records[name]),
+                      mock.patch.object(engine, "load_or_offer", lambda name: self.records[name]),
+                      mock.patch.object(engine, "enabled", lambda manifest: manifest["name"] in self.enabled),
+                      mock.patch.object(engine, "held", lambda manifest: False),
+                      mock.patch.object(engine, "EXPERIENCE", root / "experience"),
+                      mock.patch.object(engine, "SHELL_STATE", root / "no-shell-state"),
+                      mock.patch.object(engine, "PAUSED", root / "paused"),
+                      mock.patch.object(engine, "_read_json", lambda path, limit=1 << 20: json.loads(
+                          Path(path).read_text()) if Path(path).is_file() else None)):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.experience = root / "experience"
+
+    def test_the_device_presentation_comes_from_the_boot_profile(self):
+        for written, expected in (("", "desktop"), ("mobile\n", "mobile"), ("handheld", "mobile"),
+                                  ("tablet", "tablet"), ("tv", "desktop"), ("toaster", "desktop")):
+            with self.subTest(written=written):
+                self.experience.write_text(written)
+                self.assertEqual(engine.device_presentation(), expected)
+
+    def test_only_a_handheld_narrows_the_list_to_shells(self):
+        """Every device hint the boot profile reads, from the hardware up to the listing. An ARM laptop
+        (device tree chassis "laptop", with or without DMI) lists the desktop Mods. The person's
+        presentation-mode setting is a shell layout choice and is not an input: the service has no user."""
+        source = Path(__file__).resolve().parents[2] / "src/luma-shell-state"
+        spec = importlib.util.spec_from_file_location("luma_shell_state", source / "luma_shell_state.py")
+        state = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(state)
+        self.records = {name: record(name, []) for name in ("cinnamon", "cosmic", "kde-plasma")}
+        self.records["plasma-mobile"] = record("plasma-mobile", [], ["mobile", "tablet"])
+        desktop_mods = ["cinnamon", "cosmic", "kde-plasma"]
+        everything = desktop_mods + ["plasma-mobile"]
+        # (experience, /etc/luma-device-class, DMI chassis_type, DT chassis-type) -> listed
+        cases = (
+            (None, None, None, b"laptop\0", desktop_mods),       # Snapdragon laptop, device tree only
+            (None, None, b"10\n", b"laptop\0", desktop_mods),   # same with SMBIOS Notebook
+            (None, None, b"31\n", None, desktop_mods),          # Convertible
+            (None, None, b"9\n", None, desktop_mods),           # Laptop
+            (None, None, None, None, desktop_mods),             # nothing declared
+            (b"tv\n", None, None, b"laptop\0", desktop_mods),   # TV is a posture over desktop
+            (None, b"tv\n", None, None, desktop_mods),
+            (None, None, b"32\n", None, everything),            # Detachable: tablet lists both
+            (None, None, None, b"tablet\0", everything),
+            (b"tablet\n", None, None, b"laptop\0", everything),
+            (None, None, None, b"handset\0", ["plasma-mobile"]),
+            (None, b"handheld\n", None, None, ["plasma-mobile"]),
+            (b"handheld\n", None, b"10\n", b"laptop\0", ["plasma-mobile"]),
+        )
+        states = dict.fromkeys(self.records, "removed")
+        user_settings = mock.MagicMock(side_effect=AssertionError("user settings read"))
+        for experience, device_class, dmi, dt, expected in cases:
+            with self.subTest(experience=experience, device_class=device_class, dmi=dmi, dt=dt), \
+                    tempfile.TemporaryDirectory() as directory, \
+                    mock.patch.object(engine, "describe", lambda name: {"name": name, "state": states[name]}), \
+                    mock.patch.object(engine, "current", lambda: None), \
+                    mock.patch.dict("sys.modules", {"gi": user_settings, "gi.repository": user_settings}), \
+                    mock.patch("subprocess.run", user_settings), \
+                    mock.patch("subprocess.check_output", user_settings):
+                root = Path(directory)
+                for name, value in (("run/luma/experience", experience), ("etc/luma-device-class", device_class),
+                                    ("sys/class/dmi/id/chassis_type", dmi),
+                                    ("sys/firmware/devicetree/base/chassis-type", dt)):
+                    if value is not None:
+                        (root / name).parent.mkdir(parents=True, exist_ok=True)
+                        (root / name).write_bytes(value)
+                # Boot: luma-presentation-profile writes /run/luma/experience from the same hints.
+                self.experience.write_text(state.read_presentation_profile(root) + "\n")
+                self.assertEqual([mod["name"] for mod in engine.listing(desktops=True)["mods"]], expected)
+                # No boot profile written: the engine reads the hints through luma-shell-state itself.
+                self.experience.unlink()
+                fallback = mock.Mock(read_presentation_profile=lambda: state.read_presentation_profile(root))
+                with mock.patch.object(engine, "SHELL_STATE", source), \
+                        mock.patch.dict("sys.modules", {"luma_shell_state": fallback}):
+                    self.assertEqual([mod["name"] for mod in engine.listing(desktops=True)["mods"]], expected)
+
+    def test_a_phone_lists_mobile_shells_and_a_tablet_lists_both(self):
+        self.records = {"kde-plasma": record("kde-plasma", []),
+                        "plasma-mobile": record("plasma-mobile", [], ["mobile", "tablet"])}
+        states = {"kde-plasma": "removed", "plasma-mobile": "removed"}
+        with mock.patch.object(engine, "describe", lambda name: {"name": name, "state": states[name]}), \
+                mock.patch.object(engine, "current", lambda: None):
+            for profile, expected in (("desktop", ["kde-plasma"]), ("mobile", ["plasma-mobile"]),
+                                      ("tablet", ["kde-plasma", "plasma-mobile"])):
+                with self.subTest(profile=profile):
+                    self.experience.write_text(profile)
+                    listed = engine.listing(desktops=True)
+                    self.assertEqual([mod["name"] for mod in listed["mods"]], expected)
+                    self.assertEqual(listed["presentation"], profile)
+            # One that is on stays listed anywhere, so it can be turned off.
+            states["kde-plasma"] = "installed"
+            self.experience.write_text("mobile")
+            self.assertEqual([mod["name"] for mod in engine.listing(desktops=True)["mods"]],
+                             ["kde-plasma", "plasma-mobile"])
+
+    def test_the_same_file_of_the_same_build_is_shared(self):
+        self.records = {"kde-plasma": record("kde-plasma", [kwin()]),
+                        "plasma-mobile": record("plasma-mobile", [kwin()], ["mobile", "tablet"])}
+        self.enabled = {"kde-plasma"}
+        self.assertEqual(engine.layer_conflicts(self.records["plasma-mobile"], "plasma-mobile"), ([], []))
+
+    def test_other_bytes_or_another_build_conflict(self):
+        for theirs in (kwin(sha="b" * 64), kwin(package="kwin-6.6.3-1.fc44.x86_64"), {**kwin(), "mode": "0700"},
+                       {**kwin(), "package": ""}):
+            with self.subTest(theirs=theirs):
+                self.records = {"kde-plasma": record("kde-plasma", [theirs]),
+                                "plasma-mobile": record("plasma-mobile", [kwin()])}
+                self.enabled = {"kde-plasma"}
+                titles, clashes = engine.layer_conflicts(self.records["plasma-mobile"], "plasma-mobile")
+                self.assertEqual(titles, ["Kde Plasma"])
+                self.assertEqual(clashes, ["/usr/bin/kwin_wayland (kde-plasma)"])
+        self.enabled = set()  # off: nothing to conflict with
+        self.assertEqual(engine.layer_conflicts(self.records["plasma-mobile"], "plasma-mobile"), ([], []))
+
+    def test_records_without_content_are_not_compared(self):
+        legacy = {"path": "/usr/bin/kwin_wayland", "type": "file", "mode": "0755"}
+        self.records = {"kde-plasma": record("kde-plasma", [legacy]), "plasma-mobile": record("plasma-mobile", [kwin()])}
+        self.enabled = {"kde-plasma"}
+        self.assertEqual(engine.layer_conflicts(self.records["plasma-mobile"], "plasma-mobile"), ([], []))
+
+    def test_a_pause_is_a_turn_off_that_keeps_the_download(self):
+        manifest = record("phosh", [])
+        paused = engine.new_record("phosh", "remove", False, manifest=manifest, pause="its shell did not answer")
+        self.assertEqual((paused["pause"], paused["reason"]), (True, "its shell did not answer"))
+        self.assertNotIn("pause", engine.new_record("phosh", "reinstall", False, manifest=manifest, pause="x"))
+        journal = mock.Mock(record={**paused, "mod": "phosh"})
+        with mock.patch.object(engine, "forget_sessions", lambda manifest: []), \
+                mock.patch.object(engine, "drop_download") as drop, \
+                mock.patch.object(engine.mod_refs, "offer", lambda name: {"name": name}):
+            engine.finish(journal, manifest)
+        drop.assert_not_called()
+        self.assertEqual(engine.paused("phosh")["reason"], "its shell did not answer")
+
+
+class Model(unittest.TestCase):
+    def test_the_listing_carries_the_presentation(self):
+        text = json.dumps({"schema": desktops.SCHEMA, "presentation": "mobile",
+                           "mods": [{"name": "phosh", "title": "Phosh", "state": "paused"}]})
+        listing = desktops.parse_listing(text)
+        found, _transaction = listing
+        self.assertTrue(listing.shells)
+        self.assertTrue(found[0].paused)
+        self.assertIn("didn't start twice", desktops.status_words(found[0], False))
+        self.assertFalse(desktops.parse_listing(json.dumps({"schema": desktops.SCHEMA})).shells)
+
+    def test_the_use_sheet_says_what_happens(self):
+        question, line = desktops.use_words("Phosh")
+        self.assertEqual(question, "Use Phosh now?")
+        self.assertIn("Your apps will close", line)
+        self.assertEqual(desktops.use_words(desktops.PRAIRIE)[0], "Go back to Prairie?")
+
+
+class Trial(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        patch = mock.patch.object(session_trial, "STATE", Path(self.directory.name))
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.sessions_set: list[tuple[int, str]] = []
+        self.paused: list[str] = []
+        self.ended: list[str] = []
+        self.answers = True
+        self.trials = session_trial.Trials(
+            set_session=lambda uid, name: self.sessions_set.append((uid, name)),
+            provider_answers=lambda uid, session, stem: self.answers,
+            pause=lambda mod, reason: self.paused.append(mod) or True,
+            end_session=self.ended.append, titles=lambda mod: "Phosh")
+        with mock.patch.object(session_trial, "run"):
+            session_trial.arm("phosh")
+
+    def notice(self) -> str:
+        return json.loads((Path(self.directory.name) / "notices/1000.json").read_text())["text"]
+
+    def test_a_shell_that_answers_for_a_minute_passes(self):
+        self.trials.session_new("3", 1000, "phosh", "phosh", 0)
+        self.trials.tick(30)
+        self.trials.tick(61)
+        self.trials.session_removed("3", 3600)
+        self.assertEqual(self.sessions_set, [])
+        self.assertFalse((Path(self.directory.name) / "untried/phosh").exists())
+
+    def test_a_session_that_ends_first_goes_back_to_prairie_then_pauses(self):
+        self.trials.session_new("3", 1000, "phosh", "phosh", 0)
+        self.trials.session_removed("3", 5)
+        self.assertEqual(self.sessions_set, [(1000, "gnome")])
+        self.assertIn("didn't start, so you're back in Prairie. Nothing was removed.", self.notice())
+        self.assertEqual(self.paused, [])
+        self.trials.session_new("4", 1000, "phosh", "phosh", 100)
+        self.trials.session_removed("4", 104)
+        self.assertEqual(self.paused, ["phosh"])
+        self.assertIn("paused", self.notice())
+
+    def test_a_shell_that_never_answers_is_ended(self):
+        self.answers = False
+        self.trials.session_new("3", 1000, "phosh", "phosh", 0)
+        self.trials.tick(60)
+        self.assertEqual(self.sessions_set, [])
+        self.trials.tick(91)
+        self.assertEqual((self.sessions_set, self.ended), ([(1000, "gnome")], ["3"]))
+
+    def test_prairie_and_later_sessions_are_not_trials_but_crash_loops_count(self):
+        self.trials.session_new("3", 1000, "phosh", "phosh", 0)
+        self.trials.tick(61)
+        self.trials.session_removed("3", 500)
+        self.trials.session_new("5", 1000, "phosh", "phosh", 600)  # same shell again: no trial
+        self.trials.session_removed("5", 610)
+        self.assertEqual(self.sessions_set, [])
+        self.trials.session_new("6", 1000, "phosh", "phosh", 700)
+        self.trials.session_removed("6", 705)  # the second short one in a row
+        self.assertEqual(self.sessions_set, [(1000, "gnome")])
+        self.trials.session_new("7", 1000, None, "gnome", 800)
+        self.trials.session_removed("7", 801)
+        self.assertEqual(self.sessions_set, [(1000, "gnome")])
+
+
+class FakeDconf:
+    def __init__(self, values: dict[str, str]):
+        self.values = dict(values)
+
+    def dump(self, directory: str) -> str:
+        sections: dict[str, list[str]] = {}
+        for key, value in sorted(self.values.items()):
+            if key.startswith(directory):
+                parent, _sep, name = key[len(directory):].rpartition("/")
+                sections.setdefault(parent or "/", []).append(f"{name}={value}")
+        return "".join(f"[{section}]\n" + "\n".join(lines) + "\n\n" for section, lines in sections.items())
+
+    def read(self, key: str) -> str:
+        return self.values.get(key, "")
+
+    def reset(self, path: str) -> None:
+        for key in [key for key in self.values if key == path or (path.endswith("/") and key.startswith(path))]:
+            del self.values[key]
+
+    def load(self, text: str) -> None:
+        section = ""
+        for line in text.splitlines():
+            if line.startswith("["):
+                section = "/" + line[1:-1].strip("/") + "/"
+            elif "=" in line:
+                key, value = line.split("=", 1)
+                self.values[section + key] = value
+
+
+class ScopedSettings(unittest.TestCase):
+    PRAIRIE = {"/sm/puri/phosh/favorites": "['a']", "/org/gnome/desktop/a11y/screen-reader": "false",
+               "/org/gnome/shell/favorite-apps": "['tide']"}
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        root = Path(self.directory.name)
+        (root / "share/phosh").mkdir(parents=True)
+        (root / "share/phosh/session-scoped-settings").write_text(
+            "/sm/puri/phosh/\n/org/gnome/desktop/a11y/screen-reader\n/org/gnome/shell/\n")
+        (root / "share/phosh/session-defaults.ini").write_text("[sm/puri/phosh/lockscreen]\nshuffle=true\n")
+        for patch in (mock.patch.object(session_scope, "MODS", root / "share"),
+                      mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(root / "state")})):
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.state = root / "state/luma/mods/phosh"
+
+    def test_prairie_comes_back_exactly(self):
+        dconf = FakeDconf(self.PRAIRIE)
+        self.assertEqual(session_scope.scoped_paths("phosh"), ["/org/gnome/desktop/a11y/screen-reader", "/sm/puri/phosh/"])
+        session_scope.start("phosh", dconf, session="7")
+        self.assertEqual(dconf.values, {"/sm/puri/phosh/lockscreen/shuffle": "true",
+                                        "/org/gnome/shell/favorite-apps": "['tide']"})
+        dconf.values["/sm/puri/phosh/favorites"] = "['b']"
+        dconf.values["/org/gnome/desktop/a11y/screen-reader"] = "true"
+        session_scope.end("phosh", dconf)
+        self.assertEqual(dconf.values, self.PRAIRIE)
+        self.assertFalse((self.state / "session-scope.json").exists())
+        session_scope.start("phosh", dconf, session="8")  # the shell's own values next time
+        self.assertEqual(dconf.values["/sm/puri/phosh/favorites"], "['b']")
+        self.assertEqual(dconf.values["/org/gnome/desktop/a11y/screen-reader"], "true")
+
+    def test_an_unfinished_restore_is_finished_once_its_session_is_gone(self):
+        dconf = FakeDconf(self.PRAIRIE)
+        session_scope.start("phosh", dconf, session="7")
+        dconf.values["/sm/puri/phosh/favorites"] = "['b']"
+        self.assertEqual(session_scope.restore(dconf, alive=lambda session: True), [])
+        self.assertEqual(session_scope.restore(dconf, alive=lambda session: False), ["phosh"])
+        self.assertEqual(dconf.values, self.PRAIRIE)
+
+    def test_nothing_to_scope_is_inert(self):
+        dconf = FakeDconf(self.PRAIRIE)
+        self.assertFalse(session_scope.start("kde-plasma", dconf, session="7"))
+        self.assertFalse(session_scope.end("kde-plasma", dconf))
+        self.assertEqual(dconf.values, self.PRAIRIE)
+
+
+class SessionCommand(unittest.TestCase):
+    def test_prairie_and_a_turned_on_mod_name_their_sessions(self):
+        self.assertEqual(sessions.session_name("Prairie"), "gnome")
+        manifest = record("phosh", [])
+        with mock.patch.object(engine, "load", lambda name: manifest), \
+                mock.patch.object(engine, "enabled", lambda manifest: True), \
+                mock.patch.object(sessions.os.path, "exists", lambda path: True):
+            self.assertEqual(sessions.session_name("phosh"), "phosh")
+        with mock.patch.object(engine, "load", lambda name: manifest), \
+                mock.patch.object(engine, "enabled", lambda manifest: False):
+            with self.assertRaisesRegex(sessions.SessionError, "is off"):
+                sessions.session_name("phosh")
+
+
+if __name__ == "__main__":
+    unittest.main()

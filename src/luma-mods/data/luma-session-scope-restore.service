@@ -1,0 +1,15 @@
+[Unit]
+Description=Put back Prairie's settings that a shell Mod's session left changed
+Documentation=file:///usr/share/doc/luma-mods/README.md
+Before=graphical-session-pre.target
+ConditionUser=!@system
+ConditionEnvironment=XDG_SESSION_CLASS=user
+# Inert without the journal a Mod's session wrapper writes (luma_mods/session_scope.py).
+ConditionPathExistsGlob=%h/.local/state/luma/mods/*/session-scope.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/luma-mod-session restore
+
+[Install]
+WantedBy=graphical-session-pre.target

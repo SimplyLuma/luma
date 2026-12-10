@@ -11,6 +11,11 @@ manager returns to the greeter only once the session program is gone, so the nex
 desktop it starts, finds graphical-session.target stopped. GNOME's session refuses to start while it
 still runs ("A graphical session is already running"). The watcher, cancelled on this path, covers a
 session program that is killed instead.
+
+Around the desktop it runs Luma's session-scoped settings (luma-mod-session, from luma-mods): when the Mod
+lists dconf paths in session-scoped-settings, Prairie's values of them are saved before the desktop starts
+and put back once it ends (an unfinished one is finished by luma-session-scope-restore.service). A
+failure drill writes "MOD:session" to /run/luma/mods/inject-failure: the session then fails to start.
 """
 from __future__ import annotations
 
@@ -21,6 +26,10 @@ import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+MOD = HERE.name.removeprefix("luma-mod-")
+INJECT = Path("/run/luma/mods/inject-failure")
+SCOPE = Path("/usr/libexec/luma-mod-session")
+SCOPED = Path("/usr/share/luma/mods") / MOD / "session-scoped-settings"
 FORWARDED = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
 
 
@@ -29,6 +38,15 @@ def main(argv: list[str]) -> int:
         print("usage: session-bound COMMAND [ARGUMENT...]", file=sys.stderr)
         return 2
     command = argv[1:]
+    try:
+        if INJECT.read_text().strip() == f"{MOD}:session":
+            print(f"session-bound: {MOD}: injected session failure", file=sys.stderr)
+            return 1
+    except OSError:
+        pass
+    scoped = SCOPED.is_file() and SCOPE.is_file()
+    if scoped:
+        subprocess.run([str(SCOPE), "start", MOD], check=False)
     session = os.environ.get("XDG_SESSION_ID", "")
     watcher = f"luma-mod-session-end-{session}"
     if not session.isalnum() or subprocess.run(
@@ -44,6 +62,8 @@ def main(argv: list[str]) -> int:
         signal.signal(number, lambda _received, _frame: None)  # the end runs to completion
     subprocess.run(["systemctl", "--user", "stop", watcher], stderr=subprocess.DEVNULL, check=False)
     subprocess.run([str(HERE / "session-end"), "--ended", session], check=False)
+    if scoped:
+        subprocess.run([str(SCOPE), "end", MOD], check=False)
     return 128 - status if status < 0 else status
 
 
