@@ -140,6 +140,28 @@ class MergeTest(unittest.TestCase):
         self.assertEqual(ink_run(merge_ink_runs(({'start': 0, 'end': 1, 'style': 'bold'},), theirs, self.dir)),
                          theirs[0])
 
+    def test_paper_colour_syncs_and_older_builds_read_past_it(self):
+        mine = self.fork('a', 10)
+        mine.set_view(paper_colour='cream')
+        data = mine.to_json()
+        self.assertEqual(data['paper_colour'], 'cream')
+        self.assertNotIn('paper_colour', self.base.to_json())        # unset: the blob is as before
+        older = dict(data)
+        older.pop('paper_colour')                                       # a build without colours saved it
+        older_layer = InkLayer.from_json(older, 'b')
+        merged = merge_ink_runs((write_run(mine, self.dir),), (write_run(older_layer, self.dir),), self.dir)
+        self.assertEqual(read_layer(ink_run(merged), self.dir).paper_colour, 'cream')
+        backwards = merge_ink_runs((write_run(older_layer, self.dir),), (write_run(mine, self.dir),), self.dir)
+        self.assertEqual(ink_run(backwards)['src'], ink_run(merged)['src'])   # one blob either way
+        later = InkLayer.from_json(json.loads(json.dumps(data)), 'b')
+        later.set_view(paper_colour='')                                 # a later choice: back to automatic
+        merged = merge_ink_runs((write_run(mine, self.dir),), (write_run(later, self.dir),), self.dir)
+        self.assertEqual(read_layer(ink_run(merged), self.dir).paper_colour, '')
+        newer = dict(data, paper_colour='sepia')                         # a newer build's colour
+        self.assertEqual(InkLayer.from_json(newer).paper_colour, '')
+        with self.assertRaises(ValueError):
+            mine.set_view(paper_colour='sepia')
+
     def test_a_layer_not_here_never_replaces_one_that_is(self):
         mine = (write_run(self.fork('a', 10), self.dir),)
         absent = ({'start': 0, 'end': 0, 'style': 'ink', 'src': 'f' * 64 + '.ink', 'id': self.base.id},)

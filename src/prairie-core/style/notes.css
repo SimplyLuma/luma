@@ -68,3 +68,6 @@ button.nt-phone-card > box { border-spacing: 4px; }
   box-shadow: 0 1px 4px alpha(@luma_media_shadow, 0.28);
 }
 .notes-picture-rotate image { margin: 7px; }
+/* The paper's colours in the Paper menu: touch-sized swatches under their heading. */
+#nt-paper-colours { margin: 2px 8px 6px; }
+#nt-paper-colours > button.luma-color-swatch { min-width: 32px; min-height: 32px; }

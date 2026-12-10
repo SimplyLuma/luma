@@ -151,6 +151,7 @@ class InkWindow(unittest.TestCase):
         cls.env = mock.patch.dict(os.environ, {
             'LUMA_NOTES_FIXTURE': str(ROOT / 'tests/fixtures/notes-v70.json'),
             'LUMA_NOTES_STYLE_PATH': str(ROOT / 'src/prairie-core/style/notes.css'),
+            'LUMA_NOTES_PEN_TOOLS': os.path.join(tempfile.mkdtemp(prefix='notes-pen-tools-'), 'pen-tools.json'),
         })
         cls.env.start()
         cls.app = NotesApplication()
@@ -164,6 +165,7 @@ class InkWindow(unittest.TestCase):
         cls.env.stop()
 
     def setUp(self):
+        Path(os.environ['LUMA_NOTES_PEN_TOOLS']).unlink(missing_ok=True)   # every test starts from the defaults
         with mock.patch.object(NotesLumaWindow, '_watch_store', side_effect=AssertionError('real store watcher')):
             self.w = NotesLumaWindow(self.app)
         self.w.set_default_size(*self.size)
@@ -442,7 +444,7 @@ class InkTest(InkWindow):
         self.w._ink_tool('highlighter')
         self.assertEqual(self.ink.over.tool, 'highlighter')
         self.w._ink_colour('#3ccf7c')
-        self.assertEqual(self.ink.over.ink, '#3ccf7c')
+        self.assertEqual(self.ink.over.ink, '#3ccf7c61')       # the highlighter's opacity (38 %) rides along
         self.w._ink_colour(self.w.INK_BLACK)
         self.assertEqual(self.ink.over.ink, 'ink')
         self.underline('table')
@@ -488,7 +490,8 @@ class InkTest(InkWindow):
     def test_shapes_tool_eraser_modes_and_swatch(self):
         self.w._toggle_draw()
         self.assertEqual(list(self.w.markup.tool_buttons), list(self.w.INK_TOOLS))
-        self.assertIsNotNone(self.w.markup.swatch)
+        self.assertEqual(len(self.w.markup.width_buttons), 3)   # widths and colours sit in the bar
+        self.assertEqual(len(self.w.markup.colour_buttons), 3)
         self.w._ink_tool('shapes')
         (x, y, w, h), _ = self.word_box('Two mics')
         top = y + h + 40

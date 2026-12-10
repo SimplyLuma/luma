@@ -235,7 +235,8 @@ class InkCanvas(Gtk.Widget):
         rgba = Gdk.RGBA()
         if ink == 'ink' or not rgba.parse(ink):
             rgba.parse('#f2f2f4' if self.dark else '#1d1d22')
-        rgba.alpha *= TOOL_OPACITY.get(tool, 1.0)
+        if not (tool == 'highlighter' and len(ink) == 9 and ink.startswith('#')):
+            rgba.alpha *= TOOL_OPACITY.get(tool, 1.0)   # '#rrggbbaa': the highlighter's own opacity, as chosen
         return rgba
 
     def _shows(self, tool: str) -> bool:

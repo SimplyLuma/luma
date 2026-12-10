@@ -276,6 +276,9 @@ __all__ = [
     "ZOOM_KINDS",
     "ToolPalette",
     "MarkupTools",
+    "PenTools",
+    "InkSwatch",
+    "PEN_COLOURS",
     "MarkupTool",
     "MARKUP_TOOLS",
     "MARKUP_INKS",
@@ -621,7 +624,8 @@ def __getattr__(name: str):
     if name == "ToolPalette":
         from .bar_palette import ToolPalette
         return ToolPalette
-    if name in {"MarkupTools", "MarkupTool", "MARKUP_TOOLS", "MARKUP_INKS", "MARKUP_WIDTHS"}:
+    if name in {"MarkupTools", "MarkupTool", "MARKUP_TOOLS", "MARKUP_INKS", "MARKUP_WIDTHS", "PenTools", "InkSwatch",
+                "PEN_COLOURS"}:
         from . import bar_markup
         return getattr(bar_markup, name)
     if name == "InkCanvas":
