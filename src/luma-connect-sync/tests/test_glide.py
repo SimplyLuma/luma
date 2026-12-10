@@ -162,6 +162,11 @@ class GlideZone(Base):
         self.assertEqual(glide.display_name("", model=lambda: "Fairphone (Gen. 6)", pretty=lambda: "Kitchen phone"), "Kitchen phone")
         self.assertEqual(glide.display_name("localhost", model=none, pretty=none, hostname="h"), "localhost")
         self.assertEqual(glide.display_name("", model=none, pretty=none, hostname="h"), "h")
+        # The Zenbook A16 signed in as "1.0" (its DMI product_version): offered under its pretty host name.
+        self.assertEqual(glide.display_name("1.0", model=lambda: "Zenbook A16 UX3607OA", pretty=lambda: "Nick's A16"),
+                         "Nick's A16")
+        self.assertEqual(glide.display_name("V1.0", model=lambda: "Zenbook A16 UX3607OA", pretty=none),
+                         "Zenbook A16 UX3607OA")
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
             (root / "model").write_bytes(b"The Fairphone (Gen. 6)\x00")
