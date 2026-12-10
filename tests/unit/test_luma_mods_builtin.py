@@ -781,5 +781,21 @@ class LoopDevicesHidden(unittest.TestCase):
             self.assertFalse(hidden(path), path)
 
 
+class OsCommitTest(unittest.TestCase):
+    def status(self, *deployments):
+        return mock.patch.object(engine, "run", lambda *args, **kw: mock.Mock(stdout=json.dumps({"deployments": list(deployments)})))
+
+    def test_a_layered_deployment_names_its_base_commit(self):
+        with self.status({"booted": False, "checksum": "old"},
+                         {"booted": True, "checksum": "local", "base-checksum": "published"}):
+            self.assertEqual(engine.os_commit(), "published")
+            self.assertEqual(engine.booted_checksum(), "local")
+
+    def test_a_plain_deployment_is_its_own_commit(self):
+        with self.status({"booted": True, "checksum": "published"}):
+            self.assertEqual(engine.os_commit(), "published")
+
+
 if __name__ == "__main__":
     unittest.main()
+

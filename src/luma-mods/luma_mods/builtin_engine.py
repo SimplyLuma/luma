@@ -1071,6 +1071,16 @@ def booted_checksum() -> str:
     return booted[0]["checksum"]
 
 
+def os_commit() -> str:
+    """The OS commit the running deployment is built from: a device kernel or other layered package makes the
+    deployment's own checksum a local commit, while desktop Mod builds name the published one."""
+    status = json.loads(run("rpm-ostree", "status", "--json").stdout)
+    booted = [item for item in status.get("deployments", []) if item.get("booted")]
+    if len(booted) != 1:
+        raise EngineError("Luma could not tell which system is running")
+    return booted[0].get("base-checksum") or booted[0]["checksum"]
+
+
 def snapshot(manifest: dict, name: str) -> dict:
     return {"enabled": enabled(manifest), "merged": sorted(merged_extensions()),
             "units": active_units(manifest), "data_refs": data_ref(manifest, name)}
@@ -1095,7 +1105,7 @@ def fetch_download(journal: Journal, manifest: dict) -> dict:
         record["unheld"] = True
     remote, os_ref, _ = mod_refs_origin()
     try:
-        result = mod_refs.fetch(name, remote, os_ref, record["booted"], DELIVERED)
+        result = mod_refs.fetch(name, remote, os_ref, os_commit(), DELIVERED)
     except mod_refs.RefError as error:
         raise EngineError(str(error)) from error
     record["fetched"] = {"ref": result["ref"], "commit": result["commit"], "size": result["size"]}
