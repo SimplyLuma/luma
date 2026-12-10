@@ -398,7 +398,11 @@ export class TabletTasks {
         }
         this._detach(window); this.active = null; this.pickerSide = null;
         this._trackPlacement([]);
-        this.home._home.hide(); this.closeOverlay(); window.make_fullscreen();
+        this.home._home.hide(); this.closeOverlay();
+        // The whole screen: fullscreen only when the application asked for it
+        // (a video, a game); otherwise maximized, so the client sees the truth.
+        if (window.get_client_fullscreen?.() || typeof window.get_client_fullscreen !== 'function') window.make_fullscreen();
+        else this.home._placeHandheldWindow(window);
         window.unminimize(); window.activate(global.get_current_time()); this.sync();
     }
     removeSide(side) {
