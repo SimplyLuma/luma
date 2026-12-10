@@ -631,8 +631,8 @@ class LayoutTest(InkWindow):
         finally:
             del frame._dots
 
-    def test_pinch_on_the_canvas_zooms_and_leaves_the_scroll_alone(self):
-        # As published (0.1.10): a pinch only changes the zoom; the scroller pans.
+    def test_pinch_on_the_canvas_zooms_about_the_fingers(self):
+        # The point under the fingers stays under them.
         self.w._set_ink_layout('canvas')
         pump(.5)
         ink, scroller = self.ink, self.w.body_scroll
@@ -641,16 +641,18 @@ class LayoutTest(InkWindow):
         pump(.2)
         at = (h.get_value(), v.get_value())
 
-        class Pinch:
-            def get_bounding_box_center(self): return True, 300.0, 200.0
-            def get_widget(self): return ink.frame
-        ink._pinch_begin(Pinch(), None)
-        ink._pinch(Pinch(), 2.0)
-        ink._pinch_end(Pinch(), None)
+        # (real fingers: notes_touch_runtime.py under the touch rig)
+        f0 = (h.get_value() + 300.0, v.get_value() + 200.0)
+        held = ink.sheet_point(*f0)
+        ink.pinch_begin(f0)
+        ink.pinch_move(2.0, f0)
+        ink.pinch_end()
         pump(.4)
         self.assertAlmostEqual(ink.frame.zoom, 2.0)
-        self.assertEqual((h.get_value(), v.get_value()), at)
-        self.assertFalse(hasattr(ink, '_touch_route'))
+        frame = ink.frame
+        fx, fy = frame.from_sheet(held[0] + frame.offset[0], held[1] + frame.offset[1])
+        self.assertAlmostEqual(fx - h.get_value(), 300.0, delta=2)
+        self.assertAlmostEqual(fy - v.get_value(), 200.0, delta=2)
 
     def test_there_is_always_a_way_out_of_typing(self):
         self.w._set_ink_layout('canvas')
@@ -990,7 +992,7 @@ class LayoutTest(InkWindow):
         self.assertGreaterEqual(after - before, TOOL_ROOM - 1)
         self.w._toggle_draw()
 
-    def test_spreading_two_fingers_on_a_shrunk_drawing_opens_it(self):
+    def test_a_finger_tap_on_a_shrunk_drawing_opens_it(self):
         (x, y, w, h), _ = self.word_box('Two mics')
         draw(self.ink.over, line(x, y + h + 40, x + 560, y + h + 90))
         self.ink._last_stroke = None
@@ -1000,16 +1002,9 @@ class LayoutTest(InkWindow):
         (x0, y0, x1, y1), ids = self.ink.shrunk[0]
         fx, fy = self.ink.frame.from_sheet((x0 + x1) / 2, (y0 + y1) / 2)
 
-        class Pinch:
-            def get_bounding_box_center(self):
-                return True, fx, fy
         opened = []
         with mock.patch.object(self.ink, 'open_full_size', side_effect=opened.append):
-            self.ink._pinch_begin(Pinch(), None)
-            self.ink._pinch(Pinch(), 1.1)
-            self.assertEqual(opened, [])
-            self.ink._pinch(Pinch(), 1.4)
-            self.ink._pinch(Pinch(), 1.8)
+            self.assertEqual(self.ink.touch_tap(fx, fy), 'drawing')   # a finger tap opens it full size
         self.assertEqual(opened, [ids])
 
 

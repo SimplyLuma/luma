@@ -57,6 +57,7 @@ PAGE_GAP = 32.0
 CANVAS_COLUMN = 600.0
 CANVAS_PAD = 640.0      # room to pan past the content on every side
 ZOOM_RANGE = (0.25, 4.0)
+ZOOM_SNAP = 0.08        # a pinch ending this close to 100 % settles at 100 %
 GRID_X = 8.0
 TOOL_ROOM = 96.0        # draw mode: blank room under the last line, so the tool row never covers ink
 
@@ -247,6 +248,12 @@ def _frame_class():
             self.hold_extent = False
             self.focus = None                       # zooming: (sheet point less offset, viewport point) to hold
             self.handle = None                      # (block, "left"|"right") under the pointer
+            self.base_w = 0.0                       # Scroll/Pages: the width at 100 % (zooming keeps the column)
+            self.pinch_from = None                  # pinching: frame point under the fingers at the start
+            self.pinch_at = None                    # ...and now
+            self.pinch_scale = 1.0
+            self.pinch_tex = None                   # the note as it was when the pinch began (texture, rect)
+            self._pinch_settling = False            # pinch over: its picture stays until the new zoom is laid out
 
         # sheet geometry
         def column(self, width: float) -> float:
@@ -254,7 +261,11 @@ def _frame_class():
                 return page_text_size(self.size)[0]
             if self.layout == "canvas":
                 return max([CANVAS_COLUMN] + [x + w for _l, x, _y, w in self.ink.blocks()])
-            return max(1.0, width)
+            return max(1.0, self._base(width))
+
+        def _base(self, width: float) -> float:
+            """Scroll/Pages zoomed in: lay out at the width the note had at 100 % (the frame is wider)."""
+            return self.base_w if self.zoom != 1.0 and self.base_w > 0 else width
 
         def pitch(self) -> float:
             return PAPER_SIZES.get(self.size, PAPER_SIZES["a4"])[1] + PAGE_GAP
@@ -298,7 +309,8 @@ def _frame_class():
             x0, y0, x1, y1 = self._content(column)
             if self.layout == "pages":
                 page_w, _page_h = PAPER_SIZES.get(self.size, PAPER_SIZES["a4"])
-                scale = min(1.0, max(0.2, width / page_w)) if width > 0 else 1.0
+                base = self._base(width)
+                scale = (min(1.0, max(0.2, base / page_w)) if base > 0 else 1.0) * self.zoom
                 pitch = self.pitch()
                 self.pages = max(1, int((max(y1, 1.0) + self.head_h + self.room) // pitch) + 1)
                 sheet_h = self.pages * pitch - PAGE_GAP
@@ -316,7 +328,7 @@ def _frame_class():
                 offset = (pad_x - x0, pad_y - y0)
                 return (self.zoom, (0.0, 0.0), offset, x1 - x0 + 2 * pad_x,
                         y1 - y0 + 2 * pad_y + self.room)
-            return 1.0, (0.0, 0.0), (0.0, 0.0), column, max(y1, 1.0) + self.room
+            return self.zoom, (0.0, 0.0), (0.0, 0.0), column, max(y1, 1.0) + self.room
 
         def do_get_request_mode(self):
             return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
@@ -326,6 +338,10 @@ def _frame_class():
                 if self.layout == "canvas":
                     scale, _o, _off, sheet_w, _h = self._geometry(CANVAS_COLUMN)
                     natural = int(sheet_w * scale)
+                    return natural, natural, -1, -1
+                if self.zoom != 1.0 and self.base_w > 0:
+                    scale, _o, _off, sheet_w, _h = self._geometry(self.base_w)
+                    natural = int(max(self.base_w, sheet_w * scale))
                     return natural, natural, -1, -1
                 return 1, 1, -1, -1
             width = for_size if for_size > 0 else (self.get_width() or 600)
@@ -357,7 +373,13 @@ def _frame_class():
             """Zooming: the sheet point under the fingers (or pointer) stays under them."""
             (sx, sy), (vx, vy) = self.focus
             self.focus = None
-            want = ((sx + offset[0]) * scale + origin[0] - vx, (sy + offset[1]) * scale + origin[1] - vy)
+            px, py = (sx + offset[0]) * scale + origin[0], (sy + offset[1]) * scale + origin[1]
+            # the frame need not start at the scrolled content's corner (a centred column has margins)
+            found = self.translate_coordinates(scroller, 0, 0)
+            fx, fy = (found[1], found[2]) if len(found) == 3 else found
+            fx += scroller.get_hadjustment().get_value()
+            fy += scroller.get_vadjustment().get_value()
+            want = (px + fx - vx, py + fy - vy)
             move = []
             for adj, target, lag in zip((scroller.get_hadjustment(), scroller.get_vadjustment()), want, self.lag):
                 now = adj.get_value() + lag              # where the scroll is headed already
@@ -366,6 +388,11 @@ def _frame_class():
             self._scroll_by(scroller, *move)
 
         def do_size_allocate(self, width, height, _baseline):
+            if self.zoom == 1.0 and self.layout != "canvas":
+                self.base_w = float(width)
+            if self._pinch_settling:
+                self._pinch_settling = False
+                self.pinch_stop()
             scale, origin, offset, sheet_w, sheet_h = self._geometry(width)
             scroller = self.get_ancestor(Gtk.ScrolledWindow) if self.get_mapped() else None
             if self.focus is not None and scroller is not None:
@@ -399,7 +426,76 @@ def _frame_class():
                 if child is not None and child.get_parent() is self:
                     child.unparent()
 
+        # ── a pinch: the note as it was, moved and scaled with the fingers; laid out once at the end ──
+        def pinch_start(self, at) -> None:
+            self.pinch_from = self.pinch_at = at
+            self.pinch_scale = 1.0
+            self.pinch_tex = None
+            self._pinch_settling = False
+            self.pinch_tex = self._picture_of_view()
+            self.queue_draw()
+
+        def pinch_move(self, scale: float, at) -> None:
+            self.pinch_scale, self.pinch_at = scale, at
+            self.queue_draw()
+
+        def pinch_commit(self) -> None:
+            """The zoom is set: keep drawing the pinch picture until the next layout has the new zoom."""
+            self._pinch_settling = True
+
+        def pinch_stop(self) -> None:
+            self.pinch_from = self.pinch_at = self.pinch_tex = None
+            self.pinch_scale = 1.0
+            self.queue_draw()
+
+        def _visible(self):
+            scroller = self.get_ancestor(Gtk.ScrolledWindow)
+            if scroller is None:
+                return Graphene.Rect().init(0, 0, self.get_width(), self.get_height())
+            found = scroller.translate_coordinates(self, 0, 0)
+            x, y = (found[1], found[2]) if len(found) == 3 else found
+            return Graphene.Rect().init(x, y, scroller.get_width(), scroller.get_height())
+
+        def _picture_of_view(self):
+            """(texture, rect): what shows now, rendered once at device pixels (None: draw live, transformed)."""
+            native = self.get_native()
+            renderer = native.get_renderer() if native is not None else None
+            snap = Gtk.Snapshot()
+            self._paint(snap)
+            node = snap.to_node()
+            rect = self._visible()
+            if node is None or renderer is None:
+                return None if node is None else (node, rect)
+            k = float(self.get_scale_factor() or 1)
+            big = Gsk.TransformNode.new(node, Gsk.Transform.new().scale(k, k))
+            try:
+                texture = renderer.render_texture(big, Graphene.Rect().init(
+                    rect.get_x() * k, rect.get_y() * k, rect.get_width() * k, rect.get_height() * k))
+            except Exception:   # noqa: BLE001 - a renderer that cannot: draw the node itself
+                return node, rect
+            return texture, rect
+
         def do_snapshot(self, snapshot):
+            if self.pinch_from is not None:
+                fx, fy = self.pinch_from
+                ax, ay = self.pinch_at
+                s = self.pinch_scale
+                snapshot.save()
+                snapshot.translate(Graphene.Point().init(ax, ay))
+                snapshot.scale(s, s)
+                snapshot.translate(Graphene.Point().init(-fx, -fy))
+                found = self.pinch_tex
+                if found is None:
+                    self._paint(snapshot)
+                elif isinstance(found[0], Gdk.Texture):
+                    snapshot.append_scaled_texture(found[0], Gsk.ScalingFilter.LINEAR, found[1])
+                else:
+                    snapshot.append_node(found[0])
+                snapshot.restore()
+                return
+            self._paint(snapshot)
+
+        def _paint(self, snapshot):
             lagging = self.lag != (0.0, 0.0)
             if lagging:
                 snapshot.save()
@@ -547,20 +643,20 @@ def _frame_class():
             self.ink.page_numbers(snapshot, x, page_w * s, page_h * s, self.pitch() * s)
 
         def _dots(self, snapshot):
+            """One dot drawn once, repeated by the renderer across the sheet (a repeat node: the cost does
+            not grow with the sheet; thousands of Python append_color calls took ~10 ms on the Surface)."""
             width, height = self.get_width(), self.get_height()
             step = 24.0 * self.scale
-            if step < 6:
+            if step < 6 or width <= 0 or height <= 0:
                 return
             dot = self._rgba("rgba(255,255,255,0.13)" if self.dark else "rgba(0,0,0,0.13)")
             ox, oy = self.origin[0] % step, self.origin[1] % step
             size = max(1.0, 1.4 * min(self.scale, 1.5))
-            y = oy
-            while y < height:
-                x = ox
-                while x < width:
-                    snapshot.append_color(dot, Graphene.Rect().init(x, y, size, size))
-                    x += step
-                y += step
+            tile = Gtk.Snapshot()
+            tile.append_color(dot, Graphene.Rect().init(ox, oy, size, size))
+            child = tile.to_node()
+            area = Graphene.Rect().init(ox, oy, width - ox, height - oy)
+            snapshot.append_node(Gsk.RepeatNode.new(area, child, Graphene.Rect().init(ox, oy, step, step)))
 
     _NoteFrame = NoteFrame
     return NoteFrame
@@ -626,13 +722,8 @@ class NoteInk:
         self.widget.add_controller(tap)
         self._tapped = None
         # Two fingers: Canvas zooms; elsewhere spreading them on a shrunk drawing opens it full size.
-        pinch = Gtk.GestureZoom()
-        pinch.connect("begin", self._pinch_begin)
-        pinch.connect("scale-changed", self._pinch)
-        pinch.connect("end", self._pinch_end)
-        pinch.connect("cancel", self._pinch_end)
-        self.widget.add_controller(pinch)
-        self._pinch_ctl = pinch
+        # (Pinch and every other finger: notes_touch.TouchRouter on the scroller, see own_touch.)
+        self.touch = None
         self._pinch_from = None
         self._pointer = None                      # the pointer over the note (frame pixels): Ctrl+scroll zooms there
         pointer = Gtk.EventControllerMotion()
@@ -1301,7 +1392,8 @@ class NoteInk:
                  hold: tuple[float, float] | None = None) -> float:
         """Zoom the Canvas. `at` (frame pixels, e.g. the pointer) stays where it is on screen; `hold` (sheet
         units less the offset) is put under `at` instead. Without either the scroll is left alone (a pinch)."""
-        zoom = min(ZOOM_RANGE[1], max(ZOOM_RANGE[0], float(zoom)))
+        low, high = self.zoom_range()
+        zoom = min(high, max(low, float(zoom)))
         if abs(zoom - self.frame.zoom) > 1e-4:
             if at is not None or hold is not None:
                 self._focus(at, hold)
@@ -1317,11 +1409,13 @@ class NoteInk:
             return
         adj = (scroller.get_hadjustment().get_value(), scroller.get_vadjustment().get_value())
         if at is None:   # the middle of what shows
-            at = (adj[0] + scroller.get_width() / 2, adj[1] + scroller.get_height() / 2)
+            found = scroller.translate_coordinates(frame, scroller.get_width() / 2, scroller.get_height() / 2)
+            at = (found[1], found[2]) if len(found) == 3 else found
         if hold is None:
             sx, sy = frame.to_sheet(*at)
             hold = (sx - frame.offset[0], sy - frame.offset[1])
-        frame.focus = (hold, (at[0] - adj[0], at[1] - adj[1]))
+        found = frame.translate_coordinates(scroller, *at)
+        frame.focus = (hold, (found[1], found[2]) if len(found) == 3 else found)
 
     def sheet_point(self, x: float, y: float) -> tuple[float, float]:
         """Frame pixels -> sheet units less the offset (stable while the Canvas grows or zooms)."""
@@ -1337,6 +1431,8 @@ class NoteInk:
         self._place_head()
         if frame.layout != "canvas":
             frame.offset = (PAGE_MARGIN, PAGE_MARGIN) if frame.layout == "pages" else (0.0, 0.0)
+            if frame.zoom < 1.0:
+                frame.zoom = 1.0                    # Scroll and Pages never sit below fit width
         if frame.layout != "pages":
             self._unpaginate()
         if frame.layout == "canvas":
@@ -2124,46 +2220,7 @@ class NoteInk:
         view.grab_focus()
         return True
 
-    # Two fingers (touch or touchpad) on the note frame
-    def _pinch_point(self, gesture):
-        ok, x, y = gesture.get_bounding_box_center()
-        if not ok:
-            return None
-        host = gesture.get_widget() if hasattr(gesture, "get_widget") else self.frame
-        if host is not self.frame:
-            found = host.translate_coordinates(self.frame, x, y)
-            if len(found) == 3:
-                ok, x, y = found
-                if not ok:
-                    return None
-            else:
-                x, y = found
-        return x, y
-
-    def _pinch_begin(self, gesture, _sequence) -> None:
-        self._pinch_from = (self.frame.zoom, False)
-
-    def _pinch(self, gesture, scale: float) -> None:
-        if self._pinch_from is None:
-            return
-        zoom, opened = self._pinch_from
-        if self.frame.layout == "canvas":
-            self.set_zoom(zoom * scale)
-            return
-        if opened or scale < 1.25:
-            return
-        at = self._pinch_point(gesture)
-        ids = self.shrunk_at(*self.frame.to_sheet(*at)) if at is not None else None
-        if ids:
-            self._pinch_from = (zoom, True)
-            self.open_full_size(ids)
-
-    def _pinch_end(self, _gesture, _sequence) -> None:
-        self._pinch_from = None
-
     def _ctrl_scroll(self, controller, _dx, dy) -> bool:
-        if self.frame.layout != "canvas":
-            return False
         state = controller.get_current_event_state()
         if not state & _gtk()[0].ModifierType.CONTROL_MASK:
             return False
@@ -2172,6 +2229,109 @@ class NoteInk:
 
     def _pointer_moved(self, _motion, x, y) -> None:
         self._pointer = (x, y)
+
+    # ── touch (notes_touch.TouchRouter owns every finger on the note) ──
+    def own_touch(self, scroller):
+        from .notes_touch import TouchRouter
+        self.touch = TouchRouter(self, scroller)
+        return self.touch
+
+    def touch_on_chosen_picture(self, x: float, y: float) -> bool:
+        """A finger pressing on the chosen picture (frame pixels): its own drag moves/resizes/turns it."""
+        chosen = getattr(self.page, "chosen", None)
+        if chosen is None:
+            return False
+        found = self._picture_at(*self._view_point(x, y))
+        return found is not None and found[0] is chosen
+
+    def touch_tap(self, x: float, y: float) -> str:
+        """A finger tapped (frame pixels) without moving. Text: caret there and the keyboard; a picture:
+        choose it; empty space: nothing (typing ends). Returns what it did (tests, probe)."""
+        if self.tools_shown():
+            return "none"                              # drawing: a finger never types or picks
+        ids = self.shrunk_at(*self.frame.to_sheet(x, y))
+        if ids:
+            self.open_full_size(ids)                   # a drawing shrunk to fit opens full size
+            return "drawing"
+        vx, vy = self._view_point(x, y)
+        found = self._picture_at(vx, vy)
+        if found is not None:
+            self.page.choose_picture(found[0], show_bar=False)
+            return "picture"
+        if getattr(self.page, "chosen", None) is not None:
+            self.page.choose_picture(None)
+        if self.frame.layout == "scroll":
+            dy = 0.0
+            inside = 0 <= vx <= self.view.get_width() and 0 <= vy <= self.view.get_height()
+        else:
+            hit = self._hit(vx, vy, self.block_boxes())
+            inside, dy = hit is not None, (hit[1] if hit is not None else 0.0)
+        if not inside:
+            if self.view.has_focus():
+                self.leave_text()
+            return "none"
+        it = self._iter_at(vx, vy - dy)
+        self.page.buffer.place_cursor(it)
+        self._touch_focus()
+        check = getattr(self.page, "_check_clicked", None)
+        if check is not None:
+            check(_NoGesture(), 1, vx, vy - dy)
+        return "text"
+
+    def _touch_focus(self) -> None:
+        """Focus the text for typing. Focus-in enables the text input, which shows the on-screen keyboard
+        after a touch; when the text had focus already (keyboard put away), focus it again to bring it back."""
+        root = self.view.get_root()
+        if self.view.has_focus() and root is not None:
+            root.set_focus(None)
+        self.view.grab_focus()
+
+    def pinch_begin(self, at) -> None:
+        self._pinch_from = (self.frame.zoom, at)
+        self.frame.pinch_start(at)
+
+    def pinch_move(self, scale: float, at) -> None:
+        if self._pinch_from is None:
+            return
+        zoom0, _at0 = self._pinch_from
+        low, high = self.zoom_range()
+        # a little give past the ends while the fingers are down (it settles back at the end)
+        zoom = min(high * 1.15, max(low * 0.85, zoom0 * scale))
+        self.frame.pinch_move(zoom / zoom0, at)
+
+    def pinch_end(self) -> None:
+        if self._pinch_from is None:
+            return
+        zoom0, at0 = self._pinch_from
+        self._pinch_from = None
+        frame = self.frame
+        s, at = frame.pinch_scale, frame.pinch_at or at0
+        zoom = self.settle_zoom(zoom0 * s)
+        hold = self.sheet_point(*at0)
+        if abs(zoom - zoom0) > 1e-4:
+            frame.pinch_commit()
+            self.set_zoom(zoom, at=at, hold=hold)
+        else:
+            frame.pinch_stop()
+            scroller = frame.get_ancestor(_gtk()[2].ScrolledWindow)
+            if scroller is not None:
+                for adj, d in ((scroller.get_hadjustment(), at0[0] - at[0]), (scroller.get_vadjustment(), at0[1] - at[1])):
+                    adj.set_value(adj.get_value() + d)
+
+    def zoom_range(self) -> tuple[float, float]:
+        return ZOOM_RANGE if self.frame.layout == "canvas" else (1.0, ZOOM_RANGE[1])
+
+    def settle_zoom(self, zoom: float) -> float:
+        """Where a pinch comes to rest: inside the range; within 8 % of 100 % it settles at 100 %."""
+        low, high = self.zoom_range()
+        zoom = min(high, max(low, zoom))
+        return 1.0 if abs(zoom - 1.0) < ZOOM_SNAP else zoom
+
+
+class _NoGesture:
+    """Stands in for a click gesture when a touch tap is handed on (claims nothing: the router has it)."""
+    def set_state(self, _state) -> bool:
+        return True
 
 def _unturn(x: float, y: float, degrees: float) -> tuple[float, float]:
     """(x, y) about a middle, turned back by `degrees` (clockwise on screen)."""

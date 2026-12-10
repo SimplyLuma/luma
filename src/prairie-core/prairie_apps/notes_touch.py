@@ -1,0 +1,221 @@
+"""Touch on the open note: one owner for every finger (GoodNotes / Apple Notes behaviour).
+
+A TouchRouter sits on the note's scroller in the capture phase and claims each touch sequence as it
+begins, so nothing below it (text view, ink canvases, pictures, block edges) ever sees a finger. It then
+decides what the fingers mean:
+
+- one finger, released without moving: a tap, handed to ``NoteInk.touch_tap`` (caret + keyboard on text,
+  choose a picture, nothing on empty space);
+- one finger moving: the note pans under it, and keeps gliding after a flick;
+- a second finger: a pinch. Whatever the first finger started is dropped; the note zooms about the
+  fingers' middle and pans with it, drawn from a picture of the note taken when the pinch began; the
+  layout runs once, when the fingers lift.
+
+The pen and the mouse never reach it (touch only). A press on the chosen picture's handles is left to the
+picture (a chosen object moves and resizes under a finger).
+"""
+from __future__ import annotations
+
+import math
+import os
+import sys
+
+_DEBUG = bool(os.environ.get("NOTES_TOUCH_DEBUG"))
+
+
+def _log(*parts) -> None:
+    if _DEBUG:
+        print("touch:", *parts, file=sys.stderr, flush=True)
+
+TAP_SLOP = 10.0          # px a tapping finger may wander
+TAP_MS = 500             # longer than this is not a tap
+FLING_DECAY = 0.998      # per ms (UIScrollView "normal" deceleration)
+FLING_MIN = 0.05         # px/ms below which a glide stops
+
+
+class TouchRouter:
+    """Two controllers on the scroller, both CAPTURE: a GestureZoom (the pinch) and, after it, an
+    EventControllerLegacy that sees each touch event once the zoom has. On a finger's touch-begin it claims
+    the sequence on the zoom's behalf (gtk_gesture_set_state) and stops the event: a claimed sequence is
+    denied to every other gesture on the way (window, scroller's own kinetic drag, note frame, text view,
+    ink), and no touch event travels below the scroller. A second finger completes the zoom, which then
+    begins. Pen, mouse and touchpad events pass by untouched (a touchpad pinch still zooms)."""
+
+    def __init__(self, ink, scroller) -> None:
+        from gi.repository import Gtk
+        self.ink, self.scroller = ink, scroller
+        self.zoom = Gtk.GestureZoom(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        self.zoom.set_name("nt-touch-zoom")
+        self.zoom.connect("begin", self._pinch_begin)
+        self.zoom.connect("scale-changed", self._pinch)
+        self.zoom.connect("end", self._pinch_end)
+        self.zoom.connect("cancel", self._pinch_end)
+        self.legacy = Gtk.EventControllerLegacy(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        self.legacy.set_name("nt-touch")
+        self.legacy.connect("event", self._event)
+        # GTK runs a widget's controllers newest first: the zoom must see each touch before the legacy
+        # controller claims it on the zoom's behalf (and stops it), so it is added last.
+        scroller.add_controller(self.legacy)
+        scroller.add_controller(self.zoom)
+        self.mode = None            # None | "press" | "pan" | "pinch" | "done" | "picture"
+        self.fingers = {}           # sequence -> (x, y) frame px, every finger we own
+        self.first = None           # the first finger's sequence
+        self._start = (0.0, 0.0)    # where it went down (frame px)
+        self._t0 = 0
+        self._from = (0.0, 0.0)     # scroll values when the pan took over
+        self._slop = (0.0, 0.0)     # finger offset when the pan took over
+        self._samples = []          # (ms, dx, dy) of the last moves, for the flick
+        self._glide = None          # tick callback id while gliding
+        self._velocity = (0.0, 0.0)
+        self._pinch_at = None       # (zoom, frame point under the fingers at the start)
+
+    def _event(self, controller, event) -> bool:
+        from gi.repository import Gdk, Gtk
+        event = event or controller.get_current_event()   # PyGObject hands the GdkEvent over as None
+        if event is None:
+            return False
+        kind = event.get_event_type()
+        if kind not in (Gdk.EventType.TOUCH_BEGIN, Gdk.EventType.TOUCH_UPDATE, Gdk.EventType.TOUCH_END,
+                        Gdk.EventType.TOUCH_CANCEL):
+            return False
+        sequence = event.get_event_sequence()
+        if kind == Gdk.EventType.TOUCH_BEGIN:
+            x, y = self._frame_point(event)
+            if not self.fingers:
+                self._stop_glide()
+                _log("begin", round(x), round(y))
+                if self.ink.touch_on_chosen_picture(x, y):
+                    self.mode = "picture"               # the chosen picture's own drag takes this finger
+                    return False
+                self.mode, self.first, self._start = "press", sequence, (x, y)
+                self._t0 = event.get_time()
+                self._samples = [(self._t0, 0.0, 0.0)]
+            elif self.mode == "picture":
+                return False
+            self.fingers[sequence] = (x, y)
+            self.zoom.set_sequence_state(sequence, Gtk.EventSequenceState.CLAIMED)
+            return True
+        if sequence not in self.fingers:
+            return False                                # not ours (a picture drag, another device)
+        if kind == Gdk.EventType.TOUCH_UPDATE:
+            x, y = self._frame_point(event)
+            self.fingers[sequence] = (x, y)
+            if sequence == self.first:
+                self._move(event.get_time(), x - self._start[0], y - self._start[1])
+            return True
+        self.fingers.pop(sequence, None)
+        if sequence == self.first:
+            self.first = None
+            if kind == Gdk.EventType.TOUCH_END:
+                self._lift(event.get_time())
+        if not self.fingers:
+            self.mode = None if self.mode != "pinch" else self.mode
+        return True
+
+    def _frame_point(self, event) -> tuple[float, float]:
+        native = self.scroller.get_native()
+        _ok, x, y = event.get_position()
+        tx, ty = native.get_surface_transform()
+        found = native.translate_coordinates(self.ink.frame, x - tx, y - ty)
+        return (found[1], found[2]) if len(found) == 3 else found
+
+    # ── one finger ──
+    def _move(self, ms, dx, dy) -> None:
+        if self.mode == "press" and math.hypot(dx, dy) > TAP_SLOP:
+            h, v = self.scroller.get_hadjustment(), self.scroller.get_vadjustment()
+            self.mode, self._from, self._slop = "pan", (h.get_value(), v.get_value()), (dx, dy)
+        if self.mode == "pan":
+            # The frame moves with the scroll, so the finger's frame point is fixed content: what moved is
+            # the content under it. Pan by the finger's way across the screen (frame delta less scroll so far).
+            h, v = self.scroller.get_hadjustment(), self.scroller.get_vadjustment()
+            sx, sy = h.get_value() - self._from[0], v.get_value() - self._from[1]
+            screen = (dx - sx, dy - sy)
+            h.set_value(self._from[0] - (screen[0] - self._slop[0]))
+            v.set_value(self._from[1] - (screen[1] - self._slop[1]))
+            self._samples = (self._samples + [(ms, screen[0], screen[1])])[-6:]
+        elif self.mode == "press":
+            self._samples = (self._samples + [(ms, dx, dy)])[-6:]
+
+    def _lift(self, ms) -> None:
+        mode, self.mode = self.mode, None
+        _log("end", mode, ms - self._t0)
+        if mode == "press" and ms - self._t0 <= TAP_MS:
+            _log("tap", self.ink.touch_tap(*self._start))
+        elif mode == "pan":
+            self._fling()
+
+    # ── the flick ──
+    def _fling(self) -> None:
+        old = [s for s in self._samples if self._samples[-1][0] - s[0] <= 100]
+        if len(old) < 2 or old[-1][0] <= old[0][0]:
+            return
+        dt = float(old[-1][0] - old[0][0])
+        vx, vy = -(old[-1][1] - old[0][1]) / dt, -(old[-1][2] - old[0][2]) / dt
+        if math.hypot(vx, vy) < FLING_MIN * 4:
+            return
+        self._velocity, self._last = (vx, vy), None
+        self._glide = self.scroller.add_tick_callback(self._glide_step)
+
+    def _glide_step(self, widget, clock) -> bool:
+        now = clock.get_frame_time() / 1000.0
+        if self._last is None:
+            self._last = now
+            return True
+        ms, self._last = max(0.0, now - self._last), now
+        vx, vy = self._velocity
+        h, v = self.scroller.get_hadjustment(), self.scroller.get_vadjustment()
+        h.set_value(h.get_value() + vx * ms)
+        v.set_value(v.get_value() + vy * ms)
+        k = FLING_DECAY ** ms
+        self._velocity = (vx * k, vy * k)
+        if math.hypot(*self._velocity) < FLING_MIN:
+            self._glide = None
+            return False
+        return True
+
+    def _stop_glide(self) -> None:
+        if self._glide is not None:
+            self.scroller.remove_tick_callback(self._glide)
+            self._glide = None
+
+    # ── two fingers ──
+    def _center(self):
+        ok, x, y = self.zoom.get_bounding_box_center()
+        return self._to_frame(x, y) if ok else None
+
+    def _pinch_begin(self, gesture, _sequence) -> None:
+        from gi.repository import Gtk
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        self._stop_glide()
+        if self.mode == "pan":                       # the first finger's pan stops where it is
+            pass
+        self.mode = "pinch"
+        at = self._center()
+        _log("pinch begin", at)
+        if at is None:
+            return
+        self._pinch_at = (self.ink.frame.zoom, at)
+        self.ink.pinch_begin(at)
+
+    def _pinch(self, gesture, scale: float) -> None:
+        if self._pinch_at is None:
+            return
+        at = self._center()
+        _log("pinch", round(scale, 3), at)
+        if at is not None:
+            self.ink.pinch_move(scale, at)
+
+    def _pinch_end(self, _gesture, _sequence) -> None:
+        _log("pinch end", self._pinch_at, self.ink.frame.pinch_scale)
+        if self._pinch_at is None:
+            return
+        self._pinch_at = None
+        self.ink.pinch_end()
+        self.mode = "done"                            # the finger left behind neither taps nor pans
+
+    def _to_frame(self, x: float, y: float) -> tuple[float, float]:
+        found = self.scroller.translate_coordinates(self.ink.frame, x, y)
+        if len(found) == 3:
+            ok, fx, fy = found
+            return (fx, fy) if ok else (x, y)
+        return found

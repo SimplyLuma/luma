@@ -568,6 +568,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.body_scroll = ScrollView(clamp, vexpand=True)
         self.body_scroll.set_name("nt-scroll")
         self.page.ink.watch_pen(self.body_scroll)
+        self.page.ink.own_touch(self.body_scroll)
         document.append(self.body_scroll)
         self.empty_state = EmptyState("No notes yet", "", "lumaui-file-text-symbolic",
                                       primary=("New note", self.create_note))
@@ -605,7 +606,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.page.ink.set_style(ink='ink', width=3)
         self.page.ink.on_layout = self._ink_layout_shown
         self.page.ink.block_layout = getattr(self, 'document_layout', None)
-        self.page.ink.on_zoom = lambda zoom: self.ink_zoom.set_value(zoom) if self.ink_zoom else None
+        self.page.ink.on_zoom = self._ink_zoomed
         self.ink_zoom = None
 
     LAYOUT_MODES = (('scroll', 'Scroll', 'scroll-text'), ('pages', 'Pages', 'file-stack'),
@@ -639,9 +640,15 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         menu.popup(widget or self.page.ink.widget, align='start')
         return menu
 
+    def _ink_zoomed(self, zoom):
+        if self.ink_zoom:
+            self.ink_zoom.set_value(zoom)
+        self._ink_layout_shown(self.page.ink.layout)
+
     def _ink_layout_shown(self, layout):
-        """Canvas pans sideways too and takes the whole pane; Scroll and Pages keep the reading column."""
-        canvas = layout == 'canvas'
+        """Canvas pans sideways too and takes the whole pane; Scroll and Pages keep the reading column
+        (zoomed in, they pan sideways too, wider than the column)."""
+        canvas = layout == 'canvas' or self.page.ink.frame.zoom != 1.0
         if getattr(self, 'page_clamp', None) is not None:
             self.page_clamp.set_maximum_size(100000 if canvas else 700)
             self.page_clamp.set_tightening_threshold(100000 if canvas else 700)
