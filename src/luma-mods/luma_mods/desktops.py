@@ -53,11 +53,14 @@ class Desktop:
     paused: bool = False
 
     def current(self, environ=os.environ) -> bool:
-        """Whether this window's own session is this desktop."""
+        """Whether this window's own session is this desktop: by XDG_SESSION_DESKTOP, the session file's
+        name (Prairie is gnome, the GNOME Mod luma-gnome, though both are GNOME). XDG_CURRENT_DESKTOP counts
+        only without it, and only for the DesktopNames the engine lists: those no OS session declares."""
         session = environ.get("XDG_SESSION_DESKTOP", "").casefold()
+        if session:
+            return session in {name.casefold() for name in self.sessions}
         current = {name.casefold() for name in environ.get("XDG_CURRENT_DESKTOP", "").split(":") if name}
-        return bool(session and session in {name.casefold() for name in self.sessions}) or \
-            bool(current & {name.casefold() for name in self.desktop_names})
+        return bool(current & {name.casefold() for name in self.desktop_names})
 
 
 @dataclass(frozen=True)

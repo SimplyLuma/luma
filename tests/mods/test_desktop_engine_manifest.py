@@ -124,7 +124,7 @@ class EngineManifest(unittest.TestCase):
                 mock.patch.object(engine, 'delivered_layer', lambda name: {
                     'path': f'/var/lib/luma/mods/available/{name}.raw', 'enable': f'/etc/extensions/{name}.raw'}):
             manifest = engine.load('foo')
-        self.assertEqual(engine.desktop_keys(manifest), {'foo', 'bar'})
+        self.assertEqual(engine.desktop_keys(manifest, set()), ({'foo'}, {'foo', 'bar'}))
         self.assertEqual(engine.steps(manifest, 'reinstall')[2], 'Turning Foo on')
 
     def test_identity_is_required(self):

@@ -48,6 +48,14 @@ class Listing(unittest.TestCase):
         self.assertTrue(kde.current({"XDG_SESSION_DESKTOP": "plasma"}))
         self.assertTrue(kde.current({"XDG_CURRENT_DESKTOP": "KDE"}))
         self.assertFalse(kde.current({"XDG_SESSION_DESKTOP": "gnome", "XDG_CURRENT_DESKTOP": "GNOME"}))
+        # Plasma Mobile is KDE too: only its own session file's name is Plasma Mobile.
+        self.assertFalse(kde.current({"XDG_SESSION_DESKTOP": "plasma-mobile", "XDG_CURRENT_DESKTOP": "KDE"}))
+
+    def test_prairie_is_not_the_gnome_mod(self):
+        gnome = desktops.Desktop(name="gnome", title="GNOME", summary="", on=True, sessions=("luma-gnome",),
+                                 desktop_names=("GNOME",))
+        self.assertFalse(gnome.current({"XDG_SESSION_DESKTOP": "gnome", "XDG_CURRENT_DESKTOP": "GNOME"}))
+        self.assertTrue(gnome.current({"XDG_SESSION_DESKTOP": "luma-gnome", "XDG_CURRENT_DESKTOP": "GNOME"}))
 
 
 class Words(unittest.TestCase):
