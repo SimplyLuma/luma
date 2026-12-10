@@ -71,3 +71,29 @@ button.nt-phone-card > box { border-spacing: 4px; }
 /* The paper's colours in the Paper menu: touch-sized swatches under their heading. */
 #nt-paper-colours { margin: 2px 8px 6px; }
 #nt-paper-colours > button.luma-color-swatch { min-width: 32px; min-height: 32px; }
+
+/* Capture view (Take Photo / Scan Documents): a photographic region over the note. */
+.nt-capture { background-color: @luma_media_scrim; color: @luma_on_media; }
+.nt-capture-top { padding: 10px 12px 6px; }
+.nt-capture-stage { margin: 0 12px; }
+.nt-capture-hint {
+  padding: 6px 14px;
+  border-radius: 999px;
+  background-color: alpha(@luma_media_shadow, .55);
+  color: @luma_on_media;
+  font-weight: 600;
+}
+.nt-capture-tray { padding: 8px 12px 0; }
+.nt-capture-thumb {
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 8px;
+  border: 2px solid alpha(@luma_on_media, .35);
+  background: none;
+  box-shadow: none;
+}
+.nt-capture-thumb picture { border-radius: 6px; }
+.nt-capture-thumb.on { border-color: @luma_accent; }
+.nt-capture-foot { padding: 10px 16px 16px; }
+.nt-capture .camera-shutter { background: transparent; border: 0; box-shadow: none; padding: 0; min-width: 0; min-height: 0; }

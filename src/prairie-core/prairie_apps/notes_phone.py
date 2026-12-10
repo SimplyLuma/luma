@@ -438,6 +438,7 @@ class NotesPhone:
             BarAction('list-checks', tooltip='Checklist', active='checklist' in block,
                       on_activate=lambda: self._tool('checklist')),
             BarAction('pen-line', tooltip='Draw', on_activate=self._toggle_draw),
+            BarAction('camera', tooltip='Take Photo', on_activate=self._take_photo),
             BarAction('image', tooltip='Add a photo', on_activate=self._choose_picture_file),
             BarAction('mic', tooltip='Record', on_activate=self._start_recording),
             RULE,

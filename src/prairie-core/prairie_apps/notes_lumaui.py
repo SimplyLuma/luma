@@ -922,6 +922,8 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             items.append(BarAction(icon, tooltip=label, on_activate=lambda s=style: self._tool(s)))
         self.insert_item = BarAction("plus", tooltip="Insert", on_activate=self._insert_menu)
         items.extend([SEPARATOR, BarAction("pen-line", tooltip="Draw", on_activate=self._toggle_draw),
+                      BarAction("camera", tooltip="Take Photo", on_activate=self._take_photo),
+                      BarAction("scan-text", tooltip="Scan Documents", on_activate=self._scan_documents),
                       self.insert_item])
         self.tool_items = items
         self._render_tools()
@@ -1101,6 +1103,8 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         if self.current is None or not self.editor.get_editable():
             return
         registry = CommandRegistry((CommandGroup(None, (
+            Command("insert.photo", "Take Photo", self._take_photo, "camera"),
+            Command("insert.scan", "Scan Documents", self._scan_documents, "scan-text"),
             Command("insert.image", "Image…", self._choose_picture_file, "image"),
             Command("insert.pdf", "PDF pages…", self._choose_pdf_file, "file-stack"),
             Command("insert.file", "File…", self._choose_note_file, "paperclip"),
@@ -1111,10 +1115,19 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         ))))
         menu = self._menu(registry, self.format_toolbar.bar_row.get_last_child())
         menu.set_name('nt-insert-menu')
-        names = {'Image…': 'nt-insert-image', 'PDF pages…': 'nt-insert-pdf', 'File…': 'nt-insert-file', 'Recording': 'nt-insert-recording',
+        names = {'Take Photo': 'nt-insert-photo', 'Scan Documents': 'nt-insert-scan', 'Image…': 'nt-insert-image', 'PDF pages…': 'nt-insert-pdf', 'File…': 'nt-insert-file', 'Recording': 'nt-insert-recording',
                  'Divider': 'nt-insert-divider', 'Note inside this one': 'nt-insert-note-inside'}
         self._label_menu_controls(names)
         return menu
+
+    # Camera and Scan: the capture view over the note (notes_capture); results go in at the caret.
+    def _take_photo(self):
+        from .notes_capture import open_capture
+        return open_capture(self, 'photo')
+
+    def _scan_documents(self):
+        from .notes_capture import open_capture
+        return open_capture(self, 'scan')
 
     def _choose_picture_file(self):
         if self.current is None or not self.editor.get_editable():
