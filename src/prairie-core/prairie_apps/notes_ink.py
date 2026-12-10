@@ -57,7 +57,6 @@ PAGE_GAP = 32.0
 CANVAS_COLUMN = 600.0
 CANVAS_PAD = 640.0      # room to pan past the content on every side
 ZOOM_RANGE = (0.25, 4.0)
-ZOOM_SNAP = 0.08        # a pinch that ends this close to 100 % settles there
 GRID_X = 8.0
 TOOL_ROOM = 96.0        # draw mode: blank room under the last line, so the tool row never covers ink
 
@@ -614,7 +613,6 @@ class NoteInk:
         pinch.connect("cancel", self._pinch_end)
         self.widget.add_controller(pinch)
         self._pinch_ctl = pinch
-        self._touches: dict = {}                  # touch sequence -> point over the scroller (_touch_route)
         self._pinch_from = None
         self._pointer = None                      # the pointer over the note (frame pixels): Ctrl+scroll zooms there
         pointer = Gtk.EventControllerMotion()
@@ -802,16 +800,6 @@ class NoteInk:
         """Notice a hovering pen anywhere over ``host`` (the note's scroller), not only over the text."""
         self._pen_hover_ctl.get_widget().remove_controller(self._pen_hover_ctl)
         host.add_controller(self._pen_hover_ctl)
-        # Two fingers on the Canvas belong to the zoom from the moment the second one lands. A legacy
-        # controller above the scroller sees every touch first, whoever claimed it below: GTK gestures
-        # there claim the first finger at its press (text caret, picture drag, ink), which would starve a
-        # GestureZoom of it.
-        Gtk = _gtk()[2]
-        above = host.get_parent() or host
-        router = Gtk.EventControllerLegacy(propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        router.connect("event", self._touch_route)
-        above.add_controller(router)
-        self._router_host = host
 
     def _pen_hover(self, controller, _x, _y) -> None:
         Gdk = _gtk()[0]
@@ -1291,20 +1279,15 @@ class NoteInk:
 
     def set_zoom(self, zoom: float, at: tuple[float, float] | None = None,
                  hold: tuple[float, float] | None = None) -> float:
-        """Zoom the Canvas. `at` (frame pixels, e.g. the pointer) stays where it is on screen; without it the
-        middle of the window does. `hold` (sheet units less the offset) is put under `at` instead (a pinch
-        keeps the point it started on under the fingers as they move)."""
+        """Zoom the Canvas. `at` (frame pixels, e.g. the pointer) stays where it is on screen; `hold` (sheet
+        units less the offset) is put under `at` instead. Without either the scroll is left alone (a pinch)."""
         zoom = min(ZOOM_RANGE[1], max(ZOOM_RANGE[0], float(zoom)))
-        changed = abs(zoom - self.frame.zoom) > 1e-4
-        if changed or hold is not None:
-            self._focus(at, hold)
-        if changed:
+        if abs(zoom - self.frame.zoom) > 1e-4:
+            if at is not None or hold is not None:
+                self._focus(at, hold)
             self.frame.zoom = zoom
-            self.on_zoom(zoom)
             self.frame.queue_resize()
-        elif self.frame.focus is not None:         # a pan: scroll only, nothing is laid out again
-            frame = self.frame
-            frame._hold_focus(frame.get_ancestor(_gtk()[2].ScrolledWindow), frame.scale, frame.origin, frame.offset)
+            self.on_zoom(zoom)
         return zoom
 
     def _focus(self, at, hold) -> None:
@@ -2121,103 +2104,7 @@ class NoteInk:
         view.grab_focus()
         return True
 
-    # Two fingers on a touchscreen: zoom and pan about the point between them (Canvas)
-    _touches: dict = {}
-    _two: dict | None = None
-    _router_host = None
-
-    def _host_point(self, event):
-        host = self._router_host
-        native = host.get_native()
-        ok, x, y = event.get_position()
-        if not ok or native is None:
-            return None
-        sx, sy = native.get_surface_transform()
-        from gi.repository import Graphene
-        ok, point = native.compute_point(host, Graphene.Point().init(x - sx, y - sy))
-        return (point.x, point.y) if ok else None
-
-    def _touch_route(self, controller, event) -> bool:
-        Gdk = _gtk()[0]
-        if event is None and controller is not None:
-            # PyGObject hands the "event" signal's GdkEvent over as None; the controller still has it.
-            event = controller.get_current_event()
-        if event is None:   # synthesized crossing events carry none
-            return False
-        kind = event.get_event_type()
-        if kind not in (Gdk.EventType.TOUCH_BEGIN, Gdk.EventType.TOUCH_UPDATE, Gdk.EventType.TOUCH_END,
-                        Gdk.EventType.TOUCH_CANCEL):
-            return False
-        seq = event.get_event_sequence()
-        touches, two = self._touches, self._two
-        if kind == Gdk.EventType.TOUCH_BEGIN:
-            point = self._host_point(event)
-            if point is None:
-                return False
-            touches[seq] = point
-            if two is not None:
-                two["seqs"].append(seq)            # a third finger: the pinch's too
-                return True
-            if len(touches) == 2 and self.frame.layout == "canvas" and self.frame.get_mapped():
-                self._two_begin()
-                return True                        # the second finger is the pinch's alone
-            return False
-        if seq not in touches:
-            return False
-        if kind == Gdk.EventType.TOUCH_UPDATE:
-            point = self._host_point(event)
-            if point is not None:
-                touches[seq] = point
-            if two is not None and seq in two["seqs"]:
-                self._two_update()
-                return True
-            return False
-        touches.pop(seq, None)
-        if two is not None and seq in two["seqs"]:
-            first = seq == two["first"]
-            two["seqs"].remove(seq)
-            if not two["seqs"]:
-                self._two_end()
-            return not first   # the first finger's end goes on, so what its press started below finishes
-        return False
-
-    def _two_points(self):
-        two = self._two
-        points = [self._touches[s] for s in two["seqs"] if s in self._touches][:2]
-        if len(points) < 2:
-            return None
-        (ax, ay), (bx, by) = points
-        return ((ax + bx) / 2, (ay + by) / 2), math.hypot(bx - ax, by - ay)
-
-    def _host_to_frame(self, x, y):
-        host = self._router_host
-        return x + host.get_hadjustment().get_value(), y + host.get_vadjustment().get_value()
-
-    def _two_begin(self) -> None:
-        seqs = list(self._touches)
-        self._two = {"seqs": seqs[:2], "first": seqs[0]}
-        found = self._two_points()
-        (cx, cy), dist = found
-        self._two.update(dist=max(dist, 1.0), zoom=self.frame.zoom, hold=self.sheet_point(*self._host_to_frame(cx, cy)))
-        # What the first finger began is taken back: no ink, no picture or block drag, no tap.
-        self.over.cancel()
-        self._edge = None
-        self.frame.hold_extent = False
-
-    def _two_update(self) -> None:
-        found = self._two_points()
-        if found is None:
-            return
-        (cx, cy), dist = found
-        two = self._two
-        self.set_zoom(two["zoom"] * dist / two["dist"], at=self._host_to_frame(cx, cy), hold=two["hold"])
-
-    def _two_end(self) -> None:
-        two, self._two = self._two, None
-        if abs(self.frame.zoom - 1.0) < ZOOM_SNAP and abs(self.frame.zoom - 1.0) > 1e-4:
-            self.set_zoom(1.0)                     # close to 100 %: settle there
-
-    # Two fingers on a touchpad (GTK's touchpad pinch), on the note frame
+    # Two fingers (touch or touchpad) on the note frame
     def _pinch_point(self, gesture):
         ok, x, y = gesture.get_bounding_box_center()
         if not ok:
@@ -2234,29 +2121,25 @@ class NoteInk:
         return x, y
 
     def _pinch_begin(self, gesture, _sequence) -> None:
-        at = self._pinch_point(gesture)
-        self._pinch_from = (self.frame.zoom, False, self.sheet_point(*at) if at is not None else None)
+        self._pinch_from = (self.frame.zoom, False)
 
     def _pinch(self, gesture, scale: float) -> None:
         if self._pinch_from is None:
             return
-        zoom, opened, hold = self._pinch_from
+        zoom, opened = self._pinch_from
         if self.frame.layout == "canvas":
-            at = self._pinch_point(gesture)
-            self.set_zoom(zoom * scale, at=at, hold=hold if at is not None else None)
+            self.set_zoom(zoom * scale)
             return
         if opened or scale < 1.25:
             return
         at = self._pinch_point(gesture)
         ids = self.shrunk_at(*self.frame.to_sheet(*at)) if at is not None else None
         if ids:
-            self._pinch_from = (zoom, True, hold)
+            self._pinch_from = (zoom, True)
             self.open_full_size(ids)
 
     def _pinch_end(self, _gesture, _sequence) -> None:
         self._pinch_from = None
-        if self.frame.layout == "canvas" and abs(self.frame.zoom - 1.0) < ZOOM_SNAP:
-            self.set_zoom(1.0, at=self._pointer)        # close to 100 %: settle there
 
     def _ctrl_scroll(self, controller, _dx, dy) -> bool:
         if self.frame.layout != "canvas":

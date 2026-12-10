@@ -608,71 +608,26 @@ class LayoutTest(InkWindow):
         draw(self.ink.over, line(x, y, x + 40, y + 10))
         self.assertAlmostEqual(self.ink.layer.strokes()[-1].width, 3.0)
 
-    def test_two_fingers_zoom_and_pan_about_their_middle(self):
+    def test_pinch_on_the_canvas_zooms_and_leaves_the_scroll_alone(self):
+        # As published (0.1.10): a pinch only changes the zoom; the scroller pans.
         self.w._set_ink_layout('canvas')
         pump(.5)
         ink, scroller = self.ink, self.w.body_scroll
         h, v = scroller.get_hadjustment(), scroller.get_vadjustment()
         h.set_value(h.get_value() + 200)
         pump(.2)
-        def under(x, y):
-            return ink.sheet_point(h.get_value() + x, v.get_value() + y)
-        ink._touches = {'a': (300.0, 200.0), 'b': (400.0, 200.0)}
-        before = under(350, 200)
-        ink._two_begin()
-        ink._touches.update(a=(250.0, 220.0), b=(450.0, 220.0))   # spread to twice as far, 20 px lower
-        ink._two_update()
+        at = (h.get_value(), v.get_value())
+
+        class Pinch:
+            def get_bounding_box_center(self): return True, 300.0, 200.0
+            def get_widget(self): return ink.frame
+        ink._pinch_begin(Pinch(), None)
+        ink._pinch(Pinch(), 2.0)
+        ink._pinch_end(Pinch(), None)
         pump(.4)
         self.assertAlmostEqual(ink.frame.zoom, 2.0)
-        for a, b in zip(under(350, 220), before):
-            self.assertAlmostEqual(a, b, delta=1.5)
-        ink._touches.update(a=(200.0, 220.0), b=(400.0, 220.0))   # same spread, 50 px left: a pan
-        ink._two_update()
-        pump(.3)
-        for a, b in zip(under(300, 220), before):
-            self.assertAlmostEqual(a, b, delta=1.5)
-        ink._touches.update(a=(290.0, 220.0), b=(395.0, 220.0))   # back near 100 %: settles there
-        ink._two_update()
-        ink._two_end()
-        pump(.3)
-        self.assertEqual(ink.frame.zoom, 1.0)
-
-    def test_touch_router_reads_the_event_from_its_controller(self):
-        # On the device PyGObject passes the legacy "event" signal's GdkEvent as None: the router must
-        # read it from the controller, or two fingers never reach it and the pinch jumps about.
-        self.w._set_ink_layout('canvas')
-        pump(.5)
-        ink = self.ink
-        native = ink._router_host.get_native()
-        sx, sy = native.get_surface_transform()
-        ok, origin = ink._router_host.compute_point(native, Graphene.Point().init(0, 0))
-
-        class Touch:
-            def __init__(self, kind, seq, x, y):
-                self.kind, self.seq, self.x, self.y = kind, seq, x, y
-            def get_event_type(self): return self.kind
-            def get_event_sequence(self): return self.seq
-            def get_position(self): return True, origin.x + sx + self.x, origin.y + sy + self.y
-
-        class Ctl:
-            event = None
-            def get_current_event(self): return self.event
-
-        ctl = Ctl()
-
-        def send(kind, seq, x, y):
-            ctl.event = Touch(kind, seq, x, y)
-            return ink._touch_route(ctl, None)
-        T = Gdk.EventType
-        self.assertFalse(send(T.TOUCH_BEGIN, 'a', 300, 200))
-        self.assertTrue(send(T.TOUCH_BEGIN, 'b', 400, 200))     # the second finger is the pinch's
-        self.assertIsNotNone(ink._two)
-        self.assertTrue(send(T.TOUCH_UPDATE, 'b', 500, 200))
-        pump(.3)
-        self.assertAlmostEqual(ink.frame.zoom, 2.0)
-        send(T.TOUCH_END, 'b', 500, 200)
-        send(T.TOUCH_END, 'a', 300, 200)
-        self.assertIsNone(ink._two)
+        self.assertEqual((h.get_value(), v.get_value()), at)
+        self.assertFalse(hasattr(ink, '_touch_route'))
 
     def test_there_is_always_a_way_out_of_typing(self):
         self.w._set_ink_layout('canvas')
