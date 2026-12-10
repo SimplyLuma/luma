@@ -213,7 +213,7 @@ for g in "${REFUSE_PATHS[@]}"; do
   ! find "$R/usr" -path "$R$g" | grep . || { echo "REFUSED: $g (desktop-mod.conf REFUSE_PATHS)"; exit 5; }; done
 [ ! -d "$R/usr/lib/sysusers.d" ] || ls "$R/usr/lib/sysusers.d/" > "$O/sysusers.txt"
 # Which package build ships each path: two Mods may ship one path only as the same file of the same build.
-rpm --root "$R" -qa --qf '[%{FILENAMES}\t%{NEVRA}\n]' | grep '^/usr/' | sort -u > "$O/file-owners.txt"
+rpm --root "$R" -qa --qf '[%{FILENAMES}\t%{=NEVRA}\n]' | grep '^/usr/' | sort -u > "$O/file-owners.txt"
 
 # The tree: /usr only, without DROP_PATHS.
 mkdir -p "$P"; cp -a "$R/usr" "$P/"; rm -rf "$P/usr/lib/sysimage"
