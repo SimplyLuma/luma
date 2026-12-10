@@ -15,6 +15,12 @@ A desktop Mod's layer may act only in its own sessions (mods-principles rule 9).
   (org.freedesktop.impl.portal.*) whose .portal file has no UseIn=;
 - it carries another shell's session file: every wayland-sessions/xsessions file must run SESSION_EXEC.
 
+A desktop name the base's own sessions also run under (BASE_DESKTOPS: Prairie's session is gnome-session's
+gnome.desktop, DesktopNames=GNOME; GDM's greeter runs as GNOME-Greeter:GNOME) limits nothing: an autostart
+entry shown only in GNOME, or a unit conditioned on XDG_CURRENT_DESKTOP=GNOME, runs in Prairie too. A Mod
+whose sessions carry only such names (the gnome Mod, DesktopNames=GNOME) keeps its autostart in its own config
+dir.
+
 --allow PATH (desktop-mod.conf SESSION_CHECK_ALLOW, each with its reason beside it) accepts one path; an
 allowance that matches nothing is printed, so stale ones are seen.
 """
@@ -26,6 +32,8 @@ import re
 import sys
 from pathlib import Path
 
+# The desktop names of the base's own sessions (Prairie, the greeter), casefolded.
+BASE_DESKTOPS = frozenset({"gnome", "gnome-greeter"})
 FORBIDDEN_NAMES = ("org.freedesktop.Notifications", "org.freedesktop.secrets")
 FORBIDDEN_PREFIXES = ("org.gnome.", "org.projectluma.", "org.project_luma.")
 PORTAL_PREFIX = "org.freedesktop.impl.portal."
@@ -54,12 +62,13 @@ def words(values: list[str], separator: str) -> list[str]:
 
 
 def desktop_names(tree: Path, desktop: str) -> set[str]:
+    """The names only the Mod's sessions run under: its desktop and session files' DesktopNames= but the base's."""
     names = {desktop.casefold()}
     for directory in SESSION_DIRS:
         for path in sorted((tree / directory).glob("*.desktop")):
             names |= {name.casefold() for name in words(entries(path).get("Desktop Entry", {})
                                                          .get("DesktopNames", []), ";")}
-    return names
+    return names - BASE_DESKTOPS
 
 
 def check(tree: Path, mod: str, desktop: str, targets_re: str, session_exec: str) -> list[str]:

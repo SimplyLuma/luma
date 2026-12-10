@@ -62,6 +62,25 @@ class SessionScopeCheck(unittest.TestCase):
                      'portal backend', 'phosh.desktop'):
             self.assertIn(path, result.stdout)
 
+    def test_the_base_desktop_names_limit_nothing(self):
+        # A Mod session named like Prairie's (DesktopNames=GNOME, or Phosh:GNOME): GNOME-only still runs in Prairie.
+        self.write('usr/share/wayland-sessions/foo.desktop',
+                   '[Desktop Entry]\nExec=/usr/libexec/luma-mod-foo/session-bound start-foo\nDesktopNames=Foo;GNOME;\n')
+        self.write('usr/share/luma/mods/foo/xdg/autostart/own.desktop', '[Desktop Entry]\nExec=x\nOnlyShowIn=GNOME;\n')
+        self.write('usr/share/gnome/autostart/gnome-only.desktop', '[Desktop Entry]\nExec=x\nOnlyShowIn=GNOME;\n')
+        self.write('usr/share/gnome/autostart/greeter.desktop', '[Desktop Entry]\nExec=x\nOnlyShowIn=GNOME-Greeter;\n')
+        self.write('usr/share/gnome/autostart/foo-only.desktop', '[Desktop Entry]\nExec=x\nOnlyShowIn=Foo;\n')
+        self.write('usr/lib/systemd/user/gnome-osk.service', '[Unit]\nConditionEnvironment=XDG_CURRENT_DESKTOP=GNOME\n'
+                   '[Install]\nWantedBy=default.target\n')
+        result = subprocess.run([sys.executable, '-I', str(SCRIPT), str(self.tree), '--mod', 'foo', '--desktop', 'GNOME',
+                                 '--targets-re', r'foo-session\.target', '--session-exec', 'start-foo'],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        for path in ('gnome-only.desktop', 'greeter.desktop', 'gnome-osk.service'):
+            self.assertIn(path, result.stdout)
+        for path in ('own.desktop', 'foo-only.desktop'):
+            self.assertNotIn(path, result.stdout)
+
     def test_an_allowance_names_one_path_and_stale_ones_are_shown(self):
         self.write('usr/share/dbus-1/services/org.gnome.Foo.service', '[D-BUS Service]\nName=org.gnome.Foo\n')
         result = self.check('--allow', '/usr/share/dbus-1/services/org.gnome.Foo.service', '--allow', '/usr/bin/gone')
