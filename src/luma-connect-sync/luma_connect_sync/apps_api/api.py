@@ -30,7 +30,7 @@ from . import directory as dirmod
 from . import identity, model
 from .limits import (MAX_ASSETS_PER_RECORD, MAX_HELD_PER_APP, MAX_INLINE_ASSET, MAX_LEASE_SECONDS, MAX_LEASES, MAX_LIST,
                      MAX_ON_DEMAND_ASSET, MAX_RECORDS_PER_CALL, OPEN_BYTES, OPEN_COPIES, OUTBOX_CAP, REREQUESTS_PER_DAY, ApiError, Bucket,
-                     CallGate, check_base, check_label, check_name, check_value)
+                     CallGate, check_base, check_label, check_name, check_options, check_value)
 from .store import DELETE_DROPPED, DELETED, HELD, QUEUED, AppStore
 
 log = logging.getLogger("luma-connect-sync")
@@ -476,6 +476,7 @@ class AppsApi:
         return out
 
     def save(self, ctx: Ctx, label: str, records: list, options: dict) -> list[dict]:
+        check_options(options)
         _status, mode = self._store_ctx(ctx, label, write=True)
         if not isinstance(records, list) or not records:
             raise ApiError("invalid", "Save takes at least one record.")
@@ -585,6 +586,7 @@ class AppsApi:
 
     # ------------------------------------------------------------ assets
     def put_asset(self, ctx: Ctx, label: str, record: str, name: str, fd: int, base: str, options: dict) -> dict:
+        check_options(options)
         _status, mode = self._store_ctx(ctx, label, write=True)
         record, name, base = check_name(record), check_name(name), check_base(base)
         on_demand = bool(options.get("on_demand"))

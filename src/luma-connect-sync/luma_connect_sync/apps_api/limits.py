@@ -97,6 +97,13 @@ def check_value(value: object) -> bytes:
     return bytes(value)
 
 
+def check_options(options: dict) -> dict:
+    """Options this Luma doesn't keep yet are refused, never half-kept: zone classes wait for Phase 2 (ADR-057 §7.2)."""
+    if "classes" in options:
+        raise ApiError("not_supported", "Limiting a zone to device classes isn't available yet.")
+    return options
+
+
 def check_base(base: object) -> str:
     """A version id, or "" for a record that shouldn't exist yet."""
     if base == "":
