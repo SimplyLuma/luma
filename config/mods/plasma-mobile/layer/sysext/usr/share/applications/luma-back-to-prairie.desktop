@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Back to Prairie
+Comment=Sign out and sign back in to Prairie
+Exec=luma-mods session prairie
+Icon=luma-logo
+Terminal=false
+Categories=System;
+OnlyShowIn=KDE;

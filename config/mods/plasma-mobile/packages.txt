@@ -1,0 +1,15 @@
+# plasma-mobile Mod: Plasma Mobile's shell, compositor, lock screen, keyboard and system integration, from
+# Fedora's signed packages (the same F44 repository as the kde-plasma Mod, so the builds both carry are one).
+# Apps stay apps (plasma-dialer, spacebar, Dolphin ... are not part of the Mod).
+plasma-mobile
+kwin
+plasma-workspace
+kscreenlocker
+plasma-nm
+plasma-pa
+kscreen
+powerdevil
+polkit-kde
+xdg-desktop-portal-kde
+plasma-keyboard
+plasma-settings

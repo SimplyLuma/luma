@@ -1,0 +1,6 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# plasma-mobile Mod: starts Plasma Mobile (the arguments) with the Mod's own config directories first, so its
+# defaults reach the Plasma Mobile session only, never the base or another session.
+export XDG_CONFIG_DIRS="/usr/share/luma/mods/plasma-mobile/xdg:${XDG_CONFIG_DIRS:-/etc/xdg}"
+exec "$@"
