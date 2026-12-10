@@ -32,6 +32,14 @@ def placed(name, at):
     return [(t, kind, slot, x - sx + at[0], y - sy + at[1]) for t, kind, slot, x, y in events]
 
 
+def cut(events, t0, t1):
+    """The part of a one-finger recording between t0 and t1 ms, as a gesture of its own."""
+    part = [e for e in events if t0 <= e[0] <= t1 and e[1] == 'update']
+    first, last = part[0], part[-1]
+    return ([(0, 'begin', first[2], first[3], first[4])] + [(t - t0, k, sl, x, y) for t, k, sl, x, y in part[1:]]
+            + [(last[0] - t0 + 8, 'end', last[2], last[3], last[4])])
+
+
 def middles(events):
     """Middle of the two fingers when both are first down, and when the first one lifts."""
     pos, first, last = {}, None, None
@@ -138,6 +146,59 @@ class TouchTest(InkWindow):
                                             rect.x + 30, rect.y + rect.height // 2)
         return self.win(view, x, y), it.get_offset()
 
+    # one finger, followed frame by frame (Nick's pans, recorded on the Surface)
+    def follow(self, events, shots=None):
+        """Play `events` and keep, at every painted frame, where the note's content sits in the window and
+        where the first finger is (window px), plus the scroll after each finger update."""
+        from gi.repository import Gdk
+        s, frame, router = self.w.body_scroll, self.ink.frame, self.ink.touch
+        h, v = s.get_hadjustment(), s.get_vadjustment()
+        rec = {'paint': [], 'touch': [], 'finger': None}
+        event0 = router._event
+
+        def event(controller, ev):
+            ev = ev or controller.get_current_event()
+            out = event0(controller, ev)
+            if ev is not None and ev.get_event_type() in (Gdk.EventType.TOUCH_BEGIN, Gdk.EventType.TOUCH_UPDATE):
+                _ok, x, y = ev.get_position()
+                rec['finger'] = (x, y)
+                rec['touch'].append((ev.get_time(), x, y, h.get_value(), v.get_value(), router.mode))
+            return out
+        router._event = event
+        router.legacy.disconnect_by_func(event0)
+        router.legacy.connect('event', event)
+        clock = s.get_frame_clock()
+
+        def painted(_clock):
+            at = self.win(frame, 0, 0)
+            rec['paint'].append((at[0], at[1], h.get_value(), v.get_value(), rec['finger'], router.mode,
+                                 h.get_lower(), h.get_upper() - h.get_page_size(),
+                                 v.get_lower(), v.get_upper() - v.get_page_size()))
+            if shots and len(rec['paint']) in (20, 50, 90):
+                import os
+                from notes_ink_runtime import render_window
+                render_window(self.w, Path(os.environ['NOTES_INK_SHOTS']) / f'pan-{shots}-{len(rec["paint"])}.png')
+        hid = clock.connect('after-paint', painted)
+        try:
+            self.play(events)
+        finally:
+            clock.disconnect(hid)
+            router.legacy.disconnect_by_func(event)
+            router.legacy.connect('event', event0)
+            router._event = event0
+        return rec
+
+    def dump(self, name, rec):
+        import os, sys
+        out = os.environ.get('NOTES_INK_SHOTS')
+        if not out:
+            return
+        with open(f'{out}/pan-{name}.txt', 'w') as f:
+            for row in rec['touch']:
+                print('T', *[round(x, 2) if isinstance(x, float) else x for x in row], file=f)
+            for row in rec['paint']:
+                print('P', *[round(x, 2) if isinstance(x, float) else x for x in row], file=f)
+
     # one finger
     def check_drag(self):
         before, at = self.state(), self.scroll()
@@ -177,6 +238,82 @@ class TouchTest(InkWindow):
         self.assertLess(math.hypot(now[0] - m1[0], now[1] - m1[1]), 12,
                         f'the point under the fingers moved away: {now} vs {m1} (zoom {frame.zoom}) h={self.adj(0)} v={self.adj(1)} frame={frame.get_width()}x{frame.get_height()} m0={m0}')
         self.assertIsNone(frame.pinch_from)
+
+    def centre_scroll(self):
+        for adj in (self.w.body_scroll.get_hadjustment(), self.w.body_scroll.get_vadjustment()):
+            adj.set_value(adj.get_lower() + (adj.get_upper() - adj.get_page_size() - adj.get_lower()) / 2)
+        pump(.3)
+
+    def check_follows(self, rec, label):
+        """Frame by frame while panning: the scroll moved by the finger's way (1:1, window px) and what was
+        painted moved with it; never against the finger (no oscillation)."""
+        rows = [r for r in rec['paint'] if r[5] == 'pan' and r[4] is not None]
+        self.assertGreater(len(rows), 20, f'{label}: too few panning frames ({len(rows)})')
+        worst = [0.0, 0.0]
+        for a, b in zip(rows, rows[1:]):
+            for k in (0, 1):
+                lo, hi = b[6 + 2 * k], b[7 + 2 * k]
+                if hi - lo < 1 or not (lo + 1 < b[2 + k] < hi - 1) or not (lo + 1 < a[2 + k] < hi - 1):
+                    continue                                   # at an end of the scroll (or no room on this axis)
+                finger = b[4][k] - a[4][k]
+                scrolled = -(b[2 + k] - a[2 + k])
+                painted = b[k] - a[k]
+                worst[k] = max(worst[k], abs(scrolled - finger))
+                self.assertLess(abs(scrolled - finger), 1.0,
+                                f'{label}: axis {k} scrolled {scrolled:.2f} for a finger move of {finger:.2f}')
+                self.assertLess(abs(painted - finger), 1.5,
+                                f'{label}: axis {k} content painted {painted:.2f} for a finger move of {finger:.2f}')
+        return worst
+
+    def check_pans(self, layout):
+        if layout != 'scroll':
+            self.w._set_ink_layout(layout)
+            pump(.6)
+        before = self.state()
+        for zoom in (3.08, 1.0):
+            self.ink.set_zoom(zoom)
+            pump(.6)
+            self.centre_scroll()
+            events = placed('pan_z3', self.middle_of_note())
+            for t0, t1 in ((0, 2600), (11000, 14900)):
+                shots = f'{layout}-{zoom}' if t0 == 0 and __import__('os').environ.get('NOTES_INK_SHOTS') else None
+                rec = self.follow(cut(events, t0, t1), shots)
+                self.dump(f'{layout}-{zoom}-{t0}', rec)
+                self.check_follows(rec, f'{layout} zoom {zoom} pan_z3[{t0}:{t1}]')
+                pump(.4)
+            self.check_flick(f'{layout} zoom {zoom}')
+            self.assertFalse(self.page.view.is_focus(), 'a pan focused the text (keyboard)')
+            self.assertEqual(self.state(), before, 'a pan changed the note')
+            for name in ('pan_z1', 'pan_z4'):
+                self.centre_scroll()
+                rec = self.follow(placed(name, self.middle_of_note()))
+                self.check_follows(rec, f'{layout} zoom {zoom} {name}')
+
+    def check_flick(self, label):
+        """Nick's flick to the left (pan_z3 13.70-14.01 s, lifted while moving): the note glides on the
+        same way after the finger lifts, slowing down."""
+        self.centre_scroll()
+        part = cut(TRACES['pan_z3'], 13700, 14010)
+        mx, my = self.middle_of_note()
+        events = [(t, k, sl, x - part[0][3] + mx + 150, y - part[0][4] + my) for t, k, sl, x, y in part]
+        h = self.w.body_scroll.get_hadjustment()
+        if h.get_upper() - h.get_page_size() - h.get_lower() < 400:
+            return                                             # no room to glide sideways (Scroll at 100 %)
+        rec = self.follow(events)        # play() settles 0.5 s + 0.3 s after the lift
+        lifted = [r for r in rec['paint'] if r[5] == 'pan'][-1][2]
+        finger = events[-1][3] - events[0][3]
+        self.assertLess(finger, -100)
+        glided = h.get_value() - lifted
+        self.assertGreater(glided, 20, f'{label}: no glide after a flick to the left ({glided:.1f})')
+
+    def test_pan_scroll(self):
+        self.check_pans('scroll')
+
+    def test_pan_pages(self):
+        self.check_pans('pages')
+
+    def test_pan_canvas(self):
+        self.check_pans('canvas')
 
     def test_canvas(self):
         self.w._set_ink_layout('canvas')

@@ -58,12 +58,13 @@ class TouchRouter:
         scroller.add_controller(self.legacy)
         scroller.add_controller(self.zoom)
         self.mode = None            # None | "press" | "pan" | "pinch" | "done" | "picture"
-        self.fingers = {}           # sequence -> (x, y) frame px, every finger we own
+        self.fingers = {}           # sequence -> (x, y) window px, every finger we own
         self.first = None           # the first finger's sequence
-        self._start = (0.0, 0.0)    # where it went down (frame px)
+        self._start = (0.0, 0.0)    # where it went down (frame px: what a tap is on)
+        self._down = (0.0, 0.0)     # ...and in window px (what a pan follows)
         self._t0 = 0
         self._from = (0.0, 0.0)     # scroll values when the pan took over
-        self._slop = (0.0, 0.0)     # finger offset when the pan took over
+        self._slop = (0.0, 0.0)     # finger offset (window px) when the pan took over
         self._samples = []          # (ms, dx, dy) of the last moves, for the flick
         self._glide = None          # tick callback id while gliding
         self._velocity = (0.0, 0.0)
@@ -80,28 +81,29 @@ class TouchRouter:
             return False
         sequence = event.get_event_sequence()
         if kind == Gdk.EventType.TOUCH_BEGIN:
-            x, y = self._frame_point(event)
+            wx, wy = self._window_point(event)
             if not self.fingers:
                 self._stop_glide()
+                x, y = self._frame_point(wx, wy)
                 _log("begin", round(x), round(y))
                 if self.ink.touch_on_chosen_picture(x, y):
                     self.mode = "picture"               # the chosen picture's own drag takes this finger
                     return False
-                self.mode, self.first, self._start = "press", sequence, (x, y)
+                self.mode, self.first, self._start, self._down = "press", sequence, (x, y), (wx, wy)
                 self._t0 = event.get_time()
                 self._samples = [(self._t0, 0.0, 0.0)]
             elif self.mode == "picture":
                 return False
-            self.fingers[sequence] = (x, y)
+            self.fingers[sequence] = (wx, wy)
             self.zoom.set_sequence_state(sequence, Gtk.EventSequenceState.CLAIMED)
             return True
         if sequence not in self.fingers:
             return False                                # not ours (a picture drag, another device)
         if kind == Gdk.EventType.TOUCH_UPDATE:
-            x, y = self._frame_point(event)
+            x, y = self._window_point(event)
             self.fingers[sequence] = (x, y)
             if sequence == self.first:
-                self._move(event.get_time(), x - self._start[0], y - self._start[1])
+                self._move(event.get_time(), x - self._down[0], y - self._down[1])
             return True
         self.fingers.pop(sequence, None)
         if sequence == self.first:
@@ -112,28 +114,31 @@ class TouchRouter:
             self.mode = None if self.mode != "pinch" else self.mode
         return True
 
-    def _frame_point(self, event) -> tuple[float, float]:
+    def _window_point(self, event) -> tuple[float, float]:
+        """The finger in window px: fixed to the screen, so it never moves with the scroll."""
         native = self.scroller.get_native()
         _ok, x, y = event.get_position()
         tx, ty = native.get_surface_transform()
-        found = native.translate_coordinates(self.ink.frame, x - tx, y - ty)
+        return x - tx, y - ty
+
+    def _frame_point(self, x, y) -> tuple[float, float]:
+        found = self.scroller.get_native().translate_coordinates(self.ink.frame, x, y)
         return (found[1], found[2]) if len(found) == 3 else found
 
     # ── one finger ──
     def _move(self, ms, dx, dy) -> None:
+        """(dx, dy): the finger's way in window px since it went down. The pan is that way less the slop,
+        set from the scroll the pan started at (UIScrollView): never from the frame's coordinates, which
+        only follow the scroll at the next layout (GTK sends two or three updates a frame; each read a
+        stale frame and fed the error back into the next frame)."""
         if self.mode == "press" and math.hypot(dx, dy) > TAP_SLOP:
             h, v = self.scroller.get_hadjustment(), self.scroller.get_vadjustment()
             self.mode, self._from, self._slop = "pan", (h.get_value(), v.get_value()), (dx, dy)
         if self.mode == "pan":
-            # The frame moves with the scroll, so the finger's frame point is fixed content: what moved is
-            # the content under it. Pan by the finger's way across the screen (frame delta less scroll so far).
             h, v = self.scroller.get_hadjustment(), self.scroller.get_vadjustment()
-            sx, sy = h.get_value() - self._from[0], v.get_value() - self._from[1]
-            screen = (dx - sx, dy - sy)
-            h.set_value(self._from[0] - (screen[0] - self._slop[0]))
-            v.set_value(self._from[1] - (screen[1] - self._slop[1]))
-            self._samples = (self._samples + [(ms, screen[0], screen[1])])[-6:]
-        elif self.mode == "press":
+            h.set_value(self._from[0] - (dx - self._slop[0]))
+            v.set_value(self._from[1] - (dy - self._slop[1]))
+        if self.mode in ("press", "pan"):
             self._samples = (self._samples + [(ms, dx, dy)])[-6:]
 
     def _lift(self, ms) -> None:
