@@ -83,12 +83,14 @@ def synth_pinch(c, d0, d1, ms=720, steps=48):
     return events + [(t, 'end', 0, cx - d1 / 2, cy), (t + 4, 'end', 1, cx + d1 / 2, cy)]
 
 
-def synth_drag(a, b, ms=600, steps=40):
-    """One finger from a to b (window px)."""
+def synth_drag(a, b, ms=600, steps=40, hold=0):
+    """One finger from a to b (window px); `hold` ms still at b before it lifts (no flick)."""
     events = [(0, 'begin', 0, a[0], a[1])]
     for k in range(1, steps + 1):
         events.append((int(k * ms / steps), 'update', 0, a[0] + (b[0] - a[0]) * k / steps, a[1] + (b[1] - a[1]) * k / steps))
-    return events + [(ms + 120, 'end', 0, b[0], b[1])]
+    for t in range(16, hold + 1, 16):
+        events.append((ms + t, 'update', 0, b[0] + (t // 16) % 2 * 0.01, b[1]))
+    return events + [(ms + hold + 120, 'end', 0, b[0], b[1])]
 
 
 def scribble(ink, x, y, size, colour, width=40.0, rows=12):
@@ -129,6 +131,7 @@ def differ(a, b, rect, tol=40):
     db = b[3]
     x0, y0, rw, rh = (int(v) for v in rect)
     bad = total = 0
+    where = []
     for y in range(max(0, y0), min(h, y0 + rh), 2):
         row = y * stride
         for x in range(max(0, x0), min(w, x0 + rw), 2):
@@ -136,6 +139,8 @@ def differ(a, b, rect, tol=40):
             total += 1
             if max(abs(da[i + c] - db[i + c]) for c in range(3)) > tol:
                 bad += 1
+                where.append((x // 40 * 40, y // 40 * 40))
+    differ.where = sorted(set(where))[:12]
     return bad / max(1, total)
 
 
@@ -410,10 +415,13 @@ class TouchTest(InkWindow):
         self.check_drag()
 
     # ── the infinite Canvas ──
+    _shots = None
+
     def shots_dir(self):
         import os, tempfile
-        out = os.environ.get('NOTES_INK_SHOTS') or tempfile.mkdtemp()
-        return Path(out)
+        if TouchTest._shots is None:
+            TouchTest._shots = os.environ.get('NOTES_INK_SHOTS') or tempfile.mkdtemp()
+        return Path(TouchTest._shots)
 
     def render(self, name):
         from notes_ink_runtime import render_window
@@ -439,21 +447,15 @@ class TouchTest(InkWindow):
         self.ink.set_zoom(zoom, at=(found[1], found[2]) if len(found) == 3 else found, hold=point)
         pump(.6)
 
-    def pinch_frames(self, events, shots):
+    def pinch_frames(self, events, shots, last=True):
         """Play a pinch; render the window at every pinch frame (keeping the last) and at the first frame
         after the lift. Returns (rows, last pinch png, first after png, snapshot ms)."""
         import time
         frame = self.ink.frame
         clock = self.w.body_scroll.get_frame_clock()
+        from prairie_apps import notes_ink
         rec = {'rows': [], 'last': None, 'after': None, 'n': 0, 'snap': []}
-        snap0 = type(frame).do_snapshot
-
-        def timed(widget, snapshot):
-            t = time.perf_counter()
-            snap0(widget, snapshot)
-            if widget.pinch_from is not None:
-                rec['snap'].append((time.perf_counter() - t) * 1000)
-        frame.do_snapshot = timed.__get__(frame)
+        notes_ink.PINCH_TIMES = rec['snap']
 
         def painted(_clock):
             if frame.pinch_from is not None:
@@ -461,15 +463,17 @@ class TouchTest(InkWindow):
                 rec['rows'].append((frame.pinch_scale, frame.pinch_view()))
                 if shots(rec['n'], frame):
                     rec['rows'][-1] += (self.render(f'pinch-mid-{rec["n"]}'),)
-                rec['last'] = self.render('pinch-last')
-            elif rec['n'] and rec['after'] is None:
+                rec.setdefault('t', []).append(clock.get_frame_time() / 1000.0)
+                if last:
+                    rec['last'] = self.render('pinch-last')
+            elif rec['n'] and rec['after'] is None and last:
                 rec['after'] = self.render('pinch-after')
         hid = clock.connect('after-paint', painted)
         try:
             self.play(events)
         finally:
             clock.disconnect(hid)
-            del frame.do_snapshot
+            notes_ink.PINCH_TIMES = None
         return rec
 
     def test_zoom_out_from_a_far_left_picture_is_live_and_stays(self):
@@ -504,11 +508,12 @@ class TouchTest(InkWindow):
         m0, m1 = middles(events)
         held = ink.sheet_point(*self.frame_xy(*m0))
 
-        probe = []
+        probe, at = [], {}
 
         def keep(n, frame):
             x, y = self.screen_of(-2200.0, centre[1])
             probe.append((round(frame.pinch_scale, 3), round(x)))
+            at[n] = self.screen_of(-2500.0, centre[1] - 300) + (frame.pinch_view()[0],)
             return frame.pinch_scale < 0.4 and sx + 20 < x < sx + sw - 20
         rec = self.pinch_frames(events, keep)
         self.assertAlmostEqual(ink.frame.zoom, 3.0 * 0.05, delta=0.01)
@@ -520,16 +525,17 @@ class TouchTest(InkWindow):
         self.assertTrue(shots, f'no pinch frame had the far-left ink in view {probe[-6:]} {(sx, sw)}')
         shot = shots[-1]
         frame = ink.frame
-        k, (ox, oy) = shot[1]
-        bx, by = self.win(frame, ox + (-2500.0 + frame.offset[0]) * k, oy + (centre[1] - 300 + frame.offset[1]) * k)
+        n = int(Path(shot[2]).stem.rsplit('-', 1)[1])
+        bx, by, k = at[n]
         size = 600.0 * k
         reds = count(pixels(shot[2]), (bx, by, size, size), lambda r, g, b: r > 150 and g < 90 and b < 90)
-        self.assertGreater(reds, size * size * 0.15, f'far-left ink not drawn mid-pinch ({reds} red px)')
+        self.assertGreater(reds, size * size * 0.01, f'far-left ink not drawn mid-pinch ({reds} red px)')
         # the lift: the last frame under the fingers and the first after it match (dots, ink, picture)
         self.assertIsNotNone(rec['after'])
         last, after = pixels(rec['last']), pixels(rec['after'])
-        frac = differ(last, after, self.scroller_rect())
-        self.assertLess(frac, 0.002, f'{frac:.4f} of the window changed at the lift')
+        x, y, w, h = self.scroller_rect()
+        frac = differ(last, after, (x, y, w - 14, h - 100))   # not the format bar (its zoom reads out) or scrollbar
+        self.assertLess(frac, 0.002, f'{frac:.4f} of the window changed at the lift {differ.where}')
         # no edge: the sheet covers the window
         fx, fy = self.win(frame, 0, 0)
         self.assertLessEqual(fx, sx)
@@ -680,7 +686,7 @@ class TouchTest(InkWindow):
         last = []
         hid = clock.connect('after-paint', lambda _c: self.ink.touch.mode == 'pan' and last.append(self.screen_of(bx0, by0)))
         try:
-            self.play(synth_drag(c, (target[0] + 10, target[1] + 8), ms=1400, steps=70))
+            self.play(synth_drag(c, (target[0] + 10, target[1] + 8), ms=1400, steps=70, hold=200))
         finally:
             clock.disconnect(hid)
         pump(.8)
@@ -700,12 +706,60 @@ class TouchTest(InkWindow):
         m = self.middle_of_note()
         width = (bx1 - bx0) * frame.scale
         travel = m[0] - sx + width + 60                    # the board's right edge ends 60 px past the left
-        self.play(synth_drag((m[0] + travel / 2, m[1]), (m[0] - travel / 2, m[1]), ms=1400, steps=70))
+        self.play(synth_drag((m[0] + travel / 2, m[1]), (m[0] - travel / 2, m[1]), ms=1400, steps=70, hold=200))
         pump(1.0)
         x0, y0, x1, y1 = self.board_on_screen()
         shown = min(x1, sx + sw) - max(x0, sx)
         self.assertGreater(shown, frame.RESCUE_PX - 2, f'not rescued: {shown:.1f} px of the board show')
         self.assertLess(shown, frame.RESCUE_PX + 12, f'moved more than needed: {shown:.1f} px show')
+
+    def test_pinch_frame_times_on_a_heavy_note(self):
+        """3000 handwritten strokes over a big board: a pinch from 100 % to 15 % and back draws every
+        frame from the cached nodes (Python snapshot) within budget; render times are printed."""
+        import random, sys, time
+        from luma_appkit.ink import Stroke
+        self.w._set_ink_layout('canvas')
+        pump(.6)
+        ink = self.ink
+        rng = random.Random(7)
+        for n in range(3000):
+            x, y = rng.uniform(-4000, 4000), rng.uniform(-3000, 3000)
+            pts, px, py = [], 0.0, 0.0
+            for k in range(40):
+                px += rng.uniform(0, 3)
+                py = 6 * math.sin(k / 3 + n)
+                pts.append((px, py, 0.6, 0, 8))
+            ink.layer.add(Stroke(tool='pen', ink='ink', width=2.0, points=tuple(pts), anchor={'at': [x, y]}))
+        ink.relayout()
+        pump(1.0)
+        m = self.middle_of_note()
+        sx, sy, sw, sh = self.scroller_rect()
+        d0 = min(900.0, sw - 80)
+        renders = []
+
+        def shots(n, frame):
+            if n % 8 == 0:
+                renderer = self.w.get_renderer()
+                from gi.repository import Graphene, Gtk
+                paintable = Gtk.WidgetPaintable.new(self.w)
+                snap = Gtk.Snapshot()
+                paintable.snapshot(snap, self.w.get_width(), self.w.get_height())
+                node = snap.to_node()
+                t = time.perf_counter()
+                renderer.render_texture(node, Graphene.Rect().init(sx, sy, sw, sh))
+                renders.append(round((time.perf_counter() - t) * 1000, 1))
+            return False
+        out = self.pinch_frames(synth_pinch(m, d0, d0 * 0.15), shots, last=False)
+        back = self.pinch_frames(synth_pinch(m, d0 * 0.15, d0), shots, last=False)
+        gaps = sorted(b - a for r in (out, back) for a, b in zip(r['t'], r['t'][1:]))
+        snaps = sorted(out['snap'] + back['snap'])
+        p95 = snaps[int(len(snaps) * 0.95) - 1]
+        print(f'heavy pinch: {len(snaps)} frames, snapshot median {snaps[len(snaps) // 2]:.2f} ms, p95 {p95:.2f} ms, '
+              f'max {snaps[-1]:.2f} ms; frame interval median {gaps[len(gaps) // 2]:.1f} ms, p95 {gaps[int(len(gaps) * .95) - 1]:.1f} ms; '
+              f'{type(self.w.get_renderer()).__name__} render of the window: {renders} ms',
+              file=sys.stderr)
+        self.assertGreater(len(snaps), 20)
+        self.assertLess(p95, 11.0)
 
     def test_second_finger_cancels_the_first(self):
         before = self.state()

@@ -641,6 +641,17 @@ def _frame_class():
 
         def do_snapshot(self, snapshot):
             if self.pinch_from is not None:
+                if PINCH_TIMES is not None:
+                    t = time.perf_counter()
+                    self._pinch_snapshot(snapshot)
+                    PINCH_TIMES.append((time.perf_counter() - t) * 1000)
+                else:
+                    self._pinch_snapshot(snapshot)
+                return
+            self._paint(snapshot)
+
+        def _pinch_snapshot(self, snapshot):
+            if True:
                 scale, origin = self.pinch_view()
                 r = self._visible()
                 background = self._background(scale, origin, (r.get_x(), r.get_y(), r.get_width(), r.get_height()))
@@ -655,8 +666,6 @@ def _frame_class():
                 snapshot.translate(Graphene.Point().init(-fx, -fy))
                 self._paint(snapshot, paper=False)
                 snapshot.restore()
-                return
-            self._paint(snapshot)
 
         def _paint(self, snapshot, paper: bool = True):
             lagging = self.lag != (0.0, 0.0)
@@ -851,6 +860,7 @@ def _frame_class():
 
 _NoteFrame = None
 _PAPER_CSS = None
+PINCH_TIMES = None      # a list: each pinch frame's snapshot time (ms) is added (tests measure the budget)
 
 
 def _repeat_dot(snapshot, colour, size: float, x0: float, y0: float, x1: float, y1: float, pitch: float) -> None:

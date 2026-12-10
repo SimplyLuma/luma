@@ -230,6 +230,28 @@ def notes_backend_ink(runs):
     return ink_run(runs)
 
 
+
+class NegativeCanvasTest(unittest.TestCase):
+    """The Canvas has room past the text's left and top: free ink and blocks there keep negative places
+    through save, load and merge (zigzag varints and plain JSON numbers; old builds read them as is)."""
+
+    def test_negative_free_ink_round_trips_and_merges(self):
+        stroke = Stroke(tool='pen', ink='ink', width=2.0, points=((-5.5, -3.25, 0.5, 0, 0), (-90000.0, 40.0, 0.7, 0, 8)),
+                        anchor={'at': [-48211.5, -730.25]})
+        layer = InkLayer(device='a')
+        layer.add(stroke)
+        back = InkLayer.from_json(json.loads(json.dumps(layer.to_json())))
+        item = back.stroke(stroke.id)
+        self.assertEqual(item.anchor, {'at': [-48211.5, -730.25]})
+        self.assertAlmostEqual(item.points[1][0], -90000.0, delta=1 / 16)
+        self.assertAlmostEqual(item.points[0][1], -3.25, delta=1 / 16)
+        other = InkLayer(device='b')
+        merged = other.merge(back)
+        self.assertEqual(merged.stroke(stroke.id).anchor, {'at': [-48211.5, -730.25]})
+
+    def test_a_block_above_and_left_of_the_text_is_a_valid_place(self):
+        _validate_runs('Hello', ({'start': 0, 'end': 5, 'style': 'place', 'x': -1200.0, 'y': -640.0, 'w': 300.0},))
+
 if __name__ == '__main__':
     unittest.main()
 

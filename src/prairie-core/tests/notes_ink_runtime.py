@@ -857,10 +857,15 @@ class LayoutTest(InkWindow):
         pump(.5)
         self.assertLess(caret()[0], x - 100)            # Scroll: the text column again
 
-    def test_title_sits_on_the_first_page_and_the_canvas(self):
+    def test_title_sits_on_the_first_page_not_the_canvas(self):
         head, frame = self.w.note_head, self.ink.frame
         self.assertIs(head.get_parent(), self.w.head_slot)
-        for layout in ('pages', 'canvas'):
+        self.w._set_ink_layout('canvas')          # Canvas: the window's header names the note, not the board
+        pump(.4)
+        self.assertFalse(head.get_visible())
+        self.assertIsNot(head.get_parent(), frame)
+        self.assertEqual(frame.head_h, 0.0)
+        for layout in ('pages',):
             self.w._set_ink_layout(layout)
             pump(.5)
             self.assertIs(head.get_parent(), frame, layout)
