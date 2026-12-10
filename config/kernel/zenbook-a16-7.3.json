@@ -1,7 +1,7 @@
 {
   "schema": "org.projectluma.kernel-source/v1",
   "version": "7.3.6",
-  "release": "7.3.6-8.luma.zenbooka16.fc44.aarch64",
+  "release": "7.3.6-9.luma.zenbooka16.fc44.aarch64",
   "architecture": "aarch64",
   "device_tree": "qcom/glymur-asus-zenbook-a16-ux3607oa.dtb",
   "sources": {
@@ -177,9 +177,17 @@
       {
         "path": "0036-wifi-ath12k-Disable-D3cold-for-QCC2072.patch",
         "sha256": "a0c714c405d7e7755a761d2330d092ea119cc967c3acfa8057a19889713982ff"
+      },
+      {
+        "path": "0037-ASoC-qcom-q6apm-dai-allow-up-to-8-capture-channels.patch",
+        "sha256": "523f414ed5d9d34394b95ea653e00ab758a03876cf9f5c49cde608f2036191a8"
+      },
+      {
+        "path": "0038-arm64-dts-qcom-glymur-asus-zenbook-a16-Add-chassis-t.patch",
+        "sha256": "76685f2a54e458895fdc7d9a88aa5ee0492d1793775904ef4fa8e8587d2dbd28"
       }
     ],
-    "result_tree": "96b44128f714c387f5691b6613a9ad67f6cc829b"
+    "result_tree": "2a385c5045fed8943ff5c9d7af66cf864ff04aa5"
   },
   "base_config": {
     "source": "a16",
