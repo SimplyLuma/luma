@@ -107,8 +107,10 @@ What your app does differently when fullscreen:
 - Show a page header inside your content, such as `MobileHeader` in Python.
 - Move identity menu commands somewhere reachable, such as an overflow button in
   the page header, because the identity is not shown.
-- Let the shell size the window. Do not call `fullscreen()` or size the window to
-  the screen yourself when the presentation is already fullscreen.
+- Let the shell size the window. Don't size the window to the screen yourself.
+  The `fullscreen-mobile` presentation is not full screen: the shell's status
+  bar and home bar stay. To take the whole screen for a video or a game, call
+  `set_immersive(True)` (see [Full screen](windows-and-islands.md#full-screen)).
 
 ```python
 if self.context.presentation is PresentationMode.FULLSCREEN:

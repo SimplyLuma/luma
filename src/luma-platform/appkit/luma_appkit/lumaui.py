@@ -68,7 +68,9 @@ from . import lumaui_tokens as tokens  # noqa: E402
 # 21: MarkupTools, MarkupTool, MARKUP_TOOLS, MARKUP_INKS, MARKUP_WIDTHS: the shared markup tool row (Viewer, Notes).
 #     PenTools, InkSwatch, PEN_COLOURS: handwriting tools for ActionCenter.show_tools (tool mode: one double-height bar).
 # 22: InkCanvas, InkLayer, InkHistory, Stroke, StrokeBuilder (luma_appkit.ink, .ink_canvas): handwriting ink.
-LUMAUI_API_LEVEL = 27
+# 28: AppWindow.set_immersive() / get_immersive(): one call takes the whole screen in every presentation
+#     (C luma_application_window_set_immersive, C level 21); full screen drops the handheld frame.
+LUMAUI_API_LEVEL = 28
 
 _PACKAGE = Path(__file__).resolve().parent
 _portable_installed: set[int] = set()
