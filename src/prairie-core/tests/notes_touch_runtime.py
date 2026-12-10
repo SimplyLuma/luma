@@ -348,6 +348,61 @@ class TouchTest(InkWindow):
         self.assertFalse(self.page.view.is_focus())
         self.assertEqual(self.state(), before)
 
+    def bar_names(self):
+        from prairie_apps.notes_lumaui import _children
+        return [c.get_name() for c in _children(self.w.format_toolbar.bar_row)]
+
+    def check_tap_types(self):
+        """A finger tap on the text while the tools show: typing again (caret on that line, keyboard)."""
+        self.ink.set_zoom(1.0)
+        for adj in (self.w.body_scroll.get_hadjustment(), self.w.body_scroll.get_vadjustment()):
+            adj.set_value(0)
+        pump(.4)
+        (x, y), offset = self.text_point()
+        self.play(placed('tap', (x, y)))
+        self.assertFalse(self.ink.tools_shown(), 'a finger tap on text left the pen tools up')
+        self.assertFalse(self.w.markup.get_visible())
+        self.assertNotIn('nt-tool-undo', self.bar_names())
+        self.assertTrue(self.page.view.is_focus(), 'a finger tap on text did not bring the keyboard')
+        caret = self.page.buffer.get_iter_at_mark(self.page.buffer.get_insert())
+        self.assertEqual(caret.get_line(), self.page.buffer.get_iter_at_offset(offset).get_line())
+
+    def test_finger_tap_on_text_while_the_pen_tools_show_types(self):
+        import time
+        self.ink._pen_watch(None, 0, 0)               # the pen came near: its tools show
+        pump(.2)
+        self.assertTrue(self.ink.tools_shown() and self.w.markup.get_visible())
+        (x, y), _offset = self.text_point()
+        self.ink._last_pen = time.monotonic() + 30    # the pen is still writing: a touch is the hand
+        self.play(placed('tap', (x, y)))
+        self.assertTrue(self.ink.tools_shown())
+        self.assertFalse(self.page.view.is_focus())
+        self.ink._last_pen = time.monotonic() - 10    # the pen was put away
+        before, at = self.state(), self.scroll()
+        mx, my = self.middle_of_note()
+        self.play(stroke((mx, my), (mx + 20, my - 220), ms=420))   # fingers still pan, never draw
+        self.assertEqual(self.state(), before)
+        self.assertGreater(self.scroll()[1] - at[1], 120, 'a finger did not pan with the pen tools up')
+        self.assertTrue(self.ink.tools_shown())
+        self.check_tap_types()
+        self.ink._pen_watch(None, 0, 0)               # the pen comes back: the tools with it
+        pump(.2)
+        self.assertTrue(self.ink.tools_shown() and self.w.markup.get_visible())
+
+    def test_finger_draws_without_a_pen_until_done_or_a_tap_on_text(self):
+        self.assertFalse(self.ink.has_pen(), 'the rig has a pen')
+        self.w._toggle_draw()
+        pump(.3)
+        self.assertIn('nt-tool-done', self.bar_names())
+        strokes, at = len(self.ink.layer.strokes()), self.scroll()
+        mx, my = self.middle_of_note()
+        self.play(stroke((mx - 120, my), (mx + 60, my + 50)))
+        self.assertEqual(len(self.ink.layer.strokes()), strokes + 1, 'a finger did not draw in Draw mode')
+        self.assertEqual(self.scroll(), at, 'a finger drawing panned the note')
+        self.play(twist((mx, my), 60, 120, 0, 0))     # two fingers never draw
+        self.assertEqual(len(self.ink.layer.strokes()), strokes + 1)
+        self.check_tap_types()
+
 
 def stroke(a, b, ms=360, slot=0, steps=24):
     """One finger from a to b (window px), evenly in time."""
@@ -377,6 +432,8 @@ class PictureTouchTest(TouchTest):
 
     test_pan_scroll = test_pan_pages = test_pan_canvas = test_canvas = test_scroll = test_pages = None
     test_second_finger_cancels_the_first = None      # TouchTest's own, run there
+    test_finger_tap_on_text_while_the_pen_tools_show_types = None
+    test_finger_draws_without_a_pen_until_done_or_a_tap_on_text = None
 
     def setUp(self):
         super().setUp()

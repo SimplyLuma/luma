@@ -827,7 +827,12 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         if ink.over.has_selection:
             items.append(BarAction('trash-2', tooltip='Delete selection', on_activate=ink.over.delete_selection))
         # The mic records in place (design: the bar's mic in draw mode), like Insert > Recording.
-        return items + [BarAction('mic', tooltip='Record', on_activate=self._start_recording), insert]
+        items += [BarAction('mic', tooltip='Record', on_activate=self._start_recording), insert]
+        if not ink.has_pen():
+            # Fingers draw here (no pen): Done is the way back to typing (a tap on the text is too).
+            items += [SPACER, BarAction('', 'Done', tooltip='Done', primary=True,
+                                        on_activate=lambda: ink.set_markup(False))]
+        return items
 
     def _slash_key(self, _controller, keyval, _code, state):
         if keyval != Gdk.KEY_slash or state & (Gdk.ModifierType.CONTROL_MASK |

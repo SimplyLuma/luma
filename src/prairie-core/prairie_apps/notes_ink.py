@@ -50,6 +50,7 @@ CTX = 12
 GROUP_MS = 1500
 MAX_INK_BYTES = 8 * 1024 * 1024
 PEN_AWAY_S = 3.0
+PEN_TAP_S = 1.0      # a finger tap this soon after the pen is the writing hand, not a tap
 LAYOUTS = ("scroll", "pages", "canvas")
 PAPER_SIZES = {"a4": (595.0, 842.0), "letter": (612.0, 792.0)}   # points; 1 pt draws as 1 px at 100 %
 PAGE_MARGIN = 72.0
@@ -959,6 +960,32 @@ class NoteInk:
 
     def tools_shown(self) -> bool:
         return self.drawing or self.pen_mode
+
+    def has_pen(self) -> bool:
+        """This device writes with a pen: one was seen here, or the seat has a pen digitizer. Then the pen
+        always writes and fingers never draw (Apple Notes' "Only Draw with Apple Pencil")."""
+        if self._last_pen or self.over.pen_seen or self.under.pen_seen:
+            return True
+        Gdk = _gtk()[0]
+        seat = self.widget.get_display().get_default_seat()
+        if seat is None:
+            return False
+        return bool(seat.get_tools()) or bool(seat.get_devices(Gdk.SeatCapabilities.TABLET_STYLUS))
+
+    def finger_draws(self) -> bool:
+        """A finger draws only in the Draw mode, and only on a device without a pen (phones)."""
+        return self.drawing and not self.has_pen()
+
+    def finger_stroke(self, phase: str, x: float = 0.0, y: float = 0.0) -> None:
+        """The touch router hands over a finger drawing (frame pixels): "begin", "move", "end", "cancel"."""
+        if phase == "begin":
+            self.over.begin(*self.frame.to_sheet(x, y), None)
+        elif phase == "move":
+            self.over.extend(*self.frame.to_sheet(x, y), None)
+        elif phase == "end":
+            self.over.end()
+        else:
+            self.over.cancel()
 
     def undo(self) -> bool:
         return self.over.undo()
@@ -2338,9 +2365,15 @@ class NoteInk:
 
     def touch_tap(self, x: float, y: float) -> str:
         """A finger tapped (frame pixels) without moving. Text: caret there and the keyboard; a picture:
-        choose it; empty space: nothing (typing ends). Returns what it did (tests, probe)."""
+        choose it; empty space: nothing (typing ends). While the pen tools show, a tap on the text is typing
+        again: the tools fold away and the caret goes there (a pen near brings them back); anything else, or
+        a tap while the pen was just writing (the hand), does nothing. Returns what it did (tests, probe)."""
         if self.tools_shown():
-            return "none"                              # drawing: a finger never types or picks
+            vx, vy = self._view_point(x, y)
+            if (time.monotonic() - self._last_pen < PEN_TAP_S or self.shrunk_at(*self.frame.to_sheet(x, y))
+                    or self._picture_at(vx, vy) is not None or self._text_at(vx, vy) is None):
+                return "none"
+            self.set_markup(False)
         if self.pictures.crop is not None:
             self.pictures.crop_apply()                 # a tap outside the crop keeps it (Photos)
             self.page.on_chosen()
@@ -2356,13 +2389,8 @@ class NoteInk:
             return "picture"
         if getattr(self.page, "chosen", None) is not None:
             self.page.choose_picture(None)
-        if self.frame.layout == "scroll":
-            dy = 0.0
-            inside = 0 <= vx <= self.view.get_width() and 0 <= vy <= self.view.get_height()
-        else:
-            hit = self._hit(vx, vy, self.block_boxes())
-            inside, dy = hit is not None, (hit[1] if hit is not None else 0.0)
-        if not inside:
+        dy = self._text_at(vx, vy)
+        if dy is None:
             if self.view.has_focus():
                 self.leave_text()
             return "none"
@@ -2373,6 +2401,14 @@ class NoteInk:
         if check is not None:
             check(_NoGesture(), 1, vx, vy - dy)
         return "text"
+
+    def _text_at(self, vx: float, vy: float) -> float | None:
+        """A tap at (vx, vy) in the view lands in the text: the offset of the block it is in (None: not)."""
+        if self.frame.layout == "scroll":
+            inside = 0 <= vx <= self.view.get_width() and 0 <= vy <= self.view.get_height()
+            return 0.0 if inside else None
+        hit = self._hit(vx, vy, self.block_boxes())
+        return hit[1] if hit is not None else None
 
     def _touch_focus(self) -> None:
         """Focus the text for typing. Focus-in enables the text input, which shows the on-screen keyboard

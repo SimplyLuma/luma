@@ -321,8 +321,22 @@ class InkTest(InkWindow):
         self.assertTrue(self.ink.drawing)
         self.assertTrue(self.ink.over.get_can_target())
         self.assertTrue(self.w.markup.get_visible())
-        self.assertEqual(self.names(), ['nt-tool-draw', 'nt-tool-undo', 'nt-tool-redo', 'nt-tool-record',
-                                        'nt-tool-insert'])
+        tools = ['nt-tool-draw', 'nt-tool-undo', 'nt-tool-redo', 'nt-tool-record', 'nt-tool-insert']
+        # No pen here: fingers draw, and Done (the bar's end) is the way back to typing.
+        self.assertFalse(self.ink.has_pen())
+        self.assertEqual([n for n in self.names() if n.startswith('nt-tool-')], tools + ['nt-tool-done'])
+        with mock.patch.object(self.ink, 'has_pen', return_value=True):   # a pen device: Draw is the way back
+            self.w._render_tools()
+            self.assertEqual(self.names(), tools)
+        self.w._render_tools()
+        from prairie_apps.notes_lumaui import _children
+        done = [c for c in _children(self.w.format_toolbar.bar_row) if c.get_name() == 'nt-tool-done'][0]
+        done.bar_item.on_activate()
+        pump()
+        self.assertFalse(self.ink.tools_shown())
+        self.assertFalse(self.w.markup.get_visible())
+        self.w._toggle_draw()
+        pump()
         self.w._toggle_draw()
         pump()
         self.assertFalse(self.w.markup.get_visible())
@@ -438,6 +452,30 @@ class InkTest(InkWindow):
         self.ink._key(None, Gdk.KEY_a, 0, 0)
         pump()
         self.assertFalse(self.w.markup.get_visible())
+
+    def test_finger_tap_on_text_types_and_the_pen_brings_the_tools_back(self):
+        # The pen woke the tools and was put away; a finger types (Apple Notes, only the pen draws).
+        self.ink._pen_watch(None, 0, 0)            # GestureStylus proximity: the pen comes into range
+        pump()
+        self.assertTrue(self.ink.tools_shown() and self.w.markup.get_visible())
+        self.assertTrue(self.ink.has_pen())
+        (x, y, w, h), at = self.word_box('table')
+        fx, fy = self.page.view.translate_coordinates(self.ink.frame, x + w / 2, y + h / 2)[-2:]
+        self.assertEqual(self.ink.touch_tap(fx, fy), 'none')    # the pen was just here: the writing hand
+        self.assertTrue(self.ink.tools_shown())
+        self.ink._last_pen -= 10
+        self.assertEqual(self.ink.touch_tap(fx, fy), 'text')
+        pump()
+        self.assertFalse(self.ink.tools_shown())
+        self.assertFalse(self.w.markup.get_visible())
+        self.assertFalse(self.ink.over.get_can_target())
+        self.assertTrue(self.page.view.is_focus())              # the keyboard
+        caret = self.page.buffer.get_iter_at_mark(self.page.buffer.get_insert())
+        self.assertEqual(caret.get_line(), self.page.buffer.get_iter_at_offset(at).get_line())
+        self.ink._pen_watch(None, 0, 0)            # the pen comes back: just write
+        pump()
+        self.assertTrue(self.ink.tools_shown() and self.w.markup.get_visible())
+        self.assertTrue(self.ink.over.get_can_target())
 
     def test_tools_and_undo(self):
         self.w._toggle_draw()
