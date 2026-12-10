@@ -1366,3 +1366,14 @@ read-back of one of them; other values still reach the slider. Applies after
 unmerged rewrite).
 Test: none in %check; tried on a POCO X3 NFC with and without it (64 versus 5
 direction reversals over six slider drags).
+
+`0430-keyboard-open-without-rest.patch`: the on-screen keyboard waited 300 ms
+after a text field took the focus before it showed, on the phone's own screen
+only. The focus and input-panel handlers call open(Main.layoutManager.focusIndex),
+but Keyboard.open() takes a boolean "immediate" (since GNOME Shell commit
+c62177e66, 2021), so monitor 0 passed false and started the rest timer while
+monitors 1 and up opened at once. The handlers now pass true. close() keeps its
+rest time. Upstream: merge request proposed to GNOME Shell.
+Test: none in %check; tried on a POCO X3 NFC with and without the focus-path
+line (702 to 734 ms to the last frame, with a 275 to 300 ms freeze, versus 409
+to 420 ms).
