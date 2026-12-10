@@ -1353,3 +1353,15 @@ pairing while RegisterAgent was in flight and left that agent registered in
 BlueZ (one per sender), so every later tap failed with AlreadyExists. Once
 RegisterAgent is sent the agent is always unregistered, and an AlreadyExists
 reply is replaced by unregistering and registering again.
+
+`0429-quick-options-auto-rotate.patch`: Auto-rotate is a Quick Options menu
+toggle (`status/autoRotate.js`), shown while a built-in panel is in the
+layout. The tile switches `orientation-lock`; its page carries the same switch
+and Portrait, Landscape, Portrait (flipped) and Landscape (flipped), named for
+the panel's natural shape. Picking one locks the setting and turns the
+built-in panel through `org.gnome.Mutter.DisplayConfig`, moving monitors
+right of or below it by its change in size; the layout is saved, and the
+window manager keeps it without the confirmation countdown
+(`keptByRotation()`). Without an accelerometer (`net.hadess.SensorProxy`) the
+page says so and the tile opens the page. The Quick Options surface adopts it
+as a round control (`src/luma-shell-presentation/optionsSurface.js`).

@@ -1,0 +1,339 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Thu, 10 Dec 2026 12:00:00 -0600
+Subject: [PATCH] Quick Options: Auto-rotate with fixed orientations
+
+GNOME's Auto Rotate switch sat in the grid the Quick Options surface
+hides, and only showed while mutter managed the panel. It is now a menu
+toggle shown whenever a built-in panel is in the layout. The tile
+switches orientation-lock; its page has the same switch and Portrait,
+Landscape, Portrait (flipped) and Landscape (flipped), which lock the
+setting and turn the built-in panel through DisplayConfig. Other
+monitors right of or below it move by its change in size. The layout is
+saved, so a fixed orientation holds after a restart, and the window
+manager keeps it without the confirmation countdown. Without an
+accelerometer the page says Auto-rotate is not available and the tile
+opens the page.
+---
+ js/ui/status/autoRotate.js | 275 +++++++++++++++++++++++++++++++++++++++++----
+ js/ui/windowManager.js     |   3 +-
+ 2 files changed, 257 insertions(+), 21 deletions(-)
+
+diff --git a/js/ui/status/autoRotate.js b/js/ui/status/autoRotate.js
+index 277e5fc..851219a 100644
+--- a/js/ui/status/autoRotate.js
++++ b/js/ui/status/autoRotate.js
+@@ -1,37 +1,272 @@
++// Auto-rotate: one Quick Options control on every Luma device that has a
++// built-in screen. The tile switches sensor-driven rotation; its page picks
++// Auto or a fixed orientation. State is GNOME's own: the orientation-lock key
++// (Settings, Phosh and the search action share it) and mutter's display
++// configuration, which also maps touch and pen input onto the rotated panel.
+ import Gio from 'gi://Gio';
++import GLib from 'gi://GLib';
+ import GObject from 'gi://GObject';
+ 
+-import * as SystemActions from '../../misc/systemActions.js';
++import * as Main from '../main.js';
++import {QuickMenuToggle, QuickSheetRow, SystemIndicator} from '../quickSettings.js';
+ 
+-import {QuickToggle, SystemIndicator} from '../quickSettings.js';
++const SENSOR_BUS = 'net.hadess.SensorProxy';
++const SENSOR_PATH = '/net/hadess/SensorProxy';
++const SensorProxyIface = `<node>
++  <interface name="net.hadess.SensorProxy">
++    <property name="HasAccelerometer" type="b" access="read"/>
++  </interface>
++</node>`;
++const SensorProxy = Gio.DBusProxy.makeProxyWrapper(SensorProxyIface);
++
++const DISPLAY_BUS = 'org.gnome.Mutter.DisplayConfig';
++const DISPLAY_PATH = '/org/gnome/Mutter/DisplayConfig';
++const METHOD_PERSISTENT = 2;
++const LAYOUT_LOGICAL = 1;
++
++// Mutter's transforms turn the picture counter-clockwise: 90 is the device
++// turned clockwise (its left edge up). Names follow the panel's natural
++// shape, as Android's do: a tablet turned clockwise is in portrait, a phone
++// turned counter-clockwise is in landscape.
++const LANDSCAPE_PANEL = {landscape: 0, portrait: 1, 'landscape-flipped': 2, 'portrait-flipped': 3};
++const PORTRAIT_PANEL = {portrait: 0, 'landscape-flipped': 1, 'portrait-flipped': 2, landscape: 3};
++
++const ORIENTATIONS = [
++    ['portrait', () => _('Portrait'), 'lumaui-smartphone-symbolic'],
++    ['landscape', () => _('Landscape'), 'lumaui-rectangle-horizontal-symbolic'],
++    ['portrait-flipped', () => _('Portrait (flipped)'), 'lumaui-smartphone-symbolic'],
++    ['landscape-flipped', () => _('Landscape (flipped)'), 'lumaui-rectangle-horizontal-symbolic'],
++];
++
++// A configuration this module applied is kept without the "Keep these
++// display settings?" countdown: the choice was the confirmation.
++let _expectConfirmation = 0;
++
++export function keptByRotation() {
++    const expected = _expectConfirmation > GLib.get_monotonic_time();
++    _expectConfirmation = 0;
++    return expected;
++}
++
++function unpack(dict) {
++    const result = {};
++    for (const [key, value] of Object.entries(dict ?? {}))
++        result[key] = value instanceof GLib.Variant ? value.deepUnpack() : value;
++    return result;
++}
++
++function rotated(transform) {
++    return transform % 2 === 1;
++}
++
++async function displayState() {
++    const reply = await Gio.DBus.session.call(DISPLAY_BUS, DISPLAY_PATH, DISPLAY_BUS,
++        'GetCurrentState', null, null, Gio.DBusCallFlags.NONE, -1, null);
++    const [serial, monitors, logical, properties] = reply.deepUnpack();
++    return {serial, monitors, logical, properties: unpack(properties)};
++}
++
++// The built-in panel in the current layout, or null: a desktop with only
++// external monitors, or a laptop with its lid shut.
++function builtinPanel(state) {
++    for (const [[connector], modes, props] of state.monitors) {
++        if (!unpack(props)['is-builtin'])
++            continue;
++        const index = state.logical.findIndex(lm => lm[5].some(([c]) => c === connector));
++        const mode = modes.find(m => unpack(m[6])['is-current']);
++        if (index < 0 || !mode)
++            return null;
++        return {connector, index, transform: state.logical[index][3] % 4,
++            natural: mode[1] >= mode[2] ? LANDSCAPE_PANEL : PORTRAIT_PANEL};
++    }
++    return null;
++}
++
++// The current layout with the built-in panel turned to `transform`. Monitors
++// right of or below the panel move by the change in its size; the layout
++// stays anchored at 0,0.
++function rotatedLayout(state, panel, transform) {
++    const logicalLayout = (state.properties['layout-mode'] ?? LAYOUT_LOGICAL) === LAYOUT_LOGICAL;
++    const modeFor = connector => {
++        const monitor = state.monitors.find(([[c]]) => c === connector);
++        const mode = monitor[1].find(m => unpack(m[6])['is-current']);
++        return {monitor, mode};
++    };
++    const size = (lm, t) => {
++        const {mode} = modeFor(lm[5][0][0]);
++        const scale = logicalLayout ? lm[2] : 1;
++        const [w, h] = [Math.round(mode[1] / scale), Math.round(mode[2] / scale)];
++        return rotated(t) ? [h, w] : [w, h];
++    };
++    const old = state.logical[panel.index];
++    const [oldW, oldH] = size(old, old[3]);
++    const [newW, newH] = size(old, transform);
++    const layout = state.logical.map((lm, i) => {
++        let [x, y] = lm;
++        if (i !== panel.index) {
++            if (x >= old[0] + oldW)
++                x += newW - oldW;
++            if (y >= old[1] + oldH)
++                y += newH - oldH;
++        }
++        return [x, y, lm[2], i === panel.index ? transform : lm[3], lm[4], lm[5]];
++    });
++    const minX = Math.min(...layout.map(lm => lm[0]));
++    const minY = Math.min(...layout.map(lm => lm[1]));
++    return layout.map(([x, y, scale, t, primary, monitors]) => [x - minX, y - minY, scale, t, primary,
++        monitors.map(([connector]) => {
++            const {monitor, mode} = modeFor(connector);
++            const props = unpack(monitor[2]);
++            const keep = {};
++            if ('is-underscanning' in props)
++                keep['underscanning'] = new GLib.Variant('b', props['is-underscanning']);
++            if ('color-mode' in props)
++                keep['color-mode'] = new GLib.Variant('u', props['color-mode']);
++            if ('rgb-range' in props)
++                keep['rgb-range'] = new GLib.Variant('u', props['rgb-range']);
++            return [connector, mode[0], keep];
++        })]);
++}
+ 
+ const RotationToggle = GObject.registerClass(
+-class RotationToggle extends QuickToggle {
++class RotationToggle extends QuickMenuToggle {
+     _init() {
+-        this._systemActions = new SystemActions.getDefault();
+-
+         super._init({
+-            title: _('Auto Rotate'),
++            // A word joiner keeps the name on one line under its round
++            // control, as Tiling's is: a break at the hyphen made the name
++            // one pixel too tall for its row.
++            title: _('Auto-rotate').replaceAll('-', '-\u2060'),
++            iconName: 'lumaui-rotate-cw-symbolic',
++            menuButtonAccessibleName: _('Choose screen orientation'),
++            visible: false,
+         });
+ 
+-        this._systemActions.bind_property('can-lock-orientation',
+-            this, 'visible',
+-            GObject.BindingFlags.DEFAULT |
+-            GObject.BindingFlags.SYNC_CREATE);
+-        this._systemActions.bind_property('orientation-lock-icon',
+-            this, 'icon-name',
+-            GObject.BindingFlags.DEFAULT |
+-            GObject.BindingFlags.SYNC_CREATE);
+-
++        this._panel = null;
++        this._hasSensor = false;
+         this._settings = new Gio.Settings({
+             schema_id: 'org.gnome.settings-daemon.peripherals.touchscreen',
+         });
+-        this._settings.bind('orientation-lock',
+-            this, 'checked',
+-            Gio.SettingsBindFlags.INVERT_BOOLEAN);
++        this._settings.connectObject('changed::orientation-lock', () => this._sync(), this);
++        this._monitorManager = global.backend.get_monitor_manager();
++        this._monitorManager.connectObject(
++            'notify::panel-orientation-managed', () => this._sync(), this);
++        Main.layoutManager.connectObject('monitors-changed', () => this._refresh(), this);
++
++        // The page is Tiling's: the header switch is Auto, the rows below
++        // fix an orientation, the current one ticked.
++        this.menu.setHeader('lumaui-rotate-cw-symbolic', _('Auto-rotate'));
++        this.menu._studioTitle = _('Auto-rotate');
++        this._note = new QuickSheetRow({reactive: false, can_focus: false});
++        this._note.setSensitive(false);
++        this._note.hide();
++        this.menu.addMenuItem(this._note);
++        this._rows = new Map(ORIENTATIONS.map(([key, label, icon]) =>
++            [key, this._addRow(key, label(), icon)]));
++
++        this._sensor = new SensorProxy(Gio.DBus.system, SENSOR_BUS, SENSOR_PATH,
++            (proxy, error) => {
++                if (error) {
++                    console.warn(`Auto-rotate: ${error.message}`);
++                    return;
++                }
++                proxy.connectObject('g-properties-changed', () => this._sync(),
++                    'notify::g-name-owner', () => this._sync(), this);
++                this._sync();
++            }, null, Gio.DBusProxyFlags.DO_NOT_AUTO_START);
++
++        // Without a sensor the switch has nothing to switch: the tile opens
++        // the page, where the fixed orientations still work.
++        this.connect('clicked', () => {
++            if (!this._hasSensor)
++                this.menu.open();
++            else if (this.checked)
++                this._lock(this._panel?.transform);
++            else
++                this._settings.set_boolean('orientation-lock', false);
++        });
++        this.connect('destroy', () => this._settings.run_dispose());
++        this._refresh();
++    }
++
++    _addRow(key, title, icon) {
++        const row = new QuickSheetRow();
++        row.setTitle(title);
++        row.setIcon(icon);
++        row.connect('activate', () => {
++            if (this._panel)
++                this._lock(this._panel.natural[key]);
++        });
++        this.menu.addMenuItem(row);
++        return row;
++    }
++
++    async _refresh() {
++        const serial = this._refreshSerial = (this._refreshSerial ?? 0) + 1;
++        let panel = null;
++        try {
++            panel = builtinPanel(await displayState());
++        } catch (e) {
++            console.warn(`Auto-rotate: ${e.message}`);
++        }
++        if (serial !== this._refreshSerial)
++            return;
++        this._panel = panel;
++        this._sync();
++    }
++
++    _sync() {
++        const proxy = this._sensor;
++        this._hasSensor = !!proxy?.g_name_owner && !!proxy.HasAccelerometer;
++        const locked = this._settings.get_boolean('orientation-lock');
++        const auto = this._hasSensor && !locked;
++        const panel = this._panel;
++        this.visible = !!panel;
++        if (!panel)
++            return;
++
++        const current = Object.keys(panel.natural)
++            .find(key => panel.natural[key] === panel.transform);
++        const currentLabel = ORIENTATIONS.find(([key]) => key === current)?.[1]() ?? null;
++        this.checked = auto;
++        this.subtitle = auto ? null : currentLabel;
++
++        // Without a sensor the header has no switch and the page says why.
++        this.menu._studioRadio = this._hasSensor ? this : null;
++        let note = null;
++        if (!this._hasSensor)
++            note = _('Auto-rotate isn\'t available on this device');
++        else if (auto && !this._monitorManager.panel_orientation_managed)
++            note = _('Auto-rotate works in tablet mode');
++        this._note.setTitle(note);
++        this._note.visible = !!note;
++        for (const [key, row] of this._rows)
++            row.setCurrent(key === current);
++    }
+ 
+-        this.connect('clicked',
+-            () => this._systemActions.activateLockOrientation());
++    // Turn auto-rotate off and hold the panel at `transform`. Saving the
++    // layout also holds it after a restart.
++    async _lock(transform) {
++        this._settings.set_boolean('orientation-lock', true);
++        if (transform === undefined || transform === null)
++            return;
++        try {
++            const state = await displayState();
++            const panel = builtinPanel(state);
++            if (!panel)
++                return;
++            const properties = {};
++            if (state.properties['supports-changing-layout-mode'] && 'layout-mode' in state.properties)
++                properties['layout-mode'] = new GLib.Variant('u', state.properties['layout-mode']);
++            const config = new GLib.Variant('(uua(iiduba(ssa{sv}))a{sv})', [state.serial,
++                METHOD_PERSISTENT, rotatedLayout(state, panel, transform), properties]);
++            _expectConfirmation = GLib.get_monotonic_time() + 5 * GLib.USEC_PER_SEC;
++            await Gio.DBus.session.call(DISPLAY_BUS, DISPLAY_PATH, DISPLAY_BUS,
++                'ApplyMonitorsConfig', config, null, Gio.DBusCallFlags.NONE, -1, null);
++        } catch (e) {
++            _expectConfirmation = 0;
++            console.warn(`Auto-rotate: ${e.message}`);
++        }
++        this._refresh();
+     }
+ });
+ 
+diff --git a/js/ui/windowManager.js b/js/ui/windowManager.js
+index 8777ce2..94e3f74 100644
+--- a/js/ui/windowManager.js
++++ b/js/ui/windowManager.js
+@@ -19,6 +19,7 @@ import * as PadOsd from './padOsd.js';
+ import * as CloseDialog from './closeDialog.js';
+ import * as SwitchMonitor from './switchMonitor.js';
+ import * as LumaDisplayArrival from './lumaDisplayArrival.js';
++import * as AutoRotate from './status/autoRotate.js';
+ import * as IBusManager from '../misc/ibusManager.js';
+ import * as WorkspaceAnimation from './workspaceAnimation.js';
+ import * as LumaAppSwitch from './lumaAppSwitch.js';
+@@ -2172,7 +2173,7 @@ export class WindowManager {
+     }
+ 
+     _confirmDisplayChange() {
+-        if (LumaDisplayArrival.keptByDisplays()) {
++        if (AutoRotate.keptByRotation() || LumaDisplayArrival.keptByDisplays()) {
+             this._shellwm.complete_display_change(true);
+             return;
+         }

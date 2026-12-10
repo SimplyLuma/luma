@@ -157,6 +157,8 @@ export class OptionsSurface {
             [indicators._cast.quickSettingsItems[0], 2],
             [indicators._mobileMode?.quickSettingsItems[0], 4]]) this._put(item, index);
         indicators._cast.quickSettingsItems[0].title = _('Cast Screen');
+        // Auto-rotate: a round control with its orientation page, like Tiling.
+        this.adoptToggle(indicators._autoRotate?.quickSettingsItems[0]);
         const hotspotSource = indicators._network?._wirelessToggle?._hotspot;
         if (hotspotSource) {
             // This is a view of NetworkManager's existing switch, including its

@@ -1,6 +1,6 @@
 --- a/mutter.spec
 +++ b/mutter.spec
-@@ -29,13 +29,67 @@
+@@ -29,13 +29,68 @@
  
  Name:          mutter
  Version:       50.4
@@ -66,6 +66,7 @@
 +Patch1056:     0057-screen-cast-Keep-windows-hidden-from-capture-out-of-virtual-streams.patch
 +Patch1057:     0058-wayland-Name-a-client-in-a-user-service-by-its-unit.patch
 +Patch1058:     0059-clutter-paint-context-Let-introspection-read-the-paint-flags.patch
++Patch1059:     0060-monitor-manager-Claim-the-accelerometer-when-the-panel-is-managed-first.patch
  
  
  BuildRequires: cvt

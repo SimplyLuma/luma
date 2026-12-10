@@ -876,6 +876,14 @@ done < <(sed -n 's/^+Patch[0-9][0-9]*:[[:space:]]*\([^[:space:]]*\.patch\)$/\1/p
         /org/gnome/shell/ui/status/bluetooth.js >bluetooth.js
       grep -Fq "this._nearSection.itemActivated = () => {};" bluetooth.js
       grep -Fq "get_remote_error(error) !== org.bluez.Error.AlreadyExists) throw error;" <(tr -d "\047" <bluetooth.js)
+      # Auto-rotate is a Quick Options menu toggle with fixed orientations (0429).
+      gresource extract usr/lib64/gnome-shell/libshell-18.so \
+        /org/gnome/shell/ui/status/autoRotate.js >autoRotate.js
+      grep -Fq "class RotationToggle extends QuickMenuToggle" autoRotate.js
+      grep -Fq "ApplyMonitorsConfig" autoRotate.js
+      gresource extract usr/lib64/gnome-shell/libshell-18.so \
+        /org/gnome/shell/ui/windowManager.js >rotate-windowManager.js
+      grep -Fq "AutoRotate.keptByRotation()" rotate-windowManager.js
       # The dock menu title is the app name in its own case (0137).
       grep -Fq "luma-menu-title" appMenu.js
       ! grep -Fq "toLocaleUpperCase" appMenu.js

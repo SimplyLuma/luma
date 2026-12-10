@@ -1,0 +1,112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Thu, 10 Dec 2026 12:00:00 -0600
+Subject: [PATCH] monitor-manager: Claim the accelerometer when the panel is
+ managed first
+
+The sensor is claimed at startup for a first reading; the first
+orientation event then inhibited tracking, and the panel becoming
+managed released that inhibit. When touch mode and the built-in panel
+were known before the sensor answered (a phone, or a tablet started in
+tablet mode), the panel became managed first: the release ran before
+the inhibit was taken, the count went below zero, the sensor was never
+claimed and the panel never followed it.
+
+Keep one inhibit for an unmanaged panel, taken only after the first
+reading and synced from both places.
+---
+ src/backends/meta-monitor-manager.c | 50 +++++++++++++++++++++++++++++--------
+ 1 file changed, 39 insertions(+), 11 deletions(-)
+
+diff --git a/src/backends/meta-monitor-manager.c b/src/backends/meta-monitor-manager.c
+index ef3ff26..7ee49ba 100644
+--- a/src/backends/meta-monitor-manager.c
++++ b/src/backends/meta-monitor-manager.c
+@@ -109,6 +109,7 @@ typedef struct _MetaMonitorManagerPrivate
+ {
+   MetaPowerSave power_save_mode;
+   gboolean initial_orient_change_done;
++  gboolean orientation_tracking_inhibited;
+ 
+   GList *virtual_monitors;
+ 
+@@ -979,6 +980,36 @@ handle_initial_orientation_change (MetaOrientationManager *orientation_manager,
+   return TRUE;
+ }
+ 
++/*
++ * The sensor is claimed at startup for the initial orientation. After that
++ * first reading, tracking is inhibited while the panel orientation is not
++ * managed. Before it, a change in management leaves tracking alone: the
++ * panel may become managed (touch mode and a built-in panel known first)
++ * before the sensor is read, and releasing an inhibit not yet taken left
++ * the count below zero, so the sensor was never claimed and the panel
++ * never followed it.
++ */
++static void
++sync_orientation_tracking (MetaMonitorManager *manager)
++{
++  MetaMonitorManagerPrivate *priv =
++    meta_monitor_manager_get_instance_private (manager);
++  MetaOrientationManager *orientation_manager =
++    meta_backend_get_orientation_manager (manager->backend);
++  gboolean inhibit;
++
++  inhibit = priv->initial_orient_change_done &&
++            !manager->panel_orientation_managed;
++  if (priv->orientation_tracking_inhibited == inhibit)
++    return;
++
++  priv->orientation_tracking_inhibited = inhibit;
++  if (inhibit)
++    meta_orientation_manager_inhibit_tracking (orientation_manager);
++  else
++    meta_orientation_manager_uninhibit_tracking (orientation_manager);
++}
++
+ static void
+ orientation_changed (MetaMonitorManager *manager)
+ {
+@@ -989,14 +1020,13 @@ orientation_changed (MetaMonitorManager *manager)
+ 
+   if (!priv->initial_orient_change_done)
+     {
+-      priv->initial_orient_change_done = TRUE;
+-      if (handle_initial_orientation_change (orientation_manager, manager))
+-        {
+-          meta_orientation_manager_inhibit_tracking (orientation_manager);
+-          return;
+-        }
++      gboolean handled;
+ 
+-      meta_orientation_manager_inhibit_tracking (orientation_manager);
++      priv->initial_orient_change_done = TRUE;
++      handled = handle_initial_orientation_change (orientation_manager, manager);
++      sync_orientation_tracking (manager);
++      if (handled)
++        return;
+     }
+ 
+   if (!manager->panel_orientation_managed)
+@@ -1120,10 +1150,10 @@ update_panel_orientation_managed (MetaMonitorManager *manager)
+   meta_dbus_display_config_set_panel_orientation_managed (manager->display_config,
+                                                           manager->panel_orientation_managed);
+ 
++  sync_orientation_tracking (manager);
++
+   if (panel_orientation_managed)
+     {
+-      meta_orientation_manager_uninhibit_tracking (orientation_manager);
+-
+       /* Claiming the sensor is asynchronous. We listen to
+        * MetaOrientationManager::sensor-active to rotate to the current orientation
+        * once the sensor is claimed.
+@@ -1134,8 +1164,6 @@ update_panel_orientation_managed (MetaMonitorManager *manager)
+       MetaMonitorsConfig *current_config =
+         meta_monitor_config_manager_get_current (manager->config_manager);
+ 
+-      meta_orientation_manager_inhibit_tracking (orientation_manager);
+-
+       /* Rotate back to normal transform when orientation goes unmanaged */
+       if (current_config)
+         {
