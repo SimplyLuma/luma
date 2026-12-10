@@ -206,18 +206,112 @@ def snap_turn(degrees: float) -> int:
 
 
 def _picture_look(fields: dict) -> dict:
-    """A picture run's turn and stacking ("rot" degrees, "z"), checked; an older Notes leaves both out."""
+    """A picture run's look, checked: turn ("rot" degrees), stacking ("z"), mirror ("flip": 1), border
+    ("border": [width, colour]), shadow and rounding ("shadow"/"round": 0 off, 1, 2; left out: 1) and crop
+    ("crop": [x0, y0, x1, y1], fractions of the image). An older Notes leaves them all out, and reads none
+    but "rot" and "z": a note it opens shows the picture whole, unmirrored, in the default look."""
     look = {}
-    for key, name, low, high in (("rot", "rotation", 0, 359), ("z", "z", -1000, 1000)):
+    for key, name, low, high in (("rot", "rotation", 0, 359), ("z", "z", -1000, 1000),
+                                 ("shadow", "shadow", 0, 2), ("round", "rounding", 0, 2)):
         value = fields.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool) and low <= value <= high:
             look[name] = int(value)
+    if fields.get("flip") in (1, True):
+        look["flip"] = True
+    border = fields.get("border")
+    if (isinstance(border, (list, tuple)) and len(border) == 2 and isinstance(border[0], (int, float))
+            and not isinstance(border[0], bool) and 0 < border[0] <= 40 and isinstance(border[1], str)
+            and (border[1] == "ink" or _colour_ok(border[1]))):
+        look["border"] = (int(border[0]), border[1])
+    crop = fields.get("crop")
+    if (isinstance(crop, (list, tuple)) and len(crop) == 4
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in crop)):
+        x0, y0, x1, y1 = (float(v) for v in crop)
+        if 0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1 and x1 - x0 >= 0.01 and y1 - y0 >= 0.01:
+            look["crop"] = (x0, y0, x1, y1)
     return look
 
 
+def _colour_ok(value: str) -> bool:
+    return len(value) == 7 and value[0] == "#" and all(c in "0123456789abcdefABCDEF" for c in value[1:])
+
+
+def picture_fields(picture) -> dict:
+    """The look of `picture` as a picture run saves it (only what differs from the default)."""
+    run = {}
+    if picture.rotation:
+        run["rot"] = int(picture.rotation)
+    if picture.z:
+        run["z"] = int(picture.z)
+    if picture.flip:
+        run["flip"] = 1
+    if picture.border[0] > 0:
+        run["border"] = [int(picture.border[0]), picture.border[1]]
+    if picture.shadow != 1:
+        run["shadow"] = int(picture.shadow)
+    if picture.rounding != 1:
+        run["round"] = int(picture.rounding)
+    if picture.crop is not None:
+        run["crop"] = [round(v, 4) for v in picture.crop]
+    return run
+
+
 PICTURE_RADIUS = 10.0   # --lumaui-details-photo-radius
+PICTURE_RADII = (0.0, PICTURE_RADIUS, 28.0)          # rounding: off, small (the default), large
 PICTURE_SHADOW = Gdk.RGBA()
 PICTURE_SHADOW.parse("rgba(0,0,0,0.18)")
+PICTURE_SHADOW_STRONG = Gdk.RGBA()
+PICTURE_SHADOW_STRONG.parse("rgba(0,0,0,0.34)")
+# shadow: off, soft (the default), strong: (colour, dy, blur)
+PICTURE_SHADOWS = (None, (PICTURE_SHADOW, 2.0, 5.0), (PICTURE_SHADOW_STRONG, 8.0, 22.0))
+
+
+def _rgba(value: str, fallback: Gdk.RGBA | None = None) -> Gdk.RGBA:
+    rgba = Gdk.RGBA()
+    if not rgba.parse(value):
+        return fallback if fallback is not None else rgba
+    return rgba
+
+
+def paint_picture(snapshot, picture: "NotePicture", box, widget: Gtk.Widget) -> None:
+    """Paint `picture` with its look into `snapshot` (in the units of `box`: cx, cy, w, h, degrees):
+    shadow, rounded clip, the image (cropped, mirrored) and the border. 2D steps only."""
+    cx, cy, w, h, rot = box
+    snapshot.save()
+    snapshot.translate(Graphene.Point().init(cx, cy))
+    if rot:
+        snapshot.rotate(rot)
+    snapshot.translate(Graphene.Point().init(-w / 2, -h / 2))
+    rect = Graphene.Rect().init(0, 0, w, h)
+    radius = min(PICTURE_RADII[max(0, min(2, picture.rounding))], w / 2, h / 2)
+    rounded = Gsk.RoundedRect()
+    rounded.init_from_rect(rect, radius)
+    shadow = PICTURE_SHADOWS[max(0, min(2, picture.shadow))]
+    if shadow is not None:
+        snapshot.append_outset_shadow(rounded, shadow[0], 0, shadow[1], 0, shadow[2])
+    snapshot.push_rounded_clip(rounded)
+    x0, y0, x1, y1 = picture.crop or (0.0, 0.0, 1.0, 1.0)
+    full_w, full_h = w / (x1 - x0), h / (y1 - y0)
+    if picture.flip:
+        snapshot.save()
+        snapshot.translate(Graphene.Point().init(w, 0))
+        snapshot.scale(-1, 1)
+    # crop: fractions of the image itself; a mirrored picture mirrors the cropped part in place
+    image = Graphene.Rect().init(-x0 * full_w, -y0 * full_h, full_w, full_h)
+    snapshot.append_scaled_texture(picture.texture, Gsk.ScalingFilter.TRILINEAR, image)
+    if picture.flip:
+        snapshot.restore()
+    snapshot.pop()
+    bw, colour = picture.border
+    if bw > 0:
+        if colour == "ink":
+            rgba = widget.get_color()
+        else:
+            rgba = _rgba(colour)
+        outline = Gsk.RoundedRect()
+        outline.init_from_rect(rect, radius)
+        snapshot.append_border(outline, [bw] * 4, [rgba] * 4)
+    snapshot.restore()
 
 
 class NotePicture(Gtk.Widget):
@@ -229,8 +323,16 @@ class NotePicture(Gtk.Widget):
 
     __gtype_name__ = "LumaNotePicture"
 
-    def __init__(self, page: "RichTextPage", name: str, width: int = 0, rotation: int = 0, z: int = 0) -> None:
+    def __init__(self, page: "RichTextPage", name: str, width: int = 0, rotation: int = 0, z: int = 0,
+                 flip: bool = False, border: tuple = (0, "ink"), shadow: int = 1, rounding: int = 1,
+                 crop: tuple | None = None) -> None:
         super().__init__()
+        self.flip = bool(flip)          # mirrored left to right
+        self.border = tuple(border)     # (width px, colour: "#rrggbb" or "ink"); width 0: none
+        self.shadow = int(shadow)       # 0 off, 1 soft, 2 strong
+        self.rounding = int(rounding)   # 0 off, 1 small, 2 large
+        self.crop = tuple(crop) if crop else None   # (x0, y0, x1, y1) fractions of the image shown
+        self.live = None                # while a hand moves it: {"dx", "dy", "k", "rot"} (view units)
         self.overlay = Gtk.Overlay()
         self.overlay.set_parent(self)
         self.page = page
@@ -325,7 +427,9 @@ class NotePicture(Gtk.Widget):
         painted = getattr(self.page, "ink", None) is not None
         self.picture.set_paintable(None if painted else self.texture)
         if self.texture is not None:
-            self.natural = (self.texture.get_width(), self.texture.get_height())
+            x0, y0, x1, y1 = self.crop or (0.0, 0.0, 1.0, 1.0)
+            self.natural = (max(1, round(self.texture.get_width() * (x1 - x0))),
+                            max(1, round(self.texture.get_height() * (y1 - y0))))
             self.remove_css_class("missing")
             (self.frame.add_css_class if painted else self.frame.remove_css_class)("painted")
         else:
@@ -421,9 +525,12 @@ class NotePicture(Gtk.Widget):
 
     def select(self, selected: bool) -> None:
         (self.add_css_class if selected else self.remove_css_class)("selected")
-        self.selection.set_visible(selected)
-        self.handle.set_visible(selected)
-        self.rotate_handle.set_visible(selected)
+        # A picture the note's frame paints has its outline and handles painted there too (outside its box,
+        # which the text view would clip); these widgets are the fallback without a frame.
+        own = selected and not self.frame.has_css_class("painted")
+        self.selection.set_visible(own)
+        self.handle.set_visible(own)
+        self.rotate_handle.set_visible(own)
 
     def _pressed(self, gesture: Gtk.GestureClick, _count: int, x: float, y: float) -> None:
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
@@ -1369,9 +1476,9 @@ class RichTextPage:
         return anchor
 
     def _place_picture(self, at: Gtk.TextIter, name: str, width: int, rotation: int = 0,
-                       z: int = 0) -> Gtk.TextChildAnchor:
+                       z: int = 0, **look) -> Gtk.TextChildAnchor:
         anchor = self.buffer.create_child_anchor(at)
-        picture = NotePicture(self, name, width, rotation, z)
+        picture = NotePicture(self, name, width, rotation, z, **look)
         picture.anchor = anchor
         self.view.add_child_at_anchor(picture, anchor)
         self.pictures.append(picture)
@@ -1669,38 +1776,42 @@ class RichTextPage:
         order = {id(p): n for n, p in enumerate(self.pictures)}
         return sorted(self.pictures, key=lambda p: (p.z, order[id(p)]))
 
+    def picture_box(self, picture: NotePicture, dy: float = 0.0):
+        """Where `picture` shows, in the text view's units: (cx, cy, w, h, degrees) of the image unturned,
+        about its middle, a hand's live move/scale/turn included; None while it is not laid out."""
+        ok, bounds = picture.compute_bounds(self.view)
+        w, h = picture.frame.get_width(), picture.frame.get_height()   # the image, unturned
+        if not ok or w < 1 or h < 1:
+            return None
+        cx = bounds.get_x() + bounds.get_width() / 2
+        cy = bounds.get_y() + bounds.get_height() / 2 + dy
+        rot = picture.rotation
+        live = picture.live
+        if live:
+            cx, cy = cx + live.get("dx", 0.0), cy + live.get("dy", 0.0)
+            w, h = w * live.get("k", 1.0), h * live.get("k", 1.0)
+            rot = live.get("rot", rot)
+        return cx, cy, float(w), float(h), rot
+
     def paint_pictures(self, snapshot, host: Gtk.Widget, front: bool, dy=lambda _picture: 0.0) -> None:
         """Paint the pictures behind the text (front=False) or in front of it, in `host`'s coordinates,
         turned about their middles. `dy(picture)`: how far the picture's block is drawn lower."""
+        ok2, origin = self.view.compute_point(host, Graphene.Point().init(0, 0))
+        ok3, unit = self.view.compute_point(host, Graphene.Point().init(1, 0))
+        if not (ok2 and ok3):
+            return
+        scale = unit.x - origin.x       # the view is only moved and scaled in the note's frame
         for picture in self.stacked_pictures():
             if ((picture.z > 0) != front or picture.texture is None or not picture.get_mapped()
                     or not picture.frame.has_css_class("painted")):
                 continue
-            ok, bounds = picture.compute_bounds(self.view)
-            ok2, origin = self.view.compute_point(host, Graphene.Point().init(0, 0))
-            ok3, unit = self.view.compute_point(host, Graphene.Point().init(1, 0))
-            if not (ok and ok2 and ok3):
+            box = self.picture_box(picture, dy(picture))
+            if box is None:
                 continue
-            scale = unit.x - origin.x       # the view is only moved and scaled in the note's frame
-            w, h = picture.frame.get_width(), picture.frame.get_height()   # the image, unturned
-            if w < 1 or h < 1:
-                continue
-            cx = bounds.get_x() + bounds.get_width() / 2
-            cy = bounds.get_y() + bounds.get_height() / 2 + dy(picture)
             snapshot.save()
             snapshot.translate(origin)       # 2D steps only: a general matrix is not drawn by every renderer
             snapshot.scale(scale, scale)
-            snapshot.translate(Graphene.Point().init(cx, cy))
-            if picture.rotation:
-                snapshot.rotate(picture.rotation)
-            snapshot.translate(Graphene.Point().init(-w / 2, -h / 2))
-            box = Graphene.Rect().init(0, 0, w, h)
-            rounded = Gsk.RoundedRect()
-            rounded.init_from_rect(box, PICTURE_RADIUS)
-            snapshot.append_outset_shadow(rounded, PICTURE_SHADOW, 0, 2, 0, 5)
-            snapshot.push_rounded_clip(rounded)
-            snapshot.append_scaled_texture(picture.texture, Gsk.ScalingFilter.TRILINEAR, box)
-            snapshot.pop()
+            paint_picture(snapshot, picture, box, self.view)
             snapshot.restore()
 
     def restack(self, picture: NotePicture, step: int) -> bool:
@@ -1766,6 +1877,11 @@ class RichTextPage:
 
     def replace_picture(self, picture: NotePicture, name: str) -> None:
         if not self.loading and not self.view.get_editable():
+            return
+        if self.ink is not None and picture in self.pictures:
+            # Same size, place and turn; one undo step (notes_picture_edit).
+            self.ink.pictures.replace(picture, name)
+            self._mark(picture)
             return
         picture.name = name
         picture.width = 0
@@ -1938,10 +2054,7 @@ class RichTextPage:
             run = {"start": at, "end": at + 1, "style": "image", "src": picture.name}
             if picture.width > 0:
                 run["width"] = int(picture.width)
-            if picture.rotation:
-                run["rot"] = int(picture.rotation)
-            if picture.z:
-                run["z"] = int(picture.z)
+            run.update(picture_fields(picture))
             runs.append(run)
         for anchor, metadata in self.files:
             found = self._anchor_iter(anchor)

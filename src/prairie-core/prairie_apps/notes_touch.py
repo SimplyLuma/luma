@@ -57,7 +57,7 @@ class TouchRouter:
         # controller claims it on the zoom's behalf (and stops it), so it is added last.
         scroller.add_controller(self.legacy)
         scroller.add_controller(self.zoom)
-        self.mode = None            # None | "press" | "pan" | "pinch" | "done" | "picture"
+        self.mode = None            # None | "press" | "pan" | "pinch" | "done" | "picture" | "twist" | "picture-done"
         self.fingers = {}           # sequence -> (x, y) window px, every finger we own
         self.first = None           # the first finger's sequence
         self._start = (0.0, 0.0)    # where it went down (frame px: what a tap is on)
@@ -88,19 +88,30 @@ class TouchRouter:
                 self._stop_glide()
                 x, y = self._frame_point(wx, wy)
                 _log("begin", round(x), round(y))
-                if self.ink.touch_on_chosen_picture(x, y):
-                    self.mode = "picture"               # the chosen picture's own drag takes this finger
-                    return False
+                if self.ink.touch_on_chosen_picture(x, y) and self.ink.touch_picture("begin", [(x, y)]):
+                    # The chosen picture takes this finger (move, corner, turn handle) and a second one
+                    # (twist and scale). The note's pinch never sees them: denied to it, not claimed.
+                    self.mode, self.first = "picture", sequence
+                    self.fingers[sequence] = (wx, wy)
+                    self.zoom.set_sequence_state(sequence, Gtk.EventSequenceState.DENIED)
+                    return True
                 self.mode, self.first, self._start, self._down = "press", sequence, (x, y), (wx, wy)
                 self._t0 = event.get_time()
                 self._samples = [(self._t0, 0.0, 0.0)]
-            elif self.mode == "picture":
-                return False
+            elif self.mode in ("picture", "twist", "picture-done"):
+                self.fingers[sequence] = (wx, wy)
+                self.zoom.set_sequence_state(sequence, Gtk.EventSequenceState.DENIED)
+                if self.mode == "picture" and len(self.fingers) == 2:
+                    pair = [self._frame_point(*f) for f in self.fingers.values()]
+                    self.mode = "twist" if self.ink.touch_picture("twist", pair) else "picture-done"
+                return True
             self.fingers[sequence] = (wx, wy)
             self.zoom.set_sequence_state(sequence, Gtk.EventSequenceState.CLAIMED)
             return True
         if sequence not in self.fingers:
-            return False                                # not ours (a picture drag, another device)
+            return False                                # not ours (another device)
+        if self.mode in ("picture", "twist", "picture-done"):
+            return self._picture_event(kind, sequence, event)
         if kind == Gdk.EventType.TOUCH_UPDATE:
             x, y = self._window_point(event)
             self.fingers[sequence] = (x, y)
@@ -114,6 +125,30 @@ class TouchRouter:
                 self._lift(event.get_time())
         if not self.fingers:
             self.mode = None if self.mode != "pinch" else self.mode
+        return True
+
+    def _picture_event(self, kind, sequence, event) -> bool:
+        """Fingers on the chosen picture: one moves/scales/turns it by its handles, two twist it."""
+        from gi.repository import Gdk
+        if kind == Gdk.EventType.TOUCH_UPDATE:
+            self.fingers[sequence] = self._window_point(event)
+            if self.mode == "picture" and sequence == self.first:
+                self.ink.touch_picture("move", [self._frame_point(*self.fingers[sequence])])
+            elif self.mode == "twist":
+                self.ink.touch_picture("twist-move", [self._frame_point(*f) for f in list(self.fingers.values())[:2]])
+            return True
+        self.fingers.pop(sequence, None)
+        cancel = kind == Gdk.EventType.TOUCH_CANCEL
+        if self.mode == "picture" and sequence == self.first:
+            self.ink.touch_picture("cancel" if cancel else "end", [])
+            self.mode = "picture-done"
+        elif self.mode == "twist":
+            self.ink.touch_picture("twist-end", [])     # the finger left behind does nothing more
+            self.mode = "picture-done"
+        if sequence == self.first:
+            self.first = None
+        if not self.fingers:
+            self.mode = None
         return True
 
     def _window_point(self, event) -> tuple[float, float]:
@@ -193,6 +228,8 @@ class TouchRouter:
         reaches the app within 200 ms of a pen event, so nothing real is dropped.)"""
         if self.fingers or self.mode is not None:
             _log("pen near: drop", len(self.fingers), "fingers", self.mode)
+            if self.mode in ("picture", "twist"):
+                self.ink.touch_picture("cancel", [])      # a picture a hand was moving goes back
             self.fingers.clear()
             self.first, self.mode = None, None
             self._stop_glide()
