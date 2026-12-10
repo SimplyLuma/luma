@@ -13,9 +13,9 @@ from pathlib import Path
 import time
 
 from .phone_backend import (CallPhase, CallSession, CallStore, ImsVoiceTransport, NativeCall,
-                            IncomingCallMonitor, PhoneCapability, classify_call_outcome,
-                            inspect_phone_capability, preferred_voice_transport,
-                            set_audio_input_muted, set_audio_output_route)
+                            IncomingCallMonitor, ModemCallMonitor, PhoneCapability, classify_call_outcome,
+                            ims_present, inspect_phone_capability, is_modem_call, preferred_voice_transport,
+                            set_audio_input_muted, set_audio_output_route, voice_transport_for)
 from .phone_fixture import digits
 from .phone_data import back_up_call_log
 
@@ -116,12 +116,17 @@ class VoiceController:
             self.ringer = Ringer("org.projectluma.Phone")
             self.provider.start(self._paired_changed)
         elif not capability.no_modem:
-            self.monitor = IncomingCallMonitor(on_state=self._native_changed, on_ended=self._native_ended,
-                                              on_added=self._native_added)
+            # Without Luma's IMS service, calls are ModemManager's (as in phone_agent).
+            ims = ims_present()
+            monitor = IncomingCallMonitor if ims else ModemCallMonitor
+            self.monitor = monitor(on_state=self._native_changed, on_ended=self._native_ended,
+                                   on_added=self._native_added)
             try:
                 self.monitor.start()
             except Exception as error:
                 self.on_error(str(error))
+            if not ims:
+                return  # ModemCallMonitor reports calls that already exist itself.
             generation = self._generation
             def restore():
                 transport = ImsVoiceTransport()
@@ -253,7 +258,7 @@ class VoiceController:
         call_id = self.session.call_id
         transport = self.transport
         def operate():
-            return getattr(transport or ImsVoiceTransport(), operation)(call_id)
+            return getattr(transport or voice_transport_for(call_id), operation)(call_id)
         def confirmed(_):
             self.pending = False
             if operation in {"hangup", "decline"} and self.session.call_id == call_id and self.session.phase not in {CallPhase.ENDED, CallPhase.FAILED}:
@@ -277,7 +282,7 @@ class VoiceController:
             call_id = self.session.call_id
             transport = self.provider if self.provider is not None else self.transport
             def send():
-                selected = transport if transport is not None else ImsVoiceTransport()
+                selected = transport if transport is not None else voice_transport_for(call_id)
                 operation = getattr(selected, "send_dtmf", None)
                 if not callable(operation):
                     raise RuntimeError("This phone connection cannot send keypad tones.")
@@ -311,12 +316,21 @@ class VoiceController:
             store = CallStore(path)
             try:
                 store.add(previous.address, direction=previous.direction, started=previous.started_at,
-                          duration=previous.elapsed(), uid=previous.call_id,
+                          duration=previous.elapsed(), uid=self._log_uid(previous),
                           outcome=classify_call_outcome(direction=previous.direction,
                                                        connected_at=previous.connected_at, reason=previous.reason))
             finally:
                 store.close()
         self._task(record, lambda _: None)
+
+    @staticmethod
+    def _log_uid(session) -> str:
+        # ModemManager numbers its calls from 0 again when it restarts; the
+        # start time keeps a reused path from replacing an older call. Same
+        # key as prairie-phone-daemon, so both record one row per call.
+        if is_modem_call(session.call_id):
+            return f"{session.call_id}@{session.started_at}"
+        return session.call_id
 
     def close(self) -> None:
         self.closed = True

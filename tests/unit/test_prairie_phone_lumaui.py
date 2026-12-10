@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "src/prairie-core"))
 from prairie_apps.phone_fixture import FixtureSource, PhonePerson, dial_display, matching_person, source_from_environment, visible_people
 from prairie_apps.phone_data import BlockList, LiveSource, PreviewContactsSource, back_up_call_log, moment, read_rows
 from prairie_apps.phone_control import VoiceController
-from prairie_apps.phone_backend import CallPhase, CallSession
+from prairie_apps.phone_backend import CallPhase, CallSession, NativeCall, PhoneCapability
 
 FIXTURE = ROOT / "tests/fixtures/phone-v70.json"
 
@@ -195,6 +195,30 @@ class PhoneNativeVoiceTests(unittest.TestCase):
 
     def tearDown(self):
         self.voice.close()
+
+    def test_without_ims_the_window_watches_modemmanager_calls(self):
+        started = []
+        class Monitor:
+            def __init__(self, **callbacks): self.callbacks = callbacks
+            def start(self): started.append(type(self).__name__)
+            def stop(self): pass
+        class ModemCallMonitor(Monitor): pass
+        class IncomingCallMonitor(Monitor): pass
+        restores = []
+        self.voice._task = lambda operation, then, **kwargs: restores.append(operation)
+        with patch("prairie_apps.phone_control.ims_present", return_value=False), \
+                patch("prairie_apps.phone_control.ModemCallMonitor", ModemCallMonitor), \
+                patch("prairie_apps.phone_control.IncomingCallMonitor", IncomingCallMonitor):
+            self.voice._discovered((None, PhoneCapability(True, "Ready to call", modem_count=1)))
+        self.assertEqual(started, ["ModemCallMonitor"])
+        self.assertEqual(restores, [])
+
+    def test_modemmanager_calls_are_logged_with_their_start_time(self):
+        modem = CallSession.from_native(NativeCall("/org/freedesktop/ModemManager1/Call/4", "5550100",
+                                                   "outgoing", CallPhase.ACTIVE, started_at=100))
+        ims = CallSession.from_native(NativeCall("ims-7", "5550100", "outgoing", CallPhase.ACTIVE, started_at=100))
+        self.assertEqual(VoiceController._log_uid(modem), "/org/freedesktop/ModemManager1/Call/4@100")
+        self.assertEqual(VoiceController._log_uid(ims), "ims-7")
 
     def test_constructor_does_not_start_services_or_open_stores(self):
         self.assertIsNone(self.voice.monitor)
@@ -467,7 +491,7 @@ class PhoneNativeVoiceTests(unittest.TestCase):
         self.voice.dtmf("5")
         self.voice.provider = None
         self.voice.session = CallSession.preparing("5550101").with_call_id("new")
-        with patch("prairie_apps.phone_control.ImsVoiceTransport", side_effect=AssertionError("no modem fallback")):
+        with patch("prairie_apps.phone_control.voice_transport_for", side_effect=AssertionError("no modem fallback")):
             operations[0]()
         self.assertEqual(sent, [("old", "5")])
 
@@ -479,7 +503,7 @@ class PhoneNativeVoiceTests(unittest.TestCase):
         self.voice._native_added("paired", "outgoing", "5550100")
         self.voice._native_changed("paired", "active", "")
         self.voice.dtmf("#")
-        with patch("prairie_apps.phone_control.ImsVoiceTransport", side_effect=AssertionError("no modem fallback")), \
+        with patch("prairie_apps.phone_control.voice_transport_for", side_effect=AssertionError("no modem fallback")), \
                 self.assertRaisesRegex(RuntimeError, "This phone connection cannot send keypad tones"):
             operations[0]()
         self.assertEqual(self.voice.session.phase, CallPhase.ACTIVE)
@@ -491,9 +515,9 @@ class PhoneNativeVoiceTests(unittest.TestCase):
         self.voice._native_changed("modem", "active", "")
         self.voice.dtmf("*")
         transport = SimpleNamespace(send_dtmf=lambda call_id, tone: sent.append((call_id, tone)))
-        with patch("prairie_apps.phone_control.ImsVoiceTransport", return_value=transport) as make_transport:
+        with patch("prairie_apps.phone_control.voice_transport_for", return_value=transport) as make_transport:
             operations[0]()
-        make_transport.assert_called_once_with()
+        make_transport.assert_called_once_with("modem")
         self.assertEqual(sent, [("modem", "*")])
 
     def test_mute_changes_only_after_success(self):

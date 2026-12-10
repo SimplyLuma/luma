@@ -20,6 +20,7 @@ from prairie_apps.phone_backend import (  # noqa: E402
     FavouriteStore,
     ImsVoiceTransport,
     IncomingCallMonitor,
+    ModemCallMonitor,
     ModemVoiceTransport,
     audio_input_muted,
     audio_output_route,
@@ -222,59 +223,230 @@ class PhoneCapabilityTests(unittest.TestCase):
         self.assertEqual(len(added), 2)
         self.assertEqual(incoming, [("call-incoming", "+15550101010")])
 
+    @staticmethod
+    def _modem_monitor(state, direction, events):
+        """A ModemCallMonitor over a fake bus holding one call with these properties."""
+        properties = {"State": state, "Direction": direction, "Number": "+15550101010"}
+
+        class Reply:
+            def unpack(self):
+                return (properties,)
+
+        class Bus:
+            def call_sync(self, *_arguments):
+                return Reply()
+
+        return ModemCallMonitor(
+            on_added=lambda *values: events.append(("added",) + values),
+            on_incoming=lambda *values: events.append(("incoming",) + values),
+            on_state=lambda *values: events.append(("state",) + values),
+            on_ended=lambda *values: events.append(("ended",) + values),
+            connection=Bus(),
+        )
+
+    @staticmethod
+    def _signal(*values):
+        class Parameters:
+            def unpack(self):
+                return values
+
+        return Parameters()
+
+    MODEM_CALL = "/org/freedesktop/ModemManager1/Call/4"
+
+    def test_modem_monitor_presents_a_ringing_incoming_call(self):
+        events = []
+        monitor = self._modem_monitor(state=3, direction=1, events=events)
+
+        monitor._handle_added(None, None, None, None, None, self._signal(self.MODEM_CALL))
+
+        self.assertIn(("incoming", self.MODEM_CALL, "+15550101010"), events)
+
+    def test_modem_monitor_does_not_present_an_outgoing_call(self):
+        events = []
+        monitor = self._modem_monitor(state=1, direction=2, events=events)
+
+        monitor._handle_added(None, None, None, None, None, self._signal(self.MODEM_CALL))
+
+        self.assertEqual(events, [("added", self.MODEM_CALL, "outgoing", "+15550101010")])
+
+    def test_modem_monitor_ends_a_call_the_remote_side_hangs_up_once(self):
+        events = []
+        monitor = self._modem_monitor(state=3, direction=1, events=events)
+        monitor._handle_added(None, None, None, None, None, self._signal(self.MODEM_CALL))
+        events.clear()
+        terminated, remote_hangup = 7, 4
+
+        monitor._handle_state(None, None, self.MODEM_CALL, None, None, self._signal(3, terminated, remote_hangup))
+        monitor._handle_deleted(None, None, None, None, None, self._signal(self.MODEM_CALL))
+
+        self.assertEqual(events, [("state", self.MODEM_CALL, "terminated", "remote-hangup"),
+                                  ("ended", self.MODEM_CALL)])
+
     def test_private_call_history(self):
         with tempfile.TemporaryDirectory() as root:
             store=CallStore(Path(root)/"calls.db"); record=store.add("+1 312 555 0102",direction="outgoing",started=10,duration=22)
             self.assertEqual(store.list()[0],record); self.assertEqual(store.list()[0].address,"+13125550102"); store.close()
 
+    MODEM = "/org/freedesktop/ModemManager1/Modem/0"
+    MM = "org.freedesktop.ModemManager1.Modem"
+
+    def _modem(self, state=8, failed=0, registration=1):
+        """GetManagedObjects for one modem, as ModemManager reports it."""
+        return {self.MODEM: {self.MM: {"State": state, "StateFailedReason": failed},
+                             self.MM + ".Modem3gpp": {"RegistrationState": registration},
+                             self.MM + ".Voice": {}}}
+
     @mock.patch("prairie_apps.phone_backend.inspect_phone_capability")
-    def test_voice_adapter_creates_and_starts_call(self,inspect:mock.Mock):
+    def test_voice_adapter_creates_and_starts_call_over_dbus(self, inspect: mock.Mock):
         from prairie_apps.phone_backend import PhoneCapability
-        inspect.return_value=PhoneCapability(True,"Ready",1,True); calls=[]
-        def runner(args):
-            calls.append(args)
-            if args==["mmcli","-L"]: return "/Modem/0"
-            if any(a.startswith("--voice-create-call=") for a in args): return "/Call/4"
-            return "ok"
-        path=ModemVoiceTransport(runner).dial("+1 312 555 0102")
-        self.assertEqual(path,"/org/freedesktop/ModemManager1/Call/4"); self.assertEqual(calls[-1],["mmcli","-o","4","--start"])
-    @mock.patch("prairie_apps.phone_backend.shutil.which", return_value=None)
-    def test_missing_modem_tools_is_unavailable(self, _which: mock.Mock) -> None:
+        inspect.return_value = PhoneCapability(True, "Ready", 1, True)
+        calls = []
+        def bus(path, interface, method, parameters=None, reply="()"):
+            calls.append((path, interface.rsplit(".", 1)[1], method,
+                          parameters.unpack() if parameters is not None else None))
+            return ("/org/freedesktop/ModemManager1/Call/4",) if method == "CreateCall" else ()
+
+        with mock.patch("prairie_apps.phone_backend._modem_objects", return_value=self._modem()):
+            path = ModemVoiceTransport(bus).dial("+1 312 555 0102")
+
+        self.assertEqual(path, "/org/freedesktop/ModemManager1/Call/4")
+        self.assertEqual(calls, [
+            (self.MODEM, "Voice", "CreateCall", ({"number": "+13125550102"},)),
+            ("/org/freedesktop/ModemManager1/Call/4", "Call", "Start", None)])
+
+    def test_declining_a_modemmanager_call_hangs_it_up(self):
+        calls = []
+        def bus(path, interface, method, parameters=None, reply="()"):
+            calls.append((path, method))
+            return ()
+
+        ModemVoiceTransport(bus).decline("/org/freedesktop/ModemManager1/Call/9")
+
+        self.assertEqual(calls, [("/org/freedesktop/ModemManager1/Call/9", "Hangup")])
+
+    @mock.patch("prairie_apps.phone_backend._modem_objects", return_value={})
+    def test_no_modemmanager_is_unavailable(self, _objects: mock.Mock) -> None:
         result = inspect_phone_capability()
         self.assertFalse(result.available)
         self.assertTrue(result.no_modem)
         self.assertNotIn("ModemManager", result.reason)
         self.assertIn("Connect", result.reason)
 
-    @mock.patch("prairie_apps.phone_backend.shutil.which", return_value="/usr/bin/tool")
-    @mock.patch("prairie_apps.phone_backend._run")
-    def test_sim_missing_disables_call(self, run: mock.Mock, _which: mock.Mock) -> None:
-        run.side_effect = ["/Modem/0", "modem.generic.state-failed-reason: sim-missing"]
-        result = inspect_phone_capability()
+    def test_sim_missing_disables_call(self) -> None:
+        with mock.patch("prairie_apps.phone_backend._modem_objects",
+                        return_value=self._modem(state=-1, failed=2, registration=0)):
+            result = inspect_phone_capability()
         self.assertFalse(result.available)
         self.assertIn("SIM", result.reason)
 
-    @mock.patch("prairie_apps.phone_backend.shutil.which", return_value="/usr/bin/tool")
+    @mock.patch("prairie_apps.phone_backend.shutil.which", return_value=None)
+    def test_unregistered_modem_is_not_ready(self, _which: mock.Mock) -> None:
+        with mock.patch("prairie_apps.phone_backend._modem_objects",
+                        return_value=self._modem(state=7, registration=2)):
+            result = inspect_phone_capability()
+        self.assertFalse(result.available)
+        self.assertIn("not ready", result.reason)
+
+    @mock.patch("prairie_apps.phone_backend.shutil.which", return_value="/usr/bin/wpctl")
     @mock.patch("prairie_apps.phone_backend._run")
     def test_audio_route_is_required(self, run: mock.Mock, _which: mock.Mock) -> None:
-        run.side_effect = ["/Modem/0", "modem.generic.state: registered\nmodem.3gpp.registration-state: home", "Audio\nSinks:\n │  \nSources:\n │  \n"]
-        result = inspect_phone_capability()
+        run.return_value = "Audio\nSinks:\n │  \nSources:\n │  \n"
+        with mock.patch("prairie_apps.phone_backend._modem_objects", return_value=self._modem()):
+            result = inspect_phone_capability()
         self.assertFalse(result.available)
         self.assertIn("audio", result.reason)
 
-    @mock.patch("prairie_apps.phone_backend.shutil.which", return_value="/usr/bin/tool")
+    @mock.patch("prairie_apps.phone_backend.shutil.which", return_value="/usr/bin/wpctl")
     @mock.patch("prairie_apps.phone_backend._run")
-    def test_bidirectional_audio_completes_gate(
-        self, run: mock.Mock, _which: mock.Mock
-    ) -> None:
-        run.side_effect = [
-            "/Modem/0",
-            "modem.generic.state: connected\nmodem.3gpp.registration-state: home",
-            "Audio\nSinks:\n │  * 42. Speaker\nSources:\n │  * 43. Microphone\nFilters:",
-        ]
-        result = inspect_phone_capability()
+    def test_bidirectional_audio_completes_gate(self, run: mock.Mock, _which: mock.Mock) -> None:
+        run.return_value = "Audio\nSinks:\n │  * 42. Speaker\nSources:\n │  * 43. Microphone\nFilters:"
+        with mock.patch("prairie_apps.phone_backend._modem_objects", return_value=self._modem(state=11)):
+            result = inspect_phone_capability()
         self.assertTrue(result.available)
         self.assertTrue(result.has_audio_route)
+
+    @mock.patch("prairie_apps.phone_backend.shutil.which", return_value=None)
+    def test_registered_modem_is_ready_in_the_sandbox_without_wpctl(self, _which: mock.Mock) -> None:
+        with mock.patch("prairie_apps.phone_backend._modem_objects", return_value=self._modem()):
+            result = inspect_phone_capability()
+        self.assertTrue(result.available)
+
+
+def _load_phone_daemon():
+    """The call surface daemon with its GTK/LumaUI imports stubbed out."""
+    import importlib.machinery
+    import importlib.util
+    import types
+    stubs = {name: types.ModuleType(name) for name in ("luma_appkit", "prairie_ui", "prairie_apps.phone",
+                                                         "prairie_apps.phone_system", "prairie_apps.eds_backend")}
+    for module in stubs.values():
+        module.__getattr__ = lambda name: mock.MagicMock()
+    path = REPO_ROOT / "src/prairie-core/bin/prairie-phone-daemon"
+    loader = importlib.machinery.SourceFileLoader("prairie_phone_daemon_under_test", str(path))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    with mock.patch.dict(sys.modules, stubs):
+        loader.exec_module(module)
+    return module
+
+
+class PhoneDaemonCallLogTests(unittest.TestCase):
+    def test_declined_call_settles_the_row_logged_when_it_began(self):
+        daemon = _load_phone_daemon()
+        call = "/org/freedesktop/ModemManager1/Call/7"
+        with tempfile.TemporaryDirectory() as root:
+            store = CallStore(Path(root) / "calls.db")
+            store.add("+15550100", direction="incoming", started=100, outcome="missed", uid=f"{call}@100")
+            surface = mock.MagicMock(_store=store, _call_id=call, _number="+15550100", _started_at=100,
+                                     _connected_at=0, _window=None, _indicator_call_id="",
+                                     _calls={call: {"uid": f"{call}@100"}})
+
+            daemon.PhoneDaemon._teardown(surface, "rejected")
+
+            self.assertEqual([(r.uid, r.outcome) for r in store.list()], [(f"{call}@100", "rejected")])
+            store.close()
+
+class CallAudiodTests(unittest.TestCase):
+    """Mute and speaker go to callaudiod when it is on the session bus (the Flatpak has no wpctl or busctl)."""
+
+    def _callaudio(self, replies):
+        calls = []
+
+        def fake(method, parameters=None, reply="(b)"):
+            calls.append((method, parameters.unpack() if hasattr(parameters, "unpack") else parameters))
+            return replies.get((method, calls[-1][1]))
+
+        return calls, mock.patch("prairie_apps.phone_backend._callaudio", fake)
+
+    def test_mic_state_off_means_muted(self):
+        for state, muted in ((0, True), (1, False)):
+            with self.subTest(state=state):
+                _, patch = self._callaudio({("Get", "MicState"): (state,)})
+                with patch, mock.patch("prairie_apps.phone_backend._run_checked", side_effect=AssertionError("wpctl used")):
+                    self.assertEqual(audio_input_muted(), muted)
+
+    def test_mute_and_speaker_are_sent_to_callaudiod_not_a_shell(self):
+        calls, patch = self._callaudio({("MuteMic", (True,)): (True,), ("EnableSpeaker", (False,)): (True,)})
+        with patch, mock.patch("prairie_apps.phone_backend._run_checked", side_effect=AssertionError("shell used")):
+            set_audio_input_muted(True)
+            set_audio_output_route("earpiece")
+        self.assertEqual(calls, [("MuteMic", (True,)), ("EnableSpeaker", (False,))])
+
+    def test_speaker_state_is_read_from_callaudiod(self):
+        for state, route in ((1, "speaker"), (0, "earpiece")):
+            with self.subTest(state=state):
+                _, patch = self._callaudio({("Get", "SpeakerState"): (state,)})
+                with patch:
+                    self.assertEqual(audio_output_route(), route)
+
+    def test_without_callaudiod_the_old_wpctl_and_busctl_path_runs(self):
+        _, patch = self._callaudio({})
+        ran = []
+        with patch, mock.patch("prairie_apps.phone_backend._run_checked", side_effect=lambda a: ran.append(a) or "Volume: 1.0 [MUTED]"):
+            self.assertTrue(audio_input_muted())
+            set_audio_output_route("speaker")
+        self.assertEqual([a[0] for a in ran], ["wpctl", "busctl"])
 
 
 if __name__ == "__main__":
