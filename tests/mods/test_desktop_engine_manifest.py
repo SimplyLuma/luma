@@ -64,7 +64,12 @@ class EngineManifest(unittest.TestCase):
         self.assertEqual(sysext['size'], 5)
         self.assertEqual(len(sysext['sha256']), 64)
         files = {entry['path']: entry for entry in sysext['files']}
-        self.assertEqual(files['/usr/bin/start-foo'], {'path': '/usr/bin/start-foo', 'type': 'file', 'mode': '0755'})
+        start = files['/usr/bin/start-foo']
+        self.assertEqual((start['type'], start['mode'], start['uid']), ('file', '0755', os.getuid()))
+        self.assertEqual(start['sha256'], 'a8076d3d28d21e02012b20eaf7dbf75409a6277134439025f282e368e3305abf')
+        self.assertNotIn('package', start)
+        self.assertEqual(manifest['presentations'], ['desktop', 'tablet'])
+        self.assertEqual(manifest['session_scoped_settings'], [])
         self.assertEqual(files['/usr/lib/systemd/user/foo.target.wants/foo-panel.service']['type'], 'symlink')
         self.assertIn('/usr/lib/systemd/user/foo-panel.service', manifest['units'])
         self.assertIn('/usr/lib/systemd/user/foo.target.wants/foo-panel.service', manifest['units'])
@@ -74,6 +79,34 @@ class EngineManifest(unittest.TestCase):
         self.assertEqual(manifest['special_modes'], {'/usr/bin/x': {'mode': '4755', 'reason': 'r'}})
         self.assertFalse(manifest['default_enabled'])
         self.assertEqual(manifest['data'], [])
+
+    def test_package_builds_presentations_and_scoped_settings_are_recorded(self):
+        owners = pathlib.Path(self.directory.name) / 'owners.txt'
+        owners.write_text('/usr/bin/start-foo\tfoo-1.0-1.fc44.x86_64\n/usr/bin\tfilesystem-3-1.fc44.x86_64\n')
+        declared = json.loads((self.config / 'manifest.json').read_text())
+        declared['session_scoped_settings'] = ['/sm/puri/phosh/', '/org/gnome/desktop/a11y/applications/screen-reader-enabled']
+        (self.config / 'manifest.json').write_text(json.dumps(declared))
+        result = self.build('--owners', str(owners), '--presentations', 'mobile tablet')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = json.loads(result.stdout)
+        files = {entry['path']: entry for entry in manifest['layers']['sysext']['files']}
+        self.assertEqual(files['/usr/bin/start-foo']['package'], 'foo-1.0-1.fc44.x86_64')
+        self.assertNotIn('package', files['/usr/bin'])  # directories are never one package's
+        self.assertEqual(manifest['presentations'], ['mobile', 'tablet'])
+        self.assertEqual(manifest['session_scoped_settings'],
+                         ['/org/gnome/desktop/a11y/applications/screen-reader-enabled', '/sm/puri/phosh/'])
+
+    def test_prairie_settings_and_unknown_presentations_are_refused(self):
+        for scoped in (['/org/gnome/shell/'], ['/org/gnome/'], ['/org/project-luma/shell/'], ['/'], ['sm/puri/']):
+            declared = json.loads((self.config / 'manifest.json').read_text())
+            declared['session_scoped_settings'] = scoped
+            (self.config / 'manifest.json').write_text(json.dumps(declared))
+            result = self.build()
+            self.assertNotEqual(result.returncode, 0, scoped)
+            self.assertIn('session_scoped_settings', result.stderr)
+        declared['session_scoped_settings'] = []
+        (self.config / 'manifest.json').write_text(json.dumps(declared))
+        self.assertNotEqual(self.build('--presentations', 'phone').returncode, 0)
 
     def test_the_engine_accepts_the_record(self):
         sys.path.insert(0, str(ROOT / 'src/luma-mods'))

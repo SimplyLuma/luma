@@ -203,6 +203,34 @@ the installer. Each is still built against exactly one OS commit:
   on again, which fetches the build for the running commit. Its people sign in to Prairie meanwhile.
 - The same fetcher can carry a built-in Mod's data ref later; Android keeps its delivery for now.
 
+## Mobile shells (amendment, 2026-12-10)
+
+Mobile shells (Plasma Mobile, Phosh) are desktop Mods: the same build, delivery, engine and session
+wrapper. Four generic pieces, each inert without a Mod:
+
+- **Presentations.** `desktop-mod.conf` `PRESENTATIONS=(...)` (default `(desktop tablet)`; a shell
+  `(mobile tablet)`) goes into the offer and the engine record. `ListDesktops` lists the Mods made for the
+  device's presentation (`/run/luma/experience`, luma-shell-state), plus any that is still on;
+  `SetDesktop` refuses the others. Mods titles the section Shells on a phone.
+- **Shared paths.** The plan check before a desktop Mod is turned on refuses a path an enabled desktop
+  Mod also ships, unless both records list it as the same file (sha256, mode, owner, link target) from
+  the same package build (engine-manifest.py records these). Each layer stays whole, so either turns off
+  exactly. Records without content (built before this) are not compared.
+- **Session trial.** `luma-mod-session-trial.service` watches logind while a desktop Mod is here. The first
+  sign-in to a Mod's session after it was turned on or switched to passes after 60 s with its
+  session-shells.d provider answering; a session that ends first, a provider silent for 90 s, or two
+  sessions in a row shorter than 30 s set the person's session back to Prairie and leave a note. Two
+  failures in a row pause the Mod: turned off through the engine's transaction, download kept.
+  `luma-mods session NAME|prairie` (Use now / Use Prairie in Mods) sets the session and signs out.
+- **Session-scoped settings.** A manifest's `session_scoped_settings` (dconf paths; never
+  `/org/gnome/shell/` or `/org/project-luma/`) are saved and restored around each of the Mod's sessions by
+  the session wrapper; `luma-session-scope-restore.service` finishes a restore a session left undone.
+
+Every desktop Mod build also refuses autostart entries and user units that are not limited to the Mod's
+sessions, activatable session names a base session uses (`org.freedesktop.Notifications`,
+`org.freedesktop.secrets`, `org.gnome.*`, `org.projectluma.*`, portal backends without `UseIn=`), and
+other shells' session files (`check-session-scope.py`; `SESSION_CHECK_ALLOW` names a path with its reason).
+
 ## Android on Luma (the first proof)
 
 - Layers: `luma-android-runtime`, `waydroid`, `waydroid-selinux`, `lxc`, `lxc-libs`,

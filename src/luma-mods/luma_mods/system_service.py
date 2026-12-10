@@ -510,6 +510,8 @@ def _builtin(self, sender, method_name, parameters, invocation) -> None:
     current = engine.read_journal()
     if (current and current.get("result") == "running") or engine.REQUEST.exists():
         raise TransactionError("Another Mod change is still running")
+    if method_name == "SetDesktop" and on and not engine.offered_here(manifest, engine.device_presentation()):
+        raise TransactionError(f"{engine.short_title(manifest)} is not made for this device")
     if method_name == "SetDesktop" and not on and engine.offered_only(manifest):
         raise TransactionError(f"{engine.short_title(manifest)} is already off")
     if method_name == "SetDesktop" and not on and engine.desktop_sessions(manifest):

@@ -35,6 +35,11 @@
 #                     display manager): Fedora's signed package is checked, and a stand-in at its EVR with its
 #                     provides and only the PATHs takes its place, so what only the rest needs stays out too
 #   layer/sysext/     the Mod's own files
+#                     PRESENTATIONS (where the Mods engine offers it: desktop, tablet, mobile; default
+#                     (desktop tablet), a mobile shell (mobile tablet))
+#                     SESSION_CHECK_ALLOW (layer paths check-session-scope.py accepts, each with its reason)
+#   manifest.json     also "session_scoped_settings": dconf paths its shell may change in its own sessions
+#                     (saved and put back around each session, luma_mods/session_scope.py)
 #   build-hook.sh     optional, sourced after the Mod's own files are in the tree ($P)
 set -euo pipefail
 umask 022
@@ -43,6 +48,7 @@ case $MOD_NAME in -*|*/*|.*) echo "bad Mod name"; exit 2 ;; esac
 MOD=/usr/share/luma/mods/$MOD_NAME
 SRC=/src; CONF=$SRC/config/mods/$MOD_NAME
 DESKTOP= SESSION_EXEC= SESSION_WRAPPER= SESSION_TARGET= SESSION_TARGETS_RE=; EXCLUDE=(); REFUSE_PATHS=(); DROP_PATHS=(); LUMA_BUILDS=()
+PRESENTATIONS=(desktop tablet); SESSION_CHECK_ALLOW=()
 . "$CONF/desktop-mod.conf"
 for v in DESKTOP SESSION_EXEC SESSION_TARGET SESSION_TARGETS_RE; do
   [ -n "${!v}" ] || { echo "desktop-mod.conf: $v is not set"; exit 4; }; done
@@ -206,6 +212,8 @@ for e in "${EXCLUDE[@]}"; do
 for g in "${REFUSE_PATHS[@]}"; do
   ! find "$R/usr" -path "$R$g" | grep . || { echo "REFUSED: $g (desktop-mod.conf REFUSE_PATHS)"; exit 5; }; done
 [ ! -d "$R/usr/lib/sysusers.d" ] || ls "$R/usr/lib/sysusers.d/" > "$O/sysusers.txt"
+# Which package build ships each path: two Mods may ship one path only as the same file of the same build.
+rpm --root "$R" -qa --qf '[%{FILENAMES}\t%{NEVRA}\n]' | grep '^/usr/' | sort -u > "$O/file-owners.txt"
 
 # The tree: /usr only, without DROP_PATHS.
 mkdir -p "$P"; cp -a "$R/usr" "$P/"; rm -rf "$P/usr/lib/sysimage"
@@ -269,6 +277,23 @@ mkdir -p "$P$MOD"
     -printf 'unit %f\n' 2>/dev/null || true
   { cat "$P"/usr/share/dbus-1/services/*.service 2>/dev/null || true; } | sed -n 's/^Name=\(.*\)/bus \1/p'; } | sort -u > "$P$MOD/session-units"
 cp "$P$MOD/session-units" "$O/session-units.txt"
+# session_scoped_settings (manifest.json), checked by engine-manifest.py: the session wrapper reads them here.
+python3 -I - "$SRC/scripts/mods/desktop/engine-manifest.py" "$CONF" > "$O/session-scoped-settings.txt" <<'PY'
+import importlib.util, json, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("engine_manifest", sys.argv[1])
+module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+conf = Path(sys.argv[2])
+declared = json.loads((conf / "manifest.json").read_text()) if (conf / "manifest.json").is_file() else {}
+sys.stdout.write("".join(path + "\n" for path in module.scoped_settings(declared, conf)))
+PY
+[ ! -s "$O/session-scoped-settings.txt" ] || install -m 0644 "$O/session-scoped-settings.txt" "$P$MOD/session-scoped-settings"
+# Nothing of the Mod may act outside its own sessions: autostart, user units, session D-Bus names, other
+# shells' session files (check-session-scope.py).
+allow=(); for a in "${SESSION_CHECK_ALLOW[@]}"; do allow+=(--allow "$a"); done
+python3 -I "$SRC/scripts/mods/desktop/check-session-scope.py" "$P" --mod "$MOD_NAME" --desktop "$DESKTOP" \
+  --targets-re "$SESSION_TARGETS_RE" --session-exec "$SESSION_EXEC" ${allow[@]+"${allow[@]}"} \
+  | tee "$O/session-scope.txt" || exit 10
 
 
 unset SYSEXT_LEVEL; . "$B/os-release"
@@ -300,7 +325,8 @@ echo "layer guard: $(grep -c . "$O/layer-guard.txt") problems in $MOD_NAME.raw"
 # The engine's record of the Mod (identity from manifest.json, file list, units, D-Bus services, sessions),
 # delivered with the image to /var/lib/luma/mods/available/MOD_NAME.{raw,json}.
 python3 -I "$SRC/scripts/mods/desktop/engine-manifest.py" "$MOD_NAME" --tree "$P" --image "$O/$MOD_NAME.raw" \
-  --config "$CONF" --base "$B" --out "$O/$MOD_NAME.json"
+  --config "$CONF" --base "$B" --presentations "${PRESENTATIONS[*]}" --owners "$O/file-owners.txt" \
+  --out "$O/$MOD_NAME.json"
 find "$P/usr/share/wayland-sessions" "$P/usr/share/xsessions" -name '*.desktop' -exec grep -h '^Exec=' {} + 2>/dev/null || true
 echo "$(wc -l < "$O/added-packages.txt") packages, $(wc -l < "$O/files-sysext.txt") paths, $(du -sm --apparent-size "$P" | cut -f1) MiB tree"
 ls -l "$O/$MOD_NAME.raw"; cat "$O/$MOD_NAME.raw.sha256"

@@ -38,6 +38,7 @@
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -468,6 +469,22 @@ def refresh():
         path.write_text(json.dumps(manifest, indent=1, sort_keys=True) + '\n')
 
 
+PRESENTATIONS = ('desktop', 'tablet', 'mobile')
+
+
+def conf_presentations(conf):
+    """desktop-mod.conf's PRESENTATIONS=(...) (shell assignments only): where the Mods engine offers the
+    Mod (ListDesktops lists it where the device's presentation profile is one of them). A desktop is
+    (desktop tablet), the default; a mobile shell (mobile tablet)."""
+    found = re.findall(r'^PRESENTATIONS=\(([^)]*)\)\s*(?:#.*)?$', conf.read_text(), re.M)
+    if not found:
+        return ['desktop', 'tablet']
+    values = found[-1].split()
+    if not values or any(value not in PRESENTATIONS for value in values) or len(set(values)) != len(values):
+        fail(f'{conf}: PRESENTATIONS must name some of {", ".join(PRESENTATIONS)}, each once')
+    return values
+
+
 def desktop_offers():
     """The desktop Mods this OS offers (config/mods/<name>/desktop-mod.conf): one record each in
     /usr/share/luma/mods/desktops, covered by the OS commit's signature. Their layers are not in the image:
@@ -484,6 +501,7 @@ def desktop_offers():
                 fail(f'{conf.parent}/manifest.json: "{key}" is missing')
         offer = {'schema': 'org.luma.desktop-mod-offer/v1', 'name': name, 'kind': 'desktop',
                  'id': declared['id'], 'title': declared['title'], 'summary': declared['summary'],
+                 'presentations': conf_presentations(conf),
                  'ref': 'luma/mods/{major}/{arch}/' + name + '/{channel}'}
         target.mkdir(mode=0o755, parents=True, exist_ok=True)
         (target / f'{name}.json').write_text(json.dumps(offer, indent=1, sort_keys=True) + '\n')

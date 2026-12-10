@@ -85,6 +85,14 @@ KEPT = ".local/share/luma/mods/kept"
 #: Desktop Mods delivered to this computer (not in the OS commit): DELIVERED/<name>.raw, described by the
 #: root-owned DELIVERED/<name>.json that came with it (scripts/mods/desktop/engine-manifest.py).
 DELIVERED = Path(os.environ.get("LUMA_MODS_DELIVERED", "/var/lib/luma/mods/available"))
+#: Desktop Mods paused after their sessions failed to start twice (session_trial.py): one record each.
+PAUSED = Path(os.environ.get("LUMA_MODS_PAUSED", "/var/lib/luma/mods/paused"))
+#: The device's presentation profile, written before the display manager by luma-presentation-profile
+#: (luma-shell-state): desktop, tablet, mobile or tv.
+EXPERIENCE = Path(os.environ.get("LUMA_MODS_EXPERIENCE", "/run/luma/experience"))
+SHELL_STATE = Path("/usr/libexec/luma-shell-state")
+PRESENTATIONS = ("desktop", "tablet", "mobile")
+DEFAULT_PRESENTATIONS = ("desktop", "tablet")
 #: A turned-off desktop's image that a loop device still backed, kept until nothing does (free_parked).
 PARKED = Path(os.environ.get("LUMA_MODS_PARKED", "/var/lib/luma/mods/freeing"))
 #: Services whose idle worker processes load code from /usr on demand and outlive a merge (restart_worker_pools).
@@ -238,6 +246,42 @@ def offered_only(manifest: dict) -> bool:
     return bool(manifest.get("offered"))
 
 
+def device_presentation() -> str:
+    """desktop, tablet or mobile: /run/luma/experience (TV is a posture over desktop), or, when the boot
+    did not write it, luma-shell-state's own reading of the same hints."""
+    try:
+        value = EXPERIENCE.read_text(encoding="utf-8").strip().casefold()
+    except (OSError, UnicodeError):
+        value = ""
+    if not value and (SHELL_STATE / "luma_shell_state.py").is_file():
+        sys.path.insert(0, str(SHELL_STATE))
+        try:
+            from luma_shell_state import read_presentation_profile  # type: ignore[import-not-found]
+            value = read_presentation_profile()
+        except (ImportError, OSError):
+            value = ""
+        finally:
+            sys.path.remove(str(SHELL_STATE))
+    value = {"handheld": "mobile", "tv": "desktop"}.get(value, value)
+    return value if value in PRESENTATIONS else "desktop"
+
+
+def presentations(manifest: dict) -> tuple[str, ...]:
+    """The presentations a desktop Mod is made for (desktop-mod.conf PRESENTATIONS): a desktop for
+    desktop and tablet, a mobile shell for mobile and tablet."""
+    value = manifest.get("presentations")
+    if not isinstance(value, list) or not value:
+        return DEFAULT_PRESENTATIONS
+    return tuple(item for item in value if item in PRESENTATIONS) or DEFAULT_PRESENTATIONS
+
+
+def paused(name: str) -> dict | None:
+    try:
+        return _read_json(PAUSED / f"{name}.json") if valid_name(name) else None
+    except (EngineError, ValueError):
+        return None
+
+
 def held(manifest: dict) -> bool:
     """A delivered desktop layer built for another OS commit (the OS was updated or rolled back): never
     merged (its extension-release names the OS's SYSEXT_LEVEL) until the build for this one is fetched."""
@@ -361,12 +405,16 @@ def describe(name: str) -> dict:
     if offered_only(manifest):
         return {"name": name, "id": manifest["id"], "title": manifest["title"], "kind": DESKTOP,
                 "summary": manifest["summary"], "state": "removed", "code_bytes": 0, "data_bytes": 0,
-                "kept_data": False, "download": True, "sessions": [], "desktop_names": [], "in_use": False}
+                "kept_data": False, "download": True, "sessions": [], "desktop_names": [], "in_use": False,
+                "presentations": list(presentations(manifest))}
     merged = name in merged_extensions()
     is_enabled = enabled(manifest)
     state = "installed" if is_enabled and merged else "removed" if not is_enabled and not merged else "needs-repair"
     if state == "needs-repair" and is_enabled and not merged and held(manifest):
         state = "held"
+    if state == "removed" and is_desktop(manifest) and paused(name):
+        # Off after its sessions failed to start twice: still downloaded, not offered at sign-in.
+        state = "paused"
     if state == "installed" and manifest.get("data"):
         for data in manifest["data"]:
             current = Path(data["checkout"]) / "current"
@@ -382,21 +430,37 @@ def describe(name: str) -> dict:
         desktop = manifest.get("desktop", {})
         described.update(sessions=[Path(path).stem for path in desktop.get("sessions", [])],
                          desktop_names=list(desktop.get("desktop_names", [])),
-                         in_use=state not in {"removed", "held"} and bool(desktop_sessions(manifest)),
-                         download=bool(mod_refs.offer(name)))
+                         in_use=state not in {"removed", "held", "paused"} and bool(desktop_sessions(manifest)),
+                         download=bool(mod_refs.offer(name)), presentations=list(presentations(manifest)))
     return described
 
 
+def offered_here(manifest: dict, presentation: str) -> bool:
+    """Whether a desktop Mod is offered on this device: made for its presentation (a phone lists mobile
+    shells only, a tablet both kinds)."""
+    return presentation in presentations(manifest)
+
+
 def listing(desktops: bool = False) -> dict:
-    """The built-in Mods (Depot's Mods place), or with `desktops` the desktop Mods (the Mods app)."""
+    """The built-in Mods (Depot's Mods place), or with `desktops` the desktop Mods (the Mods app) made for
+    this device's presentation, and any other one that is still on it, so it can be turned off."""
     mods = []
+    presentation = device_presentation() if desktops else ""
     for name in names():
         try:
-            if is_desktop(load_or_offer(name)) == desktops:
-                mods.append(describe(name))
+            manifest = load_or_offer(name)
+            if is_desktop(manifest) != desktops:
+                continue
+            described = describe(name)
+            if desktops and not offered_here(manifest, presentation) and described["state"] in {"removed", "paused"}:
+                continue
+            mods.append(described)
         except (EngineError, OSError, ValueError, KeyError) as error:
             print(f"luma-mod-builtin: {name}: {error}", file=sys.stderr)
-    return {"schema": DESKTOPS_SCHEMA if desktops else SCHEMA, "mods": mods, "transaction": public(current())}
+    value = {"schema": DESKTOPS_SCHEMA if desktops else SCHEMA, "mods": mods, "transaction": public(current())}
+    if desktops:
+        value["presentation"] = presentation
+    return value
 
 
 # ── Journal ──────────────────────────────────────────────────────────────
@@ -1003,6 +1067,54 @@ def shared_with_merged(name: str) -> set[str]:
     return paths
 
 
+#: What two Mods' records must agree on for a path both ship to be one shared file: the same bytes, owner,
+#: mode and link target, from the same package build (engine-manifest.py records them).
+SAME_FILE = ("type", "mode", "uid", "gid", "sha256", "target", "package")
+
+
+def _content_recorded(entries) -> bool:
+    """Whether a record lists its files' content (records built before the shared-path rule do not)."""
+    return any(entry.get("type") == "file" and entry.get("sha256") for entry in entries)
+
+
+def same_file(first: dict, second: dict) -> bool:
+    if first.get("type") == "directory" and second.get("type") == "directory":
+        return True
+    if not first.get("package") or (first.get("type") == "file" and not first.get("sha256")):
+        return False
+    return all(first.get(key) == second.get(key) for key in SAME_FILE)
+
+
+def layer_conflicts(manifest: dict, name: str) -> tuple[list[str], list[str]]:
+    """Rule 3 for desktop Mods, before anything changes: a path this layer and an enabled desktop Mod's
+    layer both ship conflicts, unless it is the same file in both (same_file: Plasma Mobile and KDE Plasma
+    carry the same kwin build). Each layer stays whole, so turning either off is exact. Returns the other
+    Mods' short titles and the paths. A record without content (built before this rule) is not compared:
+    those layers already share libraries, as they did before."""
+    mine = {entry["path"]: entry for entry in layer(manifest).get("files", [])}
+    if not _content_recorded(mine.values()):
+        return [], []
+    titles, clashes = [], []
+    for other in names():
+        if other == name:
+            continue
+        try:
+            theirs = load(other)
+        except (EngineError, OSError, ValueError):
+            continue
+        if not is_desktop(theirs) or not enabled(theirs) or held(theirs):
+            continue
+        entries = layer(theirs).get("files", [])
+        if not _content_recorded(entries):
+            continue
+        found = [entry["path"] for entry in entries
+                 if entry.get("path") in mine and not same_file(mine[entry["path"]], entry)]
+        if found:
+            titles.append(short_title(theirs))
+            clashes += [f"{path} ({other})" for path in sorted(found)[:20]]
+    return titles, clashes
+
+
 def removal_health(manifest: dict, name: str) -> list[str]:
     problems = []
     if name in merged_extensions():
@@ -1249,7 +1361,12 @@ def finish(journal: Journal, manifest: dict) -> None:
         journal.phase("freeing", 4)
         if is_desktop(manifest):
             record["sessions_forgotten"] = forget_sessions(manifest)
-            if mod_refs.offer(name) or mod_refs.fetched(name):
+            if record.get("pause"):
+                # Paused (session_trial.py): off and gone from sign-in, its download kept, so turning it on
+                # again tries it again without a download.
+                _write_json(PAUSED / f"{name}.json", {"mod": name, "since": _now(),
+                                                       "reason": str(record.get("reason", ""))})
+            elif mod_refs.offer(name) or mod_refs.fetched(name):
                 # A downloaded desktop goes completely; turning it on again downloads it again. Its image is
                 # deleted only once no loop device backs it: deleting it under an attached loop would hide
                 # its space until the loop went (a reboot), so an image still backed is parked instead.
@@ -1263,6 +1380,10 @@ def finish(journal: Journal, manifest: dict) -> None:
             data_tool("drop-data", name, *(["--delete-data"] if record.get("delete_data") else []))
         if record.get("delete_data"):
             delete_user_data(manifest, name)
+    if record["action"] == "reinstall" and is_desktop(manifest) and not record.get("drill"):
+        (PAUSED / f"{name}.json").unlink(missing_ok=True)
+        from . import session_trial
+        session_trial.arm(name)
     record["result"], record["step"], record["progress"] = "done", "Done", 1.0
     record["finished"] = _now()
     journal.phase("done")
@@ -1288,7 +1409,7 @@ def _plain(action: str, error: Exception, manifest: dict | None = None) -> str:
 
 
 def new_record(name: str, action: str, delete_data: bool, *, drill: bool = False,
-               manifest: dict | None = None) -> dict:
+               manifest: dict | None = None, pause: str = "") -> dict:
     named = steps(manifest, action) if manifest else []
     record = {"schema": TRANSACTION_SCHEMA, "id": uuid.uuid4().hex, "mod": name, "action": action,
               "delete_data": bool(delete_data and action == "remove"), "drill": drill,
@@ -1296,6 +1417,8 @@ def new_record(name: str, action: str, delete_data: bool, *, drill: bool = False
               "progress": 0.0, "started": _now(), "booted": "", "phase": "prepared"}
     if named:
         record["steps"] = named
+    if pause and action == "remove":
+        record["pause"], record["reason"] = True, pause
     return record
 
 
@@ -1348,13 +1471,13 @@ def drill(booted: str) -> dict:
     return record
 
 
-def transact(name: str, action: str, delete_data: bool = False, transaction_id: str = "") -> dict:
+def transact(name: str, action: str, delete_data: bool = False, transaction_id: str = "", pause: str = "") -> dict:
     STATE.mkdir(mode=0o755, parents=True, exist_ok=True)
     with open(LOCK, "a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         recover()
         manifest = load_or_offer(name) if action == "reinstall" else load(name)
-        record = new_record(name, action, delete_data, manifest=manifest)
+        record = new_record(name, action, delete_data, manifest=manifest, pause=pause)
         if transaction_id:
             record["id"] = transaction_id
         journal = Journal(record)
@@ -1367,6 +1490,15 @@ def transact(name: str, action: str, delete_data: bool = False, transaction_id: 
             if action == "reinstall" and is_desktop(manifest) and (offered_only(manifest) or held(manifest)):
                 record["booted"] = booted_checksum()
                 manifest = fetch_download(journal, manifest)
+            if action == "remove" and not pause and is_desktop(manifest) and not enabled(manifest) \
+                    and paused(name):
+                # A paused desktop is off already: turning it off drops its download.
+                if mod_refs.offer(name) or mod_refs.fetched(name):
+                    drop_download(name)
+                (PAUSED / f"{name}.json").unlink(missing_ok=True)
+                record.update(result="done", step="Done", progress=1.0, phase="done", finished=_now())
+                journal.save()
+                return record
             if (action == "remove") != enabled(manifest):
                 done = ("off" if action == "remove" else "on") if is_desktop(manifest) else \
                     ("removed" if action == "remove" else "installed")
@@ -1374,6 +1506,12 @@ def transact(name: str, action: str, delete_data: bool = False, transaction_id: 
             if action == "remove" and is_desktop(manifest) and desktop_sessions(manifest):
                 # Its session would lose the files it runs from: switch to another desktop first.
                 raise EngineError(f"someone is using it right now. Sign out of {short_title(manifest)} first")
+            if action == "reinstall" and is_desktop(manifest):
+                others, clashes = layer_conflicts(manifest, name)
+                if clashes:
+                    record["problems"] = clashes
+                    raise EngineError(f"it shares files with {others[0]} that are not the same. "
+                                      f"Turn off {others[0]} first")
             record["booted"] = booted_checksum()
             if action == "reinstall":
                 problems = base_problems(manifest, record["booted"])
@@ -1465,7 +1603,8 @@ def main(argv: list[str] | None = None) -> int:
                 raise EngineError("no request")
             try:
                 result = transact(request["mod"], request["action"], bool(request.get("delete_data")),
-                                  str(request.get("id", "")))
+                                  str(request.get("id", "")),
+                                  pause=str(request.get("reason") or "") if request.get("pause") else "")
             finally:
                 REQUEST.unlink(missing_ok=True)
             print(json.dumps(public(result)))

@@ -54,6 +54,15 @@ install -D -m 0755 bin/luma-mod-recover %{buildroot}%{_bindir}/luma-mod-recover
 install -D -m 0755 bin/luma-mod-data %{buildroot}%{_bindir}/luma-mod-data
 install -D -m 0755 bin/luma-mod-sysext-units %{buildroot}%{_libexecdir}/luma-mod-sysext-units
 install -D -m 0755 bin/luma-mod-builtin %{buildroot}%{_libexecdir}/luma-mod-builtin
+install -D -m 0755 bin/luma-mod-session %{buildroot}%{_libexecdir}/luma-mod-session
+install -D -m 0755 bin/luma-mod-session-trial %{buildroot}%{_libexecdir}/luma-mod-session-trial
+install -D -m 0644 data/luma-mod-session-trial.service %{buildroot}%{_unitdir}/luma-mod-session-trial.service
+for unit in luma-session-scope-restore.service luma-mod-session-notice.service; do
+  install -D -m 0644 data/$unit %{buildroot}%{_userunitdir}/$unit
+done
+install -d %{buildroot}%{_userunitdir}/graphical-session.target.wants
+ln -s ../luma-mod-session-notice.service \
+  %{buildroot}%{_userunitdir}/graphical-session.target.wants/luma-mod-session-notice.service
 install -D -m 0644 data/90-luma-mods-loop.rules %{buildroot}%{_udevrulesdir}/90-luma-mods-loop.rules
 for unit in luma-mod-builtin.service luma-mod-builtin-recover.service luma-mod-builtin-recover-early.service; do
   install -D -m 0644 data/$unit %{buildroot}%{_unitdir}/$unit
@@ -116,6 +125,8 @@ install -D -m 0644 data/org.projectluma.mods.policy \
 install -d %{buildroot}%{_userunitdir}/graphical-session-pre.target.wants
 ln -s ../luma-mod-recover.service \
   %{buildroot}%{_userunitdir}/graphical-session-pre.target.wants/luma-mod-recover.service
+ln -s ../luma-session-scope-restore.service \
+  %{buildroot}%{_userunitdir}/graphical-session-pre.target.wants/luma-session-scope-restore.service
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants
 ln -s ../luma-mod-boot-observe.service \
   %{buildroot}%{_unitdir}/multi-user.target.wants/luma-mod-boot-observe.service
@@ -124,6 +135,8 @@ ln -s ../luma-mod-data.service \
 install -d %{buildroot}%{_unitdir}/graphical.target.wants
 ln -s ../luma-mod-boot-promote.service \
   %{buildroot}%{_unitdir}/graphical.target.wants/luma-mod-boot-promote.service
+ln -s ../luma-mod-session-trial.service \
+  %{buildroot}%{_unitdir}/graphical.target.wants/luma-mod-session-trial.service
 install -d %{buildroot}%{_unitdir}/timers.target.wants
 ln -s ../luma-mod-boot-watchdog.timer \
   %{buildroot}%{_unitdir}/timers.target.wants/luma-mod-boot-watchdog.timer
@@ -136,6 +149,7 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_builtin.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_layer_guard.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_desktops.py
+PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_sessions.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_refs.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_drop_data.py
 PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
@@ -154,6 +168,14 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_bindir}/luma-mod-data
 %{_libexecdir}/luma-mod-sysext-units
 %{_libexecdir}/luma-mod-builtin
+%{_libexecdir}/luma-mod-session
+%{_libexecdir}/luma-mod-session-trial
+%{_unitdir}/luma-mod-session-trial.service
+%{_unitdir}/graphical.target.wants/luma-mod-session-trial.service
+%{_userunitdir}/luma-session-scope-restore.service
+%{_userunitdir}/graphical-session-pre.target.wants/luma-session-scope-restore.service
+%{_userunitdir}/luma-mod-session-notice.service
+%{_userunitdir}/graphical-session.target.wants/luma-mod-session-notice.service
 %{_udevrulesdir}/90-luma-mods-loop.rules
 %{_unitdir}/luma-mod-builtin.service
 %{_unitdir}/luma-mod-builtin-recover.service

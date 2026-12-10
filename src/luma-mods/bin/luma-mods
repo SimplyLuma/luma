@@ -1,4 +1,11 @@
 #!/usr/bin/python3
+import sys
+
+if sys.argv[1:2] == ["session"]:
+    # luma-mods session NAME|prairie: no window, no GTK.
+    from luma_mods.sessions import main as session_main
+    raise SystemExit(session_main(sys.argv[2:]))
+
 from luma_mods.gallery import main
 
 raise SystemExit(main())

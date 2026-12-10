@@ -1,0 +1,16 @@
+[Unit]
+Description=Luma Mods session trial: back to Prairie when a desktop or shell Mod does not start
+Documentation=file:///usr/share/doc/luma-mods/README.md
+# Inert without a delivered desktop Mod; the engine starts it when one is turned on, and it exits once
+# none is on.
+ConditionPathExistsGlob=/var/lib/luma/mods/available/*.json
+After=systemd-logind.service accounts-daemon.service
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/luma-mod-session-trial
+StateDirectory=luma/mods/session-trial
+StateDirectoryMode=0755
+
+[Install]
+WantedBy=graphical.target

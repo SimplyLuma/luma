@@ -1,0 +1,15 @@
+[Unit]
+Description=Say why a Mod's session sent the person back to Prairie
+Documentation=file:///usr/share/doc/luma-mods/README.md
+After=graphical-session.target
+PartOf=graphical-session.target
+ConditionUser=!@system
+# Inert without a note from the session trial (luma_mods/session_trial.py).
+ConditionPathExists=/var/lib/luma/mods/session-trial/notices/%U.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/luma-mod-session notice
+
+[Install]
+WantedBy=graphical-session.target
