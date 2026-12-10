@@ -67,6 +67,12 @@ def arm(mod: str) -> None:
     run("systemctl", "start", "--no-block", UNIT)
 
 
+def disarm(mod: str) -> None:
+    """The engine turned MOD off: no trial state of it stays."""
+    (STATE / "untried" / mod).unlink(missing_ok=True)
+    (STATE / "failures" / f"{mod}.json").unlink(missing_ok=True)
+
+
 def run(*args: str, timeout: int = 30) -> subprocess.CompletedProcess:
     try:
         return subprocess.run(list(args), capture_output=True, text=True, timeout=timeout, env=ENV, check=False)
