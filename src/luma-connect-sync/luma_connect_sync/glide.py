@@ -38,8 +38,10 @@ OFFER_TTL = 10 * 60
 CLASSES = {"computer", "handheld", "tv"}
 MAX_ADDRESSES = 6
 # A name nobody chose: the image's or GNOME's default host name ("Luma's Computer" -> lumas-computer), the Hub's
-# copy of it from sign-in, or none. Such a device is offered under its model's name instead.
-DEFAULT_NAMES = re.compile(r"^(|localhost|luma|fedora|.*s[- ]computer)$", re.IGNORECASE)
+# copy of it from sign-in, or none, or a firmware revision a sign-in once took for a name ("1.0"). Such a device is
+# offered under its pretty host name or its model's name instead.
+DEFAULT_NAMES = re.compile(r"^(|localhost|luma|fedora|.*s[- ]computer|(v|ver\.?|version|rev\.?)?\s*\d+(\.\d+)*[a-z]?)$",
+                           re.IGNORECASE)
 DEVICE_TREE_MODEL = Path("/sys/firmware/devicetree/base/model")
 DMI = Path("/sys/class/dmi/id")
 DMI_JUNK = re.compile(r"^(|default string|to be filled.*|system product name|system version|not applicable|none|"
