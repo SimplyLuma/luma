@@ -1353,3 +1353,16 @@ pairing while RegisterAgent was in flight and left that agent registered in
 BlueZ (one per sender), so every later tap failed with AlreadyExists. Once
 RegisterAgent is sent the agent is always unregistered, and an AlreadyExists
 reply is replaced by unregistering and registering again.
+
+`0429-brightness-ignore-own-write-echo.patch`: with Automatic Screen
+Brightness on, dragging the brightness slider made the backlight jump between
+the slider position and a brighter level. mutter re-reads the sysfs backlight
+after each write and reports the value as the new target, also while a later
+write is in flight; the shell took it for a change made by the system, copied
+it into the slider and applied the auto brightness bias a second time. The
+shell now remembers the values it wrote in the last second and ignores a
+read-back of one of them; other values still reach the slider. Applies after
+0278. Upstream: gnome-shell issue 9463 (open; merge request 4467 depends on an
+unmerged rewrite).
+Test: none in %check; tried on a POCO X3 NFC with and without it (64 versus 5
+direction reversals over six slider drags).
