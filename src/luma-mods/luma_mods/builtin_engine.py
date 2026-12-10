@@ -1452,6 +1452,10 @@ def finish(journal: Journal, manifest: dict) -> None:
         (PAUSED / f"{name}.json").unlink(missing_ok=True)
         from . import session_trial
         session_trial.arm(name)
+    elif record["action"] == "remove" and is_desktop(manifest) and not record.get("pause") and not record.get("drill"):
+        # Off: nothing of its sign-in trial stays (a pause keeps its count; turning on arms it again).
+        from . import session_trial
+        session_trial.disarm(name)
     record["result"], record["step"], record["progress"] = "done", "Done", 1.0
     record["finished"] = _now()
     journal.phase("done")
@@ -1564,6 +1568,8 @@ def transact(name: str, action: str, delete_data: bool = False, transaction_id: 
                 if mod_refs.offer(name) or mod_refs.fetched(name):
                     drop_download(name)
                 (PAUSED / f"{name}.json").unlink(missing_ok=True)
+                from . import session_trial
+                session_trial.disarm(name)
                 record.update(result="done", step="Done", progress=1.0, phase="done", finished=_now())
                 journal.save()
                 return record

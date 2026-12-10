@@ -156,6 +156,27 @@ class Engine(unittest.TestCase):
         self.enabled = {"kde-plasma"}
         self.assertEqual(engine.layer_conflicts(self.records["plasma-mobile"], "plasma-mobile"), ([], []))
 
+    def test_turning_off_a_paused_mod_drops_its_download_and_trial(self):
+        root = Path(self.directory.name)
+        self.records = {"phosh": record("phosh", [])}
+        (root / "paused").mkdir()
+        (root / "paused/phosh.json").write_text('{"mod": "phosh"}')
+        state = root / "state"
+        with mock.patch.object(engine, "STATE", state), mock.patch.object(engine, "LOCK", state / "lock"), \
+                mock.patch.object(engine, "JOURNAL", state / "transaction.json"), \
+                mock.patch.object(engine, "REQUEST", state / "request.json"), \
+                mock.patch.object(engine, "recover", lambda: None), \
+                mock.patch.object(engine, "drop_download") as drop, \
+                mock.patch.object(engine.mod_refs, "offer", lambda name: {"name": name}), \
+                mock.patch.object(session_trial, "STATE", root / "trial"), mock.patch.object(session_trial, "run"):
+            session_trial.arm("phosh")
+            result = engine.transact("phosh", "remove")
+        self.assertEqual(result["result"], "done")
+        drop.assert_called_once_with("phosh")
+        self.assertFalse((root / "paused/phosh.json").exists())
+        self.assertFalse((root / "trial/untried/phosh").exists())
+        self.assertFalse((root / "trial/failures/phosh.json").exists())
+
     def test_a_pause_is_a_turn_off_that_keeps_the_download(self):
         manifest = record("phosh", [])
         paused = engine.new_record("phosh", "remove", False, manifest=manifest, pause="its shell did not answer")
@@ -209,6 +230,13 @@ class Trial(unittest.TestCase):
 
     def notice(self) -> str:
         return json.loads((Path(self.directory.name) / "notices/1000.json").read_text())["text"]
+
+    def test_turning_it_off_leaves_no_trial_state(self):
+        root = Path(self.directory.name)
+        self.assertTrue((root / "untried/phosh").exists())
+        session_trial.disarm("phosh")
+        self.assertFalse((root / "untried/phosh").exists())
+        self.assertFalse((root / "failures/phosh.json").exists())
 
     def test_a_shell_that_answers_for_a_minute_passes(self):
         self.trials.session_new("3", 1000, "phosh", "phosh", 0)
