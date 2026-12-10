@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Mobile shells in the generic engine: presentations, shared paths, session trial, scoped settings."""
 
+import importlib.util
 import json
 import os
 import tempfile
@@ -55,6 +56,61 @@ class Engine(unittest.TestCase):
             with self.subTest(written=written):
                 self.experience.write_text(written)
                 self.assertEqual(engine.device_presentation(), expected)
+
+    def test_only_a_handheld_narrows_the_list_to_shells(self):
+        """Every device hint the boot profile reads, from the hardware up to the listing. An ARM laptop
+        (device tree chassis "laptop", with or without DMI) lists the desktop Mods. The person's
+        presentation-mode setting is a shell layout choice and is not an input: the service has no user."""
+        source = Path(__file__).resolve().parents[2] / "src/luma-shell-state"
+        spec = importlib.util.spec_from_file_location("luma_shell_state", source / "luma_shell_state.py")
+        state = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(state)
+        self.records = {name: record(name, []) for name in ("cinnamon", "cosmic", "kde-plasma")}
+        self.records["plasma-mobile"] = record("plasma-mobile", [], ["mobile", "tablet"])
+        desktop_mods = ["cinnamon", "cosmic", "kde-plasma"]
+        everything = desktop_mods + ["plasma-mobile"]
+        # (experience, /etc/luma-device-class, DMI chassis_type, DT chassis-type) -> listed
+        cases = (
+            (None, None, None, b"laptop\0", desktop_mods),       # Snapdragon laptop, device tree only
+            (None, None, b"10\n", b"laptop\0", desktop_mods),   # same with SMBIOS Notebook
+            (None, None, b"31\n", None, desktop_mods),          # Convertible
+            (None, None, b"9\n", None, desktop_mods),           # Laptop
+            (None, None, None, None, desktop_mods),             # nothing declared
+            (b"tv\n", None, None, b"laptop\0", desktop_mods),   # TV is a posture over desktop
+            (None, b"tv\n", None, None, desktop_mods),
+            (None, None, b"32\n", None, everything),            # Detachable: tablet lists both
+            (None, None, None, b"tablet\0", everything),
+            (b"tablet\n", None, None, b"laptop\0", everything),
+            (None, None, None, b"handset\0", ["plasma-mobile"]),
+            (None, b"handheld\n", None, None, ["plasma-mobile"]),
+            (b"handheld\n", None, b"10\n", b"laptop\0", ["plasma-mobile"]),
+        )
+        states = dict.fromkeys(self.records, "removed")
+        user_settings = mock.MagicMock(side_effect=AssertionError("user settings read"))
+        for experience, device_class, dmi, dt, expected in cases:
+            with self.subTest(experience=experience, device_class=device_class, dmi=dmi, dt=dt), \
+                    tempfile.TemporaryDirectory() as directory, \
+                    mock.patch.object(engine, "describe", lambda name: {"name": name, "state": states[name]}), \
+                    mock.patch.object(engine, "current", lambda: None), \
+                    mock.patch.dict("sys.modules", {"gi": user_settings, "gi.repository": user_settings}), \
+                    mock.patch("subprocess.run", user_settings), \
+                    mock.patch("subprocess.check_output", user_settings):
+                root = Path(directory)
+                for name, value in (("run/luma/experience", experience), ("etc/luma-device-class", device_class),
+                                    ("sys/class/dmi/id/chassis_type", dmi),
+                                    ("sys/firmware/devicetree/base/chassis-type", dt)):
+                    if value is not None:
+                        (root / name).parent.mkdir(parents=True, exist_ok=True)
+                        (root / name).write_bytes(value)
+                # Boot: luma-presentation-profile writes /run/luma/experience from the same hints.
+                self.experience.write_text(state.read_presentation_profile(root) + "\n")
+                self.assertEqual([mod["name"] for mod in engine.listing(desktops=True)["mods"]], expected)
+                # No boot profile written: the engine reads the hints through luma-shell-state itself.
+                self.experience.unlink()
+                fallback = mock.Mock(read_presentation_profile=lambda: state.read_presentation_profile(root))
+                with mock.patch.object(engine, "SHELL_STATE", source), \
+                        mock.patch.dict("sys.modules", {"luma_shell_state": fallback}):
+                    self.assertEqual([mod["name"] for mod in engine.listing(desktops=True)["mods"]], expected)
 
     def test_a_phone_lists_mobile_shells_and_a_tablet_lists_both(self):
         self.records = {"kde-plasma": record("kde-plasma", []),
