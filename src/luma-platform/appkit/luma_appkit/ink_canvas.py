@@ -304,10 +304,25 @@ class InkCanvas(Gtk.Widget):
             if own:
                 renderer.unrealize()
 
+    _lifted = None   # (stroke ids, dx, dy): strokes an app's object carries while a hand drags it
+
+    def lift(self, ids, dx: float = 0.0, dy: float = 0.0) -> None:
+        """Paint strokes `ids` moved by (dx, dy), canvas units, until lift(None): ink lying on an app's
+        object (a picture) goes with it while it is dragged; the app moves them for real when it lands."""
+        was = self._lifted
+        ids = frozenset(i for i in (ids or ()) if i in self.layer.items)
+        self._lifted = (ids, float(dx), float(dy)) if ids else None
+        if (was[0] if was else None) != (ids or None):
+            self._node = None
+        if was is not None or self._lifted is not None:
+            self.queue_draw()
+
     def _ink_node(self):
         if self._node is None:
             snap = Gtk.Snapshot()
-            lifted = set(self._sel['ids']) if self._sel['preview'] is not None else ()
+            lifted = set(self._sel['ids']) if self._sel['preview'] is not None else set()
+            if self._lifted is not None:
+                lifted |= self._lifted[0]
             for stroke in self.layer.strokes():
                 if stroke.id not in lifted:
                     self._fill(snap, stroke)
@@ -318,6 +333,14 @@ class InkCanvas(Gtk.Widget):
         node = self._ink_node()
         if node is not None:
             snapshot.append_node(node)
+        if self._lifted is not None:
+            ids, dx, dy = self._lifted
+            snapshot.save()
+            snapshot.translate(Graphene.Point().init(dx, dy))
+            for stroke in self.layer.strokes():
+                if stroke.id in ids:
+                    self._fill(snapshot, stroke)
+            snapshot.restore()
         preview = self._sel['preview']
         if preview is not None:
             k, _b, _c, _d, ex, fy = preview
