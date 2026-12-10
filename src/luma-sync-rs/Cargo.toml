@@ -1,0 +1,12 @@
+[package]
+name = "luma-sync"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Connect Sync for apps: a Rust client of the org.projectluma.portal.Sync portal"
+repository = "https://github.com/SimplyLuma/luma"
+keywords = ["luma", "sync", "portal", "flatpak", "dbus"]
+categories = ["api-bindings"]
+
+[dependencies]
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
