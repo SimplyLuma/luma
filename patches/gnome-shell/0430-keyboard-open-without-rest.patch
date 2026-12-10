@@ -1,0 +1,46 @@
+From: Project Luma <builds@project-luma.local>
+Subject: [PATCH] keyboard: open the OSK right away when a text field takes the focus
+
+Keyboard._onKeyFocusChanged() and _onKeyboardStateChanged() call
+open(Main.layoutManager.focusIndex). Keyboard.open() takes a boolean
+"immediate" (since GNOME Shell commit c62177e66, "keyboard: Make OSK
+follow gesture progress", 2021), not a monitor, so the monitor index is
+read as a flag. On monitor 0, the only monitor of a phone, it is 0 and
+the keyboard always waits KEYBOARD_REST_TIME (two animation times, 300 ms
+here) before it shows, with the shell idle; on monitors 1 and up it
+opens at once.
+
+Pass true. The idle that defers the call still merges bursts of focus
+changes, and close() keeps its own rest time. The same change is sent to
+GNOME Shell as a merge request.
+
+diff --git a/js/ui/keyboard.js b/js/ui/keyboard.js
+--- a/js/ui/keyboard.js
++++ b/js/ui/keyboard.js
+@@ -2573,7 +2573,7 @@ export const Keyboard = GObject.registerClass({
+ 
+         if (!this._showIdleId) {
+             this._showIdleId = GLib.idle_add_once(GLib.PRIORITY_DEFAULT_IDLE, () => {
+-                this.open(Main.layoutManager.focusIndex);
++                this.open(true);
+                 this._showIdleId = 0;
+             });
+             GLib.Source.set_name_by_id(this._showIdleId, '[gnome-shell] this.open');
+@@ -3826,7 +3826,7 @@ export const Keyboard = GObject.registerClass({
+             if (this._tvSuspended)
+                 return;
+             if (state === Clutter.InputPanelState.ON)
+-                this.open(Main.layoutManager.focusIndex);
++                this.open(true);
+             else if (!Main.inputMethod.currentFocus)
+                 this.close();
+             return;
+@@ -3842,7 +3842,7 @@ export const Keyboard = GObject.registerClass({
+             return;
+ 
+         if (enabled)
+-            this.open(Main.layoutManager.focusIndex);
++            this.open(true);
+         else
+             this.close(true);
+     }
