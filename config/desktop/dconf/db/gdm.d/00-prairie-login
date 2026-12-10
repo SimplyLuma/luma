@@ -12,6 +12,15 @@ clock-format='12h'
 # beep; this is the same defense-in-depth for any other bell request.
 audible-bell=false
 
+[org/gnome/settings-daemon/plugins/media-keys]
+# The Shell's power button works on the login screen too (gnome-shell 0430):
+# a short press sleeps, holding it opens the power menu. The greeter's
+# settings daemon must not take the key first.
+power-static=@as []
+
+[org/gnome/settings-daemon/plugins/power]
+power-button-action='suspend'
+
 [org/gnome/mutter]
 # The greeter's Mutter reads this profile, not 00-luma-desktop, so it needs
 # its own copy of the frame thread clamp (Mutter 0026): without it the login

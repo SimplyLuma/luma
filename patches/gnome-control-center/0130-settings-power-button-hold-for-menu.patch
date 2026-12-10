@@ -1,0 +1,41 @@
+From: Project Luma
+Subject: [PATCH] settings: the power button row says what holding it does
+
+GNOME Shell now owns the power button (gnome-shell 0430): the Power button
+row (power-button-action) chooses the short press, Sleep by default, and
+holding the button always opens the power menu. The row says so. The live
+GSettings test also writes Nothing and Sleep back and reads Sleep again.
+---
+diff --git a/shell/cc-luma-view-devices.c b/shell/cc-luma-view-devices.c
+index 6d3ae91..ee1b5eb 100644
+--- a/shell/cc-luma-view-devices.c
++++ b/shell/cc-luma-view-devices.c
+@@ -559,7 +559,9 @@ void cc_luma_view_power_render (View *v)
+ 
+   card = cf_group (v, "General", NULL);
+   const char * const button[] = { "suspend", "Sleep", "off", "Power off", "nothing", "Nothing", NULL };
+-  cc_luma_dev_pk (v, card, "pbtn", "Power button", NULL, button);
++  /* GNOME Shell's power button (gnome-shell 0430): this is the short press;
++   * holding the button always opens the power menu. */
++  cc_luma_dev_pk (v, card, "pbtn", "Power button", "Hold it to power off or restart", button);
+   GtkWidget *pct = cc_luma_dev_sw (v, card, "pct", "Battery percentage", "Shown in the shelf", NULL, power_set);
+   if (!facts) gtk_widget_set_visible (pct, FALSE);
+   cc_luma_dev_prune (v);
+diff --git a/shell/test-luma-live-gsettings.c b/shell/test-luma-live-gsettings.c
+index 14282d5..9570c80 100644
+--- a/shell/test-luma-live-gsettings.c
++++ b/shell/test-luma-live-gsettings.c
+@@ -97,6 +97,13 @@ test_power_rows (void)
+   g_autoptr (JsonNode) off = json_node_init_string (json_node_alloc (), "off");
+   g_assert_true (cc_luma_fixture_set (model, "pbtn", off, &error));
+   g_assert_cmpstr (g_settings_get_string (power, "power-button-action"), ==, "interactive");
++  g_autoptr (JsonNode) nothing = json_node_init_string (json_node_alloc (), "nothing");
++  g_assert_true (cc_luma_fixture_set (model, "pbtn", nothing, &error));
++  g_assert_cmpstr (g_settings_get_string (power, "power-button-action"), ==, "nothing");
++  g_autoptr (JsonNode) sleep_choice = json_node_init_string (json_node_alloc (), "suspend");
++  g_assert_true (cc_luma_fixture_set (model, "pbtn", sleep_choice, &error));
++  g_assert_cmpstr (g_settings_get_string (power, "power-button-action"), ==, "suspend");
++  g_assert_cmpstr (text (model, "pbtn"), ==, "suspend");
+   g_autoptr (JsonNode) never = json_node_init_string (json_node_alloc (), "0");
+   g_assert_true (cc_luma_fixture_set (model, "blank", never, &error));
+   g_assert_cmpuint (g_settings_get_uint (session, "idle-delay"), ==, 0);

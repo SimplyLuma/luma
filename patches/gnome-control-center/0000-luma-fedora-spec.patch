@@ -1,6 +1,6 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,155 @@
+@@ -28,14 +28,156 @@
  
  Name:           gnome-control-center
  Version:        50.4
@@ -144,6 +144,7 @@
 +Patch1125:      0126-about-arm-processor-name.patch
 +Patch1126:      0127-luma-background-activity-first-party-always-allowed.patch
 +Patch1127:      0128-settings-bluetooth-own-bluez-client.patch
++Patch1129:      0130-settings-power-button-hold-for-menu.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.150

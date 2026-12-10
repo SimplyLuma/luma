@@ -1,6 +1,6 @@
 Name:           luma-desktop-launcher-policy
 Version:        0.1.0
-Release:        32%{?dist}
+Release:        33%{?dist}
 Summary:        Luma desktop launcher visibility policy
 License:        Apache-2.0
 BuildArch:      noarch
@@ -186,6 +186,11 @@ rm -rf "$check"
 %{_userunitdir}/default.target.wants/luma-default-apps-migration.service
 
 %changelog
+* Thu Dec 10 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-33
+- The power button belongs to GNOME Shell: media-keys power-static is empty
+  and power-button-action is 'suspend' (Sleep). A short press sleeps,
+  holding it opens the power menu.
+
 * Sun Dec 06 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-32
 - Ships the defaults as one desktop-neutral /etc/xdg/mimeapps.list
   (was gnome-mimeapps.list), with the Depot, Phone and Messages

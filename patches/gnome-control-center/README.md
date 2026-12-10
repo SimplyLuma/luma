@@ -613,3 +613,9 @@ reported, and the page keeps renewing its discovery lease until the adapter
 is powered (also after power returns from Quick Options). Test:
 `luma-settings-live-bluetooth` (its BlueZ keeps one agent and one discovery
 per sender; GNOME's panel holds both on the shared connection).
+
+`0130-settings-power-button-hold-for-menu.patch`: the Power button row
+(`power-button-action`) chooses what a short press does and its subtitle says
+that holding the button opens the power menu, which GNOME Shell now owns
+(gnome-shell 0430). Sleep stays the default. Test: `test-luma-live-gsettings`
+writes Nothing and Sleep and reads Sleep back.
