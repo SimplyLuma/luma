@@ -151,6 +151,46 @@ class PaperColourTest(InkWindow):
         self.assertFalse(swatches[''].get_active())
         self.assertEqual(self.ink.frame.paper_colour, 'grey')
 
+    def test_custom_paper_colour_sets_the_tone_by_luminance(self):
+        self.w._set_ink_layout('pages')
+        self.ink.set_paper(colour='#1F2A38')
+        self.assertEqual(self.ink.layer.paper_colour, '#1f2a38')
+        self.assertEqual(self.ink.frame.paper_colour, '#1f2a38')
+        self.assertTrue(self.ink.over.dark)                  # dark custom paper: "Ink" turns light
+        self.assertIn('nt-on-dark-paper', self.ink.frame.get_css_classes())
+        self.ink.set_paper(colour='#fff4c2')
+        self.assertFalse(self.ink.over.dark)
+        self.assertIn('nt-on-light-paper', self.ink.frame.get_css_classes())
+        self.assertEqual(self.ink.paper_tone, 'light')
+
+    def test_paper_menu_custom_colour_and_recent_swatch(self):
+        self.w._set_ink_layout('canvas')
+        pump(.2)
+        self.w._paper_menu()
+        pump(.2)
+        self.assertFalse(self.w.paper_custom_slot.get_visible())
+        self.w.paper_custom_button.emit('clicked')
+        pump(.2)
+        self.assertTrue(self.w.paper_custom_slot.get_visible())
+        self.assertIsNotNone(self.w.paper_custom_slot.get_first_child())   # the picker, or the grid + hex field
+        self.w.paper_custom('#20304A')
+        pump(.2)
+        self.assertEqual(self.ink.layer.paper_colour, '#20304a')
+        self.assertTrue(self.ink.over.dark)
+        recent = self.w.paper_recent_swatch
+        self.assertTrue(recent.get_visible() and recent.get_active())
+        self.assertFalse(self.w.paper_swatches[''].get_active())
+        self.w.paper_swatches['white'].set_active(True)
+        self.assertEqual(self.ink.layer.paper_colour, 'white')
+        self.assertFalse(recent.get_active())
+        pump(.6)
+        self.w._paper_menu()                                 # reopened: the last custom colour stays offered
+        pump(.2)
+        self.assertTrue(self.w.paper_recent_swatch.get_visible())
+        self.assertEqual(self.w.paper_recent_swatch.paper_key, '#20304a')
+        self.w.paper_recent_swatch.set_active(True)
+        self.assertEqual(self.ink.layer.paper_colour, '#20304a')
+
 
 @unittest.skipUnless(os.environ.get('NOTES_INK_SHOTS'), 'NOTES_INK_SHOTS not set')
 class PenPictures(InkWindow):

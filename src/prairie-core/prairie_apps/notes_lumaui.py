@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import json
+import re
 import uuid
 import random
 import sqlite3
@@ -672,37 +673,174 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                 self.page.tags[tag].set_property('foreground-rgba', colour)
         return result
 
+    # The custom paper's fallback grid (no LumaUI ColorPicker): soft light papers, then deep dark ones.
+    PAPER_CUSTOM_GRID = ('#fdf6e3', '#fff4c2', '#e7f4e9', '#e5effa', '#f9e6ee', '#eee7f7',
+                         '#1f2a38', '#21302a', '#2b2233', '#382a21', '#14161a', '#000000')
+
     def _paper_colours(self, ink):
-        """The paper's colour, as swatches at the top of the Paper menu (chosen live, the menu stays)."""
+        """The paper's colour, as swatches at the top of the Paper menu (chosen live, the menu stays): the
+        presets, the last custom colour, and Custom... (the pen tools' colour picker, in place)."""
+        from luma_appkit.action_center import BarAction, make_control
         from luma_appkit.bar_markup import InkSwatch
         from luma_appkit.context import AppContext
         from luma_appkit.rows_menu import MenuSection
         from luma_appkit.widgets import ConnectedButtonGroup
         from .notes_ink import PAPER_TINTS
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         row = ConnectedButtonGroup(compact=True)
         row.set_name('nt-paper-colours')
         row.set_halign(Gtk.Align.START)
+        box.append(row)
         swatches = {}
+        context = AppContext.from_environment()
+        current = ink.layer.paper_colour
+        self.paper_recent = current if current.startswith('#') else self._paper_recent_saved()
+        quiet = []
 
-        def chosen(swatch, key):
+        def chosen(swatch):
+            if quiet:
+                return
+            key = swatch.paper_key
             if not swatch.get_active():
                 if ink.layer.paper_colour == key:
+                    quiet.append(1)
                     swatch.set_active(True)     # the colour in use stays chosen
+                    quiet.pop()
                 return
             ink.set_paper(colour=key)
-            for other_key, other in swatches.items():
-                if other_key != key and other.get_active():
-                    other.set_active(False)
-        context = AppContext.from_environment()
+            show_chosen()
+
+        def show_chosen():
+            quiet.append(1)
+            for other in list(swatches.values()) + [recent]:
+                active = other.get_visible() and other.paper_key == ink.layer.paper_colour
+                if other.get_active() != active:
+                    other.set_active(active)
+            quiet.pop()
+
         for key, label in self.PAPER_COLOURS:
             swatch = InkSwatch('auto' if not key else PAPER_TINTS[key][0], label, context=context)
-            swatch.set_active(ink.layer.paper_colour == key)
-            swatch.connect('toggled', chosen, key)
+            swatch.paper_key = key
+            swatch.set_active(current == key)
+            swatch.connect('toggled', chosen)
             swatch.set_name('nt-paper-' + (key or 'auto'))
             row.append(swatch)
             swatches[key] = swatch
-        self.paper_swatches = swatches
-        return MenuSection(row)
+        recent = InkSwatch(self.paper_recent or '#ffffff', 'Recent colour', context=context)
+        recent.paper_key = self.paper_recent
+        recent.set_name('nt-paper-recent')
+        recent.set_visible(bool(self.paper_recent))
+        recent.set_active(bool(self.paper_recent) and current == self.paper_recent)
+        recent.connect('toggled', chosen)
+        row.append(recent)
+        slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, halign=Gtk.Align.CENTER, visible=False)
+        slot.set_name('nt-paper-custom')
+
+        def custom(value):
+            """A custom colour: the paper takes it live and it becomes the recent swatch."""
+            value = value.lower()
+            self.paper_recent = value
+            recent.paper_key = value
+            recent.set_value(value, 'Recent colour')
+            recent.set_visible(True)
+            ink.set_paper(colour=value)
+            show_chosen()
+            self._paper_recent_save()
+
+        def toggle_custom():
+            shown = not slot.get_visible()
+            if shown and slot.get_first_child() is None:
+                self._paper_custom_picker(slot, ink.layer.paper_colour or self.paper_recent, custom)
+            slot.set_visible(shown)
+            (more.add_css_class if shown else more.remove_css_class)('on')
+        more = make_control(BarAction('plus', tooltip='Custom\u2026', on_activate=toggle_custom))
+        more.set_name('nt-paper-custom-button')
+        more.update_property([Gtk.AccessibleProperty.LABEL], ['Custom\u2026'])
+        row.append(more)
+        box.append(slot)
+        self.paper_swatches, self.paper_recent_swatch = swatches, recent
+        self.paper_custom_slot, self.paper_custom_button, self.paper_custom = slot, more, custom
+        return MenuSection(box)
+
+    def _paper_custom_picker(self, slot, colour, on_colour):
+        """The pen tools' custom colour picker (LumaUI ColorPicker); without it, a swatch grid and a hex field."""
+        from luma_appkit.bar_markup import InkSwatch
+        from luma_appkit.context import AppContext
+        from luma_appkit.widgets import ConnectedButtonGroup
+        from .notes_ink import PAPER_TINTS
+        start = colour if colour and colour.startswith('#') else None
+        try:
+            from luma_appkit.creative_parts import ColorPicker, lumaui_module
+            available = hasattr(lumaui_module(), 'ColorPicker')
+        except (ImportError, ValueError):
+            available = False
+        if available:
+            def picked(*args):
+                rgba = next((a for a in args if hasattr(a, 'red')), None)
+                if rgba is not None:
+                    on_colour('#{:02x}{:02x}{:02x}'.format(*(round(max(0.0, min(1.0, c)) * 255)
+                                                            for c in (rgba.red, rgba.green, rgba.blue))))
+            picker = ColorPicker(start.lstrip('#').upper() if start else None, with_alpha=False,
+                                 palette=[t[0].lstrip('#').upper() for t in PAPER_TINTS.values()],
+                                 on_change=picked)
+            slot.append(picker)
+            self.paper_picker_widget = picker
+            return
+        context = AppContext.from_environment()
+        grid = self.PAPER_CUSTOM_GRID
+        for k in range(0, len(grid), 6):
+            row = ConnectedButtonGroup(compact=True)
+            for value in grid[k:k + 6]:
+                swatch = InkSwatch(value, value, context=context)
+                swatch.connect('toggled', lambda s, v=value: s.get_active() and (s.set_active(False), on_colour(v)))
+                row.append(swatch)
+            slot.append(row)
+        entry = Gtk.Entry(placeholder_text='#rrggbb', max_length=7, width_chars=9, text=start or '')
+        entry.set_name('nt-paper-hex')
+        entry.update_property([Gtk.AccessibleProperty.LABEL], ['Hex colour'])
+
+        def typed(field):
+            text = field.get_text().strip()
+            text = text if text.startswith('#') else '#' + text
+            ok = re.fullmatch(r'#[0-9a-fA-F]{6}', text) is not None
+            (field.remove_css_class if ok else field.add_css_class)('error')
+            if ok:
+                on_colour(text)
+        entry.connect('activate', typed)
+        slot.append(entry)
+        self.paper_picker_widget = entry
+
+    def _paper_recent_path(self):
+        return self._pen_tools_path().with_name('paper-colour.json')
+
+    def _paper_recent_saved(self):
+        import json
+        try:
+            value = json.loads(self._paper_recent_path().read_text(encoding='utf-8')).get('recent', '')
+        except (OSError, ValueError, AttributeError):
+            return ''
+        return value if isinstance(value, str) and re.fullmatch(r'#[0-9a-f]{6}', value) else ''
+
+    _paper_save_id = 0
+
+    def _paper_recent_save(self):
+        """The last custom colour outlives the app; a picker drag writes once, when it rests."""
+        if self._paper_save_id:
+            GLib.source_remove(self._paper_save_id)
+        self._paper_save_id = GLib.timeout_add(400, self._paper_recent_write)
+
+    def _paper_recent_write(self):
+        import json
+        self._paper_save_id = 0
+        path = self._paper_recent_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            part = path.with_suffix('.part')
+            part.write_text(json.dumps({'recent': self.paper_recent}), encoding='utf-8')
+            part.replace(path)
+        except OSError:
+            pass
+        return False
 
     def _ink_zoomed(self, zoom):
         if self.ink_zoom:

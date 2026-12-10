@@ -11,8 +11,8 @@ from luma_appkit.ink import InkLayer, Stroke
 from prairie_apps import notes_crdt
 from prairie_apps.notes_backend import NotesStore, _validate_runs
 from prairie_apps.notes_ink import (
-    find_offset, ink_run, make_ctx, merge_ink_runs, read_layer, repair_anchors, valid_ink_run, without_ink,
-    write_run,
+    PAPER_TINTS, find_offset, ink_run, make_ctx, merge_ink_runs, paper_look, read_layer, relative_luminance,
+    repair_anchors, valid_ink_run, without_ink, write_run,
 )
 
 
@@ -162,6 +162,20 @@ class MergeTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             mine.set_view(paper_colour='sepia')
 
+    def test_custom_paper_colour_syncs_as_hex(self):
+        mine, theirs = self.fork('a', 10), self.fork('b', 90)
+        theirs.set_view(paper_colour='cream', stamp='1000.b')           # the earlier choice
+        mine.set_view(paper_colour='#1F3A5C', stamp='2000.a')           # stored lower case
+        self.assertEqual(mine.paper_colour, '#1f3a5c')
+        merged = merge_ink_runs((write_run(mine, self.dir),), (write_run(theirs, self.dir),), self.dir)
+        self.assertEqual(read_layer(ink_run(merged), self.dir).paper_colour, '#1f3a5c')
+        backwards = merge_ink_runs((write_run(theirs, self.dir),), (write_run(mine, self.dir),), self.dir)
+        self.assertEqual(ink_run(backwards)['src'], ink_run(merged)['src'])
+        for bad in ('#12345', '#12345g', '1f3a5c', '#1f3a5c00'):
+            with self.assertRaises(ValueError):
+                mine.set_view(paper_colour=bad)
+            self.assertEqual(InkLayer.from_json(dict(mine.to_json(), paper_colour=bad)).paper_colour, '')
+
     def test_a_layer_not_here_never_replaces_one_that_is(self):
         mine = (write_run(self.fork('a', 10), self.dir),)
         absent = ({'start': 0, 'end': 0, 'style': 'ink', 'src': 'f' * 64 + '.ink', 'id': self.base.id},)
@@ -251,6 +265,32 @@ class NegativeCanvasTest(unittest.TestCase):
 
     def test_a_block_above_and_left_of_the_text_is_a_valid_place(self):
         _validate_runs('Hello', ({'start': 0, 'end': 5, 'style': 'place', 'x': -1200.0, 'y': -640.0, 'w': 300.0},))
+
+class PaperLookTest(unittest.TestCase):
+    def test_presets_keep_their_look(self):
+        for key, (fill, dark, rule) in PAPER_TINTS.items():
+            self.assertEqual(paper_look(key)[:3], (fill, dark, rule))
+        self.assertEqual(paper_look('cream')[3], 'rgba(90,62,20,0.20)')
+        self.assertIsNone(paper_look(''))
+        self.assertIsNone(paper_look('sepia'))
+        self.assertIsNone(paper_look('#12345'))
+
+    def test_custom_paper_is_dark_by_luminance(self):
+        self.assertAlmostEqual(relative_luminance('#ffffff'), 1.0)
+        self.assertAlmostEqual(relative_luminance('#000000'), 0.0)
+        for colour in ('#1f2a38', '#000000', '#8b0000', '#3a3a3a', '#0000ff'):
+            fill, dark, rule, dot = paper_look(colour)
+            self.assertTrue(dark, colour)                                 # light ink and text, as on Dark
+            self.assertTrue(rule.startswith('rgba(255,255,255') and dot.startswith('rgba(255,255,255'))
+        for colour in ('#fff4c2', '#e5effa', '#cccccc', '#ffff00', '#00ff00'):
+            fill, dark, rule, dot = paper_look(colour)
+            self.assertFalse(dark, colour)
+            self.assertTrue(rule.startswith('rgba(0,0,0') and dot.startswith('rgba(0,0,0'))
+        self.assertEqual(paper_look('#1F2A38')[0], '#1f2a38')
+        # The presets fall on the same side of the rule as their names say.
+        for key, (fill, dark, _rule) in PAPER_TINTS.items():
+            self.assertEqual(paper_look(fill)[1], dark, key)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -62,6 +62,36 @@ PAPER_TINTS = {
     "grey": ("#e6e8eb", False, "rgba(30,40,70,0.15)"),
     "dark": ("#25272c", True, "rgba(255,255,255,0.11)"),
 }
+# A custom paper ('#rrggbb') is dark below this relative luminance (WCAG): about where #f2f2f4 text on it
+# reads as well as #1d1d22 does. Its rules and dots are neutral, white on dark and black on light.
+DARK_PAPER_LUMINANCE = 0.18
+_HEX = re.compile(r"#[0-9a-fA-F]{6}")
+
+
+def relative_luminance(colour: str) -> float:
+    """WCAG relative luminance of '#rrggbb' (0 black ... 1 white)."""
+    def channel(text):
+        c = int(text, 16) / 255
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    r, g, b = (channel(colour[i:i + 2]) for i in (1, 3, 5))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def paper_look(colour: str | None) -> tuple[str, bool, str, str] | None:
+    """How a paper colour draws: (fill, dark?, rule colour, dot colour), or None for no colour of its own
+    ('' or unknown: the appearance decides). Presets keep their look; a custom '#rrggbb' is dark by its
+    luminance, and then "Ink" and the text turn light as on the Dark paper."""
+    tint = PAPER_TINTS.get(colour or "")
+    if tint is not None:
+        dot = ("rgba(255,255,255,0.14)" if tint[1] else
+               "rgba(90,62,20,0.20)" if colour == "cream" else "rgba(0,0,0,0.15)")
+        return tint[0], tint[1], tint[2], dot
+    if not colour or not _HEX.fullmatch(colour):
+        return None
+    if relative_luminance(colour) < DARK_PAPER_LUMINANCE:
+        return colour.lower(), True, "rgba(255,255,255,0.11)", "rgba(255,255,255,0.14)"
+    return colour.lower(), False, "rgba(0,0,0,0.13)", "rgba(0,0,0,0.15)"
+
 PAGE_GAP = 32.0
 CANVAS_COLUMN = 600.0
 CANVAS_PAD = 640.0      # least room to pan past the content on every side (sheet units)
@@ -264,7 +294,7 @@ def _frame_class():
             self.extent = (0.0, 0.0, 1.0, 1.0)      # canvas: sheet box of everything, before the pan pad
             self.dark = False
             self.paper = "plain"
-            self.paper_colour = ""                  # one of PAPER_TINTS, or "" (follows light and dark)
+            self.paper_colour = ""                  # one of PAPER_TINTS, "#rrggbb", or "" (follows light and dark)
             self.head = None                        # Pages/Canvas: the note's icon and title, on the sheet
             self.head_h = 0.0
             self.lag = (0.0, 0.0)                   # Canvas grew left/up: drawn back until the scroll follows
@@ -704,7 +734,7 @@ def _frame_class():
                    self.offset, rect, self.ink.grid_row() if self.paper != "plain" else None)
             if key != self._bg_key:
                 snap = Gtk.Snapshot()
-                tint = PAPER_TINTS.get(self.paper_colour)
+                tint = paper_look(self.paper_colour)
                 x, y, w, h = rect
                 if self.layout == "canvas":
                     # The board: the content and CANVAS_PAD around it. Outside, the plain background, so
@@ -776,7 +806,7 @@ def _frame_class():
                 return
             while row < 6:
                 row *= 4
-            tint = PAPER_TINTS.get(self.paper_colour)
+            tint = paper_look(self.paper_colour)
             colour = self._rgba(tint[2] if tint else "rgba(255,255,255,0.10)" if self.dark else "rgba(40,60,120,0.13)")
             top = origin[1] + self.offset[1] * scale
             left = origin[0] + self.offset[0] * scale
@@ -803,7 +833,7 @@ def _frame_class():
         def _paper(self, snapshot, s, origin):
             page_w, page_h = PAPER_SIZES.get(self.size, PAPER_SIZES["a4"])
             x, top = origin
-            tint = PAPER_TINTS.get(self.paper_colour)
+            tint = paper_look(self.paper_colour)
             paper = self._rgba(tint[0] if tint else "#2e3038" if self.dark else "#ffffff")
             edge = self._rgba("rgba(255,255,255,0.12)" if self.dark else "rgba(0,0,0,0.12)")
             shade = self._rgba("rgba(0,0,0,0.40)" if self.dark else "rgba(30,30,60,0.16)")
@@ -838,10 +868,8 @@ def _frame_class():
             step = DOT_STEP * scale
             while step < DOT_MIN_PX:
                 step *= 4
-            tint = PAPER_TINTS.get(self.paper_colour)
-            dot = self._rgba("rgba(255,255,255,0.14)" if self.dark else
-                             "rgba(90,62,20,0.20)" if self.paper_colour == "cream" else
-                             "rgba(0,0,0,0.15)" if tint else "rgba(0,0,0,0.13)")
+            tint = paper_look(self.paper_colour)
+            dot = self._rgba(tint[3] if tint else "rgba(255,255,255,0.14)" if self.dark else "rgba(0,0,0,0.13)")
             gx, gy = origin[0] + self.offset[0] * scale, origin[1] + self.offset[1] * scale
             fade = max(0.0, min(1.0, (step - DOT_MIN_PX) / DOT_MIN_PX))   # 0 where the grid thins out
             levels = [(step, 1.0)] if fade >= 1.0 else [(step * 4, 1.0), (step, fade)]
@@ -1112,10 +1140,10 @@ class NoteInk:
     def paper_tint(self) -> str:
         """The paper colour shown: Pages and Canvas only (Scroll has no paper)."""
         colour = getattr(self.layer, "paper_colour", "")
-        return colour if self.layout in ("pages", "canvas") and colour in PAPER_TINTS else ""
+        return colour if self.layout in ("pages", "canvas") and paper_look(colour) is not None else ""
 
     def _tone(self) -> None:
-        tint = PAPER_TINTS.get(self.paper_tint())
+        tint = paper_look(self.paper_tint())
         dark = tint[1] if tint else self.theme_dark
         self.dark = dark
         self.frame.dark = dark
@@ -1610,7 +1638,8 @@ class NoteInk:
 
     def set_paper(self, paper: str | None = None, size: str | None = None, colour: str | None = None) -> None:
         """Lined, Grid, Dots or plain paper, A4 or Letter pages, the paper's colour ('' follows light and
-        dark); saved with the ink like the layout, so it syncs with the note."""
+        dark; or a custom '#rrggbb'); saved with the ink like the layout, so it syncs with the note."""
+        colour = colour.lower() if colour else colour
         if ((paper in (None, self.layer.paper)) and (size in (None, self.layer.size))
                 and colour in (None, self.layer.paper_colour)):
             return
