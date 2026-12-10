@@ -6,6 +6,8 @@ Luma is an operating system with a shared application platform, adaptive interfa
 
 [Website](https://simplyluma.com) · [Downloads](https://simplyluma.com/download) · [Build guide](BUILDING.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
+The source of truth is github.com/SimplyLuma/luma. gitlab.com/simplyluma/luma is a read-only mirror; its merge requests !598 to !917 (2026-11-26 to 2026-12-10) keep the review history of that period.
+
 ## Find your way
 
 | Area | Source |
