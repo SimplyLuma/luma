@@ -78,6 +78,8 @@ class TouchRouter:
         kind = event.get_event_type()
         if kind not in (Gdk.EventType.TOUCH_BEGIN, Gdk.EventType.TOUCH_UPDATE, Gdk.EventType.TOUCH_END,
                         Gdk.EventType.TOUCH_CANCEL):
+            if self._is_pen(event):
+                self._pen_near()
             return False
         sequence = event.get_event_sequence()
         if kind == Gdk.EventType.TOUCH_BEGIN:
@@ -185,6 +187,24 @@ class TouchRouter:
             self.ink.frame.rescue()
             return False
         return True
+
+    @staticmethod
+    def _is_pen(event) -> bool:
+        from gi.repository import Gdk
+        device = event.get_device()
+        return device is not None and device.get_source() == Gdk.InputSource.PEN
+
+    def _pen_near(self) -> None:
+        """The pen came to the glass. The touch screen drops fingers resting there (the writing hand)
+        without a touch-end reaching the app, so every touch held here is forgotten: otherwise a lost
+        finger stays 'down' and each later finger completes a pinch. (On the Surface no touch event
+        reaches the app within 200 ms of a pen event, so nothing real is dropped.)"""
+        if self.fingers or self.mode is not None:
+            _log("pen near: drop", len(self.fingers), "fingers", self.mode)
+            self.fingers.clear()
+            self.first, self.mode = None, None
+            self._stop_glide()
+            self.zoom.reset()
 
     def _stop_glide(self) -> None:
         if self._glide is not None:

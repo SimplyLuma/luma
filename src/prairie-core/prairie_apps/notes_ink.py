@@ -941,6 +941,7 @@ class NoteInk:
         self.under.pair(self.over)
         for canvas in (self.under, self.over):
             canvas.placement = self._place
+            canvas.placement_token = self._placed
             canvas.set_can_target(False)
         self.over.anchoring = self._anchor
         self.over.set_pickables(self)            # the lasso picks up pictures and recordings too
@@ -1019,6 +1020,7 @@ class NoteInk:
         self._marks: dict[str, object] = {}       # item id -> Gtk.TextMark (None: top of note)
         self._mark_at: dict[tuple, object] = {}   # (kind, buffer offset) -> mark, while placing
         self._places: dict[str, tuple] | None = None
+        self._ink_box = None       # (the places it was worked out with, box)
         self.kept_run: dict | None = None         # a run whose blob is not here: kept as it is
         self.dark = False
         self._new_layer = lambda: InkLayer(device=self.device)
@@ -1302,8 +1304,12 @@ class NoteInk:
             self._tools(False)
         return False
 
+    def busy(self) -> bool:
+        """Ink is being written, or a finished stroke is not drawn yet: no moment for a save."""
+        return self.over.busy or self.under.busy
+
     def _changed(self, *_args) -> None:
-        self._places = None
+        self._places = self._places_with_new_strokes()
         if self.frame.layout != "scroll":
             self.frame.queue_resize()   # the sheet holds every stroke: it may have to grow
         self.on_changed()
@@ -1495,6 +1501,44 @@ class NoteInk:
         if self._places is None:
             self._places = self._layout()
         return self._places.get(stroke.id, (0.0, 0.0, 1.0))
+
+    def _places_with_new_strokes(self):
+        """Canvas with all its ink free: strokes just drawn move nothing else, so their places join the ones
+        worked out before (and the ink's box grows by theirs) instead of every stroke on the page being
+        placed again after each one. The places stay the same dict, which tells the ink canvases that what
+        they drew before is still in place (_placed). None: anything else changed; place everything again."""
+        prev = self._places
+        if prev is None or self.frame.layout != "canvas" or self._unfree_tries is not None:
+            return None
+        ids = self.layer.ids()
+        n = len(prev)
+        if len(ids) <= n or list(prev) != ids[:n]:
+            return None
+        ox, oy = self.frame.offset
+        new = []
+        for item_id in ids[n:]:
+            stroke = self.layer.stroke(item_id)
+            at = stroke.anchor.get("at") if isinstance(stroke.anchor, dict) else None
+            if at is None:
+                return None
+            new.append((item_id, stroke, (float(at[0]) + ox, float(at[1]) + oy, 1.0)))
+        box = self._ink_box[1] if self._ink_box is not None and self._ink_box[0] is prev else False
+        for item_id, stroke, place in new:
+            prev[item_id] = place
+            if box is not False:
+                fx, fy, _scale = place
+                x0, y0, x1, y1 = stroke.bounds()
+                b = (fx + x0, fy + y0, fx + x1, fy + y1)
+                box = b if box is None else (min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]),
+                                             max(box[3], b[3]))
+        self._ink_box = (prev, box) if box is not False else None
+        return prev
+
+    def _placed(self):
+        """The ink canvases' placement token: the same object while strokes already placed stay put."""
+        if self._places is None:
+            self._places = self._layout()
+        return self._places
 
     def _anchor(self, stroke):
         """A finished stroke (canvas coordinates) -> stored in its frame, anchored to the text."""
@@ -1746,7 +1790,13 @@ class NoteInk:
                 self._marks[item_id] = mark
 
     def ink_box(self):
-        """The box of every placed stroke in canvas coordinates, or None."""
+        """The box of every placed stroke in canvas coordinates, or None. Worked out once per placing
+        (layout asks for it several times per pass)."""
+        if self._places is None:
+            self._places = self._layout()
+        if self._ink_box is not None and self._ink_box[0] is self._places:
+            return self._ink_box[1]
+        places = self._places
         box = None
         for stroke in self.layer.strokes():
             place = self._place(stroke)
@@ -1756,6 +1806,8 @@ class NoteInk:
             x0, y0, x1, y1 = stroke.bounds()
             b = (fx + x0 * scale, fy + y0 * scale, fx + x1 * scale, fy + y1 * scale)
             box = b if box is None else (min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3]))
+        if places is self._places:
+            self._ink_box = (places, box)
         return box
 
     def page_numbers(self, snapshot, x: float, width: float, height: float, pitch: float,

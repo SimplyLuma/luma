@@ -72,12 +72,20 @@ class InkCanvas(Gtk.Widget):
         self.pen_seen = False
         self._builder: StrokeBuilder | None = None
         self._erasing = None  # last eraser point while rubbing
-        self._node = None
+        self._node = None      # finished ink: one container of the strokes' own nodes (False: none)
+        self._kept = {}        # stroke id -> (stroke, where, shape, node) as last built, reused while unchanged
+        self._kept_dark = None
+        self._nodes = []       # the finished strokes' nodes, in drawing order
+        self._built = None     # (ids drawn, placement token, theme) of the finished ink as last built
+        self._appended = False  # since then only strokes drawn here were added (end()), nothing else
         self._pen_busy_until = 0
         self._pen_down = False
         self._cursor_hidden = False
         self._partner: 'InkCanvas | None' = None
         self.placement = None  # stroke -> (x, y, scale) | None
+        # () -> a token that stays the same object while strokes already placed stay where they are (None:
+        # no placement, nothing moves). With it a new stroke is added to the finished ink on its own.
+        self.placement_token = None
         self.anchoring = None  # finished stroke (canvas coordinates) -> stroke as stored
         self._snapped = None   # the live stroke snapped to a shape (held still)
         self._hold = None      # (x, y, ms) where the live stroke last stood still
@@ -108,6 +116,13 @@ class InkCanvas(Gtk.Widget):
         """The app's things (pickables keys) in the selection."""
         boxes = self._pick_boxes()
         return [key for key in self._sel['picked'] if key in boxes]
+
+    @property
+    def busy(self) -> bool:
+        """A stroke, rub, lasso or drag under way, or finished ink not drawn since it changed (the app
+        keeps heavy work such as saving off those frames)."""
+        return (self._pen_down or self._builder is not None or self._erasing is not None or self._lasso is not None
+                or self._grab is not None or (self._node is None and self.get_mapped()))
 
     @property
     def has_selection(self) -> bool:
@@ -213,6 +228,17 @@ class InkCanvas(Gtk.Widget):
         for canvas in (self, self._partner):
             if canvas is not None:
                 canvas._node = None
+                canvas._appended = False
+                canvas.queue_draw()
+
+    def _refresh_added(self) -> None:
+        """Strokes were only added (a stroke finished here): each canvas adds them to its finished ink,
+        unless something else changed meanwhile (then refresh() has asked for the whole of it)."""
+        for canvas in (self, self._partner):
+            if canvas is not None:
+                if canvas._node is not None:
+                    canvas._appended = True
+                canvas._node = None
                 canvas.queue_draw()
 
     def _redraw(self) -> None:
@@ -242,10 +268,11 @@ class InkCanvas(Gtk.Widget):
     def _shows(self, tool: str) -> bool:
         return self.role == 'all' or (self.role == 'under') == (tool == 'highlighter')
 
-    def _fill(self, snapshot, stroke, live: bool = False) -> None:
+    def _fill(self, snapshot, stroke, live: bool = False, where=None) -> None:
         if not self._shows(stroke.tool):
             return
-        where = (0.0, 0.0, 1.0) if live else self.place(stroke)
+        if where is None:
+            where = (0.0, 0.0, 1.0) if live else self.place(stroke)
         if where is None:
             return
         shape = stroke.outline()
@@ -305,14 +332,61 @@ class InkCanvas(Gtk.Widget):
                 renderer.unrealize()
 
     def _ink_node(self):
+        """Finished ink as one node. Each stroke keeps its own node while it, its place and the theme stay
+        the same, so a new stroke costs one stroke's work (not the page's) and the renderer, seeing the
+        same nodes as last frame, repaints only where the new one is."""
         if self._node is None:
-            snap = Gtk.Snapshot()
             lifted = set(self._sel['ids']) if self._sel['preview'] is not None else ()
+            added, self._appended = self._appended, False
+            ids = self.layer.ids()
+            token = self.placement_token() if self.placement_token is not None else None
+            built = self._built
+            self._built = (list(ids), token, self.dark) if not lifted else None
+            if (added and built is not None and built[1] is token and built[2] == self.dark
+                    and (token is not None or self.placement is None)
+                    and len(ids) >= len(built[0]) and ids[:len(built[0])] == built[0]):
+                # Only new strokes: theirs are the only nodes made; the rest are the same objects, so the
+                # renderer repaints just where the new ones are.
+                nodes = list(self._nodes)
+                for item_id in ids[len(built[0]):]:
+                    self._keep(self.layer.stroke(item_id), self._kept, {}, nodes)
+                self._nodes = nodes
+                self._node = (nodes[0] if len(nodes) == 1 else Gsk.ContainerNode.new(nodes)) if nodes else False
+                return self._node or None
+            old = self._kept if self._kept_dark == self.dark else {}
+            kept, nodes = {}, []
             for stroke in self.layer.strokes():
                 if stroke.id not in lifted:
-                    self._fill(snap, stroke)
-            self._node = snap.to_node() or False
+                    self._keep(stroke, kept, old, nodes)
+            self._kept, self._kept_dark, self._nodes = kept, self.dark, nodes
+            self._node = (nodes[0] if len(nodes) == 1 else Gsk.ContainerNode.new(nodes)) if nodes else False
         return self._node or None
+
+    def _keep(self, stroke, kept: dict, old: dict, nodes: list) -> None:
+        """A finished stroke's node into `kept` and `nodes`: the one in `old` while the stroke and its place
+        are the same, moved when only its place changed, else filled again."""
+        if not self._shows(stroke.tool):
+            return
+        where = self.place(stroke)
+        if where is None:
+            return
+        x, y, scale = where
+        hit = old.get(stroke.id)
+        if hit is not None and hit[0] is stroke and hit[1] == where:
+            shape, node = hit[2], hit[3]
+        else:
+            if hit is not None and hit[0] is stroke and hit[1][2] == scale:
+                shape = hit[2]          # only moved (the sheet grew left or up): same shape, new place
+            else:
+                snap = Gtk.Snapshot()
+                self._fill(snap, stroke, where=(0.0, 0.0, scale))
+                shape = snap.to_node()
+            node = shape
+            if shape is not None and (x, y) != (0.0, 0.0):
+                node = Gsk.TransformNode.new(shape, Gsk.Transform.new().translate(Graphene.Point().init(x, y)))
+        kept[stroke.id] = (stroke, where, shape, node)
+        if node is not None:
+            nodes.append(node)
 
     def do_snapshot(self, snapshot) -> None:
         node = self._ink_node()
@@ -552,9 +626,12 @@ class InkCanvas(Gtk.Widget):
                 stroke = self.anchoring(stroke)
             if stroke is not None:
                 self.history.draw(stroke)
-        self._erasing = None
+        erasing, self._erasing = self._erasing is not None, None
         self.history.commit()
-        self.refresh()
+        if erasing:
+            self.refresh()
+        else:
+            self._refresh_added()
         self.emit('changed')
 
     def cancel(self) -> None:
