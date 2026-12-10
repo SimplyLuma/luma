@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: Apache-2.0
+# The broker's socket is created on the host and bind-mounted into the instance.
+type luma_keymint_socket, file_type, mlstrustedobject;
+allow hal_keymint_default luma_keymint_socket:sock_file write;
+# The listening peer is a host process, which the instance's policy sees as unlabeled.
+allow hal_keymint_default unlabeled:unix_stream_socket connectto;

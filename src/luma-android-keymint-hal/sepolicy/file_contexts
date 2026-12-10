@@ -1,0 +1,2 @@
+/vendor/bin/hw/android\.hardware\.security\.keymint-service\.luma  u:object_r:hal_keymint_default_exec:s0
+/dev/socket/luma-keymint                                           u:object_r:luma_keymint_socket:s0

@@ -1,0 +1,14 @@
+[package]
+name = "luma-keymint-attest"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Lab tool: RKP-provision and generate an attested key through luma-keymint-broker"
+publish = false
+
+[dependencies]
+kmr-wire = { path = "aosp-keymint/wire" }
+ciborium = { version = "0.2.2", default-features = false, features = ["std"] }
+
+[patch.crates-io]
+kmr-derive = { path = "aosp-keymint/derive" }

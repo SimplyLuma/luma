@@ -55,6 +55,13 @@ requests tokens, submits credentials or changes permissions. Its report always
 marks account login untested; service availability alone does not pass Reddit
 login, OAuth callbacks, Play Integrity or Google certification.
 
+The `attestation-probe` fixture (`--fixture attestation`, package
+`org.projectluma.androidattestationprobe`) generates an attested EC key in
+AndroidKeyStore and reports the chain, the root class (AOSP software root or
+Google hardware root), the security levels and the root of trust. Run it with
+`am instrument -w org.projectluma.androidattestationprobe/.AttestationProbe`.
+It uses no device ID attestation and no network.
+
 Build in a disposable JDK environment with `aapt2`, D8/R8 and an Android public
 API JAR. `config/android/acceptance-tools.json` pins the official source URLs,
 decoded byte sizes and SHA256 hashes. `scripts/android/build-acceptance-apk.py`

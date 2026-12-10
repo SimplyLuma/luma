@@ -15,6 +15,15 @@ import tempfile
 import zipfile
 
 
+FIXTURES = {
+    'integration': ('tests/android/app', 'org.projectluma.androidtest', 'AndroidIntegrationTest.apk'),
+    'provider': ('tests/android/provider-probe', 'org.projectluma.androidproviderprobe',
+                 'AndroidProviderProbe.apk'),
+    'attestation': ('tests/android/attestation-probe', 'org.projectluma.androidattestationprobe',
+                    'AndroidAttestationProbe.apk'),
+}
+
+
 def digest(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
@@ -24,13 +33,11 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--tools', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--fixture', choices=('integration', 'provider'), default='integration')
+    parser.add_argument('--fixture', choices=tuple(FIXTURES), default='integration')
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
-    source = root / ('tests/android/app' if args.fixture == 'integration'
-                     else 'tests/android/provider-probe')
-    package = ('org.projectluma.androidtest' if args.fixture == 'integration'
-               else 'org.projectluma.androidproviderprobe')
+    directory, package, apk_name = FIXTURES[args.fixture]
+    source = root / directory
     manifest = json.loads((root / 'config/android/acceptance-tools.json').read_text())
     for name in ('android.jar', 'aapt2.jar', 'r8.jar'):
         path = args.tools / name
@@ -65,8 +72,7 @@ def main():
         run('keytool', '-genkeypair', '-storetype', 'JKS', '-keystore', key,
             '-storepass', 'fixture-only', '-keypass', 'fixture-only', '-alias', 'fixture',
             '-dname', 'CN=Luma Android integration fixture', '-keyalg', 'RSA', '-validity', '30')
-        apk = args.output / ('AndroidIntegrationTest.apk' if args.fixture == 'integration'
-                             else 'AndroidProviderProbe.apk')
+        apk = args.output / apk_name
         run('jarsigner', '-keystore', key, '-storepass', 'fixture-only',
             '-keypass', 'fixture-only', '-signedjar', apk, unsigned, 'fixture')
         run('jarsigner', '-verify', apk)

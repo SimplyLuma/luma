@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: Apache-2.0
+// The device's own KeyMint, through luma-keymint-broker on the host. Derived
+// from AOSP's Cuttlefish guest HAL (device/google/cuttlefish/guest/hals/keymint/rust).
+
+package {
+    default_applicable_licenses: ["Android-Apache-2.0"],
+}
+
+rust_binary {
+    name: "android.hardware.security.keymint-service.luma",
+    relative_install_path: "hw",
+    vendor: true,
+    srcs: ["src/main.rs"],
+    rustlibs: [
+        "libandroid_logger",
+        "libbinder_rs",
+        "libkmr_hal",
+        "libkmr_wire",
+        "liblog_rust",
+    ],
+    prefer_rlib: true,
+    init_rc: ["android.hardware.security.keymint-service.luma.rc"],
+    vintf_fragments: ["android.hardware.security.keymint-service.luma.xml"],
+    required: ["android.hardware.hardware_keystore.xml"],
+}

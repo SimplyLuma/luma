@@ -1,0 +1,6 @@
+{
+  "PrebuiltGmsCore": ["5f2391277b1dbd489000467e4c2fa6af802430080457dce2f618992e9dfb5402"],
+  "Phonesky": ["f0fd6c5b410f25cb25c3b53346c8972fae30f8ee7411df910480ad6b2d60db83"],
+  "PrebuiltBugle": ["cc75526d6c0f80ac3b3a84eb44838440dbbe6b124443a7c7d7bd19182ac022c9"],
+  "GoogleServicesFramework": ["7ce83c1b71f3d572fed04c8d40c5cb10ff75e6d87d9df6fbd53f0468c2905053"]
+}
