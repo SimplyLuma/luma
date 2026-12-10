@@ -68,11 +68,16 @@ class _SaveStatusBridge:
 
 
 class _NotesGrain(Gtk.Widget):
-    """A fine, stable dither over the page light so its long fade stays smooth."""
+    """A fine, stable dither over the page light so its long fade stays smooth.
+
+    One texture pixel per device pixel (nearest, never scaled up), about one colour step strong, and it fades
+    out with the light, so it never shows as grain or ends at an edge.
+    """
 
     __gtype_name__ = "LumaNotesGrain"
 
     _grain = None
+    ALPHA = 3            # of 255: a white grain pixel lifts a dark page by about one 8-bit step
 
     def __init__(self):
         super().__init__(can_target=False, hexpand=True, valign=Gtk.Align.START,
@@ -89,10 +94,17 @@ class _NotesGrain(Gtk.Widget):
             for _ in range(64 * 64):
                 light = rng.getrandbits(1)
                 pixels.extend((255 if light else 0, 255 if light else 0,
-                               255 if light else 0, 10))
+                               255 if light else 0, cls.ALPHA))
             cls._grain = Gdk.MemoryTexture.new(64, 64, Gdk.MemoryFormat.R8G8B8A8,
                                                GLib.Bytes.new(bytes(pixels)), 64 * 4)
         return cls._grain
+
+    def _device_scale(self):
+        native = self.get_native()
+        surface = native.get_surface() if native is not None else None
+        if surface is not None and hasattr(surface, "get_scale"):
+            return max(1.0, surface.get_scale())
+        return float(max(1, self.get_scale_factor()))
 
     def do_snapshot(self, snapshot):
         width, height = self.get_width(), self.get_height()
@@ -101,12 +113,35 @@ class _NotesGrain(Gtk.Widget):
         bounds = Graphene.Rect().init(0, 0, width, height)
         round_corner = Graphene.Size().init(12, 12)
         square_corner = Graphene.Size().init(0, 0)
-        snapshot.push_rounded_clip(Gsk.RoundedRect().init(
-            bounds, round_corner, round_corner, square_corner, square_corner))
-        tile = Graphene.Rect().init(0, 0, 64, 64)
+        # GskRoundedRect is a plain struct: init() on a temporary hands back freed memory (a garbage clip).
+        clip = Gsk.RoundedRect()
+        clip.init(bounds, round_corner, round_corner, square_corner, square_corner)
+        snapshot.push_rounded_clip(clip)
+        side = 64 / self._device_scale()
+        tile = Graphene.Rect().init(0, 0, side, side)
+        fade = hasattr(snapshot, "push_mask")
+        if fade:
+            # Mask first (GtkSnapshot records the mask, then the source): full at the top, gone at the bottom,
+            # as the light's wash fades.
+            snapshot.push_mask(Gsk.MaskMode.ALPHA)
+            stops = []
+            for offset, alpha in ((0.0, 1.0), (0.45, 0.6), (1.0, 0.0)):
+                colour = Gdk.RGBA()
+                colour.parse(f"rgba(0,0,0,{alpha})")   # a bare Gdk.RGBA() with .alpha set came out clear
+                stop = Gsk.ColorStop()
+                stop.offset, stop.color = offset, colour
+                stops.append(stop)
+            snapshot.append_linear_gradient(bounds, Graphene.Point().init(0, 0),
+                                            Graphene.Point().init(0, height), stops)
+            snapshot.pop()
         snapshot.push_repeat(bounds, tile)
-        snapshot.append_texture(self._grain_texture(), tile)
+        if hasattr(snapshot, "append_scaled_texture"):
+            snapshot.append_scaled_texture(self._grain_texture(), Gsk.ScalingFilter.NEAREST, tile)
+        else:
+            snapshot.append_texture(self._grain_texture(), tile)
         snapshot.pop()
+        if fade:
+            snapshot.pop()
         snapshot.pop()
 
 
