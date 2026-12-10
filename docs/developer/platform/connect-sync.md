@@ -1,0 +1,478 @@
+---
+title: Connect Sync for apps
+summary: Keep your app's own data the same on every device of the person's Luma account, end-to-end encrypted. The model, statuses, approval, limits, and the API for C, Python, JavaScript, Vala, Rust and D-Bus.
+order: 4
+section: Platform
+---
+
+# Connect Sync for apps
+
+Connect Sync for apps keeps your app's own data the same on every device of
+the person's Luma account: a save made on the TV is there on the laptop, the
+phone and the tablet. The data is end-to-end encrypted. Luma can't read it,
+and nor can anyone who runs or breaks into Luma's servers. You run no server
+and hold no keys or accounts.
+
+> **Approval.** Sync is open to accounts Luma has approved. Your app's users
+> need an approved account for their data to sync. Until then, every call works
+> on the device and writes wait. Your app needs Luma's approval too
+> ([register your app](#register-your-app)).
+
+The decision record is [ADR-057](../../decisions/057-connect-sync-for-apps.md).
+
+## How it works
+
+Your app talks to the `org.projectluma.portal.Sync` portal, like any other
+portal. The portal names your app from its sandbox and its signed origin,
+never from anything your app says, and passes the call to the person's Sync
+service on the device. The service holds every key, encrypts your records and
+sends them to the person's other devices. Your app sees plaintext over its own
+D-Bus connection and assets as read-only file descriptors.
+
+Every call answers at once from the device. Reads come from a local mirror.
+Writes are on disk before they return and leave when Sync can send them. Your
+app can write and quit.
+
+An app can only reach its own data. It can't name another app's zones, learn
+who the person is, reach another person, or send anything but its own records.
+
+## The model
+
+- **Zone**: a short label your app picks, such as `saves` or `library`. Labels
+  match `[a-z0-9][a-z0-9._-]{0,31}`. Open one store per zone.
+- **Record**: a name (UTF-8, at most 255 bytes) and a value (opaque bytes, at
+  most 256 KiB) with a version. Values are yours: JSON, CBOR, your own format.
+  Luma never parses them.
+- **Version and base**: every write names the version it was made over, its
+  *base*. Use `""` (or `NULL`) for a record that shouldn't exist yet.
+- **Asset**: a file attached to a record under a name, at most 32 per record.
+  *Inline* assets (up to 64 MiB) travel with the record. *On-demand* assets
+  (up to 16 GB) stay on the device that has them; their name and size sync
+  everywhere.
+- **Lease**: marks a record as in use on one device for up to an hour,
+  renewable. It's advisory: it never blocks a write. Use it to say "Playing on
+  Living room TV".
+- **Siblings**: when two devices write over the same base, nothing is lost.
+  The newer write becomes current and the other is kept as a sibling, labelled
+  with its device and time ("from Living room TV, 21:04"), until your app
+  resolves them. A record has at most four versions.
+- **Outbox**: writes made while Sync can't send them wait on the device and
+  leave later. They count against your app's quota.
+- **Changes and tokens**: `Changed` is a nudge with no data. Call
+  `FetchChanges` with your saved token. The token is yours: the service never
+  advances it. Save the next token only after you have applied the records, so
+  a crash just fetches the same records again.
+
+### What your app does
+
+1. Open a store for each zone and subscribe.
+2. On start and on every `Changed`, fetch changes from your saved token, apply
+   them, then save the new token.
+3. Write with the version you last saw as the base.
+4. When a record has siblings, show them and let the person choose, then call
+   `ResolveSiblings`.
+5. Show the status line (below). Never block on it.
+
+### Keep your own data
+
+Treat Sync as a mirror of data your app already keeps. Write to your own files
+as you always would and write the same change to Sync. Your app then works the
+same when Sync is off, on another distribution, or with an older Luma.
+
+The `LumaSync-1` library does this for you: with no portal it keeps the zone
+in your app's own data folder and answers `unavailable`. The Rust crate keeps
+nothing itself; without the portal it answers `unavailable` and your app's own
+files are all there is.
+
+## Statuses
+
+`GetStatus` says whether your app's data leaves the device. Show one quiet line
+for it and keep working whatever it says.
+
+| Status | Meaning | What writes do | What to show |
+| --- | --- | --- | --- |
+| `available` | The data syncs. | Saved, and sent in the next cycle. | Nothing, or "Synced". |
+| `off` | The person turned Sync off. | Kept and queued. | "Sync is off." |
+| `no-account` | This device isn't in Sync: not signed in, or the account isn't approved for Sync yet. | Kept and queued. | "Saved on this device." |
+| `not-allowed` | The person turned sync off for your app. | Kept and queued. | "Sync is off for this app." |
+| `offered` | The person hasn't answered the offer to sync your app yet. | Kept and queued. | Nothing; Luma shows the offer. |
+| `not-approved` | Luma hasn't approved your app, this zone label, or this publisher's build. | Kept and queued. | "Saved on this device." |
+| `suspended` | Luma paused your app's approval. | Saved on this device only (`local`). | "Saved on this device." |
+| `revoked` | Luma withdrew your app's approval. | Saved on this device only (`local`). | "Saved on this device." |
+| `unverified` | Your app's publisher can't be verified: an unsigned or local build. | Refused; nothing is stored. | Nothing. Keep your own data. |
+| `unavailable` | There is no Sync portal: another distribution, an older Luma. | No sync. | Nothing. |
+
+When several apply, the first of these wins: `revoked`, `suspended`,
+`unverified`, `unavailable`, `not-approved`, `no-account`, `off`,
+`not-allowed`, `offered`, `available`.
+
+**These are normal states, not errors.** An account Luma hasn't approved for
+Sync is `no-account` on that device: the device can't join Sync, so writes stay
+on it and wait. The Hub's answer for such an account (`not_enabled`) never
+reaches your app; the person sees it in Settings › Connect. Never ask the
+person to fix a status from inside your app, and never stop working because of
+one.
+
+A zone label Luma hasn't approved gives that zone `not-approved` while your
+app's other zones sync. When writes are held back by a limit, the status still
+says `available` and the usage names the limit (`limited_by`).
+
+`StatusChanged` tells your app when the status changes.
+
+## Declare that your app syncs
+
+Add the zone labels your app uses to its AppStream metainfo, separated by
+spaces:
+
+```xml
+<custom>
+  <value key="org.projectluma.ApplicationContract">0.2</value>
+  <value key="org.projectluma.sync">saves library</value>
+</custom>
+```
+
+The install sheet then says "Syncs its data with your devices", and installing
+turns sync on for your app. The declaration is yours; the decision is the
+person's. An app installed without it, from the command line for example, gets
+one quiet offer the first time it calls: "Let *App* sync its data with your
+devices?" Until the person answers, the status is `offered` and writes wait.
+There is never a blocking prompt.
+
+## Sign your app
+
+Sync knows your app by its signed origin. The service checks the signature on
+the Flatpak commit your app runs against the publisher keys Luma approved for
+it.
+
+- Publish from a **signed Flatpak remote**: the Luma remote, or your own remote
+  with a GPG signing key.
+- An unsigned remote, a remote with `gpg-verify=false`, a local
+  `flatpak-builder --install` build or a bundle without a key is
+  `unverified`: every call but `GetStatus` is refused and nothing is stored, so
+  nothing unverified can later move into your real zones.
+- The same app ID from another remote or signed by another key is another app
+  to Sync. It sees none of your data.
+- You can rotate signing subkeys freely. A new primary key is a new publisher
+  to Sync and needs a new approval.
+
+## Register your app
+
+No app syncs until Luma approves it. Register in the developer program at
+[`simplyluma.com/connect/developer/sync`](https://simplyluma.com/connect/developer/sync).
+You need a developer program account first ([the developer program](../publishing/developer-program.md)).
+
+The registration asks for:
+
+- **App ID**, with proof that you control it, as for publishing
+  ([app IDs and namespaces](../publishing/app-ids-and-namespaces.md)).
+- **Publisher**: your Flatpak remote's URL and its signing-key fingerprints.
+  Apps on the Luma remote use Luma's.
+- **Zone labels**, and for each one what it holds ("game saves", "the
+  library: titles, collections, last played").
+- **Expected size** per person.
+- A **contact** for problems.
+
+Luma then reviews the app: the publisher, the labels, what they hold, and a
+test install of your signed build. Approval names your exact publisher and the
+approved labels, so a lookalike from another remote isn't approved. It reaches
+devices within a few hours, usually within seconds. Luma can lower your limits,
+pause the approval (`suspended`) or withdraw it (`revoked`). The developer
+program shows your app's state and its usage.
+
+Until approval, everything works on the device and writes wait in the outbox,
+so you can build and test your app the whole time.
+
+## Limits
+
+Per app, per account:
+
+| Limit | Value |
+| --- | --- |
+| Records | 100 MB of record data, 100,000 records |
+| Inline assets | 1 GB in all |
+| Zones | 16 |
+| Outbox | 64 MB waiting per device (values and write data) |
+| All apps together | half of the account's 10 GB |
+
+Per call and per item:
+
+| Limit | Value |
+| --- | --- |
+| Name | 255 bytes |
+| Value | 256 KiB |
+| Records per call | 100 |
+| Assets per record | 32 |
+| Inline asset | 64 MiB |
+| On-demand asset | 16 GB |
+| Versions per record | 4 (the current one and three siblings) |
+| Lease | 1 to 3,600 seconds |
+| Leases held | 64 |
+
+Per device: each app sends at most 120 writes and 20 MB an hour after
+coalescing (bursts of 600 writes and 256 MB), and makes at most 600 calls a
+minute with 4 in flight. Writes to one record that haven't left yet leave as
+one version, so saving often costs little. Over a limit, writes wait in the
+outbox and reads keep working. A refused call is a typed error that names the
+limit (`Quota` with `record_bytes`, `RateLimited` with `rate_writes`).
+
+## Computers, phones and TVs
+
+Your app runs on every device class from one build, and Sync reaches all of
+them.
+
+- `GetStatus` tells you this device's class: `computer`, `handheld` or `tv`.
+- Every record carries its writer: a handle stable for your app only, the
+  device's class and the name the person gave it. Show it: "from Living room
+  TV, 21:04".
+- Take a lease while something is in use, and read it on other devices:
+  "Paused on Living room TV". Leases are advisory; offer "Continue here" and
+  take it over.
+- **No secrets in Sync.** Passwords and tokens go in the Secret portal
+  (libsecret), which syncs only through the person's keyring and never to a
+  TV. Sync has no secret type.
+- Limiting a zone to some device classes isn't available yet. The `classes`
+  option is refused with `NotSupported`.
+
+## Conflicts never lose data
+
+- A write over a stale base keeps both versions by default (`kept-both`).
+- Ask for `on_conflict: fail` to get the current value back instead
+  (`conflict`) and merge yourself. This applies only to a write answered while
+  your app waits: a queued write always keeps both.
+- A fifth version is refused with `too-many-siblings`. A queued write that
+  would make one is held on the device (`held`) until you resolve.
+- A delete over a stale base never wins. A queued one that loses comes back in
+  changes as `delete-dropped`.
+- `ResolveSiblings` keeps the chosen version under a new version, with its
+  original writer and time.
+- `DeleteZone` is kept for 30 days in Settings, where the person can restore
+  it.
+
+## What not to sync
+
+- **Files the person owns**: photos, videos, documents, music, ROMs, downloads.
+  Those belong in their folders, not in your app's zone.
+- **Large things you can fetch again**: caches, thumbnails you can rebuild,
+  downloaded catalogues.
+- **Secrets**: use the Secret portal.
+- **Per-device state**: window sizes, the last folder opened on this machine.
+
+On-demand assets are for large items your app made that the person may want
+elsewhere, such as a big save state. Today only their name and size sync;
+`OpenAsset` on another device answers `not-here` with where the bytes are. The
+bytes will move device to device later, without a change to your app.
+
+## Languages
+
+| Language | Use |
+| --- | --- |
+| C | `luma-sync-1` (`#include <luma-sync.h>`, `pkg-config luma-sync-1`) |
+| Python, JavaScript (GJS), Vala | GObject introspection `LumaSync-1` |
+| Rust | the [`luma-sync`](../../../src/luma-sync-rs/) crate, a small blocking client of the portal with no GTK |
+| Anything else | the D-Bus interface below |
+
+`LumaSync-1` is part of `luma-developer-platform` and ships in the
+`org.projectluma.Platform//44` runtime. It needs GIO only. The Rust crate works
+in any runtime, so a game on another runtime can use it.
+
+### Python
+
+```python
+import gi
+gi.require_version('LumaSync', '1')
+from gi.repository import GLib, LumaSync
+
+store = LumaSync.Store.new('saves')
+record = store.get('slot1', None)
+base = record.get_version() if record else None
+result = store.put_sync('slot1', GLib.Bytes.new(b'level 3'), base,
+                        LumaSync.ConflictPolicy.KEEP_BOTH, None)
+if result.get_outcome() == LumaSync.Outcome.KEPT_BOTH:
+    show_siblings(result.get_record())
+
+store.connect('changed', lambda store: apply_changes(store))
+store.subscribe(None, lambda store, res: store.subscribe_finish(res))
+```
+
+The whole sample app is in
+[`examples/sync-counter`](../../../examples/sync-counter/).
+
+### Rust
+
+```rust
+use luma_sync::{Event, OnConflict, Put, Store};
+
+let saves = Store::open("saves")?;
+let base = saves.get("slot1")?.map(|r| r.version).unwrap_or_default();
+let results = saves.put(&[Put { name: "slot1", value: b"level 3", base: &base }], OnConflict::KeepBoth)?;
+
+let signals = saves.subscribe()?;
+std::thread::spawn(move || {
+    for event in signals {
+        if let Event::Changed { zone, .. } = event {
+            // fetch_changes(&saved_token) on your main thread
+        }
+    }
+});
+```
+
+## D-Bus reference
+
+Interface `org.projectluma.portal.Sync`, version 1, on bus name
+`org.freedesktop.portal.Desktop`, object `/org/freedesktop/portal/desktop`.
+Every Flatpak can reach it; no `--talk-name` is needed. Dictionaries may gain
+keys within version 1: ignore keys you don't know.
+
+All times are milliseconds since the Unix epoch, UTC (`_ms`), from the clock
+that orders versions.
+
+### Methods
+
+| Method | Answer |
+| --- | --- |
+| `GetStatus() → a{sv} status` | [Status](#status) |
+| `Subscribe(as zones)` | Starts `Changed` and `AssetChanged` for those zones, and `StatusChanged` |
+| `Save(s zone, a(says) records, a{sv} options) → aa{sv} results` | One [result](#result) per record. `records` are `(name, value, base)`. Option `on_conflict`: `keep-both` (default) or `fail` |
+| `Delete(s zone, a(ss) records, a{sv} options) → aa{sv} results` | `records` are `(name, base)` |
+| `FetchChanges(s zone, s token, a{sv} options) → aa{sv} records, s next_token, b more` | Changed [records](#record) since `token` (`""`: everything). Option `limit` (`x`, default 200, at most 500) |
+| `Get(s zone, s name) → b found, a{sv} record` | The current version with its siblings |
+| `List(s zone, s after, u limit) → aa{sv} records, s next` | In name order; `next` is `""` on the last page |
+| `PutAsset(s zone, s record, s name, h fd, s base, a{sv} options) → a{sv} result` | `fd`: a sealed memfd or a regular file outside FUSE; the service copies it. Option `on_demand` (`b`) |
+| `RemoveAsset(s zone, s record, s name, s base) → a{sv} result` | |
+| `OpenAsset(s zone, s record, s name, s version) → s state, a{sv} info` | `version` `""` is the current one; any live sibling works. [Asset states](#asset-states) |
+| `RequestAsset(s zone, s record, s name) → s state, a{sv} info` | Ask for an on-demand asset's bytes |
+| `PinAsset(s zone, s record, s name, b pinned) → s state, a{sv} info` | Keep an asset's bytes here |
+| `EvictAsset(s zone, s record, s name) → s state, a{sv} info` | Let them go (at most 3 re-requests a day per asset) |
+| `Lease(s zone, s record, u seconds, b take_over) → a{sv} lease` | 1 to 3600 seconds. Answers who holds it |
+| `Release(s zone, s record) → a{sv} lease` | |
+| `GetLease(s zone, s record) → a{sv} lease` | Reads it without taking it |
+| `ResolveSiblings(s zone, s record, s keep) → a{sv} result` | `keep` is the version the person chose |
+| `DeleteZone(s zone)` | On every device; restorable in Settings for 30 days |
+
+Property `version` (`u`): `1`.
+
+### Signals
+
+| Signal | Meaning |
+| --- | --- |
+| `Changed(s zone, a{sv} details)` | Fetch from your token. `details` may hold `siblings` (`as`, records that gained or lost siblings), `leases` (`as`, records whose lease changed) and `reset` (`b`, fetch from `""`) |
+| `AssetChanged(s zone, s record, s name, a{sv} progress)` | `state` (`s`, an asset state), `done` and `total` (`x`, bytes) |
+| `StatusChanged(a{sv} status)` | The new [status](#status) |
+
+Signals reach only your app's connection, after it called `Subscribe`.
+`Changed` is never sent for a write your app waited for: the answer already
+says what happened.
+
+### Record
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `name` | `s` | |
+| `version` | `s` | `""` for a deleted record |
+| `value` | `ay` | |
+| `time_ms` | `x` | When it was written |
+| `flags` | `u` | [Record flags](#record-flags) |
+| `assets` | `aa{sv}` | Each `name` (`s`), `size` (`t`), `flags` (`u`, [asset flags](#asset-flags)) |
+| `siblings` | `aa{sv}` | Other live versions, as records |
+| `writer` | `a{sv}` | [Device](#device) that wrote it |
+| `resolved_by` | `a{sv}` | [Device](#device) that resolved siblings into it, if any |
+
+### Device
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `handle` | `s` | Stable for your app only |
+| `name` | `s` | The name the person gave it |
+| `class` | `s` | `computer`, `handheld`, `tv`, or `""` |
+| `mine` | `b` | This device |
+
+### Result
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `name` | `s` | |
+| `outcome` | `s` | [Outcome](#outcomes) |
+| `record` | `a{sv}` | The record now; for `conflict` and `too-many-siblings`, the current one with its siblings |
+
+### Outcomes
+
+| Outcome | Meaning |
+| --- | --- |
+| `saved` | Written over your base |
+| `kept-both` | Your base was stale; both versions are kept |
+| `conflict` | Your base was stale and you asked `fail`, or a delete lost; nothing changed |
+| `too-many-siblings` | It would make a fifth version; nothing changed |
+| `queued` | Kept on the device; leaves when Sync can send it, as keep-both |
+| `local` | Kept on this device only (`suspended`, `revoked`) |
+
+### Lease
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `record` | `s` | |
+| `holder` | `a{sv}` | [Device](#device); absent when there is no lease |
+| `until_ms` | `x` | `0` when there is no lease |
+| `mine` | `b` | This device holds it |
+| `active` | `b` | An unexpired lease exists |
+
+### Status
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `status` | `s` | [Status](#statuses) |
+| `device` | `a{sv}` | This [device](#device), with your app's handle |
+| `device_class` | `s` | `computer`, `handheld` or `tv` |
+| `usage` | `a{sv}` | `record_bytes`, `asset_bytes`, `records`, `assets`, `zones`, `held`, `outbox_bytes` (`x`), `limited_by` (`s`, the limit holding writes back, or `""`) |
+| `limits` | `a{sv}` | `record_bytes`, `asset_bytes`, `zones`, `records`, `transit_bytes`, `relay_bytes_month`, `writes_per_hour`, `upload_bytes_per_hour`, `outbox_bytes` (`x`) |
+| `labels` | `as` | Zone labels Luma approved for your app |
+| `zones` | `a{sv}` | Each of your zones on this device and its status (`s`) |
+
+`usage`, `limits`, `labels` and `zones` are absent for `unverified`.
+
+### Asset states
+
+`here` (`info` has `fd`, a read-only descriptor of a private copy, `size` and
+`flags`), `not-here` (`where`, for people: "On Dell XPS 14 · offline", and
+`holder`), `fetching`, `gone`.
+
+### Record flags
+
+| Flag | Value | Meaning |
+| --- | --- | --- |
+| `DELETED` | 1 | Deleted (in changes) |
+| `QUEUED` | 2 | This device's write is waiting to leave |
+| `HELD` | 4 | A queued write is held until you resolve siblings |
+| `DELETE_DROPPED` | 8 | A queued delete lost to an edit from another device |
+| `SIBLING` | 16 | A sibling, not the current version |
+| `MINE` | 32 | Written by this device |
+| `LOCAL_ONLY` | 64 | Written while suspended or revoked; stays on this device |
+
+### Asset flags
+
+| Flag | Value | Meaning |
+| --- | --- | --- |
+| `ON_DEMAND` | 1 | On-demand (without it: inline) |
+| `HERE` | 2 | The bytes are on this device |
+| `PINNED` | 4 | Pinned here |
+
+### Errors
+
+`org.projectluma.portal.Sync.Error.*`. For `Quota` and `RateLimited`, the
+message starts with the limit's name: `record_bytes: …`.
+
+| Error | Meaning |
+| --- | --- |
+| `Invalid` | A malformed label, name or version |
+| `TooLarge` | Over a size cap |
+| `BadDescriptor` | Not a sealed memfd or a regular file outside FUSE, or it changed while copied |
+| `TimedOut` | The call or the copy ran past its deadline |
+| `NotFound` | No such record |
+| `Refused` | Your app's status doesn't allow it (`unverified`) |
+| `Quota` | Over a quota: `record_bytes`, `asset_bytes`, `zones`, `records`, `outbox_bytes`, `held_bytes` |
+| `RateLimited` | Too many calls or writes; try later |
+| `Failed` | Something else went wrong |
+| `NotSupported` | An option this Luma doesn't keep yet, such as `classes` |
+
+When the portal itself is missing, calls fail with
+`org.freedesktop.DBus.Error.ServiceUnknown`, `UnknownInterface` or
+`UnknownMethod`. Treat those as `unavailable`.

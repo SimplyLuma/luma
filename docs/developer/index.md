@@ -50,6 +50,7 @@ A Luma app is:
 | SDK tools | The `luma` command: `new`, `lint`, `inspect`, `test`, `release-check` | [The `luma` command](kit/sdk-command-line.md) |
 | Languages | Python 3 (PyGObject), C, C++ | [The stack](platform/the-stack.md#languages) |
 | Packaging | Flatpak, on the `org.projectluma.Platform//44` runtime from the Luma remote | [Runtimes and distributions](platform/runtimes-and-distributions.md) |
+| Sync | Connect Sync for apps: an app’s own data on every device of the person’s account, end-to-end encrypted (`LumaSync-1`, the `luma-sync` Rust crate) | [Connect Sync for apps](platform/connect-sync.md) |
 | Store | Depot, on Luma | [Publishing](publishing/index.md) |
 
 ## Tiers in Depot
@@ -118,3 +119,4 @@ invitation after review. The full rules are in the
 | Developer program, “Your apps” and release submission in Hub | Not open yet; opens soon |
 | “Suggest an app” | Not open yet; opens soon |
 | `luma-depot://` links | Opened by Depot on Luma |
+| Connect Sync for apps (`LumaSync-1`, `luma-sync` crate) | Preview, for accounts and apps Luma has approved; [register your app](platform/connect-sync.md#register-your-app) |
