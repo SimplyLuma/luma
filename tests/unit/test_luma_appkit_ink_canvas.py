@@ -260,7 +260,8 @@ class InkCanvasTest(unittest.TestCase):
         c.set_style(width=4)
         pen(c, hline(100, 200, 130, p=1.0))
         pen(c, hline(420, 460, 150, p=1.0))         # moves with the photo (carried)
-        carried_id = c.layer.strokes()[-1].id
+        # (by place: two strokes stamped in the same millisecond have no set drawing order)
+        carried_id = next(s.id for s in c.layer.strokes() if s.bounds()[0] > 300)
         c.set_tool('lasso')
         pen(c, [(80, 80, 1), (500, 80, 1), (500, 180, 1), (80, 180, 1), (80, 82, 1)])
         self.assertEqual(c.picked, ['photo'])
@@ -296,7 +297,8 @@ class InkCanvasTest(unittest.TestCase):
         self.assertLess(max(p[0] for p in s.points), 301)
         c.set_tool('shapes')
         pen(c, [(100, 400, 1), (180, 430, 1), (300, 410, 1)])
-        self.assertEqual(c.layer.strokes()[-1].shape, 'line')
+        line = next(s for s in c.layer.strokes() if s.bounds()[1] > 300)   # (same-millisecond strokes: by place)
+        self.assertEqual(line.shape, 'line')
 
     def test_eraser_mode_toggle(self):
         c = self.canvas()
@@ -442,3 +444,4 @@ class InkCanvasTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
