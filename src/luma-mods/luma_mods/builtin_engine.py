@@ -116,13 +116,17 @@ def _now() -> str:
 
 def run(*args: str, check: bool = True, timeout: int = 600) -> subprocess.CompletedProcess:
     # systemctl/busctl --machine=USER@.host reach the user manager through a
-    # transient systemd-stdio-bridge that is handed the caller's stderr; with a
-    # pipe there the connection is reset ("Failed to start transient service
-    # unit: Connection reset by peer", systemd 259) and every user-scope stop,
-    # reload and check silently did nothing. Those calls keep the runner's
-    # stderr (the journal).
+    # transient systemd-stdio-bridge (systemd-run -M.host -P) that PID 1 is
+    # handed the caller's stderr for. A pipe there resets the connection
+    # ("Failed to start transient service unit: Connection reset by peer",
+    # systemd 259). An inherited stderr PID 1 may not write (a log file under
+    # /var/tmp: init_t -> user_tmp_t, denied) makes the kernel drop the
+    # passed fds, and sd-bus in PID 1 drops the whole API bus connection: every
+    # later bridge times out ("Transport endpoint is not connected") and the
+    # change stalls. Those calls get /dev/null, which PID 1 always accepts.
     to_user = any(arg.startswith("--machine=") and arg.endswith("@.host") for arg in args)
-    result = subprocess.run(list(args), stdout=subprocess.PIPE, stderr=None if to_user else subprocess.PIPE,
+    result = subprocess.run(list(args), stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL if to_user else subprocess.PIPE,
                             text=True, env=ENV, timeout=timeout, check=False)
     if check and result.returncode != 0:
         detail = (result.stderr or result.stdout or "").strip()[-400:]
@@ -1071,6 +1075,16 @@ def booted_checksum() -> str:
     return booted[0]["checksum"]
 
 
+def os_commit() -> str:
+    """The OS commit the running deployment is built from: a device kernel or other layered package makes the
+    deployment's own checksum a local commit, while desktop Mod builds name the published one."""
+    status = json.loads(run("rpm-ostree", "status", "--json").stdout)
+    booted = [item for item in status.get("deployments", []) if item.get("booted")]
+    if len(booted) != 1:
+        raise EngineError("Luma could not tell which system is running")
+    return booted[0].get("base-checksum") or booted[0]["checksum"]
+
+
 def snapshot(manifest: dict, name: str) -> dict:
     return {"enabled": enabled(manifest), "merged": sorted(merged_extensions()),
             "units": active_units(manifest), "data_refs": data_ref(manifest, name)}
@@ -1095,7 +1109,7 @@ def fetch_download(journal: Journal, manifest: dict) -> dict:
         record["unheld"] = True
     remote, os_ref, _ = mod_refs_origin()
     try:
-        result = mod_refs.fetch(name, remote, os_ref, record["booted"], DELIVERED)
+        result = mod_refs.fetch(name, remote, os_ref, os_commit(), DELIVERED)
     except mod_refs.RefError as error:
         raise EngineError(str(error)) from error
     record["fetched"] = {"ref": result["ref"], "commit": result["commit"], "size": result["size"]}
