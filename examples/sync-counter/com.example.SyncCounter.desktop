@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Sync Counter
+Comment=A counter that is the same on every device
+Exec=sync-counter
+Icon=accessories-calculator
+Categories=Development;

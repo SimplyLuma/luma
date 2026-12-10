@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: CC0-1.0 -->
+<component type="desktop-application">
+  <id>com.example.SyncCounter</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>Apache-2.0</project_license>
+  <name>Sync Counter</name>
+  <summary>A counter that is the same on every device</summary>
+  <description>
+    <p>The smallest Connect Sync app: one number, kept the same on every device of your Luma account.</p>
+  </description>
+  <launchable type="desktop-id">com.example.SyncCounter.desktop</launchable>
+  <developer id="com.example">
+    <name>Example</name>
+  </developer>
+  <custom>
+    <value key="org.projectluma.ApplicationContract">0.2</value>
+    <value key="org.projectluma.sync">counter</value>
+  </custom>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="1.0.0" date="2026-12-10"/>
+  </releases>
+</component>

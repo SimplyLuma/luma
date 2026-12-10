@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+# Sync Counter: the smallest Connect Sync app. The Sync portal needs no
+# --talk-name and no network permission: Sync runs outside the sandbox.
+id: com.example.SyncCounter
+runtime: org.projectluma.Platform
+runtime-version: '44'
+sdk: org.projectluma.Sdk
+command: sync-counter
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+modules:
+  - name: sync-counter
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 main.py /app/bin/sync-counter
+      - install -Dm644 com.example.SyncCounter.desktop /app/share/applications/com.example.SyncCounter.desktop
+      - install -Dm644 com.example.SyncCounter.metainfo.xml /app/share/metainfo/com.example.SyncCounter.metainfo.xml
+    sources:
+      - type: file
+        path: main.py
+      - type: file
+        path: com.example.SyncCounter.desktop
+      - type: file
+        path: com.example.SyncCounter.metainfo.xml
