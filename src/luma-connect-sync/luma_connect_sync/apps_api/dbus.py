@@ -27,7 +27,7 @@ from gi.repository import Gio, GLib  # noqa: E402
 
 from . import directory as dirmod  # noqa: E402
 from . import identity  # noqa: E402
-from .limits import CALL_DEADLINE, COPY_DEADLINE, IN_FLIGHT, ApiError, check_label  # noqa: E402
+from .limits import CALL_DEADLINE, COPY_DEADLINE, IN_FLIGHT, ApiError, check_label, check_options  # noqa: E402
 
 log = logging.getLogger("luma-connect-sync")
 OBJECT_PATH = "/org/projectluma/ConnectSync1/Apps"
@@ -357,10 +357,12 @@ class AppsPortal:
             records = [[name, bytes(value), base] for name, value, base in records]
             return GLib.Variant("(aa{sv})", ([v_result(r) for r in api.save(ctx, zone, records, dict(options))],)), []
         if method == "Delete":
-            zone, items, _options = args
+            zone, items, options = args
+            check_options(dict(options))
             return GLib.Variant("(aa{sv})", ([v_result(r) for r in api.delete(ctx, zone, [list(i) for i in items])],)), []
         if method == "FetchChanges":
             zone, token, options = args
+            check_options(dict(options))
             out = api.fetch_changes(ctx, zone, token, int(dict(options).get("limit", 200)))
             return GLib.Variant("(aa{sv}sb)", ([v_record(r) for r in out["records"]], out["token"], out["more"])), []
         if method == "Get":

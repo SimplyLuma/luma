@@ -571,6 +571,18 @@ class Hostile(AppsBase):
                 self.a.api.save(ctx, label, records, {})
             self.assertIn(caught.exception.kind, ("invalid", "too_large"))
 
+    def test_a_classes_option_is_refused_until_phase_2(self):
+        """ADR-057 §7.2: limiting a zone to device classes is refused rather than half-kept."""
+        self.ready(self.a)
+        ctx = self.a.ctx()
+        with self.assertRaises(ApiError) as caught:
+            self.a.api.save(ctx, "saves", [["s", b"v", ""]], {"classes": ["computer", "handheld"]})
+        self.assertEqual(caught.exception.kind, "not_supported")
+        with self.assertRaises(ApiError) as caught:
+            self.a.api.put_asset(ctx, "saves", "s", "state", self.memfd(b"x"), "", {"classes": ["computer"]})
+        self.assertEqual(caught.exception.kind, "not_supported")
+        self.assertIsNone(self.a.api.get(ctx, "saves", "s"), "nothing was written")
+
     def test_another_app_cannot_reach_this_apps_zones(self):
         self.ready(self.a)
         self.a.api.save(self.a.ctx(), "saves", [["s", b"mine", ""]], {})

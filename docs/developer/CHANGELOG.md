@@ -10,6 +10,18 @@ section: Overview
 Changes to these docs that affect what you build, newest first. Platform API
 changes name the platform version they apply to.
 
+## December 10, 2026: Connect Sync for apps
+
+**Added**
+
+- [Connect Sync for apps](platform/connect-sync.md): an app's own records and
+  assets on every device of the person's account, through the
+  `org.projectluma.portal.Sync` portal, with `LumaSync-1`, the `luma-sync` Rust
+  crate and the D-Bus reference. Apps need Luma's approval, and accounts need
+  approval for Sync.
+- The `classes` zone option is refused with `NotSupported` until class-limited
+  zones exist.
+
 ## December 7, 2026: the lasso picks up pictures
 
 **Added**
