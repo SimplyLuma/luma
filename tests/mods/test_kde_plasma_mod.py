@@ -135,6 +135,28 @@ class PlasmaSession(unittest.TestCase):
         self.assertEqual(env['XDG_DATA_DIRS'], '/a:/usr/share')
 
 
+class PlasmaSignOut(unittest.TestCase):
+    # Plasma's plasma-shutdown runs every file in plasma-workspace/shutdown of its config dirs before it stops
+    # graphical-session.target in systemd's "fail" job mode; plasma-session puts the Mod's xdg dir first.
+    SCRIPT = XDG / 'plasma-workspace/shutdown/luma-end-session'
+
+    def test_found_by_plasma_in_the_mods_config_dir(self):
+        self.assertTrue(os.access(self.SCRIPT, os.X_OK))
+        env = PlasmaSession().run_with('default')
+        self.assertIn(f'{PREFIX}/xdg', env['XDG_CONFIG_DIRS'].split(':'))
+
+    def test_ends_the_session_even_with_start_jobs_pending(self):
+        with tempfile.TemporaryDirectory() as bindir:
+            log = pathlib.Path(bindir, 'calls')
+            fake = pathlib.Path(bindir, 'systemctl')
+            fake.write_text(f'#!/bin/sh\necho "$*" >> {log}\n')
+            fake.chmod(0o755)
+            subprocess.run([str(self.SCRIPT)], env={'PATH': f'{bindir}:/usr/bin:/bin'}, check=True)
+            # The default job mode (replace) cancels a restarting unit's start job, which "fail" refuses on;
+            # synchronous, so the session's units are down before Plasma goes on.
+            self.assertEqual(log.read_text().splitlines(), ['--user stop graphical-session.target'])
+
+
 class LayerCheck(unittest.TestCase):
     def tree(self):
         tmp = tempfile.TemporaryDirectory()

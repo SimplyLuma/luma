@@ -1,14 +1,51 @@
-#!/bin/sh
+#!/usr/bin/python3 -I
 # SPDX-License-Identifier: Apache-2.0
-# A desktop Mod's sessions start through this (scripts/mods/desktop/container.sh puts it in front of every
-# session file's Exec): it hands this process to the Mod's session-end watcher, a unit of the person's user
-# manager, then becomes the session (the arguments). However the session ends (sign out, a crash, the
-# display manager restarting), the watcher then stops what the desktop started in the user manager, so
-# nothing of it is left running in the next session, whichever desktop that is.
-here=$(dirname "$0")
-if [ -n "${XDG_SESSION_ID:-}" ]; then
-    systemd-run --user --quiet --collect --no-block --unit="luma-mod-session-end-$XDG_SESSION_ID" \
-        --description="End of the desktop Mod's session $XDG_SESSION_ID" \
-        "$here/session-end" "$$" "$XDG_SESSION_ID" || :
-fi
-exec "$@"
+"""session-bound COMMAND...: run a desktop Mod's session and end it before the display manager moves on.
+
+A desktop Mod's sessions start through this (scripts/mods/desktop/container.sh puts it in front of every
+session file's Exec). It hands its own pid to the Mod's session-end watcher, a unit of the person's user
+manager that outlives the session, then runs the desktop (the arguments) as its child.
+
+When the desktop exits (a sign-out), session-end runs here, before this process exits: the display
+manager returns to the greeter only once the session program is gone, so the next sign-in, whichever
+desktop it starts, finds graphical-session.target stopped. GNOME's session refuses to start while it
+still runs ("A graphical session is already running"). The watcher, cancelled on this path, covers a
+session program that is killed instead.
+"""
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+FORWARDED = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) < 2:
+        print("usage: session-bound COMMAND [ARGUMENT...]", file=sys.stderr)
+        return 2
+    command = argv[1:]
+    session = os.environ.get("XDG_SESSION_ID", "")
+    watcher = f"luma-mod-session-end-{session}"
+    if not session.isalnum() or subprocess.run(
+            ["systemd-run", "--user", "--quiet", "--collect", "--no-block", f"--unit={watcher}",
+             f"--description=End of the desktop Mod's session {session}",
+             str(HERE / "session-end"), str(os.getpid()), session], check=False).returncode != 0:
+        os.execvp(command[0], command)
+    desktop = subprocess.Popen(command)
+    for number in FORWARDED:
+        signal.signal(number, lambda received, _frame: desktop.send_signal(received))
+    status = desktop.wait()
+    for number in FORWARDED:
+        signal.signal(number, lambda _received, _frame: None)  # the end runs to completion
+    subprocess.run(["systemctl", "--user", "stop", watcher], stderr=subprocess.DEVNULL, check=False)
+    subprocess.run([str(HERE / "session-end"), "--ended", session], check=False)
+    return 128 - status if status < 0 else status
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

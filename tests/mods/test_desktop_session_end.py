@@ -5,7 +5,10 @@ import importlib.machinery
 import importlib.util
 import os
 import pathlib
+import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -26,29 +29,52 @@ class SessionBound(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.bin = pathlib.Path(self.directory.name)
+        self.bin = pathlib.Path(self.directory.name).resolve()
+        self.libexec = self.bin / 'luma-mod-test'
+        self.libexec.mkdir()
+        shutil.copy2(SESSION / 'session-bound', self.libexec)
         self.log = self.bin / 'calls'
-        (self.bin / 'systemd-run').write_text(f'#!/bin/sh\necho "$@" >> {self.log}\n')
-        (self.bin / 'systemd-run').chmod(0o755)
+        for name, body in (('systemd-run', 'echo "systemd-run $*" >> {log}'),
+                           ('systemctl', 'echo "systemctl $*" >> {log}'),
+                           # The end takes a while (units stopping); it must be over when the session is.
+                           ('luma-mod-test/session-end', 'sleep 0.3; echo "session-end $*" >> {log}')):
+            (self.bin / name).write_text('#!/bin/sh\n' + body.format(log=self.log) + '\n')
+            (self.bin / name).chmod(0o755)
 
-    def run_bound(self, **env):
-        return subprocess.run([str(SESSION / 'session-bound'), 'sh', '-c', 'echo "session $$"'],
-                              env={'PATH': f'{self.bin}:/usr/bin:/bin', **env}, capture_output=True, text=True)
+    def start_bound(self, desktop, **env):
+        return subprocess.Popen([sys.executable, '-I', str(self.libexec / 'session-bound'), 'sh', '-c', desktop],
+                                env={'PATH': f'{self.bin}:/usr/bin:/bin', **env}, stdout=subprocess.PIPE, text=True)
 
-    def test_the_session_hands_itself_to_the_watcher_then_becomes_the_desktop(self):
-        result = self.run_bound(XDG_SESSION_ID='7')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        call = self.log.read_text().split()
-        self.assertEqual(call[:5], ['--user', '--quiet', '--collect', '--no-block', '--unit=luma-mod-session-end-7'])
-        # The pid it hands over is the session program's own: session-bound execs into it.
-        pid = result.stdout.split()[1]
-        self.assertEqual(call[-3:], [str(SESSION / 'session-end'), pid, '7'])
+    def calls(self):
+        return self.log.read_text().splitlines() if self.log.exists() else []
 
-    def test_without_a_session_it_only_starts_the_desktop(self):
-        result = self.run_bound()
-        self.assertEqual(result.returncode, 0)
-        self.assertTrue(result.stdout.startswith('session '))
-        self.assertFalse(self.log.exists())
+    def test_the_session_ends_before_the_display_manager_sees_it_end(self):
+        bound = self.start_bound(f'echo "desktop $PPID" >> {self.log}; exit 3', XDG_SESSION_ID='7')
+        self.assertEqual(bound.wait(timeout=20), 3)
+        calls = self.calls()
+        watch = calls[0].split()
+        self.assertEqual(watch[1:6], ['--user', '--quiet', '--collect', '--no-block', '--unit=luma-mod-session-end-7'])
+        self.assertEqual(watch[-3:], [str(self.libexec / 'session-end'), str(bound.pid), '7'])
+        # The desktop runs as session-bound's child; once it exits, the watcher is cancelled and the end
+        # (graphical-session.target and the Mod's units stopping) is over before session-bound exits, so
+        # a sign-in right after finds no graphical session left running.
+        self.assertEqual(calls[1:], [f'desktop {bound.pid}', 'systemctl --user stop luma-mod-session-end-7',
+                                     'session-end --ended 7'])
+
+    def test_a_signal_to_the_session_reaches_the_desktop_and_the_session_still_ends(self):
+        bound = self.start_bound(f'trap "echo terminated >> {self.log}; exit 0" TERM; echo ready; '
+                                 'while :; do sleep 0.1; done', XDG_SESSION_ID='7')
+        self.assertEqual(bound.stdout.readline(), 'ready\n')
+        bound.send_signal(signal.SIGTERM)
+        self.assertEqual(bound.wait(timeout=20), 0)
+        self.assertEqual(self.calls()[1:], ['terminated', 'systemctl --user stop luma-mod-session-end-7',
+                                            'session-end --ended 7'])
+
+    def test_without_a_session_it_only_becomes_the_desktop(self):
+        bound = self.start_bound('echo "session $$"')
+        self.assertEqual(bound.stdout.read().split(), ['session', str(bound.pid)])
+        self.assertEqual(bound.wait(timeout=20), 0)
+        self.assertEqual(self.calls(), [])
 
 
 class SessionEnd(unittest.TestCase):
@@ -98,9 +124,17 @@ class SessionEnd(unittest.TestCase):
         self.assertFalse(any(isinstance(call, tuple) and call[:3] == ('systemctl', '--user', 'stop')
                              for call in self.calls))
 
+    def test_an_ended_session_is_not_waited_for(self):
+        with mock.patch.object(self.module, 'session_desktop', lambda session: 'plasma'), \
+                mock.patch.object(self.module, 'other_sessions', lambda session: []):
+            self.assertEqual(self.module.main(['session-end', '--ended', '7']), 0)
+        self.assertNotIn('waited', self.calls)
+        self.assertEqual(self.calls[0], ('systemctl', '--user', 'stop', 'graphical-session.target'))
+
     def test_bad_arguments(self):
         self.assertEqual(self.module.main(['session-end', 'x', '7']), 2)
         self.assertEqual(self.module.main(['session-end', '1', '7; rm']), 2)
+        self.assertEqual(self.module.main(['session-end', '--ended']), 2)
 
     def test_the_mod_is_named_by_its_libexec_directory(self):
         self.assertEqual(self.module.MOD, 'session')  # here; luma-mod-kde-plasma in a layer is kde-plasma
@@ -133,8 +167,8 @@ class Build(unittest.TestCase):
         self.assertLess(wrapper, bound)
 
     def test_scripts_parse(self):
-        subprocess.run(['sh', '-n', str(SESSION / 'session-bound')], check=True)
-        compile((SESSION / 'session-end').read_text(), 'session-end', 'exec')
+        for name in ('session-bound', 'session-end'):
+            compile((SESSION / name).read_text(), name, 'exec')
         for name in ('session-bound', 'session-end'):
             self.assertTrue(os.access(SESSION / name, os.X_OK), name)
 

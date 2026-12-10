@@ -1,10 +1,12 @@
 #!/usr/bin/python3 -I
 # SPDX-License-Identifier: Apache-2.0
-"""session-end PID SESSION: wait for a desktop Mod's session to end, then stop what it left running.
+"""session-end PID|--ended SESSION: wait for a desktop Mod's session to end, then stop what it left running.
 
-Started by session-bound as a transient unit of the person's user manager, outside the session, so it
-outlives it. PID is the session's own process (session-bound, which became the desktop's session
-program); its end is the session's end, whatever ended it. A pidfd sees it even when it is killed.
+session-bound, the session's program, runs it with --ended when the desktop exits, before the session
+does. It also starts it first as a transient unit of the person's user manager, outside the session, as a
+watcher that outlives it: PID is session-bound's own process, whose end is the session's end, whatever
+ended it (a pidfd sees it even when it is killed). session-bound cancels the watcher when it ends the
+session itself.
 
 Then, unless another graphical session of this person still runs: graphical-session.target stops (what
 the desktop's own sign-out does), which stops every unit that is part of it. Then the Mod's own user units
@@ -86,12 +88,13 @@ def other_sessions(session: str) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 3 or not argv[1].isdecimal() or not argv[2].isalnum():
-        print("usage: session-end PID SESSION", file=sys.stderr)
+    if len(argv) != 3 or not (argv[1].isdecimal() or argv[1] == "--ended") or not argv[2].isalnum():
+        print("usage: session-end PID|--ended SESSION", file=sys.stderr)
         return 2
-    pid, session = int(argv[1]), argv[2]
+    session = argv[2]
     desktop = session_desktop(session)
-    wait_for(pid, session)
+    if argv[1] != "--ended":
+        wait_for(int(argv[1]), session)
     others = other_sessions(session)
     if not others:
         run("systemctl", "--user", "stop", "graphical-session.target")
