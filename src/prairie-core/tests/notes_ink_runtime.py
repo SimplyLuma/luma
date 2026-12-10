@@ -70,6 +70,79 @@ def word(x, y, width, seed=0.0):
     return out
 
 
+# A real stroke from the Surface Slim Pen (probe trace, 2026-12-10), moved to (200, 200): written fast.
+# (event, ms, x, y, pressure, backlog [(ms, x, y)]); GTK leaves each motion event's own sample out of its
+# backlog, so the event comes after it.
+PEN_TRACE = [
+    ('down', 0, 200.00, 200.00, 0.00, []),
+    ('motion', 5, 199.74, 199.91, 0.01, [(1, 199.9, 199.9), (4, 199.9, 199.9)]),
+    ('motion', 29, 198.42, 199.64, 0.03, [(11, 199.7, 199.8), (25, 198.8, 199.6)]),
+    ('motion', 55, 196.22, 199.11, 0.07, [(35, 198.2, 199.5), (49, 196.5, 199.2)]),
+    ('motion', 99, 193.49, 201.06, 0.07, [(58, 196.0, 199.1), (95, 193.8, 200.5)]),
+    ('motion', 144, 188.56, 221.28, 0.07, [(104, 193.2, 201.6), (140, 188.9, 218.8)]),
+    ('motion', 169, 190.41, 229.79, 0.08, [(150, 188.3, 223.4), (167, 189.6, 229.5)]),
+    ('motion', 195, 198.24, 226.86, 0.08, [(174, 191.3, 229.8), (189, 196.7, 227.9)]),
+    ('motion', 221, 206.16, 214.54, 0.08, [(199, 199.8, 225.5), (216, 205.6, 216.4)]),
+    ('motion', 269, 197.36, 209.57, 0.11, [(224, 206.5, 212.6), (264, 198.8, 208.1)]),
+    ('motion', 295, 188.12, 228.45, 0.14, [(273, 195.9, 211.5), (290, 188.8, 225.8)]),
+    ('motion', 320, 195.51, 235.19, 0.18, [(301, 187.8, 230.6), (317, 193.1, 235.3)]),
+    ('motion', 367, 231.41, 219.50, 0.26, [(324, 198.2, 234.7), (364, 229.5, 220.1)]),
+    ('motion', 402, 238.09, 228.99, 0.31, [(370, 233.1, 219.4), (400, 237.9, 227.4)]),
+    ('motion', 411, 238.89, 232.80, 0.33, [(408, 238.3, 230.4), (411, 238.5, 231.7)]),
+    ('motion', 426, 241.61, 234.75, 0.02, [(416, 239.4, 233.6), (422, 240.7, 234.4)]),
+    ('up', 429, 241.61, 234.75, 0.00, []),
+]
+
+
+class FakePen:
+    """What InkCanvas reads from its GestureStylus for one event."""
+    T0 = 19828104
+
+    class Coord:
+        def __init__(self, t, x, y, p):
+            self.time = t
+            self.axes = [0.0] * 12
+            self.axes[int(Gdk.AxisUse.X)], self.axes[int(Gdk.AxisUse.Y)] = x, y
+            self.axes[int(Gdk.AxisUse.PRESSURE)] = p
+
+    class Event:
+        def __init__(self, t): self.t = t
+        def get_time(self): return self.t
+
+    def __init__(self, t, p, backlog=()):
+        self.t, self.p = self.T0 + t, p
+        self.backlog = [self.Coord(self.T0 + bt, bx, by, p) for bt, bx, by in backlog]
+
+    def get_current_event(self): return self.Event(self.t)
+    def get_axis(self, _axis): return True, self.p
+    def get_backlog(self): return bool(self.backlog), self.backlog
+    def get_device_tool(self): return None
+
+
+def replay_pen(canvas, trace):
+    """Feeds a probe trace through the canvas's stylus handlers; returns the samples a lossless canvas keeps."""
+    want = []
+
+    def keep(x, y, t):
+        if not want or (x, y) != want[-1][:2]:   # an exact repeat only updates the last sample
+            want.append((x, y, t))
+    for kind, t, x, y, p, backlog in trace:
+        pen = FakePen(t, p, backlog)
+        if kind == 'down':
+            canvas._on_proximity(pen, x, y)
+            canvas._on_pen_down(pen, x, y)
+            keep(x, y, t)
+        elif kind == 'motion':
+            canvas._on_pen_motion(pen, x, y)
+            for bt, bx, by in backlog:
+                keep(bx, by, bt)
+            keep(x, y, t)
+        else:
+            canvas._on_pen_up(pen, x, y)
+            keep(x, y, t)
+    return want
+
+
 class InkWindow(unittest.TestCase):
     size = (1180, 740)
 
@@ -294,6 +367,49 @@ class InkTest(InkWindow):
         self.ink._pen_hover(Source(Gdk.InputSource.PEN), 5, 900)
         pump()
         self.assertTrue(self.w.markup.get_visible())
+
+    def test_pen_keeps_every_sample_of_a_fast_real_stroke(self):
+        # Nick's fast writing came out as gibberish: each motion event's own sample was dropped and a
+        # smoothing filter lagged ~50 ms at every stroke start, then jumped to the lift point.
+        from luma_appkit import InkCanvas
+        canvas = InkCanvas()
+        want = replay_pen(canvas, PEN_TRACE)
+        strokes = canvas.layer.strokes()
+        self.assertEqual(len(strokes), 1)
+        got = strokes[0].points
+        self.assertEqual(len(got), len(want))
+        for (gx, gy, _p, _tilt, _dt), (wx, wy, _t) in zip(got, want):   # stored at 1/16 pt
+            self.assertAlmostEqual(gx, wx, delta=1 / 32 + 1e-9)
+            self.assertAlmostEqual(gy, wy, delta=1 / 32 + 1e-9)
+        # timestamps: ms since the previous sample, from the pen's own clock
+        self.assertEqual([p[4] for p in got], [0] + [b[2] - a[2] for a, b in zip(want, want[1:])])
+        self.assertEqual(got[0][:2], (200.0, 200.0))        # starts where the tip touched
+        for a, b in zip(got[-1][:2], (241.61, 234.75)):     # ends where it lifted
+            self.assertAlmostEqual(a, b, delta=1 / 32)
+
+    def test_light_pen_pressure_still_draws_a_solid_line(self):
+        # The Slim Pen writes at pressure 0.02-0.6 (median 0.22): light writing must not thin to a hairline.
+        from luma_appkit.ink import Stroke
+        pen = Stroke('pen', 'ink', 3.0, ())
+        self.assertGreater(pen.radius(0.02), 0.5 * pen.radius(1.0))
+        self.assertGreater(pen.radius(0.22), 0.65 * pen.radius(1.0))
+        self.assertAlmostEqual(pen.radius(1.0), 1.5)
+
+    def test_pen_shows_no_cursor_and_no_hover_mark(self):
+        from luma_appkit import InkCanvas
+        canvas = InkCanvas()
+        canvas._on_proximity(FakePen(0, 0.0), 10, 10)
+        self.assertEqual(canvas.get_cursor().get_name(), 'none')
+        self.assertFalse(hasattr(canvas, '_hover'))
+
+        class Mouse:
+            def __init__(self, source): self.source = source
+            def get_current_event_device(self): return self
+            def get_source(self): return self.source
+        canvas._on_pointer_motion(Mouse(Gdk.InputSource.PEN), 12, 12)
+        self.assertEqual(canvas.get_cursor().get_name(), 'none')
+        canvas._on_pointer_motion(Mouse(Gdk.InputSource.MOUSE), 12, 12)
+        self.assertIsNone(canvas.get_cursor())
 
     def test_stylus_watch_steps_aside_for_the_ink_canvas(self):
         # GestureStylus stops every pen event it handles: while the tools show it must not see the pen,
@@ -520,6 +636,43 @@ class LayoutTest(InkWindow):
         ink._two_end()
         pump(.3)
         self.assertEqual(ink.frame.zoom, 1.0)
+
+    def test_touch_router_reads_the_event_from_its_controller(self):
+        # On the device PyGObject passes the legacy "event" signal's GdkEvent as None: the router must
+        # read it from the controller, or two fingers never reach it and the pinch jumps about.
+        self.w._set_ink_layout('canvas')
+        pump(.5)
+        ink = self.ink
+        native = ink._router_host.get_native()
+        sx, sy = native.get_surface_transform()
+        ok, origin = ink._router_host.compute_point(native, Graphene.Point().init(0, 0))
+
+        class Touch:
+            def __init__(self, kind, seq, x, y):
+                self.kind, self.seq, self.x, self.y = kind, seq, x, y
+            def get_event_type(self): return self.kind
+            def get_event_sequence(self): return self.seq
+            def get_position(self): return True, origin.x + sx + self.x, origin.y + sy + self.y
+
+        class Ctl:
+            event = None
+            def get_current_event(self): return self.event
+
+        ctl = Ctl()
+
+        def send(kind, seq, x, y):
+            ctl.event = Touch(kind, seq, x, y)
+            return ink._touch_route(ctl, None)
+        T = Gdk.EventType
+        self.assertFalse(send(T.TOUCH_BEGIN, 'a', 300, 200))
+        self.assertTrue(send(T.TOUCH_BEGIN, 'b', 400, 200))     # the second finger is the pinch's
+        self.assertIsNotNone(ink._two)
+        self.assertTrue(send(T.TOUCH_UPDATE, 'b', 500, 200))
+        pump(.3)
+        self.assertAlmostEqual(ink.frame.zoom, 2.0)
+        send(T.TOUCH_END, 'b', 500, 200)
+        send(T.TOUCH_END, 'a', 300, 200)
+        self.assertIsNone(ink._two)
 
     def test_there_is_always_a_way_out_of_typing(self):
         self.w._set_ink_layout('canvas')

@@ -795,7 +795,8 @@ class NoteInk:
         shown = self.drawing or self.pen_mode
         self.over.set_can_target(shown)
         Gtk = _gtk()[2]
-        self._pen_watch_ctl.set_propagation_phase(Gtk.PropagationPhase.NONE if shown else Gtk.PropagationPhase.CAPTURE)
+        stays = not shown or self._forwarding      # a stroke it forwards keeps going through it
+        self._pen_watch_ctl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE if stays else Gtk.PropagationPhase.NONE)
 
     def watch_pen(self, host) -> None:
         """Notice a hovering pen anywhere over ``host`` (the note's scroller), not only over the text."""
@@ -832,22 +833,36 @@ class NoteInk:
         # A pen with no hover touches down on the text: that first stroke is ink, not a caret move.
         if self.over.get_can_target():
             return
+        Gdk, _GLib, Gtk = _gtk()
+        self._forwarding = True                    # before _pen(): this watch keeps the stroke until it lifts
         self._pen(True)
-        self._forwarding = True
-        gesture.set_state(_gtk()[2].EventSequenceState.CLAIMED)
-        ok, pressure = gesture.get_axis(_gtk()[0].AxisUse.PRESSURE)
-        self.over.begin(*self.frame.to_sheet(x, y), pressure if ok else 1.0)
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        ok, pressure = gesture.get_axis(Gdk.AxisUse.PRESSURE)
+        event = gesture.get_current_event()
+        self.over.begin(*self.frame.to_sheet(x, y), pressure if ok else 1.0,
+                        t_ms=event.get_time() if event is not None else None)
 
     def _pen_watch_motion(self, gesture, x, y) -> None:
         self._last_pen = time.monotonic()
         if self._forwarding:
-            ok, pressure = gesture.get_axis(_gtk()[0].AxisUse.PRESSURE)
-            self.over.extend(*self.frame.to_sheet(x, y), pressure if ok else 1.0)
+            Gdk = _gtk()[0]
+            ok, backlog = gesture.get_backlog()
+            last = None
+            for c in (backlog or ()) if ok else ():   # every sample, as InkCanvas takes them
+                a = c.axes
+                last = (c.time, a[int(Gdk.AxisUse.X)], a[int(Gdk.AxisUse.Y)])
+                self.over.extend(*self.frame.to_sheet(last[1], last[2]), a[int(Gdk.AxisUse.PRESSURE)], t_ms=c.time)
+            event = gesture.get_current_event()
+            now = event.get_time() if event is not None else None
+            if last is None or (now, x, y) != last:
+                ok, pressure = gesture.get_axis(Gdk.AxisUse.PRESSURE)
+                self.over.extend(*self.frame.to_sheet(x, y), pressure if ok else 1.0, t_ms=now)
 
     def _pen_watch_up(self, _gesture, _x, _y) -> None:
         if self._forwarding:
             self._forwarding = False
             self.over.end()
+            self._target()                         # now the ink canvas takes the pen
 
     def leave_text(self) -> bool:
         """Typing ends: the caret and the on-screen keyboard go away, and a block a tap started that is
@@ -2122,8 +2137,11 @@ class NoteInk:
         ok, point = native.compute_point(host, Graphene.Point().init(x - sx, y - sy))
         return (point.x, point.y) if ok else None
 
-    def _touch_route(self, _controller, event) -> bool:
+    def _touch_route(self, controller, event) -> bool:
         Gdk = _gtk()[0]
+        if event is None and controller is not None:
+            # PyGObject hands the "event" signal's GdkEvent over as None; the controller still has it.
+            event = controller.get_current_event()
         if event is None:   # synthesized crossing events carry none
             return False
         kind = event.get_event_type()
