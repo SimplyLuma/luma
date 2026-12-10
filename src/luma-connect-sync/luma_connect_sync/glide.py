@@ -224,6 +224,16 @@ class Glide:
             port, key, extra = self._asked
             return self.publish(port, key, **extra)
 
+    def republish(self) -> str | None:
+        """The network is back: offer again what the client last asked for (an offer that lapsed while this device
+        slept, or one that didn't go out), without waiting for the client to notice. "unchanged" when the offer on the
+        Hub is still current; nothing when nothing was asked."""
+        with self.lock:
+            if self._asked is None:
+                return None
+            port, key, extra = self._asked
+            return self.publish(port, key, **extra)
+
     def withdraw(self) -> None:
         with self.lock:
             self._offered = None

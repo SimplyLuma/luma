@@ -125,6 +125,17 @@ class GlideZone(Base):
         self.surface.glide.withdraw()
         self.assertIsNone(self.surface.glide.reseal(), "a withdrawn offer is not sealed again")
 
+    def test_the_asked_offer_goes_out_again_when_the_network_is_back(self) -> None:
+        """After a sleep the offer on the Hub has lapsed: Sync offers it again itself, without waiting for luma-glide."""
+        self.assertIsNone(self.surface.glide.republish(), "nothing asked")
+        self.assertEqual(self.surface.glide.publish(47120, KEY), "published")
+        self.assertEqual(self.surface.glide.republish(), "unchanged", "still current: no Hub write")
+        self.surface.glide._offered = (self.surface.glide._offered[0], time.time() - 1)
+        self.assertEqual(self.surface.glide.republish(), "published")
+        self.assertEqual(unb64(self.dell.glide.peers()[0]["key"]), KEY)
+        self.surface.glide.withdraw()
+        self.assertIsNone(self.surface.glide.republish(), "withdrawn: not offered again")
+
     def test_same_network_flag(self) -> None:
         self.surface.glide.networks = lambda: [ipaddress.ip_interface("10.1.2.3/24")]
         self.surface.glide.publish(47120, KEY)
