@@ -614,6 +614,22 @@ is powered (also after power returns from Quick Options). Test:
 `luma-settings-live-bluetooth` (its BlueZ keeps one agent and one discovery
 per sender; GNOME's panel holds both on the shared connection).
 
+`0129-settings-screen-lock-double-tap-to-wake.patch`: Screen lock gets a
+**Double-tap to wake** switch under "Turn the screen off after", bound to
+Mutter's `org.projectluma.peripherals.touchscreen` `double-tap-to-wake`
+(mutter 0060). The Settings window's page reads and writes it through the
+Privacy adapter's GSettings table (a table of its own, so the page is ready
+without it); the GNOME Privacy panel's native page through a fourth
+CcLumaPreferences observer (writability, recovery record, async write,
+redraw on change). The row is there only where the key is installed and a
+touchscreen, or a pen digitizer libwacom describes as built into a display or
+the computer, is attached: the inputs Mutter's input mapper ties to a screen.
+Devices come from GsdDeviceManager (udev), so the row comes and goes with
+hotplug. Tests: `luma-settings-live-you` (write and readback on a test copy
+of the schema) and `test-luma-view -p /settings/view/double-tap-to-wake`
+(both pages; no row without the key, without a touchscreen, or with a
+separate drawing tablet).
+
 `0130-settings-power-button-hold-for-menu.patch`: the Power button row
 (`power-button-action`) chooses what a short press does and its subtitle says
 that holding the button opens the power menu, which GNOME Shell now owns
