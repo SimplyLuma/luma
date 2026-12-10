@@ -381,6 +381,8 @@ class NotesPhone:
         if layout != 'scroll':
             ink = self.page.ink
             paper = dict(self.PAPERS).get(ink.layer.paper, 'Plain')
+            if ink.layer.paper_colour:
+                paper += ' · ' + dict(self.PAPER_COLOURS).get(ink.layer.paper_colour, '')
             if layout == 'pages':
                 paper += ' · ' + dict(self.PAGE_SIZES).get(ink.layer.size, 'A4')
             rows.append(PanelRow('Paper', icon='notebook', subtitle=paper,

@@ -53,6 +53,15 @@ PEN_AWAY_S = 3.0
 LAYOUTS = ("scroll", "pages", "canvas")
 PAPER_SIZES = {"a4": (595.0, 842.0), "letter": (612.0, 792.0)}   # points; 1 pt draws as 1 px at 100 %
 PAGE_MARGIN = 72.0
+# The paper's colour on Pages and Canvas (the layer's ``paper_colour``; '' follows light and dark): GoodNotes'
+# white, cream and dark papers, and a light grey. (colour, dark?, rule colour): "Ink" and the text follow the
+# paper, light on dark paper and dark on light paper, whatever the appearance (Apple's adaptive ink).
+PAPER_TINTS = {
+    "white": ("#ffffff", False, "rgba(40,60,120,0.13)"),
+    "cream": ("#f6efdc", False, "rgba(120,86,30,0.17)"),
+    "grey": ("#e6e8eb", False, "rgba(30,40,70,0.15)"),
+    "dark": ("#25272c", True, "rgba(255,255,255,0.11)"),
+}
 PAGE_GAP = 32.0
 CANVAS_COLUMN = 600.0
 CANVAS_PAD = 640.0      # room to pan past the content on every side
@@ -241,6 +250,7 @@ def _frame_class():
             self.extent = (0.0, 0.0, 1.0, 1.0)      # canvas: sheet box of everything, before the pan pad
             self.dark = False
             self.paper = "plain"
+            self.paper_colour = ""                  # one of PAPER_TINTS, or "" (follows light and dark)
             self.head = None                        # Pages/Canvas: the note's icon and title, on the sheet
             self.head_h = 0.0
             self.lag = (0.0, 0.0)                   # Canvas grew left/up: drawn back until the scroll follows
@@ -526,11 +536,16 @@ def _frame_class():
             if self.layout not in ("pages", "canvas"):
                 return None
             width, height = self.get_width(), self.get_height()
-            key = (self.layout, self.paper, self.dark, self.size, self.pages, self.scale, self.origin,
+            key = (self.layout, self.paper, self.paper_colour, self.dark, self.size, self.pages, self.scale, self.origin,
                    self.offset, width, height, self.lag,
                    self.ink.grid_row() if self.paper != "plain" else None)
             if key != self._bg_key:
                 snap = Gtk.Snapshot()
+                tint = PAPER_TINTS.get(self.paper_colour)
+                if self.layout == "canvas" and tint is not None:
+                    lx, ly = abs(self.lag[0]), abs(self.lag[1])
+                    snap.append_color(self._rgba(tint[0]), Graphene.Rect().init(-lx, -ly, width + 2 * lx,
+                                                                                 height + 2 * ly))
                 if self.layout == "pages":
                     self._paper(snap)
                 elif self.paper == "plain":
@@ -589,7 +604,8 @@ def _frame_class():
             row = self.ink.grid_row() * self.scale
             if row < 4:
                 return
-            colour = self._rgba("rgba(255,255,255,0.10)" if self.dark else "rgba(40,60,120,0.13)")
+            tint = PAPER_TINTS.get(self.paper_colour)
+            colour = self._rgba(tint[2] if tint else "rgba(255,255,255,0.10)" if self.dark else "rgba(40,60,120,0.13)")
             top = self.origin[1] + self.offset[1] * self.scale
             left = self.origin[0] + self.offset[0] * self.scale
             first_y = top + math.ceil((y0 - top) / row) * row
@@ -623,7 +639,8 @@ def _frame_class():
             page_w, page_h = PAPER_SIZES.get(self.size, PAPER_SIZES["a4"])
             s = self.scale
             x = self.origin[0]
-            paper = self._rgba("#2e3038" if self.dark else "#ffffff")
+            tint = PAPER_TINTS.get(self.paper_colour)
+            paper = self._rgba(tint[0] if tint else "#2e3038" if self.dark else "#ffffff")
             edge = self._rgba("rgba(255,255,255,0.12)" if self.dark else "rgba(0,0,0,0.12)")
             shade = self._rgba("rgba(0,0,0,0.40)" if self.dark else "rgba(30,30,60,0.16)")
             for k in range(self.pages):
@@ -649,7 +666,10 @@ def _frame_class():
             step = 24.0 * self.scale
             if step < 6 or width <= 0 or height <= 0:
                 return
-            dot = self._rgba("rgba(255,255,255,0.13)" if self.dark else "rgba(0,0,0,0.13)")
+            tint = PAPER_TINTS.get(self.paper_colour)
+            dot = self._rgba("rgba(255,255,255,0.14)" if self.dark else
+                             "rgba(90,62,20,0.20)" if self.paper_colour == "cream" else
+                             "rgba(0,0,0,0.15)" if tint else "rgba(0,0,0,0.13)")
             ox, oy = self.origin[0] % step, self.origin[1] % step
             size = max(1.0, 1.4 * min(self.scale, 1.5))
             tile = Gtk.Snapshot()
@@ -663,6 +683,23 @@ def _frame_class():
 
 
 _NoteFrame = None
+_PAPER_CSS = None
+
+
+def _paper_css() -> None:
+    """On a paper with its own colour the text takes the paper's ink, not the appearance's."""
+    global _PAPER_CSS
+    from gi.repository import Gdk, Gtk
+    display = Gdk.Display.get_default()
+    if _PAPER_CSS is not None or display is None:
+        return
+    _PAPER_CSS = Gtk.CssProvider()
+    _PAPER_CSS.load_from_string(
+        ".nt-on-light-paper textview.view, .nt-on-light-paper text, .nt-on-light-paper label"
+        " { color: #1d1d22; caret-color: #1d1d22; }\n"
+        ".nt-on-dark-paper textview.view, .nt-on-dark-paper text, .nt-on-dark-paper label"
+        " { color: #f2f2f4; caret-color: #f2f2f4; }\n")
+    Gtk.StyleContext.add_provider_for_display(display, _PAPER_CSS, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
 
 
 class NoteInk:
@@ -841,6 +878,7 @@ class NoteInk:
             self._bind(item_id, merged.items[item_id].get("anchor"))
         self.layer.items, self.layer.erased, self.layer.moved = merged.items, merged.erased, merged.moved
         self.layer.layout, self.layer.paper, self.layer.size = merged.layout, merged.paper, merged.size
+        self.layer.paper_colour = merged.paper_colour
         self.layer.view_at = merged.view_at
         self.layer.id, self.layer.width = merged.id, merged.width
         self._unfree_tries = 0
@@ -874,12 +912,37 @@ class NoteInk:
         self.frame.queue_resize()
         self.on_tools(shown)
 
+    theme_dark = False
+
     def set_dark(self, dark: bool) -> None:
+        """The appearance went light or dark; the paper's own colour, where it has one, decides the ink."""
+        self.theme_dark = dark
+        self._tone()
+
+    def paper_tint(self) -> str:
+        """The paper colour shown: Pages and Canvas only (Scroll has no paper)."""
+        colour = getattr(self.layer, "paper_colour", "")
+        return colour if self.layout in ("pages", "canvas") and colour in PAPER_TINTS else ""
+
+    def _tone(self) -> None:
+        tint = PAPER_TINTS.get(self.paper_tint())
+        dark = tint[1] if tint else self.theme_dark
         self.dark = dark
         self.frame.dark = dark
+        self.frame.paper_colour = self.paper_tint()
         self.frame.queue_draw()
         self.under.set_dark(dark)
         self.over.set_dark(dark)
+        _paper_css()
+        for css, on in (("nt-on-light-paper", tint is not None and not dark), ("nt-on-dark-paper", tint is not None and dark)):
+            (self.frame.add_css_class if on else self.frame.remove_css_class)(css)
+        tone = None if tint is None else "dark" if dark else "light"
+        if tone != self.paper_tone:
+            self.paper_tone = tone
+            self.on_tone(tone)
+
+    paper_tone = None                              # "light"/"dark" while a coloured paper sets the tone
+    on_tone: Callable[[str | None], None] = staticmethod(lambda _tone: None)
 
     def set_tool(self, tool: str) -> None:
         self.over.set_tool(tool)
@@ -1354,11 +1417,13 @@ class NoteInk:
                 self._marks.pop(item_id, None)
         self._switch("canvas")
 
-    def set_paper(self, paper: str | None = None, size: str | None = None) -> None:
-        """Lined, Grid, Dots or plain paper, A4 or Letter pages; saved with the ink like the layout."""
-        if (paper in (None, self.layer.paper)) and (size in (None, self.layer.size)):
+    def set_paper(self, paper: str | None = None, size: str | None = None, colour: str | None = None) -> None:
+        """Lined, Grid, Dots or plain paper, A4 or Letter pages, the paper's colour ('' follows light and
+        dark); saved with the ink like the layout, so it syncs with the note."""
+        if ((paper in (None, self.layer.paper)) and (size in (None, self.layer.size))
+                and colour in (None, self.layer.paper_colour)):
             return
-        self.layer.set_view(paper=paper, size=size)
+        self.layer.set_view(paper=paper, size=size, paper_colour=colour)
         self._apply_layout()
         self.relayout()
         self.on_changed()
@@ -1428,6 +1493,7 @@ class NoteInk:
         frame = self.frame
         frame.layout, frame.size = self.layout, self.layer.size if self.layer.size in PAPER_SIZES else "a4"
         frame.paper = self.layer.paper if self.layer.paper in ("plain", "lines", "grid", "dots") else "plain"
+        self._tone()
         self._place_head()
         if frame.layout != "canvas":
             frame.offset = (PAGE_MARGIN, PAGE_MARGIN) if frame.layout == "pages" else (0.0, 0.0)

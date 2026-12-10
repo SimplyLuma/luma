@@ -601,9 +601,11 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                                 on_changed=self._content_changed)
         self.page.ink.over.connect('selection-changed', lambda *_: self._render_tools())
         style = Adw.StyleManager.get_default()
-        style.connect('notify::dark', lambda manager, _p: self.page.ink.set_dark(manager.get_dark()))
+        style.connect('notify::dark', lambda manager, _p: (self.page.ink.set_dark(manager.get_dark()),
+                                                           self._sync_pen_ink()))
         self.page.ink.set_dark(style.get_dark())
         self.page.ink.set_style(ink='ink', width=3)
+        self.page.ink.on_tone = self._paper_tone
         self.page.ink.on_layout = self._ink_layout_shown
         self.page.ink.block_layout = getattr(self, 'document_layout', None)
         self.page.ink.on_zoom = self._ink_zoomed
@@ -613,6 +615,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                     ('canvas', 'Canvas', 'infinity'))
 
     PAPERS = (('plain', 'Plain'), ('lines', 'Lined'), ('grid', 'Grid'), ('dots', 'Dots'))
+    PAPER_COLOURS = (('', 'Automatic'), ('white', 'White'), ('cream', 'Cream'), ('grey', 'Grey'), ('dark', 'Dark'))
     PAGE_SIZES = (('a4', 'A4'), ('letter', 'Letter'))
 
     def _set_ink_layout(self, layout):
@@ -626,10 +629,12 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             Toast.show(self.document_host, 'Shown as ' + label, kind='done', undo=self.page.ink.undo_layout)
 
     def _paper_menu(self, anchor=None):
-        """Pages and Canvas: plain, lined, grid or dotted paper (the baseline grid made visible), and the page size."""
+        """Pages and Canvas: plain, lined, grid or dotted paper (the baseline grid made visible), its colour and
+        the page size."""
         ink = self.page.ink
         rows = ['Paper'] + [MenuItem(label, selected=ink.layer.paper == key,
                                      on_activate=lambda k=key: ink.set_paper(paper=k)) for key, label in self.PAPERS]
+        rows += [None, 'Colour', self._paper_colours(ink)]
         if ink.layout == 'pages':
             rows += [None, 'Page size'] + [MenuItem(label, selected=ink.layer.size == key,
                                                     on_activate=lambda k=key: ink.set_paper(size=k))
@@ -639,6 +644,65 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         widget = anchor or (self.paper_picker.widget if getattr(self, 'paper_picker', None) else None)
         menu.popup(widget or self.page.ink.widget, align='start')
         return menu
+
+    def _paper_tone(self, tone):
+        """A coloured paper is the surface: the page light and its grain step aside, the tags follow it."""
+        for layer in (getattr(self, 'light', None), getattr(self, 'grain', None)):
+            if layer is not None:
+                layer.set_visible(tone is None)
+        self._sync_editor_tag_colors()
+        self._sync_pen_ink()
+
+    def _sync_pen_ink(self):
+        """The pen tools show "Ink" as the page draws it (light on dark paper, dark on light)."""
+        markup, ink = getattr(self, 'markup', None), getattr(self.page, 'ink', None)
+        if markup is not None and ink is not None and hasattr(markup, 'set_paper_ink'):
+            markup.set_paper_ink('#f2f2f4' if ink.dark else '#1d1d22')
+
+    def _sync_editor_tag_colors(self):
+        """Quotes and ticked items follow a coloured paper's tone, not the appearance."""
+        result = super()._sync_editor_tag_colors()
+        ink = getattr(self.page, 'ink', None)
+        tone = getattr(ink, 'paper_tone', None)
+        if tone is not None:
+            base = '242,242,244' if tone == 'dark' else '29,29,34'
+            for tag, alpha in (('quote', 0.72), ('checked', 0.45)):
+                colour = Gdk.RGBA()
+                colour.parse(f'rgba({base},{alpha})')
+                self.page.tags[tag].set_property('foreground-rgba', colour)
+        return result
+
+    def _paper_colours(self, ink):
+        """The paper's colour, as swatches at the top of the Paper menu (chosen live, the menu stays)."""
+        from luma_appkit.bar_markup import InkSwatch
+        from luma_appkit.context import AppContext
+        from luma_appkit.rows_menu import MenuSection
+        from luma_appkit.widgets import ConnectedButtonGroup
+        from .notes_ink import PAPER_TINTS
+        row = ConnectedButtonGroup(compact=True)
+        row.set_name('nt-paper-colours')
+        row.set_halign(Gtk.Align.START)
+        swatches = {}
+
+        def chosen(swatch, key):
+            if not swatch.get_active():
+                if ink.layer.paper_colour == key:
+                    swatch.set_active(True)     # the colour in use stays chosen
+                return
+            ink.set_paper(colour=key)
+            for other_key, other in swatches.items():
+                if other_key != key and other.get_active():
+                    other.set_active(False)
+        context = AppContext.from_environment()
+        for key, label in self.PAPER_COLOURS:
+            swatch = InkSwatch('auto' if not key else PAPER_TINTS[key][0], label, context=context)
+            swatch.set_active(ink.layer.paper_colour == key)
+            swatch.connect('toggled', chosen, key)
+            swatch.set_name('nt-paper-' + (key or 'auto'))
+            row.append(swatch)
+            swatches[key] = swatch
+        self.paper_swatches = swatches
+        return MenuSection(row)
 
     def _ink_zoomed(self, zoom):
         if self.ink_zoom:
@@ -660,27 +724,68 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             switch.set_current(layout)
 
     def _build_markup_tools(self):
-        from luma_appkit import MarkupTools, MARKUP_INKS
-        from luma_appkit.bar_markup import ERASER_MODES
+        """The pen tools in the bar: tools, each tool's three widths and three colours, its details in place."""
+        from luma_appkit.bar_markup import ERASER_MODES, PenTools
         from luma_appkit.context import AppContext
-        inks = ((self.INK_BLACK, 'Ink'),) + tuple(ink for ink in MARKUP_INKS if ink[1] != 'Black')
-        tools = MarkupTools(self.INK_TOOLS, context=AppContext.from_environment(), inks=inks, ink=self.INK_BLACK,
-                            widths=((2, 'Thin'), (3, 'Medium'), (6, 'Thick')), width=3,
-                            on_tool=self._ink_tool, on_ink=self._ink_colour,
-                            on_width=lambda width: self.page.ink.set_style(width=width),
-                            swatch=True, text_ink=self.INK_BLACK, options={'eraser': ERASER_MODES},
-                            on_option=lambda _tool, mode: self.page.ink.set_eraser(mode))
+        tools = PenTools(self.INK_TOOLS, context=AppContext.from_environment(), on_tool=self._ink_tool,
+                         on_style=lambda ink, width: self.page.ink.set_style(ink=ink, width=width),
+                         on_state=self._pen_tools_changed, options={'eraser': ERASER_MODES},
+                         on_option=lambda _tool, mode: self.page.ink.set_eraser(mode))
         tools.set_name('nt-ink-tools')
-        tools.set_tool('pen')
+        saved = self._pen_tools_saved()
+        tools.restore(saved)
+        self.page.ink.set_eraser(tools.option.get('eraser', 'stroke'))
+        tool = tools.saved_tool(saved) or 'pen'
+        tools.set_tool(tool)
+        self.page.ink.set_tool(tool)
         tools.set_shown(False)
+        self.markup = tools
+        self._sync_pen_ink()
         return tools
+
+    def _pen_tools_path(self):
+        from pathlib import Path
+        if os.environ.get('LUMA_NOTES_PEN_TOOLS'):
+            return Path(os.environ['LUMA_NOTES_PEN_TOOLS'])
+        if self.fixture:
+            return Path(GLib.get_user_cache_dir()) / 'luma-notes-fixture-pen-tools.json'
+        return Path(GLib.get_user_config_dir()) / 'luma' / 'notes' / 'pen-tools.json'
+
+    def _pen_tools_saved(self):
+        import json
+        try:
+            return json.loads(self._pen_tools_path().read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return None
+
+    _pen_save_id = 0
+
+    def _pen_tools_changed(self, _state):
+        """Each tool's widths and colours outlive the app; a slider's drag writes once, when it rests."""
+        if self._pen_save_id:
+            GLib.source_remove(self._pen_save_id)
+        self._pen_save_id = GLib.timeout_add(400, self._pen_tools_write)
+
+    def _pen_tools_write(self):
+        import json
+        self._pen_save_id = 0
+        path = self._pen_tools_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            part = path.with_suffix('.part')
+            part.write_text(json.dumps(self.markup.state(), sort_keys=True), encoding='utf-8')
+            part.replace(path)
+        except OSError:
+            pass
+        return False
 
     def _ink_tool(self, key):
         self.markup.set_tool(key)
         self.page.ink.set_tool(key)
 
     def _ink_colour(self, colour):
-        self.page.ink.set_style(ink='ink' if colour == self.INK_BLACK else colour)
+        """The lit tool's colour in use becomes `colour` (INK_BLACK or 'ink': the ink that follows the paper)."""
+        self.markup._set_slot_ink('ink' if colour in (self.INK_BLACK, 'ink') else colour)
 
     def _ink_tools_shown(self, shown):
         self.markup.set_shown(shown and self.current is not None)
@@ -2026,8 +2131,9 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         note = self.current
         if note is None:
             return
-        self.light.set_visible(True)
-        self.grain.set_visible(True)
+        plain = getattr(getattr(self.page, 'ink', None), 'paper_tone', None) is None   # a coloured paper: no light
+        self.light.set_visible(plain)
+        self.grain.set_visible(plain)
         raw = self.store.raw_notes.get(note.id, {}) if self.fixture else {}
         if self.fixture:
             self.page.clear_collaborators()
