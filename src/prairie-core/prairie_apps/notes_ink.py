@@ -50,6 +50,7 @@ CTX = 12
 GROUP_MS = 1500
 MAX_INK_BYTES = 8 * 1024 * 1024
 PEN_AWAY_S = 3.0
+CLICK_SLOP = 4.0     # frame pixels a mouse may move and still click (more: it draws)
 PEN_TAP_S = 1.0      # a finger tap this soon after the pen is the writing hand, not a tap
 LAYOUTS = ("scroll", "pages", "canvas")
 PAPER_SIZES = {"a4": (595.0, 842.0), "letter": (612.0, 792.0)}   # points; 1 pt draws as 1 px at 100 %
@@ -288,6 +289,7 @@ def _frame_class():
             self.size = "a4"
             self.zoom = 1.0
             self.room = 0.0
+            self.lift = 0.0                         # room below the end while a grown bar lifts a picture over it
             self.scale = 1.0
             self.origin = (0.0, 0.0)
             self.offset = (0.0, 0.0)               # where the text view sits on the canvases (sheet units)
@@ -368,7 +370,7 @@ def _frame_class():
                 scale = (min(1.0, max(0.2, base / page_w)) if base > 0 else 1.0) * self.zoom
                 pitch = self.pitch()
                 self.pages = max(1, int((max(y1, 1.0) + self.head_h + self.room) // pitch) + 1)
-                sheet_h = self.pages * pitch - PAGE_GAP
+                sheet_h = self.pages * pitch - PAGE_GAP + self.lift
                 ox = max(0.0, (width - page_w * scale) / 2)
                 return scale, (ox, 0.0), (PAGE_MARGIN, PAGE_MARGIN + self.head_h), page_w, sheet_h
             if self.layout == "canvas":
@@ -376,8 +378,8 @@ def _frame_class():
                 rx0, ry0, rx1, ry1 = self._room_new = self._make_room((x0, y0, x1, y1))
                 if self.zoom == 1.0:
                     self.nudge = (0.0, 0.0)          # at 100 % the text sits on whole pixels
-                return self.zoom, self.nudge, (-rx0, -ry0), rx1 - rx0, ry1 - ry0 + self.room
-            return self.zoom, (0.0, 0.0), (0.0, 0.0), column, max(y1, 1.0) + self.room
+                return self.zoom, self.nudge, (-rx0, -ry0), rx1 - rx0, ry1 - ry0 + self.room + self.lift
+            return self.zoom, (0.0, 0.0), (0.0, 0.0), column, max(y1, 1.0) + self.room + self.lift
 
         # ── the Canvas's room: no edge, ever ──
         _room = None                            # (x0, y0, x1, y1) laid out now, sheet units less the offset
@@ -2152,6 +2154,13 @@ class NoteInk:
         device = gesture.get_device() if hasattr(gesture, "get_device") else None
         pen = device is not None and device.get_source() in (_gtk()[0].InputSource.PEN, _gtk()[0].InputSource.ERASER)
         touch = device is not None and device.get_source() == _gtk()[0].InputSource.TOUCHSCREEN
+        if (self.tools_shown() and not pen and not touch and gesture.get_current_button() == 1
+                and not self.over.has_selection and self._typing_spot(x, y) is not None):
+            # The pen tools show and the mouse presses on the text: a click is typing again (the tools
+            # fold, the caret goes there), as a finger tap is; in the Draw mode a drag still draws.
+            self._edge = ("fold", [x, y, False])
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            return
         hit = None
         if not pen and not self.tools_shown() and gesture.get_current_button() in (0, 1):
             hit = self.pictures.hit(vx, vy, touch=touch)      # the pen never picks a picture: it writes
@@ -2213,6 +2222,12 @@ class NoteInk:
             state = gesture.get_current_event_state() if hasattr(gesture, "get_current_event_state") else None
             alt = bool(state & _gtk()[0].ModifierType.ALT_MASK) if state is not None else False
             self.pictures.update(*self._view_point(sx + dx, sy + dy), alt=alt)
+        elif kind == "fold":
+            if self.drawing and (what[2] or math.hypot(dx, dy) >= CLICK_SLOP):
+                if not what[2]:
+                    what[2] = True
+                    self.over.begin(*self.frame.to_sheet(what[0], what[1]), None)
+                self.over.extend(*self.frame.to_sheet(what[0] + dx, what[1] + dy), None)
         elif kind == "select":
             moved, mark = what
             ok, sx, sy = gesture.get_start_point()
@@ -2229,6 +2244,12 @@ class NoteInk:
         if edge is None:
             return
         kind, what = edge
+        if kind == "fold":
+            if what[2]:
+                self.over.end()
+            elif math.hypot(dx, dy) < CLICK_SLOP:
+                self.click_to_type(what[0], what[1])
+            return
         if kind == "picture":
             self.pictures.end()                      # chosen at the press (a moved one: its new self)
         elif kind == "edge":
@@ -2663,9 +2684,7 @@ class NoteInk:
         again: the tools fold away and the caret goes there (a pen near brings them back); anything else, or
         a tap while the pen was just writing (the hand), does nothing. Returns what it did (tests, probe)."""
         if self.tools_shown():
-            vx, vy = self._view_point(x, y)
-            if (time.monotonic() - self._last_pen < PEN_TAP_S or self.shrunk_at(*self.frame.to_sheet(x, y))
-                    or self._picture_at(vx, vy) is not None or self._text_at(vx, vy) is None):
+            if time.monotonic() - self._last_pen < PEN_TAP_S or self._typing_spot(x, y) is None:
                 return "none"
             self.set_markup(False)
         if self.pictures.crop is not None:
@@ -2695,6 +2714,32 @@ class NoteInk:
         if check is not None:
             check(_NoGesture(), 1, vx, vy - dy)
         return "text"
+
+    def _typing_spot(self, x: float, y: float) -> float | None:
+        """While the pen tools show: (frame pixels) on the text, not on a picture or a shrunk drawing, where
+        a tap or click goes back to typing: the offset of its block (None: not such a spot)."""
+        vx, vy = self._view_point(x, y)
+        if self.shrunk_at(*self.frame.to_sheet(x, y)) or self._picture_at(vx, vy) is not None:
+            return None
+        return self._text_at(vx, vy)
+
+    def click_to_type(self, x: float, y: float) -> bool:
+        """A mouse click (frame pixels) on the text while the pen tools show: they fold and the caret goes
+        there (a finger's tap: touch_tap). Empty space, a picture, a drawing: nothing."""
+        if not self.tools_shown():
+            return False
+        dy = self._typing_spot(x, y)
+        if dy is None:
+            return False
+        self.set_markup(False)
+        vx, vy = self._view_point(x, y)
+        it = self._iter_at(vx, vy - dy)
+        self.page.buffer.place_cursor(it)
+        self.view.grab_focus()
+        check = getattr(self.page, "_check_clicked", None)
+        if check is not None:
+            check(_NoGesture(), 1, vx, vy - dy)
+        return True
 
     def _text_at(self, vx: float, vy: float) -> float | None:
         """A tap at (vx, vy) in the view lands in the text: the offset of the block it is in (None: not)."""

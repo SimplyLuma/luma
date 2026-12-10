@@ -477,6 +477,41 @@ class InkTest(InkWindow):
         self.assertTrue(self.ink.tools_shown() and self.w.markup.get_visible())
         self.assertTrue(self.ink.over.get_can_target())
 
+    def test_mouse_click_on_text_folds_the_pen_tools(self):
+        # The pen woke the tools; a mouse click on the text types again (as a finger tap does).
+        self.ink._pen_watch(None, 0, 0)
+        pump()
+        self.assertTrue(self.ink.tools_shown() and self.w.markup.get_visible())
+        strokes = len(self.ink.layer.strokes())
+        # Empty space: nothing.
+        buffer, view = self.page.buffer, self.page.view
+        top, line_h = view.get_line_yrange(buffer.get_end_iter())
+        press_drag(self.ink, view.get_width() / 2, top + line_h + 400, 0, 0)
+        self.assertTrue(self.ink.tools_shown() and self.w.markup.get_visible())
+        (x, y, w, h), at = self.word_box('table')
+        press = press_drag(self.ink, x + w / 2, y + h / 2, 0, 0)
+        self.assertEqual(press.state, Gtk.EventSequenceState.CLAIMED)
+        self.assertFalse(self.ink.tools_shown())
+        self.assertFalse(self.w.markup.get_visible())
+        self.assertFalse(self.ink.over.get_can_target())
+        self.assertTrue(view.is_focus())
+        caret = buffer.get_iter_at_mark(buffer.get_insert())
+        self.assertEqual(caret.get_line(), buffer.get_iter_at_offset(at).get_line())
+        self.assertEqual(len(self.ink.layer.strokes()), strokes)    # the click left no dot
+        # Draw mode: a mouse drag over the text still draws; a click on it folds the tools.
+        self.w._toggle_draw()
+        pump()
+        self.assertTrue(self.ink.drawing)
+        press_drag(self.ink, x, y + h + 2, 80, 6, steps=6)
+        pump(.3)
+        self.assertEqual(len(self.ink.layer.strokes()), strokes + 1)
+        self.assertTrue(self.ink.tools_shown())
+        press_drag(self.ink, x + w / 2, y + h / 2, 0, 0)
+        self.assertFalse(self.ink.tools_shown())
+        self.assertFalse(self.ink.drawing)
+        self.assertTrue(view.is_focus())
+        self.assertEqual(len(self.ink.layer.strokes()), strokes + 1)
+
     def test_tools_and_undo(self):
         self.w._toggle_draw()
         self.w._ink_tool('highlighter')
@@ -1219,7 +1254,7 @@ class MediaTest(InkWindow):
 
     def shot(self, name):
         if os.environ.get('NOTES_INK_SHOTS'):
-            pump(.3)
+            pump(.7)                                   # a pan to keep the chosen picture in sight settles
             render_window(self.w, Path(os.environ['NOTES_INK_SHOTS']) / name)
 
     def theme(self):
@@ -1322,6 +1357,203 @@ class MediaTest(InkWindow):
         pump(.4)
         self.assertEqual((back.rotation, back.width, back.get_width()), (90, width, shown))
         self.assertAlmostEqual(back.natural[0] / back.natural[1], 3.0, delta=0.05)
+
+    def key(self, keyval, state=Gdk.ModifierType(0)):
+        return self.w.picture_keys.emit('key-pressed', keyval, 0, state)
+
+    def test_chosen_picture_hides_the_caret_and_takes_the_keys(self):
+        picture = self.sheet_picture()
+        ink, page, view = self.ink, self.page, self.page.view
+        view.grab_focus()
+        pump(.1)
+        self.assertTrue(view.get_cursor_visible())
+        px, py, pw, ph = self.shown(picture)
+        press_drag(ink, px + pw / 2, py + ph / 2, 0, 0)            # a click chooses it, the text keeps focus
+        self.assertIs(page.chosen, picture)
+        self.assertTrue(view.has_focus())
+        self.assertFalse(view.get_cursor_visible())                 # no caret blinking beside it
+        line = page.picture_line(picture)
+
+        def place():
+            return next((x, y) for first, x, y, _w in page.place_blocks() if first == line)
+        x0, y0 = place()
+        body = page.buffer.get_text(*page.buffer.get_bounds(), True)
+        caret = page.buffer.get_iter_at_mark(page.buffer.get_insert()).get_offset()
+        # Arrows nudge it 1 px, Shift 10 px (Freeform); each is one undo step. The caret never moves.
+        self.assertTrue(self.key(Gdk.KEY_Right))
+        self.assertTrue(self.key(Gdk.KEY_Down, Gdk.ModifierType.SHIFT_MASK))
+        pump(.2)
+        self.assertEqual(place(), (x0 + 1, y0 + 10))
+        self.assertTrue(self.key(Gdk.KEY_Left, Gdk.ModifierType.SHIFT_MASK))
+        self.assertEqual(place(), (x0 - 9, y0 + 10))
+        self.assertTrue(self.w._picture_undo())
+        self.assertEqual(place(), (x0 + 1, y0 + 10))
+        # Typing goes to the picture, not into the text at a hidden caret.
+        self.assertTrue(self.key(Gdk.KEY_a))
+        self.assertTrue(self.key(Gdk.KEY_Return))
+        self.assertEqual(page.buffer.get_text(*page.buffer.get_bounds(), True), body)
+        self.assertEqual(page.buffer.get_iter_at_mark(page.buffer.get_insert()).get_offset(), caret)
+        # Ctrl+D duplicates (the copy is chosen), Delete removes it, Esc lets go: the caret is back.
+        count = len(page.pictures)
+        self.assertTrue(self.key(Gdk.KEY_d, Gdk.ModifierType.CONTROL_MASK))
+        pump(.3)
+        self.assertEqual(len(page.pictures), count + 1)
+        self.assertIsNot(page.chosen, picture)
+        self.assertFalse(view.get_cursor_visible())
+        self.assertTrue(self.key(Gdk.KEY_Delete))
+        pump(.3)
+        self.assertEqual(len(page.pictures), count)
+        self.assertIsNone(page.chosen)
+        self.assertTrue(view.get_cursor_visible())
+        page.choose_picture(picture, show_bar=False)
+        self.assertFalse(view.get_cursor_visible())
+        self.assertTrue(self.key(Gdk.KEY_Escape))
+        self.assertIsNone(page.chosen)
+        self.assertTrue(view.get_cursor_visible())
+        self.assertFalse(self.key(Gdk.KEY_a))                       # nothing chosen: typing as ever
+        # A field keeps its own keys while a picture is chosen.
+        page.choose_picture(picture, show_bar=False)
+        with mock.patch.object(self.w, 'get_focus', return_value=Gtk.Entry()):
+            self.assertFalse(self.key(Gdk.KEY_Delete))
+            self.assertFalse(self.key(Gdk.KEY_Left))
+        self.assertIs(page.chosen, picture)
+
+    def bar_top(self):
+        ok, bounds = self.w.format_toolbar.bar.compute_bounds(self.w.body_scroll)
+        self.assertTrue(ok)
+        return bounds.get_y()
+
+    def picture_on_screen(self, picture):
+        """(top, bottom) of the chosen picture in the note's scroller."""
+        cx, cy, w, h, _rot = self.ink.pictures.box(picture)
+        ok, top = self.page.view.compute_point(self.w.body_scroll, Graphene.Point().init(cx, cy - h / 2))
+        ok2, bottom = self.page.view.compute_point(self.w.body_scroll, Graphene.Point().init(cx, cy + h / 2))
+        self.assertTrue(ok and ok2)
+        return top.y, bottom.y
+
+    def picture_sides(self, picture):
+        cx, cy, w, h, _rot = self.ink.pictures.box(picture)
+        ok, left = self.page.view.compute_point(self.w.body_scroll, Graphene.Point().init(cx - w / 2, cy))
+        ok2, right = self.page.view.compute_point(self.w.body_scroll, Graphene.Point().init(cx + w / 2, cy))
+        self.assertTrue(ok and ok2)
+        return left.x, right.x
+
+    def style_keeps_the_picture_in_sight(self, picture):
+        """Open Style with `picture` low on screen: the note pans it above the grown bar, never moving it;
+        Style closed, the note pans back. Then the same for crop."""
+        page, edit = self.page, self.ink.pictures
+        line = page.picture_line(picture)
+        block = [b for b in page.place_blocks() if b[0] == line]
+        scroll = self.w.body_scroll.get_vadjustment()
+        page.choose_picture(picture)
+        pump(.4)
+        before, sideways = scroll.get_value(), self.w.body_scroll.get_hadjustment().get_value()
+        _top, bottom = self.picture_on_screen(picture)
+        resting = self.bar_top()
+        style = next(c for c in _descendants(self.w.format_toolbar) if c.get_name() == 'nt-picture-style')
+        style.emit('clicked')
+        pump(.8)
+        self.assertIsNotNone(self.w.format_toolbar.grown)
+        grown = self.bar_top()
+        self.assertLess(grown, bottom)                               # the panel would cover it
+        top, bottom = self.picture_on_screen(picture)
+        self.assertLessEqual(bottom, grown - 15)                     # ... the note panned it above
+        self.assertGreater(scroll.get_value(), before + 1)
+        left, right = self.picture_sides(picture)
+        if right - left < self.w.body_scroll.get_width() - 48:
+            self.assertGreaterEqual(left, 0)                         # its sides on screen too
+            self.assertLessEqual(right, self.w.body_scroll.get_width())
+        self.assertEqual([b for b in page.place_blocks() if b[0] == line], block)   # the picture never moved
+        self.assertIs(page.chosen, picture)
+        style.emit('clicked')                                         # Style closes: the view comes back
+        pump(.8)
+        self.assertIsNone(self.w.format_toolbar.grown)
+        self.assertAlmostEqual(scroll.get_value(), before, delta=1)
+        self.assertAlmostEqual(self.w.body_scroll.get_hadjustment().get_value(), sideways, delta=1)
+        self.assertEqual(self.ink.frame.lift, 0.0)
+        return before, resting
+
+    def test_style_panel_and_crop_keep_the_picture_in_sight(self):
+        picture = self.sheet_picture()
+        page, edit, scroll = self.page, self.ink.pictures, self.w.body_scroll.get_vadjustment()
+        self.into_view(picture)
+        # Low on screen: its bottom just above the resting bar.
+        _top, bottom = self.picture_on_screen(picture)
+        page.choose_picture(picture)
+        pump(.4)
+        scroll.set_value(scroll.get_value() - (self.bar_top() - 20 - bottom))
+        pump(.4)
+        self.style_keeps_the_picture_in_sight(picture)
+        # Crop: the bar is the crop bar; the whole image shows above it, and the view comes back after.
+        scroll.set_value(scroll.get_value() - (self.bar_top() + 40 - self.picture_on_screen(picture)[1]))
+        pump(.4)
+        before = scroll.get_value()
+        self.w._picture_crop(picture)
+        pump(.8)
+        self.assertLessEqual(self.picture_on_screen(picture)[1], self.bar_top() - 15)
+        self.w._picture_crop_cancel()
+        pump(.8)
+        self.assertAlmostEqual(scroll.get_value(), before, delta=1)
+        # Too tall for the room above the grown bar: its bottom part shows, right above the bar.
+        page.choose_picture(picture)
+        pump(.3)
+        picture.width = 900
+        picture.fit()
+        self.ink.picture_resized(picture)
+        pump(.6)
+        self.into_view(picture)
+        page.choose_picture(picture)
+        pump(.4)
+        style = next(c for c in _descendants(self.w.format_toolbar) if c.get_name() == 'nt-picture-style')
+        style.emit('clicked')
+        pump(.8)
+        top, bottom = self.picture_on_screen(picture)
+        grown = self.bar_top()
+        self.assertGreater(bottom - top, grown)                       # taller than the room
+        self.assertLessEqual(bottom, grown - 15)
+        self.assertGreater(bottom, grown - 60)
+        style.emit('clicked')
+        pump(.6)
+
+    def test_style_panel_keeps_the_picture_in_sight_at_the_end_of_a_scroll_note(self):
+        # Scroll: the last thing in the note; the note gets room under its end while Style shows.
+        self.w._set_ink_layout('scroll')
+        pump(.4)
+        buffer = self.page.buffer
+        buffer.place_cursor(buffer.get_end_iter())
+        self.w._choose_picture_file()
+        pump(.8)
+        picture = self.page.pictures[-1]
+        scroll = self.w.body_scroll.get_vadjustment()
+        scroll.set_value(scroll.get_upper() - scroll.get_page_size())
+        pump(.4)
+        self.style_keeps_the_picture_in_sight(picture)
+
+    def test_style_drawer_keeps_the_picture_in_sight_on_a_phone(self):
+        self.w._set_ink_layout('canvas')
+        pump(.4)
+        self.resize(390, 844)
+        self.w._flush_save()
+        self.w._phone_open(self.w.store.get_note('3'))
+        pump(.6)
+        self.page, self.ink = self.w.page, self.w.page.ink
+        page, ink = self.page, self.ink
+        x, y = 40, page.view.get_line_yrange(page.buffer.get_end_iter())[0] + 80
+        self.assertTrue(ink.place_at(x, y))
+        self.w._choose_picture_file()
+        pump(.8)
+        picture = page.pictures[-1]
+        page.choose_picture(picture)
+        pump(.4)
+        scroll = self.w.body_scroll.get_vadjustment()
+        _top, bottom = self.picture_on_screen(picture)
+        scroll.set_value(scroll.get_value() - (self.bar_top() - 20 - bottom))
+        across = self.w.body_scroll.get_hadjustment()
+        left, right = self.picture_sides(picture)
+        across.set_value(across.get_value() - (self.w.body_scroll.get_width() + 30 - right))
+        pump(.4)
+        self.assertGreater(self.picture_sides(picture)[1], self.w.body_scroll.get_width())
+        self.style_keeps_the_picture_in_sight(picture)
 
     @unittest.skipUnless(os.environ.get('NOTES_INK_SHOTS'), 'NOTES_INK_SHOTS not set')
     def test_picture_bar_on_a_phone(self):

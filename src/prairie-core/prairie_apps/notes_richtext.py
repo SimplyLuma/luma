@@ -1761,6 +1761,8 @@ class RichTextPage:
         if self.chosen is not None and self.chosen is not picture:
             self.chosen.select(False)
         changed, self.chosen = self.chosen is not picture, picture
+        # A chosen picture takes the keys (notes_picture_edit.install_keys): no caret blinks beside it.
+        self.view.set_cursor_visible(picture is None)
         if changed:
             self.on_chosen()
         if picture is None:

@@ -539,9 +539,6 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.editor.set_hexpand(True)
         self.page.on_picture_menu = self._picture_menu
         self.page.on_chosen = lambda: self._render_tools() if hasattr(self, "tool_items") else None
-        if getattr(self.page, 'ink', None) is not None:
-            from .notes_picture_edit import install_keys
-            install_keys(self, self.page, self._picture_undo)
         self._apply_document_roles()
         slash_keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         slash_keys.connect("key-pressed", self._slash_key)
@@ -581,6 +578,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.corner = None
         self.format_toolbar = ActionCenter().attach(self.document_host)
         self.format_toolbar.set_name("nt-bar")
+        self.format_toolbar.connect("panel-changed", self._queue_picture_view)
         self.format_buttons = {}
         self.save_status = _SaveStatusBridge(self)
         self.markup = self._build_markup_tools().attach(self.document_host)
@@ -604,6 +602,8 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.page.ink = NoteInk(self.page, self._ink_directory, on_tools=self._ink_tools_shown,
                                 on_changed=self._content_changed)
         self.page.ink.over.connect('selection-changed', lambda *_: self._render_tools())
+        from .notes_picture_edit import install_keys
+        self.picture_keys = install_keys(self, self.page, self._picture_undo)
         style = Adw.StyleManager.get_default()
         style.connect('notify::dark', lambda manager, _p: (self.page.ink.set_dark(manager.get_dark()),
                                                            self._sync_pen_ink()))
@@ -1073,6 +1073,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self._render_tools()
 
     def _render_tools(self):
+        self._queue_picture_view()
         if self.current is None or not self.editor.get_editable():
             self.format_toolbar.hide_bar()
             return
@@ -1621,6 +1622,119 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             edit.crop['box'] = (0.0, 0.0, 1.0, 1.0)
             self.page.ink.frame.queue_draw()
             self._render_tools()
+
+    # ── the chosen picture stays in sight over a grown bar ──
+    PICTURE_CLEARANCE = 24          # pixels between the picture and the grown bar or the pane's sides
+    PICTURE_PAN_MS = 220
+
+    def _queue_picture_view(self, *_args):
+        """After the bar is laid out (two frames on), keep the chosen picture in sight (_picture_view)."""
+        scroller = getattr(self, 'body_scroll', None)
+        if scroller is None or not scroller.get_mapped():
+            return
+        if getattr(self, '_picture_view_wait', None) is not None:
+            self._picture_view_wait[0] = 0
+            return
+        wait = self._picture_view_wait = [0]
+
+        def tick(_widget, _clock):
+            wait[0] += 1
+            if wait[0] < 2:
+                return GLib.SOURCE_CONTINUE
+            self._picture_view_wait = None
+            self._picture_view()
+            return GLib.SOURCE_REMOVE
+        scroller.add_tick_callback(tick)
+
+    def _picture_view(self):
+        """While the bar is grown (Style) or cropping, the chosen picture shows above the bar: the note pans,
+        never the picture, so its bottom sits above the bar (a picture taller than the room shows its bottom
+        part) and its sides on screen; when the bar folds the note pans back (Apple Notes' keyboard,
+        Freeform's inspector)."""
+        page, scroller = self.page, self.body_scroll
+        ink = getattr(page, 'ink', None)
+        edit = getattr(ink, 'pictures', None)
+        chosen = getattr(page, 'chosen', None)
+        bar = self.format_toolbar
+        hadj, vadj = scroller.get_hadjustment(), scroller.get_vadjustment()
+        lifted = getattr(self, '_picture_lifted', (0.0, 0.0))
+        now = (hadj.get_value(), vadj.get_value())
+        base = self._pan_goal if getattr(self, '_pan_animation', None) is not None else now
+        wanted = (edit is not None and chosen is not None and chosen in page.pictures and bar.get_visible()
+                  and (bar.grown is not None or edit.crop is not None))
+        if not wanted:
+            self._picture_room_asked = False
+            if lifted != (0.0, 0.0):
+                self._picture_lifted = (0.0, 0.0)
+                self._pan_note((base[0] - lifted[0], base[1] - lifted[1]), lambda: self._picture_room(0.0))
+            return
+        box = edit.crop_full() if edit.crop is not None else edit.box(chosen)   # cropping: the whole image
+        ok, bar_box = bar.bar.compute_bounds(scroller)
+        if box is None or not ok:
+            return
+        from .notes_picture_edit import extents
+        cx, cy, w, h, rot = box
+        ex, ey = extents(w, h, rot)
+        ok, low = page.view.compute_point(scroller, Graphene.Point().init(cx + ex, cy + ey))
+        ok2, high = page.view.compute_point(scroller, Graphene.Point().init(cx - ex, cy - ey))
+        if not (ok and ok2):
+            return
+        pending = (base[0] - now[0], base[1] - now[1])            # where a glide under way is headed
+        left, right, bottom = high.x - pending[0], low.x - pending[0], low.y - pending[1]
+        margin, room = self.PICTURE_CLEARANCE, scroller.get_width() - self.PICTURE_CLEARANCE
+        dx = 0.0
+        if left < margin and right - left <= room - margin:
+            dx = left - margin
+        elif right > room:
+            dx = min(right - room, left - margin)                  # too wide: its left part
+        dy = max(0.0, bottom - (bar_box.get_y() - self.PICTURE_CLEARANCE))
+        if abs(dx) <= 0.5 and dy <= 0.5:
+            return
+        tx, ty = base[0] + dx, base[1] + dy
+        top = vadj.get_upper() - vadj.get_page_size()
+        if ty > top + 0.5 and not getattr(self, '_picture_room_asked', False):
+            # The note ends too soon to pan that far: room below its end while the bar is grown.
+            self._picture_room_asked = True
+            scale = max(0.05, float(ink.frame.scale))
+            self._picture_room(ink.frame.lift + (ty - top) / scale + 1)
+            self._queue_picture_view()
+            return
+        self._picture_room_asked = False
+        tx = min(max(tx, hadj.get_lower()), max(hadj.get_lower(), hadj.get_upper() - hadj.get_page_size()))
+        ty = min(ty, max(top, base[1]))
+        self._picture_lifted = (lifted[0] + tx - base[0], lifted[1] + ty - base[1])
+        self._pan_note((tx, ty))
+
+    def _picture_room(self, lift):
+        frame = getattr(getattr(self.page, 'ink', None), 'frame', None)
+        if frame is not None and frame.lift != lift:
+            frame.lift = lift
+            frame.queue_resize()
+
+    def _pan_note(self, goal, done=None):
+        """Scroll the note to `goal` (x, y) in a short eased glide."""
+        hadj, vadj = self.body_scroll.get_hadjustment(), self.body_scroll.get_vadjustment()
+        old = getattr(self, '_pan_animation', None)
+        if old is not None:
+            self._pan_animation = None
+            old.pause()
+        start = (hadj.get_value(), vadj.get_value())
+
+        def step(t):
+            hadj.set_value(start[0] + (goal[0] - start[0]) * t)
+            vadj.set_value(start[1] + (goal[1] - start[1]) * t)
+        animation = Adw.TimedAnimation.new(self.body_scroll, 0.0, 1.0, self.PICTURE_PAN_MS,
+                                           Adw.CallbackAnimationTarget.new(step))
+        animation.set_easing(Adw.Easing.EASE_OUT_CUBIC)
+
+        def finished(_animation):
+            if self._pan_animation is animation:
+                self._pan_animation = None
+                if done is not None:
+                    done()
+        animation.connect('done', finished)
+        self._pan_animation, self._pan_goal = animation, goal
+        animation.play()
 
     def _picture_style(self, picture):
         """The Style panel the bar grows into: border (width and colour, the pen tools' swatches),

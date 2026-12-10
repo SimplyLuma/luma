@@ -536,6 +536,20 @@ class PictureEdit:
         self.record_from(picture, before)
         return True
 
+    def nudge(self, picture, dx: float, dy: float) -> bool:
+        """Pages/Canvas, an arrow key: move `picture` by (dx, dy) in the note's units, its block and the ink
+        on it going along, as one undo step (Freeform). Scroll: the text decides where it sits."""
+        if self.ink.frame.layout == "scroll" or self.crop is not None or self.drag is not None:
+            return False
+        real = self.box(picture, real=True)
+        if real is None:
+            return False
+        before = self.state(picture)
+        rx, ry, rw, rh, _rot = real
+        self.place_centre(picture, real, rx + dx, ry + dy, rw, rh)
+        self.record_from(picture, before)
+        return True
+
     def record_from(self, picture, before) -> None:
         self.record(picture, before)
         self._changed()
@@ -984,13 +998,20 @@ class PictureEdit:
 
 def install_keys(window, page, on_undo) -> Gtk.EventControllerKey:
     """Keys while a picture is chosen (window, capture): Esc lets go (or leaves crop), Delete removes it,
-    Ctrl+D duplicates it; Ctrl+Z / Ctrl+Shift+Z undo a picture step when the last change was one."""
+    Ctrl+D duplicates it, the arrows nudge it 1 px (Shift: 10 px; Freeform); Ctrl+Z / Ctrl+Shift+Z undo a
+    picture step when the last change was one. With the note focused the keys are the picture's: the caret
+    is hidden, so typing does not go into the text. A field (search, a rename) keeps its own keys."""
     keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+    arrows = {Gdk.KEY_Left: (-1, 0), Gdk.KEY_Right: (1, 0), Gdk.KEY_Up: (0, -1), Gdk.KEY_Down: (0, 1),
+              Gdk.KEY_KP_Left: (-1, 0), Gdk.KEY_KP_Right: (1, 0), Gdk.KEY_KP_Up: (0, -1), Gdk.KEY_KP_Down: (0, 1)}
 
     def pressed(_c, keyval, _code, state):
         ink = getattr(page, "ink", None)
         edit = getattr(ink, "pictures", None) if ink is not None else None
         if edit is None:
+            return False
+        focus = window.get_focus()
+        if isinstance(focus, Gtk.Editable):
             return False
         control = bool(state & Gdk.ModifierType.CONTROL_MASK)
         shift = bool(state & Gdk.ModifierType.SHIFT_MASK)
@@ -1010,13 +1031,25 @@ def install_keys(window, page, on_undo) -> Gtk.EventControllerKey:
             edit.crop_apply()
             page.on_chosen()
             return True
-        if keyval in (Gdk.KEY_Delete, Gdk.KEY_BackSpace) and edit.crop is None:
+        if keyval in (Gdk.KEY_Delete, Gdk.KEY_KP_Delete, Gdk.KEY_BackSpace) and edit.crop is None:
             edit.delete(chosen)
             return True
         if control and keyval in (Gdk.KEY_d, Gdk.KEY_D):
             edit.duplicate(chosen)
             return True
-        return False
+        if focus is not None and focus is not page.view:
+            return False                         # a bar button or a panel: its own keys (Tab, arrows)
+        if keyval in arrows:
+            if not control and not state & Gdk.ModifierType.ALT_MASK:
+                step = 10 if shift else 1
+                dx, dy = arrows[keyval]
+                edit.nudge(chosen, dx * step, dy * step)
+            return True                          # never the hidden caret
+        if control or state & (Gdk.ModifierType.ALT_MASK | Gdk.ModifierType.SUPER_MASK):
+            return False                         # shortcuts (Ctrl+C, Ctrl+V, Ctrl+A ...) as ever
+        return Gdk.keyval_to_unicode(keyval) != 0 or keyval in (
+            Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_Tab, Gdk.KEY_ISO_Left_Tab, Gdk.KEY_Home, Gdk.KEY_End,
+            Gdk.KEY_Page_Up, Gdk.KEY_Page_Down)
 
     keys.connect("key-pressed", pressed)
     window.add_controller(keys)
