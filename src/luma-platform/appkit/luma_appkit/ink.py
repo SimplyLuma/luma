@@ -19,6 +19,7 @@ import gzip
 import hashlib
 import json
 import math
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -527,7 +528,7 @@ class InkLayer:
                  width: float = 0.0, device: str = 'local'):
         self.id = id or str(uuid.uuid4())
         self.layout, self.paper, self.size, self.width = layout, paper, size, width
-        self.paper_colour = ''  # '' = follows light and dark; else one of PAPER_COLOURS (kept only when set)
+        self.paper_colour = ''  # '' = follows light and dark; else one of PAPER_COLOURS or '#rrggbb' (kept only when set)
         self.view_at = ''  # clock of the last layout/paper/size choice ('' = never chosen)
         self.device = device
         self.items: dict[str, dict] = {}
@@ -593,14 +594,23 @@ class InkLayer:
     #: The paper's colour ('' follows light and dark). Older builds read past the key (from_json takes
     #: only what it knows); a save by one drops it, and a merge then prefers the copy that has it.
     PAPER_COLOURS = ('', 'white', 'cream', 'grey', 'dark')
+    _PAPER_HEX = re.compile(r'#[0-9a-f]{6}')
+
+    @classmethod
+    def paper_colour_ok(cls, value) -> bool:
+        """A preset name or a custom '#rrggbb' (lower case; builds before custom colours read past it)."""
+        return isinstance(value, str) and (value in cls.PAPER_COLOURS or cls._PAPER_HEX.fullmatch(value) is not None)
 
     def set_view(self, layout: str | None = None, paper: str | None = None, size: str | None = None,
                  stamp: str | None = None, paper_colour: str | None = None) -> None:
         """Choose the note's layout, paper, page size or paper colour; the latest choice wins in a merge."""
-        for value, allowed in ((layout, self.LAYOUTS), (paper, self.PAPERS), (size, self.SIZES),
-                               (paper_colour, self.PAPER_COLOURS)):
+        if isinstance(paper_colour, str) and paper_colour.startswith('#'):
+            paper_colour = paper_colour.lower()
+        for value, allowed in ((layout, self.LAYOUTS), (paper, self.PAPERS), (size, self.SIZES)):
             if value is not None and value not in allowed:
                 raise ValueError(f'{value!r} is not one of {allowed}')
+        if paper_colour is not None and not self.paper_colour_ok(paper_colour):
+            raise ValueError(f'{paper_colour!r} is not one of {self.PAPER_COLOURS} or #rrggbb')
         self.layout = layout or self.layout
         self.paper = paper or self.paper
         self.size = size or self.size
@@ -662,7 +672,7 @@ class InkLayer:
         layer.moved = {k: list(v) for k, v in data.get('moved', {}).items()}
         layer.view_at = str(data.get('view_at', ''))
         colour = data.get('paper_colour', '')
-        layer.paper_colour = colour if colour in cls.PAPER_COLOURS else ''   # a newer build's colour: follow light/dark
+        layer.paper_colour = colour if cls.paper_colour_ok(colour) else ''   # a newer build's colour: follow light/dark
         return layer
 
     @classmethod
