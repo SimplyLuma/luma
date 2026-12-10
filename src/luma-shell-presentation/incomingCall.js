@@ -159,6 +159,10 @@ export class CallTakeover {
     }
 
     _show(notification) {
+        // The buttons are rebuilt only when their set changes, so a second
+        // ringing call reuses the first call's buttons: they act on the call
+        // shown now, never on the one they were built for.
+        this._shown = notification;
         if (!this._actor)
             this._build();
         this._fit();
@@ -176,7 +180,7 @@ export class CallTakeover {
         if (key !== this._buttonsKey) {
             this._buttonsKey = key;
             this._buttons.destroy_all_children();
-            const invoke = id => () => action(notification, id)?.activate();
+            const invoke = id => () => action(this._shown, id)?.activate();
             if (ringing) {
                 this._buttons.add_child(this._button('Decline', 'luma-phone-hangup-symbolic', 'luma-call-takeover-decline', invoke('decline')));
                 this._buttons.add_child(this._button('Answer', 'luma-phone-symbolic', 'luma-call-takeover-answer', invoke('answer')));
@@ -230,6 +234,7 @@ export class CallTakeover {
     }
 
     _hide() {
+        this._shown = null;
         this._stopClock();
         this._release();
         this._actor?.hide();
