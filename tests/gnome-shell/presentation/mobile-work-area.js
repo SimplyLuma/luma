@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Mobile: the status bar reserves the top edge and an ordinary window is
-// maximized into the work area below it; a window whose application asked
-// for fullscreen keeps it, Android task windows (which inset themselves from
-// bars.json) stay full screen, and Tablet and Desktop are unchanged.
+// maximized into the work area below it. Tablet maximizes too, into a work
+// area that reserves nothing, so a client sees fullscreen only when it asked.
+// A window whose application asked for fullscreen keeps it, Android task
+// windows (which inset themselves from bars.json) stay full screen, and
+// Desktop is unchanged.
 // Run: gjs -m mobile-work-area.js (node mobile-work-area.js works too).
 const gjs = typeof globalThis.ARGV !== 'undefined';
 const files = gjs ? (await import('gi://GLib')).default : await import('node:fs');
@@ -66,10 +68,12 @@ const placed = (mode, options, app = null) => {
 
 // Which windows Mobile places below the status bar.
 assert.equal(fixture('mobile')._placesInWorkArea(window()), true, 'mobile: an ordinary window uses the work area');
-assert.equal(fixture('tablet')._placesInWorkArea(window()), false, 'tablet: unchanged');
+assert.equal(fixture('tablet')._placesInWorkArea(window()), true, 'tablet: an ordinary window uses the work area');
 assert.equal(fixture('desktop')._placesInWorkArea(window()), false, 'desktop: unchanged');
-const android = window(); apps.set(android, {get_id: () => 'waydroid.org.example.game'});
+const android0 = () => { const w = window(); apps.set(w, {get_id: () => 'waydroid.org.example.game'}); return w; };
+const android = android0();
 assert.equal(fixture('mobile')._placesInWorkArea(android), false, 'mobile: a Waydroid app window stays full screen');
+assert.equal(fixture('tablet')._placesInWorkArea(android0()), false, 'tablet: a Waydroid app window stays full screen');
 assert.equal(fixture('mobile')._placesInWorkArea(window({wmClass: 'org.projectluma.android'})), false,
     'mobile: the Android task window stays full screen');
 assert.equal(fixture('mobile')._placesInWorkArea(window({wmClass: 'Waydroid.org.example.Game'})), false,
@@ -86,7 +90,12 @@ assert.equal(placed('mobile', {fullscreen: true, mutter0049: false}), '',
     'mobile: without client-fullscreen a fullscreen window keeps it (it may have asked)');
 assert.equal(placed('mobile', {}, 'waydroid.org.example.game'), 'make_fullscreen',
     'mobile: an Android task window is made full screen');
-assert.equal(placed('tablet', {}), 'make_fullscreen', 'tablet: a window the tasks do not place is full screen');
+assert.equal(placed('tablet', {}), 'maximize:3', 'tablet: an ordinary window is maximized, not made fullscreen');
+assert.equal(placed('tablet', {fullscreen: true}), 'unmake_fullscreen,maximize:3',
+    'tablet: fullscreen the Shell gave a window before this rule becomes maximized');
+assert.equal(placed('tablet', {fullscreen: true, asked: true}), '', 'tablet: a window that asked for fullscreen keeps it');
+assert.equal(placed('tablet', {}, 'waydroid.org.example.game'), 'make_fullscreen',
+    'tablet: an Android task window is made full screen');
 
 // The status bar's strut: reserved in Mobile only, re-tracked once per change.
 const p = fixture('mobile');
