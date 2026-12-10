@@ -608,6 +608,29 @@ class LayoutTest(InkWindow):
         draw(self.ink.over, line(x, y, x + 40, y + 10))
         self.assertAlmostEqual(self.ink.layer.strokes()[-1].width, 3.0)
 
+    def test_canvas_dots_are_drawn_once_not_every_frame(self):
+        # A pen stroke redraws the ink canvas and GTK snapshots the frame again each frame: the dots
+        # (thousands of nodes, ~6 ms in Python on a Surface) come from a cached node.
+        self.w._set_ink_layout('canvas')
+        pump(.5)
+        frame = self.ink.frame
+        calls = []
+        dots = frame._dots
+        frame._dots = lambda snap: (calls.append(1), dots(snap))
+        try:
+            frame._bg_key = None
+            for _ in range(3):
+                frame.do_snapshot(Gtk.Snapshot())
+            self.assertEqual(len(calls), 1)
+            first = frame._background()
+            self.ink.set_zoom(2.0)
+            pump(.4)
+            frame.do_snapshot(Gtk.Snapshot())
+            self.assertEqual(len(calls), 2)                 # a zoom draws them again
+            self.assertIsNot(frame._background(), first)
+        finally:
+            del frame._dots
+
     def test_pinch_on_the_canvas_zooms_and_leaves_the_scroll_alone(self):
         # As published (0.1.10): a pinch only changes the zoom; the scroller pans.
         self.w._set_ink_layout('canvas')

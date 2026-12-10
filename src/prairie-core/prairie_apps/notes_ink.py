@@ -404,14 +404,9 @@ def _frame_class():
             if lagging:
                 snapshot.save()
                 snapshot.translate(Graphene.Point().init(-self.lag[0], -self.lag[1]))
-            if self.layout == "pages":
-                self._paper(snapshot)
-            elif self.layout == "canvas":
-                if self.paper == "plain":
-                    self._dots(snapshot)
-                else:
-                    self._rule(snapshot, 0.0, 0.0, float(self.get_width()) + abs(self.lag[0]),
-                               float(self.get_height()) + abs(self.lag[1]))
+            background = self._background()
+            if background is not None:
+                snapshot.append_node(background)
             for child in (self.ink.under, self.head, self.ink.view, self.ink.over):
                 if child is self.ink.view:
                     self.ink.paint_pictures(snapshot, front=False)   # pictures sit behind the text...
@@ -426,6 +421,31 @@ def _frame_class():
                 self._handle(snapshot)
             if lagging:
                 snapshot.restore()
+
+        def _background(self):
+            """The paper, dots or lines as one render node, built again only when what they depend on
+            changes. A pen stroke redraws the ink canvas, and GTK snapshots its parents again each frame:
+            drawing thousands of dots in Python every frame (about 6 ms on a Surface) cost every other
+            frame at 90 Hz."""
+            if self.layout not in ("pages", "canvas"):
+                return None
+            width, height = self.get_width(), self.get_height()
+            key = (self.layout, self.paper, self.dark, self.size, self.pages, self.scale, self.origin,
+                   self.offset, width, height, self.lag,
+                   self.ink.grid_row() if self.paper != "plain" else None)
+            if key != self._bg_key:
+                snap = Gtk.Snapshot()
+                if self.layout == "pages":
+                    self._paper(snap)
+                elif self.paper == "plain":
+                    self._dots(snap)
+                else:
+                    self._rule(snap, 0.0, 0.0, float(width) + abs(self.lag[0]), float(height) + abs(self.lag[1]))
+                self._bg_key, self._bg_node = key, snap.to_node()
+            return self._bg_node
+
+        _bg_key = None
+        _bg_node = None
 
         def _snapshot_text(self, snapshot) -> None:
             """The text, each block's share of it moved to where the block is (beside an earlier block)."""
