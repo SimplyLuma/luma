@@ -85,6 +85,8 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/libssc.spec" \
   "$rpmbuild_dir" "$builder_container" '
     set -euo pipefail
     architecture=$(rpm --eval "%{_arch}")
+    # RPM_BUILD_NCPUS bounds the parallel test runs (emulated builders time out).
+    if [ -n "'"${RPM_BUILD_NCPUS:-}"'" ]; then mkdir -p "$HOME"; printf '"'"'%%_smp_build_ncpus %s\n'"'"' "'"${RPM_BUILD_NCPUS:-}"'" >"$HOME/.rpmmacros"; fi
     dnf5 -y install rpm-build dnf5-plugins cpio
     # libssc first: iio-sensor-proxy builds against its headers.
     dnf5 -y builddep SPECS/libssc.spec
