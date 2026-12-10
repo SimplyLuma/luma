@@ -174,6 +174,8 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/mutter.spec" \
         ./usr/lib64/libmutter-18.so.0.0.0
       grep -aFq "meta_wayland_compositor_set_layer_shell_grants" \
         ./usr/lib64/libmutter-18.so.0.0.0
+      grep -aFq "Double tap on a dark screen" \
+        ./usr/lib64/libmutter-18.so.0.0.0
       if grep -aFq "Dropped %u key event" ./usr/lib64/libmutter-18.so.0.0.0; then
         echo "error: this Mutter still drops keys typed during a focus handover" >&2
         exit 1
