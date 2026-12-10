@@ -16,9 +16,8 @@ from unittest import mock
 
 from notes_ink_runtime import InkWindow, pump, render_window  # noqa: E402  (sets the gi versions)
 from notes_capture_unit import FLAT, SKEWED, TILTED, page_photo  # noqa: E402
-from gi.repository import Adw, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, GLib  # noqa: E402
 
-from prairie_apps import notes_capture  # noqa: E402
 from prairie_apps.notes_capture_insert import scan_page_width  # noqa: E402
 
 FIXTURE_DIR = Path(tempfile.mkdtemp(prefix='notes-capture-camera-'))
