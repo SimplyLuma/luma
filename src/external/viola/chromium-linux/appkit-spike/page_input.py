@@ -141,6 +141,7 @@ class PageInput:
                 return
             self.session = result['sessionId']
             self.page_requests.call('Page.enable', {}, self.session, lambda _: None)
+            getattr(self, 'on_attached', lambda _session: None)(self.session)
             self.flush_resize()
         self.page_requests.call('Target.attachToTarget', {
             'targetId': target, 'flatten': True}, None, attached)

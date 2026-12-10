@@ -183,6 +183,9 @@ class IntegratedWindow(AppWindow):
         self.responsive = ResponsiveChrome(self)
         from native_find import NativeFind
         self.find = NativeFind(self)
+        from page_fullscreen import PageFullscreen
+        self.page_fullscreen = PageFullscreen(self)
+        self.fullscreen_keys = self.page_fullscreen.install_keys()
         if mini:
             from native_mini import NativeMini
             self.mini_presentation = NativeMini(self)
@@ -224,6 +227,8 @@ class IntegratedWindow(AppWindow):
             self.submit(lambda: self.services.send('sidebar', channel, payload))
 
     def _toggle_sidebar(self):
+        if self.page_fullscreen.page:
+            return
         if not self.mini and (self.phone or self.get_width() < 900):
             self.responsive.show_tabs()
             return
@@ -246,6 +251,8 @@ class IntegratedWindow(AppWindow):
             self.address_suggestions.changed()
 
     def _focus_address(self):
+        if hasattr(self, 'page_fullscreen'):
+            self.page_fullscreen.leave_page()
         if hasattr(self, 'find'):
             self.find.close(refocus=False)
         if hasattr(self, 'responsive'):
@@ -352,6 +359,17 @@ class IntegratedWindow(AppWindow):
                 self.submit(lambda: self.services.dismiss_menu(nonce))
                 GLib.idle_add(lambda: (self.find.open(), False)[1])
                 return
+            # Chromium's full screen would also stay on the hidden display;
+            # this window is the one that goes full screen.
+            zoom = next((row for row in description.get('items', [])
+                         if row.get('role') == 'zoom' and path[:1] == [row.get('index')]), None)
+            child = next((child for child in (zoom or {}).get('children', [])
+                          if path == [zoom['index'], child.get('index')]), None)
+            if (child and child.get('label') == 'Full screen'
+                    and child.get('enabled') and child.get('visible')):
+                self.submit(lambda: self.services.dismiss_menu(nonce))
+                GLib.idle_add(lambda: (self.page_fullscreen.toggle(), False)[1])
+                return
             self.submit(lambda: self.services.activate_menu(nonce, path))
         menu = NativeMenu(description, local_activate or retained_activate,
             repeat=self.repeat_menu_action, context=self.context,
@@ -450,6 +468,7 @@ class IntegratedWindow(AppWindow):
                 self.state.get(key) != state.get(key) for key in ('activeTabId', 'activeUrl')):
             self.open_popover.popdown()
         if self.state and self.state.get('activeTabId') != state.get('activeTabId'):
+            self.page_fullscreen.tab_changed()
             self.address_suggestions.close()
             self.new_tab_pending = False
             self.address.set_text('' if state.get('activeUrl') == 'about:blank'

@@ -71,6 +71,7 @@ class ResponsiveChrome:
             host.declare_narrow_width(COMPACT_WIDTH)
         self.phone = False
         self.compact = False
+        self.page_fullscreen = False
         self.query_generation = 0
         self.query_timer = None
         self.search = None
@@ -130,15 +131,44 @@ class ResponsiveChrome:
     def on_tv(self):
         return self.tv is not None and self.tv.active
 
+    def sync_sidebar(self):
+        layout = self.host.sidebar_layout
+        shown = not self.on_tv() and not self.compact and not self.page_fullscreen
+        layout.fixed.set_visible(shown and not layout.collapsed)
+        layout.handle.set_visible(shown and not layout.collapsed)
+        layout.edge.set_visible(shown and layout.collapsed)
+
+    def set_page_fullscreen(self, enabled):
+        """A full screen page is the whole window: no sidebar, bar or handle over it."""
+        if enabled == self.page_fullscreen:
+            return
+        self.page_fullscreen = enabled
+        if enabled:
+            self.query_generation += 1
+            self.host.address_suggestions.close()
+            self.center.close_search()
+            self.center.fold()
+            self.panel = None
+            if getattr(self, 'share_sheet', None):
+                self.share_sheet.close()
+            if self.finding():
+                self.host.find.close(refocus=False)
+            self.host.sidebar_layout.hide_peek()
+        if not self.host.mini:
+            self.sync_sidebar()
+        # The kit owns the bar's own visibility through its states; whether
+        # it is mapped at all is the window's.
+        for widget in (self.center, self.bar_handle):
+            widget.set_child_visible(not enabled)
+        self.host.page.grab_focus()
+
     def tv_changed(self):
         """TV posture began or ended: the page is the whole screen, and the bar is on demand."""
         tv = self.on_tv()
         layout = self.host.sidebar_layout
         layout.hide_peek()
         self.host.toggle.set_visible(not tv and not self.phone)
-        layout.fixed.set_visible(not tv and not self.compact and not layout.collapsed)
-        layout.handle.set_visible(not tv and not self.compact and not layout.collapsed)
-        layout.edge.set_visible(not tv and not self.compact and layout.collapsed)
+        self.sync_sidebar()
         self.bar_hidden = False
         self.center.bar.remove_css_class('viola-bar-tucked')
         self.center.bar.set_visible(True)
@@ -188,12 +218,9 @@ class ResponsiveChrome:
             self.host.toolbar.set_visible(False)
             self.host.toggle.set_visible(not phone)
             if self.host.phone_device:
-                self.host.title_bar.set_visible(not phone)
+                self.host.title_bar.set_visible(not phone and not self.host.has_css_class('lumaui-immersive'))
             self.host.set_phone_bleed(phone)
-            tv = self.on_tv()
-            layout.fixed.set_visible(not tv and not compact and not layout.collapsed)
-            layout.handle.set_visible(not tv and not compact and not layout.collapsed)
-            layout.edge.set_visible(not tv and not compact and layout.collapsed)
+            self.sync_sidebar()
             self.query_generation += 1
             finding = self.finding()
             if finding:

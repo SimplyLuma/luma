@@ -10,6 +10,7 @@ from browser_favicons import BrowserFavicons
 from native_media import NativeMedia
 from native_identity_menu import NativeIdentityMenu
 from page_input import PageInput
+from page_fullscreen import BINDING as PAGE_FULLSCREEN_BINDING
 
 
 def application_menu(services):
@@ -108,7 +109,11 @@ class NativeWindows:
         window.page_input.on_motion = window.responsive.pointer_moved
         from native_dialogs import NativeDialogs
         context['dialogs'] = NativeDialogs(window)
-        window.page_input.on_session_changed = context['dialogs'].sync
+        def session_changed(sync=context['dialogs'].sync):
+            sync()
+            window.page_fullscreen.session_changed()
+        window.page_input.on_session_changed = session_changed
+        window.page_input.on_attached = window.page_fullscreen.attached
         return context
 
     def event(self, event):
@@ -124,6 +129,14 @@ class NativeWindows:
                 if not context['closed']:
                     GLib.idle_add(lambda owner=context, packet=event:
                                   owner['window'].page_input.page_event(packet)
+                                  if not owner['closed'] else False)
+        if event.get('method') == 'Page.frameNavigated' or (
+                event.get('method') == 'Runtime.bindingCalled'
+                and event.get('params', {}).get('name') == PAGE_FULLSCREEN_BINDING):
+            for context in tuple(self.contexts.values()):
+                if not context['closed']:
+                    GLib.idle_add(lambda owner=context, packet=event:
+                                  owner['window'].page_fullscreen.event(packet)
                                   if not owner['closed'] else False)
         if event.get('method') in ('Page.javascriptDialogOpening','Page.javascriptDialogClosed'):
             for context in tuple(self.contexts.values()):
