@@ -50,6 +50,11 @@ TRUSTED_ONLY = {"ReplaceRecoveryKey", "ProbeAccount", "ConfirmJoin", "Acknowledg
 # Join approvals: also Luma's approvals agent (luma-approvals, Approvers= in /usr/lib/luma-os/session-shells.d), which
 # shows them in sessions whose shell has no Luma approval card. It reaches nothing else here.
 APPROVAL_METHODS = {"ListJoinRequests", "ApproveJoin", "DenyJoin"}
+# Calls on the offers thread (see Service.offers_pool).
+OFFER_METHODS = {"PublishGlideOffer", "WithdrawGlideOffer", "PublishHopOffer", "WithdrawHopOffer", "PublishNearbyOffer",
+                 "WithdrawNearbyOffer"}
+# Seconds between tries to offer again while the Hub can't be reached after the network came back (about a minute).
+OFFER_RETRY = (1, 2, 4, 8, 15, 30)
 # Universal Clipboard: only the Shell reads and writes the clipboard (clipboard.py).
 TRUSTED_ONLY |= {"PublishClipboard", "GetClipboard", "TakeClipboard", "CopiedHere"}
 # Continuity Camera: only the Shell and Settings turn a camera on another device on.
@@ -89,6 +94,10 @@ class Service(OverviewMethods):
         self.poll_wake = threading.Event()  # set once Sync is on here: the long-poll starts
         self.stop = threading.Event()
         self.pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="dbus")
+        # Glide, Hop and Nearby offers never wait behind other calls (a Continue snapshot, a camera offer): a device
+        # waking up is listed on the others as soon as its offer is out. One thread keeps publish and withdraw in order.
+        self.offers_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="offers")
+        self._offers_round = 0
         self.connection: Gio.DBusConnection | None = None
         self.setup = None
         self.seq = 0
@@ -398,7 +407,7 @@ class Service(OverviewMethods):
                 return
             self._flush_events()
             GLib.idle_add(invocation.return_value, result)
-        self.pool.submit(run)
+        (self.offers_pool if method in OFFER_METHODS else self.pool).submit(run)
 
     @staticmethod
     def _json(value) -> GLib.Variant:
@@ -1208,6 +1217,8 @@ class Service(OverviewMethods):
         if self._monitor is None or self._monitor.get_network_available():
             self.network.set()
         self.pool.submit(self._publish_continue, "resume")      # a session that didn't go out before sleep
+        if self.network.is_set():
+            self._offers_back("resume")
         self.wake.set()
 
     def _before_sleep(self) -> None:
@@ -1225,10 +1236,42 @@ class Service(OverviewMethods):
             return
         was = self.network.is_set()
         self.network.set()
+        if not was:
+            self._offers_back("network")
         if self.handoff.pending:
             self.pool.submit(self._publish_continue, "network")
         if not was:
             self.wake.set()
+
+    def _offers_back(self, why: str) -> None:
+        """The network is (maybe) back: this device's offers go out again now, on their own thread, and again after
+        OFFER_RETRY while the Hub can't be reached yet (Wi-Fi up a moment before DNS). A newer round replaces this one."""
+        self._offers_round += 1
+        self.offers_pool.submit(self._offers_try, why, self._offers_round, 0, time.monotonic())
+
+    def _offers_try(self, why: str, round_: int, attempt: int, started: float) -> None:
+        if round_ != self._offers_round or self.sync is None or not self.network.is_set():
+            return
+        try:
+            results = self.sync.refresh_offers()
+        except Exception:  # noqa: BLE001 - logged; the clients' own renewals still come
+            log.exception("offers: offering again after the %s failed", why)
+            return
+        self._flush_events()
+        waiting = sorted(zone for zone, result in results.items() if result in ("offline", "paused"))
+        if not waiting:
+            if any(result == "published" for result in results.values()):
+                log.info("offers: %s after the %s (%d ms)", ", ".join(f"{z} {r}" for z, r in sorted(results.items())),
+                         why, (time.monotonic() - started) * 1000)
+            return
+        if attempt >= len(OFFER_RETRY):
+            log.info("offers: %s still waiting for the Hub after the %s; the clients renew them", ", ".join(waiting), why)
+            return
+
+        def again() -> bool:
+            self.offers_pool.submit(self._offers_try, why, round_, attempt + 1, started)
+            return False
+        GLib.timeout_add(int(OFFER_RETRY[attempt] * 1000), again)
 
     # ------------------------------------------------------------ callers and polkit
     def _pid(self, sender: str) -> int:
