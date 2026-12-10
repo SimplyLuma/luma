@@ -1126,7 +1126,10 @@ def removal_health(manifest: dict, name: str) -> list[str]:
                 and not path.startswith("/usr/lib/extension-release.d/") and os.path.lexists(path):
             problems.append(f"{path} is still on the system")
             break
-    units = mod_units(manifest)
+    # A unit or D-Bus service file another merged layer ships too stays on the system, loaded and
+    # activatable from that layer (Plasma Mobile and KDE Plasma ship the same plasma-*.service).
+    units = {scope: [unit for unit in found if f"/usr/lib/systemd/{scope}/{unit}" not in shared]
+             for scope, found in mod_units(manifest).items()}
     loaded = []
     if units["system"]:
         run("systemctl", "reset-failed", *units["system"], check=False)
@@ -1144,7 +1147,8 @@ def removal_health(manifest: dict, name: str) -> list[str]:
                    if state != "not-found"]
     if loaded:
         problems.append("units still loaded: " + ", ".join(loaded))
-    names = set(manifest.get("dbus_names", []))
+    names = set(manifest.get("dbus_names", [])) - {
+        Path(path).stem for path in shared if path.startswith("/usr/share/dbus-1/") and path.endswith(".service")}
     if names:
         left = names & activatable(None)
         for user in user_managers():

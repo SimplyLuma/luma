@@ -648,6 +648,39 @@ class DesktopMods(unittest.TestCase):
                     mock.patch.object(engine, "base_health", lambda: []):
                 self.assertEqual(engine.removal_health(engine.load("kde-plasma"), "kde-plasma"), expected)
 
+    def test_off_leaves_units_and_services_another_merged_desktop_ships_too(self):
+        # Plasma Mobile and KDE Plasma ship the same plasma-*.service and D-Bus activation files: turning one
+        # off while the other is merged leaves them loaded and activatable from the other layer.
+        unit, own = "/usr/lib/systemd/user/plasma-kwin_wayland.service", "/usr/lib/systemd/user/fbd-alert-slider.service"
+        service = "/usr/share/dbus-1/services/org.kde.KSplash.service"
+        for name in ("kde-plasma", "plasma-mobile"):
+            manifest = desktop_manifest(name)
+            paths = [unit, service] + ([own] if name == "plasma-mobile" else [])
+            manifest["layers"]["sysext"]["files"] += [{"path": path, "type": "file", "mode": "0644"} for path in paths]
+            manifest["units"] = [path for path in paths if path.startswith("/usr/lib/systemd/")]
+            manifest["dbus_names"] = ["org.kde.KSplash"]
+            self.deliver(manifest)
+        busctl = '[{"name": "org.kde.KSplash"}]'
+        loaded = {"plasma-kwin_wayland.service", "fbd-alert-slider.service"}
+        for merged, expected in (({"kde-plasma"}, ["units still loaded: fbd-alert-slider.service (luma)"]),
+                                 (set(), ["units still loaded: plasma-kwin_wayland.service (luma), "
+                                          "fbd-alert-slider.service (luma)",
+                                          "D-Bus names still activatable: org.kde.KSplash"])):
+            fake = Commands(loaded=loaded)
+
+            def run(*args, check=True, timeout=600, fake=fake):
+                if args[:1] == ("busctl",) and "--activatable" in args:
+                    import subprocess
+                    return subprocess.CompletedProcess(args, 0, busctl, "")
+                return fake(*args, check=check, timeout=timeout)
+            with self.subTest(merged=merged), mock.patch.object(engine, "run", run), \
+                    mock.patch.object(engine, "merged_extensions", lambda: set(merged)), \
+                    mock.patch.object(engine, "layer_processes", lambda manifest: []), \
+                    mock.patch.object(engine.os.path, "lexists", lambda path: False), \
+                    mock.patch.object(engine.system_caches, "problems", lambda: []), \
+                    mock.patch.object(engine, "base_health", lambda: []):
+                self.assertEqual(engine.removal_health(engine.load("plasma-mobile"), "plasma-mobile"), expected)
+
     def test_steps_name_the_desktop_and_android_keeps_its_words(self):
         self.assertEqual(engine.steps(desktop_manifest(), "reinstall")[2], "Turning KDE Plasma on")
         self.assertEqual(engine.steps(desktop_manifest(), "remove")[2], "Turning KDE Plasma off")
