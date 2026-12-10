@@ -2,8 +2,10 @@
 """InkCanvas: draws and edits an InkLayer (luma_appkit.ink) with a pen, mouse or finger.
 
 Latency: finished ink is one cached render node, rebuilt only when the layer changes; each frame adds just
-the live stroke, filled as a GskPath on the GPU. Every hardware sample is used (the stylus backlog), so a
-240 Hz pen draws its real curve, not one point per frame. Redraws ride the frame clock (queue_draw).
+the live stroke, filled as a GskPath on the GPU. Every hardware sample is kept with its own time: GTK hands
+over one motion event per frame, carrying the samples since the last one as its history (the backlog), and
+the event's own sample comes after those. Redraws ride the frame clock (queue_draw). A pen in range shows
+no cursor and no hover mark over the canvas: the ink appears where the tip touches.
 
 Input: a pen draws with the chosen tool and its eraser end always erases. A mouse, touchpad or finger draws
 only while `drawing` is on (the app's Draw key); once a pen has been seen, touch never draws and is ignored
@@ -73,7 +75,7 @@ class InkCanvas(Gtk.Widget):
         self._node = None
         self._pen_busy_until = 0
         self._pen_down = False
-        self._hover = None
+        self._cursor_hidden = False
         self._partner: 'InkCanvas | None' = None
         self.placement = None  # stroke -> (x, y, scale) | None
         self.anchoring = None  # finished stroke (canvas coordinates) -> stroke as stored
@@ -333,13 +335,6 @@ class InkCanvas(Gtk.Widget):
                 self._fill(snapshot, canvas._builder.stroke(), live=True)
         if self.role != 'under':
             self._selection_chrome(snapshot)
-        if self._hover is not None and self.role != 'under':
-            x, y, r = self._hover
-            rect = Graphene.Rect().init(x - r, y - r, 2 * r, 2 * r)
-            rounded = Gsk.RoundedRect()
-            rounded.init_from_rect(rect, r)
-            c = self.colour(self.ink, 'pen')
-            snapshot.append_border(rounded, [1.2] * 4, [c] * 4)
 
     def _dashed(self, snapshot, points, closed: bool) -> None:
         if len(points) < 2:
@@ -395,6 +390,7 @@ class InkCanvas(Gtk.Widget):
         drag.connect('cancel', lambda *_: self.cancel())
         self.add_controller(drag)
         motion = Gtk.EventControllerMotion()
+        motion.connect('motion', self._on_pointer_motion)
         motion.connect('leave', self._on_leave)
         self.add_controller(motion)
 
@@ -411,42 +407,60 @@ class InkCanvas(Gtk.Widget):
         ok, value = gesture.get_axis(axis)
         return value if ok else default
 
+    @staticmethod
+    def _event_ms(gesture):
+        event = gesture.get_current_event()
+        return event.get_time() if event is not None else None
+
+    def _pen_cursor(self, hidden: bool) -> None:
+        if hidden != self._cursor_hidden:
+            self._cursor_hidden = hidden
+            self.set_cursor_from_name('none' if hidden else None)
+
     def _on_proximity(self, gesture, x, y) -> None:
         first = not self.pen_seen
         self.pen_seen = True
         self._pen_busy_until = self._now() + _PALM_MS
-        r = (ERASER_RADIUS if self._tool_of(gesture) == 'eraser' else max(2.0, self.width / 2)) / self._k()
-        self._hover = (x, y, r)
-        self.queue_draw()
+        self._pen_cursor(True)
         if first or not self._pen_down:
             self.emit('pen-near', True)
 
+    def _on_pointer_motion(self, motion, _x, _y) -> None:
+        device = motion.get_current_event_device()
+        if device is not None and device.get_source() not in (Gdk.InputSource.PEN, Gdk.InputSource.TOUCHSCREEN):
+            self._pen_cursor(False)   # the mouse or touchpad is back: its cursor shows again
+
     def _on_leave(self, *_args) -> None:
-        if self._hover is not None:
-            self._hover = None
-            self.queue_draw()
+        if not self._pen_down:
+            self._pen_cursor(False)
 
     def _on_pen_down(self, gesture, x, y) -> None:
         self.pen_seen = self._pen_down = True
-        self._hover = None
+        self._pen_cursor(True)
         self.emit('pen-near', True)
-        self.begin(x, y, self._axis(gesture, Gdk.AxisUse.PRESSURE, 1.0), tool=self._tool_of(gesture))
+        self.begin(x, y, self._axis(gesture, Gdk.AxisUse.PRESSURE, 1.0), tool=self._tool_of(gesture),
+                   t_ms=self._event_ms(gesture))
 
     def _on_pen_motion(self, gesture, x, y) -> None:
         if not self._pen_down:
             return
         ok, backlog = gesture.get_backlog()
-        if ok and backlog:
-            for c in backlog:
-                a = c.axes
-                self.extend(a[int(Gdk.AxisUse.X)], a[int(Gdk.AxisUse.Y)], a[int(Gdk.AxisUse.PRESSURE)],
-                            t_ms=c.time)
-        else:
-            self.extend(x, y, self._axis(gesture, Gdk.AxisUse.PRESSURE, 1.0))
+        now = self._event_ms(gesture)
+        last = None
+        for c in (backlog or ()) if ok else ():
+            a = c.axes
+            last = (c.time, a[int(Gdk.AxisUse.X)], a[int(Gdk.AxisUse.Y)])
+            self.extend(last[1], last[2], a[int(Gdk.AxisUse.PRESSURE)], t_ms=c.time)
+        # The event's own sample follows its history (GTK leaves it out of the backlog).
+        if last is None or (now, x, y) != last:
+            self.extend(x, y, self._axis(gesture, Gdk.AxisUse.PRESSURE, 1.0), t_ms=now)
 
     def _on_pen_up(self, gesture, x, y) -> None:
         self._pen_down = False
         self._pen_busy_until = self._now() + _PALM_MS
+        if self._builder is not None:
+            self.extend(x, y, self._builder.points[-1][2] if self._builder.points else None,
+                        t_ms=self._event_ms(gesture))
         self.end()
 
     def _on_drag_begin(self, gesture, x, y) -> None:

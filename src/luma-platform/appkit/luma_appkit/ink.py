@@ -2,8 +2,8 @@
 """Handwriting ink, without GTK: strokes, smoothing, outlines, erasing, undo and the ink layer format.
 
 A stroke is a centre line of samples (x, y in points, pressure 0-1, tilt 0-1, ms since the previous sample).
-`StrokeBuilder` smooths live input (one-euro filter on position, eased pressure; mouse and touch get a
-speed-derived pressure) and `outline()` turns a centre line into the filled shape that is drawn: variable
+`StrokeBuilder` keeps every live sample as it came, with its time (no smoothing: a filter makes fast
+writing lag and then jump; mouse and touch get a speed-derived pressure) and `outline()` turns a centre line into the filled shape that is drawn: variable
 width with round caps for the pen and pencil, a flat chisel for the highlighter.
 
 `InkLayer` is one note's ink, stored as a content-addressed blob (gzip of canonical JSON, "lumaink": 1).
@@ -29,7 +29,7 @@ _UNIT = 16  # stored positions are 1/16 pt
 
 # tool -> (radius at no pressure, radius at full pressure, as fractions of width / 2; flat ends)
 TOOL_SHAPE = {
-    'pen': (0.3, 1.0, False),
+    'pen': (0.45, 1.0, False),
     'pencil': (0.45, 0.8, False),
     'highlighter': (1.0, 1.0, True),
 }
@@ -94,7 +94,9 @@ class Stroke:
 
     def radius(self, pressure: float) -> float:
         lo, hi, _ = TOOL_SHAPE.get(self.tool, TOOL_SHAPE['pen'])
-        return self.width / 2 * (lo + (hi - lo) * max(0.0, min(1.0, pressure)))
+        # Square root: pens report light writing as 0.0-0.3 (Surface Slim Pen: median 0.22), which a straight
+        # line would draw as a hairline that comes and goes with the hand; this keeps light writing solid.
+        return self.width / 2 * (lo + (hi - lo) * math.sqrt(max(0.0, min(1.0, pressure))))
 
     def bounds(self) -> tuple[float, float, float, float]:
         if not self.points:
@@ -132,42 +134,33 @@ class StrokeBuilder:
     """Feeds live samples into a stroke. `add()` is cheap enough to call for every hardware sample (240 Hz
     pens send several per frame); `points` is what the live stroke draws this frame."""
 
-    MIN_STEP = 0.35  # points; closer samples only update pressure
-
     def __init__(self, tool: str = 'pen', ink: str = 'ink', width: float = 2.0):
         self.tool, self.ink, self.width = tool, ink, width
         self.points: list[tuple] = []
-        self._fx, self._fy = OneEuro(), OneEuro()
-        self._p = None
-        self._raw = None
         self._t = None
 
     def add(self, x: float, y: float, pressure: float | None = None, tilt: float = 0.0,
             t_ms: float | None = None) -> None:
+        """One sample, kept as it came (only an exact repeat of the last position just updates it)."""
         t_ms = time.monotonic() * 1000 if t_ms is None else t_ms
         dt = 0 if self._t is None else max(0, int(round(t_ms - self._t)))
+        last = self.points[-1] if self.points else None
         if pressure is None:  # mouse, touch: faster is thinner, as a felt-tip
-            if self._raw is None or dt <= 0:
-                pressure = 0.7
+            if last is None or dt <= 0:
+                pressure = 0.7 if last is None else last[2]
             else:
-                speed = math.hypot(x - self._raw[0], y - self._raw[1]) / max(1, dt)  # pt per ms
+                speed = math.hypot(x - last[0], y - last[1]) / dt  # pt per ms
                 pressure = max(0.35, min(1.0, 1.0 - speed * 0.35))
-        self._p = pressure if self._p is None else self._p + (pressure - self._p) * 0.5
-        self._raw, self._t = (x, y), t_ms
-        sx, sy = self._fx(x, t_ms / 1000), self._fy(y, t_ms / 1000)
-        if self.points and math.hypot(sx - self.points[-1][0], sy - self.points[-1][1]) < self.MIN_STEP:
-            last = self.points[-1]
-            self.points[-1] = (last[0], last[1], self._p, tilt, last[4])
+                pressure = last[2] + (pressure - last[2]) * 0.5   # a made-up pressure: eased, not jumpy
+        if last is not None and (x, y) == (last[0], last[1]):
+            self.points[-1] = (x, y, max(last[2], pressure), tilt, last[4])
             return
-        self.points.append((sx, sy, self._p, tilt, dt))
+        if self._t is None or t_ms >= self._t:
+            self._t = t_ms
+        self.points.append((x, y, pressure, tilt, dt))
 
     def finish(self) -> Stroke | None:
-        """Ends where the pen lifted (the filter lags a little) and returns the stroke, or None for a tap
-        that drew nothing."""
-        if self._raw is not None and self.points:
-            last = self.points[-1]
-            if math.hypot(self._raw[0] - last[0], self._raw[1] - last[1]) >= self.MIN_STEP:
-                self.points.append((self._raw[0], self._raw[1], self._p, last[3], 0))
+        """The stroke, or None for a tap that drew nothing."""
         if not self.points:
             return None
         if len(self.points) == 1:  # a dot
@@ -194,14 +187,21 @@ def outline(points, radius, flat: bool = False, cap_steps: int = 8) -> list[tupl
                 for a in (2 * math.pi * i / (cap_steps * 2) for i in range(cap_steps * 2))]
     left, right, normals = [], [], []
     n = len(pts)
+    reach = 0.5  # pt: neighbours closer than this give the direction no better than sensor noise
     for i in range(n):
-        ax, ay = pts[max(0, i - 1)][:2]
-        bx, by = pts[min(n - 1, i + 1)][:2]
+        x, y = pts[i][:2]
+        a = i - 1
+        while a > 0 and abs(pts[a][0] - x) + abs(pts[a][1] - y) < reach:
+            a -= 1
+        b = i + 1
+        while b < n - 1 and abs(pts[b][0] - x) + abs(pts[b][1] - y) < reach:
+            b += 1
+        ax, ay = pts[max(0, a)][:2]
+        bx, by = pts[min(n - 1, b)][:2]
         dx, dy = bx - ax, by - ay
         d = math.hypot(dx, dy) or 1.0
         nx, ny = -dy / d, dx / d
         r = radius(pts[i][2])
-        x, y = pts[i][:2]
         left.append((x + nx * r, y + ny * r))
         right.append((x - nx * r, y - ny * r))
         normals.append((nx, ny, r))
