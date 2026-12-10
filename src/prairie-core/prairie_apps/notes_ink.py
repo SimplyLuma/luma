@@ -2638,12 +2638,17 @@ class NoteInk:
             if edit.crop is not None and hit[1] == "crop-out":
                 return False
             edit.begin(hit[0], hit[1], *views[0])
+            self.frame.hold_extent = True            # as for the pointer: the room's left/top stay put
         elif phase == "move":
             edit.update(*views[0])
-        elif phase == "end":
-            edit.end()
-        elif phase == "cancel":
-            edit.cancel()
+        elif phase in ("end", "cancel"):
+            if phase == "end":
+                edit.end()
+            else:
+                edit.cancel()
+            if self.frame.hold_extent:
+                self.frame.hold_extent = False
+                self.frame.queue_resize()
         elif phase == "twist":
             return edit.twist_begin(*views)
         elif phase == "twist-move":
