@@ -106,5 +106,85 @@ class MarkupToolsTest(unittest.TestCase):
         self.assertTrue(tools.ink_buttons[blue].get_active())
         window.close();settle()
 
+    def test_style_editor_marks_the_width_in_use(self):
+        widths=[]
+        overlay=Gtk.Overlay(child=Gtk.Box())
+        tools=MarkupTools(('ink',),context=self.context,on_width=widths.append).attach(overlay)
+        tools.set_shown(True)
+        window=Gtk.Window(child=overlay);window.set_default_size(720,500);window.present();settle()
+        menu=tools.open_style();settle()
+        buttons=[b for b in _walk(menu) if isinstance(b,Gtk.ToggleButton) and b.get_label() in dict((t,v) for v,t in MARKUP_WIDTHS)]
+        self.assertEqual([b.get_active() for b in buttons],[False,True,False])
+        buttons[2].set_active(True)
+        self.assertEqual(widths,[MARKUP_WIDTHS[2][0]])
+        self.assertEqual([b.get_active() for b in buttons],[False,False,True])
+        window.close();settle()
+
+
+class PenToolsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        Gtk.init();install_appkit();install_lumaui()
+        cls.context=AppContext.from_environment({})
+
+    def make(self):
+        from luma_appkit import PenTools
+        self.styles,self.states,self.chosen=[],[],[]
+        overlay=Gtk.Overlay(child=Gtk.Box())
+        tools=PenTools(('pen','highlighter','eraser','lasso'),context=self.context,
+                       on_tool=lambda k:(self.chosen.append(k),tools.set_tool(k)),
+                       on_style=lambda ink,width:self.styles.append((ink,width)),on_state=self.states.append,
+                       options={'eraser':(('stroke','Whole strokes'),('partial','Partial'))}).attach(overlay)
+        tools.set_tool('pen');tools.set_shown(True)
+        self.window=Gtk.Window(child=overlay);self.window.set_default_size(900,600);self.window.present();settle()
+        return tools
+
+    def tearDown(self):
+        self.window.close();settle()
+
+    def test_quick_slots_report_and_mark_the_one_in_use(self):
+        tools=self.make()
+        self.assertEqual(self.states,[])                       # lighting the first tool saves nothing
+        self.assertEqual(tools.style(),('ink',3.0))
+        tools.width_buttons[0].emit('clicked')
+        self.assertEqual(self.styles[-1],('ink',2.0))
+        self.assertEqual(['on' in b.get_css_classes() for b in tools.width_buttons],[True,False,False])
+        tools.colour_buttons[2].emit('clicked')
+        self.assertEqual(self.styles[-1],('#ff5a4f',2.0))
+        self.assertEqual([b.get_active() for b in tools.colour_buttons],[False,False,True])
+        tools.colour_buttons[2].emit('clicked')               # the colour in use again: its details
+        self.assertTrue(tools.expanded)
+        self.assertTrue(tools.colour_buttons[2].get_active())
+
+    def test_lit_tool_grows_the_bar_and_each_tool_keeps_its_own(self):
+        tools=self.make()
+        tools.tool_buttons['pen'].emit('clicked')
+        self.assertEqual(self.chosen,[])                       # no tool change: the bar grew
+        self.assertTrue(tools.expanded)
+        tools.size_slider.range.set_value(8,notify=True)
+        self.assertEqual(self.styles[-1],('ink',8.0))
+        tools.palette_buttons['#2bb5b0'].set_active(True)
+        self.assertEqual(self.styles[-1],('#2bb5b0',8.0))
+        tools.tool_buttons['highlighter'].emit('clicked')
+        self.assertFalse(tools.expanded)
+        self.assertEqual(self.styles[-1],('#ffb02061',16.0))
+        tools.tool_buttons['pen'].emit('clicked')
+        self.assertEqual(self.styles[-1],('#2bb5b0',8.0))
+        tools.tool_buttons['lasso'].emit('clicked')
+        self.assertFalse(tools.style_row.get_visible())        # nothing to choose for the lasso
+        saved=tools.state()
+        again=self.make()
+        again.restore(saved)
+        again.set_tool('pen')
+        self.assertEqual(again.style(),('#2bb5b0',8.0))
+
+
+def _walk(widget):
+    yield widget
+    child=widget.get_first_child()
+    while child is not None:
+        yield from _walk(child)
+        child=child.get_next_sibling()
+
 
 if __name__=='__main__':unittest.main()

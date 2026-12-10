@@ -527,6 +527,7 @@ class InkLayer:
                  width: float = 0.0, device: str = 'local'):
         self.id = id or str(uuid.uuid4())
         self.layout, self.paper, self.size, self.width = layout, paper, size, width
+        self.paper_colour = ''  # '' = follows light and dark; else one of PAPER_COLOURS (kept only when set)
         self.view_at = ''  # clock of the last layout/paper/size choice ('' = never chosen)
         self.device = device
         self.items: dict[str, dict] = {}
@@ -589,28 +590,37 @@ class InkLayer:
     LAYOUTS = ('scroll', 'pages', 'canvas')
     PAPERS = ('plain', 'lines', 'grid', 'dots')
     SIZES = ('a4', 'letter')
+    #: The paper's colour ('' follows light and dark). Older builds read past the key (from_json takes
+    #: only what it knows); a save by one drops it, and a merge then prefers the copy that has it.
+    PAPER_COLOURS = ('', 'white', 'cream', 'grey', 'dark')
 
     def set_view(self, layout: str | None = None, paper: str | None = None, size: str | None = None,
-                 stamp: str | None = None) -> None:
-        """Choose the note's layout, paper or page size; the latest choice wins in a merge."""
-        for value, allowed in ((layout, self.LAYOUTS), (paper, self.PAPERS), (size, self.SIZES)):
+                 stamp: str | None = None, paper_colour: str | None = None) -> None:
+        """Choose the note's layout, paper, page size or paper colour; the latest choice wins in a merge."""
+        for value, allowed in ((layout, self.LAYOUTS), (paper, self.PAPERS), (size, self.SIZES),
+                               (paper_colour, self.PAPER_COLOURS)):
             if value is not None and value not in allowed:
                 raise ValueError(f'{value!r} is not one of {allowed}')
         self.layout = layout or self.layout
         self.paper = paper or self.paper
         self.size = size or self.size
+        if paper_colour is not None:
+            self.paper_colour = paper_colour
         self.view_at = stamp or clock(self.device)
 
     def merge(self, other: 'InkLayer') -> 'InkLayer':
         """The union of two saves of one layer. Order-independent: a.merge(b) and b.merge(a) write the same
         bytes, so two devices merging the same pair agree on one blob (no ping-pong of snapshots)."""
         def view_key(layer):
-            return (_clock_key(layer.view_at), layer.view_at, layer.layout, layer.paper, layer.size, layer.width)
+            # same choice (stamp), one copy saved by a build without paper colours: the copy with one wins
+            return (_clock_key(layer.view_at), layer.view_at, layer.paper_colour != '', layer.layout, layer.paper,
+                    layer.size, layer.width, layer.paper_colour)
         view, rest = (other, self) if view_key(other) > view_key(self) else (self, other)
         ids = [i for i in (self.id, other.id) if i]
         m = InkLayer(min(ids) if ids else None, view.layout, view.paper, view.size,
                      view.width or rest.width, self.device)
         m.view_at = view.view_at
+        m.paper_colour = view.paper_colour
 
         def later(a, b, key):
             return b if (key(b), json.dumps(b, sort_keys=True)) > (key(a), json.dumps(a, sort_keys=True)) else a
@@ -631,7 +641,8 @@ class InkLayer:
     def to_json(self) -> dict:
         return {'lumaink': FORMAT, 'id': self.id, 'layout': self.layout, 'paper': self.paper, 'size': self.size,
                 'width': self.width, 'items': self.items, 'erased': self.erased, 'moved': self.moved,
-                **({'view_at': self.view_at} if self.view_at else {})}
+                **({'view_at': self.view_at} if self.view_at else {}),
+                **({'paper_colour': self.paper_colour} if self.paper_colour else {})}
 
     def to_blob(self) -> bytes:
         text = json.dumps(self.to_json(), sort_keys=True, separators=(',', ':'), ensure_ascii=False)
@@ -650,6 +661,8 @@ class InkLayer:
         layer.erased = dict(data.get('erased', {}))
         layer.moved = {k: list(v) for k, v in data.get('moved', {}).items()}
         layer.view_at = str(data.get('view_at', ''))
+        colour = data.get('paper_colour', '')
+        layer.paper_colour = colour if colour in cls.PAPER_COLOURS else ''   # a newer build's colour: follow light/dark
         return layer
 
     @classmethod
