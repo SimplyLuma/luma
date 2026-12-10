@@ -1,0 +1,9 @@
+#!/bin/sh
+# SPDX-License-Identifier: Apache-2.0
+# kde-plasma Mod: Plasma runs its shutdown scripts (plasma-workspace/shutdown in the config dirs; this one is in
+# the Mod's, which plasma-session puts first) once a sign-out is confirmed and every window has closed, just
+# before it ends the session by stopping graphical-session.target. Plasma asks for that stop in systemd's "fail"
+# job mode, which systemd refuses while any unit of the graphical session still has a start job: a service that
+# keeps restarting (plasma-powerdevil when it never gets its bus name) is enough, and the sign-out did nothing.
+# This stop, in the default mode, cancels those start jobs instead and returns once the session's units are down.
+exec systemctl --user stop graphical-session.target
