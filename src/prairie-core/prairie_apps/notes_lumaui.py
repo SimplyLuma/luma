@@ -986,8 +986,9 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             items = items + [SEPARATOR, self.paper_picker]
         if self.page.ink.layout == 'canvas':
             from luma_appkit.bar_items import ZoomControl
+            low, high = self.page.ink.zoom_range()
             self.ink_zoom = ZoomControl(self.page.ink.frame.zoom, self.page.ink.set_zoom,
-                                        on_fit=lambda: self.page.ink.set_zoom(1.0), minimum=0.25, maximum=4.0)
+                                        on_fit=lambda: self.page.ink.set_zoom(1.0), minimum=low, maximum=high)
             items = items + [SEPARATOR, self.ink_zoom]
         else:
             self.ink_zoom = None

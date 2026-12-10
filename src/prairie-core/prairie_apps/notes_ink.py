@@ -64,8 +64,22 @@ PAPER_TINTS = {
 }
 PAGE_GAP = 32.0
 CANVAS_COLUMN = 600.0
-CANVAS_PAD = 640.0      # room to pan past the content on every side
-ZOOM_RANGE = (0.25, 4.0)
+CANVAS_PAD = 640.0      # least room to pan past the content on every side (sheet units)
+# The Canvas has no edge (Freeform): the scrollable room is the content and the view, with ROOM_VIEWS
+# windows' worth more on every side; panning within a window of its edge makes more (any direction,
+# negative coordinates too). WORLD bounds it "within reason": sheet coordinates stay where float32 render
+# transforms (GSK, Graphene) still place a point to 1/128 unit (1/2 px at the deepest zoom), and inside
+# cairo's 24.8 fixed-point range at that zoom.
+ROOM_VIEWS = 2.0
+WORLD = 100_000.0
+HOME_MARGIN = 32.0      # a Canvas note opens with its content this far from the window's top-left
+# Zoom: the Canvas from 10 % (the whole of a big board in one window; the dot grid thins out) to 6400 %
+# (vector ink and text stay sharp; see WORLD for why not further). Scroll and Pages never go below fit width.
+ZOOM_RANGE = (0.1, 64.0)
+PAGE_ZOOM_RANGE = (1.0, 8.0)
+DOT_STEP = 24.0         # Canvas dots: one every 24 units...
+DOT_MIN_PX = 12.0       # ...or every 4th, 16th... while closer than this on screen (Freeform, Figma)
+DOT_PX = 1.5            # on-screen size of a dot at every zoom
 ZOOM_SNAP = 0.08        # a pinch ending this close to 100 % settles at 100 %
 GRID_X = 8.0
 TOOL_ROOM = 96.0        # draw mode: blank room under the last line, so the tool row never covers ink
@@ -262,7 +276,6 @@ def _frame_class():
             self.pinch_from = None                  # pinching: frame point under the fingers at the start
             self.pinch_at = None                    # ...and now
             self.pinch_scale = 1.0
-            self.pinch_tex = None                   # the note as it was when the pinch began (texture, rect)
             self._pinch_settling = False            # pinch over: its picture stays until the new zoom is laid out
 
         # sheet geometry
@@ -327,18 +340,157 @@ def _frame_class():
                 ox = max(0.0, (width - page_w * scale) / 2)
                 return scale, (ox, 0.0), (PAGE_MARGIN, PAGE_MARGIN + self.head_h), page_w, sheet_h
             if self.layout == "canvas":
-                if self.hold_extent:
-                    # A picture or block is being dragged: the sheet's left/top stay put until it is let go,
-                    # so the view does not scroll under the finger (the drag would chase itself).
-                    x0, y0 = self.extent[0], self.extent[1]
                 self.extent = (x0, y0, x1, y1)
-                # Room to pan past the content: at least a window's worth at this zoom, so zooming out
-                # can keep any point where it is instead of falling back to the top-left corner.
-                pad_x = pad_y = CANVAS_PAD
-                offset = (pad_x - x0, pad_y - y0)
-                return (self.zoom, (0.0, 0.0), offset, x1 - x0 + 2 * pad_x,
-                        y1 - y0 + 2 * pad_y + self.room)
+                rx0, ry0, rx1, ry1 = self._room_new = self._make_room((x0, y0, x1, y1))
+                return self.zoom, (0.0, 0.0), (-rx0, -ry0), rx1 - rx0, ry1 - ry0 + self.room
             return self.zoom, (0.0, 0.0), (0.0, 0.0), column, max(y1, 1.0) + self.room
+
+        # ── the Canvas's room: no edge, ever ──
+        _room = None                            # (x0, y0, x1, y1) laid out now, sheet units less the offset
+        _room_new = None
+        _room_queued = False
+        _watched = None
+
+        def reset_room(self) -> None:
+            """A note or layout shown afresh: the room is made again and the view goes home."""
+            self._room = None
+
+        def _scroller(self):
+            return self.get_ancestor(Gtk.ScrolledWindow)
+
+        def _window(self, scroller) -> tuple[float, float]:
+            if scroller is None or scroller.get_width() <= 0:
+                return 1200.0, 800.0
+            return float(scroller.get_width()), float(scroller.get_height())
+
+        def view_box(self, zoom: float | None = None):
+            """What the window shows, in sheet units less the offset: where a zoom about to be laid out
+            puts it (focus), else where the scroll has it now; None before the note is on screen."""
+            scroller = self._scroller()
+            vw, vh = self._window(scroller)
+            if self.focus is not None:
+                zoom = self.zoom if zoom is None else zoom
+                (sx, sy), (vx, vy) = self.focus
+                x0, y0 = sx - vx / zoom, sy - vy / zoom
+                return x0, y0, x0 + vw / zoom, y0 + vh / zoom
+            if scroller is None or not self.get_mapped() or self._room is None:
+                return None
+            found = self.translate_coordinates(scroller, 0, 0)
+            fx, fy = (found[1], found[2]) if len(found) == 3 else found
+            x0, y0 = self.to_sheet(-fx, -fy)
+            x0, y0 = x0 - self.offset[0], y0 - self.offset[1]
+            return x0, y0, x0 + vw / self.scale, y0 + vh / self.scale
+
+        def home(self, content) -> tuple[float, float]:
+            """Where a Canvas note opens: its content's top-left, a little in from the window's."""
+            return min(0.0, content[0]) - HOME_MARGIN, content[1] - HOME_MARGIN
+
+        def _make_room(self, content):
+            """The sheet's extent (sheet units less the offset): the content and the view, with ROOM_VIEWS
+            windows more on every side, inside WORLD. Kept while it still has a window of room around the
+            view (no relayout while panning); its left and top only grow except when zooming (a shrink
+            there moves the scroll under a pan)."""
+            vw, vh = self._window(self._scroller())
+            zoom = self.zoom
+            view = self.view_box(zoom)
+            if view is None:
+                hx, hy = self.home(content)
+                view = (hx, hy, hx + vw / zoom, hy + vh / zoom)
+            px, py = max(CANVAS_PAD, ROOM_VIEWS * vw / zoom), max(CANVAS_PAD, ROOM_VIEWS * vh / zoom)
+            need = (min(content[0], view[0]), min(content[1], view[1]),
+                    max(content[2], view[2]), max(content[3], view[3]))
+            want = (max(-WORLD, need[0] - px), max(-WORLD, need[1] - py),
+                    min(WORLD, need[2] + px), min(WORLD, need[3] + py))
+            have = self._room
+            if have is None:
+                return want
+            if self.hold_extent:
+                # A picture or block is being dragged: the sheet's left/top stay put until it is let go,
+                # so the view does not scroll under the finger (the drag would chase itself).
+                return (have[0], have[1], max(have[2], want[2]), max(have[3], want[3]))
+            mx, my = vw / zoom, vh / zoom
+            roomy = (have[0] <= max(-WORLD, need[0] - mx) and have[1] <= max(-WORLD, need[1] - my)
+                     and have[2] >= min(WORLD, need[2] + mx) and have[3] >= min(WORLD, need[3] + my))
+            snug = (have[0] >= need[0] - 2 * px and have[1] >= need[1] - 2 * py
+                    and have[2] <= need[2] + 2 * px and have[3] <= need[3] + 2 * py)
+            if roomy and snug:
+                return have
+            if self.focus is None:
+                want = (min(want[0], have[0]), min(want[1], have[1]), want[2], want[3])
+            return want
+
+        def board(self):
+            """The canvas proper (sheet units less the offset): the content and CANVAS_PAD around it."""
+            x0, y0, x1, y1 = self.extent
+            return x0 - CANVAS_PAD, y0 - CANVAS_PAD, x1 + CANVAS_PAD, y1 + CANVAS_PAD
+
+        def board_px(self, scale, origin):
+            x0, y0, x1, y1 = self.board()
+            ox, oy = self.offset
+            return (origin[0] + (x0 + ox) * scale, origin[1] + (y0 + oy) * scale,
+                    origin[0] + (x1 + ox) * scale, origin[1] + (y1 + oy) * scale)
+
+        RESCUE_PX = 48.0
+
+        def rescue(self) -> bool:
+            """After a gesture: if less than RESCUE_PX of the board shows on an axis, glide the least way
+            that brings that much back (the one thing that moves the view on its own)."""
+            scroller = self._scroller()
+            if self.layout != "canvas" or scroller is None or self.pinch_from is not None or self.focus is not None:
+                return False
+            view = self.view_box()
+            if view is None:
+                return False
+            bx0, by0, bx1, by1 = self.board()
+            need = self.RESCUE_PX / self.scale
+            move = []
+            for lo, hi, v0, v1 in ((bx0, bx1, view[0], view[2]), (by0, by1, view[1], view[3])):
+                want = min(need, hi - lo)
+                if min(hi, v1) - max(lo, v0) >= want - 1e-6:
+                    move.append(0.0)
+                elif v0 > hi - want:
+                    move.append((hi - want - v0) * self.scale)      # board off to the left/top
+                else:
+                    move.append((lo + want - v1) * self.scale)      # off to the right/bottom
+            if not any(move):
+                return False
+            h, v = scroller.get_hadjustment(), scroller.get_vadjustment()
+            start, t0 = (h.get_value(), v.get_value()), [None]
+
+            def step(_widget, clock):
+                now = clock.get_frame_time() / 1000.0
+                if t0[0] is None:
+                    t0[0] = now
+                k = min(1.0, (now - t0[0]) / 320.0)
+                ease = 1 - (1 - k) ** 3
+                h.set_value(start[0] + move[0] * ease)
+                v.set_value(start[1] + move[1] * ease)
+                return k < 1.0
+            scroller.add_tick_callback(step)
+            return True
+
+        def _watch_scroll(self, scroller) -> None:
+            if self._watched is scroller:
+                return
+            self._watched = scroller
+            for adj in (scroller.get_hadjustment(), scroller.get_vadjustment()):
+                adj.connect("value-changed", lambda *_: self._near_edge())
+
+        def _near_edge(self) -> None:
+            """Panned to within a window of the room's edge: lay out again, which makes more room."""
+            if (self.layout != "canvas" or self._room is None or self._room_queued or self.pinch_from is not None
+                    or self.focus is not None):
+                return
+            view = self.view_box()
+            if view is None:
+                return
+            vw, vh = self._window(self._scroller())
+            mx, my = vw / self.scale, vh / self.scale
+            x0, y0, x1, y1 = self._room
+            if ((view[0] - x0 < mx and x0 > -WORLD) or (view[1] - y0 < my and y0 > -WORLD)
+                    or (x1 - view[2] < mx and x1 < WORLD) or (y1 - view[3] < my and y1 < WORLD)):
+                self._room_queued = True
+                self.queue_resize()
 
         def do_get_request_mode(self):
             return Gtk.SizeRequestMode.HEIGHT_FOR_WIDTH
@@ -375,6 +527,8 @@ def _frame_class():
                 lag, self.lag = self.lag, (0.0, 0.0)
                 for adj, d in ((scroller.get_hadjustment(), lag[0]), (scroller.get_vadjustment(), lag[1])):
                     adj.set_value(adj.get_value() + d)
+                if self.ink.touch is not None:
+                    self.ink.touch.rebase(*lag)          # a pan under way goes on from the moved scroll
                 self.queue_draw()
                 return False
             GLib.idle_add(keep, priority=GLib.PRIORITY_HIGH_IDLE)
@@ -405,6 +559,14 @@ def _frame_class():
                 self.pinch_stop()
             scale, origin, offset, sheet_w, sheet_h = self._geometry(width)
             scroller = self.get_ancestor(Gtk.ScrolledWindow) if self.get_mapped() else None
+            if self.layout == "canvas":
+                if self._room is None and self.focus is None and scroller is not None:
+                    self.focus = (self.home(self.extent), (0.0, 0.0))     # a note shown afresh opens home
+                self._room, self._room_queued = self._room_new, False
+                if scroller is not None:
+                    self._watch_scroll(scroller)
+            else:
+                self._room = None
             if self.focus is not None and scroller is not None:
                 self._hold_focus(scroller, scale, origin, offset)
             elif self.layout == "canvas" and self.offset != offset and scroller is not None:
@@ -436,13 +598,15 @@ def _frame_class():
                 if child is not None and child.get_parent() is self:
                     child.unparent()
 
-        # ── a pinch: the note as it was, moved and scaled with the fingers; laid out once at the end ──
+        # ── a pinch: the note drawn live under the fingers' transform; laid out once at the end ──
+        # Everything that comes into view while the fingers are down is drawn (strokes, pictures, text,
+        # paper): the children's render nodes are cached by GTK, so a frame is one transform over them. The
+        # paper is drawn in screen space at the pinch's scale, so dots and lines keep their on-screen size
+        # and the frame after the lift is the same as the last one under the fingers.
         def pinch_start(self, at) -> None:
             self.pinch_from = self.pinch_at = at
             self.pinch_scale = 1.0
-            self.pinch_tex = None
             self._pinch_settling = False
-            self.pinch_tex = self._picture_of_view()
             self.queue_draw()
 
         def pinch_move(self, scale: float, at) -> None:
@@ -450,13 +614,22 @@ def _frame_class():
             self.queue_draw()
 
         def pinch_commit(self) -> None:
-            """The zoom is set: keep drawing the pinch picture until the next layout has the new zoom."""
+            """The zoom is set: keep drawing the pinch until the next layout has the new zoom."""
             self._pinch_settling = True
 
         def pinch_stop(self) -> None:
-            self.pinch_from = self.pinch_at = self.pinch_tex = None
+            self.pinch_from = self.pinch_at = None
             self.pinch_scale = 1.0
             self.queue_draw()
+
+        def pinch_view(self):
+            """(scale, origin): where the sheet is drawn now, in frame pixels, pinch included."""
+            if self.pinch_from is None:
+                return self.scale, (self.origin[0] - self.lag[0], self.origin[1] - self.lag[1])
+            s = self.pinch_scale
+            (fx, fy), (ax, ay) = self.pinch_from, self.pinch_at
+            return self.scale * s, (ax + s * (self.origin[0] - self.lag[0] - fx),
+                                    ay + s * (self.origin[1] - self.lag[1] - fy))
 
         def _visible(self):
             scroller = self.get_ancestor(Gtk.ScrolledWindow)
@@ -466,27 +639,13 @@ def _frame_class():
             x, y = (found[1], found[2]) if len(found) == 3 else found
             return Graphene.Rect().init(x, y, scroller.get_width(), scroller.get_height())
 
-        def _picture_of_view(self):
-            """(texture, rect): what shows now, rendered once at device pixels (None: draw live, transformed)."""
-            native = self.get_native()
-            renderer = native.get_renderer() if native is not None else None
-            snap = Gtk.Snapshot()
-            self._paint(snap)
-            node = snap.to_node()
-            rect = self._visible()
-            if node is None or renderer is None:
-                return None if node is None else (node, rect)
-            k = float(self.get_scale_factor() or 1)
-            big = Gsk.TransformNode.new(node, Gsk.Transform.new().scale(k, k))
-            try:
-                texture = renderer.render_texture(big, Graphene.Rect().init(
-                    rect.get_x() * k, rect.get_y() * k, rect.get_width() * k, rect.get_height() * k))
-            except Exception:   # noqa: BLE001 - a renderer that cannot: draw the node itself
-                return node, rect
-            return texture, rect
-
         def do_snapshot(self, snapshot):
             if self.pinch_from is not None:
+                scale, origin = self.pinch_view()
+                r = self._visible()
+                background = self._background(scale, origin, (r.get_x(), r.get_y(), r.get_width(), r.get_height()))
+                if background is not None:
+                    snapshot.append_node(background)
                 fx, fy = self.pinch_from
                 ax, ay = self.pinch_at
                 s = self.pinch_scale
@@ -494,25 +653,22 @@ def _frame_class():
                 snapshot.translate(Graphene.Point().init(ax, ay))
                 snapshot.scale(s, s)
                 snapshot.translate(Graphene.Point().init(-fx, -fy))
-                found = self.pinch_tex
-                if found is None:
-                    self._paint(snapshot)
-                elif isinstance(found[0], Gdk.Texture):
-                    snapshot.append_scaled_texture(found[0], Gsk.ScalingFilter.LINEAR, found[1])
-                else:
-                    snapshot.append_node(found[0])
+                self._paint(snapshot, paper=False)
                 snapshot.restore()
                 return
             self._paint(snapshot)
 
-        def _paint(self, snapshot):
+        def _paint(self, snapshot, paper: bool = True):
             lagging = self.lag != (0.0, 0.0)
             if lagging:
                 snapshot.save()
                 snapshot.translate(Graphene.Point().init(-self.lag[0], -self.lag[1]))
-            background = self._background()
-            if background is not None:
-                snapshot.append_node(background)
+            if paper:
+                lx, ly = abs(self.lag[0]), abs(self.lag[1])
+                background = self._background(self.scale, self.origin, (-lx, -ly, self.get_width() + 2 * lx,
+                                                                        self.get_height() + 2 * ly))
+                if background is not None:
+                    snapshot.append_node(background)
             for child in (self.ink.under, self.head, self.ink.view, self.ink.over):
                 if child is self.ink.view:
                     self.ink.paint_pictures(snapshot, front=False)   # pictures sit behind the text...
@@ -528,30 +684,34 @@ def _frame_class():
             if lagging:
                 snapshot.restore()
 
-        def _background(self):
-            """The paper, dots or lines as one render node, built again only when what they depend on
-            changes. A pen stroke redraws the ink canvas, and GTK snapshots its parents again each frame:
-            drawing thousands of dots in Python every frame (about 6 ms on a Surface) cost every other
-            frame at 90 Hz."""
+        def _background(self, scale, origin, rect):
+            """The paper, dots or lines as one render node over `rect` (frame pixels), the sheet drawn at
+            `scale` from `origin`; built again only when what they depend on changes. A pen stroke redraws
+            the ink canvas, and GTK snapshots its parents again each frame: drawing thousands of dots in
+            Python every frame (about 6 ms on a Surface) cost every other frame at 90 Hz."""
             if self.layout not in ("pages", "canvas"):
                 return None
-            width, height = self.get_width(), self.get_height()
-            key = (self.layout, self.paper, self.paper_colour, self.dark, self.size, self.pages, self.scale, self.origin,
-                   self.offset, width, height, self.lag,
-                   self.ink.grid_row() if self.paper != "plain" else None)
+            key = (self.layout, self.paper, self.paper_colour, self.dark, self.size, self.pages, scale, origin,
+                   self.offset, rect, self.ink.grid_row() if self.paper != "plain" else None)
             if key != self._bg_key:
                 snap = Gtk.Snapshot()
                 tint = PAPER_TINTS.get(self.paper_colour)
-                if self.layout == "canvas" and tint is not None:
-                    lx, ly = abs(self.lag[0]), abs(self.lag[1])
-                    snap.append_color(self._rgba(tint[0]), Graphene.Rect().init(-lx, -ly, width + 2 * lx,
-                                                                                 height + 2 * ly))
+                x, y, w, h = rect
+                if self.layout == "canvas":
+                    # The board: the content and CANVAS_PAD around it. Outside, the plain background, so
+                    # its edge reads as an edge (one can pan and zoom past it freely).
+                    ax0, ay0, ax1, ay1 = self.board_px(scale, origin)
+                    x, y = max(x, ax0), max(y, ay0)
+                    w, h = min(rect[0] + w, ax1) - x, min(rect[1] + h, ay1) - y
+                    rect = (x, y, w, h)
+                if self.layout == "canvas" and tint is not None and w > 0 and h > 0:
+                    snap.append_color(self._rgba(tint[0]), Graphene.Rect().init(x, y, w, h))
                 if self.layout == "pages":
-                    self._paper(snap)
+                    self._paper(snap, scale, origin)
                 elif self.paper == "plain":
-                    self._dots(snap)
+                    self._dots(snap, scale, origin, rect)
                 else:
-                    self._rule(snap, 0.0, 0.0, float(width) + abs(self.lag[0]), float(height) + abs(self.lag[1]))
+                    self._rule(snap, scale, origin, x, y, x + w, y + h)
                 self._bg_key, self._bg_node = key, snap.to_node()
             return self._bg_node
 
@@ -598,27 +758,23 @@ def _frame_class():
                                   Graphene.Rect().init(x - 2, y - h / 2, 4, h))
             snapshot.pop()
 
-        def _rule(self, snapshot, x0: float, y0: float, x1: float, y1: float) -> None:
-            """Lined, Grid or Dots paper over (x0, y0)-(x1, y1) in widget pixels: the baseline grid the
-            text snaps to (rows of the body line height from the text's top, 8 pt across)."""
-            row = self.ink.grid_row() * self.scale
-            if row < 4:
+        def _rule(self, snapshot, scale, origin, x0: float, y0: float, x1: float, y1: float) -> None:
+            """Lined, Grid or Dots paper over (x0, y0)-(x1, y1) in frame pixels: the baseline grid the
+            text snaps to (rows of the body line height from the text's top, 8 pt across); every 4th row
+            (16th...) while rows would be closer than 6 px."""
+            row = self.ink.grid_row() * scale
+            if row <= 0:
                 return
+            while row < 6:
+                row *= 4
             tint = PAPER_TINTS.get(self.paper_colour)
             colour = self._rgba(tint[2] if tint else "rgba(255,255,255,0.10)" if self.dark else "rgba(40,60,120,0.13)")
-            top = self.origin[1] + self.offset[1] * self.scale
-            left = self.origin[0] + self.offset[0] * self.scale
+            top = origin[1] + self.offset[1] * scale
+            left = origin[0] + self.offset[0] * scale
             first_y = top + math.ceil((y0 - top) / row) * row
             first_x = left + math.ceil((x0 - left) / row) * row
             if self.paper == "dots":
-                size = max(1.2, 1.6 * min(self.scale, 1.5))
-                y = first_y
-                while y < y1:
-                    x = first_x
-                    while x < x1:
-                        snapshot.append_color(colour, Graphene.Rect().init(x - size / 2, y - size / 2, size, size))
-                        x += row
-                    y += row
+                _repeat_dot(snapshot, colour, DOT_PX, first_x, first_y, x1, y1, row)
                 return
             y = first_y
             while y < y1:
@@ -635,16 +791,15 @@ def _frame_class():
             colour.parse(text)
             return colour
 
-        def _paper(self, snapshot):
+        def _paper(self, snapshot, s, origin):
             page_w, page_h = PAPER_SIZES.get(self.size, PAPER_SIZES["a4"])
-            s = self.scale
-            x = self.origin[0]
+            x, top = origin
             tint = PAPER_TINTS.get(self.paper_colour)
             paper = self._rgba(tint[0] if tint else "#2e3038" if self.dark else "#ffffff")
             edge = self._rgba("rgba(255,255,255,0.12)" if self.dark else "rgba(0,0,0,0.12)")
             shade = self._rgba("rgba(0,0,0,0.40)" if self.dark else "rgba(30,30,60,0.16)")
             for k in range(self.pages):
-                y = k * self.pitch() * s
+                y = top + k * self.pitch() * s
                 rect = Graphene.Rect().init(x, y, page_w * s, page_h * s)
                 rounded = Gsk.RoundedRect()
                 rounded.init_from_rect(rect, 6 * s)
@@ -653,30 +808,42 @@ def _frame_class():
                 snapshot.append_color(paper, rect)
                 if self.paper != "plain":
                     margin = 28 * s
-                    self._rule(snapshot, x + margin, y + PAGE_MARGIN * s, x + (page_w * s) - margin,
+                    self._rule(snapshot, s, origin, x + margin, y + PAGE_MARGIN * s, x + (page_w * s) - margin,
                                y + (page_h - PAGE_MARGIN / 2) * s)
                 snapshot.pop()
                 snapshot.append_border(rounded, [1.0] * 4, [edge] * 4)
-            self.ink.page_numbers(snapshot, x, page_w * s, page_h * s, self.pitch() * s)
+            snapshot.save()
+            snapshot.translate(Graphene.Point().init(0, top))
+            self.ink.page_numbers(snapshot, x, page_w * s, page_h * s, self.pitch() * s, s)
+            snapshot.restore()
 
-        def _dots(self, snapshot):
-            """One dot drawn once, repeated by the renderer across the sheet (a repeat node: the cost does
-            not grow with the sheet; thousands of Python append_color calls took ~10 ms on the Surface)."""
-            width, height = self.get_width(), self.get_height()
-            step = 24.0 * self.scale
-            if step < 6 or width <= 0 or height <= 0:
+        def _dots(self, snapshot, scale, origin, rect):
+            """Canvas dots: one dot drawn once, repeated by the renderer over `rect` (a repeat node: the
+            cost does not grow with the sheet; thousands of Python append_color calls took ~10 ms on the
+            Surface). A dot is DOT_PX on screen at every zoom; the grid is every DOT_STEP units from the
+            text's corner, thinned to every 4th (16th...) while closer than DOT_MIN_PX, the finer grid
+            fading out on the way (Freeform)."""
+            x, y, w, h = rect
+            if w <= 0 or h <= 0 or scale <= 0:
                 return
+            step = DOT_STEP * scale
+            while step < DOT_MIN_PX:
+                step *= 4
             tint = PAPER_TINTS.get(self.paper_colour)
             dot = self._rgba("rgba(255,255,255,0.14)" if self.dark else
                              "rgba(90,62,20,0.20)" if self.paper_colour == "cream" else
                              "rgba(0,0,0,0.15)" if tint else "rgba(0,0,0,0.13)")
-            ox, oy = self.origin[0] % step, self.origin[1] % step
-            size = max(1.0, 1.4 * min(self.scale, 1.5))
-            tile = Gtk.Snapshot()
-            tile.append_color(dot, Graphene.Rect().init(ox, oy, size, size))
-            child = tile.to_node()
-            area = Graphene.Rect().init(ox, oy, width - ox, height - oy)
-            snapshot.append_node(Gsk.RepeatNode.new(area, child, Graphene.Rect().init(ox, oy, step, step)))
+            gx, gy = origin[0] + self.offset[0] * scale, origin[1] + self.offset[1] * scale
+            fade = max(0.0, min(1.0, (step - DOT_MIN_PX) / DOT_MIN_PX))   # 0 where the grid thins out
+            levels = [(step, 1.0)] if fade >= 1.0 else [(step * 4, 1.0), (step, fade)]
+            for pitch, alpha in levels:
+                if alpha <= 0.02:
+                    continue
+                colour = dot.copy()
+                colour.alpha *= alpha
+                ox = gx + math.floor((x - gx) / pitch) * pitch
+                oy = gy + math.floor((y - gy) / pitch) * pitch
+                _repeat_dot(snapshot, colour, DOT_PX, ox, oy, x + w, y + h, pitch)
 
     _NoteFrame = NoteFrame
     return NoteFrame
@@ -684,6 +851,18 @@ def _frame_class():
 
 _NoteFrame = None
 _PAPER_CSS = None
+
+
+def _repeat_dot(snapshot, colour, size: float, x0: float, y0: float, x1: float, y1: float, pitch: float) -> None:
+    """A dot of `size` px every `pitch` px from (x0, y0) to (x1, y1), as one repeat node."""
+    if x1 <= x0 or y1 <= y0:
+        return
+    from gi.repository import Graphene, Gsk, Gtk
+    tile = Gtk.Snapshot()
+    tile.append_color(colour, Graphene.Rect().init(x0, y0, size, size))
+    child = tile.to_node()
+    snapshot.append_node(Gsk.RepeatNode.new(Graphene.Rect().init(x0, y0, x1 - x0, y1 - y0), child,
+                                            Graphene.Rect().init(x0, y0, pitch, pitch)))
 
 
 def _paper_css() -> None:
@@ -840,6 +1019,7 @@ class NoteInk:
         self._unfree_tries = 0
         for item_id, item in layer.items.items():
             self._bind(item_id, item.get("anchor"))
+        self.frame.reset_room()
         self._apply_layout()
         self.relayout()
 
@@ -1405,6 +1585,7 @@ class NoteInk:
             self._reanchor_free()
         self.leave_text()
         self.layer.set_view(layout=layout)
+        self.frame.reset_room()
         self._apply_layout()
         self.relayout()
         self.on_changed()
@@ -1440,7 +1621,8 @@ class NoteInk:
         head, slot, frame = self.head, self.head_slot, self.frame
         if head is None:
             return
-        inside = self.layout != "scroll"
+        inside = self.layout == "pages"     # Canvas: the window's header names the note; nothing on the board
+        head.set_visible(self.layout != "canvas")
         if inside and head.get_parent() is not frame:
             if head.get_parent() is not None:
                 head.get_parent().remove(head)
@@ -1456,12 +1638,11 @@ class NoteInk:
     def set_zoom(self, zoom: float, at: tuple[float, float] | None = None,
                  hold: tuple[float, float] | None = None) -> float:
         """Zoom the Canvas. `at` (frame pixels, e.g. the pointer) stays where it is on screen; `hold` (sheet
-        units less the offset) is put under `at` instead. Without either the scroll is left alone (a pinch)."""
+        units less the offset) is put under `at` instead. Without either, the middle of the window stays."""
         low, high = self.zoom_range()
         zoom = min(high, max(low, float(zoom)))
         if abs(zoom - self.frame.zoom) > 1e-4:
-            if at is not None or hold is not None:
-                self._focus(at, hold)
+            self._focus(at, hold)
             self.frame.zoom = zoom
             self.frame.queue_resize()
             self.on_zoom(zoom)
@@ -1538,7 +1719,8 @@ class NoteInk:
             box = b if box is None else (min(box[0], b[0]), min(box[1], b[1]), max(box[2], b[2]), max(box[3], b[3]))
         return box
 
-    def page_numbers(self, snapshot, x: float, width: float, height: float, pitch: float) -> None:
+    def page_numbers(self, snapshot, x: float, width: float, height: float, pitch: float,
+                     scale: float | None = None) -> None:
         if self.frame.pages < 2:
             return
         from gi.repository import Gdk, Graphene
@@ -1551,7 +1733,7 @@ class NoteInk:
             layout.set_font_description(font)
             w, h = layout.get_pixel_size()
             snapshot.save()
-            snapshot.translate(Graphene.Point().init(x + (width - w) / 2, k * pitch + height - 36 * self.frame.scale - h / 2))
+            snapshot.translate(Graphene.Point().init(x + (width - w) / 2, k * pitch + height - 36 * (self.frame.scale if scale is None else scale) - h / 2))
             snapshot.append_layout(layout, colour)
             snapshot.restore()
 
@@ -2374,6 +2556,8 @@ class NoteInk:
         s, at = frame.pinch_scale, frame.pinch_at or at0
         zoom = self.settle_zoom(zoom0 * s)
         hold = self.sheet_point(*at0)
+        GLib = _gtk()[1]
+        GLib.timeout_add(120, lambda: frame.rescue() and False)
         if abs(zoom - zoom0) > 1e-4:
             frame.pinch_commit()
             self.set_zoom(zoom, at=at, hold=hold)
@@ -2385,7 +2569,7 @@ class NoteInk:
                     adj.set_value(adj.get_value() + d)
 
     def zoom_range(self) -> tuple[float, float]:
-        return ZOOM_RANGE if self.frame.layout == "canvas" else (1.0, ZOOM_RANGE[1])
+        return ZOOM_RANGE if self.frame.layout == "canvas" else PAGE_ZOOM_RANGE
 
     def settle_zoom(self, zoom: float) -> float:
         """Where a pinch comes to rest: inside the range; within 8 % of 100 % it settles at 100 %."""

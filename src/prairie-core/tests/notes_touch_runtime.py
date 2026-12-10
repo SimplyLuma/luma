@@ -10,7 +10,7 @@ import math
 import unittest
 from pathlib import Path
 
-from notes_ink_runtime import ROOT, InkWindow, pump
+from notes_ink_runtime import ROOT, InkWindow, draw, line, pump
 
 try:
     from touchrig import TouchRig
@@ -69,6 +69,74 @@ def spread(events):
             a, b = pos.values()
             d.append(math.hypot(a[0] - b[0], a[1] - b[1]))
     return d[-1] / d[0]
+
+
+def synth_pinch(c, d0, d1, ms=720, steps=48):
+    """Two fingers about `c` (window px), d0 apart going to d1 apart (geometric, like a real spread)."""
+    cx, cy = c
+    events = [(0, 'begin', 0, cx - d0 / 2, cy), (12, 'begin', 1, cx + d0 / 2, cy)]
+    for k in range(1, steps + 1):
+        t = int(12 + k * ms / steps)
+        d = d0 * (d1 / d0) ** (k / steps)
+        events += [(t, 'update', 0, cx - d / 2, cy), (t + 1, 'update', 1, cx + d / 2, cy)]
+    t = int(12 + ms + 16)
+    return events + [(t, 'end', 0, cx - d1 / 2, cy), (t + 4, 'end', 1, cx + d1 / 2, cy)]
+
+
+def synth_drag(a, b, ms=600, steps=40):
+    """One finger from a to b (window px)."""
+    events = [(0, 'begin', 0, a[0], a[1])]
+    for k in range(1, steps + 1):
+        events.append((int(k * ms / steps), 'update', 0, a[0] + (b[0] - a[0]) * k / steps, a[1] + (b[1] - a[1]) * k / steps))
+    return events + [(ms + 120, 'end', 0, b[0], b[1])]
+
+
+def scribble(ink, x, y, size, colour, width=40.0, rows=12):
+    """A dense zig-zag filling (x, y)-(x + size, y + size) in sheet units less the offset, as free ink."""
+    from luma_appkit.ink import Stroke
+    pts = []
+    for k in range(rows + 1):
+        yy = size * k / rows
+        pts += [(0.0, yy, 0.8, 0, 4), (size, yy + size / rows / 2, 0.8, 0, 4)]
+    stroke = Stroke(tool='pen', ink=colour, width=width, points=tuple(pts), anchor={'at': [x, y]})
+    ink.layer.add(stroke)
+    ink.relayout()
+    return stroke
+
+
+def pixels(path):
+    import cairo
+    surface = cairo.ImageSurface.create_from_png(str(path))
+    return surface.get_width(), surface.get_height(), surface.get_stride(), bytes(surface.get_data())
+
+
+def count(png, rect, test):
+    """Pixels in rect (x, y, w, h, window px) for which test(r, g, b) holds."""
+    w, h, stride, data = png
+    x0, y0, rw, rh = (int(v) for v in rect)
+    n = 0
+    for y in range(max(0, y0), min(h, y0 + rh)):
+        row = y * stride
+        for x in range(max(0, x0), min(w, x0 + rw)):
+            b, g, r = data[row + 4 * x], data[row + 4 * x + 1], data[row + 4 * x + 2]
+            n += bool(test(r, g, b))
+    return n
+
+
+def differ(a, b, rect, tol=40):
+    """Share of pixels in rect that differ by more than tol on any channel."""
+    w, h, stride, da = a
+    db = b[3]
+    x0, y0, rw, rh = (int(v) for v in rect)
+    bad = total = 0
+    for y in range(max(0, y0), min(h, y0 + rh), 2):
+        row = y * stride
+        for x in range(max(0, x0), min(w, x0 + rw), 2):
+            i = row + 4 * x
+            total += 1
+            if max(abs(da[i + c] - db[i + c]) for c in range(3)) > tol:
+                bad += 1
+    return bad / max(1, total)
 
 
 @unittest.skipIf(TouchRig is None, 'needs the touch rig (headless mutter)')
@@ -340,6 +408,304 @@ class TouchTest(InkWindow):
         pump(.6)
         self.check_pinch('pinch_long')
         self.check_drag()
+
+    # ── the infinite Canvas ──
+    def shots_dir(self):
+        import os, tempfile
+        out = os.environ.get('NOTES_INK_SHOTS') or tempfile.mkdtemp()
+        return Path(out)
+
+    def render(self, name):
+        from notes_ink_runtime import render_window
+        path = self.shots_dir() / f'{name}.png'
+        render_window(self.w, path)
+        return path
+
+    def scroller_rect(self):
+        s = self.w.body_scroll
+        x, y = self.win(s, 0, 0)
+        return x, y, s.get_width(), s.get_height()
+
+    def screen_of(self, sx, sy):
+        """Where a point (sheet units less the offset) is drawn in the window now, pinch included."""
+        frame = self.ink.frame
+        scale, origin = frame.pinch_view()
+        return self.win(frame, origin[0] + (sx + frame.offset[0]) * scale, origin[1] + (sy + frame.offset[1]) * scale)
+
+    def zoom_on(self, zoom, point):
+        """Zoom the Canvas to `zoom` with `point` (sheet units less the offset) in the window's middle."""
+        s = self.w.body_scroll
+        found = s.translate_coordinates(self.ink.frame, s.get_width() / 2, s.get_height() / 2)
+        self.ink.set_zoom(zoom, at=(found[1], found[2]) if len(found) == 3 else found, hold=point)
+        pump(.6)
+
+    def pinch_frames(self, events, shots):
+        """Play a pinch; render the window at every pinch frame (keeping the last) and at the first frame
+        after the lift. Returns (rows, last pinch png, first after png, snapshot ms)."""
+        import time
+        frame = self.ink.frame
+        clock = self.w.body_scroll.get_frame_clock()
+        rec = {'rows': [], 'last': None, 'after': None, 'n': 0, 'snap': []}
+        snap0 = type(frame).do_snapshot
+
+        def timed(widget, snapshot):
+            t = time.perf_counter()
+            snap0(widget, snapshot)
+            if widget.pinch_from is not None:
+                rec['snap'].append((time.perf_counter() - t) * 1000)
+        frame.do_snapshot = timed.__get__(frame)
+
+        def painted(_clock):
+            if frame.pinch_from is not None:
+                rec['n'] += 1
+                rec['rows'].append((frame.pinch_scale, frame.pinch_view()))
+                if shots(rec['n'], frame):
+                    rec['rows'][-1] += (self.render(f'pinch-mid-{rec["n"]}'),)
+                rec['last'] = self.render('pinch-last')
+            elif rec['n'] and rec['after'] is None:
+                rec['after'] = self.render('pinch-after')
+        hid = clock.connect('after-paint', painted)
+        try:
+            self.play(events)
+        finally:
+            clock.disconnect(hid)
+            del frame.do_snapshot
+        return rec
+
+    def test_zoom_out_from_a_far_left_picture_is_live_and_stays(self):
+        """Nick: zoomed in 3x on a picture at the far left, zooming way out drew nothing new until the
+        fingers lifted, then threw everything left. Now: what comes into view is drawn under the fingers,
+        and the lift changes nothing."""
+        self.w._set_ink_layout('canvas')
+        pump(.6)
+        ink, page = self.ink, self.page
+        buffer = page.buffer
+        buffer.place_cursor(buffer.get_iter_at_line(2)[1])
+        top = page.view.get_line_yrange(buffer.get_end_iter())[0] + 3 * ink._body_line()
+        self.assertTrue(ink.place_at(0, top))
+        self.w._choose_picture_file()
+        pump(.8)
+        picture = page.pictures[-1]
+        page.choose_picture(None)                      # a chosen picture would take the finger
+        self.w.set_focus(None)
+        pump(.2)
+        ok, b = picture.compute_bounds(page.view)
+        centre = (b.get_x() + b.get_width() / 2, b.get_y() + b.get_height() / 2 + ink._line_dy(page.picture_line(picture)))
+        red = scribble(ink, -2500.0, centre[1] - 300, 600.0, '#e01010')          # far out, past the left
+        pump(.4)
+        self.zoom_on(3.0, (centre[0] - 120, centre[1]))
+        self.assertAlmostEqual(ink.frame.zoom, 3.0)
+        rx, ry = self.screen_of(-2200.0, centre[1])
+        sx, sy, sw, sh = self.scroller_rect()
+        self.assertFalse(sx <= rx <= sx + sw, 'the far-left ink should start out of view')
+        m = self.middle_of_note()
+        d0 = min(900.0, sw - 80)
+        events = synth_pinch(m, d0, d0 * 0.05)            # 3x -> 15 %
+        m0, m1 = middles(events)
+        held = ink.sheet_point(*self.frame_xy(*m0))
+
+        probe = []
+
+        def keep(n, frame):
+            x, y = self.screen_of(-2200.0, centre[1])
+            probe.append((round(frame.pinch_scale, 3), round(x)))
+            return frame.pinch_scale < 0.4 and sx + 20 < x < sx + sw - 20
+        rec = self.pinch_frames(events, keep)
+        self.assertAlmostEqual(ink.frame.zoom, 3.0 * 0.05, delta=0.01)
+        # the point under the fingers stayed under them, to the pixel
+        now = self.screen_of(*held)
+        self.assertLess(math.hypot(now[0] - m1[0], now[1] - m1[1]), 1.5, f'moved at the lift: {now} vs {m1}')
+        # the far-left ink was drawn while the fingers were down
+        shots = [r for r in rec['rows'] if len(r) == 3]
+        self.assertTrue(shots, f'no pinch frame had the far-left ink in view {probe[-6:]} {(sx, sw)}')
+        shot = shots[-1]
+        frame = ink.frame
+        k, (ox, oy) = shot[1]
+        bx, by = self.win(frame, ox + (-2500.0 + frame.offset[0]) * k, oy + (centre[1] - 300 + frame.offset[1]) * k)
+        size = 600.0 * k
+        reds = count(pixels(shot[2]), (bx, by, size, size), lambda r, g, b: r > 150 and g < 90 and b < 90)
+        self.assertGreater(reds, size * size * 0.15, f'far-left ink not drawn mid-pinch ({reds} red px)')
+        # the lift: the last frame under the fingers and the first after it match (dots, ink, picture)
+        self.assertIsNotNone(rec['after'])
+        last, after = pixels(rec['last']), pixels(rec['after'])
+        frac = differ(last, after, self.scroller_rect())
+        self.assertLess(frac, 0.002, f'{frac:.4f} of the window changed at the lift')
+        # no edge: the sheet covers the window
+        fx, fy = self.win(frame, 0, 0)
+        self.assertLessEqual(fx, sx)
+        self.assertLessEqual(fy, sy)
+        self.assertGreaterEqual(fx + frame.get_width(), sx + sw)
+        self.assertGreaterEqual(fy + frame.get_height(), sy + sh)
+        self.assertIn(red.id, ink.layer.items)
+
+    def test_zoom_in_to_the_most(self):
+        self.w._set_ink_layout('canvas')
+        pump(.6)
+        ink = self.ink
+        low, high = ink.zoom_range()
+        self.assertGreaterEqual(high, 64.0)
+        self.assertLessEqual(low, 0.1)
+        self.zoom_on(8.0, (200.0, 60.0))
+        m = self.middle_of_note()
+        events = synth_pinch(m, 100.0, 1000.0)             # 8x -> past the most, settles at it
+        m0, m1 = middles(events)
+        held = ink.sheet_point(*self.frame_xy(*m0))
+        self.play(events)
+        self.assertAlmostEqual(ink.frame.zoom, high)
+        self.assertEqual(ink.over.view_scale, high)       # ink drawn as vectors at this scale
+        now = self.screen_of(*held)
+        self.assertLess(math.hypot(now[0] - m1[0], now[1] - m1[1]), 1.5, f'{now} vs {m1}')
+        # and all the way out again
+        ink.set_zoom(0.01)
+        pump(.6)
+        self.assertAlmostEqual(ink.frame.zoom, low)
+
+    def test_pan_far_into_negative_space_and_draw_there(self):
+        self.w._set_ink_layout('canvas')
+        pump(.6)
+        ink, frame = self.ink, self.ink.frame
+        h = self.w.body_scroll.get_hadjustment()
+        start = frame.view_box()
+        sx, sy, sw, sh = self.scroller_rect()
+        travel = 0.0
+        lows = []
+        h.connect('value-changed', lambda a: lows.append(a.get_value() - a.get_lower()))
+        for _ in range(6):                                  # finger to the right: the view goes left
+            a, b = (sx + 150, sy + sh / 2), (sx + sw - 150, sy + sh / 2 + 30)
+            self.play(synth_drag(a, b, ms=500))
+            travel += b[0] - a[0]
+        now = frame.view_box()
+        self.assertGreater(min(lows), 0.5, 'the pan hit the edge of the canvas')
+        self.assertLess(now[0], start[0] - travel * 0.9, (start, now, travel))
+        x, y = now[0] + 200, now[1] + 200
+        self.assertLess(x, -4000)
+        ox, oy = frame.offset
+        draw(ink.over, line(x + ox, y + oy, x + ox + 120, y + oy + 30))
+        ink._last_stroke = None
+        pump(.4)
+        stroke = ink.layer.strokes()[-1]
+        self.assertAlmostEqual(stroke.anchor['at'][0], x, delta=3)
+        # it is drawn where it was drawn: under the same window point
+        wx, wy = self.screen_of(*stroke.anchor['at'])
+        self.assertTrue(sx <= wx <= sx + sw and sy <= wy <= sy + sh, (wx, wy))
+        # saved and read back with its negative place
+        self.w._flush_save()
+        note = self.w.store.get_note(self.w.current.id if getattr(self.w, 'current', None) else '3')
+        from prairie_apps.notes_ink import ink_run, read_layer
+        layer = read_layer(ink_run(note.runs), ink.directory)
+        self.assertAlmostEqual(layer.items[stroke.id]['anchor']['at'][0], x, delta=3)
+
+    def test_pan_reveals_what_comes_into_view(self):
+        """Nick: zoomed way into a picture, a one-finger pan left the rest blank until the finger lifted.
+        Mid-pan, the window as drawn must match the note drawn afresh (nothing cached for an old view)."""
+        from gi.repository import Gtk
+        for layout in ('canvas', 'scroll', 'pages'):
+            with self.subTest(layout=layout):
+                if layout != self.ink.layout:
+                    self.w._set_ink_layout(layout)
+                    pump(.6)
+                page, ink = self.page, self.ink
+                buffer = page.buffer
+                buffer.place_cursor(buffer.get_iter_at_line(4)[1])
+                self.w._choose_picture_file()
+                pump(.8)
+                picture = page.pictures[-1]
+                page.choose_picture(None)
+                self.w.set_focus(None)
+                pump(.2)
+                ok, b = picture.compute_bounds(page.view)
+                c = (b.get_x() + b.get_width() / 2, b.get_y() + b.get_height() / 2 + ink._line_dy(page.picture_line(picture)))
+                if layout == 'canvas':
+                    self.zoom_on(4.0, c)
+                else:
+                    ink.set_zoom(4.0)
+                    pump(.6)
+                    fx, fy = ink.frame.from_sheet(c[0] + ink.frame.offset[0], c[1] + ink.frame.offset[1])
+                    s = self.w.body_scroll
+                    for adj, v, size in ((s.get_hadjustment(), fx, s.get_width()), (s.get_vadjustment(), fy, s.get_height())):
+                        adj.set_value(v - size / 2)
+                    pump(.4)
+                sx, sy, sw, sh = self.scroller_rect()
+                frame = ink.frame
+
+                def picture_rect():
+                    ok, b = picture.compute_bounds(page.view)
+                    dy = ink._line_dy(page.picture_line(picture))
+                    x0, y0 = self.screen_of(b.get_x(), b.get_y() + dy)
+                    x1, y1 = self.screen_of(b.get_x() + b.get_width(), b.get_y() + b.get_height() + dy)
+                    return x0, y0, x1, y1
+                p0 = picture_rect()
+                clock = self.w.body_scroll.get_frame_clock()
+                seen = []
+
+                def painted(_clock):
+                    if self.ink.touch.mode == 'pan':
+                        seen[:] = [(picture_rect(), self.render(f'pan-{layout}-mid'))]
+                hid = clock.connect('after-paint', painted)
+                try:
+                    self.play(synth_drag((sx + sw - 200, sy + sh - 150), (sx + 200, sy + 150), ms=900))
+                finally:
+                    clock.disconnect(hid)
+                self.assertTrue(seen, 'no frames while panning')
+                p1, shot = seen[0]
+                png = pixels(shot)
+                mx, my = p1[0] - p0[0], p1[1] - p0[1]
+                new = drawn = 0
+                for y in range(int(max(sy, p1[1])) + 4, int(min(sy + sh, p1[3])) - 4, 8):
+                    for x in range(int(max(sx, p1[0])) + 4, int(min(sx + sw, p1[2])) - 4, 8):
+                        if sx <= x - mx <= sx + sw and sy <= y - my <= sy + sh:
+                            continue                       # was in view before the pan
+                        new += 1
+                        drawn += count(png, (x, y, 1, 1), lambda r, g, b: min(r, g, b) < 235 or max(r, g, b) - min(r, g, b) > 12)
+                self.assertGreater(new, 50, f'{layout}: the pan revealed too little of the picture ({new})')
+                self.assertGreater(drawn / new, 0.9, f'{layout}: {drawn}/{new} newly shown picture points drawn mid-pan')
+
+    def board_on_screen(self):
+        frame = self.ink.frame
+        x0, y0, x1, y1 = frame.board()
+        return self.screen_of(x0, y0) + self.screen_of(x1, y1)
+
+    def test_a_corner_of_the_board_stays_where_it_is_put(self):
+        """Nick: only the board's corner showing in the far bottom-right of the screen, zoomed out into
+        the abyss: nothing snaps back when the finger lifts."""
+        self.w._set_ink_layout('canvas')
+        pump(.6)
+        frame = self.ink.frame
+        bx0, by0, bx1, by1 = frame.board()
+        self.zoom_on(0.3, (bx0, by0))
+        sx, sy, sw, sh = self.scroller_rect()
+        c = self.screen_of(bx0, by0)
+        target = (sx + sw - 120, sy + sh - 100)
+        clock = self.w.body_scroll.get_frame_clock()
+        last = []
+        hid = clock.connect('after-paint', lambda _c: self.ink.touch.mode == 'pan' and last.append(self.screen_of(bx0, by0)))
+        try:
+            self.play(synth_drag(c, (target[0] + 10, target[1] + 8), ms=1400, steps=70))
+        finally:
+            clock.disconnect(hid)
+        pump(.8)
+        now = self.screen_of(bx0, by0)
+        self.assertTrue(last)
+        self.assertGreater(now[0], sx + sw - 200, now)
+        self.assertGreater(now[1], sy + sh - 180, now)
+        self.assertLess(math.hypot(now[0] - last[-1][0], now[1] - last[-1][1]), 1.0, f'moved after the lift: {last[-1]} -> {now}')
+
+    def test_a_board_thrown_out_of_sight_comes_back_a_little(self):
+        self.w._set_ink_layout('canvas')
+        pump(.6)
+        frame = self.ink.frame
+        bx0, by0, bx1, by1 = frame.board()
+        self.zoom_on(0.12, (bx0, by0))
+        sx, sy, sw, sh = self.scroller_rect()
+        m = self.middle_of_note()
+        width = (bx1 - bx0) * frame.scale
+        travel = m[0] - sx + width + 60                    # the board's right edge ends 60 px past the left
+        self.play(synth_drag((m[0] + travel / 2, m[1]), (m[0] - travel / 2, m[1]), ms=1400, steps=70))
+        pump(1.0)
+        x0, y0, x1, y1 = self.board_on_screen()
+        shown = min(x1, sx + sw) - max(x0, sx)
+        self.assertGreater(shown, frame.RESCUE_PX - 2, f'not rescued: {shown:.1f} px of the board show')
+        self.assertLess(shown, frame.RESCUE_PX + 12, f'moved more than needed: {shown:.1f} px show')
 
     def test_second_finger_cancels_the_first(self):
         before = self.state()

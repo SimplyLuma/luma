@@ -141,25 +141,32 @@ class TouchRouter:
         if self.mode in ("press", "pan"):
             self._samples = (self._samples + [(ms, dx, dy)])[-6:]
 
+    def rebase(self, dx: float, dy: float) -> None:
+        """The note moved the scroll by (dx, dy) to keep what shows still (the Canvas grew left or up): a
+        pan under way goes on from there."""
+        if self.mode == "pan":
+            self._from = (self._from[0] + dx, self._from[1] + dy)
+
     def _lift(self, ms) -> None:
         mode, self.mode = self.mode, None
         _log("end", mode, ms - self._t0)
         if mode == "press" and ms - self._t0 <= TAP_MS:
             _log("tap", self.ink.touch_tap(*self._start))
-        elif mode == "pan":
-            self._fling()
+        elif mode == "pan" and not self._fling():
+            self.ink.frame.rescue()                     # let go with the board out of sight
 
     # ── the flick ──
-    def _fling(self) -> None:
+    def _fling(self) -> bool:
         old = [s for s in self._samples if self._samples[-1][0] - s[0] <= 100]
         if len(old) < 2 or old[-1][0] <= old[0][0]:
-            return
+            return False
         dt = float(old[-1][0] - old[0][0])
         vx, vy = -(old[-1][1] - old[0][1]) / dt, -(old[-1][2] - old[0][2]) / dt
         if math.hypot(vx, vy) < FLING_MIN * 4:
-            return
+            return False
         self._velocity, self._last = (vx, vy), None
         self._glide = self.scroller.add_tick_callback(self._glide_step)
+        return True
 
     def _glide_step(self, widget, clock) -> bool:
         now = clock.get_frame_time() / 1000.0
@@ -175,6 +182,7 @@ class TouchRouter:
         self._velocity = (vx * k, vy * k)
         if math.hypot(*self._velocity) < FLING_MIN:
             self._glide = None
+            self.ink.frame.rescue()
             return False
         return True
 

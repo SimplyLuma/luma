@@ -573,7 +573,7 @@ class LayoutTest(InkWindow):
         self.ink._last_stroke = None
         stroke = self.ink.layer.strokes()[-1]
         self.assertIn('at', stroke.anchor)
-        self.assertEqual(self.ink.set_zoom(9), 4.0)
+        self.assertEqual(self.ink.set_zoom(999), 64.0)
         self.assertEqual(self.ink.set_zoom(0.5), 0.5)
         pump(.3)
         self.assertAlmostEqual(frame.scale, 0.5)
@@ -619,18 +619,21 @@ class LayoutTest(InkWindow):
         frame = self.ink.frame
         calls = []
         dots = frame._dots
-        frame._dots = lambda snap: (calls.append(1), dots(snap))
+        frame._dots = lambda *a: (calls.append(1), dots(*a))
         try:
             frame._bg_key = None
             for _ in range(3):
                 frame.do_snapshot(Gtk.Snapshot())
             self.assertEqual(len(calls), 1)
-            first = frame._background()
+            first = frame._bg_node
             self.ink.set_zoom(2.0)
             pump(.4)
             frame.do_snapshot(Gtk.Snapshot())
-            self.assertEqual(len(calls), 2)                 # a zoom draws them again
-            self.assertIsNot(frame._background(), first)
+            self.assertGreater(len(calls), 1)               # a zoom draws them again...
+            self.assertIsNot(frame._bg_node, first)
+            drawn = len(calls)
+            frame.do_snapshot(Gtk.Snapshot())
+            self.assertEqual(len(calls), drawn)             # ...once
         finally:
             del frame._dots
 
@@ -979,7 +982,8 @@ class LayoutTest(InkWindow):
         pump(.2)
         ox, oy = frame.offset
         before = hadj.get_value()
-        draw(self.ink.over, line(ox - 200, oy + 40, ox - 120, oy + 60))
+        left = frame._room[0] + ox                     # the room's left edge, in canvas coordinates
+        draw(self.ink.over, line(left - 200, oy + 40, left - 120, oy + 60))
         self.ink._last_stroke = None
         pump(.4)
         grown = frame.offset[0] - ox
