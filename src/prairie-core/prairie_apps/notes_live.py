@@ -48,6 +48,7 @@ BUS = "org.projectluma.Coedit1"
 PATH = "/org/projectluma/Coedit1"
 BATCH_MS = 100                 # at most ten batches a second, one in flight
 FLUSH_MS = 0                   # typing reaches the document as soon as the keystroke is done
+INK_WAIT_MS = 20               # ...ink once the stroke is finished and drawn
 DURABLE_QUIET_S = 10           # the account's copy after this long without a change...
 DURABLE_MAX_S = 60             # ...and at least this often while typing goes on
 PRESENCE_REPEAT_S = 15         # presence is said again this often, so a peer that joined late sees the caret
@@ -276,6 +277,11 @@ class LivePage:
 
     def _flush_timer(self) -> bool:
         self.flush_source = 0
+        ink = getattr(self.window.page, "ink", None)
+        if ink is not None and ink.busy():
+            # A stroke is being written or not drawn yet: the page is encoded once it is (a few ms on).
+            self.flush_source = GLib.timeout_add(INK_WAIT_MS, self._flush_timer)
+            return GLib.SOURCE_REMOVE
         self.flush()
         return GLib.SOURCE_REMOVE
 

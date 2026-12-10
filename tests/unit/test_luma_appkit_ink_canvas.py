@@ -318,6 +318,45 @@ class InkCanvasTest(unittest.TestCase):
         pen(c, hline(100, 400, 200, p=1.0))
         self.assertGreater(pixels(render(c, dark=True))(250, 200)[0], 200)
 
+    def test_a_new_stroke_adds_one_node_to_the_finished_ink(self):
+        """A full page: finishing a stroke fills only that stroke; the others keep their nodes (the renderer
+        sees the same objects and repaints only the new one), also when the canvas's place is asked for
+        and stays put. A change of place, or anything but adding, places every stroke again."""
+        c = self.canvas()
+        fills = []
+        fill = c._fill
+        c._fill = lambda *a, **k: (fills.append(1), fill(*a, **k))
+        token = object()
+        c.placement = lambda stroke: (10.0, 0.0, 1.0)
+        c.placement_token = lambda: token
+        for k in range(60):
+            pen(c, scribble(20 + (k % 10) * 70, 30 + (k // 10) * 16, 50, n=40, seed=k))
+        c.do_snapshot(Gtk.Snapshot())
+        before = list(c._nodes)
+        del fills[:]
+        pen(c, scribble(20, 400, 50, n=40))
+        c.do_snapshot(Gtk.Snapshot())
+        self.assertEqual(len(fills), 1)
+        self.assertEqual(len(c._nodes), 61)
+        self.assertTrue(all(a is b for a, b in zip(before, c._nodes)))
+        token = object()                               # the app placed its strokes again
+        del fills[:]
+        pen(c, scribble(90, 400, 50, n=40))
+        c.do_snapshot(Gtk.Snapshot())
+        self.assertEqual(len(fills), 1)                # same places: the nodes are kept all the same
+        c.placement = lambda stroke: (30.0, 0.0, 1.0)  # moved: kept shapes, moved
+        c.refresh()
+        c.do_snapshot(Gtk.Snapshot())
+        self.assertEqual(len(fills), 1)
+        c.set_tool('eraser')
+        pen(c, [(20 + 30 + 25, 390, 1.0), (20 + 30 + 25, 410, 1.0)], tool='eraser')
+        c.do_snapshot(Gtk.Snapshot())
+        self.assertEqual(len(c._nodes), 61)
+        c.set_dark(True)                               # the ink's colour changed: every stroke filled again
+        del fills[:]
+        c.do_snapshot(Gtk.Snapshot())
+        self.assertEqual(len(fills), 61)
+
     def test_live_frame_cost(self):
         """Each frame appends the cached ink node and fills the live stroke: measured with 300 finished
         strokes on the page and a 4-second live stroke at 240 Hz."""

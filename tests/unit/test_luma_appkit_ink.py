@@ -189,6 +189,39 @@ class LayerTests(unittest.TestCase):
         layer.add(early, stamp='1000.b')
         self.assertEqual([s.ink for s in layer.strokes()], ['blue', 'red'])
 
+    def test_drawing_order_kept_as_strokes_come_and_go(self):
+        layer, made = ink.InkLayer(), []
+        for k, stamp in enumerate((5, 1, 9, 3, 9, 7, 2, 8)):   # asked for after each: kept, not sorted again
+            made.append(layer.add(ink.Stroke('pen', 'ink', 3, line(y=k)), stamp=f'{stamp}000.d{k % 2}'))
+            self.assertEqual(layer.ids(), sorted(layer.items, key=lambda i: (ink._clock_key(layer.items[i]['at']), i)))
+        layer.erase(made[:2])
+        self.assertNotIn(made[0], layer.ids())
+        merged = layer.merge(ink.InkLayer())
+        self.assertEqual(merged.ids(), layer.ids())
+
+    def test_blob_is_the_plain_encoding_however_the_layer_changes(self):
+        import gzip
+        import json
+
+        def plain(layer):
+            text = json.dumps(layer.to_json(), sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+            return gzip.compress(text.encode('utf-8'), mtime=0)
+        layer, made = ink.InkLayer('L', device='a'), []
+        for k in range(40):
+            anchor = {'at': [1.5, k]} if k % 2 else {'on': [k, 'café'], 'd': [0, 1]}
+            made.append(layer.add(ink.Stroke('pen', 'ink', 2.5, line(y=k), anchor=anchor), stamp=f'{1000 + k}.a'))
+            if k % 7 == 0:
+                self.assertEqual(layer.to_blob(), plain(layer))
+        layer.items[made[4]]['anchor']['on'][0] = 99            # anchors are brought up to date in place
+        self.assertEqual(layer.to_blob(), plain(layer))
+        layer.items[made[6]]['anchor'] = {'at': [3, 4]}
+        self.assertEqual(layer.to_blob(), plain(layer))
+        layer.erase(made[:3])
+        layer.move(made[10:12], ink.affine(2.0, 1, 1))
+        layer.set_view(paper='grid', paper_colour='cream')
+        self.assertEqual(layer.to_blob(), plain(layer))
+        self.assertEqual(layer.blob_name(), ink.InkLayer.from_blob(layer.to_blob()).blob_name())
+
 
 class HistoryTests(unittest.TestCase):
     def test_recorded_app_steps_undo_and_redo_in_order(self):

@@ -15,8 +15,11 @@ an erase writes copies of what was erased, so undo never needs anything a merge 
 from __future__ import annotations
 
 import base64
+import bisect
+import functools
 import gzip
 import hashlib
+import itertools
 import json
 import math
 import time
@@ -99,12 +102,19 @@ class Stroke:
         return self.width / 2 * (lo + (hi - lo) * math.sqrt(max(0.0, min(1.0, pressure))))
 
     def bounds(self) -> tuple[float, float, float, float]:
+        # Kept once worked out: layout asks for every stroke's box on each pass (a full page has thousands).
+        kept = self.__dict__.get('_box')
+        if kept is not None and kept[0] is self.points and kept[1] == (self.width, self.tool):
+            return kept[2]
         if not self.points:
-            return (0.0, 0.0, 0.0, 0.0)
-        r = self.radius(1.0) + 1
-        xs = [p[0] for p in self.points]
-        ys = [p[1] for p in self.points]
-        return (min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r)
+            box = (0.0, 0.0, 0.0, 0.0)
+        else:
+            r = self.radius(1.0) + 1
+            xs = [p[0] for p in self.points]
+            ys = [p[1] for p in self.points]
+            box = (min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r)
+        self.__dict__['_box'] = (self.points, (self.width, self.tool), box)
+        return box
 
     def outline(self) -> list[tuple[float, float]]:
         return outline(self.points, self.radius, flat=TOOL_SHAPE.get(self.tool, TOOL_SHAPE['pen'])[2])
@@ -520,6 +530,17 @@ def snap(stroke: Stroke, straight: bool = False) -> Stroke | None:
     return clean
 
 
+_ITEMS = '\x00items\x00'   # stands in for the items while the rest of a layer is encoded (see to_blob)
+
+
+def _frozen(item: dict) -> dict:
+    """A copy of an item that later changes to it (an anchor updated in place) do not reach."""
+    copy = dict(item)
+    if 'anchor' in copy:
+        copy['anchor'] = json.loads(json.dumps(copy['anchor']))
+    return copy
+
+
 class InkLayer:
     """One note's ink. See the module docstring for the merge rule."""
 
@@ -535,6 +556,7 @@ class InkLayer:
         self.moved: dict[str, list] = {}
         self._strokes: dict[str, Stroke] = {}
         self._shown: dict[str, tuple] = {}
+        self._order = None  # (items/erased key, visible ids in drawing order)
 
     def add(self, stroke: Stroke, stamp: str | None = None) -> str:
         stroke.at = stamp or clock(self.device)
@@ -581,11 +603,37 @@ class InkLayer:
         for i in ids:
             self.set_matrix(i, compose(m, self.matrix(i)), stamp)
 
+    def ids(self) -> list[str]:
+        """Visible strokes' ids in drawing order (oldest first). The list is shared: do not change it."""
+        # Kept until an item is added or erased (items never change their stamp once written; a merge or a
+        # load brings new dicts): drawing and layout ask for it several times per stroke.
+        key = (id(self.items), len(self.items), id(self.erased), len(self.erased))
+        order = getattr(self, '_order', None)
+        if order is not None and order[0] != key:
+            was = order[0]
+            if key[0] == was[0] and key[2:] == was[2:] and key[1] > was[1]:
+                # only added since (a dict keeps insertion order: the new ones are its last keys)
+                ids, keys = list(order[1]), list(order[2])
+                for i in list(itertools.islice(reversed(self.items), key[1] - was[1]))[::-1]:
+                    it = self.items[i]
+                    if i in self.erased or it.get('k') != 'stroke':
+                        continue
+                    k = (_clock_key(it.get('at', '')), i)
+                    at = len(keys) if not keys or k >= keys[-1] else bisect.bisect(keys, k)
+                    ids.insert(at, i)
+                    keys.insert(at, k)
+                order = self._order = (key, ids, keys)
+            else:
+                order = None
+        if order is None:
+            live = sorted((_clock_key(it.get('at', '')), i) for i, it in self.items.items()
+                          if i not in self.erased and it.get('k') == 'stroke')
+            order = self._order = (key, [i for _k, i in live], live)
+        return order[1]
+
     def strokes(self) -> list[Stroke]:
         """Visible strokes in drawing order (oldest first)."""
-        live = [i for i, it in self.items.items() if i not in self.erased and it.get('k') == 'stroke']
-        live.sort(key=lambda i: (_clock_key(self.items[i].get('at', '')), i))
-        return [self.stroke(i) for i in live]
+        return [self.stroke(i) for i in self.ids()]
 
     LAYOUTS = ('scroll', 'pages', 'canvas')
     PAPERS = ('plain', 'lines', 'grid', 'dots')
@@ -645,8 +693,29 @@ class InkLayer:
                 **({'paper_colour': self.paper_colour} if self.paper_colour else {})}
 
     def to_blob(self) -> bytes:
-        text = json.dumps(self.to_json(), sort_keys=True, separators=(',', ':'), ensure_ascii=False)
-        return gzip.compress(text.encode('utf-8'), mtime=0)
+        # The same bytes as json.dumps(self.to_json(), sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+        # gzipped, but each item is encoded once and kept while it stays equal (a full page has thousands and
+        # is saved every few seconds while writing), and an unchanged text is not compressed again.
+        dump = functools.partial(json.dumps, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+        kept = getattr(self, '_item_json', None)
+        if kept is None:
+            kept = self._item_json = {}
+        parts, fresh = [], {}
+        for i in sorted(self.items):
+            item = self.items[i]
+            hit = kept.get(i)
+            if hit is None or hit[0] != item:
+                hit = (_frozen(item), dump(item))
+            fresh[i] = hit
+            parts.append(dump(i) + ':' + hit[1])
+        self._item_json = fresh
+        text = dump({**self.to_json(), 'items': _ITEMS}).replace(dump(_ITEMS), '{' + ','.join(parts) + '}', 1)
+        last = getattr(self, '_blob', None)
+        if last is not None and last[0] == text:
+            return last[1]
+        blob = gzip.compress(text.encode('utf-8'), mtime=0)
+        self._blob = (text, blob)
+        return blob
 
     def blob_name(self) -> str:
         return hashlib.sha256(self.to_blob()).hexdigest() + '.ink'

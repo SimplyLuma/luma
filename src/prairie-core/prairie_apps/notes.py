@@ -54,6 +54,8 @@ ICON_NAME = APP_ID
 # separately and never per keystroke.
 AUTOSAVE_DELAY_MS = 700
 AUTOSAVE_MAX_WAIT_MS = 4000
+AUTOSAVE_INK_WAIT_MS = 20   # due while a stroke is written: look again this often...
+AUTOSAVE_INK_HOLD_MS = 10000  # ...for at most this long
 # A change written to the library elsewhere (sync) is looked at this long
 # after the first sign of it, so one sync pass is one refresh.
 STORE_SETTLE_MS = 250
@@ -1030,7 +1032,22 @@ class NotesWindow(AppWindow):
             GLib.source_remove(self.save_source)
         waited = (now - self._dirty_since) // 1000
         delay = max(0, min(AUTOSAVE_DELAY_MS, AUTOSAVE_MAX_WAIT_MS - waited))
-        self.save_source = GLib.timeout_add(delay, self._save)
+        self.save_source = GLib.timeout_add(delay, self._autosave)
+
+    def _autosave(self) -> bool:
+        """The autosave timer. Never while ink is being written: a save encodes and writes the whole page,
+        which would hold up the frames that show the stroke; it waits until the pen lifts and the finished
+        stroke is drawn (the next stroke rarely follows within 100 ms)."""
+        ink = getattr(getattr(self, "page", None), "ink", None)
+        if ink is not None and ink.busy():
+            now = GLib.get_monotonic_time()
+            held = getattr(self, "_autosave_held", 0) or now
+            if now - held < AUTOSAVE_INK_HOLD_MS * 1000:   # (a stroke longer than that is saved as it goes)
+                self._autosave_held = held
+                self.save_source = GLib.timeout_add(AUTOSAVE_INK_WAIT_MS, self._autosave)
+                return GLib.SOURCE_REMOVE
+        self._autosave_held = 0
+        return self._save()
 
     def _can_edit_note_content(self, note_id: str) -> bool:
         return not (self.current and self.current.id == note_id) or self.editor.get_editable()
