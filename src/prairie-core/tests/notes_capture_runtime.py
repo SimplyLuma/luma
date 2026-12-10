@@ -278,10 +278,9 @@ class Pictures(Capture):
             before = len(self.page.pictures)
             self.finish(view)
             pump(.6)
-            picture = self.page.pictures[before - 2] if before >= 2 else self.page.pictures[-2]
-            ok, bounds = picture.compute_bounds(self.page.view)
-            found = self.page.view.translate_coordinates(self.w.body_scroll.get_child(), 0, bounds.get_y())
-            fy = found[2] if len(found) == 3 else found[1]
+            from gi.repository import Graphene
+            ok, point = self.page.pictures[before].compute_point(self.w.body_scroll, Graphene.Point().init(0, 0))
+            fy = point.y if ok else 0
             adjustment = self.w.body_scroll.get_vadjustment()
             adjustment.set_value(adjustment.get_value() + fy - 140)
             pump(.6)

@@ -402,16 +402,40 @@ def _levels(black: int, white: int, gamma: float = 1.0) -> bytes:
     return bytes(out)
 
 
+def _dilate(surface, radius: int):
+    """A max filter (brightest within `radius`, a square), as LIGHTEN paints of shifted copies."""
+    import cairo
+    w, h = surface.get_width(), surface.get_height()
+    for axis in (0, 1):
+        out = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+        cr = cairo.Context(out)
+        cr.set_source_surface(surface, 0, 0)
+        cr.paint()
+        cr.set_operator(cairo.OPERATOR_LIGHTEN)
+        for step in range(-radius, radius + 1):
+            if step:
+                pattern = cairo.SurfacePattern(surface)
+                pattern.set_extend(cairo.EXTEND_PAD)
+                pattern.set_matrix(cairo.Matrix(x0=-step if axis == 0 else 0, y0=-step if axis == 1 else 0))
+                cr.set_source(pattern)
+                cr.paint()
+        surface = out
+    return surface
+
+
 def even_paper(pixbuf):
-    """Divide by the page's own lighting (a heavily blurred copy), so shadows and tints go white."""
+    """Divide by the page's own lighting, so shadows and tints go white and ink keeps its colour.
+
+    The lighting is the page with the ink taken out: shrunk 8 times, the brightest within 3 (ink is
+    thinner than that), then smoothed back up to full size."""
     import cairo
     from gi.repository import GdkPixbuf
     pixbuf = opaque(pixbuf)
     w, h = pixbuf.get_width(), pixbuf.get_height()
-    small = pixbuf.scale_simple(max(1, w // 24), max(1, h // 24), GdkPixbuf.InterpType.TILES)
-    # Paper is the brightest thing on a page: lift the background estimate over ink with a max-ish pass.
-    small = _lut(small, _levels(0, 235))
-    background = small.scale_simple(w, h, GdkPixbuf.InterpType.BILINEAR)
+    small = pixbuf.scale_simple(max(1, w // 8), max(1, h // 8), GdkPixbuf.InterpType.TILES)
+    lit = _pixbuf_from_surface(_dilate(_surface_from_pixbuf(small), 3))
+    lit = lit.scale_simple(max(1, w // 32), max(1, h // 32), GdkPixbuf.InterpType.TILES)
+    background = lit.scale_simple(w, h, GdkPixbuf.InterpType.BILINEAR)
     inverted = _lut(background, bytes(255 - v for v in range(256)))
     surface = _surface_from_pixbuf(pixbuf)
     cr = cairo.Context(surface)
@@ -427,14 +451,14 @@ def apply_filter(pixbuf, kind: str):
         return pixbuf
     if kind not in ("colour", "grey", "mono"):
         raise ValueError(f"unknown scan filter {kind!r}")
-    clean = _lut(even_paper(pixbuf), _levels(40, 235, 1.15))
+    clean = _lut(even_paper(pixbuf), _levels(60, 240, 1.2))
     if kind == "colour":
         return clean
     grey = clean.copy()
     clean.saturate_and_pixelate(grey, 0.0, False)
     if kind == "grey":
         return grey
-    return _lut(grey, bytes(0 if v < 210 else 255 for v in range(256)))
+    return _lut(grey, bytes(0 if v < 200 else 255 for v in range(256)))
 
 
 def opaque(pixbuf):

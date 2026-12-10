@@ -73,7 +73,8 @@ button.nt-phone-card > box { border-spacing: 4px; }
 #nt-paper-colours > button.luma-color-swatch { min-width: 32px; min-height: 32px; }
 
 /* Capture view (Take Photo / Scan Documents): a photographic region over the note. */
-.nt-capture { background-color: @luma_media_scrim; color: @luma_on_media; }
+.nt-capture { background-color: @luma_island; }
+.nt-capture.lumaui-media { background-color: @luma_media_scrim; }
 .nt-capture-top { padding: 10px 12px 6px; }
 .nt-capture-stage { margin: 0 12px; }
 .nt-capture-hint {

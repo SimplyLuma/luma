@@ -811,7 +811,10 @@ class CaptureView(ToastHost):
                 return
             def show():
                 if serial == self._render_serial and not self._closed:
-                    self.review_picture.set_paintable(scan.texture_of(pixbuf))
+                    # Shrunk here (box-filtered) to what shows: thin B&W strokes survive any renderer.
+                    room = max(self.review_picture.get_width(), self.review_picture.get_height())
+                    shown = scan.fit_edge(pixbuf, room * self.get_scale_factor()) if room > 0 else pixbuf
+                    self.review_picture.set_paintable(scan.texture_of(shown))
                 return False
             GLib.idle_add(show)
         self._executor.submit(render).add_done_callback(rendered)
