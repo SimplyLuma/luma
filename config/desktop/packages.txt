@@ -52,7 +52,8 @@ luma-boot-theme-0.1.0-1.luma.21.creator20261006.2.fc44.noarch
 fwupd-2.1.7-1.luma.1.fc44.x86_64
 fwupd-plugin-modem-manager-2.1.7-1.luma.1.fc44.x86_64
 fwupd-plugin-uefi-capsule-data-2.1.7-1.luma.1.fc44.x86_64
-iio-sensor-proxy-3.8-2.luma.1.fc44.x86_64
+iio-sensor-proxy-3.9-3.luma.1.fc44.x86_64
+libssc-0.4.4-1.luma.1.fc44.x86_64
 xdg-desktop-portal-1.22.1-1.luma.8.fc44.x86_64
 
 # Camera stack (replace Fedora base packages)

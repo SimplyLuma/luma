@@ -208,6 +208,15 @@
       ]
     },
     {
+      "source_path": "packaging/rpm/libssc.spec",
+      "package_names": [
+        "libssc"
+      ],
+      "license_expressions": [
+        "GPL-3.0-or-later"
+      ]
+    },
+    {
       "source_path": "packaging/rpm/lpac-fp6.spec",
       "package_names": [
         "lpac-fp6"

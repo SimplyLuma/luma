@@ -22,7 +22,8 @@
     "iio-sensor-proxy": {
       "recipe": "scripts/packages/build-iio-sensor-proxy.sh",
       "paths": [
-        "patches/iio-sensor-proxy/"
+        "patches/iio-sensor-proxy/",
+        "packaging/rpm/libssc.spec"
       ]
     },
     "cosmic-greeter": {

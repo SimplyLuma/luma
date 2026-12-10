@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Fedora's iio-sensor-proxy with Luma's ambient light polling fix
+# Fedora's iio-sensor-proxy with Qualcomm SSC support (Fedora builds it with
+# -Dssc-support=disabled) and Luma's ambient light polling fix
 # (patches/iio-sensor-proxy). Rebuilt from the SRPM pinned in
 # config/desktop/inputs.env, with the upstream integration tests as %check.
+# SSC needs libssc, which Fedora does not package: it is built first, from
+# packaging/rpm/libssc.spec and the tarball pinned in inputs.env, and installed
+# into the builder for the iio-sensor-proxy build. Both packages are the output.
 
 set -euo pipefail
 
@@ -31,6 +35,7 @@ case "$architecture" in
 esac
 export LUMA_RPM_BUILDER_ARCHITECTURE=$architecture
 nevr=$package-$IIO_SENSOR_PROXY_VERSION-$IIO_SENSOR_PROXY_LUMA_RELEASE.fc44
+libssc_nevr=libssc-$LIBSSC_VERSION-$LIBSSC_LUMA_RELEASE.fc44
 
 cache_dir="$repo_root/build/cache/srpm"
 output_dir="$repo_root/build/packages/$package/$architecture"
@@ -42,6 +47,13 @@ printf '%s  %s\n' "$IIO_SENSOR_PROXY_SRPM_SHA256" "$srpm" | sha256sum --check --
   exit 1
 }
 
+libssc_tarball="$cache_dir/$LIBSSC_SOURCE"
+[ -f "$libssc_tarball" ] || curl -fL --retry 3 -o "$libssc_tarball" "$LIBSSC_SOURCE_URL"
+printf '%s  %s\n' "$LIBSSC_SOURCE_SHA256" "$libssc_tarball" | sha256sum --check --status || {
+  printf 'error: libssc source checksum mismatch\n' >&2
+  exit 1
+}
+
 work_dir=$(mktemp -d "$output_dir/work.XXXXXX")
 trap 'rm -rf "$work_dir"' EXIT INT TERM
 extract_dir="$work_dir/srpm"
@@ -50,6 +62,8 @@ mkdir -p "$extract_dir" "$rpmbuild_dir"/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPM
 rpm2cpio "$srpm" >"$work_dir/srpm.cpio"
 ( cd "$extract_dir" && cpio -idm --quiet <"$work_dir/srpm.cpio" )
 mv "$extract_dir/$package.spec" "$rpmbuild_dir/SPECS/"
+install -m 0644 "$repo_root/packaging/rpm/libssc.spec" "$rpmbuild_dir/SPECS/"
+install -m 0644 "$libssc_tarball" "$rpmbuild_dir/SOURCES/"
 find "$extract_dir" -maxdepth 1 -type f -exec mv -t "$rpmbuild_dir/SOURCES" {} +
 for patch in "$repo_root"/patches/$package/0[0-9][0-9][0-9]-*.patch; do
   case $patch in */0000-luma-fedora-spec.patch) continue ;; esac
@@ -64,12 +78,19 @@ done
 . "$repo_root/scripts/packages/spec-release.sh"
 luma_assert_spec_release "$rpmbuild_dir/SPECS/$package.spec" \
   "$IIO_SENSOR_PROXY_LUMA_RELEASE" || exit 1
+luma_assert_spec_release "$rpmbuild_dir/SPECS/libssc.spec" \
+  "$LIBSSC_LUMA_RELEASE" || exit 1
 
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" \
   "$rpmbuild_dir" "$builder_container" '
     set -euo pipefail
     architecture=$(rpm --eval "%{_arch}")
     dnf5 -y install rpm-build dnf5-plugins cpio
+    # libssc first: iio-sensor-proxy builds against its headers.
+    dnf5 -y builddep SPECS/libssc.spec
+    rpmbuild -ba --define "_topdir $PWD" SPECS/libssc.spec
+    dnf5 -y install "RPMS/$architecture/'"$libssc_nevr"'.${architecture}.rpm" \
+      "RPMS/$architecture/libssc-devel-'"${libssc_nevr#libssc-}"'.${architecture}.rpm"
     dnf5 -y builddep SPECS/'"$package"'.spec
     rpmbuild -ba --define "_topdir $PWD" SPECS/'"$package"'.spec
     # The Luma patch is in the source package and the binaries were built.
@@ -82,12 +103,19 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/$package.spec" \
     grep -qF "return MAX (time, DEFAULT_POLL_TIME) * 1000;" \
       "$(find "$verify_dir" -name drv-iio-poll-light.c -print -quit)"
     rm -rf "$verify_dir"
+    # The daemon links libssc and the package depends on it.
+    verify_dir=$(mktemp -d "$PWD/verify.XXXXXX")
+    ( cd "$verify_dir" &&
+      rpm2cpio "$OLDPWD/RPMS/$architecture/'"$nevr"'.${architecture}.rpm" | cpio -idm --quiet ./usr/libexec/iio-sensor-proxy &&
+      readelf -d usr/libexec/iio-sensor-proxy | grep -q "NEEDED.*libssc\.so\.2" )
+    rpm -qpR "RPMS/$architecture/'"$nevr"'.${architecture}.rpm" | grep -q "^libssc\.so\.2"
+    rm -rf "$verify_dir"
   '
 
 rm -rf "$output_dir/RPMS" "$output_dir/SRPMS"
 mkdir -p "$output_dir/RPMS" "$output_dir/SRPMS"
 find "$rpmbuild_dir/RPMS" -type f -name '*.rpm' ! -name '*-debuginfo-*' ! -name '*-debugsource-*' \
   -exec install -m 0644 {} "$output_dir/RPMS/" \;
-install -m 0644 "$rpmbuild_dir/SRPMS/$nevr.src.rpm" "$output_dir/SRPMS/"
+install -m 0644 "$rpmbuild_dir/SRPMS/$nevr.src.rpm" "$rpmbuild_dir/SRPMS/$libssc_nevr.src.rpm" "$output_dir/SRPMS/"
 ( cd "$output_dir" && find RPMS SRPMS -type f -name '*.rpm' -exec sha256sum {} + | sort >SHA256SUMS )
 printf 'Luma %s packages: %s\n' "$package" "$output_dir"
