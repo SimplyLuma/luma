@@ -71,15 +71,19 @@ def spread(events):
     return d[-1] / d[0]
 
 
-def synth_pinch(c, d0, d1, ms=720, steps=48):
-    """Two fingers about `c` (window px), d0 apart going to d1 apart (geometric, like a real spread)."""
+def synth_pinch(c, d0, d1, ms=720, steps=48, hold=0):
+    """Two fingers about `c` (window px), d0 apart going to d1 apart (geometric, like a real spread);
+    `hold` ms resting at d1 (0.01 px apart moves, so updates still come) before they lift."""
     cx, cy = c
     events = [(0, 'begin', 0, cx - d0 / 2, cy), (12, 'begin', 1, cx + d0 / 2, cy)]
     for k in range(1, steps + 1):
         t = int(12 + k * ms / steps)
         d = d0 * (d1 / d0) ** (k / steps)
         events += [(t, 'update', 0, cx - d / 2, cy), (t + 1, 'update', 1, cx + d / 2, cy)]
-    t = int(12 + ms + 16)
+    for h in range(16, hold + 1, 16):
+        t, j = int(12 + ms + h), (h // 16) % 2 * 0.01
+        events += [(t, 'update', 0, cx - d1 / 2 + j, cy), (t + 1, 'update', 1, cx + d1 / 2 + j, cy)]
+    t = int(12 + ms + hold + 16)
     return events + [(t, 'end', 0, cx - d1 / 2, cy), (t + 4, 'end', 1, cx + d1 / 2, cy)]
 
 
@@ -468,6 +472,8 @@ class TouchTest(InkWindow):
                     rec['last'] = self.render('pinch-last')
             elif rec['n'] and rec['after'] is None and last:
                 rec['after'] = self.render('pinch-after')
+            elif rec['after'] is not None and rec.get('after2') is None:
+                rec['after2'] = self.render('pinch-after2')     # the scroll has caught up (no lag)
         hid = clock.connect('after-paint', painted)
         try:
             self.play(events)
@@ -504,7 +510,9 @@ class TouchTest(InkWindow):
         self.assertFalse(sx <= rx <= sx + sw, 'the far-left ink should start out of view')
         m = self.middle_of_note()
         d0 = min(900.0, sw - 80)
-        events = synth_pinch(m, d0, d0 * 0.05)            # 3x -> 15 %
+        # 3x -> 15 %, resting before the lift: the last frame under the fingers then shows where they lift
+        # (a last move and the lift in one frame would compare the fingers' move, not the lift)
+        events = synth_pinch(m, d0, d0 * 0.05, hold=400)
         m0, m1 = middles(events)
         held = ink.sheet_point(*self.frame_xy(*m0))
 
@@ -532,10 +540,16 @@ class TouchTest(InkWindow):
         self.assertGreater(reds, size * size * 0.01, f'far-left ink not drawn mid-pinch ({reds} red px)')
         # the lift: the last frame under the fingers and the first after it match (dots, ink, picture)
         self.assertIsNotNone(rec['after'])
+        self.assertAlmostEqual(rec['rows'][-1][0], ink.frame.zoom / 3.0, delta=1e-3,
+                               msg='the last pinch frame painted is not where the fingers lifted')
         last, after = pixels(rec['last']), pixels(rec['after'])
         x, y, w, h = self.scroller_rect()
         frac = differ(last, after, (x, y, w - 14, h - 100))   # not the format bar (its zoom reads out) or scrollbar
         self.assertLess(frac, 0.002, f'{frac:.4f} of the window changed at the lift {differ.where}')
+        # ...and when the scroll catches up with the new layout on the frame after (lag drawn back to none)
+        self.assertIsNotNone(rec.get('after2'))
+        frac = differ(after, pixels(rec['after2']), (x, y, w - 14, h - 100))
+        self.assertLess(frac, 0.002, f'{frac:.4f} of the window changed as the scroll caught up {differ.where}')
         # no edge: the sheet covers the window
         fx, fy = self.win(frame, 0, 0)
         self.assertLessEqual(fx, sx)

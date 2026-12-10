@@ -298,6 +298,7 @@ def _frame_class():
             self.head = None                        # Pages/Canvas: the note's icon and title, on the sheet
             self.head_h = 0.0
             self.lag = (0.0, 0.0)                   # Canvas grew left/up: drawn back until the scroll follows
+            self.nudge = (0.0, 0.0)                 # Canvas: the scroll's sub-pixel part, kept in the origin
             self._keeping = False
             self.hold_extent = False
             self.focus = None                       # zooming: (sheet point less offset, viewport point) to hold
@@ -372,7 +373,9 @@ def _frame_class():
             if self.layout == "canvas":
                 self.extent = (x0, y0, x1, y1)
                 rx0, ry0, rx1, ry1 = self._room_new = self._make_room((x0, y0, x1, y1))
-                return self.zoom, (0.0, 0.0), (-rx0, -ry0), rx1 - rx0, ry1 - ry0 + self.room
+                if self.zoom == 1.0:
+                    self.nudge = (0.0, 0.0)          # at 100 % the text sits on whole pixels
+                return self.zoom, self.nudge, (-rx0, -ry0), rx1 - rx0, ry1 - ry0 + self.room
             return self.zoom, (0.0, 0.0), (0.0, 0.0), column, max(y1, 1.0) + self.room
 
         # ── the Canvas's room: no edge, ever ──
@@ -384,6 +387,7 @@ def _frame_class():
         def reset_room(self) -> None:
             """A note or layout shown afresh: the room is made again and the view goes home."""
             self._room = None
+            self.nudge = (0.0, 0.0)
 
         def _scroller(self):
             return self.get_ancestor(Gtk.ScrolledWindow)
@@ -543,7 +547,17 @@ def _frame_class():
 
         def _scroll_by(self, scroller, dx: float, dy: float) -> None:
             """Scroll the note by (dx, dy) widget pixels. Until the scroll follows (next idle), the sheet is
-            drawn back by that much, so nothing on screen jumps in between."""
+            drawn back by that much, so nothing on screen jumps in between. The scroll moves by whole pixels:
+            the viewport puts the note at whole pixels (it drops the scroll's fraction), so a fractional lag
+            drawn here would be dropped there, a jump of up to a pixel on the frame the scroll follows. On
+            the Canvas the fraction is kept in the sheet's origin (nudge), so what shows stays exact."""
+            if self.layout == "canvas" and self.zoom != 1.0:
+                nx, ny = self.nudge
+                ix, iy = float(round(dx - nx)), float(round(dy - ny))
+                self.nudge = (nx + ix - dx, ny + iy - dy)
+                dx, dy = ix, iy
+            else:
+                dx, dy = float(round(dx)), float(round(dy))
             if not (dx or dy):
                 return
             self.lag = (self.lag[0] + dx, self.lag[1] + dy)
@@ -603,6 +617,8 @@ def _frame_class():
                 # Ink drawn past the left or top edge grew the sheet: keep what is on screen where it is.
                 self._scroll_by(scroller, (offset[0] - self.offset[0]) * scale, (offset[1] - self.offset[1]) * scale)
             self.focus = None
+            if self.layout == "canvas":
+                origin = self.nudge                     # the scroll's fraction, as _scroll_by left it
             moved = self.offset != offset
             self.scale, self.origin, self.offset = scale, origin, offset
             if moved:
