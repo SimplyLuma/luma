@@ -20,7 +20,7 @@ from luma_appkit import (
     ActionCenter, AddRow, AvatarStack, BarAction, BarMenu, Command, CommandGroup, CommandRegistry, ContentLitHeader,
     Collaborator, CornerPill, CountBadge, DetailsItem, EmptyState, FileCard, HeroTitleField, Island, Person,
     InlineRenameField, Mark, MarkButton, MarkValue, Menu, NoteCard, RowLead, SidebarRow, NavigationSidebar, PersonAvatar, SaveStatus, ScrollView,
-    SEPARATOR, SelectionBubble, ShareSheet, ShareSubject, ShareResult, SidebarFoot, Toast, ToastHost, apply_type, icons,
+    SEPARATOR, SPACER, SelectionBubble, ShareSheet, ShareSubject, ShareResult, SidebarFoot, Toast, ToastHost, apply_type, icons,
     lumaui_tokens, type_font, type_metrics,
 )
 from luma_appkit.action_bubble import FloatingMenu, SearchMenu, MenuItem
@@ -539,6 +539,9 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.editor.set_hexpand(True)
         self.page.on_picture_menu = self._picture_menu
         self.page.on_chosen = lambda: self._render_tools() if hasattr(self, "tool_items") else None
+        if getattr(self.page, 'ink', None) is not None:
+            from .notes_picture_edit import install_keys
+            install_keys(self, self.page, self._picture_undo)
         self._apply_document_roles()
         slash_keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         slash_keys.connect("key-pressed", self._slash_key)
@@ -962,7 +965,12 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         if ink.over.has_selection:
             items.append(BarAction('trash-2', tooltip='Delete selection', on_activate=ink.over.delete_selection))
         # The mic records in place (design: the bar's mic in draw mode), like Insert > Recording.
-        return items + [BarAction('mic', tooltip='Record', on_activate=self._start_recording), insert]
+        items += [BarAction('mic', tooltip='Record', on_activate=self._start_recording), insert]
+        if not ink.has_pen():
+            # Fingers draw here (no pen): Done is the way back to typing (a tap on the text is too).
+            items += [SPACER, BarAction('', 'Done', tooltip='Done', primary=True,
+                                        on_activate=lambda: ink.set_markup(False))]
+        return items
 
     def _slash_key(self, _controller, keyval, _code, state):
         if keyval != Gdk.KEY_slash or state & (Gdk.ModifierType.CONTROL_MASK |
@@ -1095,15 +1103,8 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             return
         chosen = getattr(self.page, 'chosen', None)
         if chosen is not None and chosen in self.page.pictures:
-            # A chosen picture: the bar is the picture's (turn it, its place among the layers, More).
-            items = [BarAction('rotate-cw', tooltip='Rotate', on_activate=lambda: self._turn_picture(chosen))]
-            if self.page.ink.layout == 'canvas':
-                items += [BarAction('bring-to-front', tooltip='Bring forward',
-                                    on_activate=lambda: self.page.restack(chosen, 1)),
-                          BarAction('send-to-back', tooltip='Send backward',
-                                    on_activate=lambda: self.page.restack(chosen, -1))]
-            items += [SEPARATOR, BarAction('ellipsis', tooltip='More', on_activate=lambda: self._show_picture_bar(chosen))]
-            self.format_toolbar.show_bar(items, toolbar=getattr(self, 'phone', False))
+            # A chosen picture: the bar becomes the picture's (Apple Notes / GoodNotes / Freeform).
+            self.format_toolbar.show_bar(self._picture_items(chosen), toolbar=getattr(self, 'phone', False))
             for child in _children(self.format_toolbar.bar_row):
                 item = getattr(child, "bar_item", None)
                 if item:
@@ -1545,8 +1546,159 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
 
     def _turn_picture(self, picture):
         """A quarter turn clockwise (a free turn is the handle at the picture's top)."""
-        picture.set_rotation((picture.rotation // 90 + 1) * 90)
-        self.page.changed()
+        self.page.ink.pictures.rotate_quarter(picture)
+
+    # ── the picture bar ──
+    PICTURE_BORDERS = ((0, 'Off'), (2, 'Thin'), (5, 'Medium'), (10, 'Thick'))
+    PICTURE_LEVELS = {'shadow': ('Shadow', ('Off', 'Soft', 'Strong')),
+                      'rounding': ('Corners', ('Square', 'Small', 'Large'))}
+
+    def _picture_items(self, picture):
+        """The bar while a picture is chosen; while cropping: Cancel, Reset, Done."""
+        edit = self.page.ink.pictures
+        if edit.crop is not None:
+            items = [BarAction('x', tooltip='Cancel crop', on_activate=self._picture_crop_cancel)]
+            if edit.crop['box'] != (0.0, 0.0, 1.0, 1.0):
+                items.append(BarAction('', 'Reset', tooltip='Reset crop', on_activate=self._picture_crop_reset))
+            items += [SPACER, BarAction('check', 'Crop', tooltip='Apply crop', on_activate=self._picture_crop_apply,
+                                        primary=True)]
+            return items
+        items = [BarAction('trash-2', tooltip='Delete picture', danger=True,
+                           on_activate=lambda: edit.delete(picture)),
+                 BarAction('replace', tooltip='Replace picture', on_activate=lambda: self._replace_picture(picture)),
+                 SEPARATOR,
+                 BarAction('crop', tooltip='Crop', on_activate=lambda: self._picture_crop(picture)),
+                 BarAction('rotate-cw', tooltip='Rotate', on_activate=lambda: edit.rotate_quarter(picture)),
+                 BarAction('flip-horizontal-2', tooltip='Flip', on_activate=lambda: edit.flip(picture)),
+                 BarAction('paintbrush', tooltip='Style', panel=lambda: self._picture_style(picture)),
+                 SEPARATOR,
+                 BarAction('copy-plus', tooltip='Duplicate', on_activate=lambda: edit.duplicate(picture)),
+                 BarAction('copy', tooltip='Copy picture', on_activate=lambda: self._copy_picture(picture))]
+        if self.page.ink.layout == 'canvas':
+            items += [SEPARATOR,
+                      BarAction('bring-to-front', tooltip='Bring forward', on_activate=lambda: self._restack(picture, 1)),
+                      BarAction('send-to-back', tooltip='Send backward', on_activate=lambda: self._restack(picture, -1))]
+        items += [SPACER, BarAction('', 'Done', tooltip='Done', primary=True,
+                                    on_activate=lambda: self.page.choose_picture(None))]
+        return items
+
+    def _picture_undo(self, redo=False):
+        """Ctrl+Z / Ctrl+Shift+Z right after a picture change (until text is typed): the note's ink history,
+        where picture steps live with strokes."""
+        ink = getattr(self.page, 'ink', None)
+        edit = getattr(ink, 'pictures', None)
+        if edit is None or not edit.active or ink.tools_shown() or not self.editor.get_editable():
+            return False
+        history = ink.over.history
+        if history is None or not (history.redo_steps if redo else history.undo_steps):
+            return False
+        edit.cancel()
+        (ink.redo if redo else ink.undo)()
+        self._render_tools()
+        return True
+
+    def _restack(self, picture, step):
+        edit = self.page.ink.pictures
+        before = edit.state(picture)
+        if self.page.restack(picture, step):
+            edit.record_from(picture, before)
+
+    def _picture_crop(self, picture):
+        self.page.ink.pictures.crop_begin(picture)
+        self._render_tools()
+
+    def _picture_crop_apply(self):
+        self.page.ink.pictures.crop_apply()
+        self._render_tools()
+
+    def _picture_crop_cancel(self):
+        self.page.ink.pictures.crop_cancel()
+        self._render_tools()
+
+    def _picture_crop_reset(self):
+        edit = self.page.ink.pictures
+        if edit.crop is not None:
+            edit.crop['box'] = (0.0, 0.0, 1.0, 1.0)
+            self.page.ink.frame.queue_draw()
+            self._render_tools()
+
+    def _picture_style(self, picture):
+        """The Style panel the bar grows into: border (width and colour, the pen tools' swatches),
+        shadow and corners. Each choice is one undo step and shows at once."""
+        from luma_appkit.bar_markup import PEN_COLOURS, InkSwatch
+        from luma_appkit.context import AppContext
+        from luma_appkit.widgets import ConnectedButtonGroup
+        edit = self.page.ink.pictures
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        panel.set_name('nt-picture-style')
+        panel.add_css_class('notes-picture-style')
+
+        def heading(text):
+            label = Gtk.Label(label=text, xalign=0)
+            label.add_css_class('notes-picture-style-heading')
+            panel.append(label)
+
+        def choices(name, options, current, pick):
+            group = Gtk.Box(spacing=2)                  # the LumaUI segment (one quiet fill on the choice)
+            group.add_css_class('luma-segment')
+            group.set_name(name)
+            group.set_halign(Gtk.Align.START)
+            buttons = []
+
+            def toggled(button, value):
+                if not button.get_active():
+                    if all(not b.get_active() for b in buttons):
+                        button.set_active(True)         # the one in use stays chosen
+                    return
+                for other in buttons:
+                    if other is not button and other.get_active():
+                        other.set_active(False)
+                pick(value)
+            for value, label in options:
+                button = Gtk.ToggleButton(label=label, active=value == current)
+                button.add_css_class('notes-picture-style-choice')
+                button.set_name(f'{name}-{label.lower()}')
+                button.connect('toggled', toggled, value)
+                buttons.append(button)
+                group.append(button)
+            panel.append(group)
+            return buttons
+
+        heading('Border')
+        colours = ConnectedButtonGroup(compact=True)
+        colours.set_name('nt-picture-border-colours')
+        colours.set_halign(Gtk.Align.START)
+        swatches = {}
+
+        def set_width(width):
+            edit.change(picture, border=(width, picture.border[1]))
+            colours.set_sensitive(width > 0)
+        choices('nt-picture-border', self.PICTURE_BORDERS, picture.border[0], set_width)
+
+        def set_colour(swatch, key):
+            if not swatch.get_active():
+                if picture.border[1] == key:
+                    swatch.set_active(True)
+                return
+            edit.change(picture, border=(picture.border[0] or 5, key))
+            for other_key, other in swatches.items():
+                if other_key != key and other.get_active():
+                    other.set_active(False)
+        context = AppContext.from_environment()
+        for key, label in PEN_COLOURS:
+            swatch = InkSwatch(key, label, context=context)
+            swatch.set_active(picture.border[1] == key)
+            swatch.connect('toggled', set_colour, key)
+            swatch.set_name('nt-picture-border-' + label.lower())
+            colours.append(swatch)
+            swatches[key] = swatch
+        colours.set_sensitive(picture.border[0] > 0)
+        panel.append(colours)
+        for field, (title, words) in self.PICTURE_LEVELS.items():
+            heading(title)
+            choices(f'nt-picture-{field}', list(enumerate(words)), getattr(picture, field),
+                    lambda value, f=field: edit.change(picture, **{f: value}))
+        return panel
 
     def _label_menu_controls(self, names):
         for widget in _descendants(self):

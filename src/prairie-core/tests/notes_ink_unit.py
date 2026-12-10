@@ -327,3 +327,55 @@ class PlaceRunTest(unittest.TestCase):
         for bad in ({"x": 40, "y": 3}, {"x": "40", "y": 3, "w": 9}, {"x": 1, "y": 2, "w": 0}, {"x": True, "y": 1, "w": 2}):
             with self.assertRaises(ValueError):
                 _validate_runs(body, ({"start": 6, "end": 12, "style": "place", **bad},))
+
+
+class PictureFormatTest(unittest.TestCase):
+    """A picture's look (turn, mirror, border, shadow, corners, crop) rides on its image run; anything an
+    older or newer build does not know is left out, never an error."""
+
+    RUN = {"start": 4, "end": 5, "style": "image", "src": "a" * 64 + ".png", "width": 320, "rot": 30, "z": 1,
+           "flip": 1, "border": [5, "#ff5a4f"], "shadow": 2, "round": 0, "crop": [0.1, 0.2, 0.9, 0.75]}
+    BODY = "One\n￼\nTwo"
+
+    def test_look_reads_back(self):
+        from prairie_apps.notes_richtext import _picture_look, picture_fields
+        look = _picture_look(self.RUN)
+        self.assertEqual(look, {"rotation": 30, "z": 1, "flip": True, "border": (5, "#ff5a4f"), "shadow": 2,
+                                "rounding": 0, "crop": (0.1, 0.2, 0.9, 0.75)})
+
+        class Picture:
+            rotation, z, flip, border, shadow, rounding, crop = 30, 1, True, (5, "#ff5a4f"), 2, 0, (0.1, 0.2, 0.9, 0.75)
+        self.assertEqual(picture_fields(Picture), {k: v for k, v in self.RUN.items()
+                                                   if k in ("rot", "z", "flip", "border", "shadow", "round", "crop")})
+
+        class Plain:
+            rotation, z, flip, border, shadow, rounding, crop = 0, 0, False, (0, "ink"), 1, 1, None
+        self.assertEqual(picture_fields(Plain), {})                     # the default look adds nothing
+        self.assertEqual(_picture_look({"src": "x"}), {})
+
+    def test_bad_or_newer_values_are_left_out(self):
+        from prairie_apps.notes_richtext import _picture_look
+        for bad in ({"flip": "yes"}, {"flip": 2}, {"border": [5]}, {"border": [0, "#ffffff"]},
+                    {"border": [5, "red"]}, {"border": [True, "#ffffff"]}, {"border": [99, "#ffffff"]},
+                    {"shadow": 3}, {"shadow": True}, {"round": -1}, {"round": "2"},
+                    {"crop": [0.5, 0, 0.4, 1]}, {"crop": [0, 0, 1]}, {"crop": [0, 0, 1.2, 1]},
+                    {"crop": [0, 0, 0.001, 1]}, {"crop": "0,0,1,1"}, {"rot": 400}):
+            self.assertEqual(_picture_look(bad), {}, bad)
+        self.assertEqual(_picture_look({"border": [3, "ink"]}), {"border": (3, "ink")})
+
+    def test_older_builds_and_merges_keep_the_look(self):
+        _validate_runs(self.BODY, (self.RUN,))          # the store takes it
+        older = {k: v for k, v in self.RUN.items() if k not in ("flip", "border", "shadow", "round", "crop")}
+        _validate_runs(self.BODY, (older,))
+        if not notes_crdt.available():
+            self.skipTest('pycrdt is not installed')
+        doc = notes_crdt.PageDoc.genesis('n1', 'T', self.BODY, (self.RUN,))
+        self.assertIn(self.RUN, doc.materialize()[2])               # the live document carries every field
+        other = notes_crdt.PageDoc(doc.state())
+        styled = dict(self.RUN, shadow=0, border=[10, "ink"])
+        self.assertTrue(other.set_content('T', self.BODY, (styled,)))
+        doc.apply_update(other.update_since(doc.state_vector()))
+        self.assertIn(styled, doc.materialize()[2])                 # another device's change arrives whole
+        self.assertTrue(doc.set_content('T', self.BODY, (older,)))   # an older build rewrote the page
+        runs = doc.materialize()[2]
+        self.assertIn(older, runs)

@@ -321,8 +321,22 @@ class InkTest(InkWindow):
         self.assertTrue(self.ink.drawing)
         self.assertTrue(self.ink.over.get_can_target())
         self.assertTrue(self.w.markup.get_visible())
-        self.assertEqual(self.names(), ['nt-tool-draw', 'nt-tool-undo', 'nt-tool-redo', 'nt-tool-record',
-                                        'nt-tool-insert'])
+        tools = ['nt-tool-draw', 'nt-tool-undo', 'nt-tool-redo', 'nt-tool-record', 'nt-tool-insert']
+        # No pen here: fingers draw, and Done (the bar's end) is the way back to typing.
+        self.assertFalse(self.ink.has_pen())
+        self.assertEqual([n for n in self.names() if n.startswith('nt-tool-')], tools + ['nt-tool-done'])
+        with mock.patch.object(self.ink, 'has_pen', return_value=True):   # a pen device: Draw is the way back
+            self.w._render_tools()
+            self.assertEqual(self.names(), tools)
+        self.w._render_tools()
+        from prairie_apps.notes_lumaui import _children
+        done = [c for c in _children(self.w.format_toolbar.bar_row) if c.get_name() == 'nt-tool-done'][0]
+        done.bar_item.on_activate()
+        pump()
+        self.assertFalse(self.ink.tools_shown())
+        self.assertFalse(self.w.markup.get_visible())
+        self.w._toggle_draw()
+        pump()
         self.w._toggle_draw()
         pump()
         self.assertFalse(self.w.markup.get_visible())
@@ -438,6 +452,30 @@ class InkTest(InkWindow):
         self.ink._key(None, Gdk.KEY_a, 0, 0)
         pump()
         self.assertFalse(self.w.markup.get_visible())
+
+    def test_finger_tap_on_text_types_and_the_pen_brings_the_tools_back(self):
+        # The pen woke the tools and was put away; a finger types (Apple Notes, only the pen draws).
+        self.ink._pen_watch(None, 0, 0)            # GestureStylus proximity: the pen comes into range
+        pump()
+        self.assertTrue(self.ink.tools_shown() and self.w.markup.get_visible())
+        self.assertTrue(self.ink.has_pen())
+        (x, y, w, h), at = self.word_box('table')
+        fx, fy = self.page.view.translate_coordinates(self.ink.frame, x + w / 2, y + h / 2)[-2:]
+        self.assertEqual(self.ink.touch_tap(fx, fy), 'none')    # the pen was just here: the writing hand
+        self.assertTrue(self.ink.tools_shown())
+        self.ink._last_pen -= 10
+        self.assertEqual(self.ink.touch_tap(fx, fy), 'text')
+        pump()
+        self.assertFalse(self.ink.tools_shown())
+        self.assertFalse(self.w.markup.get_visible())
+        self.assertFalse(self.ink.over.get_can_target())
+        self.assertTrue(self.page.view.is_focus())              # the keyboard
+        caret = self.page.buffer.get_iter_at_mark(self.page.buffer.get_insert())
+        self.assertEqual(caret.get_line(), self.page.buffer.get_iter_at_offset(at).get_line())
+        self.ink._pen_watch(None, 0, 0)            # the pen comes back: just write
+        pump()
+        self.assertTrue(self.ink.tools_shown() and self.w.markup.get_visible())
+        self.assertTrue(self.ink.over.get_can_target())
 
     def test_tools_and_undo(self):
         self.w._toggle_draw()
@@ -1021,22 +1059,26 @@ class LayoutTest(InkWindow):
 
 
 class Press:
-    """A press for the sheet's CAPTURE drag gesture, at (x, y) in the frame's coordinates."""
-    def __init__(self, x, y):
-        self.x, self.y, self.state = x, y, None
+    """A press for the sheet's CAPTURE drag gesture, at (x, y) in the frame's coordinates (a mouse)."""
+    def __init__(self, x, y, alt=False):
+        self.x, self.y, self.state, self.alt = x, y, None, alt
     def get_current_button(self):
         return 1
+    def get_device(self):
+        return None
+    def get_current_event_state(self):
+        return Gdk.ModifierType.ALT_MASK if self.alt else Gdk.ModifierType(0)
     def set_state(self, state):
         self.state = state
     def get_start_point(self):
         return True, self.x, self.y
 
 
-def press_drag(ink, x, y, dx, dy, steps=4):
+def press_drag(ink, x, y, dx, dy, steps=4, alt=False):
     """Press at (x, y) in the view's units and drag by (dx, dy) frame pixels; returns the press."""
     frame = ink.frame
     fx, fy = frame.from_sheet(frame.offset[0] + x, frame.offset[1] + y)
-    press = Press(fx, fy)
+    press = Press(fx, fy, alt)
     ink._edge_begin(press, fx, fy)
     for k in range(1, steps + 1):
         ink._edge_update(press, dx * k / steps, dy * k / steps)
@@ -1094,10 +1136,12 @@ class MediaTest(InkWindow):
         self.assertAlmostEqual(ny, by + 4 * row, delta=1)
         px, py, pw, ph = self.shown(picture)
         self.assertAlmostEqual(px, nx, delta=2)
-        # Its corner resizes it; the block follows the picture's width.
-        press_drag(ink, px + pw - 6, py + ph - 6, -100 * scale, 0)
+        # Its corner scales it, the aspect kept (the drag projected on the diagonal); the block follows.
+        press_drag(ink, px + pw - 2, py + ph - 2, -100 * scale, 0)
         pump(.4)
-        self.assertAlmostEqual(picture.width, pw - 100, delta=2)
+        self.assertAlmostEqual(picture.width, pw - 100 * pw * pw / (pw * pw + ph * ph), delta=2)
+        self.assertAlmostEqual(picture.get_height() / picture.get_width(), ph / pw, delta=0.02)
+        self.assertEqual(self.shown(picture)[:2], (px, py))         # the opposite corner stays put
         self.assertEqual([b for b in page.place_blocks() if b[0] == line][0][3], max(120, picture.width))
         self.assertAlmostEqual(picture.get_width(), picture.width, delta=1)
         # Saved as a picture in the text (older apps show it in reading order) inside a placed block.
@@ -1122,10 +1166,12 @@ class MediaTest(InkWindow):
         self.assertIs(page.chosen, picture)
         names = {child.get_name() for child in _descendants(self.w.format_toolbar)}
         self.assertTrue({'nt-picture-rotate', 'nt-picture-bring-forward', 'nt-picture-send-backward',
-                         'nt-picture-more'} <= names, names)
-        # The handle at its top turns it about its middle; near a right angle it settles on it.
+                         'nt-picture-delete-picture', 'nt-picture-crop', 'nt-picture-style',
+                         'nt-picture-done'} <= names, names)
+        # The handle above its top turns it about its middle; near a right angle it settles on it.
         scale = ink.frame.scale
-        press_drag(ink, px + pw / 2, py + 20, (pw / 2 + 3) * scale, (ph / 2 - 20) * scale, steps=6)
+        gap = 30 / scale
+        press_drag(ink, px + pw / 2, py - gap, (pw / 2 + 3) * scale, (ph / 2 + gap) * scale, steps=6)
         self.assertEqual(picture.rotation, 90)
         self.assertEqual(self.shown(picture), (px, py, pw, ph))   # the text keeps its box
         self.w._turn_picture(picture)
@@ -1160,6 +1206,228 @@ class MediaTest(InkWindow):
         self.assertIsNone(page.chosen)
         names = {child.get_name() for child in _descendants(self.w.format_toolbar)}
         self.assertNotIn('nt-picture-rotate', names)
+
+    # ── picture editing (notes_picture_edit): the bar, the Style panel, crop, undo, snapping ──
+    def sheet_picture(self, layout='canvas'):
+        self.w._set_ink_layout(layout)
+        pump(.5)
+        x, y = self.empty_spot()
+        self.assertTrue(self.ink.place_at(x, y))
+        self.w._choose_picture_file()
+        pump(.8)
+        return self.page.pictures[-1]
+
+    def shot(self, name):
+        if os.environ.get('NOTES_INK_SHOTS'):
+            pump(.3)
+            render_window(self.w, Path(os.environ['NOTES_INK_SHOTS']) / name)
+
+    def theme(self):
+        return 'dark' if Adw.StyleManager.get_default().get_dark() else 'light'
+
+    def look(self):
+        return [r for r in self.saved().runs if r['style'] == 'image'][-1]
+
+    def bar_names(self):
+        return {child.get_name() for child in _descendants(self.w.format_toolbar)}
+
+    def into_view(self, picture):
+        cx, cy = self.centre(picture)
+        fx, fy = self.ink.frame.from_sheet(self.ink.frame.offset[0] + cx, self.ink.frame.offset[1] + cy)
+        s = self.w.body_scroll
+        s.get_hadjustment().set_value(fx - s.get_width() / 2)
+        s.get_vadjustment().set_value(fy - s.get_height() / 2)
+        pump(.4)
+
+    def test_picture_bar_style_crop_and_undo(self):
+        picture = self.sheet_picture()
+        ink, page, edit = self.ink, self.page, self.ink.pictures
+        px, py, pw, ph = self.shown(picture)
+        press_drag(ink, px + pw / 2, py + ph / 2, 0, 0)            # a click chooses it
+        self.assertIs(page.chosen, picture)
+        self.assertTrue({'nt-picture-delete-picture', 'nt-picture-replace-picture', 'nt-picture-crop',
+                         'nt-picture-rotate', 'nt-picture-flip', 'nt-picture-style', 'nt-picture-duplicate',
+                         'nt-picture-copy-picture', 'nt-picture-done'} <= self.bar_names(), self.bar_names())
+        self.into_view(picture)
+        self.shot(f'picture-{self.theme()}-chosen.png')
+        # Style grows the bar into its panel; every choice shows at once and is one undo step.
+        style = next(c for c in _descendants(self.w.format_toolbar) if c.get_name() == 'nt-picture-style')
+        style.activate() if not isinstance(style, Gtk.Button) else style.emit('clicked')
+        pump(.4)
+
+        def press(name):
+            found = [c for c in _descendants(self.w) if c.get_name() == name]
+            self.assertTrue(found, name)
+            found[0].set_active(True)
+            pump(.05)
+        press('nt-picture-border-medium')
+        press('nt-picture-border-red')
+        press('nt-picture-shadow-strong')
+        press('nt-picture-rounding-large')
+        self.assertEqual((picture.border, picture.shadow, picture.rounding), ((5, '#ff5a4f'), 2, 2))
+        self.shot(f'picture-{self.theme()}-style.png')
+        edit.flip(picture)
+        run = self.look()
+        self.assertEqual((run['border'], run['shadow'], run['round'], run['flip']), ([5, '#ff5a4f'], 2, 2, 1))
+        for _ in range(5):
+            self.assertTrue(self.w._picture_undo())
+        self.assertEqual((picture.border[0], picture.shadow, picture.rounding, picture.flip), (0, 1, 1, False))
+        self.assertTrue(self.w._picture_undo(redo=True))
+        self.assertEqual(picture.border, (5, 'ink'))
+        self.assertNotIn('shadow', self.look())
+        # Crop: handles on the edges, Crop/Cancel in the bar; the part kept stays where it was.
+        page.choose_picture(picture, show_bar=False)
+        edit.crop_begin(picture)
+        self.w._render_tools()
+        self.assertIn('nt-picture-apply-crop', self.bar_names())
+        px, py, pw, ph = self.shown(picture)
+        scale = ink.frame.scale
+        press_drag(ink, px + 1, py + ph / 2, pw * 0.4 * scale, 0)  # the left edge in by 40 %
+        press_drag(ink, px + pw / 2, py + ph - 1, 0, -ph * 0.2 * scale)
+        self.assertAlmostEqual(edit.crop['box'][0], 0.4, delta=0.02)
+        self.assertAlmostEqual(edit.crop['box'][3], 0.8, delta=0.02)
+        self.shot(f'picture-{self.theme()}-crop.png')
+        self.w._picture_crop_apply()
+        pump(.5)
+        self.assertIsNone(edit.crop)
+        self.assertAlmostEqual(picture.crop[0], 0.4, delta=0.02)
+        nx, ny, nw, nh = self.shown(picture)
+        self.assertAlmostEqual(nw, pw * 0.6, delta=3)
+        self.assertAlmostEqual(nx, px + pw * 0.4, delta=3)          # the kept part did not move
+        self.assertAlmostEqual(ny, py, delta=3)
+        self.assertEqual(len(self.look()['crop']), 4)
+        self.assertTrue(self.w._picture_undo())
+        self.assertIsNone(picture.crop)
+        # Duplicate, delete and their undo; Replace keeps size and turn.
+        before = len(page.pictures)
+        copy = edit.duplicate(picture)
+        self.assertEqual(len(page.pictures), before + 1)
+        self.assertIs(page.chosen, copy)
+        self.assertEqual(copy.border, picture.border)
+        self.assertTrue(self.w._picture_undo())
+        self.assertEqual(len(page.pictures), before)
+        edit.rotate_quarter(picture)
+        edit.delete(picture)
+        self.assertEqual(len(page.pictures), before - 1)
+        self.assertTrue(self.w._picture_undo())
+        pump(.4)
+        back = page.pictures[-1]
+        self.assertEqual((len(page.pictures), back.rotation, back.border), (before, 90, (5, 'ink')))
+        import cairo, io
+        surface = cairo.ImageSurface(cairo.FORMAT_RGB24, 300, 100)
+        out = io.BytesIO()
+        surface.write_to_png(out)
+        width, shown = back.width, back.get_width()
+        edit.replace(back, page._store_picture(out.getvalue()))
+        pump(.4)
+        self.assertEqual((back.rotation, back.width, back.get_width()), (90, width, shown))
+        self.assertAlmostEqual(back.natural[0] / back.natural[1], 3.0, delta=0.05)
+
+    @unittest.skipUnless(os.environ.get('NOTES_INK_SHOTS'), 'NOTES_INK_SHOTS not set')
+    def test_picture_bar_on_a_phone(self):
+        theme = 'dark' if Adw.StyleManager.get_default().get_dark() else 'light'
+        self.w._set_ink_layout('canvas')
+        pump(.4)
+        self.resize(390, 844)
+        self.w._flush_save()
+        self.w._phone_open(self.w.store.get_note('3'))
+        pump(.6)
+        page, ink = self.w.page, self.w.page.ink
+        x, y = 40, page.view.get_line_yrange(page.buffer.get_end_iter())[0] + 80
+        self.assertTrue(ink.place_at(x, y))
+        self.w._choose_picture_file()
+        pump(.8)
+        picture = page.pictures[-1]
+        page.choose_picture(picture, show_bar=False)
+        ok, b = picture.compute_bounds(page.view)
+        cy = b.get_y() + b.get_height() / 2 + ink._line_dy(page.picture_line(picture))
+        fx, fy = ink.frame.from_sheet(ink.frame.offset[0], ink.frame.offset[1] + cy)
+        self.w.body_scroll.get_vadjustment().set_value(fy - 300)
+        self.w.body_scroll.get_hadjustment().set_value(fx - 30)
+        self.shot(f'picture-phone-{theme}-chosen.png')
+        style = next(c for c in _descendants(self.w) if c.get_name() == 'nt-picture-style')
+        style.emit('clicked')
+        self.shot(f'picture-phone-{theme}-style.png')
+        style.emit('clicked')
+        ink.pictures.crop_begin(picture)
+        self.w._render_tools()
+        self.shot(f'picture-phone-{theme}-crop.png')
+
+    def test_picture_move_snaps_to_the_page(self):
+        picture = self.sheet_picture('pages')
+        ink, edit = self.ink, self.ink.pictures
+        from prairie_apps.notes_ink import PAGE_MARGIN, PAPER_SIZES
+        middle = PAPER_SIZES[ink.frame.size][0] / 2 - PAGE_MARGIN
+        px, py, pw, ph = self.shown(picture)
+        self.page.choose_picture(picture, show_bar=False)
+        cx = px + pw / 2
+        scale = ink.frame.scale
+        want = middle - cx + 3                                           # 3 px short of the page's middle
+        frame = ink.frame
+        fx, fy = frame.from_sheet(frame.offset[0] + cx, frame.offset[1] + py + ph / 2)
+        press = Press(fx, fy)
+        ink._edge_begin(press, fx, fy)
+        ink._edge_update(press, want * scale, 0)
+        self.assertTrue(edit.guides)                                     # a guide shows while it snaps
+        self.shot(f'picture-{self.theme()}-snap.png')
+        ink._edge_end(press, want * scale, 0)
+        pump(.5)
+        nx, _ny, nw, _nh = self.shown(picture)
+        self.assertAlmostEqual(nx + nw / 2, middle, delta=1)
+        self.assertTrue(self.w._picture_undo())
+        pump(.3)
+        self.assertAlmostEqual(self.shown(picture)[0], px, delta=1)
+        press_drag(ink, cx, py + ph / 2, want * scale, 0, alt=True)     # Alt: no snapping
+        nx, _ny, nw, _nh = self.shown(picture)
+        self.assertAlmostEqual(nx + nw / 2, middle + 3, delta=1.5)
+
+    def test_picture_turns_freely_and_settles_on_right_angles(self):
+        picture = self.sheet_picture()
+        ink, edit = self.ink, self.ink.pictures
+        px, py, pw, ph = self.shown(picture)
+        self.page.choose_picture(picture, show_bar=False)
+        frame, scale = ink.frame, ink.frame.scale
+        cx, cy = px + pw / 2, py + ph / 2
+        top = py - 30 / scale
+        fx, fy = frame.from_sheet(frame.offset[0] + cx, frame.offset[1] + top)
+        r = cy - top
+        press = Press(fx, fy)
+        ink._edge_begin(press, fx, fy)
+        to = (r * math.sin(math.radians(40)), r - r * math.cos(math.radians(40)))
+        ink._edge_update(press, to[0] * scale, to[1] * scale)
+        self.assertEqual(edit.readout, '40°')
+        self.assertAlmostEqual(picture.live['rot'], 40, delta=0.5)
+        self.assertEqual(self.shown(picture), (px, py, pw, ph))          # nothing laid out while turning
+        self.into_view(picture)
+        self.shot(f'picture-{self.theme()}-turning.png')
+        to = (r * math.sin(math.radians(93)), r - r * math.cos(math.radians(93)))
+        ink._edge_update(press, to[0] * scale, to[1] * scale)
+        self.assertEqual(edit.readout, '90°')
+        ink._edge_end(press, *to)
+        self.assertEqual(picture.rotation, 90)
+        self.assertIsNone(edit.readout)
+
+    def test_scroll_picture_move_goes_between_paragraphs(self):
+        ink, page, edit = self.ink, self.page, self.ink.pictures
+        buffer = page.buffer
+        buffer.place_cursor(buffer.get_end_iter())
+        self.w._choose_picture_file()
+        pump(.6)
+        picture = page.pictures[-1]
+        line = page.picture_line(picture)
+        text = buffer.get_slice(*buffer.get_bounds(), True)
+        px, py, pw, ph = self.shown(picture)
+        top, _h = page.view.get_line_yrange(buffer.get_iter_at_line(1)[1])
+        _x, wtop = page.view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, 0, top)
+        press_drag(ink, px + pw / 2, py + ph / 2, 0, (wtop + 2 - (py + ph / 2)) * ink.frame.scale)
+        moved = page.pictures[-1]
+        self.assertLess(page.picture_line(moved), line)
+        self.assertIs(page.chosen, moved)
+        now = buffer.get_slice(*buffer.get_bounds(), True)
+        self.assertEqual(now.replace('\ufffc\n', ''), text.replace('\ufffc\n', ''),
+                         (now[:60], now[-12:], text[-12:]))              # the words are as they were
+        self.assertTrue(self.w._picture_undo())
+        self.assertEqual(page.picture_line(page.pictures[-1]), line)
 
     def test_pdf_pages_stack_on_the_canvas_to_write_on(self):
         import io

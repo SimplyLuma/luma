@@ -50,6 +50,7 @@ CTX = 12
 GROUP_MS = 1500
 MAX_INK_BYTES = 8 * 1024 * 1024
 PEN_AWAY_S = 3.0
+PEN_TAP_S = 1.0      # a finger tap this soon after the pen is the writing hand, not a tap
 LAYOUTS = ("scroll", "pages", "canvas")
 PAPER_SIZES = {"a4": (595.0, 842.0), "letter": (612.0, 792.0)}   # points; 1 pt draws as 1 px at 100 %
 PAGE_MARGIN = 72.0
@@ -736,6 +737,7 @@ def _frame_class():
                     self.snapshot_child(child, snapshot)
             if self.handle is not None:
                 self._handle(snapshot)
+            self.ink.pictures.paint(snapshot)          # the chosen picture's outline, handles, guides
             if lagging:
                 snapshot.restore()
 
@@ -995,6 +997,8 @@ class NoteInk:
         # Two fingers: Canvas zooms; elsewhere spreading them on a shrunk drawing opens it full size.
         # (Pinch and every other finger: notes_touch.TouchRouter on the scroller, see own_touch.)
         self.touch = None
+        from .notes_picture_edit import PictureEdit
+        self.pictures = PictureEdit(self)        # choose, resize, move, turn, crop pictures by hand
         self._pinch_from = None
         self._pointer = None                      # the pointer over the note (frame pixels): Ctrl+scroll zooms there
         pointer = Gtk.EventControllerMotion()
@@ -1192,6 +1196,32 @@ class NoteInk:
 
     def tools_shown(self) -> bool:
         return self.drawing or self.pen_mode
+
+    def has_pen(self) -> bool:
+        """This device writes with a pen: one was seen here, or the seat has a pen digitizer. Then the pen
+        always writes and fingers never draw (Apple Notes' "Only Draw with Apple Pencil")."""
+        if self._last_pen or self.over.pen_seen or self.under.pen_seen:
+            return True
+        Gdk = _gtk()[0]
+        seat = self.widget.get_display().get_default_seat()
+        if seat is None:
+            return False
+        return bool(seat.get_tools()) or bool(seat.get_devices(Gdk.SeatCapabilities.TABLET_STYLUS))
+
+    def finger_draws(self) -> bool:
+        """A finger draws only in the Draw mode, and only on a device without a pen (phones)."""
+        return self.drawing and not self.has_pen()
+
+    def finger_stroke(self, phase: str, x: float = 0.0, y: float = 0.0) -> None:
+        """The touch router hands over a finger drawing (frame pixels): "begin", "move", "end", "cancel"."""
+        if phase == "begin":
+            self.over.begin(*self.frame.to_sheet(x, y), None)
+        elif phase == "move":
+            self.over.extend(*self.frame.to_sheet(x, y), None)
+        elif phase == "end":
+            self.over.end()
+        else:
+            self.over.cancel()
 
     def undo(self) -> bool:
         return self.over.undo()
@@ -2049,12 +2079,16 @@ class NoteInk:
         found = self.block_edge(x, y)
         return (found[0], *found[2:]) if found is not None and found[1] == "left" else None
 
-    def move_block(self, index: int, x: float, y: float) -> None:
-        """Put block `index` at (x, y), snapped to the grid. Canvas ink drawn on the block goes with it
-        (the strokes on it when the drag began)."""
+    def move_block(self, index: int, x: float, y: float, grid: bool = True) -> None:
+        """Put block `index` at (x, y), snapped to the grid (`grid`; a picture goes where it is put, its
+        own snap guides decided it). Canvas ink drawn on the block goes with it (the strokes on it when
+        the drag began)."""
         line, bx, by, w = self.blocks()[index]
         row = self._body_line()
-        nx, ny = max(0.0, round(x / GRID_X) * GRID_X), max(0.0, round(y / row) * row)
+        if grid:
+            nx, ny = max(0.0, round(x / GRID_X) * GRID_X), max(0.0, round(y / row) * row)
+        else:
+            nx, ny = max(0.0, round(x, 1)), max(0.0, round(y, 1))
         carry = self._carry if self._carry is not None and self._carry[0] == line else None
         if carry is None:
             carry = (line, self._ink_on_block(index))
@@ -2115,24 +2149,33 @@ class NoteInk:
         Gtk = _gtk()[2]
         self._edge, self._carry = None, None
         vx, vy = self._view_point(x, y)
-        picture = self._picture_at(vx, vy)
-        if picture is None and getattr(self.page, "chosen", None) is not None:
+        device = gesture.get_device() if hasattr(gesture, "get_device") else None
+        pen = device is not None and device.get_source() in (_gtk()[0].InputSource.PEN, _gtk()[0].InputSource.ERASER)
+        touch = device is not None and device.get_source() == _gtk()[0].InputSource.TOUCHSCREEN
+        hit = None
+        if not pen and not self.tools_shown() and gesture.get_current_button() in (0, 1):
+            hit = self.pictures.hit(vx, vy, touch=touch)      # the pen never picks a picture: it writes
+        if self.pictures.crop is not None:
+            if hit is None or hit[1] == "crop-out":
+                self.pictures.crop_apply()                   # a press outside the crop keeps it (Photos)
+                self.page.on_chosen()
+                hit = None
+        if hit is None and getattr(self.page, "chosen", None) is not None:
             self.page.choose_picture(None)          # a press anywhere else lets go of the chosen picture
+        if hit is not None:
+            # A picture (any layout): press chooses it, a drag moves it, its corners scale it, its top
+            # handle turns it (notes_picture_edit).
+            self.pictures.begin(hit[0], hit[1], vx, vy)
+            self._edge = ("picture", hit)
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self.frame.hold_extent = True
+            return
         if self.frame.layout == "scroll" or self.tools_shown() or gesture.get_current_button() not in (0, 1):
             gesture.set_state(Gtk.EventSequenceState.DENIED)
             return
-        found = self.block_edge(vx, vy) if picture is None else None
+        found = self.block_edge(vx, vy)
         if found is not None:
             self._edge = ("edge", found)
-        elif picture is not None:
-            # A picture on a sheet: press chooses it, a drag moves it (its own block), its corner resizes it.
-            zone = self._picture_zone(picture)
-            picture, (px, py, pw, ph), (lx, ly) = picture
-            self.page.choose_picture(picture, show_bar=False)
-            # rotate: the press's angle about the middle on screen, and the turn it started from
-            start = ((math.atan2(ly - ph / 2, lx - pw / 2) + math.radians(picture.rotation), picture.rotation)
-                     if zone == "rotate" else None)
-            self._edge = ("picture", [picture, zone, picture.get_width(), None, start, (px + pw / 2, py + ph / 2)])
         else:
             boxes = self.block_boxes()
             hit = self._hit(vx, vy, boxes)
@@ -2166,25 +2209,10 @@ class NoteInk:
             else:
                 self.size_block(k, w + dx / self.frame.scale)
         elif kind == "picture":
-            picture, how, width, start = what[:4]
-            if how == "rotate":
-                (angle, turned), (cx, cy) = what[4], what[5]
-                ok, sx, sy = gesture.get_start_point()
-                vx, vy = self._view_point(sx + dx, sy + dy)
-                picture.set_rotation(_snap_turn(turned + math.degrees(math.atan2(vy - cy, vx - cx) - angle)))
-                what[3] = True
-            elif how == "size":
-                most = self.page.picture_room(picture, most=True) or 10_000
-                picture.width = int(max(48, min(most, width + dx / self.frame.scale)))
-                self.picture_resized(picture)
-                picture.fit()
-                what[3] = True
-            elif start is not None or math.hypot(dx, dy) >= 4:
-                if start is None:
-                    start = what[3] = self._own_block(picture)
-                if start is not None:
-                    k, bx, by = start
-                    self.move_block(k, bx + dx / self.frame.scale, by + dy / self.frame.scale)
+            ok, sx, sy = gesture.get_start_point()
+            state = gesture.get_current_event_state() if hasattr(gesture, "get_current_event_state") else None
+            alt = bool(state & _gtk()[0].ModifierType.ALT_MASK) if state is not None else False
+            self.pictures.update(*self._view_point(sx + dx, sy + dy), alt=alt)
         elif kind == "select":
             moved, mark = what
             ok, sx, sy = gesture.get_start_point()
@@ -2201,10 +2229,9 @@ class NoteInk:
         if edge is None:
             return
         kind, what = edge
-        if kind == "edge" or kind == "picture" and what[3] is not None:
-            if kind == "picture":
-                self.page.changed()
-                self.page.choose_picture(what[0], show_bar=False)
+        if kind == "picture":
+            self.pictures.end()                      # chosen at the press (a moved one: its new self)
+        elif kind == "edge":
             self.on_changed()
         elif kind == "select":
             self.page.buffer.delete_mark(what[1])
@@ -2221,13 +2248,15 @@ class NoteInk:
             return                                 # a finger does not hover: nothing to work out per move
         if self.frame.layout != "scroll" and not self.tools_shown() and x > -1e8:
             vx, vy = self._view_point(x, y)
-            picture = self._picture_at(vx, vy)
+            picture = self.pictures.hit(vx, vy)
             found = self.block_edge(vx, vy) if picture is None else None
+        elif self.frame.layout == "scroll" and not self.tools_shown() and x > -1e8:
+            picture = self.pictures.hit(*self._view_point(x, y))
         handle = (found[0], found[1]) if found is not None else None
         cursor = None if handle is None else ("grab" if handle[1] == "left" else "ew-resize")
         if picture is not None:
-            # A picture on a sheet: drag it anywhere; its corner resizes it, its top handle turns it.
-            cursor = {"size": "nwse-resize", "rotate": "grabbing"}.get(self._picture_zone(picture), "grab")
+            # A picture: drag it anywhere; its corners scale it, its top handle turns it.
+            cursor = self.pictures.cursor(picture[1])
         if handle != self.frame.handle or cursor != getattr(self.frame, "cursor_name", None):
             self.frame.handle, self.frame.cursor_name = handle, cursor
             self.frame.set_cursor_from_name(cursor)
@@ -2593,17 +2622,51 @@ class NoteInk:
 
     def touch_on_chosen_picture(self, x: float, y: float) -> bool:
         """A finger pressing on the chosen picture (frame pixels): its own drag moves/resizes/turns it."""
-        chosen = getattr(self.page, "chosen", None)
-        if chosen is None:
+        if getattr(self.page, "chosen", None) is None or self.tools_shown():
             return False
-        found = self._picture_at(*self._view_point(x, y))
-        return found is not None and found[0] is chosen
+        return self.pictures.hit(*self._view_point(x, y), touch=True, chosen_only=True) is not None
+
+    def touch_picture(self, phase: str, points) -> bool:
+        """The touch router hands over fingers that began on the chosen picture (frame pixels):
+        "begin"/"move"/"end"/"cancel" with one point, "twist"/"twist-move"/"twist-end" with two."""
+        edit = self.pictures
+        views = [self._view_point(x, y) for x, y in points]
+        if phase == "begin":
+            hit = edit.hit(*views[0], touch=True, chosen_only=True)
+            if hit is None:
+                return False
+            if edit.crop is not None and hit[1] == "crop-out":
+                return False
+            edit.begin(hit[0], hit[1], *views[0])
+        elif phase == "move":
+            edit.update(*views[0])
+        elif phase == "end":
+            edit.end()
+        elif phase == "cancel":
+            edit.cancel()
+        elif phase == "twist":
+            return edit.twist_begin(*views)
+        elif phase == "twist-move":
+            edit.twist_update(*views)
+        elif phase == "twist-end":
+            edit.twist_end()
+        return True
 
     def touch_tap(self, x: float, y: float) -> str:
         """A finger tapped (frame pixels) without moving. Text: caret there and the keyboard; a picture:
-        choose it; empty space: nothing (typing ends). Returns what it did (tests, probe)."""
+        choose it; empty space: nothing (typing ends). While the pen tools show, a tap on the text is typing
+        again: the tools fold away and the caret goes there (a pen near brings them back); anything else, or
+        a tap while the pen was just writing (the hand), does nothing. Returns what it did (tests, probe)."""
         if self.tools_shown():
-            return "none"                              # drawing: a finger never types or picks
+            vx, vy = self._view_point(x, y)
+            if (time.monotonic() - self._last_pen < PEN_TAP_S or self.shrunk_at(*self.frame.to_sheet(x, y))
+                    or self._picture_at(vx, vy) is not None or self._text_at(vx, vy) is None):
+                return "none"
+            self.set_markup(False)
+        if self.pictures.crop is not None:
+            self.pictures.crop_apply()                 # a tap outside the crop keeps it (Photos)
+            self.page.on_chosen()
+            return "crop"
         ids = self.shrunk_at(*self.frame.to_sheet(x, y))
         if ids:
             self.open_full_size(ids)                   # a drawing shrunk to fit opens full size
@@ -2615,13 +2678,8 @@ class NoteInk:
             return "picture"
         if getattr(self.page, "chosen", None) is not None:
             self.page.choose_picture(None)
-        if self.frame.layout == "scroll":
-            dy = 0.0
-            inside = 0 <= vx <= self.view.get_width() and 0 <= vy <= self.view.get_height()
-        else:
-            hit = self._hit(vx, vy, self.block_boxes())
-            inside, dy = hit is not None, (hit[1] if hit is not None else 0.0)
-        if not inside:
+        dy = self._text_at(vx, vy)
+        if dy is None:
             if self.view.has_focus():
                 self.leave_text()
             return "none"
@@ -2632,6 +2690,14 @@ class NoteInk:
         if check is not None:
             check(_NoGesture(), 1, vx, vy - dy)
         return "text"
+
+    def _text_at(self, vx: float, vy: float) -> float | None:
+        """A tap at (vx, vy) in the view lands in the text: the offset of the block it is in (None: not)."""
+        if self.frame.layout == "scroll":
+            inside = 0 <= vx <= self.view.get_width() and 0 <= vy <= self.view.get_height()
+            return 0.0 if inside else None
+        hit = self._hit(vx, vy, self.block_boxes())
+        return hit[1] if hit is not None else None
 
     def _touch_focus(self) -> None:
         """Focus the text for typing. Focus-in enables the text input, which shows the on-screen keyboard

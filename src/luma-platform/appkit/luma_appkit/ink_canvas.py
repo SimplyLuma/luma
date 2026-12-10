@@ -331,18 +331,34 @@ class InkCanvas(Gtk.Widget):
             if own:
                 renderer.unrealize()
 
+    _lifted = None   # (stroke ids, dx, dy): strokes an app's object carries while a hand drags it
+
+    def lift(self, ids, dx: float = 0.0, dy: float = 0.0) -> None:
+        """Paint strokes `ids` moved by (dx, dy), canvas units, until lift(None): ink lying on an app's
+        object (a picture) goes with it while it is dragged; the app moves them for real when it lands."""
+        was = self._lifted
+        ids = frozenset(i for i in (ids or ()) if i in self.layer.items)
+        self._lifted = (ids, float(dx), float(dy)) if ids else None
+        if (was[0] if was else None) != (ids or None):
+            self._node = None
+            self._appended = False      # the finished ink leaves out other strokes now: built afresh
+        if was is not None or self._lifted is not None:
+            self.queue_draw()
+
     def _ink_node(self):
         """Finished ink as one node. Each stroke keeps its own node while it, its place and the theme stay
         the same, so a new stroke costs one stroke's work (not the page's) and the renderer, seeing the
         same nodes as last frame, repaints only where the new one is."""
         if self._node is None:
-            lifted = set(self._sel['ids']) if self._sel['preview'] is not None else ()
+            lifted = set(self._sel['ids']) if self._sel['preview'] is not None else set()
+            if self._lifted is not None:
+                lifted |= self._lifted[0]
             added, self._appended = self._appended, False
             ids = self.layer.ids()
             token = self.placement_token() if self.placement_token is not None else None
             built = self._built
             self._built = (list(ids), token, self.dark) if not lifted else None
-            if (added and built is not None and built[1] is token and built[2] == self.dark
+            if (added and not lifted and built is not None and built[1] is token and built[2] == self.dark
                     and (token is not None or self.placement is None)
                     and len(ids) >= len(built[0]) and ids[:len(built[0])] == built[0]):
                 # Only new strokes: theirs are the only nodes made; the rest are the same objects, so the
@@ -356,8 +372,8 @@ class InkCanvas(Gtk.Widget):
             old = self._kept if self._kept_dark == self.dark else {}
             kept, nodes = {}, []
             for stroke in self.layer.strokes():
-                if stroke.id not in lifted:
-                    self._keep(stroke, kept, old, nodes)
+                # lifted strokes keep their nodes (a carried stroke is drawn from it while it moves)
+                self._keep(stroke, kept, old, nodes if stroke.id not in lifted else [])
             self._kept, self._kept_dark, self._nodes = kept, self.dark, nodes
             self._node = (nodes[0] if len(nodes) == 1 else Gsk.ContainerNode.new(nodes)) if nodes else False
         return self._node or None
@@ -392,6 +408,20 @@ class InkCanvas(Gtk.Widget):
         node = self._ink_node()
         if node is not None:
             snapshot.append_node(node)
+        if self._lifted is not None:
+            ids, dx, dy = self._lifted
+            snapshot.save()
+            snapshot.translate(Graphene.Point().init(dx, dy))
+            for item_id in self.layer.ids():
+                if item_id in ids:
+                    stroke = self.layer.stroke(item_id)
+                    hit = self._kept.get(item_id)
+                    if hit is not None and hit[0] is stroke and hit[1] == self.place(stroke):
+                        if hit[3] is not None:
+                            snapshot.append_node(hit[3])
+                    else:
+                        self._fill(snapshot, stroke)
+            snapshot.restore()
         preview = self._sel['preview']
         if preview is not None:
             k, _b, _c, _d, ex, fy = preview

@@ -782,6 +782,187 @@ class TouchTest(InkWindow):
         self.assertFalse(self.page.view.is_focus())
         self.assertEqual(self.state(), before)
 
+    def bar_names(self):
+        from prairie_apps.notes_lumaui import _children
+        return [c.get_name() for c in _children(self.w.format_toolbar.bar_row)]
+
+    def check_tap_types(self):
+        """A finger tap on the text while the tools show: typing again (caret on that line, keyboard)."""
+        self.ink.set_zoom(1.0)
+        for adj in (self.w.body_scroll.get_hadjustment(), self.w.body_scroll.get_vadjustment()):
+            adj.set_value(0)
+        pump(.4)
+        (x, y), offset = self.text_point()
+        self.play(placed('tap', (x, y)))
+        self.assertFalse(self.ink.tools_shown(), 'a finger tap on text left the pen tools up')
+        self.assertFalse(self.w.markup.get_visible())
+        self.assertNotIn('nt-tool-undo', self.bar_names())
+        self.assertTrue(self.page.view.is_focus(), 'a finger tap on text did not bring the keyboard')
+        caret = self.page.buffer.get_iter_at_mark(self.page.buffer.get_insert())
+        self.assertEqual(caret.get_line(), self.page.buffer.get_iter_at_offset(offset).get_line())
+
+    def test_finger_tap_on_text_while_the_pen_tools_show_types(self):
+        import time
+        self.ink._pen_watch(None, 0, 0)               # the pen came near: its tools show
+        pump(.2)
+        self.assertTrue(self.ink.tools_shown() and self.w.markup.get_visible())
+        (x, y), _offset = self.text_point()
+        self.ink._last_pen = time.monotonic() + 30    # the pen is still writing: a touch is the hand
+        self.play(placed('tap', (x, y)))
+        self.assertTrue(self.ink.tools_shown())
+        self.assertFalse(self.page.view.is_focus())
+        self.ink._last_pen = time.monotonic() - 10    # the pen was put away
+        before, at = self.state(), self.scroll()
+        mx, my = self.middle_of_note()
+        self.play(stroke((mx, my), (mx + 20, my - 220), ms=420))   # fingers still pan, never draw
+        self.assertEqual(self.state(), before)
+        self.assertGreater(self.scroll()[1] - at[1], 120, 'a finger did not pan with the pen tools up')
+        self.assertTrue(self.ink.tools_shown())
+        self.check_tap_types()
+        self.ink._pen_watch(None, 0, 0)               # the pen comes back: the tools with it
+        pump(.2)
+        self.assertTrue(self.ink.tools_shown() and self.w.markup.get_visible())
+
+    def test_finger_draws_without_a_pen_until_done_or_a_tap_on_text(self):
+        self.assertFalse(self.ink.has_pen(), 'the rig has a pen')
+        self.w._toggle_draw()
+        pump(.3)
+        self.assertIn('nt-tool-done', self.bar_names())
+        strokes, at = len(self.ink.layer.strokes()), self.scroll()
+        mx, my = self.middle_of_note()
+        self.play(stroke((mx - 120, my), (mx + 60, my + 50)))
+        self.assertEqual(len(self.ink.layer.strokes()), strokes + 1, 'a finger did not draw in Draw mode')
+        self.assertEqual(self.scroll(), at, 'a finger drawing panned the note')
+        self.play(twist((mx, my), 60, 120, 0, 0))     # two fingers never draw
+        self.assertEqual(len(self.ink.layer.strokes()), strokes + 1)
+        self.check_tap_types()
+
+
+def stroke(a, b, ms=360, slot=0, steps=24):
+    """One finger from a to b (window px), evenly in time."""
+    out = [(0, 'begin', slot, a[0], a[1])]
+    for k in range(1, steps + 1):
+        f = k / steps
+        out.append((int(ms * f), 'update', slot, a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f))
+    return out + [(ms + 8, 'end', slot, b[0], b[1])]
+
+
+def twist(c, r0, r1, a0, a1, ms=480, steps=30):
+    """Two fingers about c (window px): radius r0 -> r1, angle a0 -> a1 degrees (the second lands 30 ms later)."""
+    out = []
+    for slot, side in ((0, 0.0), (1, 180.0)):
+        for k in range(steps + 1):
+            f = k / steps
+            r, a = r0 + (r1 - r0) * f, math.radians(a0 + (a1 - a0) * f + side)
+            t = int(ms * f) + 30 * slot
+            out.append((t, 'begin' if k == 0 else 'update', slot, c[0] + r * math.cos(a), c[1] + r * math.sin(a)))
+        out.append((ms + 40 + 30 * slot, 'end', slot, out[-1][3], out[-1][4]))
+    return sorted(out, key=lambda e: (e[0], e[2]))
+
+
+class PictureTouchTest(TouchTest):
+    """A finger on a picture: tap chooses it; on the chosen one a finger moves it, its corners scale it with
+    the aspect kept, its top handle turns it; two fingers twist and scale it. Elsewhere fingers pan."""
+
+    test_pan_scroll = test_pan_pages = test_pan_canvas = test_canvas = test_scroll = test_pages = None
+    test_second_finger_cancels_the_first = None      # TouchTest's own, run there
+    test_finger_tap_on_text_while_the_pen_tools_show_types = None
+    test_finger_draws_without_a_pen_until_done_or_a_tap_on_text = None
+
+    def setUp(self):
+        super().setUp()
+        self.w._set_ink_layout('canvas')
+        pump(.6)
+        top, height = self.page.view.get_line_yrange(self.page.buffer.get_end_iter())
+        self.assertTrue(self.ink.place_at(80, top + height + 4 * self.ink._body_line()))
+        self.w._choose_picture_file()
+        pump(.8)
+        self.picture = self.page.pictures[-1]
+        self.page.choose_picture(None)
+        self.w.set_focus(None)
+        self.ink.set_zoom(1.0)
+        pump(.4)
+        box = self.ink.pictures.box(self.picture)
+        fx, fy = self.ink.frame.from_sheet(self.ink.frame.offset[0] + box[0], self.ink.frame.offset[1] + box[1])
+        s = self.w.body_scroll
+        s.get_hadjustment().set_value(s.get_hadjustment().get_value() + fx - self.win(s, s.get_width() / 2, 0)[0]
+                                      + self.win(self.ink.frame, 0, 0)[0] - self.win(s, 0, 0)[0])
+        pump(.2)
+        cx, cy = self.at(box[0], box[1])
+        mx, my = self.middle_of_note()
+        s.get_vadjustment().set_value(s.get_vadjustment().get_value() + cy - my)
+        s.get_hadjustment().set_value(s.get_hadjustment().get_value() + cx - mx)
+        pump(.4)
+
+    def at(self, vx, vy):
+        frame = self.ink.frame
+        return self.win(frame, *frame.from_sheet(frame.offset[0] + vx, frame.offset[1] + vy))
+
+    def box(self):
+        return self.ink.pictures.box(self.picture)
+
+    def choose(self):
+        cx, cy, *_ = self.box()
+        self.play(placed('tap', self.at(cx, cy)))
+        self.assertIs(self.page.chosen, self.picture, 'a finger tap did not choose the picture')
+        self.assertFalse(self.page.view.is_focus())
+
+    def test_tap_chooses_and_corner_scales_with_the_aspect_kept(self):
+        self.choose()
+        cx, cy, w, h, _rot = self.box()
+        corner = self.at(cx + w / 2, cy + h / 2)
+        self.play(stroke(corner, (corner[0] + 90, corner[1] + 20)))
+        ncx, ncy, nw, nh, _ = self.box()
+        self.assertGreater(nw, w + 40)
+        self.assertAlmostEqual(nh / nw, h / w, delta=0.01)          # never stretched
+        self.assertAlmostEqual(ncx - nw / 2, cx - w / 2, delta=2)   # the opposite corner stays put
+        self.assertAlmostEqual(ncy - nh / 2, cy - h / 2, delta=2)
+        self.assertIs(self.page.chosen, self.picture)
+
+    def test_finger_moves_the_chosen_picture(self):
+        self.choose()
+        cx, cy, w, h, _rot = self.box()
+        scroll = self.scroll()
+        start = self.at(cx, cy)
+        self.play(stroke(start, (start[0] + 70, start[1] + 45)))
+        ncx, ncy, *_ = self.box()
+        zoom = self.ink.frame.scale
+        self.assertAlmostEqual(ncx - cx, 70 / zoom, delta=3)
+        self.assertAlmostEqual(ncy - cy, 45 / zoom, delta=3)
+        self.assertEqual(self.scroll(), scroll, 'moving a picture panned the note')
+
+    def test_turn_handle_snaps_to_a_right_angle(self):
+        self.choose()
+        cx, cy, w, h, _rot = self.box()
+        zoom = self.ink.frame.scale
+        handle = self.at(cx, cy - h / 2 - 30 / zoom)
+        middle = self.at(cx, cy)
+        r = middle[1] - handle[1]
+        self.play(stroke(handle, (middle[0] + r * math.sin(math.radians(87)), middle[1] - r * math.cos(math.radians(87)))))
+        self.assertEqual(self.picture.rotation, 90)
+        self.assertEqual(self.box()[:2], (cx, cy))                  # turned about its middle
+
+    def test_two_fingers_twist_the_chosen_picture_not_the_note(self):
+        self.choose()
+        zoom, scroll = self.ink.frame.zoom, self.scroll()
+        cx, cy, w, h, _rot = self.box()
+        r = min(w, h) * self.ink.frame.scale / 4
+        self.play(twist(self.at(cx, cy), r, r * 1.4, 10, 40))
+        self.assertAlmostEqual(self.picture.rotation, 30, delta=3)
+        self.assertAlmostEqual(self.box()[2] / w, 1.4, delta=0.08)
+        self.assertEqual(self.ink.frame.zoom, zoom, 'two fingers on the chosen picture zoomed the note')
+        self.assertIsNone(self.ink.frame.pinch_from)
+        self.assertEqual(self.scroll(), scroll)
+
+    def test_pan_starting_on_a_picture_not_chosen_pans_the_note(self):
+        cx, cy, w, h, _rot = self.box()
+        before, scroll = self.box(), self.scroll()
+        start = self.at(cx, cy)
+        self.play(stroke(start, (start[0] - 20, start[1] - 160), ms=420))
+        self.assertIsNone(self.page.chosen)
+        self.assertEqual(self.box(), before, 'the picture moved')
+        self.assertGreater(self.scroll()[1] - scroll[1], 120, 'the note did not pan')
+
 
 if __name__ == '__main__':
     unittest.main()
