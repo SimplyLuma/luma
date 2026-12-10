@@ -43,6 +43,22 @@ class ShellStateModelTests(unittest.TestCase):
             write("sys/firmware/devicetree/base/chassis-type", b"x" * 129)
             self.assertEqual(state.read_presentation_profile(root), "desktop")
 
+    def test_arm_laptop_without_device_tree_chassis_is_desktop(self):
+        # Snapdragon X laptops boot UEFI; some device trees set no chassis-type. The CPU is never an input:
+        # a missing chassis-type with DMI absent or Notebook (10) is a desktop, and is never recorded as handheld.
+        for dmi in (None, b"10\n"):
+            with self.subTest(dmi=dmi), tempfile.TemporaryDirectory() as directory:
+                root = pathlib.Path(directory)
+                (root / "etc").mkdir()
+                (root / "sys/firmware/devicetree/base").mkdir(parents=True)
+                (root / "sys/firmware/devicetree/base/compatible").write_bytes(b"asus,zenbook-a16-ux3607oa\0qcom,x1p42100\0")
+                if dmi is not None:
+                    (root / "sys/class/dmi/id").mkdir(parents=True)
+                    (root / "sys/class/dmi/id/chassis_type").write_bytes(dmi)
+                self.assertEqual(state.record_device_class(root), "")
+                self.assertFalse((root / "etc/luma-device-class").exists())
+                self.assertEqual(state.read_presentation_profile(root), "desktop")
+
     def test_device_tree_handset_records_the_handheld_class_once(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
