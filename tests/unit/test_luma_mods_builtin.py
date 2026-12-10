@@ -726,10 +726,51 @@ class DesktopMods(unittest.TestCase):
         import time
         deadline = time.monotonic() + 5
         # Popen may return before the child's exec (posix_spawn): its environment is the new one after.
-        while engine.session_desktops(procs) != {"plasma", "kde"} and time.monotonic() < deadline:
+        while engine.session_desktops(procs) != ({"plasma"}, {"kde"}) and time.monotonic() < deadline:
             time.sleep(0.05)
-        self.assertEqual(engine.session_desktops(procs), {"plasma", "kde"})
-        self.assertEqual(engine.desktop_keys(desktop_manifest()), {"plasma", "kde"})
+        self.assertEqual(engine.session_desktops(procs), ({"plasma"}, {"kde"}))
+        self.assertEqual(engine.desktop_keys(desktop_manifest(), set()), ({"plasma"}, {"kde"}))
+
+    def test_a_mod_session_is_known_by_its_session_file_name(self):
+        def mod(name, session, names):
+            manifest = desktop_manifest(name)
+            manifest["desktop"] = {"sessions": [f"/usr/share/wayland-sessions/{session}.desktop"],
+                                   "desktop_names": names}
+            return engine.desktop_keys(manifest, {"gnome", "gnome-greeter", "gnome-initial-setup"})
+        gnome, kde, mobile = mod("gnome", "luma-gnome", ["GNOME"]), mod("kde-plasma", "plasma", ["KDE"]), \
+            mod("plasma-mobile", "plasma-mobile", ["KDE"])
+        others = {"cosmic": mod("cosmic", "cosmic", ["COSMIC"]), "hyprland": mod("hyprland", "hyprland", ["Hyprland"]),
+                  "cinnamon": mod("cinnamon", "cinnamon-wayland", ["X-Cinnamon"])}
+        self.assertEqual(gnome, ({"luma-gnome"}, set()))
+        prairie = ({"gnome"}, {"gnome"})
+        self.assertFalse(engine.is_mod_session(*prairie, *gnome))
+        self.assertFalse(engine.is_mod_session(set(), {"gnome"}, *gnome))
+        self.assertTrue(engine.is_mod_session({"luma-gnome"}, {"gnome"}, *gnome))
+        self.assertTrue(engine.is_mod_session({"plasma"}, {"kde"}, *kde))
+        self.assertFalse(engine.is_mod_session({"plasma"}, {"kde"}, *mobile))
+        self.assertTrue(engine.is_mod_session({"plasma-mobile"}, {"kde"}, *mobile))
+        self.assertFalse(engine.is_mod_session({"plasma-mobile"}, {"kde"}, *kde))
+        self.assertTrue(engine.is_mod_session(set(), {"kde"}, *kde))  # no XDG_SESSION_DESKTOP: DesktopNames
+        for name, session, current in (("cosmic", "cosmic", "cosmic"), ("hyprland", "hyprland", "hyprland"),
+                                       ("cinnamon", "cinnamon-wayland", "x-cinnamon")):
+            with self.subTest(mod=name):
+                self.assertTrue(engine.is_mod_session({session}, {current}, *others[name]))
+                self.assertTrue(engine.is_mod_session(set(), {current}, *others[name]))
+                self.assertFalse(engine.is_mod_session(*prairie, *others[name]))
+
+    def test_the_os_session_files_name_no_mod(self):
+        root = Path(self.directory.name, "sessions")
+        (root / "greeter").mkdir(parents=True)
+        (root / "gnome.desktop").write_text("[Desktop Entry]\nName=Prairie\nDesktopNames=GNOME\n")
+        (root / "greeter/gnome-greeter.desktop").write_text("[Desktop Entry]\nDesktopNames=GNOME-Greeter:GNOME\n")
+        (root / "luma-gnome.desktop").write_text("[Desktop Entry]\nDesktopNames=GNOME;Luma-GNOME;\n")
+        manifest = desktop_manifest("gnome")
+        manifest["desktop"] = {"sessions": [str(root / "luma-gnome.desktop")], "desktop_names": ["GNOME", "Luma-GNOME"]}
+        self.deliver(manifest)
+        with mock.patch.object(engine, "SESSION_DIRS", (root, root / "greeter")):
+            self.assertEqual(engine.base_desktop_names(), {"gnome", "gnome-greeter"})
+            self.assertEqual(engine.desktop_keys(engine.load("gnome")), ({"luma-gnome"}, {"luma-gnome"}))
+            self.assertEqual(engine.distinct_desktop_names(engine.load("gnome")), ["Luma-GNOME"])
 
     def test_sessions_are_read_from_logind_and_their_scopes(self):
         cgroup = Path(self.directory.name, "cgroup")
@@ -747,8 +788,10 @@ class DesktopMods(unittest.TestCase):
             return mock.Mock(stdout=out, returncode=0)
 
         with mock.patch.object(engine, "CGROUP", cgroup), mock.patch.object(engine, "run", fake_run), \
+                mock.patch.object(engine, "base_desktop_names", lambda: {"gnome"}), \
                 mock.patch.object(engine, "session_desktops",
-                                  lambda procs: {"plasma"} if procs.read_text() in {"3", "4", "5"} else set()):
+                                  lambda procs: ({"plasma"}, {"kde"}) if procs.read_text() in {"3", "4", "5"}
+                                  else (set(), set())):
             self.assertEqual(engine.desktop_sessions(desktop_manifest()), ["3"])
             self.assertEqual(engine.desktop_sessions({"kind": "compatibility"}), [])
 

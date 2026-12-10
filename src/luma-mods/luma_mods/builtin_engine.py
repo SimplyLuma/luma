@@ -429,7 +429,7 @@ def describe(name: str) -> dict:
     if is_desktop(manifest):
         desktop = manifest.get("desktop", {})
         described.update(sessions=[Path(path).stem for path in desktop.get("sessions", [])],
-                         desktop_names=list(desktop.get("desktop_names", [])),
+                         desktop_names=distinct_desktop_names(manifest),
                          in_use=state not in {"removed", "held", "paused"} and bool(desktop_sessions(manifest)),
                          download=bool(mod_refs.offer(name)), presentations=list(presentations(manifest)))
     return described
@@ -519,26 +519,87 @@ def user_managers() -> list[str]:
             if len(fields) > 1 and (len(fields) < 4 or fields[3] != "closing")]
 
 
-def desktop_keys(manifest: dict) -> set[str]:
-    """What logind and the display manager call a desktop Mod's sessions: its session files' names and
-    their DesktopNames, lower case."""
+#: Where the display manager finds sign-in sessions. The OS's own session files there (Prairie's gnome.desktop)
+#: declare DesktopNames too: a name one of them declares (GNOME) names no Mod.
+SESSION_DIRS = (Path("/usr/share/wayland-sessions"), Path("/usr/share/xsessions"),
+                Path("/usr/share/gdm/greeter/wayland-sessions"))
+
+
+def declared_desktop_names(path: Path) -> set[str]:
+    """A session file's DesktopNames, lower case (separated by ; as the spec says, or : as GNOME's are)."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return set()
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip() == "DesktopNames":
+            return {part.strip().casefold() for part in value.replace(";", ":").split(":") if part.strip()}
+    return set()
+
+
+def base_desktop_names() -> set[str]:
+    """The DesktopNames of the session files that no desktop Mod ships: the OS's own desktop."""
+    shipped: set[str] = set()
+    for name in names():
+        try:
+            manifest = load_or_offer(name)
+        except (EngineError, OSError, ValueError):
+            continue
+        if is_desktop(manifest):
+            shipped |= {str(path) for path in manifest.get("desktop", {}).get("sessions", [])}
+    found: set[str] = set()
+    for directory in SESSION_DIRS:
+        try:
+            files = sorted(directory.glob("*.desktop"))
+        except OSError:
+            continue
+        for path in files:
+            if str(path) not in shipped:
+                found |= declared_desktop_names(path)
+    return found
+
+
+def desktop_keys(manifest: dict, base: set[str] | None = None) -> tuple[set[str], set[str]]:
+    """What a desktop Mod's sessions are called, lower case: its session files' names (XDG_SESSION_DESKTOP,
+    logind's Desktop=) and those of its DesktopNames that no session file of the OS declares. Two Mods may
+    share a DesktopName (Plasma Mobile and KDE Plasma are both KDE), and the GNOME Mod shares GNOME with
+    Prairie: only the session file's name tells them apart."""
     desktop = manifest.get("desktop", {}) if is_desktop(manifest) else {}
-    keys = {Path(path).stem for path in desktop.get("sessions", [])}
-    keys |= set(desktop.get("desktop_names", []))
-    return {str(key).casefold() for key in keys if key}
+    stems = {str(Path(path).stem).casefold() for path in desktop.get("sessions", []) if Path(path).stem}
+    declared = {str(name).casefold() for name in desktop.get("desktop_names", []) if name}
+    if declared:
+        declared -= base_desktop_names() if base is None else base
+    return stems, declared
+
+
+def is_mod_session(session: set[str], current: set[str], stems: set[str], declared: set[str]) -> bool:
+    """A session is the Mod's when its XDG_SESSION_DESKTOP (any of its processes', or logind's Desktop=) is
+    one of the Mod's session files; only a session without one is judged by XDG_CURRENT_DESKTOP, and then
+    only by the Mod's own DesktopNames."""
+    if session:
+        return bool(session & stems)
+    return bool(current & declared)
+
+
+def distinct_desktop_names(manifest: dict, base: set[str] | None = None) -> list[str]:
+    """The Mod's DesktopNames as written, without the ones an OS session file declares too."""
+    _stems, declared = desktop_keys(manifest, base)
+    return [name for name in manifest.get("desktop", {}).get("desktop_names", []) if str(name).casefold() in declared]
 
 
 CGROUP = Path("/sys/fs/cgroup")
 
 
-def session_desktops(scope_procs: Path) -> set[str]:
-    """XDG_SESSION_DESKTOP and XDG_CURRENT_DESKTOP of a session, read from its own processes' environment:
-    logind leaves Desktop= empty for the sessions GDM starts."""
-    found: set[str] = set()
+def session_desktops(scope_procs: Path) -> tuple[set[str], set[str]]:
+    """XDG_SESSION_DESKTOP and XDG_CURRENT_DESKTOP of a session, lower case, read from its own processes'
+    environment: logind leaves Desktop= empty for the sessions GDM starts."""
+    session: set[str] = set()
+    current: set[str] = set()
     try:
         pids = scope_procs.read_text().split()
     except OSError:
-        return found
+        return session, current
     for pid in pids:
         try:
             environment = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
@@ -547,23 +608,23 @@ def session_desktops(scope_procs: Path) -> set[str]:
         for entry in environment:
             key, _sep, value = entry.partition(b"=")
             if key == b"XDG_SESSION_DESKTOP" and value:
-                found.add(value.decode("utf-8", "replace").casefold())
+                session.add(value.decode("utf-8", "replace").casefold())
             elif key == b"XDG_CURRENT_DESKTOP" and value:
-                found |= {part.casefold() for part in value.decode("utf-8", "replace").split(":") if part}
-    return found
+                current |= {part.casefold() for part in value.decode("utf-8", "replace").split(":") if part}
+    return session, current
 
 
 def desktop_sessions(manifest: dict) -> list[str]:
     """Sign-in sessions (not closing) running one of the desktop Mod's sessions."""
-    keys = desktop_keys(manifest)
-    if not keys:
+    stems, declared = desktop_keys(manifest)
+    if not stems and not declared:
         return []
     listed = run("loginctl", "list-sessions", "--no-legend", check=False).stdout
     ids = [line.split()[0] for line in listed.splitlines() if line.split()]
     if not ids:
         return []
     shown = run("loginctl", "show-session", *ids, "-p", "Id", "-p", "User", "-p", "Scope", "-p", "Class",
-                "-p", "Type", "-p", "State", check=False).stdout
+                "-p", "Type", "-p", "State", "-p", "Desktop", check=False).stdout
     running = []
     for block in shown.split("\n\n"):
         values = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
@@ -573,7 +634,10 @@ def desktop_sessions(manifest: dict) -> list[str]:
                 or not scope.startswith("session-") or "/" in scope:
             continue
         procs = CGROUP / "user.slice" / f"user-{user}.slice" / scope / "cgroup.procs"
-        if session_desktops(procs) & keys:
+        session, current = session_desktops(procs)
+        if values.get("Desktop"):
+            session.add(values["Desktop"].casefold())
+        if is_mod_session(session, current, stems, declared):
             running.append(values.get("Id", ""))
     return running
 
