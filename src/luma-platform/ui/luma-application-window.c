@@ -73,7 +73,8 @@ static void apply_window_context(GtkWindow *window, GtkWidget *titlebar,
   const gboolean tv = luma_context_get_tv(context);
   const gboolean decorated = luma_context_get_decorated(context) && !tv;
   luma_ui_set_css_class(GTK_WIDGET(window), "lumaui-tv", tv);
-  luma_tv_frame_set_active(window, tv);
+  /* Immersive full screen (a video, a game) is the whole screen on TV too: the TV frame and its safe area step aside. */
+  luma_tv_frame_set_active(window, tv && !gtk_widget_has_css_class(GTK_WIDGET(window), "lumaui-immersive"));
   luma_ui_set_css_class(GTK_WIDGET(window), "lumaui-tablet-mode",
       g_str_equal(luma_context_get_experience(context), "tablet"));
   if (decorated)
@@ -668,6 +669,20 @@ void luma_application_window_set_immersive_fullscreen(LumaApplicationWindow *sel
 gboolean luma_application_window_get_immersive_fullscreen(LumaApplicationWindow *self) {
   g_return_val_if_fail(LUMA_IS_APPLICATION_WINDOW(self), FALSE);
   return self->immersive_fullscreen;
+}
+
+void luma_application_window_set_immersive(LumaApplicationWindow *self, gboolean enabled) {
+  g_return_if_fail(LUMA_IS_APPLICATION_WINDOW(self));
+  luma_application_window_set_immersive_fullscreen(self, enabled);
+  if (enabled)
+    gtk_window_fullscreen(GTK_WINDOW(self));
+  else
+    gtk_window_unfullscreen(GTK_WINDOW(self));
+}
+
+gboolean luma_application_window_get_immersive(LumaApplicationWindow *self) {
+  g_return_val_if_fail(LUMA_IS_APPLICATION_WINDOW(self), FALSE);
+  return self->immersive_fullscreen && gtk_window_is_fullscreen(GTK_WINDOW(self));
 }
 
 void luma_application_window_set_status_bar_style(LumaApplicationWindow *self, const char *ink) {

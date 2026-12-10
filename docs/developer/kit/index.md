@@ -135,12 +135,11 @@ C: `luma_application_window_set_edge_to_edge()`,
 only; it never paints a bar. Never add your own status background, gradient
 or shadow.
 
-Apps whose full-screen content is the whole screen (a remote desktop, a
-video) call `window.set_immersive_fullscreen(True)` (C:
-`luma_application_window_set_immersive_fullscreen()`): while the window is
-full screen it drops the title row, the gutter and every corner and shadow;
-leaving full screen brings the frame back. The app keeps its own way out of
-full screen on screen and on Escape. Hop is the reference.
+Apps whose content should be the whole screen (a video, a game, a remote
+desktop) call `window.set_immersive(True)` (C:
+`luma_application_window_set_immersive()`), and `set_immersive(False)` to give
+the screen back. See [Full screen](windows-and-islands.md#full-screen). Hop is
+the reference.
 
 On a desktop, `AppWindow` opens every window at a shared height and a width
 from its shape (`size_class="compact" | "regular" | "wide" | "utility"`, or
@@ -856,6 +855,7 @@ Read the [changelog](../CHANGELOG.md) before moving to a new platform release.
 
 | Date | Change |
 | --- | --- |
+| 10 Dec 2026 | Full screen is the whole screen in every presentation: `set_immersive` (C `luma_application_window_set_immersive`), API level 28; on a tablet or phone the shell maximizes other windows, edge swipes show the bars |
 | 30 Nov 2026 | An inline empty state on media (`luma_empty_state_set_on_media`, Python `empty_state_set_on_media`) reads in the media's inks in either theme; the status-page empty state adapter in Python (`empty_state_configure`, `empty_state_configure_inline`), API level 20 |
 | 30 Nov 2026 | Immersive full screen (`set_immersive_fullscreen`) and `Toast.hold` for stills (fixtures, reviews), API level 18 |
 | 30 Nov 2026 | Preview: the C TV action bar (`LumaTvActionBar`, transport form); full-screen TV windows without a frame get the room's black and the TV toast |
