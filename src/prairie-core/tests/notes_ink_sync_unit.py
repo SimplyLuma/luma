@@ -206,7 +206,9 @@ class LiveInkTests(unittest.TestCase):
         run = {"start": 0, "end": 0, "style": "ink", "src": "a" * 64 + ".ink", "id": "l1"}
         page = object.__new__(notes_live.LivePage)
         page.remote_ink = None
-        page.window = type("W", (), {"live_ink": lambda _self, value: calls.append(value)})()
+        page.note_id, page.closed = "p1", False
+        page.window = type("W", (), {"live_ink": lambda _self, value: calls.append(value),
+                                     "current": type("N", (), {"id": "p1"})(), "_page_note_id": "p1"})()
         page.doc = type("D", (), {"ink": lambda _self: run})()
         event = lambda origin: type("E", (), {"transaction": type("T", (), {"origin": origin})()})()
         page._meta_event(event(notes_live.LOCAL))

@@ -124,6 +124,13 @@ class LivePage:
         self.hold_source = 0
         self.remote_ink: dict | None = None   # the last ink run another device put in the document
 
+    def _shown(self) -> bool:
+        """The window's editor holds this page. Only then may the editor go into this document, or the
+        document into the editor: a document never takes another note's content, nor gives it its own."""
+        current = getattr(self.window, "current", None)
+        return (not self.closed and current is not None and current.id == self.note_id
+                and getattr(self.window, "_page_note_id", self.note_id) == self.note_id)
+
     # ------------------------------------------------------------ opening
     def open(self) -> None:
         """A page that has a document is live here at once; the account's copy merges when it arrives.
@@ -199,6 +206,8 @@ class LivePage:
 
     def _reconcile_row(self) -> None:
         """The editor shows the page as saved; make it and the document agree before they are bound."""
+        if not self._shown():
+            return
         title, body, runs = self.window._page_state()
         if self._same(title, body, runs):
             return
@@ -244,6 +253,8 @@ class LivePage:
         """Another device made this page's document at the same moment, from another version of the page:
         theirs is the document, this device's page merges into it as edits, and their version, if it
         differs from what this device had, is kept beside it as "(other copy)"."""
+        if not self._shown():
+            return
         title, body, runs = self.window._page_state()
         self._unbind()
         self.doc = PageDoc(stored)
@@ -291,7 +302,7 @@ class LivePage:
 
     def flush(self) -> None:
         """What the editor says now, into the document, and out."""
-        if not self.ready or self.closed or self.busy():
+        if not self.ready or self.closed or self.busy() or not self._shown():
             return
         if self.flush_source:
             GLib.source_remove(self.flush_source)
@@ -333,7 +344,7 @@ class LivePage:
 
     # ------------------------------------------------------------ the other devices
     def message(self, data: bytes, device: str) -> None:
-        if not self.ready or not data:
+        if not self.ready or not data or not self._shown():
             return
         kind, payload = data[:1], data[1:]
         if kind == MESSAGE_STATE:
@@ -356,7 +367,7 @@ class LivePage:
         self.window.live_changed_here()
 
     def _body_event(self, event) -> None:
-        if event.transaction.origin == LOCAL or self._before is None:
+        if event.transaction.origin == LOCAL or self._before is None or not self._shown():
             return
         edits = notes_crdt.delta_edits(event.delta, self._before)
         self.window.page.apply_remote_edits(edits)
@@ -364,7 +375,7 @@ class LivePage:
     def _meta_event(self, event) -> None:
         """Another device's handwriting: its layer joins the open one (notes_ink merge). Its snapshot
         arrives through sync; until it is here the merge waits, and is tried again when sync writes the page."""
-        if event.transaction.origin == LOCAL:
+        if event.transaction.origin == LOCAL or not self._shown():
             return
         run = self.doc.ink()
         if run is not None and run != self.remote_ink:
@@ -372,7 +383,7 @@ class LivePage:
             self.window.live_ink(run)
 
     def _title_event(self, event) -> None:
-        if event.transaction.origin == LOCAL:
+        if event.transaction.origin == LOCAL or not self._shown():
             return
         self.window.live_title(str(self.doc.title))
 
@@ -394,7 +405,7 @@ class LivePage:
 
     # ------------------------------------------------------------ carets
     def caret_moved(self) -> None:
-        if not self.ready or self.closed or not self.peers or self.busy():
+        if not self.ready or self.closed or not self.peers or self.busy() or not self._shown():
             return
         page = self.window.page
         buffer = page.buffer
@@ -421,7 +432,7 @@ class LivePage:
         return GLib.SOURCE_CONTINUE
 
     def presence(self, data: bytes, device: str) -> None:
-        if not self.ready:
+        if not self.ready or not self._shown():
             return
         try:
             value = json.loads(data)
@@ -444,7 +455,7 @@ class LivePage:
 
     def row_changed(self, stored) -> None:
         """Sync wrote this page's saved version while it is open here."""
-        if not self.ready:
+        if not self.ready or not self._shown():
             return
         self.flush()
         if self.remote_ink is not None:
@@ -477,7 +488,7 @@ class LivePage:
 
     # ------------------------------------------------------------ undo
     def undo_step(self, redo: bool = False) -> bool:
-        if not self.ready or self.undo is None:
+        if not self.ready or self.undo is None or not self._shown():
             return False
         self.flush()
         sv = self.doc.state_vector()
@@ -495,7 +506,7 @@ class LivePage:
     # ------------------------------------------------------------ saving
     def saving(self, title: str, body: str, runs, etag: str) -> tuple[bytes, bytes, dict] | None:
         """Autosave is writing the page: the version and the document go in the same transaction."""
-        if not self.ready:
+        if not self.ready or not self._shown():
             return None
         self.flush()
         sv = self.doc.state_vector()
@@ -523,6 +534,8 @@ class LivePage:
         state = self.doc.state()
 
         def answered(value, error):
+            if self.closed:
+                return
             if error is not None or not value:
                 self._mark_dirty()
                 return
@@ -547,7 +560,7 @@ class LivePage:
         return GLib.SOURCE_REMOVE
 
     def _merge_stored(self, stored: bytes) -> None:
-        if self.closed:
+        if not self._shown():
             return
         self._before = self.doc.body_tokens()[0]
         try:

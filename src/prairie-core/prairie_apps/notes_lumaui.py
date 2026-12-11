@@ -2494,9 +2494,10 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         parent_id = self.store.parent_of(source.id)
         title = f'{source.title} copy' if source.title else ''
         try:
+            from .notes_ink import runs_with_own_layer
             duplicate = self.store.create_note(folder_id=source.folder_id, title=title,
-                                               parent_id=parent_id, first=True,
-                                               body=source.body, runs=source.runs)
+                                               parent_id=parent_id, first=True, body=source.body,
+                                               runs=runs_with_own_layer(source.runs, self._ink_directory()))
         except (KeyError, ValueError, OSError, sqlite3.Error) as error:
             Toast.show(self.document_host, 'Could not duplicate: ' + str(error), kind='error')
             return None

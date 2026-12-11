@@ -1,0 +1,257 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Every save lands on the note it was made for (a real Notes window, a real library, live pages).
+
+Deleting notes one after another, the open one and its neighbours, nested ones and ones in a folder, and
+switching between them never writes one note's title, text or handwriting into another note's row or into
+another note's live document; a note's ink layer id never passes to another note.
+
+The account's live service (luma-coeditd) is a fake that keeps one document per page, as the account does.
+"""
+import base64
+import json
+import os
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import gi
+gi.require_version('Gtk', '4.0')
+gi.require_version('Adw', '1')
+from gi.repository import Gio, GLib  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[3]
+
+from luma_appkit.ink import InkLayer, StrokeBuilder  # noqa: E402
+from prairie_apps import notes_crdt, notes_live  # noqa: E402
+from prairie_apps.notes import NotesApplication  # noqa: E402
+from prairie_apps.notes_backend import NotesStore  # noqa: E402
+from prairie_apps.notes_ink import ink_run, read_layer, write_run  # noqa: E402
+from prairie_apps.notes_lumaui import NotesLumaWindow  # noqa: E402
+
+
+def pump(seconds=.1):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        while GLib.MainContext.default().pending():
+            GLib.MainContext.default().iteration(False)
+        time.sleep(.005)
+
+
+def stroke(x):
+    builder = StrokeBuilder('pen', 'ink', 2.0)
+    for step in range(5):
+        builder.add(x + step * 3, 10 + step, 0.5, 0.0, step * 16)
+    return builder.finish()
+
+
+class Account:
+    """The account's copy of each live page's document."""
+
+    def __init__(self):
+        self.docs = {}
+
+    def commit(self, note_id, state):
+        if note_id in self.docs:
+            self.docs[note_id].apply_update(state)
+        else:
+            self.docs[note_id] = notes_crdt.PageDoc(state)
+
+    def title(self, note_id):
+        return str(self.docs[note_id].title)
+
+
+ACCOUNT = Account()
+
+
+class FakeChannel:
+    """org.projectluma.Coedit1 as luma-coeditd answers it; answers arrive later, like D-Bus replies."""
+
+    def __init__(self, on_signal):
+        self.on_signal = on_signal
+
+    def call(self, method, values, reply, done=None, timeout=15000):
+        args = values.unpack() if values is not None else ()
+        answer = None
+        if method == 'Join':
+            doc = ACCOUNT.docs.get(args[0])
+            state = base64.urlsafe_b64encode(doc.state()).decode().rstrip('=') if doc is not None else ''
+            answer = json.dumps({'device': 'surface', 'name': 'Surface', 'fetched': True, 'peers': [], 'state': state})
+        elif method == 'Commit':
+            ACCOUNT.commit(args[0], bytes(args[1]))
+            answer = json.dumps({'saved': True})
+        if done is not None:
+            GLib.timeout_add(5, lambda: (done(answer, None), GLib.SOURCE_REMOVE)[1])
+
+    def call_sync(self, method, values, timeout=3000):
+        if method == 'Commit':
+            args = values.unpack()
+            ACCOUNT.commit(args[0], bytes(args[1]))
+        return None
+
+    def close(self):
+        pass
+
+
+@unittest.skipUnless(notes_crdt.available(), 'pycrdt is not installed')
+class DeleteBinding(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = NotesApplication()
+        cls.app.set_application_id('org.projectluma.Notes.DeleteBinding')
+        cls.app.set_flags(Gio.ApplicationFlags.NON_UNIQUE)
+        cls.app.register(None)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.app.run_dispose()
+
+    def setUp(self):
+        ACCOUNT.docs.clear()
+        self.data = Path(tempfile.mkdtemp(prefix='notes-delete-binding-'))
+        self.env = mock.patch.dict(os.environ, {
+            'LUMA_NOTES_DATA_DIR': str(self.data),
+            'LUMA_NOTES_STYLE_PATH': str(ROOT / 'src/prairie-core/style/notes.css'),
+            'LUMA_NOTES_PEN_TOOLS': str(self.data / 'pen-tools.json'),
+            'LUMA_NOTES_LIVE': '1',
+        })
+        self.env.start()
+        os.environ.pop('LUMA_NOTES_FIXTURE', None)
+        self.channel = mock.patch.object(notes_live, 'Channel', FakeChannel)
+        self.channel.start()
+        store = NotesStore()
+        attachments = self.data / 'attachments'
+        attachments.mkdir(parents=True, exist_ok=True)
+
+        def inked(*xs):
+            layer = InkLayer(width=600.0)
+            for x in xs:
+                layer.add(stroke(x))
+            return (write_run(layer, attachments),)
+
+        folder = store.create_folder('Prompts')
+        self.ids = {}
+        self.ids['sessions'] = store.create_note(folder_id=folder.id, title='Sessions', body='Session notes').id
+        self.ids['inspo'] = store.create_note(folder_id=folder.id, title='Inspo', body='Look at this').id
+        self.ids['scratch'] = store.create_note(title='Scratch', body='scratch text').id
+        self.ids['testing'] = store.create_note(title='Testing this out', body='\ntest hello!', runs=inked(10, 40)).id
+        self.ids['empty'] = store.create_note(title='', body='').id
+        self.ids['parent'] = store.create_note(title='Hive', body='', first=True).id
+        self.ids['hive'] = store.create_note(title='Hive', body='The main page\nwith text',
+                                             parent_id=self.ids['parent'], runs=inked(5, 25, 45, 65)).id
+        self.ids['other'] = store.create_note(title='Other ink', body='more', runs=inked(90)).id
+        store.connection.close()
+        with mock.patch.object(NotesLumaWindow, '_watch_store', lambda _self: None):
+            self.w = NotesLumaWindow(self.app)
+        self.w.set_default_size(1180, 740)
+        self.w.present()
+        pump(.5)
+        # Pages written here while live: the library keeps each one's document with the versions saved.
+        for key in ('hive', 'testing', 'inspo', 'other'):
+            self.open(key)
+            buffer = self.w.page.buffer
+            buffer.insert(buffer.get_end_iter(), ' edited')
+            pump(.2)
+            self.w._flush_save()
+            self.assertIsNotNone(self.w.store.page_state(self.ids[key]))
+        self.before = self.rows()
+
+    def tearDown(self):
+        self.w._flush_save()
+        self.w.destroy()
+        pump(.2)
+        self.channel.stop()
+        self.env.stop()
+
+    def rows(self):
+        """Every row as content: title, body, formatting, and its ink layer's id and strokes."""
+        out = {}
+        for note in self.w.store.list_notes() + self.w.store.list_notes(deleted=True):
+            run = ink_run(note.runs)
+            layer = read_layer(run, self.w._ink_directory()) if run else None
+            out[note.id] = (note.title, note.body,
+                            tuple(r for r in note.runs if r.get('style') != 'ink'),
+                            run and run.get('id'), tuple(sorted(layer.items)) if layer else ())
+        return out
+
+    def open(self, key):
+        self.assertTrue(self.w._open_note(self.w.store.get_note(self.ids[key])))
+        pump(1.2)
+        self.assertEqual(self.w.current.id, self.ids[key])
+
+    def delete(self, key):
+        self.w._delete_specific(self.w.store.get_note(self.ids[key]))
+        pump(1.2)
+
+    def assert_untouched(self):
+        after = self.rows()
+        for key, note_id in self.ids.items():
+            self.assertEqual(after[note_id], self.before[note_id], f'{key} ({note_id[:8]}) changed')
+        for key, note_id in self.ids.items():
+            if note_id in ACCOUNT.docs:
+                title, body, runs = ACCOUNT.docs[note_id].materialize()
+                self.assertEqual((title, body), self.before[note_id][:2], f'the live document of {key} changed')
+                run = ink_run(runs)
+                self.assertEqual(run and run.get('id'), self.before[note_id][3],
+                                 f'the live document of {key} names another ink layer')
+
+    def test_deleting_notes_in_a_row_writes_nothing_into_another_note(self):
+        self.open('hive')
+        self.assertIsNotNone(self.w.live.active())
+        # Tap a note, delete it while it is open (the next note opens in its place), again and again.
+        for key in ('testing', 'scratch', 'empty'):
+            self.open(key)
+            self.delete(key)
+        # Neighbours deleted from the list while the main page is open.
+        self.open('hive')
+        self.delete('other')
+        self.delete('sessions')
+        # A note in a folder, opened then deleted; then the nested page's parent; then the main page itself.
+        self.open('inspo')
+        self.delete('inspo')
+        self.delete('parent')
+        self.open('hive')
+        self.delete('hive')
+        pump(1.5)
+        self.assert_untouched()
+        # Undo brings each page back as it was.
+        self.w._undo_delete(self.ids['testing'])
+        pump(1.2)
+        self.w._undo_delete(self.ids['hive'])
+        pump(1.5)
+        self.assert_untouched()
+
+    def test_an_ink_layer_id_never_passes_to_another_note(self):
+        self.open('hive')
+        self.open('scratch')
+        ink = self.w.page.ink
+        ink.layer.add(stroke(30))
+        self.w.page.changed()
+        pump(1.2)
+        self.w._flush_save()
+        scratch = self.w.store.get_note(self.ids['scratch'])
+        ids = {key: (ink_run(self.w.store.get_note(note_id).runs) or {}).get('id') for key, note_id in self.ids.items()}
+        self.assertIsNotNone(ids['scratch'])
+        self.assertEqual(len({value for value in ids.values() if value}), sum(1 for value in ids.values() if value),
+                         f'two notes share an ink layer: {ids}')
+        self.assertEqual(scratch.title, 'Scratch')
+        # And the page left behind is as it was.
+        self.open('hive')
+        pump(1.2)
+        after, before = self.rows()[self.ids['hive']], self.before[self.ids['hive']]
+        self.assertEqual(after, before)
+
+    def test_a_duplicate_has_its_own_ink_layer(self):
+        self.open('testing')
+        duplicate = self.w._duplicate_specific(self.w.store.get_note(self.ids['testing']), notify=False)
+        pump(1.2)
+        original = ink_run(self.w.store.get_note(self.ids['testing']).runs)
+        copy = ink_run(self.w.store.get_note(duplicate.id).runs)
+        self.assertNotEqual(copy['id'], original['id'])
+        self.assertEqual(sorted(read_layer(copy, self.w._ink_directory()).items),
+                         sorted(read_layer(original, self.w._ink_directory()).items))
+
+
+if __name__ == '__main__':
+    unittest.main()

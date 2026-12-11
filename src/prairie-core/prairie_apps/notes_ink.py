@@ -221,6 +221,22 @@ def write_run(layer, directory: Path) -> dict:
     return {"start": 0, "end": 0, "style": INK_STYLE, "src": store_ink(layer.to_blob(), directory), "id": layer.id}
 
 
+def runs_with_own_layer(runs, directory: Path) -> tuple:
+    """`runs` for another note (a duplicate): its ink layer gets an id of its own, so two notes never share a
+    layer (a layer merges only with saves of the same layer). A run whose blob is not here loses its ink."""
+    import uuid
+    out = []
+    for run in runs:
+        if run.get("style") == INK_STYLE:
+            layer = read_layer(run, directory)
+            if layer is None:
+                continue
+            layer.id = str(uuid.uuid4())
+            run = write_run(layer, directory)
+        out.append(run)
+    return tuple(out)
+
+
 def merge_ink_runs(mine, theirs, directory: Path) -> tuple:
     """`mine` with its ink merged with the ink of `theirs` (two saves of one page): the union of both
     layers, so neither device's strokes are lost and no second page is needed. A layer whose blob is not
