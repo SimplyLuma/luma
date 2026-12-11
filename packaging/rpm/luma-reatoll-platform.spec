@@ -41,8 +41,14 @@
 # distro NVM template (zero BD address, invisible to bluez): the
 # luma-bt-addr service sets the public address before bluetoothd
 # starts, timeout-hardened so it can never block the boot.
+# The call-audio chain (M6): q6voiced watches the ModemManager DBus call
+# state and routes the VoiceMMode1 FE (hw:0,2) through luma-call-audio.sh
+# (NAME-based mixer recipes); q6voice-modules.service loads the q6voice
+# port modules (kernel-modules kit reattoll1.10) at sysinit with the
+# q6afe boot-race wait, and luma-audio-amp.service loads the tfa9874
+# speaker amplifier module.
 Name:           luma-reatoll-platform
-Version:        0.6.5
+Version:        0.6.6
 Release:        1.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
@@ -50,6 +56,7 @@ URL:            https://gitlab.com/arielrossolato/luma/-/tree/device/realme-reat
 Source0:        reatoll-platform.tar
 # BuildArch: noarch dropped: kit ships the aarch64 rmtfs-reatoll ELF binary (rpm 6 hard-fails ELF in noarch)
 BuildRequires:  systemd-rpm-macros
+Requires:       alsa-utils
 Requires:       bash
 Requires:       bluez
 Requires:       device-mapper-libs
@@ -83,8 +90,11 @@ the libcamera simple IPA tuning files for the six sensors ship under
 suspend. The WCN3990 Bluetooth controller comes up HCI_UNCONFIGURED
 with the distro NVM template (zero BD address, invisible to bluez):
 the luma-bt-addr service sets the public address before bluetoothd
-starts, timeout-hardened so it can never block the boot. Installed
-from the Realme 6 Pro device repository as a client-side layer.
+starts, timeout-hardened so it can never block the boot. The call-audio
+chain opens the VoiceMMode1 FE on ModemManager call state with the
+verified earpiece and mic mixer recipes, loading the q6voice port
+modules and the tfa9874 amplifier at boot. Installed from the Realme 6
+Pro device repository as a client-side layer.
 
 %prep
 %setup -q -c -T
@@ -99,10 +109,11 @@ cp -a root/. %{buildroot}/
 # and the rmtfs, tqftpserv and hexagonrpcd units come from other
 # packages.
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants %{buildroot}%{_unitdir}/sysinit.target.wants
-for unit in rmtfs tqftpserv hexagonrpcd-adsp-rootpd hexagonrpcd-ssc hexagonrpcd-sdsp msm-firmware-loader-unpack luma-camera-bringup luma-modem-bringup rproc-adsp-recovery-off qcom-gps luma-bt-addr; do
+for unit in rmtfs tqftpserv hexagonrpcd-adsp-rootpd hexagonrpcd-ssc hexagonrpcd-sdsp msm-firmware-loader-unpack luma-camera-bringup luma-modem-bringup rproc-adsp-recovery-off qcom-gps luma-bt-addr q6voiced luma-audio-amp; do
   ln -s ../$unit.service %{buildroot}%{_unitdir}/multi-user.target.wants/$unit.service
 done
 ln -s ../msm-firmware-loader.service %{buildroot}%{_unitdir}/sysinit.target.wants/msm-firmware-loader.service
+ln -s ../q6voice-modules.service %{buildroot}%{_unitdir}/sysinit.target.wants/q6voice-modules.service
 find %{buildroot} -type d -exec chmod 00755 {} +
 find %{buildroot} -type f -exec chmod u+rw,go-w,go+rX {} +
 # NM refuses keyfile profiles readable by group/others: force 0600
@@ -254,6 +265,38 @@ grep -q 'TimeoutStartSec=90' %{buildroot}%{_unitdir}/luma-bt-addr.service
 grep -q 'Before=bluetooth.service' %{buildroot}%{_unitdir}/luma-bt-addr.service
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-bt-addr.service
 
+# Call audio (M6, sessions 49/49b): q6voiced + routing + module loader
+test -x %{buildroot}/usr/sbin/q6voiced
+grep -aq '/usr/sbin/luma-call-audio.sh up' %{buildroot}/usr/sbin/q6voiced
+grep -aq '/usr/sbin/luma-call-audio.sh down' %{buildroot}/usr/sbin/q6voiced
+! grep -aq '/usr/local' %{buildroot}/usr/sbin/q6voiced
+test -x %{buildroot}/usr/sbin/luma-call-audio.sh
+grep -q 'RX_CODEC_DMA_RX_0 Voice Mixer VoiceMMode1' %{buildroot}/usr/sbin/luma-call-audio.sh
+grep -q 'TX_CODEC_DMA_TX_3' %{buildroot}/usr/sbin/luma-call-audio.sh
+grep -q 'HPHL Switch' %{buildroot}/usr/sbin/luma-call-audio.sh
+grep -q 'ADC1 Switch' %{buildroot}/usr/sbin/luma-call-audio.sh
+test -x %{buildroot}/usr/sbin/q6voice-modules.sh
+grep -q 'q6voice_dai' %{buildroot}/usr/sbin/q6voice-modules.sh
+grep -q 'modprobe q6afe' %{buildroot}/usr/sbin/q6voice-modules.sh
+grep -q 'q6afe' %{buildroot}/usr/sbin/q6voice-modules.sh
+! grep -q 'mods-preport' %{buildroot}/usr/sbin/q6voice-modules.sh
+test -f %{buildroot}%{_unitdir}/q6voiced.service
+grep -q 'ExecStart=/usr/sbin/q6voiced' %{buildroot}%{_unitdir}/q6voiced.service
+grep -q 'EnvironmentFile=/etc/q6voiced.conf' %{buildroot}%{_unitdir}/q6voiced.service
+grep -q 'Restart=on-failure' %{buildroot}%{_unitdir}/q6voiced.service
+test -L %{buildroot}%{_unitdir}/multi-user.target.wants/q6voiced.service
+test -f %{buildroot}%{_unitdir}/q6voice-modules.service
+grep -q 'Before=luma-adsp-start.service' %{buildroot}%{_unitdir}/q6voice-modules.service
+test -L %{buildroot}%{_unitdir}/sysinit.target.wants/q6voice-modules.service
+test -f %{buildroot}%{_unitdir}/luma-audio-amp.service
+grep -q 'modprobe snd_soc_tfa9874' %{buildroot}%{_unitdir}/luma-audio-amp.service
+test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-audio-amp.service
+test -f %{buildroot}%{_sysconfdir}/q6voiced.conf
+grep -q 'q6voice_card=0' %{buildroot}%{_sysconfdir}/q6voiced.conf
+grep -q 'q6voice_device=2' %{buildroot}%{_sysconfdir}/q6voiced.conf
+test -f %{buildroot}/usr/share/device-realme-reatoll/q6voiced/q6voiced.c
+grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reatoll/q6voiced/q6voiced.c
+
 %files
 /usr/sbin/msm-firmware-loader.sh
 /usr/sbin/luma-ssc-layout.sh
@@ -337,7 +380,35 @@ test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-bt-addr.service
 %{_unitdir}/luma-bt-addr.service
 %{_unitdir}/multi-user.target.wants/luma-bt-addr.service
 
+# Call audio (M6, sessions 49/49b): q6voiced + routing + module loader
+/usr/sbin/q6voiced
+/usr/sbin/luma-call-audio.sh
+/usr/sbin/q6voice-modules.sh
+%{_unitdir}/q6voiced.service
+%{_unitdir}/q6voice-modules.service
+%{_unitdir}/luma-audio-amp.service
+%{_unitdir}/multi-user.target.wants/q6voiced.service
+%{_unitdir}/multi-user.target.wants/luma-audio-amp.service
+%{_unitdir}/sysinit.target.wants/q6voice-modules.service
+%config(noreplace) %{_sysconfdir}/q6voiced.conf
+/usr/share/device-realme-reatoll/q6voiced/q6voiced.c
+
 %changelog
+* Fri Dec 11 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.6-1.luma.1
+- Call audio (M6, sessions 49/49b) rolled into the kit: q6voiced (rebuilt
+  from the d1 source with the kit path /usr/sbin/luma-call-audio.sh; the
+  session-49b ordering fix - mixer routing BEFORE pcm_open - now
+  committed) watches the ModemManager DBus call state and opens hw:0,2
+  (VoiceMMode1) on call start; luma-call-audio.sh carries the verified
+  NAME-based earpiece + main-mic mixer recipes; q6voice-modules.service
+  loads the q6voice port modules at sysinit (modprobe form: the modules
+  ship in kernel-modules reattoll1.10) with the q6afe boot-race wait;
+  luma-audio-amp.service loads the tfa9874 amplifier module. The
+  synthetic-DBus E2E chain (q6voiced -> mixers -> hw:0,2 open+prepare ->
+  ADSP standalone voice session create) was verified live before the
+  roll-in; the /usr/local live copies are removed at the post-compose
+  cleanup. Requires: alsa-utils added (amixer)
+
 * Fri Dec 11 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.5-1.luma.1
 - Bluetooth online (session 49c): the WCN3990 controller comes up
   HCI_UNCONFIGURED with the distro crnv21.bin NVM template (zero BD
