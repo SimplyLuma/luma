@@ -364,17 +364,6 @@ class NotePicture(Gtk.Widget):
         self.anchor: Gtk.TextChildAnchor | None = None
         self.add_css_class("notes-picture")
 
-    @property
-    def name(self) -> str:
-        return self._name
-
-    @name.setter
-    def name(self, value: str) -> None:
-        # Another image in its place (replace, its undo): the old one is one the person removed.
-        old = getattr(self, "_name", None)
-        if old and old != value and getattr(self, "anchor", None) is not None:
-            self.page.removed[("image", str(old))] += 1
-        self._name = value
         self.set_cursor(Gdk.Cursor.new_from_name("default"))
         self.picture = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.FILL)
         frame = Gtk.Box()
@@ -1946,6 +1935,8 @@ class RichTextPage:
             self.ink.pictures.replace(picture, name)
             self._mark(picture)
             return
+        if picture.name and name != picture.name:
+            self.removed[("image", str(picture.name))] += 1   # the old image is one the person removed
         picture.name = name
         picture.width = 0
         picture.load()

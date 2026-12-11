@@ -490,6 +490,7 @@ class PictureEdit:
         picture.z = state["z"]
         picture.flip, picture.border = state["flip"], state["border"]
         picture.shadow, picture.rounding = state["shadow"], state["rounding"]
+        self._renamed(picture, state["name"])
         picture.name, picture.crop = state["name"], state["crop"]
         picture.live = None
         if reload:
@@ -595,6 +596,8 @@ class PictureEdit:
     def change(self, picture, **fields) -> None:
         before = self.state(picture)
         reload = "crop" in fields or "name" in fields
+        if "name" in fields:
+            self._renamed(picture, fields["name"])
         for key, value in fields.items():
             setattr(picture, key, value)
         if reload:
@@ -603,6 +606,11 @@ class PictureEdit:
             picture.set_rotation(picture.rotation)
         picture.fit()
         self.record_from(picture, before)
+
+    def _renamed(self, picture, name) -> None:
+        """Another image in the picture's place: the old one is one the person removed (the editor's record)."""
+        if picture.name and name != picture.name:
+            self.page.removed[("image", str(picture.name))] += 1
 
     def rotate_quarter(self, picture) -> None:
         self.change(picture, rotation=(int(round(picture.rotation / 90.0)) * 90 + 90) % 360)
