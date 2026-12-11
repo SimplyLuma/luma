@@ -3050,16 +3050,54 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             return GLib.SOURCE_REMOVE
         Thread(target=export, daemon=True).start()
 
+    EXPORT_FORMATS = (('pdf', 'PDF', 'application/pdf', ('pdf',)),
+                      ('md', 'Markdown', 'text/markdown', ('md', 'markdown')),
+                      ('txt', 'Plain text', 'text/plain', ('txt', 'text')))
+
+    def _export_layout(self, note):
+        if self.current is not None and self.current.id == note.id and getattr(self, 'page', None) is not None:
+            return self.page.ink.layout
+        from .notes_ink import ink_run, read_layer
+        try:
+            layer = read_layer(ink_run(note.runs), self._ink_directory())
+        except (OSError, ValueError):
+            layer = None
+        return getattr(layer, 'layout', 'scroll') if layer is not None else 'scroll'
+
     def _export_note(self, note):
-        if self.fixture:
-            Toast.show(self.document_host, 'Exported as Markdown')
-            return
+        """Save a copy: PDF (the note as it looks), Markdown or plain text, as the chosen filter or name says."""
+        from .notes_print import is_rich
         if self.current and self.current.id == note.id:
             if not self._can_leave_document():
                 return
         note = self.store.get_note(note.id)
+        default = 'pdf' if is_rich(note, self._export_layout(note)) else 'md'
+        if self.fixture:
+            Toast.show(self.document_host, 'Exported as ' + ('PDF' if default == 'pdf' else 'Markdown'))
+            return
         name = ''.join(char for char in note.display_title if char not in '/\\:*?"<>|').strip() or 'Note'
-        dialog = Gtk.FileDialog(title='Export as Markdown', initial_name=f'{name}.md')
+        filters, chosen_filter = Gio.ListStore.new(Gtk.FileFilter), None
+        for key, label, mime, suffixes in self.EXPORT_FORMATS:
+            file_filter = Gtk.FileFilter(name=label)
+            file_filter.add_mime_type(mime)
+            for suffix in suffixes:
+                file_filter.add_suffix(suffix)
+            filters.append(file_filter)
+            if key == default:
+                chosen_filter = file_filter
+        dialog = Gtk.FileDialog(title='Save a copy', initial_name=f'{name}.{default}',
+                                filters=filters, default_filter=chosen_filter)
+
+        def format_of(source, target):
+            suffix = os.path.splitext(target)[1].lower().lstrip('.')
+            for key, _label, _mime, suffixes in self.EXPORT_FORMATS:
+                if suffix in suffixes:
+                    return key, target
+            picked = source.get_default_filter() if hasattr(source, 'get_default_filter') else None
+            label = picked.get_name() if picked is not None else None
+            key = next((k for k, l, _m, _s in self.EXPORT_FORMATS if l == label), default)
+            return key, f'{target}.{key}'
+
         def chosen(source, result):
             try:
                 target = source.save_finish(result).get_path()
@@ -3068,16 +3106,39 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             if not target:
                 Toast.show(self.document_host, 'Choose a local destination', kind='error')
                 return
+            key, target = format_of(source, target)
+            plan = None
+            if key == 'pdf':
+                if getattr(self, '_closed', False) or self.current is None or self.current.id != note.id:
+                    Toast.show(self.document_host, 'Open the note to save it as PDF', kind='error')
+                    return
+                from .notes_print import capture
+                try:
+                    plan = capture(self)   # the snapshot is taken here; drawing the pages runs off the main thread
+                except Exception as failure:   # a widget that cannot be drawn must not take the window down
+                    Toast.show(self.document_host, f'Could not export: {failure}', kind='error')
+                    return
+
             def export():
                 from pathlib import Path
-                from .notes_export import export_markdown
                 error = None
                 try:
-                    export_markdown(note, Path(target))
-                except (OSError, ValueError, TypeError) as failure:
+                    if key == 'pdf':
+                        from .notes_print import write_pdf
+                        write_pdf(plan, Path(target), note.display_title)
+                    elif key == 'txt':
+                        from .notes_print import write_text
+                        write_text(note, Path(target))
+                    else:
+                        from .notes_export import export_markdown
+                        export_markdown(note, Path(target))
+                except (OSError, ValueError, TypeError, MemoryError) as failure:
                     error = str(failure)
+                except Exception as failure:   # cairo.Error and friends
+                    error = str(failure) or type(failure).__name__
                 GLib.idle_add(finished, error)
             Thread(target=export, daemon=True).start()
+
         def finished(error):
             if not getattr(self, '_closed', False):
                 Toast.show(self.document_host, f'Could not export: {error}' if error else
@@ -3144,35 +3205,28 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         return super()._close_notes(window)
 
     def _print_note(self, note=None):
+        """Print the note as it looks: the same pages Save a copy writes as PDF."""
         note = note or self.current
         if note is None or self.fixture:
             return
         if not self._can_leave_document():
             return
         note = self.store.get_note(note.id)
-        from math import ceil
-        from gi.repository import PangoCairo
+        if self.current is None or self.current.id != note.id:
+            return
+        from .notes_print import capture, draw_page
+        try:
+            plan = capture(self)
+        except Exception as failure:
+            Toast.show(self.document_host, f'Could not print: {failure}', kind='error')
+            return
         operation = Gtk.PrintOperation()
         operation.set_job_name(note.display_title)
-        text = note.display_title + '\n\n' + note.plain_text.replace('\ufffc', '[Image]')
-        state = {}
-        def begin(op, context):
-            layout = context.create_pango_layout()
-            layout.set_font_description(type_font('reading'))
-            layout.set_width(round(context.get_width() * Pango.SCALE))
-            layout.set_wrap(Pango.WrapMode.WORD_CHAR)
-            layout.set_text(text, -1)
-            state['layout'] = layout
-            op.set_n_pages(max(1, ceil(layout.get_pixel_size()[1] / context.get_height())))
-        def draw(_op, context, page):
-            cairo = context.get_cairo_context()
-            cairo.save()
-            cairo.rectangle(0, 0, context.get_width(), context.get_height())
-            cairo.clip()
-            cairo.translate(0, -page * context.get_height())
-            PangoCairo.show_layout(cairo, state['layout'])
-            cairo.restore()
-        operation.connect('begin-print', begin)
+        operation.set_n_pages(len(plan.pages))
+        operation.set_use_full_page(False)
+
+        def draw(_op, context, index):
+            draw_page(plan, index, context.get_cairo_context(), fit=(context.get_width(), context.get_height()))
         operation.connect('draw-page', draw)
         try:
             operation.run(Gtk.PrintOperationAction.PRINT_DIALOG, self)
