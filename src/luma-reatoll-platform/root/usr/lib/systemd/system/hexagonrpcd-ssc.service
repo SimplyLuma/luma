@@ -1,11 +1,9 @@
 [Unit]
 Description=hexagonrpcd SSC sensors protection domain server
 Requires=msm-firmware-loader.service
-After=msm-firmware-loader.service
+After=msm-firmware-loader.service luma-modem-bringup.service
 
 [Service]
-ExecStartPre=/usr/sbin/luma-remoteproc-quiet.sh
-ExecStartPre=/usr/bin/modprobe qrtr-smd
 ExecStartPre=/usr/sbin/luma-ssc-layout.sh
 ExecStart=/usr/bin/hexagonrpcd -f /dev/fastrpc-adsp -d adsp -s -R /run/msm-firmware-loader/hexagonrpc
 Restart=always
@@ -13,4 +11,3 @@ RestartSec=2
 
 [Install]
 WantedBy=multi-user.target
-

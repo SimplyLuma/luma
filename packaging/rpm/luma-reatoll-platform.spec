@@ -11,11 +11,13 @@
 # bring-up from the postmarketOS work: the sm8250 audio UCM, the socinfo
 # values and registry symlink the ADSP sensor firmware needs, the Oplus
 # sensor-devinfo modprobe softdep, the GPU devfreq floor and the libssc
-# accelerometer mount matrix. The SSC sensors boot chain: the modem and
-# CDSP remoteprocs are stopped before qrtr-smd loads (the known glink
-# smem tx crash), the hexagonrpc layout is rebuilt on the tmpfs, the
-# sensors protection domain server restarts until the SSC service
-# registers and iio-sensor-proxy self-heals behind it.
+# accelerometer mount matrix. The modem boot chain is deterministic: luma-modem-bringup
+# waits out the modem first-instance benign crash (~55-80 s, stalled
+# init), then stops the modem and CDSP remoteprocs, loads qrtr-smd
+# (never while they run: glink smem tx wedge) and restarts the modem;
+# luma-uim-select and ModemManager follow with retry drop-ins (nura
+# parity) and the SSC sensors server starts after the bring-up with
+# the hexagonrpc layout rebuilt on the tmpfs.
 # The greeter is gated on the sensors being reachable, so mutter computes
 # panel-orientation-managed with the accelerometer already discovered.
 # Source0 is devices/realme/reatoll/platform/ as a tar of usr (scripts,
@@ -30,13 +32,13 @@
 # /etc. The ADSP remoteproc auto-recovery is disabled (s2idle survival
 # workaround).
 Name:           luma-reatoll-platform
-Version:        0.6.0
-Release:        4.luma.1%{?dist}
+Version:        0.6.1
+Release:        1.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
 URL:            https://gitlab.com/arielrossolato/luma/-/tree/device/realme-reatoll
 Source0:        reatoll-platform.tar
-BuildArch:      noarch
+# BuildArch: noarch dropped: kit ships the aarch64 rmtfs-reatoll ELF binary (rpm 6 hard-fails ELF in noarch)
 BuildRequires:  systemd-rpm-macros
 Requires:       bash
 Requires:       device-mapper-libs
@@ -55,9 +57,10 @@ Requires:       util-linux
 Realme 6 Pro platform services on the shared Luma ARM image: the
 postmarketOS msm-firmware-loader with the dynamic-partition mappings,
 the enablement of rmtfs, tqftpserv and the hexagonrpcd FastRPC
-servers for the ADSP, and the SSC sensors boot chain (remoteproc
-quiet, qrtr-smd, the hexagonrpc layout, the sensors protection domain
-server and the self-healing iio-sensor-proxy). The camera stack comes
+servers for the ADSP, and the deterministic modem bring-up chain
+(crash-window wait, qrtr-smd, UIM provisioning, ModemManager retries)
+and the SSC sensors chain (hexagonrpc layout, sensors protection
+domain server, self-healing iio-sensor-proxy). The camera stack comes
 up at boot: the camera bring-up service powers the camera island,
 binds the CCI and camss drivers and modprobes the sensor modules, and
 the libcamera simple IPA tuning files for the six sensors ship under
@@ -78,7 +81,7 @@ cp -a root/. %{buildroot}/
 # and the rmtfs, tqftpserv and hexagonrpcd units come from other
 # packages.
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants %{buildroot}%{_unitdir}/sysinit.target.wants
-for unit in rmtfs tqftpserv hexagonrpcd-adsp-rootpd hexagonrpcd-ssc hexagonrpcd-sdsp msm-firmware-loader-unpack luma-camera-bringup rproc-adsp-recovery-off; do
+for unit in rmtfs tqftpserv hexagonrpcd-adsp-rootpd hexagonrpcd-ssc hexagonrpcd-sdsp msm-firmware-loader-unpack luma-camera-bringup luma-modem-bringup rproc-adsp-recovery-off; do
   ln -s ../$unit.service %{buildroot}%{_unitdir}/multi-user.target.wants/$unit.service
 done
 ln -s ../msm-firmware-loader.service %{buildroot}%{_unitdir}/sysinit.target.wants/msm-firmware-loader.service
@@ -94,8 +97,9 @@ test -f %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/hexagonrpcd-ssc.service
 test ! -e %{buildroot}%{_unitdir}/multi-user.target.wants/pd-mapper.service
 test ! -e %{buildroot}%{_unitdir}/multi-user.target.wants/hexagonrpcd-adsp-sensorspd.service
-grep -q 'luma-remoteproc-quiet.sh' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
-grep -q 'modprobe qrtr-smd' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
+grep -q 'After=.*luma-modem-bringup.service' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
+! grep -q 'modprobe' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
+! grep -q 'remoteproc-quiet' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
 grep -q 'luma-ssc-layout.sh' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
 grep -q 'ExecStart=/usr/bin/hexagonrpcd' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
 ! grep -qE 'Requires=.*\.mount|After=.*\.mount' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
@@ -109,12 +113,27 @@ test -x %{buildroot}/usr/sbin/luma-uim-select.sh
 grep -q change-provisioning-session %{buildroot}/usr/sbin/luma-uim-select.sh
 test -f %{buildroot}%{_unitdir}/luma-uim-select.service
 grep -q Before=ModemManager.service %{buildroot}%{_unitdir}/luma-uim-select.service
+grep -q 'After=.*luma-modem-bringup.service' %{buildroot}%{_unitdir}/luma-uim-select.service
+grep -q 'Requires=luma-modem-bringup.service' %{buildroot}%{_unitdir}/luma-uim-select.service
+grep -q 'Restart=on-failure' %{buildroot}%{_unitdir}/luma-uim-select.service
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-uim-select.service
+
+# luma-modem-bringup: deterministic qrtr-smd load (session 52)
+test -x %{buildroot}/usr/sbin/luma-modem-bringup.sh
+grep -q 'handling crash' %{buildroot}/usr/sbin/luma-modem-bringup.sh
+grep -q 'modprobe qrtr_smd' %{buildroot}/usr/sbin/luma-modem-bringup.sh
+test -f %{buildroot}%{_unitdir}/luma-modem-bringup.service
+grep -q 'Before=luma-uim-select.service' %{buildroot}%{_unitdir}/luma-modem-bringup.service
+grep -q 'ModemManager.service' %{buildroot}%{_unitdir}/luma-modem-bringup.service
+test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-modem-bringup.service
+test -f %{buildroot}%{_unitdir}/ModemManager.service.d/10-retry.conf
+grep -q 'Restart=on-failure' %{buildroot}%{_unitdir}/ModemManager.service.d/10-retry.conf
 test -x %{buildroot}/usr/sbin/rmtfs-reatoll
 grep -q oppostanvbk %{buildroot}/usr/sbin/rmtfs-reatoll
+grep -q oppodycnvbk %{buildroot}/usr/sbin/rmtfs-reatoll
 ! grep -q oem_stanvbk %{buildroot}/usr/sbin/rmtfs-reatoll
 test -f %{buildroot}%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
-grep -q rmtfs-reatoll %{buildroot}%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
+grep -q 'rmtfs-reatoll -P -s -v' %{buildroot}%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
 
 # luma-adsp-start: deferred ADSP boot (M2 apr_audio_svc race fix)
 
@@ -132,7 +151,6 @@ grep -q Before=luma-adsp-start.service %{buildroot}%{_unitdir}/luma-pas-module.s
 grep -q luma-pas-module.service %{buildroot}%{_unitdir}/luma-adsp-start.service
 test -L %{buildroot}%{_unitdir}/sysinit.target.wants/luma-pas-module.service
 
-test -x %{buildroot}/usr/sbin/luma-remoteproc-quiet.sh
 test -f %{buildroot}%{_unitdir}/iio-sensor-proxy.service.d/50-reatoll-boot.conf
 grep -q 'Restart=always' %{buildroot}%{_unitdir}/iio-sensor-proxy.service.d/50-reatoll-boot.conf
 grep -q 'ssc-accel' %{buildroot}/usr/lib/udev/rules.d/81-ssc-reatoll-sensors.rules
@@ -162,7 +180,6 @@ grep -q 'power/control' %{buildroot}/usr/sbin/luma-camera-bringup.sh
 test -f %{buildroot}%{_unitdir}/luma-camera-bringup.service
 grep -q 'ExecStart=/usr/sbin/luma-camera-bringup.sh' %{buildroot}%{_unitdir}/luma-camera-bringup.service
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-camera-bringup.service
-grep -qF 'grep -q "^qrtr_smd " /proc/modules' %{buildroot}/usr/sbin/luma-remoteproc-quiet.sh
 test -f %{buildroot}%{_unitdir}/rproc-adsp-recovery-off.service
 grep -q 'remoteproc2/recovery' %{buildroot}%{_unitdir}/rproc-adsp-recovery-off.service
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/rproc-adsp-recovery-off.service
@@ -177,7 +194,6 @@ grep -q 'ccms' %{buildroot}/etc/libcamera/ipa/simple/s5kgw1.yaml
 %files
 /usr/sbin/msm-firmware-loader.sh
 /usr/sbin/luma-ssc-layout.sh
-/usr/sbin/luma-remoteproc-quiet.sh
 /usr/sbin/luma-ssc-sensor-ready.sh
 /usr/sbin/luma-camera-bringup.sh
 %{_unitdir}/luma-ssc-sensor-ready.service
@@ -220,7 +236,11 @@ grep -q 'ccms' %{buildroot}/etc/libcamera/ipa/simple/s5kgw1.yaml
 /usr/share/device-realme-reatoll/socinfo/platform_version
 /usr/share/device-realme-reatoll/socinfo/revision
 %config(noreplace) /etc/libcamera/ipa/simple/*.yaml
-# M6 modem: UIM session provisioning + rmtfs oppostanvbk
+# M6 modem: deterministic bring-up, UIM provisioning, retries, rmtfs reatoll table
+/usr/sbin/luma-modem-bringup.sh
+%{_unitdir}/luma-modem-bringup.service
+%{_unitdir}/multi-user.target.wants/luma-modem-bringup.service
+%{_unitdir}/ModemManager.service.d/10-retry.conf
 /usr/sbin/luma-uim-select.sh
 %{_unitdir}/luma-uim-select.service
 %{_unitdir}/multi-user.target.wants/luma-uim-select.service
@@ -237,6 +257,23 @@ grep -q 'ccms' %{buildroot}/etc/libcamera/ipa/simple/s5kgw1.yaml
 %{_unitdir}/sysinit.target.wants/luma-pas-module.service
 
 %changelog
+* Fri Dec 11 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.1-1.luma.1
+- Modem (M6, session 52): deterministic boot chain replaces the crash-loop
+  mechanism (hexagonrpcd-ssc ExecStartPre quiet.sh + late modprobe qrtr-smd
+  raced the modem first-instance benign crash ~55-80 s in; with qrtr-smd
+  loaded the crash/restart QRTR storm wedges glink and resets the phone).
+  luma-modem-bringup.service now waits out that crash window (dmesg poll,
+  180 s), then stops modem+CDSP, loads qrtr-smd and restarts the modem;
+  the second instance never crashes (observed nura + Luma)
+- Modem (M6): nura-parity retry drop-ins: luma-uim-select restarts
+  on-failure every 15 s, ModemManager every 30 s (the boot race fix from
+  the nura port, .steer STATE.md.bak-2026-11-13)
+- Modem (M6): hexagonrpcd-ssc starts After luma-modem-bringup with only
+  luma-ssc-layout.sh in ExecStartPre; luma-remoteproc-quiet.sh is removed
+- Modem (M6): rmtfs-reatoll is the session-51 rebuilt rmtfs 1.3 with the
+  reatoll storage table (static->oppostanvbk, dynamic->oppodycnvbk,
+  oem_partion->oppodycnvbk shadow: identity partitions can never be
+  rewritten through rmtfs), run with -P -s -v
 * Wed Dec 09 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.0-4.luma.1
 - ADSP (M2): luma-adsp-start.service starts the ADSP remoteproc in
   sysinit after msm-firmware-loader (kernel honors qcom,no-auto-boot on
