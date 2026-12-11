@@ -222,6 +222,42 @@ class ReopenKeepsContent(Base):
         self.assertEqual(note.title, '')
         self.assertEqual(len(media(note.runs)), 1)
 
+    def test_deleting_everything_here_is_saved(self):
+        self.start()
+        pump(2.0)
+        self.w._flush_save()
+        buffer = self.w.page.buffer
+        buffer.begin_user_action()
+        buffer.delete(*buffer.get_bounds())
+        buffer.end_user_action()
+        self.w.title_entry.set_text('')
+        pump(1.5)
+        self.w._flush_save()
+        note = self.w.store.get_note(self.note_id)
+        self.assertEqual((note.title, note.body.strip()), ('', ''))
+        self.assertEqual(media(note.runs), [])
+
+    def test_undoing_a_picture_added_here_is_saved(self):
+        self.start()
+        pump(2.0)
+        self.w._flush_save()
+        page = self.w.page
+        page.buffer.place_cursor(page.buffer.get_end_iter())
+        page.insert_picture(media(self.row['runs'])[0]['src'])
+        pump(1.5)
+        self.w._flush_save()
+        self.assertEqual(len(media(self.w.store.get_note(self.note_id).runs)), 3)
+        self.assertTrue(page.ink.undo())
+        pump(1.5)
+        self.w._flush_save()
+        self.assertEqual(len(media(self.w.store.get_note(self.note_id).runs)), 2, 'the undo was not saved')
+
+
+@unittest.skipUnless(notes_crdt.available(), 'pycrdt is not installed')
+class ReopenKeepsContentLive(ReopenKeepsContent):
+    """The same with live co-editing on, as Notes runs on a signed-in device."""
+    LIVE = '1'
+
 
 @unittest.skipUnless(notes_crdt.available(), 'pycrdt is not installed')
 class LiveDocument(Base):

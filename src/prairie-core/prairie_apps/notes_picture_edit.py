@@ -692,6 +692,7 @@ class PictureEdit:
                                     and (found := self.page._anchor_iter(p.anchor)) is not None
                                     and found.get_offset() == at]:
                         self.page.pictures.remove(picture)
+                        self.page.removed[("image", str(picture.name))] += 1   # the person's undo
                 buffer.delete(start, end)
             self.put_places(before, after)
             self._changed()
