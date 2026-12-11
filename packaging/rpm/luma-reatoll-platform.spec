@@ -32,7 +32,7 @@
 # /etc. The ADSP remoteproc auto-recovery is disabled (s2idle survival
 # workaround).
 Name:           luma-reatoll-platform
-Version:        0.6.2
+Version:        0.6.3
 Release:        1.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
@@ -87,6 +87,8 @@ done
 ln -s ../msm-firmware-loader.service %{buildroot}%{_unitdir}/sysinit.target.wants/msm-firmware-loader.service
 find %{buildroot} -type d -exec chmod 00755 {} +
 find %{buildroot} -type f -exec chmod u+rw,go-w,go+rX {} +
+# NM refuses keyfile profiles readable by group/others: force 0600
+chmod 0600 %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
 
 %check
 test -x %{buildroot}/usr/sbin/msm-firmware-loader.sh
@@ -138,6 +140,16 @@ grep -q oppodycnvbk %{buildroot}/usr/sbin/rmtfs-reatoll
 ! grep -q oem_stanvbk %{buildroot}/usr/sbin/rmtfs-reatoll
 test -f %{buildroot}%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
 grep -q 'rmtfs-reatoll -P -s -v' %{buildroot}%{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
+# session-52 instrumented rmtfs: oem shadow + RMTFS_OEM_WRITABLE escape hatch
+grep -q RMTFS_OEM_WRITABLE %{buildroot}/usr/sbin/rmtfs-reatoll
+grep -q 'oem shadow' %{buildroot}/usr/sbin/rmtfs-reatoll
+grep -q DISCARDED %{buildroot}/usr/sbin/rmtfs-reatoll
+# NM gsm data profile (session 53, verified live on [carrier-redacted] LTE)
+test -f %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
+grep -q 'type=gsm' %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
+grep -q 'apn=[carrier-redacted]' %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
+grep -q 'autoconnect=true' %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
+test "$(stat -c %a %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection)" = 600
 
 # luma-adsp-start: deferred ADSP boot (M2 apr_audio_svc race fix)
 
@@ -250,6 +262,7 @@ grep -q 'ccms' %{buildroot}/etc/libcamera/ipa/simple/s5kgw1.yaml
 %{_unitdir}/multi-user.target.wants/luma-uim-select.service
 /usr/sbin/rmtfs-reatoll
 %{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
+%config(noreplace) %{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
 # M2: deferred ADSP boot (patched qcom_q6v5_pas honors qcom,no-auto-boot)
 /usr/sbin/luma-adsp-start.sh
 %{_unitdir}/luma-adsp-start.service
@@ -261,7 +274,20 @@ grep -q 'ccms' %{buildroot}/etc/libcamera/ipa/simple/s5kgw1.yaml
 %{_unitdir}/sysinit.target.wants/luma-pas-module.service
 
 %changelog
-%changelog
+* Fri Dec 11 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.3-1.luma.1
+- rmtfs-reatoll synced to the session-52 instrumented rmtfs 1.3 build (the
+  binary the phone has been running since session 52): same reatoll storage
+  table, plus the per-partition oem shadow logging ([shadow] write/sync lines
+  to stderr) and the RMTFS_OEM_WRITABLE=1 escape hatch that disables the
+  shadow (identity partitions stay read-only-by-shadow unless explicitly
+  unshadowed at runtime)
+- NetworkManager gsm profile luma-mobile (apn=[carrier-redacted], autoconnect, priority
+  below wifi): verified live on the [carrier-redacted] LTE registration - MM leaves the
+  qmapmux0.0 bearer interface unconfigured after a bearer connect, NM applies
+  the carrier IP/gateway/routes itself; without the profile data needs manual
+  ip link/ip addr setup after every connect. The profile is 0600 (NM refuses
+  group/world-readable keyfiles) and noreplace (user edits survive updates)
+
 * Fri Dec 11 2026 Davide Rossolato <davide@arielrossolato.net> - 0.6.2-1
 - modem bring-up v3 for the qcom,no-auto-boot DT era (kernel fork
   eb84fe3767a4, boot-842): load qrtr-smd while the modem is offline, then
