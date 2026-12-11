@@ -1,7 +1,7 @@
 ---
 type: feature
 component: Shell
-packages: [gnome-shell, gnome-control-center, luma-desktop-launcher-policy, luma-fp6-platform, gnome-shell-extension-luma-handheld]
+packages: [gnome-shell, gnome-control-center, luma-desktop-launcher-policy, gnome-shell-extension-luma-handheld]
 highlight: true
 ---
 Summary: The power button puts the device to sleep
