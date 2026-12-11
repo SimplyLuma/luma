@@ -25,7 +25,7 @@ from luma_appkit import (
 )
 from luma_appkit.action_bubble import FloatingMenu, SearchMenu, MenuItem
 from luma_appkit.rows_menu import RichMenuItem
-from .notes import NotesWindow, NoteRow, FolderRow, UNTITLED, _last_saved_label
+from .notes import NotesWindow, NoteRow, FolderRow, UNTITLED, _double_click_ms, _last_saved_label
 from luma_appkit.rows_navigation import append_section
 from .notes_backend import Note, Folder
 from .notes_richtext import RichTextPage, INLINE_STYLES
@@ -428,6 +428,9 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.sidebar.set_name("nt-sidebar")
         self.sidebar_list = self.sidebar.list
         self.sidebar_list.connect("row-activated", self._row_activated)
+        blank_menu = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
+        blank_menu.connect("pressed", self._sidebar_context)
+        self.sidebar_list.add_controller(blank_menu)
         root_drop = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
         root_drop.set_propagation_phase(Gtk.PropagationPhase.BUBBLE)
         root_drop.connect('drop', self._blank_root_drop)
@@ -1971,6 +1974,15 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                     self.sidebar_list.append(row)
                     if item.expanded:
                         tree(item.id, depth + 1)
+                        if not self._folder_count(item.id, notes) and item.id not in folder_parents.values():
+                            # An open folder with nothing in it says so, rather than looking unopened.
+                            from luma_appkit import rows_tokens
+                            hint = Gtk.ListBoxRow(selectable=False, activatable=False)
+                            hint.set_name('nt-folder-empty-' + item.id)
+                            label = apply_type(Gtk.Label(label='No notes', xalign=0), 'caption', muted=True)
+                            label.set_margin_start((depth + 1) * int(rows_tokens.value('nav_tree', 'indent')) + 12)
+                            hint.set_child(label)
+                            self.sidebar_list.append(hint)
                 elif item.id not in shared_ids and not (self.fixture and self.store.raw_notes.get(item.id, {}).get("from")):
                     leaf(item, depth)
         def leaf(note, depth):
@@ -2365,6 +2377,49 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
     def _set_folder_expanded(self, folder_id, expanded):
         self.store.set_folder_expanded(folder_id, expanded)
         self._reload_sidebar()
+        # The folder just opened or closed stays the chosen row; the open page's row is not chosen back.
+        if (row := self.folder_rows.get(folder_id)) is not None:
+            self.sidebar_list.select_row(row)
+
+    def _row_activated(self, list_box, row):
+        if not getattr(row, 'is_folder', False):
+            return super()._row_activated(list_box, row)
+        # A folder opens or closes once per activation. The kit row already toggles itself on the
+        # keyboard's activate; a click or tap reaches only here, after the double-click time (a double
+        # click renames instead).
+        self.current_folder = row.folder.id
+        self.cancel_folder_toggle()
+        try:
+            expanded = self.store.get_folder(row.folder.id).expanded
+        except KeyError:
+            return
+        self._folder_toggle_source = GLib.timeout_add(_double_click_ms(), self._toggle_folder_once,
+                                                      row.folder.id, expanded)
+
+    def _toggle_folder_once(self, folder_id, expanded):
+        self._folder_toggle_source = 0
+        row = self.folder_rows.get(folder_id)
+        try:
+            now = self.store.get_folder(folder_id).expanded
+        except KeyError:
+            return GLib.SOURCE_REMOVE
+        if row is not None and not row.is_renaming() and now == expanded:
+            self._set_folder_expanded(folder_id, not expanded)
+        return GLib.SOURCE_REMOVE
+
+    def sidebar_commands(self):
+        """Blank sidebar space (secondary click, pen button)."""
+        return CommandRegistry((CommandGroup(None, (
+            Command('notes.new', 'New note', self.create_note, 'square-pen'),
+            Command('folders.new', 'New folder', self._new_folder_form, 'folder-plus'),
+        )),))
+
+    def _sidebar_context(self, gesture, _press, x, y):
+        row = self.sidebar_list.get_row_at_y(int(y))
+        if row is not None and row.get_visible() and isinstance(row, _TreeRow):
+            return   # a page or folder row has its own menu
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        self.show_menu(self.sidebar_commands(), self.sidebar_list, x, y)
 
     def _can_leave_document(self):
         self._flush_save()
@@ -2457,7 +2512,9 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
     def folder_commands(self, folder):
         return CommandRegistry((CommandGroup(folder.name, (
             Command('folder.new-note', 'New note here', lambda: self._new_in_folder(folder), 'plus'),
-        )),))
+        )), CommandGroup(None, (
+            Command('folder.delete', 'Delete folder', lambda: self._delete_folder(folder), 'trash-2', destructive=True),
+        ))))
 
     def create_folder(self):
         # Legacy callers still reach this command; the current UI creates
@@ -2696,12 +2753,62 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             self._render_subject()
 
     def _delete_folder(self, folder):
+        """Delete folder: its pages, and those of the folders in it, go to Recently Deleted and the
+        folders go; Undo puts both back."""
         if not self._can_leave_document():
             return
-        super()._delete_folder(folder)
-        if self.current:
-            self.current = self.store.get_note(self.current.id)
-            self._render_subject()
+        parents = self.store.folder_parents()
+
+        def inside(folder_id):
+            while folder_id:
+                if folder_id == folder.id:
+                    return True
+                folder_id = parents.get(folder_id)
+            return False
+        leaving = self.current is not None and inside(self.current.folder_id)
+        if leaving:
+            self._leave_live_page()
+        try:
+            trashed = self.store.trash_folder(folder.id)
+        except (KeyError, OSError, sqlite3.Error) as error:
+            Toast.show(self.document_host, 'Could not delete folder: ' + str(error), kind='error')
+            return
+        if self.current_folder in trashed['folder_ids']:
+            self.current_folder = None
+        if leaving:
+            self._page_note_id = None
+            self.current = None
+            self._reload_sidebar()
+            replacement = next(iter(self.store.list_notes()), None)
+            if replacement is not None:
+                self._open_note(replacement)
+            else:
+                self.loading = True
+                self.title_entry.set_text('')
+                self.page.clear()
+                self.loading = False
+                self._show_empty()
+        else:
+            self._reload_sidebar()
+            if self.current:
+                self.current = self.store.get_note(self.current.id)
+                self._render_subject()
+        self._refresh_semantics()
+        Toast.show(self.document_host, 'Deleted “' + folder.name + '”', kind='deleted',
+                   undo=lambda: self._undo_delete_folder(trashed))
+
+    def _undo_delete_folder(self, trashed):
+        if not self._can_leave_document():
+            return
+        try:
+            self.store.restore_trashed_folder(trashed)
+        except (KeyError, OSError, sqlite3.Error) as error:
+            Toast.show(self.document_host, 'Could not restore folder: ' + str(error), kind='error')
+            return
+        self._reload_sidebar()
+        if self.current is None and (first := next(iter(self.store.list_notes()), None)) is not None:
+            self._open_note(first)
+        self._refresh_semantics()
 
     def _key_pressed(self, controller, keyval, keycode, state):
         if state & Gdk.ModifierType.CONTROL_MASK and keyval in (Gdk.KEY_s, Gdk.KEY_S):

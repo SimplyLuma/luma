@@ -19,7 +19,7 @@ from unittest import mock
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
-from gi.repository import Gio, GLib  # noqa: E402
+from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -28,7 +28,7 @@ from prairie_apps import notes_crdt, notes_live  # noqa: E402
 from prairie_apps.notes import NotesApplication  # noqa: E402
 from prairie_apps.notes_backend import NotesStore  # noqa: E402
 from prairie_apps.notes_ink import ink_run, read_layer, write_run  # noqa: E402
-from prairie_apps.notes_lumaui import NotesLumaWindow  # noqa: E402
+from prairie_apps.notes_lumaui import NotesLumaWindow, Toast as notes_lumaui_toast  # noqa: E402
 
 
 def pump(seconds=.1):
@@ -251,6 +251,139 @@ class DeleteBinding(unittest.TestCase):
         self.assertNotEqual(copy['id'], original['id'])
         self.assertEqual(sorted(read_layer(copy, self.w._ink_directory()).items),
                          sorted(read_layer(original, self.w._ink_directory()).items))
+
+
+class FolderDelete(unittest.TestCase):
+    """A folder's menu deletes it (its pages to Recently Deleted, with Undo); an empty folder opens sanely;
+    blank sidebar space offers New folder."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = NotesApplication()
+        cls.app.set_application_id('org.projectluma.Notes.FolderDelete')
+        cls.app.set_flags(Gio.ApplicationFlags.NON_UNIQUE)
+        cls.app.register(None)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.app.run_dispose()
+
+    def setUp(self):
+        self.data = Path(tempfile.mkdtemp(prefix='notes-folder-delete-'))
+        self.env = mock.patch.dict(os.environ, {
+            'LUMA_NOTES_DATA_DIR': str(self.data),
+            'LUMA_NOTES_STYLE_PATH': str(ROOT / 'src/prairie-core/style/notes.css'),
+            'LUMA_NOTES_PEN_TOOLS': str(self.data / 'pen-tools.json'),
+            'LUMA_NOTES_LIVE': '0',
+        })
+        self.env.start()
+        os.environ.pop('LUMA_NOTES_FIXTURE', None)
+        store = NotesStore()
+        self.prompts = store.create_folder('Prompts', mark={'kind': 'dot', 'hue': 220})
+        self.inner = store.create_folder('Inner', parent_id=self.prompts.id)
+        self.bs = store.create_folder('BS')
+        self.first = store.create_note(folder_id=self.prompts.id, title='Sessions', body='one').id
+        self.second = store.create_note(folder_id=self.inner.id, title='Deep', body='two').id
+        self.old = store.create_note(folder_id=self.prompts.id, title='Old', body='was deleted').id
+        store.soft_delete_note(self.old)
+        gone = store.create_note(folder_id=self.bs.id, title='Gone', body='')
+        store.soft_delete_note(gone.id)
+        store.set_folder_expanded(self.bs.id, False)
+        self.keep = store.create_note(title='Keep', body='outside').id
+        store.connection.close()
+        with mock.patch.object(NotesLumaWindow, '_watch_store', lambda _self: None):
+            self.w = NotesLumaWindow(self.app)
+        self.w.set_default_size(1180, 740)
+        self.w.present()
+        pump(.4)
+
+    def tearDown(self):
+        self.w._flush_save()
+        self.w.destroy()
+        pump(.2)
+        self.env.stop()
+
+    def labels(self, registry):
+        return [command.label for group in registry.groups for command in group.commands]
+
+    def test_delete_folder_moves_its_pages_to_recently_deleted_and_undo_brings_all_back(self):
+        store = self.w.store
+        self.w._open_note(store.get_note(self.first))
+        pump(.3)
+        keep_before = store.get_note(self.keep)
+        commands = self.w.folder_commands(store.get_folder(self.prompts.id))
+        self.assertIn('Delete folder', self.labels(commands))
+        undo = []
+        real_show = notes_lumaui_toast.show
+        with mock.patch.object(notes_lumaui_toast, 'show',
+                               side_effect=lambda *a, **k: (undo.append(k.get('undo')), real_show(*a, **k))[1]):
+            next(c for g in commands.groups for c in g.commands if c.id == 'folder.delete').execute()
+            pump(.4)
+        ids = {folder.id for folder in store.list_folders()}
+        self.assertNotIn(self.prompts.id, ids)
+        self.assertNotIn(self.inner.id, ids)
+        deleted = {note.id for note in store.list_notes(deleted=True)}
+        self.assertTrue({self.first, self.second, self.old} <= deleted)
+        self.assertEqual(self.w.current.id, self.keep)       # the open page went: the next one is open
+        after = store.get_note(self.keep)
+        self.assertEqual((after.title, after.body, after.runs), (keep_before.title, keep_before.body, keep_before.runs))
+        self.assertNotIn(self.prompts.id, self.w.folder_rows)
+        callback = next(item for item in reversed(undo) if item)
+        callback()
+        pump(.4)
+        self.assertEqual(store.get_folder(self.prompts.id).name, 'Prompts')
+        self.assertEqual(store.folder_parents().get(self.inner.id), self.prompts.id)
+        self.assertEqual(store.get_note(self.first).folder_id, self.prompts.id)
+        self.assertIsNone(store.get_note(self.first).deleted_at)
+        self.assertEqual(store.get_note(self.second).folder_id, self.inner.id)
+        self.assertIsNone(store.get_note(self.second).deleted_at)
+        self.assertIsNotNone(store.get_note(self.old).deleted_at)   # deleted before stays deleted
+        self.assertEqual(store.get_note(self.old).folder_id, self.prompts.id)
+        self.assertIn(self.prompts.id, self.w.folder_rows)
+
+    def test_a_folder_of_deleted_notes_is_deleted_from_its_menu(self):
+        self.w._open_note(self.w.store.get_note(self.keep))
+        commands = self.w.folder_commands(self.w.store.get_folder(self.bs.id))
+        next(c for g in commands.groups for c in g.commands if c.id == 'folder.delete').execute()
+        pump(.3)
+        self.assertNotIn(self.bs.id, {folder.id for folder in self.w.store.list_folders()})
+        self.assertEqual(self.w.current.id, self.keep)
+
+    def test_tapping_an_empty_folder_opens_it_once_and_keeps_it_chosen(self):
+        self.w._open_note(self.w.store.get_note(self.keep))
+        pump(.2)
+        calls = []
+        real = self.w.store.set_folder_expanded
+        self.w.store.set_folder_expanded = lambda fid, value: (calls.append(value), real(fid, value))[1]
+        row = self.w.folder_rows[self.bs.id]
+        self.w.sidebar_list.select_row(row)
+        self.w.sidebar_list.emit('row-activated', row)
+        pump(1.0)
+        self.assertEqual(calls, [True])
+        self.assertTrue(self.w.store.get_folder(self.bs.id).expanded)
+        self.assertIs(self.w.sidebar_list.get_selected_row(), self.w.folder_rows[self.bs.id])
+        names = []
+        child = self.w.sidebar_list.get_first_child()
+        while child is not None:
+            names.append(child.get_name())
+            child = child.get_next_sibling()
+        self.assertIn('nt-folder-empty-' + self.bs.id, names)
+        self.assertEqual(self.w.current.id, self.keep)
+        # The keyboard's activate (the kit row toggles itself) closes it once too.
+        calls.clear()
+        self.w.folder_rows[self.bs.id].emit('activate')
+        pump(1.0)
+        self.assertEqual(calls, [False])
+        self.assertFalse(self.w.store.get_folder(self.bs.id).expanded)
+
+    def test_blank_sidebar_space_offers_new_folder(self):
+        shown = []
+        with mock.patch.object(self.w, 'show_menu', side_effect=lambda registry, *a: shown.append(registry)):
+            self.w._sidebar_context(Gtk.GestureClick(), 1, 10, 10_000)
+        self.assertEqual(len(shown), 1)
+        self.assertEqual(self.labels(shown[0]), ['New note', 'New folder'])
+        command = next(c for g in shown[0].groups for c in g.commands if c.id == 'folders.new')
+        self.assertEqual(command.execute, self.w._new_folder_form)   # the New folder form, not a page
 
 
 if __name__ == '__main__':
