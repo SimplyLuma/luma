@@ -8,9 +8,9 @@ repo_root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
 . "$repo_root/config/desktop/inputs.env"
 # This is a bounded non-release candidate while ADR-003 and native graphical
 # evidence remain open. It deliberately does not update the accepted tuple.
-srpm_name=mutter-50.4-1.fc44.src.rpm
-srpm_url=https://kojipkgs.fedoraproject.org/packages/mutter/50.4/1.fc44/src/mutter-50.4-1.fc44.src.rpm
-srpm_sha256=e11d5b0cb6d7736b10bbbdc6867037dc2a32783e0576f38a11563f1a47b9d3e2
+srpm_name=mutter-50.6-2.fc44.src.rpm
+srpm_url=https://kojipkgs.fedoraproject.org/packages/mutter/50.6/2.fc44/src/mutter-50.6-2.fc44.src.rpm
+srpm_sha256=00d9e8406577605c1ba4cfad8f8c7fb9d143c62c0e153c11d0c916b3f546aa3b
 protocol_sha256=e463b7863c97d7be05489b52b15cd0b3a5d8290b51340f62023b47d03b4217e3
 # Luma's own protocol; the developer platform builds its client from the same
 # file (src/luma-platform/ui/meson.build).
@@ -112,7 +112,7 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/mutter.spec" \
       --define "_topdir $PWD" SPECS/mutter.spec
     architecture=${LUMA_RPM_BUILDER_ARCHITECTURE:-$(rpm --eval "%{_arch}")}
     release=$(rpmspec -q --srpm --qf "%{release}" SPECS/mutter.spec)
-    rpm=$(find "RPMS/$architecture" -type f -name "mutter-50.4-${release}.*.rpm" \
+    rpm=$(find "RPMS/$architecture" -type f -name "mutter-50.6-${release}.*.rpm" \
       ! -name "*-devel-*" ! -name "*-tests-*" ! -name "*-debuginfo-*" \
       ! -name "*-debugsource-*" -print -quit)
     test -n "$rpm"
