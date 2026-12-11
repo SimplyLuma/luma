@@ -1036,20 +1036,49 @@ class ScrollView(Gtk.ScrolledWindow):
             result.offset, result.color = max(0.0, min(1.0, offset)), colour
             return result
 
-        stops = [stop(0.0, 0.0 if top else 1.0)]
+        top_h = float(self._fade_top_end) if top else 0.0
+        bottom_h = float(lumaui_tokens.SCROLL["fade_bottom"]) if bottom else 0.0
+        if top_h + bottom_h >= height:
+            stops = [stop(0.0, 0.0 if top else 1.0)]
+            if top:
+                if self._fade_top_start:
+                    stops.append(stop(self._fade_top_start / height, 0.0))
+                stops.append(stop(self._fade_top_end / height, 1.0))
+            if bottom:
+                stops.append(stop(1.0 - lumaui_tokens.SCROLL["fade_bottom"] / height, 1.0))
+            stops.append(stop(1.0, 0.0 if bottom else 1.0))
+            snapshot.push_mask(Gsk.MaskMode.ALPHA)
+            snapshot.append_linear_gradient(Graphene.Rect().init(0, 0, width, height), Graphene.Point().init(0, 0),
+                                            Graphene.Point().init(0, height), stops)
+            snapshot.pop()
+            Gtk.ScrolledWindow.do_snapshot(self, snapshot)
+            snapshot.pop()
+            return
+        # Only the fade bands are masked: a mask over the whole view renders everything in it offscreen
+        # every frame (about 12 ms a scrolled frame on a note with the Cairo renderer); the middle is the
+        # content as it is, clipped to the view as the mask did.
+        inner = Gtk.Snapshot()
+        Gtk.ScrolledWindow.do_snapshot(self, inner)
+        content = inner.to_node()
+        if content is None:
+            return
+        snapshot.push_clip(Graphene.Rect().init(0, top_h, width, height - top_h - bottom_h))
+        snapshot.append_node(content)
+        snapshot.pop()
+        bands = []
         if top:
-            if self._fade_top_start:
-                stops.append(stop(self._fade_top_start / height, 0.0))
-            stops.append(stop(self._fade_top_end / height, 1.0))
+            bands.append((0.0, top_h, [stop(0.0, 0.0), stop(self._fade_top_start / top_h, 0.0), stop(1.0, 1.0)]))
         if bottom:
-            stops.append(stop(1.0 - lumaui_tokens.SCROLL["fade_bottom"] / height, 1.0))
-        stops.append(stop(1.0, 0.0 if bottom else 1.0))
-        snapshot.push_mask(Gsk.MaskMode.ALPHA)
-        snapshot.append_linear_gradient(Graphene.Rect().init(0, 0, width, height), Graphene.Point().init(0, 0),
-                                        Graphene.Point().init(0, height), stops)
-        snapshot.pop()
-        Gtk.ScrolledWindow.do_snapshot(self, snapshot)
-        snapshot.pop()
+            bands.append((height - bottom_h, bottom_h, [stop(0.0, 1.0), stop(1.0, 0.0)]))
+        for y, h, stops in bands:
+            band = Graphene.Rect().init(0, y, width, h)
+            snapshot.push_clip(band)
+            snapshot.push_mask(Gsk.MaskMode.ALPHA)
+            snapshot.append_linear_gradient(band, Graphene.Point().init(0, y), Graphene.Point().init(0, y + h), stops)
+            snapshot.pop()
+            snapshot.append_node(content)
+            snapshot.pop()
+            snapshot.pop()
 
     def set_bottom_fade(self, enabled: bool) -> None:
         """Fade scrolling content at its lower edge until the final row is reached."""
