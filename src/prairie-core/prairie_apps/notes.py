@@ -263,6 +263,7 @@ class NotesWindow(AppWindow):
         self.save_source = 0
         self._dirty_since = 0
         self._saved_state: tuple | None = None
+        self._title_cleared_here = False
         # The note whose content the editor (title, text, handwriting) holds; None while it is being
         # loaded or cleared. Saves and the live document go only to this note.
         self._page_note_id: str | None = None
@@ -714,6 +715,7 @@ class NotesWindow(AppWindow):
             self.loading = False
         self._page_note_id = self.current.id
         self._saved_state = self._page_state()
+        self._title_cleared_here = False
         self.save_status.saved(_last_saved_label(self.current.modified_at))
         self.split.set_show_content(True)
         self._select_row_for(note.id)
@@ -1038,9 +1040,11 @@ class NotesWindow(AppWindow):
         body, runs = self.page.serialize()
         return (" ".join(self.title_entry.get_text().split()), body, runs)
 
-    def _content_changed(self, *_args) -> None:
+    def _content_changed(self, *args) -> None:
         if self.loading or self.current is None or self.current.id != self._page_note_id:
             return
+        if args and args[0] is self.title_entry and not self.title_entry.get_text().strip():
+            self._title_cleared_here = True      # the person emptied the title (not another device)
         if self.live is not None and self.live.page is not None:
             self.live.page.local_changed()
         self.save_status.pending()
@@ -1084,6 +1088,14 @@ class NotesWindow(AppWindow):
             # Nothing new since the last save: no write, and so nothing to sync.
             self.save_status.saved()
             return GLib.SOURCE_REMOVE
+        lost = self._losses(state)
+        if lost:
+            # Never written: a save that takes out pictures, files, recordings or the title the person did not
+            # remove here (another device's or an import's change, a page shown half loaded) would lose them.
+            print(f"prairie-notes: page {self.current.id}: not saved, it would lose {', '.join(lost)} "
+                  "that were not removed here", file=sys.stderr)
+            self.save_status.failed("Not saved: this would remove " + ", ".join(lost))
+            return GLib.SOURCE_REMOVE
         title, body, runs = state
         live = self.live.active() if self.live is not None else None
         try:
@@ -1107,6 +1119,10 @@ class NotesWindow(AppWindow):
         except KeyError:
             return GLib.SOURCE_REMOVE
         self._saved_state = state
+        self._title_cleared_here = False
+        removed = getattr(self.page, "removed", None)
+        if removed is not None:
+            removed.clear()
         self.save_status.saved()
         row = self.note_rows.get(self.current.id)
         if row is not None:
@@ -1115,6 +1131,15 @@ class NotesWindow(AppWindow):
             self._reload_sidebar_soon(select_id=self.current.id)
         self._refresh_semantics()
         return GLib.SOURCE_REMOVE
+
+    def _losses(self, state: tuple) -> list[str]:
+        """What saving ``state`` would take out of the page as last saved here that the person did not remove
+        here (the editor's record): pictures, files, recordings, a title made blank. [] when nothing."""
+        if self._saved_state is None:
+            return []
+        from .notes_crdt import lost_content
+        return lost_content(self._saved_state, state, removed=getattr(self.page, "removed", None),
+                            title_cleared=getattr(self, "_title_cleared_here", False))
 
     def _flush_save(self) -> None:
         if self.save_source:
@@ -1352,6 +1377,7 @@ class NotesWindow(AppWindow):
             self.loading = False
         self._page_note_id = stored.id
         self._saved_state = self._page_state()
+        self._title_cleared_here = False
         self.save_status.saved(_last_saved_label(stored.modified_at))
         self._refresh_format_buttons()
         adjustment.set_value(scrolled)

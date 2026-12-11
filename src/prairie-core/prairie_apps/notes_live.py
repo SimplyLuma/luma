@@ -220,11 +220,35 @@ class LivePage:
             # A version this document has (it is newer here), or one from a device whose edits are on their way.
             self.window.live_show(*self.doc.materialize())
             return
+        if self._keeps_document(row, (title, body, runs)):
+            self.window.live_show(*self.doc.materialize())
+            return
         # Saved by a device without documents (an older Notes, the web): merged as edits, never a copy.
         sv = self.doc.state_vector()
         if self.doc.set_content(title, body, runs, origin=IMPORT):
             self.outbox.append(self.doc.update_since(sv))
             self.dirty_since = self.dirty_since or time.monotonic()
+
+    def _keeps_document(self, row, version: tuple) -> bool:
+        """A saved version that is not in this document is merged into it as edits, except one that would take
+        pictures, files, recordings or the title out of it, or empty it: that is a version from before what the
+        document holds (the page as it was made, on a device whose copy is behind), not an edit. The document
+        stays; a version with content of its own is kept beside it as "(other copy)". True when it stays."""
+        lost = notes_crdt.lost_content(self.doc.materialize(), version, whole_page=True)
+        if not lost:
+            return False
+        title, body, runs = version
+        kept = ""
+        if title.strip() or body.replace(notes_crdt.OBJECT, "").strip() or notes_crdt.media_of(runs):
+            from .connect_notes import keep_other_copy
+            from .notes_backend import Note
+            copy = keep_other_copy(self.window.store, Note(row.id, title, body, tuple(runs), row.created_at,
+                                                           row.modified_at, row.folder_id, row.favorite,
+                                                           row.sort_order, None))
+            kept = f"; that version is kept as page {copy.id}" if copy is not None else ""
+        _log(f"page {self.note_id}: a saved version would take {', '.join(lost)} out of its document; "
+             f"the document stays{kept}")
+        return True
 
     def _bind(self) -> None:
         self.ready = True
@@ -370,7 +394,8 @@ class LivePage:
         if event.transaction.origin == LOCAL or self._before is None or not self._shown():
             return
         edits = notes_crdt.delta_edits(event.delta, self._before)
-        self.window.page.apply_remote_edits(edits)
+        # An undo or redo here is the person's own edit: what it removes is in the editor's record.
+        self.window.page.apply_remote_edits(edits, local=getattr(self, "_undoing", False))
 
     def _meta_event(self, event) -> None:
         """Another device's handwriting: its layer joins the open one (notes_ink merge). Its snapshot
@@ -475,6 +500,9 @@ class LivePage:
         if taken_from and any(v.get("device") == taken_from for v in index.values()):
             _log(f"page {self.note_id}: a version from {taken_from[:8]} arrived before its edits; waiting for them")
             return
+        if self._keeps_document(stored, (stored.title, stored.body, stored.runs)):
+            self.window.live_changed_here()          # the page is saved from the document again
+            return
         # Written by a device without documents (an older Notes, the web): merged as edits, never a copy.
         sv = self.doc.state_vector()
         self._before = self.doc.body_tokens()[0]
@@ -493,10 +521,12 @@ class LivePage:
         self.flush()
         sv = self.doc.state_vector()
         self._before = self.doc.body_tokens()[0]
+        self._undoing = True
         try:
             done = self.undo.redo() if redo else self.undo.undo()
         finally:
             self._before = None
+            self._undoing = False
         if done:
             # An undo may only delete, which moves no state vector clock: the update carries its delete set.
             self._queue(self.doc.update_since(sv))

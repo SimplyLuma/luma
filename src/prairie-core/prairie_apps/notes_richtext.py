@@ -20,7 +20,7 @@ and Shift+Tab indent and outdent list items.
 from __future__ import annotations
 
 import contextlib
-
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 import math
@@ -363,6 +363,18 @@ class NotePicture(Gtk.Widget):
         self.texture: Gdk.Texture | None = None
         self.anchor: Gtk.TextChildAnchor | None = None
         self.add_css_class("notes-picture")
+
+    @property
+    def name(self) -> str:
+        return self._name
+
+    @name.setter
+    def name(self, value: str) -> None:
+        # Another image in its place (replace, its undo): the old one is one the person removed.
+        old = getattr(self, "_name", None)
+        if old and old != value and getattr(self, "anchor", None) is not None:
+            self.page.removed[("image", str(old))] += 1
+        self._name = value
         self.set_cursor(Gdk.Cursor.new_from_name("default"))
         self.picture = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.FILL)
         frame = Gtk.Box()
@@ -651,6 +663,9 @@ class RichTextPage:
         # Live co-editing: told when the person moves the caret (notes_live sends it as presence).
         self.live_caret: Callable[[], None] | None = None
         self._structural = 0
+        # The pictures and files the person removed here since the page was loaded or last saved, as
+        # (style, src) counts: a save that loses any other is refused (NotesWindow._save).
+        self.removed: Counter = Counter()
         self._insertion: _Insertion | None = None
         self._deletion: tuple[int, frozenset[str], bool] | None = None
         self._markers: dict[int, tuple[str, int]] | None = None
@@ -1023,8 +1038,13 @@ class RichTextPage:
                 found = self._anchor_iter(anchor)
                 if found is not None and start.compare(found) <= 0 < end.compare(found):
                     self.pictures.remove(picture)
+                    self.removed[("image", str(picture.name))] += 1
                     if picture is self.chosen:
                         self.choose_picture(None)
+        for anchor, metadata in self.files:
+            found = self._anchor_iter(anchor)
+            if found is not None and start.compare(found) <= 0 < end.compare(found):
+                self.removed[("file", str(metadata.get("src", "")))] += 1
 
     def _delete_finished(self, buffer: Gtk.TextBuffer, start: Gtk.TextIter, _end: Gtk.TextIter) -> None:
         deletion, self._deletion = self._deletion, None
@@ -1196,8 +1216,9 @@ class RichTextPage:
             offset += 1
         return offset
 
-    def apply_remote_edits(self, edits: list[tuple]) -> None:
-        """Another device's change, as notes_crdt.delta_edits gives it, made here in place.
+    def apply_remote_edits(self, edits: list[tuple], local: bool = False) -> None:
+        """Another device's change, as notes_crdt.delta_edits gives it, made here in place. ``local``: an undo
+        or redo made here (what it removes goes in the record of what the person removed).
 
         The caret, the selection and the scroll stay where the person left
         them; nothing is announced as an edit made here (no autosave from
@@ -1221,7 +1242,7 @@ class RichTextPage:
                     end = self.buffer.get_iter_at_offset(end_offset)
                     removed = end_offset - start.get_offset()
                     first = start.get_offset()
-                    self._forget_objects(start, end)
+                    self._forget_objects(start, end, record=local)
                     touched.add(start.get_line())
                     start = self.buffer.get_iter_at_offset(first)
                     self.buffer.delete(start, self.buffer.get_iter_at_offset(first + removed))
@@ -1302,17 +1323,21 @@ class RichTextPage:
             elif style in self.tags:
                 (self.buffer.apply_tag if value else self.buffer.remove_tag)(self.tags[style], first, last)
 
-    def _forget_objects(self, start: Gtk.TextIter, end: Gtk.TextIter) -> None:
+    def _forget_objects(self, start: Gtk.TextIter, end: Gtk.TextIter, record: bool = False) -> None:
         for picture in list(self.pictures):
             found = self._anchor_iter(picture.anchor) if picture.anchor is not None else None
             if found is not None and start.compare(found) <= 0 < end.compare(found):
                 self.pictures.remove(picture)
+                if record:
+                    self.removed[("image", str(picture.name))] += 1
                 if picture is self.chosen:
                     self.choose_picture(None)
         for entry in list(self.files):
             found = self._anchor_iter(entry[0])
             if found is not None and start.compare(found) <= 0 < end.compare(found):
                 self.files.remove(entry)
+                if record:
+                    self.removed[("file", str(entry[1].get("src", "")))] += 1
 
     def draw_markers(self, snapshot: Gtk.Snapshot) -> None:
         markers = self.markers()
@@ -1932,6 +1957,7 @@ class RichTextPage:
     def clear(self) -> None:
         self.clear_collaborators()
         self.choose_picture(None)
+        self.removed.clear()
         self.loading = True
         try:
             self.buffer.set_text("")
@@ -2011,6 +2037,8 @@ class RichTextPage:
         carriers = self._carriers()
         for run in runs:
             if run.get("style") == "place":
+                if not all(isinstance(run.get(k), (int, float)) for k in ("x", "y", "w")):
+                    continue   # a place without its fields (an older live document's empty last run)
                 it = self.buffer.get_iter_at_offset(min(self.buffer_offset(int(run["start"]), carriers),
                                                         self.buffer.get_char_count()))
                 self.add_place(it.get_line(), float(run["x"]), float(run["y"]), float(run["w"]), claim=False)
