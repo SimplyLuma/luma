@@ -1859,11 +1859,12 @@ class MediaTest(InkWindow):
         self.w._toggle_draw()
         pump(.2)
 
-    def test_lasso_picks_up_pictures_and_recordings(self):
+    def test_lasso_picks_up_handwriting_only(self):
+        """Images are separate from writing: a lasso round ink, a picture and a recording takes the ink
+        alone; the picture and the recording stay where they are (they move by a tap or a drag)."""
         import tempfile
         from prairie_apps import notes_recording
         from prairie_apps.notes_files import file_path
-        from prairie_apps.notes_lumaui import _children
         self.w._set_ink_layout('canvas')
         pump(.5)
         ink, page = self.ink, self.page
@@ -1881,42 +1882,35 @@ class MediaTest(InkWindow):
         anchor = [a for a, m in page.files if m.get('kind') == 'recording'][-1]
         boxes = ink.pick_boxes()
         self.assertEqual(set(boxes), {picture, anchor})
+        self.assertIsNone(ink.over.pickables)
         self.w._toggle_draw()
         pump(.2)
+        bx0, by0, bx1, by1 = boxes[picture]
+        draw(ink.over, line(bx0 + 20, by0 + 20, bx1 - 20, by0 + 40))       # ink over the picture
+        pump(.3)
+        sid = ink.layer.ids()[-1]
         self.w._ink_tool('lasso')
         x0 = min(b[0] for b in boxes.values()) - 12
         y0 = min(b[1] for b in boxes.values()) - 12
         x1 = max(b[2] for b in boxes.values()) + 12
         y1 = max(b[3] for b in boxes.values()) + 12
         draw(ink.over, [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0 + 1)])
-        self.assertEqual(set(ink.over.picked), {picture, anchor})
-        self.assertIn('nt-tool-delete-selection', [c.get_name() for c in _children(self.w.format_toolbar.bar_row)])
-        lines = {page.picture_line(picture): 'picture', ink._item_line(anchor): 'recording'}
-        before = {lines[b[0]]: b[1:3] for b in page.place_blocks() if b[0] in lines}
+        self.assertEqual((list(ink.over.selection), list(ink.over.picked)), ([sid], []))
+        before = page.place_blocks()
+        fx, fy, _k = ink._place(ink.layer.stroke(sid))
         row = ink._body_line()
         box = ink.over.selection_box()
         cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
-        draw(ink.over, line(cx, cy, cx + 96, cy + 4 * row, 6))      # drag inside the selection: both move
+        draw(ink.over, line(cx, cy, cx + 96, cy + 4 * row, 6))      # drag inside the selection: the ink moves
         pump(.6)
-        after = {lines[b[0]]: b[1:3] for b in page.place_blocks() if b[0] in lines}
-        for what in ('picture', 'recording'):
-            self.assertAlmostEqual(after[what][0] - before[what][0], 96, delta=8)
-            self.assertAlmostEqual(after[what][1] - before[what][1], 4 * row, delta=row / 2 + 1)
-        # One undo puts both blocks back; redo moves them again.
-        self.assertTrue(ink.undo())
-        pump(.4)
-        undone = {lines[b[0]]: b[1:3] for b in page.place_blocks() if b[0] in lines}
-        self.assertEqual(undone, before)
-        self.assertTrue(ink.redo())
-        pump(.4)
-        self.assertEqual({lines[b[0]]: b[1:3] for b in page.place_blocks() if b[0] in lines}, after)
-        self.assertIn('nt-tool-delete-selection', [c.get_name() for c in _children(self.w.format_toolbar.bar_row)])
+        self.assertEqual(page.place_blocks(), before, 'a picture or recording moved with the lasso')
+        self.assertIn(picture, page.pictures)
+        self.assertFalse(anchor.get_deleted())
         self.assertTrue(ink.over.delete_selection())
         pump(.4)
-        self.assertNotIn(picture, page.pictures)
-        self.assertTrue(anchor.get_deleted())
-        self.assertEqual(ink.pick_boxes(), {})
-        self.assertEqual([r for r in self.saved().runs if r.get('kind') == 'recording'], [])
+        self.assertIn(picture, page.pictures)
+        self.assertFalse(anchor.get_deleted())
+        self.assertEqual(set(ink.pick_boxes()), {picture, anchor})
         self.w._toggle_draw()
         file_path(metadata['src']).unlink(missing_ok=True)
 
@@ -2052,24 +2046,22 @@ class MediaTest(InkWindow):
         self.assertEqual([b for b in page.place_blocks() if b[0] == line_no][0], block, 'the picture moved with the ink')
         alone = self.stroke_place(sid)
         self.assertNotEqual(alone, drawn)
-        # Both picked: each moves once, by the same amount.
+        # A lasso round the ink and the picture takes the ink alone: the picture never moves with it.
         ink.over.clear_selection()
         boxes = ink.pick_boxes()
         bx0, by0, bx1, by1 = boxes[picture]
         x0, y0 = min(bx0, x0 + 40) - 12, min(by0, y0 + 64) - 12
         x1, y1 = max(bx1, x1 + 40) + 12, max(by1, y1 + 64) + 12
         draw(ink.over, [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0 + 1)])
-        self.assertEqual((list(ink.over.selection), list(ink.over.picked)), ([sid], [picture]))
+        self.assertEqual((list(ink.over.selection), list(ink.over.picked)), ([sid], []))
         box = ink.over.selection_box()
         cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
         draw(ink.over, line(cx, cy, cx + 96, cy + 48, 6))
         pump(.6)
-        _l, nx, ny, _w = [b for b in page.place_blocks() if b[0] == page.picture_line(picture)][0]
-        dx, dy = nx - block[1], ny - block[2]
-        self.assertGreater(abs(dx) + abs(dy), 40)
+        self.assertEqual([b for b in page.place_blocks() if b[0] == page.picture_line(picture)][0], block)
         now = self.stroke_place(sid)
-        self.assertAlmostEqual(now[0] - alone[0], dx, delta=1)
-        self.assertAlmostEqual(now[1] - alone[1], dy, delta=1)
+        self.assertAlmostEqual(now[0] - alone[0], 96, delta=8)
+        self.assertAlmostEqual(now[1] - alone[1], 48, delta=8)
         self.assertEqual(len(ink.layer.strokes()), 1)
         # Saved and opened again: the same ink in the same place, the picture where it was put.
         self.w._toggle_draw()

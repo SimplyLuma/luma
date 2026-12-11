@@ -983,7 +983,8 @@ class NoteInk:
             canvas.placement_token = self._placed
             canvas.set_can_target(False)
         self.over.anchoring = self._anchor
-        self.over.set_pickables(self)            # the lasso picks up pictures and recordings too
+        # The lasso picks up handwriting only: pictures, PDFs and recordings are separate from the writing
+        # and move by a tap or a drag of their own (GoodNotes, Apple Notes). pick_boxes() stays for callers.
         self._pick = None                        # [(item, x, y, width)] as picked up, while a lasso drag lasts
         self.over.connect("changed", self._changed)
         self.over.connect("pen-near", lambda _c, near: self._pen(near))
@@ -2505,7 +2506,7 @@ class NoteInk:
                 return k, x, y
         return None
 
-    # The lasso picks up pictures and recordings (InkCanvas pickables): they move as their own blocks.
+    # Pictures and recordings as InkCanvas pickables (not registered: the lasso takes handwriting only).
     def _items(self) -> list:
         """Pictures and recordings in the note (NotePicture, or a recording's TextChildAnchor)."""
         return list(self.page.pictures) + [anchor for anchor, meta in getattr(self.page, "files", ())
