@@ -37,8 +37,12 @@
 # GNSS engine via QMI_LOC SET_ENGINE_LOCKED, nmea-sock replaces socat
 # and serves the stream on /var/run/gps-nmea.sock, and the geoclue
 # network-nmea drop-in feeds the location framework.
+# The WCN3990 Bluetooth controller comes up HCI_UNCONFIGURED with the
+# distro NVM template (zero BD address, invisible to bluez): the
+# luma-bt-addr service sets the public address before bluetoothd
+# starts, timeout-hardened so it can never block the boot.
 Name:           luma-reatoll-platform
-Version:        0.6.4
+Version:        0.6.5
 Release:        1.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
@@ -47,6 +51,7 @@ Source0:        reatoll-platform.tar
 # BuildArch: noarch dropped: kit ships the aarch64 rmtfs-reatoll ELF binary (rpm 6 hard-fails ELF in noarch)
 BuildRequires:  systemd-rpm-macros
 Requires:       bash
+Requires:       bluez
 Requires:       device-mapper-libs
 Requires:       findutils
 Requires:       geoclue2
@@ -75,8 +80,11 @@ up at boot: the camera bring-up service powers the camera island,
 binds the CCI and camss drivers and modprobes the sensor modules, and
 the libcamera simple IPA tuning files for the six sensors ship under
 /etc. The ADSP remoteproc auto-recovery is disabled to survive
-suspend. Installed from the Realme 6 Pro device repository as a
-client-side layer.
+suspend. The WCN3990 Bluetooth controller comes up HCI_UNCONFIGURED
+with the distro NVM template (zero BD address, invisible to bluez):
+the luma-bt-addr service sets the public address before bluetoothd
+starts, timeout-hardened so it can never block the boot. Installed
+from the Realme 6 Pro device repository as a client-side layer.
 
 %prep
 %setup -q -c -T
@@ -91,7 +99,7 @@ cp -a root/. %{buildroot}/
 # and the rmtfs, tqftpserv and hexagonrpcd units come from other
 # packages.
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants %{buildroot}%{_unitdir}/sysinit.target.wants
-for unit in rmtfs tqftpserv hexagonrpcd-adsp-rootpd hexagonrpcd-ssc hexagonrpcd-sdsp msm-firmware-loader-unpack luma-camera-bringup luma-modem-bringup rproc-adsp-recovery-off qcom-gps; do
+for unit in rmtfs tqftpserv hexagonrpcd-adsp-rootpd hexagonrpcd-ssc hexagonrpcd-sdsp msm-firmware-loader-unpack luma-camera-bringup luma-modem-bringup rproc-adsp-recovery-off qcom-gps luma-bt-addr; do
   ln -s ../$unit.service %{buildroot}%{_unitdir}/multi-user.target.wants/$unit.service
 done
 ln -s ../msm-firmware-loader.service %{buildroot}%{_unitdir}/sysinit.target.wants/msm-firmware-loader.service
@@ -236,6 +244,16 @@ for f in gnssmon.c qraw.c nmea-sock.c; do
 done
 grep -q 'socket(42,SOCK_DGRAM,0)' %{buildroot}/usr/share/device-realme-reatoll/gnss/gnssmon.c
 
+# BT (session 49c): WCN3990 unconfigured-controller fix
+test -x %{buildroot}/usr/sbin/luma-bt-addr.sh
+grep -q 'timeout 5 btmgmt' %{buildroot}/usr/sbin/luma-bt-addr.sh
+grep -q 'public-addr 02:00:F6:12:45:11' %{buildroot}/usr/sbin/luma-bt-addr.sh
+test -f %{buildroot}%{_unitdir}/luma-bt-addr.service
+grep -q 'ExecStart=/usr/sbin/luma-bt-addr.sh' %{buildroot}%{_unitdir}/luma-bt-addr.service
+grep -q 'TimeoutStartSec=90' %{buildroot}%{_unitdir}/luma-bt-addr.service
+grep -q 'Before=bluetooth.service' %{buildroot}%{_unitdir}/luma-bt-addr.service
+test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-bt-addr.service
+
 %files
 /usr/sbin/msm-firmware-loader.sh
 /usr/sbin/luma-ssc-layout.sh
@@ -314,7 +332,25 @@ grep -q 'socket(42,SOCK_DGRAM,0)' %{buildroot}/usr/share/device-realme-reatoll/g
 /usr/share/device-realme-reatoll/gnss/qraw.c
 /usr/share/device-realme-reatoll/gnss/nmea-sock.c
 
+# BT (session 49c): WCN3990 public BD address fix
+/usr/sbin/luma-bt-addr.sh
+%{_unitdir}/luma-bt-addr.service
+%{_unitdir}/multi-user.target.wants/luma-bt-addr.service
+
 %changelog
+* Fri Dec 11 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.5-1.luma.1
+- Bluetooth online (session 49c): the WCN3990 controller comes up
+  HCI_UNCONFIGURED with the distro crnv21.bin NVM template (zero BD
+  address, invisible to bluez: kernel mgmt read_index_list excludes
+  unconfigured controllers). luma-bt-addr.service sets the public
+  address (the nura placeholder 02:00:F6:12:45:11) before bluetoothd
+  starts; the script is idempotent and every btmgmt call is
+  timeout-wrapped (3 retries, unit TimeoutStartSec=90) so it can never
+  block the boot - the un-hardened version once stalled a boot
+  transaction for 25+ minutes. Verified live across three clean
+  reboots: the controller auto-registers powered with the right
+  address and is visible to bluez.
+
 * Fri Dec 11 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.4-1.luma.1
 - GNSS online (session 54, nura parity): gnssmon (the nura gnssmon-v9
   source, unchanged) streams NMEA from the ADSP LOC service over
