@@ -155,12 +155,12 @@ async function work() {
     Gio.Settings.sync();
     await sleep(300);
     await powerSave(3);
-    // Off, Mutter is upstream's: in touch mode the touchscreen is disabled
-    // while the screens are off, otherwise every touch is activity.
-    const touchMode = seat.get_touch_mode();
+    // Off, Mutter is upstream's: it disables a touchscreen in touch mode only
+    // when it is mapped to the built-in panel. The virtual monitor is not
+    // built in, so every touch is activity, as on an external monitor.
     const single = await counts(() => tap(400, 300));
-    check(`setting off: a single tap is ${touchMode ? 'ignored (touch mode)' : 'activity'}`,
-        single === !touchMode, `touch-mode=${touchMode}`);
+    check('setting off: a single tap is activity (not a built-in panel)',
+        single === true, `touch-mode=${seat.get_touch_mode()}`);
     await powerSave(0);
 }
 
