@@ -4,7 +4,7 @@
 # Retention for what the OS pipeline itself creates on the build host.
 #
 #   prune.sh [--apply] [--keep-builds N] [--keep-images N] [--keep-nightlies N]
-#            [--keep-failed-gates N] [--trim]
+#            [--keep-mod-builds N] [--keep-failed-gates N] [--trim]
 #
 # Default is a dry run that lists what would go. It only ever touches:
 #   * $LUMA_OS_ROOT/builds/<YYYYMMDD.N> beyond the newest N (default 5), never
@@ -21,6 +21,8 @@
 #   * nightly history in the preview repository beyond the newest N releases
 #     (default 7: a rolling week; each publication drops the oldest); beta and
 #     stable history is never pruned automatically;
+#   * desktop Mod nightly history beyond the newest N builds (default 2: the
+#     build for the current OS commit and for the one before it);
 #   * pipeline logs older than 30 days;
 # and trims the volume so freed blocks return to the shared disk.
 
@@ -31,6 +33,7 @@ apply=0
 keep_builds=5
 keep_images=1
 keep_nightlies=7
+keep_mod_builds=2
 keep_failed_gates=1
 trim=0
 while [ "$#" -gt 0 ]; do
@@ -39,9 +42,10 @@ while [ "$#" -gt 0 ]; do
     --keep-builds) keep_builds=${2:?}; shift 2 ;;
     --keep-images) keep_images=${2:?}; shift 2 ;;
     --keep-nightlies) keep_nightlies=${2:?}; shift 2 ;;
+    --keep-mod-builds) keep_mod_builds=${2:?}; shift 2 ;;
     --keep-failed-gates) keep_failed_gates=${2:?}; shift 2 ;;
     --trim) trim=1; shift ;;
-    *) printf 'usage: %s [--apply] [--keep-builds N] [--keep-images N] [--keep-nightlies N] [--keep-failed-gates N] [--trim]\n' "$0" >&2; exit 2 ;;
+    *) printf 'usage: %s [--apply] [--keep-builds N] [--keep-images N] [--keep-nightlies N] [--keep-mod-builds N] [--keep-failed-gates N] [--trim]\n' "$0" >&2; exit 2 ;;
   esac
 done
 luma_os_require_root
@@ -153,8 +157,11 @@ if [ -f "$preview/config" ]; then
       --only-branch="$nightly_ref" --depth=$((keep_nightlies - 1))
   fi
   # Desktop Mod refs (scripts/os/export-desktop-mods.sh) keep one build per OS
-  # commit in their history; they keep as many as the OS ref keeps (plus the
-  # build for the oldest kept commit, which may be one older).
+  # commit in their history. Each build is a whole compressed image (about
+  # 1.1 GB per CPU for the five desktops), so a week of them per CPU outgrows
+  # the origin (DL_MAX_GIB, and its disk). They keep the newest
+  # keep_mod_builds: a device on the current or the previous nightly finds the
+  # build for its own commit; one further behind is told to update first.
   desktop_branches=()
   while read -r mod_ref; do
     [ -n "$mod_ref" ] || continue
@@ -163,7 +170,7 @@ if [ -f "$preview/config" ]; then
       desktop_branches+=(--only-branch="$mod_ref")
   done < <(ostree refs --repo="$preview" | grep -E "^luma/mods/[^/]+/[^/]+/[^/]+/nightly\$" || true)
   if [ "${#desktop_branches[@]}" -gt 0 ]; then
-    do_or_say ostree prune --repo="$preview" --refs-only "${desktop_branches[@]}" --depth="$keep_nightlies"
+    do_or_say ostree prune --repo="$preview" --refs-only "${desktop_branches[@]}" --depth=$((keep_mod_builds - 1))
   fi
 fi
 
