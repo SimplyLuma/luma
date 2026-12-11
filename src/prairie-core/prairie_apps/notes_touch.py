@@ -84,7 +84,7 @@ class TouchRouter:
         if kind not in (Gdk.EventType.TOUCH_BEGIN, Gdk.EventType.TOUCH_UPDATE, Gdk.EventType.TOUCH_END,
                         Gdk.EventType.TOUCH_CANCEL):
             if self._is_pen(event):
-                self._pen_near(event.get_time())
+                self._pen_near(event.get_time() if hasattr(event, "get_time") else None)
             return False
         sequence = event.get_event_sequence()
         if kind == Gdk.EventType.TOUCH_BEGIN:
