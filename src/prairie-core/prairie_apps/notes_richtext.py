@@ -275,9 +275,14 @@ def _rgba(value: str, fallback: Gdk.RGBA | None = None) -> Gdk.RGBA:
     return rgba
 
 
-def paint_picture(snapshot, picture: "NotePicture", box, widget: Gtk.Widget) -> None:
+def paint_picture(snapshot, picture: "NotePicture", box, widget: Gtk.Widget, px: float | None = None,
+                  ready=None, unit: float = 1.0) -> None:
     """Paint `picture` with its look into `snapshot` (in the units of `box`: cx, cy, w, h, degrees):
-    shadow, rounded clip, the image (cropped, mirrored) and the border. 2D steps only."""
+    shadow, rounded clip, the image (cropped, mirrored) and the border. 2D steps only. `px`: screen pixels
+    per unit of `box`; given, a picture shown small is drawn from a smaller copy (notes_mips), and
+    `ready()` is called when one that was missing is made. `unit`: how much `snapshot` is scaled already
+    (the image is drawn in the snapshot's own units: under a scale, the Cairo renderer filters a texture
+    into a surface the size of the picture in `box` units, then filters that again, every frame)."""
     cx, cy, w, h, rot = box
     snapshot.save()
     snapshot.translate(Graphene.Point().init(cx, cy))
@@ -300,7 +305,19 @@ def paint_picture(snapshot, picture: "NotePicture", box, widget: Gtk.Widget) -> 
         snapshot.scale(-1, 1)
     # crop: fractions of the image itself; a mirrored picture mirrors the cropped part in place
     image = Graphene.Rect().init(-x0 * full_w, -y0 * full_h, full_w, full_h)
-    snapshot.append_scaled_texture(picture.texture, Gsk.ScalingFilter.TRILINEAR, image)
+    texture, linear = picture.texture, False
+    if px is not None and px > 0:
+        from .notes_mips import choose
+        texture, linear = choose(picture, full_w * px, ready)
+    k = unit if unit > 0 else 1.0
+    if k != 1.0:
+        snapshot.save()
+        snapshot.scale(1 / k, 1 / k)
+        image = Graphene.Rect().init(-x0 * full_w * k, -y0 * full_h * k, full_w * k, full_h * k)
+    snapshot.append_scaled_texture(texture, Gsk.ScalingFilter.LINEAR if linear else Gsk.ScalingFilter.TRILINEAR,
+                                   image)
+    if k != 1.0:
+        snapshot.restore()
     if picture.flip:
         snapshot.restore()
     snapshot.pop()
@@ -1818,6 +1835,10 @@ class RichTextPage:
         if not (ok2 and ok3):
             return
         scale = unit.x - origin.x       # the view is only moved and scaled in the note's frame
+        native = host.get_native()
+        surface = native.get_surface() if native is not None else None
+        drawn = scale * (host.pinch_scale if getattr(host, "pinch_from", None) is not None else 1.0)
+        px = drawn * (surface.get_scale() if surface is not None else host.get_scale_factor())
         for picture in self.stacked_pictures():
             if ((picture.z > 0) != front or picture.texture is None or not picture.get_mapped()
                     or not picture.frame.has_css_class("painted")):
@@ -1828,7 +1849,7 @@ class RichTextPage:
             snapshot.save()
             snapshot.translate(origin)       # 2D steps only: a general matrix is not drawn by every renderer
             snapshot.scale(scale, scale)
-            paint_picture(snapshot, picture, box, self.view)
+            paint_picture(snapshot, picture, box, self.view, px, host.queue_draw, drawn)
             snapshot.restore()
 
     def restack(self, picture: NotePicture, step: int) -> bool:
