@@ -1,7 +1,7 @@
 [Unit]
 Description=Luma reatoll: start the ADSP remoteproc after firmware staging
-After=msm-firmware-loader.service luma-pas-module.service
-Requires=msm-firmware-loader.service luma-pas-module.service
+After=msm-firmware-loader.service luma-pas-module.service luma-qrtr-smd.service
+Requires=msm-firmware-loader.service luma-pas-module.service luma-qrtr-smd.service
 
 [Service]
 Type=oneshot

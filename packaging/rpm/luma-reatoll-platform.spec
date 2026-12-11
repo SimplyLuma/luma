@@ -11,13 +11,21 @@
 # bring-up from the postmarketOS work: the sm8250 audio UCM, the socinfo
 # values and registry symlink the ADSP sensor firmware needs, the Oplus
 # sensor-devinfo modprobe softdep, the GPU devfreq floor and the libssc
-# accelerometer mount matrix. The modem boot chain is deterministic: luma-modem-bringup
-# waits out the modem first-instance benign crash (~55-80 s, stalled
-# init), then stops the modem and CDSP remoteprocs, loads qrtr-smd
-# (never while they run: glink smem tx wedge) and restarts the modem;
+# accelerometer mount matrix. The modem boot chain is deterministic
+# (v4, session 57): luma-modem-bringup first WAITS for the remoteproc
+# sysfs registration (the udev coldplug race once made it run 1s too
+# early: no modem remoteproc found, qrtr_smd never loaded, the
+# auto-booting modem fell into the DOG stalled-init crash storm and
+# the ADSP booted without QRTR - no apr_audio_svc, no soundcard, no
+# wifi pinctrl supplier, no modem in ModemManager), then stops the
+# modem if it auto-booted (ends any storm, protects the EFS age pair),
+# loads qrtr-smd in the safe offline window and starts it;
 # luma-uim-select and ModemManager follow with retry drop-ins (nura
 # parity) and the SSC sensors server starts after the bring-up with
-# the hexagonrpc layout rebuilt on the tmpfs.
+# the hexagonrpc layout rebuilt on the tmpfs. luma-qrtr-smd.service
+# loads qrtr_smd at sysinit Before luma-adsp-start: the ADSP opens
+# apr_audio_svc exactly once at handover and never retries, so it
+# must never boot without QRTR.
 # The greeter is gated on the sensors being reachable, so mutter computes
 # panel-orientation-managed with the accelerometer already discovered.
 # Source0 is devices/realme/reatoll/platform/ as a tar of usr (scripts,
@@ -48,7 +56,7 @@
 # q6afe boot-race wait, and luma-audio-amp.service loads the tfa9874
 # speaker amplifier module.
 Name:           luma-reatoll-platform
-Version:        0.6.6
+Version:        0.6.7
 Release:        1.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
@@ -114,6 +122,7 @@ for unit in rmtfs tqftpserv hexagonrpcd-adsp-rootpd hexagonrpcd-ssc hexagonrpcd-
 done
 ln -s ../msm-firmware-loader.service %{buildroot}%{_unitdir}/sysinit.target.wants/msm-firmware-loader.service
 ln -s ../q6voice-modules.service %{buildroot}%{_unitdir}/sysinit.target.wants/q6voice-modules.service
+ln -s ../luma-qrtr-smd.service %{buildroot}%{_unitdir}/sysinit.target.wants/luma-qrtr-smd.service
 find %{buildroot} -type d -exec chmod 00755 {} +
 find %{buildroot} -type f -exec chmod u+rw,go-w,go+rX {} +
 # NM refuses keyfile profiles readable by group/others: force 0600
@@ -137,6 +146,7 @@ grep -q 'ExecStart=/usr/bin/hexagonrpcd' %{buildroot}%{_unitdir}/hexagonrpcd-ssc
 test -x %{buildroot}/usr/sbin/luma-ssc-layout.sh
 test -x %{buildroot}/usr/sbin/luma-audio-bootguard.sh
 grep -q 'adsp' %{buildroot}/usr/sbin/luma-audio-bootguard.sh
+grep -q 'modprobe qrtr_smd' %{buildroot}/usr/sbin/luma-audio-bootguard.sh
 ! grep -qE 'remoteproc[0-9]' %{buildroot}/usr/sbin/luma-audio-bootguard.sh
 test -f %{buildroot}%{_unitdir}/luma-audio-bootguard.service
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-audio-bootguard.service
@@ -150,12 +160,19 @@ grep -q 'Requires=luma-modem-bringup.service' %{buildroot}%{_unitdir}/luma-uim-s
 grep -q 'Restart=on-failure' %{buildroot}%{_unitdir}/luma-uim-select.service
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-uim-select.service
 
-# luma-modem-bringup: deterministic qrtr-smd load (session 52)
+# luma-modem-bringup: deterministic qrtr-smd load, v4 race fix (session 57)
 test -x %{buildroot}/usr/sbin/luma-modem-bringup.sh
-grep -q 'handling crash' %{buildroot}/usr/sbin/luma-modem-bringup.sh
-grep -q 'no-auto-boot era' %{buildroot}/usr/sbin/luma-modem-bringup.sh
+grep -q 'modem-bringup v4' %{buildroot}/usr/sbin/luma-modem-bringup.sh
+grep -q 'registration wait' %{buildroot}/usr/sbin/luma-modem-bringup.sh
+grep -q 'no modem remoteproc after 60s' %{buildroot}/usr/sbin/luma-modem-bringup.sh
 grep -q 'offline' %{buildroot}/usr/sbin/luma-modem-bringup.sh
 grep -q 'modprobe qrtr_smd' %{buildroot}/usr/sbin/luma-modem-bringup.sh
+# luma-qrtr-smd: qrtr_smd before the ADSP handover (session 57)
+test -f %{buildroot}%{_unitdir}/luma-qrtr-smd.service
+grep -q 'ExecStart=/usr/sbin/modprobe qrtr_smd' %{buildroot}%{_unitdir}/luma-qrtr-smd.service
+grep -q 'Before=luma-adsp-start.service' %{buildroot}%{_unitdir}/luma-qrtr-smd.service
+test -L %{buildroot}%{_unitdir}/sysinit.target.wants/luma-qrtr-smd.service
+grep -q 'luma-qrtr-smd.service' %{buildroot}%{_unitdir}/luma-adsp-start.service
 test -f %{buildroot}%{_unitdir}/luma-modem-bringup.service
 grep -q 'Before=luma-uim-select.service' %{buildroot}%{_unitdir}/luma-modem-bringup.service
 grep -q 'After=.*msm-firmware-loader' %{buildroot}%{_unitdir}/luma-modem-bringup.service
@@ -278,6 +295,7 @@ grep -q 'ADC1 Switch' %{buildroot}/usr/sbin/luma-call-audio.sh
 test -x %{buildroot}/usr/sbin/q6voice-modules.sh
 grep -q 'q6voice_dai' %{buildroot}/usr/sbin/q6voice-modules.sh
 grep -q 'modprobe q6afe' %{buildroot}/usr/sbin/q6voice-modules.sh
+grep -q 'modprobe q6core' %{buildroot}/usr/sbin/q6voice-modules.sh
 grep -q 'q6afe' %{buildroot}/usr/sbin/q6voice-modules.sh
 ! grep -q 'mods-preport' %{buildroot}/usr/sbin/q6voice-modules.sh
 test -f %{buildroot}%{_unitdir}/q6voiced.service
@@ -346,6 +364,8 @@ grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reat
 /usr/sbin/luma-modem-bringup.sh
 %{_unitdir}/luma-modem-bringup.service
 %{_unitdir}/multi-user.target.wants/luma-modem-bringup.service
+%{_unitdir}/luma-qrtr-smd.service
+%{_unitdir}/sysinit.target.wants/luma-qrtr-smd.service
 %{_unitdir}/ModemManager.service.d/10-retry.conf
 /usr/sbin/luma-uim-select.sh
 %{_unitdir}/luma-uim-select.service
@@ -394,6 +414,28 @@ grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reat
 /usr/share/device-realme-reatoll/q6voiced/q6voiced.c
 
 %changelog
+* Fri Dec 11 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.7-1.luma.1
+- Boot-race root-caused and fixed (session 57, verified live): the v3
+  modem bring-up lost the udev-coldplug race on the first 0.6.6 boot
+  (it ran 1s before the remoteprocs registered), so qrtr_smd never
+  loaded: the auto-booting modem fell into the DOG stalled-init crash
+  storm (one crash every ~40s) and the ADSP booted without QRTR, so it
+  never opened apr_audio_svc - no soundcard, no wifi (the ath10k
+  pinctrl supplier is the APR AFE clock-controller), no modem in
+  ModemManager, and the boot watchdog reboot-looped the phone.
+- luma-modem-bringup v4: WAIT for remoteproc registration (60s) before
+  anything; if the modem auto-booted, stop it FIRST (ends any storm,
+  protects the EFS age pair), load qrtr_smd in the safe offline window,
+  start it; one second-chance cycle if QMI is not reachable. The
+  180s crash-window wait is gone: never wait for a crash to happen.
+- New luma-qrtr-smd.service (sysinit, Before=luma-adsp-start, required
+  by it): the ADSP opens apr_audio_svc exactly once at handover and
+  never retries, so it must never boot without QRTR.
+- q6voice-modules.sh: the missing modprobe q6core restored (live-script
+  parity; the live /usr/local version always loaded it).
+- luma-audio-bootguard: loads qrtr_smd before cycling the ADSP, so the
+  recovery is self-sufficient even if the bring-up failed.
+
 * Fri Dec 11 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.6-1.luma.1
 - Call audio (M6, sessions 49/49b) rolled into the kit: q6voiced (rebuilt
   from the d1 source with the kit path /usr/sbin/luma-call-audio.sh; the

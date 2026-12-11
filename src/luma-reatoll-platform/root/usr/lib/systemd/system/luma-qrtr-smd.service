@@ -1,0 +1,19 @@
+[Unit]
+Description=Luma reatoll: load qrtr_smd before the ADSP boots
+# The ADSP opens apr_audio_svc exactly once at handover and never
+# retries: without qrtr_smd (QRTR over glink smem) its protection
+# domain services never come up, so no APR service devices appear
+# and the soundcard, the wifi pinctrl supplier and the modem QMI
+# all stay deferred forever (verified live 2026-12-11). The
+# reatoll-bringup blacklist keeps the alias autoload off (glink smem
+# tx crash when a modem crash storm is in flight); only this
+# explicit load and the modem bring-up script may load it.
+Before=luma-adsp-start.service luma-modem-bringup.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/modprobe qrtr_smd
+RemainAfterExit=yes
+
+[Install]
+WantedBy=sysinit.target

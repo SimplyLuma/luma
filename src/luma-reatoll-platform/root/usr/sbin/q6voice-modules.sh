@@ -12,6 +12,7 @@
 # bind-mount overlay dance.
 set -eu
 modprobe q6core 2>/dev/null || true
+modprobe q6core 2>/dev/null || true
 modprobe q6afe 2>/dev/null || true
 i=0
 while [ $i -lt 60 ]; do

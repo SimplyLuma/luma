@@ -26,6 +26,9 @@ mkdir -p /var/lib/luma-bringup
 if [ -z "$RPROC" ]; then log "FAIL: no adsp remoteproc found"; exit 1; fi
 if wait_card 90; then log "OK: soundcard present"; exit 0; fi
 log "MISSING: no soundcard 90s after boot - ADSP cycle (flake is DSP-internal, session-34 verdict)"
+# Self-sufficient recovery: the ADSP opens apr_audio_svc only with
+# qrtr_smd loaded (session 57); make sure it is there before cycling.
+modprobe qrtr_smd 2>/dev/null || true
 systemctl stop hexagonrpcd-adsp-rootpd hexagonrpcd-ssc
 echo stop > "$RPROC/state"; sleep 3
 echo start > "$RPROC/state"; sleep 8
