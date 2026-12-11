@@ -6,7 +6,11 @@
 # virtual touchscreen to it, turns the screens off through DisplayConfig's
 # PowerSaveMode and checks with the core idle monitor which touches count as
 # activity (driver.js). Needs Fedora 44 with gnome-shell and that Mutter,
-# mesa-dri-drivers and dbus-daemon; no GPU, display server or logind session.
+# mesa-dri-drivers and dbus-daemon, and a running system bus; no GPU, display
+# server or logind. Without logind, /run/systemd/seats must not exist (GNOME
+# Shell then uses its dummy login manager). In a Fedora 44 container, as root:
+#   dnf install gnome-shell mesa-dri-drivers dbus-daemon python3 mutter*.rpm
+#   rm -rf /run/systemd/seats; mkdir -p /run/dbus; dbus-daemon --system --fork
 #
 #   run.sh OUTDIR
 #

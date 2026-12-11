@@ -53,6 +53,12 @@ cancel) resets the idle time, which wakes the panel exactly as a key press
 does. Shared code: it works on any Mutter-based Luma device with a
 touchscreen or display pen. Phosh-based phones are not covered.
 
+`tests/mutter/screen-wake/run.sh` checks this headless with a virtual
+touchscreen. Against mutter 50.4-1.luma.39 (CI build) and gnome-shell
+50.6-1.fc44 in a Fedora 44 container: 12 of 12 cases pass (single tap,
+double tap, far apart, slow, long press, drag, two fingers, a contact held
+across the blank, setting off).
+
 ## Suspended (s2idle)
 
 The Surface defaults to `mem_sleep` s2idle, but nothing suspends it on its own
