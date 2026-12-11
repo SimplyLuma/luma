@@ -2255,7 +2255,7 @@ class NoteInk:
         self._edge, self._carry = None, None
         vx, vy = self._view_point(x, y)
         device = gesture.get_device() if hasattr(gesture, "get_device") else None
-        pen = device is not None and device.get_source() in (_gtk()[0].InputSource.PEN, _gtk()[0].InputSource.ERASER)
+        pen = device is not None and device.get_source() == _gtk()[0].InputSource.PEN   # GTK 4: the eraser end is a tool of the pen device
         touch = device is not None and device.get_source() == _gtk()[0].InputSource.TOUCHSCREEN
         if not touch and self.fold_details():
             # The tools' details were open: this press (pen or mouse) only folds them; it never draws.
