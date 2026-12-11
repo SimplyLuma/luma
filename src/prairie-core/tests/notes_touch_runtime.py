@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 from notes_ink_runtime import ROOT, InkWindow, draw, line, pump
+from prairie_apps.notes_ink import CANVAS_COLUMN
 
 try:
     from touchrig import TouchRig
@@ -402,8 +403,21 @@ class TouchTest(InkWindow):
         self.play(placed('tap2', self.win(s, s.get_width() - 40, s.get_height() - 40)))
         self.assertFalse(self.page.view.is_focus())
         self.assertEqual(self.state(), before)
+        # The drag's glide ends a frame-timing-dependent way along, near the board's right edge; pinched from
+        # there the zoomed view can leave the board and the rescue glide (frame.rescue) moves it on lift.
+        # Pinch from the middle of the text column instead, well inside the board.
+        self.show_at_middle(CANVAS_COLUMN / 2, 300)
         self.check_pinch('pinch')
         self.check_pinch('pinch_long')
+
+    def show_at_middle(self, sx, sy):
+        """Scroll so the sheet point (sx, sy) (sheet units less the offset) is under the middle of the note."""
+        frame, s = self.ink.frame, self.w.body_scroll
+        at = self.win(frame, *frame.from_sheet(sx + frame.offset[0], sy + frame.offset[1]))
+        mid = self.middle_of_note()
+        for adj, d in zip((s.get_hadjustment(), s.get_vadjustment()), (at[0] - mid[0], at[1] - mid[1])):
+            adj.set_value(adj.get_value() + d)
+        pump(.3)
 
     def test_scroll(self):
         self.check_tap_on_text()
