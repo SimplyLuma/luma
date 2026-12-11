@@ -2137,6 +2137,8 @@ button.lumaui-text-button.key {
   box-shadow: inset 0 1px 0 @luma_key_highlight, 0 0 0 1px @luma_key_ring, 0 1px 3px @luma_key_shadow;
 }
 button.lumaui-text-button.key:hover, button.lumaui-text-button.danger-solid:hover { filter: brightness(1.08); }
+/* A media region recolours its labels; the key keeps its own ink (light key in dark mode). */
+.lumaui-media button.lumaui-text-button.key label { color: @luma_key_ink; }
 button.lumaui-text-button.danger { color: @luma_danger_ink; }
 button.lumaui-text-button.danger:hover { background: alpha(@luma_danger_fill, 0.16); }
 button.lumaui-text-button.danger-solid {

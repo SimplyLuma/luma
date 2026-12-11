@@ -1008,6 +1008,11 @@ class ActionCenter(Gtk.Box):
         self._panel_only: Callable[[], None] | None = None
         self._tab_switch = None
         self._tab_bar = None
+        #: Tool mode (`show_tools`): the tool set, the row's slot for its keys, the head's slot, a handler.
+        self._tools = None
+        self._tool_slot: Gtk.Box | None = None
+        self._tool_head_slot: Gtk.Box | None = None
+        self._tool_watch: tuple[Gtk.Widget, int] | None = None
         #: Light dismiss: (window, press, keys) watched while the bar is rooted.
         self._dismiss: tuple[Gtk.Widget, Gtk.EventController, Gtk.EventController] | None = None
 
@@ -1071,7 +1076,11 @@ class ActionCenter(Gtk.Box):
     # either: a press or Esc there is part of the edit.
 
     def _is_open(self) -> bool:
-        return self._panel_key is not None or self._state == "editor" or self._panel_only is not None
+        return (self._panel_key is not None or self._state == "editor" or self._panel_only is not None
+                or self._tools_grown())
+
+    def _tools_grown(self) -> bool:
+        return self._tools is not None and bool(getattr(self._tools, "expanded", False))
 
     def do_root(self) -> None:
         Gtk.Box.do_root(self)
@@ -1116,7 +1125,8 @@ class ActionCenter(Gtk.Box):
         gesture.set_state(Gtk.EventSequenceState.DENIED)
         picked = gesture.get_widget().pick(x, y, Gtk.PickFlags.DEFAULT)
         if self._is_open() and self.get_mapped() and self._outside(picked) and not self._on_target(picked):
-            self._light_dismiss()
+            device = gesture.get_device()
+            self._light_dismiss(device.get_source() if device is not None else None)
 
     def _outside_key(self, _controller, keyval: int, _code: int, _state) -> bool:
         if keyval != Gdk.KEY_Escape or not self._is_open() or not self.get_mapped():
@@ -1127,7 +1137,7 @@ class ActionCenter(Gtk.Box):
         self._light_dismiss()
         return True
 
-    def _light_dismiss(self) -> None:
+    def _light_dismiss(self, source=None) -> None:
         root = self.get_root()
         focus = root.get_focus() if root is not None else None
         if focus is not None and focus.is_ancestor(self):
@@ -1138,6 +1148,8 @@ class ActionCenter(Gtk.Box):
             self.fold()
         elif self._panel_only is not None:
             self._panel_only()
+        elif self._tools_grown():
+            self._tools.fold_details(source)
 
     # ── placing it ────────────────────────────────────────────────────────
 
@@ -1235,6 +1247,7 @@ class ActionCenter(Gtk.Box):
         """
         self.set_phone_control_size(phone_control_size)
         self._fold_panel(quiet=True)
+        self._leave_tools()
         if fill not in (True, False, "edge"):
             raise ValueError('fill is True, False or "edge"')
         self._fill = bool(fill)
@@ -1307,6 +1320,78 @@ class ActionCenter(Gtk.Box):
         self._sync_tabs()
         self._refit()
         self._morph(self.bar)
+
+    # ── tool mode: the bar goes double height ─────────────────────────────
+
+    def show_tools(self, tools, *, before: Sequence[object] = (), after: Sequence[object] = (),
+                   more: Sequence[object] = (), toolbar: bool = False, phone_control_size: str = "regular") -> None:
+        """Tool mode (drawing, markup, any mode with tools): one bar, double height, never an island over it.
+
+        The row holds `before` (the mode's own key: Draw, lit), the tool keys, then `after` (Undo, Redo,
+        the insert group). Over it, inside the same glass and under its hairline, the lit tool's details:
+        its widths and colours, its modes, its own actions. The details grow the bar further in place (a
+        slider, the fuller colours) and fold on a press outside the bar or Esc. On a phone the keys move
+        under the details, over the row, and the whole bar is the bottom drawer. Showing any other bar
+        leaves tool mode.
+
+        `tools` is a LumaUI tool set (`PenTools`), or any object with the same parts:
+        `keys` (a widget: the tool keys), the details widget itself (hidden when the lit tool has none),
+        `expanded` (the details are grown) and `fold_details(source) -> bool`.
+        """
+        self._leave_tools()
+        slot = Gtk.Box(valign=Gtk.Align.CENTER)
+        slot.add_css_class("lumaui-ac-tool-keys")
+        head = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        head.add_css_class("lumaui-ac-tool-details")
+        _detach(tools)
+        tools.set_halign(Gtk.Align.CENTER)
+        head.append(tools)
+        head_slot = Gtk.Box(halign=Gtk.Align.CENTER)
+        head_slot.add_css_class("lumaui-ac-tool-keys")
+        head.append(head_slot)
+        self.show_bar([*before, BarWidget(slot), *after], more=more, head=head, toolbar=toolbar,
+                      phone_control_size=phone_control_size, head_inset=False)
+        self._tools, self._tool_slot, self._tool_head_slot = tools, slot, head_slot
+        self._tool_watch = (tools, tools.connect("notify::visible", lambda *_: self._sync_tool_head()))
+        lumaui.set_css_class(self.bar, "tool-mode", True)
+        lumaui.set_css_class(self.bar, "wide", False)   # as wide as its tools on a computer, not a span
+        self._place_tool_keys()
+
+    @property
+    def tools(self):
+        """The tool set the bar shows in tool mode, or None."""
+        return self._tools
+
+    def _leave_tools(self) -> None:
+        if self._tools is None:
+            return
+        widget, handler = self._tool_watch
+        widget.disconnect(handler)
+        _detach(self._tools.keys)
+        _detach(self._tools)
+        self._tools = self._tool_slot = self._tool_head_slot = self._tool_watch = None
+        lumaui.set_css_class(self.bar, "tool-mode", False)
+
+    def _place_tool_keys(self) -> None:
+        """Keys in the row on a computer; under the details, over the row, on a phone."""
+        if self._tools is None:
+            return
+        keys = self._tools.keys
+        slot = self._tool_head_slot if self._phone else self._tool_slot
+        if keys.get_parent() is not slot:
+            _detach(keys)
+            slot.append(keys)
+        self._tool_slot.set_visible(not self._phone)
+        self._tool_head_slot.set_visible(self._phone)
+        self._sync_tool_head()
+
+    def _sync_tool_head(self) -> None:
+        if self._tools is None:
+            return
+        shown = self._phone or self._tools.get_visible()
+        self.head_row.set_visible(shown)
+        lumaui.set_css_class(self.bar, "headed", shown)
+        lumaui.set_css_class(self.head_row, "keys-only", self._phone and not self._tools.get_visible())
 
     def show_split(self, first: Sequence[object], second: Sequence[object]) -> None:
         """Two bars side by side: what is selected, and what to do with it."""
@@ -2250,6 +2335,7 @@ class ActionCenter(Gtk.Box):
         if changed and getattr(self, "_tab_switch", None) is not None:
             GLib.idle_add(lambda: (self._sync_tabs(), self._host.queue_allocate() if self._host else None, False)[2])
         if changed:
+            self._place_tool_keys()
             self._refit()
         if self._host is not None:
             self._host.queue_allocate()

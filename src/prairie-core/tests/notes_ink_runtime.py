@@ -216,6 +216,10 @@ class InkWindow(unittest.TestCase):
         self.ink._last_stroke = None
         return self.ink.layer.strokes()[-1], at
 
+    def bar_control(self, name):
+        found = [c for c in _descendants(self.w.format_toolbar.bar) if c.get_name() == name and c.get_mapped()]
+        return found[0] if found else None
+
 
 class InkTest(InkWindow):
     def test_ink_on_a_word_moves_with_it(self):
@@ -313,6 +317,7 @@ class InkTest(InkWindow):
         from prairie_apps.notes_lumaui import _children
         return [c.get_name() for c in _children(self.w.format_toolbar.bar_row)]
 
+
     def test_draw_key_and_draw_mode_bar(self):
         self.assertIn('nt-tool-draw', self.names())
         self.assertFalse(self.w.markup.get_visible())
@@ -321,13 +326,19 @@ class InkTest(InkWindow):
         self.assertTrue(self.ink.drawing)
         self.assertTrue(self.ink.over.get_can_target())
         self.assertTrue(self.w.markup.get_visible())
-        tools = ['nt-tool-draw', 'nt-tool-undo', 'nt-tool-redo', 'nt-tool-record', 'nt-tool-insert']
+        tools = ['nt-tool-draw', 'nt-tool-undo', 'nt-tool-redo', 'nt-tool-take-photo', 'nt-tool-scan-documents',
+                 'nt-tool-insert']
         # No pen here: fingers draw, and Done (the bar's end) is the way back to typing.
         self.assertFalse(self.ink.has_pen())
         self.assertEqual([n for n in self.names() if n.startswith('nt-tool-')], tools + ['nt-tool-done'])
+        # One bar: the pen tools' keys sit in its row, their details over it in the same glass (no island).
+        bar = self.w.format_toolbar
+        self.assertIs(bar.tools, self.w.markup)
+        self.assertTrue(self.w.markup.keys.is_ancestor(bar.bar_row))
+        self.assertTrue(self.w.markup.is_ancestor(bar.head_row))
         with mock.patch.object(self.ink, 'has_pen', return_value=True):   # a pen device: Draw is the way back
             self.w._render_tools()
-            self.assertEqual(self.names(), tools)
+            self.assertEqual([n for n in self.names() if n.startswith('nt-tool-')], tools)
         self.w._render_tools()
         from prairie_apps.notes_lumaui import _children
         done = [c for c in _children(self.w.format_toolbar.bar_row) if c.get_name() == 'nt-tool-done'][0]
@@ -542,7 +553,7 @@ class InkTest(InkWindow):
         draw(self.ink.over, [(x - 8, y + h - 6), (x + w + 8, y + h - 6), (x + w + 8, y + h + 10), (x - 8, y + h + 10),
                              (x - 8, y + h - 5)])
         self.assertEqual(self.ink.over.selection, [stroke.id])
-        self.assertIn('nt-tool-delete-selection', self.names())
+        self.assertTrue(self.bar_control('nt-tool-delete-selection').get_sensitive())
         box = self.ink.over.selection_box()
         draw(self.ink.over, line((box[0] + box[2]) / 2, (box[1] + box[3]) / 2,
                                  (box[0] + box[2]) / 2 + 30, (box[1] + box[3]) / 2 + 12, 6))
@@ -1839,23 +1850,22 @@ class MediaTest(InkWindow):
         self.assertEqual(len(widget), 1)
         path.unlink()
 
-    def test_the_mic_in_draw_mode_records_and_comes_back_to_drawing(self):
+    def test_recording_in_draw_mode_comes_back_to_drawing(self):
         def bar(name):
             found = [c for c in _descendants(self.w.format_toolbar.bar_row) if c.get_name() == name]
             return found[0] if found else None
         self.w._toggle_draw()
         pump(.3)
-        mic = bar('nt-tool-record')
-        self.assertIsNotNone(mic)
+        self.assertIsNone(bar('nt-tool-record'))          # Recording lives in Insert, not the draw row
         with mock.patch.dict(os.environ, {'NOTES_RECORD_SOURCE': 'audiotestsrc'}):
-            mic.bar_item.on_activate()
+            self.w._start_recording()                     # Insert › Recording
             pump(.5)
             self.assertIsNotNone(self.w._recorder)
-            self.assertIsNone(bar('nt-tool-record'))      # the bar is the recorder now
+            self.assertIsNone(bar('nt-tool-undo'))        # the bar is the recorder now
             self.w._cancel_recording()
             pump(.3)
         self.assertTrue(self.ink.drawing)
-        self.assertIsNotNone(bar('nt-tool-record'))       # back to the draw bar
+        self.assertIsNotNone(bar('nt-tool-undo'))         # back to the draw bar
         self.w._toggle_draw()
         pump(.2)
 
@@ -1898,6 +1908,7 @@ class MediaTest(InkWindow):
         self.assertEqual((list(ink.over.selection), list(ink.over.picked)), ([sid], []))
         before = page.place_blocks()
         fx, fy, _k = ink._place(ink.layer.stroke(sid))
+        self.assertTrue(self.bar_control('nt-tool-delete-selection').get_sensitive())
         row = ink._body_line()
         box = ink.over.selection_box()
         cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2

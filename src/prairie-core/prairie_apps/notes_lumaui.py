@@ -589,7 +589,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.format_toolbar.connect("panel-changed", self._queue_picture_view)
         self.format_buttons = {}
         self.save_status = _SaveStatusBridge(self)
-        self.markup = self._build_markup_tools().attach(self.document_host)
+        self.markup = self._build_markup_tools()
         self._show_tools()
         GLib.idle_add(self._sync_editor_tag_colors)
         return self.document_host
@@ -894,13 +894,10 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         return tools
 
     def _fold_pen_details(self) -> bool:
-        """A press on the note while the pen tools' details are open: fold them (True), as a tap outside a
-        popover does on iPad."""
+        """A press on the note while the pen tools' details are grown: fold them (True), as a tap outside a
+        popover does on iPad. The bar's light dismiss may have folded them for this press already."""
         tools = getattr(self, 'markup', None)
-        if tools is None or not getattr(tools, 'expanded', False):
-            return False
-        tools.set_expanded(False)
-        return True
+        return tools is not None and tools.fold_details()
 
     def _pen_tools_path(self):
         from pathlib import Path
@@ -975,20 +972,42 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
     def _ink_undo(self, redo=False):
         (self.page.ink.redo if redo else self.page.ink.undo)()
 
-    def _draw_items(self, insert):
+    def _draw_items(self):
+        """Draw mode's row around the pen tools: Draw (on) before them; Undo, Redo and the insert group
+        (Camera, Scan, Insert) after them; Done at the end where fingers draw. Recording is in Insert."""
         ink = self.page.ink
-        items = [BarAction('pen-line', tooltip='Draw', active=ink.tools_shown(), on_activate=self._toggle_draw),
+        before = [BarAction('pen-line', tooltip='Draw', active=ink.tools_shown(), on_activate=self._toggle_draw),
+                  SEPARATOR]
+        after = [SEPARATOR,
                  BarAction('undo', tooltip='Undo', on_activate=self._ink_undo),
-                 BarAction('redo', tooltip='Redo', on_activate=lambda: self._ink_undo(True))]
-        if ink.over.has_selection:
-            items.append(BarAction('trash-2', tooltip='Delete selection', on_activate=ink.over.delete_selection))
-        # The mic records in place (design: the bar's mic in draw mode), like Insert > Recording.
-        items += [BarAction('mic', tooltip='Record', on_activate=self._start_recording), insert]
+                 BarAction('redo', tooltip='Redo', on_activate=lambda: self._ink_undo(True)),
+                 SEPARATOR,
+                 BarAction("camera", tooltip="Take Photo", on_activate=self._take_photo),
+                 BarAction("scan-text", tooltip="Scan Documents", on_activate=self._scan_documents),
+                 self.insert_item]
         if not ink.has_pen():
             # Fingers draw here (no pen): Done is the way back to typing (a tap on the text is too).
-            items += [SPACER, BarAction('', 'Done', tooltip='Done', primary=True,
+            after += [SPACER, BarAction('', 'Done', tooltip='Done', primary=True,
                                         on_activate=lambda: ink.set_markup(False))]
-        return items
+        return before, after
+
+    def _sync_lasso_actions(self):
+        """The lasso's details: Select all, Delete and Deselect, shown even when they can't act."""
+        over = self.page.ink.over
+        has = over.has_selection
+        actions = [BarAction('square-dashed', tooltip='Select all', on_activate=self._ink_select_all),
+                   BarAction('trash-2', tooltip='Delete selection', sensitive=has, danger=has,
+                             on_activate=over.delete_selection),
+                   BarAction('x', tooltip='Deselect', sensitive=has, on_activate=over.clear_selection)]
+        self.markup.set_actions('lasso', actions)
+        for item, widget in zip(actions, self.markup.actions['lasso']):
+            widget.set_name("nt-tool-" + item.tooltip.lower().replace(" ", "-"))
+
+    def _ink_select_all(self):
+        over = self.page.ink.over
+        if over.tool != 'lasso':
+            self._ink_tool('lasso')
+        over.select(over.layer.ids(), list(over._pick_boxes()))
 
     def _slash_key(self, _controller, keyval, _code, state):
         if keyval != Gdk.KEY_slash or state & (Gdk.ModifierType.CONTROL_MASK |
@@ -1086,6 +1105,8 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             items.append(BarAction(icon, tooltip=label, on_activate=lambda s=style: self._tool(s)))
         self.insert_item = BarAction("plus", tooltip="Insert", on_activate=self._insert_menu)
         items.extend([SEPARATOR, BarAction("pen-line", tooltip="Draw", on_activate=self._toggle_draw),
+                      BarAction("camera", tooltip="Take Photo", on_activate=self._take_photo),
+                      BarAction("scan-text", tooltip="Scan Documents", on_activate=self._scan_documents),
                       self.insert_item])
         self.tool_items = items
         self._render_tools()
@@ -1110,14 +1131,15 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             return
         ink = getattr(self.page, 'ink', None)
         if ink is not None and ink.tools_shown():
-            # In draw mode the bar is Draw (on), Undo, Redo, Insert; the tool row floats above it.
+            # Draw mode: the bar goes double height (LumaUI tool mode): Draw (on), the pen tools, Undo,
+            # Redo and the insert group in its row, the lit tool's details over it, in the same glass.
             phone = getattr(self, 'phone', False)
-            insert = (BarAction('image', tooltip='Add a photo', on_activate=self._choose_picture_file) if phone
-                      else self.insert_item)
-            self.format_toolbar.show_bar(self._draw_items(insert), toolbar=phone)
+            self._sync_lasso_actions()
+            before, after = self._draw_items()
+            self.format_toolbar.show_tools(self.markup, before=before, after=after, toolbar=phone)
             for child in _children(self.format_toolbar.bar_row):
                 item = getattr(child, "bar_item", None)
-                if item:
+                if isinstance(item, BarAction):
                     child.set_name("nt-tool-" + (item.tooltip or item.label).lower().replace(" ", "-"))
             return
         chosen = getattr(self.page, 'chosen', None)
@@ -1260,6 +1282,8 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         if self.current is None or not self.editor.get_editable():
             return
         registry = CommandRegistry((CommandGroup(None, (
+            Command("insert.photo", "Take Photo", self._take_photo, "camera"),
+            Command("insert.scan", "Scan Documents", self._scan_documents, "scan-text"),
             Command("insert.image", "Image…", self._choose_picture_file, "image"),
             Command("insert.pdf", "PDF pages…", self._choose_pdf_file, "file-stack"),
             Command("insert.file", "File…", self._choose_note_file, "paperclip"),
@@ -1270,10 +1294,19 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         ))))
         menu = self._menu(registry, self.format_toolbar.bar_row.get_last_child())
         menu.set_name('nt-insert-menu')
-        names = {'Image…': 'nt-insert-image', 'PDF pages…': 'nt-insert-pdf', 'File…': 'nt-insert-file', 'Recording': 'nt-insert-recording',
+        names = {'Take Photo': 'nt-insert-photo', 'Scan Documents': 'nt-insert-scan', 'Image…': 'nt-insert-image', 'PDF pages…': 'nt-insert-pdf', 'File…': 'nt-insert-file', 'Recording': 'nt-insert-recording',
                  'Divider': 'nt-insert-divider', 'Note inside this one': 'nt-insert-note-inside'}
         self._label_menu_controls(names)
         return menu
+
+    # Camera and Scan: the capture view over the note (notes_capture); results go in at the caret.
+    def _take_photo(self):
+        from .notes_capture import open_capture
+        return open_capture(self, 'photo')
+
+    def _scan_documents(self):
+        from .notes_capture import open_capture
+        return open_capture(self, 'scan')
 
     def _choose_picture_file(self):
         if self.current is None or not self.editor.get_editable():

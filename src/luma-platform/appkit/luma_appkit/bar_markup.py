@@ -402,22 +402,25 @@ class InkSwatch(ColorSwatch):
 
 
 class PenTools(MarkupTools):
-    """Handwriting tools with their widths and colours in the bar, never behind a menu.
+    """Handwriting tools for the action bar's tool mode: one bar, never an island over it.
 
         tools = PenTools(('pen', 'pencil', 'highlighter', 'eraser', 'lasso', 'shapes'), context=context,
                          on_tool=choose_tool, on_style=lambda ink, width: canvas.set_style(ink=ink, width=width),
                          on_option=lambda tool, mode: canvas.set_eraser(mode), on_state=save)
         tools.restore(saved)            # each tool's own widths, colours and slots
-        tools.attach(overlay)
+        center.show_tools(tools, before=[draw], after=[undo, redo, SEPARATOR, camera, scan, insert])
+        tools.set_actions('lasso', [BarAction('trash-2', tooltip='Delete selection', sensitive=False, ...)])
 
-    While a drawing tool is lit the row shows the tools, its three quick widths (drawn as strokes at
-    their real width and colour) and its three quick colours; the eraser shows its modes there instead.
+    `tools.keys` (the tool keys) goes in the bar's row; the PenTools box itself is the lit tool's details,
+    the bar's second row (`ActionCenter.show_tools`): its three quick widths (drawn as strokes at their real
+    width and colour) and its three quick colours; the eraser's modes; a tool's own actions (`set_actions`).
     The slot in use is filled (widths) or ringed (colours), and pressed for assistive technology.
-    Tapping the lit tool, the slot in use or the Options key grows the bar in place: a width slider
+    Tapping the lit tool, the slot in use or the Options key grows the bar further in place: a width slider
     with a live stroke, the highlighter's opacity, the fuller colour set and a custom colour. Moving
-    the slider or choosing a colour changes the slot in use (GoodNotes' presets). Each tool keeps its
-    own slots; `state()` is everything to keep across restarts and `on_state(state)` reports changes.
-    On a phone the row splits into tools over styles, the detail above them: the bar's bottom drawer.
+    the slider or choosing a colour changes the slot in use (GoodNotes' presets). A press outside the bar
+    folds that (`fold_details`). Each tool keeps its own slots; `state()` is everything to keep across
+    restarts and `on_state(state)` reports changes. On a phone the bar puts the keys under the details:
+    the whole bar is the bottom drawer.
     """
     __gtype_name__ = 'LumaUIPenTools'
 
@@ -440,23 +443,31 @@ class PenTools(MarkupTools):
         self.custom_open = False
         self._detail_tool = None
         self._quiet = False
+        self._shown = False
+        self._press_folded = False
+        self.actions = {}
         from .icons import image
         # The options key (sliders) leaves the tool row for the end of the style row.
         self.row.remove(self.style_button)
         self.buttons.remove(self.style_button)
         self.style_button.set_child(image('sliders-horizontal'))
+        # Not a palette of its own: the box is the bar's details row, the keys go in the bar's row.
+        for css in ('lumaui-ac-bar', 'lumaui-tool-palette'):
+            self.remove_css_class(css)
+        self.add_css_class('lumaui-pen-details')
         self.set_orientation(Gtk.Orientation.VERTICAL)
         self.remove(self.scroller)
+        self.keys = self.scroller
+        self.keys.add_css_class('lumaui-pen-keys')
         self.detail = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_UP, reveal_child=False)
         self.detail.add_css_class('lumaui-pen-detail-reveal')
-        self.strip = Gtk.Box()
-        self.strip.add_css_class('lumaui-pen-strip')
-        self.strip.append(self.scroller)
+        # A folded vertical revealer still measures its child's full width: a stale detail (the pen's
+        # slider and colours) would hold the bar wide after a tool without one is lit (the lasso's gap).
+        self.detail.connect('notify::child-revealed', self._detail_folded)
         self.style_row = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
         self.style_row.add_css_class('lumaui-pen-styles')
-        self.strip.append(self.style_row)
         self.append(self.detail)
-        self.append(self.strip)
+        self.append(self.style_row)
         self._build_quick()
         self._show_style()
 
@@ -488,6 +499,7 @@ class PenTools(MarkupTools):
             self.colours_box.append(swatch)
             self.colour_buttons.append(swatch)
         self.modes_box = Gtk.Box(valign=Gtk.Align.CENTER)
+        self.modes_box.add_css_class('lumaui-pen-modes')
         self.mode_buttons = {}
         for tool, choices in self.options.items():
             row = ConnectedButtonGroup()
@@ -504,9 +516,51 @@ class PenTools(MarkupTools):
             row.option_tool = tool
             self.modes_box.append(row)
             self.mode_buttons[tool] = (row, buttons)
+        self.actions_box = Gtk.Box(valign=Gtk.Align.CENTER)
+        self.actions_box.add_css_class('lumaui-pen-actions')
         self.style_rule = rule
-        for child in (self.widths_box, rule, self.colours_box, self.modes_box, self.style_button):
+        for child in (self.widths_box, rule, self.colours_box, self.modes_box, self.actions_box, self.style_button):
             self.style_row.append(child)
+
+    def set_actions(self, tool: str, items) -> None:
+        """`tool`'s own actions in its details row (Notes' lasso: Select all, Delete, Deselect), as bar
+        actions; one that can't act now is `BarAction(sensitive=False)`, shown, never hidden. Called again,
+        it replaces them (the app follows its selection)."""
+        from .action_center import make_control
+        self.actions[tool] = [make_control(item) for item in items]
+        if tool == self.tool:
+            self._show_style()
+
+    def set_shown(self, shown: bool) -> None:
+        """The tool mode is on: the details show while the lit tool has any."""
+        self._shown = bool(shown)
+        self._sync_visible()
+
+    def _sync_visible(self) -> None:
+        self.set_visible(self._shown and (self.style_row.get_visible() or self.expanded))
+
+    def fold_details(self, source=None) -> bool:
+        """A press outside the bar: fold the grown details. True when this press folded them, now or a
+        moment ago (the bar's light dismiss runs first, in the window's capture phase), so the app can
+        let the press only fold, never draw. A touch never folds: it is a palm or a pan until it lifts."""
+        from gi.repository import Gdk, GLib
+        if source == Gdk.InputSource.TOUCHSCREEN:
+            return False
+        if self.expanded:
+            self.set_expanded(False)
+            self._press_folded = True
+            GLib.idle_add(self._forget_press_fold)
+            return True
+        return self._press_folded
+
+    def _forget_press_fold(self) -> bool:
+        self._press_folded = False
+        return False
+
+    def _detail_folded(self, revealer, _pspec) -> None:
+        if not revealer.get_child_revealed() and not self.expanded:
+            revealer.set_child(None)
+            self._detail_tool = None
 
     def _mode_toggled(self, button, tool, value) -> None:
         if button.get_active():
@@ -670,6 +724,9 @@ class PenTools(MarkupTools):
         if not expanded:
             self.custom_open = False
         self.detail.set_reveal_child(expanded)
+        if not expanded and not self.detail.get_child_revealed():
+            self._detail_folded(self.detail, None)
+        self._sync_visible()
         for css in ('on',):
             (self.style_button.add_css_class if expanded else self.style_button.remove_css_class)(css)
         self.style_button.update_state([Gtk.AccessibleState.EXPANDED], [int(expanded)])
@@ -680,6 +737,17 @@ class PenTools(MarkupTools):
         memory = self._memory()
         drawing = memory is not None
         option_tool = self.tool if self.tool in self.mode_buttons else None
+        actions = self.actions.get(self.tool, ())
+        child = self.actions_box.get_first_child()
+        while child is not None:
+            following = child.get_next_sibling()
+            if child not in actions:
+                self.actions_box.remove(child)
+            child = following
+        for widget in actions:
+            if widget.get_parent() is not self.actions_box:
+                self.actions_box.append(widget)
+        self.actions_box.set_visible(bool(actions))
         self.widths_box.set_visible(drawing)
         self.colours_box.set_visible(drawing)
         self.style_rule.set_visible(drawing)
@@ -687,7 +755,8 @@ class PenTools(MarkupTools):
         self.modes_box.set_visible(option_tool is not None)
         for row, _buttons in self.mode_buttons.values():
             row.set_visible(row.option_tool == option_tool)
-        self.style_row.set_visible(drawing or option_tool is not None)
+        self.style_row.set_visible(drawing or option_tool is not None or bool(actions))
+        self._sync_visible()
         if not drawing:
             return
         for slot, button in enumerate(self.width_buttons):
@@ -860,27 +929,13 @@ class PenTools(MarkupTools):
     _phone_shape = None
 
     def _width(self, width):
-        super()._width(width)
         self._set_phone(0 < width < 560)
 
-    def _position(self, overlay, child, allocation):
-        # The overlay places the row at every allocation and knows the window's width then; the shape
-        # changes after it (never inside an allocation).
-        if child is self:
-            from .structure_adapt import window_width
-            from gi.repository import GLib
-            phone = 0 < window_width(self) < 560
-            if phone != self._phone_shape:
-                GLib.idle_add(self._set_phone, phone)
-        return super()._position(overlay, child, allocation)
-
     def _set_phone(self, phone: bool) -> bool:
-        """A phone: tools over styles, the details above both (the bar's bottom drawer)."""
-        if getattr(self, 'strip', None) is None or phone == self._phone_shape:
+        """A phone: the details span the bar (the bar itself is the bottom drawer)."""
+        if phone == self._phone_shape:
             return False
         self._phone_shape = phone
         (self.add_css_class if phone else self.remove_css_class)('phone')
-        self.strip.set_orientation(Gtk.Orientation.VERTICAL if phone else Gtk.Orientation.HORIZONTAL)
-        self.scroller.set_halign(Gtk.Align.CENTER if phone else Gtk.Align.FILL)
         self.queue_resize()
         return False
