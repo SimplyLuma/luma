@@ -30,6 +30,8 @@ def _log(*parts) -> None:
 
 TAP_SLOP = 10.0          # px a tapping finger may wander
 TAP_MS = 500             # longer than this is not a tap
+PALM_MS = 600            # a finger still down that went down this soon before the pen came is the hand
+PALM_EASE_MS = 160       # how long the note takes to slide back from a pan the hand made
 FLING_DECAY = 0.998      # per ms (UIScrollView "normal" deceleration)
 FLING_MIN = 0.05         # px/ms below which a glide stops
 
@@ -69,6 +71,7 @@ class TouchRouter:
         self._samples = []          # (ms, dx, dy) of the last moves, for the flick
         self._glide = None          # tick callback id while gliding
         self._velocity = (0.0, 0.0)
+        self._scroll0 = None        # scroll values when the first finger went down (a palm's pan undoes to it)
         self._pinch_at = None       # (zoom, frame point under the fingers at the start)
         self._inking = False        # a finger stroke is open on the ink
 
@@ -81,7 +84,7 @@ class TouchRouter:
         if kind not in (Gdk.EventType.TOUCH_BEGIN, Gdk.EventType.TOUCH_UPDATE, Gdk.EventType.TOUCH_END,
                         Gdk.EventType.TOUCH_CANCEL):
             if self._is_pen(event):
-                self._pen_near()
+                self._pen_near(event.get_time())
             return False
         sequence = event.get_event_sequence()
         if kind == Gdk.EventType.TOUCH_BEGIN:
@@ -105,6 +108,8 @@ class TouchRouter:
                     return True
                 self.mode, self.first, self._start, self._down = "press", sequence, (x, y), (wx, wy)
                 self._t0 = event.get_time()
+                h, v = self.scroller.get_hadjustment(), self.scroller.get_vadjustment()
+                self._scroll0 = (h.get_value(), v.get_value())   # where the note was: a palm's pan goes back here
                 self._samples = [(self._t0, 0.0, 0.0)]
             elif self.mode in ("picture", "twist", "picture-done"):
                 self.fingers[sequence] = (wx, wy)
@@ -203,6 +208,8 @@ class TouchRouter:
         pan under way goes on from there."""
         if self.mode == "pan":
             self._from = (self._from[0] + dx, self._from[1] + dy)
+        if self._scroll0 is not None:
+            self._scroll0 = (self._scroll0[0] + dx, self._scroll0[1] + dy)
 
     def _lift(self, ms) -> None:
         mode, self.mode = self.mode, None
@@ -252,7 +259,7 @@ class TouchRouter:
         device = event.get_device()
         return device is not None and device.get_source() == Gdk.InputSource.PEN
 
-    def _pen_near(self) -> None:
+    def _pen_near(self, ms: int | None = None) -> None:
         """The pen came to the glass. The touch screen drops fingers resting there (the writing hand)
         without a touch-end reaching the app, so every touch held here is forgotten: otherwise a lost
         finger stays 'down' and each later finger completes a pinch. (On the Surface no touch event
@@ -261,10 +268,43 @@ class TouchRouter:
             _log("pen near: drop", len(self.fingers), "fingers", self.mode)
             if self.mode in ("picture", "twist"):
                 self.ink.touch_picture("cancel", [])      # a picture a hand was moving goes back
+            if self._pinch_at is not None:
+                # A pinch under way ends where it shows: resetting the zoom gesture sends no end, and a
+                # pinch picture left up draws the note stretched while the pen writes underneath (the ink
+                # lands off the nib, more so toward the edges).
+                self._pinch_at = None
+                self.ink.pinch_end()
+            palm = (self.mode == "pan" and self._scroll0 is not None and ms is not None
+                    and 0 <= ms - self._t0 <= PALM_MS)
             self.fingers.clear()
             self.first, self.mode = None, None
             self._stop_glide()
             self.zoom.reset()
+            if palm:
+                # The hand came down just before the pen and the screen took it for a finger: its pan is
+                # undone, the note slides back to where it was (an iPad ignores a palm by its size; GTK
+                # never says how big a touch is, so the pen's arrival is what tells them apart).
+                _log("pen near: palm pan undone", ms - self._t0)
+                self._ease_to(self._scroll0)
+        self._scroll0 = None
+
+    def _ease_to(self, target) -> None:
+        h, v = self.scroller.get_hadjustment(), self.scroller.get_vadjustment()
+        start, t0 = (h.get_value(), v.get_value()), None
+
+        def step(_widget, clock):
+            nonlocal t0
+            now = clock.get_frame_time()
+            t0 = now if t0 is None else t0
+            k = min(1.0, (now - t0) / (PALM_EASE_MS * 1000.0))
+            k = 1 - (1 - k) ** 3                          # ease out
+            h.set_value(start[0] + (target[0] - start[0]) * k)
+            v.set_value(start[1] + (target[1] - start[1]) * k)
+            if k >= 1.0:
+                self._glide = None
+                return False
+            return True
+        self._glide = self.scroller.add_tick_callback(step)
 
     def _stop_glide(self) -> None:
         if self._glide is not None:

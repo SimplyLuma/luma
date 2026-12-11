@@ -838,6 +838,43 @@ class TouchTest(InkWindow):
         self.check_tap_types()
 
 
+    def test_the_pen_coming_near_mid_pinch_ends_the_pinch(self):
+        """A pinch is under way when the pen comes near (the router drops held fingers): the pinch ends
+        where it shows, so the note is never left drawn stretched while the pen writes."""
+        router = self.ink.touch
+        mx, my = self.middle_of_note()
+        router.mode, router._pinch_at = "pinch", (self.ink.frame.zoom, (mx, my))
+        router.fingers = {object(): (mx - 50, my), object(): (mx + 50, my)}
+        self.ink.pinch_begin((mx, my))
+        self.ink.pinch_move(1.5, (mx, my))
+        pump(.1)
+        self.assertIsNotNone(self.ink.frame.pinch_from)
+        router._pen_near()
+        pump(.3)
+        self.assertIsNone(self.ink.frame.pinch_from, 'the pinch picture stayed up after the pen came near')
+        self.assertIsNone(router._pinch_at)
+        self.assertGreater(self.ink.frame.zoom, 1.2, 'the pinch did not settle where it showed')
+
+    def test_a_palm_pan_just_before_the_pen_is_undone(self):
+        """The hand lands, the screen takes it for a finger and the note pans; the pen comes near within
+        PALM_MS: the note slides back to where it was. A pan older than that stays."""
+        from prairie_apps.notes_touch import PALM_MS
+        router, (h, v) = self.ink.touch, (self.w.body_scroll.get_hadjustment(), self.w.body_scroll.get_vadjustment())
+        for late, undone in ((PALM_MS // 2, True), (PALM_MS + 300, False)):
+            at = self.scroll()
+            router.mode, router._t0, router._scroll0 = "pan", 1000, at
+            router.fingers = {object(): (0.0, 0.0)}
+            h.set_value(at[0] + 60)
+            v.set_value(at[1] + 110)
+            moved = self.scroll()
+            router._pen_near(1000 + late)
+            pump(.4)
+            if undone:
+                self.assertEqual(self.scroll(), at, 'the palm\'s pan was not undone')
+            else:
+                self.assertEqual(self.scroll(), moved, 'an older pan was undone')
+            self.assertIsNone(router.mode)
+
     def test_a_touch_outside_the_open_details_only_folds_them(self):
         """The pen tools' widths and colours are open: a finger on the note folds them and does nothing
         else (no stroke, no pan); the next one draws again (Apple Notes, GoodNotes)."""
