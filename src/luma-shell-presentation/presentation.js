@@ -653,6 +653,7 @@ export class Presentation {
         Main.layoutManager.panelBox.hide();
         Main.panel.hide();
         Main.layoutManager.setChromeHidden(Main.layoutManager.panelBox, true);
+        this._reservePanelBox(false);
         for (const actor of global.get_window_actors())
             this._manage(actor.meta_window);
         const focused = [global.display.focus_window?.get_transient_for() ?? global.display.focus_window,
@@ -744,6 +745,7 @@ export class Presentation {
             if (window.get_compositor_private()) window.unminimize();
         }
         this._homeMinimized.clear();
+        this._reservePanelBox(true);
         Main.layoutManager.setChromeHidden(Main.layoutManager.panelBox, false);
         Main.shelf?._sync();
     }
@@ -909,6 +911,20 @@ export class Presentation {
         this._statusReserved = reserve;
         Main.layoutManager.untrackChrome(this._status);
         Main.layoutManager.trackChrome(this._status, {affectsStruts: reserve, trackFullscreen: false});
+    }
+
+    // The hidden top panel's box keeps the strut it was added with: in
+    // Tablet it moved the work area 34 px down, so a side-by-side pair (the
+    // only windows Tablet does not make fullscreen) started under the status
+    // bar with wallpaper above it, and below the inset its apps keep for the
+    // bar themselves. Handheld modes release it; Desktop gets it back.
+    _reservePanelBox(reserve) {
+        const box = Main.layoutManager.panelBox;
+        if (this._panelBoxReserved === reserve || !box)
+            return;
+        this._panelBoxReserved = reserve;
+        Main.layoutManager.untrackChrome(box);
+        Main.layoutManager.trackChrome(box, {affectsStruts: reserve, trackFullscreen: true});
     }
 
     // Tablet and Mobile give the screen to an application that asked for

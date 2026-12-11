@@ -393,8 +393,13 @@ export class TabletTasks {
     fill(window) {
         if (!this.enabled || !live(window)) return;
         const group = this.groupFor(window);
+        // The pair ends: a partner kept in a one-sided group reopened the half
+        // Home picker beside it, over this app, the next time it was focused.
+        // It comes back on its own, full screen.
         for (const other of [group?.left, group?.right].filter(other => other && other !== window)) {
+            this._detach(other);
             this.home._homeMinimized.add(other); other.minimize();
+            if (live(other)) other.make_fullscreen();
         }
         this._detach(window); this.active = null; this.pickerSide = null;
         this._trackPlacement([]);
@@ -561,8 +566,11 @@ export class TabletTasks {
         this._trackPlacement([this.active.left, this.active.right].filter(live));
         // Live resize is constrained to feasible client sizes. Closing is decided
         // by the finger's raw edge position, never by violating a client's limits.
-        if ([this.active.left, this.active.right].filter(live).some(window => !this.canFit(window))) {
-            this.fill(this.active.left ?? this.active.right);
+        // A client whose size hints outgrow its half (often its first buffer
+        // still carries Desktop hints) takes the screen; its partner leaves.
+        const tooWide = [this.active.left, this.active.right].filter(live).find(window => !this.canFit(window));
+        if (tooWide) {
+            this.fill(tooWide);
             return;
         }
         const minimum = Math.max(160 * this.home._scale,

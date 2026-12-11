@@ -48,6 +48,8 @@ jobs:
         run: gjs -m tests/gnome-shell/presentation/client-fullscreen-bars.js
       - name: Mobile windows sit below the status bar
         run: gjs -m tests/gnome-shell/presentation/mobile-work-area.js
+      - name: Tablet pairs start under the status bar and dissolve cleanly
+        run: gjs -m tests/gnome-shell/presentation/tablet-split-chrome.js
       - name: Quick Options' Experience picker stays footer text
         run: gjs -m tests/gnome-shell/presentation/options-mode-picker.js
       - name: Quick Options' round menu toggles open their menus
