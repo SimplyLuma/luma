@@ -31,8 +31,14 @@
 # libcamera simple IPA tuning files for the six sensors ship under
 # /etc. The ADSP remoteproc auto-recovery is disabled (s2idle survival
 # workaround).
+# The GNSS stack follows the nura recipe: gnssmon (nura gnssmon-v9,
+# unchanged) streams NMEA from the ADSP LOC QRTR service, qraw (the
+# lost nura tool re-derived from its wrapper call pattern) unlocks the
+# GNSS engine via QMI_LOC SET_ENGINE_LOCKED, nmea-sock replaces socat
+# and serves the stream on /var/run/gps-nmea.sock, and the geoclue
+# network-nmea drop-in feeds the location framework.
 Name:           luma-reatoll-platform
-Version:        0.6.3
+Version:        0.6.4
 Release:        1.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
@@ -43,11 +49,13 @@ BuildRequires:  systemd-rpm-macros
 Requires:       bash
 Requires:       device-mapper-libs
 Requires:       findutils
+Requires:       geoclue2
 Requires:       gawk
 Requires:       grep
 Requires:       hexagonrpcd
 Requires:       kmod
 Requires:       make-dynpart-mappings
+Requires:       qrtr
 Requires:       rmtfs
 Requires:       systemd
 Requires:       tqftpserv
@@ -60,7 +68,9 @@ the enablement of rmtfs, tqftpserv and the hexagonrpcd FastRPC
 servers for the ADSP, and the deterministic modem bring-up chain
 (crash-window wait, qrtr-smd, UIM provisioning, ModemManager retries)
 and the SSC sensors chain (hexagonrpc layout, sensors protection
-domain server, self-healing iio-sensor-proxy). The camera stack comes
+domain server, self-healing iio-sensor-proxy). The GNSS stack brings the ADSP LOC
+service online the nura way (gnssmon NMEA stream, qraw engine unlock,
+nmea-sock unix socket) and feeds geoclue network-nmea. The camera stack comes
 up at boot: the camera bring-up service powers the camera island,
 binds the CCI and camss drivers and modprobes the sensor modules, and
 the libcamera simple IPA tuning files for the six sensors ship under
@@ -81,7 +91,7 @@ cp -a root/. %{buildroot}/
 # and the rmtfs, tqftpserv and hexagonrpcd units come from other
 # packages.
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants %{buildroot}%{_unitdir}/sysinit.target.wants
-for unit in rmtfs tqftpserv hexagonrpcd-adsp-rootpd hexagonrpcd-ssc hexagonrpcd-sdsp msm-firmware-loader-unpack luma-camera-bringup luma-modem-bringup rproc-adsp-recovery-off; do
+for unit in rmtfs tqftpserv hexagonrpcd-adsp-rootpd hexagonrpcd-ssc hexagonrpcd-sdsp msm-firmware-loader-unpack luma-camera-bringup luma-modem-bringup rproc-adsp-recovery-off qcom-gps; do
   ln -s ../$unit.service %{buildroot}%{_unitdir}/multi-user.target.wants/$unit.service
 done
 ln -s ../msm-firmware-loader.service %{buildroot}%{_unitdir}/sysinit.target.wants/msm-firmware-loader.service
@@ -207,6 +217,25 @@ done
 grep -q 'blackLevel' %{buildroot}/etc/libcamera/ipa/simple/imx471.yaml
 grep -q 'ccms' %{buildroot}/etc/libcamera/ipa/simple/s5kgw1.yaml
 
+# GNSS (session 54): ADSP LOC via QRTR, nura-parity chain
+test -x %{buildroot}/usr/sbin/gnssmon
+test -x %{buildroot}/usr/sbin/qraw
+test -x %{buildroot}/usr/sbin/nmea-sock
+test -x %{buildroot}/usr/sbin/luma-gps.sh
+grep -q 'qrtr-lookup' %{buildroot}/usr/sbin/luma-gps.sh
+grep -q '01040001000000' %{buildroot}/usr/sbin/luma-gps.sh
+grep -q 'gps-nmea.sock' %{buildroot}/usr/sbin/luma-gps.sh
+test -f %{buildroot}%{_unitdir}/qcom-gps.service
+grep -q 'ExecStart=/usr/sbin/luma-gps.sh' %{buildroot}%{_unitdir}/qcom-gps.service
+grep -q 'Restart=always' %{buildroot}%{_unitdir}/qcom-gps.service
+test -L %{buildroot}%{_unitdir}/multi-user.target.wants/qcom-gps.service
+test -f %{buildroot}%{_sysconfdir}/geoclue/conf.d/91-luma-gps.conf
+grep -q 'nmea-socket=/var/run/gps-nmea.sock' %{buildroot}%{_sysconfdir}/geoclue/conf.d/91-luma-gps.conf
+for f in gnssmon.c qraw.c nmea-sock.c; do
+  test -f %{buildroot}/usr/share/device-realme-reatoll/gnss/$f
+done
+grep -q 'socket(42,SOCK_DGRAM,0)' %{buildroot}/usr/share/device-realme-reatoll/gnss/gnssmon.c
+
 %files
 /usr/sbin/msm-firmware-loader.sh
 /usr/sbin/luma-ssc-layout.sh
@@ -273,7 +302,32 @@ grep -q 'ccms' %{buildroot}/etc/libcamera/ipa/simple/s5kgw1.yaml
 %{_unitdir}/luma-pas-module.service
 %{_unitdir}/sysinit.target.wants/luma-pas-module.service
 
+# GNSS (session 54): LOC via QRTR, NMEA socket, geoclue network-nmea
+/usr/sbin/gnssmon
+/usr/sbin/qraw
+/usr/sbin/nmea-sock
+/usr/sbin/luma-gps.sh
+%{_unitdir}/qcom-gps.service
+%{_unitdir}/multi-user.target.wants/qcom-gps.service
+%config(noreplace) %{_sysconfdir}/geoclue/conf.d/91-luma-gps.conf
+/usr/share/device-realme-reatoll/gnss/gnssmon.c
+/usr/share/device-realme-reatoll/gnss/qraw.c
+/usr/share/device-realme-reatoll/gnss/nmea-sock.c
+
 %changelog
+* Fri Dec 11 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.4-1.luma.1
+- GNSS online (session 54, nura parity): gnssmon (the nura gnssmon-v9
+  source, unchanged) streams NMEA from the ADSP LOC service over
+  AF_QIPCRTR and answers the modem time-inject request; qraw re-derives
+  the lost nura qraw tool (QMI_LOC GET/SET_ENGINE_LOCKED) and unlocks the
+  GNSS engine - without the unlock the engine reports session status 7 and
+  never fixes; nmea-sock replaces socat and serves the stream on
+  /var/run/gps-nmea.sock; the geoclue network-nmea drop-in consumes it
+  (source accuracy 8). qcom-gps.service starts the chain at boot with
+  Restart=always. Verified live: engine unlock, NMEA flow, satellites
+  tracked, geoclue client E2E location delivered. Sources ship under
+  /usr/share/device-realme-reatoll/gnss.
+
 * Fri Dec 11 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.3-1.luma.1
 - rmtfs-reatoll synced to the session-52 instrumented rmtfs 1.3 build (the
   binary the phone has been running since session 52): same reatoll storage
