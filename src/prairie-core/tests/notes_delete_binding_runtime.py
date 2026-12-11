@@ -385,6 +385,43 @@ class FolderDelete(unittest.TestCase):
         command = next(c for g in shown[0].groups for c in g.commands if c.id == 'folders.new')
         self.assertEqual(command.execute, self.w._new_folder_form)   # the New folder form, not a page
 
+    def _assert_menu_at(self, menu, widget, x, y):
+        from gi.repository import Graphene
+        from luma_appkit.context_menu import EDGE_MARGIN, ContextMenu
+        from luma_appkit.structure_layers import LayerHost
+        self.assertIsInstance(menu, ContextMenu)
+        host = LayerHost.window_host(widget)
+        ok, point = widget.compute_point(host, Graphene.Point().init(float(x), float(y)))
+        self.assertTrue(ok)
+        rect = menu.get_pointing_to()
+        self.assertEqual((rect.x, rect.y, rect.width, rect.height), (round(point.x), round(point.y), 1, 1))
+        ok, bounds = menu.compute_bounds(host)
+        self.assertTrue(ok)
+        self.assertGreaterEqual(bounds.get_y(), EDGE_MARGIN - .5)
+        self.assertLessEqual(bounds.get_y() + bounds.get_height(), host.get_height() - EDGE_MARGIN + .5)
+        self.assertGreaterEqual(bounds.get_x(), EDGE_MARGIN - .5)
+        menu.close()
+        pump(.1)
+
+    def test_sidebar_row_and_folder_menus_open_at_the_press_point(self):
+        """A pen's barrel press low in the sidebar opens the menu there, clear of the bottom gesture band."""
+        shown = []
+        real = self.w.show_menu
+        with mock.patch.object(self.w, 'show_menu', side_effect=lambda *a: shown.append(real(*a)) or shown[-1]):
+            sidebar = self.w.sidebar_list
+            y = sidebar.get_height() - 4
+            self.assertTrue(self.w._sidebar_context(None, 1, 30, y))
+            pump(.2)
+            self._assert_menu_at(shown[-1], sidebar, 30, y)
+            folder_row = self.w.folder_rows[self.bs.id]
+            folder_row._context(None, 1, 12, 6)
+            pump(.2)
+            self._assert_menu_at(shown[-1], folder_row, 12, 6)
+            note_row = next(r for r in self.w.note_rows.values() if r.get_mapped())
+            note_row._context(None, 1, 20, 8)
+            pump(.2)
+            self.assertIn('nt-command-note-delete', [b.get_name() for b in shown[-1].buttons])
+            self._assert_menu_at(shown[-1], note_row, 20, 8)
 
 if __name__ == '__main__':
     unittest.main()
