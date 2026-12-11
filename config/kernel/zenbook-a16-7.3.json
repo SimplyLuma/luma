@@ -185,9 +185,13 @@
       {
         "path": "0038-arm64-dts-qcom-glymur-asus-zenbook-a16-Add-chassis-t.patch",
         "sha256": "76685f2a54e458895fdc7d9a88aa5ee0492d1793775904ef4fa8e8587d2dbd28"
+      },
+      {
+        "path": "0039-power-supply-qcom_battmgr-Give-the-USB-supply-one-onl.patch",
+        "sha256": "048bfdfaf82eb5669fc90552bf910a4f84035a740f7e203fdafb43d350e440e4"
       }
     ],
-    "result_tree": "2a385c5045fed8943ff5c9d7af66cf864ff04aa5"
+    "result_tree": "20e6305b970830311af47632158f432330cf0eaa"
   },
   "base_config": {
     "source": "a16",

@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Fri, 11 Dec 2026 13:05:00 -0600
+Subject: [PATCH 39/39] power: supply: qcom_battmgr: Give the USB supply one
+ online state on X1E80100
+
+On X1E80100 the USB supply's online state has two writers. The battery
+status response sets it from the charging source, with a change
+notification when it differs, and the reply to a USB_ONLINE property
+request overwrites it. Glymur firmware answers every USB property with 0
+while it charges from USB-C, so the two disagree: each battery read flips
+the state back and sends a uevent, and a reader that refreshes on that
+uevent (Android's healthd under Waydroid) keeps the firmware busy without
+pause. On the Asus Zenbook A16 this was 133 power_supply uevents and about
+4,300 glink interrupts per second, and the USB supply read offline while
+charging.
+
+Keep both inputs, report the supply online when either says so, and
+announce only a change of that result. With this, the uevents stop
+(none in 10 s with healthd running) and the USB supply reads online
+while charging from USB-C.
+---
+ drivers/power/supply/qcom_battmgr.c | 32 +++++++++++++++++++++++++++++---
+ 1 file changed, 29 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/power/supply/qcom_battmgr.c b/drivers/power/supply/qcom_battmgr.c
+--- a/drivers/power/supply/qcom_battmgr.c
++++ b/drivers/power/supply/qcom_battmgr.c
+@@ -308,6 +308,8 @@
+ 
+ struct qcom_battmgr_usb {
+ 	bool online;
++	bool prop_online;
++	bool source_online;
+ 	unsigned int voltage_now;
+ 	unsigned int voltage_max;
+ 	unsigned int current_now;
+@@ -1549,6 +1551,29 @@
+ 	*online = value;
+ 	if (psy)
+ 		power_supply_changed(psy);
++}
++
++/*
++ * The USB supply has two sources of its online state: the battery status
++ * response names USB as the charging source, and X1E80100 firmware also
++ * answers a USB_ONLINE property request. They need not agree (Glymur firmware
++ * answers every USB property with 0 while it charges from USB-C), so report
++ * the supply online when either says so and announce only a change of that
++ * result. Letting each answer overwrite the other made every battery read
++ * flip the state and send a uevent, and a reader that refreshes on that
++ * uevent, such as Android's healthd, kept the firmware busy without pause.
++ */
++static void qcom_battmgr_sc8280xp_usb_online(struct qcom_battmgr *battmgr,
++					     bool notify)
++{
++	bool online = battmgr->usb.prop_online || battmgr->usb.source_online;
++
++	if (battmgr->usb.online == online)
++		return;
++
++	battmgr->usb.online = online;
++	if (notify && battmgr->usb_psy)
++		power_supply_changed(battmgr->usb_psy);
+ }
+ 
+ static void qcom_battmgr_sc8280xp_callback(struct qcom_battmgr *battmgr,
+@@ -1629,8 +1654,8 @@
+ 		source = le32_to_cpu(resp->status.charging_source);
+ 		qcom_battmgr_sc8280xp_set_online(battmgr->ac_psy, &battmgr->ac.online,
+ 						 source == BATTMGR_CHARGING_SOURCE_AC);
+-		qcom_battmgr_sc8280xp_set_online(battmgr->usb_psy, &battmgr->usb.online,
+-						 source == BATTMGR_CHARGING_SOURCE_USB);
++		battmgr->usb.source_online = source == BATTMGR_CHARGING_SOURCE_USB;
++		qcom_battmgr_sc8280xp_usb_online(battmgr, true);
+ 		qcom_battmgr_sc8280xp_set_online(battmgr->wls_psy, &battmgr->wireless.online,
+ 						 source == BATTMGR_CHARGING_SOURCE_WIRELESS);
+ 		if (battmgr->info.last_full_capacity != 0) {
+@@ -1675,7 +1700,8 @@
+ 
+ 		switch (property) {
+ 		case USB_ONLINE:
+-			battmgr->usb.online = le32_to_cpu(resp->intval.value);
++			battmgr->usb.prop_online = le32_to_cpu(resp->intval.value);
++			qcom_battmgr_sc8280xp_usb_online(battmgr, false);
+ 			break;
+ 		case USB_VOLT_NOW:
+ 			battmgr->usb.voltage_now = le32_to_cpu(resp->intval.value);
+-- 
+2.47.0
+
