@@ -346,10 +346,11 @@ def float_at_point(host: Gtk.Widget, widget: Gtk.Widget, x: float, y: float, *, 
     left = backward if across else forward
     if hw > 0:
         left = max(edge, min(left, hw - bw - edge))
-    top, up = y, False
-    if hh > 0 and y + bh > hh - edge:
+    top, up = (max(y, edge) if hh > 0 else y), False   # a press inside the top band still opens clear of it
+    if hh > 0 and top + bh > hh - edge:
         if y - bh >= edge:
-            top, up = y - bh, True
+            # its bottom at the point, never inside the edge band (a press in the band still clears it)
+            top, up = min(y, hh - edge) - bh, True
         else:
             top = max(edge, hh - bh - edge)
     if rtl and hw > 0:
@@ -503,7 +504,7 @@ class FloatingMenu(Gtk.Box):
 
     def popup(self, anchor: Gtk.Widget, *, x: float | None = None, y: float | None = None, align: str = "end",
               frame_bottom: int | None = None, frame_max_fraction: float | None = None,
-              frame_opaque: bool | None = None, side: str | None = None) -> "FloatingMenu":
+              frame_opaque: bool | None = None, side: str | None = None, edge: int = 8) -> "FloatingMenu":
         """Open from `anchor`.
 
         With `x` and `y` (a point in `anchor`'s coordinates: the pointer of a right click, the touch
@@ -512,7 +513,8 @@ class FloatingMenu(Gtk.Box):
         lower half of the window, as v70's lMenu), as for the Menu key or Shift+F10.
 
         `align` lines the menu up with the anchor's "start", "center" or "end" edge; `side` ("above" or
-        "below") fixes that side and clamps to the window edge (Memos' speed menu rises).
+        "below") fixes that side and clamps to the window edge (Memos' speed menu rises). `edge` is the
+        least distance kept from the window's edges (ContextMenu keeps 24, clear of gesture zones).
         """
         if side not in (None, "above", "below"):
             raise ValueError('a menu opens "above" or "below" its anchor')
@@ -534,6 +536,9 @@ class FloatingMenu(Gtk.Box):
             # the app's own drawer grows in place (Hop's .hp-grow) rather than the shared drawer covering it
             self.grow(anchor, *self._grow_host)
             return self
+        if x is not None:
+            ok, point = anchor.compute_point(host, Graphene.Point().init(float(x), float(y)))
+            self._point_placed(*((point.x, point.y) if ok else (float(x), float(y))))
         if phone:
             # v71: on a phone every menu rises from the bar's place (the bar's frame), not a drawer.
             from .bar_frame import BarFrame
@@ -552,7 +557,7 @@ class FloatingMenu(Gtk.Box):
         if x is not None:
             ok, point = anchor.compute_point(host, Graphene.Point().init(float(x), float(y)))
             px, py = (point.x, point.y) if ok else (float(x), float(y))
-            float_at_point(host, self, px, py)
+            float_at_point(host, self, px, py, edge=edge)
         else:
             rect = rect_in(host, anchor)
             # A menu from a control on a floating bar clears the bar: 8 from the bar's edge, not the control's
@@ -565,7 +570,7 @@ class FloatingMenu(Gtk.Box):
                     break
                 a = a.get_parent()
             prefer = side or ("above" if rect.y > host.get_height() * 0.5 else "below")
-            float_at(host, self, rect, prefer=prefer, align=align, offset=8, edge=8, flip=side is None)
+            float_at(host, self, rect, prefer=prefer, align=align, offset=8, edge=edge, flip=side is None)
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._key)
         if root is not None:
@@ -574,6 +579,9 @@ class FloatingMenu(Gtk.Box):
         if self.buttons:
             self.buttons[0].grab_focus()
         return self
+
+    def _point_placed(self, x: float, y: float) -> None:
+        """The press point a context menu opens at, in the layer host's coordinates (ContextMenu keeps it)."""
 
     def _present(self, host: LayerHost) -> None:
         """Lay the card over `host`, the window's one top layer, scrolling when taller than it."""

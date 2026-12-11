@@ -320,6 +320,9 @@ __all__ = [
     "MarkValue",
     "MenuSection",
     "RichMenuItem",
+    "ContextHeading",
+    "ContextItem",
+    "ContextMenu",
     "APP_ICON_SIZES",
     "AppIcon",
     "NoteCard",
@@ -661,6 +664,9 @@ def __getattr__(name: str):
     if name in {"MARK_HUES", "Mark", "MarkButton", "MarkPicker", "MarkValue"}:
         from . import rows_mark
         return getattr(rows_mark, name)
+    if name in {"ContextHeading", "ContextItem", "ContextMenu"}:
+        from . import context_menu
+        return getattr(context_menu, name)
     if name in {"MenuSection", "RichMenuItem"}:
         from . import rows_menu
         return getattr(rows_menu, name)

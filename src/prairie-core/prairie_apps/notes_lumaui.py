@@ -24,7 +24,7 @@ from luma_appkit import (
     lumaui_tokens, type_font, type_metrics,
 )
 from luma_appkit.action_bubble import FloatingMenu, SearchMenu, MenuItem
-from luma_appkit.rows_menu import RichMenuItem
+from luma_appkit.context_menu import EDGE_MARGIN, ContextItem, ContextMenu, on_context_press
 from .notes import NotesWindow, NoteRow, FolderRow, UNTITLED, _double_click_ms, _last_saved_label
 from luma_appkit.rows_navigation import append_section
 from .notes_backend import Note, Folder
@@ -181,9 +181,8 @@ class _TreeRow(SidebarRow):
         self.label_stack = self.title_stack
         self.title = self.title_label
         self.label = self.title_label
-        secondary = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
-        secondary.connect('pressed', self._context)
-        self.add_controller(secondary)
+        # Right-click, the pen's barrel button, a long-press or the Menu key: the row's menu at the press.
+        on_context_press(self, lambda gesture, x, y: self._context(gesture, 1, x, y))
         click = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
         click.connect('pressed', lambda _g, count, _x, _y: self.begin_rename() if count == 2 else None)
         self.add_controller(click)
@@ -204,10 +203,12 @@ class _TreeRow(SidebarRow):
         return self.title_stack.get_visible_child_name() == 'rename'
 
     def _context(self, gesture, _count, x, y):
-        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        if gesture is not None:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
         commands = (self.window.folder_commands(self.folder) if self.is_folder
                     else self.window.note_commands(self.note))
         self.window.show_menu(commands, self, x, y)
+        return True
 
 
 class NotesLumaWindow(NotesPhone, NotesWindow):
@@ -428,9 +429,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.sidebar.set_name("nt-sidebar")
         self.sidebar_list = self.sidebar.list
         self.sidebar_list.connect("row-activated", self._row_activated)
-        blank_menu = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
-        blank_menu.connect("pressed", self._sidebar_context)
-        self.sidebar_list.add_controller(blank_menu)
+        on_context_press(self.sidebar_list, lambda gesture, x, y: self._sidebar_context(gesture, 1, x, y))
         root_drop = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
         root_drop.set_propagation_phase(Gtk.PropagationPhase.BUBBLE)
         root_drop.connect('drop', self._blank_root_drop)
@@ -1511,32 +1510,23 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.page.changed()
         self.editor.grab_focus()
 
-    def _menu(self, registry, anchor):
-        rows, commands = [], []
-        for group in registry.visible_groups():
-            if rows:
-                rows.append(None)
-            if group.label:
-                rows.append(group.label)
-            for command in group.commands:
-                rows.append(RichMenuItem(command.label, icon=command.icon,
-                            danger=command.destructive,
-                            checked=bool(command.checked and command.checked()),
-                            on_activate=lambda cid=command.id: registry.invoke(cid)))
-                commands.append(command)
-        menu = FloatingMenu(rows)
-        for button, command in zip(menu.buttons, commands):
-            button.set_name('nt-command-' + command.id.replace('.', '-'))
-            button.set_sensitive(bool(command.enabled()))
-        menu.popup(anchor)
-        self._label_menu_controls({command.label: 'nt-command-' + command.id.replace('.', '-')
-                                   for command in commands})
+    def _menu(self, registry, anchor, x=None, y=None):
+        """A command menu: LumaUI's standard context menu, at the press point when there is one."""
+        def name(command):
+            return 'nt-command-' + command.id.replace('.', '-')
+        commands = [command for group in registry.visible_groups() for command in group.commands]
+        menu = ContextMenu.from_registry(registry, names=name)
+        if x is None or y is None:
+            menu.popup(anchor, edge=EDGE_MARGIN)
+        else:
+            menu.popup_at(anchor, x, y)
+        self._label_menu_controls({command.label: name(command) for command in commands})
         return menu
 
-    def show_menu(self, registry, parent, _x=0, _y=0):
-        # Tree and image context actions use the same public shared menu route
-        # as Insert; the inherited command_popover is the legacy renderer.
-        return self._menu(registry, parent)
+    def show_menu(self, registry, parent, x=None, y=None):
+        # Tree, blank-sidebar and picture menus all open at the press point (not under the whole
+        # list, which put a pen's menu in the screen's bottom gesture band).
+        return self._menu(registry, parent, x, y)
 
     def _picture_registry(self, picture):
         registry = super()._picture_registry(picture)
@@ -1551,18 +1541,18 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                     active_subject() and (cid == 'picture.copy' or self.editor.get_editable()) and enabled())
             for command in group.commands)) for group in registry.groups)
 
-    def _show_picture_bar(self, picture):
+    def _show_picture_bar(self, picture, x=None, y=None):
         if self.picture_bar is not None:
             self.picture_bar.popdown()
-        menu = self._menu(self._picture_registry(picture), picture)
+        menu = self._menu(self._picture_registry(picture), picture, x, y)
         menu.set_name('nt-picture-menu')
         # RichTextPage's existing controller expects a popdown method. This
         # nonvisual adapter preserves it while FloatingMenu owns presentation.
         menu.popdown = menu.close
         self.picture_bar = self.page.picture_bar = menu
 
-    def _picture_menu(self, picture, _x, _y):
-        self._show_picture_bar(picture)
+    def _picture_menu(self, picture, x, y):
+        self._show_picture_bar(picture, x, y)
 
     def _turn_picture(self, picture):
         """A quarter turn clockwise (a free turn is the handle at the picture's top)."""
@@ -2415,11 +2405,15 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         )),))
 
     def _sidebar_context(self, gesture, _press, x, y):
+        if y is None:
+            return False   # the Menu key goes to the focused row's own menu
         row = self.sidebar_list.get_row_at_y(int(y))
         if row is not None and row.get_visible() and isinstance(row, _TreeRow):
-            return   # a page or folder row has its own menu
-        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            return False   # a page or folder row has its own menu
+        if gesture is not None:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
         self.show_menu(self.sidebar_commands(), self.sidebar_list, x, y)
+        return True
 
     def _can_leave_document(self):
         self._flush_save()
@@ -2592,11 +2586,12 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         actions.append(create_button)
         form.append(actions)
         title = 'New folder' + (' in ' + self.store.get_folder(parent_id).name if parent_id else '')
-        menu = FloatingMenu([MenuSection(form, label=title)], label=title)
+        # Custom content, deliberately: the standard menu's card and placement around a form.
+        menu = ContextMenu([MenuSection(form, label=title)], label=title)
         menu.set_name('nt-new-folder-menu')
         field.entry.set_name('nt-folder-name')
         field.entry.connect('activate', lambda _entry: create())
-        menu.popup(self.foot)
+        menu.popup(self.foot, edge=EDGE_MARGIN)
         field.grab_focus()
         self.folder_form = menu
 
@@ -2856,12 +2851,11 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             panel.set_name('nt-move-menu')
             self.format_toolbar.grow('move', panel)
             return panel
-        rows = ['Move to'] + [RichMenuItem(('\u2003' * depth) + folder.name, icon='folder', checked=folder.id == current,
-                                           on_activate=lambda f=folder.id: move(f)) for folder, depth in folders]
-        menu = FloatingMenu(rows, label='Move to folder')
-        for button, (folder, _depth) in zip(menu.buttons, folders):
-            button.set_name('nt-move-' + folder.id)
-        menu.popup(anchor or self.corner.controls['more'])
+        rows = ['Move to'] + [ContextItem(('\u2003' * depth) + folder.name, icon='folder', checked=folder.id == current,
+                                          name='nt-move-' + folder.id, on_activate=lambda f=folder.id: move(f))
+                              for folder, depth in folders]
+        menu = ContextMenu(rows, label='Move to folder')
+        menu.popup(anchor or self.corner.controls['more'], edge=EDGE_MARGIN)
         menu.set_name('nt-move-menu')
         return menu
 
