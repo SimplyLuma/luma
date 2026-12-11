@@ -1105,7 +1105,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                                    ("numbered", "list-ordered", "Numbered list")):
             items.append(BarAction(icon, tooltip=label, on_activate=lambda s=style: self._tool(s)))
         self.insert_item = BarAction("plus", tooltip="Insert", on_activate=self._insert_menu)
-        items.extend([SEPARATOR, BarAction("pen-line", tooltip="Draw", on_activate=self._toggle_draw), SEPARATOR,
+        items.extend([SEPARATOR, BarAction("pen-line", tooltip="Draw", on_activate=self._toggle_draw),
                       BarAction("camera", tooltip="Take Photo", on_activate=self._take_photo),
                       BarAction("scan-text", tooltip="Scan Documents", on_activate=self._scan_documents),
                       self.insert_item])
