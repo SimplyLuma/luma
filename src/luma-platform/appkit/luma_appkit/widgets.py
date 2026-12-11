@@ -2107,6 +2107,9 @@ class AppWindow(Adw.ApplicationWindow):
         self.add_action(self._status_ink)
         from .session_context import session_context
         self._context_unsubscribe = session_context().watch(self._apply_session_context)
+        # Maximized on a handheld means below the Shell's status bar: re-apply,
+        # so the frame and every status_inset reader follow.
+        self.connect("notify::maximized", lambda *_args: self._apply_session_context(self.context))
         self.connect("unrealize", self._pause_session_context)
         self.connect("realize", self._resume_session_context)
 
@@ -2147,9 +2150,12 @@ class AppWindow(Adw.ApplicationWindow):
     @property
     def status_inset(self) -> int:
         """The room the phone's clock takes at the top (44 on a phone, 0 elsewhere): what a
-        bleeding page (`set_phone_bleed`) pads itself by."""
+        bleeding page (`set_phone_bleed`) pads itself by. 0 when the Shell already placed the
+        window below its status bar (lumaui-status-reserved)."""
         from .lumaui_tokens import PHONE_FRAME
-        return PHONE_FRAME["status"] if self.phone_device else 0
+        if not self.phone_device or self.has_css_class("lumaui-status-reserved"):
+            return 0
+        return PHONE_FRAME["status"]
 
     def set_phone_bleed(self, bleed: bool = True) -> None:
         """On a phone, let the content run under the clock (v71 Weather, Photos, Maps paint

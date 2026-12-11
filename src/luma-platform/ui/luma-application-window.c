@@ -80,6 +80,10 @@ static void apply_window_context(GtkWindow *window, GtkWidget *titlebar,
     gtk_widget_remove_css_class(GTK_WIDGET(window), "lumaui-phone-device");
   else
     gtk_widget_add_css_class(GTK_WIDGET(window), "lumaui-phone-device");
+  /* Mobile maximizes an ordinary window into the work area below the Shell's status bar, which reserves that
+   * edge: the frame must not reserve it again. */
+  luma_ui_set_css_class(GTK_WIDGET(window), "lumaui-status-reserved",
+      !decorated && !tv && gtk_window_is_maximized(window));
   gtk_window_set_decorated(window, decorated);
   /* set_immersive_fullscreen: while full screen the content is the whole screen, the title row comes back with the
    * window */
@@ -108,6 +112,11 @@ static void context_changed(LumaContext *context, GParamSpec *pspec,
                              LumaApplicationWindow *self) {
   (void)context; (void)pspec;
   apply_context(self);
+}
+
+static void maximized_changed(GObject *object, GParamSpec *pspec, gpointer data) {
+  (void)pspec; (void)data;
+  apply_context(LUMA_APPLICATION_WINDOW(object));
 }
 
 static void luma_application_window_get_property(GObject *object, guint id,
@@ -151,6 +160,8 @@ static void luma_application_window_constructed(GObject *object) {
   /* GtkWindow:application is not a construct property: g_object_new() sets it after constructed(), so the
    * identity comes when the application does (a window made with one, or given one later). */
   g_signal_connect(self, "notify::application", G_CALLBACK(application_changed), NULL);
+  /* Maximized on a handheld means below the Shell's status bar. */
+  g_signal_connect(self, "notify::maximized", G_CALLBACK(maximized_changed), NULL);
   add_identity(self);
 }
 
@@ -679,7 +690,8 @@ void luma_application_window_set_status_bar_style(LumaApplicationWindow *self, c
 
 int luma_application_window_get_status_inset(LumaApplicationWindow *self) {
   g_return_val_if_fail(LUMA_IS_APPLICATION_WINDOW(self), 0);
-  return gtk_widget_has_css_class(GTK_WIDGET(self), "lumaui-phone-device") ? LUMA_UI_PHONE_FRAME_STATUS : 0;
+  return gtk_widget_has_css_class(GTK_WIDGET(self), "lumaui-phone-device") &&
+         !gtk_widget_has_css_class(GTK_WIDGET(self), "lumaui-status-reserved") ? LUMA_UI_PHONE_FRAME_STATUS : 0;
 }
 
 void luma_application_window_set_body(LumaApplicationWindow *self,
