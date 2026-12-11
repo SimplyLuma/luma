@@ -107,7 +107,7 @@ class PenToolsTest(InkWindow):
         self.assertEqual(tools.memory['highlighter']['opacity'], 38)
         self.assertEqual(tools.option['eraser'], 'stroke')
 
-    def test_phone_splits_tools_over_styles(self):
+    def test_phone_puts_the_keys_over_the_row_in_one_bar(self):
         self.resize(390, 844)
         self.w._flush_save()
         self.w._phone_open(self.w.store.get_note('3'))
@@ -115,7 +115,10 @@ class PenToolsTest(InkWindow):
         self.w.page.ink.over.emit('pen-near', True)
         pump(.8)
         self.assertIn('phone', self.w.markup.get_css_classes())
-        self.assertEqual(self.w.markup.strip.get_orientation(), Gtk.Orientation.VERTICAL)
+        bar = self.w.format_toolbar
+        self.assertTrue(self.w.markup.keys.is_ancestor(bar.head_row))   # the keys over the row, in one bar
+        self.assertFalse(self.w.markup.keys.is_ancestor(bar.bar_row))
+        self.assertTrue(bar.head_row.get_visible())
 
 
 class PaperColourTest(InkWindow):
@@ -299,6 +302,57 @@ class PenPictures(InkWindow):
         pump(.4)
         self.w._paper_menu()
         self._save(f'desktop-{self._theme()}-paper-menu')
+
+
+@unittest.skipUnless(os.environ.get('NOTES_INK_SHOTS'), 'NOTES_INK_SHOTS not set')
+class BarPictures(PenPictures):
+    """The one draw-mode bar for every tool, folded and grown: desktop and phone, or the Surface-sized tablet
+    with LUMA_DEVICE_CLASS=tablet. Run once light, once with DARK=1."""
+
+    def sizes(self):
+        if os.environ.get('LUMA_DEVICE_CLASS') == 'tablet':
+            return (('tablet', 1464, 976),)
+        return (('desktop', 1180, 740), ('phone', 390, 844))
+
+    def shoot(self, where, width, height, tool, grown):
+        self._open(width, height)
+        self.w._ink_tool(tool)
+        pump(.3)
+        if grown and tool == 'lasso':
+            self.w._ink_select_all()                 # the lasso's actions live with a selection
+        elif grown:
+            self.w.markup.set_expanded(True)
+        pump(.6)
+        state = 'grown' if grown else 'folded'
+        render_window(self.w, Path(os.environ['NOTES_INK_SHOTS']) / f'notes-bar-{where}-{self._theme()}-{tool}-{state}.png')
+
+    def test_every_tool_folded_and_grown(self):
+        for where, width, height in self.sizes():
+            for tool in ('pen', 'pencil', 'highlighter', 'eraser', 'lasso'):
+                for grown in (False, True):
+                    if grown and tool == 'eraser':
+                        continue                     # the eraser's modes are all it has
+                    with self.subTest(where=where, tool=tool, grown=grown):
+                        self.shoot(where, width, height, tool, grown)
+                        self.tearDown()
+                        self.setUp()
+
+    def test_writing_bar(self):
+        for where, width, height in self.sizes():
+            self.scene()
+            self.resize(width, height)
+            if width < 560:
+                self.w._flush_save()
+                self.w._phone_open(self.w.store.get_note('3'))
+            pump(.8)
+            render_window(self.w, Path(os.environ['NOTES_INK_SHOTS']) / f'notes-bar-{where}-{self._theme()}-writing.png')
+            self.tearDown()
+            self.setUp()
+
+    # the paper and older bar pictures run from PenPictures
+    test_desktop_bar = test_desktop_grown_pen = test_desktop_grown_highlighter = test_desktop_grown_custom = None
+    test_desktop_eraser = test_phone_bar = test_phone_grown_pen = test_phone_grown_highlighter = None
+    test_papers_desktop = test_papers_phone = test_papers_canvas = test_paper_menu = None
 
 
 del Pictures   # its own pictures run from notes_ink_runtime

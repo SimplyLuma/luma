@@ -1050,9 +1050,14 @@ button.lumaui-file-summary > box { border-spacing: var(--lumaui-bar-file-summary
 box.lumaui-tool-palette { padding: var(--lumaui-bar-tool-palette-padding); border-radius: var(--lumaui-bar-tool-palette-radius); }
 box.lumaui-tool-palette.phone { padding: var(--lumaui-bar-tool-palette-phone-padding); border-radius: var(--lumaui-bar-tool-palette-phone-radius); }
 box.lumaui-tool-palette-row { border-spacing: var(--lumaui-bar-tool-palette-gap); }
-/* PenTools: the tool row, the lit tool's quick widths and colours, its details grown above them. */
-box.lumaui-pen-strip { border-spacing: 6px; }
-box.lumaui-tool-palette.phone box.lumaui-pen-strip { border-spacing: 4px; }
+/* Tool mode (ActionCenter.show_tools): the tool keys share the bar row's rhythm; the lit tool's details
+ * (PenTools: quick widths and colours, modes, actions) sit over the row, the grown details over them. */
+box.lumaui-ac-tool-keys box.lumaui-tool-palette-row { border-spacing: var(--lumaui-ac-bar-gap); }
+.lumaui-action-center.phone box.lumaui-ac-tool-keys box.lumaui-tool-palette-row { border-spacing: var(--lumaui-ac-phone-bar-gap); }
+box.lumaui-ac-tool-details { border-spacing: 2px; }
+box.lumaui-pen-actions { border-spacing: var(--lumaui-ac-bar-gap); }
+/* A phone: the eraser's modes are a thumb's target, as the bar's own keys are. */
+.lumaui-pen-details.phone box.lumaui-pen-modes button { min-height: 40px; padding: 0 18px; }
 box.lumaui-pen-styles, box.lumaui-pen-widths, box.lumaui-pen-colours { border-spacing: var(--lumaui-bar-tool-palette-gap); }
 box.lumaui-pen-styles > box.lumaui-bar-rule.explicit-rule {
   min-width: 1px; min-height: var(--lumaui-bar-toolbar-rule-height); background: @luma_line;

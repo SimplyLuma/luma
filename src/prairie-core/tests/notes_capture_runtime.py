@@ -91,7 +91,9 @@ class CameraAndScan(Capture):
             names.append(child.get_name())
             child = child.get_next_sibling()
         draw = names.index('nt-tool-draw')
-        self.assertEqual(names[draw + 1:draw + 4], ['nt-tool-take-photo', 'nt-tool-scan-documents', 'nt-tool-insert'])
+        group = [n for n in names[draw + 1:] if n.startswith('nt-tool-')][:3]
+        self.assertEqual(group, ['nt-tool-take-photo', 'nt-tool-scan-documents', 'nt-tool-insert'])
+        self.assertNotIn('nt-tool-', names[draw + 1])          # a rule parts Draw from the insert group
         menu = self.w._insert_menu()
         pump(.2)
         self.assertIsNotNone(find(menu, 'nt-insert-photo'))
