@@ -90,6 +90,12 @@ class TouchRouter:
                 self._stop_glide()
                 x, y = self._frame_point(wx, wy)
                 _log("begin", round(x), round(y))
+                if self.ink.fold_details():
+                    # The pen tools' details were open: this finger only folds them (no tap, pan or stroke).
+                    self.mode, self.first = "done", sequence
+                    self.fingers[sequence] = (wx, wy)
+                    self.zoom.set_sequence_state(sequence, Gtk.EventSequenceState.CLAIMED)
+                    return True
                 if self.ink.touch_on_chosen_picture(x, y) and self.ink.touch_picture("begin", [(x, y)]):
                     # The chosen picture takes this finger (move, corner, turn handle) and a second one
                     # (twist and scale). The note's pinch never sees them: denied to it, not claimed.

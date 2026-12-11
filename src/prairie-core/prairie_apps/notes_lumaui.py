@@ -608,6 +608,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.page.ink = NoteInk(self.page, self._ink_directory, on_tools=self._ink_tools_shown,
                                 on_changed=self._content_changed)
         self.page.ink.over.connect('selection-changed', lambda *_: self._render_tools())
+        self.page.ink.fold_details = self._fold_pen_details
         from .notes_picture_edit import install_keys
         self.picture_keys = install_keys(self, self.page, self._picture_undo)
         style = Adw.StyleManager.get_default()
@@ -889,6 +890,15 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.markup = tools
         self._sync_pen_ink()
         return tools
+
+    def _fold_pen_details(self) -> bool:
+        """A press on the note while the pen tools' details are open: fold them (True), as a tap outside a
+        popover does on iPad."""
+        tools = getattr(self, 'markup', None)
+        if tools is None or not getattr(tools, 'expanded', False):
+            return False
+        tools.set_expanded(False)
+        return True
 
     def _pen_tools_path(self):
         from pathlib import Path

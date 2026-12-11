@@ -956,6 +956,9 @@ class NoteInk:
         self._directory = directory
         self.device = device
         self.on_tools, self.on_changed = on_tools, on_changed
+        # The pen tools' details (widths, colours, lasso options) are open: a press outside folds them and
+        # does nothing else (Apple Notes, GoodNotes). Returns True when it folded something.
+        self.fold_details: Callable[[], bool] = lambda: False
         self.under = InkCanvas(role="under")
         self.over = InkCanvas(role="over")
         self.under.pair(self.over)
@@ -2238,6 +2241,11 @@ class NoteInk:
         device = gesture.get_device() if hasattr(gesture, "get_device") else None
         pen = device is not None and device.get_source() in (_gtk()[0].InputSource.PEN, _gtk()[0].InputSource.ERASER)
         touch = device is not None and device.get_source() == _gtk()[0].InputSource.TOUCHSCREEN
+        if not touch and self.fold_details():
+            # The tools' details were open: this press (pen or mouse) only folds them; it never draws.
+            self._edge = ("folded", None)
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            return
         if (self.tools_shown() and not pen and not touch and gesture.get_current_button() == 1
                 and not self.over.has_selection
                 and (self._typing_spot(x, y) is not None or self._picture_spot(x, y) is not None)):
@@ -2330,6 +2338,8 @@ class NoteInk:
         if edge is None:
             return
         kind, what = edge
+        if kind == "folded":
+            return
         if kind == "fold":
             if what[2]:
                 self.over.end()

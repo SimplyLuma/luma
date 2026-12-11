@@ -838,6 +838,26 @@ class TouchTest(InkWindow):
         self.check_tap_types()
 
 
+    def test_a_touch_outside_the_open_details_only_folds_them(self):
+        """The pen tools' widths and colours are open: a finger on the note folds them and does nothing
+        else (no stroke, no pan); the next one draws again (Apple Notes, GoodNotes)."""
+        self.w._toggle_draw()
+        pump(.3)
+        self.w.markup.set_expanded(True)
+        pump(.3)
+        self.assertTrue(self.w.markup.expanded)
+        strokes, at = len(self.ink.layer.strokes()), self.scroll()
+        mx, my = self.middle_of_note()
+        self.play(stroke((mx - 120, my), (mx + 60, my + 50)))
+        self.assertFalse(self.w.markup.expanded, 'a finger on the note left the details open')
+        self.assertEqual(len(self.ink.layer.strokes()), strokes, 'the folding touch also drew')
+        self.assertEqual(self.scroll(), at, 'the folding touch also panned')
+        self.assertTrue(self.ink.tools_shown())
+        self.play(stroke((mx - 120, my), (mx + 60, my + 50)))
+        self.assertEqual(len(self.ink.layer.strokes()), strokes + 1, 'the next touch did not draw')
+        self.w._toggle_draw()
+        pump(.3)
+
 def stroke(a, b, ms=360, slot=0, steps=24):
     """One finger from a to b (window px), evenly in time."""
     out = [(0, 'begin', slot, a[0], a[1])]
