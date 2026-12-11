@@ -11,7 +11,12 @@ history (the same Undo as drawing). Apple Notes / GoodNotes / Freeform practice:
 - a drag on the picture moves it; edges and middles snap to the page and to other pictures (Alt: no snap);
   in a Scroll note pictures sit in the text, and a move puts the picture between other paragraphs;
 - turning snaps to right angles within 5 degrees and shows the angle while it turns;
-- two fingers on the chosen picture twist and scale it about the fingers' middle.
+- two fingers on the chosen picture twist and scale it about the fingers' middle;
+- a picture and a drawing are separate things: moving, sizing, turning, nudging or duplicating a picture
+  never moves, scales or removes ink, in any layout (the lasso moves ink on its own, or both together).
+
+Undo puts back everything a step changed: the picture, every placed block (a picture moved out of running
+text splits it), so the text sits exactly where it did; an insert or drop is one step with its block.
 """
 from __future__ import annotations
 
@@ -88,6 +93,7 @@ class PictureEdit:
         self.crop = None          # crop mode: {"picture", "box": crop fractions being edited}
         self.active = False       # the last change was a picture's: Ctrl+Z undoes it (cleared by typing)
         self._quiet = 0           # buffer changes made here (not typing)
+        self._adding = None       # what a picture insert, drop or duplicate is putting in (adding())
         self._icon = None
         ink.page.buffer.connect("changed", self._typed)
 
@@ -226,7 +232,6 @@ class PictureEdit:
             self.drag["fixed"] = self._world(box, -sx * w / 2, -sy * h / 2)
         elif zone == "move" and self.ink.frame.layout != "scroll":
             self.drag["targets"] = self._snap_targets(picture, box)
-            self.drag["carry"] = self._carried(picture)
 
     def update(self, x: float, y: float, alt: bool = False) -> None:
         d = self.drag
@@ -249,7 +254,6 @@ class PictureEdit:
             else:
                 ox, oy = (0.0, 0.0) if alt else self._snap(d, cx + dx, cy + dy, w, h, rot)
                 self._set_live(picture, cx + dx + ox, cy + dy + oy, w, rot)
-                self._lift_ink(d.get("carry"), dx + ox, dy + oy)
         elif zone in CORNERS:
             fixed, corner = d["fixed"], d["corner"]
             k = corner_scale(fixed, corner, (corner[0] + dx, corner[1] + dy))
@@ -276,7 +280,6 @@ class PictureEdit:
         drop, self.drop = self.drop, None
         if d is None:
             return False
-        self._lift_ink(None, 0, 0)
         if d["zone"].startswith("crop"):
             self.ink.frame.queue_draw()
             self.page.on_chosen()                    # the bar: Reset shows once the crop differs
@@ -291,7 +294,6 @@ class PictureEdit:
     def cancel(self) -> None:
         d, self.drag, self.twist = self.drag, None, None
         self.guides, self.readout, self.drop = [], None, None
-        self._lift_ink(None, 0, 0)
         if d is not None and "picture" in d:
             d["picture"].live = None
         self.ink.frame.queue_draw()
@@ -303,7 +305,6 @@ class PictureEdit:
         if chosen is None or self.crop is not None or not self.editable():
             return False
         if self.drag is not None:
-            self._lift_ink(None, 0, 0)
             self.drag = None
         self.guides, self.readout, self.drop = [], None, None
         shown = self.box(chosen)
@@ -350,20 +351,6 @@ class PictureEdit:
             return
         rx, ry, rw, _rh, _rrot = real
         picture.live = {"dx": cx - rx, "dy": cy - ry, "k": w / rw if rw else 1.0, "rot": rot}
-
-    def _carried(self, picture) -> list:
-        """Canvas: free ink lying on the picture's block goes with it (the rooms traced on a floor plan)."""
-        if self.ink.frame.layout != "canvas":
-            return []
-        line = self.page.picture_line(picture)
-        index = next((n for n, block in enumerate(self.ink.blocks()) if block[0] == line), None)
-        return list(self.ink._ink_on_block(index)) if index is not None else []
-
-    def _lift_ink(self, ids, dx: float, dy: float) -> None:
-        for canvas in (self.ink.under, self.ink.over):
-            lift = getattr(canvas, "lift", None)
-            if lift is not None:
-                lift(ids or None, dx, dy)
 
     # ── snapping ──
     def _snap_targets(self, picture, box):
@@ -447,7 +434,45 @@ class PictureEdit:
             place = next(((x, y, w) for first, x, y, w in self.ink.blocks() if first == line), None)
         return {"width": picture.width, "rotation": picture.rotation, "z": picture.z, "flip": picture.flip,
                 "border": picture.border, "shadow": picture.shadow, "rounding": picture.rounding,
-                "crop": picture.crop, "name": picture.name, "place": place}
+                "crop": picture.crop, "name": picture.name, "place": place, "places": self.places()}
+
+    def places(self) -> tuple:
+        """Every placed block (Pages/Canvas), as undo puts them back: a picture moved out of running text
+        splits it into blocks of its own, and the text after it may move with it."""
+        if self.ink.frame.layout == "scroll" or not hasattr(self.page, "place_blocks"):
+            return ()
+        return tuple(self.page.place_blocks())
+
+    def put_places(self, places: tuple, base: tuple | None = None) -> None:
+        """The placed blocks as `places()` gave them (the text's lines are as they were then). With `base`
+        (the other side of the step) only the blocks the step changed are put back: a block moved since by
+        other means stays where it is."""
+        if self.ink.frame.layout == "scroll" or not hasattr(self.page, "place_blocks"):
+            return
+        current = {b[0]: tuple(b) for b in self.page.place_blocks()}
+        want = {b[0]: tuple(b) for b in places}
+        if base is not None:
+            old = {b[0]: tuple(b) for b in base}
+            target = dict(current)
+            for line in set(want) | set(old):
+                if want.get(line) != old.get(line):
+                    if line in want:
+                        target[line] = want[line]
+                    else:
+                        target.pop(line, None)
+            want = target
+        if want == current:
+            return
+        places = [want[line] for line in sorted(want)]
+        buffer = self.page.buffer
+        for mark, *_rest in self.page.places:
+            if not mark.get_deleted():
+                buffer.delete_mark(mark)
+        self.page.places = []
+        for line, x, y, w in places:
+            if line < buffer.get_line_count():
+                self.page.add_place(line, x, y, w)
+        self.ink.relayout()
 
     def ordinal(self, picture) -> int:
         return self.ordered().index(picture)
@@ -458,7 +483,7 @@ class PictureEdit:
             return found.get_offset() if found is not None else 1 << 30
         return sorted(self.page.pictures, key=where)
 
-    def apply_state(self, picture, state: dict) -> None:
+    def apply_state(self, picture, state: dict, base: tuple | None = None) -> None:
         reload = (state["name"], state["crop"]) != (picture.name, picture.crop)
         picture.width = state["width"]
         picture.rotation = state["rotation"]
@@ -473,7 +498,9 @@ class PictureEdit:
         picture.fit()
         place = state.get("place")
         line = self.page.picture_line(picture)
-        if place is not None and line is not None:
+        if "places" in state:
+            self.put_places(state["places"], base)
+        elif place is not None and line is not None:
             self.page.add_place(line, *place)
             self.ink.relayout()
         self._changed()
@@ -485,11 +512,11 @@ class PictureEdit:
             return
         n = self.ordinal(picture)
 
-        def put(state):
+        def put(state, other):
             pictures = self.ordered()
             if n < len(pictures):
-                self.apply_state(pictures[n], state)
-        self._record(lambda: put(before), lambda: put(after))
+                self.apply_state(pictures[n], state, other.get("places"))
+        self._record(lambda: put(before, after), lambda: put(after, before))
 
     def _record(self, undo, redo) -> None:
         history = getattr(self.ink.over, "history", None)
@@ -537,8 +564,8 @@ class PictureEdit:
         return True
 
     def nudge(self, picture, dx: float, dy: float) -> bool:
-        """Pages/Canvas, an arrow key: move `picture` by (dx, dy) in the note's units, its block and the ink
-        on it going along, as one undo step (Freeform). Scroll: the text decides where it sits."""
+        """Pages/Canvas, an arrow key: move `picture` by (dx, dy) in the note's units, its block going along
+        (never the ink), as one undo step (Freeform). Scroll: the text decides where it sits."""
         if self.ink.frame.layout == "scroll" or self.crop is not None or self.drag is not None:
             return False
         real = self.box(picture, real=True)
@@ -562,7 +589,7 @@ class PictureEdit:
         index, bx, by = own
         rx, ry, rw, rh, _rot = real
         ox, oy = rx - rw / 2 - bx, ry - rh / 2 - by            # the picture's place in its block
-        self.ink.move_block(index, cx - w / 2 - ox, cy - h / 2 - oy, grid=False)
+        self.ink.move_block(index, cx - w / 2 - ox, cy - h / 2 - oy, grid=False, carry_ink=False)
 
     # ── the bar's commands (one undo step each) ──
     def change(self, picture, **fields) -> None:
@@ -598,9 +625,11 @@ class PictureEdit:
         offset = found.get_offset()
         with self.quiet():
             self.page.delete_picture(picture)
+        gone = self.places()
 
         def undo():
             again = self.insert_at(offset, state)
+            self.put_places(state["places"], gone)
             if again is not None:
                 self.page.choose_picture(again, show_bar=False)
 
@@ -609,6 +638,74 @@ class PictureEdit:
             if n < len(pictures):
                 self.page.delete_picture(pictures[n])
         self._changed()
+        self._record(undo, redo)
+
+    @contextlib.contextmanager
+    def adding(self):
+        """Everything a picture insert, drop or duplicate puts in the note, as one undo step: undo takes out
+        exactly the text and pictures it added and puts the blocks back as they were; redo adds them again.
+        Nested, the outer one records. A gesture that also deleted text (a selection replaced) is left to
+        the text's own undo."""
+        if self._adding is not None or getattr(self.page, "loading", False):
+            yield
+            return
+        buffer = self.page.buffer
+        rec = self._adding = {"edits": [], "places": self.places(), "pictures": list(self.page.pictures)}
+        ids = [buffer.connect("insert-text", lambda _b, it, text, _n: rec["edits"].append(("text", it.get_offset(), text))),
+               buffer.connect("insert-child-anchor", lambda _b, it, a: rec["edits"].append(("anchor", it.get_offset(), a))),
+               buffer.connect("delete-range", lambda _b, a, _e: rec["edits"].append(("gone", a.get_offset(), None)))]
+        try:
+            yield
+        finally:
+            for handler in ids:
+                buffer.disconnect(handler)
+            self._adding = None
+        new = {p.anchor: p for p in self.page.pictures if p not in rec["pictures"] and p.anchor is not None}
+        if not new or any(kind == "gone" for kind, _at, _v in rec["edits"]):
+            return
+        edits = []
+        for kind, at, value in rec["edits"]:
+            if kind == "anchor":
+                if value not in new:
+                    return                               # a recording or file card: not ours to redo
+                picture = new[value]
+                line = self.page.picture_line(picture)
+                value = (dict(self.state(picture)), self.page.block_of_line(line) if line is not None else None)
+            edits.append((kind, at, value))
+        before, after = rec["places"], self.places()
+
+        def undo():
+            self.page.choose_picture(None)
+            for kind, at, _value in reversed(edits):
+                start = buffer.get_iter_at_offset(at)
+                end = buffer.get_iter_at_offset(at + (len(_value) if kind == "text" else 1))
+                if kind == "anchor":
+                    for picture in [p for p in self.page.pictures if p.anchor is not None
+                                    and (found := self.page._anchor_iter(p.anchor)) is not None
+                                    and found.get_offset() == at]:
+                        self.page.pictures.remove(picture)
+                buffer.delete(start, end)
+            self.put_places(before, after)
+            self._changed()
+
+        def redo():
+            added = None
+            for kind, at, value in edits:
+                where = buffer.get_iter_at_offset(at)
+                if kind == "text":
+                    buffer.insert(where, value)
+                    continue
+                state, block = value
+                look = {k: state[k] for k in ("rotation", "z", "flip", "border", "shadow", "rounding", "crop")}
+                self.page._place_picture(where, state["name"], state["width"], **look)
+                added = self.page.pictures[-1]
+                line = self.page.picture_line(added)
+                if block is not None and line is not None:
+                    self.page.set_line_block(line, block)
+            self.put_places(after, before)
+            self._changed()
+            if added is not None:
+                self.page.choose_picture(added, show_bar=False)
         self._record(undo, redo)
 
     def insert_at(self, offset: int, state: dict):
@@ -638,11 +735,16 @@ class PictureEdit:
         return picture
 
     def duplicate(self, picture):
-        """A copy: beside the original on a sheet (a little lower and to the right), after it in Scroll."""
+        """A copy: beside the original on a sheet (a little lower and to the right), after it in Scroll.
+        One undo step (adding)."""
         if not self.editable():
             return None
         with self.quiet():
-            return self._duplicate(picture)
+            with self.adding():
+                copy = self._duplicate(picture)
+            if copy is not None:
+                self.page.choose_picture(copy, show_bar=False)
+            return copy
 
     def _duplicate(self, picture):
         state = dict(self.state(picture))
@@ -666,23 +768,7 @@ class PictureEdit:
             offset = buffer.get_end_iter().get_offset()
             x, y, w = state["place"]
             state["place"] = (x + 24.0, y + 24.0, w)
-        copy = self.insert_at(offset, state)
-        if copy is None:
-            return None
-        n = self.ordinal(copy)
-
-        def redo():
-            again = self.insert_at(offset, state)
-            if again is not None:
-                self.page.choose_picture(again, show_bar=False)
-
-        def undo():
-            pictures = self.ordered()
-            if n < len(pictures):
-                self.page.delete_picture(pictures[n])
-        self._record(undo, redo)
-        self.page.choose_picture(copy, show_bar=False)
-        return copy
+        return self.insert_at(offset, state)
 
     def move_in_text(self, picture, line: int):
         """Scroll: the picture's paragraph goes before paragraph `line` (one undo step)."""

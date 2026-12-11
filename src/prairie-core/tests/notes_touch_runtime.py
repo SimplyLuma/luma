@@ -954,6 +954,118 @@ class PictureTouchTest(TouchTest):
         self.assertIsNone(self.ink.frame.pinch_from)
         self.assertEqual(self.scroll(), scroll)
 
+    # ── Nick's Surface session 2026-12-10: pictures and ink are separate things ──
+    def painted(self, events=None, act=None):
+        """Play `events` (or run `act`) and keep, for every painted frame, the window point where the
+        picture's middle was painted (None: not painted that frame)."""
+        from gi.repository import Graphene
+        from prairie_apps import notes_richtext
+        frames, seen = [], {}
+        paint0 = notes_richtext.paint_picture
+
+        def paint(snapshot, picture, box, widget):
+            if picture is self.picture:
+                ok, p = widget.compute_point(self.w, Graphene.Point().init(box[0], box[1]))
+                seen['at'] = (round(p.x, 1), round(p.y, 1)) if ok else None
+            return paint0(snapshot, picture, box, widget)
+        clock = self.w.body_scroll.get_frame_clock()
+
+        def after(_clock):
+            frames.append(seen.pop('at', None))
+            self.scrolls.append(tuple(round(v) for v in self.scroll()))
+        self.scrolls = []
+        notes_richtext.paint_picture = paint
+        hid = clock.connect('after-paint', after)
+        try:
+            if events is not None:
+                self.play(events)
+            else:
+                act()
+                pump(1.2)
+        finally:
+            clock.disconnect(hid)
+            notes_richtext.paint_picture = paint0
+        return frames
+
+    def ink_over_picture(self):
+        cx, cy, w, h, _rot = self.box()
+        stroke = scribble(self.ink, cx - w / 4, cy - h / 4, min(w, h) / 2, '#d03030', width=6.0)
+        pump(.3)
+        return stroke.id
+
+    def place_of(self, stroke_id):
+        self.ink._places = None
+        return tuple(round(v, 1) for v in self.ink._place(self.ink.layer.stroke(stroke_id)))
+
+    def test_moving_turning_or_sizing_a_picture_leaves_the_ink_where_it_is(self):
+        sid = self.ink_over_picture()
+        before = self.place_of(sid)
+        self.choose()
+        cx, cy, w, h, _rot = self.box()
+        start = self.at(cx, cy)
+        self.play(stroke(start, (start[0] + 160, start[1] + 70)))       # a finger moves the picture
+        self.assertGreater(self.box()[0] - cx, 100, 'the picture did not move')
+        self.assertEqual(self.place_of(sid), before, 'the ink went with the picture')
+        cx, cy, w, h, _rot = self.box()
+        corner = self.at(cx + w / 2, cy + h / 2)
+        self.play(stroke(corner, (corner[0] + 80, corner[1] + 20)))     # a corner scales it
+        self.assertGreater(self.box()[2], w + 30)
+        r = min(w, h) * self.ink.frame.scale / 4
+        self.play(twist(self.at(*self.box()[:2]), r, r * 1.2, 0, 40))   # two fingers turn it
+        self.assertNotEqual(self.picture.rotation, 0)
+        self.assertTrue(self.ink.pictures.nudge(self.picture, 10, 10))  # the arrows nudge it
+        self.ink.pictures.duplicate(self.picture)
+        pump(.4)
+        self.assertEqual(self.place_of(sid), before, 'a picture change moved the ink')
+        self.assertIn(sid, self.ink.layer.items)
+        self.assertEqual(len(self.ink.layer.strokes()), 1, 'a picture change added or dropped ink')
+
+    def test_finger_tap_on_a_picture_while_the_pen_tools_show_chooses_it(self):
+        import time
+        self.ink._pen_watch(None, 0, 0)               # the pen came near: its tools show
+        pump(.2)
+        self.assertTrue(self.ink.tools_shown())
+        self.ink._last_pen = time.monotonic() - 10    # the pen was put down a while ago
+        cx, cy, *_ = self.box()
+        self.play(placed('tap', self.at(cx, cy)))
+        self.assertIs(self.page.chosen, self.picture, 'a finger tap did not choose the picture under the pen tools')
+        self.assertFalse(self.ink.tools_shown(), 'the pen tools stayed out over the chosen picture')
+        self.assertIn('nt-picture-done', self.bar_names(), self.bar_names())
+        start = self.at(cx, cy)                       # chosen: a finger moves it at once
+        self.play(stroke(start, (start[0] + 60, start[1] + 30)))
+        self.assertGreater(self.box()[0] - cx, 30)
+
+    def test_a_picture_let_go_is_painted_where_it_lands_from_the_first_frame(self):
+        self.choose()
+        for dx, dy in ((170, 60), (-120, -45)):       # right/down, then left/up
+            cx, cy, *_ = self.box()
+            start = self.at(cx, cy)
+            end = (start[0] + dx, start[1] + dy)
+            frames = self.painted(stroke(start, end, ms=420))
+            pump(.8)
+            final = self.at(*self.box()[:2])
+            near = [k for k, f in enumerate(frames) if f is not None and math.hypot(f[0] - end[0], f[1] - end[1]) < 2]
+            self.assertTrue(near, f'never painted under the finger {end} (frames {frames})')
+            off = [(k, f) for k, f in enumerate(frames[near[0]:], near[0])
+                   if f is not None and math.hypot(f[0] - final[0], f[1] - final[1]) > 1.5]
+            self.assertEqual(off, [], f'painted away from where it landed {final} (frames {frames})')
+
+    def test_a_dropped_picture_is_painted_where_it_is_put_from_the_first_frame(self):
+        cx, cy, w, h, _rot = self.box()
+        spot = (cx + w / 2 + 120, cy - h / 2)                 # empty space beside it, in sight
+        before = len(self.page.pictures)
+
+        def drop():
+            self.assertTrue(self.ink.place_at(*spot))
+            self.picture = self.page.insert_picture(self.picture.name)   # import_files, at the caret
+        frames = self.painted(act=drop)
+        self.assertEqual(len(self.page.pictures), before + 1)
+        final = self.at(*self.box()[:2])
+        shown = [f for f in frames if f is not None]
+        self.assertTrue(shown, 'the dropped picture was never painted')
+        off = [f for f in shown if math.hypot(f[0] - final[0], f[1] - final[1]) > 1.5]
+        self.assertEqual(off, [], f'painted away from where it was put {final} (frames {frames})')
+
     def test_pan_starting_on_a_picture_not_chosen_pans_the_note(self):
         cx, cy, w, h, _rot = self.box()
         before, scroll = self.box(), self.scroll()

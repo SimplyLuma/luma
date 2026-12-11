@@ -568,6 +568,12 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self._shared_comment_drafts = {}
         self.body_scroll = ScrollView(clamp, vexpand=True)
         self.body_scroll.set_name("nt-scroll")
+        # The note keeps what shows itself (zoom, the Canvas room, a chosen picture in sight). The viewport's
+        # own scroll to a newly focused child glided the note to the text view's top left whenever the text
+        # took focus (a picture dropped in empty space, a block started by a tap): never wanted here.
+        viewport = self.body_scroll.get_child()
+        if isinstance(viewport, Gtk.Viewport):
+            viewport.set_scroll_to_focus(False)
         self.page.ink.watch_pen(self.body_scroll)
         self.page.ink.own_touch(self.body_scroll)
         document.append(self.body_scroll)

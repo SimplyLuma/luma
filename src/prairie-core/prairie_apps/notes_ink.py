@@ -1079,6 +1079,7 @@ class NoteInk:
         self.set_layer(layer)
         self._last_stroke = None
         self._unfree_tries = 0
+        self._pinned_tries = 0
         for item_id, item in layer.items.items():
             self._bind(item_id, item.get("anchor"))
         self.frame.reset_room()
@@ -1392,9 +1393,26 @@ class NoteInk:
     def relayout(self, resize: bool = True) -> None:
         self._places = None
         self._page_serial += 1
+        blocks = (tuple(self.blocks()), self.page.buffer.get_line_count()) if self.frame.layout != "scroll" else ()
+        if resize and blocks != self._blocks_placed:      # (resize=False: from the frame's own allocation)
+            self._blocks_placed = blocks
+            self.place_blocks_now()
         self.under.refresh()
         if resize:
             self.frame.queue_resize()
+
+    _blocks_placed: tuple = ()
+
+    def place_blocks_now(self) -> None:
+        """Moved, added or resized blocks take their places in the text before the next frame is drawn, not
+        an idle or two later: a picture let go, nudged or dropped never shows a frame at its old left edge
+        with its new top (the block's dy follows the place at once, its x only once the text is laid out)."""
+        if self.frame.layout == "scroll" or self.block_layout is None:
+            return
+        self._place_blocks()
+        flush = getattr(self.block_layout, "flush", None)
+        if flush is not None:
+            flush()
 
     def check_layout(self) -> None:
         """Called as the text draws: when its layout moved anchored words, the ink is placed again."""
@@ -1662,6 +1680,11 @@ class NoteInk:
                 start.set_line_offset(0)
                 first_top = view.get_line_yrange(buffer.get_start_iter())[0]
                 kind, at = "after", (start.get_offset() if by0 - 1 >= first_top else -1)
+                # Never after a picture's own paragraph: ink drawn on a picture belongs to the text before
+                # it, so moving, sizing or turning the picture leaves the ink where it is.
+                pictures = self._picture_lines()
+                while at >= 0 and start.get_line() in pictures:
+                    at = start.get_offset() if start.backward_line() else -1
         offset = -1 if at < 0 else self.page.body_index(at, carriers)
         mark = None
         if at >= 0:
@@ -1676,6 +1699,54 @@ class NoteInk:
         return {kind: [offset, make_ctx(body, offset)], "d": [round(x0 - vx, 2), round(y0 + moved - vy, 2)],
                 "_key": key}
 
+
+    def _picture_lines(self) -> set:
+        lines = {self.page.picture_line(p) for p in getattr(self.page, "pictures", ())}
+        lines.discard(None)
+        return lines
+
+    _pinned_tries: int | None = None    # Scroll/Pages ink saved after a picture's paragraph (None: none is)
+    _unpinning = False
+
+    def _unpin_from_pictures(self) -> bool:
+        """Scroll/Pages: ink saved by earlier builds after a picture's own paragraph is anchored again,
+        where it is drawn now, to the text before the picture (as _new_anchor does for new ink), so a
+        picture change never moves it. Waits until the text and the ink are drawn with the same places."""
+        self._unpinning = False
+        if self.frame.layout == "canvas" or self._pinned_tries is None:
+            return False
+        lines = self._picture_lines()
+        buffer = self.page.buffer
+        pinned = [s for s in self.layer.strokes() if isinstance(s.anchor, dict) and "after" in s.anchor
+                  and (mark := self._marks.get(s.id)) is not None and not mark.get_deleted()
+                  and buffer.get_iter_at_mark(mark).get_line() in lines]
+        if not pinned:
+            self._pinned_tries = None
+            return False
+        places = self._layout() if self.view.get_width() > 1 and not self._placing else None
+        if places is None or places != self._places or any(places[s.id][2] != 1.0 for s in pinned):
+            self._pinned_tries += 1
+            if self._pinned_tries < 40:
+                self._unpinning = True
+                GLib = _gtk()[1]
+                GLib.timeout_add(80, self._unpin_from_pictures, priority=GLib.PRIORITY_LOW)
+            return False
+        groups: dict[tuple, list] = {}
+        for stroke in pinned:
+            groups.setdefault(places[stroke.id][:2], []).append(stroke.id)
+        for (fx, fy), ids in groups.items():
+            anchor = self._new_anchor(_Spot(fx, fy), free=True)
+            kind = "on" if "on" in anchor else "after"
+            mark = self._marks.get(anchor.pop("_key", ""), None)
+            for item_id in ids:
+                self.layer.items[item_id]["anchor"] = {kind: list(anchor[kind]), "d": list(anchor["d"])}
+                self.layer._strokes.pop(item_id, None)
+                self.layer._shown.pop(item_id, None)
+                self._marks[item_id] = mark
+        self._pinned_tries = None
+        self.relayout()
+        self.on_changed()
+        return False
 
     # ── layouts (Scroll, Pages, Canvas) ──
     @property
@@ -1886,6 +1957,10 @@ class NoteInk:
             self._freeing = True
             GLib = _gtk()[1]
             GLib.timeout_add(80, self._free_canvas_ink, priority=GLib.PRIORITY_LOW)
+        if self.frame.layout != "canvas" and self._pinned_tries is not None and not self._unpinning:
+            self._unpinning = True
+            GLib = _gtk()[1]
+            GLib.timeout_add(80, self._unpin_from_pictures, priority=GLib.PRIORITY_LOW)
         if self.frame.layout == "pages" and self._paginated != self._page_serial and not self._paginating:
             self._paginating = True
             _gtk()[1].idle_add(self._paginate, priority=_gtk()[1].PRIORITY_LOW)
@@ -1979,6 +2054,12 @@ class NoteInk:
         """Canvas: the text before the first block keeps the first column's width as blocks widen the sheet."""
         return max(0.0, column - CANVAS_COLUMN) if self.frame.layout == "canvas" else 0.0
 
+    def _block_x(self, x: float, column: float) -> float:
+        """Where a block's text starts across. Pages: inside the page's text column. Canvas: where it was
+        put, always (the sheet grows to hold it; a column not yet grown pulled a block just dropped or
+        moved right to its old right edge for a frame or two)."""
+        return max(0.0, x if self.frame.layout == "canvas" else min(x, column - 40))
+
     def _place_blocks(self) -> bool:
         self._placing = False
         layout = self.block_layout
@@ -2000,7 +2081,7 @@ class NoteInk:
                     wanted[n] = (0, lead, 0)
                 continue
             first, x, y, w = blocks[k]
-            x = max(0.0, min(x, column - 40))
+            x = self._block_x(x, column)
             right = max(0.0, column - x - w)
             above = 0
             if n == first:
@@ -2026,7 +2107,7 @@ class NoteInk:
         column = self._column()
         blocks = self.blocks()
         starts = [(0, 0.0, None, column - self._lead_right(column))] if not blocks or blocks[0][0] > 0 else []
-        starts += [(line, max(0.0, min(x, column - 40)), y, w) for line, x, y, w in blocks]
+        starts += [(line, self._block_x(x, column), y, w) for line, x, y, w in blocks]
         boxes = []
         for k, (first, x, y, w) in enumerate(starts):
             last = (starts[k + 1][0] - 1) if k + 1 < len(starts) else count - 1
@@ -2081,10 +2162,11 @@ class NoteInk:
         found = self.block_edge(x, y)
         return (found[0], *found[2:]) if found is not None and found[1] == "left" else None
 
-    def move_block(self, index: int, x: float, y: float, grid: bool = True) -> None:
+    def move_block(self, index: int, x: float, y: float, grid: bool = True, carry_ink: bool = True) -> None:
         """Put block `index` at (x, y), snapped to the grid (`grid`; a picture goes where it is put, its
-        own snap guides decided it). Canvas ink drawn on the block goes with it (the strokes on it when
-        the drag began)."""
+        own snap guides decided it). Canvas ink drawn on a text block goes with it (the strokes on it when
+        the drag began); a picture's block (`carry_ink` False) never takes ink along: a picture and a drawing
+        are separate things (Apple Notes, GoodNotes, Freeform)."""
         line, bx, by, w = self.blocks()[index]
         row = self._body_line()
         if grid:
@@ -2092,7 +2174,9 @@ class NoteInk:
         else:
             nx, ny = max(0.0, round(x, 1)), max(0.0, round(y, 1))
         carry = self._carry if self._carry is not None and self._carry[0] == line else None
-        if carry is None:
+        if not carry_ink:
+            carry = (line, [])
+        elif carry is None:
             carry = (line, self._ink_on_block(index))
             if self._edge is not None:
                 self._carry = carry
@@ -2155,9 +2239,11 @@ class NoteInk:
         pen = device is not None and device.get_source() in (_gtk()[0].InputSource.PEN, _gtk()[0].InputSource.ERASER)
         touch = device is not None and device.get_source() == _gtk()[0].InputSource.TOUCHSCREEN
         if (self.tools_shown() and not pen and not touch and gesture.get_current_button() == 1
-                and not self.over.has_selection and self._typing_spot(x, y) is not None):
-            # The pen tools show and the mouse presses on the text: a click is typing again (the tools
-            # fold, the caret goes there), as a finger tap is; in the Draw mode a drag still draws.
+                and not self.over.has_selection
+                and (self._typing_spot(x, y) is not None or self._picture_spot(x, y) is not None)):
+            # The pen tools show and the mouse presses on the text or a picture: a click is typing again
+            # (the tools fold, the caret goes there) or chooses the picture, as a finger tap does; in the
+            # Draw mode a drag still draws.
             self._edge = ("fold", [x, y, False])
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
             return
@@ -2454,6 +2540,7 @@ class NoteInk:
             if final and m == (1.0, 0.0, 0.0, 1.0, 0.0, 0.0):
                 return
             self._pick = []
+            self._pick_places = self.pictures.places()     # before running text is split around them
             for item in items:
                 start = self._own_block(item)
                 if start is not None:
@@ -2469,30 +2556,31 @@ class NoteInk:
                 item.width = int(max(48, width * k))
                 self.picture_resized(item)
                 item.fit()
-            self.move_block(index, k * (x + ox) + ex - ox, k * (y + oy) + fy - oy)
+            # The selection moves as one: the picked blocks by exactly what the strokes move (no grid snap),
+            # and never taking ink of their own along (picked ink moves once, with the selection).
+            self.move_block(index, k * (x + ox) + ex - ox, k * (y + oy) + fy - oy, grid=False, carry_ink=False)
         if final:
-            before = list(self._pick)
-            after = [(item, own[1], own[2], getattr(item, "width", 0) or 0)
-                     for item, *_rest in before if (own := self._own_block(item)) is not None]
+            before = (self._pick_places, [(item, width) for item, _x, _y, width in self._pick])
+            after = (self.pictures.places(), [(item, getattr(item, "width", 0) or 0) for item, *_r in self._pick])
             self._pick = None
             history = self.over.history
             if history is not None and after != before:
-                # Undo puts the blocks back where (and as wide as) they were picked up; redo moves them again.
-                history.record(lambda: self._place_picked(before), lambda: self._place_picked(after))
+                # Undo puts every block back as it was before the pick-up (running text whole again), the
+                # pictures as wide; redo moves them again.
+                history.record(lambda: self._place_picked(before, after), lambda: self._place_picked(after, before))
             self.page.changed()
             self.on_changed()
 
-    def _place_picked(self, states) -> None:
-        for item, x, y, width in states:
-            line = self._item_line(item)
-            index = next((n for n, block in enumerate(self.blocks()) if block[0] == line), None)
-            if index is None:
-                continue
+    _pick_places: tuple = ()
+
+    def _place_picked(self, state, other) -> None:
+        places, widths = state
+        for item, width in widths:
             if width and getattr(item, "width", width) != width:
                 item.width = width
-                self.picture_resized(item)
                 item.fit()
-            self.move_block(index, x, y)
+        self.pictures.put_places(places, other[0])
+        self.relayout()
         self.page.changed()
         self.on_changed()
 
@@ -2682,9 +2770,12 @@ class NoteInk:
         """A finger tapped (frame pixels) without moving. Text: caret there and the keyboard; a picture:
         choose it; empty space: nothing (typing ends). While the pen tools show, a tap on the text is typing
         again: the tools fold away and the caret goes there (a pen near brings them back); anything else, or
-        a tap while the pen was just writing (the hand), does nothing. Returns what it did (tests, probe)."""
+        a tap while the pen was just writing (the hand), does nothing. A tap on a picture while they show
+        chooses it the same way: the tools fold and the bar is the picture's (Apple Notes, GoodNotes: a finger
+        picks an object, the pen writes over it). Returns what it did (tests, probe)."""
         if self.tools_shown():
-            if time.monotonic() - self._last_pen < PEN_TAP_S or self._typing_spot(x, y) is None:
+            if time.monotonic() - self._last_pen < PEN_TAP_S or (
+                    self._typing_spot(x, y) is None and self._picture_spot(x, y) is None):
                 return "none"
             self.set_markup(False)
         if self.pictures.crop is not None:
@@ -2723,11 +2814,25 @@ class NoteInk:
             return None
         return self._text_at(vx, vy)
 
+    def _picture_spot(self, x: float, y: float):
+        """While the pen tools show: the picture at (frame pixels) a tap or click chooses (not under a shrunk
+        drawing, which opens full size instead), or None."""
+        if self.shrunk_at(*self.frame.to_sheet(x, y)):
+            return None
+        found = self._picture_at(*self._view_point(x, y))
+        return found[0] if found is not None else None
+
     def click_to_type(self, x: float, y: float) -> bool:
         """A mouse click (frame pixels) on the text while the pen tools show: they fold and the caret goes
-        there (a finger's tap: touch_tap). Empty space, a picture, a drawing: nothing."""
+        there (a finger's tap: touch_tap). On a picture: they fold and it is chosen. Empty space, a drawing:
+        nothing."""
         if not self.tools_shown():
             return False
+        picture = self._picture_spot(x, y)
+        if picture is not None:
+            self.set_markup(False)
+            self.page.choose_picture(picture, show_bar=False)
+            return True
         dy = self._typing_spot(x, y)
         if dy is None:
             return False

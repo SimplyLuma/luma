@@ -19,6 +19,8 @@ and Shift+Tab indent and outdent list items.
 
 from __future__ import annotations
 
+import contextlib
+
 from dataclasses import dataclass
 from pathlib import Path
 import math
@@ -1400,9 +1402,21 @@ class RichTextPage:
         return self.buffer.get_iter_at_child_anchor(anchor)
 
     def insert_picture(self, name: str, at: Gtk.TextIter | None = None, width: int = 0) -> NotePicture:
-        """Put a picture in its own paragraph at a place, or at the caret."""
+        """Put a picture in its own paragraph at a place, or at the caret: one undo step with the note's
+        other picture changes (NoteInk.pictures.adding)."""
         if not self.loading and not self.view.get_editable():
             return
+        with self._adding_picture():
+            picture = self._insert_picture(name, at, width)
+        if self.ink is not None and not self.loading:
+            self.ink.relayout()               # its block's place applies before the first frame shows it
+        return picture
+
+    def _adding_picture(self):
+        edit = getattr(self.ink, "pictures", None) if self.ink is not None else None
+        return edit.adding() if edit is not None and not self.loading else contextlib.nullcontext()
+
+    def _insert_picture(self, name: str, at: Gtk.TextIter | None, width: int) -> NotePicture:
         buffer = self.buffer
         buffer.begin_user_action()
         if at is None:
@@ -1748,12 +1762,13 @@ class RichTextPage:
         bx, by = self.view.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(x), int(y))
         found, at = self.view.get_iter_at_location(bx, by)
         at = at if found else self.buffer.get_end_iter()
-        if self.ink is not None and self.ink.place_at(x, y):
-            at = None                     # Pages/Canvas: dropped in empty space, a block starts there
-        if isinstance(value, Gdk.Texture):
-            return self.import_texture(value, at)
-        files = value.get_files() if hasattr(value, "get_files") else []
-        return self.import_files([file for file in files if _looks_like_picture(file)], at) > 0
+        with self._adding_picture():          # the block started for it and the picture: one undo step
+            if self.ink is not None and self.ink.place_at(x, y):
+                at = None                     # Pages/Canvas: dropped in empty space, a block starts there
+            if isinstance(value, Gdk.Texture):
+                return self.import_texture(value, at)
+            files = value.get_files() if hasattr(value, "get_files") else []
+            return self.import_files([file for file in files if _looks_like_picture(file)], at) > 0
 
     def choose_picture(self, picture: NotePicture | None, *, show_bar: bool = True) -> None:
         if not show_bar and self.picture_bar is not None:

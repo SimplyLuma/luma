@@ -1920,6 +1920,216 @@ class MediaTest(InkWindow):
         self.w._toggle_draw()
         file_path(metadata['src']).unlink(missing_ok=True)
 
+    # ── Nick's Surface session 2026-12-10: ink and pictures are separate; undo puts back all a picture moved ──
+    def text_spots(self):
+        """Where every paragraph's first character shows (view units, the block's dy in), and the blocks."""
+        buffer, view = self.page.buffer, self.page.view
+        spots = []
+        for n in range(buffer.get_line_count()):
+            it = buffer.get_iter_at_line(n)[1]
+            rect = view.get_iter_location(it)
+            x, y = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, rect.x, rect.y)
+            spots.append((n, x, round(y + self.ink._line_dy(n), 1)))
+        return spots, tuple(self.page.place_blocks()), buffer.get_text(*buffer.get_bounds(), True)
+
+    def stroke_place(self, stroke_id):
+        """Where a stroke shows: its frame's place and its own (lasso-moved) bounds."""
+        self.ink._places = None
+        stroke = self.ink.layer.stroke(stroke_id)
+        fx, fy, k = self.ink._place(stroke)
+        x0, y0, _x1, _y1 = stroke.bounds()
+        return round(fx + x0 * k, 1), round(fy + y0 * k, 1), round(k, 3)
+
+    def check_picture_undo(self, layout):
+        self.w._set_ink_layout(layout)
+        pump(.5)
+        ink, page, buffer = self.ink, self.page, self.page.buffer
+        body = buffer.get_text(*buffer.get_bounds(), True)
+        at = buffer.get_iter_at_offset(body.index('Two mics'))
+        at.forward_to_line_end()
+        buffer.place_cursor(at)
+        start = self.text_spots()
+        count = len(page.pictures)
+        self.w._choose_picture_file()                  # Insert > Picture, at the caret in running text
+        pump(.8)
+        picture = page.pictures[-1]
+        inserted = self.text_spots()
+        self.assertNotEqual(inserted[2], start[2])
+        px, py, pw, ph = self.shown(picture)
+        ox, oy = ink.frame.offset
+        draw(ink.over, line(px + ox + 20, py + oy + 30, px + ox + pw - 20, py + oy + 40))   # ink on the picture
+        pump(.3)
+        sid = ink.layer.ids()[-1]
+        drawn = self.stroke_place(sid)
+        row = ink._body_line()
+        press_drag(ink, px + pw / 2, py + ph / 2, 96 * ink.frame.scale, 3 * row * ink.frame.scale)
+        moved = self.text_spots()
+        self.assertNotEqual(moved[1], inserted[1], 'the picture did not move')
+        self.assertEqual(self.stroke_place(sid), drawn, 'the ink went with the picture')
+        self.assertTrue(ink.undo())                    # the move: picture, blocks and text exactly back
+        pump(.5)
+        self.assertEqual(self.text_spots(), inserted)
+        self.assertEqual(self.stroke_place(sid), drawn)
+        self.assertTrue(ink.redo())
+        pump(.5)
+        self.assertEqual(self.text_spots(), moved)
+        self.assertTrue(ink.undo())
+        pump(.3)
+        self.assertTrue(ink.undo())                    # the stroke
+        pump(.3)
+        self.assertNotIn(sid, ink.layer.ids())
+        self.assertTrue(ink.undo())                    # the insert: the note as it was before
+        pump(.5)
+        self.assertEqual(len(page.pictures), count)
+        self.assertEqual(self.text_spots(), start)
+        self.assertTrue(ink.redo())                    # and the picture back where it was put
+        pump(.5)
+        self.assertEqual(len(page.pictures), count + 1)
+        self.assertEqual(self.text_spots(), inserted)
+
+    def test_undo_puts_back_what_a_picture_moved_on_pages(self):
+        self.check_picture_undo('pages')
+
+    def test_undo_puts_back_what_a_picture_moved_on_the_canvas(self):
+        self.check_picture_undo('canvas')
+
+    def test_undo_of_a_picture_dropped_on_the_canvas_takes_its_block_too(self):
+        self.w._set_ink_layout('canvas')
+        pump(.5)
+        page, edit = self.page, self.ink.pictures
+        start = self.text_spots()
+        with edit.adding():                            # what a drop does (_dropped): a block, then the picture
+            self.assertTrue(self.ink.place_at(*self.empty_spot()))
+            self.w._choose_picture_file()
+        pump(.8)
+        dropped = self.text_spots()
+        picture = page.pictures[-1]
+        before = edit.state(picture)
+        edit.nudge(picture, 10, 0)
+        edit.change(picture, rotation=90)
+        pump(.3)
+        self.assertTrue(self.ink.undo())
+        self.assertTrue(self.ink.undo())
+        pump(.4)
+        self.assertEqual(edit.state(page.pictures[-1]), before)
+        self.assertEqual(self.text_spots(), dropped)
+        self.assertTrue(self.ink.undo())               # the drop, block and all, in one step
+        pump(.5)
+        self.assertEqual(self.text_spots(), start)
+        self.assertTrue(self.ink.redo())
+        pump(.5)
+        self.assertEqual(self.text_spots(), dropped)
+
+    def test_ink_and_pictures_move_on_their_own_and_survive_a_reload(self):
+        from prairie_apps.notes_ink import ink_run
+        self.w._set_ink_layout('canvas')
+        pump(.5)
+        ink, page = self.ink, self.page
+        self.assertTrue(ink.place_at(*self.empty_spot()))
+        self.w._choose_picture_file()
+        pump(.8)
+        picture = page.pictures[-1]
+        line_no = page.picture_line(picture)
+        px, py, pw, ph = self.shown(picture)
+        ox, oy = ink.frame.offset
+        self.w._toggle_draw()
+        pump(.2)
+        draw(ink.over, line(px + ox + 30, py + oy + 30, px + ox + pw - 30, py + oy + 50))   # ink on the picture
+        pump(.3)
+        sid = ink.layer.ids()[-1]
+        drawn = self.stroke_place(sid)
+        block = [b for b in page.place_blocks() if b[0] == line_no][0]
+        # The lasso around the ink alone (not the picture's middle): only the ink moves.
+        self.w._ink_tool('lasso')
+        sx0, sy0, sx1, sy1 = ink.layer.stroke(sid).bounds()
+        fx, fy, _k = ink._place(ink.layer.stroke(sid))
+        x0, y0, x1, y1 = fx + sx0 - 6, fy + sy0 - 6, fx + sx1 + 6, fy + sy1 + 6
+        draw(ink.over, [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0 + 1)])
+        self.assertEqual((list(ink.over.selection), list(ink.over.picked)), ([sid], []))
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        draw(ink.over, line(cx, cy, cx + 40, cy + 64, 6))
+        pump(.5)
+        self.assertEqual([b for b in page.place_blocks() if b[0] == line_no][0], block, 'the picture moved with the ink')
+        alone = self.stroke_place(sid)
+        self.assertNotEqual(alone, drawn)
+        # Both picked: each moves once, by the same amount.
+        ink.over.clear_selection()
+        boxes = ink.pick_boxes()
+        bx0, by0, bx1, by1 = boxes[picture]
+        x0, y0 = min(bx0, x0 + 40) - 12, min(by0, y0 + 64) - 12
+        x1, y1 = max(bx1, x1 + 40) + 12, max(by1, y1 + 64) + 12
+        draw(ink.over, [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0 + 1)])
+        self.assertEqual((list(ink.over.selection), list(ink.over.picked)), ([sid], [picture]))
+        box = ink.over.selection_box()
+        cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+        draw(ink.over, line(cx, cy, cx + 96, cy + 48, 6))
+        pump(.6)
+        _l, nx, ny, _w = [b for b in page.place_blocks() if b[0] == page.picture_line(picture)][0]
+        dx, dy = nx - block[1], ny - block[2]
+        self.assertGreater(abs(dx) + abs(dy), 40)
+        now = self.stroke_place(sid)
+        self.assertAlmostEqual(now[0] - alone[0], dx, delta=1)
+        self.assertAlmostEqual(now[1] - alone[1], dy, delta=1)
+        self.assertEqual(len(ink.layer.strokes()), 1)
+        # Saved and opened again: the same ink in the same place, the picture where it was put.
+        self.w._toggle_draw()
+        pump(.2)
+        self.w._flush_save()
+        note = self.saved()
+        self.assertIsNotNone(ink_run(note.runs))
+        blocks = page.place_blocks()
+        page.load(note.body, note.runs)
+        pump(.8)
+        self.assertEqual(page.place_blocks(), blocks)
+        self.assertEqual(len(ink.layer.strokes()), 1)
+        self.assertEqual(self.stroke_place(ink.layer.ids()[0]), now)
+        self.assertEqual(ink.layer.ids(), [sid])
+
+    def test_click_on_a_picture_while_the_pen_tools_show_chooses_it_and_the_pen_still_writes(self):
+        picture = self.sheet_picture('canvas')
+        page, ink = self.page, self.ink
+        page.choose_picture(None)
+        self.w._toggle_draw()                          # the pen tools out
+        pump(.3)
+        self.assertTrue(ink.tools_shown())
+        px, py, pw, ph = self.shown(picture)
+        ox, oy = ink.frame.offset
+        strokes = len(ink.layer.strokes())
+        draw(ink.over, line(px + ox + 20, py + oy + 20, px + ox + pw - 20, py + oy + 30))   # the pen writes on it
+        self.assertEqual(len(ink.layer.strokes()), strokes + 1)
+        self.assertIsNone(page.chosen)
+        self.assertTrue(ink.tools_shown())
+        press = press_drag(ink, px + pw / 2, py + ph / 2, 0, 0)                           # a mouse click
+        self.assertEqual(press.state, Gtk.EventSequenceState.CLAIMED)
+        self.assertIs(page.chosen, picture, 'a click did not choose the picture under the pen tools')
+        self.assertFalse(ink.tools_shown(), 'the pen tools stayed out over the chosen picture')
+        self.assertIn('nt-picture-done', self.bar_names())
+
+    def test_ink_saved_on_a_picture_by_an_earlier_build_stays_put_when_it_moves(self):
+        picture = self.sheet_picture('pages')
+        ink, page = self.ink, self.page
+        px, py, pw, ph = self.shown(picture)
+        ox, oy = ink.frame.offset
+        with mock.patch.object(type(ink), '_picture_lines', lambda _self: set()):   # anchored as before
+            draw(ink.over, line(px + ox + 20, py + oy + 40, px + ox + pw - 20, py + oy + 50))
+        pump(.3)
+        sid = ink.layer.ids()[-1]
+        line_no = page.picture_line(picture)
+        mark_line = lambda: page.buffer.get_iter_at_mark(ink._marks[sid]).get_line()
+        self.assertEqual(mark_line(), line_no)
+        drawn = self.stroke_place(sid)
+        self.w._flush_save()
+        note = self.saved()
+        page.load(note.body, note.runs)
+        pump(1.5)
+        picture = page.pictures[-1]
+        self.assertNotEqual(mark_line(), page.picture_line(picture), 'the ink is still saved after the picture')
+        self.assertEqual(self.stroke_place(sid), drawn)
+        px, py, pw, ph = self.shown(picture)
+        press_drag(ink, px + pw / 2, py + ph / 2, 0, 3 * ink._body_line() * ink.frame.scale)
+        self.assertGreater(self.shown(picture)[1], py + ink._body_line())
+        self.assertEqual(self.stroke_place(sid), drawn, 'the ink went with the picture')
+
     def test_cancelled_recording_leaves_nothing(self):
         from prairie_apps import notes_recording
         with mock.patch.dict(os.environ, {'NOTES_RECORD_SOURCE': 'audiotestsrc'}):
