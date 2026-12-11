@@ -695,6 +695,7 @@ def _frame_class():
             self.pinch_from = self.pinch_at = at
             self.pinch_scale = 1.0
             self._pinch_settling = False
+            self._show_all_ink(True)            # zooming out shows more than the canvases drew near the view
             self.queue_draw()
 
         def pinch_move(self, scale: float, at) -> None:
@@ -708,7 +709,14 @@ def _frame_class():
         def pinch_stop(self) -> None:
             self.pinch_from = self.pinch_at = None
             self.pinch_scale = 1.0
+            self._show_all_ink(False)
             self.queue_draw()
+
+        def _show_all_ink(self, on: bool) -> None:
+            for canvas in (self.ink.under, self.ink.over):
+                if canvas is not None and getattr(canvas, "show_all", on) != on:
+                    canvas.show_all = on
+                    canvas.queue_draw()
 
         def pinch_view(self):
             """(scale, origin): where the sheet is drawn now, in frame pixels, pinch included."""

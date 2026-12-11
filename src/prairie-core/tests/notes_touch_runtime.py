@@ -1020,11 +1020,11 @@ class PictureTouchTest(TouchTest):
         frames, seen = [], {}
         paint0 = notes_richtext.paint_picture
 
-        def paint(snapshot, picture, box, widget):
+        def paint(snapshot, picture, box, widget, *more):
             if picture is self.picture:
                 ok, p = widget.compute_point(self.w, Graphene.Point().init(box[0], box[1]))
                 seen['at'] = (round(p.x, 1), round(p.y, 1)) if ok else None
-            return paint0(snapshot, picture, box, widget)
+            return paint0(snapshot, picture, box, widget, *more)
         clock = self.w.body_scroll.get_frame_clock()
 
         def after(_clock):

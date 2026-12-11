@@ -78,6 +78,11 @@ class InkCanvas(Gtk.Widget):
         self._nodes = []       # the finished strokes' nodes, in drawing order
         self._built = None     # (ids drawn, placement token, theme) of the finished ink as last built
         self._appended = False  # since then only strokes drawn here were added (end()), nothing else
+        self._gen = 0          # bumped when the finished strokes' nodes are made afresh (not only added to)
+        self._near = None      # (kept box, generation, nodes seen, node, nodes picked): see _ink_near
+        self._node_box = {}    # id(node) -> (node, bounds) for _ink_near
+        self._watched = None   # (scroller, [(adjustment, handler)]) whose scrolling _ink_near follows
+        self.show_all = False  # draw every finished stroke, not only those near the view (a pinch shows more)
         self._pen_busy_until = 0
         self._pen_down = False
         self._cursor_hidden = False
@@ -370,6 +375,7 @@ class InkCanvas(Gtk.Widget):
                 self._node = (nodes[0] if len(nodes) == 1 else Gsk.ContainerNode.new(nodes)) if nodes else False
                 return self._node or None
             old = self._kept if self._kept_dark == self.dark else {}
+            self._gen += 1
             kept, nodes = {}, []
             for stroke in self.layer.strokes():
                 # lifted strokes keep their nodes (a carried stroke is drawn from it while it moves)
@@ -404,8 +410,87 @@ class InkCanvas(Gtk.Widget):
         if node is not None:
             nodes.append(node)
 
-    def do_snapshot(self, snapshot) -> None:
+    NEAR_MIN = 300      # finished strokes before only those near the view are drawn
+
+    def _ink_near(self):
+        """The finished ink to draw: all of it, or, with many strokes in a scrolled view, the strokes within
+        half a view's size of what shows. The Cairo renderer draws every node it is given wherever it lies
+        (2,000 strokes off screen cost ~2.5 ms a frame on the build rig), so each frame of a pan drew all
+        of a page's ink. The node is kept while what shows stays a quarter view inside the kept box; nearer
+        its edge the canvas is drawn again (_view_moved). Strokes keep their order."""
         node = self._ink_node()
+        if node is None or self.show_all or len(self._nodes) < self.NEAR_MIN:
+            self._near = None
+            return node
+        view = self._view_box()
+        if view is None:
+            self._near = None
+            return node
+        near = self._near
+        if near is not None and near[1] == self._gen and _inside(view, _shrunk(near[0], view)):
+            if near[2] == len(self._nodes):
+                return near[3]
+            box = near[0]           # strokes were only added since: the near ones among them join
+            picked = near[4] + [n for n in self._nodes[near[2]:] if _meets(self._box(n), box)]
+        else:
+            if near is None or near[1] != self._gen:
+                self._node_box = {id(n): self._node_box[id(n)] for n in self._nodes
+                                  if id(n) in self._node_box and self._node_box[id(n)][0] is n}
+            x0, y0, x1, y1 = view
+            w, h = (x1 - x0) / 2, (y1 - y0) / 2
+            box = (x0 - w, y0 - h, x1 + w, y1 + h)
+            picked = [n for n in self._nodes if _meets(self._box(n), box)]
+        out = Gsk.ContainerNode.new(picked) if picked else None
+        self._near = (box, self._gen, len(self._nodes), out, picked)
+        return out
+
+    def _box(self, node):
+        hit = self._node_box.get(id(node))
+        if hit is None or hit[0] is not node:
+            r = node.get_bounds()
+            hit = self._node_box[id(node)] = (node, (r.get_x(), r.get_y(), r.get_x() + r.get_width(),
+                                                     r.get_y() + r.get_height()))
+        return hit[1]
+
+    def _view_box(self):
+        """What the scrolled view around this canvas shows, in canvas units; None outside one."""
+        scroller = self.get_ancestor(Gtk.ScrolledWindow)
+        if scroller is None or scroller.get_width() <= 0 or scroller.get_height() <= 0:
+            return None
+        if self._watched is None or self._watched[0] is not scroller:
+            self._watch(scroller)
+        found = [scroller.compute_point(self, Graphene.Point().init(x, y))
+                 for x, y in ((0, 0), (scroller.get_width(), scroller.get_height()))]
+        if not all(ok for ok, _p in found):
+            return None
+        (_a, a), (_b, b) = found
+        return min(a.x, b.x), min(a.y, b.y), max(a.x, b.x), max(a.y, b.y)
+
+    def _watch(self, scroller) -> None:
+        import weakref
+        if self._watched is not None:
+            for adj, handler in self._watched[1]:
+                adj.disconnect(handler)
+        me = weakref.ref(self)
+
+        def moved(_adj):
+            canvas = me()
+            if canvas is not None:
+                canvas._view_moved()
+        self._watched = (scroller, [(adj, adj.connect('value-changed', moved))
+                                    for adj in (scroller.get_hadjustment(), scroller.get_vadjustment())])
+
+    def _view_moved(self) -> None:
+        """Scrolled: draw again when what shows nears the edge of the ink kept near it."""
+        near = self._near
+        if near is None:
+            return
+        view = self._view_box()
+        if view is None or not _inside(view, _shrunk(near[0], view)):
+            self.queue_draw()
+
+    def do_snapshot(self, snapshot) -> None:
+        node = self._ink_near()
         if node is not None:
             snapshot.append_node(node)
         if self._lifted is not None:
@@ -769,3 +854,17 @@ class InkCanvas(Gtk.Widget):
                 hit = True
         if hit:
             self.refresh()
+
+
+def _meets(a, b) -> bool:
+    return a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
+
+
+def _inside(a, b) -> bool:
+    return a[0] >= b[0] and a[1] >= b[1] and a[2] <= b[2] and a[3] <= b[3]
+
+
+def _shrunk(box, view):
+    """`box` less a quarter of `view`'s size on every side."""
+    w, h = (view[2] - view[0]) / 4, (view[3] - view[1]) / 4
+    return box[0] + w, box[1] + h, box[2] - w, box[3] - h
