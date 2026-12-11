@@ -1,14 +1,18 @@
 #!/bin/sh
-# Luma reatoll deterministic modem bring-up v2 (session 52).
-# LAW: never load qrtr_smd while modem/cdsp remoteprocs are running.
-# LAW 2: the modem's FIRST instance after a cold boot always hits one benign
-# fatal crash ~55-80s in (stalled init, same on nura). If qrtr_smd is loaded
-# when that crash fires, the crash/restart QRTR storm wedges glink and resets
-# the phone. So: WAIT for that first crash to pass BEFORE loading qrtr_smd.
+# Luma reatoll deterministic modem bring-up v3 (session 52, DT no-auto-boot era).
+# With qcom,no-auto-boot on the modem DT node the modem does NOT auto-boot.
+# This script loads qrtr_smd FIRST (modem offline = safe window), then starts
+# the modem with rmtfs/tqftpserv already serving: the first instance mounts
+# EFS immediately and never hits the DOG "stalled initialization" crash, so
+# no crash/restart storm ever touches glink with qrtr_smd live.
+# FALLBACK: if the modem is already running (DT property not in effect), run
+# the v2 dance instead: wait out the first-instance crash, stop modem+cdsp,
+# load qrtr_smd, restart. LAW: never load qrtr_smd while a modem crash/restart
+# storm is in flight.
 LOG=/var/lib/luma-bringup/modem-bringup.log
 mkdir -p /var/lib/luma-bringup
 exec >>"$LOG" 2>&1
-echo "=== $(date -Iseconds) modem-bringup v2 start"
+echo "=== $(date -Iseconds) modem-bringup v3 start"
 MODEM_RPROC=""
 CDSP_RPROC=""
 for r in /sys/class/remoteproc/remoteproc*; do
@@ -20,8 +24,25 @@ for r in /sys/class/remoteproc/remoteproc*; do
 done
 echo "modem=$MODEM_RPROC cdsp=$CDSP_RPROC"
 [ -z "$MODEM_RPROC" ] && { echo "FAIL: no modem remoteproc"; exit 1; }
-# Phase 1: wait for the modem's first-instance crash to fire and be handled
-# (remoteproc auto-restarts it). Timeout 180s; proceed anyway if no crash.
+STATE=$(cat "$MODEM_RPROC/state" 2>/dev/null)
+echo "modem initial state: $STATE"
+if [ "$STATE" = "offline" ]; then
+  # Clean path: no-auto-boot in effect, modem never started.
+  modprobe qrtr_smd 2>/dev/null
+  lsmod | grep -q qrtr_smd || { echo "FAIL: qrtr_smd not loaded"; exit 2; }
+  echo start > "$MODEM_RPROC/state"
+  count=0
+  while [ $count -lt 45 ]; do
+    qmicli -d qrtr://0 --uim-noop >/dev/null 2>&1 && break
+    sleep 1; count=$((count+1))
+  done
+  echo "modem QMI reachable after ${count}s"
+  [ $count -ge 45 ] && { echo "FAIL: modem QMI not reachable (clean path)"; exit 3; }
+  echo "=== $(date -Iseconds) modem-bringup v3 end (clean path)"
+  exit 0
+fi
+# Fallback path: modem auto-booted (DT property missing) -> v2 dance.
+echo "modem not offline; falling back to v2 crash-window dance"
 waited=0
 while [ $waited -lt 180 ]; do
   if dmesg 2>/dev/null | grep -q "handling crash.*in modem"; then
@@ -32,7 +53,6 @@ while [ $waited -lt 180 ]; do
   sleep 5; waited=$((waited+5))
 done
 [ $waited -ge 180 ] && echo "no first-instance crash within 180s, proceeding"
-# Phase 2: the proven dance - stop remoteprocs, load qrtr_smd, start modem
 echo stop > "$MODEM_RPROC/state" 2>/dev/null
 [ -n "$CDSP_RPROC" ] && echo stop > "$CDSP_RPROC/state" 2>/dev/null
 sleep 1
@@ -46,5 +66,5 @@ while [ $count -lt 45 ]; do
 done
 echo "modem QMI reachable after ${count}s"
 [ -n "$CDSP_RPROC" ] && echo start > "$CDSP_RPROC/state" 2>/dev/null
-if [ $count -ge 45 ]; then echo "FAIL: modem QMI not reachable"; exit 3; fi
-echo "=== $(date -Iseconds) modem-bringup v2 end"
+if [ $count -ge 45 ]; then echo "FAIL: modem QMI not reachable (fallback path)"; exit 3; fi
+echo "=== $(date -Iseconds) modem-bringup v3 end (fallback path)"

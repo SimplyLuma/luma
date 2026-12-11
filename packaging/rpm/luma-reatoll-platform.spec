@@ -32,7 +32,7 @@
 # /etc. The ADSP remoteproc auto-recovery is disabled (s2idle survival
 # workaround).
 Name:           luma-reatoll-platform
-Version:        0.6.1
+Version:        0.6.2
 Release:        1.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
@@ -105,7 +105,8 @@ grep -q 'ExecStart=/usr/bin/hexagonrpcd' %{buildroot}%{_unitdir}/hexagonrpcd-ssc
 ! grep -qE 'Requires=.*\.mount|After=.*\.mount' %{buildroot}%{_unitdir}/hexagonrpcd-ssc.service
 test -x %{buildroot}/usr/sbin/luma-ssc-layout.sh
 test -x %{buildroot}/usr/sbin/luma-audio-bootguard.sh
-grep -q remoteproc2 %{buildroot}/usr/sbin/luma-audio-bootguard.sh
+grep -q 'adsp' %{buildroot}/usr/sbin/luma-audio-bootguard.sh
+! grep -qE 'remoteproc[0-9]' %{buildroot}/usr/sbin/luma-audio-bootguard.sh
 test -f %{buildroot}%{_unitdir}/luma-audio-bootguard.service
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-audio-bootguard.service
 
@@ -121,9 +122,12 @@ test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-uim-select.service
 # luma-modem-bringup: deterministic qrtr-smd load (session 52)
 test -x %{buildroot}/usr/sbin/luma-modem-bringup.sh
 grep -q 'handling crash' %{buildroot}/usr/sbin/luma-modem-bringup.sh
+grep -q 'no-auto-boot era' %{buildroot}/usr/sbin/luma-modem-bringup.sh
+grep -q 'offline' %{buildroot}/usr/sbin/luma-modem-bringup.sh
 grep -q 'modprobe qrtr_smd' %{buildroot}/usr/sbin/luma-modem-bringup.sh
 test -f %{buildroot}%{_unitdir}/luma-modem-bringup.service
 grep -q 'Before=luma-uim-select.service' %{buildroot}%{_unitdir}/luma-modem-bringup.service
+grep -q 'After=.*msm-firmware-loader' %{buildroot}%{_unitdir}/luma-modem-bringup.service
 grep -q 'ModemManager.service' %{buildroot}%{_unitdir}/luma-modem-bringup.service
 test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-modem-bringup.service
 test -f %{buildroot}%{_unitdir}/ModemManager.service.d/10-retry.conf
@@ -257,6 +261,18 @@ grep -q 'ccms' %{buildroot}/etc/libcamera/ipa/simple/s5kgw1.yaml
 %{_unitdir}/sysinit.target.wants/luma-pas-module.service
 
 %changelog
+%changelog
+* Fri Dec 11 2026 Davide Rossolato <davide@arielrossolato.net> - 0.6.2-1
+- modem bring-up v3 for the qcom,no-auto-boot DT era (kernel fork
+  eb84fe3767a4, boot-842): load qrtr-smd while the modem is offline, then
+  start it with rmtfs/tqftpserv serving - EFS mounts immediately, the
+  first-instance DOG crash never happens (v2 crash-window dance kept as
+  a fallback for DTs without the property)
+- luma-modem-bringup.service: After=msm-firmware-loader
+- audio bootguard v3.1: resolve the ADSP remoteproc BY NAME - the
+  remoteproc numbering shifts with no-auto-boot (adsp=remoteproc1 now)
+  and the hardcoded remoteproc2 cycled the CDSP, killing audio+sensors
+
 * Fri Dec 11 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.1-1.luma.1
 - Modem (M6, session 52): deterministic boot chain replaces the crash-loop
   mechanism (hexagonrpcd-ssc ExecStartPre quiet.sh + late modprobe qrtr-smd
