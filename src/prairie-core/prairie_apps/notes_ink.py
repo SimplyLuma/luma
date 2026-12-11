@@ -333,7 +333,8 @@ def _frame_class():
             if self.layout == "pages":
                 return page_text_size(self.size)[0]
             if self.layout == "canvas":
-                return max([CANVAS_COLUMN] + [x + w for _l, x, _y, w in self.ink.blocks()])
+                sx = self.ink.shift()[0]
+                return max([CANVAS_COLUMN + sx] + [x + sx + w for _l, x, _y, w in self.ink.blocks()])
             return max(1.0, self._base(width))
 
         def _base(self, width: float) -> float:
@@ -471,6 +472,28 @@ def _frame_class():
             if self.focus is None:
                 want = (min(want[0], have[0]), min(want[1], have[1]), want[2], want[3])
             return want
+
+        def shifted(self, dx: float, dy: float) -> None:
+            """Canvas: a block went into negative space (or came back) and the text view moved by (-dx, -dy)
+            on the sheet to hold it; everything in view units moves by (dx, dy) so nothing shifts on screen."""
+            if self._room is not None:
+                r = self._room
+                self._room = (r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy)
+                self.offset = (self.offset[0] - dx, self.offset[1] - dy)
+            if self._room_new is not None:
+                r = self._room_new
+                self._room_new = (r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy)
+            x0, y0, x1, y1 = self.extent
+            self.extent = (x0 + dx, y0 + dy, x1 + dx, y1 + dy)
+            if self.focus is not None:
+                (fx, fy), at = self.focus
+                self.focus = ((fx + dx, fy + dy), at)
+            self.queue_resize()
+
+        def grid_origin(self) -> tuple[float, float]:
+            """Where the note's (0, 0) sits on the sheet: the dots and the snap grid count from it."""
+            sx, sy = self.ink.shift() if self.layout == "canvas" else (0, 0)
+            return self.offset[0] + sx, self.offset[1] + sy
 
         def board(self):
             """The canvas proper (sheet units less the offset): the content and CANVAS_PAD around it."""
@@ -767,7 +790,7 @@ def _frame_class():
             if self.layout not in ("pages", "canvas"):
                 return None
             key = (self.layout, self.paper, self.paper_colour, self.dark, self.size, self.pages, scale, origin,
-                   self.offset, rect, self.ink.grid_row() if self.paper != "plain" else None)
+                   self.grid_origin(), rect, self.ink.grid_row() if self.paper != "plain" else None)
             if key != self._bg_key:
                 snap = Gtk.Snapshot()
                 tint = paper_look(self.paper_colour)
@@ -844,8 +867,9 @@ def _frame_class():
                 row *= 4
             tint = paper_look(self.paper_colour)
             colour = self._rgba(tint[2] if tint else "rgba(255,255,255,0.10)" if self.dark else "rgba(40,60,120,0.13)")
-            top = origin[1] + self.offset[1] * scale
-            left = origin[0] + self.offset[0] * scale
+            grid = self.grid_origin()
+            top = origin[1] + grid[1] * scale
+            left = origin[0] + grid[0] * scale
             first_y = top + math.ceil((y0 - top) / row) * row
             first_x = left + math.ceil((x0 - left) / row) * row
             if self.paper == "dots":
@@ -906,7 +930,8 @@ def _frame_class():
                 step *= 4
             tint = paper_look(self.paper_colour)
             dot = self._rgba(tint[3] if tint else "rgba(255,255,255,0.14)" if self.dark else "rgba(0,0,0,0.13)")
-            gx, gy = origin[0] + self.offset[0] * scale, origin[1] + self.offset[1] * scale
+            grid = self.grid_origin()
+            gx, gy = origin[0] + grid[0] * scale, origin[1] + grid[1] * scale
             fade = max(0.0, min(1.0, (step - DOT_MIN_PX) / DOT_MIN_PX))   # 0 where the grid thins out
             levels = [(step, 1.0)] if fade >= 1.0 else [(step * 4, 1.0), (step, fade)]
             for pitch, alpha in levels:
@@ -1142,6 +1167,7 @@ class NoteInk:
         self.layer.items, self.layer.erased, self.layer.moved = merged.items, merged.erased, merged.moved
         self.layer.layout, self.layer.paper, self.layer.size = merged.layout, merged.paper, merged.size
         self.layer.paper_colour = merged.paper_colour
+        self.layer.places_for, self.layer.places_kept = merged.places_for, merged.places_kept
         self.layer.view_at = merged.view_at
         self.layer.id, self.layer.width = merged.id, merged.width
         self._unfree_tries = 0
@@ -1474,6 +1500,7 @@ class NoteInk:
 
     def _layout(self) -> dict:
         """Every stroke's frame position: groups (strokes sharing one anchor) placed together."""
+        self.shift()                              # the view's reach into negative space settled first
         groups: dict[tuple, list] = {}
         for stroke in self.layer.strokes():
             anchor = stroke.anchor if isinstance(stroke.anchor, dict) else None
@@ -1495,9 +1522,10 @@ class NoteInk:
         text_h = page_text_size(self.frame.size)[1]
         places: dict[str, tuple] = {}
         self.shrunk = []
+        ax, ay = self.ink_origin()
         for (kind, at, d), members in groups.items():
             if kind == "at":
-                fx, fy = float(at[0]) + offset_x, float(at[1]) + offset_y
+                fx, fy = float(at[0]) + ax, float(at[1]) + ay
                 for stroke, _ in members:
                     places[stroke.id] = (fx, fy, 1.0)
                 continue
@@ -1510,16 +1538,21 @@ class NoteInk:
             scale = 1.0
             if kind == "on":
                 fx, fy = ox + dx, oy + dy
-                if fx + x1 > left + column and layout != "canvas":
+                if (fx + x1 > left + column or fx + x0 < left - 0.5) and layout != "canvas":
                     # No room beside the word on this column: under its line, still with it.
                     width = x1 - x0
                     scale = min(1.0, column / width) if width > 0 else 1.0
                     fx = max(left, min(ox, left + column - width * scale)) - x0 * scale
                     fy = bottom + 2 - y0 * scale
             else:
+                if layout != "canvas":
+                    # Pages and Scroll: never left of the column or above the paragraph it follows.
+                    dx, dy = max(dx, -x0), max(dy, -y0)
                 right = dx + x1
                 if right > column and layout != "canvas":
-                    scale = column / right
+                    width = x1 - x0
+                    scale = min(1.0, column / width) if width > 0 else 1.0   # only a drawing wider than the column
+                    dx = min(dx, column / scale - x1)          # in from the right edge first
                 fx, fy = ox + dx * scale, oy + dy * scale
                 if layout == "pages":
                     # Decided 4: a drawing that does not fit at the foot of a page starts the next one.
@@ -1600,7 +1633,7 @@ class NoteInk:
         n = len(prev)
         if len(ids) <= n or list(prev) != ids[:n]:
             return None
-        ox, oy = self.frame.offset
+        ox, oy = self.ink_origin()
         new = []
         for item_id in ids[n:]:
             stroke = self.layer.stroke(item_id)
@@ -1642,7 +1675,8 @@ class NoteInk:
         kind = "on" if "on" in anchor else "after" if "after" in anchor else "at"
         mark = self._marks.get(anchor["_key"]) if "_key" in anchor else None
         if kind == "at":
-            fx, fy = anchor["at"][0] + self.frame.offset[0], anchor["at"][1] + self.frame.offset[1]
+            ax, ay = self.ink_origin()
+            fx, fy = anchor["at"][0] + ax, anchor["at"][1] + ay
         else:
             ox, oy, _ = self._origin(kind, mark)
             dx, dy = anchor["d"]
@@ -1662,7 +1696,8 @@ class NoteInk:
         ox, oy = self.frame.offset
         x0, y0, x1, y1 = stroke.bounds()
         if self.frame.layout == "canvas" and not free:   # Canvas ink stays where it is drawn
-            return {"at": [round(x0 - ox, 2), round(y0 - oy, 2)], "d": [0, 0]}
+            ax, ay = self.ink_origin()
+            return {"at": [round(x0 - ax, 2), round(y0 - ay, 2)], "d": [0, 0]}
         x0, y0, x1, y1 = x0 - ox, y0 - oy, x1 - ox, y1 - oy
         fx, fy = stroke.points[0][0] - ox, stroke.points[0][1] - oy
         hit = self._hit(fx, fy)
@@ -1805,11 +1840,92 @@ class NoteInk:
         if reanchor and self.layout == "canvas":
             self._reanchor_free()
         self.leave_text()
+        self._hand_over_places(self.layout, layout)
         self.layer.set_view(layout=layout)
+        if layout == "canvas":
+            self._ink_back_on_the_board()
         self.frame.reset_room()
         self._apply_layout()
         self.relayout()
         self.on_changed()
+
+    # Each layout keeps its own arrangement (Apple Notes / GoodNotes: reading the note another way never
+    # rearranges it). The Canvas's block places stay in the text while Pages flows the note in reading
+    # order; blocks placed on the pages take the text's places and the Canvas's wait in the ink layer.
+    def places_owner(self) -> str:
+        """The layout the text's placed blocks belong to ('' : none chosen yet)."""
+        return self.layer.places_for or (self.layout if self.layout != "scroll" else "")
+
+    def _keep_places(self) -> list:
+        buffer = self.page.buffer
+        text = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True)
+        kept = []
+        for line, x, y, w in self.page.place_blocks():
+            it = buffer.get_iter_at_line(line)
+            at = (it[1] if isinstance(it, tuple) else it).get_offset()
+            kept.append([at, make_ctx(text, at), x, y, w])
+        return kept
+
+    def _put_places(self, kept) -> None:
+        buffer = self.page.buffer
+        text = buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True)
+        for mark, *_rest in self.page.places:
+            if not mark.get_deleted():
+                buffer.delete_mark(mark)
+        self.page.places = []
+        for at, ctx, x, y, w in kept:
+            it = buffer.get_iter_at_offset(find_offset(text, int(at), str(ctx)))
+            self.page.add_place(it.get_line(), float(x), float(y), float(w), claim=False)
+
+    def _hand_over_places(self, old: str, new: str) -> None:
+        if not hasattr(self.page, "place_blocks") or old == new:
+            return
+        layer = self.layer
+        owner = self.places_owner() if old == self.layout else (layer.places_for or old)
+        if old in ("canvas", "pages") and not layer.places_for:
+            layer.places_for = owner = old
+        if new not in ("canvas", "pages") or owner == new:
+            return
+        if new == "canvas":
+            # Back to the board exactly as it was (the pages' own arrangement waits for Pages).
+            if owner == "pages":
+                layer.places_kept["pages"] = self._keep_places()
+                if "canvas" in layer.places_kept:
+                    self._put_places(layer.places_kept.pop("canvas"))
+            layer.places_for = "canvas"
+        elif "pages" in layer.places_kept:
+            layer.places_kept["canvas"] = self._keep_places()
+            self._put_places(layer.places_kept.pop("pages"))
+            layer.places_for = "pages"
+        # else: Pages flows the Canvas's blocks in reading order and leaves their places alone
+
+    def claim_places(self) -> None:
+        """A block is about to be placed on Pages while the text holds the Canvas's places: those wait in
+        the ink layer and the pages start an arrangement of their own."""
+        if self.frame.layout != "pages" or self.places_owner() != "canvas" or not hasattr(self.page, "places"):
+            return
+        live = [p for p in self.page.places if not p[0].get_deleted()]
+        if live or "canvas" not in self.layer.places_kept:
+            self.layer.places_kept["canvas"] = self._keep_places()
+        for mark, *_rest in live:
+            self.page.buffer.delete_mark(mark)
+        self.page.places = []
+        self.layer.places_for = "pages"
+
+    def _ink_back_on_the_board(self) -> None:
+        """Entering Canvas: ink that was on the board goes back exactly where it was."""
+        for item_id, item in self.layer.items.items():
+            spot = item.pop("canvas", None)
+            if not isinstance(spot, list) or len(spot) != 2:
+                continue
+            anchor = item.get("anchor")
+            if isinstance(anchor, dict) and "at" in anchor:
+                continue
+            item["anchor"] = {"at": [float(spot[0]), float(spot[1])]}
+            self.layer._strokes.pop(item_id, None)
+            self.layer._shown.pop(item_id, None)
+            self._marks.pop(item_id, None)
+        self._places = None
 
     def _back_to_canvas(self, anchors: dict) -> None:
         for item_id, anchor in anchors.items():
@@ -1916,7 +2032,7 @@ class NoteInk:
             anchor = item.get("anchor")
             if isinstance(anchor, dict) and isinstance(anchor.get("at"), list):
                 groups.setdefault(tuple(anchor["at"]), []).append(item_id)
-        ox, oy = self.frame.offset
+        ox, oy = self.ink_origin()
         for (x, y), ids in groups.items():
             spot = _Spot(x + ox, y + oy)
             anchor = self._new_anchor(spot, free=True)
@@ -1924,6 +2040,7 @@ class NoteInk:
             mark = self._marks.get(anchor.pop("_key", ""), None)
             dx, dy = anchor["d"]
             for item_id in ids:
+                self.layer.items[item_id]["canvas"] = [x, y]      # where it goes back to on the Canvas
                 self.layer.items[item_id]["anchor"] = {kind: list(anchor[kind]), "d": [max(0.0, dx), dy]}
                 self.layer._strokes.pop(item_id, None)
                 self._marks[item_id] = mark
@@ -2007,7 +2124,7 @@ class NoteInk:
                 GLib = _gtk()[1]
                 GLib.timeout_add(80, self._free_canvas_ink, priority=GLib.PRIORITY_LOW)
             return False
-        ox, oy = self.frame.offset
+        ox, oy = self.ink_origin()
         for stroke in bound:
             fx, fy, _scale = places[stroke.id]
             self.layer.items[stroke.id]["anchor"] = {"at": [round(fx - ox, 2), round(fy - oy, 2)]}
@@ -2068,17 +2185,49 @@ class NoteInk:
     EDGE = 12.0                                   # how near a block's side a press takes the side
 
     def blocks(self) -> list:
-        return self.page.place_blocks() if hasattr(self.page, "place_blocks") else []
+        """The placed blocks the current layout shows: Canvas its own; Pages the ones placed on the pages
+        (a note last arranged on a Canvas flows on its pages, in reading order); Scroll none."""
+        if self.frame.layout == "scroll" or not hasattr(self.page, "place_blocks"):
+            return []
+        if self.frame.layout == "pages" and self.places_owner() == "canvas":
+            return []
+        return self.page.place_blocks()
+
+    _shift_seen = (0, 0)
+
+    def shift(self) -> tuple[int, int]:
+        """Canvas: how far the text view reaches left of and above the note's (0, 0) so that blocks put in
+        negative space (a picture dragged up and left past the text) are drawn where they were put: the view
+        lays every block out (dx, dy) further in. Blocks keep their note positions (x, y < 0 allowed)."""
+        found = (0, 0)
+        if self.frame.layout == "canvas":
+            blocks = self.blocks()
+            if blocks:
+                found = (max(0, math.ceil(-min(b[1] for b in blocks))), max(0, math.ceil(-min(b[2] for b in blocks))))
+        was = self._shift_seen
+        if found != was:
+            self._shift_seen = found
+            self._places = None
+            self.frame.shifted(found[0] - was[0], found[1] - was[1])
+        return found
+
+    def ink_origin(self) -> tuple[float, float]:
+        """Where the note's (0, 0) sits on the sheet: free (Canvas) ink is stored from it."""
+        sx, sy = self.shift()
+        return self.frame.offset[0] + sx, self.frame.offset[1] + sy
 
     def _lead_right(self, column: float) -> float:
         """Canvas: the text before the first block keeps the first column's width as blocks widen the sheet."""
-        return max(0.0, column - CANVAS_COLUMN) if self.frame.layout == "canvas" else 0.0
+        return max(0.0, column - self.shift()[0] - CANVAS_COLUMN) if self.frame.layout == "canvas" else 0.0
 
     def _block_x(self, x: float, column: float) -> float:
         """Where a block's text starts across. Pages: inside the page's text column. Canvas: where it was
         put, always (the sheet grows to hold it; a column not yet grown pulled a block just dropped or
-        moved right to its old right edge for a frame or two)."""
-        return max(0.0, x if self.frame.layout == "canvas" else min(x, column - 40))
+        moved right to its old right edge for a frame or two; one in negative space: the view reaches out
+        to it, see shift)."""
+        if self.frame.layout == "canvas":
+            return x + self.shift()[0]
+        return max(0.0, min(x, column - 40))
 
     def _place_blocks(self) -> bool:
         self._placing = False
@@ -2091,18 +2240,21 @@ class NoteInk:
         have = layout.places
         wanted, cum_old, cum_new = {}, 0, 0
         lead = int(self._lead_right(column))
+        sx, sy = self.shift()
         k = -1
         for n in range(buffer.get_line_count()):
             while k + 1 < len(blocks) and blocks[k + 1][0] <= n:
                 k += 1
             cum_old += have.get(n, (0, 0, 0))[2]
             if k < 0:
-                if lead:
-                    wanted[n] = (0, lead, 0)
-                continue
-            first, x, y, w = blocks[k]
-            x = self._block_x(x, column)
-            right = max(0.0, column - x - w)
+                if not (lead or sx or sy):
+                    continue
+                first, x, y, right = 0, float(sx), 0.0, lead     # the lead text sits at the note's (0, 0)
+            else:
+                first, x, y, w = blocks[k]
+                x = self._block_x(x, column)
+                right = max(0.0, column - x - w)
+            y += sy
             above = 0
             if n == first:
                 it = buffer.get_iter_at_line(n)
@@ -2126,8 +2278,11 @@ class NoteInk:
         count = buffer.get_line_count()
         column = self._column()
         blocks = self.blocks()
-        starts = [(0, 0.0, None, column - self._lead_right(column))] if not blocks or blocks[0][0] > 0 else []
-        starts += [(line, self._block_x(x, column), y, w) for line, x, y, w in blocks]
+        sx, sy = self.shift()
+        lead = float(sy) if sx or sy else None
+        starts = ([(0, float(sx), lead, column - sx - self._lead_right(column))]
+                  if not blocks or blocks[0][0] > 0 else [])
+        starts += [(line, self._block_x(x, column), y + sy, w) for line, x, y, w in blocks]
         boxes = []
         for k, (first, x, y, w) in enumerate(starts):
             last = (starts[k + 1][0] - 1) if k + 1 < len(starts) else count - 1
@@ -2190,9 +2345,11 @@ class NoteInk:
         line, bx, by, w = self.blocks()[index]
         row = self._body_line()
         if grid:
-            nx, ny = max(0.0, round(x / GRID_X) * GRID_X), max(0.0, round(y / row) * row)
+            nx, ny = round(x / GRID_X) * GRID_X, round(y / row) * row
         else:
-            nx, ny = max(0.0, round(x, 1)), max(0.0, round(y, 1))
+            nx, ny = round(x, 1), round(y, 1)
+        if self.frame.layout != "canvas":   # a page has edges; the Canvas has none (it grows left and up)
+            nx, ny = max(0.0, nx), max(0.0, ny)
         carry = self._carry if self._carry is not None and self._carry[0] == line else None
         if not carry_ink:
             carry = (line, [])
@@ -2496,10 +2653,11 @@ class NoteInk:
         blank = blank[1] if isinstance(blank, tuple) else blank
         after = line + 2 if blank is not None and blank.ends_line() else line + 1
         # The picture's paragraph and the blank one after it (insert_picture) go; what follows stays put.
+        sx, sy = self.shift()
         if after <= last and after < buffer.get_line_count():
-            self.page.add_place(after, x0, top(after), x1 - x0)
+            self.page.add_place(after, x0 - sx, top(after) - sy, x1 - x0)
         bounds = self._item_bounds(picture)
-        self.page.add_place(line, x0, top(line), max(120.0, bounds[2] if bounds else x1 - x0))
+        self.page.add_place(line, x0 - sx, top(line) - sy, max(120.0, bounds[2] if bounds else x1 - x0))
         self.relayout()
         for k, (first, x, y, _w) in enumerate(self.blocks()):
             if first == line:
@@ -2662,8 +2820,12 @@ class NoteInk:
         self._drop_started()
         buffer = self.page.buffer
         row = self._body_line()
-        x = max(0.0, round(x / GRID_X) * GRID_X)
-        y = max(0.0, round(y / row) * row)
+        if self.frame.layout == "canvas":
+            sx, sy = self.shift()
+            x, y = round((x - sx) / GRID_X) * GRID_X, round((y - sy) / row) * row
+        else:
+            x = max(0.0, round(x / GRID_X) * GRID_X)
+            y = max(0.0, round(y / row) * row)
         if self.frame.layout == "pages":
             w = max(120.0, page_text_size(self.frame.size)[0] - x)
             x = min(x, page_text_size(self.frame.size)[0] - w)
@@ -2673,7 +2835,7 @@ class NoteInk:
             if top + row > page * pitch + page_text_size(self.frame.size)[1]:
                 y = math.ceil(((page + 1) * pitch - self.frame.head_h) / row) * row
         else:
-            w = max(240.0, CANVAS_COLUMN - x)
+            w = max(240.0, CANVAS_COLUMN - max(0.0, x))
         later = [b for b in self.blocks() if (b[2], b[1]) > (y, x)]
         count = buffer.get_char_count()
         buffer.begin_user_action()

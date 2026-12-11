@@ -26,7 +26,7 @@ os.environ.setdefault('LUMA_NOTES_INK_DIR', tempfile.mkdtemp(prefix='notes-ink-b
 
 from prairie_apps.notes import NotesApplication  # noqa: E402
 from prairie_apps.notes_lumaui import NotesLumaWindow  # noqa: E402
-from prairie_apps.notes_ink import (PAGE_MARGIN, TOOL_ROOM, ink_run, make_ctx, page_text_size, read_layer,  # noqa: E402
+from prairie_apps.notes_ink import (PAGE_MARGIN, PAPER_SIZES, TOOL_ROOM, ink_run, make_ctx, page_text_size, read_layer,  # noqa: E402
                                     write_run)
 
 ROOM = '\nThe room\nTwo mics across a small table. I sit facing the window.\n\n\n\n\n\n\n\n\n'
@@ -2076,6 +2076,186 @@ class MediaTest(InkWindow):
         self.assertEqual(len(ink.layer.strokes()), 1)
         self.assertEqual(self.stroke_place(ink.layer.ids()[0]), now)
         self.assertEqual(ink.layer.ids(), [sid])
+
+    # ── Canvas: no walls; switching layouts keeps everything and comes back exactly ──
+    def note_spot(self, picture):
+        """A picture's top-left in the note's units (the Canvas's (0, 0), whatever the view reaches out to)."""
+        px, py, _pw, _ph = self.shown(picture)
+        sx, sy = self.ink.shift()
+        return round(px - sx, 1), round(py - sy, 1)
+
+    def test_picture_dropped_far_left_and_up_on_the_canvas_stays_there(self):
+        picture = self.sheet_picture('canvas')
+        ink, page = self.ink, self.page
+        line_no = page.picture_line(picture)
+        px, py, pw, ph = self.shown(picture)
+        start = self.note_spot(picture)
+        scale = ink.frame.scale
+        dx, dy = -(px + 520), -(py + 360)                  # well past the text's left and top edges
+        press_drag(ink, px + pw / 2, py + ph / 2, dx * scale, dy * scale, alt=True)
+        pump(.4)
+        _l, bx, by, _w = [b for b in page.place_blocks() if b[0] == line_no][0]
+        self.assertLess(bx, -300)
+        self.assertLess(by, -200)
+        put = self.note_spot(picture)
+        self.assertAlmostEqual(put[0], start[0] + dx, delta=2, msg='the picture snapped back across')
+        self.assertAlmostEqual(put[1], start[1] + dy, delta=2, msg='the picture snapped back up')
+        self.assertEqual(ink.shift(), (math.ceil(-bx), math.ceil(-by)))
+        # The board (its dots) and the room hold it: what shows is what is there.
+        qx, qy, qw, qh = self.shown(picture)
+        bx0, by0, bx1, by1 = ink.frame.board()
+        self.assertLessEqual(bx0, qx)
+        self.assertLessEqual(by0, qy)
+        self.assertGreaterEqual(bx1, qx + qw)
+        room = ink.frame._room
+        self.assertLessEqual(room[0], qx)
+        self.assertLessEqual(room[1], qy)
+        self.assertEqual(ink.frame.grid_origin(), (ink.frame.offset[0] + ink.shift()[0],
+                                                   ink.frame.offset[1] + ink.shift()[1]))
+        ink.relayout()
+        pump(.5)
+        self.assertEqual(self.note_spot(picture), put)
+        self.w._flush_save()
+        note = self.saved()
+        blocks = page.place_blocks()
+        page.load(note.body, note.runs)
+        pump(.8)
+        self.assertEqual(page.place_blocks(), blocks)
+        picture = page.pictures[-1]
+        self.assertEqual(self.note_spot(picture), put)
+        # A text block goes into negative space too, on the grid.
+        self.assertTrue(ink.place_at(*self.empty_spot()))
+        page.buffer.insert_at_cursor('Up here')
+        pump(.3)
+        k = len(page.place_blocks()) - 1
+        index = next(n for n, b in enumerate(ink.blocks()) if b[0] == page.place_blocks()[k][0])
+        ink.move_block(index, -640, -480)
+        pump(.4)
+        moved = [b for b in ink.blocks() if b[1] < -600]
+        self.assertEqual(len(moved), 1)
+        self.assertLess(moved[0][2], -400)
+        self.assertEqual(self.note_spot(picture), put)
+
+    def canvas_note(self):
+        """A Canvas note with text blocks, ink groups, a picture and things in negative space."""
+        self.w._set_ink_layout('canvas')
+        pump(.5)
+        ink, page = self.ink, self.page
+        row = ink._body_line()
+        x, y = self.empty_spot(x=80)
+        self.assertTrue(ink.place_at(x, y))
+        page.buffer.insert_at_cursor('Block beside its drawing')
+        self.assertTrue(ink.place_at(x + 520, y + 4 * row))
+        page.buffer.insert_at_cursor('A wide block to the right')
+        pump(.3)
+        self.assertTrue(ink.place_at(x, y + 12 * row))
+        self.w._choose_picture_file()
+        pump(.8)
+        picture = page.pictures[-1]
+        self.assertTrue(ink.place_at(x, y + 40 * row))
+        page.buffer.insert_at_cursor('Up in negative space')
+        pump(.3)
+        index = next(n for n, b in enumerate(ink.blocks()) if page.buffer.get_text(
+            *page.buffer.get_bounds(), True).splitlines()[b[0]].startswith('Up in negative'))
+        ink.move_block(index, -400, -240)
+        pump(.4)
+        self.w._toggle_draw()
+        pump(.2)
+        ox, oy = ink.ink_origin()
+        boxes = {b[0]: b for b in ink.block_boxes()}
+        first = [b for b in ink.blocks() if page.buffer.get_text(
+            *page.buffer.get_bounds(), True).splitlines()[b[0]].startswith('Block beside')][0]
+        bx = boxes[first[0]]
+        sheet = ink.frame.offset
+        draw(ink.over, line(sheet[0] + bx[3] + 16, sheet[1] + bx[5] + 4, sheet[0] + bx[3] + 140, sheet[1] + bx[5] + 12))
+        pump(.3)
+        draw(ink.over, line(ox - 900, oy - 500, ox - 500, oy - 420))           # far out in negative space
+        pump(.3)
+        draw(ink.over, line(ox + 60, oy + y + 60 * row, ox + 1500, oy + y + 62 * row))   # wider than a page
+        pump(.3)
+        self.w._toggle_draw()
+        pump(.3)
+        return picture
+
+    def check_on_the_sheet(self, layout):
+        ink, page, frame = self.ink, self.page, self.ink.frame
+        column = ink._column()
+        for box in ink.block_boxes():
+            self.assertGreaterEqual(box[2], -0.5, f'{layout}: a block starts left of the column')
+            self.assertLessEqual(box[3], column + 0.5, f'{layout}: a block runs off the column')
+            self.assertGreaterEqual(box[5] + box[7], -0.5, f'{layout}: a block above the note')
+        width = PAPER_SIZES[frame.size][0] if layout == 'pages' else frame.offset[0] * 2 + column
+        for stroke in ink.layer.strokes():
+            fx, fy, k = ink._place(stroke)
+            x0, y0, x1, y1 = stroke.bounds()
+            self.assertGreaterEqual(fx + x0 * k, -0.5, f'{layout}: ink off the left')
+            self.assertLessEqual(fx + x1 * k, width + 0.5, f'{layout}: ink off the right')
+            self.assertGreaterEqual(fy + y0 * k, -0.5, f'{layout}: ink above the sheet')
+        for picture in page.pictures:
+            px, _py, pw, _ph = self.shown(picture)
+            self.assertGreaterEqual(px, -0.5, f'{layout}: a picture off the left')
+            self.assertLessEqual(px + pw, column + 0.5, f'{layout}: a picture off the right')
+
+    def test_canvas_to_pages_to_scroll_and_back_keeps_everything(self):
+        picture = self.canvas_note()
+        ink, page, buffer = self.ink, self.page, self.page.buffer
+        text = buffer.get_text(*buffer.get_bounds(), True)
+        blocks = page.place_blocks()
+        anchors = {i: list(item['anchor']['at']) for i, item in ink.layer.items.items()
+                   if isinstance(item.get('anchor'), dict) and 'at' in item['anchor']}
+        self.assertEqual(len(anchors), 3)
+        width = picture.width
+        spot = self.note_spot(picture)
+        counts = (len(page.pictures), len(ink.layer.strokes()), len(blocks))
+        for layout in ('pages', 'scroll', 'pages', 'canvas', 'scroll', 'canvas'):
+            self.w._set_ink_layout(layout)
+            pump(.8)
+            self.assertEqual(buffer.get_text(*buffer.get_bounds(), True), text, f'{layout}: the text changed')
+            self.assertEqual((len(page.pictures), len(ink.layer.strokes()), len(page.place_blocks())), counts,
+                             f'{layout}: something was lost')
+            self.assertIn(picture, page.pictures)
+            self.assertEqual(picture.width, width, f'{layout}: the picture was resized for good')
+            if layout != 'canvas':
+                self.assertEqual(ink.blocks(), [], f'{layout}: the Canvas places were used')
+                self.check_on_the_sheet(layout)
+                self.assertEqual(ink.frame.zoom, 1.0, f'{layout}: the whole note was shrunk')
+            else:
+                self.assertEqual(page.place_blocks(), blocks, 'the Canvas did not come back as it was')
+                now = {i: list(item['anchor']['at']) for i, item in ink.layer.items.items()
+                       if isinstance(item.get('anchor'), dict) and 'at' in item['anchor']}
+                self.assertEqual(now, anchors, 'the ink did not go back where it was on the Canvas')
+                self.assertEqual(self.note_spot(picture), spot)
+        # Saved and opened as Pages, then the Canvas again: still the same board.
+        self.w._set_ink_layout('pages')
+        pump(.5)
+        note = self.saved()
+        page.load(note.body, note.runs)
+        pump(.8)
+        self.assertEqual(ink.layout, 'pages')
+        self.w._set_ink_layout('canvas')
+        pump(.8)
+        self.assertEqual(page.place_blocks(), blocks)
+        now = {i: list(item['anchor']['at']) for i, item in ink.layer.items.items()
+               if isinstance(item.get('anchor'), dict) and 'at' in item['anchor']}
+        self.assertEqual(now, anchors)
+
+    def test_a_block_placed_on_pages_leaves_the_canvas_alone(self):
+        self.canvas_note()
+        ink, page = self.ink, self.page
+        blocks = page.place_blocks()
+        self.w._set_ink_layout('pages')
+        pump(.6)
+        self.assertTrue(ink.place_at(*self.empty_spot(x=40)))
+        page.buffer.insert_at_cursor('Placed on a page')
+        pump(.4)
+        self.assertEqual(len(ink.blocks()), 1)
+        self.check_on_the_sheet('pages')
+        self.w._set_ink_layout('canvas')
+        pump(.6)
+        self.assertEqual([b[1:] for b in page.place_blocks()], [b[1:] for b in blocks])
+        self.w._set_ink_layout('pages')
+        pump(.6)
+        self.assertEqual(len(ink.blocks()), 1, 'the pages lost their own arrangement')
 
     def test_click_on_a_picture_while_the_pen_tools_show_chooses_it_and_the_pen_still_writes(self):
         picture = self.sheet_picture('canvas')

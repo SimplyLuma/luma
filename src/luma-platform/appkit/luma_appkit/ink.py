@@ -551,6 +551,11 @@ class InkLayer:
         self.layout, self.paper, self.size, self.width = layout, paper, size, width
         self.paper_colour = ''  # '' = follows light and dark; else one of PAPER_COLOURS or '#rrggbb' (kept only when set)
         self.view_at = ''  # clock of the last layout/paper/size choice ('' = never chosen)
+        # Which layout the text's placed blocks belong to ('' = the current one), and each other layout's
+        # own block places, kept while it is not shown: {'canvas'|'pages': [[offset, ctx, x, y, w], ...]}.
+        # A Canvas keeps its board when the note is read as Pages or Scroll. Carried with the view choice.
+        self.places_for = ''
+        self.places_kept: dict[str, list] = {}
         self.device = device
         self.items: dict[str, dict] = {}
         self.erased: dict[str, str] = {}
@@ -679,6 +684,8 @@ class InkLayer:
                      view.width or rest.width, self.device)
         m.view_at = view.view_at
         m.paper_colour = view.paper_colour
+        m.places_for = view.places_for
+        m.places_kept = json.loads(json.dumps(view.places_kept))
 
         def later(a, b, key):
             return b if (key(b), json.dumps(b, sort_keys=True)) > (key(a), json.dumps(a, sort_keys=True)) else a
@@ -700,7 +707,9 @@ class InkLayer:
         return {'lumaink': FORMAT, 'id': self.id, 'layout': self.layout, 'paper': self.paper, 'size': self.size,
                 'width': self.width, 'items': self.items, 'erased': self.erased, 'moved': self.moved,
                 **({'view_at': self.view_at} if self.view_at else {}),
-                **({'paper_colour': self.paper_colour} if self.paper_colour else {})}
+                **({'paper_colour': self.paper_colour} if self.paper_colour else {}),
+                **({'places_for': self.places_for} if self.places_for else {}),
+                **({'places_kept': self.places_kept} if self.places_kept else {})}
 
     def to_blob(self) -> bytes:
         # The same bytes as json.dumps(self.to_json(), sort_keys=True, separators=(',', ':'), ensure_ascii=False)
@@ -742,6 +751,12 @@ class InkLayer:
         layer.view_at = str(data.get('view_at', ''))
         colour = data.get('paper_colour', '')
         layer.paper_colour = colour if cls.paper_colour_ok(colour) else ''   # a newer build's colour: follow light/dark
+        owner = data.get('places_for', '')
+        layer.places_for = owner if owner in ('canvas', 'pages') else ''
+        kept = data.get('places_kept', {})
+        layer.places_kept = ({k: [list(p) for p in v if isinstance(p, list) and len(p) == 5]
+                              for k, v in kept.items() if k in ('canvas', 'pages') and isinstance(v, list)}
+                             if isinstance(kept, dict) else {})
         return layer
 
     @classmethod

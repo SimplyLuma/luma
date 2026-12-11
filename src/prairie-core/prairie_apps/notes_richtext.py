@@ -1992,10 +1992,12 @@ class RichTextPage:
             if run.get("style") == "place":
                 it = self.buffer.get_iter_at_offset(min(self.buffer_offset(int(run["start"]), carriers),
                                                         self.buffer.get_char_count()))
-                self.add_place(it.get_line(), float(run["x"]), float(run["y"]), float(run["w"]))
+                self.add_place(it.get_line(), float(run["x"]), float(run["y"]), float(run["w"]), claim=False)
 
-    def add_place(self, line: int, x: float, y: float, w: float) -> None:
+    def add_place(self, line: int, x: float, y: float, w: float, claim: bool = True) -> None:
         """Start a placed block at paragraph `line` (replacing one that starts there)."""
+        if claim and self.ink is not None and hasattr(self.ink, "claim_places"):
+            self.ink.claim_places()
         self.places = [p for p in self.places if p[0].get_deleted() or
                        self.buffer.get_iter_at_mark(p[0]).get_line() != line]
         it = self.buffer.get_iter_at_line(line)
