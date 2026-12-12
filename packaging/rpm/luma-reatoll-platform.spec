@@ -56,7 +56,7 @@
 # q6afe boot-race wait, and luma-audio-amp.service loads the tfa9874
 # speaker amplifier module.
 Name:           luma-reatoll-platform
-Version:        0.6.7
+Version:        0.6.8
 Release:        1.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
@@ -117,7 +117,7 @@ cp -a root/. %{buildroot}/
 # and the rmtfs, tqftpserv and hexagonrpcd units come from other
 # packages.
 install -d %{buildroot}%{_unitdir}/multi-user.target.wants %{buildroot}%{_unitdir}/sysinit.target.wants
-for unit in rmtfs tqftpserv hexagonrpcd-adsp-rootpd hexagonrpcd-ssc hexagonrpcd-sdsp msm-firmware-loader-unpack luma-camera-bringup luma-modem-bringup rproc-adsp-recovery-off qcom-gps luma-bt-addr q6voiced luma-audio-amp; do
+for unit in rmtfs tqftpserv hexagonrpcd-adsp-rootpd hexagonrpcd-ssc hexagonrpcd-sdsp msm-firmware-loader-unpack luma-camera-bringup luma-modem-bringup rproc-adsp-recovery-off qcom-gps luma-bt-addr q6voiced luma-audio-amp luma-diag-router luma-efsd; do
   ln -s ../$unit.service %{buildroot}%{_unitdir}/multi-user.target.wants/$unit.service
 done
 ln -s ../msm-firmware-loader.service %{buildroot}%{_unitdir}/sysinit.target.wants/msm-firmware-loader.service
@@ -190,6 +190,29 @@ grep -q 'rmtfs-reatoll -P -s -v' %{buildroot}%{_unitdir}/rmtfs.service.d/10-oppo
 grep -q RMTFS_OEM_WRITABLE %{buildroot}/usr/sbin/rmtfs-reatoll
 grep -q 'oem shadow' %{buildroot}/usr/sbin/rmtfs-reatoll
 grep -q DISCARDED %{buildroot}/usr/sbin/rmtfs-reatoll
+# 0.6.8 oemsyn: dev4 auto-read from the SoC serial + runtime NVBK partition sourcing
+grep -aq serial_number %{buildroot}/usr/sbin/rmtfs-reatoll
+grep -aq 'dev4=0x%08lx source=%s' %{buildroot}/usr/sbin/rmtfs-reatoll
+grep -aq 'partition oppodycnvbk@0x200' %{buildroot}/usr/sbin/rmtfs-reatoll
+grep -aq 'partition oppostanvbk@0x200' %{buildroot}/usr/sbin/rmtfs-reatoll
+grep -aq /var/lib/rmtfs/oem_dyc_unit.bin %{buildroot}/usr/sbin/rmtfs-reatoll
+
+# DIAG stack (session 52): diag-router + qcom-efsd + send_data client
+test -x %{buildroot}/usr/sbin/diag-router
+test -x %{buildroot}/usr/sbin/qcom-efsd
+test -x %{buildroot}/usr/sbin/send_data
+test -f %{buildroot}%{_unitdir}/luma-diag-router.service
+grep -q 'ExecStart=/usr/sbin/diag-router' %{buildroot}%{_unitdir}/luma-diag-router.service
+grep -q 'After=.*luma-modem-bringup.service' %{buildroot}%{_unitdir}/luma-diag-router.service
+grep -q 'Restart=on-failure' %{buildroot}%{_unitdir}/luma-diag-router.service
+test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-diag-router.service
+test -f %{buildroot}%{_unitdir}/luma-efsd.service
+grep -q 'ExecStart=/usr/sbin/qcom-efsd -uid 0' %{buildroot}%{_unitdir}/luma-efsd.service
+grep -q 'Wants=luma-diag-router.service' %{buildroot}%{_unitdir}/luma-efsd.service
+test -L %{buildroot}%{_unitdir}/multi-user.target.wants/luma-efsd.service
+# pas-module orders after rmtfs (was a live-only drop-in)
+test -f %{buildroot}%{_unitdir}/luma-pas-module.service.d/30-after-rmtfs.conf
+grep -q 'After=rmtfs.service' %{buildroot}%{_unitdir}/luma-pas-module.service.d/30-after-rmtfs.conf
 # NM gsm data profile (session 53, verified live on [carrier-redacted] LTE)
 test -f %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
 grep -q 'type=gsm' %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
@@ -372,6 +395,18 @@ grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reat
 %{_unitdir}/multi-user.target.wants/luma-uim-select.service
 /usr/sbin/rmtfs-reatoll
 %{_unitdir}/rmtfs.service.d/10-oppostanvbk.conf
+
+# DIAG stack (session 52): modem DIAG over QRTR + EFS JSON server + client
+/usr/sbin/diag-router
+/usr/sbin/qcom-efsd
+/usr/sbin/send_data
+%{_unitdir}/luma-diag-router.service
+%{_unitdir}/luma-efsd.service
+%{_unitdir}/multi-user.target.wants/luma-diag-router.service
+%{_unitdir}/multi-user.target.wants/luma-efsd.service
+
+# PAS module loader orders after rmtfs (was live-only)
+%{_unitdir}/luma-pas-module.service.d/30-after-rmtfs.conf
 %config(noreplace) %{_sysconfdir}/NetworkManager/system-connections/luma-mobile.nmconnection
 # M2: deferred ADSP boot (patched qcom_q6v5_pas honors qcom,no-auto-boot)
 /usr/sbin/luma-adsp-start.sh
@@ -414,6 +449,40 @@ grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reat
 /usr/share/device-realme-reatoll/q6voiced/q6voiced.c
 
 %changelog
+* Sat Dec 12 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.8-1.luma.1
+- IMEI restore rolled into the kit (session 56): rmtfs-reatoll is the
+  0.6.8 oemsyn build - the oem_partion synthesis is now self-configuring:
+  dev4 auto-reads from the first 4 raw bytes of
+  /sys/devices/soc0/serial_number (the exact Android rmt_storage
+  semantics; RMTFS_OEM_DEV4 still overrides for testing) and the dyc/sta
+  container units are read at runtime from the oppodycnvbk/oppostanvbk
+  partitions at +0x200 (md5-verified byte-identical to the extracted
+  .bin copies, which stay as the /var/lib/rmtfs fallback). Verified
+  live with NO env drop-in: dev4=0x32303731 source=serial_number, both
+  units sourced from the partitions, modem boot restore OK, IMEI
+  [redacted-IMEI] + [carrier-redacted] connected, and the same after a full reboot.
+- DIAG stack rolled in (session 52): diag-router (andersson/diag build)
+  attaches to the modem DIAG service over QRTR and republishes it on the
+  bus, qcom-efsd serves the EFS JSON API on the abstract qcom_efsd
+  socket (its QRTR transport needs diag-router running), send_data is
+  the raw-DIAG client tool. New luma-diag-router.service +
+  luma-efsd.service (multi-user, Restart=on-failure/15s) replace the
+  manual /var/tmp start scripts: the DIAG daemons now auto-start at boot.
+- luma-pas-module.service.d/30-after-rmtfs.conf shipped (was live-only):
+  the PAS module loader now orders after and wants rmtfs.
+- GNSS binaries synced to the live-verified session-52 builds: the kit
+  0.6.4 binaries had never actually run on the phone (the live /etc
+  qcom-gps.service shadowed the kit unit and pointed at /usr/local/bin).
+- Audit (live vs 0.6.7): the /etc rmtfs drop-ins (10-oppostanvbk with
+  the /usr/local/sbin path and 20-oemdev4), the /etc qcom-gps.service
+  and ModemManager 10-retry.conf shadows, the hexagonrpcd-ssc /etc
+  drop-ins, the empty hexagonrpcd-adsp-sensorspd.service, the
+  /usr/local/sbin rmtfs + .pre-* backups and the luma-remoteproc-quiet /
+  luma-ssc-layout / luma-ssc-postboot leftovers are all superseded by
+  kit files - remove them at the post-compose cleanup. Keep-live:
+  /var/lib/rmtfs/oem_*.bin (runtime fallback), ept/qlist and the
+  /var/tmp DIAG work files (session debug tools), the fprintd / sshd /
+  lpass / nosuspend tweaks (luma base layer, not platform scope).
 * Fri Dec 11 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.7-1.luma.1
 - Boot-race root-caused and fixed (session 57, verified live): the v3
   modem bring-up lost the udev-coldplug race on the first 0.6.6 boot
