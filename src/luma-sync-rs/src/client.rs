@@ -10,7 +10,7 @@ use crate::portal::{Portal, DEFAULT_TIMEOUT};
 use crate::signals::Signals;
 use crate::types::*;
 
-/// What answers a client: the portal. Arguments are checked before they get here.
+/// What answers a client: the portal, or the fake. Arguments are checked before they get here.
 pub(crate) trait Backend: Send + Sync {
     fn with_timeout(&self, timeout: Duration) -> Arc<dyn Backend>;
     fn status(&self, zone: &str) -> Result<StatusInfo>;
@@ -88,6 +88,11 @@ pub struct Client {
 }
 
 impl Client {
+    #[cfg(feature = "fake")]
+    pub(crate) fn new(backend: Arc<dyn Backend>) -> Client {
+        Client { backend }
+    }
+
     /// The Sync portal, with [`DEFAULT_TIMEOUT`]. Never touches the bus: the first call that needs the portal
     /// connects to it, and a call that finds no bus tries again next time.
     pub fn portal() -> Client {
@@ -263,8 +268,8 @@ impl Store {
         self.backend.evict_asset(&self.zone, record, name)
     }
 
-    /// Marks `record` as in use on this device for `seconds` (1 to 3600), renewable. The record needn't exist. With `take_over` it takes
-    /// the lease from another device. Answers who holds it; advisory, it never blocks a write.
+    /// Marks `record` as in use on this device for `seconds` (1 to 3600), renewable. The record needn't exist. With
+    /// `take_over` it takes the lease from another device. Answers who holds it; advisory, it never blocks a write.
     pub fn lease(&self, record: &str, seconds: u32, take_over: bool) -> Result<Lease> {
         check_name(record)?;
         if seconds == 0 || seconds > MAX_LEASE_SECONDS {

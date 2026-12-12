@@ -29,6 +29,11 @@
 //! A call waits [`DEFAULT_TIMEOUT`], or what [`Client::with_timeout`] says, and then fails with
 //! [`ErrorKind::TimedOut`]. A write that timed out may still have happened: read the record before writing again.
 //!
+//! ## Tests
+//!
+//! The cargo feature `fake` has Sync in memory, with as many devices as a test needs (`luma_sync::fake`). Write your
+//! app against a [`Client`], and the same code runs on [`Client::portal`] and on a fake device's client.
+//!
 //! ## Example
 //!
 //! ```no_run
@@ -46,9 +51,12 @@
 //! ```
 
 #![warn(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
 
 mod client;
 mod error;
+#[cfg(feature = "fake")]
+pub mod fake;
 mod portal;
 mod signals;
 mod types;
