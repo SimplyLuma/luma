@@ -189,7 +189,7 @@ def own_bus_names(record: dict[str, object]) -> list[str]:
 
 
 def own_bus_arguments(record: dict[str, object]) -> list[str]:
-    return _bus_names.proxy_arguments(own_bus_names(record))
+    return [*_bus_names.session_arguments(), *_bus_names.proxy_arguments(own_bus_names(record))]
 
 HANDOFF_UNSAFE_COUNTS = frozenset((9, 10, 11, 12, 13, 32))
 HANDOFF_PADDING = "--luma-handoff"

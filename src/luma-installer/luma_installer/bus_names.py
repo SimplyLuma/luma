@@ -122,5 +122,18 @@ def select(*groups: Iterable[str]) -> list[str]:
     return names[:LIMIT]
 
 
+#: What any desktop application may ask of the session, beside the portals and
+#: notifications: the calls it makes for itself, never the rest of the service.
+#: Refused, they failed in silence: the screen went dark in the middle of a film.
+SESSION_CALLS = (
+    ("org.freedesktop.ScreenSaver", ("org.freedesktop.ScreenSaver.Inhibit", "org.freedesktop.ScreenSaver.UnInhibit")),
+    ("org.gnome.SessionManager", ("org.gnome.SessionManager.Inhibit", "org.gnome.SessionManager.Uninhibit")),
+)
+
+
+def session_arguments() -> list[str]:
+    return [f"--call={service}={call}" for service, calls in SESSION_CALLS for call in calls]
+
+
 def proxy_arguments(names: Iterable[str]) -> list[str]:
     return [argument for name in names for argument in (f"--own={name}", f"--own={name}.*")]
