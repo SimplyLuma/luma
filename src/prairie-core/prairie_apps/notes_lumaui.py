@@ -34,6 +34,10 @@ from .notes_phone import NotesPhone
 
 # v71 phone: the note's title starts 20 under the title island (top 52, 48 tall).
 PHONE_TITLE_TOP = 74
+# The caret comes back this long after the note stops scrolling (_caret_holds_still).
+CARET_BACK_MS = 250
+# A note scrolled this recently is still scrolling: its autosave waits (NotesWindow._autosave).
+SCROLL_QUIET_MS = 150
 
 
 class _ToastBridge:
@@ -578,6 +582,9 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             viewport.set_scroll_to_focus(False)
         self.page.ink.watch_pen(self.body_scroll)
         self.page.ink.own_touch(self.body_scroll)
+        self._caret_held = self._scrolled_at = 0
+        for adjustment in (self.body_scroll.get_hadjustment(), self.body_scroll.get_vadjustment()):
+            adjustment.connect("value-changed", self._caret_holds_still)
         document.append(self.body_scroll)
         self.empty_state = EmptyState("No notes yet", "", "lumaui-file-text-symbolic",
                                       primary=("New note", self.create_note))
@@ -593,6 +600,44 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self._show_tools()
         GLib.idle_add(self._sync_editor_tag_colors)
         return self.document_host
+
+    def _caret_holds_still(self, _adjustment) -> None:
+        """While the note scrolls with the caret out of sight, the caret is put away; it comes back when the
+        scroll stops. Each step of a caret's blink redraws the text view (wherever the caret is), and with it
+        the whole note (its frame snapshots its children again): a scroll with a caret in the text drew the
+        note again on every other frame instead of moving the drawing it has. A caret in sight (the note
+        following the typing) stays. (Holding the blink with reset_cursor_blink is worse in GTK 4.22: its
+        delayed blink start underflows, gtktextview.c:6480, and redraws the view on every frame.)"""
+        self._scrolled_at = GLib.get_monotonic_time()
+        view = self.page.view
+        if self._caret_held:
+            GLib.source_remove(self._caret_held)
+            self._caret_held = 0
+            if self._caret_in_sight():
+                self._caret_back()
+                return
+        elif not (view.has_focus() and view.get_cursor_visible()) or self._caret_in_sight():
+            return
+        else:
+            view.set_cursor_visible(False)
+        self._caret_held = GLib.timeout_add(CARET_BACK_MS, self._caret_back)
+
+    def _caret_in_sight(self) -> bool:
+        view, scroller = self.page.view, self.body_scroll
+        buffer = view.get_buffer()
+        rect = view.get_iter_location(buffer.get_iter_at_mark(buffer.get_insert()))
+        x, y = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, rect.x, rect.y)
+        ok, at = view.compute_point(scroller, Graphene.Point().init(x, y))
+        return bool(ok) and -rect.height < at.y < scroller.get_height() and -8 < at.x < scroller.get_width()
+
+    def _scrolling(self) -> bool:
+        return GLib.get_monotonic_time() - getattr(self, "_scrolled_at", 0) < SCROLL_QUIET_MS * 1000
+
+    def _caret_back(self) -> bool:
+        self._caret_held = 0
+        page = self.page
+        page.view.set_cursor_visible(getattr(page, "chosen", None) is None)   # (a chosen picture keeps it away)
+        return GLib.SOURCE_REMOVE
 
     # ── handwriting (notes_ink) ──
     INK_TOOLS = ('pen', 'pencil', 'highlighter', 'eraser', 'lasso', 'shapes')
@@ -862,10 +907,19 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
     def _ink_layout_shown(self, layout):
         """Canvas pans sideways too and takes the whole pane; Scroll and Pages keep the reading column
         (zoomed in, they pan sideways too, wider than the column)."""
-        canvas = layout == 'canvas' or self.page.ink.frame.zoom != 1.0
+        frame = self.page.ink.frame
+        canvas = layout == 'canvas' or frame.zoom != 1.0
         if getattr(self, 'page_clamp', None) is not None:
-            self.page_clamp.set_maximum_size(100000 if canvas else 700)
-            self.page_clamp.set_tightening_threshold(100000 if canvas else 700)
+            # Zoomed in, Scroll and Pages get their zoomed column's width, never the whole pane: a clamp
+            # wider than the column gave the frame the pane with the column at its left edge, so what was
+            # under the fingers jumped sideways when they lifted (64 px at 120 %).
+            wide = 700
+            if layout == 'canvas':
+                wide = 100000
+            elif frame.zoom != 1.0:
+                wide = max(700, frame.measure(Gtk.Orientation.HORIZONTAL, -1)[1])
+            self.page_clamp.set_maximum_size(wide)
+            self.page_clamp.set_tightening_threshold(wide)
         if getattr(self, 'body_scroll', None) is not None:
             self.body_scroll.set_policy(Gtk.PolicyType.AUTOMATIC if canvas else Gtk.PolicyType.NEVER,
                                         Gtk.PolicyType.AUTOMATIC)

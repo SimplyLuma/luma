@@ -452,6 +452,63 @@ class InkTest(InkWindow):
         self.w._toggle_draw()                           # Draw with a mouse or finger
         self.assertEqual(watch.get_propagation_phase(), Gtk.PropagationPhase.NONE)
 
+    def test_pen_press_sent_to_the_text_as_the_tools_come_up_is_ink(self):
+        """The pen comes near and touches down at once: its first motion brought the tools (the ink canvas
+        targetable), but GTK sends the press to the widget it picked at that motion, the text (no new pick
+        until the next motion). The press reaches the text view's capture stylus gesture: ink, no caret."""
+        class FakeStylus:                           # what GestureStylus hands its handlers
+            def __init__(self, widget):
+                self.widget, self.state = widget, None
+            def get_widget(self):
+                return self.widget
+            def set_state(self, state):
+                self.state = state
+                return True
+            def get_axis(self, _axis):
+                return True, 0.7
+            def get_current_event(self):
+                return None
+            def get_backlog(self):
+                return False, []
+        view, ink = self.page.view, self.ink
+        late = ink._pen_late_ctl
+        self.assertIs(late.get_widget(), view)
+        self.assertEqual(late.get_propagation_phase(), Gtk.PropagationPhase.CAPTURE)
+        self.assertTrue(late.get_stylus_only())
+        self.w.set_focus(None)
+        pump()
+        caret = self.page.buffer.get_iter_at_mark(self.page.buffer.get_insert()).get_offset()
+        strokes = len(ink.layer.strokes())
+        ink._pen_hover(type('Motion', (), {'get_current_event_device': lambda _s: type(
+            'Pen', (), {'get_source': lambda _s: Gdk.InputSource.PEN})()})(), 0, 0)   # the first motion
+        self.assertTrue(ink.tools_shown() and ink.over.get_can_target())
+        (x, y, w, h), _at = self.word_box('table')
+        gesture = FakeStylus(view)
+        began = []
+        begin = ink.over.begin
+        with mock.patch.object(ink.over, 'begin', lambda *a, **k: (began.append(a[:2]), begin(*a, **k))):
+            ink._pen_late_down(gesture, x, y + h / 2)
+        self.assertEqual(gesture.state, Gtk.EventSequenceState.CLAIMED, 'the text kept the pen press')
+        for k in range(1, 12):
+            ink._pen_watch_motion(gesture, x + 6 * k, y + h / 2 + (k % 3))
+        ink._pen_watch_up(gesture, x + 66, y + h / 2)
+        pump()
+        self.assertEqual(len(ink.layer.strokes()), strokes + 1, 'the pen press did not draw')
+        fx, fy = view.translate_coordinates(ink.frame, x, y + h / 2)[-2:]
+        sx, sy = ink.frame.to_sheet(fx, fy)
+        self.assertEqual(len(began), 1)
+        self.assertLess(math.hypot(began[0][0] - sx, began[0][1] - sy), 0.5, 'the stroke started away from the pen')
+        self.assertFalse(view.is_focus(), 'the pen press put a caret in the text')
+        self.assertEqual(self.page.buffer.get_iter_at_mark(self.page.buffer.get_insert()).get_offset(), caret)
+        self.assertFalse(ink._forwarding)
+        # with the tools away the watch on the note forwards a pen's first stroke: this one stays out
+        ink._last_pen -= 10
+        ink._key(None, Gdk.KEY_a, 0, 0)            # typing puts the tools away
+        pump()
+        self.assertFalse(ink.over.get_can_target())
+        ink._pen_late_down(FakeStylus(view), x, y)
+        self.assertFalse(ink._forwarding)
+
     def test_pen_shows_tools_and_typing_steps_them_back(self):
         self.ink.over.emit('pen-near', True)
         pump()
@@ -694,6 +751,31 @@ class LayoutTest(InkWindow):
         x, y = frame.to_sheet(h.get_value() + 400, v.get_value() + 300)
         draw(self.ink.over, line(x, y, x + 40, y + 10))
         self.assertAlmostEqual(self.ink.layer.strokes()[-1].width, 3.0)
+
+    def test_scroll_and_pages_zoom_scales_the_column_never_rewraps_it(self):
+        """Zoomed in a little, Scroll and Pages show the same column bigger, in the middle: the text keeps
+        its lines and the frame its zoomed column's width. The clamp around the note was lifted to the whole
+        pane, the frame got the pane and the column sat at its left edge, so what was under the fingers
+        jumped sideways when they lifted (64 px at 120 %)."""
+        for layout in ('scroll', 'pages'):
+            self.w._set_ink_layout(layout)
+            pump(.5)
+            self.ink.set_zoom(1.0)
+            pump(.4)
+            frame, view = self.ink.frame, self.ink.view
+            column, lines = view.get_width(), self.page.buffer.get_line_count()
+            first = view.get_iter_at_location(*view.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, column - 4, 40))[1]
+            for zoom in (1.2, 1.6):
+                self.ink.set_zoom(zoom)
+                pump(.5)
+                self.assertEqual(view.get_width(), column, f'{layout} at {zoom}: the text wrapped again')
+                again = view.get_iter_at_location(*view.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, column - 4, 40))[1]
+                self.assertEqual(again.get_offset(), first.get_offset(), f'{layout} at {zoom}: the lines moved')
+                self.assertLessEqual(frame.get_width(), frame.measure(Gtk.Orientation.HORIZONTAL, -1)[1] + 1,
+                                     f'{layout} at {zoom}: the frame is wider than its zoomed column')
+            self.ink.set_zoom(1.0)
+            pump(.4)
+            self.assertEqual(self.page.buffer.get_line_count(), lines)
 
     def test_canvas_dots_are_drawn_once_not_every_frame(self):
         # A pen stroke redraws the ink canvas and GTK snapshots the frame again each frame: the dots

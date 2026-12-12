@@ -9,6 +9,7 @@ view drawn by the Cairo renderer at the end of the pan, what a frame costs the n
 view is drawn again. view_ms must stay under the budget (NOTES_PAN_BUDGET_MS, default 5 ms for notes of
 up to 200 strokes, 12 ms above): before mipmapped pictures, banded scroll fades and ink kept near the view,
 the two-page note took 36 ms at 39 %.
+ScrollBench: plain scrolling of long text and Pages notes (with a caret, around an autosave).
 NOTES_PAN_BENCH=<pages>x<strokes>[,...] picks the notes (default 2x109 and 10x2000), NOTES_PAN_ZOOMS the
 zooms (default 0.39, 1.0, 2.0), NOTES_PAN_BENCH_OUT=<file> also writes the table.
 """
@@ -257,6 +258,211 @@ class PanBench(InkWindow):
             budget = float(BUDGET_MS) if BUDGET_MS else (5.0 if strokes <= 200 else 12.0)
             self.assertLess(r['view'], budget, '%s at %.2f\n%s' % (r['note'], r['zoom'], table))
 
+
+
+class Counts:
+    """Per painted frame: the frame clock's phases and how often the note laid itself out (_geometry: the
+    sheet measured, _text_height: the whole text measured) or drew itself again (_paint), and the gap since
+    the frame before (a main-loop stall shows there)."""
+
+    def __init__(self, window, frame_cls):
+        self.frames, self._cur, self._last = [], None, None
+        self._clock = window.get_frame_clock()
+        self._ids = [self._clock.connect('before-paint', self._before), self._clock.connect('layout', self._layout),
+                     self._clock.connect('paint', self._paint), self._clock.connect('after-paint', self._after)]
+        self._orig = []
+        counts = self
+        for owner, name in ((frame_cls, '_geometry'), (frame_cls, '_text_height'), (frame_cls, '_paint'),
+                            (ni.NoteInk, 'paint_pictures'), (ni.NoteInk, 'relayout')):
+            f0 = getattr(owner, name)
+            self._orig.append((owner, name, vars(owner).get(name)))
+
+            def w(*a, f0=f0, name=name, **k):
+                t = time.perf_counter()
+                try:
+                    return f0(*a, **k)
+                finally:
+                    cur = counts._cur if counts._cur is not None else counts._idle
+                    cur[name] = cur.get(name, 0) + 1
+                    cur[name + '_ms'] = cur.get(name + '_ms', 0.0) + (time.perf_counter() - t) * 1000
+            setattr(owner, name, w)
+        self._idle = {}
+
+    def close(self):
+        for i in self._ids:
+            self._clock.disconnect(i)
+        for owner, name, f in self._orig:
+            if f is None:
+                delattr(owner, name)
+            else:
+                setattr(owner, name, f)
+
+    def _before(self, _c):
+        now = time.perf_counter()
+        self._cur = dict(self._idle, t0=now, gap=(now - self._last) * 1000 if self._last else 0.0)
+        self._idle = {}
+        self._last = now
+
+    def _layout(self, _c):
+        if self._cur is not None:
+            self._cur['tl'] = time.perf_counter()
+
+    def _paint(self, _c):
+        if self._cur is not None:
+            self._cur['tp'] = time.perf_counter()
+
+    def _after(self, _c):
+        if self._cur is not None and 'tp' in self._cur:
+            self._cur['ta'] = time.perf_counter()
+            self.frames.append(self._cur)
+        self._cur = None
+
+
+LONG_TEXT = ''.join(f'Paragraph {k}: notes from the meeting, a list of things to do this week and the reasons '
+                    'behind each of them, written out in full sentences.\n' for k in range(600))
+
+
+class ScrollBench(InkWindow):
+    """Plain scrolling of a long text note (Scroll and Pages), one finger's way per frame as the touch router
+    sets it: without a caret, with a caret in the text (its blink drew the whole note again on every other
+    frame of a scroll), with the autosave falling due mid-scroll (a save of a long page holds the main loop
+    8 to 15 ms: it waits for the scroll to stop) and after the save. Per frame the note must neither lay
+    itself out again nor draw itself again (its drawing is reused; only the scroll moves it).
+    NOTES_SCROLL_BENCH_OUT=<file> also writes the table."""
+    size = (1280, 860)
+
+    def _long(self, layout):
+        buffer = self.page.buffer
+        buffer.insert(buffer.get_end_iter(), LONG_TEXT)
+        if layout != 'scroll':
+            self.w._set_ink_layout(layout)
+        pump(1.0)
+        self.w._flush_save()
+        pump(.3)
+
+    def _scroll(self, during=None, frames=FRAMES, step=14.0):
+        scroller = self.w.body_scroll
+        v = scroller.get_vadjustment()
+        v.set_value(400)
+        pump(.4)
+        counts = Counts(self.w, ni._frame_class())
+        try:
+            y0 = v.get_value()
+            for i in range(frames + 5):
+                if during is not None:
+                    during(i)
+                seen = len(counts.frames)
+                v.set_value(y0 + i * step)
+                heavy.run_until(lambda: len(counts.frames) > seen, 0.5)
+            out = counts.frames[5:]
+        finally:
+            counts.close()
+        return out
+
+    @staticmethod
+    def row(label, frames):
+        med = statistics.median
+        layout = [(f.get('tl', f['t0']) - f['t0']) * 1000 for f in frames]
+        paint = [(f['ta'] - f.get('tl', f['t0'])) * 1000 for f in frames]
+        return {'label': label, 'n': len(frames), 'layout': med(layout), 'layout_max': max(layout),
+                'paint': med(paint), 'gap_max': max(f['gap'] for f in frames),
+                'geometry': sum(f.get('_geometry', 0) for f in frames),
+                'text_height': sum(f.get('_text_height', 0) for f in frames),
+                'text_ms': max(f.get('_text_height_ms', 0.0) for f in frames),
+                'paint_calls': sum(f.get('_paint', 0) for f in frames),
+                'relayout': sum(f.get('relayout', 0) for f in frames)}
+
+    def _table(self, rows):
+        lines = ['case                 frames  layout_ms  layout_max  paint_ms  gap_max  geometry  text_h  text_ms'
+                 '  note_draws  relayouts']
+        for r in rows:
+            lines.append('%-20s %6d  %9.2f  %10.2f  %8.2f  %7.1f  %8d  %6d  %7.2f  %10d  %9d' % (
+                r['label'], r['n'], r['layout'], r['layout_max'], r['paint'], r['gap_max'], r['geometry'],
+                r['text_height'], r['text_ms'], r['paint_calls'], r['relayout']))
+        table = '\n'.join(lines)
+        print('\n' + table, flush=True)
+        out = os.environ.get('NOTES_SCROLL_BENCH_OUT')
+        if out:
+            with open(out, 'a') as f:
+                f.write(table + '\n')
+        return table
+
+    def _check(self, layout):
+        from unittest import mock
+        from prairie_apps import notes as notes_module
+        self._long(layout)
+        w, buffer, view = self.w, self.page.buffer, self.page.view
+        rows = [self.row(layout, self._scroll())]
+        # a caret in the text (out of sight once scrolled): its blink must not draw the note again
+        w.present()
+        buffer.place_cursor(buffer.get_start_iter())
+        view.grab_focus()
+        pump(.3)
+        self.assertTrue(view.has_focus() and w.is_active(), 'the caret does not blink on this rig')
+        rows.append(self.row(layout + ' caret', self._scroll()))
+        put_away = not view.get_cursor_visible()
+        pump(.4)
+        back = view.get_cursor_visible()
+        # typing makes the autosave due mid-scroll: it waits for the scroll to stop, then saves
+        saves = []
+        real_save = w._save
+
+        def save():
+            saves.append(time.monotonic())
+            return real_save()
+
+        def edit(i):
+            if i == 8:
+                buffer.insert(buffer.get_end_iter(), 'x')
+        with mock.patch.object(notes_module, 'AUTOSAVE_DELAY_MS', 60), mock.patch.object(w, '_save', save):
+            start = time.monotonic()
+            rows.append(self.row(layout + ' +autosave', self._scroll(during=edit)))
+            ended = time.monotonic()
+            pump(.6)
+        rows.append(self.row(layout + ' after save', self._scroll()))
+        table = self._table(rows)
+        for r in rows:
+            self.assertGreaterEqual(r['n'], FRAMES // 2, table)
+        plain, caret, saving, after = rows
+        for r in (plain, caret, after):
+            self.assertEqual(r['geometry'] + r['text_height'], 0, 'the note laid itself out while scrolling\n' + table)
+            self.assertEqual(r['paint_calls'], 0, 'the note drew itself again while scrolling\n' + table)
+        self.assertTrue(put_away and back, 'the caret out of sight was not put away while scrolling, or did '
+                        'not come back after (put away %s, back %s)' % (put_away, back))
+        self.assertTrue(saves and all(t > ended for t in saves),
+                        'the autosave ran mid-scroll (%s)\n%s' % ([round(t - start, 2) for t in saves], table))
+        self.assertEqual(w._saved_state, w._page_state(), 'the autosave did not run after the scroll')
+        # the edit lays the note out and draws it once, never once per frame
+        self.assertLessEqual(saving['text_height'], 4, 'a relayout storm around the edit\n' + table)
+        self.assertLessEqual(saving['paint_calls'], 2, 'a redraw storm around the edit\n' + table)
+
+    def test_caret_in_sight_stays_while_scrolling(self):
+        """The note following the typing (the caret in sight) keeps its caret showing."""
+        self._long('scroll')
+        buffer, view, v = self.page.buffer, self.page.view, self.w.body_scroll.get_vadjustment()
+        self.w.present()
+        v.set_value(400)
+        pump(.3)
+        from gi.repository import Graphene
+        scroller = self.w.body_scroll
+        _ok, at = scroller.compute_point(view, Graphene.Point().init(scroller.get_width() / 2,
+                                                                      scroller.get_height() / 2))
+        _ok, it = view.get_iter_at_location(*view.window_to_buffer_coords(Gtk.TextWindowType.WIDGET,
+                                                                          int(at.x), int(at.y)))
+        buffer.place_cursor(it)
+        view.grab_focus()
+        pump(.3)
+        for i in range(6):
+            v.set_value(400 + i * 4)
+            pump(.03)
+            self.assertTrue(view.get_cursor_visible(), 'a caret in sight was put away')
+        self.assertTrue(self.w._caret_in_sight())
+
+    def test_scroll_long_text(self):
+        self._check('scroll')
+
+    def test_scroll_long_pages(self):
+        self._check('pages')
 
 if __name__ == '__main__':
     unittest.main()
