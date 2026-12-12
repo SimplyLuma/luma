@@ -20,13 +20,23 @@ Without the portal (another OS, an older Luma) `status()` answers
 `Unavailable` and the other calls fail with `ErrorKind::Unavailable`. Keep the
 app's own data as usual and let Sync mirror it.
 
+## Adding it
+
+It isn't on crates.io yet. Copy this folder into your project, for example as
+`vendor/luma-sync-rs`, and depend on it by path:
+
+```toml
+[dependencies]
+luma-sync = { path = "vendor/luma-sync-rs" }
+```
+
 ## Testing your app
 
 The `fake` feature is Sync in memory, with several devices, for your tests:
 
 ```toml
 [dev-dependencies]
-luma-sync = { version = "0.2", features = ["fake"] }
+luma-sync = { path = "vendor/luma-sync-rs", features = ["fake"] }
 ```
 
 Write your app against a `Client`: it runs the same on `Client::portal()` and

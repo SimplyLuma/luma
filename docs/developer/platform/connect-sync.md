@@ -346,6 +346,15 @@ bytes will move device to device later, without a change to your app.
 `org.projectluma.Platform//44` runtime. It needs GIO only. The Rust crate works
 in any runtime, so a game on another runtime can use it.
 
+The crate isn't on crates.io yet; don't take one of that name from there. Copy
+the [`luma-sync-rs`](../../../src/luma-sync-rs/) folder into your project and
+note the commit you took it from:
+
+```toml
+[dependencies]
+luma-sync = { path = "vendor/luma-sync-rs" }
+```
+
 ### Python
 
 ```python
@@ -412,7 +421,7 @@ it runs the same on `Client::portal()` and on a fake device.
 
 ```toml
 [dev-dependencies]
-luma-sync = { version = "0.2", features = ["fake"] }
+luma-sync = { path = "vendor/luma-sync-rs", features = ["fake"] }
 ```
 
 ```rust
