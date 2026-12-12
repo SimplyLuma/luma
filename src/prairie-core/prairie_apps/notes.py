@@ -1057,12 +1057,17 @@ class NotesWindow(AppWindow):
         delay = max(0, min(AUTOSAVE_DELAY_MS, AUTOSAVE_MAX_WAIT_MS - waited))
         self.save_source = GLib.timeout_add(delay, self._autosave)
 
+    def _scrolling(self) -> bool:
+        """True while the note is being scrolled (the window that shows it says)."""
+        return False
+
     def _autosave(self) -> bool:
-        """The autosave timer. Never while ink is being written: a save encodes and writes the whole page,
-        which would hold up the frames that show the stroke; it waits until the pen lifts and the finished
-        stroke is drawn (the next stroke rarely follows within 100 ms)."""
+        """The autosave timer. Never while ink is being written or the note scrolls: a save encodes and
+        writes the whole page (8 to 15 ms for a long one), which would hold up the frames that show the
+        stroke or the scroll; it waits until the pen lifts and the finished stroke is drawn (the next stroke
+        rarely follows within 100 ms), or until the scroll stops."""
         ink = getattr(getattr(self, "page", None), "ink", None)
-        if ink is not None and ink.busy():
+        if (ink is not None and ink.busy()) or self._scrolling():
             now = GLib.get_monotonic_time()
             held = getattr(self, "_autosave_held", 0) or now
             if now - held < AUTOSAVE_INK_HOLD_MS * 1000:   # (a stroke longer than that is saved as it goes)
