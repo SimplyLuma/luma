@@ -50,6 +50,14 @@ class MetadataTests(unittest.TestCase):
     def test_declared_size_cannot_hide_oversized_data(self):
         with self.assertRaises(ValueError):
             self.read([Entry('./usr/share/icons/example.png',b'oversized',size=1)])
+    def test_hard_linked_icon_is_read_from_the_name_that_carries_it(self):
+        # RPM Fusion's Steam: 48x48/apps/steam.png and pixmaps/steam.png are one file, stored once.
+        last=Entry('./usr/share/pixmaps/example.png',b'both');last.islnk=True;last.linkpath='./usr/share/icons/hicolor/512x512/apps/example.png'
+        launcher=Entry('./usr/share/applications/example.desktop',b'[Desktop Entry]\nName=Example\nIcon=example\n')
+        result=self.read([launcher,Entry('./usr/share/icons/hicolor/256x256/apps/example.png',b'other'),
+            Entry('./usr/share/icons/hicolor/512x512/apps/example.png',b''),last])
+        self.assertEqual(result['entry']['name'],'Example')
+        self.assertEqual(base64.b64decode(result['artwork']),b'both')
     def test_truncated_member_rejected(self):
         with self.assertRaises(ValueError):
             self.read([Entry('./usr/share/icons/example.png',b'x',size=2)])

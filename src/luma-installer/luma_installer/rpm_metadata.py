@@ -13,6 +13,7 @@ import sys
 
 MAX_MEMBER = 16 * 1024 * 1024
 MAX_ARTWORK = 32 * 1024 * 1024
+ICONS = ('/usr/share/icons/', '/usr/share/pixmaps/', '/usr/local/share/icons/')
 
 
 def read_identity(path, desktop):
@@ -33,13 +34,18 @@ def read_identity(path, desktop):
             if not member.isfile:
                 continue
             is_desktop = name in desktops
-            is_icon = (name.startswith(('/usr/share/icons/', '/usr/share/pixmaps/', '/usr/local/share/icons/'))
+            is_icon = (name.startswith(ICONS)
                        and PurePosixPath(name).suffix.lower() in {'.png', '.svg', '.xpm'})
             is_icon = is_icon or (name.startswith('/opt/') and
                                  re.fullmatch(r'product_logo_\d+\.png', PurePosixPath(name).name) is not None)
             if not is_desktop and not is_icon:
                 continue
             size = member.size
+            if size == 0:
+                # An RPM stores two identical files as one hard link: the payload lists every name
+                # but the last with size 0, and the content comes with the last one, which names the
+                # first (below). An empty icon or launcher of its own is simply not used.
+                continue
             if size is None or not 0 < size <= (1024 * 1024 if is_desktop else MAX_MEMBER):
                 raise ValueError('Packaged metadata exceeds its size limit.')
             total += size
@@ -52,6 +58,9 @@ def read_identity(path, desktop):
                     raise ValueError('Packaged metadata exceeds its declared size.')
             if len(content) != size:
                 raise ValueError('Packaged metadata is truncated.')
+            first = '/' + (member.linkpath or '').removeprefix('./').lstrip('/') if getattr(member, 'islnk', False) else ''
+            if is_icon and first != name and first.startswith(ICONS):
+                images[first] = bytes(content)
             if is_desktop:
                 parser = configparser.ConfigParser(interpolation=None, strict=False)
                 parser.read_string(content.decode('utf-8'))
