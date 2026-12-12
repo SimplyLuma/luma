@@ -14,7 +14,7 @@ switch.
 
 `Access` is the state; `AccessSheet` draws it in the ticket's main column; the
 phone and TV page (`valet_phone`) draws the same state as rows. Words, icons
-and sizes follow design-center 8bd4ccf `mockups/app-perms` (`ap.css`, `ap.js`).
+and sizes follow design-center 7fe715e `mockups/app-perms` (`ap.css`, `ap.js`).
 """
 from __future__ import annotations
 

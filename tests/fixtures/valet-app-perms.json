@@ -70,9 +70,7 @@
      "camera",
      "notifications"
     ],
-    "blocked": [
-     "camera"
-    ],
+    "blocked": [],
     "devices": {},
     "never": true
    }
@@ -100,10 +98,28 @@
    "rt": "Debian 12",
    "access": {
     "files": {
-     "level": "chooser",
-     "folders": [],
-     "suggested_level": "chooser",
-     "suggested_folders": []
+     "level": "all",
+     "folders": [
+      "Documents",
+      "Downloads",
+      "Desktop",
+      "Pictures",
+      "Music",
+      "Videos",
+      "Public",
+      "Templates"
+     ],
+     "suggested_level": "all",
+     "suggested_folders": [
+      "Documents",
+      "Downloads",
+      "Desktop",
+      "Pictures",
+      "Music",
+      "Videos",
+      "Public",
+      "Templates"
+     ]
     },
     "uses": [
      "network",
