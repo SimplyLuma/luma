@@ -57,7 +57,7 @@
 # speaker amplifier module.
 Name:           luma-reatoll-platform
 Version:        0.6.9
-Release:        2.luma.1%{?dist}
+Release:        3.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
 URL:            https://gitlab.com/arielrossolato/luma/-/tree/device/realme-reatoll
@@ -480,6 +480,16 @@ grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reat
   becomes the default ("HiFi (Mic, Speaker)"); Comments shortened to
   clean sink/source names. Verified: default Speaker sink + Mic source,
   pw-play/pw-record stream, profile switch to Receiver works.
+
+* Sat Dec 12 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.9-3.luma.1
+- Cold-boot fix: drop the Speaker/Receiver ConflictingDevice split so ACP
+  builds ONE HiFi profile with both as ports of a single sink. With two
+  conflicting-device profiles, ACP probes hw:0,0 once per profile and the
+  second open hits snd_pcm_hw_params ENOMEM (the q6asm ADSP session of the
+  first probe is not released yet), so the Speaker profile came up hidden
+  and the earpiece became the only sink. Single profile = single probe;
+  port switching (default Speaker, PlaybackPriority 200) re-routes the
+  shared MultiMedia1 FE via the per-device mixer sequences.
 
 * Sat Dec 12 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.8-1.luma.1
 - IMEI restore rolled into the kit (session 56): rmtfs-reatoll is the
