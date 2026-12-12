@@ -410,7 +410,7 @@ class AppsCycle:
                 break
             changed += 1
             if name.startswith(LEASE_PREFIX):
-                self._fetched_lease(store, label, name[len(LEASE_PREFIX):], value, version)
+                self._fetched_lease(store, label, name[len(LEASE_PREFIX):], value, version, updated)
                 continue
             try:
                 versions = [] if value is None else model.clamp(model.parse_record(value), int(updated or 0))
@@ -443,22 +443,52 @@ class AppsCycle:
         store.set_zone_token(label, last)
         return changed
 
-    def _fetched_lease(self, store: AppStore, label: str, record: str, value, version: int) -> None:
+    def _fetched_lease(self, store: AppStore, label: str, record: str, value, version: int, updated: int) -> None:
+        with store.lock:
+            before = self._lease_shown(store, label, record)
+            if not self._learn_lease(store, label, record, value, version, updated):
+                return
+            mine = store.lease(label, record)
+            if not (mine and mine["pending"] and self._lease_goes_out(store, label, mine)):
+                self._take_hub_lease(store, label, record)
+            changed = self._lease_shown(store, label, record) != before
+        if changed:
+            self.api.events.append((store.key, "Changed", label, {"leases": [record]}))
+
+    def _learn_lease(self, store: AppStore, label: str, record: str, value, version: int, updated: int) -> bool:
+        """Keep what the Hub has for a lease, its end by this device's clock. False for a malformed or forged one."""
+        api = self.api
         try:
             lease = model.parse_lease(value) if value is not None else None
         except ValueError:
-            return
-        with store.lock:
-            mine = store.lease(label, record)
-            if mine and mine["pending"]:
-                store.set_lease(label, record, mine["holder"], mine["until"], (mine["t"], mine["c"]), hub_version=int(version),
-                                pending=True, take_over=mine["take_over"])
-                return
-            if lease is None:
-                store.set_lease(label, record, "", 0, (0, 0), hub_version=int(version), pending=False)
-            else:
-                store.set_lease(label, record, lease["h"], lease["u"], (lease["t"], lease["c"]), hub_version=int(version), pending=False)
-        self.api.events.append((store.key, "Changed", label, {"leases": [record]}))
+            return False
+        holder, until = (lease["h"], lease["u"]) if lease else ("", 0)
+        if holder and holder != api.device:
+            hub_now = self.engine.hub.clock()
+            until = model.lease_until(lease, int(updated or 0), api.wall() - hub_now if hub_now is not None else 0)
+        store.set_hub_lease(label, record, holder, until, int(version))
+        return True
+
+    def _lease_shown(self, store: AppStore, label: str, record: str) -> tuple[str, int] | None:
+        lease = store.lease_now(label, record, self.api.device, self.api.wall())
+        return (lease["holder"], lease["until"]) if lease else None
+
+    def _take_hub_lease(self, store: AppStore, label: str, record: str) -> None:
+        """The lease here becomes the Hub's; nothing is left to send."""
+        hub = store.hub_lease(label, record) or {"holder": "", "until": 0, "version": 0}
+        store.set_lease(label, record, hub["holder"], hub["until"], (0, 0), hub_version=hub["version"], pending=False)
+
+    def _lease_goes_out(self, store: AppStore, label: str, lease: dict) -> bool:
+        """Whether a lease waiting here may replace what the Hub has: never another device's running lease, unless the
+        app asked to take it over and that request still runs; a release only ends this device's own."""
+        hub = store.hub_lease(label, lease["record"])
+        if hub is None:
+            return True                 # not known whose it is: the send asks the Hub first
+        now = self.api.wall()
+        asked, runs = lease["until"] > now, hub["until"] > now
+        if hub["holder"] not in ("", self.api.device) and runs:
+            return asked and lease["take_over"]
+        return asked or (hub["holder"] == self.api.device and runs)
 
     # ------------------------------------------------------------ sending
     def _allow(self, store: AppStore, entry: dict, busy: int, size: int) -> None:
@@ -481,7 +511,7 @@ class AppsCycle:
             sent += self._send_row(store, label, zone, row["name"], entry, busy)
         for lbl, lease in store.pending_leases():
             if lbl == label:
-                sent += self._send_lease(store, label, zone, lease, entry, busy)
+                sent += self._send_lease(store, label, zone, lease["record"], entry, busy)
         return sent
 
     def _send_row(self, store: AppStore, label: str, zone: str, name: str, entry: dict, busy: int) -> int:
@@ -610,32 +640,39 @@ class AppsCycle:
             if asset not in everywhere:
                 store.drop_file(asset)
 
-    def _send_lease(self, store: AppStore, label: str, zone: str, lease: dict, entry: dict, busy: int) -> int:
+    def _send_lease(self, store: AppStore, label: str, zone: str, record: str, entry: dict, busy: int) -> int:
         api = self.api
-        name = LEASE_PREFIX + lease["record"]
+        before = self._lease_shown(store, label, record)
         for _attempt in range(3):
+            with store.lock:
+                lease, hub = store.lease(label, record), store.hub_lease(label, record)
+                if lease is None or not lease["pending"]:
+                    return 0
+                if not self._lease_goes_out(store, label, lease):
+                    self._take_hub_lease(store, label, record)
+                    changed = self._lease_shown(store, label, record) != before
+                    break
             self._allow(store, entry, busy, 1024)
-            body = model.lease_body(lease["holder"], lease["until"], (lease["t"], lease["c"]))
-            saved, version, now, _writer, _updated = self.engine.write(zone, name, body, lease["hub_version"], pad=True)
+            body = model.lease_body(lease["holder"], lease["until"], (lease["t"], lease["c"]), api.wall())
+            # Base 0 when the Hub has a lease this device knows only by version: the answer says whose it is.
+            saved, version, now, _writer, updated = self.engine.write(zone, LEASE_PREFIX + record, body, hub["version"] if hub else 0, pad=True)
             if saved:
                 self._spend(store, 1024)
                 with store.lock:
-                    current = store.lease(label, lease["record"])
-                    still = current and (current["until"], current["holder"]) != (lease["until"], lease["holder"])
-                    store.set_lease(label, lease["record"], current["holder"], current["until"], (current["t"], current["c"]),
-                                    hub_version=version, pending=bool(still), take_over=current["take_over"])
+                    store.set_hub_lease(label, record, lease["holder"], lease["until"], version)
+                    current = store.lease(label, record)
+                    if current is not None:
+                        # Renewed or released while this one was on its way: that goes out next, without taking over again.
+                        again = current["pending"] and (current["until"], current["holder"]) != (lease["until"], lease["holder"])
+                        store.set_lease(label, record, current["holder"], current["until"], (current["t"], current["c"]), pending=bool(again))
                 return 1
-            try:
-                remote = model.parse_lease(now) if now is not None else None
-            except ValueError:
-                remote = None
-            if remote and remote["h"] != api.device and remote["u"] > api.wall() and not lease["take_over"]:
-                with store.lock:
-                    store.set_lease(label, lease["record"], remote["h"], remote["u"], (remote["t"], remote["c"]), hub_version=version,
-                                    pending=False)
-                api.events.append((store.key, "Changed", label, {"leases": [lease["record"]]}))
-                return 0
-            lease = {**lease, "hub_version": version}
+            with store.lock:
+                if not self._learn_lease(store, label, record, now, version, updated):
+                    store.set_hub_lease(label, record, "", 0, int(version))     # not a lease: replaced
+        else:
+            return 0
+        if changed:
+            api.events.append((store.key, "Changed", label, {"leases": [record]}))
         return 0
 
     # ------------------------------------------------------------ inline assets

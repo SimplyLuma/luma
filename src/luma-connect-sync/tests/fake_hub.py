@@ -77,6 +77,7 @@ class FakeHub:
         self.by_device: dict[str, int] = {}       # /api/sync/v1/ requests per device
         self.paused: dict[str, float] = {}        # device -> time.time() until which the Hub answers 429, as the real one does
         self.calls: list[tuple[str, str, str]] = []   # (device, method, path) of each /api/sync/v1/ request
+        self.ahead = 0                            # ms this Hub's clock runs ahead (its Date and when it received a record)
         self.verify = True
         self.admitted: set[str] | None = None      # the Hub's sync.accounts gate: None is "all"
         self.rewrite_join = None        # (asking device, join row) -> the row it is shown
@@ -413,7 +414,7 @@ class FakeHub:
                         continue
                     row = {"name": record["name"], "version": record["base"] + 1, "seq": self.bump(a), "generation": record["generation"],
                            "deleted": bool(record.get("deleted")), "ciphertext": record.get("ciphertext"),
-                           "writer": device, "updated_at": int(time.time() * 1000)}
+                           "writer": device, "updated_at": int(time.time() * 1000) + self.ahead}
                     zone["records"][record["name"]] = row
                     zone["seq"] = row["seq"]                # as the Hub does: a zone's newest change
                     saved.append({"name": row["name"], "version": row["version"], "seq": row["seq"]})
@@ -564,6 +565,9 @@ def serve(hub: FakeHub, port: int = 0) -> ThreadingHTTPServer:
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args) -> None:
             pass
+
+        def date_time_string(self, timestamp=None) -> str:
+            return super().date_time_string(time.time() + hub.ahead / 1000 if timestamp is None else timestamp)
 
         def _do(self) -> None:
             url = urlparse(self.path)

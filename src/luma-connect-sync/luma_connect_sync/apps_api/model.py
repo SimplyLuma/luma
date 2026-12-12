@@ -22,10 +22,12 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from .limits import MAX_VERSIONS
+from .limits import MAX_LEASE_SECONDS, MAX_VERSIONS
 
 FORMAT = 1
 CLOCK_AHEAD_MS = 60_000           # a version can't claim a time more than this ahead of the Hub's receive time
+MAX_LEASE_MS = MAX_LEASE_SECONDS * 1000
+CLOCKS_AGREE_MS = 5_000             # clocks this close count as the same (the Hub's is known to a second)
 
 
 def new_id() -> str:
@@ -269,8 +271,25 @@ def parse_record(value: object) -> list[dict]:
     return out
 
 
-def lease_body(holder: str, until: int, clock: tuple[int, int]) -> dict:
-    return {"k": "lease", "h": holder, "u": until, "t": clock[0], "c": clock[1]}
+def lease_body(holder: str, until: int, clock: tuple[int, int], sent: int) -> dict:
+    """``sent`` is the holder's own clock as the lease goes out: ``until - sent`` is what is left of it, whatever the
+    clocks of the devices that read it say."""
+    return {"k": "lease", "h": holder, "u": until, "t": clock[0], "c": clock[1], "s": sent}
+
+
+def lease_until(lease: dict, received_ms: int, ahead_ms: int) -> int:
+    """When another device's lease ends by this device's clock: what was left of it when the Hub received it, at most an
+    hour. ``ahead_ms`` is how far this device's clock runs ahead of the Hub's."""
+    until, sent = lease["u"], lease.get("s")
+    if not received_ms:
+        return until
+    received = received_ms + ahead_ms
+    if not isinstance(sent, int):       # sent by an older version: its clock isn't known
+        return min(until, received + MAX_LEASE_MS)
+    if until <= sent:
+        return 0                        # released, or over before it went out
+    mine = received + min(until - sent, MAX_LEASE_MS)
+    return until if abs(mine - until) <= CLOCKS_AGREE_MS else mine
 
 
 def parse_lease(value: object) -> dict:

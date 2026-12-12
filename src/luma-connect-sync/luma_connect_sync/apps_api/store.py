@@ -65,6 +65,8 @@ class AppStore:
             CREATE TABLE IF NOT EXISTS leases(label TEXT NOT NULL, record TEXT NOT NULL, holder TEXT NOT NULL,
                 until INTEGER NOT NULL, t INTEGER NOT NULL, c INTEGER NOT NULL, hub_version INTEGER NOT NULL DEFAULT 0,
                 pending INTEGER NOT NULL DEFAULT 0, take_over INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(label, record));
+            CREATE TABLE IF NOT EXISTS hub_leases(label TEXT NOT NULL, record TEXT NOT NULL, holder TEXT NOT NULL,
+                until INTEGER NOT NULL, version INTEGER NOT NULL, PRIMARY KEY(label, record));
             CREATE TABLE IF NOT EXISTS files(asset TEXT PRIMARY KEY, path TEXT NOT NULL, size INTEGER NOT NULL,
                 sha256 TEXT NOT NULL, kind TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS totals(id INTEGER PRIMARY KEY CHECK (id = 1), records INTEGER NOT NULL,
@@ -128,6 +130,7 @@ class AppStore:
             self.db.execute("BEGIN")
             self.db.execute("DELETE FROM records WHERE label=?", (label,))
             self.db.execute("DELETE FROM leases WHERE label=?", (label,))
+            self.db.execute("DELETE FROM hub_leases WHERE label=?", (label,))
             self.db.execute("DELETE FROM zones WHERE label=?", (label,))
             self.db.execute("COMMIT")
             self.recount()
@@ -330,6 +333,41 @@ class AppStore:
                             "until=excluded.until, t=excluded.t, c=excluded.c, hub_version=excluded.hub_version, pending=excluded.pending,"
                             "take_over=excluded.take_over",
                             (label, record, holder, until, clock[0], clock[1], version, int(pending), int(take_over)))
+
+    def set_hub_lease(self, label: str, record: str, holder: str, until: int, version: int) -> None:
+        """What the Hub has for this lease. Kept beside the device's own row, so a lease asked for here never hides
+        whose lease it would replace."""
+        with self.lock:
+            self.db.execute("INSERT OR REPLACE INTO hub_leases VALUES(?,?,?,?,?)", (label, record, holder, until, version))
+            self.db.execute("UPDATE leases SET hub_version=? WHERE label=? AND record=?", (version, label, record))
+
+    def hub_lease(self, label: str, record: str) -> dict | None:
+        """The Hub's lease as last seen ({holder, until, version}; no holder when it has none), or None when only its
+        version is known: an older version of this service wrote the row."""
+        with self.lock:
+            seen = self.db.execute("SELECT holder, until, version FROM hub_leases WHERE label=? AND record=?", (label, record)).fetchone()
+            row = self.db.execute("SELECT hub_version FROM leases WHERE label=? AND record=?", (label, record)).fetchone()
+        version = row[0] if row else (seen[2] if seen else 0)
+        if seen and seen[2] == version:
+            return {"holder": seen[0], "until": seen[1], "version": version}
+        return None if version else {"holder": "", "until": 0, "version": 0}
+
+    def lease_now(self, label: str, record: str, device: str, now_ms: int) -> dict | None:
+        """The lease to show: this device's row, unless it is over here and another device's still runs."""
+        with self.lock:
+            row, hub = self.lease(label, record), self.hub_lease(label, record)
+        if row and row["until"] > now_ms:
+            return row
+        if hub and hub["holder"] not in ("", device) and hub["until"] > now_ms:
+            return {"record": record, "holder": hub["holder"], "until": hub["until"]}
+        return None
+
+    def leases_since(self, label: str, since_ms: int) -> list[str]:
+        """Records whose lease runs, or ended after ``since_ms``."""
+        with self.lock:
+            rows = self.db.execute("SELECT record FROM leases WHERE label=? AND until>? UNION SELECT record FROM hub_leases"
+                                   " WHERE label=? AND until>? ORDER BY record", (label, since_ms, label, since_ms)).fetchall()
+        return [row[0] for row in rows]
 
     def leases_held(self, device: str, now_ms: int) -> int:
         with self.lock:
