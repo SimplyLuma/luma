@@ -1,0 +1,198 @@
+From: Project Luma
+Subject: [PATCH] settings: Users enrolls fingerprints with the stock dialog
+
+The live Users page offers Password but no fingerprint row, so on a device
+with a reader there is no LumaUI way to enroll a finger. Add a Fingerprint
+row to "Your account" that follows the Password row's native-dialog pattern:
+the live users adapter owns one CcFingerprintManager (fprintd over D-Bus) and
+publishes its state as me.fp, the row stays hidden without a reader and
+shows On or Off otherwise (the pages' state vocabulary), and Set up…/Manage…
+presents the stock CcFingerprintDialog through a luma-settings-native
+.fingerprint action. The dialog refreshes the manager after every enrollment
+or removal, so the row follows along. The fixture page keeps its mockup
+switch.
+
+The stock dialog blends with LumaUI the way native surfaces do: its buttons
+carry the Luma text-button classes, and the sheet itself is dressed by the
+Users stylesheet (dialog.cf-fp-sheet) with the Settings sheet vocabulary
+(cs-sheet): opaque sheet token, hairline, soft shadow, 22 px radius and
+cs-h2 title metrics, both in the bottom-drawer and the floating presentation.
+
+diff --git a/shell/cc-luma-live-users.c b/shell/cc-luma-live-users.c
+index 932bd7d..d7a8f9a 100644
+--- a/shell/cc-luma-live-users.c
++++ b/shell/cc-luma-live-users.c
+@@ -11,6 +11,7 @@
+ #include <polkit/polkit.h>
+ #include <string.h>
+ #include <unistd.h>
++#include "panels/system/users/cc-fingerprint-manager.h"
+ 
+ #define ADAPTER "users"
+ #define USER_ACCOUNTS_PERMISSION "org.gnome.controlcenter.user-accounts.administration"
+@@ -22,6 +23,7 @@ typedef struct {
+   GCancellable *cancel;
+   char *selected;       /* the other person user-priya shows */
+   gboolean ready;
++  CcFingerprintManager *fp;
+ } People;
+ 
+ typedef void (*AdminAction) (People *p, gpointer data);
+@@ -58,6 +60,23 @@ publish_data_changed (CcLumaFixture *model, const char *name, JsonNode *node)
+   if (!before || !json_node_equal (before, node)) cc_luma_fixture_publish_data (model, name, node);
+ }
+ 
++/* The fingerprint state the Users page shows, from the same manager the stock
++ * enrollment dialog uses (fprintd over D-Bus). The dialog refreshes the
++ * manager after every enrollment or removal, so the row follows along. */
++static void
++fp_publish (People *p)
++{
++  const char *state = "none";
++  switch (cc_fingerprint_manager_get_state (p->fp))
++    {
++    case CC_FINGERPRINT_STATE_UPDATING: state = "updating"; break;
++    case CC_FINGERPRINT_STATE_ENABLED:  state = "on";       break;
++    case CC_FINGERPRINT_STATE_DISABLED:  state = "off";      break;
++    default: break;
++    }
++  cc_luma_fixture_publish_string (p->model, "me.fp", state);
++}
++
+ static void
+ publish (People *p)
+ {
+@@ -65,6 +84,15 @@ publish (People *p)
+   gboolean loaded = FALSE;
+   g_object_get (p->manager, "is-loaded", &loaded, NULL);
+   if (!loaded || !me) return;
++  if (!p->fp)
++    {
++      p->fp = cc_fingerprint_manager_new (me);
++      g_signal_connect_swapped (p->fp, "notify::state", G_CALLBACK (fp_publish), p);
++      fp_publish (p);
++      /* The native enrollment action presents the stock dialog on this manager. */
++      g_object_set_data_full (G_OBJECT (p->model), "luma-fingerprint-manager",
++                              g_object_ref (p->fp), g_object_unref);
++    }
+   const char *real = act_user_get_real_name (me);
+   cc_luma_fixture_publish_string (p->model, "myName", real && *real ? real : act_user_get_user_name (me));
+   cc_luma_fixture_publish_string (p->model, "me.user", act_user_get_user_name (me));
+@@ -480,6 +508,7 @@ people_stop (gpointer state)
+   if (me) g_signal_handlers_disconnect_by_data (me, p);
+   g_signal_handlers_disconnect_by_data (p->manager, p);
+   g_clear_object (&p->manager);
++  g_clear_object (&p->fp);
+   g_free (p->selected);
+   g_free (p);
+ }
+diff --git a/shell/cc-luma-shell.c b/shell/cc-luma-shell.c
+index 7c3a67b..61004ac 100644
+--- a/shell/cc-luma-shell.c
++++ b/shell/cc-luma-shell.c
+@@ -9,6 +9,7 @@
+ #include "cc-luma-wwan.h"
+ #endif
+ #include "panels/system/users/cc-password-dialog.h"
++#include "panels/system/users/cc-fingerprint-dialog.h"
+ #include <act/act.h>
+ #include <unistd.h>
+ #include <luma-ui.h>
+@@ -403,6 +404,27 @@ static void password_action (GSimpleAction *action, GVariant *parameter, gpointe
+   adw_dialog_present (ADW_DIALOG (dialog), self->view);
+ }
+ 
++static void fingerprint_action (GSimpleAction *action, GVariant *parameter, gpointer data)
++{
++  CcLumaShell *self = data;
++  if (!self->view || !gtk_widget_get_root (self->view)) return;
++  /* The live users adapter owns the one manager (and the row state); the stock
++   * dialog enrolls, verifies and removes prints on it. */
++  CcFingerprintManager *manager = g_object_get_data (G_OBJECT (self->model), "luma-fingerprint-manager");
++  if (!manager)
++    {
++      luma_toast_show (self->view, "Your account is not available yet.", "error");
++      return;
++    }
++  CcFingerprintDialog *dialog = cc_fingerprint_dialog_new (manager);
++  style_native_dialog (GTK_WIDGET (dialog));
++  /* The sheet surface itself is dressed by the shell's Users stylesheet
++   * (dialog.cf-fp-sheet): the toolkit owns alert geometry, other AdwDialogs
++   * keep their contract, so the surface follows the shared sheet tokens. */
++  gtk_widget_add_css_class (GTK_WIDGET (dialog), "cf-fp-sheet");
++  adw_dialog_present (ADW_DIALOG (dialog), self->view);
++}
++
+ static void
+ cc_luma_shell_init (CcLumaShell *self)
+ {
+@@ -410,6 +432,9 @@ cc_luma_shell_init (CcLumaShell *self)
+   g_autoptr (GSimpleAction) password = g_simple_action_new ("password", NULL);
+   g_signal_connect (password, "activate", G_CALLBACK (password_action), self);
+   g_action_map_add_action (G_ACTION_MAP (actions), G_ACTION (password));
++  g_autoptr (GSimpleAction) fingerprint = g_simple_action_new ("fingerprint", NULL);
++  g_signal_connect (fingerprint, "activate", G_CALLBACK (fingerprint_action), self);
++  g_action_map_add_action (G_ACTION_MAP (actions), G_ACTION (fingerprint));
+   gtk_widget_insert_action_group (GTK_WIDGET (self), "luma-settings-native", G_ACTION_GROUP (actions));
+   static gsize hooked = 0;
+   if (g_once_init_enter (&hooked))
+diff --git a/shell/cc-luma-view-system.c b/shell/cc-luma-view-system.c
+index 812fbda..6b05d8f 100644
+--- a/shell/cc-luma-view-system.c
++++ b/shell/cc-luma-view-system.c
+@@ -313,6 +313,15 @@ static void live_password_clicked (GtkButton *button, View *v)
+     }
+ }
+ 
++static void live_fingerprint_clicked (GtkButton *button, View *v)
++{
++  if (!gtk_widget_activate_action (v->root, "luma-settings-native.fingerprint", NULL))
++    {
++      g_autoptr (GError) error = g_error_new_literal (G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, "Fingerprint setup is not available in this Settings session");
++      cc_luma_view_report_error (v, error);
++    }
++}
++
+ static void live_picture_chosen (GObject *source, GAsyncResult *result, gpointer data)
+ {
+   g_autoptr (GtkWidget) root = data;
+@@ -664,6 +673,12 @@ static void live_users (View *v)
+                         hero_button (v, "Change picture", G_CALLBACK (live_picture_clicked), "cf-pic")), "cf-users-id");
+   GtkBox *g = cf_group (v, "Your account", NULL);
+   bt_lead (v, g, "key-round", "Password", NULL, "Change…", FALSE, G_CALLBACK (live_password_clicked), "cf-pw");
++  const char *fp = cc_luma_view_text (v, "me.fp");
++  if (*fp && !g_str_equal (fp, "none"))
++    bt_lead (v, g, "fingerprint", "Fingerprint",
++             g_str_equal (fp, "on") ? "On" : g_str_equal (fp, "updating") ? NULL : "Off",
++             g_str_equal (fp, "on") ? "Manage…" : "Set up…", FALSE,
++             G_CALLBACK (live_fingerprint_clicked), "cf-fp");
+   if (cc_luma_view_flag (v, "me.local"))
+     cf_sw (v, g, "autoLogin", "Sign in automatically", "Anyone who turns on this computer gets in", lead ("lock-open"));
+   cf_vl (v, g, "Account type", admin ? "Administrator" : "Standard", admin ? "Can install apps and change anything" : NULL,
+diff --git a/shell/luma-settings-system.css b/shell/luma-settings-system.css
+index 0905807..8d6402b 100644
+--- a/shell/luma-settings-system.css
++++ b/shell/luma-settings-system.css
+@@ -181,3 +181,22 @@ button#cs-sign-in image { -gtk-icon-size: 14px; }
+ label.cs-note.cs-held { margin: 8px 6px 0; }  /* the reference's 10, less its 18 px line box's lead over the p's */
+ .cs-sheet.tv label.cs-q { margin-top: 13.5px; font-size: 19.5px; line-height: 30px; }
+ .cs-capture .cs-sheet .cs-ico.cs-spin image { animation: none; }
++
++/* The stock fingerprint enrollment dialog presented from Users (patch 0129).
++ * The Settings sheet vocabulary (cs-sheet): opaque sheet surface, hairline,
++ * soft shadow, 22 px radius, and the sheet title follows cs-h2 metrics. A
++ * bottom drawer rounds its top corners; the floating card rounds all four. */
++dialog.cf-fp-sheet dimming { background: rgba(8, 11, 16, 0.52); }
++dialog.cf-fp-sheet sheet {
++  background: @luma_sheet;
++  box-shadow: inset 0 0 0 1px @luma_line,
++              0 3px 8px rgba(9, 11, 14, 0.24),
++              0 22px 48px -16px rgba(9, 11, 14, 0.5);
++}
++dialog.cf-fp-sheet:not(.floating) sheet { border-radius: 22px 22px 0 0; }
++dialog.cf-fp-sheet.floating sheet { border-radius: 22px; }
++dialog.cf-fp-sheet sheet headerbar windowtitle label {
++  font-size: 21px;
++  font-weight: 700;
++  letter-spacing: -0.42px;
++}

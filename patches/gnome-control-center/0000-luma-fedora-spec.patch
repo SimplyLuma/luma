@@ -1,6 +1,6 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,160 @@
+@@ -28,14 +28,161 @@
  
  Name:           gnome-control-center
  Version:        50.4
@@ -149,6 +149,7 @@
 +Patch1130:      0131-lumaui-bluetooth-discovery-only-while-shown.patch
 +Patch1131:      0132-lumaui-reopen-apps-choice.patch
 +Patch1132:      0133-lumaui-phone-scroll-hint-fade.patch
++Patch1133:      0134-lumaui-users-fingerprint-enrollment.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.150

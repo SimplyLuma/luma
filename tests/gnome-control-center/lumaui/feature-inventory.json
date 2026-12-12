@@ -12,7 +12,7 @@
         "Sw: sync.look",
         "Sw: sync.wifi",
         "Sw: sync.shelf",
-        "Vl: Nick\u2019s ThinkPad",
+        "Vl: Nick’s ThinkPad",
         "Vl: Studio desktop",
         "Bt: signout",
         "Account identity and Luma sign-in status",
@@ -24,7 +24,7 @@
     },
     {
       "id": "wifi",
-      "title": "Wi\u2011Fi",
+      "title": "Wi‑Fi",
       "features": [
         "Bt: hidden",
         "Nv: wifi-known",
@@ -733,6 +733,7 @@
       "features": [
         "Bt: pw",
         "Sw: finger",
+        "Bt: fp (live enrollment, stock dialog)",
         "Sw: autoLogin",
         "Vl: Account type",
         "Nv: user-priya",
