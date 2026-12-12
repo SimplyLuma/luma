@@ -40,6 +40,7 @@ tar -xf %{SOURCE0}
 
 %install
 %meson_install
+rm -rf %{buildroot}/usr/include/libfprint-2 %{buildroot}/usr/lib64/pkgconfig
 find %{buildroot} -type f -o -type l | sed 's|^%{buildroot}||' > filelist.txt
 # Runtime-only package (override-replace target, reatoll1.2 precedent):
 # no pkgconfig file, no headers, so rpm generates no pkgconfig() requires
