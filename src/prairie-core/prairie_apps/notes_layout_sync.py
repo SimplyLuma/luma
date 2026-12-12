@@ -144,15 +144,23 @@ class NotesLayoutSync:
         if not publish:
             return
         current = self.snapshot(store)
+        # A folder deleted on another device that is kept here (it still holds pages, or changed
+        # here) stays on this device only: publishing it would bring it back on every device.
+        # Folders inside it stay here too, so the account never names a missing parent.
+        withheld = {key for key,item in current.items()
+                    if item['kind']=='folder' and key in known and key not in remote}
+        while grown := {key for key,item in current.items()
+                        if item['kind']=='folder' and item['parent'] in withheld} - withheld:
+            withheld |= grown
         changes = [{'op':'upsert','uid':key,'data':{**account.get(key,{}),**item}}
-                   for key,item in current.items() if remote.get(key)!=item]
+                   for key,item in current.items() if remote.get(key)!=item and key not in withheld]
         changes += [{'op':'delete','uid':key} for key in remote if key not in current and key in known]
         if changes:
             result = self.request('POST','collections/notes-layout',{'base_revision':reply['revision'],'changes':changes})
             if result.get('conflict'):
                 raise ConnectError('Folders changed on another device during sync. The next sync will merge them.')
             accepted = {key:_known_fields(item) for key,item in self.validate(result.get('items')).items()}
-            if any(accepted.get(key)!=item for key,item in current.items()):
+            if any(accepted.get(key)!=item for key,item in current.items() if key not in withheld):
                 raise ConnectError('The Hub did not confirm the folder layout.')
         with store.connection:
             store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('cloud-layout',?)",(json.dumps(current,allow_nan=False),))
