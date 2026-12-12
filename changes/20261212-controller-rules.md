@@ -1,7 +1,7 @@
 ---
 type: improvement
 component: System
-packages: [steam-devices]
+packages: []
 highlight: true
 ---
 Summary: Game controllers work fully without extra setup
