@@ -68,7 +68,7 @@
 # service run in the greeter session so apps can ask for the microphone.
 Name:           luma-reatoll-platform
 Version:        0.6.9
-Release:        4.luma.1%{?dist}
+Release:        5.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
 URL:            https://gitlab.com/arielrossolato/luma/-/tree/device/realme-reatoll
@@ -134,6 +134,8 @@ done
 ln -s ../msm-firmware-loader.service %{buildroot}%{_unitdir}/sysinit.target.wants/msm-firmware-loader.service
 ln -s ../q6voice-modules.service %{buildroot}%{_unitdir}/sysinit.target.wants/q6voice-modules.service
 ln -s ../luma-qrtr-smd.service %{buildroot}%{_unitdir}/sysinit.target.wants/luma-qrtr-smd.service
+install -d %{buildroot}%{_unitdir}/graphical.target.wants
+ln -s ../luma-greeter-data-dir.service %{buildroot}%{_unitdir}/graphical.target.wants/luma-greeter-data-dir.service
 find %{buildroot} -type d -exec chmod 00755 {} +
 find %{buildroot} -type f -exec chmod u+rw,go-w,go+rX {} +
 # NM refuses keyfile profiles readable by group/others: force 0600
@@ -274,9 +276,16 @@ grep -q 'PlaybackChannels 1' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiF
 test -x %{buildroot}/usr/lib/systemd/user-environment-generators/90-luma-greeter-data-home
 grep -q 'XDG_DATA_HOME=/var/lib/gdm/seat0/data' %{buildroot}/usr/lib/systemd/user-environment-generators/90-luma-greeter-data-home
 grep -q '/run/gdm/home/gdm-greeter' %{buildroot}/usr/lib/systemd/user-environment-generators/90-luma-greeter-data-home
-test -f %{buildroot}/usr/lib/tmpfiles.d/luma-reatoll-greeter-data.conf
-grep -q 'd /var/lib/gdm/seat0/data 0700 gdm-greeter nfsnobody' %{buildroot}/usr/lib/tmpfiles.d/luma-reatoll-greeter-data.conf
+# 0.6.9-5: the data dir is created by a service, not tmpfiles (gdm-greeter
+# is a DynamicUser, unknown at early-boot tmpfiles time)
+test -x %{buildroot}/usr/sbin/luma-greeter-data-dir.sh
+grep -q 'getent passwd gdm-greeter' %{buildroot}/usr/sbin/luma-greeter-data-dir.sh
+test -f %{buildroot}%{_unitdir}/luma-greeter-data-dir.service
+test -L %{buildroot}%{_unitdir}/graphical.target.wants/luma-greeter-data-dir.service
 test -L %{buildroot}%{_sysconfdir}/systemd/user/luma-app-permissions.service.d/10-luma-person-session.conf
+# 0.6.9-5: mic DEC digital gain +24dB (TX_DEC0/1 Volume 108, driver default 84=0dB)
+grep -q "name='TX_DEC0 Volume' 108" %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
+grep -q "name='TX_DEC1 Volume' 108" %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
 test $(grep -c '^SectionDevice' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf) = 3
 test -x %{buildroot}/usr/sbin/luma-ssc-sensor-ready.sh
 grep -q 'b true' %{buildroot}/usr/sbin/luma-ssc-sensor-ready.sh
@@ -480,10 +489,20 @@ grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reat
 
 # GUI audio round 4 (kit 0.6.9-4): greeter persistent portal grants
 /usr/lib/systemd/user-environment-generators/90-luma-greeter-data-home
-/usr/lib/tmpfiles.d/luma-reatoll-greeter-data.conf
+/usr/sbin/luma-greeter-data-dir.sh
+%{_unitdir}/luma-greeter-data-dir.service
+%{_unitdir}/graphical.target.wants/luma-greeter-data-dir.service
 %{_sysconfdir}/systemd/user/luma-app-permissions.service.d/10-luma-person-session.conf
 
 %changelog
+* Sat Dec 12 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.9-5.luma.1
+- Mic recordings were too faint: the WCD937x TX_DEC0/DEC1 digital gains
+  sit at 0dB (driver default 84); the UCM Mic device now arms them at
+  +24dB (108), user-verified level. The greeter data dir is created by
+  the luma-greeter-data-dir service instead of a tmpfiles rule
+  (gdm-greeter is a systemd DynamicUser, unknown at early-boot
+  systemd-tmpfiles time; the service waits for the user and creates
+  the dir with the state/config ownership)
 * Sat Dec 12 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.9-4.luma.1
 - GUI audio round 4: the UCM Receiver device is mono (the sm8250-style
   BE fixup forces RX_CODEC_DMA_RX_0 to 1ch; a 2ch UCM device made ACP
