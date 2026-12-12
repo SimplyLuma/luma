@@ -513,7 +513,12 @@ class AppsCycle:
                     api.events.append((store.key, "Changed", label, {}))
                 return 1
             # A write made before this device signed in carries no writer yet: it is this device's.
-            versions = [self._ready_assets(store, zone, {**item, "w": item["w"] or api.device}, hub, entry, busy) for item in op["vs"]]
+            # It names what it supersedes on the Hub now (the write is refused unless that is still all there is); the
+            # unsent versions between never left, and a long run of them would make the record too long a list to accept
+            # (model.valid_version): every device, this one included, would drop it.
+            live = {v["i"] for v in hub}
+            versions = [self._ready_assets(store, zone, {**item, "w": item["w"] or api.device, "x": [i for i in item["x"] if i in live]},
+                                           hub, entry, busy) for item in op["vs"]]
             after = model.merge(hub, versions)
             if len(after) > MAX_VERSIONS:
                 if not row["flags"] & HELD:

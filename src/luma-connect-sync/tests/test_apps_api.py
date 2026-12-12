@@ -603,6 +603,97 @@ class Stopping(AppsBase):
             values = sorted([value_of(record)] + [value_of(s) for s in record["siblings"]])
             self.assertEqual(values, [b"desktop paused", b"tv while a was paused"], "keep-both, one version from the pause")
 
+    def test_a_stop_after_a_resolve_loses_nothing_and_brings_nothing_back(self):
+        """The two-device proof of 2026-12-10 (RESULTS gap 6): conflict, resolve on a, a newer save synced to both, suspend,
+        a local save on each, approve again."""
+        def versions(device, name):
+            record = device.api.get(device.ctx(), "saves", name)
+            return [value_of(record)] + sorted(value_of(s) for s in record["siblings"])
+
+        def sync(*devices):
+            for device in devices:
+                device.sync()
+
+        self.ready()
+        for name, stale in (("slot", False), ("stale", True)):
+            with self.subTest(second_copy_writes_over_an_old_version=stale):
+                first = self.a.api.save(self.a.ctx(), "saves", [[name, b"3", ""]], {})[0]["record"]["version"]
+                sync(self.a, self.b)
+                self.b.api.save(self.b.ctx(), "saves", [[name, b"4 tv", first]], {})
+                shown = self.a.api.save(self.a.ctx(), "saves", [[name, b"4 desk", first]], {})[0]["record"]["version"]
+                sync(self.a, self.b, self.a)
+                self.assertEqual(sorted(versions(self.a, name)), [b"4 desk", b"4 tv"])
+                resolved = self.a.api.resolve_siblings(self.a.ctx(), "saves", name, shown)["record"]["version"]
+                sync(self.a, self.b)
+                self.assertEqual(versions(self.b, name), [b"4 desk"])
+                # In the proof the app's open window, never told of the resolve, wrote 5 over the version it still showed:
+                # the resolved version was a sibling from then on, before Luma stopped the app.
+                saved = self.a.api.save(self.a.ctx(), "saves", [[name, b"5", shown if stale else resolved]], {})[0]
+                self.assertEqual(saved["outcome"], "kept_both" if stale else "saved")
+                sync(self.a, self.b)
+                kept = [b"4 desk"] if stale else []
+                for device in (self.a, self.b):
+                    self.assertEqual(versions(device, name), [b"5", *kept])
+        before = {name: self.a.api.get(self.a.ctx(), "saves", name)["version"] for name in ("slot", "stale")}
+        self.publish([self.entry(state="suspended")])
+        self.refresh()
+        sync(self.a, self.b)
+        for name, kept in (("slot", []), ("stale", [b"4 desk"])):
+            for device in (self.a, self.b):
+                self.assertEqual(versions(device, name), [b"5", *kept], "the stop changes no synced version")
+                wrote = device.api.save(device.ctx(), "saves", [[name, b"6 " + device.name.encode(), before[name]]], {})[0]
+                self.assertEqual(wrote["outcome"], "local")
+                self.assertEqual(versions(device, name), [b"6 " + device.name.encode(), *kept])
+                row = device.ctx().store.row("saves", name)
+                self.assertEqual(row["pending"]["vs"][0]["x"], [before[name]], "the base it was written over")
+                self.assertIn(before[name], [v["i"] for v in row["hub"]], "the synced version stays under the local one")
+        self.publish()
+        self.refresh()
+        sync(self.a, self.b, self.a, self.b, self.a)
+        for name, kept in (("slot", []), ("stale", [b"4 desk"])):
+            for device in (self.a, self.b):
+                self.assertEqual(sorted(versions(device, name)), sorted([b"6 Desktop", b"6 Living room TV", *kept]))
+
+    def test_resolve_of_a_replaced_version_names_a_full_record(self):
+        self.ready()
+        first = self.a.api.save(self.a.ctx(), "saves", [["slot", b"base", ""]], {})[0]["record"]["version"]
+        self.a.api.save(self.a.ctx(), "saves", [["slot", b"2", first]], {})
+        raced = self.a.api.resolve_siblings(self.a.ctx(), "saves", "slot", first)
+        self.assertEqual(raced["outcome"], "conflict")
+        for i in range(3):
+            self.a.api.save(self.a.ctx(), "saves", [["slot", f"old base {i}".encode(), first]], {})
+        full = self.a.api.resolve_siblings(self.a.ctx(), "saves", "slot", first)
+        self.assertEqual((full["outcome"], len(full["record"]["siblings"])), ("too_many_siblings", 3))
+
+    def test_an_account_the_hub_stops_admitting_reads_no_account(self):
+        self.ready(self.a)
+        self.assertEqual(self.a.ctx().status, "available")
+        self.a.api.hub_refuses = lambda: True
+        ctx = self.a.ctx()
+        self.assertEqual(ctx.status, "no-account")
+        self.assertEqual(self.a.api.save(ctx, "saves", [["slot", b"x", ""]], {})[0]["outcome"], "queued")
+        self.a.api.hub_refuses = lambda: False
+        self.assertEqual(self.a.ctx().status, "available")
+
+    def test_many_saves_before_one_send_reach_the_other_devices(self):
+        """Each unsent save supersedes the one before it. The list of what the last one superseded must not outgrow what
+        a device accepts from another one (64), or the record is dropped as malformed everywhere, this device included."""
+        self.ready()
+        base = self.a.api.save(self.a.ctx(), "saves", [["slot", b"start", ""]], {})[0]["record"]["version"]
+        self.a.sync()
+        self.b.sync()
+        for i in range(70):
+            base = self.a.api.save(self.a.ctx(), "saves", [["slot", f"save {i}".encode(), base]], {})[0]["record"]["version"]
+        self.a.sync()
+        self.b.sync()
+        self.a.sync()
+        for device in (self.a, self.b):
+            record = device.api.get(device.ctx(), "saves", "slot")
+            self.assertIsNotNone(record, device.name)
+            self.assertEqual((value_of(record), record["siblings"]), (b"save 69", []))
+        sent = self.b.ctx().store.row("saves", "slot")["hub"][0]["x"]
+        self.assertEqual(len(sent), 1, "only what was on the Hub is named there")
+
     def test_reoffer_waits_for_room(self):
         self.ready(self.a)
         self.publish([self.entry(state="suspended")])

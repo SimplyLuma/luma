@@ -119,6 +119,12 @@ def v_plain(value) -> GLib.Variant:
     return GLib.Variant("s", str(value))
 
 
+def v_asset(info: dict) -> dict:
+    """An asset's details, ``size`` and ``flags`` typed as in a record."""
+    types = {"size": "t", "flags": "u"}
+    return {k: GLib.Variant(types[k], int(v)) if k in types else v_plain(v) for k, v in info.items()}
+
+
 def v_status(status: dict) -> dict:
     return {k: v_plain(v) for k, v in status.items()}
 
@@ -382,7 +388,7 @@ class AppsPortal:
         if method == "OpenAsset":
             zone, record, name, version = args
             state, info, out_fd = api.open_asset(ctx, zone, record, name, version)
-            payload = {k: v_plain(v) for k, v in info.items()}
+            payload = v_asset(info)
             if out_fd is not None:
                 payload["fd"] = GLib.Variant("h", 0)
                 return GLib.Variant("(sa{sv})", (state, payload)), [out_fd]
@@ -393,7 +399,7 @@ class AppsPortal:
                   "PinAsset": lambda: api.pin_asset(ctx, zone, record, name, bool(args[3])),
                   "EvictAsset": lambda: api.evict_asset(ctx, zone, record, name)}[method]
             state, info = fn()
-            return GLib.Variant("(sa{sv})", (state, {k: v_plain(v) for k, v in info.items()})), []
+            return GLib.Variant("(sa{sv})", (state, v_asset(info))), []
         if method == "Lease":
             zone, record, seconds, take_over = args
             return GLib.Variant("(a{sv})", (v_lease(api.lease(ctx, zone, record, int(seconds), bool(take_over))),)), []
@@ -417,13 +423,14 @@ class AppsPortal:
             return
         with api.lock:
             events, api.events = api.events, []
+        with self.lock:
+            subs = dict(self.subs)
+        events = [e for e in events if any(sub["key"] == e[0] and e[3].get("writer") != to for to, sub in subs.items())]
         if not events:
-            return
+            return          # nobody to tell: an app's only connection writing costs no bus round trip
         portal = self._current_portal()
         if not portal:
             return
-        with self.lock:
-            subs = dict(self.subs)
         for key, signal, zone, details in events:
             for destination, sub in subs.items():
                 if sub["key"] != key:
@@ -436,13 +443,16 @@ class AppsPortal:
                     args = GLib.Variant("(sa{sv})", (destination, v_status(status)))
                 elif zone not in sub["zones"]:
                     continue
-                elif signal == "Changed":
-                    args = GLib.Variant("(ssa{sv})", (destination, zone, {k: v_plain(v) for k, v in details.items()}))
+                elif signal in ("Changed", "ChangedHere"):
+                    # ChangedHere: a write through one of the app's connections here, for its other ones.
+                    if details.get("writer") == destination:
+                        continue
+                    args = GLib.Variant("(ssa{sv})", (destination, zone, {k: v_plain(v) for k, v in details.items() if k != "writer"}))
                 else:
                     progress = {k: v_plain(v) for k, v in details.items() if k not in ("record", "name")}
                     args = GLib.Variant("(ssssa{sv})", (destination, zone, details.get("record", ""), details.get("name", ""), progress))
                 try:
-                    self.connection.emit_signal(portal, OBJECT_PATH, INTERFACE, signal, args)
+                    self.connection.emit_signal(portal, OBJECT_PATH, INTERFACE, "Changed" if signal == "ChangedHere" else signal, args)
                 except GLib.Error:
                     pass
 

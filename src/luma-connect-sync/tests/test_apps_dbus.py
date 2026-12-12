@@ -64,7 +64,7 @@ class ImplOnTheBus(AppsBase):
                                 GLib.Variant("(su)", ("org.freedesktop.portal.Desktop", 4)), None, Gio.DBusCallFlags.NONE, -1, None)
         self.app_name = ":1.4242"
 
-    def call(self, conn, method, signature, args, reply, fds=None, handle="proc"):
+    def call(self, conn, method, signature, args, reply, fds=None, handle="proc", sender="", unpack=True):
         # What xdg-desktop-portal really passes for a Flatpak app: its /proc/<pid> directory, not a pidfd.
         pidfd = os.open(f"/proc/{os.getpid()}", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC) if handle == "proc" \
             else os.pidfd_open(os.getpid())
@@ -72,11 +72,11 @@ class ImplOnTheBus(AppsBase):
         index = fd_list.append(pidfd)
         os.close(pidfd)
         caller = {"app_id": GLib.Variant("s", APP), "kind": GLib.Variant("s", "flatpak"), "pidfd": GLib.Variant("h", index),
-                  "sender": GLib.Variant("s", self.app_name)}
+                  "sender": GLib.Variant("s", sender or self.app_name)}
         variant = GLib.Variant(f"(a{{sv}}{signature})", (caller, *args))
         result, out = conn.call_with_unix_fd_list_sync(*IMPL, method, variant, GLib.VariantType(reply), Gio.DBusCallFlags.NONE,
                                                        30000, fd_list, None)
-        return result.unpack(), out
+        return result.unpack() if unpack else result, out
 
     def test_only_the_portal_may_call(self):
         other = Gio.DBusConnection.new_for_address_sync(self.address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
@@ -125,6 +125,9 @@ class ImplOnTheBus(AppsBase):
         self.assertEqual(put["outcome"], "saved")
         (state, info), out = self.call(self.frontend, "OpenAsset", "ssss", ("saves", "slot", "state", ""), "(sa{sv})")
         self.assertEqual(state, "here")
+        raw, _fds = self.call(self.frontend, "OpenAsset", "ssss", ("saves", "slot", "state", ""), "(sa{sv})", unpack=False)
+        info_types = {k: raw.get_child_value(1).lookup_value(k, None).get_type_string() for k in ("size", "flags")}
+        self.assertEqual(info_types, {"size": "t", "flags": "u"}, "typed as in a record")
         got = out.get(info["fd"])
         self.assertEqual(os.pread(got, 100, 0), b"asset bytes")
         os.close(got)
@@ -158,6 +161,37 @@ class ImplOnTheBus(AppsBase):
         self.assertTrue(got, "Changed reached the frontend")
         destination, zone, _details = got[0]
         self.assertEqual((destination, zone), (self.app_name, "saves"))
+
+    def test_another_copy_of_the_app_hears_a_write_made_here(self):
+        """Two processes of one app: the one that didn't write gets Changed, so it never writes over a version the other
+        resolved or replaced (two-device proof, 2026-12-10). The writer waited for its answer and hears nothing."""
+        import time
+        got = []
+        self.frontend.signal_subscribe(IMPL[0], IMPL[2], "Changed", IMPL[1], None, Gio.DBusSignalFlags.NONE,
+                                       lambda *a: got.append(a[5].unpack()))
+        for sender in (":1.1", ":1.2"):
+            self.call(self.frontend, "Subscribe", "as", (["saves"],), "()", sender=sender)
+
+        def heard():
+            for _ in range(200):
+                GLib.MainContext.default().iteration(False)
+                if got:
+                    break
+                time.sleep(0.01)
+            out = list(got)
+            got.clear()
+            return out
+        (results,), _ = self.call(self.frontend, "Save", "sa(says)a{sv}", ("saves", [("slot", b"1", "")], {}), "(aa{sv})", sender=":1.1")
+        base = results[0]["record"]["version"]
+        self.assertEqual(heard(), [(":1.2", "saves", {})])
+        self.call(self.frontend, "Save", "sa(says)a{sv}", ("saves", [("slot", b"2", base)], {}), "(aa{sv})", sender=":1.1")
+        heard()
+        (results,), _ = self.call(self.frontend, "Save", "sa(says)a{sv}", ("saves", [("slot", b"2b", base)], {}), "(aa{sv})", sender=":1.2")
+        self.assertEqual(results[0]["outcome"], "kept-both")
+        self.assertEqual(heard(), [(":1.1", "saves", {"siblings": ["slot"]})])
+        keep = results[0]["record"]["version"]
+        self.call(self.frontend, "ResolveSiblings", "sss", ("saves", "slot", keep), "(a{sv})", sender=":1.1")
+        self.assertEqual(heard(), [(":1.2", "saves", {"siblings": ["slot"]})])
 
 
 if __name__ == "__main__":

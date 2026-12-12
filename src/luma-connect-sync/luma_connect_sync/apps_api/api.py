@@ -29,8 +29,8 @@ from . import assets as asset_io
 from . import directory as dirmod
 from . import identity, model
 from .limits import (MAX_ASSETS_PER_RECORD, MAX_HELD_PER_APP, MAX_INLINE_ASSET, MAX_LEASE_SECONDS, MAX_LEASES, MAX_LIST,
-                     MAX_ON_DEMAND_ASSET, MAX_RECORDS_PER_CALL, OPEN_BYTES, OPEN_COPIES, OUTBOX_CAP, REREQUESTS_PER_DAY, ApiError, Bucket,
-                     CallGate, check_base, check_label, check_name, check_options, check_value)
+                     MAX_ON_DEMAND_ASSET, MAX_RECORDS_PER_CALL, MAX_VERSIONS, OPEN_BYTES, OPEN_COPIES, OUTBOX_CAP, REREQUESTS_PER_DAY,
+                     ApiError, Bucket, CallGate, check_base, check_label, check_name, check_options, check_value)
 from .store import DELETE_DROPPED, DELETED, HELD, QUEUED, AppStore
 
 log = logging.getLogger("luma-connect-sync")
@@ -143,6 +143,7 @@ class AppsApi:
         self.registry, self.metrics = registry, metrics
         self.permissions = permissions or Permissions()
         self.settings = settings or (lambda: {"enabled": True})
+        self.hub_refuses = lambda: False             # attach(): the Hub answered not_enabled in the last cycle
         self.devices = devices or (lambda: {})
         self.wake = wake or (lambda: None)
         self.offer = offer or (lambda app, name: None)
@@ -170,6 +171,7 @@ class AppsApi:
             self.device_name = sync.registration.name or self.device_name
             self.device_class = sync.device_class
             self.settings = sync.settings
+            self.hub_refuses = sync.hub_refuses
             self.devices = sync.device_map
             self.directory = dirmod.Directory(sync.engine)
 
@@ -247,7 +249,8 @@ class AppsApi:
             return ident.state, ident.entry
         if ident.state == "unverified":
             return "unverified", None
-        blocker = "no-account" if not self.account_ready() else ("off" if not self.settings().get("enabled", True) else "")
+        # An account the Hub stopped admitting after the device joined (not_enabled) counts as no account: nothing leaves.
+        blocker = "no-account" if not self.account_ready() or self.hub_refuses() else ("off" if not self.settings().get("enabled", True) else "")
         current = self.registry.current(self.wall())
         entry = current.entry(ident.owner, app) if (current is not None and ident.state == "approved") else None
         if entry is None or entry["state"] != "approved":
@@ -460,6 +463,23 @@ class AppsApi:
         self.local.put("apps_hlc", self.hlc.state())
         self.wake()
 
+    def _tell_others(self, ctx: Ctx, label: str, siblings: list[str] | None = None, *, reset: bool = False) -> None:
+        """A write changed ``label``: the app's other connections here (a second window's process, a helper) hear
+        ``Changed``, the writing one doesn't (its answer said so). Without it another copy keeps writing over the
+        version it last read, and a version just resolved or replaced here comes back as a sibling."""
+        details = {"writer": ctx.caller.sender}
+        if siblings:
+            details["siblings"] = sorted(siblings)
+        if reset:
+            details["reset"] = True
+        with self.lock:
+            self.events.append((ctx.store.key, "ChangedHere", label, details))
+
+    @staticmethod
+    def _siblings_changed(before: list[dict], after: list[dict]) -> bool:
+        old, new = ({v["i"] for v in model.siblings(versions)} for versions in (before, after))
+        return old != new
+
     # ------------------------------------------------------------ calls
     def get_status(self, ctx: Ctx) -> dict:
         out = {"status": ctx.status, "device": self.device_out(ctx, self.device) if ctx.store else
@@ -496,6 +516,7 @@ class AppsApi:
             seen.add(name)
             checked.append((name, value, base))
         results = []
+        wrote, resiblinged = False, []
         store = ctx.store
         for name, value, base in checked:
             with store.lock:
@@ -521,8 +542,13 @@ class AppsApi:
                 if decision.outcome == "kept_both":
                     self.metrics.add(ctx.owner, ctx.app, "health", "conflicts")
                     self.metrics.add(ctx.owner, ctx.app, "health", "siblings_created")
+                wrote = True
+                if self._siblings_changed(view, decision.versions):
+                    resiblinged.append(name)
                 outcome = self._outcome(decision.outcome, mode)
                 results.append({"name": name, "outcome": outcome, "record": self.record_out(ctx, row, name)})
+        if wrote:
+            self._tell_others(ctx, label, resiblinged)
         self._note(ctx)
         return results
 
@@ -532,6 +558,7 @@ class AppsApi:
             raise ApiError("invalid" if not items else "too_large", "Delete takes 1 to 100 (name, base) pairs.")
         checked = [(check_name(n), check_base(b)) for n, b in items]
         results = []
+        wrote, resiblinged = False, []
         store = ctx.store
         for name, base in checked:
             with store.lock:
@@ -557,7 +584,12 @@ class AppsApi:
                     op = {"op": "delete", "base": base, "x": supersedes, "local": mode == "local" or bool(old.get("local")),
                           "answered": "queued" if mode == "queue" or old.get("answered") == "queued" else "waited"}
                     row = store.put_row(label, name, pending=op, flags=(0 if mode == "local" else QUEUED), size=0)
+                wrote = True
+                if len(view) > 1:
+                    resiblinged.append(name)
                 results.append({"name": name, "outcome": self._outcome("saved", mode), "record": self.record_out(ctx, row, name)})
+        if wrote:
+            self._tell_others(ctx, label, resiblinged)
         self._note(ctx)
         return results
 
@@ -641,6 +673,7 @@ class AppsApi:
             if store.file(asset_id) is None:
                 store.unlink(asset_id)
             raise
+        self._tell_others(ctx, label)
         self._note(ctx)
         return {"name": record, "outcome": self._outcome("saved", mode), "record": self.record_out(ctx, row, record)}
 
@@ -665,6 +698,7 @@ class AppsApi:
             op = self._compose(row, decision.new, mode)
             row = store.put_row(label, record, pending=op, flags=(row["flags"] & ~DELETE_DROPPED) | (0 if mode == "local" else QUEUED),
                                 size=self._size(decision.versions))
+        self._tell_others(ctx, label)
         self._note(ctx)
         return {"name": record, "outcome": self._outcome("saved", mode), "record": self.record_out(ctx, row, record)}
 
@@ -821,12 +855,15 @@ class AppsApi:
             view = AppStore.view(row)
             decision = model.decide_resolve(view, keep, self.device)
             if decision.outcome != "saved":
-                return {"name": record, "outcome": "conflict", "record": self.record_out(ctx, row, record)}
+                # ``keep`` isn't a version any more: another write replaced it. A full record says so (luma-sync.h).
+                outcome = "too_many_siblings" if len(view) >= MAX_VERSIONS else "conflict"
+                return {"name": record, "outcome": outcome, "record": self.record_out(ctx, row, record)}
             new = {**decision.new, "x": sorted(set(decision.new["x"]) | self._inherited(row, keep))}
             op = self._compose(row, new, mode)
             flags = (row["flags"] & ~(HELD | DELETE_DROPPED)) | (0 if mode == "local" else QUEUED)
             row = store.put_row(label, record, pending=op, flags=flags, size=self._size([new]))
             self.metrics.add(ctx.owner, ctx.app, "health", "siblings_resolved", max(0, len(view) - 1))
+        self._tell_others(ctx, label, [record] if len(view) > 1 else [])
         self._note(ctx)
         return {"name": record, "outcome": self._outcome("saved", mode), "record": self.record_out(ctx, row, record)}
 
@@ -843,6 +880,7 @@ class AppsApi:
                 deletions = store.meta("zone_deletions", {})
                 deletions[label] = {"epoch": epoch, "at": self.wall()}
                 store.set_meta("zone_deletions", deletions)
+        self._tell_others(ctx, label, reset=True)
         self._note(ctx)
 
     def subscribed_status(self, ctx: Ctx) -> dict:
