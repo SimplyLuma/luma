@@ -31,6 +31,7 @@ import threading
 from pathlib import Path
 
 from . import beneath, model
+from .given import Given
 from .limits import ApiError
 
 DELETED, QUEUED, HELD, DELETE_DROPPED = 1, 2, 4, 8
@@ -50,9 +51,12 @@ class AppStore:
         self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         (self.folder / "files").mkdir(mode=0o700, exist_ok=True)
         self.lock = threading.RLock()
+        self.given = Given()
         path = self.folder / "store.sqlite"
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         os.chmod(path, 0o600)
+        older = self.db.execute("SELECT 1 FROM sqlite_master WHERE name='zones'").fetchone() is not None \
+            and self.db.execute("SELECT 1 FROM sqlite_master WHERE name='resets'").fetchone() is None
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
             PRAGMA synchronous=FULL;
@@ -73,12 +77,17 @@ class AppStore:
                 record_bytes INTEGER NOT NULL, assets INTEGER NOT NULL, asset_bytes INTEGER NOT NULL, held INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS zones(label TEXT PRIMARY KEY, created INTEGER NOT NULL, token INTEGER NOT NULL DEFAULT 0,
                 deleted INTEGER NOT NULL DEFAULT 0, epoch INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS resets(label TEXT PRIMARY KEY, seq INTEGER NOT NULL);
         """)
         if self.db.execute("SELECT 1 FROM totals").fetchone() is None:
             self.recount()
         if self.meta("epoch") is None:
             self.set_meta("epoch", secrets.token_hex(8))
             self.set_meta("seq", 0)
+        if older:
+            # The version before kept no resets, so a token may be from before one: each app starts over once.
+            for label in self.labels():
+                self._reset_tokens(label)
 
     # ------------------------------------------------------------ small values
     def meta(self, key: str, default=None):
@@ -122,6 +131,10 @@ class AppStore:
         with self.lock:
             self.db.execute("UPDATE zones SET token=? WHERE label=?", (token, label))
 
+    def _reset_tokens(self, label: str) -> None:
+        """The zone's records went without a deletion each, so no change says so: earlier tokens start over."""
+        self.db.execute("INSERT OR REPLACE INTO resets VALUES(?,?)", (label, self._next_seq()))
+
     def drop_zone(self, label: str) -> list[str]:
         """Forget a zone here, everything in it; returns the asset ids it referenced (the caller drops their files)."""
         with self.lock:
@@ -132,6 +145,7 @@ class AppStore:
             self.db.execute("DELETE FROM leases WHERE label=?", (label,))
             self.db.execute("DELETE FROM hub_leases WHERE label=?", (label,))
             self.db.execute("DELETE FROM zones WHERE label=?", (label,))
+            self._reset_tokens(label)
             self.db.execute("COMMIT")
             self.recount()
         return sorted(assets)
@@ -257,13 +271,11 @@ class AppStore:
         return out
 
     def changed_since(self, label: str, seq: int, limit: int) -> tuple[list[dict], int, bool]:
-        with self.lock:
+        with self.lock:             # one view: a write in between would be behind the token without being in the answer
             rows = self.db.execute("SELECT name FROM records WHERE label=? AND seq>? ORDER BY seq LIMIT ?", (label, seq, limit + 1)).fetchall()
-        more = len(rows) > limit
-        out = [self.row(label, name) for (name,) in rows[:limit]]
-        last = out[-1]["seq"] if out else max(seq, int(self.meta("seq", 0)))
-        if not more and out:
-            last = max(last, int(self.meta("seq", 0)))
+            more = len(rows) > limit
+            out = [self.row(label, name) for (name,) in rows[:limit]]
+            last = out[-1]["seq"] if more else max(seq, int(self.meta("seq", 0)))
         return out, last, more
 
     def pending(self, label: str | None = None) -> list[tuple[str, dict]]:
@@ -303,16 +315,20 @@ class AppStore:
     def token(self, seq: int) -> str:
         return f"{TOKEN_PREFIX}.{self.meta('epoch')}.{seq}"
 
-    def parse_token(self, token: str) -> int:
-        """A token of this store, or 0 (everything) for none or one from an older store on this device."""
+    def parse_token(self, label: str, token: str) -> int | None:
+        """Where a token of this store stands (0 for none), or None when the app has to start over: the token is from
+        before the zone was reset, or from a store this device no longer has."""
         if not token:
             return 0
         parts = token.split(".")
         if len(parts) != 3 or parts[0] != TOKEN_PREFIX or not parts[2].isdigit():
             raise ApiError("invalid", "That isn't a change token this service gave out.")
-        if parts[1] != self.meta("epoch"):
-            return 0
-        return int(parts[2])
+        seq = int(parts[2])
+        with self.lock:
+            reset = self.db.execute("SELECT seq FROM resets WHERE label=?", (label,)).fetchone()
+            if parts[1] != self.meta("epoch") or seq > int(self.meta("seq", 0)) or (reset and seq < reset[0]):
+                return None
+        return seq
 
     # ------------------------------------------------------------ leases
     def lease(self, label: str, record: str) -> dict | None:

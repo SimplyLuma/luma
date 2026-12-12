@@ -247,7 +247,13 @@ class ImplOnTheBus(OnTheBus):
         self.assertEqual(results[0]["outcome"], "kept-both")
         self.assertEqual(heard(), [(":1.1", "saves", {"siblings": ["slot"]})])
         keep = results[0]["record"]["version"]
-        self.call(self.frontend, "ResolveSiblings", "sss", ("saves", "slot", keep), "(a{sv})", sender=":1.1")
+        def resolve(sender):
+            return self.call(self.frontend, "ResolveSiblings", "sss", ("saves", "slot", keep), "(a{sv})", sender=sender)[0][0]["outcome"]
+        # The first connection was never given the other's 2b; the answer gives it, and a closed connection is forgotten.
+        self.assertEqual(resolve(":1.1"), "conflict")
+        self.portal._name_owner_changed(None, None, None, None, None, GLib.Variant("(sss)", (":1.1", ":1.1", "")))
+        self.assertEqual(resolve(":1.1"), "conflict")
+        self.assertEqual(resolve(":1.1"), "saved")
         self.assertEqual(heard(), [(":1.2", "saves", {"siblings": ["slot"]})])
 
 

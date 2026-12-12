@@ -182,6 +182,9 @@ class AppsPortal:
         elif name.startswith(":") and not new:
             with self.lock:
                 self.subs.pop(name, None)
+            api = self.api_provider()
+            for store in list(api.stores.values()) if api is not None else ():
+                store.given.forget(name)
 
     # ------------------------------------------------------------ subscriptions over a restart
     def _bus_id(self) -> str:
@@ -370,12 +373,14 @@ class AppsPortal:
         answered = threading.Lock()
         done = [False]
 
-        def reply(fn, *a) -> bool:
+        def reply(fn, *a, ctx=None) -> bool:
             # GDBus invocations may be answered from any thread; exactly one answer goes out.
             with answered:
                 if done[0]:
                     return False
                 done[0] = True
+            for gives in (ctx.answer or ()) if ctx is not None else ():
+                ctx.store.given.record(caller.sender, *gives)      # before the app can act on it; never for a late answer
             fn(*a)
             return False
 
@@ -405,6 +410,7 @@ class AppsPortal:
                 if api is None:
                     raise ApiError("failed", "Sync for apps isn't ready on this device.")
                 ctx = api.context(caller)
+                ctx.answer = []
                 variant, out_fds = self._dispatch(api, ctx, method, args, extra_fd, sender)
                 if ctx.store is not None:
                     api.metrics.call(ctx.owner, ctx.app, method)
@@ -416,7 +422,7 @@ class AppsPortal:
                         os.close(fd)
                     reply(invocation.return_value_with_unix_fd_list, variant, fd_list)
                 else:
-                    reply(invocation.return_value, variant)
+                    reply(invocation.return_value, variant, ctx=ctx)
             except ApiError as error:
                 if api is not None and ctx is not None and ctx.store is not None:
                     api.metrics.error(ctx.owner, ctx.app, error.kind)

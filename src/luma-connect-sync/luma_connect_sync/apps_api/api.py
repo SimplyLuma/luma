@@ -53,6 +53,8 @@ class Ctx:
     status: str
     entry: dict | None
     store: AppStore | None
+    label: str = ""                                          # the zone of this call
+    answer: list[tuple[str, str, frozenset]] | None = None   # what the answer gives, noted when it goes out; None: at once
 
     @property
     def key(self) -> str:
@@ -365,6 +367,11 @@ class AppsApi:
 
     def record_out(self, ctx: Ctx, row: dict | None, name: str) -> dict:
         view = AppStore.view(row)
+        gives = (ctx.label, name, frozenset(v["i"] for v in view))
+        if ctx.answer is None:
+            ctx.store.given.record(ctx.caller.sender, *gives)
+        else:
+            ctx.answer.append(gives)
         row_flags = row["flags"] if row else 0
         flags = (F_QUEUED if row_flags & QUEUED else 0) | (F_HELD if row_flags & HELD else 0) \
             | (F_DELETE_DROPPED if row_flags & DELETE_DROPPED else 0)
@@ -456,6 +463,7 @@ class AppsApi:
             if len(ctx.store.labels()) + 1 > self._limits(ctx)["zones"]:
                 raise self._refuse(ctx, "quota", "This app has as many zones as it may have.", "zones")
             ctx.store.zone(label, epoch=dirmod.Directory.epoch(self.directory.get(ctx.owner, ctx.app), label))
+        ctx.label = label
         return status, mode
 
     def _note(self, ctx: Ctx) -> None:
@@ -596,8 +604,15 @@ class AppsApi:
     def fetch_changes(self, ctx: Ctx, label: str, token: str, limit: int = 200) -> dict:
         self._store_ctx(ctx, label)
         limit = max(1, min(int(limit or 200), MAX_LIST))
-        after = ctx.store.parse_token(token or "")
-        rows, last, more = ctx.store.changed_since(label, after, limit)
+        with ctx.store.lock:
+            after = ctx.store.parse_token(label, token or "")
+            if after is None:
+                # The reset indication: the next token is "", and there is more. An app that goes on from the next token
+                # starts over by itself.
+                return {"records": [], "token": "", "more": True}
+            rows, last, more = ctx.store.changed_since(label, after, limit)
+        if after:
+            ctx.store.given.token(ctx.caller.sender, label, after)
         records = [self.record_out(ctx, row, row["name"]) for row in rows]
         return {"records": records, "token": ctx.store.token(last), "more": more}
 
@@ -856,8 +871,10 @@ class AppsApi:
             row = store.row(label, record)
             view = AppStore.view(row)
             decision = model.decide_resolve(view, keep, self.device)
-            if decision.outcome != "saved":
-                # ``keep`` isn't a version any more: another write replaced it. A full record says so (luma-sync.h).
+            # Only over versions this connection has been given: the person can't have decided about another (§3.5).
+            unseen = {v["i"] for v in view} - {keep}
+            if decision.outcome != "saved" or (unseen and not store.given.has(ctx.caller.sender, label, row, unseen)):
+                # Another write replaced ``keep`` or came beside it. A full record says so (luma-sync.h).
                 outcome = "too_many_siblings" if len(view) >= MAX_VERSIONS else "conflict"
                 return {"name": record, "outcome": outcome, "record": self.record_out(ctx, row, record)}
             new = {**decision.new, "x": sorted(set(decision.new["x"]) | self._inherited(row, keep))}
