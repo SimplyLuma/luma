@@ -283,6 +283,16 @@ PY
 # this tree pins. Whether a release's changed packages are all covered is
 # checked when it is published (scripts/os/nightly.sh, release_notes.py build).
 python3 "$repo_root/scripts/os/lib/release_notes.py" validate --repo "$repo_root" || exit 1
+python3 - "$repo_root" <<'PY' || exit 1
+import sys
+sys.path.insert(0, sys.argv[1] + "/scripts/os/lib")
+sys.dont_write_bytecode = True
+from release_notes import parse_fragment
+good = "---\ntype: fix\npackages: [mutter]\n---\nSummary: A headline\nDetails: One sentence.\n"
+ok = not parse_fragment(good, "x")[1] and any("--- line" in p for p in parse_fragment(good + "---\n", "x")[1])
+print(f"{'PASS' if ok else 'FAIL'}  a closing --- after a release note is refused")
+sys.exit(0 if ok else 1)
+PY
 python3 - "$repo_root" <<'PY'
 import re, sys
 from pathlib import Path

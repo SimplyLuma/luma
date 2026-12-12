@@ -64,6 +64,8 @@ def parse_fragment(text, where):
         key, value = line.split(":", 1)
         meta[key.strip()] = value.strip()
     body = match.group(2)
+    if re.search(r"^---\s*$", body, re.M):
+        problems.append(f"{where}: --- line after the front matter (it would be published as text)")
     summary = re.search(r"^Summary:\s*(.+?)\s*$", body, re.M)
     details = re.search(r"^Details:\s*(.+?)(?=^\w+:|\Z)", body, re.M | re.S)
     kind = meta.get("type", "")
