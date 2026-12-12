@@ -35,7 +35,7 @@
 //!
 //! - Quotas and rate limits, except the number of zones, versions, leases and assets. Use [`FakeDevice::fail_next`]
 //!   with [`ErrorKind::Quota`](crate::ErrorKind::Quota) or [`ErrorKind::RateLimited`](crate::ErrorKind::RateLimited).
-//!   [`Usage`](crate::Usage) counts plain bytes, without the padding the service adds.
+//!   [`Usage`] counts plain bytes, without the padding the service adds.
 //! - Devices whose clocks disagree.
 //! - Whether an asset's descriptor is sealed or on FUSE. A regular file is taken as it is, into memory.
 //! - Restoring a deleted zone, and metered connections.
