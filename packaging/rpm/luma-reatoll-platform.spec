@@ -57,7 +57,7 @@
 # speaker amplifier module.
 Name:           luma-reatoll-platform
 Version:        0.6.9
-Release:        1.luma.1%{?dist}
+Release:        2.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
 URL:            https://gitlab.com/arielrossolato/luma/-/tree/device/realme-reatoll
@@ -252,6 +252,9 @@ grep -q 'MultiMedia2 Mixer TX_CODEC_DMA_TX_3' %{buildroot}/usr/share/alsa/ucm2/R
 grep -q 'TERT_MI2S_RX Audio Mixer MultiMedia1' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
 grep -q 'RX_CODEC_DMA_RX_0 Audio Mixer MultiMedia1' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
 grep -q 'HPHL Switch' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
+test -f %{buildroot}/usr/share/wireplumber/wireplumber.conf.d/41-luma-alsa-ucm.conf
+grep -q 'api.alsa.use-acp = true' %{buildroot}/usr/share/wireplumber/wireplumber.conf.d/41-luma-alsa-ucm.conf
+grep -q 'api.alsa.use-ucm = true' %{buildroot}/usr/share/wireplumber/wireplumber.conf.d/41-luma-alsa-ucm.conf
 test -f %{buildroot}/usr/share/wireplumber/wireplumber.conf.d/42-luma-voice-fe.conf
 grep -q 'node.disabled' %{buildroot}/usr/share/wireplumber/wireplumber.conf.d/42-luma-voice-fe.conf
 test $(grep -c '^SectionDevice' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf) = 3
@@ -382,6 +385,7 @@ grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reat
 /usr/share/alsa/ucm2/Realme/reatoll/reatoll.conf
 /usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
 /usr/share/alsa/ucm2/conf.d/sm8250/Realme-reatoll.conf
+/usr/share/wireplumber/wireplumber.conf.d/41-luma-alsa-ucm.conf
 /usr/share/wireplumber/wireplumber.conf.d/42-luma-voice-fe.conf
 /usr/share/device-realme-reatoll/socinfo/hw_platform
 /usr/share/device-realme-reatoll/socinfo/platform_subtype
@@ -461,6 +465,22 @@ grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reat
   comment was the unconnected-BE EINVAL, not DT wiring) and the
   wireplumber rule that keeps the q6voiced voice FE (hw:0,2) out of
   the PipeWire ALSA monitor
+* Sat Dec 12 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.9-2.luma.1
+- GUI audio E2E verified live (speaker + mic stream through PipeWire):
+  WirePlumber defaults ALSA cards to ACP without UCM and the split-mode
+  probe fails on this card because a DPCM FE returns EINVAL at open while
+  no BE route mixer is armed. Fix follows the working FP6 pattern
+  (luma-fp6-platform): 41-luma-alsa-ucm.conf forces ACP+UCM
+  (api.alsa.use-acp/use-ucm on alsa_card.platform-sound) and the UCM
+  SectionVerb now arms the three FE->BE route mixers (TERT_MI2S_RX and
+  RX_CODEC_DMA_RX_0 into MultiMedia1, TX_CODEC_DMA_TX_3 into
+  MultiMedia2) so the FEs probe cleanly; each playback device sets both
+  route mixers so Speaker/Receiver port switching re-routes the shared
+  FE. Earpiece renamed Receiver so the Speaker profile sorts first and
+  becomes the default ("HiFi (Mic, Speaker)"); Comments shortened to
+  clean sink/source names. Verified: default Speaker sink + Mic source,
+  pw-play/pw-record stream, profile switch to Receiver works.
+
 * Sat Dec 12 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.8-1.luma.1
 - IMEI restore rolled into the kit (session 56): rmtfs-reatoll is the
   0.6.8 oemsyn build - the oem_partion synthesis is now self-configuring:
