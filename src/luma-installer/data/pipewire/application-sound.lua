@@ -36,7 +36,9 @@
 -- A refused recording is told so (an access error on its stream, which
 -- pipewire-pulse passes on as "Access denied") and is never left waiting.
 -- The refusal is also written to the "luma-application-refusals" metadata
--- (key: the application's ID).
+-- (key: the application's ID), which luma-app-permissions reads to offer the
+-- person a way back from an earlier "no" (app_blocked.py). It carries the
+-- time: PipeWire says nothing about a value set to what it already was.
 --
 -- WirePlumber 0.5.18 (the desktop's) applies the view with a permission
 -- manager chosen in the select-access event; 0.5.14 (phones) has none, and
@@ -334,7 +336,8 @@ function refuse (client, node, kind, app, why, message)
   log:info (client, string.format ("recording refused (%s, %s): %s (%s)", kind, tostring (app), message, why))
   client:send_error (node ["bound-id"], -13, message)
   if app ~= nil then
-    refusals:set (0, app, "Spa:String:JSON", "{\"what\":\"microphone\"}")
+    refusals:set (0, app, "Spa:String:JSON",
+        string.format ("{\"what\":\"microphone\",\"at\":%d}", os.time ()))
   end
 end
 

@@ -22,6 +22,7 @@ luma / device-requests     what its package's udev rules ask for
 luma / uses                what the package asks for (shown on the sheet)
 luma / used                "Music@T", "camera@T": last use of each
 luma / suggested           ["folders", "Music"]: what Luma chose from its kind
+luma / blocked-told        "camera@T": last told that an earlier "no" stops it (app_blocked)
 luma / review              ["pending"] after a command-line install
 luma / display-over-apps   the Shell's layer-shell rows (Shell 0380, #525)
 background / background    ["yes"] | ["no"] (xdg-desktop-portal)
@@ -597,7 +598,7 @@ class Permissions:
     def forget(self, app: str) -> None:
         """An application was removed: its rows go with it."""
         for entry in ("files", "folders", "folder-history", "network", "autostart", "devices", "device-requests",
-                      "uses", "used", "suggested", "review", "reason", "full-control"):
+                      "uses", "used", "suggested", "review", "reason", "full-control", "blocked-told"):
             self.store.delete(TABLE, entry, app)
         self.store.delete("background", "background", app)
         for table, entry in PORTAL_DEVICES.values():
@@ -853,6 +854,10 @@ INTERFACE_XML = """
     <method name="SetFileLevel"><arg type="s" name="app" direction="in"/><arg type="s" name="level" direction="in"/></method>
     <method name="SetFolder"><arg type="s" name="app" direction="in"/><arg type="s" name="folder" direction="in"/><arg type="b" name="allowed" direction="in"/></method>
     <method name="AnswerOffer"><arg type="s" name="app" direction="in"/><arg type="s" name="folder" direction="in"/><arg type="b" name="allow" direction="in"/></method>
+    <method name="AnswerBlocked"><arg type="s" name="app" direction="in"/><arg type="s" name="kind" direction="in"/><arg type="b" name="allow" direction="in"/></method>
+    <method name="BlockedShown"><arg type="s" name="app" direction="in"/><arg type="s" name="kind" direction="in"/></method>
+    <method name="ReportBlocked"><arg type="s" name="app" direction="in"/><arg type="s" name="kind" direction="in"/></method>
+    <method name="AppOpened"><arg type="s" name="app" direction="in"/></method>
     <method name="SetNetwork"><arg type="s" name="app" direction="in"/><arg type="b" name="allowed" direction="in"/></method>
     <method name="SetBackground"><arg type="s" name="app" direction="in"/><arg type="b" name="allowed" direction="in"/></method>
     <method name="SetAutostart"><arg type="s" name="app" direction="in"/><arg type="b" name="allowed" direction="in"/></method>
@@ -867,6 +872,7 @@ INTERFACE_XML = """
     <method name="Identify"><arg type="u" name="pid" direction="in"/><arg type="s" name="app" direction="out"/><arg type="s" name="kind" direction="out"/></method>
     <signal name="Changed"><arg type="s" name="app"/></signal>
     <signal name="Refused"><arg type="s" name="app"/><arg type="s" name="folder"/></signal>
+    <signal name="Blocked"><arg type="s" name="app"/><arg type="s" name="kind"/></signal>
     <signal name="Used"><arg type="s" name="app"/><arg type="s" name="what"/></signal>
     <signal name="ReviewRequested"><arg type="s" name="app"/><arg type="s" name="name"/></signal>
     <signal name="RestartRequested"><arg type="s" name="app"/></signal>
@@ -875,8 +881,9 @@ INTERFACE_XML = """
 """
 
 # Changes that reach a running Flatpak only at its next start.
-_WAITING = {"SetFileLevel", "SetFolder", "AnswerOffer", "SetNetwork", "SetBackground", "SetAutostart"}
-_CHANGES = {"SetFileLevel", "SetFolder", "AnswerOffer", "SetNetwork", "SetBackground", "SetAutostart", "SetDevice",
+_WAITING = {"SetFileLevel", "SetFolder", "AnswerOffer", "AnswerBlocked", "SetNetwork", "SetBackground", "SetAutostart"}
+_CHANGES = {"SetFileLevel", "SetFolder", "AnswerOffer", "AnswerBlocked", "SetNetwork", "SetBackground", "SetAutostart",
+            "SetDevice",
             "SetDeviceRequests", "FinishReview", "RequestReview", "MoveStrayDocuments", "RecordUse",
             "RestartApp"}
 
@@ -912,6 +919,7 @@ class AppPermissionsService:
         self.registration = connection.register_object(OBJECT_PATH, self.interface, self._call, self._property, None)
         self.pending = PendingRestart(self._state, flatpak_instances, self._live)
         self._pending_watch = 0
+        self.blocked = None  # app_blocked.Blocked, once main() started it
 
     def _live(self, app: str) -> bool:
         """Whether a change reaches the running app at once (everything Luma launches itself)."""
@@ -1027,6 +1035,19 @@ class AppPermissionsService:
                 self.model.set_folder(app, arguments[1], bool(arguments[2]))
             elif method == "AnswerOffer":
                 self.model.answer_offer(app, arguments[1], bool(arguments[2]))
+            elif method == "AnswerBlocked":
+                self._blocked_for(sender).answer(app, arguments[1])
+                if arguments[2]:
+                    self._allow_blocked(app, arguments[1])
+            elif method == "BlockedShown":
+                self._blocked_for(sender).shown(app, arguments[1])
+            elif method == "AppOpened":
+                self._blocked_for(sender).opened(app)
+            elif method == "ReportBlocked":
+                from . import app_blocked
+                if arguments[1] not in app_blocked.FROM_PORTAL:
+                    raise ValueError(f"the portal does not refuse the {arguments[1]}")
+                self._blocked_for(sender, app_blocked.PORTAL_NAME).refused(app, arguments[1])
             elif method == "SetNetwork":
                 self.model.set_network(app, bool(arguments[1]))
                 self._flatpak_network(app, bool(arguments[1]))
@@ -1083,10 +1104,35 @@ class AppPermissionsService:
         device_access(self.model)
 
     def _flatpak_network(self, app: str, allowed: bool) -> None:
-        record = installed_records().get(app)
-        if record and record.get("format") == "flatpak":
-            from .valet_permissions import apply_flatpak_choices
-            apply_flatpak_choices(record, {"network": allowed})
+        from . import app_blocked
+        if app.startswith(app_identity.PREFIX) or app_blocked.flatpak_declares_network(app) is False:
+            return  # Luma's launcher reads the row; a Flatpak that never asked has nothing to switch
+        from .errors import InstallerError
+        from .valet_permissions import apply_flatpak_choices
+        try:
+            # The person's own override, wherever the Flatpak is installed and whoever installed it.
+            apply_flatpak_choices({"format": "flatpak", "flatpak_id": app, "installation": "user"},
+                                  {"network": allowed})
+        except InstallerError as error:
+            raise ValueError(str(error)) from error
+
+    def _blocked_for(self, sender: str, name: str = "org.gnome.Shell"):
+        """``app_blocked.Blocked``, for the one program that may speak to it."""
+        from . import app_blocked
+        if self.blocked is None or not app_blocked.owns(self.connection, sender, name):
+            raise ValueError(f"only {name} may say so")
+        return self.blocked
+
+    def _allow_blocked(self, app: str, kind: str) -> None:
+        """The person's click on the Shell's card."""
+        from gi.repository import GLib
+        if kind != "network":
+            self.model.set_device(app, kind, True)
+            return
+        self._flatpak_network(app, True)
+        self.model.set_network(app, True)
+        # An application has the network, or not, from its start; the card said it restarts.
+        self.emit("RestartRequested", GLib.Variant("(s)", (app,)))
 
     def emit(self, signal: str, parameters) -> None:
         self.connection.emit_signal(None, OBJECT_PATH, BUS_NAME, signal, parameters)
@@ -1217,6 +1263,11 @@ def main(argv: list[str] | None = None) -> int:
             state["asker"] = app_media_ask.start(model, connection)
         except Exception as error:  # noqa: BLE001 - recordings are then refused, not held for ever
             print(f"luma-app-permissions: recordings are not asked about: {error}", file=sys.stderr)
+        try:
+            from . import app_blocked
+            service.blocked = app_blocked.start(service)
+        except Exception as error:  # noqa: BLE001 - an earlier "no" then stays silent, as before
+            print(f"luma-app-permissions: earlier answers are not offered again: {error}", file=sys.stderr)
         try:
             from . import native_messaging
             state["broker"] = native_messaging.Broker(model)

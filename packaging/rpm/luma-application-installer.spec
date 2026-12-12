@@ -250,6 +250,9 @@ install -D -m 0755 bin/luma-app-permissions %{buildroot}%{_libexecdir}/luma-app-
 install -D -m 0755 bin/luma-refusal-watch %{buildroot}%{_libexecdir}/luma-refusal-watch
 install -D -m 0755 bin/luma-native-messaging %{buildroot}%{_bindir}/luma-native-messaging
 install -D -m 0644 data/luma-app-permissions.service %{buildroot}%{_userunitdir}/luma-app-permissions.service
+# From sign-in, not from its first caller: it hears of refusals and held recordings.
+ln -s ../luma-app-permissions.service \
+  %{buildroot}%{_userunitdir}/graphical-session.target.wants/luma-app-permissions.service
 install -D -m 0644 data/luma-app-views.service %{buildroot}%{_userunitdir}/luma-app-views.service
 install -D -m 0644 data/org.projectluma.AppPermissions1.service %{buildroot}%{_datadir}/dbus-1/services/org.projectluma.AppPermissions1.service
 install -D -m 0644 data/luma-refusal-watch.service %{buildroot}%{_unitdir}/luma-refusal-watch.service
@@ -414,6 +417,7 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_userunitdir}/timers.target.wants/luma-flatpak-guard.timer
 %{_bindir}/luma-native-messaging
 %{_userunitdir}/luma-app-permissions.service
+%{_userunitdir}/graphical-session.target.wants/luma-app-permissions.service
 %{_userunitdir}/luma-app-views.service
 %{_datadir}/dbus-1/services/org.projectluma.AppPermissions1.service
 %{_unitdir}/luma-refusal-watch.service
