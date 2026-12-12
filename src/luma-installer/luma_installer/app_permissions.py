@@ -866,9 +866,38 @@ def follow_drives(model: "Permissions", seen: list | None = None) -> list | None
     now = sorted((mount.point, mount.device, mount.root) for mount in drives.mounts() if drives.drive_kind(mount.kind))
     if now == seen:
         return seen
+    guard_flatpaks(seen)
     for app in permission_views.running_apps():
         permission_views.apply_running(app, sandbox_permissions.effective_folders(model, app))
     return now
+
+
+_home_again: list | None = None
+
+
+def guard_flatpaks(seen: list | None, runner=subprocess.run) -> bool:
+    """Run the Flatpak guard when the disk Luma runs from was mounted a second time, or that mount
+    went: a Flatpak given the drives would find its own overrides there. The guard leaves the
+    mount out of every later start. One that is running keeps the view it started with."""
+    global _home_again
+    from . import flatpak_places
+    before, _home_again = _home_again, sorted(flatpak_places.home_again())
+    if seen is None or before is None or before == _home_again:
+        return False
+    unit = "luma-flatpak-guard.service"
+
+    def run() -> None:
+        try:
+            # A run that has begun may have read the mounts before this change: after it, another.
+            state = runner(["systemctl", "--user", "show", "-P", "ActiveState", unit], capture_output=True, text=True, timeout=10)
+            for _ in range(2 if state.stdout.strip() == "activating" else 1):
+                runner(["systemctl", "--user", "start", unit], capture_output=True, timeout=300)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"luma-app-permissions: the Flatpak guard did not run: {error}", file=sys.stderr)
+
+    thread = threading.Thread(target=run, name="flatpak-guard", daemon=True)
+    thread.start()
+    return True
 
 
 def watch_drives(model: "Permissions") -> threading.Thread:
