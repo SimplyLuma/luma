@@ -82,9 +82,11 @@ static void apply_window_context(GtkWindow *window, GtkWidget *titlebar,
   else
     gtk_widget_add_css_class(GTK_WIDGET(window), "lumaui-phone-device");
   /* Mobile maximizes an ordinary window into the work area below the Shell's status bar, which reserves that
-   * edge: the frame must not reserve it again. */
+   * edge: the frame must not reserve it again. Tablet maximizes too, but its work area is the whole screen, under
+   * the bar. */
   luma_ui_set_css_class(GTK_WIDGET(window), "lumaui-status-reserved",
-      !decorated && !tv && gtk_window_is_maximized(window));
+      !decorated && !tv && !g_str_equal(luma_context_get_experience(context), "tablet") &&
+      gtk_window_is_maximized(window));
   gtk_window_set_decorated(window, decorated);
   /* set_immersive_fullscreen: while full screen the content is the whole screen, the title row comes back with the
    * window */

@@ -54,7 +54,8 @@ def _apply_window_context(window, context):
     window._toolbar_view.set_extend_content_to_top_edge(not decorated)
     # Mobile maximizes an ordinary window into the work area below the Shell's
     # status bar, which reserves that edge: the frame must not reserve it again.
-    reserved = phone and not context.tv and window.is_maximized()
+    # Tablet maximizes too, but its work area is the whole screen, under the bar.
+    reserved = phone and not context.tv and context.device_class != "tablet" and window.is_maximized()
     for name, enabled in (("lumaui-phone-device", phone),
                           ("lumaui-status-reserved", reserved),
                           ("lumaui-tv", context.tv),
