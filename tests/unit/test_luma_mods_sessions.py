@@ -299,6 +299,38 @@ class Trial(unittest.TestCase):
         self.trials.tick(91)
         self.assertEqual((self.sessions_set, self.ended), ([(1000, "gnome")], ["3"]))
 
+    def quick(self, session: str, mod: str | None, started: float, lasted: float = 8) -> None:
+        """A sign-in to MOD that is left again after a few seconds, watched as the service does."""
+        self.trials.session_new(session, 1000, mod, mod or "gnome", started)
+        self.trials.tick(started + 1)
+        self.trials.session_removed(session, started + lasted)
+
+    def test_switching_away_soon_from_a_shell_that_came_up_is_not_a_failure(self):
+        for number, mod in enumerate(["phosh", None, "phosh", None, "phosh", "phosh", None, "phosh", "phosh"]):
+            self.quick(str(number), mod, number * 20)
+        self.assertEqual((self.sessions_set, self.paused), ([], []))
+        self.assertFalse((Path(self.directory.name) / "notices/1000.json").exists())
+        self.assertTrue((Path(self.directory.name) / "untried/phosh").exists())  # still on trial
+
+    def test_a_shell_that_comes_up_and_falls_over_each_time_goes_back_to_prairie(self):
+        self.quick("3", "phosh", 0)
+        self.quick("4", "phosh", 20)
+        self.assertEqual(self.sessions_set, [])
+        self.quick("5", "phosh", 40)
+        self.assertEqual((self.sessions_set, self.paused), ([(1000, "gnome")], []))
+        for number in range(3):
+            self.quick(f"a{number}", "phosh", 100 + number * 20)
+        self.assertEqual(self.paused, ["phosh"])
+
+    def test_a_session_is_asked_often_only_until_it_answers(self):
+        self.answers = False
+        self.trials.session_new("3", 1000, "phosh", "phosh", 0)
+        self.trials.tick(1)
+        self.assertTrue(self.trials.starting(1))
+        self.answers = True
+        self.trials.tick(2)
+        self.assertFalse(self.trials.starting(2))
+
     def test_prairie_and_later_sessions_are_not_trials_but_crash_loops_count(self):
         self.trials.session_new("3", 1000, "phosh", "phosh", 0)
         self.trials.tick(61)

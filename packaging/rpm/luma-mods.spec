@@ -212,6 +212,17 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_datadir}/polkit-1/actions/org.projectluma.mods.policy
 
 %changelog
+* Sat Dec 12 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- Turning a desktop Mod off: a template unit is asked about by its loaded
+  instances (the GNOME Mod's shell unit rolled every off back); units and
+  D-Bus services another merged Mod ships stay; the session trial's records
+  for the Mod go.
+- Session trial: a session whose shell answered is not a failed start. A shell
+  that comes up and ends within 30 s three times in a row still goes back to
+  Prairie.
+- A desktop Mod's session is known by its session file name.
+- luma-mods session works for the person, not only root.
+
 * Sun Dec 06 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.28
 - Layer guard (luma_mods.layer_guard), shared with Depot's Mod review and the
   image build: refuses a layer that changes a base directory's owner, group

@@ -652,6 +652,28 @@ def mod_units(manifest: dict) -> dict[str, list[str]]:
     return found
 
 
+def is_template(unit: str) -> bool:
+    """name@.service: a pattern for instances, not a unit that can be loaded or run."""
+    return unit.rpartition(".")[0].endswith("@")
+
+
+def asked_units(units: list[str], scope: tuple[str, ...] = ()) -> list[str]:
+    """The units to ask a service manager about: each template's loaded instances in place of the template.
+    systemctl show and is-active refuse a bare template (GNOME's luma-mod-gnome-shell@.service): they stop
+    there with an error and say nothing about the units after it. If the manager does not answer, the list
+    stays as it was, and the caller's own question fails."""
+    templates = [unit for unit in units if is_template(unit)]
+    if not templates:
+        return units
+    listed = run("systemctl", *scope, "list-units", "--all", "--no-legend", "--plain",
+                 *(unit.replace("@.", "@*.") for unit in templates), check=False)
+    if listed.returncode != 0:
+        return units
+    plain = [unit for unit in units if not is_template(unit)]
+    instances = [line.split()[0] for line in listed.stdout.splitlines() if line.split()]
+    return plain + [unit for unit in dict.fromkeys(instances) if unit not in plain]
+
+
 def wanted_units(manifest: dict) -> dict[str, list[tuple[str, str]]]:
     """(target, unit) for each unit the layer enables through its own vendor
     .wants directories."""
@@ -672,14 +694,15 @@ def _user(user: str) -> tuple[str, str]:
 def active_units(manifest: dict) -> dict:
     units = mod_units(manifest)
     active: dict = {"system": [], "user": {}}
-    if units["system"]:
-        result = run("systemctl", "is-active", *units["system"], check=False)
-        active["system"] = [unit for unit, state in zip(units["system"], result.stdout.split()) if state == "active"]
+    system = asked_units(units["system"])
+    if system:
+        result = run("systemctl", "is-active", *system, check=False)
+        active["system"] = [unit for unit, state in zip(system, result.stdout.split()) if state == "active"]
     for user in user_managers():
-        if units["user"]:
-            result = run("systemctl", "--user", f"--machine={user}@.host", "is-active", *units["user"], check=False)
-            active["user"][user] = [unit for unit, state in zip(units["user"], result.stdout.split())
-                                    if state == "active"]
+        asked = asked_units(units["user"], _user(user))
+        if asked:
+            result = run("systemctl", *_user(user), "is-active", *asked, check=False)
+            active["user"][user] = [unit for unit, state in zip(asked, result.stdout.split()) if state == "active"]
     return active
 
 
@@ -720,24 +743,26 @@ def stop_units(manifest: dict) -> None:
         run("systemctl", "stop", *activated, check=False, timeout=180)
     still = []
     for user in user_managers():
-        if units["user"]:
-            running = running_units(units["user"], _user(user))
+        asked = asked_units(units["user"], _user(user))
+        if asked:
+            running = running_units(asked, _user(user))
             if running:
                 run("systemctl", *_user(user), "stop", *running, check=False, timeout=180)
-            states = run("systemctl", *_user(user), "is-active", *units["user"], check=False).stdout.split()
-            still += [unit for unit, state in zip(units["user"], states) if state in {"active", "activating",
+            states = run("systemctl", *_user(user), "is-active", *asked, check=False).stdout.split()
+            still += [unit for unit, state in zip(asked, states) if state in {"active", "activating",
                                                                                       "deactivating", "reloading"}]
     # Mounts go last, in their own call: systemctl enqueues one stop job per
     # unit, and a mount whose job runs before its users' jobs are queued is
     # unmounted while they still hold it (dev-binderfs.mount: "target is
     # busy" while waydroid-container still had its binder devices open).
     late = (".mount", ".automount", ".swap")
-    running = running_units(units["system"])
+    system = asked_units(units["system"])
+    running = running_units(system)
     for batch in ([unit for unit in running if not unit.endswith(late)],
                   [unit for unit in running if unit.endswith(late)]):
         if batch:
             run("systemctl", "stop", *batch, check=False, timeout=300)
-    still += [unit for unit in units["system"]
+    still += [unit for unit in system
               if run("systemctl", "is-active", "--quiet", unit, check=False).returncode == 0]
     if still:
         raise EngineError(f"{short_title(manifest)} services did not stop: " + ", ".join(dict.fromkeys(still)))
@@ -1195,19 +1220,23 @@ def removal_health(manifest: dict, name: str) -> list[str]:
     units = {scope: [unit for unit in found if f"/usr/lib/systemd/{scope}/{unit}" not in shared]
              for scope, found in mod_units(manifest).items()}
     loaded = []
-    if units["system"]:
-        run("systemctl", "reset-failed", *units["system"], check=False)
-        states = run("systemctl", "show", "-P", "LoadState", *units["system"], check=False).stdout.split()
-        loaded += [unit for unit, state in zip(units["system"], states) if state != "not-found"]
-    for user in user_managers() if units["user"] else []:
+    system = asked_units(units["system"])
+    if system:
+        run("systemctl", "reset-failed", *system, check=False)
+        states = run("systemctl", "show", "-P", "LoadState", *system, check=False).stdout.split()
+        loaded += [unit for unit, state in zip(system, states) if state != "not-found"]
+    for user in user_managers():
         # A user manager that still has a unit loaded would start it again
         # (graphical-session.target) and fail to exec it: 203/EXEC, restarting.
-        run("systemctl", *_user(user), "reset-failed", *units["user"], check=False)
-        states = run("systemctl", *_user(user), "show", "-P", "LoadState", *units["user"], check=False)
+        asked = asked_units(units["user"], _user(user))
+        if not asked:
+            continue
+        run("systemctl", *_user(user), "reset-failed", *asked, check=False)
+        states = run("systemctl", *_user(user), "show", "-P", "LoadState", *asked, check=False)
         if states.returncode != 0:
             loaded.append(f"the service manager of {user} did not answer")
             continue
-        loaded += [f"{unit} ({user})" for unit, state in zip(units["user"], states.stdout.split())
+        loaded += [f"{unit} ({user})" for unit, state in zip(asked, states.stdout.split())
                    if state != "not-found"]
     if loaded:
         problems.append("units still loaded: " + ", ".join(loaded))
@@ -1234,10 +1263,10 @@ def install_health(manifest: dict, name: str) -> list[str]:
                 and not os.path.lexists(entry["path"]):
             problems.append(f"{entry['path']} is missing")
             break
-    units = mod_units(manifest)
-    if units["system"]:
-        states = run("systemctl", "show", "-P", "LoadState", *units["system"], check=False).stdout.split()
-        broken = [unit for unit, state in zip(units["system"], states) if state != "loaded"]
+    system = asked_units(mod_units(manifest)["system"])
+    if system:
+        states = run("systemctl", "show", "-P", "LoadState", *system, check=False).stdout.split()
+        broken = [unit for unit, state in zip(system, states) if state != "loaded"]
         if broken:
             problems.append("units not loadable: " + ", ".join(broken))
     if not data_ready(manifest):

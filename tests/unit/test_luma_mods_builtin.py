@@ -393,7 +393,15 @@ class Commands:
         self.calls.append(args)
         out, code = "", 0
         words = [arg for arg in args if not arg.startswith("--machine=") and arg != "--user"]
-        if words[1:3] == ["is-active", "--quiet"]:
+        # systemd 259 on a bare template: show and is-active stop there, rc 1, nothing about the units after it.
+        template = next((place for place, word in enumerate(words) if "@." in word and "*" not in word), None)
+        if template is not None and words[1:2] in (["is-active"], ["show"]):
+            code, words = 1, words[:template]
+        if words[1:2] == ["list-units"]:
+            import fnmatch
+            out = "\n".join(f"{unit} loaded active running {unit}" for unit in sorted(self.loaded | self.active)
+                            if any(fnmatch.fnmatch(unit, pattern) for pattern in words[2:] if "*" in pattern))
+        elif words[1:3] == ["is-active", "--quiet"]:
             code = 0 if set(words[3:]) & self.active else 3
         elif args[:2] == ("loginctl", "list-users"):
             out = "\n".join(self.users)
@@ -550,6 +558,42 @@ class Units(unittest.TestCase):
         tmpfiles = [call for call in fake.calls if "systemd-tmpfiles" in call]
         self.assertEqual(tmpfiles[0][:3], ("systemd-run", "--user", "--machine=luma@.host"))
         self.assertFalse([call for call in fake.calls if "systemd-tmpfiles-setup.service" in call])
+
+    def removal(self, units, **state):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = make_manifest(Path(directory))
+            manifest["units"] = units
+            with mock.patch.object(engine, "run", Commands(**state)), \
+                    mock.patch.object(engine, "merged_extensions", lambda: set()), \
+                    mock.patch.object(engine, "base_health", lambda: []), \
+                    mock.patch.object(engine.system_caches, "problems", lambda: []), \
+                    mock.patch.object(engine, "layer_processes", lambda manifest: []):
+                return engine.removal_health(manifest, "android")
+
+    def test_removal_asks_about_a_templates_instances(self):
+        # The GNOME Mod ships luma-mod-gnome-shell@.service, which systemctl refuses to show.
+        for scope, suffix in (("user", " (luma)"), ("system", "")):
+            units = [f"/usr/lib/systemd/{scope}/luma-mod-gnome-shell@.service",
+                     f"/usr/lib/systemd/{scope}/zz-after.service"]
+            with self.subTest(scope=scope):
+                self.assertEqual(self.removal(units), [])
+                self.assertEqual(self.removal(units[:1]), [])
+                self.assertEqual(self.removal(units, loaded={"luma-mod-gnome-shell@wayland.service"}),
+                                 [f"units still loaded: luma-mod-gnome-shell@wayland.service{suffix}"])
+                self.assertEqual(self.removal(units, loaded={"zz-after.service"}),
+                                 [f"units still loaded: zz-after.service{suffix}"])
+
+    def test_stop_ends_a_templates_instances_and_the_units_listed_after_it(self):
+        units = ["/usr/lib/systemd/user/luma-mod-gnome-shell@.service", "/usr/lib/systemd/user/zz-after.service"]
+        fake = Commands(active={"luma-mod-gnome-shell@wayland.service", "zz-after.service"}, stoppable=True)
+        with mock.patch.object(engine, "run", fake):
+            self.assertEqual(engine.active_units({"units": units})["user"]["luma"],
+                             ["zz-after.service", "luma-mod-gnome-shell@wayland.service"])
+            engine.stop_units({"units": units})
+        self.assertEqual(fake.active, set())
+        stuck = Commands(active={"luma-mod-gnome-shell@wayland.service"})
+        with mock.patch.object(engine, "run", stuck), self.assertRaises(engine.EngineError):
+            engine.stop_units({"units": units})
 
     def test_removal_finds_a_user_unit_still_loaded(self):
         with tempfile.TemporaryDirectory() as directory:
