@@ -18,6 +18,7 @@ modules:
       - install -Dm755 main.py /app/bin/sync-counter
       - install -Dm644 com.example.SyncCounter.desktop /app/share/applications/com.example.SyncCounter.desktop
       - install -Dm644 com.example.SyncCounter.metainfo.xml /app/share/metainfo/com.example.SyncCounter.metainfo.xml
+      - install -Dm644 com.example.SyncCounter.svg /app/share/icons/hicolor/scalable/apps/com.example.SyncCounter.svg
     sources:
       - type: file
         path: main.py
@@ -25,3 +26,5 @@ modules:
         path: com.example.SyncCounter.desktop
       - type: file
         path: com.example.SyncCounter.metainfo.xml
+      - type: file
+        path: com.example.SyncCounter.svg

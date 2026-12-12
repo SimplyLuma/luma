@@ -3,5 +3,5 @@ Type=Application
 Name=Sync Counter
 Comment=A counter that is the same on every device
 Exec=sync-counter
-Icon=accessories-calculator
+Icon=com.example.SyncCounter
 Categories=Development;
