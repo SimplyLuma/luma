@@ -69,6 +69,12 @@ who the person is, reach another person, or send anything but its own records.
   advances it. Save the next token only after you have applied the records, so
   a crash just fetches the same records again. Your own writes come back too,
   sometimes more than once: skip a version you already have.
+- **Reset**: when a zone was deleted, restored from Settings, or lost on this
+  device, a token from before can't say what went. `FetchChanges` then answers
+  no records, `next_token` `""` and `more` true, so fetching on from the next
+  token starts over. A record you have that doesn't come isn't in Sync any
+  more. Stop showing it as synced and keep your own copy; when it next changes,
+  write it with base `""`.
 
 ### What your app does
 
@@ -313,9 +319,15 @@ them.
 - `ResolveSiblings` keeps the chosen version under a new version, with its
   original writer and time. When the version you name was replaced meanwhile it
   answers `conflict`, or `too-many-siblings` when the record is full.
-- `ResolveSiblings` replaces every version on the device at that moment, one
-  your app hasn't read included. Call `Get` just before you ask. A version that
-  arrives later stays a sibling.
+- `ResolveSiblings` replaces only versions your app has been given. It also
+  answers `conflict` when there is one it hasn't, such as a save that arrived
+  while the person was choosing. Nothing changed: show the record that comes
+  with the answer and let the person choose again. Don't repeat the call on
+  your own, because the answer has now given you that version.
+- What counts as given: `Get`, `List`, `FetchChanges` and write results on this
+  connection, and every record from before a token you fetch from. Another
+  process of your app counts for itself. The service forgets the answers (not
+  the tokens) when it restarts, so a `conflict` may hold nothing new.
 - `DeleteZone` is kept for 30 days in Settings, where the person can restore
   it.
 
@@ -468,7 +480,7 @@ that orders versions.
 | `Subscribe(as zones)` | Starts `Changed` and `AssetChanged` for those zones, and `StatusChanged` |
 | `Save(s zone, a(says) records, a{sv} options) → aa{sv} results` | One [result](#result) per record. `records` are `(name, value, base)`. Option `on_conflict`: `keep-both` (default) or `fail` |
 | `Delete(s zone, a(ss) records, a{sv} options) → aa{sv} results` | `records` are `(name, base)` |
-| `FetchChanges(s zone, s token, a{sv} options) → aa{sv} records, s next_token, b more` | Changed [records](#record) since `token` (`""`: everything). Option `limit` (`x`, default 200, at most 500) |
+| `FetchChanges(s zone, s token, a{sv} options) → aa{sv} records, s next_token, b more` | Changed [records](#record) since `token` (`""`: everything). Option `limit` (`x`, default 200, at most 500). `next_token` `""` with `more`: the zone was reset, start over |
 | `Get(s zone, s name) → b found, a{sv} record` | The current version with its siblings, values included |
 | `List(s zone, s after, u limit) → aa{sv} records, s next` | In name order; `next` is `""` on the last page |
 | `PutAsset(s zone, s record, s name, h fd, s base, a{sv} options) → a{sv} result` | `fd`: a sealed memfd or a regular file outside FUSE; the service copies it. Option `on_demand` (`b`) |
@@ -477,10 +489,10 @@ that orders versions.
 | `RequestAsset(s zone, s record, s name) → s state, a{sv} info` | Ask for an on-demand asset's bytes |
 | `PinAsset(s zone, s record, s name, b pinned) → s state, a{sv} info` | Keep an asset's bytes here |
 | `EvictAsset(s zone, s record, s name) → s state, a{sv} info` | Let them go (at most 3 re-requests a day per asset) |
-| `Lease(s zone, s record, u seconds, b take_over) → a{sv} lease` | 1 to 3600 seconds. Without `take_over`, another device's lease stays. Answers who holds it |
-| `Release(s zone, s record) → a{sv} lease` | |
+| `Lease(s zone, s record, u seconds, b take_over) → a{sv} lease` | 1 to 3600 seconds. Without `take_over`, another device's lease stays. Answers who holds it as far as this device knows: `mine` can come before another holder is known, and `Changed` with `leases` corrects it |
+| `Release(s zone, s record) → a{sv} lease` | Answers who holds it now: the other device, if you give up a take-over that hadn't left |
 | `GetLease(s zone, s record) → a{sv} lease` | Reads it without taking it |
-| `ResolveSiblings(s zone, s record, s keep) → a{sv} result` | `keep` is the version the person chose |
+| `ResolveSiblings(s zone, s record, s keep) → a{sv} result` | `keep` is the version the person chose. `conflict` when there is a version your app hasn't been given |
 | `DeleteZone(s zone)` | On every device; restorable in Settings for 30 days |
 
 Property `version` (`u`): `1`.
@@ -489,7 +501,7 @@ Property `version` (`u`): `1`.
 
 | Signal | Meaning |
 | --- | --- |
-| `Changed(s zone, a{sv} details)` | Fetch from your token. `details` may hold `siblings` (`as`, records that gained or lost siblings), `leases` (`as`, records whose lease changed) and `reset` (`b`, fetch from `""`) |
+| `Changed(s zone, a{sv} details)` | Fetch from your token. `details` may hold `siblings` (`as`, records that gained or lost siblings), `leases` (`as`, records whose lease changed) and `reset` (`b`, fetch from `""`: the zone was reset, or the service restarted, as with an update) |
 | `AssetChanged(s zone, s record, s name, a{sv} progress)` | `state` (`s`, an asset state), `done` and `total` (`x`, bytes) |
 | `StatusChanged(a{sv} status)` | The new [status](#status) |
 
