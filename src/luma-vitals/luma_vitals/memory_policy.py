@@ -17,8 +17,8 @@ What it does, in order:
    updated in place only when it grows by half again.
 2. Contain. A growing app the person is not using gets a soft ceiling at its
    current size, so its growth is reclaimed into swap instead of taking memory
-   from every other app. Only while focus is known: otherwise the growing app
-   may be the one in use.
+   from every other app. Only while focus is known, and the focused window is
+   one of these apps: otherwise the growing app may be the one in use.
 3. Close. Only when memory and swap are both nearly full (before
    systemd-oomd's 90% limit) or the machine stalls on memory, the app that is
    running away, or else costs most (an idle app counting double), is named in
@@ -30,7 +30,8 @@ What it does, in order:
 systemd-oomd stays as the last resort. The focused app is marked
 ManagedOOMPreference=avoid, which systemd-oomd honours for user units only in
 its memory-pressure policy (systemd.resource-control(5)), not its swap policy:
-acting before the swap limit is this module's job.
+acting before the swap limit is this module's job. Not while uresourced runs
+(see URESOURCED).
 """
 from __future__ import annotations
 
@@ -85,6 +86,11 @@ IDLE_SECONDS = 300
 CONTAIN_FLOOR_SHARE = 0.10
 #: What the image's drop-in gives every app (40-luma-app-memory.conf).
 DEFAULT_CEILING = "60%"
+#: Before 0.5.5 it calls SetUnitProperties on every attribute change of an
+#: app's cgroup. systemd then rewrites the xattr that holds the unit's
+#: ManagedOOMPreference, which is the next attribute change: a loop that keeps
+#: the service manager too busy to start apps.
+URESOURCED = "uresourced.service"
 
 
 def human(size: float) -> str:
@@ -143,6 +149,8 @@ class MemoryPolicy:
         self.tight_count = 0
         self.last_close = -1e12
         self.focus_known = False
+        self.last_unmatched = -1e12
+        self.uresourced = False
 
     # -- what is an app --------------------------------------------------
 
@@ -167,16 +175,19 @@ class MemoryPolicy:
     def observe(self, sample: MachineSample) -> list[Event]:
         now = sample.time
         focused = self.bus.focused_apps()
-        self.focus_known = focused is not None
-        present = set()
+        self.uresourced = any(unit.unit == URESOURCED for unit in sample.units)
+        present = [unit for unit in sample.units if self.is_app(unit)]
+        for unit in present:
+            if unit.unit not in self.apps:
+                self.apps[unit.unit] = Tracked(unit.systemd_unit, unit.unit, self.describe(unit.unit))
+        if focused and not any(self.apps[unit.unit].app.app_id in focused for unit in present):
+            # A window of no unit here by that name (a game Steam started,
+            # say): for as long as it counts as in use, any app may be it.
+            self.last_unmatched = now
+        self.focus_known = focused is not None and now - self.last_unmatched > RECENT_SECONDS
         events: list[Event] = []
-        for unit in sample.units:
-            if not self.is_app(unit):
-                continue
-            present.add(unit.unit)
-            tracked = self.apps.get(unit.unit)
-            if tracked is None:
-                tracked = self.apps[unit.unit] = Tracked(unit.systemd_unit, unit.unit, self.describe(unit.unit))
+        for unit in present:
+            tracked = self.apps[unit.unit]
             footprint = unit.owned + unit.swap      # disk cache charged to the app is not the app's memory
             tracked.history.append((now, footprint, unit.cpu_usec))
             while tracked.history and now - tracked.history[0][0] > GROWTH_SECONDS:
@@ -185,7 +196,7 @@ class MemoryPolicy:
                 tracked.last_focused = now
             self._protect(tracked, now)
             events += self._warn(tracked, unit, sample, now)
-        for gone in set(self.apps) - present:
+        for gone in set(self.apps) - {unit.unit for unit in present}:
             tracked = self.apps.pop(gone)
             # A warning about an app that is gone says nothing any more; the
             # notice that it was closed stays until the person reads it.
@@ -200,7 +211,7 @@ class MemoryPolicy:
         return tracked.last_focused is not None and now - tracked.last_focused <= RECENT_SECONDS
 
     def _protect(self, tracked: Tracked, now: float) -> None:
-        want = self.recent(tracked, now)
+        want = self.recent(tracked, now) and not self.uresourced
         if want != tracked.avoid:
             # Once per change: a unit that refuses is not asked every sample.
             self.systemd.set_property(tracked.unit, ManagedOOMPreference="avoid" if want else "none")

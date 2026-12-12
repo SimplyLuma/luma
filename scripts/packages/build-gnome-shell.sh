@@ -779,6 +779,8 @@ done < <(sed -n 's/^+Patch[0-9][0-9]*:[[:space:]]*\([^[:space:]]*\.patch\)$/\1/p
       gresource extract usr/lib64/gnome-shell/libshell-18.so \
         /org/gnome/shell/misc/introspect.js >monitor-introspect.js
       gjs -m "$OLDPWD/SOURCES/monitor-introspection.js" monitor-introspect.js
+      # Luma Vitals may ask which app has the focus (0431).
+      grep -Fq "org.projectluma.Vitals1" monitor-introspect.js
       gresource extract usr/lib64/gnome-shell/libshell-18.so \
         /org/gnome/shell/ui/sessionApplications.js >sessionApplications.js
       gjs -m "$OLDPWD/SOURCES/session-application-lifecycle.js" sessionApplications.js
