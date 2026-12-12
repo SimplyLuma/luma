@@ -46,16 +46,48 @@ def session_name(name: str) -> str:
     try:
         manifest = engine.load(name)
     except (engine.EngineError, OSError, ValueError) as error:
-        raise SessionError(f"{name} is not a desktop or shell on this computer") from error
-    sessions = manifest.get("desktop", {}).get("sessions", []) if engine.is_desktop(manifest) else []
+        if os.geteuid() == 0:
+            raise SessionError(f"{name} is not a desktop or shell on this computer") from error
+        # The engine's records are root's (/var/lib/luma/mods is 0700): a person asks the Mods service.
+        title, on, sessions = listed(name)
+    else:
+        sessions = manifest.get("desktop", {}).get("sessions", []) if engine.is_desktop(manifest) else []
+        title, on = engine.short_title(manifest), engine.enabled(manifest)
     if not sessions:
         raise SessionError(f"{name} is not a desktop or shell")
-    if not engine.enabled(manifest):
-        raise SessionError(f"{engine.short_title(manifest)} is off. Turn it on in Mods first")
+    if not on:
+        raise SessionError(f"{title} is off. Turn it on in Mods first")
     present = [path for path in sessions if os.path.exists(path)]
     if not present:
-        raise SessionError(f"{engine.short_title(manifest)} is not ready yet")
+        raise SessionError(f"{title} is not ready yet")
     return Path(present[0]).stem
+
+
+def list_desktops() -> str:
+    """ListDesktops' JSON, asked from this process: the service admits /usr/bin/luma-mods itself, not a helper."""
+    from gi.repository import Gio, GLib
+    from . import desktops
+    bus = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+    reply = bus.call_sync(desktops.BUS_NAME, desktops.OBJECT_PATH, desktops.INTERFACE, "ListDesktops", None,
+                          GLib.VariantType.new("(s)"), Gio.DBusCallFlags.NONE, 30000, None)
+    return reply.unpack()[0]
+
+
+def listed(name: str) -> tuple[str, bool, list[str]]:
+    """A desktop Mod as the Mods service lists it (ListDesktops): title, whether it is on, session files."""
+    from . import desktops
+    try:
+        listing = desktops.parse_listing(list_desktops())
+    except Exception as error:  # noqa: BLE001 -- no bus, refused, or not a listing
+        raise SessionError("Luma could not reach the Mods service") from error
+    for desktop in listing.desktops:
+        if desktop.name == name:
+            # The listing names sessions by their file's stem.
+            return desktop.title, desktop.on, [
+                next((path for path in paths if os.path.exists(path)), paths[0]) for paths in
+                ([f"/usr/share/wayland-sessions/{stem}.desktop", f"/usr/share/xsessions/{stem}.desktop"]
+                 for stem in desktop.sessions)]
+    raise SessionError(f"{name} is not a desktop or shell on this computer")
 
 
 def set_session(uid: int, session: str) -> None:

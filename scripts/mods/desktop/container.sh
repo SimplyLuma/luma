@@ -213,7 +213,10 @@ for g in "${REFUSE_PATHS[@]}"; do
   ! find "$R/usr" -path "$R$g" | grep . || { echo "REFUSED: $g (desktop-mod.conf REFUSE_PATHS)"; exit 5; }; done
 [ ! -d "$R/usr/lib/sysusers.d" ] || ls "$R/usr/lib/sysusers.d/" > "$O/sysusers.txt"
 # Which package build ships each path: two Mods may ship one path only as the same file of the same build.
-rpm --root "$R" -qa --qf '[%{FILENAMES}\t%{=NEVRA}\n]' | grep '^/usr/' | sort -u > "$O/file-owners.txt"
+# The paths the build moves (PAM services, user units' wants links) keep the package of the path they came from.
+rpm --root "$R" -qa --qf '[%{FILENAMES}\t%{=NEVRA}\n]' > "$W/rpm-files.txt"
+{ grep '^/usr/' "$W/rpm-files.txt" || true; sed -n 's|^/etc/pam\.d/|/usr/lib/pam.d/|p' "$W/rpm-files.txt"; } | sort -u > "$O/file-owners.txt"
+rm -f "$W/rpm-files.txt"
 
 # The tree: /usr only, without DROP_PATHS.
 mkdir -p "$P"; cp -a "$R/usr" "$P/"; rm -rf "$P/usr/lib/sysimage"
@@ -244,6 +247,9 @@ U=$P/usr/lib/systemd/user
 for link in "$U"/default.target.wants/* "$U"/graphical-session.target.wants/*; do
   [ -L "$link" ] || continue
   mkdir -p "$U/$SESSION_TARGET.wants"; mv "$link" "$U/$SESSION_TARGET.wants/"
+  owner=$(awk -F '\t' -v from="${link#"$P"}" -v to="/usr/lib/systemd/user/$SESSION_TARGET.wants/${link##*/}" \
+    '$1 == from {print to "\t" $2}' "$O/file-owners.txt")
+  [ -z "$owner" ] || printf '%s\n' "$owner" >> "$O/file-owners.txt"
   rmdir --ignore-fail-on-non-empty "${link%/*}"; echo "user unit ${link##*/}: $SESSION_TARGET" >> "$O/units-moved.txt"
 done
 if find "$P/usr/lib/systemd" -path '*.wants/*' -o -path '*.requires/*' | grep -v -E "/systemd/user/$SESSION_TARGETS_RE\\.wants/"; then

@@ -429,7 +429,7 @@ def describe(name: str) -> dict:
     if is_desktop(manifest):
         desktop = manifest.get("desktop", {})
         described.update(sessions=[Path(path).stem for path in desktop.get("sessions", [])],
-                         desktop_names=list(desktop.get("desktop_names", [])),
+                         desktop_names=distinct_desktop_names(manifest),
                          in_use=state not in {"removed", "held", "paused"} and bool(desktop_sessions(manifest)),
                          download=bool(mod_refs.offer(name)), presentations=list(presentations(manifest)))
     return described
@@ -519,26 +519,87 @@ def user_managers() -> list[str]:
             if len(fields) > 1 and (len(fields) < 4 or fields[3] != "closing")]
 
 
-def desktop_keys(manifest: dict) -> set[str]:
-    """What logind and the display manager call a desktop Mod's sessions: its session files' names and
-    their DesktopNames, lower case."""
+#: Where the display manager finds sign-in sessions. The OS's own session files there (Prairie's gnome.desktop)
+#: declare DesktopNames too: a name one of them declares (GNOME) names no Mod.
+SESSION_DIRS = (Path("/usr/share/wayland-sessions"), Path("/usr/share/xsessions"),
+                Path("/usr/share/gdm/greeter/wayland-sessions"))
+
+
+def declared_desktop_names(path: Path) -> set[str]:
+    """A session file's DesktopNames, lower case (separated by ; as the spec says, or : as GNOME's are)."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return set()
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip() == "DesktopNames":
+            return {part.strip().casefold() for part in value.replace(";", ":").split(":") if part.strip()}
+    return set()
+
+
+def base_desktop_names() -> set[str]:
+    """The DesktopNames of the session files that no desktop Mod ships: the OS's own desktop."""
+    shipped: set[str] = set()
+    for name in names():
+        try:
+            manifest = load_or_offer(name)
+        except (EngineError, OSError, ValueError):
+            continue
+        if is_desktop(manifest):
+            shipped |= {str(path) for path in manifest.get("desktop", {}).get("sessions", [])}
+    found: set[str] = set()
+    for directory in SESSION_DIRS:
+        try:
+            files = sorted(directory.glob("*.desktop"))
+        except OSError:
+            continue
+        for path in files:
+            if str(path) not in shipped:
+                found |= declared_desktop_names(path)
+    return found
+
+
+def desktop_keys(manifest: dict, base: set[str] | None = None) -> tuple[set[str], set[str]]:
+    """What a desktop Mod's sessions are called, lower case: its session files' names (XDG_SESSION_DESKTOP,
+    logind's Desktop=) and those of its DesktopNames that no session file of the OS declares. Two Mods may
+    share a DesktopName (Plasma Mobile and KDE Plasma are both KDE), and the GNOME Mod shares GNOME with
+    Prairie: only the session file's name tells them apart."""
     desktop = manifest.get("desktop", {}) if is_desktop(manifest) else {}
-    keys = {Path(path).stem for path in desktop.get("sessions", [])}
-    keys |= set(desktop.get("desktop_names", []))
-    return {str(key).casefold() for key in keys if key}
+    stems = {str(Path(path).stem).casefold() for path in desktop.get("sessions", []) if Path(path).stem}
+    declared = {str(name).casefold() for name in desktop.get("desktop_names", []) if name}
+    if declared:
+        declared -= base_desktop_names() if base is None else base
+    return stems, declared
+
+
+def is_mod_session(session: set[str], current: set[str], stems: set[str], declared: set[str]) -> bool:
+    """A session is the Mod's when its XDG_SESSION_DESKTOP (any of its processes', or logind's Desktop=) is
+    one of the Mod's session files; only a session without one is judged by XDG_CURRENT_DESKTOP, and then
+    only by the Mod's own DesktopNames."""
+    if session:
+        return bool(session & stems)
+    return bool(current & declared)
+
+
+def distinct_desktop_names(manifest: dict, base: set[str] | None = None) -> list[str]:
+    """The Mod's DesktopNames as written, without the ones an OS session file declares too."""
+    _stems, declared = desktop_keys(manifest, base)
+    return [name for name in manifest.get("desktop", {}).get("desktop_names", []) if str(name).casefold() in declared]
 
 
 CGROUP = Path("/sys/fs/cgroup")
 
 
-def session_desktops(scope_procs: Path) -> set[str]:
-    """XDG_SESSION_DESKTOP and XDG_CURRENT_DESKTOP of a session, read from its own processes' environment:
-    logind leaves Desktop= empty for the sessions GDM starts."""
-    found: set[str] = set()
+def session_desktops(scope_procs: Path) -> tuple[set[str], set[str]]:
+    """XDG_SESSION_DESKTOP and XDG_CURRENT_DESKTOP of a session, lower case, read from its own processes'
+    environment: logind leaves Desktop= empty for the sessions GDM starts."""
+    session: set[str] = set()
+    current: set[str] = set()
     try:
         pids = scope_procs.read_text().split()
     except OSError:
-        return found
+        return session, current
     for pid in pids:
         try:
             environment = Path(f"/proc/{pid}/environ").read_bytes().split(b"\0")
@@ -547,23 +608,23 @@ def session_desktops(scope_procs: Path) -> set[str]:
         for entry in environment:
             key, _sep, value = entry.partition(b"=")
             if key == b"XDG_SESSION_DESKTOP" and value:
-                found.add(value.decode("utf-8", "replace").casefold())
+                session.add(value.decode("utf-8", "replace").casefold())
             elif key == b"XDG_CURRENT_DESKTOP" and value:
-                found |= {part.casefold() for part in value.decode("utf-8", "replace").split(":") if part}
-    return found
+                current |= {part.casefold() for part in value.decode("utf-8", "replace").split(":") if part}
+    return session, current
 
 
 def desktop_sessions(manifest: dict) -> list[str]:
     """Sign-in sessions (not closing) running one of the desktop Mod's sessions."""
-    keys = desktop_keys(manifest)
-    if not keys:
+    stems, declared = desktop_keys(manifest)
+    if not stems and not declared:
         return []
     listed = run("loginctl", "list-sessions", "--no-legend", check=False).stdout
     ids = [line.split()[0] for line in listed.splitlines() if line.split()]
     if not ids:
         return []
     shown = run("loginctl", "show-session", *ids, "-p", "Id", "-p", "User", "-p", "Scope", "-p", "Class",
-                "-p", "Type", "-p", "State", check=False).stdout
+                "-p", "Type", "-p", "State", "-p", "Desktop", check=False).stdout
     running = []
     for block in shown.split("\n\n"):
         values = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
@@ -573,7 +634,10 @@ def desktop_sessions(manifest: dict) -> list[str]:
                 or not scope.startswith("session-") or "/" in scope:
             continue
         procs = CGROUP / "user.slice" / f"user-{user}.slice" / scope / "cgroup.procs"
-        if session_desktops(procs) & keys:
+        session, current = session_desktops(procs)
+        if values.get("Desktop"):
+            session.add(values["Desktop"].casefold())
+        if is_mod_session(session, current, stems, declared):
             running.append(values.get("Id", ""))
     return running
 
@@ -586,6 +650,28 @@ def mod_units(manifest: dict) -> dict[str, list[str]]:
             if path.startswith(prefix) and "/" not in path[len(prefix):] and not path.endswith(".d"):
                 found[scope].append(path[len(prefix):])
     return found
+
+
+def is_template(unit: str) -> bool:
+    """name@.service: a pattern for instances, not a unit that can be loaded or run."""
+    return unit.rpartition(".")[0].endswith("@")
+
+
+def asked_units(units: list[str], scope: tuple[str, ...] = ()) -> list[str]:
+    """The units to ask a service manager about: each template's loaded instances in place of the template.
+    systemctl show and is-active refuse a bare template (GNOME's luma-mod-gnome-shell@.service): they stop
+    there with an error and say nothing about the units after it. If the manager does not answer, the list
+    stays as it was, and the caller's own question fails."""
+    templates = [unit for unit in units if is_template(unit)]
+    if not templates:
+        return units
+    listed = run("systemctl", *scope, "list-units", "--all", "--no-legend", "--plain",
+                 *(unit.replace("@.", "@*.") for unit in templates), check=False)
+    if listed.returncode != 0:
+        return units
+    plain = [unit for unit in units if not is_template(unit)]
+    instances = [line.split()[0] for line in listed.stdout.splitlines() if line.split()]
+    return plain + [unit for unit in dict.fromkeys(instances) if unit not in plain]
 
 
 def wanted_units(manifest: dict) -> dict[str, list[tuple[str, str]]]:
@@ -608,14 +694,15 @@ def _user(user: str) -> tuple[str, str]:
 def active_units(manifest: dict) -> dict:
     units = mod_units(manifest)
     active: dict = {"system": [], "user": {}}
-    if units["system"]:
-        result = run("systemctl", "is-active", *units["system"], check=False)
-        active["system"] = [unit for unit, state in zip(units["system"], result.stdout.split()) if state == "active"]
+    system = asked_units(units["system"])
+    if system:
+        result = run("systemctl", "is-active", *system, check=False)
+        active["system"] = [unit for unit, state in zip(system, result.stdout.split()) if state == "active"]
     for user in user_managers():
-        if units["user"]:
-            result = run("systemctl", "--user", f"--machine={user}@.host", "is-active", *units["user"], check=False)
-            active["user"][user] = [unit for unit, state in zip(units["user"], result.stdout.split())
-                                    if state == "active"]
+        asked = asked_units(units["user"], _user(user))
+        if asked:
+            result = run("systemctl", *_user(user), "is-active", *asked, check=False)
+            active["user"][user] = [unit for unit, state in zip(asked, result.stdout.split()) if state == "active"]
     return active
 
 
@@ -656,24 +743,26 @@ def stop_units(manifest: dict) -> None:
         run("systemctl", "stop", *activated, check=False, timeout=180)
     still = []
     for user in user_managers():
-        if units["user"]:
-            running = running_units(units["user"], _user(user))
+        asked = asked_units(units["user"], _user(user))
+        if asked:
+            running = running_units(asked, _user(user))
             if running:
                 run("systemctl", *_user(user), "stop", *running, check=False, timeout=180)
-            states = run("systemctl", *_user(user), "is-active", *units["user"], check=False).stdout.split()
-            still += [unit for unit, state in zip(units["user"], states) if state in {"active", "activating",
+            states = run("systemctl", *_user(user), "is-active", *asked, check=False).stdout.split()
+            still += [unit for unit, state in zip(asked, states) if state in {"active", "activating",
                                                                                       "deactivating", "reloading"}]
     # Mounts go last, in their own call: systemctl enqueues one stop job per
     # unit, and a mount whose job runs before its users' jobs are queued is
     # unmounted while they still hold it (dev-binderfs.mount: "target is
     # busy" while waydroid-container still had its binder devices open).
     late = (".mount", ".automount", ".swap")
-    running = running_units(units["system"])
+    system = asked_units(units["system"])
+    running = running_units(system)
     for batch in ([unit for unit in running if not unit.endswith(late)],
                   [unit for unit in running if unit.endswith(late)]):
         if batch:
             run("systemctl", "stop", *batch, check=False, timeout=300)
-    still += [unit for unit in units["system"]
+    still += [unit for unit in system
               if run("systemctl", "is-active", "--quiet", unit, check=False).returncode == 0]
     if still:
         raise EngineError(f"{short_title(manifest)} services did not stop: " + ", ".join(dict.fromkeys(still)))
@@ -1126,25 +1215,33 @@ def removal_health(manifest: dict, name: str) -> list[str]:
                 and not path.startswith("/usr/lib/extension-release.d/") and os.path.lexists(path):
             problems.append(f"{path} is still on the system")
             break
-    units = mod_units(manifest)
+    # A unit or D-Bus service file another merged layer ships too stays on the system, loaded and
+    # activatable from that layer (Plasma Mobile and KDE Plasma ship the same plasma-*.service).
+    units = {scope: [unit for unit in found if f"/usr/lib/systemd/{scope}/{unit}" not in shared]
+             for scope, found in mod_units(manifest).items()}
     loaded = []
-    if units["system"]:
-        run("systemctl", "reset-failed", *units["system"], check=False)
-        states = run("systemctl", "show", "-P", "LoadState", *units["system"], check=False).stdout.split()
-        loaded += [unit for unit, state in zip(units["system"], states) if state != "not-found"]
-    for user in user_managers() if units["user"] else []:
+    system = asked_units(units["system"])
+    if system:
+        run("systemctl", "reset-failed", *system, check=False)
+        states = run("systemctl", "show", "-P", "LoadState", *system, check=False).stdout.split()
+        loaded += [unit for unit, state in zip(system, states) if state != "not-found"]
+    for user in user_managers():
         # A user manager that still has a unit loaded would start it again
         # (graphical-session.target) and fail to exec it: 203/EXEC, restarting.
-        run("systemctl", *_user(user), "reset-failed", *units["user"], check=False)
-        states = run("systemctl", *_user(user), "show", "-P", "LoadState", *units["user"], check=False)
+        asked = asked_units(units["user"], _user(user))
+        if not asked:
+            continue
+        run("systemctl", *_user(user), "reset-failed", *asked, check=False)
+        states = run("systemctl", *_user(user), "show", "-P", "LoadState", *asked, check=False)
         if states.returncode != 0:
             loaded.append(f"the service manager of {user} did not answer")
             continue
-        loaded += [f"{unit} ({user})" for unit, state in zip(units["user"], states.stdout.split())
+        loaded += [f"{unit} ({user})" for unit, state in zip(asked, states.stdout.split())
                    if state != "not-found"]
     if loaded:
         problems.append("units still loaded: " + ", ".join(loaded))
-    names = set(manifest.get("dbus_names", []))
+    names = set(manifest.get("dbus_names", [])) - {
+        Path(path).stem for path in shared if path.startswith("/usr/share/dbus-1/") and path.endswith(".service")}
     if names:
         left = names & activatable(None)
         for user in user_managers():
@@ -1166,10 +1263,10 @@ def install_health(manifest: dict, name: str) -> list[str]:
                 and not os.path.lexists(entry["path"]):
             problems.append(f"{entry['path']} is missing")
             break
-    units = mod_units(manifest)
-    if units["system"]:
-        states = run("systemctl", "show", "-P", "LoadState", *units["system"], check=False).stdout.split()
-        broken = [unit for unit, state in zip(units["system"], states) if state != "loaded"]
+    system = asked_units(mod_units(manifest)["system"])
+    if system:
+        states = run("systemctl", "show", "-P", "LoadState", *system, check=False).stdout.split()
+        broken = [unit for unit, state in zip(system, states) if state != "loaded"]
         if broken:
             problems.append("units not loadable: " + ", ".join(broken))
     if not data_ready(manifest):
@@ -1384,6 +1481,10 @@ def finish(journal: Journal, manifest: dict) -> None:
         (PAUSED / f"{name}.json").unlink(missing_ok=True)
         from . import session_trial
         session_trial.arm(name)
+    elif record["action"] == "remove" and is_desktop(manifest) and not record.get("pause") and not record.get("drill"):
+        # Off: nothing of its sign-in trial stays (a pause keeps its count; turning on arms it again).
+        from . import session_trial
+        session_trial.disarm(name)
     record["result"], record["step"], record["progress"] = "done", "Done", 1.0
     record["finished"] = _now()
     journal.phase("done")
@@ -1496,6 +1597,8 @@ def transact(name: str, action: str, delete_data: bool = False, transaction_id: 
                 if mod_refs.offer(name) or mod_refs.fetched(name):
                     drop_download(name)
                 (PAUSED / f"{name}.json").unlink(missing_ok=True)
+                from . import session_trial
+                session_trial.disarm(name)
                 record.update(result="done", step="Done", progress=1.0, phase="done", finished=_now())
                 journal.save()
                 return record

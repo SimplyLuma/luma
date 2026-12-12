@@ -156,6 +156,27 @@ class Engine(unittest.TestCase):
         self.enabled = {"kde-plasma"}
         self.assertEqual(engine.layer_conflicts(self.records["plasma-mobile"], "plasma-mobile"), ([], []))
 
+    def test_turning_off_a_paused_mod_drops_its_download_and_trial(self):
+        root = Path(self.directory.name)
+        self.records = {"phosh": record("phosh", [])}
+        (root / "paused").mkdir()
+        (root / "paused/phosh.json").write_text('{"mod": "phosh"}')
+        state = root / "state"
+        with mock.patch.object(engine, "STATE", state), mock.patch.object(engine, "LOCK", state / "lock"), \
+                mock.patch.object(engine, "JOURNAL", state / "transaction.json"), \
+                mock.patch.object(engine, "REQUEST", state / "request.json"), \
+                mock.patch.object(engine, "recover", lambda: None), \
+                mock.patch.object(engine, "drop_download") as drop, \
+                mock.patch.object(engine.mod_refs, "offer", lambda name: {"name": name}), \
+                mock.patch.object(session_trial, "STATE", root / "trial"), mock.patch.object(session_trial, "run"):
+            session_trial.arm("phosh")
+            result = engine.transact("phosh", "remove")
+        self.assertEqual(result["result"], "done")
+        drop.assert_called_once_with("phosh")
+        self.assertFalse((root / "paused/phosh.json").exists())
+        self.assertFalse((root / "trial/untried/phosh").exists())
+        self.assertFalse((root / "trial/failures/phosh.json").exists())
+
     def test_a_pause_is_a_turn_off_that_keeps_the_download(self):
         manifest = record("phosh", [])
         paused = engine.new_record("phosh", "remove", False, manifest=manifest, pause="its shell did not answer")
@@ -168,6 +189,40 @@ class Engine(unittest.TestCase):
             engine.finish(journal, manifest)
         drop.assert_not_called()
         self.assertEqual(engine.paused("phosh")["reason"], "its shell did not answer")
+
+    def test_turning_a_desktop_off_leaves_no_trial_records(self):
+        manifest = record("hyprland", [])
+        state = Path(self.directory.name) / "session-trial"
+        with mock.patch.object(session_trial, "STATE", state), mock.patch.object(session_trial, "run"):
+            session_trial.arm("hyprland")
+            self.assertTrue((state / "untried/hyprland").exists())
+            journal = mock.Mock(record={**engine.new_record("hyprland", "remove", False, manifest=manifest),
+                                        "mod": "hyprland"})
+            with mock.patch.object(engine, "forget_sessions", lambda manifest: []), \
+                    mock.patch.object(engine.mod_refs, "offer", lambda name: None), \
+                    mock.patch.object(engine.mod_refs, "fetched", lambda name: False):
+                engine.finish(journal, manifest)
+        self.assertFalse(state.exists())
+
+    def test_turning_one_desktop_off_keeps_another_ones_trial(self):
+        state = Path(self.directory.name) / "session-trial"
+        with mock.patch.object(session_trial, "STATE", state), mock.patch.object(session_trial, "run"):
+            session_trial.arm("hyprland")
+            session_trial.arm("phosh")
+            session_trial.disarm("hyprland")
+        self.assertEqual(sorted(str(path.relative_to(state)) for path in state.rglob("*")),
+                         ["failures", "failures/phosh.json", "untried", "untried/phosh"])
+
+    def test_a_pause_keeps_the_trial_count(self):
+        manifest = record("phosh", [])
+        state = Path(self.directory.name) / "session-trial"
+        with mock.patch.object(session_trial, "STATE", state), mock.patch.object(session_trial, "run"):
+            session_trial.arm("phosh")
+            journal = mock.Mock(record={**engine.new_record("phosh", "remove", False, manifest=manifest,
+                                                            pause="its shell did not answer"), "mod": "phosh"})
+            with mock.patch.object(engine, "forget_sessions", lambda manifest: []):
+                engine.finish(journal, manifest)
+        self.assertTrue((state / "failures/phosh.json").exists())
 
 
 class Model(unittest.TestCase):
@@ -210,6 +265,13 @@ class Trial(unittest.TestCase):
     def notice(self) -> str:
         return json.loads((Path(self.directory.name) / "notices/1000.json").read_text())["text"]
 
+    def test_turning_it_off_leaves_no_trial_state(self):
+        root = Path(self.directory.name)
+        self.assertTrue((root / "untried/phosh").exists())
+        session_trial.disarm("phosh")
+        self.assertFalse((root / "untried/phosh").exists())
+        self.assertFalse((root / "failures/phosh.json").exists())
+
     def test_a_shell_that_answers_for_a_minute_passes(self):
         self.trials.session_new("3", 1000, "phosh", "phosh", 0)
         self.trials.tick(30)
@@ -236,6 +298,38 @@ class Trial(unittest.TestCase):
         self.assertEqual(self.sessions_set, [])
         self.trials.tick(91)
         self.assertEqual((self.sessions_set, self.ended), ([(1000, "gnome")], ["3"]))
+
+    def quick(self, session: str, mod: str | None, started: float, lasted: float = 8) -> None:
+        """A sign-in to MOD that is left again after a few seconds, watched as the service does."""
+        self.trials.session_new(session, 1000, mod, mod or "gnome", started)
+        self.trials.tick(started + 1)
+        self.trials.session_removed(session, started + lasted)
+
+    def test_switching_away_soon_from_a_shell_that_came_up_is_not_a_failure(self):
+        for number, mod in enumerate(["phosh", None, "phosh", None, "phosh", "phosh", None, "phosh", "phosh"]):
+            self.quick(str(number), mod, number * 20)
+        self.assertEqual((self.sessions_set, self.paused), ([], []))
+        self.assertFalse((Path(self.directory.name) / "notices/1000.json").exists())
+        self.assertTrue((Path(self.directory.name) / "untried/phosh").exists())  # still on trial
+
+    def test_a_shell_that_comes_up_and_falls_over_each_time_goes_back_to_prairie(self):
+        self.quick("3", "phosh", 0)
+        self.quick("4", "phosh", 20)
+        self.assertEqual(self.sessions_set, [])
+        self.quick("5", "phosh", 40)
+        self.assertEqual((self.sessions_set, self.paused), ([(1000, "gnome")], []))
+        for number in range(3):
+            self.quick(f"a{number}", "phosh", 100 + number * 20)
+        self.assertEqual(self.paused, ["phosh"])
+
+    def test_a_session_is_asked_often_only_until_it_answers(self):
+        self.answers = False
+        self.trials.session_new("3", 1000, "phosh", "phosh", 0)
+        self.trials.tick(1)
+        self.assertTrue(self.trials.starting(1))
+        self.answers = True
+        self.trials.tick(2)
+        self.assertFalse(self.trials.starting(2))
 
     def test_prairie_and_later_sessions_are_not_trials_but_crash_loops_count(self):
         self.trials.session_new("3", 1000, "phosh", "phosh", 0)
@@ -340,6 +434,21 @@ class SessionCommand(unittest.TestCase):
         with mock.patch.object(engine, "load", lambda name: manifest), \
                 mock.patch.object(engine, "enabled", lambda manifest: False):
             with self.assertRaisesRegex(sessions.SessionError, "is off"):
+                sessions.session_name("phosh")
+
+    def test_a_person_asks_the_mods_service(self):
+        listing = json.dumps({"schema": desktops.SCHEMA, "presentation": "tablet", "mods": [
+            {"name": "phosh", "title": "Phosh", "state": "installed",
+             "sessions": ["phosh"]}]})
+        refused = mock.Mock(side_effect=engine.EngineError("That Mod is not part of this version of Luma"))
+        with mock.patch.object(engine, "load", refused), mock.patch.object(sessions.os, "geteuid", lambda: 1000), \
+                mock.patch.object(sessions, "list_desktops", lambda: listing), \
+                mock.patch.object(sessions.os.path, "exists", lambda path: True):
+            self.assertEqual(sessions.session_name("phosh"), "phosh")
+            with self.assertRaisesRegex(sessions.SessionError, "not a desktop or shell"):
+                sessions.session_name("cosmic")
+        with mock.patch.object(engine, "load", refused), mock.patch.object(sessions.os, "geteuid", lambda: 0):
+            with self.assertRaisesRegex(sessions.SessionError, "not a desktop or shell"):
                 sessions.session_name("phosh")
 
 

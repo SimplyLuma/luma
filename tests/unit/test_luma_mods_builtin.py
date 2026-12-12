@@ -393,7 +393,15 @@ class Commands:
         self.calls.append(args)
         out, code = "", 0
         words = [arg for arg in args if not arg.startswith("--machine=") and arg != "--user"]
-        if words[1:3] == ["is-active", "--quiet"]:
+        # systemd 259 on a bare template: show and is-active stop there, rc 1, nothing about the units after it.
+        template = next((place for place, word in enumerate(words) if "@." in word and "*" not in word), None)
+        if template is not None and words[1:2] in (["is-active"], ["show"]):
+            code, words = 1, words[:template]
+        if words[1:2] == ["list-units"]:
+            import fnmatch
+            out = "\n".join(f"{unit} loaded active running {unit}" for unit in sorted(self.loaded | self.active)
+                            if any(fnmatch.fnmatch(unit, pattern) for pattern in words[2:] if "*" in pattern))
+        elif words[1:3] == ["is-active", "--quiet"]:
             code = 0 if set(words[3:]) & self.active else 3
         elif args[:2] == ("loginctl", "list-users"):
             out = "\n".join(self.users)
@@ -551,6 +559,42 @@ class Units(unittest.TestCase):
         self.assertEqual(tmpfiles[0][:3], ("systemd-run", "--user", "--machine=luma@.host"))
         self.assertFalse([call for call in fake.calls if "systemd-tmpfiles-setup.service" in call])
 
+    def removal(self, units, **state):
+        with tempfile.TemporaryDirectory() as directory:
+            manifest = make_manifest(Path(directory))
+            manifest["units"] = units
+            with mock.patch.object(engine, "run", Commands(**state)), \
+                    mock.patch.object(engine, "merged_extensions", lambda: set()), \
+                    mock.patch.object(engine, "base_health", lambda: []), \
+                    mock.patch.object(engine.system_caches, "problems", lambda: []), \
+                    mock.patch.object(engine, "layer_processes", lambda manifest: []):
+                return engine.removal_health(manifest, "android")
+
+    def test_removal_asks_about_a_templates_instances(self):
+        # The GNOME Mod ships luma-mod-gnome-shell@.service, which systemctl refuses to show.
+        for scope, suffix in (("user", " (luma)"), ("system", "")):
+            units = [f"/usr/lib/systemd/{scope}/luma-mod-gnome-shell@.service",
+                     f"/usr/lib/systemd/{scope}/zz-after.service"]
+            with self.subTest(scope=scope):
+                self.assertEqual(self.removal(units), [])
+                self.assertEqual(self.removal(units[:1]), [])
+                self.assertEqual(self.removal(units, loaded={"luma-mod-gnome-shell@wayland.service"}),
+                                 [f"units still loaded: luma-mod-gnome-shell@wayland.service{suffix}"])
+                self.assertEqual(self.removal(units, loaded={"zz-after.service"}),
+                                 [f"units still loaded: zz-after.service{suffix}"])
+
+    def test_stop_ends_a_templates_instances_and_the_units_listed_after_it(self):
+        units = ["/usr/lib/systemd/user/luma-mod-gnome-shell@.service", "/usr/lib/systemd/user/zz-after.service"]
+        fake = Commands(active={"luma-mod-gnome-shell@wayland.service", "zz-after.service"}, stoppable=True)
+        with mock.patch.object(engine, "run", fake):
+            self.assertEqual(engine.active_units({"units": units})["user"]["luma"],
+                             ["zz-after.service", "luma-mod-gnome-shell@wayland.service"])
+            engine.stop_units({"units": units})
+        self.assertEqual(fake.active, set())
+        stuck = Commands(active={"luma-mod-gnome-shell@wayland.service"})
+        with mock.patch.object(engine, "run", stuck), self.assertRaises(engine.EngineError):
+            engine.stop_units({"units": units})
+
     def test_removal_finds_a_user_unit_still_loaded(self):
         with tempfile.TemporaryDirectory() as directory:
             manifest = make_manifest(Path(directory))
@@ -648,6 +692,39 @@ class DesktopMods(unittest.TestCase):
                     mock.patch.object(engine, "base_health", lambda: []):
                 self.assertEqual(engine.removal_health(engine.load("kde-plasma"), "kde-plasma"), expected)
 
+    def test_off_leaves_units_and_services_another_merged_desktop_ships_too(self):
+        # Plasma Mobile and KDE Plasma ship the same plasma-*.service and D-Bus activation files: turning one
+        # off while the other is merged leaves them loaded and activatable from the other layer.
+        unit, own = "/usr/lib/systemd/user/plasma-kwin_wayland.service", "/usr/lib/systemd/user/fbd-alert-slider.service"
+        service = "/usr/share/dbus-1/services/org.kde.KSplash.service"
+        for name in ("kde-plasma", "plasma-mobile"):
+            manifest = desktop_manifest(name)
+            paths = [unit, service] + ([own] if name == "plasma-mobile" else [])
+            manifest["layers"]["sysext"]["files"] += [{"path": path, "type": "file", "mode": "0644"} for path in paths]
+            manifest["units"] = [path for path in paths if path.startswith("/usr/lib/systemd/")]
+            manifest["dbus_names"] = ["org.kde.KSplash"]
+            self.deliver(manifest)
+        busctl = '[{"name": "org.kde.KSplash"}]'
+        loaded = {"plasma-kwin_wayland.service", "fbd-alert-slider.service"}
+        for merged, expected in (({"kde-plasma"}, ["units still loaded: fbd-alert-slider.service (luma)"]),
+                                 (set(), ["units still loaded: plasma-kwin_wayland.service (luma), "
+                                          "fbd-alert-slider.service (luma)",
+                                          "D-Bus names still activatable: org.kde.KSplash"])):
+            fake = Commands(loaded=loaded)
+
+            def run(*args, check=True, timeout=600, fake=fake):
+                if args[:1] == ("busctl",) and "--activatable" in args:
+                    import subprocess
+                    return subprocess.CompletedProcess(args, 0, busctl, "")
+                return fake(*args, check=check, timeout=timeout)
+            with self.subTest(merged=merged), mock.patch.object(engine, "run", run), \
+                    mock.patch.object(engine, "merged_extensions", lambda: set(merged)), \
+                    mock.patch.object(engine, "layer_processes", lambda manifest: []), \
+                    mock.patch.object(engine.os.path, "lexists", lambda path: False), \
+                    mock.patch.object(engine.system_caches, "problems", lambda: []), \
+                    mock.patch.object(engine, "base_health", lambda: []):
+                self.assertEqual(engine.removal_health(engine.load("plasma-mobile"), "plasma-mobile"), expected)
+
     def test_steps_name_the_desktop_and_android_keeps_its_words(self):
         self.assertEqual(engine.steps(desktop_manifest(), "reinstall")[2], "Turning KDE Plasma on")
         self.assertEqual(engine.steps(desktop_manifest(), "remove")[2], "Turning KDE Plasma off")
@@ -693,10 +770,51 @@ class DesktopMods(unittest.TestCase):
         import time
         deadline = time.monotonic() + 5
         # Popen may return before the child's exec (posix_spawn): its environment is the new one after.
-        while engine.session_desktops(procs) != {"plasma", "kde"} and time.monotonic() < deadline:
+        while engine.session_desktops(procs) != ({"plasma"}, {"kde"}) and time.monotonic() < deadline:
             time.sleep(0.05)
-        self.assertEqual(engine.session_desktops(procs), {"plasma", "kde"})
-        self.assertEqual(engine.desktop_keys(desktop_manifest()), {"plasma", "kde"})
+        self.assertEqual(engine.session_desktops(procs), ({"plasma"}, {"kde"}))
+        self.assertEqual(engine.desktop_keys(desktop_manifest(), set()), ({"plasma"}, {"kde"}))
+
+    def test_a_mod_session_is_known_by_its_session_file_name(self):
+        def mod(name, session, names):
+            manifest = desktop_manifest(name)
+            manifest["desktop"] = {"sessions": [f"/usr/share/wayland-sessions/{session}.desktop"],
+                                   "desktop_names": names}
+            return engine.desktop_keys(manifest, {"gnome", "gnome-greeter", "gnome-initial-setup"})
+        gnome, kde, mobile = mod("gnome", "luma-gnome", ["GNOME"]), mod("kde-plasma", "plasma", ["KDE"]), \
+            mod("plasma-mobile", "plasma-mobile", ["KDE"])
+        others = {"cosmic": mod("cosmic", "cosmic", ["COSMIC"]), "hyprland": mod("hyprland", "hyprland", ["Hyprland"]),
+                  "cinnamon": mod("cinnamon", "cinnamon-wayland", ["X-Cinnamon"])}
+        self.assertEqual(gnome, ({"luma-gnome"}, set()))
+        prairie = ({"gnome"}, {"gnome"})
+        self.assertFalse(engine.is_mod_session(*prairie, *gnome))
+        self.assertFalse(engine.is_mod_session(set(), {"gnome"}, *gnome))
+        self.assertTrue(engine.is_mod_session({"luma-gnome"}, {"gnome"}, *gnome))
+        self.assertTrue(engine.is_mod_session({"plasma"}, {"kde"}, *kde))
+        self.assertFalse(engine.is_mod_session({"plasma"}, {"kde"}, *mobile))
+        self.assertTrue(engine.is_mod_session({"plasma-mobile"}, {"kde"}, *mobile))
+        self.assertFalse(engine.is_mod_session({"plasma-mobile"}, {"kde"}, *kde))
+        self.assertTrue(engine.is_mod_session(set(), {"kde"}, *kde))  # no XDG_SESSION_DESKTOP: DesktopNames
+        for name, session, current in (("cosmic", "cosmic", "cosmic"), ("hyprland", "hyprland", "hyprland"),
+                                       ("cinnamon", "cinnamon-wayland", "x-cinnamon")):
+            with self.subTest(mod=name):
+                self.assertTrue(engine.is_mod_session({session}, {current}, *others[name]))
+                self.assertTrue(engine.is_mod_session(set(), {current}, *others[name]))
+                self.assertFalse(engine.is_mod_session(*prairie, *others[name]))
+
+    def test_the_os_session_files_name_no_mod(self):
+        root = Path(self.directory.name, "sessions")
+        (root / "greeter").mkdir(parents=True)
+        (root / "gnome.desktop").write_text("[Desktop Entry]\nName=Prairie\nDesktopNames=GNOME\n")
+        (root / "greeter/gnome-greeter.desktop").write_text("[Desktop Entry]\nDesktopNames=GNOME-Greeter:GNOME\n")
+        (root / "luma-gnome.desktop").write_text("[Desktop Entry]\nDesktopNames=GNOME;Luma-GNOME;\n")
+        manifest = desktop_manifest("gnome")
+        manifest["desktop"] = {"sessions": [str(root / "luma-gnome.desktop")], "desktop_names": ["GNOME", "Luma-GNOME"]}
+        self.deliver(manifest)
+        with mock.patch.object(engine, "SESSION_DIRS", (root, root / "greeter")):
+            self.assertEqual(engine.base_desktop_names(), {"gnome", "gnome-greeter"})
+            self.assertEqual(engine.desktop_keys(engine.load("gnome")), ({"luma-gnome"}, {"luma-gnome"}))
+            self.assertEqual(engine.distinct_desktop_names(engine.load("gnome")), ["Luma-GNOME"])
 
     def test_sessions_are_read_from_logind_and_their_scopes(self):
         cgroup = Path(self.directory.name, "cgroup")
@@ -714,8 +832,10 @@ class DesktopMods(unittest.TestCase):
             return mock.Mock(stdout=out, returncode=0)
 
         with mock.patch.object(engine, "CGROUP", cgroup), mock.patch.object(engine, "run", fake_run), \
+                mock.patch.object(engine, "base_desktop_names", lambda: {"gnome"}), \
                 mock.patch.object(engine, "session_desktops",
-                                  lambda procs: {"plasma"} if procs.read_text() in {"3", "4", "5"} else set()):
+                                  lambda procs: ({"plasma"}, {"kde"}) if procs.read_text() in {"3", "4", "5"}
+                                  else (set(), set())):
             self.assertEqual(engine.desktop_sessions(desktop_manifest()), ["3"])
             self.assertEqual(engine.desktop_sessions({"kind": "compatibility"}), [])
 
