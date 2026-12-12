@@ -2,8 +2,7 @@
 """The decisions: what is registered, what may run, when it is woken.
 
 Everything that touches the outside world goes through a port -- systemd,
-the agents' bus names, the portal's permission table, the prompt, the clock
--- so this module can be tested without a session and read without one.
+the agents' bus names, the portal's permission table, the clock -- so this module can be tested without a session and read without one.
 """
 
 from __future__ import annotations
@@ -67,10 +66,6 @@ class PermissionPort(Protocol):
     def set(self, app: str, allowed: bool) -> None: ...
 
 
-class PromptPort(Protocol):
-    def ask(self, record: AgentRecord, reason: str, answer: Callable[[str | None], None]) -> None: ...
-
-
 @dataclass(slots=True)
 class _Pending:
     """Wakes held back while Power Saver pauses an agent, coalesced by reason."""
@@ -81,7 +76,7 @@ class _Pending:
 class Manager:
     def __init__(self, registry: Registry, policy: PolicyStore, state: StateStore,
                  systemd: SystemdPort, bus: AgentBusPort, permissions: PermissionPort,
-                 prompt: PromptPort, *, clock: Callable[[], float] = time.time,
+                 *, clock: Callable[[], float] = time.time,
                  on_changed: Callable[[str | None], None] = lambda app: None) -> None:
         self.registry = registry
         self.policy = policy
@@ -89,7 +84,6 @@ class Manager:
         self.systemd = systemd
         self.bus = bus
         self.permissions = permissions
-        self.prompt = prompt
         self.clock = clock
         self.on_changed = on_changed
         self.agents: dict[str, AgentRecord] = {}
@@ -103,7 +97,6 @@ class Manager:
         self._frozen: set[str] = set()
         self._restarts_seen: dict[str, int] = {}
         self._last_active: dict[str, str] = {}
-        self._prompts_open: dict[str, list[Callable[[str | None], None]]] = {}
         #: Apps woken at least once this session. A refresh starts only agents
         #: that have not been, so an agent a person stopped stays stopped until
         #: its next wake rather than returning at the next rescan.
@@ -295,9 +288,7 @@ class Manager:
             if record.has_unit:
                 self._launched.add(app)
             self.refresh(then=woken)
-            self._resolve_prompt(app, "allow")
         else:
-            self._resolve_prompt(app, "deny")
             self._pending.pop(app, None)
             if record.has_unit and not self._foreground.get(app):
                 self._stop(app, only_if_background_denied=True)
@@ -331,15 +322,7 @@ class Manager:
             record = self.agents.get(app)
             if record is None:
                 return
-            effective = self._effective(record)
-            if effective.default == "on":
-                self.policy.set_decision(app, True, "portal")
-                return
-            if effective.default == "off":
-                # A Luma app that is off by default asked; the person decides.
-                pass
-            if not effective.prompted:
-                self.ask(app, "", lambda answer: None)
+            self._allow_first_request(record, "portal")
             return
         if app in self.agents:
             self.set_allowed(app, value == "yes", "portal")
@@ -368,49 +351,23 @@ class Manager:
             reply(1)
         elif effective.decision == "deny":
             reply(0)
-        elif effective.default == "on":
-            self.policy.set_decision(app, True, "portal")
-            reply(1)
-        elif effective.prompted:
-            reply(2)
         else:
-            self.ask(app, "", lambda answer: reply({"allow": 1, "deny": 0}.get(answer or "", 2)))
+            self._allow_first_request(record, "portal")
+            reply(RESULT_ALLOW)
 
-    def cancel_prompt(self, app: str) -> None:
-        cancel = getattr(self.prompt, "dismiss", None)
-        if cancel is not None:
-            cancel(app)
+    # -- The first request -------------------------------------------------------
 
-    # -- Prompt --------------------------------------------------------------
+    def _allow_first_request(self, record: AgentRecord, source: str) -> None:
+        """An app that asks to work in the background may, until the person turns it off.
 
-    def ask(self, app: str, reason: str, reply: Callable[[str | None], None]) -> None:
-        """Show the one-time prompt; every caller waiting on it gets the answer."""
-
-        record = self.record(app)
+        Nobody is asked. "Don't Allow" ended a chat, music or sync app each
+        time its window closed, with nothing to say why. Settings and the dock
+        show the app and stop it.
+        """
         if record.first_party:
-            # Never asked: Luma's own apps are allowed by the system.
             self._grant_first_party(record)
-            reply("allow" if self._effective(record).allowed else None)
-            return
-        waiting = self._prompts_open.get(app)
-        if waiting is not None:
-            waiting.append(reply)
-            return
-        self._prompts_open[app] = [reply]
-        self.policy.mark_prompted(app)
-        journal.send(f"Asking whether {record.name} may work in the background",
-                     app_id=app, event="prompt")
-
-        def answered(answer: str | None) -> None:
-            if answer in {"allow", "deny"} and self.policy.decision(app).value == "":
-                self.set_allowed(app, answer == "allow", "prompt")
-            self._resolve_prompt(app, answer)
-
-        self.prompt.ask(record, reason, answered)
-
-    def _resolve_prompt(self, app: str, answer: str | None) -> None:
-        for reply in self._prompts_open.pop(app, []):
-            reply(answer)
+        elif self._effective(record).decision == "unset":
+            self.set_allowed(record.app_id, True, source)
 
     def request_background(self, app: str, *, reason: str, autostart: bool,
                            reply: Callable[[int, dict], None]) -> None:
@@ -434,13 +391,9 @@ class Manager:
         if effective.decision == "deny":
             finish(False, 1)
             return
-        if effective.prompted and app not in self._prompts_open:
-            # Asked before and dismissed without an answer: never nag.
-            finish(False, 2)
-            return
-        # Allowing through the prompt already wakes the agent (set_allowed).
-        self.ask(app, reason, lambda answer: finish(
-            answer == "allow", {"allow": 0, "deny": 1}.get(answer or "", 2), wake=False))
+        # Allowing already wakes the agent (set_allowed).
+        self._allow_first_request(record, "app")
+        finish(True, 0, wake=False)
 
     # -- Running -------------------------------------------------------------
 
