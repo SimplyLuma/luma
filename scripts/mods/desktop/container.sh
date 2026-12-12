@@ -63,6 +63,9 @@ rpm --root "$R" -qa --qf '%{NAME}\n' | sort > "$O/base-names.txt"
 base_fedora=$(rpm --root "$R" -q --qf '%{VERSION}' fedora-repos)
 [ "$base_fedora" = "$VERSION_ID" ] || { echo "base is Fedora $base_fedora, builder is Fedora $VERSION_ID"; exit 4; }
 dnf5 -y -q install erofs-utils python3 rpm-build cpio >> "$O/tools.log"
+# Fedora's updates repository holds only the newest build of a package. When it moved past the base (Qt 6.11.3
+# over a base with 6.11.2), the desktop's other packages at the base's version are only in the updates archive.
+dnf5 -y -q install fedora-repos-archive >> "$O/tools.log"
 
 # Fedora's signed packages only; gpgcheck stays on for every repository package (the stand-ins below are
 # Fedora's checked files, packaged here). Excluded packages (EXCLUDE) never come in. Only the CPU's own
