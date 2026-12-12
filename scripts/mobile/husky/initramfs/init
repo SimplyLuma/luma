@@ -519,6 +519,35 @@ ExecStart=/bin/sh -c 'cd /run/luma-husky-modules && for m in nfc nci st-nci st-n
 EOF
 ln -sf ../luma-husky-nfc.service /run/systemd/system/multi-user.target.wants/
 
+# --- 8d. GNSS -----------------------------------------------------------------------
+# The BCM47765 receiver (bcm47765, loaded from the modules package) feeds
+# GeoClue: luma-husky-gnssd powers it up only while GeoClue is connected, that
+# is while an app has asked for an exact location, and serves the receiver's
+# own fixes as NMEA on a socket only the geoclue user can open. Needs the
+# receiver patch and setup from the firmware set. Off with
+# /var/lib/luma-husky/gnss-off.
+mkdir -p /run/luma-husky-gnss /sysroot/etc/geoclue/conf.d
+cp /luma/gnss/luma-husky-gnssd /luma/gnss/transport.py /luma/gnss/meif.py /run/luma-husky-gnss/
+cmp -s /luma/gnss/geoclue-husky-gnss.conf /sysroot/etc/geoclue/conf.d/90-luma-husky-gnss.conf ||
+	cp /luma/gnss/geoclue-husky-gnss.conf /sysroot/etc/geoclue/conf.d/90-luma-husky-gnss.conf ||
+	say "could not install the GeoClue GNSS source"
+cat > /run/systemd/system/luma-husky-gnss.service <<'EOF'
+[Unit]
+Description=Luma husky: GNSS receiver for GeoClue
+ConditionPathExists=/run/luma-husky-firmware/brcm/gnss/SensorHub.patch
+ConditionPathExists=/run/luma-husky-firmware/brcm/gnss/onchip-setup.txt
+ConditionPathExists=!/var/lib/luma-husky/gnss-off
+Before=geoclue.service
+
+[Service]
+ExecStart=/usr/bin/python3 /run/luma-husky-gnss/luma-husky-gnssd /run/luma-husky-firmware/brcm/gnss/SensorHub.patch /run/luma-husky-firmware/brcm/gnss/onchip-setup.txt
+RuntimeDirectory=luma-gnss
+RuntimeDirectoryMode=0755
+Restart=on-failure
+RestartSec=10
+EOF
+ln -sf ../luma-husky-gnss.service /run/systemd/system/multi-user.target.wants/
+
 # --- 9. Wi-Fi ----------------------------------------------------------------------
 # bcmdhd also registers wlan1 (a second interface for Android's concurrency
 # HAL) and aware_nmi0 (Wi-Fi Aware); NetworkManager would list them as extra
