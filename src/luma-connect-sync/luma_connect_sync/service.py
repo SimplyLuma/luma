@@ -349,7 +349,8 @@ class Service(OverviewMethods):
             log.error("Lost or never got %s: another process owns it. Sync stops; clients must not trust that owner.", BUS_NAME)
             self.loop.quit()
 
-        Gio.bus_own_name(Gio.BusType.SESSION, BUS_NAME, Gio.BusNameOwnerFlags.DO_NOT_QUEUE, acquired, None, lost)
+        Gio.bus_own_name(Gio.BusType.SESSION, BUS_NAME, Gio.BusNameOwnerFlags.DO_NOT_QUEUE, acquired,
+                         lambda *_: self.portal.restore(), lost)
         try:
             self.loop.run()
         finally:

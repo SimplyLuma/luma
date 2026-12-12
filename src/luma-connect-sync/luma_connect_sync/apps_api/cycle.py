@@ -165,7 +165,8 @@ class AppsCycle:
             if entry is not None and entry["state"] == "approved" and current is not None:
                 store = api.store(owner, app)
                 if store.meta("stopped") or any(row["pending"].get("local") for _l, row in store.pending()):
-                    self._reoffer(store, entry)
+                    with store.lock:    # the app may write meanwhile
+                        self._reoffer(store, entry)
                 continue
             if entry is None:
                 continue
@@ -337,11 +338,11 @@ class AppsCycle:
             if info.get("owner") not in (None, tag):
                 log.warning("An app zone on the Hub carries another tag; it is left alone")
                 continue
-            summary["fetched"] += self._fetch(store, label, info["zone"])
+            summary["fetched"] += self._fetch(store, label, epoch, info["zone"])
             if over or stop is not None:
                 continue
             try:
-                summary["sent"] += self._drain(store, label, info["zone"], entry, busy)
+                summary["sent"] += self._drain(store, label, epoch, info["zone"], entry, busy)
             except Stop as error:
                 stop = error
             except HubError as error:
@@ -352,6 +353,7 @@ class AppsCycle:
                 else:
                     raise
             self._download(store, label, info["zone"])
+        store.drop_unused_files()
         api.metrics.usage_snapshot(owner, app, store.usage())
         if over:
             raise Stop(over)
@@ -386,22 +388,62 @@ class AppsCycle:
                     zones["current"] = {"epoch": gone["epoch"] + 1, "t": now}
                     zones.setdefault("bin", {})[str(gone["epoch"])] = {"state": "bin", "at": gone["at"], "t": now}
         record = api.directory.update(owner, app, change)
-        store.set_meta("zone_deletions", {})
+        with store.lock:            # a zone deleted meanwhile is published by the next cycle
+            store.set_meta("zone_deletions", {k: v for k, v in store.meta("zone_deletions", {}).items() if deletions.get(k) != v})
         return record
 
     def _apply_zone_epochs(self, store: AppStore, record: dict | None) -> None:
         """Another device deleted (or Settings restored) a zone: this device's copy of the old epoch goes."""
         for label in store.labels():
             want = dirmod.Directory.epoch(record, label)
-            have = store.zone(label, create=False)["epoch"]
-            if want != have:
+            with store.lock:
+                zone = store.zone(label, create=False)
+                if zone is None or zone["epoch"] == want or label in store.meta("zone_deletions", {}):
+                    continue            # deleted here since: the directory doesn't say so yet
                 store.reset_zone(label, want)
-                self.api.events.append((store.key, "Changed", label, {"reset": True}))
+            self.api.events.append((store.key, "Changed", label, {"reset": True}))
+
+    # ------------------------------------------------------------ what the Hub has
+    @staticmethod
+    def _there(store: AppStore, label: str, epoch: int) -> bool:
+        """Whether the zone is still the one this cycle works on: the app may delete it at any moment."""
+        zone = store.zone(label, create=False)
+        return zone is not None and zone["epoch"] == epoch
+
+    def _settle(self, store: AppStore, label: str, epoch: int, name: str, hub: list[dict], version: int, updated: int,
+                sent: list[dict] | None = None) -> tuple[dict | None, bool]:
+        """The Hub's versions of a record are ``hub`` now: fetched, or the answer to a send (``sent``: what it
+        took; nothing for a delete).
+
+        Stored against the row as it is now, not as it was when the request went out: the app may have written since.
+        What the Hub has leaves ``pending``, and only that. (the row or None when the zone is gone, whether the app was
+        told ``queued`` and nothing is queued any more)."""
+        with store.lock:
+            if not self._there(store, label, epoch):
+                return None, False
+            row = store.row(label, name) or {"pending": None, "flags": 0}
+            old = op = row["pending"]
+            if op and op["op"] == "put":
+                # A version the Hub's versions replaced was there too, even if its answer got lost.
+                there = {v["i"] for v in [*hub, *(sent or [])]} | {i for v in hub for i in v.get("x", [])}
+                left = [v for v in op["vs"] if v["i"] not in there]
+                op = {**op, "vs": left} if left else None
+            elif op and not hub:
+                op = None               # deleted
+            flags = row["flags"] if op else row["flags"] & ~(QUEUED | HELD)
+            if sent is not None:
+                flags &= ~(HELD | DELETE_DROPPED)
+            view = AppStore.view({"hub": hub, "pending": op})
+            row = store.put_row(label, name, hub=hub, hub_version=version, hub_at=updated, pending=op, flags=flags,
+                                size=AppsApi._size(view) if view else 0)
+            store.on_hub({a["id"] for v in hub for a in v.get("a", {}).values() if a.get("p") is not None}
+                         - model.asset_ids((op or {}).get("vs", [])))
+            return row, bool(old and not op and old.get("answered") == "queued")
 
     # ------------------------------------------------------------ fetching
-    def _fetch(self, store: AppStore, label: str, zone: str) -> int:
+    def _fetch(self, store: AppStore, label: str, epoch: int, zone: str) -> int:
         api = self.api
-        after = store.zone(label, create=False)["token"]
+        after = (store.zone(label, create=False) or {"token": 0})["token"]
         changed, siblings = 0, []
         last = after
         for name, value, version, writer, updated in self.engine.changes(zone, after):
@@ -410,7 +452,9 @@ class AppsCycle:
                 break
             changed += 1
             if name.startswith(LEASE_PREFIX):
-                self._fetched_lease(store, label, name[len(LEASE_PREFIX):], value, version)
+                with store.lock:
+                    if self._there(store, label, epoch):
+                        self._fetched_lease(store, label, name[len(LEASE_PREFIX):], value, version, updated)
                 continue
             try:
                 versions = [] if value is None else model.clamp(model.parse_record(value), int(updated or 0))
@@ -420,45 +464,70 @@ class AppsCycle:
                 row = store.row(label, name)
                 before = AppStore.view(row)
                 old_hub = {v["i"] for v in (row or {}).get("hub", [])}
-                pending = (row or {}).get("pending")
-                if pending and pending["op"] == "put":
-                    landed = {v["i"] for v in versions}
-                    left = [v for v in pending["vs"] if v["i"] not in landed]
-                    pending = {**pending, "vs": left} if left else None
-                flags = (row or {}).get("flags", 0)
-                if not pending:
-                    flags &= ~(QUEUED | HELD)
-                row = store.put_row(label, name, hub=versions, hub_version=int(version), hub_at=int(updated or 0),
-                                    pending=pending, flags=flags, size=AppsApi._size(versions) if versions else 0)
+                row, told = self._settle(store, label, epoch, name, versions, int(version), int(updated or 0))
+                if row is None:
+                    return changed      # the app deleted the zone: the rest is of the old one
                 after_view = AppStore.view(row)
             for item in versions:
                 api.hlc.observe(int(item["t"]), int(item["c"]))
                 if item["i"] not in old_hub and item["w"] != api.device:
                     api.metrics.latency(store.owner, store.app, max(0.0, (api.wall() - int(item["t"])) / 1000))
-            if writer != api.device or before != after_view:
+            if writer != api.device or before != after_view or told:
                 if len(before) != len(after_view) or (len(after_view) > 1 and {v["i"] for v in before} != {v["i"] for v in after_view}):
                     siblings.append(name)
                 api.events.append((store.key, "Changed", label, {"siblings": [name]} if name in siblings else {}))
                 api.metrics.add(store.owner, store.app, "usage", "hub_down_bytes", AppsApi._size(versions) if versions else 64)
-        store.set_zone_token(label, last)
+        with store.lock:
+            if self._there(store, label, epoch):
+                store.set_zone_token(label, last)
         return changed
 
-    def _fetched_lease(self, store: AppStore, label: str, record: str, value, version: int) -> None:
+    def _fetched_lease(self, store: AppStore, label: str, record: str, value, version: int, updated: int) -> None:
+        with store.lock:
+            before = self._lease_shown(store, label, record)
+            if not self._learn_lease(store, label, record, value, version, updated):
+                return
+            mine = store.lease(label, record)
+            if not (mine and mine["pending"] and self._lease_goes_out(store, label, mine)):
+                self._take_hub_lease(store, label, record)
+            changed = self._lease_shown(store, label, record) != before
+        if changed:
+            self.api.events.append((store.key, "Changed", label, {"leases": [record]}))
+
+    def _learn_lease(self, store: AppStore, label: str, record: str, value, version: int, updated: int) -> bool:
+        """Keep what the Hub has for a lease, its end by this device's clock. False for a malformed or forged one."""
+        api = self.api
         try:
             lease = model.parse_lease(value) if value is not None else None
         except ValueError:
-            return
-        with store.lock:
-            mine = store.lease(label, record)
-            if mine and mine["pending"]:
-                store.set_lease(label, record, mine["holder"], mine["until"], (mine["t"], mine["c"]), hub_version=int(version),
-                                pending=True, take_over=mine["take_over"])
-                return
-            if lease is None:
-                store.set_lease(label, record, "", 0, (0, 0), hub_version=int(version), pending=False)
-            else:
-                store.set_lease(label, record, lease["h"], lease["u"], (lease["t"], lease["c"]), hub_version=int(version), pending=False)
-        self.api.events.append((store.key, "Changed", label, {"leases": [record]}))
+            return False
+        holder, until = (lease["h"], lease["u"]) if lease else ("", 0)
+        if holder and holder != api.device:
+            hub_now = self.engine.hub.clock()
+            until = model.lease_until(lease, int(updated or 0), api.wall() - hub_now if hub_now is not None else 0)
+        store.set_hub_lease(label, record, holder, until, int(version))
+        return True
+
+    def _lease_shown(self, store: AppStore, label: str, record: str) -> tuple[str, int] | None:
+        lease = store.lease_now(label, record, self.api.device, self.api.wall())
+        return (lease["holder"], lease["until"]) if lease else None
+
+    def _take_hub_lease(self, store: AppStore, label: str, record: str) -> None:
+        """The lease here becomes the Hub's; nothing is left to send."""
+        hub = store.hub_lease(label, record) or {"holder": "", "until": 0, "version": 0}
+        store.set_lease(label, record, hub["holder"], hub["until"], (0, 0), hub_version=hub["version"], pending=False)
+
+    def _lease_goes_out(self, store: AppStore, label: str, lease: dict) -> bool:
+        """Whether a lease waiting here may replace what the Hub has: never another device's running lease, unless the
+        app asked to take it over and that request still runs; a release only ends this device's own."""
+        hub = store.hub_lease(label, lease["record"])
+        if hub is None:
+            return True                 # not known whose it is: the send asks the Hub first
+        now = self.api.wall()
+        asked, runs = lease["until"] > now, hub["until"] > now
+        if hub["holder"] not in ("", self.api.device) and runs:
+            return asked and lease["take_over"]
+        return asked or (hub["holder"] == self.api.device and runs)
 
     # ------------------------------------------------------------ sending
     def _allow(self, store: AppStore, entry: dict, busy: int, size: int) -> None:
@@ -473,100 +542,84 @@ class AppsCycle:
         self.api.metrics.add(store.owner, store.app, "usage", "writes")
         self.api.metrics.add(store.owner, store.app, "usage", "hub_up_bytes", size)
 
-    def _drain(self, store: AppStore, label: str, zone: str, entry: dict, busy: int) -> int:
+    def _drain(self, store: AppStore, label: str, epoch: int, zone: str, entry: dict, busy: int) -> int:
         sent = 0
         for _lbl, row in store.pending(label):
             if row["pending"].get("local"):
                 continue
-            sent += self._send_row(store, label, zone, row["name"], entry, busy)
+            sent += self._send_row(store, label, epoch, zone, row["name"], entry, busy)
         for lbl, lease in store.pending_leases():
             if lbl == label:
-                sent += self._send_lease(store, label, zone, lease, entry, busy)
+                sent += self._send_lease(store, label, epoch, zone, lease["record"], entry, busy)
         return sent
 
-    def _send_row(self, store: AppStore, label: str, zone: str, name: str, entry: dict, busy: int) -> int:
+    def _send_row(self, store: AppStore, label: str, epoch: int, zone: str, name: str, entry: dict, busy: int) -> int:
+        """Send a record's pending write. The app can write the record at any moment of it, so nothing read here is
+        stored back: ``_settle`` stores what the Hub answered."""
         api = self.api
         for _attempt in range(3):
             with store.lock:
-                row = store.row(label, name)
+                row = store.row(label, name) if self._there(store, label, epoch) else None
                 if row is None or not row["pending"] or row["pending"].get("local"):
                     return 0
                 op = row["pending"]
                 hub = row["hub"]
-            if op["op"] == "delete":
-                decision = model.drain_delete(hub, op["base"], op.get("x", []))
-                if decision.outcome == "conflict":
-                    with store.lock:
-                        store.put_row(label, name, pending=None, flags=(row["flags"] & ~(QUEUED | HELD)) | DELETE_DROPPED)
+                if op["op"] == "delete" and model.drain_delete(hub, op["base"], op.get("x", [])).outcome == "conflict":
+                    store.put_row(label, name, pending=None, flags=(row["flags"] & ~(QUEUED | HELD)) | DELETE_DROPPED,
+                                  size=AppsApi._size(hub))
                     api.events.append((store.key, "Changed", label, {}))
                     return 0
-                self._allow(store, entry, busy, 1024)
-                saved, version, now, _writer, updated = self.engine.write(zone, name, None, row["hub_version"], pad=True)
-                if not saved:
-                    self._refresh_row(store, label, name, version, now, updated)
-                    continue
-                self._spend(store, 1024)
-                with store.lock:
-                    store.put_row(label, name, hub=[], hub_version=version, hub_at=updated, pending=None, flags=0, size=0)
-                self._collect(store, zone, hub, [])
-                if op.get("answered") == "queued":
-                    api.events.append((store.key, "Changed", label, {}))
-                return 1
-            # A write made before this device signed in carries no writer yet: it is this device's.
-            # It names what it supersedes on the Hub now (the write is refused unless that is still all there is); the
-            # unsent versions between never left, and a long run of them would make the record too long a list to accept
-            # (model.valid_version): every device, this one included, would drop it.
-            live = {v["i"] for v in hub}
-            versions = [self._ready_assets(store, zone, {**item, "w": item["w"] or api.device, "x": [i for i in item["x"] if i in live]},
-                                           hub, entry, busy) for item in op["vs"]]
-            after = model.merge(hub, versions)
+                if not hub:
+                    store.sending(label, name)
+            versions = []
+            if op["op"] == "put":
+                # A write made before this device signed in carries no writer yet: it is this device's.
+                # It names what it supersedes on the Hub now (the write is refused unless that is still all there is); the
+                # unsent versions between never left, and a long run of them would make the record too long a list to accept
+                # (model.valid_version): every device, this one included, would drop it.
+                live = {v["i"] for v in hub}
+                versions = [self._ready_assets(store, zone, {**item, "w": item["w"] or api.device, "x": [i for i in item["x"] if i in live]},
+                                               hub, entry, busy) for item in op["vs"]]
+                store.sending(label, name, versions)
+            after = model.merge(hub, versions) if versions else []     # a delete leaves nothing
             if len(after) > MAX_VERSIONS:
-                if not row["flags"] & HELD:
-                    with store.lock:
-                        store.put_row(label, name, flags=row["flags"] | HELD)
-                    api.metrics.add(store.owner, store.app, "health", "held_writes")
-                    api.events.append((store.key, "Changed", label, {"siblings": [name]}))
+                with store.lock:
+                    now = store.row(label, name) if self._there(store, label, epoch) else None
+                    waits = now["pending"] if now else None
+                    if not waits or [v["i"] for v in waits.get("vs", [])] != [v["i"] for v in op["vs"]]:
+                        continue        # the app wrote meanwhile, and that may fit
+                    if now["flags"] & HELD:
+                        return 0
+                    store.put_row(label, name, flags=now["flags"] | HELD)
+                api.metrics.add(store.owner, store.app, "health", "held_writes")
+                api.events.append((store.key, "Changed", label, {"siblings": [name]}))
                 return 0
-            size = AppsApi._size(after)
+            size = AppsApi._size(after) if versions else 1024
             self._allow(store, entry, busy, size)
-            saved, version, now, _writer, updated = self.engine.write(zone, name, model.record_body(after), row["hub_version"], pad=True)
+            saved, version, now, _writer, updated = self.engine.write(zone, name, model.record_body(after) if versions else None,
+                                                                      row["hub_version"], pad=True)
             if not saved:
-                self._refresh_row(store, label, name, version, now, updated)
+                # The Hub had a newer version (a CAS miss): take it, so the next attempt merges with it.
+                try:
+                    found = [] if now is None else model.clamp(model.parse_record(now), int(updated or 0))
+                except ValueError:
+                    found = []
+                _row, told = self._settle(store, label, epoch, name, found, int(version), int(updated or 0))
+                if told:
+                    api.events.append((store.key, "Changed", label, {}))
                 continue
             self._spend(store, size)
-            with store.lock:
-                latest = store.row(label, name)
-                still = latest["pending"] if latest and latest["pending"] else None
-                if still and still["op"] == "put":
-                    sent_ids = {v["i"] for v in op["vs"]}
-                    left = [v for v in still["vs"] if v["i"] not in sent_ids]
-                    still = {**still, "vs": left} if left else None
-                elif still and still["op"] == "delete" and still is not None and still == op:
-                    still = None
-                store.put_row(label, name, hub=after, hub_version=version, hub_at=updated, pending=still,
-                              flags=(latest["flags"] if latest else 0) & ~(HELD | DELETE_DROPPED | (0 if still else QUEUED)), size=size)
-                for item in versions:
-                    for asset in item.get("a", {}).values():
-                        local = store.file(asset["id"])
-                        if local and local["kind"] == "spool":
-                            store.set_kind(asset["id"], "cache")
-            raced = model.current(hub) is not None and not any(model.current(hub)["i"] in v.get("x", []) for v in versions)
+            if self._settle(store, label, epoch, name, after, version, updated, versions)[0] is None:
+                return 1                # the app deleted the zone meanwhile: nothing of it comes back here
+            top = model.current(hub)
+            raced = bool(versions) and top is not None and not any(top["i"] in v.get("x", []) for v in versions)
             if raced:
                 api.metrics.add(store.owner, store.app, "health", "siblings_created")
-            self._collect(store, zone, hub + op["vs"], after)
             if op.get("answered") == "queued" or raced:
                 api.events.append((store.key, "Changed", label, {"siblings": [name]} if raced else {}))
+            self._collect(store, zone, label, name, [*hub, *op.get("vs", []), *versions], after)
             return 1
         return 0
-
-    def _refresh_row(self, store: AppStore, label: str, name: str, version: int, value, updated: int) -> None:
-        """The Hub had a newer version (a CAS miss): take it, so the next attempt merges with it."""
-        try:
-            versions = [] if value is None else model.clamp(model.parse_record(value), int(updated or 0))
-        except ValueError:
-            versions = []
-        with store.lock:
-            store.put_row(label, name, hub=versions, hub_version=int(version), hub_at=int(updated or 0))
 
     def _ready_assets(self, store: AppStore, zone: str, item: dict, hub: list[dict], entry: dict, busy: int) -> dict:
         """Upload the pieces of the version's assets that aren't on the Hub; drop an asset whose bytes are gone everywhere."""
@@ -586,7 +639,11 @@ class AppsCycle:
                     changed = True
                     continue
                 self._allow(store, entry, busy, int(asset["s"]))
-                ids, fillers, sent = asset_io.upload(self.engine, zone, store, asset["id"], int(asset["s"]), model.unb64(asset["salt"]))
+                try:
+                    ids, fillers, sent = asset_io.upload(self.engine, zone, store, asset["id"], int(asset["s"]), model.unb64(asset["salt"]))
+                except FileNotFoundError:       # the app deleted the zone meanwhile
+                    changed = True
+                    continue
                 self.budget.spend(store.key, 0, sent)
                 self.api.metrics.add(store.owner, store.app, "usage", "hub_up_bytes", sent)
                 asset = {**asset, "p": ids, "f": fillers}
@@ -594,9 +651,10 @@ class AppsCycle:
             assets[name] = asset
         return {**item, "a": assets} if changed else item
 
-    def _collect(self, store: AppStore, zone: str, before: list[dict], after: list[dict]) -> None:
-        """Pieces of assets no version references any more are deleted from the Hub (each asset's pieces are its own)."""
-        keep = {a["id"] for v in after for a in v.get("a", {}).values()}
+    def _collect(self, store: AppStore, zone: str, label: str, name: str, before: list[dict], after: list[dict]) -> None:
+        """Pieces of assets no version of the record references any more, here or on the Hub, are deleted from the Hub
+        (each asset's pieces are its own)."""
+        keep = model.asset_ids(after) | model.asset_ids(AppStore.view(store.row(label, name)))
         gone = {}
         for item in before:
             for asset in item.get("a", {}).values():
@@ -610,32 +668,43 @@ class AppsCycle:
             if asset not in everywhere:
                 store.drop_file(asset)
 
-    def _send_lease(self, store: AppStore, label: str, zone: str, lease: dict, entry: dict, busy: int) -> int:
+    def _send_lease(self, store: AppStore, label: str, epoch: int, zone: str, record: str, entry: dict, busy: int) -> int:
         api = self.api
-        name = LEASE_PREFIX + lease["record"]
+        before = self._lease_shown(store, label, record)
         for _attempt in range(3):
+            with store.lock:
+                lease, hub = store.lease(label, record), store.hub_lease(label, record)
+                if lease is None or not lease["pending"] or not self._there(store, label, epoch):
+                    return 0
+                if not self._lease_goes_out(store, label, lease):
+                    self._take_hub_lease(store, label, record)
+                    changed = self._lease_shown(store, label, record) != before
+                    break
             self._allow(store, entry, busy, 1024)
-            body = model.lease_body(lease["holder"], lease["until"], (lease["t"], lease["c"]))
-            saved, version, now, _writer, _updated = self.engine.write(zone, name, body, lease["hub_version"], pad=True)
+            body = model.lease_body(lease["holder"], lease["until"], (lease["t"], lease["c"]), api.wall())
+            # Base 0 when the Hub has a lease this device knows only by version: the answer says whose it is.
+            saved, version, now, _writer, updated = self.engine.write(zone, LEASE_PREFIX + record, body, hub["version"] if hub else 0, pad=True)
             if saved:
                 self._spend(store, 1024)
                 with store.lock:
-                    current = store.lease(label, lease["record"])
-                    still = current and (current["until"], current["holder"]) != (lease["until"], lease["holder"])
-                    store.set_lease(label, lease["record"], current["holder"], current["until"], (current["t"], current["c"]),
-                                    hub_version=version, pending=bool(still), take_over=current["take_over"])
+                    if not self._there(store, label, epoch):
+                        return 1
+                    store.set_hub_lease(label, record, lease["holder"], lease["until"], version)
+                    current = store.lease(label, record)
+                    if current is not None:
+                        # Renewed or released while this one was on its way: that goes out next, without taking over again.
+                        again = current["pending"] and (current["until"], current["holder"]) != (lease["until"], lease["holder"])
+                        store.set_lease(label, record, current["holder"], current["until"], (current["t"], current["c"]), pending=bool(again))
                 return 1
-            try:
-                remote = model.parse_lease(now) if now is not None else None
-            except ValueError:
-                remote = None
-            if remote and remote["h"] != api.device and remote["u"] > api.wall() and not lease["take_over"]:
-                with store.lock:
-                    store.set_lease(label, lease["record"], remote["h"], remote["u"], (remote["t"], remote["c"]), hub_version=version,
-                                    pending=False)
-                api.events.append((store.key, "Changed", label, {"leases": [lease["record"]]}))
-                return 0
-            lease = {**lease, "hub_version": version}
+            with store.lock:
+                if not self._there(store, label, epoch):
+                    return 0
+                if not self._learn_lease(store, label, record, now, version, updated):
+                    store.set_hub_lease(label, record, "", 0, int(version))     # not a lease: replaced
+        else:
+            return 0
+        if changed:
+            api.events.append((store.key, "Changed", label, {"leases": [record]}))
         return 0
 
     # ------------------------------------------------------------ inline assets
@@ -653,6 +722,10 @@ class AppsCycle:
                         return
                     try:
                         received = asset_io.download(self.engine, zone, asset, store)
+                    except HubError as error:
+                        if error.status != 404:
+                            raise
+                        continue        # another device replaced the version meanwhile: the next fetch says so
                     except (ValueError, CryptoError, OSError) as error:
                         log.info("An app asset couldn't be fetched: %s", error)
                         continue

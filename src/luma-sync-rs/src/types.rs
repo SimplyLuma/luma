@@ -279,7 +279,7 @@ flags! {
         QUEUED = 1 << 1,
         /// A queued write would have made a fifth version and is held until the app resolves the siblings.
         HELD = 1 << 2,
-        /// A queued delete was older than an edit from another device and was dropped; the edit stays current.
+        /// A queued delete was dropped: another device had written a version it wasn't made over. Nothing is lost.
         DELETE_DROPPED = 1 << 3,
         /// This is a sibling, not the current version.
         SIBLING = 1 << 4,
@@ -371,6 +371,15 @@ pub struct Changes {
     pub next_token: String,
     /// More changes wait: fetch again with `next_token`.
     pub more: bool,
+}
+
+impl Changes {
+    /// The token was from before the zone was deleted, restored or lost on this device, so no change could say what
+    /// went. `next_token` is empty and `more` is true: going on from it fetches everything there is now. A record
+    /// you have that doesn't come isn't in Sync any more; keep your own copy of it.
+    pub fn reset(&self) -> bool {
+        self.more && self.next_token.is_empty()
+    }
 }
 
 /// One page of [`crate::Store::list`].
@@ -482,7 +491,7 @@ pub enum Event {
         siblings: Vec<String>,
         /// Records whose lease changed.
         leases: Vec<String>,
-        /// The zone was reset (deleted or restored): fetch from an empty token.
+        /// The zone was deleted or restored, or the service restarted: fetch from an empty token.
         reset: bool,
         /// The portal restarted and signals may have been missed: fetch, and read again any lease you show.
         missed: bool,

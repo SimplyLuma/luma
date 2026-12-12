@@ -11,6 +11,10 @@ PartOf=graphical-session.target
 Type=dbus
 BusName=org.projectluma.ConnectSync1
 ExecStart=/usr/bin/luma-connect-syncd
+# Apps' subscriptions outlive a restart in the unit's descriptor store (apps_api/kept.py).
+NotifyAccess=main
+FileDescriptorStoreMax=8
+FileDescriptorStorePreserve=yes
 Nice=10
 IOSchedulingClass=idle
 Restart=on-failure

@@ -11,7 +11,7 @@ Each app (app ID, installation, commit) gets its own small worker pool, at
 most 4 calls in flight, 600 a minute, and every call has a deadline, so a
 slow or stuck call only ties up that app. Signals go to the frontend naming
 the app connection they are for, and only for zones that connection
-subscribed to.
+subscribed to. Subscriptions outlive a restart of the service (kept.py, AppsPortal.restore).
 """
 from __future__ import annotations
 
@@ -27,7 +27,9 @@ from gi.repository import Gio, GLib  # noqa: E402
 
 from . import directory as dirmod  # noqa: E402
 from . import identity  # noqa: E402
-from .limits import CALL_DEADLINE, COPY_DEADLINE, IN_FLIGHT, ApiError, check_label, check_options  # noqa: E402
+from .kept import Kept  # noqa: E402
+from .limits import (CALL_DEADLINE, COPY_DEADLINE, IN_FLIGHT, MAX_LEASE_SECONDS, ApiError, check_label,  # noqa: E402
+                     check_options)
 
 log = logging.getLogger("luma-connect-sync")
 OBJECT_PATH = "/org/projectluma/ConnectSync1/Apps"
@@ -36,6 +38,8 @@ ERROR = "org.projectluma.portal.Sync.Error"
 PORTAL_NAME = "org.freedesktop.portal.Desktop"
 PORTAL_UNIT = "xdg-desktop-portal.service"
 PROC = Path("/proc")
+MAX_SUBSCRIBED = 64                   # zones in one call, and kept per connection
+KEPT_PER_APP = 64                     # connections of one app whose subscriptions outlive a restart, the newest
 
 
 def introspection() -> str:
@@ -132,7 +136,8 @@ def v_status(status: dict) -> dict:
 class AppsPortal:
     """The implementation object. ``api_provider()`` gives the current AppsApi (it changes when the person signs in)."""
 
-    def __init__(self, api_provider, wake=None, proc: Path = PROC, trust_any_portal: bool = False, roots=None) -> None:
+    def __init__(self, api_provider, wake=None, proc: Path = PROC, trust_any_portal: bool = False, roots=None,
+                 kept: Kept | None = None) -> None:
         self.api_provider = api_provider
         self.roots = roots                            # tests only: Flatpak installations to accept
         self.wake = wake or (lambda: None)
@@ -142,6 +147,9 @@ class AppsPortal:
         self.lock = threading.Lock()
         self.pools: dict[tuple, ThreadPoolExecutor] = {}
         self.subs: dict[str, dict] = {}               # app connection -> {"key", "caller", "zones"}
+        self.kept = kept if kept is not None else Kept()
+        self.bus_id = ""
+        self.missed = False                           # signals had no portal to go to: told when it is back
         self.portal_owner = ""
         self.verified_portal = ""
 
@@ -167,9 +175,102 @@ class AppsPortal:
         if name == PORTAL_NAME:
             self.portal_owner = new
             self.verified_portal = ""
+            if new and self.missed:
+                self.missed = False
+                self._tell_missed()
+                self.flush()
         elif name.startswith(":") and not new:
             with self.lock:
                 self.subs.pop(name, None)
+            api = self.api_provider()
+            for store in list(api.stores.values()) if api is not None else ():
+                store.given.forget(name)
+
+    # ------------------------------------------------------------ subscriptions over a restart
+    def _bus_id(self) -> str:
+        """This message bus's own id: connection names are never given twice on one bus, but start over on another."""
+        if not self.bus_id:
+            self.bus_id = self.connection.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetId",
+                                                    None, GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, 2000, None).unpack()[0]
+        return self.bus_id
+
+    def _keep(self) -> None:
+        """Hand the subscriptions to the user manager for the next start (kept.py). Called with the lock held."""
+        out, count = [], {}
+        for sender, sub in reversed(self.subs.items()):
+            caller = sub["caller"]
+            count[caller.app] = count.get(caller.app, 0) + 1
+            if count[caller.app] <= KEPT_PER_APP:
+                out.append({"sender": sender, "app": caller.app, "kind": caller.kind, "installation": str(caller.installation),
+                            "commit": caller.commit, "zones": sorted(sub["zones"])[:MAX_SUBSCRIBED]})
+        try:
+            self.kept.save({"bus": self._bus_id(), "subscriptions": out[::-1]})
+        except GLib.Error as error:
+            log.warning("Subscriptions won't outlive a restart of this service: %s", error.message)
+
+    def restore(self) -> None:
+        """After the service took its name: the subscriptions of the run before go on. The portal made them (nothing else
+        may call Subscribe) and doesn't make them again, and the apps can't see that the service restarted."""
+        if self.kept.value is not None:
+            threading.Thread(target=self._restore, name="luma-sync-restore", daemon=True).start()
+
+    def _restore(self) -> None:
+        saved, self.kept.value = self.kept.value, None
+        api = self.api_provider()
+        try:
+            if api is None or saved.get("bus") != self._bus_id():
+                return
+        except GLib.Error:
+            return
+        for item in saved.get("subscriptions", []):
+            try:
+                caller = self._subscriber(item)
+                ctx = api.context(caller)
+                if ctx.store is None:
+                    continue
+                zones = {check_label(z) for z in item["zones"]}
+            except (ApiError, KeyError, TypeError, AttributeError):
+                continue                # gone, or not what it was: it may subscribe again through the portal
+            except Exception:  # noqa: BLE001 - one app's trouble never costs the others their signals
+                log.exception("A subscription couldn't be restored")
+                continue
+            with self.lock:
+                entry = self.subs.setdefault(caller.sender, {"key": ctx.store.key, "caller": caller, "zones": set()})
+                entry["zones"] |= zones
+        with self.lock:
+            self._keep()
+        self._tell_missed()
+        self.flush()
+
+    def _subscriber(self, item: dict) -> identity.Caller:
+        """The saved subscriber, checked as the portal checks a caller: the bus says which process holds the connection,
+        and that process's sandbox must still name the same app, installation and commit."""
+        pidfd = self.peer_handle(item["sender"])
+        try:
+            caller = identity.resolve_caller(item["app"], item["kind"], pidfd, item["sender"], proc=self.proc, roots=self.roots)
+        finally:
+            if pidfd >= 0:
+                os.close(pidfd)
+        if (str(caller.installation), caller.commit) != (item["installation"], item["commit"]):
+            raise ApiError("refused", "Another app has this connection.")
+        return caller
+
+    def _tell_missed(self) -> None:
+        """Signals may have been lost: every subscribed app fetches its zones from the start (Changed with ``reset``),
+        looks again at the leases that could have changed, and gets its status."""
+        api = self.api_provider()
+        if api is None:
+            return
+        with self.lock:
+            subs = list(self.subs.values())
+        events = []
+        for key, zone in sorted({(sub["key"], zone) for sub in subs for zone in sub["zones"]}):
+            store = api.stores.get(key)
+            leases = store.leases_since(zone, api.wall() - MAX_LEASE_SECONDS * 1000) if store is not None else []
+            events.append((key, "Changed", zone, {"reset": True, **({"leases": leases} if leases else {})}))
+        events.extend((key, "StatusChanged", "", {}) for key in sorted({sub["key"] for sub in subs}))
+        with api.lock:
+            api.events.extend(events)
 
     def _current_portal(self) -> str:
         try:
@@ -179,22 +280,29 @@ class AppsPortal:
         except GLib.Error:
             return ""
 
-    def peer_unit(self, sender: str) -> str:
-        """The systemd unit a bus peer runs in, read through its pidfd (GetConnectionCredentials' ProcessFD) and checked
-        to be the same live process before and after the read, so a recycled PID can't pass (review follow-up)."""
+    def peer_handle(self, sender: str) -> int:
+        """A pidfd of the process that holds a bus connection (GetConnectionCredentials' ProcessFD), or -1; the caller
+        closes it."""
         try:
             result, fds = self.connection.call_with_unix_fd_list_sync(
                 "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionCredentials",
                 GLib.Variant("(s)", (sender,)), GLib.VariantType("(a{sv})"), Gio.DBusCallFlags.NONE, 2000, None, None)
         except GLib.Error:
-            return ""
+            return -1
         credentials = result.unpack()[0]
         if "ProcessFD" not in credentials or fds is None:
             log.error("The bus gives no ProcessFD for %s; the caller can't be checked safely", sender)
-            return ""
+            return -1
         try:
-            pidfd = fds.get(credentials["ProcessFD"])
+            return fds.get(credentials["ProcessFD"])
         except GLib.Error:
+            return -1
+
+    def peer_unit(self, sender: str) -> str:
+        """The systemd unit a bus peer runs in, read through its pidfd and checked to be the same live process before and
+        after the read, so a recycled PID can't pass (review follow-up)."""
+        pidfd = self.peer_handle(sender)
+        if pidfd < 0:
             return ""
         try:
             return pidfd_unit(pidfd, self.proc)
@@ -265,12 +373,14 @@ class AppsPortal:
         answered = threading.Lock()
         done = [False]
 
-        def reply(fn, *a) -> bool:
+        def reply(fn, *a, ctx=None) -> bool:
             # GDBus invocations may be answered from any thread; exactly one answer goes out.
             with answered:
                 if done[0]:
                     return False
                 done[0] = True
+            for gives in (ctx.answer or ()) if ctx is not None else ():
+                ctx.store.given.record(caller.sender, *gives)      # before the app can act on it; never for a late answer
             fn(*a)
             return False
 
@@ -300,6 +410,7 @@ class AppsPortal:
                 if api is None:
                     raise ApiError("failed", "Sync for apps isn't ready on this device.")
                 ctx = api.context(caller)
+                ctx.answer = []
                 variant, out_fds = self._dispatch(api, ctx, method, args, extra_fd, sender)
                 if ctx.store is not None:
                     api.metrics.call(ctx.owner, ctx.app, method)
@@ -311,7 +422,7 @@ class AppsPortal:
                         os.close(fd)
                     reply(invocation.return_value_with_unix_fd_list, variant, fd_list)
                 else:
-                    reply(invocation.return_value, variant)
+                    reply(invocation.return_value, variant, ctx=ctx)
             except ApiError as error:
                 if api is not None and ctx is not None and ctx.store is not None:
                     api.metrics.error(ctx.owner, ctx.app, error.kind)
@@ -345,7 +456,7 @@ class AppsPortal:
         if ctx.store is None:
             raise ApiError("refused", "This app's publisher can't be verified, so Sync keeps nothing for it.")
         if method == "Subscribe":
-            zones = [str(z) for z in args[0]][:64]
+            zones = [str(z) for z in args[0]][:MAX_SUBSCRIBED]
             limit = api._limits(ctx)["zones"]
             for label in zones:
                 api.zone_status(ctx, check_label(label))      # a bad label is refused before it is remembered
@@ -354,8 +465,11 @@ class AppsPortal:
                 if approved and ctx.store.zone(label, create=False) is None and len(ctx.store.labels()) < limit:
                     ctx.store.zone(label, epoch=dirmod.Directory.epoch(api.directory.get(ctx.owner, ctx.app), label))
             with self.lock:
+                known = self.subs.get(ctx.caller.sender)
                 entry = self.subs.setdefault(ctx.caller.sender, {"key": ctx.store.key, "caller": ctx.caller, "zones": set()})
-                entry["zones"] |= set(zones)
+                if known is None or not entry["zones"].issuperset(zones):
+                    entry["zones"] |= set(zones)
+                    self._keep()
             self.wake()
             return None, []
         if method == "Save":
@@ -430,6 +544,7 @@ class AppsPortal:
             return          # nobody to tell: an app's only connection writing costs no bus round trip
         portal = self._current_portal()
         if not portal:
+            self.missed = True
             return
         for key, signal, zone, details in events:
             for destination, sub in subs.items():
