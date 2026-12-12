@@ -613,6 +613,59 @@ fn resolving_keeps_a_version_the_app_was_never_given() {
 }
 
 #[test]
+fn deleting_keeps_a_version_the_app_was_never_given() {
+    let (fake, [desk, _], [at_desk, on_tv], _signals, mine) = unseen_sibling();
+    let answer = at_desk.delete(&[Delete { name: "slot1", base: &mine }]).unwrap().remove(0);
+    assert_eq!((answer.outcome, answer.record.siblings.len()), (Outcome::Conflict, 1));
+    let other = desk.client().store("saves").unwrap();
+    assert_eq!(delete(&other, "slot1", &mine), Outcome::Conflict);
+    assert_eq!(delete(&at_desk, "slot1", &mine), Outcome::Saved);
+    fake.sync_all();
+    assert!(on_tv.get("slot1").unwrap().is_none());
+}
+
+#[test]
+fn a_queued_delete_keeps_a_version_that_was_on_its_way() {
+    let (fake, [desk, tv], [at_desk, on_tv], _signals) = pair();
+    let base = put(&at_desk, "slot1", "a", "").record.version;
+    fake.sync_all();
+    put(&on_tv, "slot1", "tv", &base);
+    let mine = put(&at_desk, "slot1", "desk", &base).record.version;
+    desk.sync();
+    desk.set_status(Status::Off);
+    assert_eq!(delete(&at_desk, "slot1", &mine), Outcome::Queued);
+    tv.sync();
+    desk.set_status(Status::Available);
+    fake.sync_all();
+    assert_eq!(
+        (values(&at_desk, "slot1"), values(&on_tv, "slot1")),
+        (vec!["desk".into(), "tv".into()], vec!["desk".into(), "tv".into()])
+    );
+    assert!(flags(&at_desk, "slot1").contains(RecordFlags::DELETE_DROPPED));
+
+    // Over both, queued: both go.
+    desk.set_status(Status::Off);
+    assert_eq!(delete(&at_desk, "slot1", &mine), Outcome::Queued);
+    desk.set_status(Status::Available);
+    fake.sync_all();
+    assert_eq!((values(&at_desk, "slot1"), values(&on_tv, "slot1")), (vec![], vec![]));
+}
+
+#[test]
+fn a_queued_delete_over_unsent_siblings_takes_what_they_replaced() {
+    let (fake, [desk, _], [at_desk, on_tv], _signals) = pair();
+    let base = put(&at_desk, "slot1", "a", "").record.version;
+    fake.sync_all();
+    desk.set_status(Status::Off);
+    put(&at_desk, "slot1", "b", &base);
+    let top = put(&at_desk, "slot1", "c", &base).record.version;
+    assert_eq!(delete(&at_desk, "slot1", &top), Outcome::Queued);
+    desk.set_status(Status::Available);
+    fake.sync_all();
+    assert_eq!((values(&at_desk, "slot1"), values(&on_tv, "slot1")), (vec![], vec![]));
+}
+
+#[test]
 fn a_token_says_what_the_app_has_after_a_restart() {
     let (_fake, [desk, _], [at_desk, _], _signals, mine) = unseen_sibling();
     desk.sync();

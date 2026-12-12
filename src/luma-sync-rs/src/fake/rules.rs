@@ -33,7 +33,11 @@ pub(super) struct Version {
 #[derive(Clone)]
 pub(super) enum Op {
     Put(Vec<Version>),
-    Delete { base: String, replaces: Ids },
+    /// `replaces`: every version besides `base` that the delete was made over.
+    Delete {
+        base: String,
+        replaces: Ids,
+    },
 }
 
 /// A record's write that hasn't left.

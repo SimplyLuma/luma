@@ -77,7 +77,8 @@ pub struct Put<'a> {
 pub struct Delete<'a> {
     /// The record's name.
     pub name: &'a str,
-    /// The version the delete was decided over. A delete on a stale base never wins.
+    /// The version the delete was decided over. A delete on a stale base never wins, nor one of a record with a
+    /// sibling this client hasn't been given.
     pub base: &'a str,
 }
 
@@ -186,7 +187,9 @@ impl Store {
         self.backend.put(&self.zone, records, on_conflict)
     }
 
-    /// Deletes up to 100 records. A delete over a stale base answers [`Outcome::Conflict`] with the current value.
+    /// Deletes up to 100 records, each with its siblings. A delete over a stale base answers [`Outcome::Conflict`]
+    /// with the current record, and so does one of a record with a sibling this client hasn't been given: nothing
+    /// changed, so show the record and let the person decide again.
     pub fn delete(&self, records: &[Delete<'_>]) -> Result<Vec<WriteResult>> {
         if records.is_empty() || records.len() > MAX_RECORDS_PER_CALL {
             return Err(Error::new(ErrorKind::Invalid, "delete takes 1 to 100 records."));

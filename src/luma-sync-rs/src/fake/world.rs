@@ -558,12 +558,14 @@ impl World {
             let view = self.view(d, zone, name);
             let decision = match current(&view) {
                 Some(top) if top.id != base => Decision::Conflict,
+                Some(_) if !self.has_seen(d, connection, zone, name, &view, base) => Decision::Conflict,
                 _ => Decision::Saved,
             };
             if decision == Decision::Saved && !view.is_empty() {
-                let mut replaces = self.inherited(d, zone, name, base);
                 self.edit(d, zone, name, |row| {
-                    replaces.extend(row.unsent().iter().map(|v| v.id.clone()).filter(|id| id != base));
+                    let mut replaces: Ids = view.iter().map(|v| v.id.clone()).collect();
+                    replaces.extend(row.unsent().iter().flat_map(|v| v.replaces.iter().chain([&v.id])).cloned());
+                    replaces.remove(base);
                     let old = row.pending.take();
                     let (local, queued) = old.map_or((false, false), |p| (p.local, p.queued));
                     let (local, queued) = (local || mode == Mode::Local, queued || mode == Mode::Queue);
@@ -1143,7 +1145,7 @@ impl World {
         let (hub, op, queued, held) = (hub.clone(), op.clone(), *queued, flags & HELD != 0);
         let (after, waiting) = match op {
             Op::Delete { base, replaces } => {
-                if current(&hub).is_some_and(|top| top.id != base && !replaces.contains(&top.id)) {
+                if hub.iter().any(|v| v.id != base && !replaces.contains(&v.id)) {
                     self.edit(d, zone, name, |row| {
                         row.pending = None;
                         row.flags = row.flags & !(QUEUED | HELD) | DELETE_DROPPED;

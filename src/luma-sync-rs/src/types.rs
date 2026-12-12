@@ -279,7 +279,7 @@ flags! {
         QUEUED = 1 << 1,
         /// A queued write would have made a fifth version and is held until the app resolves the siblings.
         HELD = 1 << 2,
-        /// A queued delete was older than an edit from another device and was dropped; the edit stays current.
+        /// A queued delete was dropped: another device had written a version it wasn't made over. Nothing is lost.
         DELETE_DROPPED = 1 << 3,
         /// This is a sibling, not the current version.
         SIBLING = 1 << 4,
