@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Checks for open pull requests of github.com/SimplyLuma/luma (no GitHub Actions)
+After=network-online.target
+
+[Service]
+Type=oneshot
+# the checks run detached in their own scope; keep them when this unit ends
+KillMode=process
+Nice=10
+ExecStart=/bin/bash /srv/dev-storage/projects/luma-interim/github-prs.sh
