@@ -314,8 +314,16 @@ them.
   your app waits: a queued write always keeps both.
 - A fifth version is refused with `too-many-siblings`. A queued write that
   would make one is held on the device (`held`) until you resolve.
-- A delete over a stale base never wins. A queued one that loses comes back in
-  changes as `delete-dropped`.
+- A delete over a stale base never wins. It answers `conflict`.
+- `Delete` removes a record with its siblings, but only versions your app has
+  been given. It also answers `conflict` when there is one it hasn't, such as a
+  save that arrived since you last read the record. Nothing changed: show the
+  record that comes with the answer and let the person decide again. Don't
+  repeat the call on your own, because the answer has now given you that
+  version.
+- A queued delete that finds a version on the Hub it wasn't made over is
+  dropped, and the record comes back in changes with every version, marked
+  `delete-dropped`.
 - `ResolveSiblings` keeps the chosen version under a new version, with its
   original writer and time. When the version you name was replaced meanwhile it
   answers `conflict`, or `too-many-siblings` when the record is full.
@@ -548,7 +556,7 @@ version and both are kept.
 | --- | --- |
 | `saved` | Written over your base |
 | `kept-both` | Your base was stale; both versions are kept |
-| `conflict` | Your base was stale and you asked `fail`, or a delete lost; nothing changed |
+| `conflict` | Your base was stale and you asked `fail`, or a delete or resolve met a version you haven't been given; nothing changed |
 | `too-many-siblings` | It would make a fifth version; nothing changed |
 | `queued` | Kept on the device; leaves when Sync can send it, as keep-both |
 | `local` | Kept on this device only (`suspended`, `revoked`) |
@@ -590,7 +598,7 @@ version and both are kept.
 | `DELETED` | 1 | Deleted (in changes) |
 | `QUEUED` | 2 | This device's write is waiting to leave |
 | `HELD` | 4 | A queued write is held until you resolve siblings |
-| `DELETE_DROPPED` | 8 | A queued delete lost to an edit from another device |
+| `DELETE_DROPPED` | 8 | A queued delete lost to a version from another device |
 | `SIBLING` | 16 | A sibling, not the current version |
 | `MINE` | 32 | Written by this device |
 | `LOCAL_ONLY` | 64 | Written, or not sent yet, when Luma stopped your app. Stays on this device, and leaves as keep-both if your app is approved again |
