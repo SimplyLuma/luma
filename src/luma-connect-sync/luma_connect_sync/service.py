@@ -75,7 +75,7 @@ class Service(OverviewMethods):
     def __init__(self, sync: Sync | None = None) -> None:
         self.apps = (sync.apps_api, sync.apps_cycle) if sync is not None else make_apps()
         try:
-            self.sync = sync or Sync(apps=self.apps)
+            self.sync = sync or Sync(apps=self.apps, service=True)
         except SyncStateError as error:
             if error.code != "signed_out":
                 raise
@@ -878,7 +878,7 @@ class Service(OverviewMethods):
             if self.sync is not None:
                 return True
             try:
-                sync = Sync(apps=self.apps)
+                sync = Sync(apps=self.apps, service=True)
             except SyncStateError as error:
                 if error.code != "signed_out":
                     log.warning("Sync can't start yet: %s", error)

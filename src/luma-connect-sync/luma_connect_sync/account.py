@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 
 from . import crypto
 from .crypto import Bundle, CryptoError, DeviceKeys, b64, unb64
-from .hub import Hub, HubError
+from .hub import Hub, HubError, Offline
 from .keystore import KeystoreError
 
 log = logging.getLogger("luma-connect-sync")
@@ -150,8 +150,7 @@ class Account:
         if mine and mine["state"] != "revoked" and unb64(mine["sign_pub"]) == keys.sign_pub and mine.get("class") == self.device_class:
             return mine
         try:
-            self.hub.put("devices/self", {"sign_pub": b64(keys.sign_pub), "box_pub": b64(keys.box_pub),
-                                          "proof": b64(keys.proof(state["account"], self.device)), "class": self.device_class})
+            self._put_self(keys, state["account"])
         except HubError as error:
             if error.code != "old_keys":
                 raise
@@ -160,8 +159,7 @@ class Account:
             keys = DeviceKeys.generate()
             self.keystore.put(self.device, "device-keys", keys.to_bytes())
             self._keys = keys
-            self.hub.put("devices/self", {"sign_pub": b64(keys.sign_pub), "box_pub": b64(keys.box_pub),
-                                          "proof": b64(keys.proof(state["account"], self.device)), "class": self.device_class})
+            self._put_self(keys, state["account"])
         return self.me(self.state())  # type: ignore[return-value]
 
     # ------------------------------------------------------------ who is a member (signed, never the Hub's list)
@@ -314,7 +312,27 @@ class Account:
             return "revoked"
         if state.get("rekey"):
             self.rekey()
+        self._publish_class(mine)
         return "member"
+
+    def _publish_class(self, mine: dict) -> None:
+        """This device became another class (TV Mode turned on after it joined): say so as the join did, through
+        ``devices/self`` with the proof of the same keys. The Hub then tells the other devices. Never new keys here."""
+        keys = self.keys()
+        if mine.get("class") == self.device_class or mine.get("sign_pub") != b64(keys.sign_pub) \
+                or mine.get("box_pub") != b64(keys.box_pub):
+            return
+        try:
+            self._put_self(keys, self.account)
+            self.state()
+        except HubError as error:
+            if isinstance(error, Offline) or error.status in (401, 429):
+                raise
+            log.warning("The Hub didn't take this device's class: %s", error)       # the next full cycle asks again
+
+    def _put_self(self, keys: DeviceKeys, account: str) -> None:
+        self.hub.put("devices/self", {"sign_pub": b64(keys.sign_pub), "box_pub": b64(keys.box_pub),
+                                      "proof": b64(keys.proof(account, self.device)), "class": self.device_class})
 
     def _finish_join(self) -> bool:
         """True once this device holds the account key its saved join was approved for."""

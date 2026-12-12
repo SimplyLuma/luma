@@ -242,6 +242,60 @@ class KeyTests(Base):
         row = next(r for r in self.fake.accounts[self.account]["zones"][zone]["records"].values() if r["version"] == 1 and r["seq"] > 0 and r["generation"] == 2)
         self.assertEqual(row["generation"], 2)
 
+    def test_a_device_that_changed_class_after_joining_says_so(self) -> None:
+        """TV Mode turned on after the join: the other devices see the new class after the device's next full cycle."""
+        a, b = self.device("Desktop"), self.device("Living room")
+        pending = a.account.begin_setup()
+        a.account.finish_setup(pending, {i: pending.words[i - 1] for i in pending.check})
+        b.account.join_with_recovery(pending.words)
+
+        def seen() -> tuple[str, str]:
+            row = next(d for d in a.account.state()["devices"] if d["device"] == b.hub.device)
+            return row["class"], row["state"]
+        keys = b.account.keys().sign_pub
+        self.assertEqual((b.account.refresh(), seen()), ("member", ("computer", "member")))
+        b.account.device_class = "tv"
+        self.assertEqual(b.account.refresh(), "member")
+        self.assertEqual(seen(), ("tv", "member"), "the same member with the same keys, another class")
+        self.assertEqual(b.account.keys().sign_pub, keys)
+        sequence = b.account.state()["seq"]
+        b.account.refresh()
+        self.assertEqual(b.account.state()["seq"], sequence, "said once")
+        # A row with other keys is never answered with this device's: joining again is the person's decision.
+        with unittest.mock.patch.object(b.account, "_put_self") as put:
+            b.account._publish_class({"class": "computer", "sign_pub": "other", "box_pub": "other"})
+        put.assert_not_called()
+
+    def test_apps_hear_when_the_hub_stops_admitting_the_account(self) -> None:
+        from types import SimpleNamespace
+        from luma_connect_sync.sync import Sync
+        sync = Sync.__new__(Sync)
+        sync.local, sync.events, sync.last = self.device("Desktop").local, [], {}
+        sync.apps_api = SimpleNamespace(events=[], status_seen={"store": "available"})
+        sync._record("up_to_date", "")
+        self.assertEqual((sync.hub_refuses(), sync.apps_api.events), (False, []))
+        sync._record("attention", "", code="not_enabled")
+        sync._record("attention", "", code="not_enabled")
+        self.assertEqual((sync.hub_refuses(), sync.apps_api.events), (True, [("store", "StatusChanged", "", {})]), "told once")
+        sync._record("up_to_date", "")
+        self.assertEqual((sync.hub_refuses(), len(sync.apps_api.events)), (False, 2))
+
+    def test_the_command_line_joins_with_the_services_class(self) -> None:
+        from luma_connect_sync import sync as sync_module
+        cls = sync_module.Sync
+        device = self.device("Living room")
+
+        def made(service: bool, environment: str) -> str:
+            sync = cls.__new__(cls)
+            sync.local = device.local
+            with unittest.mock.patch.object(sync_module, "device_class", return_value=environment):
+                return sync._device_class(service)
+        self.assertEqual(made(False, "computer"), "computer", "before the service ever ran, its own")
+        self.assertEqual(made(True, "tv"), "tv")
+        self.assertEqual(made(False, "computer"), "tv")
+        self.assertEqual(made(True, "computer"), "computer")
+        self.assertEqual(made(False, "computer"), "computer")
+
     def test_an_approval_that_arrives_while_nothing_asks_finishes_the_join(self) -> None:
         """Approved on another device after this one's service restarted (Settings closed): the next cycle takes the
         key from the saved join, never "join again"."""

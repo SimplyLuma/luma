@@ -206,7 +206,9 @@ class FakeHub:
                 if row and row["state"] != "revoked":
                     if (row["sign_pub"], row["box_pub"]) != (data["sign_pub"], data["box_pub"]):
                         raise Refused(409, "keys_conflict")
-                    row["class"] = data.get("class", "computer")
+                    if row["class"] != data.get("class", "computer"):
+                        row["class"] = data.get("class", "computer")
+                        self.bump(a)
                     return 200, {"state": row["state"], "created": False}
                 if row and (row["sign_pub"] == data["sign_pub"] or row["box_pub"] == data["box_pub"]):
                     raise Refused(409, "old_keys")
