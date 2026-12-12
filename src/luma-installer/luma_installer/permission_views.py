@@ -32,6 +32,11 @@ keeper, which the sandbox receives as a slave. Revoking unmounts it again.
   (``podman unshare``). The stubs are shared with ``rslave``; folders granted
   when it starts are bound directly, so revoking one of those needs a restart.
 
+Drives (``drives``) are views too, kept under ``.places``: every place (``/run/media``,
+``/var/mnt``, a folder fstab mounts a drive on) at its real path, with everything
+mounted below it. The kernel carries later mounts and unmounts on into the sandbox;
+a mount that shows the running system's own files is covered by the closed stub.
+
 Without a keeper (no user namespaces) the view is static: stubs and real
 folders are bound at start, and a change applies at the next start.
 """
@@ -46,10 +51,14 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import quote
+
+from . import drives
 
 REFUSED_TYPE = "luma_application.refused"
 CLOSED_STUB = Path("/usr/share/luma-installer/refused")
 KEEPER_UNIT = "luma-app-views.service"
+PLACES = ".places"  # no folder of the home folder is called this: hidden ones are never shown
 
 # Never granted to any application, in any format (ADR-052, Permissions 1).
 # Relative to the home folder. Store trees and capsules never see any hidden
@@ -71,8 +80,14 @@ PROTECTED_FILES = frozenset({".bashrc", ".bash_profile", ".bash_login", ".profil
 
 _MS_BIND = 4096
 _MS_REC = 16384
+_MS_SLAVE = 1 << 19
 _MS_SHARED = 1 << 20
 _MNT_DETACH = 2
+_SYS_MOUNT_SETATTR = 442  # the same number on x86_64 and aarch64
+_AT_RECURSIVE = 0x8000
+_AT_EMPTY_PATH = 0x1000
+_MOUNT_ATTR_NOSUID = 0x2
+_MOUNT_ATTR_NODEV = 0x4
 _UMOUNT_NOFOLLOW = 8
 _SYS_OPENAT2 = 437  # the same number on x86_64 and aarch64
 _RESOLVE_NO_MAGICLINKS = 0x02
@@ -168,8 +183,28 @@ def _check(result: int, what: str) -> None:
         raise OSError(error, f"{what}: {os.strerror(error)}")
 
 
-def bind(source: str, target: str) -> None:
-    _check(_libc().mount(source.encode(), target.encode(), None, _MS_BIND, None), f"bind {target}")
+def bind(source: str, target: str, *, whole: bool = False) -> None:
+    """``whole``: with what is mounted inside (the kernel refuses a folder with a drive in it otherwise)."""
+    _check(_libc().mount(source.encode(), target.encode(), None, _MS_BIND | (_MS_REC if whole else 0), None), f"bind {target}")
+
+
+def separate(target: str) -> None:
+    """Keep what is mounted on ``target`` from now on to itself.
+
+    A bind shares with its source: two applications' stubs for Music are one folder to the
+    kernel, and a grant mounted on the first would be mounted on the second as well. It still
+    receives what is mounted at the source (a drive), and hands its own on to the sandbox."""
+    for change in (_MS_SLAVE, _MS_SHARED):
+        _check(_libc().mount(None, target.encode(), None, change | _MS_REC, None), f"separate {target}")
+
+
+def harden(target: str) -> None:
+    """No set-user-ID programs and no device nodes from a drive, as bubblewrap does for its own binds."""
+    attributes = (ctypes.c_uint64 * 4)(_MOUNT_ATTR_NOSUID | _MOUNT_ATTR_NODEV, 0, 0, 0)
+    libc = _libc()
+    libc.syscall.restype = ctypes.c_long
+    libc.syscall(ctypes.c_long(_SYS_MOUNT_SETATTR), ctypes.c_int(-100), target.encode(), ctypes.c_uint(_AT_RECURSIVE),
+                 ctypes.byref(attributes), ctypes.c_size_t(ctypes.sizeof(attributes)))
 
 
 def unmount(target: str) -> None:
@@ -235,12 +270,8 @@ def make_shared(target: str) -> None:
 def mount_points() -> dict[str, int]:
     """Mount point -> how many mounts are stacked there, in this mount namespace."""
     counts: dict[str, int] = {}
-    with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as stream:
-        for line in stream:
-            fields = line.split()
-            if len(fields) > 4:
-                point = fields[4].encode().decode("unicode_escape")
-                counts[point] = counts.get(point, 0) + 1
+    for mount in drives.mounts():
+        counts[mount.point] = counts.get(mount.point, 0) + 1
     return counts
 
 
@@ -274,37 +305,78 @@ def sync(entries: list[dict[str, object]], *, share_root: str = "") -> list[str]
     for entry in entries:
         view, stub_path, real = str(entry["view"]), str(entry["stub"]), str(entry["real"])
         granted = bool(entry.get("granted"))
+        place = entry.get("kind") == "place"
         name = os.path.basename(real)
-        if not plain(name) or real != str(person / name) or os.path.basename(view) != name:
+        if place:
+            if not drives.valid(real) or os.path.basename(view) != _escaped(real) \
+                    or os.path.basename(os.path.dirname(view)) != PLACES or stub_path != str(CLOSED_STUB):
+                raise OSError(1, f"refused view entry for {real!r}")
+            # A drive that is gone, or a place that is the system's, shows the closed stub.
+            granted = granted and drives.allowed(real, str(person))
+        elif not plain(name) or real != str(person / name) or os.path.basename(view) != name:
             raise OSError(1, f"refused view entry for {name!r}")
         relative = _view_path(view)
         for _ in range(8):
             target = open_beneath(runtime, relative, create=True)
             try:
                 stacked = mount_points().get(view, 0)
-                real_fd = open_beneath(person, name)
+                real_fd = -1
+                if not place:
+                    real_fd = open_beneath(person, name)
+                elif granted:
+                    real_fd = os.open(real, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
                 try:
-                    top_real = stacked > 0 and _same_fd(target, real_fd)
+                    top_real = stacked > 0 and real_fd >= 0 and _same_fd(target, real_fd)
                     if stacked == 0:
                         source = _open_stub(stub_path, name)
                         try:
                             bind(_fd_path(source), _fd_path(target))
+                            separate(view)
                         finally:
                             os.close(source)
                         changed.append(f"stub {view}")
-                    elif granted and not top_real:
-                        bind(_fd_path(real_fd), _fd_path(target))
+                    elif granted and not top_real and stacked == 1:
+                        bind(_fd_path(real_fd), _fd_path(target), whole=True)
+                        separate(view)
+                        harden(view)
                         changed.append(f"grant {view}")
-                    elif not granted and top_real:
+                    elif stacked > 1 and not (granted and top_real):
+                        # Taken away, or no longer what is there: a drive unmounted outside must
+                        # not stay in use here, and one mounted since has to appear.
                         unmount(view)
                         changed.append(f"revoke {view}")
                     else:
                         break
                 finally:
-                    os.close(real_fd)
+                    if real_fd >= 0:
+                        os.close(real_fd)
             finally:
                 os.close(target)
+        if granted:
+            changed.extend(_cover(view, real, str(person)))
     return changed
+
+
+def _cover(view: str, real: str, person: str) -> list[str]:
+    """Put the closed stub over every mount in a view that shows the system's own files,
+    and take it away where that mount has gone."""
+    changed = []
+    table = drives.mounts()
+    covered = {os.path.normpath(view + "/" + os.path.relpath(point, real)) for point in drives.closed_below(real, table, person)}
+    covered.discard(view)
+    for target in sorted(covered):
+        if not _same(target, str(CLOSED_STUB)):
+            bind(str(CLOSED_STUB), target)
+            changed.append(f"close {target}")
+    for target in sorted({mount.point for mount in table if mount.point != view and drives.within(mount.point, view)} - covered):
+        if _same(target, str(CLOSED_STUB)):
+            unmount(target)
+            changed.append(f"open {target}")
+    return changed
+
+
+def _escaped(path: str) -> str:
+    return quote(os.fsencode(path), safe="")
 
 
 def _view_path(path: str) -> str:
@@ -408,19 +480,39 @@ class View:
         self.folders = folders(self.home)
         self.root = view_root(app, instance)
         self.keeper = 0
+        self.places = self._places()
+
+    def _places(self) -> list[str]:
+        """Every place, or, for an application given single drives or folders on one, those."""
+        listed = drives.places(str(self.home))
+        table = drives.mounts()
+        named = sorted(path for path in self.granted if path.startswith("/") and path not in listed
+                       and drives.allowed(path, str(self.home), table, listed))
+        named = [path for path in named if not any(drives.within(path, other) for other in self.granted if other != path)]
+        found = [place for place in listed if place in self.granted or not any(drives.within(path, place) for path in named)]
+        # podman reads ":" in a path as its own separator.
+        return [path for path in [*found, *named] if self.backend != "podman" or ":" not in path]
 
     def entries(self, granted: set[str] | None = None) -> list[dict[str, object]]:
         granted = self.granted if granted is None else granted
-        return [{"view": str(self.root / name), "stub": str(stub(name)), "real": str(self.home / name),
-                 "granted": name in granted} for name in self.folders]
+        return [*({"view": str(self.root / name), "stub": str(stub(name)), "real": str(self.home / name),
+                   "granted": name in granted} for name in self.folders),
+                *({"kind": "place", "view": self._place_view(path), "stub": str(CLOSED_STUB), "real": path,
+                   "granted": path in granted} for path in self.places)]
+
+    def _place_view(self, path: str) -> str:
+        return str(self.root / PLACES / _escaped(path))
+
+    def _destinations(self, path: str) -> list[str]:
+        return [path, *drives.aliases(path)]
 
     def prepare(self) -> bool:
         """Lay the stubs out in the keeper. False: no keeper, use ``static_binds``."""
         self._sweep()
         stubs_only = self.entries(set() if self.backend == "bwrap" else self.granted)
         try:
-            for name in self.folders:
-                os.close(open_beneath(runtime_dir(), _view_path(str(self.root / name)), create=True))
+            for entry in stubs_only:
+                os.close(open_beneath(runtime_dir(), _view_path(str(entry["view"])), create=True))
             if self.backend == "podman":
                 run_in_podman(stubs_only, str(self.root))
                 return True
@@ -451,17 +543,30 @@ class View:
 
     def static_binds(self) -> list[tuple[str, str]]:
         return [(str(self.home / name) if name in self.granted else str(stub(name)), str(self.home / name))
-                for name in self.folders]
+                for name in self.folders] + self._static_places()
+
+    def _static_places(self) -> list[tuple[str, str]]:
+        found, table = [], drives.mounts()
+        for path in self.places:
+            for destination in self._destinations(path):
+                if path not in self.granted:
+                    found.append((str(CLOSED_STUB), destination))
+                    continue
+                found.append((path, destination))
+                found.extend((str(CLOSED_STUB), os.path.normpath(destination + "/" + os.path.relpath(point, path)))
+                             for point in drives.closed_below(path, table, str(self.home)))
+        return found
 
     def binds(self) -> list[tuple[str, str]]:
-        return [(str(self.root / name), str(self.home / name)) for name in self.folders]
+        return [(str(self.root / name), str(self.home / name)) for name in self.folders] \
+            + [(self._place_view(path), destination) for path in self.places for destination in self._destinations(path)]
 
     def gate_prefix(self) -> list[str]:
         """Put in front of the command (outside every other wrapper) when a keeper holds the view."""
         if not self.keeper:
             return []
         state = {"app": self.app, "instance": self.instance, "granted": sorted(self.granted), "home": str(self.home),
-                 "folders": self.folders, "keeper": self.keeper}
+                 "folders": self.folders, "places": self.places, "keeper": self.keeper}
         return [sys.executable, "-I", "-m", "luma_installer.permission_views", "gate", json.dumps(state), "--"]
 
     def nsenter(self) -> list[str]:
@@ -470,12 +575,12 @@ class View:
     def grant_now(self, sandbox_pid: int = 0, timeout: float = 5.0) -> None:
         """Put the grants on top once the sandbox has bound its stubs."""
         if sandbox_pid:
-            wanted = {str(self.home / name) for name in self.folders}
+            wanted = {str(self.home / name) for name in self.folders} | set(self.places)
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
                 try:
                     with open(f"/proc/{sandbox_pid}/mountinfo", encoding="utf-8", errors="replace") as stream:
-                        points = {line.split()[4] for line in stream if len(line.split()) > 4}
+                        points = {drives.unescape(line.split()[4]) for line in stream if len(line.split()) > 4}
                 except OSError:
                     break
                 if wanted <= points:
@@ -486,17 +591,26 @@ class View:
     def apply(self, granted: set[str]) -> list[str]:
         self.granted = set(granted)
         entries = [entry for entry in self.entries() if Path(str(entry["view"])).is_dir()]
-        if self.backend == "podman":
-            return run_in_podman(entries, str(self.root))
-        if self.keeper:
-            return run_in_keeper(self.keeper, entries)
-        return []
+        changed: list[str] = []
+        # The drives last and on their own: one that does not answer must not cost the folders.
+        for kind in (None, "place"):
+            part = [entry for entry in entries if entry.get("kind") == kind]
+            try:
+                if part and self.backend == "podman":
+                    changed.extend(run_in_podman(part, str(self.root)))
+                elif part and self.keeper:
+                    changed.extend(run_in_keeper(self.keeper, part))
+            except OSError as error:
+                if kind is None:
+                    raise
+                print(f"luma: drives not given to {self.app}: {error}", file=sys.stderr)
+        return changed
 
     def record(self) -> None:
         """What a running start is, for the permission service to find (which takes from it
         only the start, its kind and its folders: ``from_record``)."""
         state = {"app": self.app, "instance": self.instance, "backend": self.backend, "keeper": self.keeper,
-                 "pid": os.getpid(), "home": str(self.home), "folders": self.folders}
+                 "pid": os.getpid(), "home": str(self.home), "folders": self.folders, "places": self.places}
         descriptor = open_beneath(runtime_dir(), _view_path(str(self.root.parent)), create=True)
         try:
             name = f"{_component(self.instance)}.json"
@@ -578,7 +692,7 @@ def gate_main(arguments: list[str]) -> int:
     split = arguments.index("--")
     state = json.loads(arguments[split - 1])
     granted = state.get("granted") if isinstance(state.get("granted"), list) else []
-    view = from_record(str(state["app"]), str(state["instance"]), {name for name in granted if plain(name)},
+    view = from_record(str(state["app"]), str(state["instance"]), {name for name in granted if plain(name) or drives.valid(name)},
                        {**state, "backend": "bwrap"})
     assert view is not None
     return gate(view, arguments[split + 1:])
@@ -613,10 +727,13 @@ def from_record(app: str, instance: str, granted: set[str], state: dict[str, obj
     backend = str(state.get("backend") or "bwrap")
     if backend not in _BACKENDS:
         return None
-    view = View(app, instance, {name for name in granted if plain(name)}, backend=backend)
+    view = View(app, instance, {name for name in granted if plain(name) or drives.valid(name)}, backend=backend)
     present = set(view.folders)
     listed = state.get("folders")
     view.folders = [name for name in (listed if isinstance(listed, list) else []) if plain(name) and name in present]
+    shown = state.get("places")
+    # ``sync`` checks each again against what is mounted before it gives it.
+    view.places = [path for path in (shown if isinstance(shown, list) else []) if drives.valid(path)]
     view.keeper = keeper_pid(start=False) if backend == "bwrap" else 0
     return view
 
@@ -647,6 +764,42 @@ def apply_running(app: str, granted: set[str]) -> list[str]:
         except OSError:
             continue
     return changed
+
+
+def running_apps() -> list[str]:
+    root = runtime_dir() / "luma-permissions" / "views"
+    return sorted(path.name for path in root.iterdir() if path.is_dir()) if root.is_dir() else []
+
+
+def link_folders(data: Path, places: list[str], root: Path | None = None) -> None:
+    """Links at the top of the home folder that lead to a drive or a visible folder, in the private
+    home too: ``~/Games`` linked to a drive is the person's Games folder to every application."""
+    root = root or home()
+    try:
+        entries = [entry for entry in os.scandir(root) if plain(entry.name)]
+    except OSError:
+        return
+    for entry in entries:
+        inside = data / entry.name
+        try:
+            if not entry.is_symlink():
+                if inside.is_symlink() and entry.is_dir():
+                    inside.unlink()  # a folder now: its mount must not land where an old link points
+                continue
+            target = os.path.realpath(entry.path)
+            own = drives.within(target, str(root)) and target != str(root)
+            if not os.path.isdir(target) or not (own and not drives._hidden(os.path.relpath(target, root))
+                                                 or any(drives.within(target, place) for place in places)):
+                continue
+            if inside.is_symlink():
+                if os.readlink(inside) == target:
+                    continue
+                inside.unlink()
+            elif inside.exists():
+                continue
+            os.symlink(target, inside)
+        except OSError:
+            continue
 
 
 def _release(entries: list[dict[str, object]]) -> None:

@@ -61,7 +61,7 @@ class DesktopApps(unittest.TestCase):
             for categories in ([], ["Utility"], ["Development", "TextEditor"], ["Network", "Chat"]):
                 found = suggest(categories, desktop_app=True)
                 self.assertEqual((found["level"], found["folders"], found["reason"]),
-                                 ("folders", list(app_permissions.STANDARD_FOLDERS), "desktop-app"))
+                                 ("all", list(app_permissions.STANDARD_FOLDERS), "desktop-app"))
             self.assertEqual(suggest(["AudioVideo", "Audio", "Player"], desktop_app=True)["folders"][:2],
                              ["Music", "Documents"])
             # All files stays for what needs it; a Flatpak keeps the file picker.
@@ -82,12 +82,12 @@ class DesktopApps(unittest.TestCase):
         with Home() as root, mock.patch.object(app_permissions, "_xdg_folder", side_effect=lambda name: name):
             rpm = root / "chat.rpm"
             rpm.write_bytes(b"not an rpm")
-            for kind, level in (("rpm", "folders"), ("deb", "folders"), ("appimage", "folders"), ("flatpak", "chooser")):
+            for kind, level in (("rpm", "all"), ("deb", "all"), ("appimage", "all"), ("flatpak", "chooser")):
                 report = SimpleNamespace(kind=kind, path=str(rpm), title="Chat", details={})
                 with mock.patch.object(package_access.subprocess, "run", return_value=mock.Mock(stdout=b"")):
                     found = package_access.plan_for_report(report)
                 self.assertEqual(found["files"]["level"], level, kind)
-            for kind, level in (("deb", "folders"), ("rpm", "folders"), ("flatpak", "chooser")):
+            for kind, level in (("deb", "all"), ("rpm", "all"), ("flatpak", "chooser")):
                 app = SimpleNamespace(categories=("Utility",), permissions=(), name="Chat", package_kind=kind)
                 self.assertEqual(depot_access.plan_for_app(app)["files"]["level"], level, kind)
 
@@ -97,7 +97,7 @@ class DesktopApps(unittest.TestCase):
         chose = APP + "-chose"
         declined = APP + "-declined"
         kind = APP + "-kind"
-        with Home() as home, mock.patch.object(app_permissions, "_xdg_folder", side_effect=lambda name: name):
+        with Home("Documents") as home, mock.patch.object(app_permissions, "_xdg_folder", side_effect=lambda name: name):
             applied = []
             model = Permissions(MemoryStore(), home=home, apply=applied.append)
             chooser = {"files": {"level": "chooser", "suggested_level": "chooser", "reason": "default"}}
@@ -110,9 +110,9 @@ class DesktopApps(unittest.TestCase):
             applied.clear()
             self.assertEqual(model.widen_old_default(), [old])
             self.assertEqual(applied, [old])
-            self.assertEqual(model.level(old), "folders")
+            self.assertEqual(model.level(old), "all")
+            # What it keeps if the person narrows it to named folders.
             self.assertEqual(model.named_folders(old), list(app_permissions.STANDARD_FOLDERS))
-            self.assertIn("+Documents", [token.rsplit("@", 2)[0] for token in model.detail(old)["history"]])
             for app in (flatpak, chose, declined, kind):
                 self.assertEqual(model.level(app), "chooser", app)
             self.assertEqual(model.widen_old_default(), [])
@@ -462,8 +462,8 @@ class InstallTransaction(unittest.TestCase):
             (root / "usr/lib/udev/rules.d/60-pad.rules").write_text('SUBSYSTEM=="input", KERNEL=="js*", TAG+="uaccess"\n')
             with mock.patch.object(app_permissions, "_xdg_folder", side_effect=lambda name: name):
                 found = package_access.plan_for_tree(root)
-            self.assertEqual(found["files"]["level"], "folders")
-            # A package Luma runs itself: its kind's folder first, then the usual folders.
+            self.assertEqual(found["files"]["level"], "all")
+            # A package Luma runs itself: every visible folder and drive; these if it is narrowed.
             self.assertEqual(found["files"]["folders"], ["Music", "Documents", "Downloads", "Desktop", "Pictures",
                                                          "Videos", "Public", "Templates"])
             self.assertEqual(found["devices"]["name"], "Game controllers")

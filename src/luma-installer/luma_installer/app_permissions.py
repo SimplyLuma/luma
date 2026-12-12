@@ -12,7 +12,8 @@ for Flatpaks. Portal tables keep their own meaning:
 table / id                 value per application
 =========================  ================================================
 luma / files               ["chooser"] | ["folders"] | ["all"]
-luma / folders             folder names it may use ("Music", ...)
+luma / folders             folder names it may use ("Music", ...), and drives or folders
+                           on one by path ("/run/media/sam/Films")
 luma / folder-history      "+Music@T@install", "-Pictures@T@settings",
                            "?Documents@T@refused" (offered), "!Documents@T@notnow"
 luma / network             ["on"] | ["off"]
@@ -47,7 +48,7 @@ import time
 from pathlib import Path
 from typing import Iterable
 
-from . import app_identity
+from . import app_identity, drives
 
 TABLE = "luma"
 LEVELS = ("chooser", "folders", "all")
@@ -63,12 +64,15 @@ LOCATION_GRANTED = ("EXACT", "0")
 LOCATION_REFUSED = ("NONE", "0")
 DEVICE_KINDS = ("camera", "microphone", "location", "screen", "usb", "controller", "serial", "hid", "lighting")
 #: The person's usual folders, in the order the install sheet names them. A desktop
-#: application Luma runs itself (store tree, capsule, AppImage) may use them from
-#: the start, as a desktop application can anywhere else; the rest of the home
-#: folder answers with the quiet offer, and hidden folders are never there.
+#: application Luma runs itself (store tree, capsule, AppImage) may use every visible
+#: folder and every drive from the start (ADR-052, Amendment 3); these are the folders
+#: it keeps when a person narrows it to named ones. Hidden folders are never there.
 STANDARD_FOLDERS = ("Documents", "Downloads", "Desktop", "Pictures", "Music", "Videos", "Public", "Templates")
 USES = ("network", "camera", "microphone", "location", "screen", "notifications", "background", "autostart")
 RECENT = 5
+#: suggest()'s reason -> the one folder it gave before Amendment 2.
+_KIND_FOLDERS = {"music": "Music", "video": "Videos", "pictures": "Pictures", "office": "Documents",
+                 "downloads": "Downloads", "browser": "Downloads"}
 
 
 def portal_value(kind: str, allowed: bool) -> list[str]:
@@ -209,7 +213,9 @@ def suggest(categories: Iterable[str] = (), *, declared: dict[str, object] | Non
     package declares (Flatpak ``filesystems``). File managers and sync or
     backup clients get all files. ``desktop_app``: a package Luma runs itself
     (deb, rpm, AppImage, store tree), written for a desktop where it can use
-    the person's folders: it gets the usual folders (``STANDARD_FOLDERS``).
+    the person's folders: it gets all files, which is every visible folder of
+    the home folder and every drive, never a hidden one. ``folders`` are then
+    the ones it keeps if the person narrows it.
     Otherwise (a Flatpak, built for portals) a music player gets Music, a
     photo editor Pictures, an office suite Documents, anything else the file
     picker.
@@ -245,8 +251,9 @@ def suggest(categories: Iterable[str] = (), *, declared: dict[str, object] | Non
         folders.append("Downloads"); reason = reason or ("downloads" if "P2P" in categories else "browser")
     if desktop_app:
         folders = [*folders, *STANDARD_FOLDERS]
-        reason = "desktop-app"
     folders = list(dict.fromkeys(_xdg_folder(folder) for folder in folders))
+    if desktop_app:
+        return {"level": "all", "folders": folders, "reason": "desktop-app", "suggested": True}
     if folders:
         return {"level": "folders", "folders": folders, "reason": reason or "declared", "suggested": True}
     return {"level": "chooser", "folders": [], "reason": "default", "suggested": True}
@@ -314,16 +321,20 @@ class Permissions:
         return value[0] if value and value[0] in LEVELS else "chooser"
 
     def named_folders(self, app: str) -> list[str]:
-        return [folder for folder in self._get("folders", app) if _plain(folder)]
+        """Folders of the home folder by name, and drives or folders on one by path."""
+        return [folder for folder in self._get("folders", app) if _plain(folder) or drives.valid(folder)]
 
     def visible_folders(self) -> list[str]:
         from .permission_views import folders
         return folders(self.home)
 
+    def places(self) -> list[str]:
+        return drives.places(str(self.home))
+
     def granted_folders(self, app: str) -> set[str]:
         level = self.level(app)
         if level == "all":
-            return set(self.visible_folders())
+            return {*self.visible_folders(), *self.places()}
         if level == "folders":
             return set(self.named_folders(app))
         return set()
@@ -486,7 +497,8 @@ class Permissions:
         self._applied(app)
 
     def set_folder(self, app: str, folder: str, allowed: bool, *, by: str = "settings") -> None:
-        if not _plain(folder):
+        folder = self._drive(app, folder, allowed) if folder.startswith("/") else folder
+        if not _plain(folder) and not drives.valid(folder):
             raise ValueError(f"{folder!r} cannot be given to an application")
         with self.lock:
             level = self.level(app)
@@ -502,12 +514,25 @@ class Permissions:
                 self._history(app, "+", folder, by)
             else:
                 if level == "all":
-                    named = [name for name in self.visible_folders() if name != folder]
+                    # Everything but this one: the drives stay, unless it is a drive.
+                    named = [*self.visible_folders(), *(self.places() if app.startswith(app_identity.PREFIX) else [])]
                     self._set("files", app, ["folders"])
                 named = [name for name in named if name != folder]
                 self._set("folders", app, named)
                 self._history(app, "-", folder, by)
         self._applied(app)
+
+    def _drive(self, app: str, path: str, allowed: bool) -> str:
+        """The real path of a drive or a folder on one, or ValueError. Taking one away works
+        while the drive is not there."""
+        if not app.startswith(app_identity.PREFIX):
+            raise ValueError(f"{path!r}: a drive cannot be named for a Flatpak yet")
+        if not allowed and path in self.named_folders(app):
+            return path
+        real = os.path.realpath(path)
+        if not drives.allowed(real, str(self.home)):
+            raise ValueError(f"{path!r} is not a drive that can be given to an application")
+        return real
 
     def refused(self, app: str, folder: str) -> bool:
         """A refusal was seen. True exactly once per application and folder: offer it then."""
@@ -563,36 +588,51 @@ class Permissions:
         self.store.delete(TABLE, "review", app)
 
     def widen_old_default(self) -> list[str]:
-        """Desktop applications recorded with the old default get the usual folders.
+        """Desktop applications still on a default Luma gave earlier get today's.
 
-        Until 2026-12 a deb, rpm, AppImage or store tree whose kind suggested no
-        folder was recorded with the file picker only, so an application that
-        keeps its files in ~/Documents failed with a permission error. Rows that
-        are still exactly that default, and that the person never changed (a
-        level picked in Settings, a folder taken away, an offer declined), get
-        ``STANDARD_FOLDERS``. Flatpaks keep what they declare.
+        Until 2026-12 a deb, rpm, AppImage or store tree was recorded with the file
+        picker only, or the folder of its kind; then with the usual folders
+        (Amendment 2). Today's default is every visible folder and every drive
+        (Amendment 3). Only a record that is exactly such a default moves: a level
+        or folder picked in Settings, an offer answered, or another choice on the
+        install sheet keeps it as it is. Flatpaks keep what they declare.
         """
         widened = []
         with self.lock:
             levels = self.store.lookup(TABLE, "files")
             for app, value in sorted(levels.items()):
-                if not app.startswith(app_identity.PREFIX) or value != ["chooser"]:
-                    continue
-                if self._get("suggested", app)[:1] not in ([], ["chooser"]) or self._get("reason", app) not in ([], ["default"]):
-                    continue
-                if any(token[:1] in "=-!" for token in self._get("folder-history", app)):
+                if not app.startswith(app_identity.PREFIX) or not self._old_default(app, value):
                     continue
                 files = suggest(desktop_app=True)
-                self._set("files", app, ["folders"])
+                self._set("files", app, [str(files["level"])])
                 self._set("folders", app, list(files["folders"]))
-                self._set("suggested", app, ["folders", *files["folders"]])
+                self._set("suggested", app, [str(files["level"]), *files["folders"]])
                 self._set("reason", app, [str(files["reason"])])
-                for folder in files["folders"]:
-                    self._history(app, "+", str(folder), "default")
                 widened.append(app)
         for app in widened:
             self._applied(app)
         return widened
+
+    def _old_default(self, app: str, value: list[str]) -> bool:
+        suggested, reason = self._get("suggested", app), (self._get("reason", app) or [""])[0]
+        given_by = set()
+        for token in self._get("folder-history", app):
+            if token[:1] in "=-!":
+                return False
+            if token[:1] == "+":
+                given_by.add(token.split("@")[-1])
+        if not given_by <= {"install", "default", "earlier"}:
+            return False
+        if value == ["chooser"]:
+            return suggested[:1] in ([], ["chooser"]) and reason in ("", "default")
+        if value != ["folders"] or suggested[:1] != ["folders"]:
+            return False
+        named = set(self._get("folders", app))
+        if given_by == {"earlier"}:
+            return True  # written when it first started under permissions, never shown to anyone
+        if reason in _KIND_FOLDERS and named == {_xdg_folder(_KIND_FOLDERS[reason])}:
+            return True
+        return reason == "desktop-app" and named >= {_xdg_folder(folder) for folder in STANDARD_FOLDERS}
 
     def forget(self, app: str) -> None:
         """An application was removed: its rows go with it."""
@@ -778,6 +818,42 @@ def applier(model: "Permissions"):
         from . import sandbox_permissions
         permission_views.apply_running(app, sandbox_permissions.effective_folders(model, app))
     return apply
+
+
+def follow_drives(model: "Permissions", seen: list | None = None) -> list | None:
+    """Bring the running applications in line after a drive came or went.
+
+    The kernel carries mounts below a place into every sandbox by itself. This closes a
+    mount of the system's own files that turned up there, lets go of a drive that was
+    unmounted from a place of its own, and gives a named drive that came back."""
+    from . import permission_views, sandbox_permissions
+    now = sorted((mount.point, mount.device, mount.root) for mount in drives.mounts() if drives.drive_kind(mount.kind))
+    if now == seen:
+        return seen
+    for app in permission_views.running_apps():
+        permission_views.apply_running(app, sandbox_permissions.effective_folders(model, app))
+    return now
+
+
+def watch_drives(model: "Permissions") -> threading.Thread:
+    """``follow_drives`` at every change of the mount table (the kernel reports it with POLLPRI)."""
+    import select
+
+    def serve() -> None:
+        seen = None
+        with open("/proc/self/mountinfo", encoding="utf-8", errors="replace") as table:
+            poll = select.poll()
+            poll.register(table, select.POLLERR | select.POLLPRI)
+            while True:
+                try:
+                    seen = follow_drives(model, seen)
+                except Exception as error:  # noqa: BLE001 - the next change is followed again
+                    print(f"luma-app-permissions: drives not followed: {error}", file=sys.stderr)
+                poll.poll()
+
+    thread = threading.Thread(target=serve, name="drives", daemon=True)
+    thread.start()
+    return thread
 
 
 # -- changes a running app takes only at its next start --------------------------------
@@ -1212,6 +1288,7 @@ def main(argv: list[str] | None = None) -> int:
             listen_for_refusals(service)
         except OSError as error:
             print(f"luma-app-permissions: refusals are not reported: {error}", file=sys.stderr)
+        watch_drives(model)
         try:
             from . import app_media_ask
             state["asker"] = app_media_ask.start(model, connection)
