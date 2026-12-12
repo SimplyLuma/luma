@@ -1036,7 +1036,7 @@ class AppPermissionsService:
             elif method == "AnswerOffer":
                 self.model.answer_offer(app, arguments[1], bool(arguments[2]))
             elif method == "AnswerBlocked":
-                self._blocked_for(sender).answer(app, arguments[1])
+                self._blocked_for(sender).answer(app, arguments[1], bool(arguments[2]))
                 if arguments[2]:
                     self._allow_blocked(app, arguments[1])
             elif method == "BlockedShown":

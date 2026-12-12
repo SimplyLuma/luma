@@ -19,7 +19,8 @@ Who says an application was refused, never the application itself:
 
 A report counts only while the stored answer really is "no". It says nothing
 for an answer given less than ``JUST_NOW`` ago and nothing a second time
-within a day; for the network, nothing until it was on again in between. The
+within a day, or within a month of "Not now"; for the network, nothing until
+it was on again in between. A new "no" starts afresh. The
 Shell drops it for an application whose window is not the active one: windows
 of X11 applications have no application ID outside the Shell (GetAppState of
 the Background portal leaves them out), so the Shell is who can tell. What it
@@ -39,7 +40,9 @@ FROM_PORTAL = ("camera", "location")
 PORTAL_NAME = "org.freedesktop.portal.Desktop"
 JUST_NOW = 60.0
 DAY = 24 * 60 * 60
-#: luma / blocked-told: "camera@T", when the person was last told.
+#: After "Not now" the same card stays away this long.
+DECLINED_FOR = 30 * DAY
+#: luma / blocked-told: "camera@T", when the person was last told; "camera-declined@T", their last "Not now".
 TOLD = "blocked-told"
 METADATA = "luma-application-refusals"
 #: A refusal older than this in the metadata was dealt with, or is from before this service started.
@@ -124,6 +127,7 @@ class Blocked:
             current = self._noes(kind, rows)
             for app in current - self.noes[kind]:
                 self.answered_at[(app, kind)] = self.monotonic()
+                self._forget_declined(app, kind)
             self.noes[kind] = current
 
     def refuses(self, app: str, kind: str) -> bool:
@@ -137,6 +141,7 @@ class Blocked:
             # Stored a moment ago: the store's signal has not arrived yet.
             self.noes[kind].add(app)
             self.answered_at[(app, kind)] = self.monotonic()
+            self._forget_declined(app, kind)
         return self.monotonic() - self.answered_at.get((app, kind), float("-inf")) < JUST_NOW
 
     # what the person was told
@@ -157,8 +162,15 @@ class Blocked:
         else:
             self.model.store.delete("luma", TOLD, app)
 
+    def _forget_declined(self, app: str, kind: str) -> None:
+        if self.told(app, f"{kind}-declined") is not None:
+            self._write_told(app, f"{kind}-declined", None)
+
     def due(self, app: str, kind: str) -> bool:
         if not app or kind not in KINDS or not self.refuses(app, kind) or self.just_answered(app, kind):
+            return False
+        declined = self.told(app, f"{kind}-declined")
+        if declined is not None and 0 <= self.now() - declined < DECLINED_FOR:
             return False
         last = self.told(app, kind)
         if last is None:
@@ -177,6 +189,7 @@ class Blocked:
             self.refused(app, "network")
         elif self.told(app, "network") is not None:
             self._write_told(app, "network", None)  # on again: the next "off" is news
+            self._forget_declined(app, "network")
 
     def shown(self, app: str, kind: str) -> None:
         """The Shell shows the card: the day's one, and now it may be answered."""
@@ -184,10 +197,11 @@ class Blocked:
             raise ValueError(f"nothing to say about {app} and the {kind}")
         self._write_told(app, kind, int(self.now()))
 
-    def answer(self, app: str, kind: str) -> None:
+    def answer(self, app: str, kind: str, allow: bool) -> None:
         """The Shell's card was answered: only one that was shown."""
         if self.told(app, kind) is None:
             raise ValueError(f"{app} was not offered the {kind}")
+        self._write_told(app, f"{kind}-declined", None if allow else int(self.now()))
 
 
 # -- D-Bus ---------------------------------------------------------------------------

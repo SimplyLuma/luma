@@ -59,6 +59,30 @@ class EarlierNo(Case):
         self.blocked.refused(APP, "camera")
         self.assertEqual(self.shown[3:], [(APP, "camera")])
 
+    def test_not_now_is_respected_for_a_month(self):
+        self.model.set_device(APP, "camera", False)
+        self.model.set_device(APP, "microphone", False)
+        self.start().refused(APP, "camera")
+        self.blocked.answer(APP, "camera", False)
+        self.clock += 2 * app_blocked.DAY
+        self.start().refused(APP, "camera")  # the service was started again in between
+        self.assertEqual(self.shown, [(APP, "camera")])
+        self.blocked.refused(APP, "microphone")  # another kind is its own question
+        self.assertEqual(self.shown, [(APP, "camera"), (APP, "microphone")])
+        self.clock += app_blocked.DECLINED_FOR
+        self.blocked.refused(APP, "camera")
+        self.assertEqual(self.shown[2:], [(APP, "camera")])
+
+    def test_a_new_no_is_not_silenced_by_an_old_not_now(self):
+        self.model.set_device(APP, "camera", False)
+        self.start().refused(APP, "camera")
+        self.blocked.answer(APP, "camera", False)
+        self.answer(APP, "camera", True)
+        self.answer(APP, "camera", False)
+        self.clock += 2 * app_blocked.DAY
+        self.blocked.refused(APP, "camera")
+        self.assertEqual(len(self.shown), 2)
+
     def test_a_restarted_service_remembers_what_it_said(self):
         self.model.set_device(APP, "camera", False)
         self.start().refused(APP, "camera")
@@ -117,11 +141,11 @@ class EarlierNo(Case):
         self.start()
         for kind in ("camera", "microphone"):
             with self.assertRaises(ValueError):
-                self.blocked.answer(APP, kind)
+                self.blocked.answer(APP, kind, True)
         self.blocked.refused(APP, "camera")
-        self.start().answer(APP, "camera")  # the service was started again under the card
+        self.start().answer(APP, "camera", True)  # the service was started again under the card
         with self.assertRaises(ValueError):
-            self.blocked.answer(APP, "microphone")
+            self.blocked.answer(APP, "microphone", True)
         for kind in ("camera", "microphone"):  # said already; never refused
             with self.assertRaises(ValueError):
                 self.blocked.shown(APP, kind)
