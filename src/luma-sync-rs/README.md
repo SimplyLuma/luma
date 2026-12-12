@@ -9,9 +9,9 @@ The developer guide is `docs/developer/platform/connect-sync.md`; the API docs
 are `cargo doc --open`.
 
 ```rust
-use luma_sync::{OnConflict, Put, Store};
+use luma_sync::{Client, OnConflict, Put};
 
-let saves = Store::open("saves")?;
+let saves = Client::portal().store("saves")?;
 let base = saves.get("slot1")?.map(|r| r.version).unwrap_or_default();
 saves.put(&[Put { name: "slot1", value: b"level 3", base: &base }], OnConflict::KeepBoth)?;
 ```
@@ -20,14 +20,35 @@ Without the portal (another OS, an older Luma) `status()` answers
 `Unavailable` and the other calls fail with `ErrorKind::Unavailable`. Keep the
 app's own data as usual and let Sync mirror it.
 
-## Tests
+## Adding it
 
-```sh
-cargo test
+It isn't on crates.io yet. Copy this folder into your project, for example as
+`vendor/luma-sync-rs`, and depend on it by path:
+
+```toml
+[dependencies]
+luma-sync = { path = "vendor/luma-sync-rs" }
 ```
 
-runs the parsing and validation tests, which need no bus. The integration test
-talks to a python-dbusmock stand-in of the portal
+## Testing your app
+
+The `fake` feature is Sync in memory, with several devices, for your tests:
+
+```toml
+[dev-dependencies]
+luma-sync = { path = "vendor/luma-sync-rs", features = ["fake"] }
+```
+
+Write your app against a `Client`: it runs the same on `Client::portal()` and
+on `Fake::new().device("Laptop", DeviceClass::Computer).client()`.
+
+## This crate's tests
+
+```sh
+cargo test --all-features
+```
+
+needs no bus. The portal tests talk to a python-dbusmock stand-in of the portal
 (`tests/templates/luma_portal_sync.py`) on a private session bus, on Linux:
 
 ```sh

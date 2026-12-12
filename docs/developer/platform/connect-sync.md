@@ -50,13 +50,14 @@ who the person is, reach another person, or send anything but its own records.
   Luma never parses them.
 - **Version and base**: every write names the version it was made over, its
   *base*. Use `""` (or `NULL`) for a record that shouldn't exist yet.
-- **Asset**: a file attached to a record under a name, at most 32 per record.
+- **Asset**: a file attached to a record under a name, at most 32 per record
+  ([how to write one](#records-with-files)).
   *Inline* assets (up to 64 MiB) travel with the record. *On-demand* assets
   (up to 16 GB) stay on the device that has them; their name and size sync
   everywhere.
 - **Lease**: marks a record as in use on one device for up to an hour,
   renewable. It's advisory: it never blocks a write. Use it to say "Playing on
-  Living room TV".
+  Living room TV". The record doesn't have to exist.
 - **Siblings**: when two devices write over the same base, nothing is lost.
   The newer write becomes current and the other is kept as a sibling, labelled
   with its device and time ("from Living room TV, 21:04"), until your app
@@ -66,17 +67,42 @@ who the person is, reach another person, or send anything but its own records.
 - **Changes and tokens**: `Changed` is a nudge with no data. Call
   `FetchChanges` with your saved token. The token is yours: the service never
   advances it. Save the next token only after you have applied the records, so
-  a crash just fetches the same records again.
+  a crash just fetches the same records again. Your own writes come back too,
+  sometimes more than once: skip a version you already have.
 
 ### What your app does
 
-1. Open a store for each zone and subscribe.
+1. Open a store for each zone and subscribe. A device starts fetching a zone
+   when your app subscribes to it or writes in it; reading alone doesn't.
 2. On start and on every `Changed`, fetch changes from your saved token, apply
    them, then save the new token.
 3. Write with the version you last saw as the base.
 4. When a record has siblings, show them and let the person choose, then call
    `ResolveSiblings`.
 5. Show the status line (below). Never block on it.
+
+`Changed` can name a record in `siblings` that has none any more, or a new one.
+Read the record before you ask the person anything.
+
+### Records with files
+
+Writing a value and writing an asset are separate calls, and each makes a new
+version. Give a changed file a new asset name, and write in this order:
+
+1. `PutAsset` under a new name, over the current version.
+2. `Save` a value that names that asset, over the version `PutAsset` answered.
+3. `RemoveAsset` the old one, over the version `Save` answered.
+
+To read, take the record, then open the asset its value names with that
+record's version. On `fetching`, wait for `AssetChanged` and open it again. An
+empty value means the asset got there first and the value is on its way.
+
+### Calls that time out
+
+The service answers within 10 seconds, plus 2 minutes to copy an asset. After
+`TimedOut` it may still finish the write. Read the record before you write it
+again: if it holds your value and the `MINE` flag, the write happened, and its
+version is your next base.
 
 ### Keep your own data
 
@@ -128,7 +154,8 @@ says `available` and the usage names the limit (`limited_by`).
 **A stopped app reads `suspended` first.** When Luma withdraws an approval,
 devices report `suspended` for up to a day, then `revoked`. Treat the two
 alike: writes are `local` in both. They stay on the device, and if Luma approves
-the app again they go out and keep both versions. The data that had synced is
+the app again they go out, oldest first and as far as your app's limits allow,
+and keep both versions. The data that had synced is
 deleted a while after an approval is withdrawn, never while it is only paused.
 
 ## Declare that your app syncs
@@ -286,6 +313,9 @@ them.
 - `ResolveSiblings` keeps the chosen version under a new version, with its
   original writer and time. When the version you name was replaced meanwhile it
   answers `conflict`, or `too-many-siblings` when the record is full.
+- `ResolveSiblings` replaces every version on the device at that moment, one
+  your app hasn't read included. Call `Get` just before you ask. A version that
+  arrives later stays a sibling.
 - `DeleteZone` is kept for 30 days in Settings, where the person can restore
   it.
 
@@ -316,6 +346,15 @@ bytes will move device to device later, without a change to your app.
 `org.projectluma.Platform//44` runtime. It needs GIO only. The Rust crate works
 in any runtime, so a game on another runtime can use it.
 
+The crate isn't on crates.io yet; don't take one of that name from there. Copy
+the [`luma-sync-rs`](../../../src/luma-sync-rs/) folder into your project and
+note the commit you took it from:
+
+```toml
+[dependencies]
+luma-sync = { path = "vendor/luma-sync-rs" }
+```
+
 ### Python
 
 ```python
@@ -345,21 +384,71 @@ The whole sample app is in
 ### Rust
 
 ```rust
-use luma_sync::{Event, OnConflict, Put, Store};
+use luma_sync::{Client, Event, OnConflict, Put};
 
-let saves = Store::open("saves")?;
+let sync = Client::portal();
+let saves = sync.store("saves")?;
 let base = saves.get("slot1")?.map(|r| r.version).unwrap_or_default();
 let results = saves.put(&[Put { name: "slot1", value: b"level 3", base: &base }], OnConflict::KeepBoth)?;
 
-let signals = saves.subscribe()?;
+let signals = sync.subscribe(&["saves", "library"])?;
+let stopper = signals.stopper();
 std::thread::spawn(move || {
     for event in signals {
-        if let Event::Changed { zone, .. } = event {
-            // fetch_changes(&saved_token) on your main thread
+        if let Event::Changed { zone, reset, .. } = event {
+            // On your main thread: fetch_changes from the saved token, or from "" if `reset`.
         }
     }
 });
+// When the app closes:
+stopper.stop();
 ```
+
+Calls block. Each waits 15 seconds (2 minutes more for `put_asset`), or what
+`Client::with_timeout` says, and then fails with `ErrorKind::TimedOut`. Keep
+them off the thread that draws.
+
+`Signals` is an iterator that blocks; `recv_timeout` waits only so long. Events
+you haven't read are folded together, so there is at most one `Changed` per
+zone. If the portal restarts, the crate subscribes again and sends `Changed`
+with `missed` for each zone: fetch as usual, and read again any lease you show.
+
+## Test your app
+
+With the Rust crate, turn on the `fake` feature for your tests. It is Sync in
+memory, with as many devices as you need. Write your code against a `Client`;
+it runs the same on `Client::portal()` and on a fake device.
+
+```toml
+[dev-dependencies]
+luma-sync = { path = "vendor/luma-sync-rs", features = ["fake"] }
+```
+
+```rust
+use luma_sync::{fake::Fake, DeviceClass, Status};
+
+let fake = Fake::new();
+let laptop = fake.device("Laptop", DeviceClass::Computer);
+let tv = fake.device("Living room TV", DeviceClass::Tv);
+let (on_laptop, on_tv) = (MyApp::new(laptop.client()), MyApp::new(tv.client()));
+
+on_laptop.save("level 3");
+on_tv.save("level 4");
+fake.sync_all();
+assert_eq!(on_tv.choices().len(), 2); // both were kept
+
+laptop.set_status(Status::Off);       // writes wait
+```
+
+Nothing moves between devices until the test calls `sync` or `sync_all`, and
+leases run out only with `Fake::advance`. A device can also fail or time out
+the next call, restart its portal, or lose its store. The fake has no quotas or
+rate limits; use `fail_next` to try those errors. The crate's documentation
+lists what else it leaves out.
+
+In other languages, test against a stand-in for the portal on a private bus.
+The crate's own tests have one for python-dbusmock:
+[`luma_portal_sync.py`](../../../src/luma-sync-rs/tests/templates/luma_portal_sync.py).
 
 ## D-Bus reference
 
@@ -380,7 +469,7 @@ that orders versions.
 | `Save(s zone, a(says) records, a{sv} options) → aa{sv} results` | One [result](#result) per record. `records` are `(name, value, base)`. Option `on_conflict`: `keep-both` (default) or `fail` |
 | `Delete(s zone, a(ss) records, a{sv} options) → aa{sv} results` | `records` are `(name, base)` |
 | `FetchChanges(s zone, s token, a{sv} options) → aa{sv} records, s next_token, b more` | Changed [records](#record) since `token` (`""`: everything). Option `limit` (`x`, default 200, at most 500) |
-| `Get(s zone, s name) → b found, a{sv} record` | The current version with its siblings |
+| `Get(s zone, s name) → b found, a{sv} record` | The current version with its siblings, values included |
 | `List(s zone, s after, u limit) → aa{sv} records, s next` | In name order; `next` is `""` on the last page |
 | `PutAsset(s zone, s record, s name, h fd, s base, a{sv} options) → a{sv} result` | `fd`: a sealed memfd or a regular file outside FUSE; the service copies it. Option `on_demand` (`b`) |
 | `RemoveAsset(s zone, s record, s name, s base) → a{sv} result` | |
@@ -388,7 +477,7 @@ that orders versions.
 | `RequestAsset(s zone, s record, s name) → s state, a{sv} info` | Ask for an on-demand asset's bytes |
 | `PinAsset(s zone, s record, s name, b pinned) → s state, a{sv} info` | Keep an asset's bytes here |
 | `EvictAsset(s zone, s record, s name) → s state, a{sv} info` | Let them go (at most 3 re-requests a day per asset) |
-| `Lease(s zone, s record, u seconds, b take_over) → a{sv} lease` | 1 to 3600 seconds. Answers who holds it |
+| `Lease(s zone, s record, u seconds, b take_over) → a{sv} lease` | 1 to 3600 seconds. Without `take_over`, another device's lease stays. Answers who holds it |
 | `Release(s zone, s record) → a{sv} lease` | |
 | `GetLease(s zone, s record) → a{sv} lease` | Reads it without taking it |
 | `ResolveSiblings(s zone, s record, s keep) → a{sv} result` | `keep` is the version the person chose |
@@ -512,7 +601,7 @@ message starts with the limit's name: `record_bytes: …`.
 | `Invalid` | A malformed label, name or version |
 | `TooLarge` | Over a size cap |
 | `BadDescriptor` | Not a sealed memfd or a regular file outside FUSE, or it changed while copied |
-| `TimedOut` | The call or the copy ran past its deadline |
+| `TimedOut` | The call or the copy ran past its deadline. [A write may still happen](#calls-that-time-out) |
 | `NotFound` | No such record |
 | `Refused` | Your app's status doesn't allow it (`unverified`) |
 | `Quota` | Over a quota: `record_bytes`, `asset_bytes`, `zones`, `records`, `outbox_bytes`, `held_bytes` |

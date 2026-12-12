@@ -213,6 +213,15 @@ pub enum AssetState {
     Gone,
 }
 
+/// The answer to asking for, pinning or evicting an asset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssetReply {
+    /// Where the bytes are now.
+    pub place: AssetPlace,
+    /// For [`AssetPlace::NotHere`]: where, for people ("On Dell XPS 14 · offline"). May be empty.
+    pub r#where: String,
+}
+
 // ---------------------------------------------------------------- flags
 
 macro_rules! flags {
@@ -461,7 +470,7 @@ impl StatusInfo {
     }
 }
 
-/// A signal from the portal, after [`crate::subscribe`].
+/// A signal from the portal, after [`crate::Client::subscribe`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// Something changed in `zone` on another device, or a queued write has an outcome: fetch from your token.
@@ -475,6 +484,8 @@ pub enum Event {
         leases: Vec<String>,
         /// The zone was reset (deleted or restored): fetch from an empty token.
         reset: bool,
+        /// The portal restarted and signals may have been missed: fetch, and read again any lease you show.
+        missed: bool,
     },
     /// An asset's bytes moved.
     AssetChanged {
@@ -613,7 +624,11 @@ impl Record {
             assets: f
                 .dicts("assets")
                 .iter()
-                .map(|a| AssetInfo { name: a.str("name"), size: a.int("size").max(0) as u64, flags: AssetFlags(a.int("flags") as u32) })
+                .map(|a| AssetInfo {
+                    name: a.str("name"),
+                    size: a.int("size").max(0) as u64,
+                    flags: AssetFlags(a.int("flags") as u32),
+                })
                 .collect(),
             siblings: f.dicts("siblings").iter().map(Record::from_fields).collect(),
             writer: f.dict("writer").map(|d| Device::from_fields(&d)),

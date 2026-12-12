@@ -1,0 +1,591 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The fake against the service's rules, case by case.
+#![cfg(feature = "fake")]
+
+mod app;
+
+use std::io::Read;
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::Duration;
+
+use luma_sync::fake::{Fake, FakeDevice};
+use luma_sync::*;
+
+const KEEP: OnConflict = OnConflict::KeepBoth;
+
+fn desk() -> (Fake, FakeDevice, Store) {
+    let fake = Fake::new();
+    let device = fake.device("Test desk", DeviceClass::Computer);
+    let store = device.client().store("saves").unwrap();
+    (fake, device, store)
+}
+
+/// A desk and a TV that both follow the zone.
+fn pair() -> (Fake, [FakeDevice; 2], [Store; 2], [Signals; 2]) {
+    let (fake, desk, at_desk) = desk();
+    let tv = fake.device("Living room TV", DeviceClass::Tv);
+    let on_tv = tv.client().store("saves").unwrap();
+    let signals = [at_desk.subscribe().unwrap(), on_tv.subscribe().unwrap()];
+    (fake, [desk, tv], [at_desk, on_tv], signals)
+}
+
+fn put(store: &Store, name: &str, value: &str, base: &str) -> WriteResult {
+    store.put(&[Put { name, value: value.as_bytes(), base }], KEEP).unwrap().remove(0)
+}
+
+fn save(store: &Store, name: &str, value: &str) -> WriteResult {
+    let base = store.get(name).unwrap().map(|r| r.version).unwrap_or_default();
+    put(store, name, value, &base)
+}
+
+fn delete(store: &Store, name: &str, base: &str) -> Outcome {
+    store.delete(&[Delete { name, base }]).unwrap().remove(0).outcome
+}
+
+/// The current value, then the siblings'.
+fn values(store: &Store, name: &str) -> Vec<String> {
+    let Some(record) = store.get(name).unwrap() else { return vec![] };
+    let text = |r: &Record| String::from_utf8(r.value.clone()).unwrap();
+    std::iter::once(text(&record)).chain(record.siblings.iter().map(text)).collect()
+}
+
+fn flags(store: &Store, name: &str) -> RecordFlags {
+    store.get(name).unwrap().unwrap().flags
+}
+
+fn events(signals: &mut Signals) -> Vec<Event> {
+    std::iter::from_fn(|| signals.recv_timeout(Duration::ZERO).ok()).collect()
+}
+
+fn changed(siblings: &[&str]) -> Event {
+    let siblings = siblings.iter().map(|s| s.to_string()).collect();
+    Event::Changed { zone: "saves".into(), siblings, leases: vec![], reset: false, missed: false }
+}
+
+fn read(state: AssetState) -> Vec<u8> {
+    let AssetState::Here(mut file) = state else { panic!("expected here, got {state:?}") };
+    let mut bytes = vec![];
+    file.read_to_end(&mut bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn the_same_app_runs_on_the_fake() {
+    let (_fake, device, _) = desk();
+    app::uses_sync(&device.client());
+}
+
+#[test]
+fn a_write_reaches_the_other_devices_when_both_sync() {
+    let (fake, [desk, tv], [at_desk, on_tv], [mut heard_at_desk, mut heard_on_tv]) = pair();
+    assert_eq!(put(&at_desk, "slot1", "a", "").outcome, Outcome::Saved);
+    assert!(flags(&at_desk, "slot1").contains(RecordFlags::QUEUED | RecordFlags::MINE));
+    tv.sync();
+    assert!(on_tv.get("slot1").unwrap().is_none());
+    desk.sync();
+    assert_eq!(flags(&at_desk, "slot1"), RecordFlags::MINE);
+    tv.sync();
+    let record = on_tv.get("slot1").unwrap().unwrap();
+    assert_eq!((record.value.as_slice(), record.flags), (&b"a"[..], RecordFlags::empty()));
+    assert_eq!(record.writer.unwrap().class, DeviceClass::Computer);
+    assert_eq!(events(&mut heard_on_tv), [changed(&["slot1"])]);
+    fake.sync_all();
+    assert_eq!(events(&mut heard_at_desk), []); // its own write, answered while it waited
+}
+
+#[test]
+fn a_device_fetches_only_zones_it_subscribed_to_or_wrote_in() {
+    let (fake, _, at_desk) = desk();
+    let on_tv = fake.device("Living room TV", DeviceClass::Tv).client().store("saves").unwrap();
+    put(&at_desk, "slot1", "a", "");
+    fake.sync_all();
+    assert!(on_tv.get("slot1").unwrap().is_none());
+    drop(on_tv.subscribe().unwrap());
+    fake.sync_all();
+    assert_eq!(values(&on_tv, "slot1"), ["a"]);
+}
+
+#[test]
+fn a_stale_base_keeps_both_or_fails_and_a_fifth_version_is_refused() {
+    let (_fake, _, store) = desk();
+    put(&store, "slot1", "a", "");
+    let both = put(&store, "slot1", "b", "");
+    assert_eq!(both.outcome, Outcome::KeptBoth);
+    assert!(both.record.siblings[0].flags.contains(RecordFlags::SIBLING));
+    let fail = store.put(&[Put { name: "slot1", value: b"x", base: "" }], OnConflict::Fail).unwrap();
+    assert_eq!((&fail[0].outcome, fail[0].record.value.as_slice()), (&Outcome::Conflict, &b"b"[..]));
+    put(&store, "slot1", "c", "");
+    put(&store, "slot1", "d", "");
+    assert_eq!(values(&store, "slot1"), ["d", "c", "b", "a"]);
+    assert_eq!(put(&store, "slot1", "e", "").outcome, Outcome::TooManySiblings);
+    assert_eq!(values(&store, "slot1"), ["d", "c", "b", "a"]);
+
+    // Over the current version only that one goes; over a sibling only the sibling.
+    assert_eq!(save(&store, "slot1", "e").outcome, Outcome::Saved);
+    assert_eq!(values(&store, "slot1"), ["e", "c", "b", "a"]);
+    let oldest = store.get("slot1").unwrap().unwrap().siblings[2].version.clone();
+    assert_eq!(put(&store, "slot1", "f", &oldest).outcome, Outcome::KeptBoth);
+    assert_eq!(values(&store, "slot1"), ["f", "e", "c", "b"]);
+}
+
+#[test]
+fn bad_arguments_are_refused_before_anything_is_written() {
+    let (_fake, _, store) = desk();
+    let twice = [Put { name: "a", value: b"", base: "" }, Put { name: "a", value: b"", base: "" }];
+    let base = [Put { name: "a", value: b"", base: "" }, Put { name: "b", value: b"", base: "v1" }];
+    for records in [twice, base] {
+        assert_eq!(store.put(&records, KEEP).unwrap_err().kind(), ErrorKind::Invalid);
+    }
+    assert!(store.list("", 0).unwrap().records.is_empty());
+    for token in ["1", "v2.0.1", "v1.0.x", "v1.0."] {
+        assert_eq!(store.fetch_changes(token, 0).unwrap_err().kind(), ErrorKind::Invalid, "{token}");
+    }
+}
+
+#[test]
+fn writes_on_two_devices_become_siblings_until_resolved() {
+    let (fake, _, [at_desk, on_tv], [mut heard_at_desk, mut heard_on_tv]) = pair();
+    put(&at_desk, "slot1", "start", "");
+    fake.sync_all();
+    save(&at_desk, "slot1", "desk");
+    save(&on_tv, "slot1", "tv");
+    events(&mut heard_at_desk);
+    events(&mut heard_on_tv);
+    fake.sync_all();
+    for (store, heard) in [(&at_desk, &mut heard_at_desk), (&on_tv, &mut heard_on_tv)] {
+        assert_eq!(values(store, "slot1"), ["tv", "desk"]);
+        assert_eq!(events(heard), [changed(&["slot1"])]);
+    }
+
+    let record = on_tv.get("slot1").unwrap().unwrap();
+    let chosen = record.siblings[0].clone();
+    let resolved = on_tv.resolve_siblings("slot1", &chosen.version).unwrap();
+    assert_eq!(resolved.outcome, Outcome::Saved);
+    assert_ne!(resolved.record.version, chosen.version);
+    assert_eq!((resolved.record.time_ms, resolved.record.value), (chosen.time_ms, chosen.value));
+    fake.sync_all();
+    let record = at_desk.get("slot1").unwrap().unwrap();
+    assert!(record.siblings.is_empty() && record.flags.contains(RecordFlags::MINE));
+    assert_eq!(record.resolved_by.unwrap().name, "Living room TV");
+    assert_eq!(on_tv.resolve_siblings("slot1", &chosen.version).unwrap().outcome, Outcome::Conflict);
+}
+
+#[test]
+fn a_version_that_arrives_after_a_resolve_stays_a_sibling() {
+    let (fake, _, [at_desk, on_tv], _signals) = pair();
+    put(&at_desk, "slot1", "a", "");
+    put(&at_desk, "slot1", "b", "");
+    put(&on_tv, "slot1", "tv", "");
+    let current = at_desk.get("slot1").unwrap().unwrap().version;
+    at_desk.resolve_siblings("slot1", &current).unwrap();
+    fake.sync_all();
+    assert_eq!(values(&at_desk, "slot1"), ["tv", "b"]);
+    assert_eq!(values(&on_tv, "slot1"), ["tv", "b"]);
+}
+
+#[test]
+fn unsent_writes_to_one_record_leave_as_one_version() {
+    let (fake, _, [at_desk, on_tv], _signals) = pair();
+    put(&at_desk, "slot1", "a", "");
+    fake.sync_all();
+    for value in ["b", "c", "d"] {
+        save(&at_desk, "slot1", value);
+    }
+    fake.sync_all();
+    assert_eq!(values(&on_tv, "slot1"), ["d"]);
+}
+
+#[test]
+fn queued_writes_wait_for_the_status_and_then_say_so() {
+    let (fake, [desk, _], [at_desk, on_tv], [mut heard, _]) = pair();
+    for status in [Status::Off, Status::NoAccount, Status::NotAllowed, Status::Offered, Status::NotApproved] {
+        desk.set_status(status);
+        assert_eq!(at_desk.status().unwrap().status, status);
+        assert_eq!(save(&at_desk, "slot1", status.as_str()).outcome, Outcome::Queued);
+        fake.sync_all();
+        assert!(on_tv.get("slot1").unwrap().is_none());
+    }
+    assert_eq!(put(&at_desk, "slot1", "stale", "").outcome, Outcome::KeptBoth);
+    events(&mut heard);
+    desk.set_status(Status::Available);
+    fake.sync_all();
+    assert_eq!(values(&on_tv, "slot1"), ["stale", "not-approved"]);
+    let heard = events(&mut heard);
+    assert!(matches!(&heard[0], Event::StatusChanged(s) if s.status == Status::Available));
+    assert_eq!(heard[1..], [changed(&[])]);
+}
+
+#[test]
+fn a_queued_write_that_would_make_a_fifth_version_is_held() {
+    let (fake, [desk, _], [at_desk, on_tv], [mut heard, _]) = pair();
+    for value in ["1", "2", "3", "4"] {
+        put(&on_tv, "slot1", value, "");
+    }
+    desk.set_status(Status::Off);
+    put(&at_desk, "slot1", "mine", "");
+    fake.sync_all();
+    desk.set_status(Status::Available);
+    events(&mut heard);
+    fake.sync_all();
+    assert!(flags(&at_desk, "slot1").contains(RecordFlags::HELD | RecordFlags::QUEUED));
+    assert_eq!(at_desk.status().unwrap().usage.unwrap().held, 1);
+    assert_eq!(values(&on_tv, "slot1").len(), 4);
+    assert_eq!(events(&mut heard), [changed(&["slot1"])]);
+
+    let record = at_desk.get("slot1").unwrap().unwrap();
+    assert_eq!((record.value.as_slice(), record.siblings.len()), (&b"mine"[..], 4));
+    at_desk.resolve_siblings("slot1", &record.version).unwrap();
+    fake.sync_all();
+    assert_eq!(values(&on_tv, "slot1"), ["mine"]);
+    assert!(!flags(&at_desk, "slot1").contains(RecordFlags::HELD));
+}
+
+#[test]
+fn a_stopped_app_keeps_its_writes_here_until_it_is_approved_again() {
+    for stopped in [Status::Suspended, Status::Revoked] {
+        let (fake, [desk, _], [at_desk, on_tv], _signals) = pair();
+        put(&at_desk, "before", "a", "");
+        desk.set_status(stopped);
+        fake.sync_all();
+        assert_eq!(flags(&at_desk, "before"), RecordFlags::LOCAL_ONLY | RecordFlags::MINE);
+        assert_eq!(put(&at_desk, "during", "b", "").outcome, Outcome::Local);
+        assert!(on_tv.list("", 0).unwrap().records.is_empty());
+        put(&on_tv, "during", "tv", "");
+        desk.set_status(Status::Available);
+        fake.sync_all();
+        assert_eq!(values(&on_tv, "before"), ["a"]);
+        assert_eq!(values(&on_tv, "during"), ["tv", "b"]);
+        assert_eq!(flags(&at_desk, "before"), RecordFlags::MINE);
+    }
+}
+
+#[test]
+fn an_unverified_app_gets_only_its_status() {
+    let (_fake, device, store) = desk();
+    device.set_status(Status::Unverified);
+    let status = store.status().unwrap();
+    assert_eq!((status.status, status.usage, status.labels), (Status::Unverified, None, None));
+    assert_eq!(status.device.unwrap().handle, "");
+    assert_eq!(store.get("slot1").unwrap_err().kind(), ErrorKind::Refused);
+    assert_eq!(store.subscribe().unwrap_err().kind(), ErrorKind::Refused);
+}
+
+#[test]
+fn without_a_portal_status_answers_and_everything_else_fails() {
+    let (_fake, device, store) = desk();
+    let mut signals = store.subscribe().unwrap();
+    device.set_status(Status::Unavailable);
+    assert_eq!(store.status().unwrap(), StatusInfo::unavailable());
+    assert_eq!(store.fetch_changes("", 0).unwrap_err().kind(), ErrorKind::Unavailable);
+    assert_eq!(store.subscribe().unwrap_err().kind(), ErrorKind::Unavailable);
+    assert_eq!(events(&mut signals), []);
+    device.set_status(Status::Available);
+    let heard = events(&mut signals);
+    assert!(matches!(&heard[0], Event::StatusChanged(s) if s.status == Status::Available));
+    assert!(matches!(&heard[1], Event::Changed { missed: true, .. }));
+}
+
+#[test]
+fn an_unapproved_label_waits_while_the_others_sync() {
+    let (fake, _, [at_desk, on_tv], _signals) = pair();
+    fake.set_labels(&["saves"]);
+    let client = fake.device("Tablet", DeviceClass::Handheld).client();
+    let (saves, extras) = (client.store("saves").unwrap(), client.store("extras").unwrap());
+    assert_eq!(put(&extras, "x", "1", "").outcome, Outcome::Queued);
+    assert_eq!(put(&saves, "slot1", "a", "").outcome, Outcome::Saved);
+    let status = extras.status().unwrap();
+    assert_eq!((status.status, status.app_status), (Status::NotApproved, Status::Available));
+    assert_eq!((status.zones["saves"], status.zones["extras"]), (Status::Available, Status::NotApproved));
+    fake.sync_all();
+    assert_eq!((values(&at_desk, "slot1"), values(&on_tv, "slot1")), (vec!["a".into()], vec!["a".into()]));
+    assert!(flags(&extras, "x").contains(RecordFlags::QUEUED));
+}
+
+#[test]
+fn a_delete_wins_only_over_the_current_version() {
+    let (fake, [desk, _], [at_desk, on_tv], [mut heard, _]) = pair();
+    let first = put(&at_desk, "slot1", "a", "").record.version;
+    let second = put(&at_desk, "slot1", "b", "").record.version;
+    assert_eq!(delete(&at_desk, "slot1", &first), Outcome::Conflict);
+    fake.sync_all();
+    assert_eq!(delete(&at_desk, "slot1", &second), Outcome::Saved); // the sibling goes too
+    assert_eq!(delete(&at_desk, "nothing", ""), Outcome::Saved);
+    fake.sync_all();
+    assert!(on_tv.get("slot1").unwrap().is_none());
+    let gone = on_tv.fetch_changes("", 0).unwrap().records.remove(0);
+    assert!(gone.flags.contains(RecordFlags::DELETED) && gone.version.is_empty() && gone.value.is_empty());
+
+    // Queued, and older than an edit elsewhere: the edit stays.
+    let base = put(&at_desk, "slot2", "a", "").record.version;
+    fake.sync_all();
+    desk.set_status(Status::Off);
+    assert_eq!(delete(&at_desk, "slot2", &base), Outcome::Queued);
+    save(&on_tv, "slot2", "edited");
+    fake.sync_all();
+    desk.set_status(Status::Available);
+    events(&mut heard);
+    fake.sync_all();
+    assert_eq!(values(&at_desk, "slot2"), ["edited"]);
+    assert!(flags(&at_desk, "slot2").contains(RecordFlags::DELETE_DROPPED));
+    assert!(!events(&mut heard).is_empty());
+    save(&at_desk, "slot2", "again");
+    assert!(!flags(&at_desk, "slot2").contains(RecordFlags::DELETE_DROPPED));
+}
+
+#[test]
+fn deleting_an_unsent_write_also_deletes_what_it_was_written_over() {
+    let (fake, _, [at_desk, on_tv], _signals) = pair();
+    put(&at_desk, "slot1", "a", "");
+    fake.sync_all();
+    let unsent = save(&at_desk, "slot1", "b").record.version;
+    delete(&at_desk, "slot1", &unsent);
+    fake.sync_all();
+    assert!(on_tv.get("slot1").unwrap().is_none());
+
+    // And a new record over an unsent delete replaces it, without a sibling.
+    let base = put(&at_desk, "slot2", "a", "").record.version;
+    fake.sync_all();
+    delete(&at_desk, "slot2", &base);
+    put(&at_desk, "slot2", "new", "");
+    fake.sync_all();
+    assert_eq!(values(&on_tv, "slot2"), ["new"]);
+}
+
+#[test]
+fn changes_come_in_order_with_own_writes_and_from_the_token() {
+    let (fake, device, store) = desk();
+    for name in ["a", "b", "c"] {
+        put(&store, name, "1", "");
+    }
+    let names = |changes: &Changes| changes.records.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+    let first = store.fetch_changes("", 2).unwrap();
+    assert_eq!((names(&first), first.more), (vec!["a".into(), "b".into()], true));
+    save(&store, "a", "2");
+    let rest = store.fetch_changes(&first.next_token, 2).unwrap();
+    assert_eq!((names(&rest), rest.more), (vec!["c".into(), "a".into()], false));
+    assert!(store.fetch_changes(&rest.next_token, 0).unwrap().records.is_empty());
+
+    // A write comes back when it was sent, with the version the app already has.
+    fake.sync_all();
+    let sent = store.fetch_changes(&rest.next_token, 0).unwrap();
+    assert_eq!(sent.records.len(), 3);
+    assert_eq!(sent.records[2].flags, RecordFlags::MINE);
+
+    // A store that was lost starts over, whatever the token says.
+    device.lose_store();
+    assert!(store.get("a").unwrap().is_none());
+    put(&store, "d", "1", "");
+    fake.sync_all();
+    let again = store.fetch_changes(&sent.next_token, 0).unwrap();
+    assert_eq!(again.records.len(), 4);
+
+    let page = store.list("a", 2).unwrap();
+    assert_eq!((page.records.len(), page.next.as_str()), (2, "c"));
+    assert_eq!(store.list(&page.next, 2).unwrap().next, "");
+}
+
+#[test]
+fn another_copy_of_the_app_hears_a_write_and_the_writer_does_not() {
+    let (_fake, device, store) = desk();
+    let window = device.client().store("saves").unwrap();
+    let (mut own, mut other) = (store.subscribe().unwrap(), window.subscribe().unwrap());
+    put(&store, "slot1", "a", "");
+    assert_eq!(events(&mut other), [changed(&[])]);
+    put(&store, "slot1", "b", "");
+    assert_eq!(events(&mut other), [changed(&["slot1"])]);
+    assert_eq!(events(&mut own), []);
+    other.stopper().stop();
+    put(&store, "slot2", "c", "");
+    assert_eq!(other.recv_timeout(Duration::ZERO), Err(RecvTimeoutError::Disconnected));
+}
+
+#[test]
+fn an_inline_asset_travels_with_its_record() {
+    let (fake, [desk, tv], [at_desk, on_tv], [_, mut heard]) = pair();
+    // An asset may make the record; the value that names it follows.
+    let first = at_desk.put_asset("slot1", "state-1", app::file(b"bytes"), "", false).unwrap();
+    assert_eq!((first.outcome, first.record.value.len()), (Outcome::Saved, 0));
+    assert_eq!(first.record.assets[0].flags, AssetFlags::HERE);
+    let second = put(&at_desk, "slot1", "state-1", &first.record.version);
+    assert_eq!(second.record.assets.len(), 1);
+    assert_eq!(at_desk.evict_asset("slot1", "state-1").unwrap().place, AssetPlace::Here); // the only copy
+    let stale = at_desk.put_asset("slot1", "state-2", app::file(b""), &first.record.version, false).unwrap();
+    assert_eq!(stale.outcome, Outcome::Conflict);
+
+    desk.sync();
+    events(&mut heard);
+    tv.sync();
+    let here = Event::AssetChanged {
+        zone: "saves".into(),
+        record: "slot1".into(),
+        name: "state-1".into(),
+        place: AssetPlace::Here,
+        done: 5,
+        total: 5,
+    };
+    assert_eq!(events(&mut heard), [changed(&["slot1"]), here.clone()]);
+    assert_eq!(read(on_tv.open_asset("slot1", "state-1", "").unwrap()), b"bytes");
+
+    // Let go, it comes back with the next cycle.
+    assert_eq!(on_tv.evict_asset("slot1", "state-1").unwrap().place, AssetPlace::Fetching);
+    assert!(matches!(on_tv.open_asset("slot1", "state-1", "").unwrap(), AssetState::Fetching));
+    tv.sync();
+    assert_eq!(events(&mut heard), [here]);
+
+    let version = on_tv.get("slot1").unwrap().unwrap().version;
+    let missing = on_tv.remove_asset("slot1", "nope", &version).unwrap_err();
+    assert_eq!(missing.kind(), ErrorKind::NotFound);
+    let removed = on_tv.remove_asset("slot1", "state-1", &version).unwrap();
+    assert!(removed.outcome == Outcome::Saved && removed.record.assets.is_empty());
+    fake.sync_all();
+    assert!(matches!(at_desk.open_asset("slot1", "state-1", "").unwrap(), AssetState::Gone));
+}
+
+#[test]
+fn an_on_demand_asset_stays_where_it_is() {
+    let (fake, [desk, _], [at_desk, on_tv], _signals) = pair();
+    at_desk.put_asset("slot1", "film", app::file(b"large"), "", true).unwrap();
+    fake.sync_all();
+    let record = on_tv.get("slot1").unwrap().unwrap();
+    assert_eq!((record.assets[0].size, record.assets[0].flags), (5, AssetFlags::ON_DEMAND));
+    let AssetState::NotHere { r#where, holder } = on_tv.open_asset("slot1", "film", "").unwrap() else { panic!() };
+    assert_eq!((r#where.as_str(), holder.unwrap().name.as_str()), ("On Test desk", "Test desk"));
+    fake.advance(Duration::from_secs(601));
+    assert_eq!(on_tv.request_asset("slot1", "film").unwrap().r#where, "On Test desk · offline");
+    desk.sync();
+    assert_eq!(on_tv.request_asset("slot1", "film").unwrap().r#where, "On Test desk");
+    on_tv.request_asset("slot1", "film").unwrap();
+    let fourth = on_tv.request_asset("slot1", "film").unwrap_err();
+    assert_eq!((fourth.kind(), fourth.limit()), (ErrorKind::RateLimited, Some("rerequests")));
+    fake.advance(Duration::from_secs(86_400));
+    on_tv.request_asset("slot1", "film").unwrap();
+
+    assert_eq!(at_desk.evict_asset("slot1", "film").unwrap().place, AssetPlace::Here);
+    at_desk.pin_asset("slot1", "film", true).unwrap();
+    let flags = at_desk.get("slot1").unwrap().unwrap().assets[0].flags;
+    assert_eq!(flags, AssetFlags::ON_DEMAND | AssetFlags::HERE | AssetFlags::PINNED);
+}
+
+#[test]
+fn only_a_file_can_be_an_asset_and_a_record_has_32() {
+    let (_fake, _, store) = desk();
+    let folder = std::fs::File::open(std::env::temp_dir()).unwrap();
+    assert_eq!(store.put_asset("r", "a", folder, "", false).unwrap_err().kind(), ErrorKind::BadDescriptor);
+    let large = app::file(b"");
+    large.set_len(MAX_INLINE_ASSET_BYTES + 1).unwrap();
+    assert_eq!(store.put_asset("r", "a", large, "", false).unwrap_err().kind(), ErrorKind::TooLarge);
+    let mut base = String::new();
+    for n in 0..MAX_ASSETS_PER_RECORD {
+        base = store.put_asset("r", &format!("a{n}"), app::file(b"x"), &base, false).unwrap().record.version;
+    }
+    assert_eq!(store.put_asset("r", "more", app::file(b"x"), &base, false).unwrap_err().kind(), ErrorKind::TooLarge);
+    assert_eq!(store.put_asset("r", "a0", app::file(b"y"), &base, false).unwrap().outcome, Outcome::Saved);
+}
+
+#[test]
+fn a_lease_needs_no_record_and_is_held_until_it_ends_or_is_taken_over() {
+    let (fake, _, [at_desk, on_tv], [_, mut heard]) = pair();
+    let lease = at_desk.lease("slot1", 60, false).unwrap();
+    assert!(lease.mine && lease.active);
+    fake.sync_all();
+    assert_eq!(
+        events(&mut heard),
+        [Event::Changed {
+            zone: "saves".into(),
+            siblings: vec![],
+            leases: vec!["slot1".into()],
+            reset: false,
+            missed: false
+        }]
+    );
+    let theirs = on_tv.lease("slot1", 60, false).unwrap();
+    assert_eq!((theirs.mine, theirs.active, theirs.holder.unwrap().name.as_str()), (false, true, "Test desk"));
+    assert!(on_tv.lease("slot1", 60, true).unwrap().mine);
+    fake.sync_all();
+    assert_eq!(at_desk.get_lease("slot1").unwrap().holder.unwrap().name, "Living room TV");
+    assert!(at_desk.release("slot1").unwrap().active); // not ours to give up
+    fake.advance(Duration::from_secs(61));
+    assert_eq!(at_desk.get_lease("slot1").unwrap().holder, None);
+    assert!(at_desk.lease("slot1", 60, false).unwrap().mine);
+    assert!(!at_desk.release("slot1").unwrap().active);
+}
+
+#[test]
+fn two_leases_taken_apart_the_first_to_arrive_holds() {
+    let (fake, _, [at_desk, on_tv], _signals) = pair();
+    at_desk.lease("slot1", 60, false).unwrap();
+    assert!(on_tv.lease("slot1", 600, false).unwrap().mine); // it hasn't heard yet
+    fake.sync_all();
+    assert!(at_desk.get_lease("slot1").unwrap().mine);
+    assert!(!on_tv.get_lease("slot1").unwrap().mine);
+}
+
+#[test]
+fn an_app_has_16_zones_and_64_leases() {
+    let (_fake, device, store) = desk();
+    for n in 0..64 {
+        store.lease(&format!("r{n}"), 60, false).unwrap();
+    }
+    assert_eq!(store.lease("more", 60, false).unwrap_err().limit(), Some("leases"));
+    assert!(store.lease("r0", 60, false).unwrap().mine);
+    let client = device.client();
+    for n in 1..16 {
+        put(&client.store(&format!("z{n}")).unwrap(), "r", "", "");
+    }
+    let more = client.store("more").unwrap();
+    assert!(more.get("r").unwrap().is_none()); // reading makes no zone
+    let error = more.put(&[Put { name: "r", value: b"", base: "" }], KEEP).unwrap_err();
+    assert_eq!((error.kind(), error.limit()), (ErrorKind::Quota, Some("zones")));
+}
+
+#[test]
+fn a_deleted_zone_goes_everywhere_but_keeps_what_was_written_after() {
+    let (fake, [desk, _], [at_desk, on_tv], [mut heard_at_desk, mut heard_on_tv]) = pair();
+    put(&at_desk, "slot1", "a", "");
+    fake.sync_all();
+    events(&mut heard_at_desk);
+    events(&mut heard_on_tv);
+    at_desk.delete_zone().unwrap();
+    put(&at_desk, "slot2", "new", "");
+    desk.sync();
+    assert_eq!(values(&on_tv, "slot1"), ["a"]);
+    fake.sync_all();
+    assert!(on_tv.get("slot1").unwrap().is_none());
+    assert_eq!(values(&on_tv, "slot2"), ["new"]);
+    assert_eq!(events(&mut heard_at_desk), []);
+    assert!(matches!(&events(&mut heard_on_tv)[..], [Event::Changed { reset: true, .. }]));
+}
+
+#[test]
+fn faults_come_in_line_and_a_late_answer_was_still_a_write() {
+    let (_fake, device, store) = desk();
+    device.fail_next(Error::new(ErrorKind::Quota, "record_bytes: full"));
+    device.time_out_next();
+    let write = || store.put(&[Put { name: "slot1", value: b"a", base: "" }], KEEP);
+    assert_eq!(write().unwrap_err().limit(), Some("record_bytes"));
+    assert!(store_is_empty(&device));
+    device.time_out_next();
+    assert_eq!(write().unwrap_err().kind(), ErrorKind::TimedOut);
+    assert_eq!(values(&store, "slot1"), ["a"]);
+}
+
+/// Reads through the time-out that is next in line.
+fn store_is_empty(device: &FakeDevice) -> bool {
+    let store = device.client().store("saves").unwrap();
+    assert_eq!(store.get("slot1").unwrap_err().kind(), ErrorKind::TimedOut);
+    store.get("slot1").unwrap().is_none()
+}
+
+#[test]
+fn a_restarted_portal_tells_subscribers_to_fetch() {
+    let (_fake, device, store) = desk();
+    let mut signals = device.client().subscribe(&["saves", "library"]).unwrap();
+    put(&store, "slot1", "a", "");
+    events(&mut signals);
+    device.restart_portal();
+    let heard = events(&mut signals);
+    assert!(matches!(heard[0], Event::StatusChanged(_)));
+    let missed: Vec<_> = heard[1..].iter().filter(|e| matches!(e, Event::Changed { missed: true, .. })).collect();
+    assert_eq!(missed.len(), 2);
+    assert_eq!(values(&store, "slot1"), ["a"]);
+}

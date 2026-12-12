@@ -9,10 +9,11 @@
 #       python3 -m dbusmock --session --template tests/templates/luma_portal_sync.py
 #
 # Saving a record named "quota" answers org.projectluma.portal.Sync.Error.Quota, and a classes option answers
-# NotSupported, as the service does.
+# NotSupported, as the service does. Reading a record named "slow" takes a second.
 
 import os
 import tempfile
+import time
 import uuid
 
 import dbus
@@ -26,6 +27,7 @@ ERROR = "org.projectluma.portal.Sync.Error"
 
 STORE = {}  # (zone, name) -> {"version", "value", "time_ms", "assets": {name: bytes}}
 LEASES = {}  # (zone, name) -> until_ms
+SUBSCRIBED = set()  # zones
 
 
 def load(mock, parameters):
@@ -94,7 +96,16 @@ def GetStatus(self):
 
 @dbus.service.method(MAIN_IFACE, in_signature="as", out_signature="")
 def Subscribe(self, zones):
-    pass
+    SUBSCRIBED.update(str(z) for z in zones)
+
+
+@dbus.service.method("org.projectluma.Test", in_signature="s", out_signature="b")
+def Nudge(self, zone):
+    """For the tests: sends Changed for a zone somebody subscribed to."""
+    if zone in SUBSCRIBED:
+        details = dbus.Dictionary({"siblings": dbus.Array(["slot1"], signature="s")}, signature="sv")
+        self.EmitSignal(MAIN_IFACE, "Changed", "sa{sv}", [zone, details])
+    return zone in SUBSCRIBED
 
 
 @dbus.service.method(MAIN_IFACE, in_signature="sa(says)a{sv}", out_signature="aa{sv}")
@@ -130,11 +141,15 @@ def Delete(self, zone, records, options):
 def FetchChanges(self, zone, token, options):
     _check(options)
     names = sorted(n for z, n in STORE if z == zone)
-    return dbus.Array([_record(zone, n) for n in names], signature="a{sv}"), "v2.test.1", False
+    limit = int(options.get("limit", 200))
+    records = [_record(zone, n) for n in names[:limit]]
+    return dbus.Array(records, signature="a{sv}"), "v2.test.1", len(names) > limit
 
 
 @dbus.service.method(MAIN_IFACE, in_signature="ss", out_signature="ba{sv}")
 def Get(self, zone, name):
+    if name == "slow":
+        time.sleep(1)
     found = (zone, name) in STORE
     return found, _record(zone, name) if found else dbus.Dictionary({}, signature="sv")
 
@@ -181,9 +196,31 @@ def OpenAsset(self, zone, record, name, version):
         return "gone", dbus.Dictionary({}, signature="sv")
     with tempfile.TemporaryFile() as f:
         f.write(data)
-        f.flush()
+        f.seek(0)
         fd = os.dup(f.fileno())
     return "here", dbus.Dictionary({"fd": dbus.types.UnixFd(fd), "size": dbus.Int64(len(data))}, signature="sv")
+
+
+def _place(zone, record, name):
+    if name == "remote":
+        return "not-here", dbus.Dictionary({"where": "On Living room TV · offline"}, signature="sv")
+    here = name in STORE.get((zone, record), {}).get("assets", {})
+    return "here" if here else "gone", dbus.Dictionary({}, signature="sv")
+
+
+@dbus.service.method(MAIN_IFACE, in_signature="sss", out_signature="sa{sv}")
+def RequestAsset(self, zone, record, name):
+    return _place(zone, record, name)
+
+
+@dbus.service.method(MAIN_IFACE, in_signature="sssb", out_signature="sa{sv}")
+def PinAsset(self, zone, record, name, pinned):
+    return _place(zone, record, name)
+
+
+@dbus.service.method(MAIN_IFACE, in_signature="sss", out_signature="sa{sv}")
+def EvictAsset(self, zone, record, name):
+    return _place(zone, record, name)
 
 
 def _lease(zone, record):

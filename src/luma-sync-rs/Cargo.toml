@@ -1,12 +1,27 @@
 [package]
 name = "luma-sync"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "Apache-2.0"
+rust-version = "1.85"
+readme = "README.md"
 description = "Connect Sync for apps: a Rust client of the org.projectluma.portal.Sync portal"
 repository = "https://github.com/SimplyLuma/luma"
 keywords = ["luma", "sync", "portal", "flatpak", "dbus"]
 categories = ["api-bindings"]
 
+[features]
+# Sync in memory, for an app's own tests.
+fake = []
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
 [dependencies]
+async-io = "2"
+futures-lite = "2"
 zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }

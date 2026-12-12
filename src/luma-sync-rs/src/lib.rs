@@ -24,6 +24,16 @@
 //! and the other calls fail with [`ErrorKind::Unavailable`]. Keep your own data as you always would and let
 //! Sync mirror it; then the app works the same everywhere, and nothing is lost if Sync is off.
 //!
+//! ## Timeouts
+//!
+//! A call waits [`DEFAULT_TIMEOUT`], or what [`Client::with_timeout`] says, and then fails with
+//! [`ErrorKind::TimedOut`]. A write that timed out may still have happened: read the record before writing again.
+//!
+//! ## Tests
+//!
+//! The cargo feature `fake` has Sync in memory, with as many devices as a test needs (`luma_sync::fake`). Write your
+//! app against a [`Client`], and the same code runs on [`Client::portal`] and on a fake device's client.
+//!
 //! ## Example
 //!
 //! ```no_run
@@ -41,16 +51,23 @@
 //! ```
 
 #![warn(missing_docs)]
+#![cfg_attr(docsrs, feature(doc_cfg))]
 
+mod client;
 mod error;
-mod store;
+#[cfg(feature = "fake")]
+pub mod fake;
+mod portal;
+mod signals;
 mod types;
 
+pub use client::{Client, Delete, Put, Store};
 pub use error::{Error, ErrorKind, Result, ERROR_PREFIX};
-pub use store::{subscribe, Delete, Put, Signals, Store, PORTAL_BUS_NAME, PORTAL_INTERFACE, PORTAL_PATH};
+pub use portal::{DEFAULT_TIMEOUT, PORTAL_BUS_NAME, PORTAL_INTERFACE, PORTAL_PATH};
+pub use signals::{Signals, Stopper};
 pub use types::{
-    is_valid_label, is_valid_name, AssetFlags, AssetInfo, AssetPlace, AssetState, Changes, Device, DeviceClass, Event,
-    Lease, OnConflict, Outcome, Page, Record, RecordFlags, Status, StatusInfo, Usage, WriteResult,
+    is_valid_label, is_valid_name, AssetFlags, AssetInfo, AssetPlace, AssetReply, AssetState, Changes, Device,
+    DeviceClass, Event, Lease, OnConflict, Outcome, Page, Record, RecordFlags, Status, StatusInfo, Usage, WriteResult,
     MAX_ASSETS_PER_RECORD, MAX_INLINE_ASSET_BYTES, MAX_LEASE_SECONDS, MAX_NAME_BYTES, MAX_ON_DEMAND_ASSET_BYTES,
     MAX_RECORDS_PER_CALL, MAX_VALUE_BYTES, MAX_VERSIONS,
 };
