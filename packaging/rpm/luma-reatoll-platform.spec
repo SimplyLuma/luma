@@ -69,7 +69,7 @@
 %global debug_package %{nil}
 
 Name:           luma-reatoll-platform
-Version:        0.6.10
+Version:        0.6.11
 Release:        1.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
@@ -147,6 +147,8 @@ chmod 0600 %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mob
 %check
 test -x %{buildroot}/usr/sbin/msm-firmware-loader.sh
 test -f %{buildroot}%{_unitdir}/fprintd.service.d/50-reatoll-goodixfp.conf
+grep -q 'DeviceAllow=/dev/goodix_fp rw' %{buildroot}%{_unitdir}/fprintd.service.d/50-reatoll-goodixfp.conf
+grep -q 'DeviceAllow=/dev/teepriv0 rw' %{buildroot}%{_unitdir}/fprintd.service.d/50-reatoll-goodixfp.conf
 grep -q 'ReadWritePaths=/var/lib/goodixfp /var/lib/goodixfp-persist /var/lib/goodixfp-misc' %{buildroot}%{_unitdir}/fprintd.service.d/50-reatoll-goodixfp.conf
 test -f %{buildroot}/usr/lib/modules-load.d/reatoll-fingerprint.conf
 grep -q '^goodix_fp_tee$' %{buildroot}/usr/lib/modules-load.d/reatoll-fingerprint.conf
@@ -514,6 +516,12 @@ grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reat
 %{_sysconfdir}/systemd/user/luma-app-permissions.service.d/10-luma-person-session.conf
 
 %changelog
+* Sat Dec 12 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.11-1.luma.1
+- fprintd drop-in DeviceAllow for the goodixqsee nodes: the unit's
+  own allowlist (usb, spi, hidraw, cros_fp) does not cover misc 10:259
+  or qseecom 244:0, and GLib g_file_test probes with faccessat(F_OK),
+  which the cgroup device BPF answers with EPERM, so fprintd logged
+  "fingerprint device nodes missing" and ignored the reader
 * Sat Dec 12 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.10-1.luma.1
 - Fingerprint stack enablement: fprintd drop-in opening the goodixfp
   supplicant state trees under ProtectSystem=strict, modules-load.d for
