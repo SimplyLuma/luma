@@ -8,7 +8,7 @@ idle-delay=uint32 60
 
 [org/gnome/settings-daemon/plugins/power]
 # A short press is display sleep/wake, not the power-off dialog.
-power-button-action='nothing'
+power-button-action='suspend'
 # No system suspend from the login screen either: see luma-shell-handheld.dconf.
 sleep-inactive-ac-type='nothing'
 sleep-inactive-battery-type='nothing'
@@ -19,7 +19,7 @@ sleep-inactive-battery-type='nothing'
 color-scheme='prefer-dark'
 
 [org/gnome/settings-daemon/plugins/media-keys]
-# The Shell's handheld power button blanks and wakes the login screen too
-# (gnome-shell patch 0337); without this the settings daemon's static grab
-# can take the power key first and the press does nothing.
+# The Shell's power button sleeps and wakes the login screen too (gnome-shell
+# patch 0435); without this the settings daemon's static grab can take the
+# power key first.
 power-static=@as []

@@ -132,6 +132,19 @@ toggle-tiled-right=@as []
 custom-keybindings=['/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/luma-ari/', '/org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/luma-ari-assistant-key/']
 # Volume keys and knobs move 1% per press. Key repeat retains rapid adjustment.
 volume-step=1
+# The Shell owns the power button (lumaPresentation/powerButton.js): a short
+# press sleeps, holding it opens the power menu. Without the static grab the
+# settings daemon neither opens its power off dialog nor acts a second time;
+# it still keeps logind's own power-key handling inhibited.
+power-static=@as []
+
+[org/gnome/settings-daemon/plugins/power]
+# What a short press of the power button does (Settings > Power > Power
+# button): sleep. A laptop or desktop suspends, or locks and turns the screen
+# off where suspend is unavailable or blocked; a tablet or phone locks and
+# turns the screen off. 'interactive' keeps the power off dialog, 'nothing'
+# ignores the press.
+power-button-action='suspend'
 
 [org/gnome/settings-daemon/plugins/media-keys/custom-keybindings/luma-ari]
 name='Ask Ari'
