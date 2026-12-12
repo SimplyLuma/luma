@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: Apache-2.0
+# A USB serial adapter or board (Arduino, ESP32, 3D printer) belongs to the
+# person at the screen, as a controller or a scanner does. Without this it is
+# root:dialout, and the tool that programs it says "permission denied" or
+# lists no port. Cellular modems stay with ModemManager.
+ACTION=="remove", GOTO="luma_usb_serial_end"
+SUBSYSTEM!="tty", GOTO="luma_usb_serial_end"
+KERNEL!="ttyUSB[0-9]*|ttyACM[0-9]*", GOTO="luma_usb_serial_end"
+DRIVERS=="option|qcserial|sierra|qcaux", GOTO="luma_usb_serial_end"
+TAG+="uaccess"
+LABEL="luma_usb_serial_end"

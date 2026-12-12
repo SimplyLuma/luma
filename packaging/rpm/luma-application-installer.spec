@@ -257,6 +257,9 @@ ln -s ../luma-refusal-watch.service %{buildroot}%{_unitdir}/multi-user.target.wa
 install -d -m 0000 %{buildroot}%{_datadir}/luma-installer/refused
 # The one list of narrow Flatpak grants: anything else is shown as full control (flatpak_guard).
 install -D -m 0644 data/flatpak-narrow-grants.json %{buildroot}%{_datadir}/luma-installer/flatpak-narrow-grants.json
+# Devices the person plugs in, for every application (device_requests.everyday_nodes).
+install -D -m 0644 data/container-manager %{buildroot}%{_datadir}/luma-installer/container-manager
+install -D -m 0644 data/70-luma-usb-serial.rules %{buildroot}%{_prefix}/lib/udev/rules.d/70-luma-usb-serial.rules
 install -D -m 0755 bin/luma-seed-app-baseline %{buildroot}%{_bindir}/luma-seed-app-baseline
 install -D -m 0644 data/luma-app-baseline.service %{buildroot}%{_unitdir}/luma-app-baseline.service
 install -D -m 0644 data/luma-app-baseline-display-manager.conf \
@@ -421,6 +424,8 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %dir %attr(0000,root,root) %{_datadir}/luma-installer/refused
 %{_datadir}/luma-installer/icons/
 %{_datadir}/luma-installer/flatpak-narrow-grants.json
+%{_datadir}/luma-installer/container-manager
+%{_prefix}/lib/udev/rules.d/70-luma-usb-serial.rules
 %{_bindir}/luma-seed-app-baseline
 %{_unitdir}/luma-app-baseline.service
 %{_unitdir}/graphical.target.wants/luma-app-baseline.service

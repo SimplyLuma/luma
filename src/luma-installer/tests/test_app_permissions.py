@@ -391,9 +391,9 @@ class Devices(unittest.TestCase):
             dev_root.mkdir()
             (dev_root / "hidraw3").write_text("")
             wanted = [device_requests.parse_token("lighting:1d50:6089")]
-            self.assertEqual(device_requests.nodes(wanted, sys_root, dev_root), [str(dev_root / "hidraw3")])
+            self.assertEqual(device_requests.granted_nodes(wanted, sys_root, dev_root), [str(dev_root / "hidraw3")])
             other = [device_requests.parse_token("hid:046d:c52b")]
-            self.assertEqual(device_requests.nodes(other, sys_root, dev_root), [])
+            self.assertEqual(device_requests.granted_nodes(other, sys_root, dev_root), [])
 
 
 class Broker(unittest.TestCase):
