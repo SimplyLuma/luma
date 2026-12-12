@@ -54,6 +54,8 @@ ICON_NAME = APP_ID
 # separately and never per keystroke.
 AUTOSAVE_DELAY_MS = 700
 AUTOSAVE_MAX_WAIT_MS = 4000
+AUTOSAVE_INK_WAIT_MS = 20   # due while a stroke is written: look again this often...
+AUTOSAVE_INK_HOLD_MS = 10000  # ...for at most this long
 # A change written to the library elsewhere (sync) is looked at this long
 # after the first sign of it, so one sync pass is one refresh.
 STORE_SETTLE_MS = 250
@@ -261,6 +263,10 @@ class NotesWindow(AppWindow):
         self.save_source = 0
         self._dirty_since = 0
         self._saved_state: tuple | None = None
+        self._title_cleared_here = False
+        # The note whose content the editor (title, text, handwriting) holds; None while it is being
+        # loaded or cleared. Saves and the live document go only to this note.
+        self._page_note_id: str | None = None
         self.loading = False
         self.last_deleted_id: str | None = None
         self.search_visible = False
@@ -552,9 +558,8 @@ class NotesWindow(AppWindow):
     # --------------------------------------------------------- sidebar
 
     def _show_empty(self) -> None:
-        if getattr(self, "live", None) is not None:
-            self.live.close_page()
-            self.page.live_caret = None
+        self._leave_live_page()
+        self._page_note_id = None
         self.current = None
         self.current_folder = None
         self.format_toolbar.set_visible(False)
@@ -683,9 +688,18 @@ class NotesWindow(AppWindow):
 
     # ----------------------------------------------------------- pages
 
+    def _leave_live_page(self) -> None:
+        """Close the open page's live document while the editor still shows that page: closing puts what
+        the editor holds into the document, so it must never run once another note is loaded."""
+        if getattr(self, "live", None) is not None:
+            self.live.close_page()
+            self.page.live_caret = None
+
     def _open_note(self, note: Note) -> None:
         self._flush_save()
+        self._leave_live_page()
         self.loading = True
+        self._page_note_id = None
         try:
             self.current = self.store.get_note(note.id)
             self.empty_state.set_visible(False)
@@ -699,7 +713,9 @@ class NotesWindow(AppWindow):
             self._sync_editor_tag_colors()
         finally:
             self.loading = False
+        self._page_note_id = self.current.id
         self._saved_state = self._page_state()
+        self._title_cleared_here = False
         self.save_status.saved(_last_saved_label(self.current.modified_at))
         self.split.set_show_content(True)
         self._select_row_for(note.id)
@@ -736,11 +752,16 @@ class NotesWindow(AppWindow):
             folder_id=source.folder_id,
             title=f"{source.title} copy" if source.title else "",
         )
+        ink = getattr(self.page, "ink", None)
+        runs = source.runs
+        if ink is not None:
+            from .notes_ink import runs_with_own_layer
+            runs = runs_with_own_layer(runs, ink.directory)
         duplicate = self.store.update_note(
             duplicate.id,
             title=duplicate.title,
             body=source.body,
-            runs=source.runs,
+            runs=runs,
         )
         self._reload_sidebar(select_id=duplicate.id)
         self._open_note(duplicate)
@@ -756,12 +777,14 @@ class NotesWindow(AppWindow):
         was_current = self.current is not None and self.current.id == note.id
         if was_current:
             self._flush_save()
+            self._leave_live_page()
         try:
             self.store.soft_delete_note(note.id)
         except KeyError:
             return
         self.last_deleted_id = note.id
         if was_current:
+            self._page_note_id = None
             self.current = None
             self._reload_sidebar()
             replacement = next(iter(self.store.list_notes()), None)
@@ -1017,9 +1040,11 @@ class NotesWindow(AppWindow):
         body, runs = self.page.serialize()
         return (" ".join(self.title_entry.get_text().split()), body, runs)
 
-    def _content_changed(self, *_args) -> None:
-        if self.loading or self.current is None:
+    def _content_changed(self, *args) -> None:
+        if self.loading or self.current is None or self.current.id != self._page_note_id:
             return
+        if args and args[0] is self.title_entry and not self.title_entry.get_text().strip():
+            self._title_cleared_here = True      # the person emptied the title (not another device)
         if self.live is not None and self.live.page is not None:
             self.live.page.local_changed()
         self.save_status.pending()
@@ -1030,7 +1055,27 @@ class NotesWindow(AppWindow):
             GLib.source_remove(self.save_source)
         waited = (now - self._dirty_since) // 1000
         delay = max(0, min(AUTOSAVE_DELAY_MS, AUTOSAVE_MAX_WAIT_MS - waited))
-        self.save_source = GLib.timeout_add(delay, self._save)
+        self.save_source = GLib.timeout_add(delay, self._autosave)
+
+    def _scrolling(self) -> bool:
+        """True while the note is being scrolled (the window that shows it says)."""
+        return False
+
+    def _autosave(self) -> bool:
+        """The autosave timer. Never while ink is being written or the note scrolls: a save encodes and
+        writes the whole page (8 to 15 ms for a long one), which would hold up the frames that show the
+        stroke or the scroll; it waits until the pen lifts and the finished stroke is drawn (the next stroke
+        rarely follows within 100 ms), or until the scroll stops."""
+        ink = getattr(getattr(self, "page", None), "ink", None)
+        if (ink is not None and ink.busy()) or self._scrolling():
+            now = GLib.get_monotonic_time()
+            held = getattr(self, "_autosave_held", 0) or now
+            if now - held < AUTOSAVE_INK_HOLD_MS * 1000:   # (a stroke longer than that is saved as it goes)
+                self._autosave_held = held
+                self.save_source = GLib.timeout_add(AUTOSAVE_INK_WAIT_MS, self._autosave)
+                return GLib.SOURCE_REMOVE
+        self._autosave_held = 0
+        return self._save()
 
     def _can_edit_note_content(self, note_id: str) -> bool:
         return not (self.current and self.current.id == note_id) or self.editor.get_editable()
@@ -1038,7 +1083,8 @@ class NotesWindow(AppWindow):
     def _save(self) -> bool:
         self.save_source = 0
         self._dirty_since = 0
-        if self.current is None:
+        if self.current is None or self.current.id != self._page_note_id:
+            # The editor holds another note's content (or none): it is never written into this row.
             return GLib.SOURCE_REMOVE
         if not self._can_edit_note_content(self.current.id):
             return GLib.SOURCE_REMOVE
@@ -1046,6 +1092,14 @@ class NotesWindow(AppWindow):
         if state == self._saved_state:
             # Nothing new since the last save: no write, and so nothing to sync.
             self.save_status.saved()
+            return GLib.SOURCE_REMOVE
+        lost = self._losses(state)
+        if lost:
+            # Never written: a save that takes out pictures, files, recordings or the title the person did not
+            # remove here (another device's or an import's change, a page shown half loaded) would lose them.
+            print(f"prairie-notes: page {self.current.id}: not saved, it would lose {', '.join(lost)} "
+                  "that were not removed here", file=sys.stderr)
+            self.save_status.failed("Not saved: this would remove " + ", ".join(lost))
             return GLib.SOURCE_REMOVE
         title, body, runs = state
         live = self.live.active() if self.live is not None else None
@@ -1070,6 +1124,10 @@ class NotesWindow(AppWindow):
         except KeyError:
             return GLib.SOURCE_REMOVE
         self._saved_state = state
+        self._title_cleared_here = False
+        removed = getattr(self.page, "removed", None)
+        if removed is not None:
+            removed.clear()
         self.save_status.saved()
         row = self.note_rows.get(self.current.id)
         if row is not None:
@@ -1079,6 +1137,15 @@ class NotesWindow(AppWindow):
         self._refresh_semantics()
         return GLib.SOURCE_REMOVE
 
+    def _losses(self, state: tuple) -> list[str]:
+        """What saving ``state`` would take out of the page as last saved here that the person did not remove
+        here (the editor's record): pictures, files, recordings, a title made blank. [] when nothing."""
+        if self._saved_state is None:
+            return []
+        from .notes_crdt import lost_content
+        return lost_content(self._saved_state, state, removed=getattr(self.page, "removed", None),
+                            title_cleared=getattr(self, "_title_cleared_here", False))
+
     def _flush_save(self) -> None:
         if self.save_source:
             GLib.source_remove(self.save_source)
@@ -1086,7 +1153,9 @@ class NotesWindow(AppWindow):
             self._save()
 
     def _has_local_edits(self) -> bool:
-        return bool(self.save_source) or (self.current is not None and self._page_state() != self._saved_state)
+        if self.current is None or self.current.id != self._page_note_id:
+            return False  # nothing in the editor belongs to the open note
+        return bool(self.save_source) or self._page_state() != self._saved_state
 
     def _keep_version_from_elsewhere(self, state: tuple) -> bool:
         """Before a save writes over the open page, look at it in the library.
@@ -1276,6 +1345,8 @@ class NotesWindow(AppWindow):
                 pass  # Their text stays; saving keeps the other version as a copy.
             elif stored is None or stored.deleted_at is not None:
                 gone = True
+                self._leave_live_page()
+                self._page_note_id = None
                 self.current = None
             else:
                 self._reload_open_note(stored)
@@ -1298,6 +1369,7 @@ class NotesWindow(AppWindow):
         caret = self.buffer.get_iter_at_mark(self.buffer.get_insert()).get_offset()
         title_caret = self.title_entry.get_position()
         self.loading = True
+        self._page_note_id = None
         try:
             self.current = stored
             self.current_folder = stored.folder_id
@@ -1308,7 +1380,9 @@ class NotesWindow(AppWindow):
             self.title_entry.set_position(min(title_caret, len(self.title_entry.get_text())))
         finally:
             self.loading = False
+        self._page_note_id = stored.id
         self._saved_state = self._page_state()
+        self._title_cleared_here = False
         self.save_status.saved(_last_saved_label(stored.modified_at))
         self._refresh_format_buttons()
         adjustment.set_value(scrolled)

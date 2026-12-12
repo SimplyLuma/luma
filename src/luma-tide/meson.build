@@ -33,6 +33,7 @@ python.install_sources(
   'luma_tide/remote.py',
   'luma_tide/retire_overrides.py',
   'luma_tide/retire_overrides_main.py',
+  'luma_tide/sharing.py',
   'luma_tide/startup.py',
   'luma_tide/subsonic.py',
   subdir: 'luma_tide',

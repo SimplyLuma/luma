@@ -938,6 +938,14 @@ box.lumaui-menu.drawer { padding: var(--lumaui-drawer-handle-top) var(--lumaui-d
 box.lumaui-menu.drawer .lumaui-drawer-handle { margin-bottom: 12px; }
 box.lumaui-menu.open-in { min-width: var(--lumaui-open-in-min-width); }
 box.lumaui-menu.wide { min-width: calc(var(--lumaui-menu-wide-width) - 12px); } /* v70 .tsesspop: 300 less its 6 padding */
+/* The standard context menu (context_menu.ContextMenu): fixed metrics, whatever the rows carry.
+ * 220-320 wide (the widget caps it), 6 padding, 16 radius; rows 36 with their 5 px padding, 10 radius,
+ * a 16 px icon, 13 px Figtree. Keep in step with the CONTEXT_MENU_* constants. */
+box.lumaui-context-menu { min-width: 208px; padding: 6px; border-radius: 16px; font-family: Figtree, sans-serif; font-size: 13px; }
+box.lumaui-context-menu button.lumaui-menu-item { min-height: 26px; padding: 5px 10px; border-radius: 10px; font-size: 13px; font-weight: 400; }
+box.lumaui-context-menu button.lumaui-menu-item.on { font-weight: 600; }
+box.lumaui-context-menu button.lumaui-menu-item image { -gtk-icon-size: 16px; }
+box.lumaui-context-menu button.lumaui-menu-item:disabled { opacity: 0.4; }
 label.lumaui-menu-heading { margin: 6px 10px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.11px; color: @luma_muted; }
 box.lumaui-menu.drawer label.lumaui-menu-heading { margin: 0 16px 6px; }
 /* v70 .crmi: 36 tall with its 5 px padding (CSS counts the padding in; GTK's min-height is inside it). */
@@ -2137,6 +2145,8 @@ button.lumaui-text-button.key {
   box-shadow: inset 0 1px 0 @luma_key_highlight, 0 0 0 1px @luma_key_ring, 0 1px 3px @luma_key_shadow;
 }
 button.lumaui-text-button.key:hover, button.lumaui-text-button.danger-solid:hover { filter: brightness(1.08); }
+/* A media region recolours its labels; the key keeps its own ink (light key in dark mode). */
+.lumaui-media button.lumaui-text-button.key label { color: @luma_key_ink; }
 button.lumaui-text-button.danger { color: @luma_danger_ink; }
 button.lumaui-text-button.danger:hover { background: alpha(@luma_danger_fill, 0.16); }
 button.lumaui-text-button.danger-solid {

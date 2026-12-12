@@ -76,17 +76,18 @@ with test_application('org.projectluma.TideAudioDeliveryTest') as (app, root):
     target_button.emit('clicked'); settle(marker.exists)
     assert json.loads(marker.read_text()) == [str(path) for path in paths]
     assert [path.read_bytes() for path in paths] == [f'private original audio bytes {n}'.encode() for n in (1, 2)]
-    # The actual stop-and-quit implementation receives the command. Ordinary
-    # close keeps the live session; Quit must stop the same controller.
+    # The actual stop-and-quit implementation receives the command. Closing
+    # the window pauses and lets it close; Quit must stop the same controller.
     action = Gio.SimpleAction.new('quit', None)
     action.connect('activate', lambda *_: TideApplication._quit(app))
     app.add_action(action)
     if app.controller.snapshot.state is not PlaybackState.PLAYING:
         window.play_album(album)
     settle(lambda: app.controller.snapshot.state is PlaybackState.PLAYING)
-    assert TideApplication._window_closed(app, window)
-    assert not window.get_visible() and app.controller.snapshot.state is PlaybackState.PLAYING
-    window.present()
+    assert not TideApplication._window_closed(app, window)
+    assert app.controller.snapshot.state is PlaybackState.PAUSED
+    app.controller.play()
+    settle(lambda: app.controller.snapshot.state is PlaybackState.PLAYING)
     command = next(command for group in window.commands.visible_groups(menu=True)
                    for command in group.commands if command.id == 'tide.quit')
     command.execute()

@@ -149,7 +149,7 @@ dbus-run-session -- xvfb-run -a --server-args="-screen 0 1440x1000x24" env GSK_R
 dbus-run-session -- xvfb-run -a --server-args="-screen 0 1440x1000x24" env GSK_RENDERER=cairo PYTHONPATH=.:tests python3 tests/sign_in_runtime.py
 
 # Current v71 desktop and phone contracts, plus compact player/source checks.
-for runtime in deck_narrow_runtime search_panel_runtime artwork_hues_runtime v71_album_actions_runtime v71_desktop_runtime v71_startup_search_runtime creator_forms_runtime creator_audio_runtime source_navigation_runtime source_folders_runtime; do
+for runtime in deck_narrow_runtime search_panel_runtime artwork_hues_runtime v71_album_actions_runtime v71_desktop_runtime v71_startup_search_runtime creator_forms_runtime creator_audio_runtime source_navigation_runtime source_folders_runtime close_window_runtime; do
   dbus-run-session -- xvfb-run -a --server-args="-screen 0 1440x1000x24" env GSK_RENDERER=cairo GDK_DEBUG=no-portals PYTHONPATH=.:tests python3 "tests/$runtime.py"
 done
 

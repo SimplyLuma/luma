@@ -15,13 +15,59 @@ from concurrent.futures import Future
 
 
 NATIVE_ENGINE_PROFILE = Path(__file__).parent.parent / 'native-engine-profile.json'
+# DRM fourccs of the engine's capture formats (frame_receiver accepts these).
+DMABUF_FOURCCS = {int.from_bytes(name, 'little') for name in (b'AR24', b'AB24')}
+# Kernel drivers of render nodes whose DMA-BUF capture was checked on hardware
+# (content read back from the imported texture). Others keep shared memory
+# until they are checked: Adreno (msm) on Snapdragon X laptops.
+DMABUF_CHECKED_DRIVERS = {'msm', 'msm_dpu'}
 
 
-def native_frame_profile_flags(path=NATIVE_ENGINE_PROFILE):
+def render_node_drivers(root=Path('/dev/dri'), sysfs=Path('/sys/class/drm')):
+    drivers = []
+    for node in sorted(root.glob('renderD*')):
+        try:
+            drivers.append((sysfs / node.name / 'device' / 'driver').resolve(strict=True).name)
+        except OSError:
+            drivers.append('')
+    return drivers
+
+
+def dmabuf_frames_available(display=None, drivers=None):
+    """True when this host can take the engine's frames as DMA-BUFs.
+
+    Needs a render node on a checked GPU driver, so Chromium's GPU process can
+    allocate the capture buffers, and a GDK display that imports an ARGB
+    format, so the frame is never copied through the CPU. A GPU-less machine
+    (a VM or a CI worker on software rendering) keeps shared memory.
+    """
+    if drivers is None:
+        drivers = render_node_drivers()
+    if not DMABUF_CHECKED_DRIVERS.intersection(drivers):
+        return False
+    try:
+        if display is None:
+            import gi
+            gi.require_version('Gdk', '4.0')
+            from gi.repository import Gdk
+            display = Gdk.Display.get_default()
+        formats = display.get_dmabuf_formats() if display else None
+        if formats is None:
+            return False
+        return any(formats.get_format(index)[0] in DMABUF_FOURCCS
+                   for index in range(formats.get_n_formats()))
+    except Exception:       # an older GDK without the query keeps shared memory
+        return False
+
+
+def native_frame_profile_flags(path=NATIVE_ENGINE_PROFILE, dmabuf_available=dmabuf_frames_available):
     """Read the desktop producer's transport selection, outside user profiles.
 
     An installation without this optional packaged profile keeps its existing
     DMA transport. Mobile producers do not install the desktop preview profile.
+    The ARM desktop profile asks for shared memory, which costs a GPU readback,
+    a full-frame copy and a full texture upload for every damaged frame; it is
+    kept only where DMA-BUF frames cannot work (see dmabuf_frames_available).
     Shared-memory delivery still uses Chromium's GPU renderer and sandbox.
     """
     if path.is_symlink():
@@ -40,6 +86,8 @@ def native_frame_profile_flags(path=NATIVE_ENGINE_PROFILE):
             'role': 'desktop-arm-preview',
             'frame_transport': 'shm'}:
         raise ValueError('Unsupported native engine profile')
+    if dmabuf_available():
+        return []
     return ['--viola-native-shm-frame-probe']
 
 

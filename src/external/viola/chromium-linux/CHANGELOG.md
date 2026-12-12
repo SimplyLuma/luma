@@ -1,5 +1,15 @@
 # Viola Linux changes
 
+## 2026-12-11
+
+- On Snapdragon X laptops (Adreno, msm) pages reach the window as DMA-BUF
+  frames, as on x86, instead of shared memory: each damaged frame no longer
+  costs a GPU readback, a full-frame copy and a full texture upload. The
+  ARM desktop profile's shared memory now applies only without a render node
+  on a checked GPU driver or a GDK ARGB DMA-BUF import format (Pi 5, virtio
+  VMs and software rendering keep it). Host release native57; engines
+  unchanged.
+
 ## 2026-11-28
 
 - Open tabs sync live between the person's devices signed in to Luma

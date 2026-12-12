@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import json
+import re
 import uuid
 import random
 import sqlite3
@@ -19,12 +20,12 @@ from luma_appkit import (
     ActionCenter, AddRow, AvatarStack, BarAction, BarMenu, Command, CommandGroup, CommandRegistry, ContentLitHeader,
     Collaborator, CornerPill, CountBadge, DetailsItem, EmptyState, FileCard, HeroTitleField, Island, Person,
     InlineRenameField, Mark, MarkButton, MarkValue, Menu, NoteCard, RowLead, SidebarRow, NavigationSidebar, PersonAvatar, SaveStatus, ScrollView,
-    SEPARATOR, SelectionBubble, ShareSheet, ShareSubject, ShareResult, SidebarFoot, Toast, ToastHost, apply_type, icons,
+    SEPARATOR, SPACER, SelectionBubble, ShareSheet, ShareSubject, ShareResult, SidebarFoot, Toast, ToastHost, apply_type, icons,
     lumaui_tokens, type_font, type_metrics,
 )
 from luma_appkit.action_bubble import FloatingMenu, SearchMenu, MenuItem
-from luma_appkit.rows_menu import RichMenuItem
-from .notes import NotesWindow, NoteRow, FolderRow, UNTITLED, _last_saved_label
+from luma_appkit.context_menu import EDGE_MARGIN, ContextItem, ContextMenu, on_context_press
+from .notes import NotesWindow, NoteRow, FolderRow, UNTITLED, _double_click_ms, _last_saved_label
 from luma_appkit.rows_navigation import append_section
 from .notes_backend import Note, Folder
 from .notes_richtext import RichTextPage, INLINE_STYLES
@@ -33,6 +34,10 @@ from .notes_phone import NotesPhone
 
 # v71 phone: the note's title starts 20 under the title island (top 52, 48 tall).
 PHONE_TITLE_TOP = 74
+# The caret comes back this long after the note stops scrolling (_caret_holds_still).
+CARET_BACK_MS = 250
+# A note scrolled this recently is still scrolling: its autosave waits (NotesWindow._autosave).
+SCROLL_QUIET_MS = 150
 
 
 class _ToastBridge:
@@ -68,11 +73,16 @@ class _SaveStatusBridge:
 
 
 class _NotesGrain(Gtk.Widget):
-    """A fine, stable dither over the page light so its long fade stays smooth."""
+    """A fine, stable dither over the page light so its long fade stays smooth.
+
+    One texture pixel per device pixel (nearest, never scaled up), about one colour step strong, and it fades
+    out with the light, so it never shows as grain or ends at an edge.
+    """
 
     __gtype_name__ = "LumaNotesGrain"
 
     _grain = None
+    ALPHA = 3            # of 255: a white grain pixel lifts a dark page by about one 8-bit step
 
     def __init__(self):
         super().__init__(can_target=False, hexpand=True, valign=Gtk.Align.START,
@@ -89,10 +99,17 @@ class _NotesGrain(Gtk.Widget):
             for _ in range(64 * 64):
                 light = rng.getrandbits(1)
                 pixels.extend((255 if light else 0, 255 if light else 0,
-                               255 if light else 0, 10))
+                               255 if light else 0, cls.ALPHA))
             cls._grain = Gdk.MemoryTexture.new(64, 64, Gdk.MemoryFormat.R8G8B8A8,
                                                GLib.Bytes.new(bytes(pixels)), 64 * 4)
         return cls._grain
+
+    def _device_scale(self):
+        native = self.get_native()
+        surface = native.get_surface() if native is not None else None
+        if surface is not None and hasattr(surface, "get_scale"):
+            return max(1.0, surface.get_scale())
+        return float(max(1, self.get_scale_factor()))
 
     def do_snapshot(self, snapshot):
         width, height = self.get_width(), self.get_height()
@@ -101,12 +118,35 @@ class _NotesGrain(Gtk.Widget):
         bounds = Graphene.Rect().init(0, 0, width, height)
         round_corner = Graphene.Size().init(12, 12)
         square_corner = Graphene.Size().init(0, 0)
-        snapshot.push_rounded_clip(Gsk.RoundedRect().init(
-            bounds, round_corner, round_corner, square_corner, square_corner))
-        tile = Graphene.Rect().init(0, 0, 64, 64)
+        # GskRoundedRect is a plain struct: init() on a temporary hands back freed memory (a garbage clip).
+        clip = Gsk.RoundedRect()
+        clip.init(bounds, round_corner, round_corner, square_corner, square_corner)
+        snapshot.push_rounded_clip(clip)
+        side = 64 / self._device_scale()
+        tile = Graphene.Rect().init(0, 0, side, side)
+        fade = hasattr(snapshot, "push_mask")
+        if fade:
+            # Mask first (GtkSnapshot records the mask, then the source): full at the top, gone at the bottom,
+            # as the light's wash fades.
+            snapshot.push_mask(Gsk.MaskMode.ALPHA)
+            stops = []
+            for offset, alpha in ((0.0, 1.0), (0.45, 0.6), (1.0, 0.0)):
+                colour = Gdk.RGBA()
+                colour.parse(f"rgba(0,0,0,{alpha})")   # a bare Gdk.RGBA() with .alpha set came out clear
+                stop = Gsk.ColorStop()
+                stop.offset, stop.color = offset, colour
+                stops.append(stop)
+            snapshot.append_linear_gradient(bounds, Graphene.Point().init(0, 0),
+                                            Graphene.Point().init(0, height), stops)
+            snapshot.pop()
         snapshot.push_repeat(bounds, tile)
-        snapshot.append_texture(self._grain_texture(), tile)
+        if hasattr(snapshot, "append_scaled_texture"):
+            snapshot.append_scaled_texture(self._grain_texture(), Gsk.ScalingFilter.NEAREST, tile)
+        else:
+            snapshot.append_texture(self._grain_texture(), tile)
         snapshot.pop()
+        if fade:
+            snapshot.pop()
         snapshot.pop()
 
 
@@ -145,9 +185,8 @@ class _TreeRow(SidebarRow):
         self.label_stack = self.title_stack
         self.title = self.title_label
         self.label = self.title_label
-        secondary = Gtk.GestureClick(button=Gdk.BUTTON_SECONDARY)
-        secondary.connect('pressed', self._context)
-        self.add_controller(secondary)
+        # Right-click, the pen's barrel button, a long-press or the Menu key: the row's menu at the press.
+        on_context_press(self, lambda gesture, x, y: self._context(gesture, 1, x, y))
         click = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
         click.connect('pressed', lambda _g, count, _x, _y: self.begin_rename() if count == 2 else None)
         self.add_controller(click)
@@ -168,10 +207,12 @@ class _TreeRow(SidebarRow):
         return self.title_stack.get_visible_child_name() == 'rename'
 
     def _context(self, gesture, _count, x, y):
-        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        if gesture is not None:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
         commands = (self.window.folder_commands(self.folder) if self.is_folder
                     else self.window.note_commands(self.note))
         self.window.show_menu(commands, self, x, y)
+        return True
 
 
 class NotesLumaWindow(NotesPhone, NotesWindow):
@@ -392,6 +433,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.sidebar.set_name("nt-sidebar")
         self.sidebar_list = self.sidebar.list
         self.sidebar_list.connect("row-activated", self._row_activated)
+        on_context_press(self.sidebar_list, lambda gesture, x, y: self._sidebar_context(gesture, 1, x, y))
         root_drop = Gtk.DropTarget.new(GObject.TYPE_STRING, Gdk.DragAction.MOVE)
         root_drop.set_propagation_phase(Gtk.PropagationPhase.BUBBLE)
         root_drop.connect('drop', self._blank_root_drop)
@@ -502,6 +544,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.editor.set_bottom_margin(0)
         self.editor.set_hexpand(True)
         self.page.on_picture_menu = self._picture_menu
+        self.page.on_chosen = lambda: self._render_tools() if hasattr(self, "tool_items") else None
         self._apply_document_roles()
         slash_keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         slash_keys.connect("key-pressed", self._slash_key)
@@ -531,7 +574,17 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self._shared_comment_drafts = {}
         self.body_scroll = ScrollView(clamp, vexpand=True)
         self.body_scroll.set_name("nt-scroll")
+        # The note keeps what shows itself (zoom, the Canvas room, a chosen picture in sight). The viewport's
+        # own scroll to a newly focused child glided the note to the text view's top left whenever the text
+        # took focus (a picture dropped in empty space, a block started by a tap): never wanted here.
+        viewport = self.body_scroll.get_child()
+        if isinstance(viewport, Gtk.Viewport):
+            viewport.set_scroll_to_focus(False)
         self.page.ink.watch_pen(self.body_scroll)
+        self.page.ink.own_touch(self.body_scroll)
+        self._caret_held = self._scrolled_at = 0
+        for adjustment in (self.body_scroll.get_hadjustment(), self.body_scroll.get_vadjustment()):
+            adjustment.connect("value-changed", self._caret_holds_still)
         document.append(self.body_scroll)
         self.empty_state = EmptyState("No notes yet", "", "lumaui-file-text-symbolic",
                                       primary=("New note", self.create_note))
@@ -540,12 +593,51 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.corner = None
         self.format_toolbar = ActionCenter().attach(self.document_host)
         self.format_toolbar.set_name("nt-bar")
+        self.format_toolbar.connect("panel-changed", self._queue_picture_view)
         self.format_buttons = {}
         self.save_status = _SaveStatusBridge(self)
-        self.markup = self._build_markup_tools().attach(self.document_host)
+        self.markup = self._build_markup_tools()
         self._show_tools()
         GLib.idle_add(self._sync_editor_tag_colors)
         return self.document_host
+
+    def _caret_holds_still(self, _adjustment) -> None:
+        """While the note scrolls with the caret out of sight, the caret is put away; it comes back when the
+        scroll stops. Each step of a caret's blink redraws the text view (wherever the caret is), and with it
+        the whole note (its frame snapshots its children again): a scroll with a caret in the text drew the
+        note again on every other frame instead of moving the drawing it has. A caret in sight (the note
+        following the typing) stays. (Holding the blink with reset_cursor_blink is worse in GTK 4.22: its
+        delayed blink start underflows, gtktextview.c:6480, and redraws the view on every frame.)"""
+        self._scrolled_at = GLib.get_monotonic_time()
+        view = self.page.view
+        if self._caret_held:
+            GLib.source_remove(self._caret_held)
+            self._caret_held = 0
+            if self._caret_in_sight():
+                self._caret_back()
+                return
+        elif not (view.has_focus() and view.get_cursor_visible()) or self._caret_in_sight():
+            return
+        else:
+            view.set_cursor_visible(False)
+        self._caret_held = GLib.timeout_add(CARET_BACK_MS, self._caret_back)
+
+    def _caret_in_sight(self) -> bool:
+        view, scroller = self.page.view, self.body_scroll
+        buffer = view.get_buffer()
+        rect = view.get_iter_location(buffer.get_iter_at_mark(buffer.get_insert()))
+        x, y = view.buffer_to_window_coords(Gtk.TextWindowType.WIDGET, rect.x, rect.y)
+        ok, at = view.compute_point(scroller, Graphene.Point().init(x, y))
+        return bool(ok) and -rect.height < at.y < scroller.get_height() and -8 < at.x < scroller.get_width()
+
+    def _scrolling(self) -> bool:
+        return GLib.get_monotonic_time() - getattr(self, "_scrolled_at", 0) < SCROLL_QUIET_MS * 1000
+
+    def _caret_back(self) -> bool:
+        self._caret_held = 0
+        page = self.page
+        page.view.set_cursor_visible(getattr(page, "chosen", None) is None)   # (a chosen picture keeps it away)
+        return GLib.SOURCE_REMOVE
 
     # ── handwriting (notes_ink) ──
     INK_TOOLS = ('pen', 'pencil', 'highlighter', 'eraser', 'lasso', 'shapes')
@@ -563,19 +655,25 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.page.ink = NoteInk(self.page, self._ink_directory, on_tools=self._ink_tools_shown,
                                 on_changed=self._content_changed)
         self.page.ink.over.connect('selection-changed', lambda *_: self._render_tools())
+        self.page.ink.fold_details = self._fold_pen_details
+        from .notes_picture_edit import install_keys
+        self.picture_keys = install_keys(self, self.page, self._picture_undo)
         style = Adw.StyleManager.get_default()
-        style.connect('notify::dark', lambda manager, _p: self.page.ink.set_dark(manager.get_dark()))
+        style.connect('notify::dark', lambda manager, _p: (self.page.ink.set_dark(manager.get_dark()),
+                                                           self._sync_pen_ink()))
         self.page.ink.set_dark(style.get_dark())
         self.page.ink.set_style(ink='ink', width=3)
+        self.page.ink.on_tone = self._paper_tone
         self.page.ink.on_layout = self._ink_layout_shown
         self.page.ink.block_layout = getattr(self, 'document_layout', None)
-        self.page.ink.on_zoom = lambda zoom: self.ink_zoom.set_value(zoom) if self.ink_zoom else None
+        self.page.ink.on_zoom = self._ink_zoomed
         self.ink_zoom = None
 
     LAYOUT_MODES = (('scroll', 'Scroll', 'scroll-text'), ('pages', 'Pages', 'file-stack'),
                     ('canvas', 'Canvas', 'infinity'))
 
     PAPERS = (('plain', 'Plain'), ('lines', 'Lined'), ('grid', 'Grid'), ('dots', 'Dots'))
+    PAPER_COLOURS = (('', 'Automatic'), ('white', 'White'), ('cream', 'Cream'), ('grey', 'Grey'), ('dark', 'Dark'))
     PAGE_SIZES = (('a4', 'A4'), ('letter', 'Letter'))
 
     def _set_ink_layout(self, layout):
@@ -589,10 +687,12 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             Toast.show(self.document_host, 'Shown as ' + label, kind='done', undo=self.page.ink.undo_layout)
 
     def _paper_menu(self, anchor=None):
-        """Pages and Canvas: plain, lined, grid or dotted paper (the baseline grid made visible), and the page size."""
+        """Pages and Canvas: plain, lined, grid or dotted paper (the baseline grid made visible), its colour and
+        the page size."""
         ink = self.page.ink
         rows = ['Paper'] + [MenuItem(label, selected=ink.layer.paper == key,
                                      on_activate=lambda k=key: ink.set_paper(paper=k)) for key, label in self.PAPERS]
+        rows += [None, 'Colour', self._paper_colours(ink)]
         if ink.layout == 'pages':
             rows += [None, 'Page size'] + [MenuItem(label, selected=ink.layer.size == key,
                                                     on_activate=lambda k=key: ink.set_paper(size=k))
@@ -603,12 +703,223 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         menu.popup(widget or self.page.ink.widget, align='start')
         return menu
 
+    def _paper_tone(self, tone):
+        """A coloured paper is the surface: the page light and its grain step aside, the tags follow it."""
+        for layer in (getattr(self, 'light', None), getattr(self, 'grain', None)):
+            if layer is not None:
+                layer.set_visible(tone is None)
+        self._sync_editor_tag_colors()
+        self._sync_pen_ink()
+
+    def _sync_pen_ink(self):
+        """The pen tools show "Ink" as the page draws it (light on dark paper, dark on light)."""
+        markup, ink = getattr(self, 'markup', None), getattr(self.page, 'ink', None)
+        if markup is not None and ink is not None and hasattr(markup, 'set_paper_ink'):
+            markup.set_paper_ink('#f2f2f4' if ink.dark else '#1d1d22')
+
+    def _sync_editor_tag_colors(self):
+        """Quotes and ticked items follow a coloured paper's tone, not the appearance."""
+        result = super()._sync_editor_tag_colors()
+        ink = getattr(self.page, 'ink', None)
+        tone = getattr(ink, 'paper_tone', None)
+        if tone is not None:
+            base = '242,242,244' if tone == 'dark' else '29,29,34'
+            for tag, alpha in (('quote', 0.72), ('checked', 0.45)):
+                colour = Gdk.RGBA()
+                colour.parse(f'rgba({base},{alpha})')
+                self.page.tags[tag].set_property('foreground-rgba', colour)
+        return result
+
+    # The custom paper's fallback grid (no LumaUI ColorPicker): soft light papers, then deep dark ones.
+    PAPER_CUSTOM_GRID = ('#fdf6e3', '#fff4c2', '#e7f4e9', '#e5effa', '#f9e6ee', '#eee7f7',
+                         '#1f2a38', '#21302a', '#2b2233', '#382a21', '#14161a', '#000000')
+
+    def _paper_colours(self, ink):
+        """The paper's colour, as swatches at the top of the Paper menu (chosen live, the menu stays): the
+        presets, the last custom colour, and Custom... (the pen tools' colour picker, in place)."""
+        from luma_appkit.action_center import BarAction, make_control
+        from luma_appkit.bar_markup import InkSwatch
+        from luma_appkit.context import AppContext
+        from luma_appkit.rows_menu import MenuSection
+        from luma_appkit.widgets import ConnectedButtonGroup
+        from .notes_ink import PAPER_TINTS
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        row = ConnectedButtonGroup(compact=True)
+        row.set_name('nt-paper-colours')
+        row.set_halign(Gtk.Align.START)
+        box.append(row)
+        swatches = {}
+        context = AppContext.from_environment()
+        current = ink.layer.paper_colour
+        self.paper_recent = current if current.startswith('#') else self._paper_recent_saved()
+        quiet = []
+
+        def chosen(swatch):
+            if quiet:
+                return
+            key = swatch.paper_key
+            if not swatch.get_active():
+                if ink.layer.paper_colour == key:
+                    quiet.append(1)
+                    swatch.set_active(True)     # the colour in use stays chosen
+                    quiet.pop()
+                return
+            ink.set_paper(colour=key)
+            show_chosen()
+
+        def show_chosen():
+            quiet.append(1)
+            for other in list(swatches.values()) + [recent]:
+                active = other.get_visible() and other.paper_key == ink.layer.paper_colour
+                if other.get_active() != active:
+                    other.set_active(active)
+            quiet.pop()
+
+        for key, label in self.PAPER_COLOURS:
+            swatch = InkSwatch('auto' if not key else PAPER_TINTS[key][0], label, context=context)
+            swatch.paper_key = key
+            swatch.set_active(current == key)
+            swatch.connect('toggled', chosen)
+            swatch.set_name('nt-paper-' + (key or 'auto'))
+            row.append(swatch)
+            swatches[key] = swatch
+        recent = InkSwatch(self.paper_recent or '#ffffff', 'Recent colour', context=context)
+        recent.paper_key = self.paper_recent
+        recent.set_name('nt-paper-recent')
+        recent.set_visible(bool(self.paper_recent))
+        recent.set_active(bool(self.paper_recent) and current == self.paper_recent)
+        recent.connect('toggled', chosen)
+        row.append(recent)
+        slot = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, halign=Gtk.Align.CENTER, visible=False)
+        slot.set_name('nt-paper-custom')
+
+        def custom(value):
+            """A custom colour: the paper takes it live and it becomes the recent swatch."""
+            value = value.lower()
+            self.paper_recent = value
+            recent.paper_key = value
+            recent.set_value(value, 'Recent colour')
+            recent.set_visible(True)
+            ink.set_paper(colour=value)
+            show_chosen()
+            self._paper_recent_save()
+
+        def toggle_custom():
+            shown = not slot.get_visible()
+            if shown and slot.get_first_child() is None:
+                self._paper_custom_picker(slot, ink.layer.paper_colour or self.paper_recent, custom)
+            slot.set_visible(shown)
+            (more.add_css_class if shown else more.remove_css_class)('on')
+        more = make_control(BarAction('plus', tooltip='Custom\u2026', on_activate=toggle_custom))
+        more.set_name('nt-paper-custom-button')
+        more.update_property([Gtk.AccessibleProperty.LABEL], ['Custom\u2026'])
+        row.append(more)
+        box.append(slot)
+        self.paper_swatches, self.paper_recent_swatch = swatches, recent
+        self.paper_custom_slot, self.paper_custom_button, self.paper_custom = slot, more, custom
+        return MenuSection(box)
+
+    def _paper_custom_picker(self, slot, colour, on_colour):
+        """The pen tools' custom colour picker (LumaUI ColorPicker); without it, a swatch grid and a hex field."""
+        from luma_appkit.bar_markup import InkSwatch
+        from luma_appkit.context import AppContext
+        from luma_appkit.widgets import ConnectedButtonGroup
+        from .notes_ink import PAPER_TINTS
+        start = colour if colour and colour.startswith('#') else None
+        try:
+            from luma_appkit.creative_parts import ColorPicker, lumaui_module
+            available = hasattr(lumaui_module(), 'ColorPicker')
+        except (ImportError, ValueError):
+            available = False
+        if available:
+            def picked(*args):
+                rgba = next((a for a in args if hasattr(a, 'red')), None)
+                if rgba is not None:
+                    on_colour('#{:02x}{:02x}{:02x}'.format(*(round(max(0.0, min(1.0, c)) * 255)
+                                                            for c in (rgba.red, rgba.green, rgba.blue))))
+            picker = ColorPicker(start.lstrip('#').upper() if start else None, with_alpha=False,
+                                 palette=[t[0].lstrip('#').upper() for t in PAPER_TINTS.values()],
+                                 on_change=picked)
+            slot.append(picker)
+            self.paper_picker_widget = picker
+            return
+        context = AppContext.from_environment()
+        grid = self.PAPER_CUSTOM_GRID
+        for k in range(0, len(grid), 6):
+            row = ConnectedButtonGroup(compact=True)
+            for value in grid[k:k + 6]:
+                swatch = InkSwatch(value, value, context=context)
+                swatch.connect('toggled', lambda s, v=value: s.get_active() and (s.set_active(False), on_colour(v)))
+                row.append(swatch)
+            slot.append(row)
+        entry = Gtk.Entry(placeholder_text='#rrggbb', max_length=7, width_chars=9, text=start or '')
+        entry.set_name('nt-paper-hex')
+        entry.update_property([Gtk.AccessibleProperty.LABEL], ['Hex colour'])
+
+        def typed(field):
+            text = field.get_text().strip()
+            text = text if text.startswith('#') else '#' + text
+            ok = re.fullmatch(r'#[0-9a-fA-F]{6}', text) is not None
+            (field.remove_css_class if ok else field.add_css_class)('error')
+            if ok:
+                on_colour(text)
+        entry.connect('activate', typed)
+        slot.append(entry)
+        self.paper_picker_widget = entry
+
+    def _paper_recent_path(self):
+        return self._pen_tools_path().with_name('paper-colour.json')
+
+    def _paper_recent_saved(self):
+        import json
+        try:
+            value = json.loads(self._paper_recent_path().read_text(encoding='utf-8')).get('recent', '')
+        except (OSError, ValueError, AttributeError):
+            return ''
+        return value if isinstance(value, str) and re.fullmatch(r'#[0-9a-f]{6}', value) else ''
+
+    _paper_save_id = 0
+
+    def _paper_recent_save(self):
+        """The last custom colour outlives the app; a picker drag writes once, when it rests."""
+        if self._paper_save_id:
+            GLib.source_remove(self._paper_save_id)
+        self._paper_save_id = GLib.timeout_add(400, self._paper_recent_write)
+
+    def _paper_recent_write(self):
+        import json
+        self._paper_save_id = 0
+        path = self._paper_recent_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            part = path.with_suffix('.part')
+            part.write_text(json.dumps({'recent': self.paper_recent}), encoding='utf-8')
+            part.replace(path)
+        except OSError:
+            pass
+        return False
+
+    def _ink_zoomed(self, zoom):
+        if self.ink_zoom:
+            self.ink_zoom.set_value(zoom)
+        self._ink_layout_shown(self.page.ink.layout)
+
     def _ink_layout_shown(self, layout):
-        """Canvas pans sideways too and takes the whole pane; Scroll and Pages keep the reading column."""
-        canvas = layout == 'canvas'
+        """Canvas pans sideways too and takes the whole pane; Scroll and Pages keep the reading column
+        (zoomed in, they pan sideways too, wider than the column)."""
+        frame = self.page.ink.frame
+        canvas = layout == 'canvas' or frame.zoom != 1.0
         if getattr(self, 'page_clamp', None) is not None:
-            self.page_clamp.set_maximum_size(100000 if canvas else 700)
-            self.page_clamp.set_tightening_threshold(100000 if canvas else 700)
+            # Zoomed in, Scroll and Pages get their zoomed column's width, never the whole pane: a clamp
+            # wider than the column gave the frame the pane with the column at its left edge, so what was
+            # under the fingers jumped sideways when they lifted (64 px at 120 %).
+            wide = 700
+            if layout == 'canvas':
+                wide = 100000
+            elif frame.zoom != 1.0:
+                wide = max(700, frame.measure(Gtk.Orientation.HORIZONTAL, -1)[1])
+            self.page_clamp.set_maximum_size(wide)
+            self.page_clamp.set_tightening_threshold(wide)
         if getattr(self, 'body_scroll', None) is not None:
             self.body_scroll.set_policy(Gtk.PolicyType.AUTOMATIC if canvas else Gtk.PolicyType.NEVER,
                                         Gtk.PolicyType.AUTOMATIC)
@@ -617,27 +928,74 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             switch.set_current(layout)
 
     def _build_markup_tools(self):
-        from luma_appkit import MarkupTools, MARKUP_INKS
-        from luma_appkit.bar_markup import ERASER_MODES
+        """The pen tools in the bar: tools, each tool's three widths and three colours, its details in place."""
+        from luma_appkit.bar_markup import ERASER_MODES, PenTools
         from luma_appkit.context import AppContext
-        inks = ((self.INK_BLACK, 'Ink'),) + tuple(ink for ink in MARKUP_INKS if ink[1] != 'Black')
-        tools = MarkupTools(self.INK_TOOLS, context=AppContext.from_environment(), inks=inks, ink=self.INK_BLACK,
-                            widths=((2, 'Thin'), (3, 'Medium'), (6, 'Thick')), width=3,
-                            on_tool=self._ink_tool, on_ink=self._ink_colour,
-                            on_width=lambda width: self.page.ink.set_style(width=width),
-                            swatch=True, text_ink=self.INK_BLACK, options={'eraser': ERASER_MODES},
-                            on_option=lambda _tool, mode: self.page.ink.set_eraser(mode))
+        tools = PenTools(self.INK_TOOLS, context=AppContext.from_environment(), on_tool=self._ink_tool,
+                         on_style=lambda ink, width: self.page.ink.set_style(ink=ink, width=width),
+                         on_state=self._pen_tools_changed, options={'eraser': ERASER_MODES},
+                         on_option=lambda _tool, mode: self.page.ink.set_eraser(mode))
         tools.set_name('nt-ink-tools')
-        tools.set_tool('pen')
+        saved = self._pen_tools_saved()
+        tools.restore(saved)
+        self.page.ink.set_eraser(tools.option.get('eraser', 'stroke'))
+        tool = tools.saved_tool(saved) or 'pen'
+        tools.set_tool(tool)
+        self.page.ink.set_tool(tool)
         tools.set_shown(False)
+        self.markup = tools
+        self._sync_pen_ink()
         return tools
+
+    def _fold_pen_details(self) -> bool:
+        """A press on the note while the pen tools' details are grown: fold them (True), as a tap outside a
+        popover does on iPad. The bar's light dismiss may have folded them for this press already."""
+        tools = getattr(self, 'markup', None)
+        return tools is not None and tools.fold_details()
+
+    def _pen_tools_path(self):
+        from pathlib import Path
+        if os.environ.get('LUMA_NOTES_PEN_TOOLS'):
+            return Path(os.environ['LUMA_NOTES_PEN_TOOLS'])
+        if self.fixture:
+            return Path(GLib.get_user_cache_dir()) / 'luma-notes-fixture-pen-tools.json'
+        return Path(GLib.get_user_config_dir()) / 'luma' / 'notes' / 'pen-tools.json'
+
+    def _pen_tools_saved(self):
+        import json
+        try:
+            return json.loads(self._pen_tools_path().read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return None
+
+    _pen_save_id = 0
+
+    def _pen_tools_changed(self, _state):
+        """Each tool's widths and colours outlive the app; a slider's drag writes once, when it rests."""
+        if self._pen_save_id:
+            GLib.source_remove(self._pen_save_id)
+        self._pen_save_id = GLib.timeout_add(400, self._pen_tools_write)
+
+    def _pen_tools_write(self):
+        import json
+        self._pen_save_id = 0
+        path = self._pen_tools_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            part = path.with_suffix('.part')
+            part.write_text(json.dumps(self.markup.state(), sort_keys=True), encoding='utf-8')
+            part.replace(path)
+        except OSError:
+            pass
+        return False
 
     def _ink_tool(self, key):
         self.markup.set_tool(key)
         self.page.ink.set_tool(key)
 
     def _ink_colour(self, colour):
-        self.page.ink.set_style(ink='ink' if colour == self.INK_BLACK else colour)
+        """The lit tool's colour in use becomes `colour` (INK_BLACK or 'ink': the ink that follows the paper)."""
+        self.markup._set_slot_ink('ink' if colour in (self.INK_BLACK, 'ink') else colour)
 
     def _ink_tools_shown(self, shown):
         self.markup.set_shown(shown and self.current is not None)
@@ -668,15 +1026,42 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
     def _ink_undo(self, redo=False):
         (self.page.ink.redo if redo else self.page.ink.undo)()
 
-    def _draw_items(self, insert):
+    def _draw_items(self):
+        """Draw mode's row around the pen tools: Draw (on) before them; Undo, Redo and the insert group
+        (Camera, Scan, Insert) after them; Done at the end where fingers draw. Recording is in Insert."""
         ink = self.page.ink
-        items = [BarAction('pen-line', tooltip='Draw', active=ink.tools_shown(), on_activate=self._toggle_draw),
+        before = [BarAction('pen-line', tooltip='Draw', active=ink.tools_shown(), on_activate=self._toggle_draw),
+                  SEPARATOR]
+        after = [SEPARATOR,
                  BarAction('undo', tooltip='Undo', on_activate=self._ink_undo),
-                 BarAction('redo', tooltip='Redo', on_activate=lambda: self._ink_undo(True))]
-        if ink.over.has_selection:
-            items.append(BarAction('trash-2', tooltip='Delete selection', on_activate=ink.over.delete_selection))
-        # The mic records in place (design: the bar's mic in draw mode), like Insert > Recording.
-        return items + [BarAction('mic', tooltip='Record', on_activate=self._start_recording), insert]
+                 BarAction('redo', tooltip='Redo', on_activate=lambda: self._ink_undo(True)),
+                 SEPARATOR,
+                 BarAction("camera", tooltip="Take Photo", on_activate=self._take_photo),
+                 BarAction("scan-text", tooltip="Scan Documents", on_activate=self._scan_documents),
+                 self.insert_item]
+        if not ink.has_pen():
+            # Fingers draw here (no pen): Done is the way back to typing (a tap on the text is too).
+            after += [SPACER, BarAction('', 'Done', tooltip='Done', primary=True,
+                                        on_activate=lambda: ink.set_markup(False))]
+        return before, after
+
+    def _sync_lasso_actions(self):
+        """The lasso's details: Select all, Delete and Deselect, shown even when they can't act."""
+        over = self.page.ink.over
+        has = over.has_selection
+        actions = [BarAction('square-dashed', tooltip='Select all', on_activate=self._ink_select_all),
+                   BarAction('trash-2', tooltip='Delete selection', sensitive=has, danger=has,
+                             on_activate=over.delete_selection),
+                   BarAction('x', tooltip='Deselect', sensitive=has, on_activate=over.clear_selection)]
+        self.markup.set_actions('lasso', actions)
+        for item, widget in zip(actions, self.markup.actions['lasso']):
+            widget.set_name("nt-tool-" + item.tooltip.lower().replace(" ", "-"))
+
+    def _ink_select_all(self):
+        over = self.page.ink.over
+        if over.tool != 'lasso':
+            self._ink_tool('lasso')
+        over.select(over.layer.ids(), list(over._pick_boxes()))
 
     def _slash_key(self, _controller, keyval, _code, state):
         if keyval != Gdk.KEY_slash or state & (Gdk.ModifierType.CONTROL_MASK |
@@ -774,11 +1159,14 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             items.append(BarAction(icon, tooltip=label, on_activate=lambda s=style: self._tool(s)))
         self.insert_item = BarAction("plus", tooltip="Insert", on_activate=self._insert_menu)
         items.extend([SEPARATOR, BarAction("pen-line", tooltip="Draw", on_activate=self._toggle_draw),
+                      BarAction("camera", tooltip="Take Photo", on_activate=self._take_photo),
+                      BarAction("scan-text", tooltip="Scan Documents", on_activate=self._scan_documents),
                       self.insert_item])
         self.tool_items = items
         self._render_tools()
 
     def _render_tools(self):
+        self._queue_picture_view()
         if self.current is None or not self.editor.get_editable():
             self.format_toolbar.hide_bar()
             return
@@ -797,15 +1185,25 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             return
         ink = getattr(self.page, 'ink', None)
         if ink is not None and ink.tools_shown():
-            # In draw mode the bar is Draw (on), Undo, Redo, Insert; the tool row floats above it.
+            # Draw mode: the bar goes double height (LumaUI tool mode): Draw (on), the pen tools, Undo,
+            # Redo and the insert group in its row, the lit tool's details over it, in the same glass.
             phone = getattr(self, 'phone', False)
-            insert = (BarAction('image', tooltip='Add a photo', on_activate=self._choose_picture_file) if phone
-                      else self.insert_item)
-            self.format_toolbar.show_bar(self._draw_items(insert), toolbar=phone)
+            self._sync_lasso_actions()
+            before, after = self._draw_items()
+            self.format_toolbar.show_tools(self.markup, before=before, after=after, toolbar=phone)
+            for child in _children(self.format_toolbar.bar_row):
+                item = getattr(child, "bar_item", None)
+                if isinstance(item, BarAction):
+                    child.set_name("nt-tool-" + (item.tooltip or item.label).lower().replace(" ", "-"))
+            return
+        chosen = getattr(self.page, 'chosen', None)
+        if chosen is not None and chosen in self.page.pictures:
+            # A chosen picture: the bar becomes the picture's (Apple Notes / GoodNotes / Freeform).
+            self.format_toolbar.show_bar(self._picture_items(chosen), toolbar=getattr(self, 'phone', False))
             for child in _children(self.format_toolbar.bar_row):
                 item = getattr(child, "bar_item", None)
                 if item:
-                    child.set_name("nt-tool-" + (item.tooltip or item.label).lower().replace(" ", "-"))
+                    child.set_name("nt-picture-" + (item.tooltip or item.label).lower().replace(" ", "-"))
             return
         if getattr(self, 'phone', False):
             block = self.page.block_of_line(self.page.cursor_line()) if self._document_selection else set()
@@ -822,8 +1220,9 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             items = items + [SEPARATOR, self.paper_picker]
         if self.page.ink.layout == 'canvas':
             from luma_appkit.bar_items import ZoomControl
+            low, high = self.page.ink.zoom_range()
             self.ink_zoom = ZoomControl(self.page.ink.frame.zoom, self.page.ink.set_zoom,
-                                        on_fit=lambda: self.page.ink.set_zoom(1.0), minimum=0.25, maximum=4.0)
+                                        on_fit=lambda: self.page.ink.set_zoom(1.0), minimum=low, maximum=high)
             items = items + [SEPARATOR, self.ink_zoom]
         else:
             self.ink_zoom = None
@@ -937,7 +1336,10 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         if self.current is None or not self.editor.get_editable():
             return
         registry = CommandRegistry((CommandGroup(None, (
+            Command("insert.photo", "Take Photo", self._take_photo, "camera"),
+            Command("insert.scan", "Scan Documents", self._scan_documents, "scan-text"),
             Command("insert.image", "Image…", self._choose_picture_file, "image"),
+            Command("insert.pdf", "PDF pages…", self._choose_pdf_file, "file-stack"),
             Command("insert.file", "File…", self._choose_note_file, "paperclip"),
             Command("insert.recording", "Recording", self._start_recording, "mic"),
             Command("insert.divider", "Divider", self._insert_divider, "minus"),
@@ -946,10 +1348,19 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         ))))
         menu = self._menu(registry, self.format_toolbar.bar_row.get_last_child())
         menu.set_name('nt-insert-menu')
-        names = {'Image…': 'nt-insert-image', 'File…': 'nt-insert-file', 'Recording': 'nt-insert-recording',
+        names = {'Take Photo': 'nt-insert-photo', 'Scan Documents': 'nt-insert-scan', 'Image…': 'nt-insert-image', 'PDF pages…': 'nt-insert-pdf', 'File…': 'nt-insert-file', 'Recording': 'nt-insert-recording',
                  'Divider': 'nt-insert-divider', 'Note inside this one': 'nt-insert-note-inside'}
         self._label_menu_controls(names)
         return menu
+
+    # Camera and Scan: the capture view over the note (notes_capture); results go in at the caret.
+    def _take_photo(self):
+        from .notes_capture import open_capture
+        return open_capture(self, 'photo')
+
+    def _scan_documents(self):
+        from .notes_capture import open_capture
+        return open_capture(self, 'scan')
 
     def _choose_picture_file(self):
         if self.current is None or not self.editor.get_editable():
@@ -965,6 +1376,28 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         name = next(iter(parser.pictures))
         self.editor.grab_focus()
         self.page.insert_picture(name, width=620)
+
+    def _choose_pdf_file(self):
+        """A PDF's pages as pictures to write on (Pages and Canvas notes: paper you annotate)."""
+        if self.current is None or not self.editor.get_editable():
+            return
+        dialog = Gtk.FileDialog(title="Add PDF Pages")
+        pdfs = Gtk.FileFilter(name="PDF documents")
+        pdfs.add_mime_type("application/pdf")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(pdfs)
+        dialog.set_filters(filters)
+        dialog.set_default_filter(pdfs)
+        dialog.open(self, None, self._pdf_chosen)
+
+    def _pdf_chosen(self, dialog, result):
+        if self.current is None or not self.editor.get_editable():
+            return
+        try:
+            data = dialog.open_finish(result).load_bytes(None)[0].get_data()
+        except GLib.Error:
+            return
+        self.page.import_pdf(data)
 
     def _file_widget(self, metadata):
         from .notes_files import file_path
@@ -1164,32 +1597,23 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.page.changed()
         self.editor.grab_focus()
 
-    def _menu(self, registry, anchor):
-        rows, commands = [], []
-        for group in registry.visible_groups():
-            if rows:
-                rows.append(None)
-            if group.label:
-                rows.append(group.label)
-            for command in group.commands:
-                rows.append(RichMenuItem(command.label, icon=command.icon,
-                            danger=command.destructive,
-                            checked=bool(command.checked and command.checked()),
-                            on_activate=lambda cid=command.id: registry.invoke(cid)))
-                commands.append(command)
-        menu = FloatingMenu(rows)
-        for button, command in zip(menu.buttons, commands):
-            button.set_name('nt-command-' + command.id.replace('.', '-'))
-            button.set_sensitive(bool(command.enabled()))
-        menu.popup(anchor)
-        self._label_menu_controls({command.label: 'nt-command-' + command.id.replace('.', '-')
-                                   for command in commands})
+    def _menu(self, registry, anchor, x=None, y=None):
+        """A command menu: LumaUI's standard context menu, at the press point when there is one."""
+        def name(command):
+            return 'nt-command-' + command.id.replace('.', '-')
+        commands = [command for group in registry.visible_groups() for command in group.commands]
+        menu = ContextMenu.from_registry(registry, names=name)
+        if x is None or y is None:
+            menu.popup(anchor, edge=EDGE_MARGIN)
+        else:
+            menu.popup_at(anchor, x, y)
+        self._label_menu_controls({command.label: name(command) for command in commands})
         return menu
 
-    def show_menu(self, registry, parent, _x=0, _y=0):
-        # Tree and image context actions use the same public shared menu route
-        # as Insert; the inherited command_popover is the legacy renderer.
-        return self._menu(registry, parent)
+    def show_menu(self, registry, parent, x=None, y=None):
+        # Tree, blank-sidebar and picture menus all open at the press point (not under the whole
+        # list, which put a pen's menu in the screen's bottom gesture band).
+        return self._menu(registry, parent, x, y)
 
     def _picture_registry(self, picture):
         registry = super()._picture_registry(picture)
@@ -1204,18 +1628,287 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                     active_subject() and (cid == 'picture.copy' or self.editor.get_editable()) and enabled())
             for command in group.commands)) for group in registry.groups)
 
-    def _show_picture_bar(self, picture):
+    def _show_picture_bar(self, picture, x=None, y=None):
         if self.picture_bar is not None:
             self.picture_bar.popdown()
-        menu = self._menu(self._picture_registry(picture), picture)
+        menu = self._menu(self._picture_registry(picture), picture, x, y)
         menu.set_name('nt-picture-menu')
         # RichTextPage's existing controller expects a popdown method. This
         # nonvisual adapter preserves it while FloatingMenu owns presentation.
         menu.popdown = menu.close
         self.picture_bar = self.page.picture_bar = menu
 
-    def _picture_menu(self, picture, _x, _y):
-        self._show_picture_bar(picture)
+    def _picture_menu(self, picture, x, y):
+        self._show_picture_bar(picture, x, y)
+
+    def _turn_picture(self, picture):
+        """A quarter turn clockwise (a free turn is the handle at the picture's top)."""
+        self.page.ink.pictures.rotate_quarter(picture)
+
+    # ── the picture bar ──
+    PICTURE_BORDERS = ((0, 'Off'), (2, 'Thin'), (5, 'Medium'), (10, 'Thick'))
+    PICTURE_LEVELS = {'shadow': ('Shadow', ('Off', 'Soft', 'Strong')),
+                      'rounding': ('Corners', ('Square', 'Small', 'Large'))}
+
+    def _picture_items(self, picture):
+        """The bar while a picture is chosen; while cropping: Cancel, Reset, Done."""
+        edit = self.page.ink.pictures
+        if edit.crop is not None:
+            items = [BarAction('x', tooltip='Cancel crop', on_activate=self._picture_crop_cancel)]
+            if edit.crop['box'] != (0.0, 0.0, 1.0, 1.0):
+                items.append(BarAction('', 'Reset', tooltip='Reset crop', on_activate=self._picture_crop_reset))
+            items += [SPACER, BarAction('check', 'Crop', tooltip='Apply crop', on_activate=self._picture_crop_apply,
+                                        primary=True)]
+            return items
+        items = [BarAction('trash-2', tooltip='Delete picture', danger=True,
+                           on_activate=lambda: edit.delete(picture)),
+                 BarAction('replace', tooltip='Replace picture', on_activate=lambda: self._replace_picture(picture)),
+                 SEPARATOR,
+                 BarAction('crop', tooltip='Crop', on_activate=lambda: self._picture_crop(picture)),
+                 BarAction('rotate-cw', tooltip='Rotate', on_activate=lambda: edit.rotate_quarter(picture)),
+                 BarAction('flip-horizontal-2', tooltip='Flip', on_activate=lambda: edit.flip(picture)),
+                 BarAction('paintbrush', tooltip='Style', panel=lambda: self._picture_style(picture)),
+                 SEPARATOR,
+                 BarAction('copy-plus', tooltip='Duplicate', on_activate=lambda: edit.duplicate(picture)),
+                 BarAction('copy', tooltip='Copy picture', on_activate=lambda: self._copy_picture(picture))]
+        if self.page.ink.layout == 'canvas':
+            items += [SEPARATOR,
+                      BarAction('bring-to-front', tooltip='Bring forward', on_activate=lambda: self._restack(picture, 1)),
+                      BarAction('send-to-back', tooltip='Send backward', on_activate=lambda: self._restack(picture, -1))]
+        items += [SPACER, BarAction('', 'Done', tooltip='Done', primary=True,
+                                    on_activate=lambda: self.page.choose_picture(None))]
+        return items
+
+    def _picture_undo(self, redo=False):
+        """Ctrl+Z / Ctrl+Shift+Z right after a picture change (until text is typed): the note's ink history,
+        where picture steps live with strokes."""
+        ink = getattr(self.page, 'ink', None)
+        edit = getattr(ink, 'pictures', None)
+        if edit is None or not edit.active or ink.tools_shown() or not self.editor.get_editable():
+            return False
+        history = ink.over.history
+        if history is None or not (history.redo_steps if redo else history.undo_steps):
+            return False
+        edit.cancel()
+        (ink.redo if redo else ink.undo)()
+        self._render_tools()
+        return True
+
+    def _restack(self, picture, step):
+        edit = self.page.ink.pictures
+        before = edit.state(picture)
+        if self.page.restack(picture, step):
+            edit.record_from(picture, before)
+
+    def _picture_crop(self, picture):
+        self.page.ink.pictures.crop_begin(picture)
+        self._render_tools()
+
+    def _picture_crop_apply(self):
+        self.page.ink.pictures.crop_apply()
+        self._render_tools()
+
+    def _picture_crop_cancel(self):
+        self.page.ink.pictures.crop_cancel()
+        self._render_tools()
+
+    def _picture_crop_reset(self):
+        edit = self.page.ink.pictures
+        if edit.crop is not None:
+            edit.crop['box'] = (0.0, 0.0, 1.0, 1.0)
+            self.page.ink.frame.queue_draw()
+            self._render_tools()
+
+    # ── the chosen picture stays in sight over a grown bar ──
+    PICTURE_CLEARANCE = 24          # pixels between the picture and the grown bar or the pane's sides
+    PICTURE_PAN_MS = 220
+
+    def _queue_picture_view(self, *_args):
+        """After the bar is laid out (two frames on), keep the chosen picture in sight (_picture_view)."""
+        scroller = getattr(self, 'body_scroll', None)
+        if scroller is None or not scroller.get_mapped():
+            return
+        if getattr(self, '_picture_view_wait', None) is not None:
+            self._picture_view_wait[0] = 0
+            return
+        wait = self._picture_view_wait = [0]
+
+        def tick(_widget, _clock):
+            wait[0] += 1
+            if wait[0] < 2:
+                return GLib.SOURCE_CONTINUE
+            self._picture_view_wait = None
+            self._picture_view()
+            return GLib.SOURCE_REMOVE
+        scroller.add_tick_callback(tick)
+
+    def _picture_view(self):
+        """While the bar is grown (Style) or cropping, the chosen picture shows above the bar: the note pans,
+        never the picture, so its bottom sits above the bar (a picture taller than the room shows its bottom
+        part) and its sides on screen; when the bar folds the note pans back (Apple Notes' keyboard,
+        Freeform's inspector)."""
+        page, scroller = self.page, self.body_scroll
+        ink = getattr(page, 'ink', None)
+        edit = getattr(ink, 'pictures', None)
+        chosen = getattr(page, 'chosen', None)
+        bar = self.format_toolbar
+        hadj, vadj = scroller.get_hadjustment(), scroller.get_vadjustment()
+        lifted = getattr(self, '_picture_lifted', (0.0, 0.0))
+        now = (hadj.get_value(), vadj.get_value())
+        base = self._pan_goal if getattr(self, '_pan_animation', None) is not None else now
+        wanted = (edit is not None and chosen is not None and chosen in page.pictures and bar.get_visible()
+                  and (bar.grown is not None or edit.crop is not None))
+        if not wanted:
+            self._picture_room_asked = False
+            if lifted != (0.0, 0.0):
+                self._picture_lifted = (0.0, 0.0)
+                self._pan_note((base[0] - lifted[0], base[1] - lifted[1]), lambda: self._picture_room(0.0))
+            return
+        box = edit.crop_full() if edit.crop is not None else edit.box(chosen)   # cropping: the whole image
+        ok, bar_box = bar.bar.compute_bounds(scroller)
+        if box is None or not ok:
+            return
+        from .notes_picture_edit import extents
+        cx, cy, w, h, rot = box
+        ex, ey = extents(w, h, rot)
+        ok, low = page.view.compute_point(scroller, Graphene.Point().init(cx + ex, cy + ey))
+        ok2, high = page.view.compute_point(scroller, Graphene.Point().init(cx - ex, cy - ey))
+        if not (ok and ok2):
+            return
+        pending = (base[0] - now[0], base[1] - now[1])            # where a glide under way is headed
+        left, right, bottom = high.x - pending[0], low.x - pending[0], low.y - pending[1]
+        margin, room = self.PICTURE_CLEARANCE, scroller.get_width() - self.PICTURE_CLEARANCE
+        dx = 0.0
+        if left < margin and right - left <= room - margin:
+            dx = left - margin
+        elif right > room:
+            dx = min(right - room, left - margin)                  # too wide: its left part
+        dy = max(0.0, bottom - (bar_box.get_y() - self.PICTURE_CLEARANCE))
+        if abs(dx) <= 0.5 and dy <= 0.5:
+            return
+        tx, ty = base[0] + dx, base[1] + dy
+        top = vadj.get_upper() - vadj.get_page_size()
+        if ty > top + 0.5 and not getattr(self, '_picture_room_asked', False):
+            # The note ends too soon to pan that far: room below its end while the bar is grown.
+            self._picture_room_asked = True
+            scale = max(0.05, float(ink.frame.scale))
+            self._picture_room(ink.frame.lift + (ty - top) / scale + 1)
+            self._queue_picture_view()
+            return
+        self._picture_room_asked = False
+        tx = min(max(tx, hadj.get_lower()), max(hadj.get_lower(), hadj.get_upper() - hadj.get_page_size()))
+        ty = min(ty, max(top, base[1]))
+        self._picture_lifted = (lifted[0] + tx - base[0], lifted[1] + ty - base[1])
+        self._pan_note((tx, ty))
+
+    def _picture_room(self, lift):
+        frame = getattr(getattr(self.page, 'ink', None), 'frame', None)
+        if frame is not None and frame.lift != lift:
+            frame.lift = lift
+            frame.queue_resize()
+
+    def _pan_note(self, goal, done=None):
+        """Scroll the note to `goal` (x, y) in a short eased glide."""
+        hadj, vadj = self.body_scroll.get_hadjustment(), self.body_scroll.get_vadjustment()
+        old = getattr(self, '_pan_animation', None)
+        if old is not None:
+            self._pan_animation = None
+            old.pause()
+        start = (hadj.get_value(), vadj.get_value())
+
+        def step(t):
+            hadj.set_value(start[0] + (goal[0] - start[0]) * t)
+            vadj.set_value(start[1] + (goal[1] - start[1]) * t)
+        animation = Adw.TimedAnimation.new(self.body_scroll, 0.0, 1.0, self.PICTURE_PAN_MS,
+                                           Adw.CallbackAnimationTarget.new(step))
+        animation.set_easing(Adw.Easing.EASE_OUT_CUBIC)
+
+        def finished(_animation):
+            if self._pan_animation is animation:
+                self._pan_animation = None
+                if done is not None:
+                    done()
+        animation.connect('done', finished)
+        self._pan_animation, self._pan_goal = animation, goal
+        animation.play()
+
+    def _picture_style(self, picture):
+        """The Style panel the bar grows into: border (width and colour, the pen tools' swatches),
+        shadow and corners. Each choice is one undo step and shows at once."""
+        from luma_appkit.bar_markup import PEN_COLOURS, InkSwatch
+        from luma_appkit.context import AppContext
+        from luma_appkit.widgets import ConnectedButtonGroup
+        edit = self.page.ink.pictures
+        panel = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        panel.set_name('nt-picture-style')
+        panel.add_css_class('notes-picture-style')
+
+        def heading(text):
+            label = Gtk.Label(label=text, xalign=0)
+            label.add_css_class('notes-picture-style-heading')
+            panel.append(label)
+
+        def choices(name, options, current, pick):
+            group = Gtk.Box(spacing=2)                  # the LumaUI segment (one quiet fill on the choice)
+            group.add_css_class('luma-segment')
+            group.set_name(name)
+            group.set_halign(Gtk.Align.START)
+            buttons = []
+
+            def toggled(button, value):
+                if not button.get_active():
+                    if all(not b.get_active() for b in buttons):
+                        button.set_active(True)         # the one in use stays chosen
+                    return
+                for other in buttons:
+                    if other is not button and other.get_active():
+                        other.set_active(False)
+                pick(value)
+            for value, label in options:
+                button = Gtk.ToggleButton(label=label, active=value == current)
+                button.add_css_class('notes-picture-style-choice')
+                button.set_name(f'{name}-{label.lower()}')
+                button.connect('toggled', toggled, value)
+                buttons.append(button)
+                group.append(button)
+            panel.append(group)
+            return buttons
+
+        heading('Border')
+        colours = ConnectedButtonGroup(compact=True)
+        colours.set_name('nt-picture-border-colours')
+        colours.set_halign(Gtk.Align.START)
+        swatches = {}
+
+        def set_width(width):
+            edit.change(picture, border=(width, picture.border[1]))
+            colours.set_sensitive(width > 0)
+        choices('nt-picture-border', self.PICTURE_BORDERS, picture.border[0], set_width)
+
+        def set_colour(swatch, key):
+            if not swatch.get_active():
+                if picture.border[1] == key:
+                    swatch.set_active(True)
+                return
+            edit.change(picture, border=(picture.border[0] or 5, key))
+            for other_key, other in swatches.items():
+                if other_key != key and other.get_active():
+                    other.set_active(False)
+        context = AppContext.from_environment()
+        for key, label in PEN_COLOURS:
+            swatch = InkSwatch(key, label, context=context)
+            swatch.set_active(picture.border[1] == key)
+            swatch.connect('toggled', set_colour, key)
+            swatch.set_name('nt-picture-border-' + label.lower())
+            colours.append(swatch)
+            swatches[key] = swatch
+        colours.set_sensitive(picture.border[0] > 0)
+        panel.append(colours)
+        for field, (title, words) in self.PICTURE_LEVELS.items():
+            heading(title)
+            choices(f'nt-picture-{field}', list(enumerate(words)), getattr(picture, field),
+                    lambda value, f=field: edit.change(picture, **{f: value}))
+        return panel
 
     def _label_menu_controls(self, names):
         for widget in _descendants(self):
@@ -1358,6 +2051,15 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                     self.sidebar_list.append(row)
                     if item.expanded:
                         tree(item.id, depth + 1)
+                        if not self._folder_count(item.id, notes) and item.id not in folder_parents.values():
+                            # An open folder with nothing in it says so, rather than looking unopened.
+                            from luma_appkit import rows_tokens
+                            hint = Gtk.ListBoxRow(selectable=False, activatable=False)
+                            hint.set_name('nt-folder-empty-' + item.id)
+                            label = apply_type(Gtk.Label(label='No notes', xalign=0), 'caption', muted=True)
+                            label.set_margin_start((depth + 1) * int(rows_tokens.value('nav_tree', 'indent')) + 12)
+                            hint.set_child(label)
+                            self.sidebar_list.append(hint)
                 elif item.id not in shared_ids and not (self.fixture and self.store.raw_notes.get(item.id, {}).get("from")):
                     leaf(item, depth)
         def leaf(note, depth):
@@ -1752,6 +2454,53 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
     def _set_folder_expanded(self, folder_id, expanded):
         self.store.set_folder_expanded(folder_id, expanded)
         self._reload_sidebar()
+        # The folder just opened or closed stays the chosen row; the open page's row is not chosen back.
+        if (row := self.folder_rows.get(folder_id)) is not None:
+            self.sidebar_list.select_row(row)
+
+    def _row_activated(self, list_box, row):
+        if not getattr(row, 'is_folder', False):
+            return super()._row_activated(list_box, row)
+        # A folder opens or closes once per activation. The kit row already toggles itself on the
+        # keyboard's activate; a click or tap reaches only here, after the double-click time (a double
+        # click renames instead).
+        self.current_folder = row.folder.id
+        self.cancel_folder_toggle()
+        try:
+            expanded = self.store.get_folder(row.folder.id).expanded
+        except KeyError:
+            return
+        self._folder_toggle_source = GLib.timeout_add(_double_click_ms(), self._toggle_folder_once,
+                                                      row.folder.id, expanded)
+
+    def _toggle_folder_once(self, folder_id, expanded):
+        self._folder_toggle_source = 0
+        row = self.folder_rows.get(folder_id)
+        try:
+            now = self.store.get_folder(folder_id).expanded
+        except KeyError:
+            return GLib.SOURCE_REMOVE
+        if row is not None and not row.is_renaming() and now == expanded:
+            self._set_folder_expanded(folder_id, not expanded)
+        return GLib.SOURCE_REMOVE
+
+    def sidebar_commands(self):
+        """Blank sidebar space (secondary click, pen button)."""
+        return CommandRegistry((CommandGroup(None, (
+            Command('notes.new', 'New note', self.create_note, 'square-pen'),
+            Command('folders.new', 'New folder', self._new_folder_form, 'folder-plus'),
+        )),))
+
+    def _sidebar_context(self, gesture, _press, x, y):
+        if y is None:
+            return False   # the Menu key goes to the focused row's own menu
+        row = self.sidebar_list.get_row_at_y(int(y))
+        if row is not None and row.get_visible() and isinstance(row, _TreeRow):
+            return False   # a page or folder row has its own menu
+        if gesture is not None:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        self.show_menu(self.sidebar_commands(), self.sidebar_list, x, y)
+        return True
 
     def _can_leave_document(self):
         self._flush_save()
@@ -1844,7 +2593,9 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
     def folder_commands(self, folder):
         return CommandRegistry((CommandGroup(folder.name, (
             Command('folder.new-note', 'New note here', lambda: self._new_in_folder(folder), 'plus'),
-        )),))
+        )), CommandGroup(None, (
+            Command('folder.delete', 'Delete folder', lambda: self._delete_folder(folder), 'trash-2', destructive=True),
+        ))))
 
     def create_folder(self):
         # Legacy callers still reach this command; the current UI creates
@@ -1881,9 +2632,10 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         parent_id = self.store.parent_of(source.id)
         title = f'{source.title} copy' if source.title else ''
         try:
+            from .notes_ink import runs_with_own_layer
             duplicate = self.store.create_note(folder_id=source.folder_id, title=title,
-                                               parent_id=parent_id, first=True,
-                                               body=source.body, runs=source.runs)
+                                               parent_id=parent_id, first=True, body=source.body,
+                                               runs=runs_with_own_layer(source.runs, self._ink_directory()))
         except (KeyError, ValueError, OSError, sqlite3.Error) as error:
             Toast.show(self.document_host, 'Could not duplicate: ' + str(error), kind='error')
             return None
@@ -1921,11 +2673,12 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         actions.append(create_button)
         form.append(actions)
         title = 'New folder' + (' in ' + self.store.get_folder(parent_id).name if parent_id else '')
-        menu = FloatingMenu([MenuSection(form, label=title)], label=title)
+        # Custom content, deliberately: the standard menu's card and placement around a form.
+        menu = ContextMenu([MenuSection(form, label=title)], label=title)
         menu.set_name('nt-new-folder-menu')
         field.entry.set_name('nt-folder-name')
         field.entry.connect('activate', lambda _entry: create())
-        menu.popup(self.foot)
+        menu.popup(self.foot, edge=EDGE_MARGIN)
         field.grab_focus()
         self.folder_form = menu
 
@@ -1939,8 +2692,9 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         note = self.current
         if note is None:
             return
-        self.light.set_visible(True)
-        self.grain.set_visible(True)
+        plain = getattr(getattr(self.page, 'ink', None), 'paper_tone', None) is None   # a coloured paper: no light
+        self.light.set_visible(plain)
+        self.grain.set_visible(plain)
         raw = self.store.raw_notes.get(note.id, {}) if self.fixture else {}
         if self.fixture:
             self.page.clear_collaborators()
@@ -2081,12 +2835,62 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             self._render_subject()
 
     def _delete_folder(self, folder):
+        """Delete folder: its pages, and those of the folders in it, go to Recently Deleted and the
+        folders go; Undo puts both back."""
         if not self._can_leave_document():
             return
-        super()._delete_folder(folder)
-        if self.current:
-            self.current = self.store.get_note(self.current.id)
-            self._render_subject()
+        parents = self.store.folder_parents()
+
+        def inside(folder_id):
+            while folder_id:
+                if folder_id == folder.id:
+                    return True
+                folder_id = parents.get(folder_id)
+            return False
+        leaving = self.current is not None and inside(self.current.folder_id)
+        if leaving:
+            self._leave_live_page()
+        try:
+            trashed = self.store.trash_folder(folder.id)
+        except (KeyError, OSError, sqlite3.Error) as error:
+            Toast.show(self.document_host, 'Could not delete folder: ' + str(error), kind='error')
+            return
+        if self.current_folder in trashed['folder_ids']:
+            self.current_folder = None
+        if leaving:
+            self._page_note_id = None
+            self.current = None
+            self._reload_sidebar()
+            replacement = next(iter(self.store.list_notes()), None)
+            if replacement is not None:
+                self._open_note(replacement)
+            else:
+                self.loading = True
+                self.title_entry.set_text('')
+                self.page.clear()
+                self.loading = False
+                self._show_empty()
+        else:
+            self._reload_sidebar()
+            if self.current:
+                self.current = self.store.get_note(self.current.id)
+                self._render_subject()
+        self._refresh_semantics()
+        Toast.show(self.document_host, 'Deleted “' + folder.name + '”', kind='deleted',
+                   undo=lambda: self._undo_delete_folder(trashed))
+
+    def _undo_delete_folder(self, trashed):
+        if not self._can_leave_document():
+            return
+        try:
+            self.store.restore_trashed_folder(trashed)
+        except (KeyError, OSError, sqlite3.Error) as error:
+            Toast.show(self.document_host, 'Could not restore folder: ' + str(error), kind='error')
+            return
+        self._reload_sidebar()
+        if self.current is None and (first := next(iter(self.store.list_notes()), None)) is not None:
+            self._open_note(first)
+        self._refresh_semantics()
 
     def _key_pressed(self, controller, keyval, keycode, state):
         if state & Gdk.ModifierType.CONTROL_MASK and keyval in (Gdk.KEY_s, Gdk.KEY_S):
@@ -2134,12 +2938,11 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             panel.set_name('nt-move-menu')
             self.format_toolbar.grow('move', panel)
             return panel
-        rows = ['Move to'] + [RichMenuItem(('\u2003' * depth) + folder.name, icon='folder', checked=folder.id == current,
-                                           on_activate=lambda f=folder.id: move(f)) for folder, depth in folders]
-        menu = FloatingMenu(rows, label='Move to folder')
-        for button, (folder, _depth) in zip(menu.buttons, folders):
-            button.set_name('nt-move-' + folder.id)
-        menu.popup(anchor or self.corner.controls['more'])
+        rows = ['Move to'] + [ContextItem(('\u2003' * depth) + folder.name, icon='folder', checked=folder.id == current,
+                                          name='nt-move-' + folder.id, on_activate=lambda f=folder.id: move(f))
+                              for folder, depth in folders]
+        menu = ContextMenu(rows, label='Move to folder')
+        menu.popup(anchor or self.corner.controls['more'], edge=EDGE_MARGIN)
         menu.set_name('nt-move-menu')
         return menu
 
@@ -2334,16 +3137,54 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             return GLib.SOURCE_REMOVE
         Thread(target=export, daemon=True).start()
 
+    EXPORT_FORMATS = (('pdf', 'PDF', 'application/pdf', ('pdf',)),
+                      ('md', 'Markdown', 'text/markdown', ('md', 'markdown')),
+                      ('txt', 'Plain text', 'text/plain', ('txt', 'text')))
+
+    def _export_layout(self, note):
+        if self.current is not None and self.current.id == note.id and getattr(self, 'page', None) is not None:
+            return self.page.ink.layout
+        from .notes_ink import ink_run, read_layer
+        try:
+            layer = read_layer(ink_run(note.runs), self._ink_directory())
+        except (OSError, ValueError):
+            layer = None
+        return getattr(layer, 'layout', 'scroll') if layer is not None else 'scroll'
+
     def _export_note(self, note):
-        if self.fixture:
-            Toast.show(self.document_host, 'Exported as Markdown')
-            return
+        """Save a copy: PDF (the note as it looks), Markdown or plain text, as the chosen filter or name says."""
+        from .notes_print import is_rich
         if self.current and self.current.id == note.id:
             if not self._can_leave_document():
                 return
         note = self.store.get_note(note.id)
+        default = 'pdf' if is_rich(note, self._export_layout(note)) else 'md'
+        if self.fixture:
+            Toast.show(self.document_host, 'Exported as ' + ('PDF' if default == 'pdf' else 'Markdown'))
+            return
         name = ''.join(char for char in note.display_title if char not in '/\\:*?"<>|').strip() or 'Note'
-        dialog = Gtk.FileDialog(title='Export as Markdown', initial_name=f'{name}.md')
+        filters, chosen_filter = Gio.ListStore.new(Gtk.FileFilter), None
+        for key, label, mime, suffixes in self.EXPORT_FORMATS:
+            file_filter = Gtk.FileFilter(name=label)
+            file_filter.add_mime_type(mime)
+            for suffix in suffixes:
+                file_filter.add_suffix(suffix)
+            filters.append(file_filter)
+            if key == default:
+                chosen_filter = file_filter
+        dialog = Gtk.FileDialog(title='Save a copy', initial_name=f'{name}.{default}',
+                                filters=filters, default_filter=chosen_filter)
+
+        def format_of(source, target):
+            suffix = os.path.splitext(target)[1].lower().lstrip('.')
+            for key, _label, _mime, suffixes in self.EXPORT_FORMATS:
+                if suffix in suffixes:
+                    return key, target
+            picked = source.get_default_filter() if hasattr(source, 'get_default_filter') else None
+            label = picked.get_name() if picked is not None else None
+            key = next((k for k, l, _m, _s in self.EXPORT_FORMATS if l == label), default)
+            return key, f'{target}.{key}'
+
         def chosen(source, result):
             try:
                 target = source.save_finish(result).get_path()
@@ -2352,16 +3193,39 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             if not target:
                 Toast.show(self.document_host, 'Choose a local destination', kind='error')
                 return
+            key, target = format_of(source, target)
+            plan = None
+            if key == 'pdf':
+                if getattr(self, '_closed', False) or self.current is None or self.current.id != note.id:
+                    Toast.show(self.document_host, 'Open the note to save it as PDF', kind='error')
+                    return
+                from .notes_print import capture
+                try:
+                    plan = capture(self)   # the snapshot is taken here; drawing the pages runs off the main thread
+                except Exception as failure:   # a widget that cannot be drawn must not take the window down
+                    Toast.show(self.document_host, f'Could not export: {failure}', kind='error')
+                    return
+
             def export():
                 from pathlib import Path
-                from .notes_export import export_markdown
                 error = None
                 try:
-                    export_markdown(note, Path(target))
-                except (OSError, ValueError, TypeError) as failure:
+                    if key == 'pdf':
+                        from .notes_print import write_pdf
+                        write_pdf(plan, Path(target), note.display_title)
+                    elif key == 'txt':
+                        from .notes_print import write_text
+                        write_text(note, Path(target))
+                    else:
+                        from .notes_export import export_markdown
+                        export_markdown(note, Path(target))
+                except (OSError, ValueError, TypeError, MemoryError) as failure:
                     error = str(failure)
+                except Exception as failure:   # cairo.Error and friends
+                    error = str(failure) or type(failure).__name__
                 GLib.idle_add(finished, error)
             Thread(target=export, daemon=True).start()
+
         def finished(error):
             if not getattr(self, '_closed', False):
                 Toast.show(self.document_host, f'Could not export: {error}' if error else
@@ -2428,35 +3292,28 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         return super()._close_notes(window)
 
     def _print_note(self, note=None):
+        """Print the note as it looks: the same pages Save a copy writes as PDF."""
         note = note or self.current
         if note is None or self.fixture:
             return
         if not self._can_leave_document():
             return
         note = self.store.get_note(note.id)
-        from math import ceil
-        from gi.repository import PangoCairo
+        if self.current is None or self.current.id != note.id:
+            return
+        from .notes_print import capture, draw_page
+        try:
+            plan = capture(self)
+        except Exception as failure:
+            Toast.show(self.document_host, f'Could not print: {failure}', kind='error')
+            return
         operation = Gtk.PrintOperation()
         operation.set_job_name(note.display_title)
-        text = note.display_title + '\n\n' + note.plain_text.replace('\ufffc', '[Image]')
-        state = {}
-        def begin(op, context):
-            layout = context.create_pango_layout()
-            layout.set_font_description(type_font('reading'))
-            layout.set_width(round(context.get_width() * Pango.SCALE))
-            layout.set_wrap(Pango.WrapMode.WORD_CHAR)
-            layout.set_text(text, -1)
-            state['layout'] = layout
-            op.set_n_pages(max(1, ceil(layout.get_pixel_size()[1] / context.get_height())))
-        def draw(_op, context, page):
-            cairo = context.get_cairo_context()
-            cairo.save()
-            cairo.rectangle(0, 0, context.get_width(), context.get_height())
-            cairo.clip()
-            cairo.translate(0, -page * context.get_height())
-            PangoCairo.show_layout(cairo, state['layout'])
-            cairo.restore()
-        operation.connect('begin-print', begin)
+        operation.set_n_pages(len(plan.pages))
+        operation.set_use_full_page(False)
+
+        def draw(_op, context, index):
+            draw_page(plan, index, context.get_cairo_context(), fit=(context.get_width(), context.get_height()))
         operation.connect('draw-page', draw)
         try:
             operation.run(Gtk.PrintOperationAction.PRINT_DIALOG, self)

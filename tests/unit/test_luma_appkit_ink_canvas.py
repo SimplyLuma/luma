@@ -260,7 +260,8 @@ class InkCanvasTest(unittest.TestCase):
         c.set_style(width=4)
         pen(c, hline(100, 200, 130, p=1.0))
         pen(c, hline(420, 460, 150, p=1.0))         # moves with the photo (carried)
-        carried_id = c.layer.strokes()[-1].id
+        # (by place: two strokes stamped in the same millisecond have no set drawing order)
+        carried_id = next(s.id for s in c.layer.strokes() if s.bounds()[0] > 300)
         c.set_tool('lasso')
         pen(c, [(80, 80, 1), (500, 80, 1), (500, 180, 1), (80, 180, 1), (80, 82, 1)])
         self.assertEqual(c.picked, ['photo'])
@@ -296,7 +297,8 @@ class InkCanvasTest(unittest.TestCase):
         self.assertLess(max(p[0] for p in s.points), 301)
         c.set_tool('shapes')
         pen(c, [(100, 400, 1), (180, 430, 1), (300, 410, 1)])
-        self.assertEqual(c.layer.strokes()[-1].shape, 'line')
+        line = next(s for s in c.layer.strokes() if s.bounds()[1] > 300)   # (same-millisecond strokes: by place)
+        self.assertEqual(line.shape, 'line')
 
     def test_eraser_mode_toggle(self):
         c = self.canvas()
@@ -317,6 +319,45 @@ class InkCanvasTest(unittest.TestCase):
         c.set_dark(True)
         pen(c, hline(100, 400, 200, p=1.0))
         self.assertGreater(pixels(render(c, dark=True))(250, 200)[0], 200)
+
+    def test_a_new_stroke_adds_one_node_to_the_finished_ink(self):
+        """A full page: finishing a stroke fills only that stroke; the others keep their nodes (the renderer
+        sees the same objects and repaints only the new one), also when the canvas's place is asked for
+        and stays put. A change of place, or anything but adding, places every stroke again."""
+        c = self.canvas()
+        fills = []
+        fill = c._fill
+        c._fill = lambda *a, **k: (fills.append(1), fill(*a, **k))
+        token = object()
+        c.placement = lambda stroke: (10.0, 0.0, 1.0)
+        c.placement_token = lambda: token
+        for k in range(60):
+            pen(c, scribble(20 + (k % 10) * 70, 30 + (k // 10) * 16, 50, n=40, seed=k))
+        c.do_snapshot(Gtk.Snapshot())
+        before = list(c._nodes)
+        del fills[:]
+        pen(c, scribble(20, 400, 50, n=40))
+        c.do_snapshot(Gtk.Snapshot())
+        self.assertEqual(len(fills), 1)
+        self.assertEqual(len(c._nodes), 61)
+        self.assertTrue(all(a is b for a, b in zip(before, c._nodes)))
+        token = object()                               # the app placed its strokes again
+        del fills[:]
+        pen(c, scribble(90, 400, 50, n=40))
+        c.do_snapshot(Gtk.Snapshot())
+        self.assertEqual(len(fills), 1)                # same places: the nodes are kept all the same
+        c.placement = lambda stroke: (30.0, 0.0, 1.0)  # moved: kept shapes, moved
+        c.refresh()
+        c.do_snapshot(Gtk.Snapshot())
+        self.assertEqual(len(fills), 1)
+        c.set_tool('eraser')
+        pen(c, [(20 + 30 + 25, 390, 1.0), (20 + 30 + 25, 410, 1.0)], tool='eraser')
+        c.do_snapshot(Gtk.Snapshot())
+        self.assertEqual(len(c._nodes), 61)
+        c.set_dark(True)                               # the ink's colour changed: every stroke filled again
+        del fills[:]
+        c.do_snapshot(Gtk.Snapshot())
+        self.assertEqual(len(fills), 61)
 
     def test_live_frame_cost(self):
         """Each frame appends the cached ink node and fills the live stroke: measured with 300 finished
@@ -403,3 +444,4 @@ class InkCanvasTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+

@@ -230,6 +230,39 @@ class CreatorNotesTests(unittest.TestCase):
         self.assertIs(w.light.get_ancestor(Island).get_overflow(), Gtk.Overflow.HIDDEN)
         self.capture('notes-rounded-island')
 
+    def test_grain_is_device_pixels_faint_and_fades_out(self):
+        # A grain drawn at logical pixels is scaled up (and blurred) on a 1.5x/2x screen and showed as static
+        # ending at a hard edge across the Canvas.
+        from gi.repository import Gsk
+        grain = self.window.grain
+        grain.set_visible(True)
+        pump(.2)
+        if grain.get_width() <= 0:
+            grain.size_allocate(800, 380, -1)
+        self.assertGreater(grain.get_width(), 0)
+        snapshot = Gtk.Snapshot()
+        grain.do_snapshot(snapshot)
+        kinds, tiles = set(), []
+        def walk(node):
+            if node is None:
+                return
+            kind = node.get_node_type()
+            kinds.add(kind)
+            if kind == Gsk.RenderNodeType.REPEAT_NODE:
+                tiles.append(node.get_child_bounds())
+            for i in range(node.get_n_children()) if hasattr(node, 'get_n_children') else ():
+                walk(node.get_child(i))
+            if kind == Gsk.RenderNodeType.MASK_NODE:
+                walk(node.get_source()); walk(node.get_mask())
+            elif hasattr(node, 'get_child') and not hasattr(node, 'get_n_children'):
+                walk(node.get_child())
+        node = snapshot.to_node()
+        walk(node)
+        self.assertIn(Gsk.RenderNodeType.MASK_NODE, kinds)
+        self.assertIn(Gsk.RenderNodeType.TEXTURE_SCALE_NODE, kinds)
+        self.assertAlmostEqual(tiles[0].get_width(), 64 / grain._device_scale())
+        self.assertLessEqual(grain.ALPHA, 4)
+
     def test_delete_visible_undo_restores_saved_body_selection_and_hidden_nested_path(self):
         w = self.window
         outer = w.store.create_folder('Outer')

@@ -24,7 +24,10 @@ class EngineLifecycleTest(unittest.TestCase):
                 'schema': 'org.projectluma.viola.native-engine-profile/v1',
                 'role': 'desktop-arm-preview', 'frame_transport': 'shm'}))
             path.write_bytes(approved.read_bytes())
-            self.assertEqual(native_frame_profile_flags(path), ['--viola-native-shm-frame-probe'])
+            self.assertEqual(native_frame_profile_flags(path, dmabuf_available=lambda: False),
+                             ['--viola-native-shm-frame-probe'])
+            # A GPU host that imports DMA-BUF frames never pays the shared-memory copy.
+            self.assertEqual(native_frame_profile_flags(path, dmabuf_available=lambda: True), [])
             profile = json.loads(path.read_text())
             for change in ({'role': 'mobile'}, {'frame_transport': 'anything'}, {'extra': True}):
                 with self.subTest(change=change):
@@ -41,6 +44,55 @@ class EngineLifecycleTest(unittest.TestCase):
             approved.unlink()
             with self.assertRaises(ValueError):
                 native_frame_profile_flags(path)
+
+    def test_dmabuf_frames_need_a_render_node_and_an_argb_import_format(self):
+        from engine_pipe import dmabuf_frames_available
+
+        class Formats:
+            def __init__(self, entries):
+                self.entries = entries
+            def get_n_formats(self):
+                return len(self.entries)
+            def get_format(self, index):
+                return self.entries[index]
+
+        class Display:
+            def __init__(self, formats):
+                self.formats = formats
+            def get_dmabuf_formats(self):
+                return self.formats
+
+        fourcc = lambda name: int.from_bytes(name, 'little')
+        adreno = ['msm_dpu']
+        argb = Display(Formats([(fourcc(b'NV12'), 0), (fourcc(b'AR24'), 0x0100000000000001)]))
+        abgr = Display(Formats([(fourcc(b'AB24'), 0)]))
+        yuv_only = Display(Formats([(fourcc(b'NV12'), 0)]))
+        self.assertTrue(dmabuf_frames_available(argb, adreno))
+        self.assertTrue(dmabuf_frames_available(abgr, ['msm']))
+        self.assertFalse(dmabuf_frames_available(yuv_only, adreno))
+        self.assertFalse(dmabuf_frames_available(argb, []))           # no GPU: software rendering
+        self.assertFalse(dmabuf_frames_available(argb, ['virtio-pci']))  # not checked yet
+        self.assertFalse(dmabuf_frames_available(argb, ['v3d']))         # not checked yet
+        self.assertFalse(dmabuf_frames_available(Display(None), adreno))
+
+        class OldGdk:
+            def get_dmabuf_formats(self):
+                raise AttributeError('get_dmabuf_formats')
+        self.assertFalse(dmabuf_frames_available(OldGdk(), adreno))
+
+    def test_render_node_drivers_reads_sysfs(self):
+        from engine_pipe import render_node_drivers
+        with tempfile.TemporaryDirectory() as directory:
+            root, sysfs = Path(directory) / 'dri', Path(directory) / 'drm'
+            root.mkdir()
+            (root / 'renderD128').touch()
+            (root / 'card1').touch()
+            (root / 'renderD129').touch()
+            driver = Path(directory) / 'drivers' / 'msm_dpu'
+            driver.mkdir(parents=True)
+            (sysfs / 'renderD128' / 'device').mkdir(parents=True)
+            (sysfs / 'renderD128' / 'device' / 'driver').symlink_to(driver)
+            self.assertEqual(render_node_drivers(root, sysfs), ['msm_dpu', ''])
 
     def test_child_receives_supported_gtk3_and_retained_security_arguments(self):
         # Exercise actual child argv for both pipe modes. The compositor stub
