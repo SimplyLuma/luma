@@ -169,6 +169,40 @@ class Engine(unittest.TestCase):
         drop.assert_not_called()
         self.assertEqual(engine.paused("phosh")["reason"], "its shell did not answer")
 
+    def test_turning_a_desktop_off_leaves_no_trial_records(self):
+        manifest = record("hyprland", [])
+        state = Path(self.directory.name) / "session-trial"
+        with mock.patch.object(session_trial, "STATE", state), mock.patch.object(session_trial, "run"):
+            session_trial.arm("hyprland")
+            self.assertTrue((state / "untried/hyprland").exists())
+            journal = mock.Mock(record={**engine.new_record("hyprland", "remove", False, manifest=manifest),
+                                        "mod": "hyprland"})
+            with mock.patch.object(engine, "forget_sessions", lambda manifest: []), \
+                    mock.patch.object(engine.mod_refs, "offer", lambda name: None), \
+                    mock.patch.object(engine.mod_refs, "fetched", lambda name: False):
+                engine.finish(journal, manifest)
+        self.assertFalse(state.exists())
+
+    def test_turning_one_desktop_off_keeps_another_ones_trial(self):
+        state = Path(self.directory.name) / "session-trial"
+        with mock.patch.object(session_trial, "STATE", state), mock.patch.object(session_trial, "run"):
+            session_trial.arm("hyprland")
+            session_trial.arm("phosh")
+            session_trial.disarm("hyprland")
+        self.assertEqual(sorted(str(path.relative_to(state)) for path in state.rglob("*")),
+                         ["failures", "failures/phosh.json", "untried", "untried/phosh"])
+
+    def test_a_pause_keeps_the_trial_count(self):
+        manifest = record("phosh", [])
+        state = Path(self.directory.name) / "session-trial"
+        with mock.patch.object(session_trial, "STATE", state), mock.patch.object(session_trial, "run"):
+            session_trial.arm("phosh")
+            journal = mock.Mock(record={**engine.new_record("phosh", "remove", False, manifest=manifest,
+                                                            pause="its shell did not answer"), "mod": "phosh"})
+            with mock.patch.object(engine, "forget_sessions", lambda manifest: []):
+                engine.finish(journal, manifest)
+        self.assertTrue((state / "failures/phosh.json").exists())
+
 
 class Model(unittest.TestCase):
     def test_the_listing_carries_the_presentation(self):

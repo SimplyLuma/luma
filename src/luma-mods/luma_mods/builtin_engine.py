@@ -1361,6 +1361,9 @@ def finish(journal: Journal, manifest: dict) -> None:
         journal.phase("freeing", 4)
         if is_desktop(manifest):
             record["sessions_forgotten"] = forget_sessions(manifest)
+            if not record.get("pause"):
+                from . import session_trial
+                session_trial.disarm(name)
             if record.get("pause"):
                 # Paused (session_trial.py): off and gone from sign-in, its download kept, so turning it on
                 # again tries it again without a download.
