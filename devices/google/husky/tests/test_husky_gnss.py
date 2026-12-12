@@ -15,6 +15,8 @@ ROOT = Path(__file__).resolve().parents[4]
 GNSS = ROOT / "scripts/mobile/husky/initramfs/gnss"
 sys.path.insert(0, str(GNSS))
 import transport  # noqa: E402
+sys.path.insert(0, str(ROOT / "scripts/mobile/husky"))
+import gnss_setup  # noqa: E402
 from meif import OnChipFix, Packet, PacketStream  # noqa: E402
 
 loader = importlib.machinery.SourceFileLoader("luma_husky_gnssd", str(GNSS / "luma-husky-gnssd"))
@@ -121,6 +123,47 @@ class DaemonTest(unittest.TestCase):
             text = (GNSS / name).read_text()
             self.assertNotIn("LOCAL", text)
             self.assertNotIn("allow_tx", text)
+
+
+class SetupTest(unittest.TestCase):
+    """The setup template: ours, with gpsd's firmware only as references."""
+
+    def rows(self):
+        return gnss_setup.TEMPLATE.read_text().splitlines()
+
+    def test_rows_and_references_cover_the_firmware_exactly(self):
+        rows = self.rows()
+        self.assertEqual(len(rows), 241)
+        covered = [set() for _ in gnss_setup.SEGMENTS]
+        for row in rows:
+            stamp, reliable, payload, bri, ctl = row.split()
+            float(stamp), int(bri), int(ctl)
+            self.assertIn(reliable, ("0", "1"))
+            for segment, offset, size in gnss_setup.REFERENCE.findall(payload):
+                segment, offset, size = int(segment), int(offset), int(size)
+                covered[segment].update(range(offset, offset + size))
+            bytes.fromhex(gnss_setup.REFERENCE.sub("", payload))
+        # Offsets count escaped bytes: each segment is covered from 0 without a gap,
+        # at least as long as the raw segment (gnss_setup checks the exact end).
+        for seen, (_, size) in zip(covered, gnss_setup.SEGMENTS):
+            self.assertEqual(seen, set(range(max(seen) + 1)))
+            self.assertGreaterEqual(len(seen), size)
+
+    def test_live_reports_and_receiver_settings(self):
+        text = gnss_setup.TEMPLATE.read_text()
+        self.assertIn(b"lna_mask:3;rf_mode:2;".hex(), text)
+        self.assertIn(b"WN:2216;".hex(), text)
+
+    def test_other_gpsd_builds_are_refused(self):
+        with self.assertRaises(SystemExit):
+            gnss_setup.generate(b"not the pinned gpsd")
+
+    @unittest.skipUnless(os.environ.get("LUMA_HUSKY_GPSD"), "needs the vendor gpsd (LUMA_HUSKY_GPSD)")
+    def test_rebuilds_the_verified_setup(self):
+        import hashlib
+        text = gnss_setup.generate(Path(os.environ["LUMA_HUSKY_GPSD"]).read_bytes())
+        self.assertEqual(hashlib.sha256(text.encode()).hexdigest(),
+                         "55bdd2082e834eacaa04258559a97e530b22e0710b02fda4b12c1e5e1c2cf508")
 
 
 if __name__ == "__main__":

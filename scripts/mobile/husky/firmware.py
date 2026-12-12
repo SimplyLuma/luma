@@ -27,6 +27,9 @@ import sys
 import tempfile
 from pathlib import Path, PurePosixPath
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gnss_setup  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[3]
 MANIFEST = ROOT / "devices/google/husky/firmware.manifest"
 
@@ -50,6 +53,8 @@ FILES = [
     ("firmware/cs35l41-dsp1-spk-prot.wmfw", "cirrus/cs35l41-dsp1-spk-prot-husky.wmfw", True),
     ("firmware/cs35l41-dsp1-spk-prot.bin", "cirrus/cs35l41-dsp1-spk-prot-husky.bin", True),
     ("firmware/R-cs35l41-dsp1-spk-prot.bin", "cirrus/cs35l41-dsp1-spk-prot-husky-r.bin", True),
+    # BCM47765 GNSS receiver patch (luma-husky-gnssd loads it at start).
+    ("firmware/SensorHub.patch", "brcm/gnss/SensorHub.patch", True),
 ]
 # BCM4398 Wi-Fi: firmware, NVRAM, CLM and TX-cap blobs for every SKU on the
 # image; bcmdhd appends the chip revision or SKU itself. Retail Pixel 8 Pros
@@ -180,6 +185,13 @@ def extract(args):
                 raise SystemExit(f"error: firmware/{name} not in vendor")
         for name in sorted(wifi):
             dump(vendor, f"firmware/{name}", out / "bcmdhd" / name)
+        # GNSS receiver setup: its ESW firmware exists only inside gpsd, which
+        # is read here and not kept (gnss_setup.py).
+        gpsd = tmp / "gpsd"
+        dump(vendor, gnss_setup.GPSD, gpsd)
+        (out / "brcm/gnss/onchip-setup.txt").write_text(gnss_setup.generate(gpsd.read_bytes()))
+        os.chmod(out / "brcm/gnss/onchip-setup.txt", 0o644)
+        gpsd.unlink()
         build = debugfs(vendor, "cat build.prop")
     for line in build.splitlines():
         if line.startswith("ro.vendor.build.fingerprint="):

@@ -1,4 +1,4 @@
-H	34	-	-	-
+H	36	-	-	-
 D	755	-	bcmdhd	-
 F	644	353632886f3aff0f2760f93f7b95abf90f4cbbcc910d02b0664c9b2274dc2ad0	bcmdhd/bcmdhd.cal_JP	-
 F	644	353632886f3aff0f2760f93f7b95abf90f4cbbcc910d02b0664c9b2274dc2ad0	bcmdhd/bcmdhd.cal_MMW	-
@@ -18,6 +18,9 @@ F	644	2e345da9717b43586bf87b2bf5d4962e3988912ef9a74d96d39caa19529b0bf2	bcmdhd/bc
 F	644	1e23308bae4dcd323c14926a5ed9dd6ea9c41e23dd59b819184e4093bbf9a718	bcmdhd/fw_bcmdhd.bin_4398_d0	-
 D	755	-	brcm	-
 F	644	143ba7846c51f0c5f0bc512b44cbd21357ce7d6d4328faa4d9218f2915a931d7	brcm/BCM.hcd	-
+D	755	-	brcm/gnss	-
+F	644	ba8fe38ffd9e9b20c7b679eea1d6315e3315a5dd66b00bd3f930b00d57d5ea55	brcm/gnss/SensorHub.patch	-
+F	644	55bdd2082e834eacaa04258559a97e530b22e0710b02fda4b12c1e5e1c2cf508	brcm/gnss/onchip-setup.txt	-
 D	755	-	cirrus	-
 F	644	d8567a2b01393948fe72ed512dcc32a02c7658d2fc87b96842a233bfee1083b2	cirrus/cs35l41-dsp1-spk-prot-husky-r.bin	-
 F	644	600cab74f87e6a4987ce3b622e5a6657244f3e7017868e85930616416679c6f0	cirrus/cs35l41-dsp1-spk-prot-husky.bin	-
