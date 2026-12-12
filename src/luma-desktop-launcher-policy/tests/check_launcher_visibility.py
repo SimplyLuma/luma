@@ -11,8 +11,9 @@ import subprocess
 import sys
 import tempfile
 
-HIDDEN = {"org.projectluma.Mods.desktop": "luma-mods",
-          "org.projectluma.SoftwareUpdate.desktop": "luma-depot --view updates"}
+HIDDEN = {"org.projectluma.SoftwareUpdate.desktop": "luma-depot --view updates"}
+# Shown from the provider package itself; the policy must never ship an override for these.
+NO_OVERRIDE = ("org.projectluma.Mods.desktop",)
 VISIBLE = ("org.projectluma.Terminal.desktop", "org.projectluma.Calculator.desktop")
 
 
@@ -56,6 +57,8 @@ def main():
         probe(args.probe)
         return
     source = Path(__file__).resolve().parents[1] / "applications"
+    for desktop in NO_OVERRIDE:
+        assert not (source / desktop).exists(), f"{desktop} must not be overridden"
     with tempfile.TemporaryDirectory(prefix="luma-launcher-policy-") as temp:
         root = Path(temp)
         providers = root / "providers"

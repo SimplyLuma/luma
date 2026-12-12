@@ -95,7 +95,8 @@ composition, rather than merely filtering their icons. OpenEmu and Imager are
 optional applications and are excluded from the default image. Their source
 and support for independently installed applications are preserved.
 
-Mods is hidden by a standard immutable NoDisplay override. Displays is retired;
+Mods shows in the app grid and search from its own package entry; no override
+hides it. Displays is retired;
 display controls live in Settings. The
 Mods transactional/recovery provider remains intact; this decision does not
 enable arbitrary GNOME extensions or privileged Mod payloads. Luma Search,
