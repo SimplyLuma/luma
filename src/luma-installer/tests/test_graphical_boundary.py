@@ -94,6 +94,10 @@ class GraphicalBoundary(unittest.TestCase):
                 # The bus lives at the address a toolkit reads from the session
                 # bus, and its directory exists before the bind.
                 self.assertIn(str(capsule_runtime/'at-spi'),args)
+                # Every spelling of the home folder is the same folder, with the person's folders in it.
+                inside=home.resolve()
+                self.assertEqual([args[i:i+3] for i,a in enumerate(args) if a=='--symlink' and '/home/' in args[i+2]],
+                                 [['--symlink',str(inside),f'/home/{inside.name}'],['--symlink',str(inside),'/home/luma']])
                 # A session without the application socket shares no PipeWire socket.
                 self.assertNotIn(str(runtime/'pipewire-0'),args)
                 proxied=str(runtime/'luma-installer-bus/fixture.a11y')

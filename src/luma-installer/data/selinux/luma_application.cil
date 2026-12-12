@@ -200,6 +200,9 @@
     (allow process usb_device_t (chr_file (getattr open read write ioctl lock)))
     (allow process usbtty_device_t (chr_file (getattr open read write ioctl lock)))
     (allow process event_device_t (chr_file (getattr open read write ioctl lock)))
+    ; /dev/input/js*: the older controller interface (Wine, SDL's fallback, AntiMicroX).
+    ; It shares its type with /dev/input/mouse* and mice, which only root may open.
+    (allow process mouse_device_t (chr_file (getattr open read ioctl lock)))
 )
 ; The store and its checkouts, per person. Without these a relabel of the home
 ; folder (restorecon) would give every tree the type of ordinary data, and no
