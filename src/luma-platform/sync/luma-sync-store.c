@@ -139,9 +139,12 @@ luma_sync_store_class_init (LumaSyncStoreClass *klass)
    * @self: the store
    *
    * Something changed on another device, or a queued write has an outcome: fetch from your token.
+   *
+   * The detail is "reset" when the zone was deleted or restored, or the service restarted: a handler connected to
+   * "changed" hears it like any other, one connected to "changed::reset" only then.
    */
-  signals[SIGNAL_CHANGED] = g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST, 0, NULL, NULL, NULL,
-                                          G_TYPE_NONE, 0);
+  signals[SIGNAL_CHANGED] = g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST | G_SIGNAL_DETAILED, 0,
+                                          NULL, NULL, NULL, G_TYPE_NONE, 0);
   /**
    * LumaSyncStore::siblings:
    * @self: the store
@@ -259,11 +262,13 @@ deliver (gpointer data)
       const char *zone;
       g_autoptr(GVariant) details = NULL;
       g_autofree const char **siblings = NULL;
+      gboolean reset = FALSE;
 
       g_variant_get (p->params, "(&s@a{sv})", &zone, &details);
       if (g_str_equal (zone, self->zone))
         {
-          g_signal_emit (self, signals[SIGNAL_CHANGED], 0);
+          g_variant_lookup (details, "reset", "b", &reset);
+          g_signal_emit (self, signals[SIGNAL_CHANGED], reset ? g_quark_from_static_string ("reset") : 0);
           if (g_variant_lookup (details, "siblings", "^a&s", &siblings))
             for (guint i = 0; siblings[i]; i++)
               g_signal_emit (self, signals[SIGNAL_SIBLINGS], 0, siblings[i]);

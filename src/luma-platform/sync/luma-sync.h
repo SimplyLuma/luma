@@ -376,6 +376,12 @@ LumaSyncRecord *luma_sync_write_result_get_record (LumaSyncWriteResult *self);
  * device's queued writes (held, delete-dropped). Deleted records carry
  * %LUMA_SYNC_RECORD_DELETED and no value. The next token is the app's to
  * keep: save it once the records are applied.
+ *
+ * Reset: a token from before the zone was deleted, restored or lost on this
+ * device can't say what went. The answer then has no records, the token ""
+ * and more: an app that goes on fetching from the next token starts over and
+ * gets everything there is now. A record it has that doesn't come isn't in
+ * Sync any more; its own copy stays its own.
  */
 #define LUMA_TYPE_SYNC_CHANGES (luma_sync_changes_get_type ())
 G_DECLARE_FINAL_TYPE (LumaSyncChanges, luma_sync_changes, LUMA, SYNC_CHANGES, GObject)
@@ -383,6 +389,7 @@ G_DECLARE_FINAL_TYPE (LumaSyncChanges, luma_sync_changes, LUMA, SYNC_CHANGES, GO
 GPtrArray *luma_sync_changes_get_records (LumaSyncChanges *self);
 const char *luma_sync_changes_get_token (LumaSyncChanges *self);
 gboolean luma_sync_changes_get_more (LumaSyncChanges *self);
+gboolean luma_sync_changes_get_reset (LumaSyncChanges *self);
 
 /* ------------------------------------------------------------------ lease */
 
@@ -461,7 +468,9 @@ const char *luma_sync_usage_get_limited_by (LumaSyncUsage *self);
  *   on another device, or a queued write of this device has an outcome
  *   (saved, kept-both, held, delete-dropped). The app calls
  *   luma_sync_store_fetch_changes() with its token. Never fired for a write
- *   answered while the app waited.
+ *   answered while the app waited. The detail "reset" (connect to
+ *   "changed::reset") says the zone was deleted or restored, or the service
+ *   restarted; luma_sync_changes_get_reset() tells which.
  * - #LumaSyncStore::siblings (record name): a record gained or lost siblings
  *   through a remote write or a queued write of this device; the person may
  *   want to choose. Never fired for a %LUMA_SYNC_OUTCOME_KEPT_BOTH answered
@@ -589,8 +598,11 @@ gboolean luma_sync_store_release (LumaSyncStore *self, const char *record, GCanc
  * - QUEUED: resolved here, and leaves when Sync can send it;
  * - LOCAL: resolved on this device only (the app is revoked or suspended,
  *   or there is no portal);
- * - CONFLICT: keep is no longer a live version (a new version raced it);
- * - TOO_MANY_SIBLINGS: a new version raced it and the record is full. */
+ * - CONFLICT: keep is no longer a live version, or there is one this
+ *   process hasn't been given (a new version raced it, or the service
+ *   restarted and forgot what it gave). Nothing changed; show the record
+ *   that came with the answer and let the person choose again;
+ * - TOO_MANY_SIBLINGS: the same, and the record is full. */
 LumaSyncWriteResult *luma_sync_store_resolve_siblings (LumaSyncStore *self, const char *record, const char *keep,
                                                        GCancellable *cancellable, GError **error);
 
