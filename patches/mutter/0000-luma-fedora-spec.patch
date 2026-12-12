@@ -1,6 +1,6 @@
 --- a/mutter.spec
 +++ b/mutter.spec
-@@ -29,13 +29,67 @@
+@@ -29,13 +29,68 @@
  
  Name:          mutter
  Version:       50.4
@@ -66,10 +66,11 @@
 +Patch1056:     0057-screen-cast-Keep-windows-hidden-from-capture-out-of-virtual-streams.patch
 +Patch1057:     0058-wayland-Name-a-client-in-a-user-service-by-its-unit.patch
 +Patch1058:     0059-clutter-paint-context-Let-introspection-read-the-paint-flags.patch
++Patch1061:     0062-backends-Show-the-pointer-before-routing-a-click-or-a-touchpad-gesture.patch
  
  
  BuildRequires: cvt
-@@ -169,6 +223,14 @@
+@@ -169,6 +224,14 @@
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -84,7 +85,7 @@
  
  %build
  %meson -Degl_device=true
-@@ -179,6 +241,29 @@
+@@ -179,6 +242,32 @@
  
  %find_lang %{name}
  
@@ -109,12 +110,15 @@
 +# Luma: frames that paint nothing are dispatched at the refresh rate, not at
 +# main-loop speed (0024; the unpresented-rate case spins without it).
 +%{__meson} test -C %{_vpath_builddir} --print-errorlogs mutter:frame-clock
++# Luma: a click or a touchpad gesture after touching the screen reaches the
++# window under the hidden pointer (0062).
++%{__meson} test -C %{_vpath_builddir} --print-errorlogs mutter:hidden-pointer
 +glib-compile-schemas --strict --dry-run %{buildroot}%{_datadir}/glib-2.0/schemas
 +
  %files -f %{name}.lang
  %license COPYING
  %doc NEWS
-@@ -200,6 +285,7 @@
+@@ -200,6 +289,7 @@
  %{_datadir}/GConf/gsettings/mutter-schemas.convert
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.gschema.xml
  %{_datadir}/glib-2.0/schemas/org.gnome.mutter.wayland.gschema.xml

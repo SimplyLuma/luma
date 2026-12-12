@@ -1,0 +1,719 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Fri, 11 Dec 2026 12:00:00 -0600
+Subject: [PATCH] backends: Show the pointer before routing a click or a
+ touchpad gesture
+
+A touchscreen hides the pointer at once and a pen after a timeout. A
+hidden pointer uninhibits seat unfocus, so the pointer sprite loses its
+actor and the Wayland pointer focus goes to no surface. Input from a
+mouse or touchpad shows the pointer again, but only after the event was
+routed: the event itself went to no surface, and showing the pointer
+re-picked the window under it for the next event.
+
+For motion and scrolling that loses one event. A touchpad gesture is
+lost entirely: clients act on pinch, swipe and hold only after their
+begin event, which went nowhere, so a pinch to zoom after touching the
+screen or using a pen did nothing until the pointer moved. A tap-to-click
+or a click was dropped the same way.
+
+Show the pointer before routing a button, scroll or touchpad gesture
+event from a pointer or touchpad device, so the pick happens first and
+the event reaches the window under the pointer. Motion still shows the
+pointer after routing, as it picks anyway; touch and tablet input and
+hiding are unchanged.
+
+/wayland/hidden-pointer (hidden-pointer-tests.c) touches the screen,
+then begins a pinch, swipe or hold from a touchpad or clicks, without
+moving the pointer, and requires the client under the pointer to get the
+begin or the press. All four fail without this change.
+---
+ src/backends/meta-backend.c                   |  36 +++
+ src/tests/hidden-pointer-tests.c              | 303 ++++++++++++++++++
+ src/tests/meson.build                         |  11 +
+ .../hidden-pointer-client.c                   | 275 ++++++++++++++++
+ src/tests/wayland-test-clients/meson.build    |   3 +
+ 5 files changed, 628 insertions(+)
+ create mode 100644 src/tests/hidden-pointer-tests.c
+ create mode 100644 src/tests/wayland-test-clients/hidden-pointer-client.c
+
+diff --git a/src/backends/meta-backend.c b/src/backends/meta-backend.c
+index 90bcc8e..60fff92 100644
+--- a/src/backends/meta-backend.c
++++ b/src/backends/meta-backend.c
+@@ -1121,6 +1121,39 @@ update_pointer_visibility_from_event (MetaBackend  *backend,
+     }
+ }
+ 
++/* A click, a scroll or a touchpad gesture goes to the pointer focus without
++ * moving the pointer. A pointer a touchscreen or a pen hid has no focus
++ * (meta_wayland_pointer_set_focus()), and showing it re-picks the window
++ * under it, so such input shows the pointer before it is routed, not after;
++ * otherwise a pinch begun after touching the screen reached no window. */
++static gboolean
++shows_pointer_before_routing (ClutterEvent *event)
++{
++  ClutterInputDevice *device;
++  ClutterInputDeviceType device_type;
++
++  switch (clutter_event_type (event))
++    {
++    case CLUTTER_BUTTON_PRESS:
++    case CLUTTER_BUTTON_RELEASE:
++    case CLUTTER_SCROLL:
++    case CLUTTER_TOUCHPAD_PINCH:
++    case CLUTTER_TOUCHPAD_SWIPE:
++    case CLUTTER_TOUCHPAD_HOLD:
++      break;
++    default:
++      return FALSE;
++    }
++
++  device = clutter_event_get_source_device (event);
++  if (!device)
++    return FALSE;
++
++  device_type = clutter_input_device_get_device_type (device);
++  return (device_type == CLUTTER_POINTER_DEVICE ||
++          device_type == CLUTTER_TOUCHPAD_DEVICE);
++}
++
+ static gboolean
+ dispatch_clutter_event (MetaBackend *backend)
+ {
+@@ -1134,6 +1167,9 @@ dispatch_clutter_event (MetaBackend *backend)
+       g_warn_if_fail (!priv->in_init ||
+                       clutter_event_type (event) == CLUTTER_DEVICE_ADDED);
+ 
++      if (!priv->in_init && shows_pointer_before_routing (event))
++        update_pointer_visibility_from_event (backend, event);
++
+       clutter_stage_handle_event (stage, event);
+       meta_backend_update_from_event (backend, event);
+       clutter_event_free (event);
+diff --git a/src/tests/hidden-pointer-tests.c b/src/tests/hidden-pointer-tests.c
+new file mode 100644
+index 0000000..7ae421a
+--- /dev/null
++++ b/src/tests/hidden-pointer-tests.c
+@@ -0,0 +1,303 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++/* A touchscreen hides the pointer, and a hidden pointer has no Wayland
++ * focus. A touchpad gesture or a click after that, with the pointer not
++ * moved, must still reach the window under the pointer. (A wheel scroll
++ * already did: its second, emulated discrete event arrives after the
++ * first one has shown the pointer.) */
++
++#include "config.h"
++
++#include "backends/meta-backend-private.h"
++#include "clutter/clutter-mutter.h"
++#include "core/window-private.h"
++#include "meta/meta-cursor-tracker.h"
++#include "tests/meta-test-utils.h"
++#include "tests/meta-wayland-test-driver.h"
++#include "tests/meta-wayland-test-runner.h"
++#include "tests/meta-wayland-test-utils.h"
++#include "wayland/meta-wayland-pointer.h"
++#include "wayland/meta-wayland-private.h"
++
++/* The client's sync points. */
++typedef enum
++{
++  INPUT_PINCH = 1,
++  INPUT_SWIPE = 2,
++  INPUT_HOLD = 3,
++  INPUT_BUTTON = 4,
++} Input;
++
++static void
++on_sync_point (MetaWaylandTestDriver *driver,
++               unsigned int           sequence,
++               struct wl_resource    *surface_resource,
++               struct wl_client      *client,
++               int                   *received)
++{
++  if (sequence >= INPUT_PINCH && sequence <= INPUT_BUTTON)
++    received[sequence] = TRUE;
++}
++
++static gboolean
++on_timeout (gpointer user_data)
++{
++  guint *timeout_id = user_data;
++
++  *timeout_id = 0;
++  return G_SOURCE_REMOVE;
++}
++
++static MetaWaylandSurface *
++get_pointer_focus (void)
++{
++  MetaWaylandCompositor *compositor =
++    meta_context_get_wayland_compositor (test_context);
++
++  return meta_wayland_pointer_get_focus_surface (compositor->seat->pointer);
++}
++
++static void
++wait_for_pointer_focus (MetaWindow *window)
++{
++  MetaWaylandSurface *focus;
++
++  while (TRUE)
++    {
++      focus = get_pointer_focus ();
++      if (focus && meta_wayland_surface_get_window (focus) == window)
++        break;
++      g_main_context_iteration (NULL, TRUE);
++    }
++}
++
++static void
++touch_elsewhere (ClutterVirtualInputDevice *virtual_touch)
++{
++  clutter_virtual_input_device_notify_touch_down (virtual_touch,
++                                                  g_get_monotonic_time (),
++                                                  0, 600, 450);
++  clutter_virtual_input_device_notify_touch_up (virtual_touch,
++                                                g_get_monotonic_time (),
++                                                0);
++  meta_flush_input (test_context);
++}
++
++/* libinput gestures cannot come from a virtual device; the event carries a
++ * touchpad as its source device, as the native backend's do. */
++static void
++put_gesture (Input                        gesture,
++             ClutterInputDevice          *touchpad,
++             ClutterTouchpadGesturePhase  phase,
++             graphene_point_t             coords)
++{
++  ClutterEvent *event = NULL;
++  graphene_point_t none = GRAPHENE_POINT_INIT_ZERO;
++
++  switch (gesture)
++    {
++    case INPUT_PINCH:
++      event = clutter_event_touchpad_pinch_new (CLUTTER_EVENT_NONE,
++                                                g_get_monotonic_time (),
++                                                touchpad, phase, 2,
++                                                coords, none, none,
++                                                0.0f, 1.0f);
++      break;
++    case INPUT_SWIPE:
++      event = clutter_event_touchpad_swipe_new (CLUTTER_EVENT_NONE,
++                                                g_get_monotonic_time (),
++                                                touchpad, phase, 3,
++                                                coords, none, none);
++      break;
++    case INPUT_HOLD:
++      event = clutter_event_touchpad_hold_new (CLUTTER_EVENT_NONE,
++                                               g_get_monotonic_time (),
++                                               touchpad, phase, 2,
++                                               coords);
++      break;
++    default:
++      g_assert_not_reached ();
++    }
++
++  clutter_event_put (event);
++  clutter_event_free (event);
++}
++
++static void
++send_input (Input                      input,
++            ClutterVirtualInputDevice *virtual_pointer,
++            ClutterInputDevice        *touchpad,
++            graphene_point_t           coords)
++{
++  switch (input)
++    {
++    case INPUT_PINCH:
++    case INPUT_SWIPE:
++    case INPUT_HOLD:
++      put_gesture (input, touchpad, CLUTTER_TOUCHPAD_GESTURE_PHASE_BEGIN, coords);
++      break;
++    case INPUT_BUTTON:
++      clutter_virtual_input_device_notify_button (virtual_pointer,
++                                                  g_get_monotonic_time (),
++                                                  CLUTTER_BUTTON_PRIMARY,
++                                                  CLUTTER_BUTTON_STATE_PRESSED);
++      break;
++    }
++  meta_flush_input (test_context);
++}
++
++static void
++end_input (Input                      input,
++           ClutterVirtualInputDevice *virtual_pointer,
++           ClutterInputDevice        *touchpad,
++           graphene_point_t           coords)
++{
++  switch (input)
++    {
++    case INPUT_PINCH:
++    case INPUT_SWIPE:
++    case INPUT_HOLD:
++      put_gesture (input, touchpad, CLUTTER_TOUCHPAD_GESTURE_PHASE_END, coords);
++      break;
++    case INPUT_BUTTON:
++      clutter_virtual_input_device_notify_button (virtual_pointer,
++                                                  g_get_monotonic_time (),
++                                                  CLUTTER_BUTTON_PRIMARY,
++                                                  CLUTTER_BUTTON_STATE_RELEASED);
++      break;
++    }
++  meta_flush_input (test_context);
++}
++
++static void
++input_after_touch (Input input)
++{
++  MetaBackend *backend = meta_context_get_backend (test_context);
++  MetaCursorTracker *cursor_tracker = meta_backend_get_cursor_tracker (backend);
++  ClutterSeat *seat = meta_backend_get_default_seat (backend);
++  g_autoptr (ClutterVirtualInputDevice) virtual_pointer = NULL;
++  g_autoptr (ClutterVirtualInputDevice) virtual_touch = NULL;
++  g_autoptr (ClutterInputDevice) touchpad = NULL;
++  MetaWaylandTestClient *wayland_test_client;
++  MetaWindow *window;
++  MtkRectangle rect;
++  graphene_point_t center;
++  int received[INPUT_BUTTON + 1] = { 0 };
++  gulong handler_id;
++  guint timeout_id;
++
++  meta_backend_inhibit_hw_cursor (backend);
++  virtual_pointer = clutter_seat_create_virtual_device (seat,
++                                                        CLUTTER_POINTER_DEVICE);
++  virtual_touch = clutter_seat_create_virtual_device (seat,
++                                                      CLUTTER_TOUCHSCREEN_DEVICE);
++  touchpad = g_object_new (CLUTTER_TYPE_INPUT_DEVICE,
++                           "name", "test touchpad",
++                           "device-type", CLUTTER_TOUCHPAD_DEVICE,
++                           "seat", seat,
++                           NULL);
++
++  wayland_test_client = meta_wayland_test_client_new (test_context,
++                                                      "hidden-pointer-client");
++  meta_wayland_test_driver_wait_for_sync_point (test_driver, 0);
++  window = meta_wait_for_client_window (test_context, "hidden-pointer-client");
++  while (meta_window_is_hidden (window))
++    g_main_context_iteration (NULL, TRUE);
++  meta_wait_for_effects (window);
++  meta_window_move_frame (window, FALSE, 0, 0);
++  meta_window_get_frame_rect (window, &rect);
++  center = GRAPHENE_POINT_INIT (rect.x + rect.width / 2.0f,
++                                rect.y + rect.height / 2.0f);
++
++  clutter_virtual_input_device_notify_absolute_motion (virtual_pointer,
++                                                       g_get_monotonic_time (),
++                                                       center.x, center.y);
++  meta_flush_input (test_context);
++  wait_for_pointer_focus (window);
++  g_assert_true (meta_cursor_tracker_get_pointer_visible (cursor_tracker));
++
++  /* A touch outside the window hides the pointer, which loses its focus. */
++  touch_elsewhere (virtual_touch);
++  while (meta_cursor_tracker_get_pointer_visible (cursor_tracker) ||
++         get_pointer_focus ())
++    g_main_context_iteration (NULL, TRUE);
++
++  handler_id = g_signal_connect (test_driver, "sync-point",
++                                 G_CALLBACK (on_sync_point), received);
++  timeout_id = g_timeout_add_seconds (3, on_timeout, &timeout_id);
++
++  send_input (input, virtual_pointer, touchpad, center);
++  while (!received[input] && timeout_id)
++    g_main_context_iteration (NULL, TRUE);
++
++  end_input (input, virtual_pointer, touchpad, center);
++
++  g_clear_handle_id (&timeout_id, g_source_remove);
++  g_signal_handler_disconnect (test_driver, handler_id);
++
++  g_assert_true (meta_cursor_tracker_get_pointer_visible (cursor_tracker));
++  g_assert_true (received[input]);
++
++  meta_wayland_test_driver_emit_sync_event (test_driver, 0);
++  meta_wayland_test_client_finish (wayland_test_client);
++  meta_backend_uninhibit_hw_cursor (backend);
++}
++
++static void
++pinch_after_touch (void)
++{
++  input_after_touch (INPUT_PINCH);
++}
++
++static void
++swipe_after_touch (void)
++{
++  input_after_touch (INPUT_SWIPE);
++}
++
++static void
++hold_after_touch (void)
++{
++  input_after_touch (INPUT_HOLD);
++}
++
++static void
++button_after_touch (void)
++{
++  input_after_touch (INPUT_BUTTON);
++}
++
++static void
++init_tests (void)
++{
++  g_test_add_func ("/wayland/hidden-pointer/pinch-after-touch",
++                   pinch_after_touch);
++  g_test_add_func ("/wayland/hidden-pointer/swipe-after-touch",
++                   swipe_after_touch);
++  g_test_add_func ("/wayland/hidden-pointer/hold-after-touch",
++                   hold_after_touch);
++  g_test_add_func ("/wayland/hidden-pointer/button-after-touch",
++                   button_after_touch);
++}
++
++int
++main (int   argc,
++      char *argv[])
++{
++  return meta_run_wayland_tests (argc, argv, init_tests);
++}
+diff --git a/src/tests/meson.build b/src/tests/meson.build
+index 70db93f..fc4c33d 100644
+--- a/src/tests/meson.build
++++ b/src/tests/meson.build
+@@ -1181,6 +1181,17 @@ wayland_test_cases = [
+       test_client_executables.get('touch-dnd-same-surface'),
+     ],
+   },
++  {
++    'name': 'hidden-pointer',
++    'suite': 'wayland',
++    'sources': [
++      'hidden-pointer-tests.c',
++      wayland_test_utils,
++    ],
++    'depends': [
++      test_client_executables.get('hidden-pointer-client'),
++    ],
++  },
+ ]
+ 
+ test_cases += wayland_test_cases
+diff --git a/src/tests/wayland-test-clients/hidden-pointer-client.c b/src/tests/wayland-test-clients/hidden-pointer-client.c
+new file mode 100644
+index 0000000..9972cd1
+--- /dev/null
++++ b/src/tests/wayland-test-clients/hidden-pointer-client.c
+@@ -0,0 +1,275 @@
++/*
++ * Copyright (C) 2026 Project Luma
++ *
++ * This program is free software; you can redistribute it and/or
++ * modify it under the terms of the GNU General Public License as
++ * published by the Free Software Foundation; either version 2 of the
++ * License, or (at your option) any later version.
++ *
++ * This program is distributed in the hope that it will be useful, but
++ * WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU
++ * General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with this program; if not, see <http://www.gnu.org/licenses/>.
++ */
++
++/* Maps one window and reports what reaches it through the pointer as sync
++ * points: 1 a pinch begin, 2 a swipe begin, 3 a hold begin, 4 a button
++ * press. Exits on sync event 0. */
++
++#include "config.h"
++
++#include <glib.h>
++#include <string.h>
++#include <wayland-client.h>
++
++#include "wayland-test-client-utils.h"
++
++#include "pointer-gestures-unstable-v1-client-protocol.h"
++
++static struct zwp_pointer_gestures_v1 *pointer_gestures;
++
++static void
++handle_registry_global (void               *user_data,
++                        struct wl_registry *registry,
++                        uint32_t            id,
++                        const char         *interface,
++                        uint32_t            version)
++{
++  if (strcmp (interface, "zwp_pointer_gestures_v1") == 0)
++    {
++      pointer_gestures = wl_registry_bind (registry, id,
++                                           &zwp_pointer_gestures_v1_interface,
++                                           MIN (version, 3));
++    }
++}
++
++static void
++handle_registry_global_remove (void               *user_data,
++                               struct wl_registry *registry,
++                               uint32_t            name)
++{
++}
++
++static const struct wl_registry_listener registry_listener = {
++  handle_registry_global,
++  handle_registry_global_remove
++};
++
++static void
++pinch_begin (void                               *user_data,
++             struct zwp_pointer_gesture_pinch_v1 *pinch,
++             uint32_t                             serial,
++             uint32_t                             time,
++             struct wl_surface                   *surface,
++             uint32_t                             fingers)
++{
++  WaylandDisplay *display = user_data;
++
++  test_driver_sync_point (display->test_driver, 1, surface);
++}
++
++static void
++pinch_update (void                               *user_data,
++              struct zwp_pointer_gesture_pinch_v1 *pinch,
++              uint32_t                             time,
++              wl_fixed_t                           dx,
++              wl_fixed_t                           dy,
++              wl_fixed_t                           scale,
++              wl_fixed_t                           rotation)
++{
++}
++
++static void
++pinch_end (void                               *user_data,
++           struct zwp_pointer_gesture_pinch_v1 *pinch,
++           uint32_t                             serial,
++           uint32_t                             time,
++           int32_t                              cancelled)
++{
++}
++
++static const struct zwp_pointer_gesture_pinch_v1_listener pinch_listener = {
++  pinch_begin,
++  pinch_update,
++  pinch_end,
++};
++
++static void
++swipe_begin (void                               *user_data,
++             struct zwp_pointer_gesture_swipe_v1 *swipe,
++             uint32_t                             serial,
++             uint32_t                             time,
++             struct wl_surface                   *surface,
++             uint32_t                             fingers)
++{
++  WaylandDisplay *display = user_data;
++
++  test_driver_sync_point (display->test_driver, 2, surface);
++}
++
++static void
++swipe_update (void                               *user_data,
++              struct zwp_pointer_gesture_swipe_v1 *swipe,
++              uint32_t                             time,
++              wl_fixed_t                           dx,
++              wl_fixed_t                           dy)
++{
++}
++
++static void
++swipe_end (void                               *user_data,
++           struct zwp_pointer_gesture_swipe_v1 *swipe,
++           uint32_t                             serial,
++           uint32_t                             time,
++           int32_t                              cancelled)
++{
++}
++
++static const struct zwp_pointer_gesture_swipe_v1_listener swipe_listener = {
++  swipe_begin,
++  swipe_update,
++  swipe_end,
++};
++
++static void
++hold_begin (void                              *user_data,
++            struct zwp_pointer_gesture_hold_v1 *hold,
++            uint32_t                            serial,
++            uint32_t                            time,
++            struct wl_surface                  *surface,
++            uint32_t                            fingers)
++{
++  WaylandDisplay *display = user_data;
++
++  test_driver_sync_point (display->test_driver, 3, surface);
++}
++
++static void
++hold_end (void                              *user_data,
++          struct zwp_pointer_gesture_hold_v1 *hold,
++          uint32_t                            serial,
++          uint32_t                            time,
++          int32_t                             cancelled)
++{
++}
++
++static const struct zwp_pointer_gesture_hold_v1_listener hold_listener = {
++  hold_begin,
++  hold_end,
++};
++
++static void
++pointer_enter (void              *user_data,
++               struct wl_pointer *pointer,
++               uint32_t           serial,
++               struct wl_surface *surface,
++               wl_fixed_t         x,
++               wl_fixed_t         y)
++{
++}
++
++static void
++pointer_leave (void              *user_data,
++               struct wl_pointer *pointer,
++               uint32_t           serial,
++               struct wl_surface *surface)
++{
++}
++
++static void
++pointer_motion (void              *user_data,
++                struct wl_pointer *pointer,
++                uint32_t           time,
++                wl_fixed_t         x,
++                wl_fixed_t         y)
++{
++}
++
++static void
++pointer_button (void              *user_data,
++                struct wl_pointer *pointer,
++                uint32_t           serial,
++                uint32_t           time,
++                uint32_t           button,
++                uint32_t           state)
++{
++  WaylandDisplay *display = user_data;
++
++  if (state == WL_POINTER_BUTTON_STATE_PRESSED)
++    test_driver_sync_point (display->test_driver, 4, NULL);
++}
++
++static void
++pointer_axis (void              *user_data,
++              struct wl_pointer *pointer,
++              uint32_t           time,
++              uint32_t           axis,
++              wl_fixed_t         value)
++{
++}
++
++/* wl_seat version 3: no frame or axis source events. */
++static const struct wl_pointer_listener pointer_listener = {
++  .enter = pointer_enter,
++  .leave = pointer_leave,
++  .motion = pointer_motion,
++  .button = pointer_button,
++  .axis = pointer_axis,
++};
++
++int
++main (int    argc,
++      char **argv)
++{
++  g_autoptr (WaylandDisplay) display = NULL;
++  g_autoptr (WaylandSurface) surface = NULL;
++  struct wl_registry *registry;
++  struct wl_pointer *pointer;
++  struct zwp_pointer_gesture_pinch_v1 *pinch;
++  struct zwp_pointer_gesture_swipe_v1 *swipe;
++  struct zwp_pointer_gesture_hold_v1 *hold;
++
++  display = wayland_display_new (WAYLAND_DISPLAY_CAPABILITY_TEST_DRIVER);
++  registry = wl_display_get_registry (display->display);
++  wl_registry_add_listener (registry, &registry_listener, NULL);
++  wl_display_roundtrip (display->display);
++  g_assert_nonnull (pointer_gestures);
++
++  while (!display->wl_pointer)
++    wayland_display_dispatch (display);
++
++  /* A pointer of our own, so the shared one keeps its listener. */
++  pointer = wl_seat_get_pointer (display->wl_seat);
++  wl_pointer_add_listener (pointer, &pointer_listener, display);
++
++  pinch = zwp_pointer_gestures_v1_get_pinch_gesture (pointer_gestures,
++                                                     pointer);
++  zwp_pointer_gesture_pinch_v1_add_listener (pinch, &pinch_listener, display);
++  swipe = zwp_pointer_gestures_v1_get_swipe_gesture (pointer_gestures,
++                                                     pointer);
++  zwp_pointer_gesture_swipe_v1_add_listener (swipe, &swipe_listener, display);
++  hold = zwp_pointer_gestures_v1_get_hold_gesture (pointer_gestures,
++                                                   pointer);
++  zwp_pointer_gesture_hold_v1_add_listener (hold, &hold_listener, display);
++
++  surface = wayland_surface_new (display, "hidden-pointer-client",
++                                 200, 200, 0xffffffff);
++  wl_surface_commit (surface->wl_surface);
++  wait_for_window_configured (display, surface);
++
++  test_driver_sync_point (display->test_driver, 0, NULL);
++
++  wait_for_sync_event (display, 0);
++
++  zwp_pointer_gesture_hold_v1_destroy (hold);
++  zwp_pointer_gesture_swipe_v1_destroy (swipe);
++  zwp_pointer_gesture_pinch_v1_destroy (pinch);
++  zwp_pointer_gestures_v1_destroy (pointer_gestures);
++  wl_pointer_release (pointer);
++  wl_registry_destroy (registry);
++
++  return EXIT_SUCCESS;
++}
+diff --git a/src/tests/wayland-test-clients/meson.build b/src/tests/wayland-test-clients/meson.build
+index cae9d12..23820fb 100644
+--- a/src/tests/wayland-test-clients/meson.build
++++ b/src/tests/wayland-test-clients/meson.build
+@@ -174,6 +174,9 @@ wayland_test_clients = [
+   {
+     'name': 'pointer-modifiers',
+   },
++  {
++    'name': 'hidden-pointer-client',
++  },
+   {
+     'name': 'invalid-geometry',
+   },
