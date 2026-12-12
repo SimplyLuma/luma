@@ -23,6 +23,8 @@ for p in json.load(open(sys.argv[1])):
   started=0
   while read -r pr branch sha; do
     [ -e "$S/$pr-$sha" ] && continue
+    # contrib/* is outside code: a maintainer reads that head first, then: touch github-prs/reviewed-<PR>-<SHA>
+    [[ "$branch" == contrib/* && ! -e "$S/reviewed-$pr-$sha" ]] && continue
     [ $started -ge 2 ] && break
     if out=$($D/github-pr-job.sh checks "$pr" "$branch" "$sha" 2>&1 9>&-); then  # a detached check must not keep the lock
       echo "$(date -u +%FT%TZ) #$pr $branch ${sha:0:8} $out" > "$S/$pr-$sha"; started=$((started+1))
