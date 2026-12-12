@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Which versions each of an app's connections has been given, so that resolving siblings never removes one that
-the app couldn't have shown (ADR-057 §3.5).
+"""Which versions each of an app's connections has been given, so that resolving siblings or deleting a
+record never removes one that the app couldn't have shown (ADR-057 §3.5).
 
 Two things say a connection has a version: an answer carried it, or the connection called ``FetchChanges`` with a
 token from after it (an app saves a token only once it has applied what came before it). Answers with a single
 version aren't noted: the app proves it has that one by naming it.
 
 Kept in memory, for a bounded number of records. What is forgotten (a restart of the service, a closed connection,
-too many records) counts as never given: the resolve answers ``conflict`` with the record, and can be made again.
+too many records) counts as never given: the call answers ``conflict`` with the record, and can be made again.
 """
 from __future__ import annotations
 

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import dataclasses
 import shutil
+import time
 import unittest
 
 from apps_harness import APP, AppsBase
 from luma_connect_sync.apps_api import given, model
-from luma_connect_sync.apps_api.store import AppStore
+from luma_connect_sync.apps_api.store import DELETE_DROPPED, QUEUED, AppStore
 
 RESET = {"records": [], "token": "", "more": True}
 
@@ -168,6 +169,138 @@ class Resolve(Unseen):
         self.assertTrue(kept.has(":1.1", "zone9", row, {"a"}))
         kept.forget(":1.1")
         self.assertEqual((len(kept.records), len(kept.tokens)), (0, 0))
+
+
+class Delete(Unseen):
+    def delete(self, device, name: str, base: str, ctx=None) -> dict:
+        return device.api.delete(ctx or device.ctx(), "saves", [[name, base]])[0]
+
+    def tv_first(self, name: str = "slot") -> str:
+        """The TV wrote first and hasn't synced, the computer over the same base after it and has: the computer's
+        version is the current one, also when the TV's arrives."""
+        base = self.save(self.a, name, b"base")["record"]["version"]
+        self.a.sync(), self.b.sync()
+        self.save(self.b, name, b"tv", base)
+        time.sleep(0.005)
+        mine = self.save(self.a, name, b"desk", base)["record"]["version"]
+        self.a.sync()
+        return mine
+
+    def newer_here(self, name: str = "slot") -> str:
+        mine = self.tv_first(name)
+        self.b.sync(), self.a.sync()
+        self.assertEqual(model.current(AppStore.view(self.a.ctx().store.row("saves", name)))["i"], mine)
+        self.assertEqual(self.live(self.a, name), [b"desk", b"tv"])
+        return mine
+
+    def dropped(self, live: list[bytes]) -> None:
+        self.a.events()
+        self.a.sync(), self.b.sync()
+        self.assertEqual((self.live(self.a, "slot"), self.live(self.b, "slot")), (live, live))
+        self.assertEqual(self.get(self.a, "slot")["flags"] & (DELETE_DROPPED | QUEUED), DELETE_DROPPED)
+        self.assertTrue([e for e in self.a.events() if e[1] == "Changed"])
+
+    def test_a_sibling_the_app_never_saw_stays(self):
+        mine = self.newer_here()
+        answer = self.delete(self.a, "slot", mine)
+        self.assertEqual((answer["outcome"], self.values(answer["record"])), ("conflict", [b"desk", b"tv"]))
+        self.assertEqual(self.live(self.a, "slot"), [b"desk", b"tv"], "nothing is gone")
+        # Now the app has both, so the person can decide.
+        self.assertEqual(self.delete(self.a, "slot", mine)["outcome"], "saved")
+        self.a.sync(), self.b.sync()
+        self.assertEqual((self.live(self.a, "slot"), self.live(self.b, "slot")), ([], []))
+
+    def test_one_window_doesnt_delete_anothers_save(self):
+        one, two = self.window(self.a, 1), self.window(self.a, 2)
+        self.save(self.a, "slot", b"1", ctx=one)
+        time.sleep(0.005)
+        self.save(self.a, "slot", b"2", "0" * 32, two)
+        top = model.current(AppStore.view(self.a.ctx().store.row("saves", "slot")))["i"]
+        self.assertEqual(self.delete(self.a, "slot", top, one)["outcome"], "conflict", "also before anything left")
+        self.assertEqual(self.live(self.a, "slot"), [b"1", b"2"])
+
+    def test_a_queued_delete_keeps_a_version_that_was_on_its_way(self):
+        mine = self.tv_first()
+        self.a.settings["enabled"] = False
+        self.assertEqual(self.delete(self.a, "slot", mine)["outcome"], "queued")
+        self.b.sync()
+        self.a.settings["enabled"] = True
+        self.dropped([b"desk", b"tv"])
+
+    def test_a_delete_that_loses_the_race_to_the_hub_keeps_the_other_version(self):
+        mine = self.tv_first()
+        self.assertEqual(self.delete(self.a, "slot", mine)["outcome"], "saved")
+        write, raced = self.a.cycle.engine.write, []
+
+        def late(*args, **options):
+            if not raced:
+                raced.append(True)
+                self.b.sync()
+            return write(*args, **options)
+
+        self.a.cycle.engine.write = late
+        self.addCleanup(setattr, self.a.cycle.engine, "write", write)
+        self.dropped([b"desk", b"tv"])
+        self.assertTrue(raced)
+
+    def test_a_queued_delete_over_every_version_takes_them_all(self):
+        mine = self.newer_here()
+        self.get(self.a, "slot")
+        self.a.settings["enabled"] = False
+        self.assertEqual(self.delete(self.a, "slot", mine)["outcome"], "queued")
+        op = self.a.ctx().store.row("saves", "slot")["pending"]
+        hub = {v["i"] for v in self.a.ctx().store.row("saves", "slot")["hub"]}
+        self.assertEqual((len(hub), {op["base"], *op["x"]} >= hub), (2, True))
+        self.a.settings["enabled"] = True
+        self.a.sync(), self.b.sync()
+        self.assertEqual((self.live(self.a, "slot"), self.live(self.b, "slot")), ([], []))
+
+    def test_a_queued_delete_over_unsent_siblings_takes_what_they_replaced(self):
+        base = self.save(self.a, "slot", b"base")["record"]["version"]
+        self.a.sync(), self.b.sync()
+        self.a.settings["enabled"] = False
+        self.save(self.a, "slot", b"1", base)
+        self.save(self.a, "slot", b"2", "0" * 32)
+        top = self.get(self.a, "slot")["version"]
+        self.assertEqual(self.delete(self.a, "slot", top)["outcome"], "queued")
+        self.a.settings["enabled"] = True
+        self.a.sync(), self.b.sync()
+        self.assertEqual((self.live(self.a, "slot"), self.live(self.b, "slot")), ([], []))
+
+    def test_a_save_after_a_queued_delete_replaces_only_what_was_deleted(self):
+        mine = self.newer_here()
+        self.get(self.a, "slot")
+        self.a.settings["enabled"] = False
+        self.delete(self.a, "slot", mine)
+        self.save(self.a, "slot", b"new")
+        self.save(self.b, "slot", b"tv 2", mine)
+        self.b.sync()
+        self.a.settings["enabled"] = True
+        self.a.sync(), self.b.sync()
+        self.assertEqual((self.live(self.a, "slot"), self.live(self.b, "slot")), ([b"new", b"tv 2"],) * 2)
+
+    def test_a_delete_queued_by_the_version_before(self):
+        """Its row doesn't name the siblings: with one on the Hub it loses, without one it goes through."""
+        for name, siblings in (("slot", True), ("alone", False)):
+            mine = self.newer_here(name) if siblings else self.save(self.a, name, b"desk")["record"]["version"]
+            self.a.sync()
+            store = self.a.ctx().store
+            store.put_row("saves", name, flags=QUEUED, size=0,
+                          pending={"op": "delete", "base": mine, "x": [], "local": False, "answered": "queued"})
+        self.dropped([b"desk", b"tv"])
+        self.assertEqual((self.live(self.a, "alone"), self.live(self.b, "alone")), ([], []))
+        self.assertEqual(self.delete(self.a, "slot", self.get(self.a, "slot")["version"])["outcome"], "saved")
+        self.a.sync(), self.b.sync()
+        self.assertEqual(self.live(self.b, "slot"), [])
+
+    def test_a_zone_is_deleted_with_what_nobody_saw_and_comes_back_with_it(self):
+        self.newer_here()
+        self.a.api.delete_zone(self.window(self.a, 1), "saves")
+        self.a.sync(), self.b.sync()
+        self.assertEqual(self.live(self.b, "slot"), [])
+        self.a.cycle.restore_zone(self.keys.owner, APP, "saves", 0)
+        self.a.sync(), self.b.sync()
+        self.assertEqual(self.live(self.b, "slot"), [b"desk", b"tv"])
 
 
 class Tokens(Unseen):

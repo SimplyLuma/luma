@@ -152,12 +152,13 @@ def decide_put(view: list[dict], base: str, new: dict, *, fail_on_conflict: bool
     return Decision("kept_both", after, new)
 
 
-def decide_delete(view: list[dict], base: str) -> Decision:
-    """A delete wins only over the current version, and then clears the siblings too (§3.5)."""
+def decide_delete(view: list[dict], base: str, *, seen: bool) -> Decision:
+    """A delete wins only over the current version, and then clears the siblings too, so only when the app has
+    ``seen`` (been given) every one of them (§3.5)."""
     top = current(view)
     if top is None:
         return Decision("saved", [])
-    if base != top["i"]:
+    if base != top["i"] or not seen:
         return Decision("conflict", view)
     return Decision("saved", [])
 
@@ -181,16 +182,19 @@ def drain_put(hub: list[dict], new: dict) -> Decision:
     return Decision(outcome, after, new)
 
 
-def drain_delete(hub: list[dict], base: str, supersedes=()) -> Decision:
-    """A queued delete leaving: dropped unless what it deleted is still current on the Hub.
+def deleted_over(view: list[dict], pending: list[dict], base: str) -> list[str]:
+    """Every version a delete over ``base`` is made over besides it: those the device shows, and those its unsent
+    writes replaced, which the Hub may still have."""
+    return sorted(({v["i"] for v in view} | {i for v in pending for i in (v["i"], *v.get("x", []))}) - {base})
 
-    ``supersedes`` are the Hub versions this device's unsent writes had replaced before the delete, so a delete
-    of a version that never left still applies to the Hub version beneath it.
+
+def drain_delete(hub: list[dict], base: str, over=()) -> Decision:
+    """A queued delete leaving: dropped when the Hub has a version it wasn't made over (``base`` and ``over``).
+
+    A delete queued before ``over`` named the siblings is dropped when there are any: nothing is lost, and the app
+    can delete again.
     """
-    top = current(hub)
-    if top is None:
-        return Decision("saved", [])
-    if top["i"] != base and top["i"] not in set(supersedes):
+    if {v["i"] for v in hub} - {base, *over}:
         return Decision("conflict", hub)
     return Decision("saved", [])
 

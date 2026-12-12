@@ -432,6 +432,13 @@ class AppsApi:
         return set()
 
     @staticmethod
+    def _seen(ctx: Ctx, label: str, row: dict | None, view: list[dict], named: str) -> bool:
+        """Whether this connection has been given every version of the record but the one it named: nobody can have
+        decided about another (§3.5)."""
+        rest = {v["i"] for v in view} - {named}
+        return not rest or ctx.store.given.has(ctx.caller.sender, label, row, rest)
+
+    @staticmethod
     def _compose(row: dict | None, new: dict, mode: str) -> dict:
         """The record's pending write after ``new``: earlier unsent versions it supersedes are dropped."""
         old = (row or {}).get("pending") or {}
@@ -572,7 +579,7 @@ class AppsApi:
             with store.lock:
                 row = store.row(label, name)
                 view = AppStore.view(row)
-                decision = model.decide_delete(view, base)
+                decision = model.decide_delete(view, base, seen=self._seen(ctx, label, row, view, base))
                 if decision.outcome == "conflict":
                     self.metrics.add(ctx.owner, ctx.app, "health", "conflicts")
                     results.append({"name": name, "outcome": "conflict", "record": self.record_out(ctx, row, name)})
@@ -587,9 +594,9 @@ class AppsApi:
                             store.drop_file(entry["id"])
                     row = store.put_row(label, name, pending=None, flags=0, size=0)
                 else:
-                    supersedes = sorted(self._inherited(row, base) | {v["i"] for v in self._pending_versions(row)} - {base})
+                    over = model.deleted_over(view, self._pending_versions(row), base)
                     old = row.get("pending") or {}
-                    op = {"op": "delete", "base": base, "x": supersedes, "local": mode == "local" or bool(old.get("local")),
+                    op = {"op": "delete", "base": base, "x": over, "local": mode == "local" or bool(old.get("local")),
                           "answered": "queued" if mode == "queue" or old.get("answered") == "queued" else "waited"}
                     row = store.put_row(label, name, pending=op, flags=(0 if mode == "local" else QUEUED), size=0)
                 wrote = True
@@ -871,9 +878,7 @@ class AppsApi:
             row = store.row(label, record)
             view = AppStore.view(row)
             decision = model.decide_resolve(view, keep, self.device)
-            # Only over versions this connection has been given: the person can't have decided about another (§3.5).
-            unseen = {v["i"] for v in view} - {keep}
-            if decision.outcome != "saved" or (unseen and not store.given.has(ctx.caller.sender, label, row, unseen)):
+            if decision.outcome != "saved" or not self._seen(ctx, label, row, view, keep):
                 # Another write replaced ``keep`` or came beside it. A full record says so (luma-sync.h).
                 outcome = "too_many_siblings" if len(view) >= MAX_VERSIONS else "conflict"
                 return {"name": record, "outcome": outcome, "record": self.record_out(ctx, row, record)}
