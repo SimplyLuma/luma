@@ -380,6 +380,21 @@ function forget_node (id)
   end
 end
 
+-- Records: while the stream runs, not while an application only keeps one.
+function records (node, state)
+  local client = client_of (node)
+  if client ~= nil then
+    local _, app = identity (client.properties)
+    set_use (app, "microphone", node ["bound-id"], state == "running")
+  end
+end
+
+streams_om:connect ("object-added", function (_, node)
+  records (node, node.state)
+  node:connect ("state-changed", function (changed, _, state)
+    records (changed, state)
+  end)
+end)
 streams_om:connect ("object-removed", function (_, node)
   forget_node (node ["bound-id"])
 end)
@@ -461,12 +476,10 @@ SimpleEventHook {
       return
     end
     local kind, app = identity (client.properties)
-    local id = node ["bound-id"]
     if kind == nil then
       return
     end
     if allowed (app) then
-      set_use (app, "microphone", id, true)
       return
     end
     event:set_data ("target", nil)
