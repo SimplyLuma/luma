@@ -24,7 +24,7 @@ for p in json.load(open(sys.argv[1])):
   while read -r pr branch sha; do
     [ -e "$S/$pr-$sha" ] && continue
     [ $started -ge 2 ] && break
-    if out=$($D/github-pr-job.sh checks "$pr" "$branch" "$sha" 2>&1); then
+    if out=$($D/github-pr-job.sh checks "$pr" "$branch" "$sha" 2>&1 9>&-); then  # a detached check must not keep the lock
       echo "$(date -u +%FT%TZ) #$pr $branch ${sha:0:8} $out" > "$S/$pr-$sha"; started=$((started+1))
       echo "checks #$pr $branch ${sha:0:8}: $out"
     else echo "not started #$pr $branch ${sha:0:8}: $(echo "$out" | tail -1)"; fi
