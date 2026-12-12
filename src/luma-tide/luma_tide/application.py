@@ -279,9 +279,10 @@ class TideApplication(Adw.Application):
             self.scan_source(source, refresh_paths=paths)
 
     def _window_closed(self, _window: TideWindow) -> bool:
-        if self.controller.snapshot.state in (PlaybackState.PLAYING, PlaybackState.LOADING):
-            self.window.set_visible(False)
-            return True
+        # Closing the window quits Tide and playback ends with it. Pause now,
+        # because shutdown first waits for library workers; shutdown then
+        # keeps the position for next launch and releases the pipeline.
+        self.controller.pause()
         return False
 
     def _load_css(self) -> None:

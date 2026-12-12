@@ -175,9 +175,9 @@ position.
 GStreamer errors identify the current item and advance to the next reachable
 queue item. Tide stops after every item has failed once; it never loops over a
 broken queue indefinitely. End of queue stops unless repeat-all is enabled.
-Repeat-one restarts the current track. Quit stops playback; closing the window
-while playback is active intentionally keeps the application held for MPRIS
-and media-key control.
+Repeat-one restarts the current track. Quit stops playback. Closing the window
+pauses playback and ends the process, keeping the position for the next launch;
+nothing keeps playing without a window.
 
 Position publication is bounded to two updates per second while playing and
 stops while paused. Continuous MPRIS `Position` property-change signals are not
