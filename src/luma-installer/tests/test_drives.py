@@ -269,9 +269,9 @@ class Sandbox(unittest.TestCase):
             # A start has one thread and needs no second Python; the permission service has several.
             with mock.patch.object(permission_views, "_helper", return_value=["helper"]) as helper, \
                     mock.patch.object(permission_views, "spread", return_value=["fork"]):
-                with mock.patch.object(permission_views.os, "listdir", return_value=["1"]):
+                with mock.patch.object(permission_views.threading, "active_count", return_value=1):
                     self.assertEqual(permission_views.run_in_keeper(7, []), ["fork"])
-                with mock.patch.object(permission_views.os, "listdir", return_value=["1", "2"]):
+                with mock.patch.object(permission_views.threading, "active_count", return_value=2):
                     self.assertEqual(permission_views.run_in_keeper(7, []), ["helper"])
 
     def test_the_flatpak_guard_runs_when_the_home_disk_is_mounted_again(self):

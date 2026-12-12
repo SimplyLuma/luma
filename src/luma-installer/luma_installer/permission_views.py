@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import ctypes
 import fcntl
+import gc
 import json
 import os
 import select
@@ -52,6 +53,7 @@ import signal
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -393,6 +395,7 @@ def _fork(work) -> tuple[int, int]:
         os.close(writer)
         return child, reader
     try:
+        gc.disable()  # what the caller has of GLib is not this process's to free: its threads are not here
         signal.alarm(VIEW_WAIT)
         for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGALRM):
             signal.signal(number, signal.SIG_DFL)
@@ -548,10 +551,22 @@ def _is_keeper(pid: int) -> bool:
 
 def run_in_keeper(pid: int, entries: list[dict[str, object]]) -> list[str]:
     """Apply ``entries`` inside the bubblewrap keeper. A start forks, which costs a few
-    milliseconds; a process with threads (the permission service) starts a helper instead."""
-    if len(os.listdir("/proc/self/task")) == 1:
+    milliseconds; a process with threads of its own (the permission service) starts a helper."""
+    if threading.active_count() == 1:
         return spread(entries, pid=pid)
     return _helper(["--pid", str(pid)], entries)
+
+
+def release_in_keeper(pid: int, entries: list[dict[str, object]]) -> None:
+    """Take the views of ``entries`` out of the keeper."""
+    if threading.active_count() > 1:
+        _helper(["--pid", str(pid), "--release"], entries)
+        return
+
+    def work() -> None:
+        _enter(pid)
+        _release(entries)
+    _report(*_fork(work), time.monotonic() + VIEW_WAIT)
 
 
 def run_in_podman(entries: list[dict[str, object]], share_root: str) -> list[str]:
@@ -737,7 +752,7 @@ class View:
             if self.backend == "podman":
                 _helper(["--release"], entries, prefix=["podman", "unshare"])
             elif self.keeper:
-                _helper(["--pid", str(self.keeper), "--release"], entries)
+                release_in_keeper(self.keeper, entries)
         except OSError:
             pass
         shutil.rmtree(self.root, ignore_errors=True)
