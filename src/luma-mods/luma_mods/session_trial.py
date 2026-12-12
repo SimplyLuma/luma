@@ -11,6 +11,7 @@ here, and exits when none is.
   It fails when the session ends first, or the provider has not answered after 90 s (the session is
   then ended).
 - Later sessions: two sessions of the same Mod in a row that end within 30 s are a failure too.
+- Turning a Mod off (not a pause) drops its untried marker and failure count.
 - A failure: the person's AccountsService session goes back to "gnome" (Prairie), a note waits for
   Prairie (notices/UID.json, shown by luma-mod-session notice), and the Mod's failure count goes up.
   Two failures in a row pause the Mod: the engine turns it off through its usual transaction, keeps its
@@ -68,9 +69,15 @@ def arm(mod: str) -> None:
 
 
 def disarm(mod: str) -> None:
-    """The engine turned MOD off: no trial state of it stays."""
+    """The engine turned MOD off: its trial records go, and the state folders with them once empty, so a
+    Mod turned on and off leaves nothing behind. A pause keeps them (the trial still writes its count)."""
     (STATE / "untried" / mod).unlink(missing_ok=True)
     (STATE / "failures" / f"{mod}.json").unlink(missing_ok=True)
+    for folder in (STATE / "untried", STATE / "failures", STATE):
+        try:
+            folder.rmdir()
+        except OSError:
+            pass  # missing, or still holds another Mod's records or a person's
 
 
 def run(*args: str, timeout: int = 30) -> subprocess.CompletedProcess:
