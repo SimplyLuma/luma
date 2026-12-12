@@ -40,7 +40,7 @@ struct _LumaSyncLocal
   GHashTable *fetched;       /* zone -> guint64* the highest sequence fetched from */
 };
 
-/* Records remembered in given; past that all are forgotten, which only makes a resolve answer conflict first. */
+/* Records remembered in given; past that all are forgotten, so a resolve or a delete may answer conflict first. */
 #define MAX_GIVEN 2048
 
 LumaSyncLocal *
@@ -740,13 +740,14 @@ m_delete (LumaSyncLocal *local, GVariant *params, GError **error)
       g_autoptr(GPtrArray) versions = NULL;
       g_autoptr(GPtrArray) empty = g_ptr_array_new ();
       GVariant *top;
+      guint64 seq;
 
       g_variant_get_child (items, i, "(&s&s)", &name, &base);
       if (!check_name (name, error) || !check_base (base, error))
         return NULL;
-      versions = load_versions (local, zone, name, NULL);
+      versions = load_versions (local, zone, name, &seq);
       top = current (versions);
-      if (top != NULL && g_strcmp0 (base, v_id (top)) != 0)
+      if (top != NULL && (g_strcmp0 (base, v_id (top)) != 0 || !was_given (local, zone, name, versions, seq, base)))
         {
           g_variant_builder_add_value (&results, result_out (local, zone, name, "conflict", versions));
           continue;

@@ -166,7 +166,7 @@ test_local_changes_and_limits (void)
   }
 }
 
-/* Two processes of the app: one resolves, the other wrote a version the first never read. */
+/* Two processes of the app: one resolves or deletes, the other wrote a version the first never read. */
 static void
 test_local_unseen (void)
 {
@@ -176,6 +176,7 @@ test_local_unseen (void)
   g_autoptr(LumaSyncStore) third = luma_sync_store_new ("unseen", &error);
   g_autoptr(GBytes) one = b ("one"), two = b ("two");
   g_autoptr(LumaSyncWriteResult) mine = NULL, theirs = NULL, refused = NULL, resolved = NULL;
+  g_autoptr(LumaSyncWriteResult) older = NULL, newer = NULL, kept = NULL, deleted = NULL;
   g_autoptr(LumaSyncChanges) changes = NULL, rest = NULL;
   const char *keep;
 
@@ -195,6 +196,20 @@ test_local_unseen (void)
   resolved = luma_sync_store_resolve_siblings (third, "slot1", keep, NULL, &error);
   g_assert_cmpint (luma_sync_write_result_get_outcome (resolved), ==, LUMA_SYNC_OUTCOME_LOCAL);
   g_assert_cmpuint (luma_sync_record_get_siblings (luma_sync_write_result_get_record (resolved))->len, ==, 0);
+
+  /* deleting the current version doesn't take the other one either, until the app was given it */
+  older = luma_sync_store_put_sync (other, "slot2", two, NULL, LUMA_SYNC_CONFLICT_KEEP_BOTH, NULL, &error);
+  g_usleep (5000);
+  newer = luma_sync_store_put_sync (store, "slot2", one, NULL, LUMA_SYNC_CONFLICT_KEEP_BOTH, NULL, &error);
+  g_assert_no_error (error);
+  keep = luma_sync_record_get_version (luma_sync_write_result_get_record (newer));
+  kept = luma_sync_store_remove_sync (third, "slot2", keep, NULL, &error);
+  g_assert_cmpint (luma_sync_write_result_get_outcome (kept), ==, LUMA_SYNC_OUTCOME_CONFLICT);
+  g_assert_cmpuint (luma_sync_record_get_siblings (luma_sync_write_result_get_record (kept))->len, ==, 1);
+  deleted = luma_sync_store_remove_sync (third, "slot2", keep, NULL, &error);
+  g_assert_cmpint (luma_sync_write_result_get_outcome (deleted), ==, LUMA_SYNC_OUTCOME_LOCAL);
+  g_assert_null (luma_sync_store_get (store, "slot2", NULL, &error));
+  g_assert_no_error (error);
 }
 
 static void

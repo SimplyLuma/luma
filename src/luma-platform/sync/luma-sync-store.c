@@ -1011,7 +1011,8 @@ luma_sync_store_list (LumaSyncStore *self, const char *after, guint limit, GCanc
  * @cancellable: (nullable): a #GCancellable
  * @error: a #GError
  *
- * Deletes a record (Delete). A delete on a stale base never wins.
+ * Deletes a record with its siblings (Delete). A delete on a stale base never wins, nor one of a record with a
+ * sibling this process hasn't been given: %LUMA_SYNC_OUTCOME_CONFLICT, and nothing changed.
  *
  * Returns: (transfer full) (nullable): what the delete did
  */

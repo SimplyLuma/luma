@@ -195,8 +195,8 @@ typedef enum {
  * @LUMA_SYNC_RECORD_QUEUED: this device's write is still waiting to leave.
  * @LUMA_SYNC_RECORD_HELD: a queued write would have made a fifth version and
  *   is held on the device until the app resolves the siblings.
- * @LUMA_SYNC_RECORD_DELETE_DROPPED: a queued delete was older than an edit from
- *   another device and was dropped; the edit stays current.
+ * @LUMA_SYNC_RECORD_DELETE_DROPPED: a queued delete was dropped: another device
+ *   had written a version it wasn't made over. Nothing is lost.
  * @LUMA_SYNC_RECORD_SIBLING: this is a sibling, not the current version.
  * @LUMA_SYNC_RECORD_MINE: written by this device.
  * @LUMA_SYNC_RECORD_LOCAL_ONLY: written while Luma had suspended or revoked
@@ -534,7 +534,10 @@ LumaSyncRecord *luma_sync_store_get (LumaSyncStore *self, const char *name, GCan
 GPtrArray *luma_sync_store_list (LumaSyncStore *self, const char *after, guint limit,
                                  GCancellable *cancellable, GError **error);
 
-/* Remove (Delete): a delete on a stale base never wins (§3.5). */
+/* Remove (Delete): deletes the record with its siblings. A delete on a stale
+ * base never wins, nor one of a record with a sibling this process hasn't
+ * been given (§3.5): CONFLICT, and nothing changed. Show the record that came
+ * with the answer and let the person decide again. */
 void luma_sync_store_remove (LumaSyncStore *self, const char *name, const char *base, GCancellable *cancellable,
                              GAsyncReadyCallback callback, gpointer user_data);
 LumaSyncWriteResult *luma_sync_store_remove_finish (LumaSyncStore *self, GAsyncResult *result, GError **error);
