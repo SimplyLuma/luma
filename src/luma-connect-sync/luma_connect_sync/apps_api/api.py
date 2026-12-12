@@ -816,15 +816,17 @@ class AppsApi:
             raise ApiError("invalid", "A lease lasts 1 to 3600 seconds.")
         store, now = ctx.store, self.wall()
         with store.lock:
-            current = store.lease(label, record)
-            if current and current["holder"] != self.device and current["until"] > now and not take_over:
+            current = store.lease_now(label, record, self.device, now)
+            if current and current["holder"] != self.device and not take_over:
                 return self.lease_out(ctx, record, current)
-            mine_now = current and current["holder"] == self.device and current["until"] > now
+            mine_now = current is not None and current["holder"] == self.device
+            # Renewed before a take-over went out: it still takes over.
+            take_over = take_over or bool(mine_now and current["pending"] and current["take_over"])
             if not mine_now and store.leases_held(self.device, now) >= MAX_LEASES:
                 raise self._refuse(ctx, "rate_limited", "This app holds as many leases as it may.", "leases")
             store.set_lease(label, record, self.device, now + seconds * 1000, self.hlc.now(), pending=mode != "local",
                             take_over=bool(take_over))
-            out = self.lease_out(ctx, record, store.lease(label, record))
+            out = self.lease_out(ctx, record, store.lease_now(label, record, self.device, now))
         self._note(ctx)
         return out
 
@@ -836,14 +838,14 @@ class AppsApi:
             current = store.lease(label, record)
             if current and current["holder"] == self.device and current["until"] > now:
                 store.set_lease(label, record, self.device, now, self.hlc.now(), pending=mode != "local")
-            out = self.lease_out(ctx, record, store.lease(label, record))
+            out = self.lease_out(ctx, record, store.lease_now(label, record, self.device, now))
         self._note(ctx)
         return out
 
     def get_lease(self, ctx: Ctx, label: str, record: str) -> dict:
         self._store_ctx(ctx, label)
         record = check_name(record)
-        return self.lease_out(ctx, record, ctx.store.lease(label, record))
+        return self.lease_out(ctx, record, ctx.store.lease_now(label, record, self.device, self.wall()))
 
     # ------------------------------------------------------------ siblings and zones
     def resolve_siblings(self, ctx: Ctx, label: str, record: str, keep: str) -> dict:

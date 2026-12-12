@@ -320,6 +320,7 @@ class Leases(AppsBase):
         self.assertFalse(refused["mine"])
         taken = self.a.api.lease(self.a.ctx(), "saves", "slot1", 600, True)
         self.assertTrue(taken["mine"])
+        self.a.sync()           # before it goes out, the TV's lease still stands (test_apps_leases.py)
         released = self.a.api.release(self.a.ctx(), "saves", "slot1")
         self.assertEqual((released["active"], released["until_ms"], released["holder"]), (False, 0, None))
         none = self.a.api.get_lease(self.a.ctx(), "saves", "never")
