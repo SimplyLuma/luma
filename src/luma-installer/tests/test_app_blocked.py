@@ -321,6 +321,17 @@ class Bus(unittest.TestCase):
         self.assertTrue(self.model.network(FLATPAK))
         self.assertIn(("RestartRequested", FLATPAK), self.heard)
 
+    def test_the_internet_switch_reaches_every_flatpak_that_asks_for_it(self):
+        runs = []
+        with mock.patch("luma_installer.valet_permissions.apply_flatpak_choices",
+                        side_effect=lambda record, changes: runs.append((record["flatpak_id"], changes))), \
+                mock.patch("luma_installer.app_permissions.installed_records", return_value={}), \
+                mock.patch("luma_installer.app_blocked.flatpak_declares_network", side_effect=[True, False]):
+            self.service._flatpak_network(FLATPAK, False)  # not installed through Luma
+            self.service._flatpak_network("org.example.Offline", True)  # never asked: nothing to give it
+            self.service._flatpak_network(APP, False)  # Luma's launcher reads the row
+        self.assertEqual(runs, [(FLATPAK, {"network": False})])
+
     def test_the_microphone_comes_from_wireplumbers_metadata(self):
         self.model.set_device(APP, "microphone", False)
         self.service.blocked.noes["microphone"].add(APP)

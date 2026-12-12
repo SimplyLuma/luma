@@ -1,0 +1,214 @@
+From ebca40249ed6b29e8dd4c7a49c01e26e0fd8c9ef Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sat, 12 Dec 2026 15:30:00 -0600
+Subject: [PATCH] app-info: Tell Luma when a stored "no" refuses the camera or
+ location
+
+A refusal the person gave once is stored and every later request fails
+without a word. When the Camera or Location portal answers from a stored
+"no", call org.projectluma.AppPermissions1.ReportBlocked(app ID, kind) on
+the name's verified owner (the same check as Identify, patch 0005), which
+may offer the person to change it. Nothing waits for the call and the
+application's answer is unchanged. A "no" given in the dialog just now is
+not reported. The host is never reported.
+---
+ src/camera.c                    |  7 ++-
+ src/location.c                  |  3 ++
+ src/xdp-app-info-luma-private.h |  3 ++
+ src/xdp-app-info-luma.c         | 35 +++++++++++++++
+ tests/test_luma_app_info.py     | 78 +++++++++++++++++++++++++++++++++
+ 5 files changed, 125 insertions(+), 1 deletion(-)
+
+diff --git a/src/camera.c b/src/camera.c
+index f16de89..3cbd041 100644
+--- a/src/camera.c
++++ b/src/camera.c
+@@ -29,6 +29,7 @@
+ #include <glib/gi18n.h>
+ 
+ #include "pipewire.h"
++#include "xdp-app-info-luma-private.h"
+ #include "xdp-context.h"
+ #include "xdp-dbus.h"
+ #include "xdp-impl-dbus.h"
+@@ -158,7 +159,11 @@ query_permission_sync (Camera     *camera,
+         }
+     }
+   else
+-    allowed = permission == XDP_PERMISSION_YES ? TRUE : FALSE;
++    {
++      allowed = permission == XDP_PERMISSION_YES ? TRUE : FALSE;
++      if (!allowed)
++        xdp_luma_report_blocked (app_info, "camera");
++    }
+ 
+   return allowed;
+ }
+diff --git a/src/location.c b/src/location.c
+index be8d480..53a1d61 100644
+--- a/src/location.c
++++ b/src/location.c
+@@ -32,6 +32,7 @@
+ #include <glib/gi18n.h>
+ 
+ #include "geoclue-dbus.h"
++#include "xdp-app-info-luma-private.h"
+ #include "xdp-context.h"
+ #include "xdp-dbus.h"
+ #include "xdp-permissions.h"
+@@ -603,6 +604,8 @@ handle_start_in_thread_func (GTask *task,
+ 
+       accuracy = (access_response == 0) ? GCLUE_ACCURACY_LEVEL_EXACT : GCLUE_ACCURACY_LEVEL_NONE;
+     }
++  else if (accuracy == GCLUE_ACCURACY_LEVEL_NONE)
++    xdp_luma_report_blocked (request->app_info, "location");
+ 
+   if (accuracy != GCLUE_ACCURACY_LEVEL_NONE)
+     last_used = g_get_monotonic_time ();
+diff --git a/src/xdp-app-info-luma-private.h b/src/xdp-app-info-luma-private.h
+index 6280c01..807a76e 100644
+--- a/src/xdp-app-info-luma-private.h
++++ b/src/xdp-app-info-luma-private.h
+@@ -23,3 +23,6 @@ XdpAppInfo * xdp_app_info_luma_new (const char *sender,
+                                     int         pid,
+                                     int        *pidfd,
+                                     GError    **error);
++
++void xdp_luma_report_blocked (XdpAppInfo *app_info,
++                              const char *kind);
+diff --git a/src/xdp-app-info-luma.c b/src/xdp-app-info-luma.c
+index 5d21c94..f24c5f9 100644
+--- a/src/xdp-app-info-luma.c
++++ b/src/xdp-app-info-luma.c
+@@ -395,3 +395,38 @@ named:
+                          "sender", sender,
+                          NULL);
+ }
++
++/* A stored "no" answered for the person without a word. Tell the permission
++ * service, which may offer them to change it (Luma's AppPermissions1). Only
++ * the verified owner is told, nothing waits for it, and the app is not told
++ * apart from any other refusal. Called from the portals' worker threads. */
++void
++xdp_luma_report_blocked (XdpAppInfo *app_info,
++                         const char *kind)
++{
++  g_autoptr(GDBusConnection) bus = NULL;
++  g_autoptr(GError) error = NULL;
++  g_autofree char *owner = NULL;
++
++  if (xdp_app_info_is_host (app_info))
++    return;
++
++  bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, &error);
++  if (bus)
++    {
++      if (g_getenv ("XDG_DESKTOP_PORTAL_TEST_APP_INFO_KIND"))
++        owner = g_strdup (LUMA_PERMISSIONS_NAME);
++      else
++        owner = verified_permissions_owner (bus, &error);
++    }
++  if (!owner)
++    {
++      g_debug ("Not reporting a refused %s: %s", kind, error ? error->message : "no bus");
++      return;
++    }
++
++  g_dbus_connection_call (bus, owner, LUMA_PERMISSIONS_PATH, LUMA_PERMISSIONS_NAME,
++                          "ReportBlocked",
++                          g_variant_new ("(ss)", xdp_app_info_get_id (app_info), kind),
++                          NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, NULL, NULL, NULL);
++}
+diff --git a/tests/test_luma_app_info.py b/tests/test_luma_app_info.py
+index edbaeca..dcc869f 100644
+--- a/tests/test_luma_app_info.py
++++ b/tests/test_luma_app_info.py
+@@ -9,6 +9,7 @@
+ import tests.xdp_utils as xdp
+ 
+ import dbus
++import dbusmock
+ import pytest
+ import os
+ from pathlib import Path
+@@ -146,3 +147,80 @@ class TestLumaUnknownKind:
+         request = xdp.Request(dbus_con, intf)
+         with pytest.raises(dbus.exceptions.DBusException):
+             request.call("OpenFile", parent_window="", title="Test", options={})
++
++
++# One per kind of application: what a refusal from a stored "no" tells Luma.
++REPORTING_APPS = [
++    AppInfoLuma("org.projectluma.Installed.store_app", "luma"),
++    xdp.AppInfoFlatpak("org.example.Call"),
++]
++
++
++class TestStoredNoIsReported:
++    """Patch 0007: AppPermissions1 hears of it once the person's answer is a stored "no"."""
++
++    @pytest.fixture(params=REPORTING_APPS, ids=lambda app: app.app_id)
++    def xdp_app_info(self, request) -> xdp.AppInfo:
++        return request.param
++
++    @pytest.fixture
++    def required_templates(self):
++        return {"geoclue2": {}, "access": {"response": 1}, "lockdown": {}}
++
++    @pytest.fixture
++    def permissions(self, dbus_con):
++        name, path = "org.projectluma.AppPermissions1", "/org/projectluma/AppPermissions"
++        server = dbusmock.DBusTestCase.spawn_server(name, path, name, system_bus=False)
++        xdp.wait_for(lambda: dbus_con.name_has_owner(name))
++        mock = dbus.Interface(dbus_con.get_object(name, path), dbusmock.MOCK_IFACE)
++        mock.AddMethod(name, "ReportBlocked", "ss", "", "")
++        yield mock
++        server.terminate()
++        server.wait()
++
++    def reported(self, permissions):
++        return [tuple(map(str, call[1])) for call in permissions.GetMethodCalls("ReportBlocked")]
++
++    def test_camera(self, portals, dbus_con, permissions, xdp_app_info):
++        camera = xdp.get_portal_iface(dbus_con, "Camera")
++
++        def ask():
++            response = xdp.Request(dbus_con, camera).call("AccessCamera", options={})
++            assert response.response == 1
++
++        ask()  # the person says no
++        xdp.wait(300)
++        assert self.reported(permissions) == []
++        ask()  # answered from the store
++        xdp.wait_for(lambda: self.reported(permissions))
++        assert self.reported(permissions) == [(xdp_app_info.app_id, "camera")]
++
++    def test_location(self, portals, dbus_con, permissions, xdp_app_info):
++        location = xdp.get_portal_iface(dbus_con, "Location")
++
++        def ask(token):
++            session = xdp.Session(
++                dbus_con, location.CreateSession({"session_handle_token": token})
++            )
++            response = xdp.Request(dbus_con, location).call(
++                "Start", session_handle=session.handle, parent_window="", options={}
++            )
++            assert response.response == 1
++
++        ask("one")
++        xdp.wait(300)
++        assert self.reported(permissions) == []
++        ask("two")
++        xdp.wait_for(lambda: self.reported(permissions))
++        assert self.reported(permissions) == [(xdp_app_info.app_id, "location")]
++
++    def test_allowed_is_not_reported(
++        self, portals, dbus_con, permissions, xdp_app_info
++    ):
++        store = xdp.get_permission_store_iface(dbus_con)
++        store.SetPermission("devices", True, "camera", xdp_app_info.app_id, ["yes"])
++        camera = xdp.get_portal_iface(dbus_con, "Camera")
++        response = xdp.Request(dbus_con, camera).call("AccessCamera", options={})
++        assert response.response == 0
++        xdp.wait(300)
++        assert self.reported(permissions) == []
