@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Who is calling, and who publishes it (ADR-057 §1.1, §1.2; connect-sync-apps-hub.md §1.1).
 
-The portal names the caller's app ID and passes its pidfd. Here the
+The portal names the caller's app ID and passes its process handle (a
+pidfd, or for a Flatpak app its /proc/<pid> directory). Here the
 service checks the process itself, reads the commit the instance runs from
 its installation's repository, and verifies that commit's OpenPGP
 signatures against the keys the signed app registry approved for that app.
@@ -23,6 +24,7 @@ Outcomes:
 from __future__ import annotations
 
 import configparser
+import ctypes
 import errno
 import hashlib
 import os
@@ -43,6 +45,9 @@ FPR = re.compile(r"[0-9A-F]{40}")
 MAX_COMMIT_OBJECT = 1 << 20
 MAX_COMMITMETA = 1 << 20
 GPGV_TIMEOUT = 20
+PROC = Path("/proc")
+PROC_SUPER_MAGIC = 0x9FA0
+_libc = ctypes.CDLL(None, use_errno=True)
 
 
 @dataclass(frozen=True)
@@ -54,7 +59,7 @@ class Caller:
     installation: Path
     commit: str
     app_path: Path
-    scope: str = ""            # the caller's cgroup, read while its pidfd showed it alive ("" when unknown)
+    scope: str = ""            # the caller's cgroup, read while its handle showed it alive ("" when unknown)
 
 
 @dataclass(frozen=True)
@@ -67,8 +72,8 @@ class Identity:
 
 # ---------------------------------------------------------------- the caller
 
-def pid_of(pidfd: int) -> int:
-    """The pid a pidfd refers to (from /proc/self/fdinfo), or 0 once the process has exited."""
+def pidfd_pid(pidfd: int) -> int:
+    """The pid a pidfd refers to (from /proc/self/fdinfo), or 0 once the process has exited, or for anything else."""
     try:
         text = Path(f"/proc/self/fdinfo/{pidfd}").read_text()
     except OSError:
@@ -80,12 +85,74 @@ def pid_of(pidfd: int) -> int:
     return 0
 
 
-def alive(pidfd: int) -> bool:
+def alive(handle: int) -> bool:
+    """The process a pidfd, or a /proc/<pid> directory, refers to still exists. The kernel takes nothing else: not
+    /proc, task/<tid>, or a directory inside /proc/<pid> (pidfd_send_signal, EBADF)."""
     try:
-        signal.pidfd_send_signal(pidfd, 0)
+        signal.pidfd_send_signal(handle, 0)
         return True
     except OSError:
         return False
+
+
+def _on_procfs(fd: int) -> bool:
+    buffer = (ctypes.c_long * 64)()        # struct statfs: f_type is its first word
+    return _libc.fstatfs(fd, ctypes.byref(buffer)) == 0 and buffer[0] == PROC_SUPER_MAGIC
+
+
+def _is_directory(fd: int) -> bool:
+    try:
+        return stat.S_ISDIR(os.fstat(fd).st_mode)
+    except OSError:
+        return False
+
+
+def _read_at(dirfd: int, name: str, limit: int) -> bytes:
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dirfd)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "Not a regular file")
+        data = b""
+        while len(data) <= limit:
+            chunk = os.read(fd, 65536)
+            if not chunk:
+                break
+            data += chunk
+        return data
+    finally:
+        os.close(fd)
+
+
+def pid_of(handle: int) -> int:
+    """The pid the portal's caller handle refers to, or 0.
+
+    xdg-desktop-portal keeps a pidfd for most callers, but for a Flatpak app the app's /proc/<pid> directory. That
+    directory is bound to the process, not to the number: once the process has gone, every read through it fails,
+    even when the pid was given out again.
+    """
+    if not _is_directory(handle):
+        return pidfd_pid(handle)
+    if not _on_procfs(handle) or not alive(handle):
+        return 0
+    fields = {}
+    try:
+        for line in _read_at(handle, "status", 65536).decode("utf-8", "replace").splitlines():
+            key, _, value = line.partition(":")
+            fields.setdefault(key, value.strip())
+        pid = int(fields["Pid"])
+        return pid if pid > 0 and int(fields["Tgid"]) == pid else 0
+    except (OSError, KeyError, ValueError):
+        return 0
+
+
+def open_process(handle: int, pid: int, proc: Path = PROC) -> int:
+    """A /proc/<pid> directory descriptor for the process ``handle`` refers to; the caller closes it.
+
+    A directory handle is used itself, so nothing is looked up by number. For a pidfd the directory is opened by number
+    and belongs to that process when the pidfd still names ``pid`` afterwards, which resolve_caller checks."""
+    if proc == PROC and _is_directory(handle):
+        return os.dup(handle)
+    return os.open(proc / str(pid), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
 
 
 def installations() -> list[Path]:
@@ -107,19 +174,15 @@ def installations() -> list[Path]:
     return out
 
 
-def read_flatpak_info(pid: int, proc: Path = Path("/proc")) -> configparser.ConfigParser:
-    path = proc / str(pid) / "root/.flatpak-info"
+def read_flatpak_info(process: int) -> configparser.ConfigParser:
+    """The sandbox's /.flatpak-info, read through the process's own /proc directory descriptor."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        data = _read_at(process, "root/.flatpak-info", 65536)
     except OSError as error:
         raise ApiError("refused", "The caller isn't a Flatpak app.") from error
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
-            raise ApiError("refused", "The caller's .flatpak-info is unusable.")
-        text = os.read(fd, 65536).decode("utf-8", "replace")
-    finally:
-        os.close(fd)
+    if len(data) > 65536:
+        raise ApiError("refused", "The caller's .flatpak-info is unusable.")
+    text = data.decode("utf-8", "replace")
     parser = configparser.ConfigParser(interpolation=None, strict=False)
     try:
         parser.read_string(text)
@@ -128,22 +191,31 @@ def read_flatpak_info(pid: int, proc: Path = Path("/proc")) -> configparser.Conf
     return parser
 
 
-def resolve_caller(app_id: str, kind: str, pidfd: int, sender: str, *, proc: Path = Path("/proc"),
+def resolve_caller(app_id: str, kind: str, handle: int, sender: str, *, proc: Path = PROC,
                    roots: list[Path] | None = None) -> Caller:
-    """Check what the portal said against the process itself (§1.1.1). Raises ApiError("refused") otherwise."""
+    """Check what the portal said against the process itself (§1.1.1). Raises ApiError("refused") otherwise.
+
+    ``handle`` is the portal's: a pidfd, or the process's /proc/<pid> directory (pid_of)."""
     if kind != "flatpak":
         # ADR-052 applications come in Phase 2, when the proxy runs in the app's own SELinux level; host callers never.
         raise ApiError("refused", "Only Flatpak apps can use Sync for apps on this Luma.")
     if not isinstance(app_id, str) or not APP_ID.fullmatch(app_id) or len(app_id) > 255:
         raise ApiError("refused", "The caller has no valid app ID.")
-    if pidfd < 0 or not alive(pidfd):
+    if handle < 0 or not alive(handle):
         raise ApiError("refused", "The calling process has gone.")
-    pid = pid_of(pidfd)
+    pid = pid_of(handle)
     if not pid:
         raise ApiError("refused", "The calling process has gone.")
-    parser = read_flatpak_info(pid, proc)
-    scope = read_scope(pid, proc)
-    if not alive(pidfd) or pid_of(pidfd) != pid:
+    try:
+        process = open_process(handle, pid, proc)
+    except OSError as error:
+        raise ApiError("refused", "The calling process has gone.") from error
+    try:
+        parser = read_flatpak_info(process)
+        scope = _scope_at(process)
+    finally:
+        os.close(process)
+    if not alive(handle) or pid_of(handle) != pid:
         raise ApiError("refused", "The calling process has gone.")
     if parser.get("Application", "name", fallback="") != app_id:
         raise ApiError("refused", "The caller's sandbox names another app.")
@@ -161,15 +233,27 @@ def resolve_caller(app_id: str, kind: str, pidfd: int, sender: str, *, proc: Pat
     return Caller(app_id, kind, pid, sender, installation, commit, app_path, scope)
 
 
-def read_scope(pid: int, proc: Path = Path("/proc")) -> str:
-    """The cgroup v2 path of a process ("" when unreadable). Only trusted when read between two pidfd checks."""
+def _scope_at(process: int) -> str:
+    """The cgroup v2 path of the process whose /proc directory this is ("" when unreadable)."""
     try:
-        for line in (proc / str(pid) / "cgroup").read_text().splitlines():
+        for line in _read_at(process, "cgroup", 65536).decode("utf-8", "surrogateescape").splitlines():
             if line.startswith("0::/"):
                 return line[3:]
     except (OSError, ValueError):
         pass
     return ""
+
+
+def read_scope(pid: int, proc: Path = PROC) -> str:
+    """The cgroup v2 path of a process by number, for a caller that knows the process stays (its own)."""
+    try:
+        process = os.open(proc / str(pid), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    except OSError:
+        return ""
+    try:
+        return _scope_at(process)
+    finally:
+        os.close(process)
 
 
 def _same_path(a: Path, b: Path) -> bool:

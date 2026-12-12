@@ -6,7 +6,7 @@
      It answers only the current owner of org.freedesktop.portal.Desktop, and only when that peer runs in
      xdg-desktop-portal.service: apps reach it through org.projectluma.portal.Sync, never directly. Every
      method takes the caller as the frontend named it: {app_id: s, kind: s ("flatpak"), pidfd: h, sender: s};
-     the service checks the pidfd itself. The rest of each method is org.projectluma.portal.Sync's.
+     the service checks the process itself. "pidfd" is a pidfd or, for a Flatpak app, its /proc/<pid> directory. The rest of each method is org.projectluma.portal.Sync's.
 
      Signals name the app connection they are for (destination); the frontend sends them to that
      connection only. Errors are org.projectluma.portal.Sync.Error.{Invalid, TooLarge, BadDescriptor,

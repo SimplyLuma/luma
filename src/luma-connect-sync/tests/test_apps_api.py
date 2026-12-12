@@ -417,6 +417,64 @@ class Identity(AppsBase):
         with self.assertRaises(ApiError):
             identity.resolve_caller(APP, "flatpak", dead, ":1.5", proc=proc, roots=roots)
 
+    def test_caller_handle_kinds(self):
+        """The portal hands a Flatpak app's /proc/<pid> directory (XdpAppInfo holds no pidfd for it), others a pidfd:
+        both name the caller; anything else is refused (proof 2026-12-10: every Flatpak call was refused)."""
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        caller = self.a.install()
+        proc = Path(tempfile.mkdtemp(dir=self.root))
+        kit.flatpak_info(proc, os.getpid(), APP, caller.app_path, caller.commit)
+        roots = [caller.installation]
+
+        def opened(path, flags=os.O_RDONLY | os.O_DIRECTORY):
+            fd = os.open(path, flags | os.O_CLOEXEC)
+            self.addCleanup(os.close, fd)
+            return fd
+
+        pidfd = os.pidfd_open(os.getpid())
+        self.addCleanup(os.close, pidfd)
+        procdir = opened(f"/proc/{os.getpid()}")
+        for name, handle in (("pidfd", pidfd), ("proc dir", procdir)):
+            with self.subTest(handle=name):
+                self.assertEqual(identity.pid_of(handle), os.getpid())
+                ok = identity.resolve_caller(APP, "flatpak", handle, ":1.5", proc=proc, roots=roots)
+                self.assertEqual((ok.app, ok.pid, ok.commit), (APP, os.getpid(), caller.commit))
+        # On the real /proc a directory handle is read through itself: this test process has no /.flatpak-info.
+        with self.assertRaisesRegex(ApiError, "isn't a Flatpak app"):
+            identity.resolve_caller(APP, "flatpak", procdir, ":1.5", roots=roots)
+
+        other = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        kit.flatpak_info(proc, other.pid, "org.example.Other", caller.app_path, caller.commit)
+        other_dir = opened(f"/proc/{other.pid}")
+        self.assertEqual(identity.pid_of(other_dir), other.pid)
+        with self.assertRaisesRegex(ApiError, "another app"):
+            identity.resolve_caller(APP, "flatpak", other_dir, ":1.5", proc=proc, roots=roots)
+        with self.assertRaisesRegex(ApiError, "isn't a Flatpak app"):
+            identity.resolve_caller(APP, "flatpak", other_dir, ":1.5", roots=roots)
+        other.kill()
+        other.wait()
+        with self.assertRaisesRegex(ApiError, "has gone"):
+            identity.resolve_caller(APP, "flatpak", other_dir, ":1.5", proc=proc, roots=roots)
+
+        plain = Path(tempfile.mkdtemp(dir=self.root))
+        (plain / "status").write_text(f"Name:\tfake\nTgid:\t{os.getpid()}\nPid:\t{os.getpid()}\n")
+        (plain / "file").write_text("Pid:\t1\n")
+        hostile = {
+            "a directory off procfs": opened(plain),
+            "a regular file": opened(plain / "file", os.O_RDONLY),
+            "/proc itself": opened("/proc"),
+            "a task directory": opened(f"/proc/{os.getpid()}/task/{os.getpid()}"),
+            "a /proc/<pid>/fd directory": opened(f"/proc/{os.getpid()}/fd"),
+            "a /proc file": opened(f"/proc/{os.getpid()}/status", os.O_RDONLY),
+        }
+        for name, handle in hostile.items():
+            with self.subTest(hostile=name), self.assertRaisesRegex(ApiError, "has gone"):
+                identity.resolve_caller(APP, "flatpak", handle, ":1.5", proc=proc, roots=roots)
+
 
 class Gate(AppsBase):
     def test_unapproved_app_queues_and_never_reaches_the_hub(self):

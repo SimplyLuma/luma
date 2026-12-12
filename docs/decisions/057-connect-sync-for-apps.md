@@ -30,7 +30,7 @@ The API must be safe against the app that uses it. An app is untrusted code. It 
 
 ### 1. App identity and zone ownership
 
-1. **Who is calling.** The portal frontend (section 3) names the caller from its sandbox, the same way it does for every other portal (`XdpAppInfo`), and passes the app ID, the kind and the caller's pidfd to the sync service. The service checks the pidfd again itself: the process is alive before and after it reads `/proc`, and its `/.flatpak-info` names the same app.
+1. **Who is calling.** The portal frontend (section 3) names the caller from its sandbox, the same way it does for every other portal (`XdpAppInfo`), and passes the app ID, the kind and the caller's pidfd to the sync service. The handle is a pidfd or, for a Flatpak app, the process's `/proc/<pid>` directory, which is what `XdpAppInfo` holds. The service checks it again itself: it reads through the process's own `/proc` directory, never by number, the process is alive before and after, and its `/.flatpak-info` names the same app.
    - *Flatpak* is supported from Phase 1.
    - *ADR-052 applications* talk to the bus through `xdg-dbus-proxy`, which their launcher starts as an unlabelled host process, so the portal can name them only by their launcher's scope name. A scope name is chosen by whoever starts the scope, so the Sync API refuses that. ADR-052 applications get the API when the launcher starts the proxy in the application's own SELinux level (Phase 2); the service then names them by level only.
    - Callers the portal names as the host, and any empty or invalid app ID, are refused outright: no mirror, no outbox, no local data.

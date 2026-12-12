@@ -64,8 +64,10 @@ class ImplOnTheBus(AppsBase):
                                 GLib.Variant("(su)", ("org.freedesktop.portal.Desktop", 4)), None, Gio.DBusCallFlags.NONE, -1, None)
         self.app_name = ":1.4242"
 
-    def call(self, conn, method, signature, args, reply, fds=None):
-        pidfd = os.pidfd_open(os.getpid())
+    def call(self, conn, method, signature, args, reply, fds=None, handle="proc"):
+        # What xdg-desktop-portal really passes for a Flatpak app: its /proc/<pid> directory, not a pidfd.
+        pidfd = os.open(f"/proc/{os.getpid()}", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC) if handle == "proc" \
+            else os.pidfd_open(os.getpid())
         fd_list = fds or Gio.UnixFDList.new()
         index = fd_list.append(pidfd)
         os.close(pidfd)
@@ -83,6 +85,8 @@ class ImplOnTheBus(AppsBase):
             self.call(other, "GetStatus", "", (), "(a{sv})")
         self.assertIn("org.projectluma.portal.Sync.Error.Refused", caught.exception.message)
         (status,), _ = self.call(self.frontend, "GetStatus", "", (), "(a{sv})")
+        self.assertEqual(status["status"], "available")
+        (status,), _ = self.call(self.frontend, "GetStatus", "", (), "(a{sv})", handle="pidfd")
         self.assertEqual(status["status"], "available")
 
     def test_the_portal_check_reads_the_peer_through_its_pidfd(self):

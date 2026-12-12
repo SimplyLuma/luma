@@ -5,7 +5,7 @@ Only the portal frontend may call it: the current owner of
 org.freedesktop.portal.Desktop, running in xdg-desktop-portal.service. An
 app that reaches the session bus directly can't call it with an identity of
 its choosing. The frontend passes the caller (app ID, kind, pidfd, its bus
-name); the service checks the pidfd itself (identity.resolve_caller).
+name); the service checks the process itself (identity.resolve_caller).
 
 Each app (app ID, installation, commit) gets its own small worker pool, at
 most 4 calls in flight, 600 a minute, and every call has a deadline, so a
@@ -57,11 +57,11 @@ def unit_of(pid: int, proc: Path = PROC) -> str:
 
 def pidfd_unit(pidfd: int, proc: Path = PROC) -> str:
     """The unit of the process a pidfd names: alive, with the same pid, before and after its cgroup is read."""
-    pid = identity.pid_of(pidfd)
+    pid = identity.pidfd_pid(pidfd)
     if not pid or not identity.alive(pidfd):
         return ""
     unit = unit_of(pid, proc)
-    if not identity.alive(pidfd) or identity.pid_of(pidfd) != pid:
+    if not identity.alive(pidfd) or identity.pidfd_pid(pidfd) != pid:
         return ""
     return unit
 
@@ -244,7 +244,7 @@ class AppsPortal:
             invocation.return_dbus_error(f"{ERROR}.{ApiError.KINDS[error.kind]}", str(error))
             return
         finally:
-            # The pidfd is needed only for the check above; each descriptor is closed exactly once.
+            # The handle is needed only for the check above; each descriptor is closed exactly once.
             if pidfd >= 0:
                 os.close(pidfd)
         pool_key = (caller.app, str(caller.installation), caller.commit)

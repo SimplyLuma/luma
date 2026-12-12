@@ -33,8 +33,9 @@ registry entry whose keys verify the deployed commit (§1.1).
 ### 1.1 How a device decides who an app is
 
 1. The portal names the caller (`XdpAppInfo`) and passes the app ID and the
-   caller's pidfd. The service checks the pidfd itself: the process is alive
-   before and after it reads `/proc/<pid>/root/.flatpak-info`, and that file
+   caller's process handle (a pidfd, or for a Flatpak app its `/proc/<pid>`
+   directory). The service checks it itself: the process is alive before and
+   after it reads `root/.flatpak-info` through that directory, and that file
    names the same app ID. From it the service takes `app-path` and
    `app-commit` (the commit the instance runs).
 2. The installation is the one `app-path` lies in: `/var/lib/flatpak`
