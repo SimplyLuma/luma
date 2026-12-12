@@ -8,9 +8,12 @@ here, and exits when none is.
 - A trial: the first sign-in to a Mod's session after it was turned on (the engine arms it,
   untried/MOD) or after the person used another session. It passes once the session has run 60 s and
   its session-shells.d provider answers (/usr/libexec/luma-os/session-shell, the lookup greenboot uses).
-  It fails when the session ends first, or the provider has not answered after 90 s (the session is
-  then ended).
-- Later sessions: two sessions of the same Mod in a row that end within 30 s are a failure too.
+  It fails when the session ends before the provider answered, or the provider has not answered after
+  90 s (the session is then ended). A session whose provider answered did start: ending it soon after is
+  a person signing out or switching, not a failure, and the next sign-in is still a trial.
+- Crash loops: sessions of the same Mod that end within 30 s, in a row with no other session between,
+  are a failure too: two if the shell never answered, three if it did (it comes up and falls over, or a
+  person signs out that fast, which nothing here can tell apart).
 - Turning a Mod off (not a pause) drops its untried marker and failure count.
 - A failure: the person's AccountsService session goes back to "gnome" (Prairie), a note waits for
   Prairie (notices/UID.json, shown by luma-mod-session notice), and the Mod's failure count goes up.
@@ -39,8 +42,11 @@ PRAIRIE = "gnome"
 PASS_AFTER = 60
 ANSWER_WITHIN = 90
 SHORT = 30
+SHORT_LOOP = 2
+SHORT_LOOP_ANSWERED = 3
 FAILURES_TO_PAUSE = 2
 TICK = 5
+TICK_STARTING = 1  # while a session has not answered yet, so one left after a few seconds is known to have started
 ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8"}
 
 
@@ -103,6 +109,8 @@ class Trials:
     def session_new(self, session: str, uid: int, mod: str | None, stem: str, now: float) -> None:
         user = self._user(uid)
         last, user["last"] = user.get("last", ""), mod or ""
+        if last != user["last"]:
+            user["short"] = {}  # another session came between: nothing is looping
         _write(STATE / f"{uid}.json", user)
         if not mod:
             return
@@ -110,13 +118,20 @@ class Trials:
         self.sessions[session] = {"uid": uid, "mod": mod, "stem": stem, "started": now, "trial": trial,
                                   "answered": False}
 
+    def starting(self, now: float) -> bool:
+        """Whether a session is still to answer (a later session that has not by ANSWER_WITHIN is left alone)."""
+        return any(not entry["answered"] and not entry.get("done") and now - entry["started"] < ANSWER_WITHIN
+                   for entry in self.sessions.values())
+
     def tick(self, now: float) -> None:
         for session, entry in list(self.sessions.items()):
-            if not entry["trial"] or entry.get("done"):
+            age = now - entry["started"]
+            if entry.get("done") or (not entry["trial"] and age >= ANSWER_WITHIN):
                 continue
             if not entry["answered"]:
                 entry["answered"] = self.provider_answers(entry["uid"], session, entry["stem"])
-            age = now - entry["started"]
+            if not entry["trial"]:
+                continue
             if entry["answered"] and age >= PASS_AFTER:
                 self._passed(entry)
             elif not entry["answered"] and age >= ANSWER_WITHIN:
@@ -130,7 +145,7 @@ class Trials:
         mod, uid = entry["mod"], entry["uid"]
         user = self._user(uid)
         short = user.get("short", {}) if isinstance(user.get("short"), dict) else {}
-        if entry["trial"]:
+        if entry["trial"] and not entry["answered"]:
             self._failed(entry, "it ended before it started")
             return
         if now - entry["started"] < SHORT:
@@ -139,8 +154,8 @@ class Trials:
             short[mod] = 0
         user["short"] = short
         _write(STATE / f"{uid}.json", user)
-        if short[mod] >= 2:
-            self._failed(entry, "it ended twice right after it started")
+        if short[mod] >= (SHORT_LOOP_ANSWERED if entry["answered"] else SHORT_LOOP):
+            self._failed(entry, "it kept ending right after it started")
 
     def _passed(self, entry: dict) -> None:
         entry["done"] = True
@@ -201,7 +216,7 @@ def provider_answers(uid: int, session: str, stem: str) -> bool:
         query = ["get-property", values["BusName"], values.get("ObjectPath", "/"), values.get("Interface", ""),
                  values["Property"]]
     else:
-        query = ["call", values["BusName"], values.get("ObjectPath") or "/", "org.freedesktop.DBus.Peer", "Ping"]
+        query = ["--auto-start=no", "call", values["BusName"], values.get("ObjectPath") or "/", "org.freedesktop.DBus.Peer", "Ping"]
     return run("setpriv", f"--reuid={uid}", f"--regid={gid}", "--clear-groups", "env",
                f"DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/{uid}/bus", "busctl", "--user", "--timeout=5",
                *query).returncode == 0
@@ -281,8 +296,11 @@ def main() -> int:
     trials = Trials(set_session=accounts_set_session, provider_answers=provider_answers, pause=pause,
                     end_session=lambda session: run("loginctl", "terminate-session", session), titles=title)
     waiting: dict[str, tuple[int, float, str]] = {}
+    quick = False
 
     def identify(now: float) -> None:
+        if not waiting:
+            return
         known = mod_sessions()
         for session, (uid, seen, saved) in list(waiting.items()):
             stem = session_stem(uid, session)
@@ -291,7 +309,16 @@ def main() -> int:
                 stem = stem or saved
                 trials.session_new(session, uid, known.get(stem), stem, seen)
 
+    def starting() -> bool:
+        nonlocal quick
+        now = time.monotonic()
+        identify(now)
+        trials.tick(now)
+        quick = bool(waiting) or trials.starting(now)
+        return GLib.SOURCE_CONTINUE if quick else GLib.SOURCE_REMOVE
+
     def signal(_bus, _sender, _path, _interface, name, parameters) -> None:
+        nonlocal quick
         session, path = parameters.unpack()
         if name == "SessionRemoved":
             pending = waiting.pop(session, None)
@@ -307,6 +334,9 @@ def main() -> int:
         if values.get("Class") == "user" and values.get("Type") in {"wayland", "x11"} \
                 and values.get("User", "").isdecimal():
             waiting[session] = (int(values["User"]), time.monotonic(), saved_session(int(values["User"])))
+            if not quick:
+                quick = True
+                GLib.timeout_add_seconds(TICK_STARTING, starting)
 
     for member in ("SessionNew", "SessionRemoved"):
         bus.signal_subscribe("org.freedesktop.login1", "org.freedesktop.login1.Manager", member,
