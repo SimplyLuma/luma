@@ -75,7 +75,7 @@ fn portal_round_trip() {
     let stale = saves.put(&[Put { name: "slot1", value: b"level 4", base: "" }], OnConflict::Fail).unwrap();
     assert_eq!(stale[0].outcome, Outcome::Conflict);
     assert_eq!(stale[0].record.value, b"level 3");
-    let changes = saves.fetch_changes("").unwrap();
+    let changes = saves.fetch_changes("", 0).unwrap();
     assert_eq!(changes.records.len(), 1);
     assert!(!changes.more && !changes.next_token.is_empty());
     assert_eq!(saves.list("", 0).unwrap().records.len(), 1);
@@ -99,7 +99,9 @@ fn portal_round_trip() {
         }
         other => panic!("expected here, got {other:?}"),
     }
-    assert!(matches!(saves.open_asset("slot1", "remote", "").unwrap(), AssetState::NotHere { r#where, .. } if r#where.contains("Living room TV")));
+    assert!(
+        matches!(saves.open_asset("slot1", "remote", "").unwrap(), AssetState::NotHere { r#where, .. } if r#where.contains("Living room TV"))
+    );
     assert!(matches!(saves.open_asset("slot1", "nope", "").unwrap(), AssetState::Gone));
 
     // Leases.
@@ -117,7 +119,8 @@ fn portal_round_trip() {
         }
     });
     let conn = zbus::blocking::Connection::session().unwrap();
-    let details: std::collections::HashMap<&str, Value> = [("siblings", Value::from(vec!["slot1"]))].into_iter().collect();
+    let details: std::collections::HashMap<&str, Value> =
+        [("siblings", Value::from(vec!["slot1"]))].into_iter().collect();
     conn.call_method(
         Some(PORTAL_BUS_NAME),
         PORTAL_PATH,
@@ -127,7 +130,16 @@ fn portal_round_trip() {
     )
     .unwrap();
     let event = rx.recv_timeout(Duration::from_secs(5)).expect("a Changed signal");
-    assert_eq!(event, Event::Changed { zone: "saves".into(), siblings: vec!["slot1".into()], leases: vec![], reset: false });
+    assert_eq!(
+        event,
+        Event::Changed {
+            zone: "saves".into(),
+            siblings: vec!["slot1".into()],
+            leases: vec![],
+            reset: false,
+            missed: false
+        }
+    );
 
     // Delete.
     let current = saves.get("slot1").unwrap().unwrap().version;

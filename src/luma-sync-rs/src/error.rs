@@ -16,7 +16,9 @@ pub enum ErrorKind {
     TooLarge,
     /// An asset descriptor that isn't a sealed memfd or a regular file outside FUSE, or that changed while copied.
     BadDescriptor,
-    /// A call or a copy ran past its deadline.
+    /// No answer in time: the client's timeout ([`crate::Client::with_timeout`]) or the service's own deadline.
+    /// **A timed-out write may still have happened.** Read the record before writing it again: if it holds your
+    /// value and [`crate::RecordFlags::MINE`], the write happened and its version is your next base.
     TimedOut,
     /// No such record.
     NotFound,
@@ -61,6 +63,13 @@ pub struct Error {
     message: String,
 }
 
+/// The bus's own ways to say that a called service didn't answer in time.
+const NO_ANSWER: &[&str] = &[
+    "org.freedesktop.DBus.Error.NoReply",
+    "org.freedesktop.DBus.Error.Timeout",
+    "org.freedesktop.DBus.Error.TimedOut",
+];
+
 /// D-Bus errors that mean "there is no Sync portal here".
 const NO_PORTAL: &[&str] = &[
     "org.freedesktop.DBus.Error.ServiceUnknown",
@@ -81,6 +90,10 @@ impl Error {
         Error::new(ErrorKind::Unavailable, "There is no Sync portal on this system.")
     }
 
+    pub(crate) fn timed_out() -> Error {
+        Error::new(ErrorKind::TimedOut, "The portal didn't answer in time; a write may still have happened.")
+    }
+
     /// What kind of error this is.
     pub fn kind(&self) -> ErrorKind {
         self.kind
@@ -98,7 +111,8 @@ impl Error {
             return None;
         }
         let (limit, _) = self.message.split_once(": ")?;
-        let plain = !limit.is_empty() && limit.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+        let plain =
+            !limit.is_empty() && limit.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
         plain.then_some(limit)
     }
 
@@ -106,6 +120,9 @@ impl Error {
     pub fn from_dbus(name: &str, message: &str) -> Error {
         if NO_PORTAL.contains(&name) {
             return Error::new(ErrorKind::Unavailable, message);
+        }
+        if NO_ANSWER.contains(&name) {
+            return Error::new(ErrorKind::TimedOut, message);
         }
         let kind = name.strip_prefix(ERROR_PREFIX).and_then(ErrorKind::from_suffix).unwrap_or(ErrorKind::Failed);
         let message = if kind == ErrorKind::Failed && !name.starts_with(ERROR_PREFIX) {
@@ -120,11 +137,14 @@ impl Error {
 impl From<zbus::Error> for Error {
     fn from(error: zbus::Error) -> Error {
         match error {
-            zbus::Error::MethodError(name, detail, _) => Error::from_dbus(name.as_str(), detail.as_deref().unwrap_or("")),
+            zbus::Error::MethodError(name, detail, _) => {
+                Error::from_dbus(name.as_str(), detail.as_deref().unwrap_or(""))
+            }
             zbus::Error::FDO(fdo) => {
                 use zbus::DBusError;
                 Error::from_dbus(fdo.name().as_str(), fdo.description().unwrap_or(""))
             }
+            zbus::Error::InputOutput(io) if io.kind() == std::io::ErrorKind::TimedOut => Error::timed_out(),
             zbus::Error::Address(_) | zbus::Error::InputOutput(_) | zbus::Error::Handshake(_) => {
                 Error::new(ErrorKind::Unavailable, error.to_string())
             }

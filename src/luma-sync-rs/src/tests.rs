@@ -30,11 +30,8 @@ fn device(name: &str, class: &str, mine: bool) -> Value<'static> {
 }
 
 fn record(name: &str, version: &str, value: &[u8], flags: u32, siblings: Vec<Value<'static>>) -> Value<'static> {
-    let assets: Vec<Value<'static>> = vec![dict(vec![
-        ("name", Value::from("state")),
-        ("size", Value::from(1500u64)),
-        ("flags", Value::from(2u32)),
-    ])];
+    let assets: Vec<Value<'static>> =
+        vec![dict(vec![("name", Value::from("state")), ("size", Value::from(1500u64)), ("flags", Value::from(2u32))])];
     dict(vec![
         ("name", Value::from(name.to_owned())),
         ("version", Value::from(version.to_owned())),
@@ -81,7 +78,7 @@ fn local_checks_fail_before_the_bus() {
     assert_eq!(store.get(&long).unwrap_err().kind(), ErrorKind::TooLarge);
     assert_eq!(store.lease("s", 0, false).unwrap_err().kind(), ErrorKind::Invalid);
     assert_eq!(store.lease("s", 3601, false).unwrap_err().kind(), ErrorKind::Invalid);
-    assert_eq!(subscribe(&["Bad"]).err().unwrap().kind(), ErrorKind::Invalid);
+    assert_eq!(Client::portal().subscribe(&["Bad"]).err().unwrap().kind(), ErrorKind::Invalid);
 }
 
 #[test]
@@ -167,7 +164,8 @@ fn status_parses_usage_and_zone_approval() {
         ("held", Value::from(1i64)),
         ("limited_by", Value::from("outbox_bytes")),
     ]);
-    let limits = dict(vec![("record_bytes", Value::from(100_000_000i64)), ("outbox_bytes", Value::from(64_000_000i64))]);
+    let limits =
+        dict(vec![("record_bytes", Value::from(100_000_000i64)), ("outbox_bytes", Value::from(64_000_000i64))]);
     let zones = dict(vec![("saves", Value::from("available")), ("extras", Value::from("not-approved"))]);
     let wire = map(vec![
         ("status", Value::from("available")),
@@ -183,7 +181,10 @@ fn status_parses_usage_and_zone_approval() {
     assert_eq!(saves.device_class, DeviceClass::Computer);
     assert!(saves.device.as_ref().unwrap().mine);
     let usage = saves.usage.as_ref().unwrap();
-    assert_eq!((usage.record_bytes, usage.record_bytes_limit, usage.outbox_bytes_limit), (2048, 100_000_000, 64_000_000));
+    assert_eq!(
+        (usage.record_bytes, usage.record_bytes_limit, usage.outbox_bytes_limit),
+        (2048, 100_000_000, 64_000_000)
+    );
     assert_eq!(usage.limited_by, "outbox_bytes");
     assert_eq!(saves.zones.get("extras"), Some(&Status::NotApproved));
     let extras = StatusInfo::from_map(&wire, Some("extras"));
@@ -224,7 +225,10 @@ fn leases_parse() {
 
 #[test]
 fn errors_map_from_dbus_names() {
-    let quota = Error::from_dbus("org.projectluma.portal.Sync.Error.Quota", "record_bytes: This app's records are using all their space.");
+    let quota = Error::from_dbus(
+        "org.projectluma.portal.Sync.Error.Quota",
+        "record_bytes: This app's records are using all their space.",
+    );
     assert_eq!(quota.kind(), ErrorKind::Quota);
     assert_eq!(quota.limit(), Some("record_bytes"));
     let rate = Error::from_dbus("org.projectluma.portal.Sync.Error.RateLimited", "rate_writes: later");
@@ -242,8 +246,9 @@ fn errors_map_from_dbus_names() {
     ] {
         assert_eq!(Error::from_dbus(name, "").kind(), ErrorKind::Unavailable, "{name}");
     }
-    let other = Error::from_dbus("org.freedesktop.DBus.Error.NoReply", "timeout");
+    assert_eq!(Error::from_dbus("org.freedesktop.DBus.Error.NoReply", "late").kind(), ErrorKind::TimedOut);
+    let other = Error::from_dbus("org.freedesktop.DBus.Error.AccessDenied", "no");
     assert_eq!(other.kind(), ErrorKind::Failed);
-    assert!(other.message().contains("NoReply"));
+    assert!(other.message().contains("AccessDenied"));
     assert_eq!(Error::from_dbus("org.projectluma.portal.Sync.Error.Bogus", "x").kind(), ErrorKind::Failed);
 }

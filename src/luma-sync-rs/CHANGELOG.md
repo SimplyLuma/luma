@@ -1,0 +1,13 @@
+# Changelog
+
+## 0.2.0 (unreleased)
+
+- Calls have a timeout (15 s; `Client::with_timeout`). Without an answer by then they fail with
+  `ErrorKind::TimedOut`; a write may still have happened.
+- `Client` opens stores and subscribes to several zones. It replaces the free function `subscribe`.
+- `Signals` follow a restarted portal and say so (`Event::Changed { missed: true, .. }`). `recv_timeout` and
+  `stopper` are new. Events waiting to be read are folded together.
+- `fetch_changes` takes a `limit` (0: the service's default).
+- New: `request_asset`, `pin_asset`, `evict_asset`.
+- A process that found no session bus tries again on the next call.
+- The crate ships the Apache-2.0 text.
