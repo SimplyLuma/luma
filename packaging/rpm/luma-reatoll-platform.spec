@@ -55,9 +55,20 @@
 # port modules (kernel-modules kit reattoll1.10) at sysinit with the
 # q6afe boot-race wait, and luma-audio-amp.service loads the tfa9874
 # speaker amplifier module.
+# GUI audio round 4 (kit 0.6.9-4): the UCM Receiver device is mono (the
+# sm8250-style BE fixup forces RX_CODEC_DMA_RX_0 to 1ch; a 2ch UCM device
+# made ACP open the FE stereo and the earpiece played static), and the
+# greeter session keeps its portal grants: the 90-luma-greeter-data-home
+# user environment generator points XDG_DATA_HOME at the persistent seat
+# data dir (Luma leaves it unset, defaulting to the tmpfs greeter HOME, so
+# the xdg-permission-store database was wiped every reboot), the
+# luma-reatoll-greeter-data tmpfiles rule creates the dir, and the
+# luma-app-permissions person-session mask (etc drop-in symlinked to
+# /dev/null, Luma documented escape hatch) lets the permission dialog
+# service run in the greeter session so apps can ask for the microphone.
 Name:           luma-reatoll-platform
 Version:        0.6.9
-Release:        3.luma.1%{?dist}
+Release:        4.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
 URL:            https://gitlab.com/arielrossolato/luma/-/tree/device/realme-reatoll
@@ -257,6 +268,15 @@ grep -q 'api.alsa.use-acp = true' %{buildroot}/usr/share/wireplumber/wireplumber
 grep -q 'api.alsa.use-ucm = true' %{buildroot}/usr/share/wireplumber/wireplumber.conf.d/41-luma-alsa-ucm.conf
 test -f %{buildroot}/usr/share/wireplumber/wireplumber.conf.d/42-luma-voice-fe.conf
 grep -q 'node.disabled' %{buildroot}/usr/share/wireplumber/wireplumber.conf.d/42-luma-voice-fe.conf
+# 0.6.9-4: Receiver mono (BE fixup forces RX_CODEC_DMA_RX_0 to 1ch)
+grep -q 'PlaybackChannels 1' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
+# 0.6.9-4: greeter persistent portal grants
+test -x %{buildroot}/usr/lib/systemd/user-environment-generators/90-luma-greeter-data-home
+grep -q 'XDG_DATA_HOME=/var/lib/gdm/seat0/data' %{buildroot}/usr/lib/systemd/user-environment-generators/90-luma-greeter-data-home
+grep -q '/run/gdm/home/gdm-greeter' %{buildroot}/usr/lib/systemd/user-environment-generators/90-luma-greeter-data-home
+test -f %{buildroot}/usr/lib/tmpfiles.d/luma-reatoll-greeter-data.conf
+grep -q 'd /var/lib/gdm/seat0/data 0700 gdm-greeter nfsnobody' %{buildroot}/usr/lib/tmpfiles.d/luma-reatoll-greeter-data.conf
+test -L %{buildroot}%{_sysconfdir}/systemd/user/luma-app-permissions.service.d/10-luma-person-session.conf
 test $(grep -c '^SectionDevice' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf) = 3
 test -x %{buildroot}/usr/sbin/luma-ssc-sensor-ready.sh
 grep -q 'b true' %{buildroot}/usr/sbin/luma-ssc-sensor-ready.sh
@@ -458,7 +478,23 @@ grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reat
 %config(noreplace) %{_sysconfdir}/q6voiced.conf
 /usr/share/device-realme-reatoll/q6voiced/q6voiced.c
 
+# GUI audio round 4 (kit 0.6.9-4): greeter persistent portal grants
+/usr/lib/systemd/user-environment-generators/90-luma-greeter-data-home
+/usr/lib/tmpfiles.d/luma-reatoll-greeter-data.conf
+%{_sysconfdir}/systemd/user/luma-app-permissions.service.d/10-luma-person-session.conf
+
 %changelog
+* Sat Dec 12 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.9-4.luma.1
+- GUI audio round 4: the UCM Receiver device is mono (the sm8250-style
+  BE fixup forces RX_CODEC_DMA_RX_0 to 1ch; a 2ch UCM device made ACP
+  open the FE stereo and the earpiece played static); the greeter keeps
+  its portal grants across reboots (90-luma-greeter-data-home user
+  environment generator points XDG_DATA_HOME at the persistent seat
+  data dir, the luma-reatoll-greeter-data tmpfiles rule creates it, and
+  the luma-app-permissions person-session mask lets the permission
+  dialog service run in the greeter session); the S24 playback/capture
+  garble itself is fixed in the kernel-modules kit (reatoll1.11,
+  q6asm-dai S16-only FE formats)
 * Sat Dec 12 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.9-1.luma.1
 - GUI audio: UCM Speaker and Earpiece playback devices (the DPCM
   FE-to-BE mixer arming verified live; the old playback-FE-not-wired

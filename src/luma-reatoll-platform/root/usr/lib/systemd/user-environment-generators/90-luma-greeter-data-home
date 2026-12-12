@@ -1,0 +1,13 @@
+#!/bin/sh
+# Luma greeter persistent data: the gdm-greeter session runs from a
+# tmpfs HOME (/run/gdm/home/gdm-greeter); Luma points XDG_STATE_HOME and
+# XDG_CONFIG_HOME at the persistent /var/lib/gdm/seat0/{state,config},
+# but XDG_DATA_HOME is left unset and defaults to $HOME/.local/share, so
+# the xdg-permission-store flatpak database (and every portal grant:
+# microphone, camera, devices) is wiped on every reboot. Point it at the
+# persistent seat data dir, created by luma-reatoll-greeter-data.conf
+# (tmpfiles.d) with the same owner as the state and config dirs.
+if [ "$HOME" = "/run/gdm/home/gdm-greeter" ]; then
+	echo "XDG_DATA_HOME=/var/lib/gdm/seat0/data"
+fi
+exit 0
