@@ -71,6 +71,7 @@ PROTECTED_FILES = frozenset({".bashrc", ".bash_profile", ".bash_login", ".profil
 
 _MS_BIND = 4096
 _MS_REC = 16384
+_MS_SLAVE = 1 << 19
 _MS_SHARED = 1 << 20
 _MNT_DETACH = 2
 _UMOUNT_NOFOLLOW = 8
@@ -170,6 +171,16 @@ def _check(result: int, what: str) -> None:
 
 def bind(source: str, target: str) -> None:
     _check(_libc().mount(source.encode(), target.encode(), None, _MS_BIND, None), f"bind {target}")
+
+
+def separate(target: str) -> None:
+    """Keep what is mounted on ``target`` from now on to itself.
+
+    A bind shares with its source: two applications' stubs for Music are one folder to the
+    kernel, and a grant mounted on the first would be mounted on the second as well. It still
+    hands what is mounted on it to the sandbox."""
+    for change in (_MS_SLAVE, _MS_SHARED):
+        _check(_libc().mount(None, target.encode(), None, change, None), f"separate {target}")
 
 
 def unmount(target: str) -> None:
@@ -289,6 +300,7 @@ def sync(entries: list[dict[str, object]], *, share_root: str = "") -> list[str]
                         source = _open_stub(stub_path, name)
                         try:
                             bind(_fd_path(source), _fd_path(target))
+                            separate(view)
                         finally:
                             os.close(source)
                         changed.append(f"stub {view}")
