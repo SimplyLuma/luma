@@ -10,10 +10,18 @@ present in the application's sandbox, and nothing else of ``/dev``.
 
 Camera, microphone, location and screen never come this way: they go through
 the portals.
+
+Beside what its rules name, every application gets what the person plugs in
+and can use themselves (`everyday_nodes`): game controllers, security keys and
+other HID devices, USB devices and USB serial adapters. Most packages ship no
+rules at all (an AppImage cannot), and without this a controller did nothing
+in a game and no security key worked in a browser, with nothing to say why.
 """
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -184,7 +192,7 @@ def _matches(request: Request, device: Path) -> bool:
     return vendor == request.vendor and (not request.product or product == request.product)
 
 
-def nodes(requests: list[Request], sys_root: Path = Path("/sys"), dev_root: Path = Path("/dev")) -> list[str]:
+def granted_nodes(requests: list[Request], sys_root: Path = Path("/sys"), dev_root: Path = Path("/dev")) -> list[str]:
     """Device nodes that exist now for granted requests."""
     found: list[str] = []
 
@@ -218,6 +226,36 @@ def nodes(requests: list[Request], sys_root: Path = Path("/sys"), dev_root: Path
                 values = _uevent(device / "uevent")
                 if values.get("DEVTYPE") == "usb_device" and values.get("DEVNAME") and _matches(request, device):
                     add(values["DEVNAME"])
+    return found
+
+
+def _usable(path: Path) -> bool:
+    return os.access(path, os.R_OK | os.W_OK)
+
+
+def everyday_nodes(dev_root: Path = Path("/dev"), usable: Callable[[Path], bool] = _usable) -> list[str]:
+    """What is plugged in and the signed-in person may use, for every application Luma runs.
+
+    The folders are there whole, so a controller or a USB device connected
+    while the application runs appears in it. Who may open what inside them is
+    the device node's own permission: udev gives the person at the screen
+    their controllers, security keys, scanners, players and phones, and keeps
+    keyboards and mice to root. HID and serial nodes are in /dev itself, so
+    only the ones the person may open now are added.
+    """
+    found = [str(dev_root / name) for name in ("input", "bus/usb") if (dev_root / name).is_dir()]
+    for pattern in ("hidraw*", "ttyUSB*", "ttyACM*"):
+        found += [str(node) for node in sorted(dev_root.glob(pattern)) if usable(node)]
+    return found
+
+
+def nodes(requests: list[Request], sys_root: Path = Path("/sys"), dev_root: Path = Path("/dev"),
+          usable: Callable[[Path], bool] = _usable) -> list[str]:
+    """Every device node of one start: the everyday ones, and the granted ones not among them."""
+    found = everyday_nodes(dev_root, usable)
+    folders = tuple(f"{dev_root / name}/" for name in ("input", "bus/usb") if str(dev_root / name) in found)
+    found += [node for node in granted_nodes(requests, sys_root, dev_root)
+              if node not in found and not node.startswith(folders or ("\0",))]
     return found
 
 

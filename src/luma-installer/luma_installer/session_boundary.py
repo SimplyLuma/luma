@@ -18,6 +18,8 @@ engine's options:
 * The accessibility bus: a filtered proxy.
 * X: a socket of the application's own that the launcher answers; never the
   session's cookie.
+* The device database (/run/udev, read-only), so that the devices the launcher
+  lets through (device_requests) can be found.
 
 Everything else in the session's runtime folder stays outside. The pieces that
 run while the application does (proxy, broker, relays) are started by
@@ -96,7 +98,7 @@ def view(runtime: Path, inside: Path, environment: dict[str, str], *, accessibil
     `app` is the application's permission ID (``org.projectluma.Installed.ID``);
     with it, PulseAudio is the application's own server.
     """
-    found = View(environment={"XDG_RUNTIME_DIR": str(inside)})
+    found = View(device_mounts(), environment={"XDG_RUNTIME_DIR": str(inside)})
     wayland = environment.get("WAYLAND_DISPLAY", "")
     if wayland and "/" not in wayland and (runtime / wayland).exists():
         found.mounts.append(Mount(runtime / wayland, inside / wayland))
@@ -215,6 +217,23 @@ def desktop_schemas(holder: Path | None = None, source: Path = SCHEMA_SOURCE) ->
         return final
     except (OSError, subprocess.SubprocessError):
         return None
+
+
+# -- Devices that come and go ----------------------------------------------------------
+#
+# /run/udev is what libudev reads to list devices: without it SDL, Chromium and
+# hidapi find no controller and no security key even when the node is there. It
+# is read-only and holds only what udev recorded about each device. The marker
+# is systemd's container interface; SDL finds it and then watches /dev/input
+# itself, because udev's own announcements do not reach a user namespace.
+DEVICE_DATABASE = Path("/run/udev")
+CONTAINER_MARKER = Path("/usr/share/luma-installer/container-manager")
+CONTAINER_MARKER_INSIDE = Path("/run/host/container-manager")
+
+
+def device_mounts(database: Path = DEVICE_DATABASE, marker: Path = CONTAINER_MARKER) -> list[Mount]:
+    found = [Mount(database, DEVICE_DATABASE)] if (database / "data").is_dir() else []
+    return found + ([Mount(marker, CONTAINER_MARKER_INSIDE)] if marker.is_file() else [])
 
 
 def document_portal(app: str, inside: Path, host_runtime: Path | None = None) -> list[str]:
