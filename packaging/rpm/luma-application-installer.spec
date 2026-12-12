@@ -237,10 +237,6 @@ install -D -m 0644 data/pipewire/luma-application-sound.conf.in \
 install -D -m 0755 data/pipewire/luma-application-sound %{buildroot}%{_libexecdir}/luma-application-sound
 install -D -m 0644 data/pipewire/luma-application-sound@.socket %{buildroot}%{_userunitdir}/luma-application-sound@.socket
 install -D -m 0644 data/pipewire/luma-application-sound@.service %{buildroot}%{_userunitdir}/luma-application-sound@.service
-install -D -m 0644 data/pipewire/luma-application-sound-migrate.service \
-  %{buildroot}%{_userunitdir}/luma-application-sound-migrate.service
-ln -s ../luma-application-sound-migrate.service \
-  %{buildroot}%{_userunitdir}/graphical-session.target.wants/luma-application-sound-migrate.service
 install -D -m 0755 bin/luma-app-data-broker %{buildroot}%{_libexecdir}/luma-app-data-broker
 # One permission store for every format (ADR-052 step 3): the service, the
 # keeper of running applications' folder views, the refusal watch (root, AVCs
@@ -356,8 +352,6 @@ update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 %{_libexecdir}/luma-application-sound
 %{_userunitdir}/luma-application-sound@.socket
 %{_userunitdir}/luma-application-sound@.service
-%{_userunitdir}/luma-application-sound-migrate.service
-%{_userunitdir}/graphical-session.target.wants/luma-application-sound-migrate.service
 %{_datadir}/applications/io.luma.Valet.desktop
 %{_datadir}/dbus-1/services/io.luma.Valet.service
 %{_datadir}/applications/io.luma.Install.desktop

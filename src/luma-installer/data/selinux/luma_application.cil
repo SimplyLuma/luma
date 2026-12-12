@@ -203,6 +203,17 @@
     ; /dev/input/js*: the older controller interface (Wine, SDL's fallback, AntiMicroX).
     ; It shares its type with /dev/input/mouse* and mice, which only root may open.
     (allow process mouse_device_t (chr_file (getattr open read ioctl lock)))
+    ; What every application gets unless Settings says no (ADR-052, Amendment 4):
+    ; /dev/video*, the sound cards and their MIDI ports, /dev/kvm, /dev/net/tun.
+    ; map: cameras and sound cards hand their buffers over by mapping.
+    (allow process v4l_device_t (chr_file (getattr open read write ioctl lock map)))
+    (allow process sound_device_t (chr_file (getattr open read write ioctl lock map)))
+    (allow process kvm_device_t (chr_file (getattr open read write ioctl lock map)))
+    (allow process tun_tap_device_t (chr_file (getattr open read write ioctl lock)))
+    ; Smart cards: pcscd's socket (session_boundary.SMART_CARDS).
+    (allow process pcscd_var_run_t (dir (getattr open read search)))
+    (allow process pcscd_var_run_t (sock_file (getattr open read write)))
+    (allow process pcscd_t (unix_stream_socket (connectto)))
 )
 ; The store and its checkouts, per person. Without these a relabel of the home
 ; folder (restorecon) would give every tree the type of ordinary data, and no

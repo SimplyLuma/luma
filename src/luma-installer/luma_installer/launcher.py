@@ -34,6 +34,8 @@ class _BusBoundary:
         self.proxy, self.sockets, self.relay, self.broker = proxy, sockets, relay, broker
         # The application's filtered view of the accessibility bus, if there is one.
         self.accessibility = accessibility
+        # Its filtered view of the system bus, if there is one.
+        self.system: Path | None = None
 
     def stop(self) -> None:
         if self.relay is not None:
@@ -108,6 +110,9 @@ def _start_bus_proxy(runtime: Path, identity: str, own: list[str] | None = None,
     accessibility_socket = root / f"{identity[:24]}-{os.getpid()}.a11y"
     accessibility_socket.unlink(missing_ok=True)
     accessibility = _accessibility_arguments(runtime, accessibility_socket)
+    system_socket = root / f"{identity[:24]}-{os.getpid()}.system"
+    system_socket.unlink(missing_ok=True)
+    system = session_boundary.system_bus_arguments(system_socket)
     # The Secret Service itself is never let through: it would hand over every
     # saved password. The application reaches a broker for its own entries,
     # which answers to a name of its own on the session bus (capsule_secrets).
@@ -129,11 +134,13 @@ def _start_bus_proxy(runtime: Path, identity: str, own: list[str] | None = None,
             "--own=org.mpris.MediaPlayer2.*",
             *(own or []),
             *accessibility,
+            *system,
         ], close_fds=True)
     except OSError as error:
         raise InstallerError(f"The application portal boundary could not start: {error}") from error
     for _attempt in range(100):
-        if socket.exists() and (not accessibility or accessibility_socket.exists()):
+        if socket.exists() and (not accessibility or accessibility_socket.exists()) and (
+                not system or system_socket.exists()):
             break
         if process.poll() is not None:
             raise InstallerError("The application portal boundary exited before launch.")
@@ -145,6 +152,9 @@ def _start_bus_proxy(runtime: Path, identity: str, own: list[str] | None = None,
     if accessibility:
         boundary.accessibility = accessibility_socket
         boundary.sockets.append(accessibility_socket)
+    if system:
+        boundary.system = system_socket
+        boundary.sockets.append(system_socket)
     if not secrets_name or record is None:
         return boundary, socket
     try:
@@ -346,6 +356,7 @@ def _launch_deb(record: dict[str, object], extra: list[str] | None = None) -> in
     display = _start_display(runtime, str(record["sha256"]))
     session = session_boundary.view(runtime, capsule_runtime, dict(os.environ),
                                     accessibility=proxy.accessibility if proxy is not None else None,
+                                    system_bus=proxy.system if proxy is not None else None,
                                     bus_socket=bus_socket, display=display,
                                     app=app_identity.desktop_app_id(str(record.get("application_id") or record["sha256"])))
     arguments.extend(session.podman())
@@ -678,6 +689,7 @@ def _launch_appimage(record: dict[str, object], extra: list[str] | None = None) 
     display = _start_display(runtime, str(record["sha256"]))
     session = session_boundary.view(runtime, capsule_runtime, dict(os.environ),
                                     accessibility=proxy.accessibility if proxy is not None else None,
+                                    system_bus=proxy.system if proxy is not None else None,
                                     bus_socket=bus_socket, display=display,
                                     app=app_identity.desktop_app_id(str(record.get("application_id") or record["sha256"])))
     if display is not None:

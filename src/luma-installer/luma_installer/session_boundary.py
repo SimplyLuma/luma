@@ -61,6 +61,39 @@ WITHHELD = ("XAUTHORITY", "DISPLAY", "AT_SPI_BUS_ADDRESS", "DBUS_SESSION_BUS_ADD
             "PIPEWIRE_REMOTE", "PIPEWIRE_RUNTIME_DIR")
 
 
+SMART_CARDS = Path("/run/pcscd")
+SYSTEM_BUS = Path("/run/dbus/system_bus_socket")
+
+_READ = ("org.freedesktop.DBus.Properties.Get", "org.freedesktop.DBus.Properties.GetAll",
+         "org.freedesktop.DBus.ObjectManager.GetManagedObjects")
+#: What an application may ask the system's services: the state of the battery, the network,
+#: sleep and Bluetooth, and what is on the local network. Nothing here changes the system; to
+#: delay sleep while it works is the one request among them.
+SYSTEM_CALLS = {
+    "org.freedesktop.UPower": ("org.freedesktop.UPower.EnumerateDevices", "org.freedesktop.UPower.GetDisplayDevice",
+                               "org.freedesktop.UPower.GetCriticalAction"),
+    "org.freedesktop.NetworkManager": ("org.freedesktop.NetworkManager.GetDevices",
+                                       "org.freedesktop.NetworkManager.GetAllDevices",
+                                       "org.freedesktop.NetworkManager.state",
+                                       "org.freedesktop.NetworkManager.CheckConnectivity"),
+    "org.freedesktop.login1": ("org.freedesktop.login1.Manager.Inhibit", "org.freedesktop.login1.Manager.GetSession",
+                               "org.freedesktop.login1.Manager.GetSessionByPID",
+                               "org.freedesktop.login1.Manager.GetUser"),
+    "org.bluez": (),
+}
+
+
+def system_bus_arguments(socket: Path, bus: Path = SYSTEM_BUS) -> list[str]:
+    """xdg-dbus-proxy's arguments for an application's view of the system bus; empty when there is none."""
+    if not bus.exists():
+        return []
+    arguments = [f"unix:path={bus}", str(socket), "--filter", "--talk=org.freedesktop.Avahi"]
+    for name, methods in SYSTEM_CALLS.items():
+        arguments += [f"--call={name}={method}@/*" for method in (*_READ, *methods)]
+        arguments.append(f"--broadcast={name}=*@/*")
+    return arguments
+
+
 @dataclass(frozen=True)
 class Mount:
     source: Path
@@ -91,7 +124,8 @@ class View:
 
 
 def view(runtime: Path, inside: Path, environment: dict[str, str], *, accessibility: Path | None = None,
-         bus_socket: Path | None = None, display: capsule_display.DisplayRelay | None = None,
+         bus_socket: Path | None = None, system_bus: Path | None = None,
+         display: capsule_display.DisplayRelay | None = None,
          sound: bool = True, app: str = "") -> View:
     """`runtime` is the session's runtime folder, `inside` the application's own.
 
@@ -115,6 +149,11 @@ def view(runtime: Path, inside: Path, environment: dict[str, str], *, accessibil
             found.mounts.append(Mount(pulse, inside / PULSE))
             # A PulseAudio client refuses a runtime folder it does not own; name the socket, as Flatpak does.
             found.environment["PULSE_SERVER"] = f"unix:{inside / PULSE}"
+        # Smart cards: pcscd's socket. The card keeps its keys and asks for its PIN itself.
+        if SMART_CARDS.is_dir():
+            found.mounts.append(Mount(SMART_CARDS, SMART_CARDS))
+    if system_bus is not None and system_bus.exists():
+        found.mounts.append(Mount(system_bus, SYSTEM_BUS))
     # The accessibility bus, filtered: a toolkit reads its address from the
     # session bus and finds it at this path. Without it every application
     # starts by reporting that the desktop has no accessibility.

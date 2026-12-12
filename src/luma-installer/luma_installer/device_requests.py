@@ -8,20 +8,22 @@ request on the install sheet ("Its package's device rules ask for direct
 access to N kinds of device"); granting it makes exactly those device nodes
 present in the application's sandbox, and nothing else of ``/dev``.
 
-Camera, microphone, location and screen never come this way: they go through
-the portals.
+Location and screen never come this way: they go through the portals.
 
 Beside what its rules name, every application gets what the person plugs in
 and can use themselves (`everyday_nodes`): game controllers, security keys and
-other HID devices, USB devices and USB serial adapters. Most packages ship no
+other HID devices, USB devices, USB serial adapters, cameras, sound cards
+with their MIDI ports, /dev/kvm and /dev/net/tun. Most packages ship no
 rules at all (an AppImage cannot), and without this a controller did nothing
-in a game and no security key worked in a browser, with nothing to say why.
+in a game and no security key worked in a browser, with nothing to say why. A camera or
+microphone the person switched off in Settings is left out at the next start;
+one that is open is always shown in the bar (``app_in_use``).
 """
 from __future__ import annotations
 
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -233,7 +235,8 @@ def _usable(path: Path) -> bool:
     return os.access(path, os.R_OK | os.W_OK)
 
 
-def everyday_nodes(dev_root: Path = Path("/dev"), usable: Callable[[Path], bool] = _usable) -> list[str]:
+def everyday_nodes(dev_root: Path = Path("/dev"), usable: Callable[[Path], bool] = _usable,
+                   off: Collection[str] = ()) -> list[str]:
     """What is plugged in and the signed-in person may use, for every application Luma runs.
 
     The folders are there whole, so a controller or a USB device connected
@@ -241,18 +244,30 @@ def everyday_nodes(dev_root: Path = Path("/dev"), usable: Callable[[Path], bool]
     the device node's own permission: udev gives the person at the screen
     their controllers, security keys, scanners, players and phones, and keeps
     keyboards and mice to root. HID and serial nodes are in /dev itself, so
-    only the ones the person may open now are added.
+    only the ones the person may open now are added; a camera connected later
+    is there at the next start (through PipeWire it is there at once).
+    ``off`` holds "camera" and "microphone" when the person took them away.
     """
     found = [str(dev_root / name) for name in ("input", "bus/usb") if (dev_root / name).is_dir()]
     for pattern in ("hidraw*", "ttyUSB*", "ttyACM*"):
         found += [str(node) for node in sorted(dev_root.glob(pattern)) if usable(node)]
+    single = ["kvm", "net/tun"]
+    if "camera" not in off:
+        single += [node.name for node in sorted(dev_root.glob("video[0-9]*"))]
+    if "microphone" in off:
+        # Everything of a sound card but its capture devices.
+        single += [f"snd/{node.name}" for node in sorted((dev_root / "snd").glob("*"))
+                   if not node.is_dir() and not (node.name.startswith("pcm") and node.name.endswith("c"))]
+    elif (dev_root / "snd").is_dir():
+        found.append(str(dev_root / "snd"))
+    found += [str(dev_root / name) for name in single if (dev_root / name).exists() and usable(dev_root / name)]
     return found
 
 
 def nodes(requests: list[Request], sys_root: Path = Path("/sys"), dev_root: Path = Path("/dev"),
-          usable: Callable[[Path], bool] = _usable) -> list[str]:
+          usable: Callable[[Path], bool] = _usable, off: Collection[str] = ()) -> list[str]:
     """Every device node of one start: the everyday ones, and the granted ones not among them."""
-    found = everyday_nodes(dev_root, usable)
+    found = everyday_nodes(dev_root, usable, off)
     folders = tuple(f"{dev_root / name}/" for name in ("input", "bus/usb") if str(dev_root / name) in found)
     found += [node for node in granted_nodes(requests, sys_root, dev_root)
               if node not in found and not node.startswith(folders or ("\0",))]

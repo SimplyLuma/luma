@@ -1,0 +1,370 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sat, 12 Dec 2026 18:30:00 -0600
+Subject: [PATCH] camera, location: Allow the first use without a question
+
+An application gets the camera and the location when it first asks for them,
+and the answer is stored as "yes" so it can be taken away later. "ask" rows
+are allowed and left as they are. A stored "no", lockdown and the global
+location switch refuse as before. The Shell shows both while in use.
+
+diff --git a/src/camera.c b/src/camera.c
+index 3cbd041..7046131 100644
+--- a/src/camera.c
++++ b/src/camera.c
+@@ -87,75 +87,16 @@ query_permission_sync (Camera     *camera,
+                                         CAMERA_PERMISSION_DEVICE_CAMERA);
+   if (permission == XDP_PERMISSION_ASK || permission == XDP_PERMISSION_UNSET)
+     {
+-      g_auto(GVariantBuilder) opt_builder =
+-        G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_VARDICT);
+-      g_autofree char *title = NULL;
+-      g_autofree char *subtitle = NULL;
+-      const char *body;
+-      guint32 response = 2;
+-      g_autoptr(GVariant) results = NULL;
+-      g_autoptr(GError) error = NULL;
+-      g_autoptr(XdpDbusImplRequest) impl_request = NULL;
+-      const char *app_id = xdp_app_info_get_id (app_info);
+-      const char *app_name = xdp_app_info_get_app_display_name (app_info);
+-
+-      g_variant_builder_add (&opt_builder, "{sv}", "icon", g_variant_new_string ("camera-web-symbolic"));
+-
+-      if (app_name)
+-        {
+-          title = g_strdup_printf (_("Allow %s to Use the Camera?"), app_name);
+-          subtitle = g_strdup_printf (_("%s wants to access the camera"), app_name);
+-        }
+-      else
+-        {
+-          title = g_strdup (_("Allow Apps to Use the Camera?"));
+-          subtitle = g_strdup (_("An app wants to access the camera"));
+-        }
+-
+-      body = _("This permission can be changed at any time from the privacy settings");
+-
+-      impl_request = xdp_dbus_impl_request_proxy_new_sync (
+-        g_dbus_proxy_get_connection (G_DBUS_PROXY (camera->access_impl)),
+-        G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES,
+-        g_dbus_proxy_get_name (G_DBUS_PROXY (camera->access_impl)),
+-        request->id,
+-        NULL, &error);
+-
+-      if (!impl_request)
+-        return FALSE;
+-
+-      xdp_request_set_impl_request (request, impl_request);
+-
+-      g_debug ("Calling backend for device access to camera");
+-
+-      if (!xdp_dbus_impl_access_call_access_dialog_sync (camera->access_impl,
+-                                                         request->id,
+-                                                         app_id,
+-                                                         "",
+-                                                         title,
+-                                                         subtitle,
+-                                                         body,
+-                                                         g_variant_builder_end (&opt_builder),
+-                                                         &response,
+-                                                         &results,
+-                                                         NULL,
+-                                                         &error))
+-        {
+-          g_warning ("A backend call failed: %s", error->message);
+-          /* We do not want to set the permission if there was an error and the
+-           * permission was UNSET. Setting a permission should only be done from
+-           * user input. */
+-          return FALSE;
+-        }
+-
+-      allowed = response == 0;
++      /* Luma asks nobody: the first use is allowed and stored, the Shell shows
++       * that the camera is in use, and Settings is where it is taken away. */
++      allowed = TRUE;
+ 
+       if (permission == XDP_PERMISSION_UNSET)
+         {
+           xdp_set_permission_sync (app_info,
+                                    CAMERA_PERMISSION_TABLE,
+                                    CAMERA_PERMISSION_DEVICE_CAMERA,
+-                                   allowed ? XDP_PERMISSION_YES : XDP_PERMISSION_NO);
++                                   XDP_PERMISSION_YES);
+         }
+     }
+   else
+diff --git a/src/location.c b/src/location.c
+index 53a1d61..ed9b31b 100644
+--- a/src/location.c
++++ b/src/location.c
+@@ -510,9 +510,7 @@ handle_start_in_thread_func (GTask *task,
+                              gpointer task_data,
+                              GCancellable *cancellable)
+ {
+-  Location *location = (Location *) source_object;
+   XdpRequest *request = XDP_REQUEST (task_data);
+-  const char *parent_window;
+   gint64 last_used = 0;
+   guint response = 2;
+   XdpSession *session;
+@@ -526,84 +524,10 @@ handle_start_in_thread_func (GTask *task,
+   g_object_set_qdata (G_OBJECT (request), quark_request_session, NULL);
+   loc_session = LOCATION_SESSION (session);
+ 
+-  parent_window = (const char *)g_object_get_data (G_OBJECT (request), "parent-window");
+-
++  /* Luma asks nobody: the first use is allowed and stored, the Shell shows that
++   * the location is in use, and Settings is where it is taken away. */
+   if (!get_location_permissions (request->app_info, &accuracy, &last_used))
+-    {
+-      const char *app_id = xdp_app_info_get_id (request->app_info);
+-      const char *app_name = xdp_app_info_get_app_display_name (request->app_info);
+-      GAppInfo *app_info = xdp_app_info_get_gappinfo (request->app_info);
+-      guint access_response = 2;
+-      g_autoptr(GVariant) access_results = NULL;
+-      g_autoptr(XdpDbusImplRequest) impl_request = NULL;
+-      g_auto(GVariantBuilder) access_opt_builder =
+-        G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_VARDICT);
+-      g_autofree char *title = NULL;
+-      g_autofree char *subtitle = NULL;
+-      const char *body;
+-      g_autoptr(GError) error = NULL;
+-
+-      impl_request = xdp_dbus_impl_request_proxy_new_sync (
+-        g_dbus_proxy_get_connection (G_DBUS_PROXY (location->access_impl)),
+-        G_DBUS_PROXY_FLAGS_DO_NOT_LOAD_PROPERTIES,
+-        g_dbus_proxy_get_name (G_DBUS_PROXY (location->access_impl)),
+-        request->id,
+-        NULL, NULL);
+-
+-      xdp_request_set_impl_request (request, impl_request);
+-
+-      g_variant_builder_add (&access_opt_builder, "{sv}",
+-                             "deny_label", g_variant_new_string (_("Deny Access")));
+-      g_variant_builder_add (&access_opt_builder, "{sv}",
+-                             "grant_label", g_variant_new_string (_("Grant Access")));
+-      g_variant_builder_add (&access_opt_builder, "{sv}",
+-                             "icon", g_variant_new_string ("find-location-symbolic"));
+-
+-      if (app_name)
+-        {
+-          title = g_strdup_printf (_("Allow %s to Access Your Location?"), app_name);
+-
+-          if (app_info)
+-            {
+-              subtitle = g_desktop_app_info_get_string (G_DESKTOP_APP_INFO (app_info),
+-                                                        "X-Geoclue-Reason");
+-            }
+-
+-          if (!subtitle)
+-            {
+-              subtitle = g_strdup_printf (_("%s wants to use your location"),
+-                                          app_name);
+-            }
+-        }
+-      else
+-        {
+-          title = g_strdup (_("Allow Apps to Access Your Location?"));
+-          subtitle = g_strdup (_("An app wants to use your location"));
+-        }
+-
+-      body = _("Location access can be changed at any time from the privacy settings");
+-
+-      if (!xdp_dbus_impl_access_call_access_dialog_sync (location->access_impl,
+-                                                         request->id,
+-                                                         app_id,
+-                                                         parent_window,
+-                                                         title,
+-                                                         subtitle,
+-                                                         body,
+-                                                         g_variant_builder_end (&access_opt_builder),
+-                                                         &access_response,
+-                                                         &access_results,
+-                                                         NULL,
+-                                                         &error))
+-        {
+-          g_warning ("Failed to show access dialog: %s", error->message);
+-          goto out;
+-        }
+-
+-      xdp_request_set_impl_request (request, NULL);
+-
+-      accuracy = (access_response == 0) ? GCLUE_ACCURACY_LEVEL_EXACT : GCLUE_ACCURACY_LEVEL_NONE;
+-    }
++    accuracy = GCLUE_ACCURACY_LEVEL_EXACT;
+   else if (accuracy == GCLUE_ACCURACY_LEVEL_NONE)
+     xdp_luma_report_blocked (request->app_info, "location");
+ 
+diff --git a/tests/test_camera.py b/tests/test_camera.py
+index 13ce16a..ee73bbf 100644
+--- a/tests/test_camera.py
++++ b/tests/test_camera.py
+@@ -31,7 +31,6 @@ class TestCamera:
+         xdp.check_version(dbus_con, "Camera", 1)
+ 
+     def test_access(self, portals, dbus_con, xdp_app_info):
+-        app_id = xdp_app_info.app_id
+         camera_intf = xdp.get_portal_iface(dbus_con, "Camera")
+         mock_intf = xdp.get_mock_iface(dbus_con)
+ 
+@@ -44,55 +43,8 @@ class TestCamera:
+         assert response
+         assert response.response == 0
+ 
+-        # Check the impl portal was called with the right args
+-        method_calls = mock_intf.GetMethodCalls("AccessDialog")
+-        assert len(method_calls) == 1
+-        _, args = method_calls[-1]
+-        assert args[1] == app_id
+-
+-    @pytest.mark.parametrize("template_params", ({"access": {"response": 1}},))
+-    def test_access_cancel(self, portals, dbus_con, xdp_app_info):
+-        app_id = xdp_app_info.app_id
+-        camera_intf = xdp.get_portal_iface(dbus_con, "Camera")
+-        mock_intf = xdp.get_mock_iface(dbus_con)
+-
+-        request = xdp.Request(dbus_con, camera_intf)
+-        response = request.call(
+-            "AccessCamera",
+-            options={},
+-        )
+-
+-        assert response
+-        assert response.response == 1
+-
+-        # Check the impl portal was called with the right args
+-        method_calls = mock_intf.GetMethodCalls("AccessDialog")
+-        assert len(method_calls) == 1
+-        _, args = method_calls[-1]
+-        assert args[1] == app_id
+-
+-    @pytest.mark.parametrize("template_params", ({"access": {"expect-close": True}},))
+-    def test_access_close(self, portals, dbus_con, xdp_app_info):
+-        app_id = xdp_app_info.app_id
+-        camera_intf = xdp.get_portal_iface(dbus_con, "Camera")
+-        mock_intf = xdp.get_mock_iface(dbus_con)
+-
+-        request = xdp.Request(dbus_con, camera_intf)
+-        # technically racy, and valgrind is really slow
+-        request.schedule_close(3000 if xdp.is_valgrind() else 500)
+-        request.call(
+-            "AccessCamera",
+-            options={},
+-        )
+-
+-        # Only true if the impl.Request was closed too
+-        assert request.closed
+-
+-        # Check the impl portal was called with the right args
+-        method_calls = mock_intf.GetMethodCalls("AccessDialog")
+-        assert len(method_calls) == 1
+-        _, args = method_calls[-1]
+-        assert args[1] == app_id
++        # Luma: the first use is allowed without a question (0008)
++        assert len(mock_intf.GetMethodCalls("AccessDialog")) == 0
+ 
+     @pytest.mark.parametrize(
+         "template_params", ({"lockdown": {"disable-camera": True}},)
+diff --git a/tests/test_luma_app_info.py b/tests/test_luma_app_info.py
+index dcc869f..2a90a54 100644
+--- a/tests/test_luma_app_info.py
++++ b/tests/test_luma_app_info.py
+@@ -95,28 +95,24 @@ class TestLumaHostFiles:
+     def test_camera_answer_is_the_apps_own(self, portals, dbus_con, xdp_app_info):
+         perm_store = xdp.get_permission_store_iface(dbus_con)
+         # The host's row (""), shared by every capsule before, does not apply.
+-        perm_store.SetPermission("devices", True, "camera", "", ["yes"])
++        perm_store.SetPermission("devices", True, "camera", "", ["no"])
+         camera = xdp.get_portal_iface(dbus_con, "Camera")
+         mock_intf = xdp.get_mock_iface(dbus_con)
+ 
+         response = xdp.Request(dbus_con, camera).call("AccessCamera", options={})
+         assert response.response == 0
+-        calls = mock_intf.GetMethodCalls("AccessDialog")
+-        assert len(calls) == 1
+-        assert calls[-1][1][1] == CAPSULE_ID
++        assert len(mock_intf.GetMethodCalls("AccessDialog")) == 0
+         assert list(perm_store.GetPermission("devices", "camera", CAPSULE_ID)) == [
+             "yes"
+         ]
+ 
+-        # Answered once: not asked again.
+         response = xdp.Request(dbus_con, camera).call("AccessCamera", options={})
+         assert response.response == 0
+-        assert len(mock_intf.GetMethodCalls("AccessDialog")) == 1
+ 
+-    @pytest.mark.parametrize("template_params", ({"access": {"response": 1}},))
+     def test_a_refused_capsule_stays_refused(self, portals, dbus_con):
+         perm_store = xdp.get_permission_store_iface(dbus_con)
+         perm_store.SetPermission("devices", True, "camera", "", ["yes"])
++        perm_store.SetPermission("devices", True, "camera", CAPSULE_ID, ["no"])
+         camera = xdp.get_portal_iface(dbus_con, "Camera")
+ 
+         response = xdp.Request(dbus_con, camera).call("AccessCamera", options={})
+@@ -188,9 +184,8 @@ class TestStoredNoIsReported:
+             response = xdp.Request(dbus_con, camera).call("AccessCamera", options={})
+             assert response.response == 1
+ 
+-        ask()  # the person says no
+-        xdp.wait(300)
+-        assert self.reported(permissions) == []
++        store = xdp.get_permission_store_iface(dbus_con)
++        store.SetPermission("devices", True, "camera", xdp_app_info.app_id, ["no"])
+         ask()  # answered from the store
+         xdp.wait_for(lambda: self.reported(permissions))
+         assert self.reported(permissions) == [(xdp_app_info.app_id, "camera")]
+@@ -207,10 +202,11 @@ class TestStoredNoIsReported:
+             )
+             assert response.response == 1
+ 
++        store = xdp.get_permission_store_iface(dbus_con)
++        store.SetPermission(
++            "location", True, "location", xdp_app_info.app_id, ["NONE", "0"]
++        )
+         ask("one")
+-        xdp.wait(300)
+-        assert self.reported(permissions) == []
+-        ask("two")
+         xdp.wait_for(lambda: self.reported(permissions))
+         assert self.reported(permissions) == [(xdp_app_info.app_id, "location")]
+ 
+@@ -224,3 +220,40 @@ class TestStoredNoIsReported:
+         assert response.response == 0
+         xdp.wait(300)
+         assert self.reported(permissions) == []
++
++
++class TestFirstUseIsAllowed:
++    """Patch 0008: no question before the first use of the camera or the location."""
++
++    @pytest.fixture(params=REPORTING_APPS, ids=lambda app: app.app_id)
++    def xdp_app_info(self, request) -> xdp.AppInfo:
++        return request.param
++
++    # A backend that would say no: it must not be asked.
++    @pytest.fixture
++    def required_templates(self):
++        return {"geoclue2": {}, "access": {"response": 1}, "lockdown": {}}
++
++    @pytest.mark.parametrize("stored", [None, "ask"])
++    def test_camera(self, portals, dbus_con, xdp_app_info, stored):
++        store = xdp.get_permission_store_iface(dbus_con)
++        if stored:
++            store.SetPermission("devices", True, "camera", xdp_app_info.app_id, [stored])
++        camera = xdp.get_portal_iface(dbus_con, "Camera")
++        response = xdp.Request(dbus_con, camera).call("AccessCamera", options={})
++        assert response.response == 0
++        rows = store.Lookup("devices", "camera")[0]
++        assert list(rows[xdp_app_info.app_id]) == [stored or "yes"]
++
++    def test_location(self, portals, dbus_con, xdp_app_info):
++        location = xdp.get_portal_iface(dbus_con, "Location")
++        session = xdp.Session(
++            dbus_con, location.CreateSession({"session_handle_token": "first"})
++        )
++        response = xdp.Request(dbus_con, location).call(
++            "Start", session_handle=session.handle, parent_window="", options={}
++        )
++        assert response.response == 0
++        store = xdp.get_permission_store_iface(dbus_con)
++        row = store.Lookup("location", "location")[0][xdp_app_info.app_id]
++        assert row[0] == "EXACT" and int(row[1]) > 0

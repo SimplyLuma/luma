@@ -252,7 +252,7 @@ class Bus(unittest.TestCase):
         self.service._caller_trusted = lambda sender: self.host  # /proc and the bus say who is sandboxed
         self.host = True
         self.watched = {}
-        self.service.blocked = app_blocked.start(self.service, watch=lambda _asker, **given: self.watched.update(given))
+        self.service.blocked = app_blocked.start(self.service, watch=lambda **given: self.watched.update(given))
         self.heard = []
         self.shell.signal_subscribe(app_permissions.BUS_NAME, app_permissions.BUS_NAME, None, None, None, 0,
                                     lambda *values: self.heard.append((values[4], *values[5].unpack())))

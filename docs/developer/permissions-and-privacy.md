@@ -109,6 +109,32 @@ location and notification portals add nothing. Using `--device=all` instead of
 the camera portal, for example, shows “Uses the camera” and “Uses any connected
 device”.
 
+### What happens when you ask
+
+Luma does not put a question in front of the camera, the microphone or the
+location. The first request from any app is allowed and stored, whatever its
+format or category, and the bar shows your app's name while one of them is in
+use. The person can switch each one off for your app in Settings. So:
+
+- Ask when you need it, not at launch, and close the device when you are done:
+  the indicator stays in the bar as long as you hold it.
+- Handle a refusal. A request can always be refused: the portal answers
+  with response 1, a recording ends with an access error, and after the next
+  start `/dev/video*` is not there.
+- Prefer the portal and PipeWire. A camera connected while your app runs
+  appears there at once; a device node only at the next start.
+
+Screen sharing, screenshots and global shortcuts keep their own picker. In an
+Android app Android asks, and on a web page the browser does. Keys, saved
+passwords, browser profiles, other apps' data and raw keyboards and mice are
+never available to an app.
+
+Apps Luma runs from a `.deb`, `.rpm` or AppImage also get the cameras, sound
+cards and MIDI ports, `/dev/kvm`, `/dev/net/tun` and smart card readers the
+person can use. On the system bus they can read UPower, NetworkManager,
+logind and BlueZ, take a sleep inhibitor, and use Avahi; calls that change
+the system are refused.
+
 ## What triggers extra review
 
 The [developer program](publishing/developer-program.md) is not open yet, so
