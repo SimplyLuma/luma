@@ -56,7 +56,7 @@
 # q6afe boot-race wait, and luma-audio-amp.service loads the tfa9874
 # speaker amplifier module.
 Name:           luma-reatoll-platform
-Version:        0.6.8
+Version:        0.6.9
 Release:        1.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
@@ -249,7 +249,12 @@ test -f %{buildroot}/usr/lib/modprobe.d/reatoll-bringup.conf
 grep -q 'blacklist qrtr_smd' %{buildroot}/usr/lib/modprobe.d/reatoll-bringup.conf
 grep -q 'TX SMIC MUX1' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
 grep -q 'MultiMedia2 Mixer TX_CODEC_DMA_TX_3' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
-test $(grep -c '^SectionDevice' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf) = 1
+grep -q 'TERT_MI2S_RX Audio Mixer MultiMedia1' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
+grep -q 'RX_CODEC_DMA_RX_0 Audio Mixer MultiMedia1' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
+grep -q 'HPHL Switch' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
+test -f %{buildroot}/usr/share/wireplumber/wireplumber.conf.d/42-luma-voice-fe.conf
+grep -q 'node.disabled' %{buildroot}/usr/share/wireplumber/wireplumber.conf.d/42-luma-voice-fe.conf
+test $(grep -c '^SectionDevice' %{buildroot}/usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf) = 3
 test -x %{buildroot}/usr/sbin/luma-ssc-sensor-ready.sh
 grep -q 'b true' %{buildroot}/usr/sbin/luma-ssc-sensor-ready.sh
 test -f %{buildroot}%{_unitdir}/luma-ssc-sensor-ready.service
@@ -377,6 +382,7 @@ grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reat
 /usr/share/alsa/ucm2/Realme/reatoll/reatoll.conf
 /usr/share/alsa/ucm2/Realme/reatoll/HiFi.conf
 /usr/share/alsa/ucm2/conf.d/sm8250/Realme-reatoll.conf
+/usr/share/wireplumber/wireplumber.conf.d/42-luma-voice-fe.conf
 /usr/share/device-realme-reatoll/socinfo/hw_platform
 /usr/share/device-realme-reatoll/socinfo/platform_subtype
 /usr/share/device-realme-reatoll/socinfo/platform_subtype_id
@@ -449,6 +455,12 @@ grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reat
 /usr/share/device-realme-reatoll/q6voiced/q6voiced.c
 
 %changelog
+* Sat Dec 12 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.9-1.luma.1
+- GUI audio: UCM Speaker and Earpiece playback devices (the DPCM
+  FE-to-BE mixer arming verified live; the old playback-FE-not-wired
+  comment was the unconnected-BE EINVAL, not DT wiring) and the
+  wireplumber rule that keeps the q6voiced voice FE (hw:0,2) out of
+  the PipeWire ALSA monitor
 * Sat Dec 12 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.8-1.luma.1
 - IMEI restore rolled into the kit (session 56): rmtfs-reatoll is the
   0.6.8 oemsyn build - the oem_partion synthesis is now self-configuring:
