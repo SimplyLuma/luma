@@ -66,9 +66,11 @@
 # luma-app-permissions person-session mask (etc drop-in symlinked to
 # /dev/null, Luma documented escape hatch) lets the permission dialog
 # service run in the greeter session so apps can ask for the microphone.
+%global debug_package %{nil}
+
 Name:           luma-reatoll-platform
-Version:        0.6.9
-Release:        5.luma.1%{?dist}
+Version:        0.6.10
+Release:        1.luma.1%{?dist}
 Summary:        Realme 6 Pro platform services for Luma
 License:        MIT AND Apache-2.0
 URL:            https://gitlab.com/arielrossolato/luma/-/tree/device/realme-reatoll
@@ -134,7 +136,8 @@ done
 ln -s ../msm-firmware-loader.service %{buildroot}%{_unitdir}/sysinit.target.wants/msm-firmware-loader.service
 ln -s ../q6voice-modules.service %{buildroot}%{_unitdir}/sysinit.target.wants/q6voice-modules.service
 ln -s ../luma-qrtr-smd.service %{buildroot}%{_unitdir}/sysinit.target.wants/luma-qrtr-smd.service
-install -d %{buildroot}%{_unitdir}/graphical.target.wants
+install -d %{buildroot}%{_unitdir}/graphical.target.wants %{buildroot}%{_unitdir}/timers.target.wants
+ln -s ../fprintd-heal.timer %{buildroot}%{_unitdir}/timers.target.wants/fprintd-heal.timer
 ln -s ../luma-greeter-data-dir.service %{buildroot}%{_unitdir}/graphical.target.wants/luma-greeter-data-dir.service
 find %{buildroot} -type d -exec chmod 00755 {} +
 find %{buildroot} -type f -exec chmod u+rw,go-w,go+rX {} +
@@ -143,6 +146,16 @@ chmod 0600 %{buildroot}%{_sysconfdir}/NetworkManager/system-connections/luma-mob
 
 %check
 test -x %{buildroot}/usr/sbin/msm-firmware-loader.sh
+test -f %{buildroot}%{_unitdir}/fprintd.service.d/50-reatoll-goodixfp.conf
+grep -q 'ReadWritePaths=/var/lib/goodixfp /var/lib/goodixfp-persist /var/lib/goodixfp-misc' %{buildroot}%{_unitdir}/fprintd.service.d/50-reatoll-goodixfp.conf
+test -f %{buildroot}/usr/lib/modules-load.d/reatoll-fingerprint.conf
+grep -q '^goodix_fp_tee$' %{buildroot}/usr/lib/modules-load.d/reatoll-fingerprint.conf
+test -f %{buildroot}/usr/lib/tmpfiles.d/reatoll-goodixfp.conf
+grep -q '/var/lib/goodixfp ' %{buildroot}/usr/lib/tmpfiles.d/reatoll-goodixfp.conf
+test -f %{buildroot}%{_unitdir}/fprintd-heal.service
+test -f %{buildroot}%{_unitdir}/fprintd-heal.timer
+test -L %{buildroot}%{_unitdir}/timers.target.wants/fprintd-heal.timer
+grep -q 'try-restart fprintd.service' %{buildroot}%{_unitdir}/fprintd-heal.service
 test ! -e %{buildroot}%{_unitdir}/pd-mapper.service
 test -L %{buildroot}%{_unitdir}/sysinit.target.wants/msm-firmware-loader.service
 test -f %{buildroot}%{_unitdir}/hexagonrpcd-adsp-rootpd.service.d/10-msm-firmware-loader.conf
@@ -376,6 +389,12 @@ test -f %{buildroot}/usr/share/device-realme-reatoll/q6voiced/q6voiced.c
 grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reatoll/q6voiced/q6voiced.c
 
 %files
+%{_unitdir}/fprintd.service.d/50-reatoll-goodixfp.conf
+%{_unitdir}/fprintd-heal.service
+%{_unitdir}/fprintd-heal.timer
+%{_unitdir}/timers.target.wants/fprintd-heal.timer
+/usr/lib/modules-load.d/reatoll-fingerprint.conf
+/usr/lib/tmpfiles.d/reatoll-goodixfp.conf
 /usr/sbin/msm-firmware-loader.sh
 /usr/sbin/luma-ssc-layout.sh
 /usr/sbin/luma-ssc-sensor-ready.sh
@@ -495,6 +514,12 @@ grep -q '/usr/sbin/luma-call-audio.sh' %{buildroot}/usr/share/device-realme-reat
 %{_sysconfdir}/systemd/user/luma-app-permissions.service.d/10-luma-person-session.conf
 
 %changelog
+* Sat Dec 12 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.10-1.luma.1
+- Fingerprint stack enablement: fprintd drop-in opening the goodixfp
+  supplicant state trees under ProtectSystem=strict, modules-load.d for
+  goodix_fp_tee, tmpfiles.d for the state dirs and the fprintd-heal
+  timer (gqreheal pattern: a fresh fprintd clears accept/reject epochs
+  and recreates the TA session)
 * Sat Dec 12 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 0.6.9-5.luma.1
 - Mic recordings were too faint: the WCD937x TX_DEC0/DEC1 digital gains
   sit at 0dB (driver default 84); the UCM Mic device now arms them at

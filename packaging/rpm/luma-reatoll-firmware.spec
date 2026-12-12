@@ -12,7 +12,7 @@
 # calibration XMLs), so the kit ships it and the kernel finds it through
 # the default /lib/firmware search path.
 Name:           luma-reatoll-firmware
-Version:        20261206
+Version:        20261212
 Release:        1.luma.1%{?dist}
 Summary:        Firmware for the Realme 6 Pro
 License:        LicenseRef-Fedora-Firmware
@@ -32,6 +32,9 @@ tar -xf %{SOURCE0}
 test -f usr/lib/firmware/qcom/a630_gmu.bin
 test -f usr/lib/firmware/qcom/a630_sqe.fw
 test -f usr/lib/firmware/novatek_nt36672c_jdi_fw.bin
+for f in b00 b01 b02 b03 b04 b05 b06 b07 mdt; do
+  test -f usr/lib/firmware/qcom/sm7125/reatoll/goodixfp.$f
+done
 
 %build
 
@@ -39,17 +42,56 @@ test -f usr/lib/firmware/novatek_nt36672c_jdi_fw.bin
 install -d %{buildroot}/usr/lib/firmware/qcom
 cp -a usr/lib/firmware/qcom/a630_gmu.bin usr/lib/firmware/qcom/a630_sqe.fw %{buildroot}/usr/lib/firmware/qcom/
 install -m 0644 usr/lib/firmware/novatek_nt36672c_jdi_fw.bin %{buildroot}/usr/lib/firmware/
+install -d %{buildroot}/usr/lib/firmware/qcom/sm7125/reatoll
+install -m 0644 usr/lib/firmware/qcom/sm7125/reatoll/goodixfp.* %{buildroot}/usr/lib/firmware/qcom/sm7125/reatoll/
+for f in b00 b01 b02 b03 b04 b05 b06 b07 mdt; do
+  ln -s qcom/sm7125/reatoll/goodixfp.$f %{buildroot}/usr/lib/firmware/goodixfp.$f
+done
 find %{buildroot} -type f -exec chmod 0644 {} +
 
 %check
-test "$(find %{buildroot} -type f | wc -l)" -eq 3
+test "$(find %{buildroot} -type f | wc -l)" -eq 12
+sha256sum -c <<'SHAEOF'
+a271c2a8af2aae8901d74effa65c438f1e6ec54ad26e6bfa14364368d2844cd7  %{buildroot}/usr/lib/firmware/qcom/sm7125/reatoll/goodixfp.b00
+fa2c461103c51b7dd48989ff9b3a204b490aa8ce4361522a44cacf8f2348e0b5  %{buildroot}/usr/lib/firmware/qcom/sm7125/reatoll/goodixfp.b01
+ad38a0849df56c4564b643f7fbf1ce1ad4236916b02efc5352babdf663edae66  %{buildroot}/usr/lib/firmware/qcom/sm7125/reatoll/goodixfp.b02
+accb1dae4f2dde4c8b5e42df247824d9deb4a300b49b398a68a038e658a29f4d  %{buildroot}/usr/lib/firmware/qcom/sm7125/reatoll/goodixfp.b03
+69dc21d50d5ebe4544d0344d08b74aa2c59752473498abd143a57b644d0384fe  %{buildroot}/usr/lib/firmware/qcom/sm7125/reatoll/goodixfp.b04
+c160bd026f55ab3ccaa9b60dec41777f959af29e3f30818531579de8ba6b6db1  %{buildroot}/usr/lib/firmware/qcom/sm7125/reatoll/goodixfp.b05
+f4537c33766e764140f58999064101bce5d79702b6274d23b8c4d4e79c3bf6e7  %{buildroot}/usr/lib/firmware/qcom/sm7125/reatoll/goodixfp.b06
+9ed1b74a39939e603dc7e40399f4781397cb2769156ac36767bc89bd26825fa9  %{buildroot}/usr/lib/firmware/qcom/sm7125/reatoll/goodixfp.b07
+283cf07a75bb3a567b6ce4d68843c9a46ce7c8506051c94d17740b56dc3bd8e8  %{buildroot}/usr/lib/firmware/qcom/sm7125/reatoll/goodixfp.mdt
+SHAEOF
 
 %files
 /usr/lib/firmware/qcom/a630_gmu.bin
 /usr/lib/firmware/qcom/a630_sqe.fw
 /usr/lib/firmware/novatek_nt36672c_jdi_fw.bin
+/usr/lib/firmware/qcom/sm7125/reatoll/goodixfp.b00
+/usr/lib/firmware/qcom/sm7125/reatoll/goodixfp.b01
+/usr/lib/firmware/qcom/sm7125/reatoll/goodixfp.b02
+/usr/lib/firmware/qcom/sm7125/reatoll/goodixfp.b03
+/usr/lib/firmware/qcom/sm7125/reatoll/goodixfp.b04
+/usr/lib/firmware/qcom/sm7125/reatoll/goodixfp.b05
+/usr/lib/firmware/qcom/sm7125/reatoll/goodixfp.b06
+/usr/lib/firmware/qcom/sm7125/reatoll/goodixfp.b07
+/usr/lib/firmware/qcom/sm7125/reatoll/goodixfp.mdt
+/usr/lib/firmware/goodixfp.b00
+/usr/lib/firmware/goodixfp.b01
+/usr/lib/firmware/goodixfp.b02
+/usr/lib/firmware/goodixfp.b03
+/usr/lib/firmware/goodixfp.b04
+/usr/lib/firmware/goodixfp.b05
+/usr/lib/firmware/goodixfp.b06
+/usr/lib/firmware/goodixfp.b07
+/usr/lib/firmware/goodixfp.mdt
 
 %changelog
+* Sat Dec 12 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 20261212-1.luma.1
+- Goodix GF3626 QSEE trustlet (goodixfp.b00-b07 + mdt, sha256-pinned in
+  %check against firmware.manifest) for the qseecom fingerprint stack;
+  shipped under qcom/sm7125/reatoll/ with /usr/lib/firmware/goodixfp.*
+  symlinks so both request paths resolve
 * Sun Dec 06 2026 Davide Ariel Rossolato <dev@arielrossolato.gl.ch> - 20261206-1.luma.1
 - Novatek NT36672C touch firmware: it sits on no stock partition, so
   the kit ships it next to the Adreno GMU and SQE microcode
