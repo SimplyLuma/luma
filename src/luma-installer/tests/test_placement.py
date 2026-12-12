@@ -324,7 +324,8 @@ class Files(unittest.TestCase):
                             member("./usr/share/applications/x.desktop", b"[Desktop Entry]\nExec=x\n") +
                             member("TRAILER!!!", b""))
         self.assertEqual(list(p._cpio_members(stream)),
-                         [("/usr/bin/x", None), ("/usr/share/applications/x.desktop", b"[Desktop Entry]\nExec=x\n")])
+                         [("/usr/bin/x", False, None),
+                          ("/usr/share/applications/x.desktop", False, b"[Desktop Entry]\nExec=x\n")])
 
     @unittest.skipUnless(shutil.which("dpkg-deb"), "dpkg-deb is not installed")
     def test_a_deb_without_a_launcher_is_read(self):
