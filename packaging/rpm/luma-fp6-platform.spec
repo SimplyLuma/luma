@@ -121,6 +121,12 @@ dconf update || :
 %{_datadir}/dbus-1/system.d/org.projectluma.AudioRoute1.conf
 
 %changelog
+* Thu Dec 10 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+- power-button-action is 'suspend' (Sleep) in the session and on the login
+  screen: GNOME Shell's power button reads it now, and on a handheld sleep
+  locks and turns the screen off as before; holding the key opens the power
+  menu.
+
 * Sun Nov 22 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.23
 - Apply the camera settings (CPU software ISP, no core dump on stop) to
   wireplumber@video-capture.service, which hosts the camera monitors on images

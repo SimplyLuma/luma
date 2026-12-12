@@ -106,6 +106,9 @@ session. A first press blanks the display, and a second wakes it while apps,
 networking, notifications, and the Shell process continue running.
 Phosh/Phoc retains its own native power-key inhibitor and display policy; the
 Luma broker must not run in that session or race Phosh for the same PMIC key.
+While it runs the broker owns `org.project_luma.PowerKeyBroker` on the session
+bus, and GNOME Shell's own power button (`lumaPresentation/powerButton.js`)
+leaves every press to it, so a press is never handled twice.
 
 The right-edge Back gesture follows the focused application. Native Luma and
 freedesktop applications receive the conventional Alt+Left navigation chord;
