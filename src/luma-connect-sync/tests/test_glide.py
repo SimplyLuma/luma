@@ -148,15 +148,15 @@ class GlideZone(Base):
         self.surface.glide.name = lambda connect: "Fairphone (Gen. 6)"
         self.surface.glide.publish(47120, KEY)
         self.assertEqual(self.dell.glide.peers()[0]["name"], "Fairphone (Gen. 6)")
-        renamed = lambda: [{**row, "name": "Nick's phone"} if row["device"] == self.surface.hub.device else row
+        renamed = lambda: [{**row, "name": "Robin's phone"} if row["device"] == self.surface.hub.device else row
                            for row in self.dell.account.state()["devices"]]
         self.dell.glide.devices = renamed
-        self.assertEqual(self.dell.glide.peers()[0]["name"], "Nick's phone", "a rename on the Hub shows at once")
+        self.assertEqual(self.dell.glide.peers()[0]["name"], "Robin's phone", "a rename on the Hub shows at once")
         self.assertTrue(hub_name)
 
     def test_display_name(self) -> None:
         none = lambda: ""
-        self.assertEqual(glide.display_name("nicks-surface", model=lambda: "Surface", pretty=none), "nicks-surface")
+        self.assertEqual(glide.display_name("robins-surface", model=lambda: "Surface", pretty=none), "robins-surface")
         self.assertEqual(glide.display_name("lumas-computer", model=lambda: "Fairphone (Gen. 6)",
                                             pretty=lambda: "Luma\u2019s Computer"), "Fairphone (Gen. 6)")
         self.assertEqual(glide.display_name("", model=lambda: "Fairphone (Gen. 6)", pretty=lambda: "Kitchen phone"), "Kitchen phone")
