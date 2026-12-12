@@ -218,23 +218,24 @@ class AppsApi:
             return
         source = self.store(f"key:{fingerprint}", app)
         target = self.store(owner, app)
-        for label, row in source.pending():
-            target.zone(label)
-            if target.row(label, row["name"]) is None:
-                op = dict(row["pending"])
-                if op.get("op") == "put":
-                    for version in op["vs"]:
-                        for entry in version.get("a", {}).values():
-                            f = source.file(entry["id"])
-                            if f:
-                                src_dir, dst_dir = source.files_fd(), target.files_fd()
-                                try:
-                                    os.rename(f["asset"], f["asset"], src_dir_fd=src_dir, dst_dir_fd=dst_dir)
-                                finally:
-                                    os.close(src_dir)
-                                    os.close(dst_dir)
-                                target.add_file(entry["id"], f["size"], f["sha256"], f["kind"])
-                target.put_row(label, row["name"], pending=op, flags=QUEUED)
+        with target.lock:               # a file and the version that names it, at once
+            for label, row in source.pending():
+                target.zone(label)
+                if target.row(label, row["name"]) is None:
+                    op = dict(row["pending"])
+                    if op.get("op") == "put":
+                        for version in op["vs"]:
+                            for entry in version.get("a", {}).values():
+                                f = source.file(entry["id"])
+                                if f:
+                                    src_dir, dst_dir = source.files_fd(), target.files_fd()
+                                    try:
+                                        os.rename(f["asset"], f["asset"], src_dir_fd=src_dir, dst_dir_fd=dst_dir)
+                                    finally:
+                                        os.close(src_dir)
+                                        os.close(dst_dir)
+                                    target.add_file(entry["id"], f["size"], f["sha256"], f["kind"])
+                    target.put_row(label, row["name"], pending=op, flags=QUEUED)
         self.forget_store(f"key:{fingerprint}", app)
 
     # ------------------------------------------------------------ status
@@ -444,7 +445,8 @@ class AppsApi:
         old = (row or {}).get("pending") or {}
         keep = [v for v in AppsApi._pending_versions(row) if v["i"] not in set(new.get("x", []))]
         answered = "queued" if mode == "queue" or old.get("answered") == "queued" else "waited"
-        return {"op": "put", "vs": keep + [new], "local": mode == "local" or bool(old.get("local")), "answered": answered}
+        return {"op": "put", "vs": keep + [new], "local": mode == "local" or bool(old.get("local")), "answered": answered,
+                "left": bool(old.get("left"))}
 
     @staticmethod
     def _size(versions: list[dict]) -> int:
@@ -587,7 +589,7 @@ class AppsApi:
                 if not view:
                     results.append({"name": name, "outcome": self._outcome("saved", mode), "record": self.record_out(ctx, row, name)})
                     continue
-                if not row["hub"]:
+                if not row["hub"] and not row["pending"].get("left"):
                     # Nothing of it ever left: the unsent write simply goes.
                     for item in self._pending_versions(row):
                         for entry in item.get("a", {}).values():
@@ -597,7 +599,8 @@ class AppsApi:
                     over = model.deleted_over(view, self._pending_versions(row), base)
                     old = row.get("pending") or {}
                     op = {"op": "delete", "base": base, "x": over, "local": mode == "local" or bool(old.get("local")),
-                          "answered": "queued" if mode == "queue" or old.get("answered") == "queued" else "waited"}
+                          "answered": "queued" if mode == "queue" or old.get("answered") == "queued" else "waited",
+                          "left": bool(old.get("left"))}
                     row = store.put_row(label, name, pending=op, flags=(0 if mode == "local" else QUEUED), size=0)
                 wrote = True
                 if len(view) > 1:
@@ -882,7 +885,8 @@ class AppsApi:
                 # Another write replaced ``keep`` or came beside it. A full record says so (luma-sync.h).
                 outcome = "too_many_siblings" if len(view) >= MAX_VERSIONS else "conflict"
                 return {"name": record, "outcome": outcome, "record": self.record_out(ctx, row, record)}
-            new = {**decision.new, "x": sorted(set(decision.new["x"]) | self._inherited(row, keep))}
+            # What the unsent ones among them replaced goes too: without them nothing else says so.
+            new = {**decision.new, "x": sorted({i for v in [decision.new, *self._pending_versions(row)] for i in v.get("x", [])})}
             op = self._compose(row, new, mode)
             flags = (row["flags"] & ~(HELD | DELETE_DROPPED)) | (0 if mode == "local" else QUEUED)
             row = store.put_row(label, record, pending=op, flags=flags, size=self._size([new]))

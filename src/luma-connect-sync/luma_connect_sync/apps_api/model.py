@@ -99,6 +99,10 @@ def version(value: bytes, writer: str, clock: tuple[int, int], *, supersedes=(),
     return out
 
 
+def asset_ids(versions: list[dict]) -> set[str]:
+    return {asset["id"] for item in versions for asset in item.get("a", {}).values() if asset.get("id")}
+
+
 def merge(hub: list[dict], new: list[dict]) -> list[dict]:
     """The Hub's versions plus this device's new ones, without any version some version supersedes."""
     by_id: dict[str, dict] = {}

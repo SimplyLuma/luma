@@ -10,7 +10,9 @@ an empty store. A record row holds:
 - ``pending``: this device's write that hasn't left yet (one per record:
   later writes coalesce into it), ``{"op": "put", "vs": [version, …]}`` or
   ``{"op": "delete", "base": id, "x": […]}``, with ``"local": true`` for a
-  write made while Luma had revoked the app (it never leaves) and
+  write made while Luma had revoked the app (it never leaves), ``"left":
+  true`` once a send of the record's first write began (the Hub may have it,
+  whatever this device heard) and
   ``"answered"`` saying what the app was told (a write answered ``queued``
   gets a ``Changed`` when it leaves).
 
@@ -152,33 +154,26 @@ class AppStore:
 
     def reset_zone(self, label: str, epoch: int) -> None:
         """The zone moved to another epoch elsewhere (deleted, restored or purged): synced copies go, local-only writes stay."""
-        keep = []
         with self.lock:
-            for (name,) in self.db.execute("SELECT name FROM records WHERE label=?", (label,)).fetchall():
-                row = self.row(label, name)
-                if row["pending"] and row["pending"].get("local"):
-                    keep.append(row)
-        kept_assets = {a for row in keep for v in row["pending"].get("vs", []) for a in (e["id"] for e in v.get("a", {}).values())}
-        for asset in self.drop_zone(label):
-            if asset not in kept_assets:
-                self.drop_file(asset)
-        self.zone(label, epoch=epoch)
-        for row in keep:
-            self.put_row(label, row["name"], hub=[], hub_version=0, hub_at=0, pending=row["pending"], flags=row["flags"],
-                         size=row["size"])
+            keep = [row for lbl, row in self.pending(label) if row["pending"].get("local")]
+            kept_assets = {a for row in keep for a in model.asset_ids(row["pending"].get("vs", []))}
+            for asset in self.drop_zone(label):
+                if asset not in kept_assets:
+                    self.drop_file(asset)
+            self.zone(label, epoch=epoch)
+            for row in keep:
+                self.put_row(label, row["name"], hub=[], hub_version=0, hub_at=0, pending=row["pending"], flags=row["flags"],
+                             size=row["size"])
 
     def purge_synced(self) -> None:
         """Luma revoked and purged the app, or the person deleted its synced data: every synced copy here goes,
         and every queued write; versions written while the app was stopped stay as the person's local data."""
-        for label in self.labels():
-            zone = self.zone(label, create=False)
-            self.reset_zone(label, zone["epoch"] + 1)
         with self.lock:
-            rows = self.db.execute("SELECT label, name FROM records WHERE pending IS NOT NULL").fetchall()
-        for label, name in rows:
-            row = self.row(label, name)
-            if not row["pending"].get("local"):
-                self.put_row(label, name, pending=None, flags=0, size=0)
+            for label in self.labels():
+                self.reset_zone(label, self.zone(label, create=False)["epoch"] + 1)
+            for label, row in self.pending():
+                if not row["pending"].get("local"):
+                    self.put_row(label, row["name"], pending=None, flags=0, size=0)
 
     # ------------------------------------------------------------ records
     def row(self, label: str, name: str) -> dict | None:
@@ -258,6 +253,22 @@ class AppStore:
         new["name"] = name
         return new
 
+    def sending(self, label: str, name: str, versions: list[dict] = ()) -> None:
+        """The record's pending write is about to go out: from now on only a delete on the Hub deletes it. ``versions``
+        are the ones going out with their assets uploaded; newer ones that carry an asset know its pieces too. An app
+        sees none of this, so the row keeps its sequence number."""
+        with self.lock:
+            row = self.row(label, name)
+            op = row["pending"] if row else None
+            if not op:
+                return
+            new = op if row["hub"] else {**op, "left": True}
+            pieces = {a["id"]: {"p": a["p"], "f": a.get("f", [])} for v in versions for a in v.get("a", {}).values() if a.get("p") is not None}
+            if pieces and op["op"] == "put":
+                new = {**new, "vs": [{**v, "a": {n: {**a, **pieces.get(a["id"], {})} for n, a in v.get("a", {}).items()}} for v in op["vs"]]}
+            if new != op:
+                self.db.execute("UPDATE records SET pending=? WHERE label=? AND name=?", (json.dumps(new), label, name))
+
     def names(self, label: str, after: str, limit: int) -> list[dict]:
         with self.lock:
             rows = self.db.execute("SELECT name FROM records WHERE label=? AND name>? ORDER BY name", (label, after)).fetchall()
@@ -288,11 +299,11 @@ class AppStore:
         """The app was stopped (§10.4): its unsent writes stay on this device as local-only versions, with the base they
         were written over, like the ones it makes from now on. Nothing is sent, and nothing the person saved is lost."""
         kept = 0
-        for label, row in self.pending():
-            if not row["pending"].get("local"):
-                self.put_row(label, row["name"], pending={**row["pending"], "local": True}, flags=row["flags"] & ~(QUEUED | HELD))
-                kept += 1
         with self.lock:
+            for label, row in self.pending():
+                if not row["pending"].get("local"):
+                    self.put_row(label, row["name"], pending={**row["pending"], "local": True}, flags=row["flags"] & ~(QUEUED | HELD))
+                    kept += 1
             self.db.execute("UPDATE leases SET pending=0 WHERE pending=1")
         return kept
 
@@ -420,9 +431,17 @@ class AppStore:
             self.db.execute("INSERT INTO files VALUES(?,?,?,?,?,0) ON CONFLICT(asset) DO UPDATE SET path=excluded.path,"
                             "size=excluded.size, sha256=excluded.sha256, kind=excluded.kind", (asset, asset, size, sha256, kind))
 
-    def set_kind(self, asset: str, kind: str) -> None:
+    def on_hub(self, assets: set[str]) -> None:
+        """The Hub has these assets' bytes: a file that waited to be uploaded is a copy now, and can be evicted."""
         with self.lock:
-            self.db.execute("UPDATE files SET kind=? WHERE asset=?", (kind, asset))
+            self.db.executemany("UPDATE files SET kind='cache' WHERE asset=? AND kind='spool'", [(asset,) for asset in assets])
+
+    def drop_unused_files(self) -> None:
+        """Files of inline assets that no version names any more: replaced, removed or deleted before they left."""
+        with self.lock:
+            files = {row[0] for row in self.db.execute("SELECT asset FROM files WHERE kind<>'held'").fetchall()}
+            for asset in files - self.all_asset_ids() if files else ():
+                self.drop_file(asset)
 
     def file(self, asset: str) -> dict | None:
         try:
@@ -488,4 +507,4 @@ def _asset_ids(hub: list[dict], pending: str | None, local: list[dict]) -> set[s
         op = json.loads(pending)
         if op.get("op") == "put":
             versions.extend(op["vs"])
-    return {entry["id"] for item in versions for entry in item.get("a", {}).values() if entry.get("id")}
+    return model.asset_ids(versions)
