@@ -14,7 +14,7 @@ from .removal import display_name, is_essential, refuse_protected
 from .safety import fingerprint, transaction_lock
 
 
-def install(report, permission_changes=None):
+def install(report):
     phase("Check the file", 0, True)
     if fingerprint(report.path)[1] != report.sha256:
         raise InstallerError("The package changed after review. Reopen it to review the new file.")
@@ -77,9 +77,6 @@ def install(report, permission_changes=None):
                 name = str(manifest["name"])
                 record = {"application_id": safe_id("windows-" + manifest["app_id"]), "format": "windows",
                           "relay_id": manifest["app_id"], "name": name, "sha256": report.sha256}
-    if permission_changes:
-        from .valet_permissions import apply_flatpak_choices
-        apply_flatpak_choices(record, permission_changes)
     record = {**record, "version": report.version, "publisher": report.publisher,
               "source": str(report.path), "source_bytes": report.byte_size,
               "icon": record.get("icon", report.icon), "reviewed_details": report.details,

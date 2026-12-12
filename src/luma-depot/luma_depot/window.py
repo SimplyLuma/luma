@@ -2111,7 +2111,7 @@ class DepotWindow(UpdatesPage, AppWindow):
         from luma_appkit.structure_layers import LayerHost
         from luma_installer import depot_access
         from luma_installer.valet_access import Access, AccessSheet
-        access = Access(depot_access.plan_for_app(app), native=app.package_kind == "deb")
+        access = Access(depot_access.plan_for_app(app))
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         card.set_name("dp-install-sheet")
         card.add_css_class("lumaui-dialog")

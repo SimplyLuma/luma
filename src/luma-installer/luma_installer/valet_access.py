@@ -1,10 +1,16 @@
 """The install sheet's permission part (ADR-052 step 3): one sheet for every route.
 
-Three blocks replace the old chip row: **Files** (three file levels as cards,
-the one Luma suggests from the app's kind tagged), **Uses** (Valet's toggle
-chips, only for what the package asks for, and its device rules as one request
-row with a switch) and the fixed **Never** line. A command-line install shows
-the same sheet afterwards as a review: a strip above Files, and Done / Open.
+Two blocks replace the old chip row: **Files** (three file levels as cards,
+the one Luma suggests from the app's kind tagged) and the fixed **Never**
+line. A command-line install shows the same sheet afterwards as a review: a
+strip above Files, and Done / Open.
+
+The sheet has no switch for the network, devices, notifications or running in
+the background. An app installed without one of them fails later in a way
+nobody connects to this sheet (a blank window without the network), so an
+install always gives them, the portals ask for the camera, microphone,
+location and screen when the app first uses them, and Settings has every
+switch.
 
 `Access` is the state; `AccessSheet` draws it in the ticket's main column; the
 phone and TV page (`valet_phone`) draws the same state as rows. Words, icons
@@ -23,7 +29,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
-from luma_appkit import Switch, apply_type, icons
+from luma_appkit import apply_type, icons
 from luma_appkit.widgets import add_style_builder
 
 #: The three file levels: engine key, Lucide icon, title, description.
@@ -32,24 +38,11 @@ LEVELS = (
     ("folders", "folder", "These folders", ""),
     ("all", "hard-drive", "All your files", "Everything in your home folder"),
 )
-#: What a package may ask to use, in the order the sheet lists them.
-USES = (
-    ("network", "Network", "globe"),
-    ("camera", "Camera", "camera"),
-    ("microphone", "Microphone", "mic"),
-    ("location", "Location", "map-pin"),
-    ("screen", "Screen", "monitor"),
-    ("notifications", "Notifications", "bell"),
-    ("background", "Run in background", "refresh-cw"),
-    ("autostart", "Start at sign-in", "power"),
-)
 NEVER = ("Never your keys, passwords, browser profiles, other apps’ data, "
          "or anything that runs when you sign in.")
 REVIEW = "Installed from the command line with these. Change anything here."
 FILES_NOTE = "Change it any time in Settings"
-USES_NOTE = "Tap to allow or block"
 PICK_FOLDERS = "Pick folders"
-DEVICE_PHONE_DETAIL = "From its package’s device rules"
 
 _STYLE = """
 /* ap.css .ap-sec: the section label and its quiet note */
@@ -79,7 +72,7 @@ button.valet-level:checked .valet-level-body > image { color: @luma_ink; }
 .valet-level-tick > image { -gtk-icon-size: 11px; color: #fff; }
 .valet-level-suggested { margin-top: 7px; padding: 1px 6px; border-radius: 5px; font-size: 10.5px; font-weight: 650;
   line-height: 15px; color: @luma_ink_secondary; background: @luma_fill; }
-/* .vtcan: Valet's toggle chips (Uses), and the folder chooser under the cards */
+/* .vtcan: Valet's toggle chips, the folder chooser under the cards */
 .valet-folder-choice { margin-top: 8px; }
 button.valet-use.valet-use { min-height: 32px; min-width: 0; padding: 0 12px 0 10px; margin: 0; border-radius: 10px; border: none; background: none;
   box-shadow: inset 0 0 0 1px @luma_border; color: @luma_muted; }
@@ -92,12 +85,6 @@ button.valet-use:checked { background: @luma_chip; color: @luma_ink;
   box-shadow: inset 0 1px 0 @luma_chip_highlight, 0 0 0 1px @luma_chip_ring, 0 1px 2px @luma_chip_shadow; }
 button.valet-use:checked label { text-decoration-line: none; }
 button.valet-use:checked image { color: @luma_ink_secondary; }
-/* .ap-req: a package's device rules, one request in a well */
-.valet-device-request { margin-top: 8px; padding: 11px 14px 11px 12px; border-radius: 13px; border-spacing: 12px;
-  background: @luma_well; box-shadow: inset 0 0 0 1px @luma_well_ring, inset 0 1px 2px @luma_well_shade, 0 1px 0 @luma_well_lip; }
-.valet-device-request > image { -gtk-icon-size: 18px; color: @luma_ink_secondary; }
-.valet-device-title { font-size: 13px; line-height: 18px; font-weight: 600; color: @luma_ink; }
-.valet-device-detail { font-size: 11.5px; line-height: 16px; color: @luma_muted; margin-top: 2px; }
 /* .ap-never: a line, not a choice */
 .valet-never { margin-top: 30px; border-spacing: 8px; }
 .valet-never > image { -gtk-icon-size: 14px; color: @luma_good; margin-top: 1px; }
@@ -138,8 +125,7 @@ def home_folders(home: Path | None = None) -> list[str]:
 class Access:
     """What the sheet shows and what Install records (`report.access`, `package_access.plan`)."""
 
-    def __init__(self, plan: dict | None, *, native: bool = False, review: bool = False,
-                 folders: list[str] | None = None) -> None:
+    def __init__(self, plan: dict | None, *, review: bool = False, folders: list[str] | None = None) -> None:
         plan = deepcopy(dict(plan or {}))
         files = dict(plan.get("files") or {})
         self.plan = plan
@@ -149,18 +135,6 @@ class Access:
         self.suggested_folders = [str(name) for name in files.get("suggested_folders", files.get("folders")) or []]
         self.level = str(files.get("level") or self.suggested_level)
         self.folders = [str(name) for name in files.get("folders") or []]
-        asked = [str(use) for use in plan.get("uses") or []]
-        # A native package declares nothing and gets the network by default, as every
-        # host program does; the sheet shows it so it can be blocked here.
-        if native and "network" not in asked:
-            asked.insert(0, "network")
-        order = [key for key, *_ in USES]
-        self.uses = sorted(dict.fromkeys(use for use in asked if use in order), key=order.index)
-        blocked = set(plan.get("blocked") or [])
-        self.allowed = {use: use not in blocked for use in self.uses}
-        devices = dict(plan.get("devices") or {})
-        self.device = devices if devices.get("requests") else {}
-        self.device_granted = bool(devices.get("granted", devices.get("default", True))) if self.device else False
         self.review = review
         self.home_folders = folders if folders is not None else home_folders()
         self.listeners: list[Callable[[], None]] = []
@@ -180,12 +154,6 @@ class Access:
             return self.folders_line()
         return next(detail for level, _icon, _title, detail in LEVELS if level == key)
 
-    def device_detail(self) -> str:
-        # One per device the rules name (vendor and product), or per kind where they name none.
-        count = len(self.device.get("requests") or []) or int(self.device.get("count") or 1)
-        kinds = "kind of device" if count == 1 else "kinds of device"
-        return f"Its package’s device rules ask for direct access to {count} {kinds}"
-
     def chooser_open(self) -> bool:
         """Choosing These folders when it wasn't suggested opens the folder chooser under the cards."""
         return self.level == "folders" and self.suggested_level != "folders"
@@ -197,12 +165,6 @@ class Access:
         files.update({"level": self.level, "folders": list(self.folders),
                       "suggested_level": self.suggested_level, "chosen": True})
         result["files"] = files
-        result["uses"] = list(self.uses)
-        result["blocked"] = [use for use in self.uses if not self.allowed.get(use, True)]
-        if self.device:
-            devices = dict(result.get("devices") or {})
-            devices["granted"] = self.device_granted
-            result["devices"] = devices
         return result
 
     # changing
@@ -224,16 +186,6 @@ class Access:
         elif not on and name in self.folders:
             self.folders.remove(name)
         self._changed()
-
-    def set_use(self, use: str, on: bool) -> None:
-        if self.allowed.get(use) != on:
-            self.allowed[use] = on
-            self._changed()
-
-    def set_device(self, on: bool) -> None:
-        if self.device_granted != on:
-            self.device_granted = on
-            self._changed()
 
 
 class _Strut(Gtk.Widget):
@@ -273,9 +225,7 @@ class AccessSheet(Gtk.Box):
         self.add_css_class("valet-access")
         self.access: Access | None = None
         self.level_buttons: dict[str, Gtk.ToggleButton] = {}
-        self.use_buttons: dict[str, Gtk.ToggleButton] = {}
         self.folder_buttons: dict[str, Gtk.ToggleButton] = {}
-        self.device_switch: Switch | None = None
         self._drawing = False
 
     def set_access(self, access: Access | None) -> None:
@@ -290,8 +240,7 @@ class AccessSheet(Gtk.Box):
     def _clear(self) -> None:
         while (child := self.get_first_child()) is not None:
             self.remove(child)
-        self.level_buttons, self.use_buttons, self.folder_buttons = {}, {}, {}
-        self.device_switch = None
+        self.level_buttons, self.folder_buttons = {}, {}
 
     def _heading(self, section: Gtk.Box, title: str, note: str) -> None:
         heading = Gtk.Box(spacing=0)
@@ -394,24 +343,6 @@ class AccessSheet(Gtk.Box):
             chooser.set_visible(access.chooser_open())
             self.chooser = chooser
             files.append(chooser)
-            if access.uses or access.device:
-                uses = self._section("vl-uses")
-                self._heading(uses, "Uses", USES_NOTE)
-                if access.uses:
-                    chips = Adw.WrapBox(child_spacing=6, line_spacing=6)
-                    chips.set_name("vl-uses")
-                    chips.add_css_class("valet-uses")
-                    words = {key: (title, icon) for key, title, icon in USES}
-                    for use in access.uses:
-                        title, icon = words[use]
-                        chip = self._chip(title, icon, access.allowed.get(use, True))
-                        chip.set_name("vl-use-" + use)
-                        chip.connect("toggled", self._use_toggled, use)
-                        self.use_buttons[use] = chip
-                        chips.append(chip)
-                    uses.append(chips)
-                if access.device:
-                    uses.append(self._device_row(access))
             never = Gtk.Box(spacing=0)
             never.set_name("vl-never")
             never.add_css_class("valet-never")
@@ -436,22 +367,6 @@ class AccessSheet(Gtk.Box):
         chip.set_tooltip_text(title + (": allowed" if active else ": blocked"))
         return chip
 
-    def _device_row(self, access: Access) -> Gtk.Widget:
-        row = Gtk.Box(spacing=0)
-        row.set_name("vl-device-request")
-        row.add_css_class("valet-device-request")
-        row.append(icons.image(str(access.device.get("icon") or "usb"), pixel_size=18))
-        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
-        words.append(_label(str(access.device.get("name") or "Devices"), "valet-device-title"))
-        words.append(_label(access.device_detail(), "valet-device-detail", wrap=True))
-        row.append(words)
-        switch = Switch(active=access.device_granted, label=str(access.device.get("name") or "Devices"))
-        switch.set_valign(Gtk.Align.CENTER)
-        switch.connect("notify::active", lambda s, _p: None if self._drawing else access.set_device(s.get_active()))
-        self.device_switch = switch
-        row.append(switch)
-        return row
-
     # following the state
     def _level_toggled(self, button: Gtk.ToggleButton, key: str) -> None:
         if self._drawing or not button.get_active() or self.access is None:
@@ -461,10 +376,6 @@ class AccessSheet(Gtk.Box):
     def _folder_toggled(self, chip: Gtk.ToggleButton, name: str) -> None:
         if not self._drawing and self.access is not None:
             self.access.set_folder(name, chip.get_active())
-
-    def _use_toggled(self, chip: Gtk.ToggleButton, use: str) -> None:
-        if not self._drawing and self.access is not None:
-            self.access.set_use(use, chip.get_active())
 
     def _sync(self) -> None:
         """Bring the widgets in line with the state, without redrawing (focus stays put)."""
@@ -480,12 +391,6 @@ class AccessSheet(Gtk.Box):
             for name, chip in self.folder_buttons.items():
                 chip.set_active(name in access.folders)
             self.chooser.set_visible(access.chooser_open())
-            for use, chip in self.use_buttons.items():
-                chip.set_active(access.allowed.get(use, True))
-                title = next(title for key, title, _icon in USES if key == use)
-                chip.set_tooltip_text(title + (": allowed" if chip.get_active() else ": blocked"))
-            if self.device_switch is not None:
-                self.device_switch.set_active(access.device_granted)
         finally:
             self._drawing = False
 
@@ -495,4 +400,4 @@ class AccessSheet(Gtk.Box):
             GLib.idle_add(lambda: self.level_buttons[self.access.level].grab_focus() and False)
 
 
-__all__ = ["Access", "AccessSheet", "LEVELS", "USES", "NEVER", "REVIEW", "home_folders"]
+__all__ = ["Access", "AccessSheet", "LEVELS", "NEVER", "REVIEW", "home_folders"]
