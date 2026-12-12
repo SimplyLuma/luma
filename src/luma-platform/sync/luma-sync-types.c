@@ -610,6 +610,12 @@ const char *luma_sync_changes_get_token (LumaSyncChanges *self) { g_return_val_i
  * Returns: whether there is more to fetch now
  */
 gboolean luma_sync_changes_get_more (LumaSyncChanges *self) { g_return_val_if_fail (LUMA_IS_SYNC_CHANGES (self), FALSE); return self->more; }
+/**
+ * luma_sync_changes_get_reset:
+ * @self: changes
+ * Returns: whether the token was from before the zone was reset, so the app starts over
+ */
+gboolean luma_sync_changes_get_reset (LumaSyncChanges *self) { g_return_val_if_fail (LUMA_IS_SYNC_CHANGES (self), FALSE); return self->more && *self->token == '\0'; }
 
 /* ------------------------------------------------------------------ lease */
 

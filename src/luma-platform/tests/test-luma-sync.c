@@ -149,8 +149,52 @@ test_local_changes_and_limits (void)
   g_assert_true (luma_sync_store_delete_zone (store, NULL, &error));
   {
     g_autoptr(GPtrArray) listed = luma_sync_store_list (store, NULL, 0, NULL, &error);
+    g_autoptr(LumaSyncChanges) reset = NULL;
+    g_autoptr(LumaSyncChanges) over = NULL;
     g_assert_cmpuint (listed->len, ==, 0);
+
+    /* the token from before says nothing about the zone there is now: start over */
+    reset = luma_sync_store_fetch_changes (store, luma_sync_changes_get_token (all), NULL, &error);
+    g_assert_no_error (error);
+    g_assert_true (luma_sync_changes_get_reset (reset));
+    g_assert_true (luma_sync_changes_get_more (reset));
+    g_assert_cmpstr (luma_sync_changes_get_token (reset), ==, "");
+    g_assert_cmpuint (luma_sync_changes_get_records (reset)->len, ==, 0);
+    over = luma_sync_store_fetch_changes (store, luma_sync_changes_get_token (reset), NULL, &error);
+    g_assert_false (luma_sync_changes_get_reset (over));
+    g_assert_false (luma_sync_changes_get_more (over));
   }
+}
+
+/* Two processes of the app: one resolves, the other wrote a version the first never read. */
+static void
+test_local_unseen (void)
+{
+  g_autoptr(GError) error = NULL;
+  g_autoptr(LumaSyncStore) store = luma_sync_store_new ("unseen", &error);
+  g_autoptr(LumaSyncStore) other = luma_sync_store_new ("unseen", &error);
+  g_autoptr(LumaSyncStore) third = luma_sync_store_new ("unseen", &error);
+  g_autoptr(GBytes) one = b ("one"), two = b ("two");
+  g_autoptr(LumaSyncWriteResult) mine = NULL, theirs = NULL, refused = NULL, resolved = NULL;
+  g_autoptr(LumaSyncChanges) changes = NULL, rest = NULL;
+  const char *keep;
+
+  mine = luma_sync_store_put_sync (store, "slot1", one, NULL, LUMA_SYNC_CONFLICT_KEEP_BOTH, NULL, &error);
+  theirs = luma_sync_store_put_sync (other, "slot1", two, NULL, LUMA_SYNC_CONFLICT_KEEP_BOTH, NULL, &error);
+  g_assert_no_error (error);
+  keep = luma_sync_record_get_version (luma_sync_write_result_get_record (mine));
+
+  refused = luma_sync_store_resolve_siblings (store, "slot1", keep, NULL, &error);
+  g_assert_cmpint (luma_sync_write_result_get_outcome (refused), ==, LUMA_SYNC_OUTCOME_CONFLICT);
+  g_assert_cmpuint (luma_sync_record_get_siblings (luma_sync_write_result_get_record (refused))->len, ==, 1);
+
+  /* a token from after both says the app has them */
+  changes = luma_sync_store_fetch_changes (other, NULL, NULL, &error);
+  rest = luma_sync_store_fetch_changes (third, luma_sync_changes_get_token (changes), NULL, &error);
+  g_assert_cmpuint (luma_sync_changes_get_records (rest)->len, ==, 0);
+  resolved = luma_sync_store_resolve_siblings (third, "slot1", keep, NULL, &error);
+  g_assert_cmpint (luma_sync_write_result_get_outcome (resolved), ==, LUMA_SYNC_OUTCOME_LOCAL);
+  g_assert_cmpuint (luma_sync_record_get_siblings (luma_sync_write_result_get_record (resolved))->len, ==, 0);
 }
 
 static void
@@ -330,9 +374,10 @@ wait_for_name (void)
   g_assert_not_reached ();
 }
 
-static int changed_count, siblings_count;
+static int changed_count, siblings_count, reset_count;
 
 static void on_changed (LumaSyncStore *s G_GNUC_UNUSED, gpointer d G_GNUC_UNUSED) { changed_count++; }
+static void on_reset (LumaSyncStore *s G_GNUC_UNUSED, gpointer d G_GNUC_UNUSED) { reset_count++; }
 static void on_siblings (LumaSyncStore *s G_GNUC_UNUSED, const char *r, gpointer d G_GNUC_UNUSED) { if (g_str_equal (r, "slot1")) siblings_count++; }
 
 static void
@@ -356,6 +401,7 @@ test_portal (void)
   store = luma_sync_store_new ("saves", &error);
   other = luma_sync_store_new ("telemetry", &error);
   g_signal_connect (store, "changed", G_CALLBACK (on_changed), NULL);
+  g_signal_connect (store, "changed::reset", G_CALLBACK (on_reset), NULL);
   g_signal_connect (store, "siblings", G_CALLBACK (on_siblings), NULL);
 
   g_assert_cmpint (luma_sync_store_refresh_status_sync (store, NULL, &error), ==, LUMA_SYNC_STATUS_AVAILABLE);
@@ -385,7 +431,6 @@ test_portal (void)
     g_dbus_connection_emit_signal (fake.connection, g_dbus_connection_get_unique_name (client),
                                    "/org/freedesktop/portal/desktop", "org.projectluma.portal.Sync", "Changed",
                                    g_variant_new ("(s@a{sv})", "library", g_variant_new ("a{sv}", NULL)), NULL);
-    g_object_unref (client);
     for (int i = 0; i < 200 && changed_count < 1; i++)
       {
         g_main_context_iteration (NULL, FALSE);
@@ -395,6 +440,22 @@ test_portal (void)
       g_main_context_iteration (NULL, FALSE);
     g_assert_cmpint (changed_count, ==, 1);
     g_assert_cmpint (siblings_count, ==, 1);
+    g_assert_cmpint (reset_count, ==, 0);
+
+    /* A reset is a detail of the same signal. */
+    g_variant_builder_init (&d, G_VARIANT_TYPE_VARDICT);
+    g_variant_builder_add (&d, "{sv}", "reset", g_variant_new_boolean (TRUE));
+    g_dbus_connection_emit_signal (fake.connection, g_dbus_connection_get_unique_name (client),
+                                   "/org/freedesktop/portal/desktop", "org.projectluma.portal.Sync", "Changed",
+                                   g_variant_new ("(s@a{sv})", "saves", g_variant_builder_end (&d)), NULL);
+    g_object_unref (client);
+    for (int i = 0; i < 200 && reset_count < 1; i++)
+      {
+        g_main_context_iteration (NULL, FALSE);
+        g_usleep (5000);
+      }
+    g_assert_cmpint (reset_count, ==, 1);
+    g_assert_cmpint (changed_count, ==, 2);
   }
 
   g_clear_object (&store);
@@ -420,6 +481,7 @@ main (int argc, char **argv)
   g_test_add_func ("/sync/bad-label", test_bad_label);
   g_test_add_func ("/sync/local/records", test_local_records);
   g_test_add_func ("/sync/local/changes-and-limits", test_local_changes_and_limits);
+  g_test_add_func ("/sync/local/unseen", test_local_unseen);
   g_test_add_func ("/sync/local/assets-and-leases", test_local_assets_and_leases);
   g_test_add_func ("/sync/local/async", test_local_async);
   g_test_add_func ("/sync/portal", test_portal);

@@ -36,7 +36,12 @@ struct _LumaSyncLocal
   char *folder;
   gint64 last_ms;
   GHashTable *leases;        /* "zone\nrecord" -> gint64* until */
+  GHashTable *given;         /* "zone\nrecord" -> the versions (char **) last given here, of records with siblings */
+  GHashTable *fetched;       /* zone -> guint64* the highest sequence fetched from */
 };
+
+/* Records remembered in given; past that all are forgotten, which only makes a resolve answer conflict first. */
+#define MAX_GIVEN 2048
 
 LumaSyncLocal *
 luma_sync_local_new (const char *folder)
@@ -46,6 +51,8 @@ luma_sync_local_new (const char *folder)
   g_mutex_init (&local->lock);
   local->folder = g_strdup (folder);
   local->leases = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
+  local->given = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, (GDestroyNotify) g_strfreev);
+  local->fetched = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
   return local;
 }
 
@@ -57,6 +64,8 @@ luma_sync_local_free (LumaSyncLocal *local)
   g_mutex_clear (&local->lock);
   g_free (local->folder);
   g_hash_table_unref (local->leases);
+  g_hash_table_unref (local->given);
+  g_hash_table_unref (local->fetched);
   g_free (local);
 }
 
@@ -320,6 +329,45 @@ find_version (GPtrArray *versions, const char *id)
   return NULL;
 }
 
+/* The app gets these versions with the answer being made. */
+static void
+note_given (LumaSyncLocal *local, const char *zone, const char *name, GPtrArray *versions)
+{
+  g_autofree char *key = g_strdup_printf ("%s\n%s", zone, name);
+  g_autoptr(GStrvBuilder) ids = NULL;
+
+  if (versions->len < 2)
+    {
+      g_hash_table_remove (local->given, key);
+      return;
+    }
+  if (g_hash_table_size (local->given) >= MAX_GIVEN && !g_hash_table_contains (local->given, key))
+    g_hash_table_remove_all (local->given);
+  ids = g_strv_builder_new ();
+  for (guint i = 0; i < versions->len; i++)
+    g_strv_builder_add (ids, v_id (g_ptr_array_index (versions, i)));
+  g_hash_table_insert (local->given, g_steal_pointer (&key), g_strv_builder_end (ids));
+}
+
+/* Whether the app was given every version but keep, which it names itself: another process may have written one. */
+static gboolean
+was_given (LumaSyncLocal *local, const char *zone, const char *name, GPtrArray *versions, guint64 seq, const char *keep)
+{
+  g_autofree char *key = g_strdup_printf ("%s\n%s", zone, name);
+  const char * const *ids = g_hash_table_lookup (local->given, key);
+  const guint64 *fetched = g_hash_table_lookup (local->fetched, zone);
+
+  if (fetched != NULL && seq <= *fetched)
+    return TRUE;
+  for (guint i = 0; i < versions->len; i++)
+    {
+      const char *id = v_id (g_ptr_array_index (versions, i));
+      if (!g_str_equal (id, keep) && (ids == NULL || !g_strv_contains (ids, id)))
+        return FALSE;
+    }
+  return TRUE;
+}
+
 static gint64
 local_now (LumaSyncLocal *local)
 {
@@ -442,6 +490,7 @@ record_out (LumaSyncLocal *local, const char *zone, const char *name, GPtrArray 
   const char *key;
   GVariant *value;
 
+  note_given (local, zone, name, versions);
   if (top == NULL)
     {
       g_variant_builder_add (&b, "{sv}", "name", g_variant_new_string (name));
@@ -720,6 +769,7 @@ m_fetch_changes (LumaSyncLocal *local, GVariant *params, GError **error)
   g_autoptr(GPtrArray) rows = g_ptr_array_new_with_free_func (g_free);
   g_auto(GVariantBuilder) out = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE ("aa{sv}"));
   guint64 seq, after = 0, last = 0;
+  guint64 *fetched;
   guint32 limit = 200;
   const char *file;
   guint count = 0;
@@ -740,8 +790,16 @@ m_fetch_changes (LumaSyncLocal *local, GVariant *params, GError **error)
           g_set_error (error, LUMA_SYNC_ERROR, LUMA_SYNC_ERROR_INVALID, "That isn't a change token this store gave out");
           return NULL;
         }
-      if (g_str_equal (parts[1], epoch))
-        after = g_ascii_strtoull (parts[2], NULL, 10);
+      after = g_ascii_strtoull (parts[2], NULL, 10);
+      if (!g_str_equal (parts[1], epoch) || after > seq)
+        return g_variant_new ("(aa{sv}sb)", &out, "", TRUE); /* from before the zone was deleted: start over */
+      fetched = g_hash_table_lookup (local->fetched, zone);
+      if (fetched == NULL)
+        {
+          fetched = g_new0 (guint64, 1);
+          g_hash_table_insert (local->fetched, g_strdup (zone), fetched);
+        }
+      *fetched = MAX (*fetched, after);
     }
   dir = zone_dir (local, zone, "records");
   d = g_dir_open (dir, 0, NULL);
@@ -1075,13 +1133,14 @@ m_resolve (LumaSyncLocal *local, GVariant *params, GError **error)
   g_autoptr(GVariant) value = NULL, assets = NULL;
   g_autoptr(GBytes) bytes = NULL;
   GVariant *chosen;
+  guint64 seq;
 
   g_variant_get (params, "(&s&s&s)", &zone, &record, &keep);
   if (!check_label (zone, error) || !check_name (record, error) || !check_base (keep, error))
     return NULL;
-  versions = load_versions (local, zone, record, NULL);
+  versions = load_versions (local, zone, record, &seq);
   chosen = find_version (versions, keep);
-  if (chosen == NULL)
+  if (chosen == NULL || !was_given (local, zone, record, versions, seq, keep))
     return g_variant_new ("(@a{sv})", result_out (local, zone, record, "conflict", versions));
   value = g_variant_lookup_value (chosen, "v", G_VARIANT_TYPE_BYTESTRING);
   assets = g_variant_lookup_value (chosen, "a", G_VARIANT_TYPE ("a{s(sxu)}"));
@@ -1129,6 +1188,7 @@ m_delete_zone (LumaSyncLocal *local, GVariant *params, GError **error)
       g_set_error (error, LUMA_SYNC_ERROR, LUMA_SYNC_ERROR_FAILED, "The zone couldn't be deleted");
       return NULL;
     }
+  g_hash_table_remove (local->fetched, zone);
   remove_tree (gone);
   return g_variant_new ("()");
 }
