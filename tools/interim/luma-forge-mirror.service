@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: Apache-2.0
+[Unit]
+Description=Mirror GitHub repositories of Luma to gitlab.com/simplyluma (read-only mirror)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Nice=10
+ExecStart=/bin/bash /srv/dev-storage/projects/luma-interim/forge-mirror.sh

@@ -1,0 +1,13 @@
+#!/bin/bash
+# SPDX-License-Identifier: Apache-2.0
+# Push main and new tags to GitHub (source of truth) and the GitLab mirror.
+refs=()
+while read -r old new ref; do
+  case "$ref" in refs/heads/main|refs/tags/*) [ "$new" != 0000000000000000000000000000000000000000 ] && refs+=("$new:$ref") ;; esac
+done
+[ ${#refs[@]} -eq 0 ] && exit 0
+unset GIT_QUARANTINE_PATH
+for remote in github gitlab; do
+  if git push -q "$remote" "${refs[@]}" 2>/tmp/luma-$remote-push.err; then echo "$remote: pushed ${#refs[@]} ref(s)"
+  else echo "$remote: PUSH FAILED (see /tmp/luma-$remote-push.err); main is ahead of $remote" >&2; fi
+done
