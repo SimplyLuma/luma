@@ -234,13 +234,11 @@ class ValetTicket(Gtk.Overlay):
         self.permission_title = permission_title
         self.permissions_heading = _label("Permissions", "label")
         permission_title.append(self.permissions_heading)
-        self.permissions_hint = _label("Tap to allow or block", "caption")
-        permission_title.append(self.permissions_hint)
         self.middle.append(permission_title)
         self.permissions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         self.permissions.set_name("vl-permissions")
         self.middle.append(self.permissions)
-        # ADR-052 step 3: Files, Uses and the Never line replace the chip row (valet_access).
+        # ADR-052 step 3: Files and the Never line replace the chip row (valet_access).
         self.access: Access | None = None
         self.access_sheet = AccessSheet()
         self.access_sheet.set_visible(False)
@@ -506,8 +504,8 @@ class ValetTicket(Gtk.Overlay):
                 self._gone, self.hero_glyph.get_visible() and self.hero_glyph.get_icon_name(),
                 self.name.get_label(), self.subtitle, self.phone_status(), tuple(map(tuple, self._facts)),
                 self.file_label.get_text(), self.phone_warning(), self.phone_stored_heading,
-                tuple((row["label"], row["icon"], row["detail"], row["editable"], row["state"],
-                       row["control"].get_active()) for row in self._choices),
+                tuple((row["label"], row["icon"], row["detail"], row["state"],
+                       row["allowed"]) for row in self._choices),
                 self.keep_choices.get_visible(), self.keep.get_active(), self.keep.get_sensitive(),
                 self.stub_total.get_visible(), self.stub_total_label.get_label(), self.stub_total_value.get_label(),
                 self.advanced.get_visible(), self.advanced.get_sensitive(), self.access_key())
@@ -678,7 +676,7 @@ class ValetTicket(Gtk.Overlay):
         self._update_layout()
 
     def set_permissions(self, choices: list[tuple]) -> None:
-        """(label, Lucide icon, allowed, editable, on_change[, reason[, says_state]]) per choice.
+        """(label, Lucide icon, allowed[, reason[, says_state]]) per thing the app uses: told, never asked.
 
         `reason` is the line a phone row shows under the name (v71 "Syncs presets");
         `says_state` False keeps a fixed row quiet instead of saying Allowed (the sandbox).
@@ -688,11 +686,10 @@ class ValetTicket(Gtk.Overlay):
         self._choices = []
         self.permissions_heading.set_visible(bool(choices))
         self.permission_title.set_visible(bool(choices))
-        self.permissions_hint.set_visible(bool(choices) and any(choice[3] for choice in choices))
         self._has_permissions = bool(choices)
 
-        def control(label, icon, allowed, editable):
-            button = Gtk.ToggleButton(active=allowed, sensitive=editable)
+        def control(label, icon, allowed):
+            button = Gtk.ToggleButton(active=allowed, sensitive=False)
             line = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             line.append(icons.image(icon, pixel_size=14))
             line.append(_label(label, "body"))
@@ -702,23 +699,12 @@ class ValetTicket(Gtk.Overlay):
             button.set_tooltip_text(label + (": allowed" if allowed else ": not allowed"))
             return button
 
-        for label, icon, allowed, editable, on_change, *more in choices:
+        for label, icon, allowed, *more in choices:
             reason = more[0] if more else ""
             says_state = more[1] if len(more) > 1 else True
-            desktop = control(label, icon, allowed, editable)
-
-            def changed(widget, callback=on_change, name=label):
-                state = name + (": allowed" if widget.get_active() else ": not allowed")
-                widget.set_tooltip_text(state)
-                widget.update_property([Gtk.AccessibleProperty.LABEL], [state])
-                if callback is not None:
-                    callback(widget.get_active())
-
-            desktop.connect("toggled", changed)
-            # The phone row drives this same control, so a choice is made in one place.
-            self.permissions.append(desktop)
-            self._choices.append({"label": label, "icon": icon, "detail": reason, "editable": editable,
-                                  "state": says_state, "control": desktop})
+            self.permissions.append(control(label, icon, allowed))
+            self._choices.append({"label": label, "icon": icon, "detail": reason, "allowed": allowed,
+                                  "state": says_state})
         self._queue_phone()
         self._update_layout()
 
@@ -727,7 +713,7 @@ class ValetTicket(Gtk.Overlay):
         return self.access is not None and not self.access.review and self.phase != "ready"
 
     def set_access(self, access: Access | None) -> None:
-        """The permission sheet (Files, Uses, Never), or None for the plain chip row."""
+        """The permission sheet (Files, Never), or None for the plain chip row."""
         if self.access is not None and self._queue_phone in self.access.listeners:
             self.access.listeners.remove(self._queue_phone)
         self.access = access
@@ -748,7 +734,7 @@ class ValetTicket(Gtk.Overlay):
         a = self.access
         if a is None:
             return ()
-        return (id(a), a.review, a.level, tuple(a.folders), tuple(sorted(a.allowed.items())), a.device_granted)
+        return (id(a), a.review, a.level, tuple(a.folders))
 
     def _update_layout(self) -> None:
         """The ticket's own measures (v70); the phone page is laid out by `valet_phone`."""

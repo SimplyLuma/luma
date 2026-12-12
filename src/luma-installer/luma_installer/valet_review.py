@@ -8,7 +8,7 @@ through org.projectluma.AppPermissions1; Done and Open finish the review.
 """
 from __future__ import annotations
 
-from . import app_permissions, device_requests
+from . import app_permissions
 
 
 def record_for_key(key: str) -> dict:
@@ -26,38 +26,13 @@ def application_id(record: dict, key: str) -> str:
     return str(record.get("application_id") or record.get("_id") or record.get("flatpak_id") or key)
 
 
-def device_summary(tokens: list[str]) -> dict:
-    requests = []
-    for token in tokens:
-        parts = (str(token).split(":") + ["", ""])[:3]
-        if parts[0] in device_requests.KINDS:
-            requests.append(device_requests.Request(parts[0], parts[1], parts[2]))
-    return device_requests.Summary(requests).as_dict() if requests else {}
-
-
 def plan_from_detail(detail: dict) -> dict:
     """GetApp's detail as the sheet's plan: what is recorded now, the suggestion tagged."""
     level = str(detail.get("level") or "chooser")
     suggested = str(detail.get("suggested_level") or level)
-    uses = [str(use) for use in detail.get("uses") or []]
-    blocked = []
-    if not detail.get("network", True):
-        blocked.append("network")
-    if "background" in uses and not detail.get("background", False):
-        blocked.append("background")
-    if "autostart" in uses and not detail.get("autostart", False):
-        blocked.append("autostart")
-    # Camera, microphone, location, screen: the portals' own entries, refused or never granted.
-    granted = {str(row.get("kind")): bool(row.get("granted")) for row in detail.get("devices") or [] if isinstance(row, dict)}
-    for use in uses:
-        if use in app_permissions.PORTAL_DEVICES and use in granted and not granted[use]:
-            blocked.append(use)
-    devices = device_summary(list(detail.get("device_requests") or []))
-    if devices:
-        devices["granted"] = bool(detail.get("granted_devices"))
     return {"files": {"level": level, "folders": list(detail.get("folders") or []), "suggested_level": suggested,
                       "suggested_folders": list(detail.get("suggested_folders") or [])},
-            "uses": uses, "blocked": blocked, "devices": devices, "never": True}
+            "never": True}
 
 
 class Service:
@@ -90,22 +65,6 @@ class Service:
                 self.call("SetFolder", "(ssb)", key, folder, True)
             for folder in sorted(had - set(access.folders)):
                 self.call("SetFolder", "(ssb)", key, folder, False)
-        blocked = set(before.get("blocked") or [])
-        for use in access.uses:
-            on = access.allowed.get(use, True)
-            if on == (use not in blocked):
-                continue
-            if use == "network":
-                self.call("SetNetwork", "(sb)", key, on)
-            elif use == "background":
-                self.call("SetBackground", "(sb)", key, on)
-            elif use == "autostart":
-                self.call("SetAutostart", "(sb)", key, on)
-            elif use in app_permissions.PORTAL_DEVICES:
-                self.call("SetDevice", "(ssb)", key, use, on)
-        devices = before.get("devices") or {}
-        if access.device and access.device_granted != bool(devices.get("granted")):
-            self.call("SetDeviceRequests", "(sb)", key, access.device_granted)
 
     def finish(self, key: str) -> None:
         self.call("FinishReview", "(s)", key)

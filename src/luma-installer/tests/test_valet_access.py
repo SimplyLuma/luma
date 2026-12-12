@@ -33,7 +33,7 @@ class Sheet(unittest.TestCase):
         self.assertEqual(access.level_detail("all"), "Everything in your home folder")
 
     def test_desktop_app_has_the_usual_folders(self):
-        access = Access(plan(categories=["Utility"], desktop_app=True), native=True, folders=FOLDERS)
+        access = Access(plan(categories=["Utility"], desktop_app=True), folders=FOLDERS)
         self.assertEqual((access.level, access.suggested_level), ("folders", "folders"))
         self.assertFalse(access.chooser_open())
         # Only the folders this person has, three by name.
@@ -60,40 +60,32 @@ class Sheet(unittest.TestCase):
         self.assertFalse(suggested.chooser_open())
         self.assertEqual(suggested.folders, ["Pictures"])
 
-    def test_uses_only_what_it_asks_for(self):
-        self.assertEqual(Access(plan(uses=["network", "camera", "notifications"])).uses,
-                         ["network", "camera", "notifications"])
-        self.assertEqual(Access(plan()).uses, [])  # nothing asked: no Uses block
-        # A native package declares nothing and gets the network as any host program does.
-        self.assertEqual(Access(plan(uses=["autostart"]), native=True).uses, ["network", "autostart"])
-
-    def test_blocked_uses_are_recorded(self):
-        with tempfile.TemporaryDirectory() as home:
-            access = Access(plan(uses=["network", "camera", "background", "autostart"]))
-            access.set_use("camera", False)
-            access.set_use("network", False)
-            access.set_use("autostart", False)
-            model = Permissions(MemoryStore(), home=Path(home))
-            model.install(APP, access.chosen())
-            self.assertFalse(model.network(APP))
-            self.assertFalse(model.autostart(APP))
-            self.assertEqual(model.store.lookup("devices", "camera"), {APP: ["no"]})
-
-    def test_device_request_on_by_default_and_off(self):
+    def test_nothing_can_be_refused_on_the_sheet(self):
+        """An app installed without the network opens a blank window days later (Settings has the switches)."""
         devices = {"name": "USB lighting and keyboards", "icon": "usb", "kinds": ["lighting", "hid"], "count": 2,
                    "requests": ["lighting:1d50:6089", "hid:1532:0084"], "default": True}
-        access = Access(plan(devices=devices))
-        self.assertTrue(access.device_granted)
-        self.assertEqual(access.device_detail(), "Its package’s device rules ask for direct access to 2 kinds of device")
+        uses = ["network", "camera", "background", "autostart"]
+        access = Access(plan(uses=uses, devices=devices))
+        for name in ("set_use", "set_device", "allowed", "device_granted"):
+            self.assertFalse(hasattr(access, name), name)
+        self.assertNotIn("blocked", access.chosen())
         with tempfile.TemporaryDirectory() as home:
             model = Permissions(MemoryStore(), home=Path(home))
             model.install(APP, access.chosen())
+            self.assertTrue(model.network(APP))
             self.assertEqual(model.devices(APP), devices["requests"])
-            access.set_device(False)
-            model.forget(APP)
-            model.install(APP, access.chosen())
-            self.assertEqual(model.devices(APP), [])  # installed without the rules
-            self.assertEqual(model.device_requests(APP), devices["requests"])
+            for table, entry in (("devices", "camera"), ("background", "background"), ("luma", "autostart")):
+                self.assertEqual(model.store.lookup(table, entry), {}, entry)
+
+    def test_no_page_offers_to_block_anything(self):
+        """The ticket and the phone page list what an app uses; neither is a place to refuse it."""
+        from luma_installer import valet_access
+        folder = Path(valet_access.__file__).parent
+        for name in ("valet_access", "valet_phone", "valet_ticket"):
+            self.assertNotIn("Tap to allow or block", (folder / f"{name}.py").read_text(encoding="utf-8"), name)
+        ticket = (folder / "valet_ticket.py").read_text(encoding="utf-8")
+        body = ticket.split("    def set_permissions(", 1)[1].split("\n    def ", 1)[0]
+        self.assertNotIn(".connect(", body)
 
     def test_never_line_is_fixed(self):
         self.assertEqual(NEVER, "Never your keys, passwords, browser profiles, other apps’ data, "
@@ -111,22 +103,16 @@ class Review(unittest.TestCase):
         access = Access(valet_review.plan_from_detail(self.detail()), review=True)
         self.assertTrue(access.review)
         self.assertEqual((access.level, access.folders, access.suggested_level), ("folders", ["Pictures"], "folders"))
-        self.assertFalse(access.allowed["network"])
-        self.assertTrue(access.device_granted)
-        self.assertEqual(access.device["name"], "USB lighting")
 
     def test_a_change_applies_at_once(self):
         before = valet_review.plan_from_detail(self.detail())
         access = Access(before, review=True)
         access.set_level("chooser")
-        access.set_use("network", True)
-        access.set_device(False)
         service = valet_review.Service.__new__(valet_review.Service)
         calls = []
         service.call = lambda method, signature, *args, reply=None: calls.append((method, args))
         service.apply(APP, before, access)
-        self.assertEqual(calls, [("SetFileLevel", (APP, "chooser")), ("SetNetwork", (APP, True)),
-                                 ("SetDeviceRequests", (APP, False))])
+        self.assertEqual(calls, [("SetFileLevel", (APP, "chooser"))])
         calls.clear()
         later = access.chosen()
         access.set_level("folders")
