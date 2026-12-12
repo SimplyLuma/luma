@@ -15,6 +15,7 @@ from __future__ import annotations
 import configparser
 import io
 import json
+import posixpath
 import subprocess
 import tarfile
 from pathlib import Path
@@ -46,6 +47,38 @@ def _wanted(name: str) -> str:
     return ""
 
 
+def link_target(path: str, target: str) -> str:
+    """Where a link inside a package points, as a path from the package's root without a leading slash."""
+    return posixpath.normpath(posixpath.join("/", posixpath.dirname(path.lstrip("./")), target)).lstrip("/")
+
+
+class LinkedLaunchers:
+    """Launchers a package ships as links to a file of its own elsewhere.
+
+    Discord's .deb keeps its entry in /usr/share/discord and links to it from
+    /usr/share/applications. A package is read as a stream and either end can
+    come first, so both are kept until it ends.
+    """
+
+    def __init__(self) -> None:
+        self._links: dict[str, str] = {}
+        self._texts: dict[str, str] = {}
+
+    @staticmethod
+    def may_be_one(name: str) -> bool:
+        return name.endswith(".desktop")
+
+    def link(self, name: str, target: str) -> None:
+        self._links[name] = link_target(name, target)
+
+    def text(self, name: str, text: str) -> None:
+        self._texts[name.lstrip("./")] = text
+
+    def found(self) -> dict[str, str]:
+        """{link: what it points to}. A link to anything outside the package gives nothing."""
+        return {name: self._texts[target] for name, target in sorted(self._links.items()) if target in self._texts}
+
+
 def _from_deb(path: Path) -> dict[str, dict[str, str]]:
     found: dict[str, dict[str, str]] = {"desktop": {}, "rules": {}}
     with open(path, "rb") as stream:
@@ -66,13 +99,20 @@ def _from_deb(path: Path) -> dict[str, dict[str, str]]:
             data = zstd.decompress(data)
         except ImportError:
             return found
+    linked = LinkedLaunchers()
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as archive:
         for member in archive:
             kind = _wanted(member.name)
-            if kind and member.isfile() and member.size < 512 * 1024:
+            if kind == "desktop" and member.issym():
+                linked.link(member.name.lstrip("./"), member.linkname)
+            elif (kind or linked.may_be_one(member.name)) and member.isfile() and member.size < 512 * 1024:
                 handle = archive.extractfile(member)
                 if handle is not None:
-                    found[kind][member.name.lstrip("./")] = handle.read().decode("utf-8", "replace")
+                    text = handle.read().decode("utf-8", "replace")
+                    linked.text(member.name, text)
+                    if kind:
+                        found[kind][member.name.lstrip("./")] = text
+    found["desktop"].update(linked.found())
     return found
 
 
@@ -82,6 +122,7 @@ def _from_rpm(path: Path) -> dict[str, dict[str, str]]:
         payload = subprocess.run(["rpm2cpio", str(path)], capture_output=True, timeout=120).stdout
     except (OSError, subprocess.TimeoutExpired):
         return found
+    linked = LinkedLaunchers()
     offset = 0
     while offset + 110 <= len(payload) and payload[offset:offset + 6] in (b"070701", b"070702"):
         fields = [int(payload[offset + 6 + index * 8:offset + 14 + index * 8], 16) for index in range(13)]
@@ -92,9 +133,17 @@ def _from_rpm(path: Path) -> dict[str, dict[str, str]]:
         if name == "TRAILER!!!":
             break
         kind = _wanted(name)
-        if kind and size < 512 * 1024:
-            found[kind][name.lstrip("./")] = payload[data_start:data_start + size].decode("utf-8", "replace")
+        if (kind or linked.may_be_one(name)) and size < 512 * 1024:
+            text = payload[data_start:data_start + size].decode("utf-8", "replace")
+            if fields[1] & 0o170000 == 0o120000:
+                if kind == "desktop":
+                    linked.link(name.lstrip("./"), text)
+            else:
+                linked.text(name, text)
+                if kind:
+                    found[kind][name.lstrip("./")] = text
         offset = (data_start + size + 3) & ~3
+    found["desktop"].update(linked.found())
     return found
 
 
