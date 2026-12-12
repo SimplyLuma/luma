@@ -4,7 +4,7 @@
 
 Name:           luma-mods
 Version:        0.1.0
-Release:        1.luma.31%{?dist}
+Release:        1.luma.32%{?dist}
 Summary:        Project Luma Mod inspection and lifecycle foundation
 License:        Apache-2.0
 URL:            https://github.com/SimplyLuma/luma
@@ -212,7 +212,7 @@ PYTHONPATH=$PWD %{python3} ../../tests/unit/test_luma_mods_profile_client.py
 %{_datadir}/polkit-1/actions/org.projectluma.mods.policy
 
 %changelog
-* Sat Dec 12 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Sat Dec 12 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.32
 - Turning a desktop Mod off: a template unit is asked about by its loaded
   instances (the GNOME Mod's shell unit rolled every off back); units and
   D-Bus services another merged Mod ships stay; the session trial's records
