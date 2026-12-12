@@ -33,8 +33,9 @@ registry entry whose keys verify the deployed commit (§1.1).
 ### 1.1 How a device decides who an app is
 
 1. The portal names the caller (`XdpAppInfo`) and passes the app ID and the
-   caller's pidfd. The service checks the pidfd itself: the process is alive
-   before and after it reads `/proc/<pid>/root/.flatpak-info`, and that file
+   caller's process handle (a pidfd, or for a Flatpak app its `/proc/<pid>`
+   directory). The service checks it itself: the process is alive before and
+   after it reads `root/.flatpak-info` through that directory, and that file
    names the same app ID. From it the service takes `app-path` and
    `app-commit` (the commit the instance runs).
 2. The installation is the one `app-path` lies in: `/var/lib/flatpak`
@@ -149,8 +150,8 @@ proof of anything. They are user-writable text.
 - Refresh every 6 hours (±10 % jitter), and at once when the wait hint (§3)
   names another version.
 - Leaving `approved` (to `suspended` or `revoked`) stops the app at once on
-  the device: no sends, no fetches, the outbox is dropped, `GetStatus`
-  answers `revoked`. With `purge`, the device deletes the app's zones on the
+  the device: no sends, no fetches, unsent writes become local-only
+  versions (ADR-057 §10.4), `GetStatus` answers `revoked`. With `purge`, the device deletes the app's zones on the
   Hub and its own mirror through the app directory (ADR-057 §1.5), but only
   once two verified registries of different versions, whose `issued_at`
   are at least 12 hours apart, both list the entry with `purge`, **and** the

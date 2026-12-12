@@ -5,7 +5,7 @@ Only the portal frontend may call it: the current owner of
 org.freedesktop.portal.Desktop, running in xdg-desktop-portal.service. An
 app that reaches the session bus directly can't call it with an identity of
 its choosing. The frontend passes the caller (app ID, kind, pidfd, its bus
-name); the service checks the pidfd itself (identity.resolve_caller).
+name); the service checks the process itself (identity.resolve_caller).
 
 Each app (app ID, installation, commit) gets its own small worker pool, at
 most 4 calls in flight, 600 a minute, and every call has a deadline, so a
@@ -57,11 +57,11 @@ def unit_of(pid: int, proc: Path = PROC) -> str:
 
 def pidfd_unit(pidfd: int, proc: Path = PROC) -> str:
     """The unit of the process a pidfd names: alive, with the same pid, before and after its cgroup is read."""
-    pid = identity.pid_of(pidfd)
+    pid = identity.pidfd_pid(pidfd)
     if not pid or not identity.alive(pidfd):
         return ""
     unit = unit_of(pid, proc)
-    if not identity.alive(pidfd) or identity.pid_of(pidfd) != pid:
+    if not identity.alive(pidfd) or identity.pidfd_pid(pidfd) != pid:
         return ""
     return unit
 
@@ -117,6 +117,12 @@ def v_plain(value) -> GLib.Variant:
             return v_device(value)
         return GLib.Variant("a{sv}", {k: v_plain(v) for k, v in value.items()})
     return GLib.Variant("s", str(value))
+
+
+def v_asset(info: dict) -> dict:
+    """An asset's details, ``size`` and ``flags`` typed as in a record."""
+    types = {"size": "t", "flags": "u"}
+    return {k: GLib.Variant(types[k], int(v)) if k in types else v_plain(v) for k, v in info.items()}
 
 
 def v_status(status: dict) -> dict:
@@ -244,7 +250,7 @@ class AppsPortal:
             invocation.return_dbus_error(f"{ERROR}.{ApiError.KINDS[error.kind]}", str(error))
             return
         finally:
-            # The pidfd is needed only for the check above; each descriptor is closed exactly once.
+            # The handle is needed only for the check above; each descriptor is closed exactly once.
             if pidfd >= 0:
                 os.close(pidfd)
         pool_key = (caller.app, str(caller.installation), caller.commit)
@@ -382,7 +388,7 @@ class AppsPortal:
         if method == "OpenAsset":
             zone, record, name, version = args
             state, info, out_fd = api.open_asset(ctx, zone, record, name, version)
-            payload = {k: v_plain(v) for k, v in info.items()}
+            payload = v_asset(info)
             if out_fd is not None:
                 payload["fd"] = GLib.Variant("h", 0)
                 return GLib.Variant("(sa{sv})", (state, payload)), [out_fd]
@@ -393,7 +399,7 @@ class AppsPortal:
                   "PinAsset": lambda: api.pin_asset(ctx, zone, record, name, bool(args[3])),
                   "EvictAsset": lambda: api.evict_asset(ctx, zone, record, name)}[method]
             state, info = fn()
-            return GLib.Variant("(sa{sv})", (state, {k: v_plain(v) for k, v in info.items()})), []
+            return GLib.Variant("(sa{sv})", (state, v_asset(info))), []
         if method == "Lease":
             zone, record, seconds, take_over = args
             return GLib.Variant("(a{sv})", (v_lease(api.lease(ctx, zone, record, int(seconds), bool(take_over))),)), []
@@ -417,13 +423,14 @@ class AppsPortal:
             return
         with api.lock:
             events, api.events = api.events, []
+        with self.lock:
+            subs = dict(self.subs)
+        events = [e for e in events if any(sub["key"] == e[0] and e[3].get("writer") != to for to, sub in subs.items())]
         if not events:
-            return
+            return          # nobody to tell: an app's only connection writing costs no bus round trip
         portal = self._current_portal()
         if not portal:
             return
-        with self.lock:
-            subs = dict(self.subs)
         for key, signal, zone, details in events:
             for destination, sub in subs.items():
                 if sub["key"] != key:
@@ -436,13 +443,16 @@ class AppsPortal:
                     args = GLib.Variant("(sa{sv})", (destination, v_status(status)))
                 elif zone not in sub["zones"]:
                     continue
-                elif signal == "Changed":
-                    args = GLib.Variant("(ssa{sv})", (destination, zone, {k: v_plain(v) for k, v in details.items()}))
+                elif signal in ("Changed", "ChangedHere"):
+                    # ChangedHere: a write through one of the app's connections here, for its other ones.
+                    if details.get("writer") == destination:
+                        continue
+                    args = GLib.Variant("(ssa{sv})", (destination, zone, {k: v_plain(v) for k, v in details.items() if k != "writer"}))
                 else:
                     progress = {k: v_plain(v) for k, v in details.items() if k not in ("record", "name")}
                     args = GLib.Variant("(ssssa{sv})", (destination, zone, details.get("record", ""), details.get("name", ""), progress))
                 try:
-                    self.connection.emit_signal(portal, OBJECT_PATH, INTERFACE, signal, args)
+                    self.connection.emit_signal(portal, OBJECT_PATH, INTERFACE, "Changed" if signal == "ChangedHere" else signal, args)
                 except GLib.Error:
                     pass
 

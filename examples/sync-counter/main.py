@@ -22,16 +22,16 @@ ZONE = 'counter'
 RECORD = 'count'
 
 STATUS_TEXT = {
-    LumaSync.Status.AVAILABLE: 'Synced with your devices.',
-    LumaSync.Status.OFF: 'Sync is off. Saved on this device.',
-    LumaSync.Status.NO_ACCOUNT: 'Saved on this device.',
-    LumaSync.Status.NOT_ALLOWED: 'Sync is off for this app.',
-    LumaSync.Status.OFFERED: 'Saved on this device.',
-    LumaSync.Status.NOT_APPROVED: 'Saved on this device.',
-    LumaSync.Status.SUSPENDED: 'Saved on this device.',
-    LumaSync.Status.REVOKED: 'Saved on this device.',
-    LumaSync.Status.UNVERIFIED: 'This build can\'t sync. Install a signed build.',
-    LumaSync.Status.UNAVAILABLE: 'Saved on this device.',
+    LumaSync.SyncStatus.AVAILABLE: 'Synced with your devices.',
+    LumaSync.SyncStatus.OFF: 'Sync is off. Saved on this device.',
+    LumaSync.SyncStatus.NO_ACCOUNT: 'Saved on this device.',
+    LumaSync.SyncStatus.NOT_ALLOWED: 'Sync is off for this app.',
+    LumaSync.SyncStatus.OFFERED: 'Saved on this device.',
+    LumaSync.SyncStatus.NOT_APPROVED: 'Saved on this device.',
+    LumaSync.SyncStatus.SUSPENDED: 'Saved on this device.',
+    LumaSync.SyncStatus.REVOKED: 'Saved on this device.',
+    LumaSync.SyncStatus.UNVERIFIED: 'This build can\'t sync. Install a signed build.',
+    LumaSync.SyncStatus.UNAVAILABLE: 'Saved on this device.',
 }
 
 
@@ -62,7 +62,7 @@ class Counter(Adw.Application):
         if self.get_active_window():
             self.get_active_window().present()
             return
-        self.store = LumaSync.Store.new(ZONE)
+        self.store = LumaSync.SyncStore.new(ZONE)
         self.store.connect('changed', lambda _store: self.apply_changes())
         self.store.connect('siblings', lambda _store, _name: self.show_record())
         self.store.connect('notify::status', lambda *_: self.show_status())
@@ -143,6 +143,8 @@ class Counter(Adw.Application):
         siblings = list(self.record.get_siblings()) if self.record else []
         self.choices.set_visible(bool(siblings))
         self.choices_title.set_visible(bool(siblings))
+        if not siblings:
+            return
         for version in [self.record, *siblings]:
             row = Adw.ActionRow(title=str(count_of(version)), subtitle=where_from(version) or 'from this device')
             keep = Gtk.Button(label='Keep', valign=Gtk.Align.CENTER)
@@ -155,11 +157,11 @@ class Counter(Adw.Application):
         base = self.record.get_version() if self.record else None
         value = GLib.Bytes.new(str(count_of(self.record) + 1 if self.record else 1).encode())
         try:
-            result = self.store.put_sync(RECORD, value, base, LumaSync.ConflictPolicy.KEEP_BOTH, None)
+            result = self.store.put_sync(RECORD, value, base, LumaSync.SyncConflictPolicy.KEEP_BOTH, None)
         except GLib.Error as error:
             self.status.set_label(error.message)
             return
-        if result.get_outcome() == LumaSync.Outcome.TOO_MANY_SIBLINGS:
+        if result.get_outcome() == LumaSync.SyncOutcome.TOO_MANY_SIBLINGS:
             self.status.set_label('Pick one version first.')
         self.show_record()
 

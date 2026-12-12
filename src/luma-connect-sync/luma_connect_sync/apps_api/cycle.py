@@ -171,10 +171,10 @@ class AppsCycle:
                 continue
             store = api.store(owner, app)
             if store.meta("stopped") != entry["state"]:
-                dropped = store.drop_pending()
+                kept = store.keep_pending_local()
                 store.set_meta("stopped", entry["state"])
                 api.events.append((store.key, "StatusChanged", "", {}))
-                log.info("Luma %s an app; %d queued writes dropped", entry["state"], dropped)
+                log.info("Luma %s an app; %d unsent writes stay on this device", entry["state"], kept)
         # A purge deletes data everywhere, so it is acted on only when two verified registries, of different versions
         # signed at least 12 hours apart, both list it (review M10), and this device has itself seen the purge listed for
         # at least 12 hours by its own clock: a registry key alone can't sign "12 hours" in one minute (review N4). A
@@ -513,7 +513,12 @@ class AppsCycle:
                     api.events.append((store.key, "Changed", label, {}))
                 return 1
             # A write made before this device signed in carries no writer yet: it is this device's.
-            versions = [self._ready_assets(store, zone, {**item, "w": item["w"] or api.device}, hub, entry, busy) for item in op["vs"]]
+            # It names what it supersedes on the Hub now (the write is refused unless that is still all there is); the
+            # unsent versions between never left, and a long run of them would make the record too long a list to accept
+            # (model.valid_version): every device, this one included, would drop it.
+            live = {v["i"] for v in hub}
+            versions = [self._ready_assets(store, zone, {**item, "w": item["w"] or api.device, "x": [i for i in item["x"] if i in live]},
+                                           hub, entry, busy) for item in op["vs"]]
             after = model.merge(hub, versions)
             if len(after) > MAX_VERSIONS:
                 if not row["flags"] & HELD:

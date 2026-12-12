@@ -18,6 +18,11 @@ and hold no keys or accounts.
 > on the device and writes wait. Your app needs Luma's approval too
 > ([register your app](#register-your-app)).
 
+Four things have to be true on a device before your app's data leaves it: Luma
+approved your app, the person's account is approved for Sync, the device is
+signed in to it, and Sync is on there (Settings › Connect). Until then the
+[status](#statuses) says which one is missing.
+
 The decision record is [ADR-057](../../decisions/057-connect-sync-for-apps.md).
 
 ## How it works
@@ -108,7 +113,8 @@ When several apply, the first of these wins: `revoked`, `suspended`,
 
 **These are normal states, not errors.** An account Luma hasn't approved for
 Sync is `no-account` on that device: the device can't join Sync, so writes stay
-on it and wait. The Hub's answer for such an account (`not_enabled`) never
+on it and wait. A device that had joined reads `no-account` too once the Hub
+stops admitting its account. The Hub's answer (`not_enabled`) never
 reaches your app; the person sees it in Settings › Connect. Never ask the
 person to fix a status from inside your app, and never stop working because of
 one.
@@ -118,6 +124,12 @@ app's other zones sync. When writes are held back by a limit, the status still
 says `available` and the usage names the limit (`limited_by`).
 
 `StatusChanged` tells your app when the status changes.
+
+**A stopped app reads `suspended` first.** When Luma withdraws an approval,
+devices report `suspended` for up to a day, then `revoked`. Treat the two
+alike: writes are `local` in both. They stay on the device, and if Luma approves
+the app again they go out and keep both versions. The data that had synced is
+deleted a while after an approval is withdrawn, never while it is only paused.
 
 ## Declare that your app syncs
 
@@ -138,6 +150,15 @@ one quiet offer the first time it calls: "Let *App* sync its data with your
 devices?" Until the person answers, the status is `offered` and writes wait.
 There is never a blocking prompt.
 
+The offer is a notification with **Allow** and **Not now**. It is shown once
+per device; **Not now** turns sync off for your app (`not-allowed`). For a test
+device you can answer it from a terminal, which sets the same switch:
+
+```sh
+flatpak permission-set luma sync com.example.App on     # or off
+flatpak permission-remove luma sync com.example.App     # no answer yet
+```
+
 ## Sign your app
 
 Sync knows your app by its signed origin. The service checks the signature on
@@ -155,6 +176,24 @@ it.
 - You can rotate signing subkeys freely. A new primary key is a new publisher
   to Sync and needs a new approval.
 
+Build into a repository signed with your key, then install from it:
+
+```sh
+flatpak-builder --repo=repo --gpg-sign=KEYID --force-clean build com.example.App.yml
+flatpak build-update-repo --gpg-sign=KEYID repo
+gpg --export KEYID > key.gpg
+flatpak remote-add --user --gpg-import=key.gpg my-apps repo
+flatpak install --user my-apps com.example.App
+```
+
+The `org.projectluma.Platform//44` runtime and its SDK come from the Luma
+remote. On another distribution, add it first:
+
+```sh
+flatpak remote-add --if-not-exists luma https://dl.simplyluma.com/luma.flatpakrepo
+flatpak install luma org.projectluma.Platform//44 org.projectluma.Sdk//44
+```
+
 ## Register your app
 
 No app syncs until Luma approves it. Register in the developer program at
@@ -165,8 +204,9 @@ The registration asks for:
 
 - **App ID**, with proof that you control it, as for publishing
   ([app IDs and namespaces](../publishing/app-ids-and-namespaces.md)).
-- **Publisher**: your Flatpak remote's URL and its signing-key fingerprints.
-  Apps on the Luma remote use Luma's.
+- **Publisher**: your Flatpak remote's URL and the public key that signs it,
+  not only its fingerprint. Give the remote's `.flatpakrepo`, or the key from
+  `gpg --armor --export KEYID`. Apps on the Luma remote use Luma's.
 - **Zone labels**, and for each one what it holds ("game saves", "the
   library: titles, collections, last played").
 - **Expected size** per person.
@@ -244,7 +284,8 @@ them.
 - A delete over a stale base never wins. A queued one that loses comes back in
   changes as `delete-dropped`.
 - `ResolveSiblings` keeps the chosen version under a new version, with its
-  original writer and time.
+  original writer and time. When the version you name was replaced meanwhile it
+  answers `conflict`, or `too-many-siblings` when the record is full.
 - `DeleteZone` is kept for 30 days in Settings, where the person can restore
   it.
 
@@ -282,17 +323,21 @@ import gi
 gi.require_version('LumaSync', '1')
 from gi.repository import GLib, LumaSync
 
-store = LumaSync.Store.new('saves')
+store = LumaSync.SyncStore.new('saves')
 record = store.get('slot1', None)
 base = record.get_version() if record else None
 result = store.put_sync('slot1', GLib.Bytes.new(b'level 3'), base,
-                        LumaSync.ConflictPolicy.KEEP_BOTH, None)
-if result.get_outcome() == LumaSync.Outcome.KEPT_BOTH:
+                        LumaSync.SyncConflictPolicy.KEEP_BOTH, None)
+if result.get_outcome() == LumaSync.SyncOutcome.KEPT_BOTH:
     show_siblings(result.get_record())
 
 store.connect('changed', lambda store: apply_changes(store))
 store.subscribe(None, lambda store, res: store.subscribe_finish(res))
 ```
+
+The introspected types keep the `Sync` prefix: `LumaSync.SyncStore`,
+`SyncRecord`, `SyncStatus`, `SyncConflictPolicy`, `SyncOutcome`. JavaScript and
+Vala use the same names.
 
 The whole sample app is in
 [`examples/sync-counter`](../../../examples/sync-counter/).
@@ -361,7 +406,9 @@ Property `version` (`u`): `1`.
 
 Signals reach only your app's connection, after it called `Subscribe`.
 `Changed` is never sent for a write your app waited for: the answer already
-says what happened.
+says what happened. If your app runs twice on one device, the other copy does
+get it: read the record again before you write, or you write over an old
+version and both are kept.
 
 ### Record
 
@@ -431,8 +478,8 @@ says what happened.
 
 ### Asset states
 
-`here` (`info` has `fd`, a read-only descriptor of a private copy, `size` and
-`flags`), `not-here` (`where`, for people: "On Dell XPS 14 · offline", and
+`here` (`info` has `fd`, a read-only descriptor of a private copy, `size`
+(`t`) and `flags` (`u`)), `not-here` (`where`, for people: "On Dell XPS 14 · offline", and
 `holder`), `fetching`, `gone`.
 
 ### Record flags
@@ -445,7 +492,7 @@ says what happened.
 | `DELETE_DROPPED` | 8 | A queued delete lost to an edit from another device |
 | `SIBLING` | 16 | A sibling, not the current version |
 | `MINE` | 32 | Written by this device |
-| `LOCAL_ONLY` | 64 | Written while suspended or revoked; stays on this device |
+| `LOCAL_ONLY` | 64 | Written, or not sent yet, when Luma stopped your app. Stays on this device, and leaves as keep-both if your app is approved again |
 
 ### Asset flags
 

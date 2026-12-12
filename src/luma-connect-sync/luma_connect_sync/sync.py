@@ -120,7 +120,18 @@ DEVICES_MAX_AGE = 300.0
 class Sync:
     _signal_lock = threading.Lock()     # the long-poll and the sync thread both tell Glide, Hop and Nearby
 
-    def __init__(self, apps=None) -> None:
+    def _device_class(self, service: bool) -> str:
+        """The service says what this device is and leaves it for the other programs of this user (luma-sync join), whose
+        environment may lack the class the service was started with."""
+        own = device_class()
+        if not service:
+            known = self.local.get("device_class")
+            return known if known in {"computer", "handheld", "tv"} else own
+        if self.local.get("device_class") != own:
+            self.local.put("device_class", own)
+        return own
+
+    def __init__(self, apps=None, *, service: bool = False) -> None:
         registration = load_registration()
         if registration is None:
             raise SyncStateError("signed_out", "Sign in to Luma Connect first.")
@@ -128,7 +139,7 @@ class Sync:
         self.hub = Hub(registration)
         self.local = LocalState(state_directory(registration.device) / "state.sqlite")
         self.keystore = open_keystore()
-        self.device_class = device_class()
+        self.device_class = self._device_class(service)
         self.account = Account(self.hub, self.keystore, self.local, self.device_class)
         self.engine = Engine(self.hub, self.account, self.local)
         self.appdata = appdata.AppData(self.engine, self.local, registration.device, registration.name or socket.gethostname())
@@ -493,6 +504,10 @@ class Sync:
         """The Hub couldn't be reached: said so in the status ("Paused" with this line in Settings), never silence."""
         return self._record("offline", OFFLINE + " Sync tries again on its own.", reason=str(error))
 
+    def hub_refuses(self) -> bool:
+        """The Hub doesn't let this account use Sync (any more): nothing leaves, whatever this device still holds."""
+        return (self.last or {}).get("code") == "not_enabled"
+
     def _record(self, state: str, detail: str, **extra) -> dict:
         prev = self.local.get("last", {})
         since = prev.get("since", prev.get("at")) if prev.get("state") == state else int(time.time())
@@ -502,6 +517,9 @@ class Sync:
         else:
             self.last["last_sync"] = self.local.get("last", {}).get("last_sync")
         self.local.put("last", self.last)
+        if (prev.get("code") == "not_enabled") != self.hub_refuses() and getattr(self, "apps_api", None) is not None:
+            api = self.apps_api             # the apps' status follows (``no-account``): the service sends it after the cycle
+            api.events.extend((key, "StatusChanged", "", {}) for key in list(api.status_seen))
         self.emit("StateChanged")
         return self.last
 

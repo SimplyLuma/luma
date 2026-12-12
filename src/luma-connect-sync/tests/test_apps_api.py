@@ -417,6 +417,64 @@ class Identity(AppsBase):
         with self.assertRaises(ApiError):
             identity.resolve_caller(APP, "flatpak", dead, ":1.5", proc=proc, roots=roots)
 
+    def test_caller_handle_kinds(self):
+        """The portal hands a Flatpak app's /proc/<pid> directory (XdpAppInfo holds no pidfd for it), others a pidfd:
+        both name the caller; anything else is refused (proof 2026-12-10: every Flatpak call was refused)."""
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        caller = self.a.install()
+        proc = Path(tempfile.mkdtemp(dir=self.root))
+        kit.flatpak_info(proc, os.getpid(), APP, caller.app_path, caller.commit)
+        roots = [caller.installation]
+
+        def opened(path, flags=os.O_RDONLY | os.O_DIRECTORY):
+            fd = os.open(path, flags | os.O_CLOEXEC)
+            self.addCleanup(os.close, fd)
+            return fd
+
+        pidfd = os.pidfd_open(os.getpid())
+        self.addCleanup(os.close, pidfd)
+        procdir = opened(f"/proc/{os.getpid()}")
+        for name, handle in (("pidfd", pidfd), ("proc dir", procdir)):
+            with self.subTest(handle=name):
+                self.assertEqual(identity.pid_of(handle), os.getpid())
+                ok = identity.resolve_caller(APP, "flatpak", handle, ":1.5", proc=proc, roots=roots)
+                self.assertEqual((ok.app, ok.pid, ok.commit), (APP, os.getpid(), caller.commit))
+        # On the real /proc a directory handle is read through itself: this test process has no /.flatpak-info.
+        with self.assertRaisesRegex(ApiError, "isn't a Flatpak app"):
+            identity.resolve_caller(APP, "flatpak", procdir, ":1.5", roots=roots)
+
+        other = subprocess.Popen(["sleep", "30"])
+        self.addCleanup(other.wait)
+        self.addCleanup(other.kill)
+        kit.flatpak_info(proc, other.pid, "org.example.Other", caller.app_path, caller.commit)
+        other_dir = opened(f"/proc/{other.pid}")
+        self.assertEqual(identity.pid_of(other_dir), other.pid)
+        with self.assertRaisesRegex(ApiError, "another app"):
+            identity.resolve_caller(APP, "flatpak", other_dir, ":1.5", proc=proc, roots=roots)
+        with self.assertRaisesRegex(ApiError, "isn't a Flatpak app"):
+            identity.resolve_caller(APP, "flatpak", other_dir, ":1.5", roots=roots)
+        other.kill()
+        other.wait()
+        with self.assertRaisesRegex(ApiError, "has gone"):
+            identity.resolve_caller(APP, "flatpak", other_dir, ":1.5", proc=proc, roots=roots)
+
+        plain = Path(tempfile.mkdtemp(dir=self.root))
+        (plain / "status").write_text(f"Name:\tfake\nTgid:\t{os.getpid()}\nPid:\t{os.getpid()}\n")
+        (plain / "file").write_text("Pid:\t1\n")
+        hostile = {
+            "a directory off procfs": opened(plain),
+            "a regular file": opened(plain / "file", os.O_RDONLY),
+            "/proc itself": opened("/proc"),
+            "a task directory": opened(f"/proc/{os.getpid()}/task/{os.getpid()}"),
+            "a /proc/<pid>/fd directory": opened(f"/proc/{os.getpid()}/fd"),
+            "a /proc file": opened(f"/proc/{os.getpid()}/status", os.O_RDONLY),
+        }
+        for name, handle in hostile.items():
+            with self.subTest(hostile=name), self.assertRaisesRegex(ApiError, "has gone"):
+                identity.resolve_caller(APP, "flatpak", handle, ":1.5", proc=proc, roots=roots)
+
 
 class Gate(AppsBase):
     def test_unapproved_app_queues_and_never_reaches_the_hub(self):
@@ -480,7 +538,7 @@ class Gate(AppsBase):
 
 
 class Stopping(AppsBase):
-    def test_revoked_mid_sync_drops_the_outbox_and_purges(self):
+    def test_revoked_mid_sync_keeps_unsent_writes_here_and_purges(self):
         self.ready()
         self.a.api.save(self.a.ctx(), "saves", [["kept", b"synced", ""]], {})
         self.a.sync()
@@ -493,7 +551,10 @@ class Stopping(AppsBase):
         self.a.sync()
         ctx = self.a.ctx()
         self.assertEqual(ctx.status, "revoked")
-        self.assertIsNone(self.a.api.get(ctx, "saves", "queued"), "the outbox was dropped")
+        unsent = self.a.api.get(ctx, "saves", "queued")
+        self.assertEqual(value_of(unsent), b"never leaves", "an unsent write is the person's data: it stays here")
+        self.assertEqual(unsent["flags"] & (64 | 2), 64, "LOCAL_ONLY, no longer QUEUED")
+        self.assertEqual(ctx.store.outbox_bytes(), 0, "nothing waits to be sent")
         local = self.a.api.save(ctx, "saves", [["paused", b"local", ""]], {})[0]
         self.assertEqual(local["outcome"], "local")
         self.assertTrue(local["record"]["flags"] & 64, "LOCAL_ONLY")
@@ -510,6 +571,8 @@ class Stopping(AppsBase):
         self.assertFalse(any((z.get("owner") or "").startswith("t") for acct in self.fake.accounts.values() for z in acct["zones"].values()),
                          "every app zone is gone from the Hub")
         self.assertIsNone(self.b.api.get(self.b.ctx(), "saves", "kept"))
+        self.assertIsNone(self.b.api.get(self.b.ctx(), "saves", "queued"), "it never left")
+        self.assertEqual(value_of(self.a.api.get(self.a.ctx(), "saves", "queued")), b"never leaves")
         self.assertEqual(value_of(self.a.api.get(self.a.ctx(), "saves", "paused")), b"local", "a purge never takes LOCAL_ONLY data")
         # A new approval offers what was written while revoked.
         self.publish()
@@ -519,6 +582,35 @@ class Stopping(AppsBase):
         self.b.sync()
         self.assertEqual(value_of(self.b.api.get(self.b.ctx(), "saves", "paused")), b"local")
         self.assertFalse(self.a.api.get(self.a.ctx(), "saves", "paused")["flags"] & 64)
+
+    def test_a_save_made_offline_before_a_stop_survives_it(self):
+        """a saves and deletes offline, b saves, then a hears of the suspension before it could send."""
+        self.ready()
+        v1, d1 = (r["record"]["version"] for r in self.a.api.save(self.a.ctx(), "saves", [["slot", b"base", ""], ["gone", b"old", ""]], {}))
+        self.a.sync()
+        self.b.sync()
+        self.a.settings["enabled"] = False
+        self.a.api.save(self.a.ctx(), "saves", [["slot", b"offline", v1]], {})
+        self.a.api.delete(self.a.ctx(), "saves", [["gone", d1]])
+        self.b.api.save(self.b.ctx(), "saves", [["slot", b"tv", v1], ["gone", b"edited on tv", d1]], {})
+        self.b.sync()
+        self.a.settings["enabled"] = True
+        self.publish([self.entry(state="suspended")])
+        self.refresh()
+        self.a.sync()
+        self.b.sync()
+        record = self.a.api.get(self.a.ctx(), "saves", "slot")
+        self.assertEqual((value_of(record), record["flags"] & 64), (b"offline", 64))
+        self.assertEqual(value_of(self.b.api.get(self.b.ctx(), "saves", "slot")), b"tv", "nothing left a while stopped")
+        self.publish()
+        self.refresh()
+        for device in (self.a, self.a, self.b, self.a):
+            device.sync()
+        for device in (self.a, self.b):
+            record = device.api.get(device.ctx(), "saves", "slot")
+            self.assertEqual(sorted([value_of(record)] + [value_of(s) for s in record["siblings"]]), [b"offline", b"tv"])
+            self.assertFalse(record["flags"] & 64)
+            self.assertEqual(value_of(device.api.get(device.ctx(), "saves", "gone")), b"edited on tv", "a stale delete never wins")
 
     def test_suspend_write_resume_keeps_both(self):
         self.ready()
@@ -544,6 +636,97 @@ class Stopping(AppsBase):
             record = device.api.get(device.ctx(), "saves", "slot")
             values = sorted([value_of(record)] + [value_of(s) for s in record["siblings"]])
             self.assertEqual(values, [b"desktop paused", b"tv while a was paused"], "keep-both, one version from the pause")
+
+    def test_a_stop_after_a_resolve_loses_nothing_and_brings_nothing_back(self):
+        """The two-device proof of 2026-12-10 (RESULTS gap 6): conflict, resolve on a, a newer save synced to both, suspend,
+        a local save on each, approve again."""
+        def versions(device, name):
+            record = device.api.get(device.ctx(), "saves", name)
+            return [value_of(record)] + sorted(value_of(s) for s in record["siblings"])
+
+        def sync(*devices):
+            for device in devices:
+                device.sync()
+
+        self.ready()
+        for name, stale in (("slot", False), ("stale", True)):
+            with self.subTest(second_copy_writes_over_an_old_version=stale):
+                first = self.a.api.save(self.a.ctx(), "saves", [[name, b"3", ""]], {})[0]["record"]["version"]
+                sync(self.a, self.b)
+                self.b.api.save(self.b.ctx(), "saves", [[name, b"4 tv", first]], {})
+                shown = self.a.api.save(self.a.ctx(), "saves", [[name, b"4 desk", first]], {})[0]["record"]["version"]
+                sync(self.a, self.b, self.a)
+                self.assertEqual(sorted(versions(self.a, name)), [b"4 desk", b"4 tv"])
+                resolved = self.a.api.resolve_siblings(self.a.ctx(), "saves", name, shown)["record"]["version"]
+                sync(self.a, self.b)
+                self.assertEqual(versions(self.b, name), [b"4 desk"])
+                # In the proof the app's open window, never told of the resolve, wrote 5 over the version it still showed:
+                # the resolved version was a sibling from then on, before Luma stopped the app.
+                saved = self.a.api.save(self.a.ctx(), "saves", [[name, b"5", shown if stale else resolved]], {})[0]
+                self.assertEqual(saved["outcome"], "kept_both" if stale else "saved")
+                sync(self.a, self.b)
+                kept = [b"4 desk"] if stale else []
+                for device in (self.a, self.b):
+                    self.assertEqual(versions(device, name), [b"5", *kept])
+        before = {name: self.a.api.get(self.a.ctx(), "saves", name)["version"] for name in ("slot", "stale")}
+        self.publish([self.entry(state="suspended")])
+        self.refresh()
+        sync(self.a, self.b)
+        for name, kept in (("slot", []), ("stale", [b"4 desk"])):
+            for device in (self.a, self.b):
+                self.assertEqual(versions(device, name), [b"5", *kept], "the stop changes no synced version")
+                wrote = device.api.save(device.ctx(), "saves", [[name, b"6 " + device.name.encode(), before[name]]], {})[0]
+                self.assertEqual(wrote["outcome"], "local")
+                self.assertEqual(versions(device, name), [b"6 " + device.name.encode(), *kept])
+                row = device.ctx().store.row("saves", name)
+                self.assertEqual(row["pending"]["vs"][0]["x"], [before[name]], "the base it was written over")
+                self.assertIn(before[name], [v["i"] for v in row["hub"]], "the synced version stays under the local one")
+        self.publish()
+        self.refresh()
+        sync(self.a, self.b, self.a, self.b, self.a)
+        for name, kept in (("slot", []), ("stale", [b"4 desk"])):
+            for device in (self.a, self.b):
+                self.assertEqual(sorted(versions(device, name)), sorted([b"6 Desktop", b"6 Living room TV", *kept]))
+
+    def test_resolve_of_a_replaced_version_names_a_full_record(self):
+        self.ready()
+        first = self.a.api.save(self.a.ctx(), "saves", [["slot", b"base", ""]], {})[0]["record"]["version"]
+        self.a.api.save(self.a.ctx(), "saves", [["slot", b"2", first]], {})
+        raced = self.a.api.resolve_siblings(self.a.ctx(), "saves", "slot", first)
+        self.assertEqual(raced["outcome"], "conflict")
+        for i in range(3):
+            self.a.api.save(self.a.ctx(), "saves", [["slot", f"old base {i}".encode(), first]], {})
+        full = self.a.api.resolve_siblings(self.a.ctx(), "saves", "slot", first)
+        self.assertEqual((full["outcome"], len(full["record"]["siblings"])), ("too_many_siblings", 3))
+
+    def test_an_account_the_hub_stops_admitting_reads_no_account(self):
+        self.ready(self.a)
+        self.assertEqual(self.a.ctx().status, "available")
+        self.a.api.hub_refuses = lambda: True
+        ctx = self.a.ctx()
+        self.assertEqual(ctx.status, "no-account")
+        self.assertEqual(self.a.api.save(ctx, "saves", [["slot", b"x", ""]], {})[0]["outcome"], "queued")
+        self.a.api.hub_refuses = lambda: False
+        self.assertEqual(self.a.ctx().status, "available")
+
+    def test_many_saves_before_one_send_reach_the_other_devices(self):
+        """Each unsent save supersedes the one before it. The list of what the last one superseded must not outgrow what
+        a device accepts from another one (64), or the record is dropped as malformed everywhere, this device included."""
+        self.ready()
+        base = self.a.api.save(self.a.ctx(), "saves", [["slot", b"start", ""]], {})[0]["record"]["version"]
+        self.a.sync()
+        self.b.sync()
+        for i in range(70):
+            base = self.a.api.save(self.a.ctx(), "saves", [["slot", f"save {i}".encode(), base]], {})[0]["record"]["version"]
+        self.a.sync()
+        self.b.sync()
+        self.a.sync()
+        for device in (self.a, self.b):
+            record = device.api.get(device.ctx(), "saves", "slot")
+            self.assertIsNotNone(record, device.name)
+            self.assertEqual((value_of(record), record["siblings"]), (b"save 69", []))
+        sent = self.b.ctx().store.row("saves", "slot")["hub"][0]["x"]
+        self.assertEqual(len(sent), 1, "only what was on the Hub is named there")
 
     def test_reoffer_waits_for_room(self):
         self.ready(self.a)
