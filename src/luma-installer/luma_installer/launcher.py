@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from . import capsule_display, capsule_identity, capsule_refresh, capsule_scope, capsule_secrets, sandbox_permissions
+from . import capsule_display, capsule_identity, capsule_refresh, capsule_scope, capsule_secrets, permission_views, sandbox_permissions
 from . import app_identity, sandbox_seccomp, session_boundary
 from . import capsule_runtime as runtime_policy
 from . import launch_guard
@@ -361,6 +361,7 @@ def _launch_deb(record: dict[str, object], extra: list[str] | None = None) -> in
     # their real paths; podman's own namespace keeps them, so a grant reaches a running capsule.
     access = sandbox_permissions.for_start(str(record.get("application_id") or record["sha256"]), record,
                                            backend="podman", instance=instance)
+    permission_views.link_folders(Path(data), access.places)
     propagation = "rslave" if access.view is not None else "rw"
     for source, destination in access.binds if access.binds is not None else [(str(f), str(f)) for f in _person_folders()]:
         arguments.extend(("--volume", f"{source}:{destination}:{propagation}"))
@@ -643,6 +644,7 @@ def _launch_appimage(record: dict[str, object], extra: list[str] | None = None) 
         "--dir", str(capsule_runtime / "pulse"), "--dir", str(capsule_runtime / "at-spi"),
     ]
     access = sandbox_permissions.for_start(str(record.get("application_id") or record["sha256"]), record)
+    permission_views.link_folders(data, access.places)
     for source, destination in access.binds if access.binds is not None else [(str(f), str(f)) for f in _person_folders()]:
         arguments.extend(("--bind", source, destination))
     if not access.network:

@@ -294,7 +294,8 @@ def sandbox_arguments(checkout: Path, record: dict[str, object], *, data: Path, 
         # The person's folders as permission_views lays them out: each at its real path, the real
         # folder where it is granted, a refusal stub where it is not. Hidden folders never.
         for source, destination in binds:
-            arguments.extend(("--bind", source, destination))
+            if mount_point(checkout, destination, home):
+                arguments.extend(("--bind", source, destination))
     else:
         for folder in (capsule_launcher._person_folders() if folders is None else folders):
             arguments.extend(("--bind", str(folder), str(folder)))
@@ -350,6 +351,24 @@ def sandbox_arguments(checkout: Path, record: dict[str, object], *, data: Path, 
         # bubblewrap applies this to mounts made after the option, so it leads.
         arguments[1:1] = ["--file-label", file_label(level)]
     return arguments, env
+
+
+def mount_point(checkout: Path, destination: str, home: Path) -> bool:
+    """Make the folder a drive is bound on, in the tree: the sandbox sees the tree read-only, so
+    bubblewrap cannot. False where the tree has a link instead (``/mnt`` to ``var/mnt``)."""
+    path = Path(destination)
+    if any(parent in path.parents for parent in (home.parent, Path("/run"))):
+        return True  # on the sandbox's own temporary filesystem
+    inside = checkout
+    for part in path.parts[1:]:
+        inside = inside / part
+        try:
+            if inside.is_symlink():
+                return False
+            inside.mkdir(mode=0o755, exist_ok=True)
+        except OSError:
+            return False
+    return True
 
 
 def payload(record: dict[str, object], wayland: bool, extra: list[str]) -> list[str]:
@@ -470,6 +489,7 @@ def launch(store: Store, app_id: str, extra: list[str] | None = None, *, graphic
     held = running_lock(instance)
     scoped = enter_scope(app_id)
     access = sandbox_permissions.for_start(app_id, described)
+    permission_views.link_folders(data, access.places)
     proxy, bus_socket = capsule_launcher._start_bus_proxy(runtime, identity, runtime_policy.own_bus_arguments(described),
                                                          described)
     display = capsule_launcher._start_display(runtime, identity)

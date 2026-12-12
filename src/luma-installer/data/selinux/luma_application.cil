@@ -46,6 +46,72 @@
     (rangetransition process audio_home_t dir ((s0) (s0)))
     (rangetransition process audio_home_t file ((s0) (s0)))
     (rangetransition process audio_home_t lnk_file ((s0) (s0)))
+    ; Running programs from the person's folders (ADR-052, Amendment 3): a game
+    ; library, an unpacked tool or a script in ~/Games is there to be run.
+    ; execmod: Wine and Proton map a Windows program from its file, relocate it
+    ; and run it. An application may already run anything it writes to its own
+    ; private home, so this adds no way to run code it did not have.
+    (allow process user_home_t (file (execute execute_no_trans execmod)))
+    (allow process audio_home_t (file (execute execute_no_trans execmod)))
+    ; -- Drives (ADR-052, Amendment 3) -------------------------------------
+    ; The launcher binds /run/media, /mnt and the folders drives are mounted on
+    ; (luma_installer.drives); nothing else with these types is in an
+    ; application's mount namespace, and a mount of the running system's own
+    ; filesystems is covered there. Read, write and run, files and folders only:
+    ; no device nodes, sockets or relabelling. New files get the plain s0 level,
+    ; as in the home folder, so every other application can open them.
+    ;   unlabeled_t  ext4, btrfs, xfs and other drives that never had labels
+    ;   dosfs_t      FAT, exFAT, NTFS
+    ;   fusefs_t     NTFS, exFAT and network folders through FUSE
+    ;   nfs_t cifs_t network folders
+    ;   mnt_t        /run/media and /mnt themselves, and a drive relabelled there
+    ;   default_t    a drive relabelled at a folder the policy does not know
+    (allow process unlabeled_t (dir (getattr search open read ioctl lock watch create write add_name remove_name rename reparent rmdir setattr)))
+    (allow process unlabeled_t (file (getattr open read write append create unlink rename link lock ioctl map setattr watch execute execute_no_trans execmod)))
+    (allow process unlabeled_t (lnk_file (getattr read create unlink rename setattr)))
+    (rangetransition process unlabeled_t dir ((s0) (s0)))
+    (rangetransition process unlabeled_t file ((s0) (s0)))
+    (rangetransition process unlabeled_t lnk_file ((s0) (s0)))
+    (allow process dosfs_t (dir (getattr search open read ioctl lock watch create write add_name remove_name rename reparent rmdir setattr)))
+    (allow process dosfs_t (file (getattr open read write append create unlink rename link lock ioctl map setattr watch execute execute_no_trans execmod)))
+    (allow process dosfs_t (lnk_file (getattr read create unlink rename setattr)))
+    (rangetransition process dosfs_t dir ((s0) (s0)))
+    (rangetransition process dosfs_t file ((s0) (s0)))
+    (rangetransition process dosfs_t lnk_file ((s0) (s0)))
+    (allow process fusefs_t (dir (getattr search open read ioctl lock watch create write add_name remove_name rename reparent rmdir setattr)))
+    (allow process fusefs_t (file (getattr open read write append create unlink rename link lock ioctl map setattr watch execute execute_no_trans execmod)))
+    (allow process fusefs_t (lnk_file (getattr read create unlink rename setattr)))
+    (rangetransition process fusefs_t dir ((s0) (s0)))
+    (rangetransition process fusefs_t file ((s0) (s0)))
+    (rangetransition process fusefs_t lnk_file ((s0) (s0)))
+    (allow process nfs_t (dir (getattr search open read ioctl lock watch create write add_name remove_name rename reparent rmdir setattr)))
+    (allow process nfs_t (file (getattr open read write append create unlink rename link lock ioctl map setattr watch execute execute_no_trans execmod)))
+    (allow process nfs_t (lnk_file (getattr read create unlink rename setattr)))
+    (rangetransition process nfs_t dir ((s0) (s0)))
+    (rangetransition process nfs_t file ((s0) (s0)))
+    (rangetransition process nfs_t lnk_file ((s0) (s0)))
+    (allow process cifs_t (dir (getattr search open read ioctl lock watch create write add_name remove_name rename reparent rmdir setattr)))
+    (allow process cifs_t (file (getattr open read write append create unlink rename link lock ioctl map setattr watch execute execute_no_trans execmod)))
+    (allow process cifs_t (lnk_file (getattr read create unlink rename setattr)))
+    (rangetransition process cifs_t dir ((s0) (s0)))
+    (rangetransition process cifs_t file ((s0) (s0)))
+    (rangetransition process cifs_t lnk_file ((s0) (s0)))
+    (allow process mnt_t (dir (getattr search open read ioctl lock watch create write add_name remove_name rename reparent rmdir setattr)))
+    (allow process mnt_t (file (getattr open read write append create unlink rename link lock ioctl map setattr watch execute execute_no_trans execmod)))
+    (allow process mnt_t (lnk_file (getattr read create unlink rename setattr)))
+    (rangetransition process mnt_t dir ((s0) (s0)))
+    (rangetransition process mnt_t file ((s0) (s0)))
+    (rangetransition process mnt_t lnk_file ((s0) (s0)))
+    (allow process default_t (dir (getattr search open read ioctl lock watch create write add_name remove_name rename reparent rmdir setattr)))
+    (allow process default_t (file (getattr open read write append create unlink rename link lock ioctl map setattr watch execute execute_no_trans execmod)))
+    (allow process default_t (lnk_file (getattr read create unlink rename setattr)))
+    (rangetransition process default_t dir ((s0) (s0)))
+    (rangetransition process default_t file ((s0) (s0)))
+    (rangetransition process default_t lnk_file ((s0) (s0)))
+    ; Discs and disc images: read and run.
+    (allow process iso9660_t (dir (getattr search open read ioctl lock watch)))
+    (allow process iso9660_t (file (getattr open read ioctl lock map execute execute_no_trans)))
+    (allow process iso9660_t (lnk_file (getattr read)))
     ; Applications that sandbox their own work (ChatGPT's Codex and Claude's
     ; command runner use bubblewrap; browsers and Flatpak use namespaces too)
     ; build a private root inside the capsule's user namespace: a fresh tmpfs
