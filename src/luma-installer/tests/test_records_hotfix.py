@@ -128,7 +128,8 @@ class Links(unittest.TestCase):
 
     def sync(self, entries):
         binds = []
-        with mock.patch.object(permission_views, "bind", side_effect=lambda source, target: binds.append(
+        with mock.patch.object(permission_views, "separate"), mock.patch.object(permission_views, "harden"), \
+                mock.patch.object(permission_views, "bind", side_effect=lambda source, target, **how: binds.append(
                 (os.readlink(source) if source.startswith("/proc/self/fd/") else source,
                  os.readlink(target) if target.startswith("/proc/self/fd/") else target))), \
                 mock.patch.object(permission_views, "_open_stub", side_effect=lambda path, name: os.open(

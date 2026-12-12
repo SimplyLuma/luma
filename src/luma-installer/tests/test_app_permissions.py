@@ -167,7 +167,7 @@ class Grants(unittest.TestCase):
             model = self.model(home)
             model.install("org.example.Files", {"files": {"level": "all"}})
             self.assertEqual(model.all_files_apps(), ["org.example.Files"])
-            self.assertEqual(model.granted_folders("org.example.Files"), {"Music"})
+            self.assertEqual(model.granted_folders("org.example.Files"), {"Music", *model.places()})
             model.set_level("org.example.Files", "chooser")
             self.assertEqual(model.all_files_apps(), [])
 

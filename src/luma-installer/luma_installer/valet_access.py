@@ -36,7 +36,7 @@ from luma_appkit.widgets import add_style_builder
 LEVELS = (
     ("chooser", "file-search", "File picker only", "Only files you choose"),
     ("folders", "folder", "These folders", ""),
-    ("all", "hard-drive", "All your files", "Everything in your home folder"),
+    ("all", "hard-drive", "All your files", "Your folders and drives"),
 )
 NEVER = ("Never your keys, passwords, browser profiles, other apps’ data, "
          "or anything that runs when you sign in.")

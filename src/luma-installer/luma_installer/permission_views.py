@@ -207,16 +207,6 @@ def harden(target: str) -> None:
                  ctypes.byref(attributes), ctypes.c_size_t(ctypes.sizeof(attributes)))
 
 
-def separate(target: str) -> None:
-    """Keep what is mounted on ``target`` from now on to itself.
-
-    A bind shares with its source: two applications' stubs for Music are one folder to the
-    kernel, and a grant mounted on the first would be mounted on the second as well. It still
-    hands what is mounted on it to the sandbox."""
-    for change in (_MS_SLAVE, _MS_SHARED):
-        _check(_libc().mount(None, target.encode(), None, change, None), f"separate {target}")
-
-
 def unmount(target: str) -> None:
     _check(_libc().umount2(target.encode(), _MNT_DETACH | _UMOUNT_NOFOLLOW), f"unmount {target}")
 

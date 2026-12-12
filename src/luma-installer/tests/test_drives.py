@@ -135,8 +135,46 @@ class Records(unittest.TestCase):
         for bad in ("/etc", "../x", "/run/media/../../etc"):
             with self.assertRaises(ValueError):
                 self.model.set_folder(APP, bad, True)
-        with self.assertRaises(ValueError):
-            self.model.set_folder("com.example.Flatpak", "/run/media/sam/USB", True)
+
+    def test_naming_a_drive_for_a_flatpak(self):
+        from luma_installer import flatpak_places
+        flatpak, drive = "com.example.Flatpak", os.path.join(self.home.name, "disk")
+        os.mkdir(drive)
+        drive = os.path.realpath(drive)
+        with mock.patch.object(flatpak_places, "on_drive", side_effect=lambda path: path.startswith(drive)), \
+                mock.patch.object(flatpak_places, "closed", side_effect=lambda path, app: "your keys" if "secret" in path else ""):
+            self.install(flatpak, "folders", ["Documents"])
+            self.model.set_folder(flatpak, drive, True)
+            self.assertEqual(self.model.named_folders(flatpak), ["Documents", drive])
+            # With all files a drive outside the usual places is still written down, and stays all files.
+            self.install(flatpak + "2", "all")
+            self.model.set_folder(flatpak + "2", drive, True)
+            self.assertEqual((self.model.level(flatpak + "2"), self.model.named_folders(flatpak + "2")), ("all", [drive]))
+            os.mkdir(drive + "/secret")
+            for bad in (drive + "/gone", drive + "/secret", "/etc"):
+                with self.assertRaises(ValueError):
+                    self.model.set_folder(flatpak, bad, True)
+            self.model.set_folder(flatpak, drive, False)
+            self.assertEqual(self.model.named_folders(flatpak), ["Documents"])
+
+    def test_a_path_a_person_gave_a_flatpak_survives_another_change(self):
+        flatpak, hidden = "com.example.Flatpak", "/var/mnt/disk/.library"  # written with Flatseal
+        self.install(flatpak, "folders", ["Documents"])
+        self.model.store.set("luma", "folders", flatpak, ["Documents", hidden])
+        self.model.set_folder(flatpak, "MyGames", True)
+        self.assertEqual(self.model.named_folders(flatpak), ["Documents", hidden, "MyGames"])
+
+    def test_taking_one_drive_away_keeps_the_others(self):
+        table = [*SYSTEM, *(Mount(f"/run/media/sam/{name}", f"8:{number}", "/", "ext4") for number, name in enumerate(("A", "B", "C"), 60))]
+        with mock.patch.object(drives, "mounts", return_value=table):
+            for part in ("/run/media/sam/A/Films", "/run/media/sam/Empty"):
+                self.install(APP, "all")
+                with self.assertRaises(ValueError):  # a part of a drive the application has: say so, change nothing
+                    self.model.set_folder(APP, part, False)
+                self.assertEqual(self.model.level(APP), "all")
+            self.model.set_folder(APP, "/run/media/sam/B", False)
+        self.assertEqual(self.model.granted_folders(APP),
+                         {"Documents", "MyGames", "/var/mnt", "/run/media/sam/A", "/run/media/sam/C"})
 
     def test_taking_one_folder_away_keeps_the_drives(self):
         self.install(APP, "all")
@@ -145,6 +183,12 @@ class Records(unittest.TestCase):
 
 
 class Sandbox(unittest.TestCase):
+    def test_one_definition_of_each_function(self):
+        import ast
+        for module in (permission_views, drives, app_permissions, closure_launcher):
+            names = [node.name for node in ast.parse(Path(module.__file__).read_text()).body if isinstance(node, ast.FunctionDef)]
+            self.assertEqual(sorted(names), sorted(set(names)))
+
     def test_mount_points_in_a_read_only_tree(self):
         with tempfile.TemporaryDirectory() as root:
             tree = Path(root)

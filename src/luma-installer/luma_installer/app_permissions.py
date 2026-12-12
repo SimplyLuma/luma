@@ -289,6 +289,24 @@ def _token_time(token: str) -> int:
         return 0
 
 
+def _without(named: list[str], folder: str, home: str) -> list[str]:
+    """``named`` without one folder or drive. Where it was given with a whole place (``/run/media``),
+    the place's other drives stay, by name."""
+    kept = [name for name in named if not drives.within(name, folder)]
+    wider = [name for name in kept if drives.within(folder, name)]
+    if wider:
+        table = drives.mounts()
+        points = sorted({mount.point for mount in table if drives.drive_kind(mount.kind)
+                         and any(drives.within(mount.point, name) for name in wider) and not drives.closed(mount, table, home)})
+        if any(folder != point and drives.within(folder, point) for point in points) or \
+                not any(drives.within(point, folder) for point in points):
+            raise ValueError(f"{folder!r} is part of {wider[0]!r}, which the application may use")
+        kept = [name for name in kept if name not in wider]
+        kept += [point for point in points if not drives.within(point, folder) and drives.valid(point)
+                 and not any(drives.within(point, name) for name in kept)]
+    return kept
+
+
 class Permissions:
     """Reads and changes grants. ``apply`` makes a change real for a running application."""
 
@@ -323,7 +341,10 @@ class Permissions:
 
     def named_folders(self, app: str) -> list[str]:
         """Folders of the home folder by name, and drives or folders on one by path."""
-        return [folder for folder in self._get("folders", app) if _plain(folder) or drives.valid(folder)]
+        luma = app.startswith(app_identity.PREFIX)
+        # A Flatpak's rows follow its override (flatpak_permissions): any path a person wrote there stays.
+        return [folder for folder in self._get("folders", app)
+                if _plain(folder) or drives.valid(folder) or not luma and folder.startswith("/")]
 
     def visible_folders(self) -> list[str]:
         from .permission_views import folders
@@ -331,6 +352,14 @@ class Permissions:
 
     def places(self) -> list[str]:
         return drives.places(str(self.home))
+
+    def _wide_places(self, app: str) -> list[str]:
+        """Where an application with all files finds drives. Flatpak's are links' real paths too:
+        ``/mnt`` is a link here, and what it names is compared by where it lands."""
+        if app.startswith(app_identity.PREFIX):
+            return self.places()
+        from . import flatpak_places
+        return list(dict.fromkeys(os.path.realpath(path) for path in flatpak_places.REMOVABLE if os.path.isdir(path)))
 
     def granted_folders(self, app: str) -> set[str]:
         level = self.level(app)
@@ -505,7 +534,8 @@ class Permissions:
             level = self.level(app)
             named = self.named_folders(app)
             if allowed:
-                if level == "all":
+                if level == "all" and (app.startswith(app_identity.PREFIX) or _plain(folder)
+                                       or any(drives.within(folder, place) for place in self._wide_places(app))):
                     return
                 if folder not in named:
                     named.append(folder)
@@ -515,10 +545,11 @@ class Permissions:
                 self._history(app, "+", folder, by)
             else:
                 if level == "all":
-                    # Everything but this one: the drives stay, unless it is a drive.
-                    named = [*self.visible_folders(), *(self.places() if app.startswith(app_identity.PREFIX) else [])]
+                    # Everything but this one: the other folders and drives stay.
+                    named = [*self.visible_folders(), *self._wide_places(app), *(name for name in named if name.startswith("/"))]
+                named = _without(list(dict.fromkeys(named)), folder, str(self.home))
+                if level == "all":
                     self._set("files", app, ["folders"])
-                named = [name for name in named if name != folder]
                 self._set("folders", app, named)
                 self._history(app, "-", folder, by)
         self._applied(app)
@@ -526,12 +557,16 @@ class Permissions:
     def _drive(self, app: str, path: str, allowed: bool) -> str:
         """The real path of a drive or a folder on one, or ValueError. Taking one away works
         while the drive is not there."""
-        if not app.startswith(app_identity.PREFIX):
-            raise ValueError(f"{path!r}: a drive cannot be named for a Flatpak yet")
         if not allowed and path in self.named_folders(app):
             return path
         real = os.path.realpath(path)
-        if not drives.allowed(real, str(self.home)):
+        if app.startswith(app_identity.PREFIX):
+            can = drives.allowed(real, str(self.home))
+        else:
+            from . import flatpak_places
+            can = flatpak_places.on_drive(real) and not flatpak_places.closed(real, app) \
+                and (not allowed or os.path.isdir(real))
+        if not can:
             raise ValueError(f"{path!r} is not a drive that can be given to an application")
         return real
 

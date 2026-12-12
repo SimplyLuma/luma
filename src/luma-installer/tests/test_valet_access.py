@@ -30,13 +30,13 @@ class Sheet(unittest.TestCase):
         access = Access(plan(categories=["Graphics", "Photography"]), folders=FOLDERS)
         self.assertEqual(access.level_detail("folders"), "Pictures")
         self.assertEqual(access.level_detail("chooser"), "Only files you choose")
-        self.assertEqual(access.level_detail("all"), "Everything in your home folder")
+        self.assertEqual(access.level_detail("all"), "Your folders and drives")
 
-    def test_desktop_app_has_the_usual_folders(self):
+    def test_desktop_app_has_every_folder_and_drive(self):
         access = Access(plan(categories=["Utility"], desktop_app=True), folders=FOLDERS)
-        self.assertEqual((access.level, access.suggested_level), ("folders", "folders"))
+        self.assertEqual((access.level, access.suggested_level), ("all", "all"))
         self.assertFalse(access.chooser_open())
-        # Only the folders this person has, three by name.
+        # Narrowed, it keeps the usual folders: the ones this person has, three by name.
         self.assertEqual(access.level_detail("folders"), "Documents, Downloads, Desktop and 3 more")
         self.assertEqual(access.chosen()["files"]["folders"], list(app_permissions.STANDARD_FOLDERS))
 

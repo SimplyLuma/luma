@@ -1388,10 +1388,10 @@ class Machine(FakeFlatpak):
         table = Table(session, mounts, fstab)
         table.__enter__()
         self.addCleanup(table.__exit__)
-        for patch in (mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", self.system),
-                      mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(self.data)})):
-            patch.start()
-            self.addCleanup(patch.stop)
+        os.environ["XDG_DATA_HOME"] = str(self.data)  # the session puts the whole environment back
+        patch = mock.patch.object(flatpak_guard, "SYSTEM_INSTALLATION", self.system)
+        patch.start()
+        self.addCleanup(patch.stop)
         if level:
             flatpak_permissions.apply(self.APP, level, list(folders), runner=self.runner)
         self.guard()
@@ -1758,7 +1758,8 @@ class Links(unittest.TestCase):
 
     def sync(self, entries):
         binds = []
-        with mock.patch.object(permission_views, "bind", side_effect=lambda source, target: binds.append(
+        with mock.patch.object(permission_views, "separate"), mock.patch.object(permission_views, "harden"), \
+                mock.patch.object(permission_views, "bind", side_effect=lambda source, target, **how: binds.append(
                 (os.readlink(source) if source.startswith("/proc/self/fd/") else source,
                  os.readlink(target) if target.startswith("/proc/self/fd/") else target))), \
                 mock.patch.object(permission_views, "_open_stub", side_effect=lambda path, name: os.open(

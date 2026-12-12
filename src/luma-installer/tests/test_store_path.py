@@ -472,7 +472,8 @@ class Boundary(unittest.TestCase):
             inside = Path("/run/user/1000")
             session = session_boundary.view(runtime, inside, {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0", "XAUTHORITY": "/x"},
                                             accessibility=runtime / "a.a11y", bus_socket=runtime / "a.bus")
-            sources = {mount.source.name: str(mount.inside) for mount in session.mounts}
+            devices = [mount.source.name for mount in session_boundary.device_mounts()]  # this machine's own
+            sources = {mount.source.name: str(mount.inside) for mount in session.mounts if mount.source.name not in devices}
             # Never the session's PulseAudio socket (app_sound gives an application its own).
             self.assertEqual(sources, {"wayland-0": "/run/user/1000/wayland-0", "pipewire-0-application": "/run/user/1000/pipewire-0",
                                        "a.a11y": "/run/user/1000/at-spi/bus", "a.bus": "/run/user/1000/a.bus"})
@@ -484,7 +485,7 @@ class Boundary(unittest.TestCase):
             self.assertNotIn("XAUTHORITY", session.environment)
             self.assertEqual(session_boundary.cleaned({"XAUTHORITY": "/x", "DISPLAY": ":0", "LANG": "C"}), {"LANG": "C"})
             quiet = session_boundary.view(runtime, inside, {"WAYLAND_DISPLAY": "wayland-0"}, sound=False)
-            self.assertEqual([mount.source.name for mount in quiet.mounts], ["wayland-0"])
+            self.assertEqual([mount.source.name for mount in quiet.mounts], [*devices, "wayland-0"])
 
 class TwoArchitectures(unittest.TestCase):
     def test_a_32_bit_debian_package_is_let_through_only_when_the_store_can_take_it(self):
