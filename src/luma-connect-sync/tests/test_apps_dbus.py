@@ -6,10 +6,13 @@ from __future__ import annotations
 import fcntl
 import os
 import shutil
+import socket
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 import apps_testkit as kit
@@ -25,8 +28,41 @@ except (ImportError, ValueError):
 IMPL = ("org.projectluma.ConnectSync1", "/org/projectluma/ConnectSync1/Apps", "org.projectluma.impl.portal.Sync")
 
 
+class ServiceManager:
+    """systemd's side of a unit's descriptor store: it keeps what the service sends and hands it to the next start."""
+
+    def __init__(self, folder: Path) -> None:
+        self.path = str(folder / "notify")
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_CLOEXEC)
+        self.sock.bind(self.path)
+        self.sock.setblocking(False)
+        self.store: dict[str, int] = {}
+
+    def read(self) -> None:
+        while True:
+            try:
+                data, fds, _flags, _address = socket.recv_fds(self.sock, 4096, 8)
+            except BlockingIOError:
+                return
+            fields = dict(line.split("=", 1) for line in data.decode().splitlines())
+            if fields.get("FDSTORE") == "1":
+                self.store[fields["FDNAME"]] = fds[0]
+            elif fields.get("FDSTOREREMOVE") == "1":
+                os.close(self.store.pop(fields["FDNAME"]))
+
+    def handed(self) -> list[tuple[str, int]]:
+        self.read()
+        return [(name, os.dup(fd)) for name, fd in self.store.items()]
+
+    def close(self) -> None:
+        self.read()
+        for fd in self.store.values():
+            os.close(fd)
+        self.sock.close()
+
+
 @unittest.skipIf(Gio is None or not shutil.which("dbus-daemon"), "needs GLib and a D-Bus daemon")
-class ImplOnTheBus(AppsBase):
+class OnTheBus(AppsBase):
     def setUp(self):
         super().setUp()
         self.ready(self.a)
@@ -38,6 +74,18 @@ class ImplOnTheBus(AppsBase):
         self.address = self.bus.stdout.readline().strip()
         self.addCleanup(self.bus.wait)
         self.addCleanup(self.bus.terminate)
+        self.manager = ServiceManager(self.root)
+        self.addCleanup(self.manager.close)
+        self.start_service()
+        self.addCleanup(lambda: self.stop_service())
+        flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+        self.frontend = Gio.DBusConnection.new_for_address_sync(self.address, flags, None, None)
+        self.frontend.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
+                                GLib.Variant("(su)", ("org.freedesktop.portal.Desktop", 4)), None, Gio.DBusCallFlags.NONE, -1, None)
+        self.app_name = ":1.4242"
+
+    def start_service(self):
+        """luma-connect-syncd's part of the bus: a new connection that owns its name, as after every start."""
         from luma_connect_sync.apps_api.dbus import AppsPortal
         self.context = GLib.MainContext.new()
         self.loop = GLib.MainLoop.new(self.context, False)
@@ -47,22 +95,29 @@ class ImplOnTheBus(AppsBase):
             self.context.push_thread_default()
             conn = Gio.DBusConnection.new_for_address_sync(self.address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
                                                            | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
-            self.portal = AppsPortal(lambda: self.a.api, proc=self.proc, trust_any_portal=True, roots=[caller.installation])
+            self.portal = AppsPortal(lambda: self.a.api, proc=self.proc, trust_any_portal=True,
+                                     roots=[self.a.callers[APP].installation], **self.service_options())
             self.portal.register(conn)
             conn.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
                            GLib.Variant("(su)", (IMPL[0], 4)), None, Gio.DBusCallFlags.NONE, -1, None)
+            self.after_start()
             ready.set()
             self.loop.run()
+            conn.close_sync(None)
         self.thread = threading.Thread(target=serve, daemon=True)
         self.thread.start()
         ready.wait(10)
-        self.addCleanup(self.thread.join, 5)
-        self.addCleanup(self.loop.quit)
-        flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
-        self.frontend = Gio.DBusConnection.new_for_address_sync(self.address, flags, None, None)
-        self.frontend.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
-                                GLib.Variant("(su)", ("org.freedesktop.portal.Desktop", 4)), None, Gio.DBusCallFlags.NONE, -1, None)
-        self.app_name = ":1.4242"
+
+    def service_options(self) -> dict:
+        from luma_connect_sync.apps_api.kept import Kept
+        return {"kept": Kept(self.manager.handed(), self.manager.path)}
+
+    def after_start(self) -> None:
+        self.portal.restore()
+
+    def stop_service(self):
+        self.loop.quit()
+        self.thread.join(5)
 
     def call(self, conn, method, signature, args, reply, fds=None, handle="proc", sender="", unpack=True):
         # What xdg-desktop-portal really passes for a Flatpak app: its /proc/<pid> directory, not a pidfd.
@@ -78,6 +133,8 @@ class ImplOnTheBus(AppsBase):
                                                        30000, fd_list, None)
         return result.unpack() if unpack else result, out
 
+
+class ImplOnTheBus(OnTheBus):
     def test_only_the_portal_may_call(self):
         other = Gio.DBusConnection.new_for_address_sync(self.address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT
                                                         | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
@@ -192,6 +249,133 @@ class ImplOnTheBus(AppsBase):
         keep = results[0]["record"]["version"]
         self.call(self.frontend, "ResolveSiblings", "sss", ("saves", "slot", keep), "(a{sv})", sender=":1.1")
         self.assertEqual(heard(), [(":1.2", "saves", {"siblings": ["slot"]})])
+
+
+class Restart(OnTheBus):
+    """The service restarts with every package update; the app goes on and never calls Subscribe again."""
+
+    def setUp(self):
+        super().setUp()
+        self.app = self.connect()
+        self.app_name = self.app.get_unique_name()
+        self.got = []
+        for signal in ("Changed", "StatusChanged"):
+            self.frontend.signal_subscribe(None, IMPL[2], signal, IMPL[1], None, Gio.DBusSignalFlags.NONE,
+                                           lambda *a: self.got.append((a[4], *a[5].unpack())))
+
+    def connect(self):
+        flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+        return Gio.DBusConnection.new_for_address_sync(self.address, flags, None, None)
+
+    def heard(self, wait: float = 5.0) -> list:
+        """The signals the portal got, once any came and then nothing more for a moment."""
+        deadline, quiet = time.monotonic() + wait, 0
+        while time.monotonic() < deadline and quiet < 20:
+            before = len(self.got)
+            GLib.MainContext.default().iteration(False)
+            quiet = quiet + 1 if self.got and len(self.got) == before else 0
+            time.sleep(0.01)
+        out = list(self.got)
+        self.got.clear()
+        return out
+
+    def restart(self, meanwhile=lambda: None):
+        self.stop_service()
+        meanwhile()
+        self.start_service()
+
+    def subscribe(self, zones=("saves",), **kwargs):
+        self.call(self.frontend, "Subscribe", "as", (list(zones),), "()", **kwargs)
+
+    def change_from_b(self, name="from-b"):
+        if not self.b.callers:
+            self.ready(self.b)
+        self.b.api.save(self.b.ctx(), "saves", [[name, b"x", ""]], {})
+        self.b.sync()
+        self.a.sync()
+        self.portal.flush()
+
+    def test_a_subscribed_app_still_hears_changes_after_a_restart(self):
+        self.subscribe()
+        for name in ("first", "second"):            # and after the next one
+            self.restart()
+            self.heard()
+            self.change_from_b(name)
+            heard = self.heard()
+            self.assertTrue(any(h[:3] == ("Changed", self.app_name, "saves") and "reset" not in h[3] for h in heard), heard)
+        self.assertEqual(len(self.manager.handed()), 1, "one list is kept")
+
+    def test_after_a_restart_the_app_is_told_it_may_have_missed_something(self):
+        self.a.api.lease(self.a.ctx(), "saves", "slot", 600, False)
+        self.subscribe(["saves", "library"])
+        self.restart()
+        heard = self.heard()
+        self.assertEqual(sorted(h[:3] for h in heard if h[0] == "Changed"),
+                         [("Changed", self.app_name, "library"), ("Changed", self.app_name, "saves")])
+        self.assertIn(("Changed", self.app_name, "saves", {"reset": True, "leases": ["slot"]}), heard)
+        self.assertEqual([(h[1], h[2]["status"]) for h in heard if h[0] == "StatusChanged"], [(self.app_name, "available")])
+
+    def test_only_its_own_zones_come_back(self):
+        self.subscribe(["library"])
+        self.restart()
+        self.heard()
+        self.change_from_b()
+        self.assertEqual([h for h in self.heard(1) if h[0] == "Changed"], [], "saves was never asked for")
+
+    def test_a_connection_that_left_meanwhile_is_dropped(self):
+        self.subscribe()
+        self.restart(lambda: self.app.close_sync(None))
+        self.assertEqual(self.heard(1), [])
+        self.assertEqual(self.portal.subs, {})
+
+    def test_a_connection_whose_sandbox_names_another_app_is_dropped(self):
+        caller = self.a.callers[APP]
+        self.subscribe()
+        for app, commit in (("org.example.Other", caller.commit), (APP, "0" * 64)):
+            kit.flatpak_info(self.proc, os.getpid(), app, caller.app_path, commit)
+            self.restart()
+            self.assertEqual((self.heard(1), self.portal.subs), ([], {}))
+            kit.flatpak_info(self.proc, os.getpid(), APP, caller.app_path, caller.commit)
+            self.subscribe()
+
+    def test_a_list_from_another_bus_is_dropped(self):
+        self.subscribe()
+        self.portal.bus_id = "another"
+        self.subscribe(["library"])
+        self.restart()
+        self.assertEqual((self.heard(1), self.portal.subs), ([], {}))
+
+    def test_only_a_sealed_list_from_the_service_manager_counts(self):
+        from luma_connect_sync.apps_api import kept
+        self.subscribe()
+        (name, fd), = self.manager.handed()
+        data = os.pread(fd, 1 << 20, 0)
+        with self.assertRaises(OSError):
+            os.write(fd, b"x")
+        open_list = os.memfd_create("t", os.MFD_ALLOW_SEALING)
+        os.write(open_list, data)
+        self.assertIsNone(kept.Kept([(name, open_list)], "").value, "anyone holding it could still change it")
+        self.assertIsNone(kept.Kept([("other", os.dup(fd))], "").value)
+        self.assertEqual(kept.Kept([(name, fd)], "").value["subscriptions"][0]["sender"], self.app_name)
+
+    def test_descriptors_are_taken_only_when_meant_for_this_process(self):
+        from luma_connect_sync.apps_api import kept
+        for pid, want in ((os.getpid() + 1, []), (os.getpid(), [("a", 3), ("b", 4)])):
+            environ = {"LISTEN_PID": str(pid), "LISTEN_FDS": "2", "LISTEN_FDNAMES": "a:b"}
+            with unittest.mock.patch.object(os, "set_inheritable"):
+                self.assertEqual(kept.handed_over(environ), want)
+            self.assertEqual(environ, {}, "children never see them")
+
+    def test_signals_lost_while_the_portal_was_away_are_made_up_for(self):
+        self.subscribe()
+        self.heard(0.5)
+        self.frontend.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ReleaseName",
+                                GLib.Variant("(s)", ("org.freedesktop.portal.Desktop",)), None, Gio.DBusCallFlags.NONE, -1, None)
+        self.change_from_b()
+        self.assertEqual(self.heard(1), [])
+        self.frontend.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "RequestName",
+                                GLib.Variant("(su)", ("org.freedesktop.portal.Desktop", 4)), None, Gio.DBusCallFlags.NONE, -1, None)
+        self.assertIn(("Changed", self.app_name, "saves", {"reset": True}), self.heard())
 
 
 if __name__ == "__main__":

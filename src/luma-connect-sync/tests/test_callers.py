@@ -401,6 +401,12 @@ class UnitFile(unittest.TestCase):
         for key in settings:
             self.assertFalse(key.startswith(self.NAMESPACING), f"{key} would hide every caller from callers.py")
 
+    def test_the_unit_keeps_descriptors_for_the_next_start(self) -> None:
+        """Without these the user manager drops the apps' subscriptions with the process (apps_api/kept.py)."""
+        unit = (HERE.parent / "data/luma-connect-syncd.service").read_text().splitlines()
+        self.assertLessEqual({"NotifyAccess=main", "FileDescriptorStorePreserve=yes"}, set(unit))
+        self.assertTrue(any(line.startswith("FileDescriptorStoreMax=") for line in unit))
+
 
 if __name__ == "__main__":
     unittest.main()
