@@ -10,7 +10,8 @@ window.luma-app-window.lumaui-tablet-mode .luma-window-body.lumaui-frame-sidebar
 window.luma-app-window.lumaui-tablet-mode .luma-island {
   padding-top: 0; border-radius: var(--lumaui-tablet-frame-island-radius);
 }
-/* Phone clients use the whole surface, with one shared status inset. Keep
+/* Phone clients use the whole surface, with one shared status inset (none
+ * when maximized below the Shell's own status strut: lumaui-status-reserved). Keep
  * frame ownership here too: an app's legacy island margin must not override
  * it just because its composition stylesheet loads above the toolkit sheet. */
 window.luma-app-window.lumaui-phone-device:not(.lumaui-tablet-mode) .luma-window-body,
@@ -21,7 +22,8 @@ window.luma-app-window.lumaui-phone-device:not(.lumaui-tablet-mode) .luma-island
   margin: 0; border-radius: 0; box-shadow: none;
   padding-top: var(--lumaui-phone-frame-status);
 }
-window.luma-app-window.lumaui-phone-device.lumaui-bleed:not(.lumaui-tablet-mode) .luma-island {
+window.luma-app-window.lumaui-phone-device.lumaui-bleed:not(.lumaui-tablet-mode) .luma-island,
+window.luma-app-window.lumaui-phone-device.lumaui-status-reserved:not(.lumaui-tablet-mode) .luma-island {
   padding-top: 0;
 }
 /* A legacy phone bleed request does not transfer Tablet safe-area ownership.

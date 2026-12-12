@@ -52,7 +52,11 @@ def _apply_window_context(window, context):
     if window.window_controls is not None:
         window.window_controls.set_visible(decorated)
     window._toolbar_view.set_extend_content_to_top_edge(not decorated)
+    # Mobile maximizes an ordinary window into the work area below the Shell's
+    # status bar, which reserves that edge: the frame must not reserve it again.
+    reserved = phone and not context.tv and window.is_maximized()
     for name, enabled in (("lumaui-phone-device", phone),
+                          ("lumaui-status-reserved", reserved),
                           ("lumaui-tv", context.tv),
                           ("lumaui-tablet-mode", context.device_class == "tablet"),
                           ("luma-touch", context.input_mode is InputMode.TOUCH)):

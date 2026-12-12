@@ -1937,6 +1937,14 @@ window.lumaui-phone-device box.lumaui-list-first-list { padding-top: var(--lumau
 window.lumaui-phone-device:not(.lumaui-bleed) .luma-island box.lumaui-list-first-list { padding-top: 0; }
 window.lumaui-phone-device box.lumaui-list-first-list.full-height { padding-top: 0; }   /* ListFirst(status_inset=False) */
 window.lumaui-phone-device label.lumaui-list-first-title { margin-top: var(--lumaui-phone-frame-list-title-top); }
+/* Below the Shell's status bar (lumaui-status-reserved, see lumaui-toolkit.css): the same gaps, without the bar. */
+window.lumaui-phone-device.lumaui-status-reserved box.lumaui-title-island.floating {
+  margin-top: calc(var(--lumaui-phone-frame-island-top) - var(--lumaui-phone-frame-status));
+}
+window.lumaui-phone-device.lumaui-status-reserved button.lumaui-list-first-back {
+  margin-top: calc(var(--lumaui-phone-frame-back-top) - var(--lumaui-phone-frame-status));
+}
+window.lumaui-phone-device.lumaui-status-reserved box.lumaui-list-first-list { padding-top: 0; }
 
 /* LumaUI: v71 placement and details variants: the favourite star, the large mode switch, the facts card. */
 box.lumaui-corner button.lumaui-corner-button.favourite:checked { background: none; box-shadow: none; color: @luma_favourite; }
@@ -2219,6 +2227,9 @@ window.luma-app-window .luma-navigation-sidebar > label.lumaui-list-first-title 
 window.lumaui-phone-device .luma-navigation-sidebar > label.lumaui-list-first-title {
   margin-top: calc(var(--lumaui-phone-frame-status) + var(--lumaui-phone-frame-list-title-top) - var(--lumaui-sidebar-padding-top));
 }
+window.lumaui-phone-device.lumaui-status-reserved .luma-navigation-sidebar > label.lumaui-list-first-title {
+  margin-top: calc(var(--lumaui-phone-frame-list-title-top) - var(--lumaui-sidebar-padding-top));
+}
 window.lumaui-phone-device:not(.lumaui-bleed) .luma-island .luma-navigation-sidebar > label.lumaui-list-first-title,
 window.lumaui-phone-device.lumaui-bleed .lumaui-list-first-list .luma-navigation-sidebar > label.lumaui-list-first-title {
   margin-top: calc(var(--lumaui-phone-frame-list-title-top) - var(--lumaui-sidebar-padding-top));
@@ -2362,6 +2373,9 @@ box.lumaui-title-island.creative button.lumaui-title-island-title { padding: 0 v
 box.lumaui-title-island.creative label.lumaui-title-island-label { font-size: var(--lumaui-title-island-creative-title-size); font-weight: var(--lumaui-title-island-creative-title-weight); line-height: var(--lumaui-text-line-height); }  /* .rlback2: the body's 1.45 */
 box.lumaui-title-island.creative.floating { margin-left: var(--lumaui-title-island-creative-left); }
 window.lumaui-phone-device box.lumaui-title-island.creative.floating { margin-top: var(--lumaui-title-island-creative-top); }
+window.lumaui-phone-device.lumaui-status-reserved box.lumaui-title-island.creative.floating {
+  margin-top: calc(var(--lumaui-title-island-creative-top) - var(--lumaui-phone-frame-status));
+}
 
 /* A nonempty sidebar query offers the same visible clear action as search inputs. */
 box.lumaui-foot-search button.lumaui-foot-search-clear {
