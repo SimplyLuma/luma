@@ -538,7 +538,7 @@ class Gate(AppsBase):
 
 
 class Stopping(AppsBase):
-    def test_revoked_mid_sync_drops_the_outbox_and_purges(self):
+    def test_revoked_mid_sync_keeps_unsent_writes_here_and_purges(self):
         self.ready()
         self.a.api.save(self.a.ctx(), "saves", [["kept", b"synced", ""]], {})
         self.a.sync()
@@ -551,7 +551,10 @@ class Stopping(AppsBase):
         self.a.sync()
         ctx = self.a.ctx()
         self.assertEqual(ctx.status, "revoked")
-        self.assertIsNone(self.a.api.get(ctx, "saves", "queued"), "the outbox was dropped")
+        unsent = self.a.api.get(ctx, "saves", "queued")
+        self.assertEqual(value_of(unsent), b"never leaves", "an unsent write is the person's data: it stays here")
+        self.assertEqual(unsent["flags"] & (64 | 2), 64, "LOCAL_ONLY, no longer QUEUED")
+        self.assertEqual(ctx.store.outbox_bytes(), 0, "nothing waits to be sent")
         local = self.a.api.save(ctx, "saves", [["paused", b"local", ""]], {})[0]
         self.assertEqual(local["outcome"], "local")
         self.assertTrue(local["record"]["flags"] & 64, "LOCAL_ONLY")
@@ -568,6 +571,8 @@ class Stopping(AppsBase):
         self.assertFalse(any((z.get("owner") or "").startswith("t") for acct in self.fake.accounts.values() for z in acct["zones"].values()),
                          "every app zone is gone from the Hub")
         self.assertIsNone(self.b.api.get(self.b.ctx(), "saves", "kept"))
+        self.assertIsNone(self.b.api.get(self.b.ctx(), "saves", "queued"), "it never left")
+        self.assertEqual(value_of(self.a.api.get(self.a.ctx(), "saves", "queued")), b"never leaves")
         self.assertEqual(value_of(self.a.api.get(self.a.ctx(), "saves", "paused")), b"local", "a purge never takes LOCAL_ONLY data")
         # A new approval offers what was written while revoked.
         self.publish()
@@ -577,6 +582,35 @@ class Stopping(AppsBase):
         self.b.sync()
         self.assertEqual(value_of(self.b.api.get(self.b.ctx(), "saves", "paused")), b"local")
         self.assertFalse(self.a.api.get(self.a.ctx(), "saves", "paused")["flags"] & 64)
+
+    def test_a_save_made_offline_before_a_stop_survives_it(self):
+        """a saves and deletes offline, b saves, then a hears of the suspension before it could send."""
+        self.ready()
+        v1, d1 = (r["record"]["version"] for r in self.a.api.save(self.a.ctx(), "saves", [["slot", b"base", ""], ["gone", b"old", ""]], {}))
+        self.a.sync()
+        self.b.sync()
+        self.a.settings["enabled"] = False
+        self.a.api.save(self.a.ctx(), "saves", [["slot", b"offline", v1]], {})
+        self.a.api.delete(self.a.ctx(), "saves", [["gone", d1]])
+        self.b.api.save(self.b.ctx(), "saves", [["slot", b"tv", v1], ["gone", b"edited on tv", d1]], {})
+        self.b.sync()
+        self.a.settings["enabled"] = True
+        self.publish([self.entry(state="suspended")])
+        self.refresh()
+        self.a.sync()
+        self.b.sync()
+        record = self.a.api.get(self.a.ctx(), "saves", "slot")
+        self.assertEqual((value_of(record), record["flags"] & 64), (b"offline", 64))
+        self.assertEqual(value_of(self.b.api.get(self.b.ctx(), "saves", "slot")), b"tv", "nothing left a while stopped")
+        self.publish()
+        self.refresh()
+        for device in (self.a, self.a, self.b, self.a):
+            device.sync()
+        for device in (self.a, self.b):
+            record = device.api.get(device.ctx(), "saves", "slot")
+            self.assertEqual(sorted([value_of(record)] + [value_of(s) for s in record["siblings"]]), [b"offline", b"tv"])
+            self.assertFalse(record["flags"] & 64)
+            self.assertEqual(value_of(device.api.get(device.ctx(), "saves", "gone")), b"edited on tv", "a stale delete never wins")
 
     def test_suspend_write_resume_keeps_both(self):
         self.ready()

@@ -492,7 +492,7 @@ version and both are kept.
 | `DELETE_DROPPED` | 8 | A queued delete lost to an edit from another device |
 | `SIBLING` | 16 | A sibling, not the current version |
 | `MINE` | 32 | Written by this device |
-| `LOCAL_ONLY` | 64 | Written while suspended or revoked; stays on this device |
+| `LOCAL_ONLY` | 64 | Written, or not sent yet, when Luma stopped your app. Stays on this device, and leaves as keep-both if your app is approved again |
 
 ### Asset flags
 

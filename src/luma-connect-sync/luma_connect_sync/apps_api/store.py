@@ -269,17 +269,17 @@ class AppStore:
             rows = self.db.execute(query, (label,) if label else ()).fetchall()
         return [(lbl, self.row(lbl, name)) for lbl, name in rows]
 
-    def drop_pending(self) -> int:
-        """The outbox is dropped (§10.4): queued writes vanish and the view falls back to the Hub's versions.
-        Writes made while revoked (``local``) were never queued and stay."""
-        dropped = 0
+    def keep_pending_local(self) -> int:
+        """The app was stopped (§10.4): its unsent writes stay on this device as local-only versions, with the base they
+        were written over, like the ones it makes from now on. Nothing is sent, and nothing the person saved is lost."""
+        kept = 0
         for label, row in self.pending():
             if not row["pending"].get("local"):
-                self.put_row(label, row["name"], pending=None, flags=row["flags"] & ~(QUEUED | HELD))
-                dropped += 1
+                self.put_row(label, row["name"], pending={**row["pending"], "local": True}, flags=row["flags"] & ~(QUEUED | HELD))
+                kept += 1
         with self.lock:
             self.db.execute("UPDATE leases SET pending=0 WHERE pending=1")
-        return dropped
+        return kept
 
     def outbox_bytes(self) -> int:
         with self.lock:

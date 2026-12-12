@@ -150,8 +150,8 @@ proof of anything. They are user-writable text.
 - Refresh every 6 hours (±10 % jitter), and at once when the wait hint (§3)
   names another version.
 - Leaving `approved` (to `suspended` or `revoked`) stops the app at once on
-  the device: no sends, no fetches, the outbox is dropped, `GetStatus`
-  answers `revoked`. With `purge`, the device deletes the app's zones on the
+  the device: no sends, no fetches, unsent writes become local-only
+  versions (ADR-057 §10.4), `GetStatus` answers `revoked`. With `purge`, the device deletes the app's zones on the
   Hub and its own mirror through the app directory (ADR-057 §1.5), but only
   once two verified registries of different versions, whose `issued_at`
   are at least 12 hours apart, both list the entry with `purge`, **and** the
