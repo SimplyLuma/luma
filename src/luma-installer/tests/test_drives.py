@@ -226,6 +226,38 @@ class Sandbox(unittest.TestCase):
             self.assertEqual(permission_views.View(APP, "1", set(), root=Path(root)).places, ["/run/media", "/var/mnt"])
 
 
+    def test_a_drive_that_does_not_answer_does_not_hold_the_start(self):
+        import threading
+        import time
+        answer, given = threading.Event(), []
+
+        def keeper(_pid, entries):
+            if entries[0].get("kind") == "place":
+                answer.wait(20)
+            given.append(entries[0].get("kind"))
+            return []
+
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(permission_views, "run_in_keeper", keeper), \
+                mock.patch.object(permission_views, "DRIVE_WAIT", 0.1), \
+                mock.patch.object(permission_views, "runtime_dir", lambda: Path(root) / "run"), \
+                mock.patch.object(drives, "places", lambda *a, **k: ["/run/media"]):
+            (Path(root) / "Docs").mkdir()
+            view = permission_views.View(APP, "1", {"Docs", "/run/media"}, root=Path(root))
+            view.keeper = 1
+            for entry in view.entries():
+                Path(entry["view"]).mkdir(parents=True)
+            before = time.monotonic()
+            view.grant_now()
+            self.assertLess(time.monotonic() - before, 5)
+            self.assertEqual(given, [None])
+            answer.set()
+            for _ in range(100):
+                if len(given) == 2:
+                    break
+                time.sleep(0.02)
+            self.assertEqual(given, [None, "place"])
+
+
 KERNEL = r'''
 import os, subprocess, sys
 from pathlib import Path
@@ -252,15 +284,28 @@ sync(set()); assert views._same(show, closed)
 other = views.View("other", "1", set(), root=home)  # another application, given nothing
 for entry in other.entries(): os.close(views.open_beneath(views.runtime_dir(), views._view_path(entry["view"]), create=True))
 views.sync(other.entries())
-sync(view.granted)
+# What an application has: a copy of the mounts as they are before the grants, that follows this one.
+app = subprocess.Popen(["unshare", "--mount", "--propagation", "slave", "sh", "-c", "echo; exec sleep 60"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+app.stdout.readline(); inside = lambda path: Path(f"/proc/{app.pid}/root{path}")
+looked = []; same = views._same
+views._same = lambda path, other: looked.append(str(path)) or same(path, other)
+sync(view.granted); views._same = same
+assert str(show / "sys") in looked and str(show / "USB") not in looked, "a drive that stopped answering would hang here"
 assert views._same(other.root / "Games", closed) and views._same(other._place_view(str(media)), closed), "a grant stays with its application"
 assert views._same(view.root / "Docs", closed), "and with its folder"
 assert (show / "USB/file").read_text() == "usb"
 assert (view.root / "Games/Disk/file").read_text() == "in home", "a drive inside a home folder"
 assert views._same(show / "sys", closed), "the system's partition is covered"
+assert views._same(inside(show / "sys"), closed), "in the application as well"
+assert (inside(show / "USB/file")).read_text() == "usb"
 (show / "USB/new").write_text("w"); assert (media / "USB/new").exists()
 drive(media / "Later", "later"); sync(view.granted)
 assert (show / "Later/file").read_text() == "later", "mounted while running"
+assert inside(show / "Later/file").read_text() == "later"
+(media / "Later/sys").mkdir(); mount("--bind", "/usr", media / "Later/sys")
+drives.closed_below = lambda place, table, home: [m.point for m in table if m.point in (str(media / "sys"), str(media / "Later/sys")) and drives.within(m.point, place)]
+assert (inside(show / "Later/sys/bin")).exists(); sync(view.granted)
+assert views._same(inside(show / "Later/sys"), closed), "a system partition mounted while running is covered in the application"
 subprocess.run(["umount", str(media / "USB")], check=True); sync(view.granted)
 assert not (show / "USB/file").exists(), "unmounted outside, gone inside"
 assert not any(m.point == str(show / "USB") for m in drives.mounts()), "and not kept in use"
@@ -276,11 +321,14 @@ subprocess.run(["umount", str(base / "nas")], check=True); sync({str(base / "nas
 assert not (show / "file").exists(), "a drive at a place of its own is let go"
 drive(base / "nas", "back"); sync({str(base / "nas")})
 assert (show / "file").read_text() == "back"
+subprocess.run(["umount", str(base / "nas")], check=True); (base / "nas").rmdir(); sync({str(base / "nas")})
+assert views._same(show, closed) and views.mount_points()[str(show)] == 1, "its folder went too"
+drive(base / "nas", "again"); sync({str(base / "nas")})
 sync(set()); assert views._same(show, closed), "taken away"
 try: views.sync([{"kind": "place", "view": str(view.root / ".places/%2Fetc"), "stub": str(closed), "real": "/etc", "granted": True}])
 except OSError: pass
 assert not (view.root / ".places/%2Fetc/passwd").exists()
-print("kernel ok")
+app.kill(); print("kernel ok")
 '''
 
 

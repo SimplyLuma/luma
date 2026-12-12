@@ -49,6 +49,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 from urllib.parse import quote
@@ -78,12 +79,18 @@ PROTECTED = (
 PROTECTED_FILES = frozenset({".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zprofile",
                              ".zshenv", ".zlogin", ".xprofile", ".xinitrc", ".xsession"})
 
+DRIVE_WAIT = 2.0  # seconds a start waits for its drives
+
 _MS_BIND = 4096
 _MS_REC = 16384
 _MS_SLAVE = 1 << 19
 _MS_SHARED = 1 << 20
 _MNT_DETACH = 2
-_SYS_MOUNT_SETATTR = 442  # the same number on x86_64 and aarch64
+_SYS_OPEN_TREE = 428  # these numbers are the same on x86_64 and aarch64
+_SYS_MOVE_MOUNT = 429
+_SYS_MOUNT_SETATTR = 442
+_OPEN_TREE_CLONE = 1
+_MOVE_MOUNT_EMPTY = 0x44  # both ends are descriptors
 _AT_RECURSIVE = 0x8000
 _AT_EMPTY_PATH = 0x1000
 _MOUNT_ATTR_NOSUID = 0x2
@@ -183,9 +190,8 @@ def _check(result: int, what: str) -> None:
         raise OSError(error, f"{what}: {os.strerror(error)}")
 
 
-def bind(source: str, target: str, *, whole: bool = False) -> None:
-    """``whole``: with what is mounted inside (the kernel refuses a folder with a drive in it otherwise)."""
-    _check(_libc().mount(source.encode(), target.encode(), None, _MS_BIND | (_MS_REC if whole else 0), None), f"bind {target}")
+def bind(source: str, target: str) -> None:
+    _check(_libc().mount(source.encode(), target.encode(), None, _MS_BIND, None), f"bind {target}")
 
 
 def separate(target: str) -> None:
@@ -198,13 +204,28 @@ def separate(target: str) -> None:
         _check(_libc().mount(None, target.encode(), None, change | _MS_REC, None), f"separate {target}")
 
 
-def harden(target: str) -> None:
-    """No set-user-ID programs and no device nodes from a drive, as bubblewrap does for its own binds."""
-    attributes = (ctypes.c_uint64 * 4)(_MOUNT_ATTR_NOSUID | _MOUNT_ATTR_NODEV, 0, 0, 0)
+def graft(source: int, target: int) -> None:
+    """Put the folder ``source`` with every drive in it on ``target`` (both O_PATH descriptors).
+
+    It is made the view's own before it gets there. The sandbox receives its copy at that moment
+    and follows the mounts as they are then: separated afterwards, they would hand on what the
+    host does and nothing that is done here, such as a cover over the system's partition.
+    No set-user-ID programs and no device nodes from a drive, as bubblewrap does for its own binds."""
     libc = _libc()
     libc.syscall.restype = ctypes.c_long
-    libc.syscall(ctypes.c_long(_SYS_MOUNT_SETATTR), ctypes.c_int(-100), target.encode(), ctypes.c_uint(_AT_RECURSIVE),
-                 ctypes.byref(attributes), ctypes.c_size_t(ctypes.sizeof(attributes)))
+    tree = libc.syscall(ctypes.c_long(_SYS_OPEN_TREE), ctypes.c_int(source), b"",
+                        ctypes.c_uint(_OPEN_TREE_CLONE | _AT_EMPTY_PATH | _AT_RECURSIVE | os.O_CLOEXEC))
+    _check(min(tree, 0), "clone a folder")
+    try:
+        for propagation in (_MS_SLAVE, _MS_SHARED):
+            attributes = (ctypes.c_uint64 * 4)(_MOUNT_ATTR_NOSUID | _MOUNT_ATTR_NODEV, 0, propagation, 0)
+            _check(libc.syscall(ctypes.c_long(_SYS_MOUNT_SETATTR), ctypes.c_int(tree), b"",
+                                ctypes.c_uint(_AT_EMPTY_PATH | _AT_RECURSIVE), ctypes.byref(attributes),
+                                ctypes.c_size_t(ctypes.sizeof(attributes))), "separate a folder")
+        _check(libc.syscall(ctypes.c_long(_SYS_MOVE_MOUNT), ctypes.c_int(tree), b"", ctypes.c_int(target), b"",
+                            ctypes.c_uint(_MOVE_MOUNT_EMPTY)), "mount a folder")
+    finally:
+        os.close(tree)
 
 
 def unmount(target: str) -> None:
@@ -324,7 +345,10 @@ def sync(entries: list[dict[str, object]], *, share_root: str = "") -> list[str]
                 if not place:
                     real_fd = open_beneath(person, name)
                 elif granted:
-                    real_fd = os.open(real, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+                    try:
+                        real_fd = os.open(real, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+                    except OSError:  # unplugged, its folder too
+                        granted = False
                 try:
                     top_real = stacked > 0 and real_fd >= 0 and _same_fd(target, real_fd)
                     if stacked == 0:
@@ -336,9 +360,7 @@ def sync(entries: list[dict[str, object]], *, share_root: str = "") -> list[str]
                             os.close(source)
                         changed.append(f"stub {view}")
                     elif granted and not top_real and stacked == 1:
-                        bind(_fd_path(real_fd), _fd_path(target), whole=True)
-                        separate(view)
-                        harden(view)
+                        graft(real_fd, target)
                         changed.append(f"grant {view}")
                     elif stacked > 1 and not (granted and top_real):
                         # Taken away, or no longer what is there: a drive unmounted outside must
@@ -368,7 +390,9 @@ def _cover(view: str, real: str, person: str) -> list[str]:
         if not _same(target, str(CLOSED_STUB)):
             bind(str(CLOSED_STUB), target)
             changed.append(f"close {target}")
-    for target in sorted({mount.point for mount in table if mount.point != view and drives.within(mount.point, view)} - covered):
+    # Only what can be the stub is looked at: ``stat`` on a drive that stopped answering never returns.
+    for target in sorted({mount.point for mount in table if mount.point != view and drives.within(mount.point, view)
+                          and os.path.basename(mount.root) == CLOSED_STUB.name} - covered):
         if _same(target, str(CLOSED_STUB)):
             unmount(target)
             changed.append(f"open {target}")
@@ -586,14 +610,21 @@ class View:
                 if wanted <= points:
                     break
                 time.sleep(0.02)
-        self.apply(self.granted)
+        # Side by side: a drive that does not answer holds the application up this long and no
+        # longer, and turns up in it if it answers later.
+        waiting = threading.Thread(target=self.apply, args=(self.granted, ("place",)), daemon=True)
+        waiting.start()
+        try:
+            self.apply(self.granted, (None,))
+        finally:
+            waiting.join(DRIVE_WAIT)
 
-    def apply(self, granted: set[str]) -> list[str]:
+    def apply(self, granted: set[str], kinds: tuple[str | None, ...] = (None, "place")) -> list[str]:
         self.granted = set(granted)
         entries = [entry for entry in self.entries() if Path(str(entry["view"])).is_dir()]
         changed: list[str] = []
         # The drives last and on their own: one that does not answer must not cost the folders.
-        for kind in (None, "place"):
+        for kind in kinds:
             part = [entry for entry in entries if entry.get("kind") == kind]
             try:
                 if part and self.backend == "podman":
