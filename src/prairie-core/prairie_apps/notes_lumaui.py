@@ -907,10 +907,19 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
     def _ink_layout_shown(self, layout):
         """Canvas pans sideways too and takes the whole pane; Scroll and Pages keep the reading column
         (zoomed in, they pan sideways too, wider than the column)."""
-        canvas = layout == 'canvas' or self.page.ink.frame.zoom != 1.0
+        frame = self.page.ink.frame
+        canvas = layout == 'canvas' or frame.zoom != 1.0
         if getattr(self, 'page_clamp', None) is not None:
-            self.page_clamp.set_maximum_size(100000 if canvas else 700)
-            self.page_clamp.set_tightening_threshold(100000 if canvas else 700)
+            # Zoomed in, Scroll and Pages get their zoomed column's width, never the whole pane: a clamp
+            # wider than the column gave the frame the pane with the column at its left edge, so what was
+            # under the fingers jumped sideways when they lifted (64 px at 120 %).
+            wide = 700
+            if layout == 'canvas':
+                wide = 100000
+            elif frame.zoom != 1.0:
+                wide = max(700, frame.measure(Gtk.Orientation.HORIZONTAL, -1)[1])
+            self.page_clamp.set_maximum_size(wide)
+            self.page_clamp.set_tightening_threshold(wide)
         if getattr(self, 'body_scroll', None) is not None:
             self.body_scroll.set_policy(Gtk.PolicyType.AUTOMATIC if canvas else Gtk.PolicyType.NEVER,
                                         Gtk.PolicyType.AUTOMATIC)

@@ -752,6 +752,31 @@ class LayoutTest(InkWindow):
         draw(self.ink.over, line(x, y, x + 40, y + 10))
         self.assertAlmostEqual(self.ink.layer.strokes()[-1].width, 3.0)
 
+    def test_scroll_and_pages_zoom_scales_the_column_never_rewraps_it(self):
+        """Zoomed in a little, Scroll and Pages show the same column bigger, in the middle: the text keeps
+        its lines and the frame its zoomed column's width. The clamp around the note was lifted to the whole
+        pane, the frame got the pane and the column sat at its left edge, so what was under the fingers
+        jumped sideways when they lifted (64 px at 120 %)."""
+        for layout in ('scroll', 'pages'):
+            self.w._set_ink_layout(layout)
+            pump(.5)
+            self.ink.set_zoom(1.0)
+            pump(.4)
+            frame, view = self.ink.frame, self.ink.view
+            column, lines = view.get_width(), self.page.buffer.get_line_count()
+            first = view.get_iter_at_location(*view.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, column - 4, 40))[1]
+            for zoom in (1.2, 1.6):
+                self.ink.set_zoom(zoom)
+                pump(.5)
+                self.assertEqual(view.get_width(), column, f'{layout} at {zoom}: the text wrapped again')
+                again = view.get_iter_at_location(*view.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, column - 4, 40))[1]
+                self.assertEqual(again.get_offset(), first.get_offset(), f'{layout} at {zoom}: the lines moved')
+                self.assertLessEqual(frame.get_width(), frame.measure(Gtk.Orientation.HORIZONTAL, -1)[1] + 1,
+                                     f'{layout} at {zoom}: the frame is wider than its zoomed column')
+            self.ink.set_zoom(1.0)
+            pump(.4)
+            self.assertEqual(self.page.buffer.get_line_count(), lines)
+
     def test_canvas_dots_are_drawn_once_not_every_frame(self):
         # A pen stroke redraws the ink canvas and GTK snapshots the frame again each frame: the dots
         # (thousands of nodes, ~6 ms in Python on a Surface) come from a cached node.
