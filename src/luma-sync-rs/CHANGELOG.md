@@ -9,6 +9,8 @@
   `stopper` are new. Events waiting to be read are folded together.
 - `fetch_changes` takes a `limit` (0: the service's default).
 - The cargo feature `fake`: Sync in memory, with several devices, for an app's tests.
+- `resolve_siblings` answers `Conflict` when a version came that this client hasn't been given; nothing is lost.
+- `Changes::reset`: the token was from before the zone was reset, so start over.
 - New: `request_asset`, `pin_asset`, `evict_asset`.
 - A process that found no session bus tries again on the next call.
 - The crate ships the Apache-2.0 text.

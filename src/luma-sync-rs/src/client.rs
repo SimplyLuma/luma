@@ -290,8 +290,14 @@ impl Store {
         self.backend.get_lease(&self.zone, record)
     }
 
-    /// The person chose version `keep` (the current one or a sibling). The kept content gets a new version, and every
-    /// other version on this device goes, one that arrived after you last read the record included.
+    /// The person chose version `keep` (the current one or a sibling). The kept content gets a new version, and the
+    /// others you were given go.
+    ///
+    /// When `keep` was replaced, or a version came that this client hasn't been given, nothing changes and the answer
+    /// is [`Outcome::Conflict`] (or [`Outcome::TooManySiblings`] for a full record) with the record as it is now: show
+    /// it and let the person choose again. Reads, changes and write results all give versions; so does fetching from
+    /// a token that came after them. The service forgets the first three when it restarts, so be ready for a
+    /// conflict with nothing new in it.
     pub fn resolve_siblings(&self, record: &str, keep: &str) -> Result<WriteResult> {
         check_name(record)?;
         self.backend.resolve_siblings(&self.zone, record, keep)

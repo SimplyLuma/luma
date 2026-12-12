@@ -143,6 +143,12 @@ impl FakeDevice {
         lock(&self.world).portal_is_back(self.index);
     }
 
+    /// The Sync service stopped and came back, as with an update: subscribers get [`Event::Changed`] with `reset` and
+    /// their status. It no longer knows which versions it has given the app.
+    pub fn restart_service(&self) {
+        lock(&self.world).service_is_back(self.index);
+    }
+
     /// This device lost its copy of the data, with the writes that hadn't left. Tokens from before start over.
     pub fn lose_store(&self) {
         lock(&self.world).lose_store(self.index);
@@ -186,6 +192,33 @@ impl App {
             work(world)
         })
     }
+
+    /// A call whose answer gives the app records: from then on this connection may resolve over them.
+    fn records<T>(
+        &self,
+        zone: &str,
+        work: impl FnOnce(&mut World) -> Result<T>,
+        given: impl FnOnce(&T) -> Vec<&Record>,
+    ) -> Result<T> {
+        let answer = self.data(work)?;
+        let mut world = lock(&self.world);
+        for record in given(&answer) {
+            world.note_given(self.device, self.connection, zone, record);
+        }
+        Ok(answer)
+    }
+
+    fn results(
+        &self,
+        zone: &str,
+        work: impl FnOnce(&mut World) -> Result<Vec<WriteResult>>,
+    ) -> Result<Vec<WriteResult>> {
+        self.records(zone, work, |results| results.iter().map(|r| &r.record).collect())
+    }
+
+    fn result(&self, zone: &str, work: impl FnOnce(&mut World) -> Result<WriteResult>) -> Result<WriteResult> {
+        self.records(zone, work, |result| vec![&result.record])
+    }
 }
 
 impl Backend for App {
@@ -198,23 +231,24 @@ impl Backend for App {
     }
 
     fn put(&self, zone: &str, records: &[Put<'_>], on_conflict: OnConflict) -> Result<Vec<WriteResult>> {
-        self.data(|w| w.put(self.device, self.connection, zone, records, on_conflict))
+        self.results(zone, |w| w.put(self.device, self.connection, zone, records, on_conflict))
     }
 
     fn delete(&self, zone: &str, records: &[Delete<'_>]) -> Result<Vec<WriteResult>> {
-        self.data(|w| w.delete(self.device, self.connection, zone, records))
+        self.results(zone, |w| w.delete(self.device, self.connection, zone, records))
     }
 
     fn get(&self, zone: &str, name: &str) -> Result<Option<Record>> {
-        self.data(|w| Ok(w.get(self.device, zone, name)))
+        self.records(zone, |w| Ok(w.get(self.device, zone, name)), |record| record.iter().collect())
     }
 
     fn list(&self, zone: &str, after: &str, limit: u32) -> Result<Page> {
-        self.data(|w| Ok(w.list(self.device, zone, after, limit)))
+        self.records(zone, |w| Ok(w.list(self.device, zone, after, limit)), |page| page.records.iter().collect())
     }
 
     fn fetch_changes(&self, zone: &str, token: &str, limit: u32) -> Result<Changes> {
-        self.data(|w| w.fetch_changes(self.device, zone, token, limit))
+        let fetch = |w: &mut World| w.fetch_changes(self.device, self.connection, zone, token, limit);
+        self.records(zone, fetch, |changes| changes.records.iter().collect())
     }
 
     fn put_asset(
@@ -226,11 +260,11 @@ impl Backend for App {
         base: &str,
         on_demand: bool,
     ) -> Result<WriteResult> {
-        self.data(|w| w.put_asset(self.device, self.connection, zone, (record, name), file, base, on_demand))
+        self.result(zone, |w| w.put_asset(self.device, self.connection, zone, (record, name), file, base, on_demand))
     }
 
     fn remove_asset(&self, zone: &str, record: &str, name: &str, base: &str) -> Result<WriteResult> {
-        self.data(|w| w.remove_asset(self.device, self.connection, zone, record, name, base))
+        self.result(zone, |w| w.remove_asset(self.device, self.connection, zone, record, name, base))
     }
 
     fn open_asset(&self, zone: &str, record: &str, name: &str, version: &str) -> Result<AssetState> {
@@ -262,7 +296,7 @@ impl Backend for App {
     }
 
     fn resolve_siblings(&self, zone: &str, record: &str, keep: &str) -> Result<WriteResult> {
-        self.data(|w| w.resolve_siblings(self.device, self.connection, zone, record, keep))
+        self.result(zone, |w| w.resolve_siblings(self.device, self.connection, zone, record, keep))
     }
 
     fn delete_zone(&self, zone: &str) -> Result<()> {

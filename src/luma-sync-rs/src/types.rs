@@ -373,6 +373,15 @@ pub struct Changes {
     pub more: bool,
 }
 
+impl Changes {
+    /// The token was from before the zone was deleted, restored or lost on this device, so no change could say what
+    /// went. `next_token` is empty and `more` is true: going on from it fetches everything there is now. A record
+    /// you have that doesn't come isn't in Sync any more; keep your own copy of it.
+    pub fn reset(&self) -> bool {
+        self.more && self.next_token.is_empty()
+    }
+}
+
 /// One page of [`crate::Store::list`].
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Page {
@@ -482,7 +491,7 @@ pub enum Event {
         siblings: Vec<String>,
         /// Records whose lease changed.
         leases: Vec<String>,
-        /// The zone was reset (deleted or restored): fetch from an empty token.
+        /// The zone was deleted or restored, or the service restarted: fetch from an empty token.
         reset: bool,
         /// The portal restarted and signals may have been missed: fetch, and read again any lease you show.
         missed: bool,
