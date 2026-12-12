@@ -75,8 +75,21 @@ struct Zone {
     epoch: u64,
     /// How far this device has read the zone on the service.
     token: u64,
+    /// Tokens from before this start over.
+    reset: u64,
     rows: BTreeMap<String, Row>,
     leases: BTreeMap<String, LeaseRow>,
+    /// The service's leases as last seen, beside this device's own.
+    hub_leases: BTreeMap<String, (usize, i64)>,
+}
+
+/// What the app's connections on a device have been given.
+#[derive(Default)]
+struct Given {
+    /// The versions in the last answer with a record, by connection, zone and name; only of records with siblings.
+    records: HashMap<(u64, String, String), Ids>,
+    /// The highest token each connection fetched from, by zone.
+    tokens: HashMap<(u64, String), u64>,
 }
 
 struct HubItem<T> {
@@ -106,6 +119,7 @@ pub(super) struct Machine {
     requests: HashMap<(i64, String), u32>,
     /// Zones deleted here and not on the service yet, with the epoch they had.
     deletions: BTreeMap<String, u64>,
+    given: Given,
     seq: u64,
     store: u64,
     last_seen: Option<i64>,
@@ -204,6 +218,7 @@ impl World {
             pins: BTreeSet::new(),
             requests: HashMap::new(),
             deletions: BTreeMap::new(),
+            given: Given::default(),
             seq: 0,
             store: 1,
             last_seen: None,
@@ -338,6 +353,16 @@ impl World {
         }
     }
 
+    pub fn service_is_back(&mut self, d: usize) {
+        self.devices[d].given = Given::default();
+        let zones: BTreeSet<String> =
+            self.devices[d].subscriptions.iter().flat_map(|sub| sub.zones.iter().cloned()).collect();
+        for zone in zones {
+            self.tell(d, None, reset(&zone));
+        }
+        self.tell(d, None, Event::StatusChanged(self.status(d, None)));
+    }
+
     pub fn lose_store(&mut self, d: usize) {
         self.revision += 1;
         let device = &mut self.devices[d];
@@ -346,6 +371,7 @@ impl World {
         device.pins.clear();
         device.requests.clear();
         device.deletions.clear();
+        device.given = Given::default();
         device.seq = 0;
         device.store += 1;
         let zones: Vec<String> = device.subscriptions.iter().flat_map(|sub| sub.zones.iter().cloned()).collect();
@@ -579,20 +605,45 @@ impl World {
         }
     }
 
-    pub fn fetch_changes(&self, d: usize, zone: &str, token: &str, limit: u32) -> Result<Changes> {
-        let device = &self.devices[d];
+    /// The connection has this answer.
+    pub fn note_given(&mut self, d: usize, connection: u64, zone: &str, record: &Record) {
+        let key = (connection, zone.to_owned(), record.name.clone());
+        let given = &mut self.devices[d].given.records;
+        if record.siblings.is_empty() {
+            given.remove(&key);
+        } else {
+            let versions = record.siblings.iter().chain([record]).map(|r| r.version.clone()).collect();
+            given.insert(key, versions);
+        }
+    }
+
+    /// Whether the connection was given every version in `view` but `keep`, which it names itself.
+    fn has_seen(&self, d: usize, connection: u64, zone: &str, name: &str, view: &[Version], keep: &str) -> bool {
+        let given = &self.devices[d].given;
+        let token = given.tokens.get(&(connection, zone.to_owned())).copied().unwrap_or(0);
+        let seen = given.records.get(&(connection, zone.to_owned(), name.to_owned()));
+        self.row(d, zone, name).is_some_and(|row| row.seq <= token)
+            || view.iter().all(|v| v.id == keep || seen.is_some_and(|ids| ids.contains(&v.id)))
+    }
+
+    pub fn fetch_changes(&mut self, d: usize, connection: u64, zone: &str, token: &str, limit: u32) -> Result<Changes> {
+        let device = &mut self.devices[d];
         let store = format!("{:016x}", device.store);
         let after = match token.split('.').collect::<Vec<_>>()[..] {
             [""] => 0,
             ["v1", from, seq] if !seq.is_empty() && seq.bytes().all(|b| b.is_ascii_digit()) => {
-                if from == store {
-                    seq.parse().unwrap_or(u64::MAX)
-                } else {
-                    0
+                let seq = seq.parse().unwrap_or(u64::MAX);
+                let reset = device.zones.get(zone).map_or(0, |zone| zone.reset);
+                if from != store || seq > device.seq || seq < reset {
+                    return Ok(Changes { more: true, ..Changes::default() });
                 }
+                let seen = device.given.tokens.entry((connection, zone.to_owned())).or_default();
+                *seen = seq.max(*seen);
+                seq
             }
             _ => return Err(Error::new(ErrorKind::Invalid, "That isn't a change token this service gave out.")),
         };
+        let device = &self.devices[d];
         let limit = if limit == 0 { 200 } else { limit.min(500) } as usize;
         let rows = device.zones.get(zone).into_iter().flat_map(|z| &z.rows);
         let mut rows: Vec<(u64, &str)> =
@@ -619,7 +670,8 @@ impl World {
         check_version(keep)?;
         let mode = self.open(d, zone)?;
         let view = self.view(d, zone, name);
-        let Some(chosen) = view.iter().find(|v| v.id == keep) else {
+        let seen = self.has_seen(d, connection, zone, name, &view, keep);
+        let Some(chosen) = view.iter().find(|v| v.id == keep).filter(|_| seen) else {
             let full = if view.len() >= MAX_VERSIONS { Decision::TooMany } else { Decision::Conflict };
             return Ok(self.result(d, zone, name, full, mode));
         };
@@ -635,8 +687,10 @@ impl World {
     /// Takes the zone's data off this device and leaves it empty at `epoch`.
     fn clear_zone(&mut self, d: usize, zone: &str, epoch: u64) -> Zone {
         self.revision += 1;
-        let empty = Zone { epoch, ..Zone::default() };
-        self.devices[d].zones.insert(zone.to_owned(), empty).unwrap_or_default()
+        let device = &mut self.devices[d];
+        device.seq += 1;
+        let empty = Zone { epoch, reset: device.seq, ..Zone::default() };
+        device.zones.insert(zone.to_owned(), empty).unwrap_or_default()
     }
 
     pub fn delete_zone(&mut self, d: usize, connection: u64, zone: &str) -> Result<()> {
@@ -828,21 +882,21 @@ fn gone() -> AssetReply {
 // ---------------------------------------------------------------- leases
 
 impl World {
-    fn active_lease(&self, d: usize, zone: &str, record: &str) -> Option<&LeaseRow> {
-        self.devices[d].zones.get(zone)?.leases.get(record).filter(|lease| lease.until > self.now)
+    /// The lease to show, its holder and end: this device's, unless that is over and another device's still runs.
+    fn active_lease(&self, d: usize, zone: &str, record: &str) -> Option<(usize, i64)> {
+        let zone = self.devices[d].zones.get(zone)?;
+        let here = zone.leases.get(record).map(|lease| (lease.holder, lease.until));
+        let there = zone.hub_leases.get(record).copied().filter(|(holder, _)| *holder != d);
+        here.into_iter().chain(there).find(|(_, until)| *until > self.now)
     }
 
     pub fn lease_out(&self, d: usize, zone: &str, record: &str) -> Lease {
         let record = record.to_owned();
         match self.active_lease(d, zone, &record) {
             None => Lease { record, ..Lease::default() },
-            Some(lease) => Lease {
-                record,
-                holder: Some(self.device_out(d, lease.holder)),
-                until_ms: lease.until,
-                mine: lease.holder == d,
-                active: true,
-            },
+            Some((holder, until_ms)) => {
+                Lease { record, holder: Some(self.device_out(d, holder)), until_ms, mine: holder == d, active: true }
+            }
         }
     }
 
@@ -853,7 +907,7 @@ impl World {
 
     pub fn lease(&mut self, d: usize, zone: &str, record: &str, seconds: u32, take_over: bool) -> Result<Lease> {
         let pending = self.open(d, zone)? != Mode::Local;
-        let holder = self.active_lease(d, zone, record).map(|lease| lease.holder);
+        let holder = self.active_lease(d, zone, record).map(|(holder, _)| holder);
         if holder.is_some_and(|holder| holder != d) && !take_over {
             return Ok(self.lease_out(d, zone, record));
         }
@@ -861,6 +915,9 @@ impl World {
         if holder != Some(d) && held.filter(|l| l.holder == d && l.until > self.now).count() >= MAX_LEASES {
             return Err(Error::new(ErrorKind::RateLimited, "leases: This app holds as many leases as it may."));
         }
+        // Renewed before a take-over went out: it still takes over.
+        let waiting = self.devices[d].zones[zone].leases.get(record).filter(|l| holder == Some(d) && l.pending);
+        let take_over = take_over || waiting.is_some_and(|l| l.take_over);
         let until = self.now + i64::from(seconds) * 1000;
         self.set_lease(d, zone, record, LeaseRow { holder: d, until, pending, take_over });
         Ok(self.lease_out(d, zone, record))
@@ -868,11 +925,49 @@ impl World {
 
     pub fn release(&mut self, d: usize, zone: &str, record: &str) -> Result<Lease> {
         let pending = self.open(d, zone)? != Mode::Local;
-        if self.active_lease(d, zone, record).is_some_and(|lease| lease.holder == d) {
+        if self.active_lease(d, zone, record).is_some_and(|(holder, _)| holder == d) {
             let lease = LeaseRow { holder: d, until: self.now, pending, take_over: false };
             self.set_lease(d, zone, record, lease);
         }
         Ok(self.lease_out(d, zone, record))
+    }
+
+    /// Whether a lease waiting here may replace the service's: never another device's running one, unless it takes over
+    /// and still runs; a release only ends this device's own.
+    fn lease_goes_out(&self, d: usize, zone: &str, record: &str, lease: &LeaseRow) -> bool {
+        let asked = lease.until > self.now;
+        match self.devices[d].zones[zone].hub_leases.get(record) {
+            Some((holder, until)) if *until > self.now => {
+                if *holder == d {
+                    true
+                } else {
+                    asked && lease.take_over
+                }
+            }
+            _ => asked,
+        }
+    }
+
+    /// The lease here becomes the service's.
+    fn take_hub_lease(&mut self, d: usize, zone: &str, record: &str) {
+        let zone = self.devices[d].zones.get_mut(zone).expect("the zone is there");
+        match zone.hub_leases.get(record) {
+            Some(&(holder, until)) => {
+                let lease = LeaseRow { holder, until, pending: false, take_over: false };
+                zone.leases.insert(record.to_owned(), lease);
+            }
+            None => {
+                zone.leases.remove(record);
+            }
+        }
+        self.revision += 1;
+    }
+
+    fn tell_lease(&mut self, d: usize, zone: &str, record: &str, before: Option<(usize, i64)>) {
+        if self.active_lease(d, zone, record) != before {
+            let (zone, leases) = (zone.to_owned(), vec![record.to_owned()]);
+            self.tell(d, None, Event::Changed { zone, siblings: vec![], leases, reset: false, missed: false });
+        }
     }
 }
 
@@ -1006,19 +1101,16 @@ impl World {
             }
         }
         for (record, (holder, until)) in leases {
-            // One of ours that waits meets this one when it leaves.
-            if !self.devices[d].zones[zone].leases.get(&record).is_some_and(|lease| lease.pending) {
-                self.adopt_lease(d, zone, &record, holder, until);
+            let before = self.active_lease(d, zone, &record);
+            self.zone(d, zone).expect("the zone is there").hub_leases.insert(record.clone(), (holder, until));
+            let mine = self.devices[d].zones[zone].leases.get(&record).filter(|lease| lease.pending);
+            if !mine.is_some_and(|lease| self.lease_goes_out(d, zone, &record, lease)) {
+                self.take_hub_lease(d, zone, &record);
             }
+            self.tell_lease(d, zone, &record, before);
         }
         let seen = self.hub_seq;
         self.zone(d, zone).expect("the zone is there").token = seen;
-    }
-
-    fn adopt_lease(&mut self, d: usize, zone: &str, record: &str, holder: usize, until: i64) {
-        self.set_lease(d, zone, record, LeaseRow { holder, until, pending: false, take_over: false });
-        let (zone, leases) = (zone.to_owned(), vec![record.to_owned()]);
-        self.tell(d, None, Event::Changed { zone, siblings: vec![], leases, reset: false, missed: false });
     }
 
     fn send(&mut self, d: usize, zone: &str) {
@@ -1029,19 +1121,18 @@ impl World {
         }
         let leases = self.devices[d].zones[zone].leases.iter().filter(|(_, lease)| lease.pending);
         for (record, lease) in leases.map(|(r, l)| (r.clone(), l.clone())).collect::<Vec<_>>() {
-            let theirs = self.hub.get(zone).and_then(|hub| hub.leases.get(&record)).map(|item| item.value);
-            match theirs {
-                Some((holder, until)) if holder != d && until > self.now && !lease.take_over => {
-                    self.adopt_lease(d, zone, &record, holder, until);
-                }
-                _ => {
-                    let value = (lease.holder, lease.until);
-                    self.hub_seq += 1;
-                    let item = HubItem { value, writer: d, seq: self.hub_seq };
-                    self.hub.entry(zone.to_owned()).or_default().leases.insert(record.clone(), item);
-                    self.set_lease(d, zone, &record, LeaseRow { pending: false, ..lease });
-                }
+            if !self.lease_goes_out(d, zone, &record, &lease) {
+                let before = self.active_lease(d, zone, &record);
+                self.take_hub_lease(d, zone, &record);
+                self.tell_lease(d, zone, &record, before);
+                continue;
             }
+            let value = (lease.holder, lease.until);
+            self.hub_seq += 1;
+            let item = HubItem { value, writer: d, seq: self.hub_seq };
+            self.hub.entry(zone.to_owned()).or_default().leases.insert(record.clone(), item);
+            self.zone(d, zone).expect("the zone is there").hub_leases.insert(record.clone(), value);
+            self.set_lease(d, zone, &record, LeaseRow { pending: false, take_over: false, ..lease });
         }
     }
 
