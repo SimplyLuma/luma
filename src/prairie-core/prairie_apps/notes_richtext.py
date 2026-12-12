@@ -19,16 +19,21 @@ and Shift+Tab indent and outdent list items.
 
 from __future__ import annotations
 
+import contextlib
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
+import math
 from typing import Callable
 
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Graphene", "1.0")
-from gi.repository import Gdk, Gio, GLib, GObject, Graphene, Gtk, Pango  # noqa: E402
+gi.require_version("Gsk", "4.0")
+from gi.repository import Gdk, Gio, GLib, GObject, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
+from .notes_pdf import MAX_PDF_BYTES  # noqa: E402
 from .notes_attachments import (  # noqa: E402
     MAX_PICTURE_BYTES, NAME_PATTERN, STORAGE_FULL, TOO_LARGE, PictureError, picture_digest, picture_kind,
     picture_path, read_sync_status, shrink_picture, store_picture, sync_status_path,
@@ -195,6 +200,139 @@ class NotesTextView(Gtk.TextView):
             self.page.fit_pictures()
 
 
+def snap_turn(degrees: float) -> int:
+    """A turn in whole degrees; within 6 of a right angle it settles on it."""
+    degrees %= 360
+    square = round(degrees / 90) * 90
+    return int(square % 360 if abs(degrees - square) <= 6 else round(degrees) % 360)
+
+
+def _picture_look(fields: dict) -> dict:
+    """A picture run's look, checked: turn ("rot" degrees), stacking ("z"), mirror ("flip": 1), border
+    ("border": [width, colour]), shadow and rounding ("shadow"/"round": 0 off, 1, 2; left out: 1) and crop
+    ("crop": [x0, y0, x1, y1], fractions of the image). An older Notes leaves them all out, and reads none
+    but "rot" and "z": a note it opens shows the picture whole, unmirrored, in the default look."""
+    look = {}
+    for key, name, low, high in (("rot", "rotation", 0, 359), ("z", "z", -1000, 1000),
+                                 ("shadow", "shadow", 0, 2), ("round", "rounding", 0, 2)):
+        value = fields.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and low <= value <= high:
+            look[name] = int(value)
+    if fields.get("flip") in (1, True):
+        look["flip"] = True
+    border = fields.get("border")
+    if (isinstance(border, (list, tuple)) and len(border) == 2 and isinstance(border[0], (int, float))
+            and not isinstance(border[0], bool) and 0 < border[0] <= 40 and isinstance(border[1], str)
+            and (border[1] == "ink" or _colour_ok(border[1]))):
+        look["border"] = (int(border[0]), border[1])
+    crop = fields.get("crop")
+    if (isinstance(crop, (list, tuple)) and len(crop) == 4
+            and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in crop)):
+        x0, y0, x1, y1 = (float(v) for v in crop)
+        if 0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1 and x1 - x0 >= 0.01 and y1 - y0 >= 0.01:
+            look["crop"] = (x0, y0, x1, y1)
+    return look
+
+
+def _colour_ok(value: str) -> bool:
+    return len(value) == 7 and value[0] == "#" and all(c in "0123456789abcdefABCDEF" for c in value[1:])
+
+
+def picture_fields(picture) -> dict:
+    """The look of `picture` as a picture run saves it (only what differs from the default)."""
+    run = {}
+    if picture.rotation:
+        run["rot"] = int(picture.rotation)
+    if picture.z:
+        run["z"] = int(picture.z)
+    if picture.flip:
+        run["flip"] = 1
+    if picture.border[0] > 0:
+        run["border"] = [int(picture.border[0]), picture.border[1]]
+    if picture.shadow != 1:
+        run["shadow"] = int(picture.shadow)
+    if picture.rounding != 1:
+        run["round"] = int(picture.rounding)
+    if picture.crop is not None:
+        run["crop"] = [round(v, 4) for v in picture.crop]
+    return run
+
+
+PICTURE_RADIUS = 10.0   # --lumaui-details-photo-radius
+PICTURE_RADII = (0.0, PICTURE_RADIUS, 28.0)          # rounding: off, small (the default), large
+PICTURE_SHADOW = Gdk.RGBA()
+PICTURE_SHADOW.parse("rgba(0,0,0,0.18)")
+PICTURE_SHADOW_STRONG = Gdk.RGBA()
+PICTURE_SHADOW_STRONG.parse("rgba(0,0,0,0.34)")
+# shadow: off, soft (the default), strong: (colour, dy, blur)
+PICTURE_SHADOWS = (None, (PICTURE_SHADOW, 2.0, 5.0), (PICTURE_SHADOW_STRONG, 8.0, 22.0))
+
+
+def _rgba(value: str, fallback: Gdk.RGBA | None = None) -> Gdk.RGBA:
+    rgba = Gdk.RGBA()
+    if not rgba.parse(value):
+        return fallback if fallback is not None else rgba
+    return rgba
+
+
+def paint_picture(snapshot, picture: "NotePicture", box, widget: Gtk.Widget, px: float | None = None,
+                  ready=None, unit: float = 1.0) -> None:
+    """Paint `picture` with its look into `snapshot` (in the units of `box`: cx, cy, w, h, degrees):
+    shadow, rounded clip, the image (cropped, mirrored) and the border. 2D steps only. `px`: screen pixels
+    per unit of `box`; given, a picture shown small is drawn from a smaller copy (notes_mips), and
+    `ready()` is called when one that was missing is made. `unit`: how much `snapshot` is scaled already
+    (the image is drawn in the snapshot's own units: under a scale, the Cairo renderer filters a texture
+    into a surface the size of the picture in `box` units, then filters that again, every frame)."""
+    cx, cy, w, h, rot = box
+    snapshot.save()
+    snapshot.translate(Graphene.Point().init(cx, cy))
+    if rot:
+        snapshot.rotate(rot)
+    snapshot.translate(Graphene.Point().init(-w / 2, -h / 2))
+    rect = Graphene.Rect().init(0, 0, w, h)
+    radius = min(PICTURE_RADII[max(0, min(2, picture.rounding))], w / 2, h / 2)
+    rounded = Gsk.RoundedRect()
+    rounded.init_from_rect(rect, radius)
+    shadow = PICTURE_SHADOWS[max(0, min(2, picture.shadow))]
+    if shadow is not None:
+        snapshot.append_outset_shadow(rounded, shadow[0], 0, shadow[1], 0, shadow[2])
+    snapshot.push_rounded_clip(rounded)
+    x0, y0, x1, y1 = picture.crop or (0.0, 0.0, 1.0, 1.0)
+    full_w, full_h = w / (x1 - x0), h / (y1 - y0)
+    if picture.flip:
+        snapshot.save()
+        snapshot.translate(Graphene.Point().init(w, 0))
+        snapshot.scale(-1, 1)
+    # crop: fractions of the image itself; a mirrored picture mirrors the cropped part in place
+    image = Graphene.Rect().init(-x0 * full_w, -y0 * full_h, full_w, full_h)
+    texture, linear = picture.texture, False
+    if px is not None and px > 0:
+        from .notes_mips import choose
+        texture, linear = choose(picture, full_w * px, ready)
+    k = unit if unit > 0 else 1.0
+    if k != 1.0:
+        snapshot.save()
+        snapshot.scale(1 / k, 1 / k)
+        image = Graphene.Rect().init(-x0 * full_w * k, -y0 * full_h * k, full_w * k, full_h * k)
+    snapshot.append_scaled_texture(texture, Gsk.ScalingFilter.LINEAR if linear else Gsk.ScalingFilter.TRILINEAR,
+                                   image)
+    if k != 1.0:
+        snapshot.restore()
+    if picture.flip:
+        snapshot.restore()
+    snapshot.pop()
+    bw, colour = picture.border
+    if bw > 0:
+        if colour == "ink":
+            rgba = widget.get_color()
+        else:
+            rgba = _rgba(colour)
+        outline = Gsk.RoundedRect()
+        outline.init_from_rect(rect, radius)
+        snapshot.append_border(outline, [bw] * 4, [rgba] * 4)
+    snapshot.restore()
+
+
 class NotePicture(Gtk.Widget):
     """A picture in a note: the image, a frame when chosen, a resize handle.
 
@@ -204,17 +342,28 @@ class NotePicture(Gtk.Widget):
 
     __gtype_name__ = "LumaNotePicture"
 
-    def __init__(self, page: "RichTextPage", name: str, width: int = 0) -> None:
+    def __init__(self, page: "RichTextPage", name: str, width: int = 0, rotation: int = 0, z: int = 0,
+                 flip: bool = False, border: tuple = (0, "ink"), shadow: int = 1, rounding: int = 1,
+                 crop: tuple | None = None) -> None:
         super().__init__()
+        self.flip = bool(flip)          # mirrored left to right
+        self.border = tuple(border)     # (width px, colour: "#rrggbb" or "ink"); width 0: none
+        self.shadow = int(shadow)       # 0 off, 1 soft, 2 strong
+        self.rounding = int(rounding)   # 0 off, 1 small, 2 large
+        self.crop = tuple(crop) if crop else None   # (x0, y0, x1, y1) fractions of the image shown
+        self.live = None                # while a hand moves it: {"dx", "dy", "k", "rot"} (view units)
         self.overlay = Gtk.Overlay()
         self.overlay.set_parent(self)
         self.page = page
         self.name = name
         self.width = width          # 0: its own size within the text column
+        self.rotation = int(rotation) % 360   # degrees clockwise about its middle; the text keeps its box
+        self.z = int(z)             # stacking: <= 0 behind the text (the default), > 0 in front of it
         self.natural = (0, 0)
         self.texture: Gdk.Texture | None = None
         self.anchor: Gtk.TextChildAnchor | None = None
         self.add_css_class("notes-picture")
+
         self.set_cursor(Gdk.Cursor.new_from_name("default"))
         self.picture = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.FILL)
         frame = Gtk.Box()
@@ -222,6 +371,7 @@ class NotePicture(Gtk.Widget):
         frame.set_overflow(Gtk.Overflow.HIDDEN)
         self.picture.set_hexpand(True)
         frame.append(self.picture)
+        self.frame = frame
         self.overlay.set_child(frame)
         # Draw the selection above the picture and inside its allocation.
         # TextView clips child anchors; an outside shadow is cut off and
@@ -241,6 +391,21 @@ class NotePicture(Gtk.Widget):
         grip.add_css_class("notes-picture-grip")
         self.handle.append(grip)
         self.overlay.add_overlay(self.handle)
+        # Turning it: a handle at the top middle (drag) while it is chosen.
+        self.rotate_handle = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.START, margin_top=6)
+        self.rotate_handle.add_css_class("notes-picture-rotate")
+        self.rotate_handle.append(Gtk.Image.new_from_icon_name("lumaui-rotate-cw-symbolic"))
+        self.rotate_handle.set_cursor(Gdk.Cursor.new_from_name("grab"))
+        self.rotate_handle.set_visible(False)
+        self.rotate_handle.update_property([Gtk.AccessibleProperty.LABEL], ["Rotate picture"])
+        self.overlay.add_overlay(self.rotate_handle)
+        turn = Gtk.GestureDrag(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        turn.set_button(Gdk.BUTTON_PRIMARY)
+        turn.connect("drag-begin", self._turn_begins)
+        turn.connect("drag-update", self._turn_moves)
+        turn.connect("drag-end", lambda *_: self._turn_ends())
+        self.add_controller(turn)
+        self._turn = None
         # A quiet line along the bottom when the sync host would not take it.
         self.sync_reason: str | None = None
         self.status = Gtk.Box(valign=Gtk.Align.END, spacing=8)
@@ -277,14 +442,20 @@ class NotePicture(Gtk.Widget):
             self.texture = Gdk.Texture.new_from_filename(str(path))
         except (GLib.Error, PictureError):
             self.texture = None
+        # The note's frame paints the image itself (RichTextPage.paint_pictures), behind or in front of the
+        # text and turned; this widget keeps the picture's box in the text and its selection and handles.
+        painted = getattr(self.page, "ink", None) is not None
+        self.picture.set_paintable(None if painted else self.texture)
         if self.texture is not None:
-            self.natural = (self.texture.get_width(), self.texture.get_height())
-            self.picture.set_paintable(self.texture)
+            x0, y0, x1, y1 = self.crop or (0.0, 0.0, 1.0, 1.0)
+            self.natural = (max(1, round(self.texture.get_width() * (x1 - x0))),
+                            max(1, round(self.texture.get_height() * (y1 - y0))))
             self.remove_css_class("missing")
+            (self.frame.add_css_class if painted else self.frame.remove_css_class)("painted")
         else:
             self.natural = (320, 120)
-            self.picture.set_paintable(None)
             self.add_css_class("missing")
+            self.frame.remove_css_class("painted")
         self.fit()
 
     def set_sync_state(self, reason: str | None, usage: str = "") -> None:
@@ -322,7 +493,49 @@ class NotePicture(Gtk.Widget):
         return height, height, -1, -1
 
     def do_size_allocate(self, width: int, height: int, baseline: int) -> None:
-        self.overlay.allocate(width, height, baseline, None)
+        turn = None
+        if self.rotation:
+            middle = Graphene.Point().init(width / 2, height / 2)
+            turn = Gsk.Transform.new().translate(middle).rotate(self.rotation).translate(
+                Graphene.Point().init(-width / 2, -height / 2))
+        self.overlay.allocate(width, height, baseline, turn)
+
+    def on_rotate_handle(self, x: float, y: float) -> bool:
+        """Is (x, y) (this widget's units) on the rotate handle of the chosen picture?"""
+        if not self.rotate_handle.get_visible():
+            return False
+        w, h = self.get_width(), self.get_height()
+        a = -math.radians(self.rotation)
+        dx, dy = x - w / 2, y - h / 2
+        lx, ly = dx * math.cos(a) - dy * math.sin(a) + w / 2, dx * math.sin(a) + dy * math.cos(a) + h / 2
+        return abs(lx - w / 2) <= 20 and 0 <= ly <= 44
+
+    def _turn_begins(self, gesture, x: float, y: float) -> None:
+        if not self.page.view.get_editable() or not self.on_rotate_handle(x, y):
+            gesture.set_state(Gtk.EventSequenceState.DENIED)
+            return
+        gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        self._turn = (x, y, math.atan2(y - self.get_height() / 2, x - self.get_width() / 2), self.rotation)
+
+    def _turn_moves(self, _gesture, dx: float, dy: float) -> None:
+        if self._turn is None:
+            return
+        x, y, angle, turned = self._turn
+        now = math.atan2(y + dy - self.get_height() / 2, x + dx - self.get_width() / 2)
+        self.set_rotation(snap_turn(turned + math.degrees(now - angle)))
+
+    def _turn_ends(self) -> None:
+        if self._turn is not None:
+            self._turn = None
+            self.page.changed()
+
+    def set_rotation(self, degrees: float) -> None:
+        self.rotation = int(round(degrees)) % 360
+        self.queue_allocate()
+        if self.page is not None:
+            self.page.view.queue_draw()
+            if self.page.ink is not None:
+                self.page.ink.frame.queue_draw()
 
     def do_dispose(self) -> None:
         overlay = getattr(self, "overlay", None)
@@ -332,8 +545,12 @@ class NotePicture(Gtk.Widget):
 
     def select(self, selected: bool) -> None:
         (self.add_css_class if selected else self.remove_css_class)("selected")
-        self.selection.set_visible(selected)
-        self.handle.set_visible(selected)
+        # A picture the note's frame paints has its outline and handles painted there too (outside its box,
+        # which the text view would clip); these widgets are the fallback without a frame.
+        own = selected and not self.frame.has_css_class("painted")
+        self.selection.set_visible(own)
+        self.handle.set_visible(own)
+        self.rotate_handle.set_visible(own)
 
     def _pressed(self, gesture: Gtk.GestureClick, _count: int, x: float, y: float) -> None:
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
@@ -435,6 +652,9 @@ class RichTextPage:
         # Live co-editing: told when the person moves the caret (notes_live sends it as presence).
         self.live_caret: Callable[[], None] | None = None
         self._structural = 0
+        # The pictures and files the person removed here since the page was loaded or last saved, as
+        # (style, src) counts: a save that loses any other is refused (NotesWindow._save).
+        self.removed: Counter = Counter()
         self._insertion: _Insertion | None = None
         self._deletion: tuple[int, frozenset[str], bool] | None = None
         self._markers: dict[int, tuple[str, int]] | None = None
@@ -807,8 +1027,13 @@ class RichTextPage:
                 found = self._anchor_iter(anchor)
                 if found is not None and start.compare(found) <= 0 < end.compare(found):
                     self.pictures.remove(picture)
+                    self.removed[("image", str(picture.name))] += 1
                     if picture is self.chosen:
                         self.choose_picture(None)
+        for anchor, metadata in self.files:
+            found = self._anchor_iter(anchor)
+            if found is not None and start.compare(found) <= 0 < end.compare(found):
+                self.removed[("file", str(metadata.get("src", "")))] += 1
 
     def _delete_finished(self, buffer: Gtk.TextBuffer, start: Gtk.TextIter, _end: Gtk.TextIter) -> None:
         deletion, self._deletion = self._deletion, None
@@ -980,8 +1205,9 @@ class RichTextPage:
             offset += 1
         return offset
 
-    def apply_remote_edits(self, edits: list[tuple]) -> None:
-        """Another device's change, as notes_crdt.delta_edits gives it, made here in place.
+    def apply_remote_edits(self, edits: list[tuple], local: bool = False) -> None:
+        """Another device's change, as notes_crdt.delta_edits gives it, made here in place. ``local``: an undo
+        or redo made here (what it removes goes in the record of what the person removed).
 
         The caret, the selection and the scroll stay where the person left
         them; nothing is announced as an edit made here (no autosave from
@@ -1005,7 +1231,7 @@ class RichTextPage:
                     end = self.buffer.get_iter_at_offset(end_offset)
                     removed = end_offset - start.get_offset()
                     first = start.get_offset()
-                    self._forget_objects(start, end)
+                    self._forget_objects(start, end, record=local)
                     touched.add(start.get_line())
                     start = self.buffer.get_iter_at_offset(first)
                     self.buffer.delete(start, self.buffer.get_iter_at_offset(first + removed))
@@ -1055,7 +1281,8 @@ class RichTextPage:
                     fields = {}
                 where = self.buffer.get_iter_at_offset(offset)
                 if kind == "image" and NAME_PATTERN.match(str(fields.get("src", ""))):
-                    self._place_picture(where, str(fields["src"]), int(fields.get("width", 0) or 0))
+                    self._place_picture(where, str(fields["src"]), int(fields.get("width", 0) or 0),
+                                        **_picture_look(fields))
                 elif kind == "file" and isinstance(fields, dict):
                     try:
                         self._place_file(where, fields)
@@ -1085,17 +1312,21 @@ class RichTextPage:
             elif style in self.tags:
                 (self.buffer.apply_tag if value else self.buffer.remove_tag)(self.tags[style], first, last)
 
-    def _forget_objects(self, start: Gtk.TextIter, end: Gtk.TextIter) -> None:
+    def _forget_objects(self, start: Gtk.TextIter, end: Gtk.TextIter, record: bool = False) -> None:
         for picture in list(self.pictures):
             found = self._anchor_iter(picture.anchor) if picture.anchor is not None else None
             if found is not None and start.compare(found) <= 0 < end.compare(found):
                 self.pictures.remove(picture)
+                if record:
+                    self.removed[("image", str(picture.name))] += 1
                 if picture is self.chosen:
                     self.choose_picture(None)
         for entry in list(self.files):
             found = self._anchor_iter(entry[0])
             if found is not None and start.compare(found) <= 0 < end.compare(found):
                 self.files.remove(entry)
+                if record:
+                    self.removed[("file", str(entry[1].get("src", "")))] += 1
 
     def draw_markers(self, snapshot: Gtk.Snapshot) -> None:
         markers = self.markers()
@@ -1202,9 +1433,21 @@ class RichTextPage:
         return self.buffer.get_iter_at_child_anchor(anchor)
 
     def insert_picture(self, name: str, at: Gtk.TextIter | None = None, width: int = 0) -> NotePicture:
-        """Put a picture in its own paragraph at a place, or at the caret."""
+        """Put a picture in its own paragraph at a place, or at the caret: one undo step with the note's
+        other picture changes (NoteInk.pictures.adding)."""
         if not self.loading and not self.view.get_editable():
             return
+        with self._adding_picture():
+            picture = self._insert_picture(name, at, width)
+        if self.ink is not None and not self.loading:
+            self.ink.relayout()               # its block's place applies before the first frame shows it
+        return picture
+
+    def _adding_picture(self):
+        edit = getattr(self.ink, "pictures", None) if self.ink is not None else None
+        return edit.adding() if edit is not None and not self.loading else contextlib.nullcontext()
+
+    def _insert_picture(self, name: str, at: Gtk.TextIter | None, width: int) -> NotePicture:
         buffer = self.buffer
         buffer.begin_user_action()
         if at is None:
@@ -1277,9 +1520,10 @@ class RichTextPage:
         self.files.append((anchor, dict(metadata)))
         return anchor
 
-    def _place_picture(self, at: Gtk.TextIter, name: str, width: int) -> Gtk.TextChildAnchor:
+    def _place_picture(self, at: Gtk.TextIter, name: str, width: int, rotation: int = 0,
+                       z: int = 0, **look) -> Gtk.TextChildAnchor:
         anchor = self.buffer.create_child_anchor(at)
-        picture = NotePicture(self, name, width)
+        picture = NotePicture(self, name, width, rotation, z, **look)
         picture.anchor = anchor
         self.view.add_child_at_anchor(picture, anchor)
         self.pictures.append(picture)
@@ -1351,6 +1595,66 @@ class RichTextPage:
         self.insert_picture(name, at)
         return True
 
+    def import_pdf(self, data: bytes, done: Callable[[int], None] = lambda _count: None) -> bool:
+        """Every page of a PDF as a picture to write on, one page per idle step (the window keeps
+        drawing). On a Canvas the pages stack at their own size below everything; elsewhere they follow
+        the caret, a column wide. `done(pages)` when the last one is in."""
+        if not self.loading and not self.view.get_editable():
+            return False
+        from .notes_pdf import MAX_PAGES, page_png, pdf_document
+        document = pdf_document(data)
+        if document is None:
+            self.on_problem("That PDF could not be opened.")
+            return False
+        count = document.get_n_pages()
+        if count > MAX_PAGES:
+            self.on_problem(f"Only the first {MAX_PAGES} pages are added.")
+        count = min(count, MAX_PAGES)
+        ink = self.ink if self.ink is not None and self.ink.layout == "canvas" else None
+        state = {"next": 0, "y": ink.free_row() if ink is not None else 0.0}
+
+        def step() -> bool:
+            index = state["next"]
+            if index >= count or (not self.loading and not self.view.get_editable()):
+                done(index)
+                return False
+            png, width, height = page_png(document, index)
+            try:
+                name = self._store_picture(png)
+            except (PictureError, OSError) as error:
+                self.on_problem(str(error) if isinstance(error, PictureError) else "The page could not be saved.")
+                done(index)
+                return False
+            if ink is not None:
+                row = ink._body_line()
+                for _ in range(400):            # below the lines the last page's block still holds
+                    if ink._hit(0.0, state["y"]) is None:
+                        break
+                    state["y"] += row
+            if ink is not None and ink.place_at(0.0, state["y"]):
+                line = self.buffer.get_iter_at_mark(self.buffer.get_insert()).get_line()
+                found = ink._block_of_line(line)
+                if found is not None:
+                    _k, first, bx, by, _w = found
+                    self.add_place(first, bx, by, max(120.0, width))
+                    state["y"] = by + height + ink.PDF_GAP
+            picture = self.insert_picture(name, width=int(round(width)))
+            if picture is not None:
+                picture.fit()
+            state["next"] = index + 1
+            return True
+
+        GLib.idle_add(step)
+        return True
+
+    def _store_picture(self, data: bytes) -> str:
+        if hasattr(self, "picture_paths"):      # the fixture library: a scratch copy, never the real store
+            directory = self.ink.directory if self.ink is not None else Path(GLib.get_tmp_dir())
+            name = store_picture(data, directory)
+            self.picture_paths[name] = directory / name
+            return name
+        return store_picture(data)
+
     def import_texture(self, texture: Gdk.Texture, at: Gtk.TextIter | None = None) -> bool:
         if not self.loading and not self.view.get_editable():
             return False
@@ -1366,7 +1670,8 @@ class RichTextPage:
             if not path:
                 continue
             try:
-                data = Path(path).read_bytes() if Path(path).stat().st_size <= MAX_PICTURE_BYTES else b""
+                limit = MAX_PDF_BYTES if path.lower().endswith(".pdf") else MAX_PICTURE_BYTES
+                data = Path(path).read_bytes() if Path(path).stat().st_size <= limit else b""
             except OSError:
                 continue
             if not data:
@@ -1379,6 +1684,9 @@ class RichTextPage:
         return count
 
     def _import_any(self, data: bytes, at: Gtk.TextIter | None) -> bool:
+        from .notes_pdf import is_pdf
+        if is_pdf(data):
+            return self.import_pdf(data)
         if picture_kind(data) is None:
             # Anything else GTK can read (TIFF, BMP, AVIF...) is kept as PNG.
             try:
@@ -1485,19 +1793,24 @@ class RichTextPage:
         bx, by = self.view.window_to_buffer_coords(Gtk.TextWindowType.WIDGET, int(x), int(y))
         found, at = self.view.get_iter_at_location(bx, by)
         at = at if found else self.buffer.get_end_iter()
-        if self.ink is not None and self.ink.place_at(x, y):
-            at = None                     # Pages/Canvas: dropped in empty space, a block starts there
-        if isinstance(value, Gdk.Texture):
-            return self.import_texture(value, at)
-        files = value.get_files() if hasattr(value, "get_files") else []
-        return self.import_files([file for file in files if _looks_like_picture(file)], at) > 0
+        with self._adding_picture():          # the block started for it and the picture: one undo step
+            if self.ink is not None and self.ink.place_at(x, y):
+                at = None                     # Pages/Canvas: dropped in empty space, a block starts there
+            if isinstance(value, Gdk.Texture):
+                return self.import_texture(value, at)
+            files = value.get_files() if hasattr(value, "get_files") else []
+            return self.import_files([file for file in files if _looks_like_picture(file)], at) > 0
 
     def choose_picture(self, picture: NotePicture | None, *, show_bar: bool = True) -> None:
         if not show_bar and self.picture_bar is not None:
             self.picture_bar.popdown()
         if self.chosen is not None and self.chosen is not picture:
             self.chosen.select(False)
-        self.chosen = picture
+        changed, self.chosen = self.chosen is not picture, picture
+        # A chosen picture takes the keys (notes_picture_edit.install_keys): no caret blinks beside it.
+        self.view.set_cursor_visible(picture is None)
+        if changed:
+            self.on_chosen()
         if picture is None:
             if self.picture_bar is not None:
                 self.picture_bar.popdown()
@@ -1505,6 +1818,84 @@ class RichTextPage:
         picture.select(True)
         if show_bar and self.picture_commands is not None:
             self.picture_commands(picture)
+
+    def stacked_pictures(self) -> list:
+        """Pictures in drawing order: by stacking, then as they come in the text."""
+        order = {id(p): n for n, p in enumerate(self.pictures)}
+        return sorted(self.pictures, key=lambda p: (p.z, order[id(p)]))
+
+    def picture_box(self, picture: NotePicture, dy: float = 0.0):
+        """Where `picture` shows, in the text view's units: (cx, cy, w, h, degrees) of the image unturned,
+        about its middle, a hand's live move/scale/turn included; None while it is not laid out."""
+        ok, bounds = picture.compute_bounds(self.view)
+        w, h = picture.frame.get_width(), picture.frame.get_height()   # the image, unturned
+        if not ok or w < 1 or h < 1:
+            return None
+        cx = bounds.get_x() + bounds.get_width() / 2
+        cy = bounds.get_y() + bounds.get_height() / 2 + dy
+        rot = picture.rotation
+        live = picture.live
+        if live:
+            cx, cy = cx + live.get("dx", 0.0), cy + live.get("dy", 0.0)
+            w, h = w * live.get("k", 1.0), h * live.get("k", 1.0)
+            rot = live.get("rot", rot)
+        return cx, cy, float(w), float(h), rot
+
+    def paint_pictures(self, snapshot, host: Gtk.Widget, front: bool, dy=lambda _picture: 0.0) -> None:
+        """Paint the pictures behind the text (front=False) or in front of it, in `host`'s coordinates,
+        turned about their middles. `dy(picture)`: how far the picture's block is drawn lower."""
+        ok2, origin = self.view.compute_point(host, Graphene.Point().init(0, 0))
+        ok3, unit = self.view.compute_point(host, Graphene.Point().init(1, 0))
+        if not (ok2 and ok3):
+            return
+        scale = unit.x - origin.x       # the view is only moved and scaled in the note's frame
+        native = host.get_native()
+        surface = native.get_surface() if native is not None else None
+        drawn = scale * (host.pinch_scale if getattr(host, "pinch_from", None) is not None else 1.0)
+        px = drawn * (surface.get_scale() if surface is not None else host.get_scale_factor())
+        for picture in self.stacked_pictures():
+            if ((picture.z > 0) != front or picture.texture is None or not picture.get_mapped()
+                    or not picture.frame.has_css_class("painted")):
+                continue
+            box = self.picture_box(picture, dy(picture))
+            if box is None:
+                continue
+            snapshot.save()
+            snapshot.translate(origin)       # 2D steps only: a general matrix is not drawn by every renderer
+            snapshot.scale(scale, scale)
+            paint_picture(snapshot, picture, box, self.view, px, host.queue_draw, drawn)
+            snapshot.restore()
+
+    def restack(self, picture: NotePicture, step: int) -> bool:
+        """Bring `picture` forward (step 1) or send it backward (-1) one place among the pictures it
+        overlaps, the text being one place between those behind it and those in front."""
+        def box(p):
+            ok, b = p.compute_bounds(self.view)
+            return (b.get_x(), b.get_y(), b.get_x() + b.get_width(), b.get_y() + b.get_height()) if ok else None
+        mine = box(picture)
+        if mine is None:
+            return False
+        near = [p for p in self.stacked_pictures() if p is picture or (
+            (b := box(p)) is not None and b[0] < mine[2] and b[2] > mine[0] and b[1] < mine[3] and b[3] > mine[1])]
+        TEXT = object()
+        stack = [p for p in near if p.z <= 0] + [TEXT] + [p for p in near if p.z > 0]
+        at = stack.index(picture)
+        to = at + step
+        if not 0 <= to < len(stack):
+            return False
+        stack[at], stack[to] = stack[to], stack[at]
+        text = stack.index(TEXT)
+        for n, p in enumerate(stack):
+            if p is not TEXT:
+                p.z = n - text if n > text else n - text + 1   # ..., -1, 0 | TEXT | 1, 2, ...
+        self.view.queue_draw()
+        if self.ink is not None:
+            self.ink.frame.queue_draw()
+        self.changed()
+        return True
+
+    def on_chosen(self) -> None:
+        """Replaced by the window: the chosen picture changed (its bar shows while one is chosen)."""
 
     def picture_menu(self, picture: NotePicture, x: float, y: float) -> None:
         self.choose_picture(picture, show_bar=False)
@@ -1539,6 +1930,13 @@ class RichTextPage:
     def replace_picture(self, picture: NotePicture, name: str) -> None:
         if not self.loading and not self.view.get_editable():
             return
+        if self.ink is not None and picture in self.pictures:
+            # Same size, place and turn; one undo step (notes_picture_edit).
+            self.ink.pictures.replace(picture, name)
+            self._mark(picture)
+            return
+        if picture.name and name != picture.name:
+            self.removed[("image", str(picture.name))] += 1   # the old image is one the person removed
         picture.name = name
         picture.width = 0
         picture.load()
@@ -1550,6 +1948,7 @@ class RichTextPage:
     def clear(self) -> None:
         self.clear_collaborators()
         self.choose_picture(None)
+        self.removed.clear()
         self.loading = True
         try:
             self.buffer.set_text("")
@@ -1582,7 +1981,8 @@ class RichTextPage:
                 if run['style'] == 'file':
                     self._place_file(self.buffer.get_end_iter(), run)
                 elif NAME_PATTERN.match(str(run.get('src', ''))):
-                    self._place_picture(self.buffer.get_end_iter(), str(run["src"]), int(run.get("width", 0) or 0))
+                    self._place_picture(self.buffer.get_end_iter(), str(run["src"]), int(run.get("width", 0) or 0),
+                                        **_picture_look(run))
             self.buffer.insert(self.buffer.get_end_iter(), body[cursor:].replace(OBJECT, ""))
             length = self.buffer.get_char_count()
             trailing: set[str] = set()
@@ -1628,12 +2028,16 @@ class RichTextPage:
         carriers = self._carriers()
         for run in runs:
             if run.get("style") == "place":
+                if not all(isinstance(run.get(k), (int, float)) for k in ("x", "y", "w")):
+                    continue   # a place without its fields (an older live document's empty last run)
                 it = self.buffer.get_iter_at_offset(min(self.buffer_offset(int(run["start"]), carriers),
                                                         self.buffer.get_char_count()))
-                self.add_place(it.get_line(), float(run["x"]), float(run["y"]), float(run["w"]))
+                self.add_place(it.get_line(), float(run["x"]), float(run["y"]), float(run["w"]), claim=False)
 
-    def add_place(self, line: int, x: float, y: float, w: float) -> None:
+    def add_place(self, line: int, x: float, y: float, w: float, claim: bool = True) -> None:
         """Start a placed block at paragraph `line` (replacing one that starts there)."""
+        if claim and self.ink is not None and hasattr(self.ink, "claim_places"):
+            self.ink.claim_places()
         self.places = [p for p in self.places if p[0].get_deleted() or
                        self.buffer.get_iter_at_mark(p[0]).get_line() != line]
         it = self.buffer.get_iter_at_line(line)
@@ -1709,6 +2113,7 @@ class RichTextPage:
             run = {"start": at, "end": at + 1, "style": "image", "src": picture.name}
             if picture.width > 0:
                 run["width"] = int(picture.width)
+            run.update(picture_fields(picture))
             runs.append(run)
         for anchor, metadata in self.files:
             found = self._anchor_iter(anchor)
@@ -1744,4 +2149,5 @@ _KEPT_AS_IS = ("image/png", "image/jpeg", "image/gif", "image/webp")
 
 def _looks_like_picture(file) -> bool:
     name = (file.get_basename() or "").lower()
-    return name.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".avif", ".heic"))
+    return name.endswith((".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".avif", ".heic",
+                          ".pdf"))

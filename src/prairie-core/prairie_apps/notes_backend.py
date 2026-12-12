@@ -671,6 +671,51 @@ class NotesStore:
             raise KeyError(folder_id)
         self._normalize_note_order(None)
 
+    def trash_folder(self, folder_id: str) -> dict:
+        """Delete a folder and the folders in it: their pages go to Recently Deleted, in one transaction.
+
+        Returns what restore_trashed_folder needs to put the folders, their marks and places, and their
+        pages back as they were.
+        """
+        self.get_folder(folder_id)
+        parents = self.folder_parents()
+        folder_ids = {folder_id}
+        while grown := {child for child, parent in parents.items() if parent in folder_ids} - folder_ids:
+            folder_ids |= grown
+        marks = tuple(f"{prefix}{fid}" for fid in folder_ids for prefix in ("mark:folder:", "folder-parent:"))
+        holes = ",".join("?" * len(folder_ids))
+        folders = [dict(row) for row in self.connection.execute(
+            f"SELECT * FROM folders WHERE id IN ({holes})", tuple(folder_ids))]
+        metadata = [tuple(row) for row in self.connection.execute(
+            f"SELECT key,value FROM metadata WHERE key IN ({','.join('?' * len(marks))})", marks)]
+        notes = [(row["id"], row["folder_id"], row["deleted_at"] is None) for row in self.connection.execute(
+            f"SELECT id,folder_id,deleted_at FROM notes WHERE folder_id IN ({holes})", tuple(folder_ids))]
+        now = _now()
+        with self.connection:
+            self.connection.executemany(
+                "UPDATE notes SET deleted_at=?,modified_at=? WHERE id=? AND deleted_at IS NULL",
+                [(now, now, note_id) for note_id, _folder, visible in notes if visible])
+            self.connection.execute(f"DELETE FROM folders WHERE id IN ({holes})", tuple(folder_ids))
+            self.connection.execute(f"DELETE FROM metadata WHERE key IN ({','.join('?' * len(marks))})", marks)
+        self._normalize_note_order(None)
+        return {"folder_ids": folder_ids, "folders": folders, "metadata": metadata, "notes": notes}
+
+    def restore_trashed_folder(self, trashed: dict) -> None:
+        """Undo trash_folder: the folders come back with their pages, as they were."""
+        now = _now()
+        with self.connection:
+            for folder in trashed["folders"]:
+                self.connection.execute(
+                    "INSERT OR IGNORE INTO folders(id,name,favorite,sort_order,expanded) VALUES(?,?,?,?,?)",
+                    (folder["id"], folder["name"], folder["favorite"], folder["sort_order"], folder["expanded"]))
+            self.connection.executemany("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)", trashed["metadata"])
+            for note_id, folder_id, visible in trashed["notes"]:
+                if visible:
+                    self.connection.execute(
+                        "UPDATE notes SET deleted_at=NULL,modified_at=?,folder_id=? WHERE id=?", (now, folder_id, note_id))
+                else:
+                    self.connection.execute("UPDATE notes SET folder_id=? WHERE id=?", (folder_id, note_id))
+
     def _next_order(self, table: str, *, folder_id: str | None = None) -> int:
         if table == "notes":
             row = self.connection.execute(

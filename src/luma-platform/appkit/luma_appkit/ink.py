@@ -2,8 +2,8 @@
 """Handwriting ink, without GTK: strokes, smoothing, outlines, erasing, undo and the ink layer format.
 
 A stroke is a centre line of samples (x, y in points, pressure 0-1, tilt 0-1, ms since the previous sample).
-`StrokeBuilder` smooths live input (one-euro filter on position, eased pressure; mouse and touch get a
-speed-derived pressure) and `outline()` turns a centre line into the filled shape that is drawn: variable
+`StrokeBuilder` keeps every live sample as it came, with its time (no smoothing: a filter makes fast
+writing lag and then jump; mouse and touch get a speed-derived pressure) and `outline()` turns a centre line into the filled shape that is drawn: variable
 width with round caps for the pen and pencil, a flat chisel for the highlighter.
 
 `InkLayer` is one note's ink, stored as a content-addressed blob (gzip of canonical JSON, "lumaink": 1).
@@ -15,10 +15,14 @@ an erase writes copies of what was erased, so undo never needs anything a merge 
 from __future__ import annotations
 
 import base64
+import bisect
+import functools
 import gzip
 import hashlib
+import itertools
 import json
 import math
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -29,7 +33,7 @@ _UNIT = 16  # stored positions are 1/16 pt
 
 # tool -> (radius at no pressure, radius at full pressure, as fractions of width / 2; flat ends)
 TOOL_SHAPE = {
-    'pen': (0.3, 1.0, False),
+    'pen': (0.45, 1.0, False),
     'pencil': (0.45, 0.8, False),
     'highlighter': (1.0, 1.0, True),
 }
@@ -94,15 +98,24 @@ class Stroke:
 
     def radius(self, pressure: float) -> float:
         lo, hi, _ = TOOL_SHAPE.get(self.tool, TOOL_SHAPE['pen'])
-        return self.width / 2 * (lo + (hi - lo) * max(0.0, min(1.0, pressure)))
+        # Square root: pens report light writing as 0.0-0.3 (Surface Slim Pen: median 0.22), which a straight
+        # line would draw as a hairline that comes and goes with the hand; this keeps light writing solid.
+        return self.width / 2 * (lo + (hi - lo) * math.sqrt(max(0.0, min(1.0, pressure))))
 
     def bounds(self) -> tuple[float, float, float, float]:
+        # Kept once worked out: layout asks for every stroke's box on each pass (a full page has thousands).
+        kept = self.__dict__.get('_box')
+        if kept is not None and kept[0] is self.points and kept[1] == (self.width, self.tool):
+            return kept[2]
         if not self.points:
-            return (0.0, 0.0, 0.0, 0.0)
-        r = self.radius(1.0) + 1
-        xs = [p[0] for p in self.points]
-        ys = [p[1] for p in self.points]
-        return (min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r)
+            box = (0.0, 0.0, 0.0, 0.0)
+        else:
+            r = self.radius(1.0) + 1
+            xs = [p[0] for p in self.points]
+            ys = [p[1] for p in self.points]
+            box = (min(xs) - r, min(ys) - r, max(xs) + r, max(ys) + r)
+        self.__dict__['_box'] = (self.points, (self.width, self.tool), box)
+        return box
 
     def outline(self) -> list[tuple[float, float]]:
         return outline(self.points, self.radius, flat=TOOL_SHAPE.get(self.tool, TOOL_SHAPE['pen'])[2])
@@ -132,42 +145,33 @@ class StrokeBuilder:
     """Feeds live samples into a stroke. `add()` is cheap enough to call for every hardware sample (240 Hz
     pens send several per frame); `points` is what the live stroke draws this frame."""
 
-    MIN_STEP = 0.35  # points; closer samples only update pressure
-
     def __init__(self, tool: str = 'pen', ink: str = 'ink', width: float = 2.0):
         self.tool, self.ink, self.width = tool, ink, width
         self.points: list[tuple] = []
-        self._fx, self._fy = OneEuro(), OneEuro()
-        self._p = None
-        self._raw = None
         self._t = None
 
     def add(self, x: float, y: float, pressure: float | None = None, tilt: float = 0.0,
             t_ms: float | None = None) -> None:
+        """One sample, kept as it came (only an exact repeat of the last position just updates it)."""
         t_ms = time.monotonic() * 1000 if t_ms is None else t_ms
         dt = 0 if self._t is None else max(0, int(round(t_ms - self._t)))
+        last = self.points[-1] if self.points else None
         if pressure is None:  # mouse, touch: faster is thinner, as a felt-tip
-            if self._raw is None or dt <= 0:
-                pressure = 0.7
+            if last is None or dt <= 0:
+                pressure = 0.7 if last is None else last[2]
             else:
-                speed = math.hypot(x - self._raw[0], y - self._raw[1]) / max(1, dt)  # pt per ms
+                speed = math.hypot(x - last[0], y - last[1]) / dt  # pt per ms
                 pressure = max(0.35, min(1.0, 1.0 - speed * 0.35))
-        self._p = pressure if self._p is None else self._p + (pressure - self._p) * 0.5
-        self._raw, self._t = (x, y), t_ms
-        sx, sy = self._fx(x, t_ms / 1000), self._fy(y, t_ms / 1000)
-        if self.points and math.hypot(sx - self.points[-1][0], sy - self.points[-1][1]) < self.MIN_STEP:
-            last = self.points[-1]
-            self.points[-1] = (last[0], last[1], self._p, tilt, last[4])
+                pressure = last[2] + (pressure - last[2]) * 0.5   # a made-up pressure: eased, not jumpy
+        if last is not None and (x, y) == (last[0], last[1]):
+            self.points[-1] = (x, y, max(last[2], pressure), tilt, last[4])
             return
-        self.points.append((sx, sy, self._p, tilt, dt))
+        if self._t is None or t_ms >= self._t:
+            self._t = t_ms
+        self.points.append((x, y, pressure, tilt, dt))
 
     def finish(self) -> Stroke | None:
-        """Ends where the pen lifted (the filter lags a little) and returns the stroke, or None for a tap
-        that drew nothing."""
-        if self._raw is not None and self.points:
-            last = self.points[-1]
-            if math.hypot(self._raw[0] - last[0], self._raw[1] - last[1]) >= self.MIN_STEP:
-                self.points.append((self._raw[0], self._raw[1], self._p, last[3], 0))
+        """The stroke, or None for a tap that drew nothing."""
         if not self.points:
             return None
         if len(self.points) == 1:  # a dot
@@ -194,14 +198,21 @@ def outline(points, radius, flat: bool = False, cap_steps: int = 8) -> list[tupl
                 for a in (2 * math.pi * i / (cap_steps * 2) for i in range(cap_steps * 2))]
     left, right, normals = [], [], []
     n = len(pts)
+    reach = 0.5  # pt: neighbours closer than this give the direction no better than sensor noise
     for i in range(n):
-        ax, ay = pts[max(0, i - 1)][:2]
-        bx, by = pts[min(n - 1, i + 1)][:2]
+        x, y = pts[i][:2]
+        a = i - 1
+        while a > 0 and abs(pts[a][0] - x) + abs(pts[a][1] - y) < reach:
+            a -= 1
+        b = i + 1
+        while b < n - 1 and abs(pts[b][0] - x) + abs(pts[b][1] - y) < reach:
+            b += 1
+        ax, ay = pts[max(0, a)][:2]
+        bx, by = pts[min(n - 1, b)][:2]
         dx, dy = bx - ax, by - ay
         d = math.hypot(dx, dy) or 1.0
         nx, ny = -dy / d, dx / d
         r = radius(pts[i][2])
-        x, y = pts[i][:2]
         left.append((x + nx * r, y + ny * r))
         right.append((x - nx * r, y - ny * r))
         normals.append((nx, ny, r))
@@ -520,6 +531,17 @@ def snap(stroke: Stroke, straight: bool = False) -> Stroke | None:
     return clean
 
 
+_ITEMS = '\x00items\x00'   # stands in for the items while the rest of a layer is encoded (see to_blob)
+
+
+def _frozen(item: dict) -> dict:
+    """A copy of an item that later changes to it (an anchor updated in place) do not reach."""
+    copy = dict(item)
+    if 'anchor' in copy:
+        copy['anchor'] = json.loads(json.dumps(copy['anchor']))
+    return copy
+
+
 class InkLayer:
     """One note's ink. See the module docstring for the merge rule."""
 
@@ -527,13 +549,20 @@ class InkLayer:
                  width: float = 0.0, device: str = 'local'):
         self.id = id or str(uuid.uuid4())
         self.layout, self.paper, self.size, self.width = layout, paper, size, width
+        self.paper_colour = ''  # '' = follows light and dark; else one of PAPER_COLOURS or '#rrggbb' (kept only when set)
         self.view_at = ''  # clock of the last layout/paper/size choice ('' = never chosen)
+        # Which layout the text's placed blocks belong to ('' = the current one), and each other layout's
+        # own block places, kept while it is not shown: {'canvas'|'pages': [[offset, ctx, x, y, w], ...]}.
+        # A Canvas keeps its board when the note is read as Pages or Scroll. Carried with the view choice.
+        self.places_for = ''
+        self.places_kept: dict[str, list] = {}
         self.device = device
         self.items: dict[str, dict] = {}
         self.erased: dict[str, str] = {}
         self.moved: dict[str, list] = {}
         self._strokes: dict[str, Stroke] = {}
         self._shown: dict[str, tuple] = {}
+        self._order = None  # (items/erased key, visible ids in drawing order)
 
     def add(self, stroke: Stroke, stamp: str | None = None) -> str:
         stroke.at = stamp or clock(self.device)
@@ -580,37 +609,83 @@ class InkLayer:
         for i in ids:
             self.set_matrix(i, compose(m, self.matrix(i)), stamp)
 
+    def ids(self) -> list[str]:
+        """Visible strokes' ids in drawing order (oldest first). The list is shared: do not change it."""
+        # Kept until an item is added or erased (items never change their stamp once written; a merge or a
+        # load brings new dicts): drawing and layout ask for it several times per stroke.
+        key = (id(self.items), len(self.items), id(self.erased), len(self.erased))
+        order = getattr(self, '_order', None)
+        if order is not None and order[0] != key:
+            was = order[0]
+            if key[0] == was[0] and key[2:] == was[2:] and key[1] > was[1]:
+                # only added since (a dict keeps insertion order: the new ones are its last keys)
+                ids, keys = list(order[1]), list(order[2])
+                for i in list(itertools.islice(reversed(self.items), key[1] - was[1]))[::-1]:
+                    it = self.items[i]
+                    if i in self.erased or it.get('k') != 'stroke':
+                        continue
+                    k = (_clock_key(it.get('at', '')), i)
+                    at = len(keys) if not keys or k >= keys[-1] else bisect.bisect(keys, k)
+                    ids.insert(at, i)
+                    keys.insert(at, k)
+                order = self._order = (key, ids, keys)
+            else:
+                order = None
+        if order is None:
+            live = sorted((_clock_key(it.get('at', '')), i) for i, it in self.items.items()
+                          if i not in self.erased and it.get('k') == 'stroke')
+            order = self._order = (key, [i for _k, i in live], live)
+        return order[1]
+
     def strokes(self) -> list[Stroke]:
         """Visible strokes in drawing order (oldest first)."""
-        live = [i for i, it in self.items.items() if i not in self.erased and it.get('k') == 'stroke']
-        live.sort(key=lambda i: (_clock_key(self.items[i].get('at', '')), i))
-        return [self.stroke(i) for i in live]
+        return [self.stroke(i) for i in self.ids()]
 
     LAYOUTS = ('scroll', 'pages', 'canvas')
     PAPERS = ('plain', 'lines', 'grid', 'dots')
     SIZES = ('a4', 'letter')
+    #: The paper's colour ('' follows light and dark). Older builds read past the key (from_json takes
+    #: only what it knows); a save by one drops it, and a merge then prefers the copy that has it.
+    PAPER_COLOURS = ('', 'white', 'cream', 'grey', 'dark')
+    _PAPER_HEX = re.compile(r'#[0-9a-f]{6}')
+
+    @classmethod
+    def paper_colour_ok(cls, value) -> bool:
+        """A preset name or a custom '#rrggbb' (lower case; builds before custom colours read past it)."""
+        return isinstance(value, str) and (value in cls.PAPER_COLOURS or cls._PAPER_HEX.fullmatch(value) is not None)
 
     def set_view(self, layout: str | None = None, paper: str | None = None, size: str | None = None,
-                 stamp: str | None = None) -> None:
-        """Choose the note's layout, paper or page size; the latest choice wins in a merge."""
+                 stamp: str | None = None, paper_colour: str | None = None) -> None:
+        """Choose the note's layout, paper, page size or paper colour; the latest choice wins in a merge."""
+        if isinstance(paper_colour, str) and paper_colour.startswith('#'):
+            paper_colour = paper_colour.lower()
         for value, allowed in ((layout, self.LAYOUTS), (paper, self.PAPERS), (size, self.SIZES)):
             if value is not None and value not in allowed:
                 raise ValueError(f'{value!r} is not one of {allowed}')
+        if paper_colour is not None and not self.paper_colour_ok(paper_colour):
+            raise ValueError(f'{paper_colour!r} is not one of {self.PAPER_COLOURS} or #rrggbb')
         self.layout = layout or self.layout
         self.paper = paper or self.paper
         self.size = size or self.size
+        if paper_colour is not None:
+            self.paper_colour = paper_colour
         self.view_at = stamp or clock(self.device)
 
     def merge(self, other: 'InkLayer') -> 'InkLayer':
         """The union of two saves of one layer. Order-independent: a.merge(b) and b.merge(a) write the same
         bytes, so two devices merging the same pair agree on one blob (no ping-pong of snapshots)."""
         def view_key(layer):
-            return (_clock_key(layer.view_at), layer.view_at, layer.layout, layer.paper, layer.size, layer.width)
+            # same choice (stamp), one copy saved by a build without paper colours: the copy with one wins
+            return (_clock_key(layer.view_at), layer.view_at, layer.paper_colour != '', layer.layout, layer.paper,
+                    layer.size, layer.width, layer.paper_colour)
         view, rest = (other, self) if view_key(other) > view_key(self) else (self, other)
         ids = [i for i in (self.id, other.id) if i]
         m = InkLayer(min(ids) if ids else None, view.layout, view.paper, view.size,
                      view.width or rest.width, self.device)
         m.view_at = view.view_at
+        m.paper_colour = view.paper_colour
+        m.places_for = view.places_for
+        m.places_kept = json.loads(json.dumps(view.places_kept))
 
         def later(a, b, key):
             return b if (key(b), json.dumps(b, sort_keys=True)) > (key(a), json.dumps(a, sort_keys=True)) else a
@@ -631,11 +706,35 @@ class InkLayer:
     def to_json(self) -> dict:
         return {'lumaink': FORMAT, 'id': self.id, 'layout': self.layout, 'paper': self.paper, 'size': self.size,
                 'width': self.width, 'items': self.items, 'erased': self.erased, 'moved': self.moved,
-                **({'view_at': self.view_at} if self.view_at else {})}
+                **({'view_at': self.view_at} if self.view_at else {}),
+                **({'paper_colour': self.paper_colour} if self.paper_colour else {}),
+                **({'places_for': self.places_for} if self.places_for else {}),
+                **({'places_kept': self.places_kept} if self.places_kept else {})}
 
     def to_blob(self) -> bytes:
-        text = json.dumps(self.to_json(), sort_keys=True, separators=(',', ':'), ensure_ascii=False)
-        return gzip.compress(text.encode('utf-8'), mtime=0)
+        # The same bytes as json.dumps(self.to_json(), sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+        # gzipped, but each item is encoded once and kept while it stays equal (a full page has thousands and
+        # is saved every few seconds while writing), and an unchanged text is not compressed again.
+        dump = functools.partial(json.dumps, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+        kept = getattr(self, '_item_json', None)
+        if kept is None:
+            kept = self._item_json = {}
+        parts, fresh = [], {}
+        for i in sorted(self.items):
+            item = self.items[i]
+            hit = kept.get(i)
+            if hit is None or hit[0] != item:
+                hit = (_frozen(item), dump(item))
+            fresh[i] = hit
+            parts.append(dump(i) + ':' + hit[1])
+        self._item_json = fresh
+        text = dump({**self.to_json(), 'items': _ITEMS}).replace(dump(_ITEMS), '{' + ','.join(parts) + '}', 1)
+        last = getattr(self, '_blob', None)
+        if last is not None and last[0] == text:
+            return last[1]
+        blob = gzip.compress(text.encode('utf-8'), mtime=0)
+        self._blob = (text, blob)
+        return blob
 
     def blob_name(self) -> str:
         return hashlib.sha256(self.to_blob()).hexdigest() + '.ink'
@@ -650,6 +749,14 @@ class InkLayer:
         layer.erased = dict(data.get('erased', {}))
         layer.moved = {k: list(v) for k, v in data.get('moved', {}).items()}
         layer.view_at = str(data.get('view_at', ''))
+        colour = data.get('paper_colour', '')
+        layer.paper_colour = colour if cls.paper_colour_ok(colour) else ''   # a newer build's colour: follow light/dark
+        owner = data.get('places_for', '')
+        layer.places_for = owner if owner in ('canvas', 'pages') else ''
+        kept = data.get('places_kept', {})
+        layer.places_kept = ({k: [list(p) for p in v if isinstance(p, list) and len(p) == 5]
+                              for k, v in kept.items() if k in ('canvas', 'pages') and isinstance(v, list)}
+                             if isinstance(kept, dict) else {})
         return layer
 
     @classmethod

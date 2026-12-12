@@ -1050,6 +1050,26 @@ button.lumaui-file-summary > box { border-spacing: var(--lumaui-bar-file-summary
 box.lumaui-tool-palette { padding: var(--lumaui-bar-tool-palette-padding); border-radius: var(--lumaui-bar-tool-palette-radius); }
 box.lumaui-tool-palette.phone { padding: var(--lumaui-bar-tool-palette-phone-padding); border-radius: var(--lumaui-bar-tool-palette-phone-radius); }
 box.lumaui-tool-palette-row { border-spacing: var(--lumaui-bar-tool-palette-gap); }
+/* Tool mode (ActionCenter.show_tools): the tool keys share the bar row's rhythm; the lit tool's details
+ * (PenTools: quick widths and colours, modes, actions) sit over the row, the grown details over them. */
+box.lumaui-ac-tool-keys box.lumaui-tool-palette-row { border-spacing: var(--lumaui-ac-bar-gap); }
+.lumaui-action-center.phone box.lumaui-ac-tool-keys box.lumaui-tool-palette-row { border-spacing: var(--lumaui-ac-phone-bar-gap); }
+box.lumaui-ac-tool-details { border-spacing: 2px; }
+box.lumaui-pen-actions { border-spacing: var(--lumaui-ac-bar-gap); }
+/* A phone: the eraser's modes are a thumb's target, as the bar's own keys are. */
+.lumaui-pen-details.phone box.lumaui-pen-modes button { min-height: 40px; padding: 0 18px; }
+box.lumaui-pen-styles, box.lumaui-pen-widths, box.lumaui-pen-colours { border-spacing: var(--lumaui-bar-tool-palette-gap); }
+box.lumaui-pen-styles > box.lumaui-bar-rule.explicit-rule {
+  min-width: 1px; min-height: var(--lumaui-bar-toolbar-rule-height); background: @luma_line;
+  margin-left: var(--lumaui-bar-toolbar-rule-margin); margin-right: var(--lumaui-bar-toolbar-rule-margin);
+}
+.lumaui-pen-tools button.lumaui-pen-width { padding: 0 2px; }
+.lumaui-pen-tools button.lumaui-pen-width.on, .lumaui-pen-tools button.lumaui-bar-button.on:not(.primary) {
+  background: @luma_chip; color: @luma_ink;
+  box-shadow: inset 0 1px 0 @luma_chip_highlight, 0 0 0 1px @luma_chip_ring, 0 1px 2px @luma_chip_shadow, 0 3px 8px -3px @luma_chip_drop;
+}
+box.lumaui-pen-detail { padding: 6px 6px 8px; border-bottom: 1px solid @luma_hairline; margin-bottom: 4px; }
+box.lumaui-pen-palette button.luma-color-swatch { min-width: 30px; min-height: 30px; }
 /* A form supplies its own inner geometry instead of nesting the menu inset. */
 scrolledwindow.lumaui-ac-panel.unpadded > viewport { padding: 0; }
 

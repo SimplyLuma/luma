@@ -48,6 +48,7 @@ BUS = "org.projectluma.Coedit1"
 PATH = "/org/projectluma/Coedit1"
 BATCH_MS = 100                 # at most ten batches a second, one in flight
 FLUSH_MS = 0                   # typing reaches the document as soon as the keystroke is done
+INK_WAIT_MS = 20               # ...ink once the stroke is finished and drawn
 DURABLE_QUIET_S = 10           # the account's copy after this long without a change...
 DURABLE_MAX_S = 60             # ...and at least this often while typing goes on
 PRESENCE_REPEAT_S = 15         # presence is said again this often, so a peer that joined late sees the caret
@@ -122,6 +123,13 @@ class LivePage:
         self.was_editable: bool | None = None
         self.hold_source = 0
         self.remote_ink: dict | None = None   # the last ink run another device put in the document
+
+    def _shown(self) -> bool:
+        """The window's editor holds this page. Only then may the editor go into this document, or the
+        document into the editor: a document never takes another note's content, nor gives it its own."""
+        current = getattr(self.window, "current", None)
+        return (not self.closed and current is not None and current.id == self.note_id
+                and getattr(self.window, "_page_note_id", self.note_id) == self.note_id)
 
     # ------------------------------------------------------------ opening
     def open(self) -> None:
@@ -198,6 +206,8 @@ class LivePage:
 
     def _reconcile_row(self) -> None:
         """The editor shows the page as saved; make it and the document agree before they are bound."""
+        if not self._shown():
+            return
         title, body, runs = self.window._page_state()
         if self._same(title, body, runs):
             return
@@ -210,11 +220,35 @@ class LivePage:
             # A version this document has (it is newer here), or one from a device whose edits are on their way.
             self.window.live_show(*self.doc.materialize())
             return
+        if self._keeps_document(row, (title, body, runs)):
+            self.window.live_show(*self.doc.materialize())
+            return
         # Saved by a device without documents (an older Notes, the web): merged as edits, never a copy.
         sv = self.doc.state_vector()
         if self.doc.set_content(title, body, runs, origin=IMPORT):
             self.outbox.append(self.doc.update_since(sv))
             self.dirty_since = self.dirty_since or time.monotonic()
+
+    def _keeps_document(self, row, version: tuple) -> bool:
+        """A saved version that is not in this document is merged into it as edits, except one that would take
+        pictures, files, recordings or the title out of it, or empty it: that is a version from before what the
+        document holds (the page as it was made, on a device whose copy is behind), not an edit. The document
+        stays; a version with content of its own is kept beside it as "(other copy)". True when it stays."""
+        lost = notes_crdt.lost_content(self.doc.materialize(), version, whole_page=True)
+        if not lost:
+            return False
+        title, body, runs = version
+        kept = ""
+        if title.strip() or body.replace(notes_crdt.OBJECT, "").strip() or notes_crdt.media_of(runs):
+            from .connect_notes import keep_other_copy
+            from .notes_backend import Note
+            copy = keep_other_copy(self.window.store, Note(row.id, title, body, tuple(runs), row.created_at,
+                                                           row.modified_at, row.folder_id, row.favorite,
+                                                           row.sort_order, None))
+            kept = f"; that version is kept as page {copy.id}" if copy is not None else ""
+        _log(f"page {self.note_id}: a saved version would take {', '.join(lost)} out of its document; "
+             f"the document stays{kept}")
+        return True
 
     def _bind(self) -> None:
         self.ready = True
@@ -243,6 +277,8 @@ class LivePage:
         """Another device made this page's document at the same moment, from another version of the page:
         theirs is the document, this device's page merges into it as edits, and their version, if it
         differs from what this device had, is kept beside it as "(other copy)"."""
+        if not self._shown():
+            return
         title, body, runs = self.window._page_state()
         self._unbind()
         self.doc = PageDoc(stored)
@@ -276,6 +312,11 @@ class LivePage:
 
     def _flush_timer(self) -> bool:
         self.flush_source = 0
+        ink = getattr(self.window.page, "ink", None)
+        if ink is not None and ink.busy():
+            # A stroke is being written or not drawn yet: the page is encoded once it is (a few ms on).
+            self.flush_source = GLib.timeout_add(INK_WAIT_MS, self._flush_timer)
+            return GLib.SOURCE_REMOVE
         self.flush()
         return GLib.SOURCE_REMOVE
 
@@ -285,7 +326,7 @@ class LivePage:
 
     def flush(self) -> None:
         """What the editor says now, into the document, and out."""
-        if not self.ready or self.closed or self.busy():
+        if not self.ready or self.closed or self.busy() or not self._shown():
             return
         if self.flush_source:
             GLib.source_remove(self.flush_source)
@@ -327,7 +368,7 @@ class LivePage:
 
     # ------------------------------------------------------------ the other devices
     def message(self, data: bytes, device: str) -> None:
-        if not self.ready or not data:
+        if not self.ready or not data or not self._shown():
             return
         kind, payload = data[:1], data[1:]
         if kind == MESSAGE_STATE:
@@ -350,15 +391,16 @@ class LivePage:
         self.window.live_changed_here()
 
     def _body_event(self, event) -> None:
-        if event.transaction.origin == LOCAL or self._before is None:
+        if event.transaction.origin == LOCAL or self._before is None or not self._shown():
             return
         edits = notes_crdt.delta_edits(event.delta, self._before)
-        self.window.page.apply_remote_edits(edits)
+        # An undo or redo here is the person's own edit: what it removes is in the editor's record.
+        self.window.page.apply_remote_edits(edits, local=getattr(self, "_undoing", False))
 
     def _meta_event(self, event) -> None:
         """Another device's handwriting: its layer joins the open one (notes_ink merge). Its snapshot
         arrives through sync; until it is here the merge waits, and is tried again when sync writes the page."""
-        if event.transaction.origin == LOCAL:
+        if event.transaction.origin == LOCAL or not self._shown():
             return
         run = self.doc.ink()
         if run is not None and run != self.remote_ink:
@@ -366,7 +408,7 @@ class LivePage:
             self.window.live_ink(run)
 
     def _title_event(self, event) -> None:
-        if event.transaction.origin == LOCAL:
+        if event.transaction.origin == LOCAL or not self._shown():
             return
         self.window.live_title(str(self.doc.title))
 
@@ -388,7 +430,7 @@ class LivePage:
 
     # ------------------------------------------------------------ carets
     def caret_moved(self) -> None:
-        if not self.ready or self.closed or not self.peers or self.busy():
+        if not self.ready or self.closed or not self.peers or self.busy() or not self._shown():
             return
         page = self.window.page
         buffer = page.buffer
@@ -415,7 +457,7 @@ class LivePage:
         return GLib.SOURCE_CONTINUE
 
     def presence(self, data: bytes, device: str) -> None:
-        if not self.ready:
+        if not self.ready or not self._shown():
             return
         try:
             value = json.loads(data)
@@ -438,7 +480,7 @@ class LivePage:
 
     def row_changed(self, stored) -> None:
         """Sync wrote this page's saved version while it is open here."""
-        if not self.ready:
+        if not self.ready or not self._shown():
             return
         self.flush()
         if self.remote_ink is not None:
@@ -458,6 +500,9 @@ class LivePage:
         if taken_from and any(v.get("device") == taken_from for v in index.values()):
             _log(f"page {self.note_id}: a version from {taken_from[:8]} arrived before its edits; waiting for them")
             return
+        if self._keeps_document(stored, (stored.title, stored.body, stored.runs)):
+            self.window.live_changed_here()          # the page is saved from the document again
+            return
         # Written by a device without documents (an older Notes, the web): merged as edits, never a copy.
         sv = self.doc.state_vector()
         self._before = self.doc.body_tokens()[0]
@@ -471,15 +516,17 @@ class LivePage:
 
     # ------------------------------------------------------------ undo
     def undo_step(self, redo: bool = False) -> bool:
-        if not self.ready or self.undo is None:
+        if not self.ready or self.undo is None or not self._shown():
             return False
         self.flush()
         sv = self.doc.state_vector()
         self._before = self.doc.body_tokens()[0]
+        self._undoing = True
         try:
             done = self.undo.redo() if redo else self.undo.undo()
         finally:
             self._before = None
+            self._undoing = False
         if done:
             # An undo may only delete, which moves no state vector clock: the update carries its delete set.
             self._queue(self.doc.update_since(sv))
@@ -489,7 +536,7 @@ class LivePage:
     # ------------------------------------------------------------ saving
     def saving(self, title: str, body: str, runs, etag: str) -> tuple[bytes, bytes, dict] | None:
         """Autosave is writing the page: the version and the document go in the same transaction."""
-        if not self.ready:
+        if not self.ready or not self._shown():
             return None
         self.flush()
         sv = self.doc.state_vector()
@@ -517,6 +564,8 @@ class LivePage:
         state = self.doc.state()
 
         def answered(value, error):
+            if self.closed:
+                return
             if error is not None or not value:
                 self._mark_dirty()
                 return
@@ -541,7 +590,7 @@ class LivePage:
         return GLib.SOURCE_REMOVE
 
     def _merge_stored(self, stored: bytes) -> None:
-        if self.closed:
+        if not self._shown():
             return
         self._before = self.doc.body_tokens()[0]
         try:

@@ -11,7 +11,9 @@ Yjs v1 update format) holds what a person wrote and nothing else:
   embed, ``{"image": "<json>"}`` or ``{"file": "<json>"}``, where Notes keeps
   U+FFFC in the body. The payload is a JSON string, not a map, so a page
   turned into a document on two devices gives the same bytes on both.
-- ``meta``: ``trailing``, the paragraph styles of an empty last line.
+- ``meta``: ``trailing``, the paragraph styles of an empty last line, and
+  ``trailing_fields``, the fields such a run carries besides its style (a block
+  place's x, y and w: a run with no characters has nowhere else to keep them).
 - ``versions``: the versions of the page saved from this document, by etag
   (the sync host's version recipe), each with the state vector it was saved
   at and the device that saved it. Sync uses it to tell a version that is
@@ -172,6 +174,49 @@ def trailing_styles(body: str, runs: Iterable[dict]) -> list[str]:
                    if int(run.get("start", -1)) == int(run.get("end", -2)) == len(body) and run.get("style") not in (*EMBEDS, "ink")})
 
 
+def trailing_fields(body: str, runs: Iterable[dict]) -> dict[str, dict]:
+    """style -> the fields of the empty run at the end of the page that has any besides its place and style."""
+    out: dict[str, dict] = {}
+    for run in runs:
+        if (int(run.get("start", -1)) == int(run.get("end", -2)) == len(body)
+                and run.get("style") not in (*EMBEDS, "ink")):
+            fields = {k: v for k, v in run.items() if k not in ("start", "end", "style")}
+            if fields:
+                out[str(run["style"])] = fields
+    return out
+
+
+MEDIA = ("image", "file", "recording")
+
+
+def media_of(runs: Iterable[dict]) -> "Counter[tuple[str, str]]":
+    """The pictures, files and recordings a page holds, as (style, src) counts."""
+    from collections import Counter
+    return Counter((str(run.get("style")), str(run.get("src", ""))) for run in runs if run.get("style") in MEDIA)
+
+
+def lost_content(old: tuple, new: tuple, *, removed=None, title_cleared: bool = False,
+                 whole_page: bool = False) -> list[str]:
+    """What going from page ``old`` to page ``new`` (title, body, runs) takes away that a person made: pictures,
+    files and recordings, and a title made blank. ``removed``: (style, src) counts the person removed here (the
+    editor's record); ``title_cleared``: the person cleared the title here. ``whole_page``: also a page that goes
+    empty. [] when nothing goes."""
+    old_title, old_body, old_runs = old
+    new_title, new_body, new_runs = new
+    lost = []
+    gone = media_of(old_runs) - media_of(new_runs)
+    if removed:
+        gone -= removed
+    for (style, src), count in sorted(gone.items()):
+        lost.append(f"{count} {style} run{'s' if count != 1 else ''} ({src[:8]})")
+    if " ".join(str(old_title).split()) and not " ".join(str(new_title).split()) and not title_cleared:
+        lost.append("the title")
+    if (whole_page and not lost and not str(new_title).strip() and not str(new_body).replace(OBJECT, "").strip()
+            and not media_of(new_runs) and (str(old_title).strip() or str(old_body).replace(OBJECT, "").strip())):
+        lost.append("all of the text")
+    return lost
+
+
 def chars_attributes(body: str, runs: Iterable[dict]) -> list[dict]:
     """The attributes of each character (for text being inserted)."""
     attributes: list[dict] = [{} for _ in body]
@@ -234,6 +279,9 @@ class PageDoc:
             trailing = trailing_styles(body, runs)
             if trailing:
                 page.meta["trailing"] = json.dumps(trailing)
+            fields = trailing_fields(body, runs)
+            if fields:
+                page.meta["trailing_fields"] = json.dumps(fields, sort_keys=True)
             page._set_ink(runs)
             page.meta["schema"] = SCHEMA
         # The genesis client never writes again: later edits here take a fresh id.
@@ -295,8 +343,9 @@ class PageDoc:
                     if kind == "image" and isinstance(fields.get("width"), float):
                         fields["width"] = int(fields["width"])
                     runs.append({**fields, "start": index, "end": index + 1, "style": kind})
+        fields = self.trailing_fields()
         for style in self.trailing():
-            runs.append({"start": len(body), "end": len(body), "style": style})
+            runs.append({**fields.get(style, {}), "start": len(body), "end": len(body), "style": style})
         ink = self.ink()
         if ink is not None:
             runs.append(ink)
@@ -327,6 +376,13 @@ class PageDoc:
         except (TypeError, ValueError):
             return []
         return [str(style) for style in value] if isinstance(value, list) else []
+
+    def trailing_fields(self) -> dict[str, dict]:
+        try:
+            value = json.loads(self.meta.get("trailing_fields") or "{}")
+        except (TypeError, ValueError):
+            return {}
+        return ({str(k): v for k, v in value.items() if isinstance(v, dict)} if isinstance(value, dict) else {})
 
     # -- writing
     def apply_update(self, update: bytes, origin: str = REMOTE) -> None:
@@ -394,6 +450,13 @@ class PageDoc:
                     self.meta["trailing"] = json.dumps(trailing)
                 elif "trailing" in self.meta:
                     del self.meta["trailing"]
+                changed = True
+            fields = trailing_fields(body, runs)
+            if fields != self.trailing_fields():
+                if fields:
+                    self.meta["trailing_fields"] = json.dumps(fields, sort_keys=True)
+                elif "trailing_fields" in self.meta:
+                    del self.meta["trailing_fields"]
                 changed = True
         return changed
 

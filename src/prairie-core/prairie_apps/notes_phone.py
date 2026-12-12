@@ -381,6 +381,8 @@ class NotesPhone:
         if layout != 'scroll':
             ink = self.page.ink
             paper = dict(self.PAPERS).get(ink.layer.paper, 'Plain')
+            if ink.layer.paper_colour:
+                paper += ' · ' + dict(self.PAPER_COLOURS).get(ink.layer.paper_colour, 'Custom')
             if layout == 'pages':
                 paper += ' · ' + dict(self.PAGE_SIZES).get(ink.layer.size, 'A4')
             rows.append(PanelRow('Paper', icon='notebook', subtitle=paper,
@@ -436,6 +438,7 @@ class NotesPhone:
             BarAction('list-checks', tooltip='Checklist', active='checklist' in block,
                       on_activate=lambda: self._tool('checklist')),
             BarAction('pen-line', tooltip='Draw', on_activate=self._toggle_draw),
+            BarAction('camera', tooltip='Take Photo', on_activate=self._take_photo),
             BarAction('image', tooltip='Add a photo', on_activate=self._choose_picture_file),
             BarAction('mic', tooltip='Record', on_activate=self._start_recording),
             RULE,

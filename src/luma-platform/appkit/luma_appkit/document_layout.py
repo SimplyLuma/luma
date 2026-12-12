@@ -50,7 +50,15 @@ class DocumentBlockLayout:
     def _queue(self, *_args):
         if not self.pending and not self.applying:
             self.pending = True
-            GLib.idle_add(self.refresh)
+            GLib.idle_add(self._idle)
+
+    def _idle(self):
+        return self.refresh() if self.pending else GLib.SOURCE_REMOVE
+
+    def flush(self) -> None:
+        """Apply a queued change now, so the next frame lays the text out with it (not an idle later)."""
+        if self.pending and not self.applying:
+            self.refresh()
 
     def refresh(self):
         self.pending = False
