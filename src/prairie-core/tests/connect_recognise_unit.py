@@ -318,6 +318,25 @@ class Recognised(Case):
             self.doCleanups()
 
 
+class Counted(Case):
+    ON = ("messages", "calls", "tide-sources")
+
+    def test_only_what_is_here_is_counted(self):
+        from prairie_apps import connect_tide
+        path = Path(self.env["HOME"]) / "tide.db"
+        count = lambda name: library._local_count(name, self.env)
+        with mock.patch.object(connect_tide, "library", lambda _e: (path, "")):
+            self.assertEqual([count(name) for name in self.ON], [0, 0, 0])
+            self.log("messages", "m1", "one"); self.log("calls", "c1", "+49 30 555"); self.log("calls", "c2", "+49 30 556")
+            with contextlib.closing(sqlite3.connect(path)) as database, database:
+                database.executescript("CREATE TABLE sources(local); CREATE TABLE tracks(favorite); CREATE TABLE playlists(id); INSERT INTO sources VALUES(1);")
+                self.assertEqual([count(name) for name in self.ON], [1, 2, 0])
+                database.execute("INSERT INTO playlists VALUES(1)"); database.commit()
+                self.assertIsNone(count("tide-sources"))
+                database.execute("INSERT INTO sources VALUES(0)"); database.commit()
+                self.assertEqual(count("tide-sources"), 1)
+
+
 class Mixed(Case):
     """The released version let A's library into B before the update. A's server is A's at every step."""
 
