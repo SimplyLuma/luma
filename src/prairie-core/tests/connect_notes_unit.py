@@ -240,15 +240,15 @@ class ConflictTests(DeltaCase):
         self.assertIn(copy.id, self.host.notes, "and the kept copy is synced too")
         self.assertEqual(self.sync(), "notes: unchanged")
 
-    def test_deleted_here_but_changed_elsewhere_stays_deleted_with_the_change(self) -> None:
+    def test_deleted_here_but_changed_elsewhere_comes_back(self) -> None:
         note = self.store.create_note(title="Plan")
         self.sync()
         self.host.edit_elsewhere(note.id, "someone kept writing")
         self.store.soft_delete_note(note.id)
         self.sync()
-        self.assertTrue(self.host.notes[note.id].get("deleted"))
-        self.assertEqual([n.body for n in self.store.list_notes(deleted=True)], ["someone kept writing"],
-                         "nothing is lost: it is in Recently Deleted")
+        self.assertFalse(self.host.notes[note.id].get("deleted"), "the host's newer page was not deleted")
+        bodies = [n.body for n in self.store.list_notes()]
+        self.assertIn("someone kept writing", bodies, "and it is back on this device")
 
     def test_a_deleted_page_is_deleted_there_with_its_version(self) -> None:
         note = self.store.create_note(title="Old")

@@ -303,6 +303,7 @@ class NotesWindow(AppWindow):
         self.add_css_class("luma-notes")
         self.add_css_class("notes-window")
         self.toast_overlay = Adw.ToastOverlay()
+        self._deletion_toast = None
         self.split = IslandSplitView(collapsed=False, show_content=False)
         self.split.set_sidebar_width_unit(Adw.LengthUnit.PX)
         self.split.set_min_sidebar_width(SIDEBAR_WIDTH + PRIMARY_ISLAND_GAP)
@@ -1149,7 +1150,7 @@ class NotesWindow(AppWindow):
             stored = self.store.get_note(base.id)
         except KeyError:
             return False
-        if stored.deleted_at is None:
+        if not self.store.deleted_elsewhere(stored):
             return False
         title, body, runs = state
         if (stored.title, stored.body) not in ((base.title, base.body), (_clean_note_title(title), body)):
@@ -1176,26 +1177,36 @@ class NotesWindow(AppWindow):
         return GLib.SOURCE_REMOVE
 
     def _say_deleted_elsewhere(self) -> None:
-        """Once, in one sentence: pages deleted on another device went to Recently Deleted with changes in them."""
+        """Pages deleted on another device went with changes made here: one line for all of them, there until the
+        person answers it. Nothing else counts as an answer: it is back at the next start."""
         try:
             notice = deletion_notice(self.store)
         except (OSError, sqlite3.Error):
             return
-        if notice is None:
+        shown, self._deletion_toast = self._deletion_toast, None
+        if shown is not None and shown.notice == notice:
+            self._deletion_toast = shown
             return
-        text, ids = notice
-        toast = Adw.Toast(title=text, button_label="Undo", timeout=12)
-        toast.connect("button-clicked", lambda *_: self._undo_deleted_elsewhere(ids))
-        self.toast_overlay.add_toast(toast)
+        if shown is not None:
+            shown.dismiss()
+        if notice is not None:
+            self._deletion_toast = self.toast_overlay.keep(notice[0], "Restore", self._answer_deleted_elsewhere)
+            self._deletion_toast.notice = notice
 
-    def _undo_deleted_elsewhere(self, ids: list[str]) -> None:
-        """Bring those pages back, here and (sync sends them) on every device."""
-        for note_id in ids[1:]:
-            try:
-                self.store.restore_note(note_id)
-            except KeyError:
-                pass
-        self._undo_delete(ids[0])
+    def _answer_deleted_elsewhere(self, restore: bool) -> None:
+        """Restore brings those pages back, here and (sync sends them) on every device."""
+        (_text, ids), self._deletion_toast = self._deletion_toast.notice, None
+        try:
+            if restore:
+                for note_id in ids[1:]:
+                    if self.store.get_note(note_id).deleted_at is not None:
+                        self.store.restore_note(note_id)
+                self._undo_delete(ids[0])
+            else:
+                self.store.answer_deletion_notices(ids)
+        except (KeyError, OSError, sqlite3.Error) as error:
+            print(f"prairie-notes: {len(ids)} deleted page(s) not answered for: {error}", file=sys.stderr)
+        self._say_deleted_elsewhere()   # What could not be brought back, or came meanwhile.
 
     def _losses(self, state: tuple) -> list[str]:
         """What saving ``state`` would take out of the page as last saved here that the person did not remove
@@ -1241,9 +1252,16 @@ class NotesWindow(AppWindow):
         title, body, runs = state
         theirs = ink_run(stored.runs)
         merged = False
-        if (theirs is not None and theirs != ink_run(base.runs)
+        if (theirs is not None and theirs != ink_run(base.runs) and stored.deleted_at is None
                 and getattr(self.page, "ink", None) is not None):
             merged = self.page.ink.merge_from(theirs)
+        if stored.deleted_at is not None:
+            # Deleted in another window while being written here: the page comes back.
+            self.store.restore_note(base.id)
+            print(f"prairie-notes: page {base.id} was deleted elsewhere while being edited here; "
+                  "keeping it", file=sys.stderr)
+            self._reload_sidebar_soon(select_id=base.id)
+            return merged
         if (stored.title, stored.body, without_ink(stored.runs)) == (_clean_note_title(title), body,
                                                                      without_ink(runs)):
             return merged  # The same text in both places (their ink, if any, is merged in).
@@ -1391,7 +1409,7 @@ class NotesWindow(AppWindow):
                 self.current = stored
                 self.current_folder = stored.folder_id
                 live.row_changed(stored)
-            elif stored is not None and stored.deleted_at is not None:
+            elif stored is not None and self.store.deleted_elsewhere(stored):
                 # Deleted on another device: what was being written goes to Recently Deleted with it first.
                 writing = self._has_local_edits() or self._in_body()
                 if self._has_local_edits():
@@ -1408,7 +1426,7 @@ class NotesWindow(AppWindow):
                 self.current_folder = stored.folder_id
             elif self._has_local_edits():
                 pass  # Their text stays; saving keeps the other version as a copy.
-            elif stored is None:
+            elif stored is None or stored.deleted_at is not None:
                 gone = True
                 self._leave_live_page()
                 self._page_note_id = None
@@ -2023,6 +2041,8 @@ class NotesWindow(AppWindow):
         self.set_focus(None)
         self._flush_save()
         self._closed = True
+        if self._deletion_toast is not None:
+            self._deletion_toast.dismiss()
         # Nothing scheduled may reach the library once it is closed.
         self.cancel_folder_toggle()
         if self.live is not None:

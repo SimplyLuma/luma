@@ -244,6 +244,15 @@ class Device:
         notice = deletion_notice(self.store)
         return notice[0] if notice else None
 
+    def reopen(self) -> None:
+        """Notes was closed, or stopped, and starts again."""
+        self.store.close()
+        self.store = NotesStore(self.path)
+
+    def restore_said(self) -> None:
+        for note_id in deletion_notice(self.store)[1]:
+            self.store.restore_note(note_id)
+
 
 class Case(unittest.TestCase):
     hub_options: dict = {}
@@ -341,19 +350,51 @@ class DeletionTests(Case):
         self.assertEqual(self.b.trash()[ids[0]], "more text")
         self.settled(ids[25:])
 
-    def test_a_page_edited_here_goes_with_its_edit_and_is_told_once(self) -> None:
+    def test_a_page_edited_here_goes_with_its_edit_and_is_told_until_answered(self) -> None:
         ids = self.fill(6)
         self.delete(self.a, ids[:5])
         self.a.sync()
         self.b.write(ids[0], "text 0 and more")
         self.b.sync()
         self.assertEqual(self.b.trash()[ids[0]], "text 0 and more")
-        self.assertEqual(self.b.says(), "“Page 0” was deleted on another device; your changes are in Recently Deleted")
-        self.assertIsNone(self.b.says())
+        said = "“Page 0” was deleted on another device. You had changes in it here."
+        self.assertEqual(self.b.says(), said)
+        self.b.reopen()
+        self.assertEqual(self.b.says(), said, "only an answer ends it")
         self.settled(ids[5:])
-        self.b.store.restore_note(ids[0])
+        self.assertEqual(self.b.says(), said)
+        self.b.restore_said()
+        self.assertIsNone(self.b.says())
         self.settled([ids[0], ids[5]])
         self.assertEqual(self.a.store.get_note(ids[0]).body, "text 0 and more", "with the edit, everywhere")
+
+    def test_one_line_for_all_that_wait_and_restore_brings_all_back(self) -> None:
+        ids = self.fill(8)
+        for note_id in ids[:3]:
+            self.b.write(note_id, f"{note_id} and more")
+            self.delete(self.a, [note_id])
+            self.a.sync()
+            self.b.sync()
+        self.assertEqual(self.b.says(), "3 pages were deleted on another device. You had changes in them here.")
+        self.b.restore_said()
+        self.settled(ids)
+        for note_id in ids[:3]:
+            self.assertEqual(self.a.store.get_note(note_id).body, f"{note_id} and more")
+        self.assertIsNone(self.b.says())
+        self.delete(self.b, ids[:1])
+        self.assertIsNone(self.b.says(), "deleted by the person here: nothing to say")
+
+    def test_a_dismissed_line_stays_dismissed_and_the_page_deleted(self) -> None:
+        ids = self.fill(3)
+        self.b.write(ids[0], "more")
+        self.delete(self.a, ids[:1])
+        self.a.sync()
+        self.b.sync()
+        self.b.store.answer_deletion_notices(deletion_notice(self.b.store)[1])
+        self.b.reopen()
+        self.assertIsNone(self.b.says())
+        self.settled(ids[1:])
+        self.assertIsNone(self.b.says())
 
     def test_only_details_changed_is_not_an_edit(self) -> None:
         ids = self.fill(6)
@@ -375,7 +416,7 @@ class DeletionTests(Case):
                 mock.patch.object(NotesDeltaSync, "_describe", lambda self, store, note, names: connect_notes._item(note, names)):
             self.b.store.update_note(note.id, title=note.title, body=note.body, runs=(run,))
             self.b.sync()
-        self.assertIn("your changes are in Recently Deleted", self.b.says() or "")
+        self.assertIn("You had changes in it here", self.b.says() or "")
         self.assertEqual(self.b.store.get_note(ids[0]).runs[0]["src"], run["src"])
 
     def test_restored_anywhere_is_back_everywhere_until_deleted_again(self) -> None:
@@ -387,15 +428,56 @@ class DeletionTests(Case):
                 restorer.store.restore_note(ids[0])
                 self.settled(ids)
 
-    def test_a_page_deleted_here_and_changed_elsewhere_stays_deleted_with_the_change(self) -> None:
+    def test_a_page_deleted_here_and_written_elsewhere_before_the_host_knew_comes_back(self) -> None:
         ids = self.fill(3)
         self.b.write(ids[0], "written on b")
         self.b.sync()
         self.delete(self.a, ids[:1])
-        self.a.sync()
-        self.assertEqual(self.a.trash()[ids[0]], "written on b")
-        self.assertIn("was changed on another device", self.a.says())
+        self.settled(ids)
+        self.assertEqual(self.a.store.get_note(ids[0]).body, "written on b")
+        self.assertEqual(self.a.trash(), {}, "no other copy")
+        self.assertIsNone(self.a.says())
+        self.delete(self.a, ids[:1])
         self.settled(ids[1:])
+
+    def test_text_deleted_here_before_it_was_sent_stays_in_recently_deleted(self) -> None:
+        ids = self.fill(3)
+        self.b.write(ids[0], "written on b")
+        self.b.sync()
+        self.a.write(ids[0], "written on a")
+        self.delete(self.a, ids[:1])
+        self.settled(ids)
+        self.assertEqual(self.a.store.get_note(ids[0]).body, "written on b")
+        self.assertEqual(list(self.a.trash().values()), ["written on a"])
+
+    def test_only_details_changed_elsewhere_does_not_bring_a_deleted_page_back(self) -> None:
+        ids = self.fill(4)
+        folder = self.b.store.create_folder("Trips").id
+        self.b.store.move_note(ids[0], folder)
+        self.b.store.set_mark("note", ids[1], {"kind": "dot", "hue": 220})
+        self.b.store.move_note(ids[2], folder)
+        self.b.sync()
+        self.a.write(ids[2], "written on a")
+        self.delete(self.a, ids[:3])
+        self.settled(ids[3:])
+        self.assertEqual(self.a.trash()[ids[2]], "written on a")
+
+    def test_written_elsewhere_between_the_look_and_the_deletion(self) -> None:
+        ids = self.fill(3)
+        real, done = NotesDeltaSync._exchange, []
+
+        def race(delta):
+            if delta.device_id == "a" and not done:
+                done.append(True)
+                self.b.write(ids[0], "written on b")
+                self.b.sync()
+            return real(delta)
+        self.delete(self.a, ids[:1])
+        with mock.patch.object(NotesDeltaSync, "_exchange", race):
+            self.a.sync()
+        self.settled(ids)
+        self.assertEqual(self.a.store.get_note(ids[0]).body, "written on b")
+        self.assertEqual((self.a.trash(), len(self.a.live())), ({}, 3), "no other copy")
 
     def test_a_library_lost_on_one_device_deletes_nothing_and_comes_back(self) -> None:
         ids = self.fill(10)
@@ -410,7 +492,7 @@ class DeletionTests(Case):
         self.a.sync()
         self.b.state.clear()
         self.b.sync()
-        self.assertEqual(self.b.says(), "25 notes were deleted on another device and are in Recently Deleted")
+        self.assertEqual(self.b.says(), "25 pages were deleted on another device.")
         self.settled(ids[25:])
         self.b.store.restore_note(ids[0])
         self.b.state.clear()
@@ -500,15 +582,17 @@ class DeletionTests(Case):
         with mock.patch.object(NotesStore, "trash_synced_note", meanwhile):
             self.b.sync()
         self.assertEqual(self.b.trash()[ids[0]], "typed this moment")
-        self.assertIn("your changes", self.b.says())
+        self.assertIn("You had changes in it here", self.b.says())
 
     def test_text_not_saved_yet_in_the_open_page_joins_it_in_recently_deleted(self) -> None:
         ids = self.fill(2)
         self.delete(self.a, ids[:1])
         self.settled(ids[1:])
+        self.assertTrue(self.b.store.deleted_elsewhere(self.b.store.get_note(ids[0])))
         self.b.store.keep_deleted_edit(ids[0], title="Page 0", body="text 0, still typing", runs=())
-        self.assertIn("“Page 0” was deleted on another device", self.b.says())
+        self.b.reopen()
         self.settled(ids[1:])
+        self.assertEqual(self.b.says(), "“Page 0” was deleted on another device. You had changes in it here.")
         self.b.store.restore_note(ids[0])
         self.settled(ids)
         self.assertEqual(self.a.store.get_note(ids[0]).body, "text 0, still typing")
@@ -629,7 +713,7 @@ class RefusingHostTests(DeletionTests):
             self.skipTest("this host does not refuse")
         self.assertEqual(self.hub.live(), set(ids[1:]))
         self.assertEqual(self.b.trash()[ids[0]], "edited on b")
-        self.assertIn("your changes are in Recently Deleted", self.b.says())
+        self.assertIn("You had changes in it here", self.b.says())
         self.settled(ids[1:])
 
 
@@ -680,7 +764,8 @@ class FolderTests(Case):
 
 class History:
     """One random history, and what must be true at its end. Each removal and return of a page is kept with
-    the moves its device knew of, so one made without knowing of the other may win either way."""
+    the moves its device knew of, so one made without knowing of the other may win either way, and a deletion
+    that reaches the host after other text it did not know of may not count."""
 
     def __init__(self, case: Case, seed: int) -> None:
         self.case, self.random = case, random.Random(seed)
@@ -705,7 +790,15 @@ class History:
         return word
 
     def sync(self, device: Device) -> None:
+        news, unseen = self.seen[device.name] - self.account, self.account - self.seen[device.name]
+        written = {page for n, kind, page, _s in self.moves if n in unseen and kind == "wrote"}
+        self.open_to_both({n for n, kind, page, _s in self.moves if n in news and kind == "gone" and page in written})
+        before = {page: row["body"] for page, row in self.case.hub.rows.items()}
         device.sync()
+        for page, row in self.case.hub.rows.items():
+            if row["body"] != before.get(page):     # other text reached the host
+                self.seen[device.name].add(len(self.moves))
+                self.moves.append((len(self.moves), "wrote", page, frozenset()))
         self.account |= self.seen[device.name]
         self.seen[device.name] = set(self.account)
 
@@ -714,7 +807,7 @@ class History:
         store = device.store
         live, trash = sorted(device.live()), sorted(device.trash())
         folders = sorted(folder.id for folder in store.list_folders())
-        known = sorted({page for _n, _k, page, _s in self.moves})
+        known = sorted({page for _n, kind, page, _s in self.moves if kind != "wrote"})
         move = pick.choices(("new", "edit", "delete", "many", "restore", "detail", "sync", "folder", "into", "drop",
                              "state", "library", "empty", "again"),
                             (5, 8, 5, 1, 5, 3, 14, 1, 3, 1, 1, .4, 1, 2))[0]
@@ -796,8 +889,9 @@ class History:
         shapes = [{(f.id, f.name, device.store.folder_parents().get(f.id)) for f in device.store.list_folders()} for device in self.devices]
         for other in shapes[1:]:
             case.assertEqual(shapes[0], other, story)
-        for page in {page for _n, _k, page, _s in self.moves}:
-            mine = [entry for entry in self.moves if entry[2] == page]
+        moves = [entry for entry in self.moves if entry[1] != "wrote"]
+        for page in {page for _n, _k, page, _s in moves}:
+            mine = [entry for entry in moves if entry[2] == page]
             last = [entry for entry in mine if not any(entry[0] in other[3] for other in mine)]
             if all(kind == "gone" for _n, kind, _p, _s in last):
                 case.assertNotIn(page, pages[0], f"{page} deleted, and live again: {story}")

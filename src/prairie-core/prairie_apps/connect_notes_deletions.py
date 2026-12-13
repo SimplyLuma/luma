@@ -16,7 +16,8 @@ a removal needs; a page merely missing from the host's list is not (connect_guar
   the page leaves this library (an emptied Recently Deleted), so a page made
   again under the same id is not taken for the deleted one.
 - A page whose text, pictures, ink or recordings changed here since it was last
-  synced goes to Recently Deleted with those changes, and Notes says so once.
+  synced goes to Recently Deleted with those changes, and Notes says so until
+  the person answers: bring it back (everywhere), or let it go.
   Other details (formatting, icon, place, parent) go along without a word.
 - While the host cannot answer (busy, unreachable), the pages it no longer
   lists are held: neither removed nor sent. A host that does not keep records
@@ -54,37 +55,26 @@ def written_here(sync, store: NotesStore, page: Note, known: dict | None) -> boo
     return bool(memory.get("kept")) or bool(known) and known.get("etag") != sync.etag_here(page)
 
 
-def deleted_here_since(sync, store: NotesStore, gone: Note, item: dict, revision) -> bool:
-    """A page in Recently Deleted here that the host lists: whether it was deleted here and the host does not
-    know yet (True), or was brought back elsewhere after the deletion this device knows of."""
-    memory = followed(sync, store, gone.id, revision)
-    if memory is not None and memory.get("at") == gone.deleted_at:
-        return False
-    # Nothing says which came first (lost sync state, or deleted again before it was sent): the times do.
-    try:
-        here = datetime.fromisoformat(str(gone.deleted_at)).timestamp()
-    except ValueError:
-        return False
-    return here >= float(item.get("updated_at") or 0) / 1000
-
-
-def keep_text_of_deleted(sync, store: NotesStore, gone: Note, item: dict, revision) -> None:
-    """The host's version is about to take the place of a page in Recently Deleted here. Other text in it is
-    kept as a page of its own: live when the page comes back and this text was written here after it was last
-    synced (no other device has it), in Recently Deleted otherwise (the device that brought the page back
-    may never have seen this version)."""
-    from .connect_notes import keep_other_copy, note_attachments
+def still_deleted(sync, store: NotesStore, gone: Note, item: dict, revision=None) -> bool:
+    """A page in Recently Deleted here that the host lists. True: the person deleted this very text here and the
+    host does not know yet, so the deletion goes up (another folder or favourite there is not other text).
+    False: it comes back, as it was written elsewhere since, or brought back there after the deletion this
+    device knows of. What was written here and never synced is then kept as a page of its own; that one stays
+    in Recently Deleted if it was the person who deleted it."""
+    from .connect_notes import keep_other_copy, note_attachments, note_etag
     known, memory = sync.record["notes"].get(gone.id), followed(sync, store, gone.id, revision)
-    unknown = known is None and (memory is None or memory.get("at") != gone.deleted_at)
-    if (gone.title, gone.body, note_attachments(gone)) == (
-            item.get("title"), item.get("body"), sorted(item.get("attachments") or [])):
-        return
-    if known and not written_here(sync, store, gone, known):
-        return   # The host's version was made from this very one.
-    copy = keep_other_copy(store, gone)
-    if copy is not None and (known or not (unknown or written_here(sync, store, gone, known))
-                             or deleted_here_since(sync, store, gone, item, revision)):
-        store.soft_delete_note(copy.id)
+    if memory is not None and memory.get("at") != gone.deleted_at:
+        memory = None
+    title, body, pictures = item.get("title"), item.get("body"), sorted(item.get("attachments") or [])
+    same = (title, body, pictures) == (gone.title, gone.body, note_attachments(gone))
+    if memory is None and (same or known and known.get("etag") == note_etag(
+            title, body, gone.folder_id, gone.favorite, pictures)):
+        return True
+    if not same and not (known and known.get("etag") == sync.etag_here(gone)):
+        copy = keep_other_copy(store, gone)
+        if copy is not None and not (memory and memory.get("kept")):
+            store.soft_delete_note(copy.id)
+    return False
 
 
 def _ask(sync, wanted: set[str], recent: set[str], first: bool) -> tuple[dict[str, int], set[str], bool]:
@@ -243,23 +233,17 @@ def forget_listed(store: NotesStore, remote: dict, live: dict) -> None:
 # ------------------------------------------------------------- what Notes says
 
 def deletion_notice(store: NotesStore) -> tuple[str, list[str]] | None:
-    """One sentence about pages that went to Recently Deleted with changes in them, and those pages.
-    Each page is given once."""
-    notices = store.take_deletion_notices()
-    if not notices:
+    """What to say about the pages deleted elsewhere that had changes here, and those pages: one sentence for
+    all that wait, until the person answers it (NotesStore.answer_deletion_notices)."""
+    waiting = store.deletion_notices()
+    if not waiting:
         return None
-    ids, kinds, count = list(notices), set(notices.values()), len(notices)
-    title = f"“{store.get_note(ids[0]).display_title}”"
-    if kinds == {"edited"}:
-        what = f"{title} was" if count == 1 else f"{count} notes were"
-        text = f"{what} deleted on another device; your changes are in Recently Deleted"
-    elif kinds == {"changed"}:
-        text = (f"{title}, which you deleted, was changed on another device; the changes are in Recently Deleted"
-                if count == 1 else
-                f"{count} notes you deleted were changed on another device; the changes are in Recently Deleted")
-    elif "changed" in kinds:
-        text = f"{count} deleted notes had changes; they are in Recently Deleted"
+    ids, count, edited = list(waiting), len(waiting), list(waiting.values()).count("edited")
+    if count == 1:
+        title = store.get_note(ids[0]).display_title
+        title = title if len(title) <= 60 else title[:59].rstrip() + "…"
+        text, them = f"“{title}” was deleted on another device.", "it"
     else:
-        text = (f"{title} was deleted on another device and is in Recently Deleted" if count == 1 else
-                f"{count} notes were deleted on another device and are in Recently Deleted")
-    return text, ids
+        text, them = f"{count} pages were deleted on another device.", "them" if edited == count else "some of them"
+    # "unsynced": nothing here says whether it was changed, so that is not said either.
+    return f"{text} You had changes in {them} here." if edited else text, ids

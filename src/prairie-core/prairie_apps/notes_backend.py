@@ -302,12 +302,10 @@ class NotesStore:
 
     def put_synced_note(self, note_id: str, *, title: str, body: str, runs: tuple[dict[str, object], ...],
                         folder_id: str | None, folder_name: str, favorite: bool,
-                        created_at: str, modified_at: str, expected: object = ...,
-                        keep_deleted: bool = False) -> Note:
+                        created_at: str, modified_at: str, expected: object = ...) -> Note:
         """Write a page as another device left it, keeping its id and times.
 
-        A page in Recently Deleted comes back, unless ``keep_deleted``: then it
-        takes the text and stays there. A folder this device does not
+        A page in Recently Deleted comes back. A folder this device does not
         have yet is made, with the same id, so the page's version matches.
         With ``expected`` (the page as it was read here, or None for no page),
         nothing is written if the page changed here since: NoteChangedError.
@@ -324,9 +322,6 @@ class NotesStore:
                 row = self.connection.execute("SELECT * FROM notes WHERE id=?", (note_id,)).fetchone()
                 if _content(_note(row) if row is not None else None) != _content(expected):
                     raise NoteChangedError(note_id)
-            if folder_id is not None and self.connection.execute(
-                    "SELECT 1 FROM folders WHERE id=?", (folder_id,)).fetchone() is None and keep_deleted:
-                folder_id = None   # A page that stays deleted never brings its folder back.
             if folder_id is not None and self.connection.execute(
                     "SELECT 1 FROM folders WHERE id=?", (folder_id,)).fetchone() is None:
                 name = " ".join(folder_name.split()).strip()[:240] or "Notes"
@@ -348,9 +343,8 @@ class NotesStore:
                 order = self._next_order("notes", folder_id=folder_id) if moved else None
                 self.connection.execute(
                     """UPDATE notes SET title=?,body=?,runs_json=?,created_at=?,modified_at=?,folder_id=?,
-                       favorite=?,deleted_at=CASE WHEN ? THEN deleted_at END,
-                       sort_order=COALESCE(?,sort_order) WHERE id=?""",
-                    (*values, int(keep_deleted), order, note_id))
+                       favorite=?,deleted_at=NULL,sort_order=COALESCE(?,sort_order) WHERE id=?""",
+                    (*values, order, note_id))
         return self.get_note(note_id)
 
     def _backup_before_v70_write(self, kind: str = "v70") -> None:
@@ -514,7 +508,7 @@ class NotesStore:
             self.connection.execute("UPDATE notes SET deleted_at=?,modified_at=? WHERE id=?", (now, now, note_id))
             self._put_account_deletion(note_id, dict(deletion, at=now, kept=bool(notice)))
             if notice:
-                self._add_deletion_notice(note_id, notice)
+                self._add_deletion_notice(note_id, notice, now)
 
     def keep_deleted_edit(self, note_id: str, *, title: str, body: str, runs: tuple[dict[str, object], ...],
                           page_state: tuple[bytes, bytes, dict] | None = None) -> Note:
@@ -528,27 +522,31 @@ class NotesStore:
                 raise KeyError(note_id)
             if page_state is not None:
                 self._put_page_state(note_id, *page_state)
-            self._put_account_deletion(note_id, dict(self.account_deletion(note_id) or {}, kept=True))
-            self._add_deletion_notice(note_id, "edited")
+            deletion = self.account_deletion(note_id)
+            self._put_account_deletion(note_id, dict(deletion, kept=True))
+            self._add_deletion_notice(note_id, "edited", deletion["at"])
         return self.get_note(note_id)
 
-    def add_deletion_notice(self, note_id: str, kind: str) -> None:
-        with self.connection:
-            self._add_deletion_notice(note_id, kind)
+    def deleted_elsewhere(self, note: Note) -> bool:
+        """Whether this page is in Recently Deleted because the account has it as deleted."""
+        return note.deleted_at is not None and (self.account_deletion(note.id) or {}).get("at") == note.deleted_at
 
-    def _add_deletion_notice(self, note_id: str, kind: str) -> None:
-        self.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)", (NOTICE_KEY + note_id, kind))
+    def _add_deletion_notice(self, note_id: str, kind: str, deleted_at: str) -> None:
+        self.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)",
+                                (NOTICE_KEY + note_id, f"{kind} {deleted_at}"))
 
-    def take_deletion_notices(self) -> dict[str, str]:
-        """{note id: kind} of the pages the person has not been told about yet, each given once."""
+    def deletion_notices(self) -> dict[str, str]:
+        """{note id: kind} of the pages the person has not answered about. One that came back, by whatever way,
+        or was deleted again since, is not among them."""
+        rows = self.connection.execute(
+            """SELECT n.id,m.value,n.deleted_at FROM metadata m JOIN notes n ON n.id = substr(m.key, ?)
+               WHERE m.key LIKE ? AND n.deleted_at IS NOT NULL ORDER BY n.id""",
+            (len(NOTICE_KEY) + 1, NOTICE_KEY + "%")).fetchall()
+        return {note_id: value.split()[0] for note_id, value, at in rows if value.split()[1] == at}
+
+    def answer_deletion_notices(self, note_ids) -> None:
         with self.connection:
-            rows = self.connection.execute(
-                """SELECT m.key,m.value,n.id FROM metadata m LEFT JOIN notes n
-                   ON m.key = ? || n.id AND n.deleted_at IS NOT NULL WHERE m.key LIKE ?""",
-                (NOTICE_KEY, NOTICE_KEY + "%")).fetchall()
-            if rows:
-                self.connection.execute("DELETE FROM metadata WHERE key LIKE ?", (NOTICE_KEY + "%",))
-        return {row[2]: row[1] for row in rows if row[2] is not None}
+            self.connection.executemany("DELETE FROM metadata WHERE key=?", [(NOTICE_KEY + i,) for i in note_ids])
 
     def note_parents(self) -> dict[str, str]:
         """Local sidebar relationships whose endpoints are still in one scope.

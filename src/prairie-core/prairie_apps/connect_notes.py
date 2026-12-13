@@ -17,9 +17,8 @@ a person's own machine, say) without the device changing how it talks.
   conflict: the host keeps that page for another device. Nothing is copied;
   the change is not resent until the page changes here or there. The same
   version of a page is never kept here twice.
-- A page deleted here stays deleted. If it was changed elsewhere meanwhile,
-  that version is first put into it in Recently Deleted here, Notes says so
-  once, and then it is deleted there.
+- A page deleted here is deleted there only if the host still holds the
+  version this device last saw; otherwise the host's newer copy comes back here.
 - Pictures are sent once. The host names the ones it lacks, by content
   address, after accepting the notes that use them; this device keeps a list
   of what it still owes, so a picture the host could not take yet (rate
@@ -75,8 +74,7 @@ from typing import Callable
 
 from .connect_guard import mass_drop
 from .connect_notes_deletions import (
-    deleted_here_since, follow_records, forget_listed, keep_text_of_deleted, library_changed,
-    move_to_recently_deleted, not_brought_back,
+    follow_records, forget_listed, library_changed, move_to_recently_deleted, not_brought_back, still_deleted,
 )
 from .notes_attachments import (
     MIME_TYPES, STORAGE_FULL, TOO_LARGE, PictureError, attachments_directory, picture_digest,
@@ -413,9 +411,8 @@ class NotesDeltaSync:
             for item in reply.get("conflicts", []):
                 note_id = item.get("id") if isinstance(item, dict) else None
                 if note_id in trashed and item.get("etag") != bases.get(note_id):
-                    # Changed there this moment: the next pull takes that version into Recently Deleted first.
+                    # Changed there this moment: the next pull brings it back, or deletes that version.
                     acked.get(note_id, {}).pop("deleting", None)
-                    self.held.add(note_id)
                 elif item.get("deleted") is True:
                     # Deleted there since this device last looked: never sent again on top of that.
                     rev = item.get("rev", reply.get("revision"))
@@ -526,21 +523,12 @@ class NotesDeltaSync:
                 if gone is not None:
                     if known and known.get("etag") == etag:
                         continue  # Deleted here; the deletion goes up.
-                    keep_text_of_deleted(self, store, gone, item, revision)
-                    if known or deleted_here_since(self, store, gone, item, revision):
-                        # Deleted here, and the host does not know yet. A version written elsewhere
-                        # meanwhile is kept in the deleted page; then the deletion goes up.
-                        if local_etag(gone) != etag and not self._take(store, item, gone, keep_deleted=True):
-                            deferred += 1
-                            self.held.add(note_id)
-                            continue
-                        if (gone.title, gone.body, note_attachments(gone)) != (
-                                _clean_note_title(str(item.get("title", ""))), item["body"],
-                                sorted(item.get("attachments") or [])):
-                            store.add_deletion_notice(note_id, "changed")
+                    if still_deleted(self, store, gone, item, revision):
+                        # Deleted here after this very text: delete it there.
                         acked[note_id] = {"etag": etag, "sent": self._sent(store, gone, names)}
                         continue
-                    _log(f"notes: page {note_id} was brought back elsewhere after it was deleted here")
+                    _log(f"notes: page {note_id} was changed elsewhere after it was deleted here; "
+                         "bringing it back")
                 if self._take(store, item, gone):
                     counts["received"] += 1
                 else:
@@ -610,7 +598,7 @@ class NotesDeltaSync:
         return (bool(detail_blobs(mine.runs))
                 and known.get("sent") not in (self._sent(store, mine, names), _sent_hash(_item(mine, names))))
 
-    def _take(self, store: NotesStore, item: dict, mine: Note | None, *, keep_deleted: bool = False) -> bool:
+    def _take(self, store: NotesStore, item: dict, mine: Note | None) -> bool:
         """Write the host's version of a page here, pictures first. False when
         it cannot be written exactly yet (a picture not fetched): it is tried
         again on the next pull and nothing is sent for it meanwhile."""
@@ -652,7 +640,7 @@ class NotesDeltaSync:
                 note_id, title=title, body=body, runs=runs, folder_id=folder,
                 folder_name=str(item.get("folder_name", "") or ""), favorite=favorite,
                 created_at=str(item.get("created_at") or (mine.created_at if mine else now)),
-                modified_at=str(item.get("modified_at") or now), expected=mine, keep_deleted=keep_deleted)
+                modified_at=str(item.get("modified_at") or now), expected=mine)
         except NoteChangedError:
             _log(f"notes: page {note_id} was saved here while it was being taken; not overwriting it")
             return False

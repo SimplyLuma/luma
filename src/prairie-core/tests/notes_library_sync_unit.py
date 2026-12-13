@@ -278,21 +278,24 @@ class DeletionTests(unittest.TestCase):
         self.round('ba')
         for name in 'ab':self.assertEqual(self.live(name),set(ids[28:]),name)
         self.assertEqual(b.get_note(ids[0]).body,'text and more')
-        self.assertEqual(deletion_notice(b)[0],'“Page 0” was deleted on another device; your changes are in Recently Deleted')
+        self.assertEqual(deletion_notice(b)[0],'“Page 0” was deleted on another device. You had changes in it here.')
         b.restore_note(ids[0])
         self.round('ba')
         for name in 'ab':self.assertEqual(self.live(name),{ids[0],*ids[28:]},name)
         self.assertEqual(a.get_note(ids[0]).body,'text and more')
-    def test_deleted_here_and_changed_elsewhere_stays_deleted_with_the_change(self):
+    def test_deleted_here_comes_back_for_other_text_only(self):
         a,b=self.stores['a'],self.stores['b']
-        ids=[a.create_note(title=f'Page {index}',body='text').id for index in range(3)]
+        ids=[a.create_note(title=f'Page {index}',body='text').id for index in range(4)]
         self.round()
         b.update_note(ids[0],title='Page 0',body='from b')
+        b.set_mark('note',ids[1],{'kind':'dot','hue':220})
+        b.move_note(ids[2],b.create_folder('Trips').id)
         self.round('b')
-        a.soft_delete_note(ids[0])
-        self.round('ab')
-        for name in 'ab':self.assertEqual(self.live(name),set(ids[1:]),name)
+        for note_id in ids[:3]:a.soft_delete_note(note_id)
+        self.round('abab')
+        for name in 'ab':self.assertEqual(self.live(name),{ids[0],ids[3]},name)
         self.assertEqual(a.get_note(ids[0]).body,'from b')
+        self.assertEqual(len(a.list_notes(deleted=True)),2,'and no other copy')
 
 
 if __name__=='__main__':unittest.main()
