@@ -130,6 +130,7 @@ class DepotShell(AppWindow):
         keys.connect("key-pressed", self._key)
         self.add_controller(keys)
         self._pressed = self._body_waits = False
+        self._body_source = 0
         presses = Gtk.EventControllerLegacy(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         presses.connect("event", self._pointer)
         self.add_controller(presses)
@@ -344,6 +345,7 @@ class DepotShell(AppWindow):
         GLib.idle_add(lambda: (self.scroller.get_vadjustment().set_value(scroll), False)[1])
 
     def _set_body(self, widget: Gtk.Widget) -> None:
+        self._body_waits = False
         while (child := self.frame.get_first_child()) is not None:
             self.frame.remove(child)
         self.frame.append(widget)
@@ -353,13 +355,27 @@ class DepotShell(AppWindow):
         if self._pressed:
             self._body_waits = True  # a new page under the finger would swallow the press
             return
-        self._body_waits = False
         adjustment = self.scroller.get_vadjustment()
         scroll = adjustment.get_value()
         self._set_body(self.current_page.build())
         GLib.idle_add(lambda: (adjustment.set_value(min(scroll, adjustment.get_upper())), False)[1])
 
-    def _pointer(self, _controller, event) -> bool:
+    def _body_soon(self) -> None:
+        """The same, once, for however many changes come together (Update all starts every update at once)."""
+        self._body_waits = True
+        if not self._body_source:
+            self._body_source = GLib.idle_add(self._body_now)
+
+    def _body_now(self) -> bool:
+        self._body_source = 0
+        if self._body_waits and self.get_application() is not None:
+            self.refresh_body()
+        return GLib.SOURCE_REMOVE
+
+    def _pointer(self, controller, _event) -> bool:
+        event = controller.get_current_event()  # the signal's own argument is None in Python
+        if event is None:
+            return False
         kind = event.get_event_type()
         if kind in (Gdk.EventType.BUTTON_PRESS, Gdk.EventType.TOUCH_BEGIN):
             self._pressed = True
@@ -369,13 +385,9 @@ class DepotShell(AppWindow):
                 or kind in (Gdk.EventType.MOTION_NOTIFY, Gdk.EventType.ENTER_NOTIFY)
                 and not event.get_modifier_state() & _BUTTONS):  # let go where this window heard nothing
             self._pressed = False
-            GLib.idle_add(self._body_now)  # after the button has had its press
+            if self._body_waits:
+                self._body_soon()  # after the button has had its press
         return False
-
-    def _body_now(self) -> bool:
-        if self._body_waits:
-            self.refresh_body()
-        return GLib.SOURCE_REMOVE
 
     def refresh_bar(self) -> None:
         page = self.current_page
@@ -545,7 +557,7 @@ class DepotShell(AppWindow):
         if self.center.grown is not None:
             self.center.fold_panel()
         self.refresh_bar()
-        self.refresh_body()
+        self._body_soon()
         if words:
             self.toast(words, kind=rules.toast_kind(words))
 
@@ -564,7 +576,7 @@ class DepotShell(AppWindow):
             return
         if self.place == "updates" and self.item is None and self.center.grown is None:
             self.refresh_bar()
-            self.refresh_body()
+            self._body_soon()
 
     def app_update_run(self):
         """The background app update running in this process, if one is."""
@@ -597,7 +609,7 @@ class DepotShell(AppWindow):
             self.tv.changed()
             return
         if self.center.grown is None and self.place != "search":
-            self.refresh_body()
+            self._body_soon()
 
     def set_world(self, world: World) -> None:
         """The world changed (an install, an update): the badge and the page follow; the bar is redrawn

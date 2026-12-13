@@ -7,6 +7,7 @@ hue (the mockup's `face()`). Sizes are the mockup's: xs 26, sm 44/46, md 64, lg 
 from __future__ import annotations
 
 from pathlib import Path
+from weakref import WeakValueDictionary
 
 import gi
 
@@ -163,6 +164,29 @@ def _mark_path(world: World, mark: str) -> str | None:
     return None
 
 
+_shown: WeakValueDictionary = WeakValueDictionary()
+
+
+def _image(path: str) -> Gtk.Image:
+    """An image of `path`. The picture is decoded once for as long as any image shows it: a page is drawn
+    again for every change, before the old one goes, and an icon takes a tenth of a second to decode."""
+    try:
+        key = (path, Path(path).stat().st_mtime_ns)
+    except OSError:
+        return Gtk.Image.new_from_file(path)
+    picture = _shown.get(key)
+    if picture is not None:
+        image = Gtk.Image.new_from_paintable(picture)
+    else:
+        image = Gtk.Image.new_from_file(path)
+        picture = image.get_paintable()
+        if picture is None:
+            return image
+        _shown[key] = picture
+    image.decoded = picture  # what keeps it in _shown
+    return image
+
+
 def face(world: World, item: Item, size: str = "row") -> Gtk.Widget:
     pixels, radius = SIZES[size]
     box = Gtk.Box(halign=Gtk.Align.START, valign=Gtk.Align.CENTER, overflow=Gtk.Overflow.HIDDEN,
@@ -175,11 +199,11 @@ def face(world: World, item: Item, size: str = "row") -> Gtk.Widget:
     if app is not None:
         path = icon_path(world, item)
         if path is not None:
-            picture = Gtk.Image.new_from_file(path)
+            picture = _image(path)
             picture.set_pixel_size(pixels)
             box.add_css_class("pic")
         elif app.mark and _mark_path(world, app.mark):
-            image = Gtk.Image.new_from_file(_mark_path(world, app.mark))
+            image = _image(_mark_path(world, app.mark))
             image.set_pixel_size(round(pixels * 0.58))
             picture = image
             box.add_css_class("mark")

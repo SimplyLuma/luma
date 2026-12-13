@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -331,26 +332,33 @@ class Presses(unittest.TestCase):
         from luma_depot.shell import DepotShell
         shell = self.shell = DepotShell.__new__(DepotShell)
         shell._pressed = shell._body_waits = False
-        self.drawn = []
+        shell._body_source = 0
+        self.drawn = shell.drawn = []
 
     def event(self, kind, buttons=0):
         from gi.repository import Gdk
         from luma_depot import shell as module
         idle = []
         with patch.object(module.GLib, "idle_add", lambda call, *_a: idle.append(call)):
-            module.DepotShell._pointer(self.shell, None, SimpleNamespace(
+            module.DepotShell._pointer(self.shell, SimpleNamespace(get_current_event=lambda: SimpleNamespace(
                 get_event_type=lambda: getattr(Gdk.EventType, kind),
-                get_modifier_state=lambda: Gdk.ModifierType(buttons)))
-        for call in idle:
-            call()
+                get_modifier_state=lambda: Gdk.ModifierType(buttons))), None)
+            for call in idle:
+                call()
 
     def drawing(self):
         from luma_depot import shell as module
         with patch.object(module.DepotShell, "scroller", SimpleNamespace(get_vadjustment=lambda: SimpleNamespace(
                 get_value=lambda: 0, get_upper=lambda: 0, set_value=lambda _v: None)), create=True), \
+             patch.object(module.DepotShell, "get_application", lambda _s: True), \
              patch.object(module.DepotShell, "current_page", SimpleNamespace(build=lambda: "page")), \
-             patch.object(module.DepotShell, "_set_body", lambda _s, page: self.drawn.append(page)):
+             patch.object(module.DepotShell, "_set_body", self.set_body):
             yield
+
+    @staticmethod
+    def set_body(shell, page):
+        shell._body_waits = False
+        shell.drawn.append(page)
 
     def test_the_page_waits_for_the_button_to_come_up(self):
         for _ in self.drawing():
@@ -363,6 +371,29 @@ class Presses(unittest.TestCase):
             self.assertEqual(self.drawn, ["page"])
             self.shell.refresh_body()
             self.assertEqual(self.drawn, ["page", "page"])
+
+    def test_changes_that_come_together_draw_one_page(self):
+        from luma_depot import shell as module
+        idle = []
+        for _ in self.drawing():
+            with patch.object(module.GLib, "idle_add", lambda call, *_a: idle.append(call) or 1):
+                for _change in range(9):
+                    self.shell._body_soon()
+            self.assertEqual((len(idle), self.drawn), (1, []))
+            with patch.object(module.GLib, "idle_add", lambda *_a: 1):
+                idle[0]()
+            self.assertEqual(self.drawn, ["page"])
+
+    def test_an_icon_is_decoded_once_while_it_shows(self):
+        from luma_depot.parts import face
+        icon = next((Path(__file__).resolve().parents[1]).glob("data/**/*.svg"))
+        first = face._image(str(icon))
+        again = face._image(str(icon))
+        self.assertIs(first.get_paintable(), again.get_paintable())
+        del first, again
+        import gc
+        gc.collect()
+        self.assertEqual(len(face._shown), 0)
 
     def test_a_release_outside_the_window_is_noticed(self):
         for _ in self.drawing():
