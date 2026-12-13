@@ -190,9 +190,11 @@ def sync_contacts(*, address: str, token: str, http, state: dict, scope: str,
                 if not ok:
                     raise ContactsSyncError("The Luma address book did not accept the contacts; they stay in "
                                             f"Personal (backup: {backup}).")
+            present = {card.get_property("id"): _vcard(contacts_api, card) for card in _all_cards(remote)} if newer else {}
             for card_uid in newer:
                 try:
-                    remote.modify_contacts_sync([contacts_api.Contact.new_from_vcard_with_uid(texts[card_uid], card_uid)],
+                    text = _tagged(texts[card_uid], present.get(card_uid, ""))
+                    remote.modify_contacts_sync([contacts_api.Contact.new_from_vcard_with_uid(text, card_uid)],
                                                 contacts_api.BookOperationFlags.NONE, None)
                 except Exception:
                     pass   # not confirmed below: it stays in Personal and is tried again
@@ -249,6 +251,16 @@ def _stamped(text: str) -> str:
     text = re.sub(r"^REV[^:\r\n]*:[^\r\n]*\r?\n", "", re.sub(r"\r?\n[ \t]", "", text), flags=re.MULTILINE | re.IGNORECASE)
     now = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     return re.sub(r"^END:VCARD", f"REV:{now}\r\nEND:VCARD", text, flags=re.MULTILINE | re.IGNORECASE)
+
+
+_TAG = re.compile(r"^X-EVOLUTION-WEBDAV-(?:ETAG|HREF)[^\r\n]*\r?\n", re.MULTILINE | re.IGNORECASE)
+
+
+def _tagged(text: str, present: str) -> str:
+    """The card with the tag of the one it replaces: with that of an earlier copy the server refuses it, every time."""
+    text, present = (re.sub(r"\r?\n[ \t]", "", card) for card in (text, present))
+    tags = "".join(_TAG.findall(present))
+    return re.sub(r"^END:VCARD", lambda end: tags + end[0], _TAG.sub("", text), flags=re.MULTILINE | re.IGNORECASE) if tags else text
 
 
 def _newer(mine: str, theirs: str) -> bool:

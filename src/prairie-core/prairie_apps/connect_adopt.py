@@ -464,7 +464,7 @@ def _nothing_to_split(state, scope, service: str, kind: str) -> bool:
                 or state.get(f"{scope}|dav-withheld", {}).get(kind))
 
 
-def _both_changed(state, scope, kind, mine: dict[str, str], read) -> list[str]:
+def _both_changed(state, scope, kind, mine: dict[str, str], read, first: bool) -> list[str]:
     """Those copied at a sign-out and changed since, here and in the account. ``read``: the account's contents.
     After another account was signed in here this device's isn't sent; what the account says word for word is its own."""
     from .connect_library import changed_here, returning
@@ -478,6 +478,9 @@ def _both_changed(state, scope, kind, mine: dict[str, str], read) -> list[str]:
         return []
     here = {uid: record[uid][0] for uid in changed_here(state, scope, kind, mine)}
     theirs = read() if here else {}
+    for uid in here if first else ():
+        if theirs.get(uid) == mine[uid]:        # it got there after all
+            state[f"{scope}|dav-withheld"][kind][uid] = [mine[uid], True]
     return [uid for uid, then in here.items() if theirs.get(uid) not in (None, then, mine[uid])]
 
 
@@ -503,7 +506,7 @@ def split_contacts(state, scope, record, password, client, contacts_api, book_fl
     read = lambda: {uid: contents(text) for uid, text in server_texts(
         "CARD", record["url"], record.get("username") or "", password).items()}
     for uid in (_differing(state, scope, "contacts", mine, read()) if adopting(state, scope, "contacts")
-                else _both_changed(state, scope, "contacts", mine, read)):
+                else _both_changed(state, scope, "contacts", mine, read, not record.get("migrated"))):
         new = _other_id(uid, contents(texts[uid]))
         if new not in texts:
             client.add_contacts_sync([contacts_api.Contact.new_from_vcard_with_uid(_renamed(texts[uid], uid, new), new)],
@@ -525,7 +528,7 @@ def split_items(state, scope, kind, record, password, local: str) -> None:
     read = lambda: {uid: item_contents(found, component).get(uid) for uid, found in server_texts(
         component, record["url"], record.get("username") or "", password).items()}
     for uid in (_differing(state, scope, kind, mine, read()) if adopting(state, scope, "calendar")
-                else _both_changed(state, scope, kind, mine, read)):
+                else _both_changed(state, scope, kind, mine, read, not record.get("migrated"))):
         new = _other_id(uid, mine[uid])
         if new not in mine:
             unfolded = re.sub(r"\r?\n[ \t]", "", only_components(text, component, {uid}))

@@ -129,6 +129,21 @@ class LeftOver(ret.DavReturn):
             self.assertEqual((self.here(kind), self.said(kind)), (["Made meanwhile", "One", "Two"],) * 2)
             self.assertEqual(self.evo.personal[kind], {})
 
+    def test_sent_after_a_refused_sign_out(self):
+        """What Evolution still had to send of the old address book went out with the new one: here once."""
+        self.account({"one": "One"}); self.join("A"); self.pass_()
+        for uid in self.evo.sources:
+            self.evo.sources[uid] = {"one": ("One, changed", "20261213070000")}
+            self.evo.owners[uid], self.evo.unsent[uid] = "A", {"one"}
+        with mock.patch.object(ret.services, "stop_units"), mock.patch.object(
+                ret.base.TwoAccounts, "post_json", side_effect=sync.HubResponseError(503, "away")), self.assertRaises(sync.ConnectError):
+            sync.sign_out(environment=self.env, http=self.hub, out=io.StringIO())
+        self.account({"one": "One, changed"})
+        with mock.patch.object(connect_contacts, "_stamped", side_effect=AssertionError("sent again")):
+            self.pass_(); self.pass_()
+        for kind in KINDS:
+            self.assertEqual((self.here(kind), self.said(kind)), (["One, changed"], ["One, changed"]))
+
     def test_a_sign_out_while_the_hub_is_away_moves_nothing(self):
         self.account({"one": "One"}); self.join("A"); self.pass_(); self.hub.offline = True
         with self.assertRaises(sync.ConnectError):
@@ -341,6 +356,11 @@ class Text(unittest.TestCase):
         versions = connect_calendar.component_versions(now)
         self.assertGreater(versions["a"], "20261200000000"); self.assertEqual(versions["b"], "20251213000000")
         self.assertEqual(library.contents(now), library.contents(text))
+
+    def test_a_card_goes_over_the_one_there_with_its_tag(self):
+        card = "BEGIN:VCARD\r\nFN:{}\r\nX-EVOLUTION-WEBDAV-ETAG:{}\r\nEND:VCARD".format
+        self.assertEqual(connect_contacts._tagged(card("New", "1"), card("Old", "2")), card("New", "2"))
+        self.assertEqual(connect_contacts._tagged(card("New", "1"), ""), card("New", "1"))
 
     def test_what_an_item_says_whatever_its_uid(self):
         event = "BEGIN:VEVENT\r\nUID:{0}\r\nSUMMARY:S\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:{0}\r\nRECURRENCE-ID:1\r\nSUMMARY:{1}\r\nEND:VEVENT\r\n"
