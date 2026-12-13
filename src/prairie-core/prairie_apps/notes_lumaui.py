@@ -30,6 +30,7 @@ from luma_appkit.rows_navigation import append_section
 from .notes_backend import Note, Folder
 from .notes_richtext import RichTextPage, INLINE_STYLES
 from .notes_phone import NotesPhone
+from .notes_deleted_view import NotesDeleted
 
 
 # v71 phone: the note's title starts 20 under the title island (top 52, 48 tall).
@@ -87,6 +88,7 @@ class _KeptToast:
         text = self.toast.get_first_child().get_next_sibling()
         text.set_ellipsize(Pango.EllipsizeMode.NONE)    # It must be readable on a phone too.
         text.set_wrap(True)
+        text.add_css_class("nt-notice-text")
         close = Gtk.Button(child=icons.image("x"), valign=Gtk.Align.CENTER, tooltip_text="Dismiss")
         close.update_property([Gtk.AccessibleProperty.LABEL], ["Dismiss"])
         close.add_css_class("lumaui-toast-undo")
@@ -278,7 +280,7 @@ class _TreeRow(SidebarRow):
         return True
 
 
-class NotesLumaWindow(NotesPhone, NotesWindow):
+class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
     def _application_commands(self):
         groups = []
         for group in super()._application_commands().groups:
@@ -503,7 +505,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         root_drop.connect('drop', self._blank_root_drop)
         self.sidebar_list.add_controller(root_drop)
         self.sidebar_scroll = self.sidebar_list.get_ancestor(Gtk.ScrolledWindow)
-        self.foot = SidebarFoot(search="Search notes", on_search=lambda _text: self._reload_sidebar(),
+        self.foot = SidebarFoot(search="Search notes", on_search=lambda _text: self._sidebar_searched(),
                                 add=("New note", "square-pen", self.create_note))
         self.foot.set_name("nt-foot")
         self.search = self.foot.entry
@@ -514,6 +516,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.search.set_name("nt-search")
         self.foot.add_button.set_name("nt-new")
         self.sidebar.append_footer(self.foot)
+        self._build_deleted_heading()
         if self.fixture:
             self.open_nodes = set(self.store.document["open"])
             selected = self.store.get_note(os.environ.get('LUMA_NOTES_SELECTED', self.store.selected))
@@ -700,7 +703,8 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
     def _caret_back(self) -> bool:
         self._caret_held = 0
         page = self.page
-        page.view.set_cursor_visible(getattr(page, "chosen", None) is None)   # (a chosen picture keeps it away)
+        # A chosen picture keeps it away, and a deleted page has none.
+        page.view.set_cursor_visible(getattr(page, "chosen", None) is None and page.caret)
         return GLib.SOURCE_REMOVE
 
     # ── handwriting (notes_ink) ──
@@ -1231,6 +1235,8 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
 
     def _render_tools(self):
         self._queue_picture_view()
+        if self._deleted_tools():
+            return
         if self.current is None or not self.editor.get_editable():
             self.format_toolbar.hide_bar()
             return
@@ -1703,6 +1709,8 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         self.picture_bar = self.page.picture_bar = menu
 
     def _picture_menu(self, picture, x, y):
+        if self.current is None:
+            return
         self._show_picture_bar(picture, x, y)
 
     def _turn_picture(self, picture):
@@ -2073,6 +2081,8 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
     def _reload_tree(self, select_id=None):
         self.sidebar.clear()
         self.note_rows, self.folder_rows, self.folder_children = {}, {}, {}
+        if self._deleted_tree():
+            return
         notes = self.store.list_notes(search=self.search.get_text())
         # Newly created notes lead their scope, as v70 nNew/NOTES.unshift.
         # Existing favorite/manual ordering is otherwise retained unchanged.
@@ -2168,6 +2178,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                     )),)), anchor))
                 row.set_name('nt-collaboration-invitation')
                 self.sidebar_list.append(row)
+        self._append_deleted_entry()
 
     def _accept_collaboration(self, invitation, accept):
         def worker():
@@ -2224,6 +2235,8 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                 and self._collaboration_role(note_id) in ('owner', 'edit', 'revoked'))
 
     def _apply_collaboration_role(self):
+        if self.deleted is not None:
+            return
         role = self._collaboration_role(self.current.id) if self.current else 'owner'
         editable = role in ('owner', 'edit', 'revoked')
         self.editor.set_editable(editable)
@@ -2523,6 +2536,8 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
             self.sidebar_list.select_row(row)
 
     def _row_activated(self, list_box, row):
+        if self._deleted_row_activated(row):
+            return
         if not getattr(row, 'is_folder', False):
             return super()._row_activated(list_box, row)
         # A folder opens or closes once per activation. The kit row already toggles itself on the
@@ -2556,7 +2571,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         )),))
 
     def _sidebar_context(self, gesture, _press, x, y):
-        if y is None:
+        if y is None or self.deleted is not None:
             return False   # the Menu key goes to the focused row's own menu
         row = self.sidebar_list.get_row_at_y(int(y))
         if row is not None and row.get_visible() and isinstance(row, _TreeRow):
@@ -2581,6 +2596,7 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
     def _open_note(self, note):
         if not self._can_leave_document():
             return False
+        self._leave_deleted()
         self._document_selection = False
         super()._open_note(note)
         self.body_scroll.set_visible(True)
@@ -2625,6 +2641,8 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         Toast.show(self.document_host, 'Restored “' + note.display_title + '”', kind='undone')
 
     def _show_empty(self):
+        if self._keep_typed_in_sight():
+            return
         super()._show_empty()
         # A hidden canvas does not hide its expanding scroller. Leaving the
         # scroller here steals the empty state's space and pushes it down.
@@ -2750,15 +2768,25 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         super()._reload_open_note(stored)
         self._render_subject()
 
+    def _light_page(self, note):
+        """The note's light and grain, in its folder's colour."""
+        plain = getattr(getattr(self.page, 'ink', None), 'paper_tone', None) is None   # a coloured paper: no light
+        self.light.set_visible(plain)
+        self.grain.set_visible(plain)
+        tone = {"launch": "create", "press": "create", "personal": "work", "recipes": "play", "ideas": "media"}.get(note.folder_id, "tools")
+        if self.fixture:
+            self.light.set_source(hue=self._folder_hue(note.folder_id) if note.folder_id else 20)
+        else:
+            mark = self.store.get_mark('folder', note.folder_id) if note.folder_id else None
+            self.light.set_source(hue=self._folder_hue(note.folder_id)) if mark else self.light.set_source(tone=tone)
+
     def _render_subject(self):
         if self.current is not None:
             self.page.check_hue = self._folder_hue(self.current.folder_id)
         note = self.current
         if note is None:
             return
-        plain = getattr(getattr(self.page, 'ink', None), 'paper_tone', None) is None   # a coloured paper: no light
-        self.light.set_visible(plain)
-        self.grain.set_visible(plain)
+        self._light_page(note)
         raw = self.store.raw_notes.get(note.id, {}) if self.fixture else {}
         if self.fixture:
             self.page.clear_collaborators()
@@ -2766,12 +2794,6 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
                 body = self.buffer.get_text(*self.buffer.get_bounds(), True).rstrip("\n")
                 self.page.set_collaborator(raw["live"], name=peer["n"].split()[0],
                                            hue=peer["h"], offset=len(body))
-        tone = {"launch": "create", "press": "create", "personal": "work", "recipes": "play", "ideas": "media"}.get(note.folder_id, "tools")
-        if self.fixture:
-            self.light.set_source(hue=self._folder_hue(note.folder_id) if note.folder_id else 20)
-        else:
-            mark = self.store.get_mark('folder', note.folder_id) if note.folder_id else None
-            self.light.set_source(hue=self._folder_hue(note.folder_id)) if mark else self.light.set_source(tone=tone)
         self.mark.mark.set_value(self._mark_value("note", note.id))
         chosen = self.store.get_mark("note", note.id) is not None
         if self._page_mark_kind:
@@ -2960,6 +2982,8 @@ class NotesLumaWindow(NotesPhone, NotesWindow):
         if state & Gdk.ModifierType.CONTROL_MASK and keyval in (Gdk.KEY_s, Gdk.KEY_S):
             if self.current is not None and self._can_leave_document():
                 Toast.show(self.document_host, 'Saved “' + self.current.display_title + '”', kind='saved')
+            return True
+        if self._deleted_key(keyval):
             return True
         return super()._key_pressed(controller, keyval, keycode, state)
 
