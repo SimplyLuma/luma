@@ -31,14 +31,13 @@ diff --git a/src/backends/meta-cursor-renderer.c b/src/backends/meta-cursor-rend
 index f41fa7c..10084a0 100644
 --- a/src/backends/meta-cursor-renderer.c
 +++ b/src/backends/meta-cursor-renderer.c
-@@ -27,6 +27,7 @@
+@@ -27,5 +27,6 @@
  #include <math.h>
  
  #include "backends/meta-backend-private.h"
 +#include "backends/meta-input-device-private.h"
  #include "backends/meta-logical-monitor-private.h"
  #include "backends/meta-stage-private.h"
- #include "clutter/clutter.h"
 @@ -511,12 +512,33 @@ meta_cursor_renderer_new (MetaBackend *backend)
                         NULL);
  }
