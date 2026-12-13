@@ -119,6 +119,9 @@ for data_ref in $(ostree refs --repo="$source_repo" | grep -E "^luma/mods/$LUMA_
   ostree refs --repo="$payload" --create="$data_ref" "$data_commit"
   luma_os_log "payload: Mod data $data_ref ($data_commit)"
 done
+# The medium must hold the first-boot apps this release's inventory names, or
+# an offline install would start without them.
+luma_os_log "payload: first-boot apps $(luma_os_app_baseline_check "$payload" "$head" "$ref")"
 luma_os_gpg_unlock
 trap luma_os_gpg_lock EXIT
 ostree summary --repo="$payload" --update \

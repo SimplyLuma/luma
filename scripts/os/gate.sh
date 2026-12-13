@@ -158,6 +158,18 @@ release_key_b64=$(base64 -w0 "$LUMA_OS_KEYS/luma-os-release.gpg")
 gate_repo="$vm_dir/repo"
 ostree init --repo="$gate_repo" --mode=archive --collection-id="$LUMA_OS_COLLECTION_ID"
 ostree pull-local --repo="$gate_repo" --untrusted "$candidate_repo" "$candidate" >/dev/null
+# The first-boot apps the candidate's inventory names, as the channel serves them.
+app_ref=$(luma_os_app_baseline_ref "$ref")
+app_commit=$(luma_os_app_baseline_check "$candidate_repo" "$candidate" "$ref")
+if [ "$app_commit" != carried ]; then
+  ostree pull-local --repo="$gate_repo" --untrusted "$candidate_repo" "$app_commit" >/dev/null
+  ostree refs --repo="$gate_repo" --create="$app_ref" --force "$app_commit" >/dev/null
+  # The remove-restore check reinstalls Leaf from its bundle; the installed
+  # system deletes the bundles after its first boot.
+  leaf_bundle=$(ostree cat --repo="$gate_repo" "$app_commit" /usr/share/luma/app-baseline/manifest.json |
+    python3 -c 'import json, sys; print(next(row["file"] for row in json.load(sys.stdin)["bundles"] if row["ref"].startswith("app/org.projectluma.Leaf/")))')
+  ostree cat --repo="$gate_repo" "$app_commit" "/usr/share/luma/app-baseline/$leaf_bundle" >"$vm_dir/leaf.flatpak"
+fi
 [ -z "$previous" ] || ostree pull-local --repo="$gate_repo" --untrusted "$LUMA_OS_ROOT/publish/preview-repo" "$previous" >/dev/null 2>&1 ||
   ostree pull-local --repo="$gate_repo" --untrusted "$(luma_os_channel_repo "$channel")" "$previous" >/dev/null
 
@@ -460,6 +472,7 @@ install_vm() {
       -e "s#@REMOTE@#$LUMA_OS_REMOTE#g" \
       -e "s#@REPO_URL@#$repo_url#g" \
       -e "s#@REF@#$ref#g" \
+      -e "s#@APP_BASELINE_REF@#$app_ref#g" \
       -e "s#@CHANNEL@#$channel#g" \
       -e "s#@ARCH@#$LUMA_OS_ARCH#g" \
       -e "s#@CONSOLE@#$gate_console#g" \
@@ -555,7 +568,12 @@ evaluate() {
   # Restore, retaining all other heads, user data and the durable seed marker.
   if [ "$stage" = fresh ]; then
     guest_copy "$domain" "$release_files/tests/os/gate/app-remove-restore.py" /var/tmp/luma-app-remove-restore.py
-    if guest "$domain" python3 -B /var/tmp/luma-app-remove-restore.py --pre-account >"$gate_dir/$stage-remove-restore.log" 2>&1; then
+    local restore_args=
+    if [ -s "$vm_dir/leaf.flatpak" ]; then
+      guest_copy "$domain" "$vm_dir/leaf.flatpak" /var/tmp/luma-leaf.flatpak
+      restore_args='--bundle /var/tmp/luma-leaf.flatpak'
+    fi
+    if guest "$domain" python3 -B /var/tmp/luma-app-remove-restore.py --pre-account $restore_args >"$gate_dir/$stage-remove-restore.log" 2>&1; then
       record "$stage-remove-restore" pass "$(tail -n 1 "$gate_dir/$stage-remove-restore.log")"
     else
       record "$stage-remove-restore" fail 'signed app removal or authenticated named-source restoration failed (see remove-restore.log)'

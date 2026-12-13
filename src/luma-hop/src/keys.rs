@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! The device's Hop key: Ed25519, used as a TLS 1.3 raw public key (RFC 7250). Kept in the person's Secret
 //! Service (the login keyring), never in a plain file; without a Secret Service it lives in memory for this run.
+//! A run has one key: what it offers is what it hops out with, also when the keyring opens later.
 use ring::rand::SystemRandom;
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use std::process::Stdio;
@@ -51,9 +52,37 @@ async fn keyring_open() -> bool {
     matches!(tokio::time::timeout(std::time::Duration::from_secs(5), ask).await, Ok(Some(false)))
 }
 
-/// The stored key, or a new one stored now. Without an open keyring: an in-memory key for this run, and no prompt.
-pub async fn load_or_create() -> (DeviceKey, bool) {
+/// While this file is there the key in the keyring is void: its sign-in ended, maybe with the keyring locked.
+fn void_mark() -> std::path::PathBuf {
+    std::env::var_os("XDG_STATE_HOME").filter(|d| !d.is_empty()).map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state"))
+        .join("luma-hop/key-void")
+}
+/// Anything but a plain "no such file" counts as void: a new key is always safe.
+fn is_void() -> bool { !matches!(std::fs::symlink_metadata(void_mark()), Err(e) if e.kind() == std::io::ErrorKind::NotFound) }
+
+/// The stored key is never used again, from now on and after a restart. On disk before this returns.
+pub fn void() {
+    let mark = void_mark();
+    let write = || {
+        let dir = mark.parent().unwrap();
+        std::fs::create_dir_all(dir)?;
+        std::fs::File::create(&mark)?.sync_all()?;
+        std::fs::File::open(dir)?.sync_all()
+    };
+    if let Err(e) = write() { eprintln!("luma-hop: {}: {e}", mark.display()); }
+}
+
+/// This run's key and whether it is stored: the stored one, or a new one stored now. Without an open keyring: an
+/// in-memory key, and no prompt.
+pub async fn load_or_create() -> (std::sync::Arc<DeviceKey>, bool) {
+    static RUN: tokio::sync::OnceCell<(std::sync::Arc<DeviceKey>, bool)> = tokio::sync::OnceCell::const_new();
+    RUN.get_or_init(|| async { let (k, stored) = load().await; (std::sync::Arc::new(k), stored) }).await.clone()
+}
+
+async fn load() -> (DeviceKey, bool) {
     if !keyring_open().await { return (DeviceKey::generate(), false); }
+    if is_void() { return new_key().await; }
     if let Ok(out) = tokio::process::Command::new("secret-tool").arg("lookup").args(ATTRS).output().await {
         if out.status.success() {
             if let Some(k) = crate::peers::unhex(String::from_utf8_lossy(&out.stdout).trim()).and_then(DeviceKey::from_pkcs8) {
@@ -61,10 +90,18 @@ pub async fn load_or_create() -> (DeviceKey, bool) {
             }
         }
     }
+    new_key().await
+}
+
+async fn new_key() -> (DeviceKey, bool) {
     let key = DeviceKey::generate();
     let stored = store(&key).await;
+    if stored { let _ = std::fs::remove_file(void_mark()); }
     (key, stored)
 }
+
+/// A new key in place of the void one, for the next run. Without an open keyring the mark stays until there is one.
+pub async fn replace() { if keyring_open().await { new_key().await; } }
 
 async fn store(key: &DeviceKey) -> bool {
     let Ok(mut child) = tokio::process::Command::new("secret-tool")

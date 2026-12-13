@@ -143,6 +143,16 @@ impl FakeDevice {
         lock(&self.world).portal_is_back(self.index);
     }
 
+    /// Another Luma account signs in on this device, named as the test likes (every device begins with `""`). It has
+    /// its own data, its own writes waiting and its own devices; signing in to the first again brings its back.
+    ///
+    /// Subscribers get [`Event::StatusChanged`] and [`Event::Changed`] with `reset`. As on a device, until a client
+    /// asks for the status its other calls fail with [`ErrorKind::Failed`](crate::ErrorKind::Failed), and
+    /// `fetch_changes` answers no records, an empty token and `more`, and fails when it is asked from `""` again.
+    pub fn sign_in(&self, account: &str) {
+        lock(&self.world).sign_in(self.index, account);
+    }
+
     /// The Sync service stopped and came back, as with an update: subscribers get [`Event::Changed`] with `reset` and
     /// their status. It no longer knows which versions it has given the app.
     pub fn restart_service(&self) {
@@ -172,6 +182,7 @@ struct App {
 impl App {
     fn call<T>(&self, work: impl FnOnce(&mut World) -> Result<T>) -> Result<T> {
         let mut world = lock(&self.world);
+        world.mount(self.device);
         let device = &mut world.devices[self.device];
         match device.faults.pop_front() {
             Some(Fault::Fail(error)) => Err(error),
@@ -189,6 +200,7 @@ impl App {
     fn data<T>(&self, work: impl FnOnce(&mut World) -> Result<T>) -> Result<T> {
         self.call(|world| {
             world.check_verified(self.device)?;
+            world.check_account(self.device, self.connection)?;
             work(world)
         })
     }
@@ -227,7 +239,10 @@ impl Backend for App {
     }
 
     fn status(&self, zone: &str) -> Result<StatusInfo> {
-        self.call(|w| Ok(w.status(self.device, Some(zone))))
+        self.call(|w| {
+            w.told(self.device, self.connection);
+            Ok(w.status(self.device, Some(zone)))
+        })
     }
 
     fn put(&self, zone: &str, records: &[Put<'_>], on_conflict: OnConflict) -> Result<Vec<WriteResult>> {
@@ -247,6 +262,12 @@ impl Backend for App {
     }
 
     fn fetch_changes(&self, zone: &str, token: &str, limit: u32) -> Result<Changes> {
+        let reset = self.call(|w| w.starts_over(self.device, self.connection, token));
+        match reset {
+            Ok(true) => return Ok(Changes { more: true, ..Changes::default() }),
+            Ok(false) => {}
+            Err(error) => return Err(error),
+        }
         let fetch = |w: &mut World| w.fetch_changes(self.device, self.connection, zone, token, limit);
         self.records(zone, fetch, |changes| changes.records.iter().collect())
     }

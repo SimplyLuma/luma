@@ -28,9 +28,10 @@ luma_os_channel_head() {
 
 # Print "<from> <to>" delta pairs for a new head: from its nearest
 # LUMA_OS_DELTA_PREDECESSORS ancestors on the channel, and from empty.
+# A commit that is not in REPO yet names its parent as the third argument.
 luma_os_delta_plan() {
-  local repo=$1 new=$2 parent count=0
-  parent=$(ostree rev-parse --repo="$repo" "$new^" 2>/dev/null || true)
+  local repo=$1 new=$2 parent=${3:-} count=0
+  [ -n "$parent" ] || parent=$(ostree rev-parse --repo="$repo" "$new^" 2>/dev/null || true)
   while [ -n "$parent" ] && [ "$count" -lt "$LUMA_OS_DELTA_PREDECESSORS" ]; do
     # Only a predecessor whose content is in this repository can be a delta
     # base (a promoted channel's parent is always in its own repository).
@@ -43,6 +44,36 @@ luma_os_delta_plan() {
   if [ "$LUMA_OS_EMPTY_DELTA" = 1 ]; then
     printf 'empty %s\n' "$new"
   fi
+}
+
+# luma_os_deltas_wanted REPO REF
+# The deltas retention keeps for REF, one "from-to" (or "to" for from-empty) per
+# line: everything the plan makes for the head, and the previous head's delta
+# from its own parent, for devices a graph still offers that release.
+luma_os_deltas_wanted() {
+  local repo=$1 head previous from to
+  head=$(ostree rev-parse --repo="$repo" "$2")
+  while read -r from to; do
+    if [ "$from" = empty ]; then printf '%s\n' "$to"; else printf '%s-%s\n' "$from" "$to"; fi
+  done < <(luma_os_delta_plan "$repo" "$head")
+  previous=$(ostree rev-parse --repo="$repo" "$head^" 2>/dev/null || true)
+  [ -n "$previous" ] || return 0
+  luma_os_delta_plan "$repo" "$previous" | awk 'NR == 1 && $1 != "empty" { print $1 "-" $2 }'
+}
+
+# luma_os_index_deltas REPO TO
+# Write the index clients find the deltas to TO by. A repository with
+# indexed-deltas lists them nowhere else, and `static-delta generate` alone
+# leaves the index as it was. Fails when a planned delta is not listed.
+luma_os_index_deltas() {
+  local repo=$1 to=$2 index from
+  [ "$(ostree config --repo="$repo" get core.indexed-deltas 2>/dev/null || true)" = true ] || return 0
+  ostree static-delta reindex --repo="$repo" --to="$to" >/dev/null
+  index="$repo/delta-indexes/$(python3 "$luma_os_repo_root/scripts/os/lib/delta_path.py" "" "$to").index"
+  while read -r from _; do
+    [ "$from" = empty ] || grep -aqF -- "$from-$to" "$index" ||
+      luma_os_die "the delta index does not list $from -> $to"
+  done < <(luma_os_delta_plan "$repo" "$to")
 }
 
 # luma_os_advance_channel REPO REF NEW_COMMIT
@@ -98,6 +129,7 @@ luma_os_advance_channel() {
     --gpg-sign="$(luma_os_gpg_fingerprint)" --gpg-homedir="$(luma_os_gpg_home)" \
     --add-metadata="org.projectluma.generated-utc='$(date -u +%Y-%m-%dT%H:%M:%SZ)'"
 
+  luma_os_index_deltas "$repo" "$new"
   luma_os_verify_as_client "$repo" "$ref" "$new"
   printf '%s\n' "$delta_json"
 }

@@ -27,9 +27,9 @@ class FakeBus:
         return None
 
 
-ANSWERS = {"full_name": "Nick McMillan", "username": "nick", "password": "s3cret pw", "face": None,
+ANSWERS = {"full_name": "Robin Hale", "username": "robin", "password": "s3cret pw", "face": None,
            "locale": "es_ES.UTF-8", "layout": "us+dvorak", "timezone": "America/Chicago", "ntp": True,
-           "pretty_hostname": "Nick’s Luma", "static_hostname": "nicks-luma", "accessibility": {"zoom": True}}
+           "pretty_hostname": "Robin’s Luma", "static_hostname": "robins-luma", "accessibility": {"zoom": True}}
 
 
 class Apply(unittest.TestCase):
@@ -52,21 +52,21 @@ class Apply(unittest.TestCase):
         out, bus = io.StringIO(), FakeBus()
         self.assertEqual(apply.apply(dict(ANSWERS), out=out, bus=bus, state_dir=self.state), 0)
         self.assertEqual(out.getvalue().splitlines(),
-                         ["step account ok @nick", "step language ok", "step timezone ok", "step name ok",
+                         ["step account ok @robin", "step language ok", "step timezone ok", "step name ok",
                           "step keyring ok", "done"])
         methods = [m for _i, m, _a in bus.calls]
         self.assertEqual(methods, ["CreateUser", "SetLanguage", "SetLocale", "SetX11Keyboard", "SetTimezone",
                                    "SetNTP", "SetPrettyHostname", "SetStaticHostname"])
-        self.assertEqual(bus.calls[0][2], ("nick", "Nick McMillan", 1))  # an administrator
+        self.assertEqual(bus.calls[0][2], ("robin", "Robin Hale", 1))  # an administrator
         self.assertEqual(bus.calls[3][2], ("us", "", "dvorak", "", True, False))
         # the password reaches chpasswd and luma-keyring on stdin, never argv
-        self.assertEqual(self.runs[0], (["chpasswd"], "nick:s3cret pw\n"))
-        self.assertEqual(self.runs[1], (["/usr/libexec/luma-keyring", "--enrol", "nick"], "s3cret pw"))
+        self.assertEqual(self.runs[0], (["chpasswd"], "robin:s3cret pw\n"))
+        self.assertEqual(self.runs[1], (["/usr/libexec/luma-keyring", "--enrol", "robin"], "s3cret pw"))
         for argv, _stdin in self.runs:
             self.assertNotIn("s3cret pw", " ".join(argv))
         done = json.loads((self.state / "first-boot.json").read_text())
-        self.assertEqual(done["user"], "nick")
-        welcome = json.loads((self.state / "welcome" / "nick").read_text())
+        self.assertEqual(done["user"], "robin")
+        welcome = json.loads((self.state / "welcome" / "robin").read_text())
         self.assertEqual(welcome["accessibility"], {"zoom": True})
 
     def test_locale_defaults_to_english_us(self):
@@ -117,7 +117,7 @@ class Apply(unittest.TestCase):
 
     def test_password_failing_removes_the_account(self):
         def run(argv, **kwargs):
-            raise subprocess.CalledProcessError(1, argv, "", "chpasswd: (user nick) pam_chauthtok() failed")
+            raise subprocess.CalledProcessError(1, argv, "", "chpasswd: (user robin) pam_chauthtok() failed")
         bus = FakeBus()
         with mock.patch.object(apply.subprocess, "run", run), \
                 mock.patch.object(apply.pwd, "getpwnam", lambda name: mock.Mock(pw_uid=1000)):
@@ -147,26 +147,26 @@ class Apply(unittest.TestCase):
     def test_account_language_failing_still_finishes(self):
         out = io.StringIO()
         apply.apply(dict(ANSWERS), out=out, bus=FakeBus(fail="SetLanguage"), state_dir=self.state)
-        self.assertTrue(out.getvalue().startswith("step account ok @nick"))
+        self.assertTrue(out.getvalue().startswith("step account ok @robin"))
         self.assertTrue(out.getvalue().endswith("done\n"))
 
     def test_last_frame_is_data_with_the_ticks(self):
         frame = {"posture": "desktop", "light": False, "wallpaper": "/usr/share/backgrounds/luma/prism.png",
-                 "first": "Nick", "face": "", "rows": [["account", "Creating your account", "@nick"],
+                 "first": "Robin", "face": "", "rows": [["account", "Creating your account", "@robin"],
                                                        ["timezone", "Time zone", "Chicago"]],
                  "settings": {"gtk-xft-dpi": 98304, "gtk-font-name": "Figtree 11", "evil": "x"}, "scale": ""}
         apply.apply(dict(ANSWERS, last_frame=frame), out=io.StringIO(), bus=FakeBus(fail="SetTimezone"),
                     state_dir=self.state)
-        last = json.loads((self.state / "welcome" / "nick").read_text())["last_frame"]
+        last = json.loads((self.state / "welcome" / "robin").read_text())["last_frame"]
         self.assertEqual(last["marks"], {"account": True, "language": True, "timezone": False, "name": True,
                                          "keyring": True})
         self.assertEqual(last["settings"], {"gtk-xft-dpi": 98304, "gtk-font-name": "Figtree 11"})
         self.assertEqual(last["rows"], frame["rows"])
 
     def test_last_frame_refuses_paths_outside_the_system(self):
-        frame = {"first": "Nick", "rows": [["account", "a", "b"]], "wallpaper": "/home/nick/x.png"}
+        frame = {"first": "Robin", "rows": [["account", "a", "b"]], "wallpaper": "/home/robin/x.png"}
         apply.apply(dict(ANSWERS, last_frame=frame), out=io.StringIO(), bus=FakeBus(), state_dir=self.state)
-        self.assertIsNone(json.loads((self.state / "welcome" / "nick").read_text())["last_frame"])
+        self.assertIsNone(json.loads((self.state / "welcome" / "robin").read_text())["last_frame"])
 
 
 if __name__ == "__main__":

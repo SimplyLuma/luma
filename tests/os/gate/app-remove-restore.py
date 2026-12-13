@@ -17,6 +17,7 @@ import runpy
 import shlex
 import subprocess
 import tempfile
+import time
 
 import gi
 gi.require_version('Flatpak', '1.0')
@@ -82,6 +83,16 @@ def fingerprint(path):
             'mode': st.st_mode, 'uid': st.st_uid, 'bytes': st.st_size}
 
 
+def bundles_released():
+    """The first boot deletes the bundles it installed from and their data ref."""
+    for _ in range(60):
+        refs = [ref for ref in command('ostree', 'refs', '--repo=/ostree/repo').split() if '/app-baseline/' in ref]
+        if not refs and not (MARKER.parent / 'bundles').exists():
+            return
+        time.sleep(2)
+    raise ValueError('The first-boot app bundles are still on the disk after the handoff.')
+
+
 def readability_account(pre_account=False):
     if pre_account:
         accounts = pwd.getpwall()
@@ -143,6 +154,9 @@ def hold_openh264():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--bundle', type=Path,
+                        help="Leaf's bundle from the release's app-baseline data commit; "
+                             'without it the OS carries the bundles itself')
     parser.add_argument('--pre-account', action='store_true',
                         help='Verify system-ref readability before any interactive account exists.')
     args = parser.parse_args()
@@ -151,7 +165,7 @@ def main():
     # Invoke only the image owner's read-only validator, not its handoff/main.
     owner = runpy.run_path('/usr/libexec/luma-app-baseline',
                           run_name='luma_gate_baseline_contract')
-    manifest = owner['validate'](BASELINE, platform.machine())
+    manifest = owner['validate'](BASELINE, platform.machine(), inventory_only=args.bundle is not None)
     require(MARKER.is_file() and not MARKER.is_symlink(),
             'The actual first-boot baseline must have completed before removal.')
     marker_before = fingerprint(MARKER)
@@ -161,6 +175,8 @@ def main():
             'The durable completion marker does not identify this baseline.')
     require(Path('/usr/share/luma/first-party-app-roles.json').read_bytes()
             == (BASELINE / 'roles.json').read_bytes(), 'The deployed OS role contract changed.')
+    if args.bundle is not None:
+        bundles_released()
     installation = Flatpak.Installation.new_system(None)
     validate_remote(installation.get_remote_by_name('luma', None), 'luma')
     held = hold_openh264()
@@ -208,7 +224,9 @@ def run(args, manifest, completion, marker_before, installation):
     leaf = installed(installation, APP)
     leaf_key = leaf.format_ref()
     row = next(row for row in manifest['bundles'] if row['ref'] == leaf_key)
-    bundle = BASELINE / row['file']
+    bundle = args.bundle or BASELINE / row['file']
+    require(hashlib.sha256(bundle.read_bytes()).hexdigest() == row['sha256'],
+            'The restore bundle is not the one the signed inventory names.')
     actual = Flatpak.BundleRef.new(Gio.File.new_for_path(str(bundle)))
     require(actual.format_ref() == leaf_key and actual.get_commit() == row['commit'],
             'The supported restore bundle has a different app identity.')

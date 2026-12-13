@@ -46,13 +46,13 @@ class TodayPage(Page):
                                                                          rules.rating_line(item)) if x),
                                     rank=rank if world.popular_measured else None,
                                     on_open=opener(shell, "app", item.id),
-                                    on_install=install_here(shell, "app", item.id)))
+                                    on_install=install_here(shell, "app", item.id), store=shell.store))
         fresh = Inset()
         for item in rules.today_fresh(world):
             fresh.append(rank_row(world, item, " · ".join(x for x in (rules.category_name(world, item),
                                                                        rules.short_date(item.app.updated)) if x),
                                   rank=None, on_open=opener(shell, "app", item.id),
-                                  on_install=install_here(shell, "app", item.id)))
+                                  on_install=install_here(shell, "app", item.id), store=shell.store))
         two = Grid(lambda w: 1 if compact or w < 640 else 2, column_gap=32, row_gap=0, css="dq-two")
         two.append(section(rules.popular_title(world, "Popular"), popular, more=("See all", lambda: shell.go("apps"))))
         two.append(section("New and updated", fresh, follows=True))
@@ -69,6 +69,6 @@ class TodayPage(Page):
         cards = Grid(lambda w: 1 if compact or w < 640 else 2, column_gap=12, row_gap=12, css="dq-tgrid")
         for item in tweaks:
             cards.append(tweak_card(world, item, on_open=opener(shell, "tweak", item.id),
-                                    on_install=install_here(shell, "tweak", item.id)))
+                                    on_install=install_here(shell, "tweak", item.id), store=shell.store))
         page.append(section("Tweaks", cards, more=("See all", lambda: shell.go("tweaks")), follows=True))
         return page

@@ -127,7 +127,7 @@ if [ -n "$cohort" ] && [ "$kind" != toolkit ]; then
 fi
 
 # The jobs' images (rootless podman in the VM): the workflow's pinned aarch64 Fedora for builds,
-# localhost/luma-interim-ci:2 for checks, built natively from tools/interim/Containerfile.
+# localhost/luma-interim-ci:3 for checks, built natively from tools/interim/Containerfile.
 images=()  # read first: limactl shell would swallow a loop's stdin
 while read -r image; do [ -n "$image" ] && images+=("$image"); done < <(python3 -c 'import json,sys; r=json.loads(sys.argv[1]); want=set(sys.argv[2:])
 print("\n".join(sorted({j["image"] for j in r["jobs"] if j["name"] in want})))' "$record" "${jobs[@]}")

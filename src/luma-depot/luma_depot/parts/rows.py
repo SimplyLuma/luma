@@ -16,6 +16,7 @@ from ..model import rules
 from ..model.world import CategoryInfo, Item, World
 from ..pages.base import label
 from .face import face, load_picture
+from .work import work_button, work_line
 
 __all__ = ["action_button", "category_tile", "look_tile", "rank_row", "tweak_card"]
 
@@ -91,18 +92,22 @@ class _Shares(Gtk.Widget):
         self.kids = []
 
 
-def action_button(world: World, item: Item, on_install: Callable[[], None], on_open: Callable[[], None]) -> Gtk.Widget:
-    """A row's or card's button: Install (Fill) or Open / Installed / In use (Plain); never a pill."""
+def action_button(world: World, item: Item, on_install: Callable[[], None], on_open: Callable[[], None], *,
+                  store) -> Gtk.Widget:
+    """A row's or card's button: Install (Fill) or Open / Installed / In use (Plain); never a pill.
+    While its item installs it says so and takes no press; after a failure it reads Try again."""
     key, words = rules.row_action(item, world)
     if key == "none":
         note = label(words, "dq-act-none", xalign=0.5)
         note.set_valign(Gtk.Align.CENTER)
         return note
-    return Button(words, variant=Button.FILL if key == "install" else Button.PLAIN, size=Button.SM,
-                  on_click=on_install if key == "install" else on_open)
+    if key == "install" or item.id in store.busy:
+        return work_button(store, item.id, words, on_install, variant=Button.FILL, size=Button.SM)
+    return Button(words, variant=Button.PLAIN, size=Button.SM, on_click=on_open)
 
 
-def rank_row(world: World, item: Item, second: str, *, rank: int | None, on_open, on_install) -> Gtk.Widget:
+def rank_row(world: World, item: Item, second: str, *, rank: int | None, on_open, on_install,
+             store) -> Gtk.Widget:
     row = Gtk.Box()
     row.add_css_class("dq-rank")
     if rank is not None:
@@ -110,9 +115,9 @@ def rank_row(world: World, item: Item, second: str, *, rank: int | None, on_open
     row.append(face(world, item, "row"))
     words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
     words.append(label(item.name, "dq-rt-name", ellipsize=True))
-    words.append(label(second, "dq-rt-line", ellipsize=True))
+    words.append(work_line(store, item.id, label(second, "dq-rt-line", ellipsize=True)))
     row.append(words)
-    row.append(action_button(world, item, on_install, on_open))
+    row.append(action_button(world, item, on_install, on_open, store=store))
     return _activatable(row, on_open, item.name, second)
 
 
@@ -183,7 +188,7 @@ def look_tile(world: World, item: Item, *, on_open, in_use: bool) -> Gtk.Widget:
     return _activatable(tile, on_open, look.name, f"{look.kind} by {look.by}" + (", in use" if in_use else ""))
 
 
-def tweak_card(world: World, item: Item, *, on_open, on_install) -> Gtk.Widget:
+def tweak_card(world: World, item: Item, *, on_open, on_install, store) -> Gtk.Widget:
     """The glyph, name and "Kind · Maker", Install (or Installed), and exactly two lines (7.1)."""
     tweak = item.tweak
     card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -194,7 +199,7 @@ def tweak_card(world: World, item: Item, *, on_open, on_install) -> Gtk.Widget:
     words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
     words.append(label(tweak.name, "dq-tc-name", ellipsize=True))
     words.append(label(f"{tweak.kind} · {tweak.by}", "dq-tc-line", ellipsize=True))
-    action = action_button(world, item, on_install, on_open)
+    action = action_button(world, item, on_install, on_open, store=store)
     if isinstance(action, Gtk.Label):
         # v73 `.dq-tc header > span` is the words and the "Not for" note alike: flex 1 each, 12 apart.
         head.append(_Shares([words, action], 12))
@@ -202,7 +207,7 @@ def tweak_card(world: World, item: Item, *, on_open, on_install) -> Gtk.Widget:
         head.append(words)
         head.append(action)
     card.append(head)
-    line = label(tweak.line, "dq-tc-text", wrap=True, lines=2)
+    line = work_line(store, item.id, label(tweak.line, "dq-tc-text", wrap=True, lines=2))
     line.set_max_width_chars(1)
     line.set_yalign(0)
     card.append(line)

@@ -40,7 +40,7 @@ class SearchPage(Page):
             inset = Inset()
             for it in items[:8]:
                 inset.append(rank_row(world, it, it.line, rank=None, on_open=opener(shell, it.kind, it.id),
-                                      on_install=install_here(shell, it.kind, it.id)))
+                                      on_install=install_here(shell, it.kind, it.id), store=shell.store))
             return inset
 
         if switch is not None:

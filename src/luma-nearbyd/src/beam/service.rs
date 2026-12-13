@@ -965,6 +965,14 @@ impl Beam {
             }
             break (req.0, req.1, req.2);
         };
+        // Once more where it counts: the connection came in before this request, the sign-in may have ended since.
+        if conn.close_reason().is_some() {
+            return;
+        }
+        let trust = if trust == Trust::Mine { self.core.state.lock().await.trust.trust_of(&key) } else { trust };
+        if trust == Trust::Blocked {
+            return;
+        }
         if trust != Trust::Mine {
             if !Self::reply(&mut send, "waiting").await {
                 return;

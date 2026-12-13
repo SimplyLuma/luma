@@ -25,7 +25,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
-from gi.repository import Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
 from luma_appkit import icons  # noqa: E402
 from luma_appkit import lumaui_tokens as tokens  # noqa: E402
@@ -42,6 +42,7 @@ from luma_appkit.tv_toast import TvToast  # noqa: E402
 
 from . import tv_facts  # noqa: E402
 from .model import rules  # noqa: E402
+from .parts.work import follow  # noqa: E402
 
 TV = tokens.TV
 #: The desktop's places (shell.PLACES), then Search: (key, title, lead glyph).
@@ -569,7 +570,7 @@ class DepotTV:
 
     def _state(self) -> tuple:
         world, store = self.world, self.store
-        return (id(world), tuple(sorted(getattr(store, "busy", ()) or ())), store.system_phase, world.update_count(),
+        return (id(world), tuple(sorted((key, rules.work_word(store.work[key])) for key in store.busy)), store.system_phase, world.update_count(),
                 tuple(sorted(world.installed.get(world.here, ()))), getattr(store, "_failed", ""))
 
     def toast(self, title: str, *, lead: str | None = "check") -> None:
@@ -582,7 +583,7 @@ class DepotTV:
         self._signature = self._state()
         self.render(keep_focus=True)
         if words:
-            self.toast(words)
+            self.toast(words, lead="circle-alert" if rules.toast_kind(words) == "error" else "check")
 
     def _here_pending(self) -> list:
         world = self.world
@@ -755,7 +756,7 @@ class DepotTV:
         """A tile's quiet line: what state it is in here, else what it is."""
         world, store = self.world, self.store
         if item.id in (getattr(store, "busy", ()) or ()):
-            return ("Installing…" if not self._mine(item) else "Working…"), False, None
+            return rules.work_word(store.work[item.id]), False, None
         pending = world.pending_for(item.id) if item.kind == "app" else None
         if self._mine(item) and pending is not None and world.here in pending.devices:
             return "Update ready", True, "refresh-cw"
@@ -1005,7 +1006,7 @@ class DepotTV:
         item = self.world.item("app", pending.app)
         busy = item.id in (getattr(self.store, "busy", ()) or ())
         held = self.store.held(item.id)
-        value = "Updating…" if busy else ("Review" if held else "Update")
+        value = rules.work_word(self.store.work[item.id]) if busy else ("Review" if held else "Update")
         row = _Row(item.name, pending.change
                    + (f" · {pending.size}" if pending.size else ""), value, lead=_lead(self.world, item))
         key = f"update:{item.id}"
@@ -1199,7 +1200,12 @@ class DepotTV:
         key = plan.key_button
         busy = item.id in (getattr(store, "busy", ()) or ())
         if busy:
-            button = TvProgressButton("Installing…" if not self._mine(item) else "Working…")
+            button = TvProgressButton(rules.work_word(store.work[item.id]))
+
+            def moved(work) -> None:
+                button.set_progress(None if work.waiting else work.fraction,
+                                    rules.work_word(work) if work.waiting else rules.work_line(work))
+            follow(button, store, item.id, moved)
             acts.append(self._add(button, "main", lambda: None, first=True))
         elif key is not None:
             action = {"install": lambda: store.install(item, [world.here], self.done),
@@ -1223,18 +1229,8 @@ class DepotTV:
     def _open(self, item) -> None:
         if item.kind != "app" or item.app is None:
             return
-        try:
-            info = Gio.DesktopAppInfo.new(f"{item.app.flatpak_id or item.app.app_id.removesuffix('.desktop')}.desktop")
-        except TypeError:
-            info = None
-        if info is None:
-            self.toast(f"{item.name} isn't on this TV", lead="circle-alert")
-            return
         self.toast(f"Opening {item.name}", lead="play")
-        try:
-            info.launch([], self.stage.get_display().get_app_launch_context())
-        except GLib.Error:
-            self.toast(f"{item.name} could not open", lead="circle-alert")
+        self.store.open(item, lambda words: self.toast(words, lead="circle-alert"))
 
     def _update(self, item) -> None:
         if self.store.held(item.id):

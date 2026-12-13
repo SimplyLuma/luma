@@ -173,6 +173,23 @@ jobs:
       - name: Desktop Mod sources and the layer check
         run: /usr/bin/python3 -B -m unittest discover -s tests/mods -p 'test_*.py'
 
+  # Real OSTree repositories, signatures and checkouts, as root: the first-boot
+  # app bundles from the build to a computer's first boot.
+  first-boot-apps:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install OSTree
+        run: sudo apt-get update && sudo apt-get install --no-install-recommends -y ostree gir1.2-ostree-1.0 python3-gi gnupg flatpak
+      - name: The signed app bundles beside the OS commit and the first boot
+        run: |
+          root=$([ "$(id -u)" = 0 ] || echo sudo)
+          $root install -d -m 0755 "$PWD/build/first-boot-apps"
+          $root env LUMA_BASELINE_TEST_DIR="$PWD/build/first-boot-apps" /usr/bin/python3 -B tests/os/test_app_baseline_ref.py
+          $root install -d -m 0755 /run/luma-handoff-test
+          $root env PYTHONPATH=src/luma-installer /usr/bin/python3 -B tests/os/test_app_baseline_handoff.py /run/luma-handoff-test
+
   touch-lab:
     runs-on: ubuntu-24.04
     timeout-minutes: 5

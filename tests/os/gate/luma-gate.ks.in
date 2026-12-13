@@ -78,6 +78,17 @@ fi
 if grep -q '^\[remote "@REMOTE@"\]' "$physical/ostree/repo/config" 2>/dev/null; then
   ostree remote delete --repo="$physical/ostree/repo" @REMOTE@
 fi
+# The first-boot apps, the way Atlas copies them: the data ref beside the OS
+# ref, checked against the release key, filed under the system's remote. A
+# previous release may still carry them in its own commit.
+if ! compgen -G "$root/usr/share/luma/app-baseline/*.flatpak" >/dev/null; then
+  ostree remote add --repo="$physical/ostree/repo" --set=gpg-verify=true --set=gpg-verify-summary=true \
+    --gpg-import=/usr/share/ostree/trusted.gpg.d/luma-release.gpg luma-gate-apps @REPO_URL@
+  ostree pull --repo="$physical/ostree/repo" luma-gate-apps @APP_BASELINE_REF@
+  ostree refs --repo="$physical/ostree/repo" --create=@REMOTE@:@APP_BASELINE_REF@ luma-gate-apps:@APP_BASELINE_REF@
+  ostree refs --repo="$physical/ostree/repo" --delete luma-gate-apps:@APP_BASELINE_REF@
+  ostree remote delete --repo="$physical/ostree/repo" luma-gate-apps
+fi
 origin=$(ls "$physical"/ostree/deploy/@STATEROOT@/deploy/*.origin)
 grep -Fxq 'refspec=@REMOTE@:@REF@' "$origin"
 chroot "$root" /usr/sbin/restorecon -RF /etc/ostree/remotes.d /etc/luma || :

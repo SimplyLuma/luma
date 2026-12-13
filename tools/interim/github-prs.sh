@@ -26,6 +26,8 @@ for p in json.load(open(sys.argv[1])):
     # contrib/* is outside code: a maintainer reads that head first, then: touch github-prs/reviewed-<PR>-<SHA>
     [[ "$branch" == contrib/* && ! -e "$S/reviewed-$pr-$sha" ]] && continue
     [ $started -ge 2 ] && break
+    # One check per branch at a time (merge-branch.sh's lock): a newer head waits for the next run instead of being refused.
+    flock -n "$D/locks/branch-${branch//\//_}.lock" true || { echo "waiting #$pr $branch ${sha:0:8}: an older head is being checked"; continue; }
     if out=$($D/github-pr-job.sh checks "$pr" "$branch" "$sha" 2>&1 9>&-); then  # a detached check must not keep the lock
       echo "$(date -u +%FT%TZ) #$pr $branch ${sha:0:8} $out" > "$S/$pr-$sha"; started=$((started+1))
       echo "checks #$pr $branch ${sha:0:8}: $out"

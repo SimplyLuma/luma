@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+# Started by luma-app-baseline.service only, when this disk holds no complete
+# set of first-boot apps. A download has no time limit and resumes.
+[Unit]
+Description=Download the signed first-boot app bundles
+Documentation=file:///usr/libexec/luma-app-baseline-bundles
+After=local-fs.target ostree-remount.service
+ConditionPathExists=!/var/lib/luma/app-baseline/installed-v1.json
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/luma-app-baseline-bundles fetch
+# No complete set yet: the caller goes on to the next source.
+SuccessExitStatus=75
+TimeoutStartSec=infinity
+Nice=10
+UMask=0022
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectHome=yes

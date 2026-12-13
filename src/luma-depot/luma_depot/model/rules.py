@@ -10,12 +10,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+import re
 
 from .world import Item, World, form
 
 __all__ = ["BarButton", "BarPlan", "Narrowing", "bar_for", "category_name", "filter_count", "fmt_count", "listed_apps",
            "narrowed", "narrowed_line", "popular_title", "rating_line", "recently_updated", "row_action", "short_date",
-           "sort_date", "today_fresh", "today_popular", "top_apps"]
+           "sort_date", "today_fresh", "today_popular", "top_apps", "work_line", "work_word"]
 
 
 # ── words ─────────────────────────────────────────────────────────────────
@@ -119,6 +120,43 @@ def row_action(item: Item, world: World) -> tuple[str, str]:
     if item.app is not None and not item.app.installable:
         return "none", "Not available yet"
     return "install", "Install"
+
+
+# ── work in progress ──────────────────────────────────────────────────────
+
+_WORK_WORDS = {"install": "Installing…", "update": "Updating…", "uninstall": "Removing…"}
+
+
+def work_word(work) -> str:
+    """The button while something runs on its item."""
+    return "Waiting…" if work.waiting else _WORK_WORDS.get(work.kind, "Working…")
+
+
+def system_line(progress: float) -> str:
+    """Luma's own update while it downloads. The last twentieth is the service writing what has come.
+    Older services say 1 for each small part that is done, so 1 is no figure (0.99 is the newer ones' last)."""
+    if not 0 < progress < 1:
+        return "Downloading in the background…"
+    return "Getting it ready…" if progress >= 0.95 else f"Downloading in the background · {int(progress * 100)}%"
+
+
+def toast_kind(words: str) -> str:
+    """A failure never wears the check mark of something done."""
+    return "error" if words.startswith("Couldn't ") else "done"
+
+
+def work_line(work) -> str:
+    """The line beside the button: how much of it all, why it waits, or why it failed."""
+    if work.failed:
+        return work.failed
+    if work.waiting:
+        return "Waiting for another app to finish"
+    if work.stage.startswith("Waiting"):
+        return work.stage  # for permission: nothing moves until it is given
+    if not work.stage or work.stage == "Starting" or (work.parts and work.got < 100_000):
+        return "Getting ready"
+    doing = _WORK_WORDS.get(work.kind, "Working…").rstrip("…")
+    return f"{doing} · {size_words(work.got / 1e6)}" if work.parts else f"{doing} · {int(work.fraction * 100)}%"
 
 
 # ── Today (4.2) ───────────────────────────────────────────────────────────
@@ -241,7 +279,8 @@ def updates_lead(world: World, *, system_waiting: bool, checked: str) -> str:
         total += _megabytes(world.system.size)
     if not count:
         return f"Everything is up to date · checked {checked}"
-    return f"{count} update{'s' if count != 1 else ''} · {size_words(total)} · checked {checked}"
+    size = f" · {size_words(total)}" if round(total) else ""  # the service knows none once it is all here
+    return f"{count} update{'s' if count != 1 else ''}{size} · checked {checked}"
 
 
 #: How a device of each form calls itself ("up to date on this computer").

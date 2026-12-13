@@ -677,6 +677,8 @@ class NativeInstallation:
             return self._updates
 
     def _check_updates(self, cancellable=None):
+        if not Gio.NetworkMonitor.get_default().get_network_available():
+            raise ProviderError('There is no internet connection.')  # not the same as nothing new
         from luma_installer.depot_flatpak import pending_updates, metadata_text
         from luma_installer.depot_app_history import newer
         found = {}
@@ -719,6 +721,21 @@ class NativeInstallation:
                            'commit': remote.get_commit() or '',
                            'bytes': remote.get_download_size(), 'summary': summary,
                            'changes': changes, 'installed_commit': ref.get_commit() or ''}
+        from gi.repository import Flatpak
+        # libflatpak lists nothing for a remote it could not reach. An update known before, for the
+        # build still installed, stands until its remote says otherwise.
+        for name, known in self._updates.items():
+            if name in found:
+                continue
+            installation, ref = installed_flatpak_refs().get(name, (None, None))
+            if ref is None or ref.get_commit() != known.get('installed_commit'):
+                continue
+            try:
+                installation.fetch_remote_ref_sync(
+                    ref.get_origin(), ref.get_kind(), name, ref.get_arch(), ref.get_branch(), cancellable)
+            except GLib.Error as error:
+                if not error.matches(Flatpak.Error.quark(), Flatpak.Error.REF_NOT_FOUND):
+                    found[name] = known  # no answer; a remote that has no such build any more has withdrawn it
         return found
 
     def free_bytes(self):
@@ -788,16 +805,22 @@ class NativeInstallation:
         # No second 'ready' handler here: the signal has no accumulator, so a
         # later handler's answer would replace the commit check transaction()
         # connected. The operation list is read once it is final instead.
+        #
+        # One share of the whole change: each part (the app, its runtime, their extensions) counts
+        # by its download size, so 2 % is 2 % of everything and never falls back at the next part.
+        ended, shown = {}, [0.]
+
         def operation(prepared, current, progress):
-            refs = [op.get_ref() for op in prepared.get_operations()] or [current.get_ref()]
-            index = refs.index(current.get_ref()) if current.get_ref() in refs else 0
-            total = max(1, len(refs))
+            sizes = {op.get_ref(): max(1, op.get_download_size()) for op in prepared.get_operations()}
+            mine = sizes.setdefault(current.get_ref(), max(1, current.get_download_size()))
+            before = sum(size for ref, size in ended.items() if ref != current.get_ref())
+            ended[current.get_ref()] = mine
+            total = sum(sizes.values())
 
             def changed(value):
-                fraction = (index + value.get_progress() / 100) / total
+                shown[0] = max(shown[0], min(.99, (before + mine * value.get_progress() / 100) / total))
                 GLib.idle_add(on_progress, Progress(
-                    app_id, min(.99, fraction), value.get_bytes_transferred(),
-                    current.get_download_size(), stage if total == 1 else f'{stage} ({index + 1} of {total})'))
+                    app_id, shown[0], before + value.get_bytes_transferred(), total, stage))
             progress.connect('changed', changed)
             changed(progress)
         tx.connect('new-operation', operation)

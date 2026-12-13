@@ -63,7 +63,8 @@ who the person is, reach another person, or send anything but its own records.
   with its device and time ("from Living room TV, 21:04"), until your app
   resolves them. A record has at most four versions.
 - **Outbox**: writes made while Sync can't send them wait on the device and
-  leave later. They count against your app's quota.
+  leave later. They count against your app's quota. [What a write's answer
+  means](#offline-writes).
 - **Changes and tokens**: `Changed` is a nudge with no data. Call
   `FetchChanges` with your saved token. The token is yours: the service never
   advances it. Save the next token only after you have applied the records, so
@@ -102,6 +103,28 @@ version. Give a changed file a new asset name, and write in this order:
 To read, take the record, then open the asset its value names with that
 record's version. On `fetching`, wait for `AssetChanged` and open it again. An
 empty value means the asset got there first and the value is on its way.
+
+### Offline writes
+
+A write doesn't wait for the network, and neither does its answer. With status
+`available` it answers `saved`, also on a train with no connection: the service
+doesn't say that the device is offline. The record in the answer carries the
+`QUEUED` flag until the write has left.
+
+What you can rely on after `saved` or `queued`:
+
+- The write is on disk. It survives your app closing and the device
+  restarting, and it leaves on its own.
+- It isn't on other devices yet. If you show "Synced" for one record, read the
+  record again and look for `QUEUED`. `Changed` comes when a `queued` write has
+  left, but not for a `saved` one.
+- It can still meet another device's write. Both are kept, and `Changed` names
+  the record.
+
+The outcome `queued` means that the status held the write back (`off`,
+`no-account`, `offered` and the others in the table below). When Sync stops
+working for the account, a write made before the service has noticed still
+answers `saved`. It waits like the others, and `StatusChanged` follows.
 
 ### Calls that time out
 
@@ -146,7 +169,10 @@ When several apply, the first of these wins: `revoked`, `suspended`,
 **These are normal states, not errors.** An account Luma hasn't approved for
 Sync is `no-account` on that device: the device can't join Sync, so writes stay
 on it and wait. A device that had joined reads `no-account` too once the Hub
-stops admitting its account. The Hub's answer (`not_enabled`) never
+stops admitting its account, or the person removed the device from Luma
+Connect. An idle device can take up to five minutes to notice; `StatusChanged`
+tells your app. Being offline never changes the status. The Hub's answer
+(`not_enabled`) never
 reaches your app; the person sees it in Settings › Connect. Never ask the
 person to fix a status from inside your app, and never stop working because of
 one.
@@ -159,10 +185,89 @@ says `available` and the usage names the limit (`limited_by`).
 
 **A stopped app reads `suspended` first.** When Luma withdraws an approval,
 devices report `suspended` for up to a day, then `revoked`. Treat the two
-alike: writes are `local` in both. They stay on the device, and if Luma approves
-the app again they go out, oldest first and as far as your app's limits allow,
-and keep both versions. The data that had synced is
-deleted a while after an approval is withdrawn, never while it is only paused.
+alike: writes are `local` in both. They stay on the device. The data that had
+synced is deleted a while after an approval is withdrawn, never while it is
+only paused.
+
+What happens next depends on which one it is:
+
+- **Paused** (`suspended`): Luma can restore the approval. You don't register
+  again. The status goes back to `available`, and the local writes go out,
+  oldest first and as far as your app's limits allow, and keep both versions.
+- **Withdrawn** (`revoked`): this is final for that approval; Luma can't
+  restore it. The developer program shows the reason. Fix the cause, then
+  [register the app again](#register-your-app). Luma reviews it as a new
+  application, and the app stays `revoked` until then.
+  - If it is approved for the same publisher, the local writes go out as above.
+    What had synced is gone from Sync, so write your app's own copy again with
+    base `""`.
+  - If you don't register again, ship an update that stops using Sync. Your
+    app keeps working from its own files.
+
+## When the account changes
+
+Another Luma account can sign in while your app runs. Each account has its own
+data, its own unsent writes and its own permission on the device.
+
+Your app gets `StatusChanged`, and `Changed` with `reset` for each subscribed
+zone. Until it calls `GetStatus`, its other calls answer `Failed`, and
+`FetchChanges` answers no records, the token `""` and `more` true; asked again
+from `""`, it answers `Failed` too. So a save loaded under one account can't be
+written under the next by mistake. This also holds when the first account comes
+back before your app has asked.
+
+Keep the `account` value of `GetStatus` beside your own data, and compare it at
+start and after every `StatusChanged`:
+
+- **The same:** go on.
+- **You have none, and now there is one:** your data belongs to it. Store it.
+- **Another one:** put this account's data aside (by `account`, for when it comes
+  back), forget change tokens and base versions, and fetch every zone from `""`.
+  Don't write the old data into the new account.
+- **`""`:** nobody has signed in on this device yet. Go on as usual: your writes
+  wait, and go to the first person who signs in and uses your app.
+
+Every sign-in has its own value, whether Sync is on for it or not, and keeps it
+when the person turns Sync on later. One exception: someone who signs out and in
+again is a new sign-in until they join Sync, because the device can't tell who it
+is before. When they join, `account` goes back to the value they had, and what
+was written in between is among their records.
+
+Signed out, `account` stays the last one, and writes wait for that account. The
+value is made for your app on this device: it doesn't say who the person is, and
+it can't be compared with another device's or another app's.
+
+Rust:
+
+```rust
+let now = saves.status()?.account.unwrap_or_default();
+if now != game.account && !game.account.is_empty() {
+    game.put_aside();                   // your files, by game.account
+    game.start_empty();
+}
+game.account = now;
+game.fetch_from_the_start(&saves)?;     // fetch_changes from ""
+```
+
+Your fetch loop ends up here as well: when it answers `Failed`, ask for the
+status, then fetch from `""`. An app that only fetches from its saved token stays
+on `Failed` until it does.
+
+Python, through the portal:
+
+```python
+def status_changed(bus, game):
+    status, = bus.call_sync('org.freedesktop.portal.Desktop',
+                            '/org/freedesktop/portal/desktop',
+                            'org.projectluma.portal.Sync', 'GetStatus', None,
+                            None, Gio.DBusCallFlags.NONE, 15000, None).unpack()
+    now = status.get('account', '')
+    if now != game.account and game.account:
+        game.put_aside()
+        game.start_empty()
+    game.account = now
+    game.fetch_from_the_start()
+```
 
 ## Declare that your app syncs
 
@@ -184,13 +289,21 @@ devices?" Until the person answers, the status is `offered` and writes wait.
 There is never a blocking prompt.
 
 The offer is a notification with **Allow** and **Not now**. It is shown once
-per device; **Not now** turns sync off for your app (`not-allowed`). For a test
+per device and account; **Not now** turns sync off for your app (`not-allowed`).
+The answer counts for the account signed in. For a test
 device you can answer it from a terminal, which sets the same switch:
 
 ```sh
 flatpak permission-set luma sync com.example.App on     # or off
-flatpak permission-remove luma sync com.example.App     # no answer yet
+flatpak permission-remove luma sync com.example.App     # no answer: `offered`
 ```
+
+Two things differ from a tap on **Allow**:
+
+- The service isn't told. Writes that already wait leave with your app's next
+  write, or within five minutes.
+- `permission-remove` brings back the status `offered`, not the notification.
+  Answer with `permission-set` again.
 
 ## Sign your app
 
@@ -398,6 +511,89 @@ The introspected types keep the `Sync` prefix: `LumaSync.SyncStore`,
 `SyncRecord`, `SyncStatus`, `SyncConflictPolicy`, `SyncOutcome`. JavaScript and
 Vala use the same names.
 
+The examples below go on with `store` and these imports. Calls that end in
+`_sync`, and calls with no other form, answer from the device without waiting
+for the network. Every call can raise `GLib.Error`.
+
+**Delete.** Name the version the person saw. `CONFLICT` means there is one your
+app hasn't been given; nothing was deleted.
+
+```python
+record = store.get('slot1', None)
+result = store.remove_sync('slot1', record.get_version(), None)
+if result.get_outcome() == LumaSync.SyncOutcome.CONFLICT:
+    ask_again(result.get_record())
+```
+
+In changes, a deleted record has an empty version:
+
+```python
+def fetch(asked=False):
+    global saved_token
+    try:
+        while True:
+            changes = store.fetch_changes(saved_token, None)
+            for record in changes.get_records():
+                if record.get_version():
+                    keep(record)
+                else:
+                    forget(record.get_name())
+            saved_token = changes.get_token()   # save it now
+            if not changes.get_more():
+                return
+    except GLib.Error as error:
+        if asked or not error.matches(LumaSync.sync_error_quark(), LumaSync.SyncError.FAILED):
+            raise
+    store.refresh_status_sync(None)     # another account may have signed in
+    saved_token = None
+    fetch(asked=True)
+
+store.connect('changed', lambda store: fetch())
+store.connect('notify::status', lambda *_: fetch())
+```
+
+If your app keeps its own copy of the data, compare `account` before it fetches
+from the start ([When the account changes](#when-the-account-changes)).
+
+**Files.** In the order of [Records with files](#records-with-files):
+
+```python
+save = GLib.Bytes.new(b'a large save')
+first = store.put_asset_bytes('slot2', 'save-1', save, None,
+                              LumaSync.SyncAssetFlags.NONE, None)
+second = store.put_sync('slot2', GLib.Bytes.new(b'save-1'),
+                        first.get_record().get_version(),
+                        LumaSync.SyncConflictPolicy.KEEP_BOTH, None)
+
+record = second.get_record()
+for name in record.get_asset_names():
+    print(name, record.get_asset_size(name))
+asset = store.open_asset_sync('slot2', 'save-1', record.get_version(), None)
+if asset.get_state() == LumaSync.SyncAssetState.HERE:
+    data = asset.read_all(None).get_data()
+```
+
+`put_asset_sync` takes a file descriptor instead of bytes; use it for large
+files. `SyncAssetFlags.ON_DEMAND` makes an on-demand asset. `remove_asset`
+takes the record, the asset's name and the base. While an asset is `FETCHING`,
+wait for `asset-changed`:
+
+```python
+store.connect('asset-changed', lambda store, record, name, state, done, total:
+              show_progress(record, name, state, done, total))
+```
+
+**Leases.**
+
+```python
+lease = store.lease('slot2', 600, False, None)          # seconds, take over
+if lease.get_active() and not lease.get_mine():
+    print('Playing on', lease.get_holder().get_name())
+    lease = store.lease('slot2', 600, True, None)       # "Continue here"
+store.get_lease('slot2', None)                          # only look
+store.release('slot2', None)
+```
+
 The whole sample app is in
 [`examples/sync-counter`](../../../examples/sync-counter/).
 
@@ -415,8 +611,13 @@ let signals = sync.subscribe(&["saves", "library"])?;
 let stopper = signals.stopper();
 std::thread::spawn(move || {
     for event in signals {
-        if let Event::Changed { zone, reset, .. } = event {
+        match event {
             // On your main thread: fetch_changes from the saved token, or from "" if `reset`.
+            // On ErrorKind::Failed: `saves.status()`, then fetch from "".
+            Event::Changed { zone, reset, .. } => fetch(zone, reset),
+            // Maybe another account's: ask for the status, compare `account`, then fetch.
+            Event::StatusChanged(_) => status_changed(),
+            _ => {}
         }
     }
 });
@@ -430,8 +631,32 @@ them off the thread that draws.
 
 `Signals` is an iterator that blocks; `recv_timeout` waits only so long. Events
 you haven't read are folded together, so there is at most one `Changed` per
-zone. If the portal restarts, the crate subscribes again and sends `Changed`
-with `missed` for each zone: fetch as usual, and read again any lease you show.
+zone.
+
+### What `changed` tells you
+
+All languages get the same signal, but not the same details:
+
+| Language | `changed` carries | So, when it comes |
+| --- | --- | --- |
+| C, Python, JavaScript, Vala | Nothing. `siblings` follows, once for each record that gained or lost siblings. | Fetch from your saved token, and read again (`get_lease`) every lease you show. |
+| Rust | `siblings`, `leases`, `reset` and `missed` | Fetch. Read the leases it names, or every lease you show if `missed`. |
+| D-Bus | `siblings`, `leases` and `reset` | Fetch. Read the leases it names. |
+
+You don't need `reset` to be safe. A saved token from before a reset answers
+with no records, `""` and `more`, and fetching on starts over
+([Reset](#how-it-works)).
+
+### When the portal or the service restarts
+
+An update can restart either one while your app runs. Writes aren't lost. A
+call made at that moment can fail; try it again.
+
+| Language | What your app does |
+| --- | --- |
+| C, Python, JavaScript, Vala | Nothing. The subscription stays, and `changed` comes if something was missed. |
+| Rust | Nothing. The crate subscribes again and sends `Changed` with `missed` for each zone. |
+| D-Bus | Nothing, if you match signals on the name `org.freedesktop.portal.Desktop`, not on its unique name (`:1.42`). |
 
 ## Test your app
 
@@ -554,11 +779,11 @@ version and both are kept.
 
 | Outcome | Meaning |
 | --- | --- |
-| `saved` | Written over your base |
+| `saved` | Written over your base, on this device. Also the answer while [offline](#offline-writes): the record then has the `QUEUED` flag |
 | `kept-both` | Your base was stale; both versions are kept |
 | `conflict` | Your base was stale and you asked `fail`, or a delete or resolve met a version you haven't been given; nothing changed |
 | `too-many-siblings` | It would make a fifth version; nothing changed |
-| `queued` | Kept on the device; leaves when Sync can send it, as keep-both |
+| `queued` | The status holds writes back (`off`, `no-account`, `offered`, …). Kept on the device; leaves when Sync can send it, as keep-both |
 | `local` | Kept on this device only (`suspended`, `revoked`) |
 
 ### Lease
@@ -580,10 +805,11 @@ version and both are kept.
 | `device_class` | `s` | `computer`, `handheld` or `tv` |
 | `usage` | `a{sv}` | `record_bytes`, `asset_bytes`, `records`, `assets`, `zones`, `held`, `outbox_bytes` (`x`), `limited_by` (`s`, the limit holding writes back, or `""`) |
 | `limits` | `a{sv}` | `record_bytes`, `asset_bytes`, `zones`, `records`, `transit_bytes`, `relay_bytes_month`, `writes_per_hour`, `upload_bytes_per_hour`, `outbox_bytes` (`x`) |
+| `account` | `s` | Changes when [another account](#when-the-account-changes) signs in; `""` until somebody has signed in on this device |
 | `labels` | `as` | Zone labels Luma approved for your app |
 | `zones` | `a{sv}` | Each of your zones on this device and its status (`s`) |
 
-`usage`, `limits`, `labels` and `zones` are absent for `unverified`.
+`usage`, `limits`, `account`, `labels` and `zones` are absent for `unverified`.
 
 ### Asset states
 

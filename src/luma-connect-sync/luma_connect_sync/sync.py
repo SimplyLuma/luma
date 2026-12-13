@@ -17,13 +17,14 @@ import socket
 import threading
 import time
 from contextlib import contextmanager
+from functools import wraps
 from pathlib import Path
 
 from . import apps, apps_used, appdata, camera, clipboard, glide, hop, nearby, passwords, portal_secrets, profile, sessions, settings_sync, wifi
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
-from .hub import OFFLINE, Hub, HubError, Offline, load_registration
+from .hub import OFFLINE, Hub, HubError, Offline, load_registration, refuses
 from .keystore import KeystoreError, open_keystore
 from .settings_choice import Choices
 
@@ -117,7 +118,21 @@ def recovery_notice(replaced: dict) -> dict:
 DEVICES_MAX_AGE = 300.0
 
 
+def _own_apps(method):
+    """The apps API serves whoever is signed in now; this Sync's work on it is always for this Sync's own sign-in."""
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        if getattr(self, "apps_binding", None) is None:
+            return method(self, *args, **kwargs)
+        with self.apps_api.pinned(self.apps_binding):
+            return method(self, *args, **kwargs)
+    return call
+
+
 class Sync:
+    apps_binding = None                 # this sign-in, as the apps API knows it (apps_api/accounts.py)
+    previous: "Sync | None" = None      # the sign-in this one replaced: its last cycle ends before this one's first begins
+    heard_seq = 0                       # the newest account sequence the service's long-poll heard of
     _signal_lock = threading.Lock()     # the long-poll and the sync thread both tell Glide, Hop and Nearby
 
     def _device_class(self, service: bool) -> str:
@@ -130,6 +145,8 @@ class Sync:
         if self.local.get("device_class") != own:
             self.local.put("device_class", own)
         return own
+
+    recheck = False                         # the next cycle asks the Hub for the account, idle or not (service.poller)
 
     def __init__(self, apps=None, *, service: bool = False) -> None:
         registration = load_registration()
@@ -166,7 +183,7 @@ class Sync:
         self.last: dict[str, object] = self.local.get("last", {})
         self.apps_api, self.apps_cycle = apps if apps is not None else make_apps()
         if self.apps_api is not None:
-            self.apps_api.attach(self)
+            self.apps_binding = self.apps_api.attach(self)
 
     def clipboard_on(self) -> bool:
         settings = self.settings()
@@ -227,9 +244,20 @@ class Sync:
         self.local.put("settings", values)
         self.emit("StateChanged")
 
+    def _after_previous(self) -> None:
+        """Wait for the last pass of the account that was signed in before. Its Hub refuses by now, so it ends at its next
+        request. Only then may this account's data reach the device, where the other account's pass could pick it up."""
+        previous = self.previous
+        if previous is not None:
+            with previous.exclusive():
+                pass
+            with previous._settings_lock:
+                self.previous = None
+
     @contextmanager
     def exclusive(self):
         """One cycle or key change at a time, between the service and the CLI."""
+        self._after_previous()
         path = self.local.path.parent / "sync.lock"
         with open(path, "a") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
@@ -265,7 +293,7 @@ class Sync:
 
     def idle(self, remote_seq: int | None) -> bool:
         """Nothing new on the Hub since the last full cycle, and nothing new here: skip the cycle entirely."""
-        if remote_seq is None or remote_seq != self.local.get("cycle_seq"):
+        if self.recheck or remote_seq is None or remote_seq != self.local.get("cycle_seq"):
             return False
         if self.apps_cycle is not None and self.apps_cycle.has_work():
             return False
@@ -290,6 +318,7 @@ class Sync:
     def _listed_for(self, seq: int | None) -> bool:
         return seq is not None and self.engine.listed_for == seq
 
+    @_own_apps
     def cycle(self, *, only_app: str | None = None, remote_seq: int | None = None) -> dict:
         settings = self.settings()
         started = time.time()
@@ -300,7 +329,8 @@ class Sync:
             # Off until the person turns it on here: no Hub request, no network at all.
             return self._record("new", "Sync is off on this device.")
         with self.exclusive():
-            if (only_app is None and self._listed_for(remote_seq) and self.last.get("state") == "up_to_date"
+            recheck, self.recheck = self.recheck, False
+            if (only_app is None and not recheck and self._listed_for(remote_seq) and self.last.get("state") == "up_to_date"
                     and settings["enabled"] and self._only_light_zones_changed()):
                 # The wait's own listing shows only Continue or settings zones moved: no account or zone request.
                 return self._light(listing=self._listed(), seq=remote_seq, started=started, requests_at_start=requests_at_start)
@@ -315,9 +345,10 @@ class Sync:
             except Offline as error:
                 return self._offline(error)
             except HubError as error:
-                if error.status == 401:
-                    return self._record("revoked", "This device was removed from Luma Connect.")
-                if error.code == "not_enabled":     # the Hub lets only some accounts use Sync (owner-only for now)
+                refused = refuses(error)
+                if refused == "not_enrolled":
+                    return self._record("revoked", "This device was removed from Luma Connect.", code=refused)
+                if refused == "not_enabled":     # the Hub lets only some accounts use Sync (owner-only for now)
                     return self._record("attention", "Sync isn't open to this account yet. Everything on this device stays.",
                                         code="not_enabled")
                 if error.status == 429:
@@ -467,6 +498,24 @@ class Sync:
             except (Offline, HubError) as error:
                 log.info("%s: the offer is sealed again on the next cycle (%s)", offers.ZONE, error)
 
+    def refresh_offers(self) -> dict[str, str]:
+        """The network is back (a resume, a new Wi-Fi): this device's Glide, Hop and Nearby offers go out again first,
+        so the other devices can list it within seconds instead of after the cycle or the clients' next renewal.
+        What became of each ("published", "unchanged", "offline", ...); "offline" or "paused" asks for another try."""
+        out = {}
+        for offers in (self.glide, self.hop, self.nearby):
+            try:
+                result = offers.republish()
+            except Offline:
+                result = "offline"
+            except HubError as error:
+                result = "paused" if error.status == 429 else "failed"
+                if result == "failed":
+                    log.warning("%s: the offer didn't go out after the network came back (%s)", offers.ZONE, error)
+            if result is not None:
+                out[offers.ZONE] = result
+        return out
+
     def _only_light_zones_changed(self) -> bool:
         """Every zone with something new since this device last read it is the Continue, Glide, Hop or Nearby zone or a settings zone,
         nothing changed here, and the sequence moved because of one (not a join, a device or a key change)."""
@@ -506,7 +555,11 @@ class Sync:
 
     def hub_refuses(self) -> bool:
         """The Hub doesn't let this account use Sync (any more): nothing leaves, whatever this device still holds."""
-        return (self.last or {}).get("code") == "not_enabled"
+        return bool(self._refused(self.last or {}))
+
+    @staticmethod
+    def _refused(last: dict) -> str:
+        return str(last.get("refused") or (last.get("code") if last.get("code") in ("not_enabled", "not_enrolled") else ""))
 
     def _record(self, state: str, detail: str, **extra) -> dict:
         prev = self.local.get("last", {})
@@ -516,8 +569,13 @@ class Sync:
             self.last["last_sync"] = int(time.time())
         else:
             self.last["last_sync"] = self.local.get("last", {}).get("last_sync")
+        # Only the Hub's word ends a refusal, not an outage or a pause that comes after it.
+        refused = self._refused(self.last) or (self._refused(prev) if state == "offline" or extra.get("code") == "rate_limited" else "")
+        if refused:
+            self.last["refused"] = refused
         self.local.put("last", self.last)
-        if (prev.get("code") == "not_enabled") != self.hub_refuses() and getattr(self, "apps_api", None) is not None:
+        blocked = lambda last: bool(self._refused(last)) or last.get("state") == "revoked"  # noqa: E731
+        if blocked(prev) != blocked(self.last) and getattr(self, "apps_api", None) is not None:
             api = self.apps_api             # the apps' status follows (``no-account``): the service sends it after the cycle
             api.events.extend((key, "StatusChanged", "", {}) for key in list(api.status_seen))
         self.emit("StateChanged")
@@ -880,6 +938,7 @@ class Sync:
         return self.sync_settings(categories, listed=self._listed_for(seq))
 
     def sync_settings(self, categories: set[str] | None = None, listed: bool = False) -> dict | None:
+        self._after_previous()
         choices = self.system_settings.choices
         if choices.ask_if_new(fresh=not self._kv_prefix("setting:")):
             self.emit("StateChanged")           # Settings and Connect show the one join question
@@ -1261,6 +1320,24 @@ def apps_state_directory() -> Path:
     return base / "luma" / "connect-sync" / "apps"
 
 
+def accounts_here(keystore=None) -> dict[str, str | None]:
+    """Every device id this person signed in with here (each has its own state folder), and its account: None when this
+    device can't tell any more. For the app stores of versions that kept one store for every account."""
+    from .crypto import Bundle
+    keystore = keystore or open_keystore()
+    out: dict[str, str | None] = {}
+    for state in sorted(apps_state_directory().parent.glob("*/state.sqlite")):
+        device = state.parent.name
+        if device == "apps":
+            continue
+        try:
+            raw = keystore.get(device, "bundle")
+            out[device] = Bundle.from_bytes(raw).account if raw else None
+        except Exception:  # noqa: BLE001 - a locked keyring, keys of another security chip: not known
+            out[device] = None
+    return out
+
+
 def make_apps():
     """The apps API (ADR-057) on this device, signed in or not: (AppsApi, AppsCycle), or (None, None) if it can't load."""
     try:
@@ -1280,5 +1357,6 @@ def make_apps():
     api = AppsApi(engine=None, account=None, local=LocalState(base / "state.sqlite"), device="", device_name=socket.gethostname(),
                   device_class=klass, folder=base / "stores",
                   registry=Registry(base / "registry", url=os.environ.get("LUMA_SYNC_REGISTRY_URL") or REGISTRY_URL),
-                  metrics=Metrics(base / "metrics.sqlite", klass, report_url=os.environ.get("LUMA_SYNC_METRICS_URL") or REPORT_URL))
+                  metrics=Metrics(base / "metrics.sqlite", klass, report_url=os.environ.get("LUMA_SYNC_METRICS_URL") or REPORT_URL),
+                  accounts_here=accounts_here)
     return api, AppsCycle(api)

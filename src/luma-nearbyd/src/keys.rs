@@ -48,14 +48,20 @@ struct Stored {
     transport: String,
     mine_token: String,
     contacts_token: String,
+    /// Absent from a version that didn't keep it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mine_for: Option<String>,
 }
 
 pub const KEYS_FILE: &str = "keys.json";
 
+#[derive(Clone)]
 pub struct Keys {
     signing: SigningKey,
     pub mine_token: [u8; 32],
     pub contacts_token: [u8; 32],
+    /// The Connect sign-in (its device id, "" when signed out) that `mine_token` and the "mine" list are for.
+    pub mine_for: Option<String>,
 }
 
 fn random32() -> [u8; 32] {
@@ -76,7 +82,7 @@ impl Keys {
     }
 
     pub fn generate() -> Keys {
-        Keys { signing: SigningKey::from_bytes(&random32()), mine_token: random32(), contacts_token: random32() }
+        Keys { signing: SigningKey::from_bytes(&random32()), mine_token: random32(), contacts_token: random32(), mine_for: None }
     }
 
     /// The keys in `dir/keys.json`, if the file exists.
@@ -92,9 +98,15 @@ impl Keys {
         let m = store::unb64_32(&stored.mine_token);
         let c = store::unb64_32(&stored.contacts_token);
         if let (Some(t), Some(m), Some(c)) = (t, m, c) {
-            return Ok(Keys { signing: SigningKey::from_bytes(&t), mine_token: m, contacts_token: c });
+            return Ok(Keys { signing: SigningKey::from_bytes(&t), mine_token: m, contacts_token: c, mine_for: stored.mine_for });
         }
         Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "stored keys are damaged"))
+    }
+
+    /// Another sign-in, or none: a new "my devices" token, so whoever was given the old one can't find this device by it.
+    pub fn renew_mine(&mut self, sign_in: &str) {
+        self.mine_token = random32();
+        self.mine_for = Some(sign_in.to_string());
     }
 
     fn stored(&self) -> Stored {
@@ -103,6 +115,7 @@ impl Keys {
             transport: store::b64(self.signing.as_bytes()),
             mine_token: store::b64(&self.mine_token),
             contacts_token: store::b64(&self.contacts_token),
+            mine_for: self.mine_for.clone(),
         }
     }
 

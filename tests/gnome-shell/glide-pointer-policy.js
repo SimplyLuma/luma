@@ -80,7 +80,7 @@ check(onCrossed.indexOf('_pointerPolicy.crossed') < onCrossed.indexOf('reduceFee
 
 // Hop in progress (0424): the device viewing this one over Hop popped
 // Glide's edge picker here and was offered in it.
-const xps = {device: '16f695c2-5b4c-4a90-bdda-6f9c23458c1a', name: 'nicks-xps', cls: 'computer'};
+const xps = {device: '11111111-2222-4333-8444-555555555555', name: 'robins-xps', cls: 'computer'};
 const tv = {device: 'b1', name: 'Living room', cls: 'tv'};
 const viewing = [{id: 'f8b4e7bccfe4', direction: 'incoming', device: xps.device, name: xps.name, state: 'active'}];
 const offer = o => M.offeredPeers([xps, tv], {open: true, useOthers: true, hosting: [], ...o});
