@@ -9,7 +9,6 @@ read or sent under another. A folder is named by a *scope*:
   that sign-in joins. One that ends without joining keeps its unsent writes: nobody can tell whose the next one is;
 - ``local``: before the first sign-in ever. An app's store there goes to the first sign-in the app is used under, or to
   the first account that joins Sync, whichever comes first;
-- ``nobody``: signed out on an upgraded device that can't tell who was signed in last;
 - ``unclaimed``: stores of the version before, which kept one store per app, when the device can't tell whose they are.
   They go to an account only when every device that wrote in them is one of that account's.
 
@@ -43,9 +42,10 @@ from .limits import ApiError
 from .store import HELD, AppStore, app_key
 
 log = logging.getLogger("luma-connect-sync")
-OLD, UNCLAIMED, LOCAL, NOBODY = "", "unclaimed", "local", "nobody"
+OLD, UNCLAIMED, LOCAL = "", "unclaimed", "local"
 OTHER_ACCOUNT_MS = 30 * 86_400_000  # how long another account's synced copies stay after it was last used here
 MAX_TOLD = 1024
+MAX_READS = 10
 CHANGED = "Another Luma account is signed in on this device now. Ask for the status, then fetch from the start."
 
 
@@ -55,7 +55,7 @@ def scope_of(kind: str, name: str) -> str:
 
 def owned(scope: str) -> bool:
     """A sign-in or an account has this scope."""
-    return scope not in (OLD, UNCLAIMED, LOCAL, NOBODY)
+    return scope not in (OLD, UNCLAIMED, LOCAL)
 
 
 class Binding:
@@ -88,7 +88,12 @@ class Accounts:
         self._bindings = weakref.WeakSet([binding])     # every one a call or a cycle may still work for
         self._pins = threading.local()
         self.accounts_here = accounts_here or dict
-        self.told: dict[str, list[str]] = {}            # app connection -> [app, the scope it was last told about]
+        self.answering = threading.RLock()              # one write to the permission store at a time; taken before ``lock``
+        self.turn = 0                                   # grows with every sign-in and answer: what was read before is old
+        self.setting: dict[str, tuple[str, str]] = {}   # app -> the row being written
+        self.unstamped: dict[str, str] = {}             # app -> its row's value, the account still to be written to it
+        # App connection -> [app, the scope it asked about]; "": it heard of another one and hasn't asked since.
+        self.told: dict[str, list[str]] = {}
         self.told_changed = False
         self.restarted: dict[str, str] = {}             # connections told to start over, and in which scope
         moving = self.local.get("apps_moving")
@@ -97,8 +102,8 @@ class Accounts:
         if self.local.get("apps_index"):
             self._take_over_old()
         if not self.local.get("apps_answers"):          # rows of the version before: the one account's, or nobody's
-            owner = self.local.get("apps_scope") or self._one_sign_in()
-            self.local.put("apps_rows_of", UNCLAIMED if owner == NOBODY else owner)
+            owner = self.local.get("apps_scope") or LOCAL
+            self.local.put("apps_rows_of", self._one_sign_in() if owner == LOCAL else owner)
             self.local.put("apps_answers", {"": {}})
         self.settle_account()
 
@@ -140,28 +145,43 @@ class Accounts:
     # ------------------------------------------------------------ who is signed in
     def _bind(self, binding: Binding) -> Binding:
         """``binding`` is the sign-in from now on. Its scope is settled before any other thread can see it."""
+        before = self.binding                           # its account may have come to be known since anyone asked
+        accounts, here, read = [self._account_of(b) for b in (before, binding)], self.accounts_here(), self._read_rows()
         with self.lock:
             self._bindings.add(binding)
-            with self.pinned(self.binding):
-                self.settle_account()           # its account may have come to be known since anyone asked
-            with self.pinned(binding):
-                self.settle_account()
+            rows = self._still(read)
+            self._settle(before, accounts[0], here, rows)
+            self._settle(binding, accounts[1], here, rows)
             self.binding = binding
+            self.turn += 1
+        self._stamp()
         return binding
+
+    @staticmethod
+    def _account_of(binding: Binding) -> str:
+        try:
+            bundle = binding.account.bundle() if binding.account is not None else None
+        except Exception:  # noqa: BLE001 - a locked keyring: the device is remembered (_settle)
+            return ""
+        return bundle.account if bundle is not None else ""
 
     def settle_account(self) -> str:
         """The scope of this thread's sign-in, found (and its stores brought to it) once its account is known."""
         binding = self.now
-        account = ""
-        if binding.account is not None:
-            try:
-                bundle = binding.account.bundle()
-                account = bundle.account if bundle is not None else ""
-            except Exception:  # noqa: BLE001 - a locked keyring: the device is remembered below
-                account = ""
+        account = self._account_of(binding)
         if binding.scope and account in ("", binding.account_id):
             return binding.scope
+        here, read = self.accounts_here(), self._read_rows()
         with self.lock:
+            scope = self._settle(binding, account, here, self._still(read))
+        self._stamp()
+        return scope
+
+    def _settle(self, binding: Binding, account: str, here: dict, rows: dict | None) -> str:
+        """Under the lock. Whatever asks the bus or the keyring was asked before it: ``account``, ``here`` and ``rows``."""
+        with self.pinned(binding):
+            if binding.scope and account in ("", binding.account_id):
+                return binding.scope
             if binding.scope and binding is not self.binding:
                 return binding.scope                    # another one signed in since: what this device keeps is about that one
             last = self.local.get("apps_scope") or LOCAL
@@ -176,10 +196,10 @@ class Accounts:
                 if scope.startswith("d") and self._index(LOCAL) and not self._index(scope):
                     scope = LOCAL                       # that sign-in ended before any app was used under it
             if last != scope or self.local.get("apps_rows_of"):
-                try:
-                    self._own_rows(last)                # rows without an account were written while ``last`` was here
-                except Exception as error:  # noqa: BLE001 - not reachable now: until it is, no app has an answer
-                    log.info("The permission store doesn't answer: %s", error)
+                self.turn += 1
+                if rows is not None:
+                    self._own_rows(rows, last)          # rows without an account were written while ``last`` was here
+                else:                                   # not reachable now: until it is, no app has an answer
                     self.local.put("apps_rows_of", self.local.get("apps_rows_of") or last)
             if scope != LOCAL:
                 self._move_answers(LOCAL, scope)
@@ -191,6 +211,9 @@ class Accounts:
             if before.startswith("d") and before != scope:
                 handles = self.local.get("apps_handles", {})
                 if before in handles:                   # the apps know this sign-in by it, unless they know the account
+                    owners = self.local.get("apps_handle_owners", {})
+                    if scope not in handles and before in owners:
+                        self.local.put("apps_handle_owners", {**owners, scope: owners[before]})
                     handles.setdefault(scope, handles.pop(before))
                     self.local.put("apps_handles", handles)
                 self._move_all(before, scope)
@@ -198,7 +221,7 @@ class Accounts:
                 self.local.put("apps_devices", {**devices, binding.device: scope})
             binding.scope, binding.account_id = scope, account
             if account and self._index(UNCLAIMED):
-                self._claim(binding)
+                self._claim(binding, here)
             if last != scope:
                 used = self.local.get("apps_accounts", {})
                 used.pop(scope, None)
@@ -213,58 +236,98 @@ class Accounts:
     def answer(self, app: str) -> str | None:
         """on, off, or None: the person wasn't asked for this account. The row in the permission store is the answer when
         it was given for this account, or by someone else (Settings, ``flatpak permission-set``) while it is signed in."""
-        with self.lock:
-            scope = self.now.scope
-            try:
-                row = self._own_rows(self.binding.scope).get(app)
-            except Exception:  # noqa: BLE001 - no permission store: as if nobody was asked
-                return None
-            answers = self.local.get("apps_answers", {})
-            if row is None:                             # taken back, or the app was removed: for this account
-                if answers.get(scope, {}).pop(app, None):
-                    self.local.put("apps_answers", answers)
-                return None
-            return row[0] if row[1] == scope else answers.get(scope, {}).get(app)
+        for _ in range(MAX_READS):
+            read = self._read_rows()                    # no bus call under the lock: everything waits for that one
+            with self.lock:
+                rows = self._still(read)
+                if rows is None:
+                    if read[1] is None:                 # no permission store: as if nobody was asked
+                        return None
+                    continue                            # another sign-in or an answer since: the rows may be the last one's
+                scope = self.now.scope
+                row = self._own_rows(rows, self.binding.scope).get(app)
+                answers = self.local.get("apps_answers", {})
+                if row is None:                         # taken back, or the app was removed: for this account
+                    if answers.get(scope, {}).pop(app, None):
+                        self.local.put("apps_answers", answers)
+                value = (row or ("", ""))[0] if row is None or row[1] == scope else answers.get(scope, {}).get(app)
+            self._stamp()
+            return value or None
+        return None
 
     def set_answer(self, app: str, value: str) -> None:
-        with self.lock:
-            scope = self.now.scope
-            answers = self.local.get("apps_answers", {})
-            answers.setdefault(scope, {})[app] = value
-            self.local.put("apps_answers", answers)
-            if scope == self.binding.scope:             # an answer for an account that has left is only remembered
+        with self.answering:                            # one after the other: the row says the last answer
+            with self.lock:
+                scope = self.now.scope
+                answers = self.local.get("apps_answers", {})
+                answers.setdefault(scope, {})[app] = value
+                self.local.put("apps_answers", answers)
+                if scope != self.binding.scope:         # an answer for an account that has left is only remembered
+                    return
+                self.setting[app] = (value, scope)      # what the row is about to say
+                self.unstamped.pop(app, None)
+            try:
                 self.permissions.set(app, value, scope)
+            finally:
+                with self.lock:
+                    self.setting.pop(app, None)
+                    self.turn += 1
 
-    def _own_rows(self, scope: str) -> dict[str, tuple[str, str]]:
-        """The permission store's rows, each with an account. One without is an answer for the account signed in when it
-        was written: ``scope``, or the one before while a change is still owed to the store (``apps_rows_of``)."""
+    def _read_rows(self) -> tuple[int, dict | None]:
+        """The permission store's rows (None: it doesn't answer), and when they were asked for."""
+        turn = self.turn
+        try:
+            return turn, self.permissions.rows()
+        except Exception as error:  # noqa: BLE001
+            log.info("The permission store doesn't answer: %s", error)
+            return turn, None
+
+    def _still(self, read: tuple[int, dict | None]) -> dict | None:
+        """Under the lock: the rows, if no sign-in and no answer of this service came after they were asked for."""
+        return read[1] if read[0] == self.turn else None
+
+    def _own_rows(self, rows: dict[str, tuple[str, str]], scope: str) -> dict[str, tuple[str, str]]:
+        """``rows``, each with an account. One without is an answer for the account signed in when it was written:
+        ``scope``, or the one before while a change is still owed to the store (``apps_rows_of``)."""
+        rows.update(self.setting)
         owed = self.local.get("apps_rows_of")
-        rows = self.permissions.rows()
         fresh = {app: value for app, (value, whose) in rows.items() if not whose}
         if fresh:
             answers = self.local.get("apps_answers", {})
             answers.setdefault(owed or scope, {}).update(fresh)
             self.local.put("apps_answers", answers)
-            for app, value in fresh.items():
-                self.permissions.set(app, value, owed or scope)
-                rows[app] = (value, owed or scope)
-        if owed is not None:
+            self.local.put("apps_rows_of", owed or scope)       # until the rows say it themselves (_stamp)
+            self.unstamped.update(fresh)
+            rows.update({app: (value, owed or scope) for app, value in fresh.items()})
+        elif owed is not None and not self.unstamped:
             self.local.delete("apps_rows_of")
         return rows
 
+    def _stamp(self) -> None:
+        """Writes to the rows ``_own_rows`` gave an account whose they are."""
+        if not self.unstamped:
+            return
+        with self.answering:
+            try:
+                for app, value in list(self.unstamped.items()):
+                    whose = self.local.get("apps_rows_of")
+                    if whose and self.unstamped.get(app) == value:      # else answered anew
+                        self.permissions.set(app, value, whose)
+                        with self.lock:
+                            self.unstamped.pop(app, None)
+            except Exception as error:  # noqa: BLE001 - still owed: the next look at the rows finds them again
+                log.info("The permission store doesn't answer: %s", error)
+                self.unstamped.clear()
+            with self.lock:
+                self.turn += 1
+
     def _move_answers(self, source: str, target: str) -> None:
+        """The rows may go on naming ``source``: an answer for another account than the row's is the remembered one."""
         answers = self.local.get("apps_answers", {})
         moving = answers.pop(source, None)
-        if not moving:
-            return
-        answers[target] = {**moving, **answers.get(target, {})}
-        self.local.put("apps_answers", answers)
-        try:
-            for app, (_value, whose) in self.permissions.rows().items():
-                if whose == source and app in answers[target]:
-                    self.permissions.set(app, answers[target][app], target)
-        except Exception as error:  # noqa: BLE001 - the remembered answers count without it
-            log.info("The permission store doesn't answer: %s", error)
+        if moving:
+            answers[target] = {**moving, **answers.get(target, {})}
+            self.local.put("apps_answers", answers)
 
     def _account_handle(self, ctx) -> str:
         """The sign-in as this one app may know it on this device, joined to Sync or not: another for every app, so two
@@ -278,7 +341,16 @@ class Accounts:
             if scope not in handles:
                 handles[scope] = secrets.token_hex(32)
                 self.local.put("apps_handles", handles)
-        return crypto.mac(bytes.fromhex(handles[scope]), "luma-sync-app-account-v1", ctx.owner, ctx.app)[:16].hex()
+            owner = self.local.get("apps_handle_owners", {}).get(scope, {}).get(app_key(ctx.owner, ctx.app), ctx.owner)
+        return crypto.mac(bytes.fromhex(handles[scope]), "luma-sync-app-account-v1", owner, ctx.app)[:16].hex()
+
+    def _keep_handle(self, scope: str, before: str, owner: str, app: str) -> None:
+        """Luma approved the app: it has been known to ``before`` (its signing key) and keeps the value it has."""
+        key = app_key(owner, app)
+        owners = self.local.get("apps_handle_owners", {})
+        if key not in self._index(scope) and key not in owners.get(scope, {}):
+            owners.setdefault(scope, {})[key] = before
+            self.local.put("apps_handle_owners", owners)
 
     # ------------------------------------------------------------ what an app's connection was told
     def contact(self, ctx) -> bool:
@@ -303,12 +375,24 @@ class Accounts:
                 most = max(count, key=count.__getitem__)
                 self.told.pop(next(sender for sender, known in self.told.items() if known[0] == most))
 
+    def unsettle(self, sender: str, app: str, scope: str = "") -> None:
+        """This connection is about to hear of ``scope``: unless that is what it knows, it knows nothing until it asks.
+        Remembering what it was told before isn't enough: the first account may be back before the app has asked."""
+        with self.lock:
+            known = self.told.get(sender, ["", ""])
+            if known[1] not in ("", scope) or not known[0]:
+                self.told[sender] = [app, ""]
+                self.told_changed = True
+
     def _starts_over(self, ctx, token: str) -> bool:
-        """FetchChanges from a connection that hasn't heard of the change: it is told to start over, and knows once it does."""
+        """FetchChanges from a connection that hasn't heard of the change: it is told to start over, and knows once it
+        does, unless another account was signalled to it: then only GetStatus says which one the records are of."""
         if ctx.knows:
             return False
         with self.lock:
             if not token and self.restarted.get(ctx.caller.sender) == ctx.binding.scope:
+                if self.told.get(ctx.caller.sender, ["", ""])[1] == "":
+                    raise ApiError("failed", CHANGED)
                 self.tell(ctx)
                 return False
             self.restarted[ctx.caller.sender] = ctx.binding.scope
@@ -316,7 +400,7 @@ class Accounts:
 
     def knows(self, sender: str) -> bool:
         with self.lock:
-            return self.told.get(sender, ["", self.binding.scope])[1] == self.binding.scope
+            return self.told.get(sender, ["", ""])[1] == self.binding.scope
 
     def forget_connection(self, sender: str) -> None:
         with self.lock:
@@ -336,7 +420,8 @@ class Accounts:
         """Every store of ``source`` to ``target``. The plan is written down first: after a crash the next start goes on."""
         with self.lock:
             self.local.put("apps_moving", [source, target])
-            self._rescope(source, target)
+            if source != OLD:                           # "" is also a sign-in whose scope isn't settled yet
+                self._rescope(source, target)
             for item in list(self._index(source).values()):
                 self._move(source, target, item["owner"], item["app"])
             self.local.delete("apps_moving")
@@ -423,12 +508,12 @@ class Accounts:
     # ------------------------------------------------------------ stores of the version before, one per app for everyone
     def _one_sign_in(self) -> str:
         """The scope of the only account ever used here, ``local`` before the first, ``unclaimed`` when it can't be told."""
-        here = self.accounts_here()
-        accounts = set(here.values())
+        here, known = self.accounts_here(), self.local.get("apps_devices", {})      # known: before a downgrade
+        scopes = {scope_of("account", account) if account else known.get(device, "") for device, account in here.items()}
         if not here:
             return LOCAL
-        if len(accounts) == 1 and None not in accounts:
-            return scope_of("account", accounts.pop())
+        if len(scopes) == 1 and "" not in scopes:
+            return scopes.pop()
         return scope_of("device", next(iter(here))) if len(here) == 1 else UNCLAIMED
 
     def _take_over_old(self) -> None:
@@ -442,12 +527,11 @@ class Accounts:
         if not self.local.get("apps_scope"):
             if target not in (LOCAL, UNCLAIMED):
                 self.local.put("apps_devices", {device: target for device in here})
-            self.local.put("apps_scope", NOBODY if target == UNCLAIMED else target)
+            self.local.put("apps_scope", LOCAL if target == UNCLAIMED else target)      # what is written from now on
         self._move_all(OLD, target)
 
-    def _claim(self, binding: Binding) -> None:
+    def _claim(self, binding: Binding, here: dict) -> None:
         """The unclaimed stores that only this account's devices wrote in."""
-        here = self.accounts_here()
         mine = {device for device, account in here.items() if account == binding.account_id} | {binding.device, *binding.devices()}
         everything = bool(here) and set(here.values()) == {binding.account_id}
         for item in list(self._index(UNCLAIMED).values()):

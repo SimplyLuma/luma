@@ -201,8 +201,10 @@ class AppsApi(Accounts):
             return existing
 
     def _from_before(self, scope: str, name: str) -> bool:
-        """The store is from before any sign-in, and this is the first sign-in the app is used under."""
-        return owned(scope) and name in self._index(LOCAL) and name not in self._index(scope)
+        """The store is from before any sign-in, and this is the first sign-in the app is used under. Listed without a
+        folder: the process ended while ``_move`` took it."""
+        return owned(scope) and name in self._index(LOCAL) \
+            and (name not in self._index(scope) or (not (self._root(scope) / name).is_dir() and (self._root(LOCAL) / name).is_dir()))
 
     def known_stores(self) -> list[tuple[str, str]]:
         return [(v["owner"], v["app"]) for v in self._index(self.now.scope).values()]
@@ -231,6 +233,7 @@ class AppsApi(Accounts):
             scope, name = self.now.scope, app_key(f"key:{fingerprint}", app)
             if not (self._root(scope) / name).is_dir() and not self._from_before(scope, name):
                 return
+            self._keep_handle(scope, f"key:{fingerprint}", owner, app)
             self._merge(self.store(f"key:{fingerprint}", app), self.store(owner, app))
             self.forget_store(f"key:{fingerprint}", app)
 

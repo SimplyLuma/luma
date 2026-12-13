@@ -286,7 +286,26 @@ class Restart(OnTheBus):
         self.got.clear()
         return out
 
+    def settled(self) -> list:
+        """The signals the portal got, once the service has sent all it had to: nothing here depends on time."""
+        for thread in threading.enumerate():
+            if thread.name == "luma-sync-restore":
+                thread.join()
+        context = GLib.MainContext.default()
+        while context.iteration(False):                 # AppsPortal.flush runs here
+            pass
+        for connection in (self.portal.connection, self.frontend):      # the bus has them all; then so has the portal
+            connection.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetId", None, None,
+                                 Gio.DBusCallFlags.NONE, -1, None)
+        while context.iteration(False):
+            pass
+        out = list(self.got)
+        self.got.clear()
+        return out
+
     def restart(self, meanwhile=lambda: None):
+        for pool in self.portal.pools.values():
+            pool.shutdown(wait=True)                    # a call may still have work to do after its answer
         self.stop_service()
         meanwhile()
         self.start_service()
@@ -393,7 +412,7 @@ class AnotherAccount(AccountsBase, Restart):
         self.subscribe()
         self.call(self.frontend, "GetStatus", "", (), "(a{sv})")
         self.call(self.frontend, "Save", "sa(says)a{sv}", ("saves", [("of-a", b"A", "")], {}), "(aa{sv})")
-        self.heard(1)
+        self.settled()
         self.other = self.new_account()
 
     def switch(self):
@@ -404,7 +423,7 @@ class AnotherAccount(AccountsBase, Restart):
 
     def check(self):
         """It is told to start over, with nothing of the other account's in it, and every other call fails until then."""
-        told = self.heard()
+        told = self.settled()
         self.assertEqual({t[0] for t in told}, {"Changed", "StatusChanged"})
         for signal, _destination, *rest in told:
             if signal == "Changed":
@@ -429,8 +448,7 @@ class AnotherAccount(AccountsBase, Restart):
     def test_what_a_connection_was_told_outlives_a_restart(self):
         self.switch()
         self.call(self.frontend, "GetStatus", "", (), "(a{sv})")
-        self.a.api.told.clear()                 # the next process begins empty
-        self.restart()
+        self.restart(self.a.api.told.clear)     # the next process begins empty
         self.assertEqual([known[1] for known in self.a.api.told.values()], [self.a.api.binding.scope])
         self.save()
 
