@@ -1310,9 +1310,9 @@ class AppData:
             merged = self.store_manifest(zone, merged, head["snapshot"])  # type: ignore[index]
             local_keep = {rel for rel, entry in merged["files"].items() if manifest["files"].get(rel) == entry}
             # Not the base before the Hub has it: what was changed here would count as sent.
-            base_id, base = merged["_snapshot"], self.apply(target, merged, local_keep=local_keep, keep_base=False)
-            if self.publish(target, base_id, merged):
-                self._keep_base(target, base, base_id)
+            merged_id, applied = merged["_snapshot"], self.apply(target, merged, local_keep=local_keep, keep_base=False)
+            if self.publish(target, merged_id, merged):
+                self._keep_base(target, applied, merged_id)
                 # Both copies are kept either way; the card only when the person used the app on both devices.
                 # A device before this field counts as opened (the card it always had).
                 if kept and opened_here and head.get("opened", True):  # type: ignore[union-attr]
@@ -1324,10 +1324,11 @@ class AppData:
                     log.info("%s: changed by the app on two devices; the newest copy is in use, the other kept for %d days",
                              app, VERSION_DAYS)
                 return self._state(app, "synced", conflict=bool(kept) and opened_here and bool(head.get("opened", True)))  # type: ignore[union-attr]
+            base_id, base = head["snapshot"], remote        # what is here now is that and the changes made here  # type: ignore[index]
             _version, head = self.engine.get(target.zone, "head")
-            remote_new = bool(head) and head["snapshot"] != base_id
+            remote_new = bool(head) and head["snapshot"] != merged_id
             if not remote_new:
-                self._keep_base(target, base, base_id)
+                self._keep_base(target, applied, merged_id)
                 return self._state(app, "synced")
         return self._state(app, "waiting")
 
