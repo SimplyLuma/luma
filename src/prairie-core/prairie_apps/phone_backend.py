@@ -251,8 +251,58 @@ def format_call_duration(seconds: int) -> str:
     return f"{minutes}:{remainder:02d}"
 
 
+CALLAUDIO_BUS_NAME = "org.mobian_project.CallAudio"
+CALLAUDIO_OBJECT_PATH = "/org/mobian_project/CallAudio"
+
+
+def _callaudio(method: str, parameters=None, reply: str = "(b)"):
+    """One callaudiod call on the session bus, unpacked; None when callaudiod isn't there.
+
+    Phosh phones route call audio and mute the microphone through callaudiod.
+    Phone's Flatpak has no wpctl or busctl, but may talk to it (finish-args).
+    "Get" with a property name reads CallAudio's properties.
+    """
+    import gi
+
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+
+    try:
+        connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+    except GLib.Error:
+        return None  # no session bus (a system service, a test run)
+    if method == "Get":
+        interface, parameters = "org.freedesktop.DBus.Properties", GLib.Variant(
+            "(ss)", (CALLAUDIO_BUS_NAME, parameters))
+    else:
+        interface = CALLAUDIO_BUS_NAME
+    try:
+        return connection.call_sync(
+            CALLAUDIO_BUS_NAME, CALLAUDIO_OBJECT_PATH, interface, method, parameters,
+            GLib.VariantType(reply), Gio.DBusCallFlags.NONE, 20_000, None).unpack()
+    except GLib.Error as error:
+        if any(error.matches(Gio.dbus_error_quark(), code) for code in (
+                Gio.DBusError.SERVICE_UNKNOWN, Gio.DBusError.NAME_HAS_NO_OWNER)):
+            return None
+        raise RuntimeError(error.message) from error
+
+
+def _bool_args(value: bool):
+    from gi.repository import GLib
+
+    return GLib.Variant("(b)", (value,))
+
+
+def _callaudio_state(name: str):
+    """A CallAudio state property: 1 on, 0 off, None when callaudiod is absent or doesn't know."""
+    value = _callaudio("Get", name, "(v)")
+    return value[0] if value and value[0] in (0, 1) else None
+
+
 def audio_input_muted(runner=None) -> bool:
-    """Return the authoritative PipeWire microphone mute state."""
+    """Return the authoritative microphone mute state."""
+    if runner is None and (state := _callaudio_state("MicState")) is not None:
+        return state == 0
     output = (runner or _run_checked)(
         ["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"]
     )
@@ -260,7 +310,9 @@ def audio_input_muted(runner=None) -> bool:
 
 
 def set_audio_input_muted(muted: bool, runner=None) -> None:
-    """Set microphone transmission through the native PipeWire route."""
+    """Set microphone transmission: callaudiod where present, else the native PipeWire route."""
+    if runner is None and _callaudio("MuteMic", _bool_args(muted)) is not None:
+        return
     (runner or _run_checked)(
         ["wpctl", "set-mute", "@DEFAULT_AUDIO_SOURCE@", "1" if muted else "0"]
     )
@@ -273,6 +325,8 @@ AUDIO_ROUTE_INTERFACE = AUDIO_ROUTE_BUS_NAME
 
 def audio_output_route(runner=None) -> str:
     """Return the native call output endpoint, or ``unknown`` when absent."""
+    if runner is None and (state := _callaudio_state("SpeakerState")) is not None:
+        return "speaker" if state else "earpiece"
     output = (runner or _run_checked)(
         [
             "busctl", "--system", "call",
@@ -288,6 +342,8 @@ def set_audio_output_route(route: str, runner=None) -> None:
     """Select one of the physically accepted internal call endpoints."""
     if route not in {"speaker", "earpiece"}:
         raise ValueError("Unsupported audio output route")
+    if runner is None and _callaudio("EnableSpeaker", _bool_args(route == "speaker")) is not None:
+        return
     (runner or _run_checked)(
         [
             "busctl", "--system", "call",
@@ -414,25 +470,102 @@ class CallStore:
         return tuple(CallRecord(row["uid"],row["address"],row["direction"],row["started"],row["duration"],row["outcome"]) for row in rows)
 
 
+MM_BUS = "org.freedesktop.ModemManager1"
+MM_ROOT = "/org/freedesktop/ModemManager1"
+MM_MODEM = MM_BUS + ".Modem"
+MM_VOICE = MM_MODEM + ".Voice"
+MM_CALL = MM_BUS + ".Call"
+# MMModemState, MMModemStateFailedReason and MMModem3gppRegistrationState,
+# named as mmcli prints them, for choose_modem() and the checks below.
+_MM_STATES = {-1: "failed", 0: "unknown", 1: "initializing", 2: "locked", 3: "disabled",
+              4: "disabling", 5: "enabling", 6: "enabled", 7: "searching", 8: "registered",
+              9: "disconnecting", 10: "connecting", 11: "connected"}
+_MM_FAILED_REASONS = {2: "sim-missing", 3: "sim-error"}
+_MM_REGISTRATION = {0: "idle", 1: "home", 2: "searching", 3: "denied", 4: "unknown", 5: "roaming"}
+
+
+def _mm_call(path: str, interface: str, method: str, parameters=None, reply: str = "()") -> tuple:
+    """One ModemManager method call on the system bus, unpacked.
+
+    D-Bus, not mmcli: Phone's Flatpak has no mmcli but may talk to
+    ModemManager, and a dialled number never appears in process arguments.
+    """
+    import gi
+
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+
+    return Gio.bus_get_sync(Gio.BusType.SYSTEM, None).call_sync(
+        MM_BUS, path, interface, method, parameters, GLib.VariantType(reply),
+        Gio.DBusCallFlags.NO_AUTO_START, 20_000, None).unpack()
+
+
+def _modem_objects() -> dict:
+    """ModemManager's modems as {path: {interface: properties}}; empty without ModemManager."""
+    from gi.repository import GLib
+    try:
+        objects = _mm_call(MM_ROOT, "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
+                           reply="(a{oa{sa{sv}}})")[0]
+    except GLib.Error:
+        return {}
+    return {path: interfaces for path, interfaces in objects.items() if MM_MODEM in interfaces}
+
+
+def _modem_text(objects: dict):
+    """The listing and per-modem key/value status that choose_modem() reads."""
+    def status(index: str) -> str | None:
+        interfaces = objects.get(f"{MM_ROOT}/Modem/{index}")
+        if interfaces is None:
+            return None
+        modem = interfaces[MM_MODEM]
+        lines = [f"modem.generic.state: {_MM_STATES.get(modem.get('State'), 'unknown')}",
+                 f"modem.generic.state-failed-reason: {_MM_FAILED_REASONS.get(modem.get('StateFailedReason'), '--')}"]
+        registration = interfaces.get(MM_MODEM + ".Modem3gpp", {}).get("RegistrationState")
+        if registration is not None:
+            lines.append(f"modem.3gpp.registration-state: {_MM_REGISTRATION.get(registration, 'unknown')}")
+        return "\n".join(lines)
+    return "\n".join(objects), status
+
+
 class ModemVoiceTransport:
-    def __init__(self,runner=None): self.runner=runner or _run_checked
-    def dial(self,address:str)->str:
-        capability=inspect_phone_capability()
-        if not capability.available: raise RuntimeError(capability.reason)
-        address=normalize_address(address)
-        _indexes,modem,_status=choose_modem(self.runner(["mmcli","-L"]),lambda index: self.runner(["mmcli","-m",index,"--output-keyvalue"]))
-        if modem is None: raise RuntimeError("No cellular modem is ready.")
-        created=self.runner(["mmcli","-m",modem,f"--voice-create-call=number={address}"]); call=re.search(r"/Call/(\d+)",created)
-        if not call: raise RuntimeError("The modem did not start the call.")
-        self.runner(["mmcli","-o",call.group(1),"--start"]); return f"/org/freedesktop/ModemManager1/Call/{call.group(1)}"
-    def hangup(self,path:str)->None:
-        match=re.fullmatch(r"/org/freedesktop/ModemManager1/Call/(\d+)",path)
-        if not match: raise ValueError("Invalid call identifier.")
-        self.runner(["mmcli","-o",match.group(1),"--hangup"])
-    def accept(self,path:str)->None:
-        match=re.fullmatch(r"/org/freedesktop/ModemManager1/Call/(\d+)",path)
-        if not match: raise ValueError("Invalid call identifier.")
-        self.runner(["mmcli","-o",match.group(1),"--accept"])
+    """Calls through ModemManager's Modem.Voice and Call D-Bus interfaces."""
+
+    def __init__(self, bus=None) -> None:
+        self.bus = bus or _mm_call
+
+    def dial(self, address: str) -> str:
+        from gi.repository import GLib
+        capability = inspect_phone_capability()
+        if not capability.available:
+            raise RuntimeError(capability.reason)
+        address = normalize_address(address)
+        _indexes, modem, _status = choose_modem(*_modem_text(_modem_objects()))
+        if modem is None:
+            raise RuntimeError("No cellular modem is ready.")
+        path = self.bus(f"{MM_ROOT}/Modem/{modem}", MM_VOICE, "CreateCall",
+                        GLib.Variant("(a{sv})", ({"number": GLib.Variant("s", address)},)), "(o)")[0]
+        self.bus(self._call(path), MM_CALL, "Start")
+        return path
+
+    def hangup(self, path: str) -> None:
+        self.bus(self._call(path), MM_CALL, "Hangup")
+
+    def accept(self, path: str) -> None:
+        self.bus(self._call(path), MM_CALL, "Accept")
+
+    def decline(self, path: str) -> None:
+        # ModemManager has no separate reject: hanging up a ringing call declines it.
+        self.hangup(path)
+
+    def send_dtmf(self, path: str, tone: str) -> None:
+        from gi.repository import GLib
+        self.bus(self._call(path), MM_CALL, "SendDtmf", GLib.Variant("(s)", (tone,)))
+
+    @staticmethod
+    def _call(path: str) -> str:
+        if not re.fullmatch(r"/org/freedesktop/ModemManager1/Call/\d+", path):
+            raise ValueError("Invalid call identifier.")
+        return path
 
 
 class ImsVoiceTransport:
@@ -717,6 +850,177 @@ class IncomingCallMonitor:
             self.on_ended(str(call_id))
 
 
+class ModemCallMonitor:
+    """IncomingCallMonitor's callbacks, fed by ModemManager's voice calls.
+
+    A phone without Luma's IMS service (circuit-switched or CSFB voice through
+    ModemManager) creates its calls as /org/freedesktop/ModemManager1/Call/N
+    objects. Nothing subscribed to them, so an incoming call rang nowhere.
+    The call id handed to the callbacks is the call's object path, which
+    ModemVoiceTransport accepts and hangs up.
+
+    As with the IMS monitor, the peer address goes to the callbacks only; it is
+    never logged.
+    """
+
+    # MMCallState and MMCallDirection from ModemManager-enums.h.
+    STATES = {1: "dialing", 2: "ringing", 3: "incoming", 4: "active", 5: "held", 6: "waiting", 7: "terminated"}
+    INCOMING = 1
+    # MMCallStateReason, reduced to what classify_call_outcome understands.
+    REASONS = {4: "remote-hangup", 5: "refused-or-busy", 6: "error", 7: "audio-setup-failed"}
+
+    def __init__(self, on_added=None, on_incoming=None, on_state=None, on_ended=None,
+                 on_owner=None, connection=None) -> None:
+        self.on_added = on_added
+        self.on_incoming = on_incoming
+        self.on_state = on_state
+        self.on_ended = on_ended
+        self.on_owner = on_owner
+        self._connection = connection
+        self._subscriptions: list[int] = []
+        self._watch = 0
+        self._known: dict[str, str] = {}
+
+    def start(self) -> None:
+        import gi
+
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio
+
+        if self._watch:
+            return
+        self._connection = self._connection or Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        for interface, member, handler in (
+            (MM_VOICE, "CallAdded", self._handle_added),
+            (MM_VOICE, "CallDeleted", self._handle_deleted),
+            (MM_CALL, "StateChanged", self._handle_state),
+        ):
+            self._subscriptions.append(self._connection.signal_subscribe(
+                MM_BUS, interface, member, None, None, Gio.DBusSignalFlags.NONE, handler))
+        self._watch = Gio.bus_watch_name_on_connection(
+            self._connection, MM_BUS, Gio.BusNameWatcherFlags.NONE,
+            lambda _connection, _name, owner: self._owner_changed(owner),
+            lambda *_args: self._owner_changed(None))
+
+    def stop(self) -> None:
+        from gi.repository import Gio
+        if self._watch:
+            Gio.bus_unwatch_name(self._watch)
+            self._watch = 0
+        for token in self._subscriptions:
+            self._connection.signal_unsubscribe(token)
+        self._subscriptions.clear()
+        self._known.clear()
+
+    def _owner_changed(self, owner) -> None:
+        # Calls of a vanished ModemManager are over; end them so they are logged.
+        for path in list(self._known):
+            self._end(path)
+        if callable(self.on_owner):
+            self.on_owner(owner)
+        if owner:
+            self._snapshot()
+
+    def _snapshot(self) -> None:
+        """Present calls that already exist, e.g. one ringing when the service starts."""
+        from gi.repository import GLib
+        try:
+            objects = self._connection.call_sync(
+                MM_BUS, MM_ROOT, "org.freedesktop.DBus.ObjectManager", "GetManagedObjects",
+                None, GLib.VariantType("(a{oa{sa{sv}}})"), 0, 5000, None).unpack()[0]
+        except GLib.Error:
+            return
+        for interfaces in objects.values():
+            for path in interfaces.get(MM_VOICE, {}).get("Calls", []):
+                self._added(str(path))
+
+    def _properties(self, path: str) -> dict:
+        from gi.repository import GLib
+        try:
+            return self._connection.call_sync(
+                MM_BUS, path, "org.freedesktop.DBus.Properties", "GetAll",
+                GLib.Variant("(s)", (MM_CALL,)), GLib.VariantType("(a{sv})"), 0, 5000, None).unpack()[0]
+        except GLib.Error:
+            return {}
+
+    def _added(self, path: str) -> None:
+        if path in self._known:
+            return
+        properties = self._properties(path)
+        state = int(properties.get("State", 0))
+        if not properties or state == 7:
+            return
+        direction = "incoming" if int(properties.get("Direction", 0)) == self.INCOMING else "outgoing"
+        number = str(properties.get("Number", ""))
+        self._known[path] = direction
+        if callable(self.on_added):
+            self.on_added(path, direction, number)
+        if direction == "incoming" and state in (3, 6) and callable(self.on_incoming):
+            self.on_incoming(path, number)
+        if state in (4, 5, 6) and callable(self.on_state):
+            self.on_state(path, self.STATES[state], "")
+
+    def _end(self, path: str) -> None:
+        if self._known.pop(path, None) is not None and callable(self.on_ended):
+            self.on_ended(path)
+
+    def _handle_added(self, _conn, _sender, _path, _iface, _signal, params) -> None:
+        (path,) = params.unpack()
+        self._added(str(path))
+
+    def _handle_deleted(self, _conn, _sender, _path, _iface, _signal, params) -> None:
+        (path,) = params.unpack()
+        self._end(str(path))
+
+    def _handle_state(self, _conn, _sender, path, _iface, _signal, params) -> None:
+        _old, new, reason = params.unpack()
+        if path not in self._known:
+            self._added(path)
+            return
+        if new == 7:
+            if callable(self.on_state):
+                self.on_state(path, "terminated", self.REASONS.get(int(reason), ""))
+            self._end(path)
+        elif new in self.STATES and callable(self.on_state):
+            self.on_state(path, self.STATES[new], "")
+
+
+def ims_present() -> bool:
+    """Whether this device has its own IMS call service (a handset)."""
+    import gi
+
+    gi.require_version("Gio", "2.0")
+    from gi.repository import Gio, GLib
+    from .background_agent import name_has_owner
+    try:
+        system = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
+        if name_has_owner(system, ImsVoiceTransport.BUS_NAME):
+            return True
+        names = system.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                 "ListActivatableNames", None, GLib.VariantType("(as)"), Gio.DBusCallFlags.NONE,
+                                 2000, None).unpack()[0]
+        return ImsVoiceTransport.BUS_NAME in names
+    except GLib.Error:
+        return False
+
+
+def is_modem_call(call_id: str) -> bool:
+    """Whether a native call id is a ModemManager call path (else it is IMS's)."""
+    return call_id.startswith(MM_ROOT + "/Call/")
+
+
+def voice_transport_for(call_id: str):
+    """The transport that owns a native call."""
+    if is_modem_call(call_id):
+        return ModemVoiceTransport()
+    return ImsVoiceTransport()
+
+
+def modem_voice_present() -> bool:
+    """Whether ModemManager has a modem with voice calls (a handset without imsd)."""
+    return any(MM_VOICE in interfaces for interfaces in _modem_objects().values())
+
+
 def preferred_voice_transport():
     """Keep the installed native IMS owner through discovery/registration loss."""
     # This packaged service is the FP6 native voice ownership contract.
@@ -761,18 +1065,13 @@ def _run(arguments: list[str]) -> str:
 
 
 def inspect_phone_capability() -> PhoneCapability:
-    mmcli = shutil.which("mmcli")
-    if mmcli is None:
-        return PhoneCapability(False, NO_MODEM_REASON, no_modem=True)
-    # Key/value status is parsed in memory and never logged. Newer ModemManager
-    # builds no longer expose the historical --simple-status action.
-    listing = _run([mmcli, "-L"])
+    # Key/value status is parsed in memory and never logged.
+    listing, status_of = _modem_text(_modem_objects())
     if not modem_indexes(listing):
         return PhoneCapability(False, NO_MODEM_REASON, no_modem=True)
     if mobile_data_mode():
         return PhoneCapability(False, MOBILE_DATA_MODE_REASON, modem_count=len(modem_indexes(listing)))
-    indexes, modem, status = choose_modem(
-        listing, lambda index: _run([mmcli, "-m", index, "--output-keyvalue"]))
+    indexes, modem, status = choose_modem(listing, status_of)
     modem_count = len(indexes)
     if modem is None:
         return PhoneCapability(False, "More than one modem needs selection.", modem_count=modem_count)
@@ -800,7 +1099,11 @@ def inspect_phone_capability() -> PhoneCapability:
         return PhoneCapability(False, "The cellular modem is not ready.", modem_count=1)
 
     wpctl = shutil.which("wpctl")
-    audio = _run([wpctl, "status"]) if wpctl else ""
+    if wpctl is None:
+        # Phone's Flatpak has no wpctl and no PipeWire socket to ask; there the
+        # modem's readiness decides, as the call surface on the host plays it.
+        return PhoneCapability(True, "Ready to call", modem_count=1, has_audio_route=True)
+    audio = _run([wpctl, "status"])
     has_sink = _wpctl_section_has_item(audio, "Sinks:")
     has_source = _wpctl_section_has_item(audio, "Sources:")
     has_audio = has_sink and has_source

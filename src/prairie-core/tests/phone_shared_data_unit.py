@@ -13,6 +13,13 @@ class SharedPhone(unittest.TestCase):
     mount='1 2 0:1 / '+str(target).replace(' ','\\040')+' rw - tmpfs tmpfs rw'
     with patch.object(Path,'read_text',return_value=mount):self.assertEqual(directory(family,sandbox),target)
    self.assertEqual(directory('prairie/phone',dict(env,FLATPAK_ID='org.projectluma.Notes')),Path(base)/'prairie/phone')
+ def test_mount_under_the_resolved_home_counts_as_the_shared_folder(self):
+  with tempfile.TemporaryDirectory() as root:
+   real=Path(root)/'var/home/owned'; real.mkdir(parents=True); (Path(root)/'home').symlink_to('var/home')
+   home=str(Path(root)/'home/owned'); env={'HOME':home,'FLATPAK_ID':'org.projectluma.Phone'}
+   for family in ('prairie/phone','luma/phone'):
+    mount='1 2 0:1 / '+str(real/'.local/share'/family)+' rw - tmpfs tmpfs rw'
+    with patch.object(Path,'read_text',return_value=mount):self.assertEqual(directory(family,env),Path(home)/'.local/share'/family)
  def test_missing_permission_and_unknown_family_fail_before_creating_empty_profile(self):
   with tempfile.TemporaryDirectory() as home:
    env={'HOME':home,'FLATPAK_ID':'org.projectluma.Phone','HOST_XDG_DATA_HOME':home+'/host'}
