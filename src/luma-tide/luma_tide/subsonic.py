@@ -83,6 +83,10 @@ class ProtocolError(SubsonicError):
     pass
 
 
+class NoArtwork(ProtocolError):
+    """The server has no picture for this cover: an empty answer, or not an image."""
+
+
 class StorageFull(SubsonicError):
     pass
 
@@ -197,6 +201,21 @@ def _raise_for_payload(payload: object) -> dict:
             code = 0
         raise _error_for_code(code)
     return response
+
+
+def _same_file(one: Path, other: Path) -> bool:
+    try:
+        if one.stat().st_size != other.stat().st_size:
+            return False
+        with one.open("rb") as a, other.open("rb") as b:
+            while True:
+                chunk = a.read(CHUNK_BYTES)
+                if chunk != b.read(CHUNK_BYTES):
+                    return False
+                if not chunk:
+                    return True
+    except OSError:
+        return False
 
 
 class SubsonicClient:
@@ -446,11 +465,14 @@ class SubsonicClient:
         )
 
     def cover_art_if_changed(self, cover_id: str, destination: Path, validators: dict[str, str], *,
-                             size: int = 600) -> dict[str, str] | None:
+                             size: int = 600) -> tuple[bool, dict[str, str]]:
         """Fetch a cover again only if the server says it changed (ETag / Last-Modified).
 
-        Returns the new validators after replacing `destination`, or None when the
-        copy here is current (HTTP 304)."""
+        Returns whether `destination` was replaced, and the validators the server
+        sent (with "max_age" from its Cache-Control). A server that ignores the
+        conditions (Navidrome answers 200 every time) and sends the same picture
+        leaves the copy here untouched: rewriting it would make every view that
+        shows it decode it again."""
         headers = {}
         if validators.get("etag"):
             headers["If-None-Match"] = validators["etag"]
@@ -461,11 +483,11 @@ class SubsonicClient:
             self._fetch_file(
                 "getCoverArt", {"id": cover_id, "size": size}, destination,
                 limit=MAX_ARTWORK_BYTES, image=True, timeout=ARTWORK_TIMEOUT_SECONDS,
-                headers=headers, validators=seen,
+                headers=headers, validators=seen, keep_if_same=True,
             )
         except NotModified:
-            return None
-        return seen
+            return False, {**validators, **seen}
+        return True, seen
 
     def download(
         self,
@@ -503,6 +525,7 @@ class SubsonicClient:
         timeout: float | None = None,
         headers: dict[str, str] | None = None,
         validators: dict[str, str] | None = None,
+        keep_if_same: bool = False,
     ) -> int:
         destination.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         with self._open(endpoint, params, cancel, timeout, headers) as response:
@@ -510,6 +533,9 @@ class SubsonicClient:
                 for header, key in (("ETag", "etag"), ("Last-Modified", "last_modified")):
                     if response.headers.get(header):
                         validators[key] = response.headers[header]
+                max_age = re.search(r"max-age=(\d+)", response.headers.get("Cache-Control") or "")
+                if max_age:
+                    validators["max_age"] = max_age.group(1)
             content_type = (response.headers.get("Content-Type") or "").casefold()
             if content_type.startswith(("application/json", "text/xml", "application/xml")):
                 body = self._read(response, 1024 * 1024)
@@ -520,7 +546,7 @@ class SubsonicClient:
                     raise _error_for_code(int(match.group(1)) if match else 0) from None
                 raise ProtocolError("The server sent a message instead of the file.")
             if image and not content_type.startswith("image/"):
-                raise ProtocolError("The server sent artwork Tide couldn’t read.")
+                raise NoArtwork("The server sent artwork Tide couldn’t read.")
             try:
                 declared = int(response.headers.get("Content-Length") or 0)
             except ValueError:
@@ -554,7 +580,9 @@ class SubsonicClient:
                 if declared and written != declared:
                     raise Unreachable("The download ended before the whole file arrived.")
                 if written == 0:
-                    raise ProtocolError("The server sent an empty file.")
+                    raise (NoArtwork if image else ProtocolError)("The server sent an empty file.")
+                if keep_if_same and _same_file(partial, destination):
+                    raise NotModified("The same file.")
                 os.replace(partial, destination)
             except BaseException:
                 partial.unlink(missing_ok=True)
