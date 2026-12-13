@@ -7,6 +7,7 @@
 //!   luma-glide stop                        end every session
 //!   luma-glide bench DEVICE [SECS] [HZ]    synthetic motion to DEVICE, then the latency report
 //!   luma-glide pubkey                      this device's Glide key (development peers.json)
+mod account;
 mod daemon;
 mod edges;
 mod mutter;
@@ -126,6 +127,7 @@ trait ConnectSync {
     fn withdraw_glide_offer(&self) -> zbus::Result<()>;
     fn glide_peers(&self) -> zbus::Result<String>;
     fn get_state(&self) -> zbus::Result<String>;
+    fn list_devices(&self) -> zbus::Result<String>;
     #[zbus(signal)]
     fn glide_peers_changed(&self) -> zbus::Result<()>;
     #[zbus(signal)]
@@ -173,6 +175,7 @@ enum Wake { Renew, Read, State, Addresses, Settled, WatchFailed }
 ///
 /// The list, the sessions and this device's key are one Connect sign-in's (GetState's this_device). When that ends or
 /// is another, the list is emptied, every session ends and a new key is made: the last account's devices have the old one.
+/// A device that ListDevices no longer names was removed: its session ends and it leaves the list.
 async fn connect_task(bus: zbus::Connection, dir: peers::Directory, port: u16, mut public: Vec<u8>, mut wake: mpsc::Receiver<()>,
                       daemon: mpsc::Sender<Command>) {
     use futures_util::StreamExt;
@@ -182,6 +185,7 @@ async fn connect_task(bus: zbus::Connection, dir: peers::Directory, port: u16, m
     let mut changed = proxy.receive_glide_peers_changed().await.ok();
     let mut state = proxy.receive_state_changed().await.ok();
     let mut signed_in: Option<String> = None;
+    let mut seen = account::Seen::default();
     let mut watch = match netwatch::AddrWatch::new() {
         Ok(w) => Some(w),
         Err(e) => { daemon::log(&format!("cannot watch addresses ({e}): offering every five minutes only")); None }
@@ -233,8 +237,17 @@ async fn connect_task(bus: zbus::Connection, dir: peers::Directory, port: u16, m
             }
             (publish, read) = (true, true);
             signed_in = Some(now);
+            seen = Default::default();
         }
         if signed_in.as_deref() == Some("") { continue; }
+        if let Some(members) = account::devices(proxy.list_devices().await) {
+            let devices = seen.gone(&members);
+            if !devices.is_empty() {
+                // The list first: then no handshake brings back a session that ends here.
+                set_peers(&bus, &dir, dir.list().into_iter().filter(|p| !devices.contains(&p.device)).collect()).await;
+                if daemon.send(Command::Removed { devices }).await.is_err() { return; }
+            }
+        }
         if publish {
             let t = std::time::Instant::now();
             let r = if options::get().allow_control { proxy.publish_glide_offer(port as u32, &public).await }

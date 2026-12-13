@@ -79,6 +79,8 @@ struct World {
     /// Every offer: the sign-in it went to, its port and its key.
     offers: Vec<(String, u16, Vec<u8>)>,
     asked: usize,
+    /// ListDevices' answer; none: the devices with an offer.
+    devices: Option<serde_json::Value>,
 }
 
 impl World {
@@ -90,6 +92,12 @@ impl World {
             _ => SyncError::Offline("Can't reach Luma's server.".into()),
         }
     }
+}
+
+/// ListDevices as the service gives it: every device of the account, with an offer or without.
+fn account(me: &str, others: &[&str]) -> serde_json::Value {
+    let row = |d: &str, this: bool| serde_json::json!({"device": d, "name": d, "class": "computer", "state": "member", "this_device": this, "last_sync": 1});
+    std::iter::once(row(me, true)).chain(others.iter().map(|d| row(d, false))).collect()
 }
 
 struct FakeSync(Arc<Mutex<World>>);
@@ -114,6 +122,14 @@ impl FakeSync {
         Ok("published".into())
     }
     fn withdraw_glide_offer(&self) {}
+    fn list_devices(&self) -> Result<String, SyncError> {
+        let w = self.0.lock().unwrap();
+        match (&w.answer, &w.devices) {
+            (Answer::Joined(..) | Answer::Offline(_), Some(list)) => Ok(list.to_string()),
+            (Answer::Joined(me, peers), None) => Ok(account(me, &peers.as_array().unwrap().iter().map(|p| p["device"].as_str().unwrap()).collect::<Vec<_>>()).to_string()),
+            _ => Err(w.error()),
+        }
+    }
     fn glide_peers(&self) -> Result<String, SyncError> {
         let mut w = self.0.lock().unwrap();
         w.asked += 1;
@@ -390,7 +406,7 @@ impl Drop for Desk {
 async fn lab(test: &str) -> (Desk, Device, Sync, (u16, Vec<u8>)) {
     let mut desk = Desk::new(test).await;
     let tv = Device::new("tv").await;
-    let world = World { answer: Answer::Joined("desk-a", serde_json::json!([tv.offer()])), offers: vec![], asked: 0 };
+    let world = World { answer: Answer::Joined("desk-a", serde_json::json!([tv.offer()])), offers: vec![], asked: 0, devices: None };
     let mut sync = Sync { world: Arc::new(Mutex::new(world)), bus: desk.bus.clone(), conn: None };
     sync.start().await;
     desk.up().await;
@@ -484,6 +500,88 @@ async fn a_passing_error_changes_nothing() {
     assert!(tv.dial(port, &key).await.is_some());
 }
 
+/// Desk with one session open each way, one of them TV's (`tv_controls`: the one into Desk), the other the laptop's. Then
+/// TV is removed from the account. What TV still is or does.
+async fn removed(test: &str, tv_controls: bool) -> Vec<&'static str> {
+    let (desk, tv, sync, (port, key)) = lab(test).await;
+    let laptop = Device::new("laptop").await;
+    sync.becomes(Answer::Joined("desk-a", serde_json::json!([laptop.offer(), tv.offer()]))).await;
+    let (over, under) = if tv_controls { (&tv, &laptop) } else { (&laptop, &tv) };
+    let mut open = over.dial(port, &key).await.expect("connects");
+    assert!(open.uses(&desk, KEY_A).await);
+    let mut controlling = desk.controls(under.name);
+    until(5, "Desk controls it", || (under.controlled.load(Ordering::SeqCst) > 10).then_some(())).await;
+
+    // The service says only StateChanged: the glide zone may not have moved.
+    sync.world.lock().unwrap().answer = Answer::Joined("desk-a", serde_json::json!([laptop.offer()]));
+    sync.says("StateChanged").await;
+    sleep(2000).await;
+    let mut still = vec![];
+    if desk.knows().contains(&"tv".to_string()) { still.push("listed"); }
+    // First: Device answers nothing, so Desk gives up on it after five seconds.
+    let under_open = controlling.try_wait().unwrap().is_none();
+    let over_open = open.uses(&desk, KEY_A + 1).await;
+    let (tvs, laptops) = if tv_controls { (over_open, under_open) } else { (under_open, over_open) };
+    if tvs { still.push(if tv_controls { "types in the open session" } else { "controlled from Desk" }); }
+    assert!(laptops, "the laptop's session goes on");
+    let _ = controlling.kill();
+    let _ = controlling.wait();
+    if tv.dial(port, &key).await.is_some() { still.push("connects"); }
+    assert!(laptop.dial(port, &key).await.expect("the laptop connects").uses(&desk, KEY_A).await);
+    still
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_device_is_out_and_the_others_stay() {
+    let (a, b) = tokio::join!(removed("removedin", true), removed("removedout", false));
+    assert!(a.is_empty() && b.is_empty(), "TV after it was removed: {a:?}, {b:?}");
+}
+
+/// No Hub for an hour: every offer has expired, the service starts again, and it answers oddly on the way. Nothing
+/// of that says TV was removed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_offer_or_an_odd_list_ends_nothing() {
+    let (desk, tv, mut sync, (port, key)) = lab("odd").await;
+    let mut open = tv.dial(port, &key).await.expect("TV connects");
+    let known = account("desk-a", &["tv"]);
+    let none = serde_json::json!([]);
+    for (what, answer, devices) in [
+        ("offers expired", Answer::Joined("desk-a", none.clone()), known.clone()),
+        ("no Hub", Answer::Offline("desk-a"), known.clone()),
+        ("an empty list", Answer::Joined("desk-a", none.clone()), none.clone()),
+        ("a list without this device", Answer::Joined("desk-a", none.clone()), serde_json::json!([account("x", &["laptop"])[1]])),
+        ("no list", Answer::Joined("desk-a", none.clone()), serde_json::json!({})),
+    ] {
+        sync.world.lock().unwrap().devices = Some(devices);
+        sync.becomes(answer).await;
+        assert!(open.uses(&desk, KEY_A).await, "{what}: the session goes on");
+    }
+    sync.stop().await;
+    sleep(500).await;
+    sync.world.lock().unwrap().devices = Some(known);
+    sync.start().await;
+    sync.becomes(Answer::Joined("desk-a", serde_json::json!([tv.offer()]))).await;
+    assert!(open.uses(&desk, KEY_A).await, "the service started again");
+    assert_eq!(desk.knows(), ["tv"]);
+    assert!(tv.dial(port, &key).await.is_some());
+    assert!(sync.world.lock().unwrap().offers.iter().all(|o| o.2 == key), "the same key");
+}
+
+/// This device moves to another network: the same sign-in, every offer with new addresses.
+#[tokio::test(flavor = "multi_thread")]
+async fn another_network_ends_nothing() {
+    let (desk, tv, sync, (port, key)) = lab("network").await;
+    let mut open = tv.dial(port, &key).await.expect("TV connects");
+    let mut moved = tv.offer();
+    moved["addresses"] = serde_json::json!(["127.0.0.2"]);
+    moved["same_network"] = serde_json::json!(false);
+    sync.becomes(Answer::Joined("desk-a", serde_json::json!([moved]))).await;
+    open.sock = UdpSocket::bind("127.0.0.1:0").await.unwrap();   // TV's address changes too
+    assert!(open.uses(&desk, KEY_A).await);
+    assert_eq!(desk.knows(), ["tv"]);
+    assert!(tv.dial(port, &key).await.is_some());
+}
+
 /// peers.json, the list written by hand, is not the account's.
 #[tokio::test(flavor = "multi_thread")]
 async fn devices_listed_by_hand_stay() {
@@ -493,7 +591,7 @@ async fn devices_listed_by_hand_stay() {
     let list = serde_json::json!({"me": {"device": "desk", "name": "Desk"},
         "peers": [{"device": "tv", "name": "TV", "addr": format!("127.0.0.1:{}", tv.port()), "pubkey": hex(&tv.public)}]});
     std::fs::write(desk.root.join("luma-glide/peers.json"), list.to_string()).unwrap();
-    let mut sync = Sync { world: Arc::new(Mutex::new(World { answer: Answer::SignedOut, offers: vec![], asked: 0 })), bus: desk.bus.clone(), conn: None };
+    let mut sync = Sync { world: Arc::new(Mutex::new(World { answer: Answer::SignedOut, offers: vec![], asked: 0, devices: None })), bus: desk.bus.clone(), conn: None };
     sync.start().await;
     desk.up().await;
     sync.becomes(Answer::SignedOut).await;

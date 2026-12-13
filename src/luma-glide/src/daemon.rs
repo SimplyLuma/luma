@@ -2,7 +2,7 @@
 //! The Glide session daemon: one task, one UDP socket, Mutter capture on the controlling device,
 //! Mutter injection on the controlled one. Everything runs on one thread; a datagram is sent the
 //! moment Mutter's EIS frame for it arrives.
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex};
@@ -56,6 +56,8 @@ pub enum Command {
     Stop { reply: oneshot::Sender<()> },
     /// Stop, and use this private key from now on.
     NewKey { key: Vec<u8>, reply: oneshot::Sender<()> },
+    /// These devices were removed from the account: end what is open with them, either way.
+    Removed { devices: HashSet<String> },
     Bench { device: String, seconds: u32, rate: u32, reply: oneshot::Sender<Result<String, String>> },
     Stats { reply: oneshot::Sender<String> },
 }
@@ -314,6 +316,19 @@ impl Daemon {
                 self.stop_all(st).await;
                 self.key = key;
                 let _ = reply.send(());
+            }
+            Command::Removed { devices } => {
+                let gone = |l: &Link| devices.contains(&l.peer.device);
+                if let Some(l) = self.controller.as_ref().filter(|l| gone(l)) {
+                    log(&format!("{} was removed from the account: its session ends", l.peer.name));
+                    self.stop_controller(st).await;
+                } else if self.pending.as_ref().is_some_and(|p| devices.contains(&p.peer.device)) {
+                    self.stop_controller(st).await;
+                }
+                if let Some(l) = self.controlled.as_ref().filter(|l| gone(l)) {
+                    log(&format!("{} was removed from the account: its session ends", l.peer.name));
+                    self.drop_controlled(st).await;
+                }
             }
             Command::Stats { reply } => { let _ = reply.send(self.stats.report()); }
         }

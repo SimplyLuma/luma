@@ -12,8 +12,9 @@ Keyboard and mouse across a person's own Luma devices (ADR-063, working name Gli
 - **Trust:** only devices with a current offer in Luma Connect Sync's `glide` zone (`luma_connect_sync/glide.py`):
   sealed to the account's members and signed by the device's identity key. The list, the sessions and this device's key
   are for one sign-in (GetState's `this_device`): signed out, removed or signed in anew, the list is emptied, every
-  session ends and a new key is made. An answer that doesn't say changes nothing. `$XDG_CONFIG_HOME/luma-glide/peers.json`
-  replaces Connect for bring-up only.
+  session ends and a new key is made. A device that ListDevices no longer names was removed from the account: its
+  session ends and it leaves the list. An answer that doesn't say changes nothing.
+  `$XDG_CONFIG_HOME/luma-glide/peers.json` replaces Connect for bring-up only.
 
 ```
 luma-glide daemon                       the session service (org.projectluma.Glide1, data/org.projectluma.Glide1.xml)
