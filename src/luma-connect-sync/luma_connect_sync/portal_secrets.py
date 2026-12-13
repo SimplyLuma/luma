@@ -216,6 +216,28 @@ def kept_apart(engine, local, target) -> bool:
     return True
 
 
+def _one_each(entries: list[dict[str, object]]) -> dict[str, dict[str, object]]:
+    """An app's keyring holds one item per set of attributes; storing a list leaves the last."""
+    return {next(iter(_who([entry]))): entry for entry in entries}
+
+
+def _known(state: dict, synced: list[dict[str, object]]) -> dict[str, list[str]]:
+    """Which secrets this device had from the account or sent, per item, the last few."""
+    if "known" in state:
+        return state["known"]
+    if state.get("applied") == fingerprint(synced):         # kept by an older version
+        return {who: [fingerprint([entry])] for who, entry in _one_each(synced).items()}
+    return {}
+
+
+def _knows(state: dict, synced: list[dict[str, object]], items: list[dict[str, object]]) -> dict[str, list[str]]:
+    known = dict(_known(state, synced))
+    for who, entry in _one_each(items).items():
+        now = fingerprint([entry])
+        known[who] = [*(old for old in known.get(who, []) if old != now), now][-8:]
+    return known
+
+
 def publish(engine, local, target) -> None:
     if kept_apart(engine, local, target):
         return
@@ -225,7 +247,11 @@ def publish(engine, local, target) -> None:
     state = local.get(f"portal:{target.zone}", {})
     _version, record = engine.get(ZONE, target.keychain_name)
     synced = ((record or {}).get("items") or []) if (record or {}).get("owner") == target.owner else []
-    merged = {fingerprint([e]): e for e in synced + entries}
+    known, theirs = _known(state, synced), _one_each(synced)
+    # A secret this device had before is an older one, e.g. from a folder that was away: only one changed here replaces
+    # the account's.
+    merged = {**theirs, **{who: entry for who, entry in _one_each(entries).items()
+                           if who not in theirs or known.get(who) and fingerprint([entry]) not in known[who]}}
     items = sorted(merged.values(), key=lambda e: sorted(dict(e["attributes"]).items()))[:MAX_ITEMS]
     if items and (record or {}).get("items") != items:
         engine.save(ZONE, target.keychain_name, {"items": items, "owner": target.owner})
@@ -237,7 +263,8 @@ def publish(engine, local, target) -> None:
     if missing:
         write(target.app, missing)
         log.info("%s: %d sign-ins stored", target.app, len(missing))
-    local.put(f"portal:{target.zone}", {**state, "stamp": _stamp(target.app), "applied": fingerprint(items)})
+    local.put(f"portal:{target.zone}", {**state, "stamp": _stamp(target.app), "applied": fingerprint(items),
+                                        "known": _knows(state, synced, items)})
 
 
 def restore(engine, local, target) -> None:
@@ -250,10 +277,13 @@ def restore(engine, local, target) -> None:
     items = (record or {}).get("items") or []
     state = local.get(f"portal:{target.zone}", {})
     if not items or state.get("applied") == fingerprint(items):
+        if items and "known" not in state:
+            local.put(f"portal:{target.zone}", {**state, "known": _knows(state, items, items)})
         return
     if (record or {}).get("owner") != target.owner:
         log.info("%s: synced sign-ins belong to another publisher of this app; not stored", target.app)
         return
     write(target.app, items)
     log.info("%s: %d sign-ins stored", target.app, len(items))
-    local.put(f"portal:{target.zone}", {**state, "stamp": _stamp(target.app), "applied": fingerprint(items)})
+    local.put(f"portal:{target.zone}", {**state, "stamp": _stamp(target.app), "applied": fingerprint(items),
+                                        "known": _knows(state, [], items)})

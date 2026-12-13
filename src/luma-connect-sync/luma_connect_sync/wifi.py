@@ -336,7 +336,8 @@ class Wifi:
         whole = getattr(self.backend, "whole", True)        # False: a network is there and couldn't be read now
         if device_data.unanswered(self.local, "wifi", not profiles, whole):
             return counts
-        if len(synced_here) > 1 and not profiles:
+        lost = [name for name in synced_here if name not in profiles]
+        if len(lost) > 1 and (whole or not profiles) and not any(states[n].get("uuid") in (None, p["uuid"]) for n in synced_here for p in profiles.get(n, [])):
             # Every synced network gone at once is NetworkManager not answering properly (still starting), or a device
             # that started over: never deletes. Seen again 5 minutes later, this device takes the account's again.
             first_seen = self.local.get("wifi_empty_since") or time.time()
@@ -344,7 +345,10 @@ class Wifi:
             if time.time() - first_seen < 300:
                 log.info("Wi-Fi: no networks could be read; nothing is changed this time")
                 return counts
-            for name in synced_here:
+            # Should the old ones come back, they are older than the account's, not changed here.
+            self.local.put("wifi_earlier", {**(self.local.get("wifi_earlier") or {}),
+                                            **{n: [states[n].get("uuid"), states[n].get("fp")] for n in lost}})
+            for name in lost:
                 self._put_state(name, None)
                 states.pop(name, None)
         self.local.delete("wifi_empty_since")
@@ -438,6 +442,8 @@ class Wifi:
         here = fingerprint(body)
         local_changed = state is None or state.get("fp") != here
         remote_newer = record is not None and (state is None or clock.newer(record["c"], state.get("c")))
+        if local_changed and record is not None and (self.local.get("wifi_earlier") or {}).get(name) == [profile["uuid"], here]:
+            local_changed, remote_newer = False, True
         if record is not None and remote_newer and (state is None or not local_changed or state.get("detached")):
             if record.get("gone"):
                 return self._remove(name, profile, record, state, here, before, active)

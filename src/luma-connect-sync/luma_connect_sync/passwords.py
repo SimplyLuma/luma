@@ -40,6 +40,7 @@ import hashlib
 import json
 import logging
 import os
+import time
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -254,11 +255,15 @@ class Passwords:
         if not self.keyring.available() or device_data.unanswered(self.local, "passwords", not items):
             return counts                       # it locked while it was read: what isn't in the list isn't gone
         synced_here = [n for n, st in states.items() if st.get("synced") and not st.get("gone") and not st.get("detached")]
-        if len(synced_here) > 1 and not items:
+        lost = [name for name in synced_here if name not in items]
+        if len(lost) > 1 and not any(states[n].get("fp") == self._print(items[n]) for n in synced_here if n in items):
             # Every synced item gone at once is a keyring that started over (made again, or reset), not deletes: this
-            # device takes the account's items again, and nothing is deleted elsewhere.
+            # device takes the account's items again, and nothing is deleted elsewhere. Should the old keyring come
+            # back, its items are older than those, not changes made here.
             log.info("Passwords: this keyring is new; the account's items are stored again")
-            for name in synced_here:
+            old = (self.local.get(self._earlier) or {}).get("fp") or {}
+            self.local.put(self._earlier, {"at": time.time(), "fp": {**old, **{n: states[n].get("fp") for n in lost}}})
+            for name in lost:
                 self._put_state(name, None)
                 states.pop(name, None)
         key = f"passwords_before:{self.zone}"
@@ -291,6 +296,23 @@ class Passwords:
             device_data.returned(self.local, "passwords")
             self.local.put("compared:passwords", [json.dumps(query, sort_keys=True) for query in self._searches()])
         return counts
+
+    @property
+    def _earlier(self) -> str:
+        return f"passwords_earlier:{self.zone}"
+
+    @staticmethod
+    def _print(item: dict) -> str:
+        return fingerprint(item["label"], item["attributes"], item["secret"], item.get("type") or "text/plain")
+
+    def _turned_up(self, name: str, item: dict, here: str) -> bool:
+        """This item is as the keyring before this one had it, and was last changed before that one went away."""
+        earlier = self.local.get(self._earlier) or {}
+        if (earlier.get("fp") or {}).get(name) != here:
+            return False
+        times = [when for attributes, when in self.keyring.stamps(item["attributes"])
+                 if identity(dict(attributes)) == identity(item["attributes"])]
+        return bool(times) and max(times) < earlier["at"]
 
     def _not_compared(self, items: dict[str, dict]) -> set[str]:
         """The items to compare because another account was signed in here: all at the first pass after it; later those
@@ -337,6 +359,8 @@ class Passwords:
         local_changed = state is None or state.get("fp") != here
         remote_newer = record is not None and (state is None or clock.newer(record["c"], state.get("c")))
         base = {"attrs": item["attributes"], "made": bool(state and state.get("made"))}
+        if local_changed and state is not None and record is not None and self._turned_up(name, item, here):
+            local_changed, remote_newer = False, True
         if record is not None and remote_newer and (state is None or not local_changed or state.get("detached")):
             if record.get("gone"):
                 if name in before and not base["made"]:
