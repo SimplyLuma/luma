@@ -26,7 +26,7 @@ Version:        7.2.15
 Release:        1.luma.2%{?dist}
 Summary:        Kernel modules for the Pixel 8 Pro kernel
 License:        GPL-2.0-only AND Apache-2.0
-URL:            https://gitlab.com/simplyluma/linux/-/tree/zuma
+URL:            https://github.com/SimplyLuma/linux/tree/zuma
 Source0:        husky-kernel-modules.tar
 Source1:        79-luma-husky-compass.rules
 ExclusiveArch:  aarch64

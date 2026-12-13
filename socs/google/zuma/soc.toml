@@ -14,7 +14,7 @@ name = "Google Tensor G3 (zuma)"
 arch = "aarch64"
 
 [kernel]
-repository = "https://gitlab.com/simplyluma/linux"
+repository = "https://github.com/SimplyLuma/linux"
 branch = "zuma"
 dts_directory = "arch/arm64/boot/dts/exynos"
 
