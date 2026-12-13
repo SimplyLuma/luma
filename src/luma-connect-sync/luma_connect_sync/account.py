@@ -41,6 +41,11 @@ from .hub import Hub, HubError, Offline
 from .keystore import KeystoreError
 
 log = logging.getLogger("luma-connect-sync")
+STEPS = "account-key-steps"          # the zone that keeps each account key for the members that were away
+
+
+def step_name(bundle: Bundle, epoch: int, device: str) -> str:
+    return crypto.record_name(bundle.names, bundle.zone_id(STEPS), f"{epoch}:{device}")
 
 
 class SyncStateError(Exception):
@@ -312,6 +317,7 @@ class Account:
             return "revoked"
         if state.get("rekey"):
             self.rekey()
+        self._leave_step(self.bundle())  # type: ignore[arg-type]
         self._publish_class(mine)
         return "member"
 
@@ -347,6 +353,79 @@ class Account:
             log.info("Joining: %s", error)
         return self.bundle() is not None
 
+    def _check_step(self, previous: Bundle, bundle: Bundle) -> str:
+        """The next account key after ``previous``, or SyncStateError. Returns its signer's key."""
+        approved = self.members(previous)
+        gone = set(self.local.get("removed", []))
+        # A key made by, or for, a device this one removed is never taken, whatever the Hub serves (review H2).
+        signer = str((previous.members.get(bundle.signer) or approved.get(bundle.signer) or {}).get("sign") or "")
+        if not bundle.follows(previous, approved) or crypto.is_removed(gone, bundle.signer, signer) \
+                or any(crypto.is_removed(gone, d, k["sign"]) for d, k in bundle.members.items()):
+            raise SyncStateError("join_again", "A new account key arrived that your devices didn't make. It was refused.")
+        return signer
+
+    # The Hub keeps only the newest account key's envelopes. A device that was away for more than one change needs those
+    # in between: every member leaves each new key, wrapped to each other member, as records of a zone of its own. The
+    # zone's key plays no part: a device that needs a step can't have it yet. Each step opens only for its device, as
+    # the envelope of that change did.
+    def _steps(self, bundle: Bundle) -> dict[str, bytes]:
+        """{record name: wrapped key} of the steps left on the Hub."""
+        zone, after, found = bundle.zone_id(STEPS), 0, {}
+        while True:
+            try:
+                page = self.hub.get(f"zones/{zone}/changes?after={after}&limit=500")
+            except HubError as error:
+                if error.status == 404:
+                    return found
+                raise
+            found.update({row["name"]: unb64(row["ciphertext"]) for row in page["records"] if not row.get("deleted")})
+            if not page.get("more"):
+                return found
+            after = page["seq"]
+
+    def _missed_step(self, previous: Bundle, epoch: int, steps: dict[str, bytes]) -> Bundle:
+        try:
+            bundle = crypto.unwrap(steps[step_name(previous, epoch, self.device)], self.keys().box, self.account, self.device, epoch)
+        except (KeyError, CryptoError):
+            raise SyncStateError("join_again", "This device was away while your account's key changed more than once, and the "
+                                 "steps in between are missing. Join again with a code or the recovery key.") from None
+        self._check_step(previous, bundle)
+        return bundle
+
+    def _leave_step(self, bundle: Bundle) -> None:
+        """Leave ``bundle`` for the members that may be away now. Any member does, once: the first one's stay."""
+        zone = bundle.zone_id(STEPS)
+        done = self.local.get("steps_left", {}).get(zone, [])      # by zone: another account's epochs are its own
+        if bundle.epoch < 2 or bundle.epoch in done:
+            return
+        current = self.bundle() or bundle
+        gone = set(current.removed) | set(self.local.get("removed", []))
+        records = [{"name": step_name(bundle, bundle.epoch, device), "base": 0, "generation": 1,
+                    "ciphertext": b64(crypto.wrap(bundle, device, unb64(keys["box"])))}
+                   for device, keys in sorted(bundle.members.items())
+                   if device != self.device and not crypto.is_removed(gone, device, keys["sign"])]
+        try:
+            for start in range(0, len(records), 200):
+                try:
+                    self.hub.post(f"zones/{zone}/records", {"records": records[start:start + 200]})
+                except HubError as error:
+                    if error.status != 404:
+                        raise
+                    self._make_steps_zone(current, zone)
+                    self.hub.post(f"zones/{zone}/records", {"records": records[start:start + 200]})
+        except HubError as error:
+            log.info("The account key's step %d couldn't be left yet: %s", bundle.epoch, error)      # the next cycle tries again
+            return
+        self.local.put("steps_left", {zone: sorted({*done, bundle.epoch})})
+
+    def _make_steps_zone(self, bundle: Bundle, zone: str) -> None:
+        try:
+            self.hub.put(f"zones/{zone}", {"generation": 1, "epoch": bundle.epoch,
+                                           "envelope": b64(bundle.wrap_zone_key(zone, 1, secrets.token_bytes(32)))})
+        except HubError as error:
+            if error.code != "zone_exists":
+                raise
+
     def _take_envelope(self, previous: Bundle | None) -> None:
         envelope = self.hub.get("keys/envelope")
         ciphertext = unb64(envelope["ciphertext"])
@@ -355,14 +434,11 @@ class Account:
             raise SyncStateError("join_again", "This device's copy of the account key is missing. Join again with a code or the recovery key.")
         if bundle.epoch == previous.epoch:
             return
-        approved = self.members(previous)
-        gone = set(self.local.get("removed", []))
-        # A key made by, or for, a device this one removed is never taken, whatever the Hub serves (review H2).
-        signer_keys = previous.members.get(bundle.signer) or approved.get(bundle.signer) or {}
-        if not bundle.follows(previous, approved) or crypto.is_removed(gone, bundle.signer, str(signer_keys.get("sign"))) \
-                or any(crypto.is_removed(gone, d, k["sign"]) for d, k in bundle.members.items()):
-            raise SyncStateError("join_again", "A new account key arrived that your devices didn't make. It was refused.")
-        signer = (previous.members.get(bundle.signer) or approved.get(bundle.signer) or {}).get("sign")
+        steps = self._steps(previous) if bundle.epoch > previous.epoch + 1 else {}
+        # Key changes this device missed come first, one by one, each under the same checks as if it had been there.
+        for epoch in range(previous.epoch + 1, bundle.epoch):
+            previous = self._missed_step(previous, epoch, steps)
+        signer = self._check_step(previous, bundle)
         if envelope.get("wrapper") != bundle.signer or not signer or not crypto.verify(
                 unb64(signer), unb64(envelope["signature"]), crypto.envelope_message(bundle.account, self.device, bundle.epoch, ciphertext)):
             raise SyncStateError("join_again", "A new account key arrived that no device of yours signed. It was refused.")
@@ -453,6 +529,8 @@ class Account:
             raise
         self._keep(new)
         self.local.put("zone_floor", {**self.local.get("zone_floor", {}), **fresh_generations})
+        self._leave_step(bundle)        # type: ignore[arg-type]  # two changes in a row: the one before may not be there yet
+        self._leave_step(new)
         if words:
             self.keystore.put(self.device, "recovery", " ".join(words).encode())
             # Never silent (review S1): the person is asked to write the new words down until they have seen them.
