@@ -243,6 +243,10 @@ class Engine:
         self._keys[(zone, entry["generation"], bundle.epoch)] = (entry["envelope"], key)
         return key
 
+    def _sealed_later(self, zone: str, generation: int, epoch: int) -> bool:
+        """Whether the generation is listed with its key sealed for an account key newer than ``epoch``."""
+        return any(entry["generation"] == generation and entry["epoch"] > epoch for entry in (self._zones.get(zone) or {}).get("keys", []))
+
     def _make_generations(self, zone: str, needed: int) -> int:
         """The zone's newest key is older than this device accepts: the zone was deleted and made again, or the Hub holds
         a newer one back. This device makes the missing keys itself. Only the account's members can open those, so it
@@ -278,8 +282,7 @@ class Engine:
             generation = (self.refresh_zones().get(zone) or {}).get("generation", 0)
             if generation < max(seen.get(zone, 0), floor):
                 generation = self._make_generations(zone, max(seen.get(zone, 0), floor))
-        epoch = self.bundle().epoch
-        if any(entry["generation"] == generation and entry["epoch"] > epoch for entry in (self._zones.get(zone) or {}).get("keys", [])):
+        if self._sealed_later(zone, generation, self.bundle().epoch):
             raise KeyComes("a zone key comes with the next account key")        # even with one remembered: the zone may be another
         key = self.key(zone, generation)        # opened first: a generation of an account key not taken yet wasn't seen
         if generation > seen.get(zone, 0):
@@ -301,9 +304,15 @@ class Engine:
         """(name, value, deleted, writer) from a row; a deletion is a sealed tombstone too (review M2)."""
         if not row.get("ciphertext"):
             raise CryptoError("a record has no sealed body")
+        epoch = self.bundle().epoch
         key = self.key(zone, row["generation"])
-        plain = crypto.open_sealed(key, unb64(row["ciphertext"]),
-                                   crypto.record_ad(self.bundle().account, zone, row["name"], row["generation"], row["version"]))
+        try:
+            plain = crypto.open_sealed(key, unb64(row["ciphertext"]),
+                                       crypto.record_ad(self.bundle().account, zone, row["name"], row["generation"], row["version"]))
+        except CryptoError as error:
+            if self._sealed_later(zone, row["generation"], epoch):      # the key remembered is the one of the zone before
+                raise KeyComes("a zone key comes with the next account key") from error
+            raise
         inflater = zlib.decompressobj()
         text = inflater.decompress(plain, MAX_RECORD_PLAIN)
         if inflater.unconsumed_tail:
@@ -391,6 +400,8 @@ class Engine:
         if current.get("ciphertext"):
             try:
                 _, now, _deleted, writer = self._open(zone, current)
+            except KeyComes:
+                raise           # there is a value, only not readable yet: never "deleted"
             except (CryptoError, ValueError, KeyError):
                 now = None
         return False, current["version"], now, writer, current.get("updated_at", 0)
@@ -471,7 +482,6 @@ class Engine:
                 entries.append(entry)
                 by_hash[hashed] = name
             answer = self.hub.post(f"zones/{zone}/records", {"records": entries})
-            self._wrote(zone, [row.get("seq") for row in answer.get("saved", [])], mirrored)
             for row in answer.get("saved", []):
                 name = by_hash.get(row.get("name"))
                 if name is not None:
@@ -484,9 +494,12 @@ class Engine:
                 if current.get("ciphertext"):
                     try:
                         _, now, _deleted, writer = self._open(zone, current)
+                    except KeyComes:
+                        raise
                     except (CryptoError, ValueError, KeyError):
                         now = None
                 conflicts[name] = (current["version"], now, writer, current.get("updated_at", 0))
+            self._wrote(zone, [row.get("seq") for row in answer.get("saved", [])], mirrored)
         return saved, conflicts
 
     # ------------------------------------------------------------ blobs (one ciphertext each, the same from any source)

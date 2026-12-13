@@ -10,6 +10,11 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_sync  # noqa: E402
+from luma_connect_sync import coedit  # noqa: E402
+from luma_connect_sync.account import Account  # noqa: E402
+from luma_connect_sync.crypto import CryptoError  # noqa: E402
+from luma_connect_sync.engine import Engine, LocalState  # noqa: E402
+from luma_connect_sync.hub import HubError  # noqa: E402
 
 ONE = {"kind": "flatpak", "id": "org.example.One"}
 
@@ -122,6 +127,62 @@ class WaitingRecordTests(test_sync.Base):
         self.b.engine.refresh_zones()
         self.b.engine.fetch("apps")
         self.assertEqual(self.b.engine.get("apps", "one")[1], ONE, "saved with a key nobody else has")
+
+    def test_record_of_a_zone_made_again_read_with_the_old_key(self) -> None:
+        """a lists the new zone, whose key is listed only for the newer account key, and still remembers the old zone's
+        key of the same generation: the record waits like any other."""
+        self.b.account.replace_recovery()
+        self.b.engine.delete_zone("apps")
+        for name in ("zone_generations", "zone_floor"):       # as a device that joined since and never saw the zone
+            self.b.local.put(name, {})
+        self.b.engine.refresh_zones()
+        self.b.engine.save("apps", "again", ONE)
+        self.a.engine.refresh_zones()
+        self.a.engine.fetch("apps")
+        self.read_again()
+        self.assertEqual(self.a.engine.get("apps", "again")[1], ONE, "passed over for good")
+
+    def test_conflict_with_a_waiting_record_is_no_deletion(self) -> None:
+        """b changes the account key and the record; a writes from the listing before that, so the Hub answers with b's
+        record. Told (version, None), a's next write goes over it as over a deletion."""
+        self.changed("zero")
+        try:
+            saved, now = self.a.engine.save("apps", "zero", {"mine": 1})
+        except Exception:  # noqa: BLE001 - waiting is right
+            return
+        self.a.account.refresh()                # the cycle, before this thread tries again
+        if not saved and now is None:
+            self.a.engine.save("apps", "zero", {"mine": 1})
+        self.b.engine.refresh_zones()
+        self.b.engine.fetch("apps")
+        self.assertEqual(self.b.engine.get("apps", "zero")[1], ONE, "b's change is written over, never seen here")
+
+    def test_document_kept_over_one_that_waits(self) -> None:
+        """luma-coedit, its own process, keeps its listing and its account key while a document is open. Told "another
+        wrote first" without that copy, the app commits its own again."""
+        local = LocalState(self.root / "coedit.sqlite")
+        account = Account(self.a.hub, self.a.keystore, local)           # as coedit_service.Keys
+        mine, theirs = coedit.Durable(Engine(self.a.hub, account, local)), coedit.Durable(self.b.engine)
+
+        def keys_read_again() -> None:          # Sync took the new account key; Keys.bundle(fresh=True)
+            self.a.account.refresh()
+            account._bundle = None
+        self.assertEqual(theirs.commit("org.example.Doc", "doc", b"one"), (True, None))
+        self.assertEqual(mine.fetch("org.example.Doc", "doc")[1], b"one")
+        self.b.account.replace_recovery()
+        self.b.engine.refresh_zones()
+        self.assertEqual(theirs.commit("org.example.Doc", "doc", b"one and theirs"), (True, None))
+        for _try in range(3):
+            try:
+                saved, stored = mine.commit("org.example.Doc", "doc", b"one and mine")
+            except (HubError, CryptoError):
+                keys_read_again()               # said as an error: the app waits, and opens the document again
+                self.assertEqual(mine.fetch("org.example.Doc", "doc")[1], b"one and theirs")
+                return
+            if saved or stored:
+                break
+            keys_read_again()
+        self.assertEqual((saved, stored), (False, b"one and theirs"), "the other device's text is written over")
 
     def test_own_write_never_moves_past_a_waiting_record(self) -> None:
         self.changed("setting")
