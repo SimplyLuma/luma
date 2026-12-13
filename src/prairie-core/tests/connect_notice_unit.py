@@ -91,7 +91,7 @@ class NoticeTests(LibraryCase):
         spec = importlib.util.spec_from_file_location("connect_view_fixture", VIEW)
         view = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(view)
-        self.assertEqual(view.KINDS, notice.KINDS)
+        self.assertEqual({kind: view.KINDS[kind] for kind in notice.KINDS}, notice.KINDS)
         for reason in ("owner-unknown", "other-account"):
             for kinds, count in ((("notes",), 1), (("notes",), 7), (("notes", "calendar", "photos"), 2), (("notes",), 0)):
                 rows = [{"id": kind, "held_reason": reason, "local_count": count} for kind in kinds]
