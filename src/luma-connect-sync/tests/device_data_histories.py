@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Random sign-in histories on one device, with everything both accounts and the device hold compared.
 
-    PYTHONPATH=tests python tests/device_data_histories.py two FROM TO [absent]     two accounts
+    PYTHONPATH=tests python tests/device_data_histories.py two FROM TO [absent] [large]     two accounts; files over the limit, too
     PYTHONPATH=tests python tests/device_data_histories.py one FROM TO OUT          one account: writes the end state per seed
                                                                                (run it on both trees and compare OUT)
 Every value names the sign-in it was made under: A (first account), B, N (signed out, or in and never joined)."""
@@ -29,6 +29,7 @@ try:
 except ImportError:
     device_data = None
 
+LIMIT, BIG = 400, ("big1.bin", "big2.bin", "big2.bin-wal")
 NAMES, FILES, NETS = ("p1", "p2", "p3", "p4"), ("f1.txt", "f2.txt", "f3.txt"), ("Net1", "Net2", "Net3")
 HELD = base.DeviceDataTests
 TICK = 1_700_000_000_000_000_000
@@ -39,7 +40,7 @@ class Killed(BaseException):
 
 
 class History(HELD):
-    MODE, SEED, ABSENT, KILLS = "two", 0, False, True
+    MODE, SEED, ABSENT, KILLS, LARGE = "two", 0, False, True, False
     result: dict
 
     def runTest(self) -> None:
@@ -50,6 +51,10 @@ class History(HELD):
         patch = mock.patch("luma_connect_sync.account.Account.JOIN_ANSWERS_PER_DAY", 10_000)
         patch.start()
         self.addCleanup(patch.stop)
+        if self.LARGE:
+            patch = mock.patch.object(appdata, "MAX_FILE", LIMIT)
+            patch.start()
+            self.addCleanup(patch.stop)
         try:
             (self.two if self.MODE == "two" else self.one)()
         except BaseException:
@@ -127,7 +132,31 @@ class History(HELD):
         if psk is not None:
             self.nm.make(name, psk=psk)
 
+    def big(self) -> str:
+        """A file around the limit: made, written on, cut off, renamed, replaced as apps save, or deleted."""
+        path = self.home / ".var/app" / base.APP / "data" / self.rng.choice(BIG)
+        what, text = self.rng.choice(("make", "make", "more", "cut", "cut", "rename", "replace", "delete")), self.value() * self.rng.choice((1, 60))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if what == "make":
+            path.write_text(text)
+        elif what == "replace":
+            path.with_name("new").write_text(text)
+            path.with_name("new").rename(path)
+        elif path.exists():
+            if what == "more":
+                with path.open("a") as file:
+                    file.write(text)
+            elif what == "cut":
+                os.truncate(path, min(path.stat().st_size, 40))
+            elif what == "rename":
+                path.rename(path.with_name(self.rng.choice(BIG)))
+            else:
+                path.unlink()
+        return f"{what} {path.name}={text[:12]}x{len(text)}"
+
     def change(self) -> str:
+        if self.LARGE and self.rng.random() < .5:
+            return self.big()
         what, value = self.rng.choice(("password", "password", "file", "file", "wifi", "look", "sign", "app", "del-password", "del-file",
                                        "del-wifi")), self.value()
         if what == "password":
@@ -363,9 +392,13 @@ class History(HELD):
         # and A has all of its own
         for name, value in self.snap["passwords"].items():
             self.assertIn(name, now["passwords"], f"A's password {name} didn't come back")
-        self.assertEqual({n: now["files"].get(n) for n in self.snap["files"] for n in [Path(n).name]},
-                         {Path(n).name: v for n, v in self.snap["files"].items()}, "A's files")
+        self.assertEqual({n: now["files"].get(n) for n in self.snap["files"] if n.endswith(".txt") for n in [Path(n).name]},
+                         {Path(n).name: v for n, v in self.snap["files"].items() if n.endswith(".txt")}, "A's files")
         self.snap = None
+        for path in (self.home / ".var/app" / base.APP / "data").glob("big*") if self.LARGE else ():
+            os.truncate(path, min(path.stat().st_size, 40))
+            self.cycle()
+        self.check_apart("large files cut off on A")
         if rng.random() < .4:
             self.sign_in(self.account)
             self.cycle()
@@ -432,7 +465,7 @@ def main() -> int:
     History.schemas = None
     History.setUpClass()
     for seed in range(int(first), int(last)):
-        one = type("One", (History,), {"MODE": mode, "SEED": seed, "ABSENT": "absent" in rest, "KILLS": "nokill" not in rest,
+        one = type("One", (History,), {"MODE": mode, "SEED": seed, "ABSENT": "absent" in rest, "KILLS": "nokill" not in rest, "LARGE": "large" in rest,
                                        "JOIN": .6 if "unjoined" in rest else 1.0})
         case = one("runTest")
         if mode == "one" and "upgrade" in rest and not device_data:

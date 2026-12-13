@@ -109,7 +109,7 @@ neither of its tables can't be used.
 | --- | --- | --- |
 | saved passwords, Wi-Fi networks | held | stays, isn't sent, until it is edited here, equals the account's copy or is deleted here |
 | sign-ins stored inside apps | held | the app keeps them; nothing is sent or stored over them until they are gone from the app |
-| app folders | held | the account's copy applies; the files changed here are kept as a version (30 days, Settings) |
+| app folders | held | the account's copy applies; the files changed here are kept as a version (30 days, Settings). A file that couldn't sync (over 1 GB, behind a link out of the folder, in an unreadable folder) stays and isn't sent, also once it could be, until a new file takes its place |
 | settings, appearance, wallpaper, keyboard, dock | held | stays, on this device only (Settings lists it), until it is changed here |
 | installed apps | held | stay; this account isn't told about them |
 | Continue (what is open) | held | a new snapshot replaces the last |
@@ -125,7 +125,9 @@ What was made meanwhile is told from what the account last had here, item by ite
 locked keyring, NetworkManager starting, an app not listed, an empty folder where a disk belongs) is compared once it
 does, and its contents are remembered, so an item that disappears and comes back isn't new. An item first seen after its
 store answered in full was made by the account signed in, and syncs. Where that can't be told, it stays: an item made
-before the store answered, new secrets under the same attributes inside an app (apps renew tokens by themselves).
+before the store answered, new secrets under the same attributes inside an app (apps renew tokens by themselves), a file written in place (one
+that only shrank still holds what was in it). `ListApps` names such files per app under `only_here`. A file that is as this
+account last had it is this account's, and syncs when it can.
 
 `GetState` gives the held types under `other_account`, a sentence each, and under `held` as Luma Connect's other services
 say it: `held`, `held_reason` (`other-account`, `owner-unknown`, `checking`) and, where cheap, `local_count`;

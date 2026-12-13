@@ -100,7 +100,8 @@
     <!-- outcome: approved | denied | answered (on another device) | expired -->
     <signal name="JoinCleared"><arg name="join" type="s"/><arg name="outcome" type="s"/></signal>
 
-    <!-- App data: [{app, name, kind, size, enabled, denied, uses_api, state, last_synced, syncs_when_closed}] -->
+    <!-- App data: [{app, name, kind, size, enabled, denied, uses_api, state, last_synced, syncs_when_closed, only_here}];
+         only_here: files in its folder that may be another account's, so they stay on this device. -->
     <method name="ListApps"><arg name="json" type="s" direction="out"/></method>
     <method name="SetAppEnabled"><arg name="app" type="s" direction="in"/><arg name="on" type="b" direction="in"/></method>
     <method name="DeleteAppData"><arg name="app" type="s" direction="in"/></method>

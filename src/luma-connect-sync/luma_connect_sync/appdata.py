@@ -567,14 +567,18 @@ def walk(folder: Path, patterns: list[str], left: dict[str, str] | None = None):
                 yield rel, info
 
 
-def left_out(folder: Path, patterns: list[str], known=()) -> set[str]:
+def left_out(folder: Path, patterns: list[str], known=(), apart=()) -> set[str]:
     """What doesn't sync here though the account may have it:
-    - files too large (with the rest of their unit, a database's -wal) and links that leave the folder;
+    - files too large (with the rest of their unit, a database's -wal), links that leave the folder, and ``apart``: files
+      another account left here (AppData._note_left);
     - of those in ``known`` (the account's), what lies behind such a link (a data folder moved to another drive) or such
       a file, in a folder that can't be read, or on this device's never-sync list, which another Luma version may not have.
     It never lands here and is never read as deleted: this device passes it on as the account has it."""
     left: dict[str, str] = {}
     here = dict(walk(folder, patterns, left))
+    for rel in apart:
+        if rel in here:
+            left.setdefault(rel, "apart")
 
     def behind() -> set[str]:
         own = {rel for rel, why in left.items() if why != "unreadable"}
@@ -607,10 +611,10 @@ def everything(folder: Path, rel: str = "", closed=lambda _rel: False):
         raise SnapshotAborted(f"{rel or 'the folder'} can't be read: {error.strerror}") from None
 
 
-def quick_state(folder: Path, patterns: list[str]) -> dict[str, list]:
+def quick_state(folder: Path, patterns: list[str], left: dict[str, str] | None = None) -> dict[str, list]:
     """Metadata only: enough to tell whether anything changed since a manifest."""
     out = {}
-    for rel, info in walk(folder, patterns):
+    for rel, info in walk(folder, patterns, left):
         if stat.S_ISDIR(info.st_mode):
             out[rel] = ["d", stat.S_IMODE(info.st_mode)]
         elif stat.S_ISLNK(info.st_mode):
@@ -618,6 +622,16 @@ def quick_state(folder: Path, patterns: list[str]) -> dict[str, list]:
         else:
             out[rel] = ["f", *_stat_key(info)]
     return out
+
+
+def fingerprint(folder: Path, patterns: list[str]) -> list:
+    """quick_state, and the files too large to sync as they are: whose those are is kept too (AppData._note_left)."""
+    left: dict[str, str] = {}
+    state, large = quick_state(folder, patterns, left), {}
+    for rel in left:
+        with contextlib.suppress(OSError):
+            large[rel] = _stat_key(os.lstat(folder / rel))
+    return [state, large]
 
 
 def manifest_state(manifest: dict | None, arch: str | None = None) -> dict[str, list]:
@@ -696,6 +710,11 @@ def _inode(folder: Path) -> int:
     return folder.stat().st_ino if folder.is_dir() else 0
 
 
+def apart(local: LocalState, app: str) -> set[str]:
+    """The app's files that stay on this device only, as of the last look (AppData._note_left)."""
+    return {rel for rel, mark in local.get(f"apart:app:{app}", {}).items() if mark[0]}
+
+
 class AppData:
     def __init__(self, engine: Engine, local: LocalState, device: str, device_name: str = "") -> None:
         self.engine = engine
@@ -711,6 +730,9 @@ class AppData:
 
     def patterns_for(self, target: Target) -> list[str]:
         return self.patterns + target.exclude if target.exclude else self.patterns
+
+    def left_out(self, target: Target, known=()) -> set[str]:
+        return left_out(target.folder, self.patterns_for(target), known, apart(self.local, target.app))
 
     # -- local bookkeeping
     def info(self, app: str) -> dict:
@@ -798,7 +820,7 @@ class AppData:
         if base is None:
             return bool(quick_state(target.folder, self.patterns_for(target))) or any(dconf_dump(p) for p in dconf)
         here, there = quick_state(target.folder, self.patterns_for(target)), manifest_state(base, self.arch)
-        for rel in left_out(target.folder, self.patterns_for(target), there):
+        for rel in self.left_out(target, there):
             here.pop(rel, None), there.pop(rel, None)
         if here != there:
             return True
@@ -835,7 +857,7 @@ class AppData:
         try:
             root = open_folder(target.folder) if target.folder.is_dir() else None
             units: dict[str, list[str]] = {}
-            stay, left = left_out(target.folder, self.patterns_for(target), account), {}
+            stay, left = self.left_out(target, account), {}
             files.update({rel: dict(account[rel]) for rel in stay if rel in account         # as the account has them
                           and (account[rel]["t"] != "l" or safe_link(rel, account[rel]["to"]))})
             for rel, info in walk(target.folder, self.patterns_for(target), left):
@@ -1133,7 +1155,7 @@ class AppData:
         base = self.base_manifest(target) or {}
         known = {rel: e for rel, e in view(base, self.arch).items() if e["t"] == "f"}
         mine = view(manifest, self.arch)
-        stay = left_out(folder, self.patterns_for(target), mine)
+        stay = self.left_out(target, mine)
         cache: dict[str, bytes] = {}
         total = sum(e.get("s", 0) for e in mine.values() if e["t"] == "f") or 1
         done = 0
@@ -1252,18 +1274,29 @@ class AppData:
             if size != entry["s"]:
                 entry["ds"] = size
             applied["files"] = {**applied["files"], rel: entry}
+        if sent and "changed" in sent:
+            # What was made under another account and is still here: a file where the account keeps a folder, another CPU's build.
+            marks, now = self.local.get(f"apart:app:{target.app}", {}), manifest_state(applied, self.arch)
+            for rel in sent["changed"]:
+                with contextlib.suppress(OSError):
+                    info = os.lstat(folder / rel)
+                    if stat.S_ISREG(info.st_mode) and ["f", *_stat_key(info)][:3] != now.get(rel, [])[:3]:
+                        marks[rel] = [info.st_ino, info.st_size, info.st_mtime_ns]
+            self.local.put(f"apart:app:{target.app}", marks)
+        others = apart(self.local, target.app)
+        foreign, stay = foreign - others, stay | others
         if foreign:
             # Not what the folder holds: left out of the base, so this device's own copy goes out tagged next time.
             applied["files"] = {rel: entry for rel, entry in applied["files"].items() if rel not in foreign}
         if self.local.get(f"hollow:app_data:{target.app}") is not None:
             self.local.put(f"hollow:app_data:{target.app}", [_inode(folder.parent), _inode(folder)])
         before, earlier = view(base, self.arch), set(self.info(target.app).get("unseen") or ())
-        here = {unit_of(rel) for rel in stay}
+        here, others = {unit_of(rel) for rel in stay}, {unit_of(rel) for rel in others}
 
         def what(entry: dict | None) -> tuple:
             return tuple((entry or {}).get(key) for key in ("t", "h", "to"))
         self.set_info(target.app, unseen=sorted({unit_of(rel) for rel in {*mine, *before} if unit_of(rel) in here and
-                                                 (unit_of(rel) in earlier or what(mine.get(rel)) != what(before.get(rel)))}))
+                                                 (unit_of(rel) in earlier | others or what(mine.get(rel)) != what(before.get(rel)))}))
         if account is None:
             # The folder now holds exactly the manifest (mtimes included), so it becomes the base.
             self._keep_base(target, applied, manifest["_snapshot"])
@@ -1421,6 +1454,7 @@ class AppData:
         info = self.info(app)
         back = app in self.local.get("foreign:app_data", [])
         if back and quiet:
+            self._note_left(target, True)
             self._adopt(target)
             info = self.info(app)
         base_id = info.get("base") if info.get("owner") == target.owner else None
@@ -1440,11 +1474,13 @@ class AppData:
         if base and self._away(target, base):
             log.info("%s: its folder is missing or empty; nothing is changed this time", app)
             return self._state(app, "waiting") if remote_new else info.get("state", "synced")
+        if not back:
+            self._note_left(target, False)
         unseen = set(info.get("unseen") or ()) if base else set()
         if unseen:
             # What others put where this device had a file too large to sync never arrived here. Now that the file syncs
             # again or is gone, that is another device's change, not something this one replaced or deleted.
-            unseen -= {unit_of(rel) for rel in left_out(target.folder, self.patterns_for(target), view(base, self.arch))}
+            unseen -= {unit_of(rel) for rel in self.left_out(target, view(base, self.arch))}
             base, remote_new = without(base, unseen), remote_new or bool(unseen and head)
         opened_here = self.opened_since_sync(app)
         back = back and base_id is None         # what was here is set aside: only the account's copy counts
@@ -1573,15 +1609,62 @@ class AppData:
         old = self.local.get(f"base:app:{target.app}") or {}
         base = self.base_manifest(target)
         if old.get("base") and old.get("owner") == target.owner and base is not None and not self.local_changed(target, base):
-            self.set_info(target.app, base=old["base"], owner=target.owner, unseen=old.get("unseen") or [])
+            others = {unit_of(rel) for rel in apart(self.local, target.app)} & {unit_of(rel) for rel in view(base, self.arch)}
+            self.set_info(target.app, base=old["base"], owner=target.owner, unseen=sorted({*(old.get("unseen") or []), *others}))
             self._returned(target.app, True)
+
+    def _note_left(self, target: Target, back: bool) -> None:
+        """Whose the files are that were never sent, kept per app: ``left:app:`` as this account last had them, ``apart:app:``
+        what may be another account's. Those stay on this device and aren't sent, also once they could sync.
+
+        ``back``: another account was signed in since. A file too large to sync that isn't as it was then is marked, and what
+        lies behind a link out of the folder or in an unreadable folder, which nobody can compare, is as soon as it is here.
+        A mark is the file's inode, size and time. It follows the file through renames and writes in place: a file that only
+        shrank still holds what the other account put there. A new file under the name (how apps save) was written by the
+        account signed in and syncs. A file that is gone keeps inode 0, so the same one is known when its disk is back."""
+        left: dict[str, str] = {}
+        here = dict(walk(target.folder, self.patterns_for(target), left))
+        if not here and not left:
+            return                              # maybe a disk that isn't there now
+        for rel in left:
+            with contextlib.suppress(OSError):
+                here[rel] = os.lstat(target.folder / rel)
+        marks, was = (self.local.get(f"{name}:app:{target.app}", {}) for name in ("apart", "left"))
+        inodes, synced = {mark[0] for mark in marks.values()}, manifest_state(self.base_manifest(target), self.arch)
+        units = {unit_of(rel) for rel, why in left.items() if why == "large"}
+        new, mine, opened = {}, dict(was), []
+        for rel, info in here.items():
+            state, known = [info.st_ino, info.st_size, info.st_mtime_ns], marks.get(rel, [0])
+            marked = info.st_ino in inodes or state[1:] == known[1:] or rel.startswith(tuple(opened))
+            if left.get(rel) in ("link", "unreadable"):
+                if back or marked or known[0] and len(known) == 1:
+                    new[rel] = [info.st_ino]                # what is behind it can't be seen
+            elif stat.S_ISDIR(info.st_mode):
+                if marked or known[0] and len(known) == 1:
+                    opened.append(f"{rel}/")                # now it can: what is in it may be the other account's
+            elif not stat.S_ISREG(info.st_mode) or synced.get(rel, [])[:3] == ["f", *state[1:]]:
+                continue
+            elif marked or back and unit_of(rel) in units and state[1:] != was.get(rel, [0])[1:]:
+                new[rel] = state
+            elif unit_of(rel) in units and not back:
+                mine[rel] = state
+        units = {unit_of(rel) for rel, mark in new.items() if len(mark) > 1}
+        new.update({rel: [info.st_ino, info.st_size, info.st_mtime_ns] for rel, info in here.items()     # a -wal goes into its database
+                    if unit_of(rel) in units and stat.S_ISREG(info.st_mode)})
+        closed = tuple(f"{rel}/" for rel, why in left.items() if why != "large")
+        new.update({rel: mark if rel.startswith(closed) else [0, *mark[1:]] for rel, mark in marks.items()
+                    if rel not in new and synced.get(rel, [])[:3] != ["f", *mark[1:]] and (len(mark) > 1 or rel.startswith(closed))})
+        for name, before, now in (("apart", marks, new), ("left", was, mine)):
+            if now != before:
+                self.local.put(f"{name}:app:{target.app}", now)
 
     def _set_aside(self, target: Target, head: dict | None) -> dict | None:
         """The folder was changed while another account was signed in. What isn't as this account left it is copied to the
         kept versions (Settings lists them for VERSION_DAYS), then the account's copy is applied over it. Returns what may
         go then, as it was when it was copied: left in the folder, it would be sent to this account. None while the account
         has no copy of this app: the folder stays as it is and isn't sent."""
-        here = quick_state(target.folder, self.patterns_for(target))
+        stay = self.left_out(target)
+        here = {rel: state for rel, state in quick_state(target.folder, self.patterns_for(target)).items() if rel not in stay}
         dconf = {path: dump for path in (dconf_paths(target.app) if target.kind == "flatpak" else []) if (dump := dconf_dump(path))}
         if not here and not dconf:
             if not target.folder.is_dir() or not os.listdir(target.folder):
@@ -1608,7 +1691,7 @@ class AppData:
                 kept.write_text(text)
                 kept.chmod(0o600)
         log.info("%s: changed while another account was signed in here; %d files kept as a version", target.app, len(changed))
-        return {"files": {rel: {"t": "f", "s": state[1], "mt": state[2], "m": state[3]} if state[0] == "f" else
+        return {"changed": changed, "files": {rel: {"t": "f", "s": state[1], "mt": state[2], "m": state[3]} if state[0] == "f" else
                           {"t": "l", "to": state[1]} if state[0] == "l" else {"t": "d", "m": state[1]} for rel, state in here.items()}}
 
     def _returned(self, app: str, back: bool) -> None:

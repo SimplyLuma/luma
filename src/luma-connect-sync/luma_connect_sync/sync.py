@@ -356,7 +356,7 @@ class Sync:
             if not data_on or not target.syncs or not self.appdata.enabled(app):
                 continue                    # a folder that never syncs (Steam, an app turned off) is never read
             if self.watcher is None or self.watcher.quiet(app):
-                parts.append(app + json.dumps(appdata.quick_state(target.folder, self.appdata.patterns_for(target)), sort_keys=True))
+                parts.append(app + json.dumps(appdata.fingerprint(target.folder, self.appdata.patterns_for(target)), sort_keys=True))
                 parts.append(json.dumps(portal_secrets._stamp(target.app)))   # sign-ins change without the synced folder changing
         try:
             parts.append(self.system_settings.fingerprint(self._setting_categories()))
@@ -1350,7 +1350,7 @@ class Sync:
                         "size": self._size(app, target),
                         "enabled": self.appdata.enabled(app), "denied": appdata.denied(app), "uses_api": False,
                         "state": info.get("state", "waiting"), "last_synced": info.get("last_synced"),
-                        "syncs_when_closed": True})
+                        "syncs_when_closed": True, "only_here": sorted(appdata.apart(self.local, app))})
         return out
 
     SIZE_SECONDS = 600

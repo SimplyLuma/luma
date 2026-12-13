@@ -232,6 +232,144 @@ class ReturnTests(base.DeviceDataTests):
             self.assertIn("note changed under B", kept)
             self.assertNotIn("under B", self.a_holds())
 
+    # -- files that couldn't sync when they were compared
+    def data(self, name: str) -> Path:
+        return self.home / ".var/app" / base.APP / "data" / name
+
+    def files_of(self, account: str) -> dict:
+        return self.held_by(account).get(f"appdata:{base.OWNER}:{base.APP}", {}).get("files", {})
+
+    def left_here(self) -> list[str]:
+        here = self.sync.app_list()[0]["only_here"]
+        self.assertEqual(self.sync.state()["only_here"].get("app_data", 0), 1 if here else 0)
+        return here
+
+    def test_a_file_too_large_at_the_return_that_shrinks_is_not_sent(self) -> None:
+        for changed in (False, True):           # the rest of the folder: as this account left it, or not
+            with self.subTest(changed=changed), mock.patch.object(appdata, "MAX_FILE", 1000):
+                self.setUp()
+                self.first_account()
+                self.sign_in(self.other)
+                self.cycles()
+                if changed:
+                    self.file("note.txt", "note changed under B")
+                self.file("film.mp4", "film under B " * 100)
+                self.file("base.db", "rows under B " * 100)
+                self.file("base.db-wal", "a row under B")
+                self.cycles()
+                self.sign_in(self.account)
+                self.cycles(3)
+                os.truncate(self.data("film.mp4"), 130)
+                self.data("base.db-wal").unlink()
+                os.truncate(self.data("base.db"), 130)
+                self.cycles(3)
+                self.assertNotIn("under B", self.a_holds())
+                self.assertEqual(self.file("film.mp4"), "film under B " * 10)
+                self.assertEqual(self.left_here(), ["data/base.db", "data/film.mp4"])
+                self.data("film.mp4").rename(self.data("old film.mp4"))
+                self.cycles()
+                self.assertNotIn("under B", self.a_holds())
+                self.sign_in(self.account)      # the same account, a new registration
+                self.cycles()
+                self.sign_in(self.other)
+                self.cycles()
+                self.assertNotIn("under B", json.dumps(self.files_of(self.other)))
+                self.sign_in(self.account)
+                self.cycles(3)
+                self.assertNotIn("under B", self.a_holds())
+                self.assertEqual(self.left_here(), ["data/base.db", "data/old film.mp4"])
+                self.file("new", "base of A")   # as apps save: written beside it, then renamed
+                self.data("new").rename(self.data("base.db"))
+                self.data("old film.mp4").unlink()
+                self.cycles()
+                self.assertEqual(self.files_of(self.account).get("data/base.db"), "base of A")
+                self.assertEqual(self.left_here(), [])
+
+    def test_the_accounts_own_large_file_is_its_own_again(self) -> None:
+        with mock.patch.object(appdata, "MAX_FILE", 1000):
+            self.first_account()
+            self.file("film.mp4", "film of A " * 101)
+            self.file("grows.mp4", "film of A " * 101)
+            self.cycles(1)
+            for _ in range(2):
+                self.file("note.txt", "note of A")
+                self.sign_in(self.other)
+                self.cycles()
+                with self.data("grows.mp4").open("a") as file:
+                    file.write("more under B")
+                self.sign_in(self.account)
+                self.cycles()
+            os.truncate(self.data("film.mp4"), 10)
+            os.truncate(self.data("grows.mp4"), 10)
+            self.cycles()
+            files = self.files_of(self.account)
+            self.assertEqual(files.get("data/film.mp4"), "film of A ")
+            self.assertNotIn("data/grows.mp4", files, "it can't be told whose it is")
+            self.assertEqual(self.left_here(), ["data/grows.mp4"])
+
+    def test_a_synced_file_that_grew_under_the_other_account(self) -> None:
+        with mock.patch.object(appdata, "MAX_FILE", 1000):
+            self.first_account()
+            self.sign_in(self.other)
+            with self.data("note.txt").open("a") as file:
+                file.write("more under B" * 100)
+            self.cycles()
+            self.sign_in(self.account)
+            self.cycles()
+            os.truncate(self.data("note.txt"), 30)
+            self.cycles()
+            self.file("gone.txt", "changed by A")
+            self.cycles()
+            files = self.files_of(self.account)
+            self.assertEqual((files["data/note.txt"], files["data/gone.txt"]), ("note of A", "changed by A"))
+            self.data("note.txt").unlink()
+            self.cycles(3)
+            self.assertEqual(self.file("note.txt"), "note of A", "only the other account's file was deleted here")
+
+    def test_what_was_behind_a_link_or_in_an_unreadable_folder(self) -> None:
+        self.first_account()
+        self.sign_in(self.other)
+        self.cycles()
+        away = self.home / "other drive"
+        away.mkdir()
+        (away / "film.mp4").write_text("film under B")
+        self.data("films").symlink_to(away)
+        self.file("closed/film.mp4", "film under B")
+        self.data("closed").chmod(0)
+        self.addCleanup(lambda: self.data("closed").exists() and self.data("closed").chmod(0o700))
+        self.sign_in(self.account)
+        for note in ("note of A", "note 2 of A"):       # an update can't keep a folder it can't read: it waits
+            self.file("note.txt", note)
+            self.cycles()
+        self.data("films").unlink()
+        away.rename(self.data("films"))
+        self.data("closed").chmod(0o700)
+        self.cycles(3)
+        self.assertNotIn("under B", self.a_holds())
+        self.file("films/second.mp4", "film of A")
+        self.cycles()
+        self.assertNotIn("under B", self.a_holds())
+        self.assertEqual(self.files_of(self.account).get("data/films/second.mp4"), "film of A")
+        self.assertIn("data/films/film.mp4", self.left_here())
+
+    def test_a_large_file_on_a_disk_that_is_away_for_a_while(self) -> None:
+        with mock.patch.object(appdata, "MAX_FILE", 1000):
+            self.first_account()
+            self.sign_in(self.other)
+            self.file("film.mp4", "film under B " * 100)
+            self.cycles()
+            self.sign_in(self.account)
+            self.cycles()
+            film = self.data("film.mp4")
+            film.rename(self.home / "film")
+            self.cycles()
+            self.assertEqual(self.left_here(), [])
+            (self.home / "film").rename(film)
+            self.cycles()
+            os.truncate(film, 130)
+            self.cycles()
+            self.assertNotIn("under B", self.a_holds())
+
     def test_an_app_the_account_installs_after_the_return_syncs(self) -> None:
         self.a_then_b_then_a()
         folder = self.home / ".var/app" / base.APP
@@ -468,7 +606,7 @@ class RandomHistories(unittest.TestCase):
         self.addCleanup(histories.History.tearDownClass)
         histories.History.setUpClass()
         for mode, seed in [("two", n) for n in range(6)] + [("one", n) for n in range(3)]:
-            case = type("One", (histories.History,), {"MODE": mode, "SEED": seed, "ABSENT": mode == "two"})("runTest")
+            case = type("One", (histories.History,), {"MODE": mode, "SEED": seed, "ABSENT": mode == "two", "LARGE": mode == "two" and seed > 2})("runTest")
             result = unittest.TestResult()
             case.run(result)
             self.assertEqual([text for _case, text in result.failures + result.errors], [], f"{mode} {seed}")

@@ -323,7 +323,8 @@ class Owners:
         if self.bundle() is None:
             return {}
         get = self.local.get
-        away = [app for app in get("foreign:app_data", []) if (get(f"app:{app}") or {}).get("state") == "local_only"]
+        away = {app for app in get("foreign:app_data", []) if (get(f"app:{app}") or {}).get("state") == "local_only"} | {
+            key[len("apart:app:"):] for key, marks in self.local_rows("apart:app:").items() if any(mark[0] for mark in marks.values())}
         count = {"apps": len(get("foreign:apps", [])), "app_data": len(away), "sign_ins": len(self.local_rows("foreign:sign_ins:")),
                  "settings": len(set(get("foreign:settings", {})) & set(get("settings_device_only", []) or []))}
         for kind in ("passwords", "wifi"):
@@ -417,7 +418,7 @@ class Owners:
     def _carry(self, kind: str, device: str) -> None:
         """The same account again: what stayed apart stays apart, and everything else goes on as if nothing was."""
         start = TYPES[kind][2][0] if TYPES[kind][2] else ""
-        rows = {} if not start else self._old(kind, device, f"apart:{start}", f"foreign:{kind}", f"compared:{kind}", f"pending:{kind}",
+        rows = {} if not start else self._old(kind, device, f"apart:{start}", f"left:{start}", f"foreign:{kind}", f"compared:{kind}", f"pending:{kind}",
                                               f"hollow:{kind}")
         if not rows:
             return
@@ -464,7 +465,7 @@ class Owners:
             base = {}                   # nothing to compare with: all of it counts as made meanwhile
         if kind == "app_data":
             self._carry_manifests(device)
-        base.update(self._old(kind, device, f"apart:{starts[0]}"))      # contents that stayed here before still do
+        base.update(self._old(kind, device, f"apart:{starts[0]}", f"left:{starts[0]}"))     # contents that stayed here before still do
         with self.local.lock:
             db = self.local.db
             db.execute("BEGIN IMMEDIATE")
