@@ -6,9 +6,8 @@ use std::io::Write;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
-use crate::host::{AuthInfo, Session, State};
+use crate::host::{AuthInfo, Session, State, Stop};
 use std::sync::Arc;
-use tokio::sync::Notify;
 
 pub struct Options { pub password_stdin: bool, pub client: Option<String>, pub extra: Vec<String>, pub no_client: bool }
 
@@ -87,8 +86,15 @@ fn read_password(prompt: &str, from_stdin: bool) -> Result<String, String> {
     r
 }
 
+/// After a password prompt that was cut off.
+fn echo_on() {
+    // SAFETY: termios on fd 0.
+    let mut t: libc::termios = unsafe { std::mem::zeroed() };
+    if unsafe { libc::tcgetattr(0, &mut t) } == 0 { t.c_lflag |= libc::ECHO; unsafe { libc::tcsetattr(0, libc::TCSANOW, &t) }; }
+}
+
 /// A session the daemon runs for Hop1.Connect: progress goes to `state`, passwords come from Hop1.Authenticate.
-struct Ctl { state: Arc<State>, id: String, passwords: tokio::sync::mpsc::Receiver<String>, stop: Arc<Notify> }
+struct Ctl { state: Arc<State>, id: String, passwords: tokio::sync::mpsc::Receiver<String>, stop: Stop }
 
 impl Ctl {
     fn set(&self, f: impl FnOnce(&mut Session)) { self.state.update(&self.id, f) }
@@ -102,11 +108,12 @@ pub fn start(state: Arc<State>, peer: crate::peers::Peer) -> String {
     let stop = state.add(Session { id: id.clone(), direction: "outgoing", device: peer.device.clone(), name: peer.name.clone(),
                                    state: "authenticating", route: crate::transport::Route::Local, rtt_ms: 0.0,
                                    started: crate::host::now_us(), auth: AuthInfo::default() });
-    let ctl = Ctl { state: state.clone(), id: id.clone(), passwords: rx, stop };
+    if !state.dir.allows(&peer) { stop.ask(); }   // removed, or signed out, since the caller looked it up
+    let ctl = Ctl { state: state.clone(), id: id.clone(), passwords: rx, stop: stop.clone() };
     let opts = Options { password_stdin: false, client: None, extra: vec![], no_client: false };
     tokio::spawn(async move {
         let (state, id) = (ctl.state.clone(), ctl.id.clone());
-        let reason = match session(peer.clone(), opts, Some(ctl)).await { Ok(()) => "closed", Err(e) => failed(&peer, &e) };
+        let reason = match session(peer.clone(), opts, Some(ctl), stop).await { Ok(()) => "closed", Err(e) => failed(&peer, &e) };
         state.end(&id, reason);
     });
     id
@@ -131,27 +138,52 @@ fn reason_of(e: &str) -> &'static str {
     ["stopped", "closed", "auth-failed", "denied", "locked-out", "paused", "off", "busy"].into_iter().find(|r| *r == tail).unwrap_or("error")
 }
 
+/// `luma-hop view` on a terminal: a run of its own beside the daemon, for as long as this device is signed in as it is
+/// now and the other one is in the account.
 pub async fn run(device: &str, opts: Options) -> Result<(), String> {
     let bus = zbus::Connection::session().await.ok();
-    let dir = crate::peers::Directory::default();
-    dir.refresh(bus.as_ref()).await;
+    let state = Arc::new(State::default());
+    let dir = state.dir.clone();
+    let follow = match &bus {
+        Some(bus) => Some(crate::Follow::start(bus, &state, Arc::default()).await),
+        None => { dir.by_hand("no session bus"); None }
+    };
     let peer = dir.find(device).ok_or_else(|| format!("{device} does not offer Hop (luma-hop peers lists who does)"))?;
+    let stop = state.add(Session { id: crate::host::session_id(), direction: "outgoing", device: peer.device.clone(), name: peer.name.clone(),
+                                   state: "authenticating", route: crate::transport::Route::Local, rtt_ms: 0.0,
+                                   started: crate::host::now_us(), auth: AuthInfo::default() });
+    if let Some(follow) = follow {
+        let state = state.clone();
+        tokio::spawn(async move { follow.until_it_ends().await; state.end_all(); });
+    }
+    tokio::spawn({
+        let stop = stop.clone();
+        async move {
+            stop.wait().await;
+            // The session closes its client and returns; one waiting at the password prompt can't.
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            echo_on();
+            eprintln!("luma-hop: stopped");
+            std::process::exit(1);
+        }
+    });
     if let Some(bus) = &bus {
         let key = crate::keys::load_or_create().await.0;
-        if let Err(e) = crate::p2p::start(bus, &key, dir.admit(Arc::new(Notify::new()))).await { eprintln!("luma-hop: LAN only: {e}"); }
+        if let Err(e) = crate::p2p::start(bus, &key, dir.admit(Arc::default())).await { eprintln!("luma-hop: LAN only: {e}"); }
     }
     // The terminal path runs outside the daemon's sessions: Wi-Fi low latency for the whole run (wifihold.rs).
     let wifi = crate::wifihold::WifiHold::default();
     wifi.spawn(crate::wifihold::SystemBus::default());
     wifi.set(Some(&peer.name));
-    session(peer.clone(), opts, None).await.inspect_err(|e| { failed(&peer, e); })
+    session(peer.clone(), opts, None, stop).await.inspect_err(|e| { failed(&peer, e); })
 }
 
 async fn password(ctl: &mut Option<Ctl>, prompt: &str, ask: &mut impl FnMut(&str) -> Result<String, String>) -> Result<String, String> {
     match ctl {
         Some(c) => tokio::select! {
+            biased;
+            _ = c.stop.wait() => Err("stopped".into()),
             p = c.passwords.recv() => p.ok_or_else(|| "stopped".to_string()),
-            _ = c.stop.notified() => Err("stopped".into()),
         },
         None => ask(prompt),
     }
@@ -174,7 +206,7 @@ async fn authenticate<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
     loop {
         let stop = ctl.as_ref().map(|c| c.stop.clone());
         let m = match &stop {
-            Some(n) => tokio::select! { m = recv(io) => m, _ = n.notified() => return Err(AuthEnd::Over("stopped".into())) },
+            Some(n) => tokio::select! { biased; _ = n.wait() => return Err(AuthEnd::Over("stopped".into())), m = recv(io) => m },
             None => recv(io).await,
         };
         let pw = match m.map_err(|e| AuthEnd::Lost(e.to_string()))? {
@@ -292,15 +324,15 @@ async fn dial(peer: &crate::peers::Peer, key: &Arc<crate::keys::DeviceKey>, last
 /// Times a dropped link is dialled again, over any route, before the password exchange gives up.
 const REDIALS: u32 = 2;
 
-async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>) -> Result<(), String> {
-    let key = Arc::new(crate::keys::load_or_create().await.0);
+async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>, stop: Stop) -> Result<(), String> {
+    let key = crate::keys::load_or_create().await.0;
     let t0 = Instant::now();
     let me = crate::host::user_name();
     // A link that drops mid-exchange is dialled again and the device asks again (authenticate's `resend`).
     let mut resend: Option<String> = None;
     let (mut via, mut redials) = (None, 0);
     let (io, rtt_fd, route, shake, creds) = 'dial: loop {
-        let (mut io, addr, rtt_fd, route) = dial(&peer, &key, via).await?;
+        let (mut io, addr, rtt_fd, route) = tokio::select! { biased; _ = stop.wait() => return Err("stopped".into()), d = dial(&peer, &key, via) => d? };
         if let Some(old) = via { eprintln!("luma-hop: Hop into {}: link via {old} dropped; continuing via {addr}", peer.name); }
         via = Some(addr);
         let shake = t0.elapsed();
@@ -332,6 +364,7 @@ async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>) 
     let sock = rt.join(format!("view-{}.sock", std::process::id()));
     let _ = std::fs::remove_file(&sock);
     let listener = tokio::net::UnixListener::bind(&sock).map_err(|e| e.to_string())?;
+    if stop.asked() { let _ = std::fs::remove_file(&sock); return Err("stopped".into()); }
     let mut child = None;
     let mut status: Option<tokio::process::ChildStdin> = None;
     if !opts.no_client {
@@ -353,9 +386,17 @@ async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>) 
         // Measurement and tests: print where to connect and with what (stdout only).
         println!("{}\n{}\n{}\n{}", sock.display(), creds.0, creds.1, creds.2);
     }
-    let (mut local, _) = tokio::time::timeout(Duration::from_secs(30), listener.accept()).await
-        .map_err(|_| "the RDP client did not connect".to_string())?.map_err(|e| e.to_string())?;
+    let client = tokio::select! {
+        biased;
+        _ = stop.wait() => None,
+        c = tokio::time::timeout(Duration::from_secs(30), listener.accept()) => Some(c),
+    };
     let _ = std::fs::remove_file(&sock);
+    let Some(client) = client else {
+        if let Some(c) = child.as_mut() { let _ = c.kill().await; }
+        return Err("stopped".into());
+    };
+    let (mut local, _) = client.map_err(|_| "the RDP client did not connect".to_string())?.map_err(|e| e.to_string())?;
     if let Some(c) = &ctl { c.set(|s| s.state = "active"); }
     let pending = io.buffer().to_vec();
     let mut tls = io.into_inner();
@@ -363,12 +404,12 @@ async fn session(peer: crate::peers::Peer, opts: Options, mut ctl: Option<Ctl>) 
     let pump = tokio::io::copy_bidirectional(&mut local, &mut tls);
     tokio::pin!(pump);
     let mut tick = tokio::time::interval(Duration::from_secs(if ctl.is_some() || status.is_some() { 1 } else { 5 }));
-    let stop = ctl.as_ref().map(|c| c.stop.clone()).unwrap_or_default();
     let (mut stopped, mut lost) = (false, None);
     loop {
         tokio::select! {
+            biased;
+            _ = stop.wait() => { stopped = true; break; }
             r = &mut pump => { if let Err(e) = r { lost = Some(e); } break; }
-            _ = stop.notified() => { stopped = true; break; }
             _ = tick.tick() => {
                 let r = rtt_fd.as_ref().and_then(Rtt::get);
                 if let Some(w) = status.as_mut() {

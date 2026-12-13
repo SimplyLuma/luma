@@ -279,6 +279,8 @@ app_baseline_post=$(python3 "$source_dir/scripts/os/lib/app_baseline.py" "$app_b
   luma_os_die 'the offline application input changed during composition'
 [ "$app_baseline_post" = "$app_baseline_admission" ] || luma_os_die 'application baseline identity changed during composition'
 printf '%s\n' "$app_baseline_admission" >"$build_dir/app-baseline-input.json"
+# export-ostree.sh makes the data commit of the bundles from the same folder.
+printf '%s\n' "$app_baseline" >"$build_dir/app-baseline-source"
 
 image_id=$(luma_os_podman image inspect --format '{{.Id}}' "$image_tag")
 image_size=$(luma_os_podman image inspect --format '{{.Size}}' "$image_tag")

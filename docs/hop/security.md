@@ -221,12 +221,33 @@ read by an attacker while powered off when the disk is not encrypted (see H-3).
 
 1. The person revokes the device in Luma Connect (Settings → Devices, or the web).
 2. The Hub removes it and the member devices publish a bundle without it (ADR-054 §7). The rendezvous
-   and relay refuse it at once. Targets refuse it on their next bundle refresh (at most 10 minutes
-   online, I-3) and end any session it holds.
+   and relay refuse it at once. Targets refuse it and end any session it holds (and any they
+   hold into it) when Connect Sync says the account's list changed: seconds while the target is online.
+   A target that can't reach the Hub doesn't know of the removal and goes on until it can. A missing
+   offer, an error or an empty list is never taken for a removal.
 3. Until then the thief still needs the target password for each new connection, against the lockout
    in L-1. With it they get in unattended (A-1), shown by the indicator and stopped by Stop on the
    target; a target with "Ask before letting my devices in" on also asks the person at it.
-4. If a target was the stolen one, revoking it ends its Hop host certificate (H-3).
+4. When the target itself signs out, is removed or signs in to another account, every session ends and it
+   makes a new Hop key (luma-hop exits with 75 and its unit starts it again). The old key is void from that moment
+   (`~/.local/state/luma-hop/key-void`), also when the keyring is locked and can't be written. The sign-in is followed
+   apart from the Hub's lists, so a network that swallows everything delays none of this.
+5. If a target was the stolen one, revoking it ends its Hop host certificate (H-3).
+
+### Where the permission is checked
+
+The list (`peers::Directory::allows`: this sign-in, not removed, on the list with this key) is asked at each step. After
+Hello the session is registered, so a change of the list also stops it wherever it is.
+
+| Granted | Checked |
+|---|---|
+| Tunnel (LAN and across networks) | Handshake (`admit`), then the key's device on the list |
+| The password question | Hello (10 s), registered, then the list |
+| Password check | The list, before the password goes to luma-hop-auth |
+| Unlock, sign-in | luma-hop-auth, right before: the host is still on the line (it hangs up when the session is stopped). The session is on record and the host watched before anything opens; an answer the host doesn't take ends it |
+| Approval question | The list, after the password's answer |
+| Screen, input, clipboard, files (all RDP) | The list, right before the credentials are sent; a stop closes the RDP host's socket first, then locks, and the goodbye (1 s) holds up neither |
+| Hop out (window, `luma-hop view`) | The list when it starts; a stop cuts off dialling, the password and the client |
 
 ## Attack checklist (run before ship, in a VM)
 

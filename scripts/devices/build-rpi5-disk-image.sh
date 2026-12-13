@@ -369,6 +369,14 @@ deploy=${deploys[0]}
 var="$sysroot/ostree/deploy/$stateroot/var"
 grep -Fxq "refspec=$remote:$ref" "$deploy.origin" || fail "the deployment's origin is not $remote:$ref"
 
+# The first-boot apps: the commit names them, the signed data commit beside it
+# holds them. A card without them would start with no apps while offline.
+app_sources=(--source "${payload_src:-$medium}")
+[ -z "$test_repo" ] || app_sources=(--source "$test_repo" "${app_sources[@]}")
+apps=$(python3 "$repo_root/scripts/os/lib/app_baseline_ref.py" place --repo "$repo" "${app_sources[@]}" \
+  --os-commit "$commit" --os-ref "$ref" --remote "$remote" --key "$key") || fail "the payload's first-boot apps are missing"
+echo "First-boot apps: $apps"
+
 # The Pi's kernel: a client-side override of the generic commit (see the
 # header), made now by the payload's own rpm-ostree so the first boot needs no
 # network. rpm-ostree writes a second deployment; the generic one (Fedora's

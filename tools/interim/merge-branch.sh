@@ -94,7 +94,7 @@ head=$(git rev-parse --verify -q "origin/$branch^{commit}") || die "no branch $b
 git merge-base --is-ancestor "$head" origin/main && die "$branch (${head:0:8}) is already in main"
 title="Merge branch '$branch' into 'main'"
 export GIT_AUTHOR_NAME="$NAME" GIT_COMMITTER_NAME="$NAME" GIT_AUTHOR_EMAIL="$EMAIL" GIT_COMMITTER_EMAIL="$EMAIL"
-podman image exists localhost/luma-interim-ci:2 || nice -n 10 ionice -c3 podman build -q -t localhost/luma-interim-ci:2 -f "$HERE/Containerfile" "$HERE"
+podman image exists localhost/luma-interim-ci:3 || nice -n 10 ionice -c3 podman build -q -t localhost/luma-interim-ci:3 -f "$HERE/Containerfile" "$HERE"
 
 merge_onto() { # merge_onto MAIN: the branch merged onto MAIN and its release commit, checked out
   git -c advice.detachedHead=false checkout -q --detach "$1"
@@ -159,7 +159,7 @@ rules() { # rules BASE MERGE: rules 1-3 in the pinned Fedora image the Source ch
     -v "$HERE/gh:/opt/interim-gh/gh:ro" -v "$HERE/sync-noop:/opt/interim-gh/sync:ro" -v "$ROOT/cache/gh:/opt/interim-gh/cache:ro" \
     -v "$ART:/opt/interim-artifacts:ro" -e LUMA_INTERIM_TOOLKIT=/opt/interim-artifacts \
     -e LUMA_INTERIM_GH_CACHE=/opt/interim-gh/cache -e PATH=/opt/interim-gh:/usr/bin:/bin -e TOOLKIT=$toolkit \
-    -e BASE="$base" -e HEAD_REV="$change" localhost/luma-interim-ci:2 bash -c '
+    -e BASE="$base" -e HEAD_REV="$change" localhost/luma-interim-ci:3 bash -c '
       set -uo pipefail; git config --global --add safe.directory "*"; fail=0
       step() { echo "== $1"; shift; if "$@"; then echo "PASS rule"; else echo "FAIL rule"; fail=1; fi; }
       if [ -f scripts/os/release-at-merge.py ]; then

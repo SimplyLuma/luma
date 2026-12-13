@@ -2,6 +2,7 @@
 import json
 import os
 import pwd
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -77,6 +78,47 @@ class DaemonTest(unittest.TestCase):
         header, secret = daemon.parse_request(request("end", connection="c1"))
         self.assertIn(b"locked=1", d.handle(header, secret))
         self.assertEqual(self.target.calls, ["unlock", "lock"])
+
+    def test_nothing_opens_for_a_host_that_hung_up(self):
+        for state in ("locked", "signed-out"):
+            d = self.make(state)
+            header, secret = daemon.parse_request(request("verify", CANARY.encode(), device="mac", name="Mac",
+                                                          connection="c1", route="local", peer="member"))
+            self.assertIn(b"result=error", d.handle(header, secret, None, lambda: False))
+            self.assertEqual((self.target.calls, d.connections), ([], {}), state)
+
+    def test_a_host_that_hangs_up_during_the_unlock_relocks(self):
+        """Over the real socket: the record is there before the unlock, and an answer nobody takes is an end."""
+        d = self.make("locked")
+        d.allowed_uids = lambda: {os.getuid()}
+        host, conn = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        unlock = self.target.unlock
+
+        def slow(uid):
+            self.assertIn("c1", d.connections)
+            self.assertTrue(os.path.exists(os.path.join(d.run_dir, "active")))
+            host.close()
+            return unlock(uid)
+        self.target.unlock = slow
+        host.sendall(request("verify", CANARY.encode(), device="mac", name="Mac", connection="c1", route="local"))
+        d.serve_client(conn)
+        self.assertEqual((self.target.calls, d.connections), (["unlock", "lock"], {}))
+
+    def test_a_waiting_host_is_not_taken_for_gone(self):
+        d = self.make("locked")
+        d.allowed_uids = lambda: {os.getuid()}
+        host, conn = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        host.sendall(request("verify", CANARY.encode(), device="mac", name="Mac", connection="c1", route="local"))
+        d.serve_client(conn)
+        self.assertIn(b"result=ok\naction=unlocked", host.recv(4096))
+        self.assertEqual(self.target.calls, ["unlock"])
+        host.close()
+
+    def test_an_unlock_that_fails_is_locked_again(self):
+        d = self.make("locked")
+        self.target.unlock = lambda uid: self.target.calls.append("unlock") or False
+        self.assertEqual(self.verify(d, CANARY)["result"], "error")
+        self.assertEqual((self.target.calls, d.connections), (["unlock", "lock"], {}))
 
     def test_session_that_will_not_lock_is_ended(self):
         d = self.make("locked")
