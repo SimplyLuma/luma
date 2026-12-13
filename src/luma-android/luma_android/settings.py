@@ -6,8 +6,9 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
+from .appearance import android_settings
 from .config import device_class, load_device_profile, load_runtime_config
 from .engine import WaydroidEngine
 from .errors import LumaAndroidError
@@ -45,6 +46,19 @@ class SettingsWindow(Adw.PreferencesWindow):
                 ),
             )
         )
+        self.android_settings = android_settings()
+        if self.android_settings is not None:
+            freeze = Adw.SwitchRow(
+                title="Freeze while the screen is off",
+                subtitle=(
+                    "Android apps resume instantly, but their notifications and "
+                    "alarms wait until the screen is back on."
+                ),
+            )
+            self.android_settings.bind(
+                "screen-off-freeze", freeze, "active", Gio.SettingsBindFlags.DEFAULT
+            )
+            runtime.add(freeze)
         pause = Adw.ActionRow(
             title="Pause Android applications",
             subtitle="Stops Android apps and notifications until resumed.",
