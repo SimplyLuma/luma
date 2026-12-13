@@ -305,6 +305,9 @@ def ensure(name):
             checkout = var / data['checkout'].removeprefix('/var/')
             current = checkout / 'current'
             stamp = checkout / '.verified'
+            if var != var_root:
+                # Earlier versions checked out here, where the running /var hides it.
+                shutil.rmtree(var_root / data['checkout'].removeprefix('/var/'), ignore_errors=True)
             header_ref = LOCAL_REF.format(name=name, data=data['name'])
             commit = local_commit(repo, data, header_ref)
             if commit and current.is_symlink() and os.readlink(current) == commit and \
