@@ -64,6 +64,8 @@ class ServiceManager:
 
 @unittest.skipIf(Gio is None or not shutil.which("dbus-daemon"), "needs GLib and a D-Bus daemon")
 class OnTheBus(AppsBase):
+    PATIENCE = 30                           # seconds for one call
+
     def setUp(self):
         super().setUp()
         self.ready(self.a)
@@ -131,7 +133,7 @@ class OnTheBus(AppsBase):
                   "sender": GLib.Variant("s", sender or self.app_name)}
         variant = GLib.Variant(f"(a{{sv}}{signature})", (caller, *args))
         result, out = conn.call_with_unix_fd_list_sync(*IMPL, method, variant, GLib.VariantType(reply), Gio.DBusCallFlags.NONE,
-                                                       30000, fd_list, None)
+                                                       self.PATIENCE * 1000, fd_list, None)
         return result.unpack() if unpack else result, out
 
 
@@ -407,7 +409,13 @@ class Restart(OnTheBus):
 class AnotherAccount(AccountsBase, Restart):
     """The app keeps its connection and its subscription while another account signs in."""
 
+    PATIENCE = 3600
+
     def setUp(self):
+        # Not about the deadline of a call, which a busy disk can pass.
+        deadline = unittest.mock.patch("luma_connect_sync.apps_api.dbus.CALL_DEADLINE", self.PATIENCE)
+        deadline.start()
+        self.addCleanup(deadline.stop)
         super().setUp()
         self.subscribe()
         self.call(self.frontend, "GetStatus", "", (), "(a{sv})")
