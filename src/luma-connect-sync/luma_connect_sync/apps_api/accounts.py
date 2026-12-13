@@ -1,0 +1,352 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Whose data an app's store holds (ADR-057 §1.8).
+
+Every account used on this device has its own folder of app stores, so nothing an app has under one account can be
+read or sent under another. A folder is named by a *scope*:
+
+- ``a…``: a Luma account (a hash of its id);
+- ``d…``: a sign-in whose account this device doesn't know yet (it hasn't joined Sync). It becomes the account's when
+  the account is known;
+- ``local``: before the first sign-in ever. It goes to the first sign-in, as the person expects;
+- ``nobody``: signed out on an upgraded device that can't tell who was signed in last;
+- ``unclaimed``: stores of the version before, which kept one store per app, when the device can't tell whose they are.
+  They go to an account only when every device that wrote in them is one of that account's.
+
+Signed out, the last scope goes on: what an app writes then waits for the account that was signed in, not for the next.
+
+A ``Binding`` is one sign-in: the Hub, the account, the device and the scope belong together. A call or a cycle keeps
+the one it began with until it ends, whoever signs in meanwhile.
+"""
+from __future__ import annotations
+
+import hashlib
+import logging
+import os
+import shutil
+import threading
+from contextlib import contextmanager
+from functools import wraps
+from pathlib import Path
+
+from .. import crypto
+from .limits import ApiError
+from .store import HELD, AppStore, app_key
+
+log = logging.getLogger("luma-connect-sync")
+OLD, UNCLAIMED, LOCAL, NOBODY = "", "unclaimed", "local", "nobody"
+OTHER_ACCOUNT_MS = 30 * 86_400_000  # how long another account's synced copies stay after it was last used here
+MAX_TOLD = 1024
+CHANGED = "Another Luma account is signed in on this device now. Ask for the status, then fetch from the start."
+
+
+def scope_of(kind: str, name: str) -> str:
+    return kind[0] + hashlib.sha256(crypto.lp("luma-sync-app-scope-v1", kind, name)).hexdigest()[:32]
+
+
+class Binding:
+    FIELDS = ("engine", "account", "device", "device_name", "device_class", "settings", "hub_refuses", "devices", "directory")
+
+    def __init__(self, **fields) -> None:
+        self.scope = ""
+        self.account_id = ""
+        self.purged: set[tuple[str, str]] = set()
+        for name in self.FIELDS:
+            setattr(self, name, fields[name])
+
+
+def in_account(method):
+    """An app's call: it runs on the sign-in its context was made for, and only if the app knew of that one when it called."""
+    @wraps(method)
+    def call(self, ctx, *args, **kwargs):
+        with self.pinned(ctx.binding):
+            if method.__name__ != "fetch_changes" and ctx.store is not None and not ctx.knows:
+                raise ApiError("failed", CHANGED)
+            return method(self, ctx, *args, **kwargs)
+    return call
+
+
+class Accounts:
+    """The part of AppsApi that knows whose stores are whose."""
+
+    def _start_accounts(self, binding: Binding, accounts_here) -> None:
+        self.binding = binding
+        self._pins = threading.local()
+        self.accounts_here = accounts_here or dict
+        self.told: dict[str, list[str]] = {}            # app connection -> [app, the scope it was last told about]
+        self.told_changed = False
+        self.restarted: dict[str, str] = {}             # connections told to start over, and in which scope
+        moving = self.local.get("apps_moving")
+        if moving:
+            self._move_all(*moving)                     # a crash in the middle of it
+        if self.local.get("apps_index"):
+            self._take_over_old()
+        self.settle_account()
+
+    @property
+    def now(self) -> Binding:
+        return getattr(self._pins, "binding", None) or self.binding
+
+    @contextmanager
+    def pinned(self, binding: Binding | None = None):
+        """This thread works for one sign-in, the current one unless another is named, until the end."""
+        before = getattr(self._pins, "binding", None)
+        self._pins.binding = binding or before or self.binding
+        try:
+            yield self._pins.binding
+        finally:
+            self._pins.binding = before
+
+    # ------------------------------------------------------------ folders and indexes
+    def _root(self, scope: str) -> Path:
+        return self.folder if scope == OLD else self.folder.parent / "accounts" / scope
+
+    @staticmethod
+    def _index_key(scope: str) -> str:
+        return "apps_index" if scope == OLD else f"apps_index:{scope}"
+
+    def _index(self, scope: str) -> dict:
+        return self.local.get(self._index_key(scope), {})
+
+    def _put_index(self, scope: str, index: dict) -> None:
+        if index:
+            self.local.put(self._index_key(scope), index)
+        else:
+            self.local.delete(self._index_key(scope))
+
+    @staticmethod
+    def store_key(scope: str, owner: str, app: str) -> str:
+        return f"{app_key(owner, app)}@{scope}"
+
+    # ------------------------------------------------------------ who is signed in
+    def settle_account(self) -> str:
+        """The scope of this thread's sign-in, found (and its stores brought to it) once its account is known."""
+        binding = self.now
+        account = ""
+        if binding.account is not None:
+            try:
+                bundle = binding.account.bundle()
+                account = bundle.account if bundle is not None else ""
+            except Exception:  # noqa: BLE001 - a locked keyring: the device is remembered below
+                account = ""
+        if binding.scope and (account in ("", binding.account_id) or binding is not self.binding):
+            return binding.scope
+        with self.lock:
+            last = self.local.get("apps_scope") or LOCAL
+            devices = self.local.get("apps_devices", {})
+            before = devices.get(binding.device, "") if binding.device else ""
+            if account:
+                scope = scope_of("account", account)
+            elif binding.device:
+                scope = before or scope_of("device", binding.device)
+            else:
+                scope = binding.scope or last
+            if binding.device and before != scope:
+                self.local.put("apps_devices", {**devices, binding.device: scope})
+            if scope != LOCAL and self._index(LOCAL):
+                self._move_all(LOCAL, scope)
+            if before.startswith("d") and before != scope:
+                self._move_all(before, scope)
+            binding.scope, binding.account_id = scope, account
+            if account and self._index(UNCLAIMED):
+                self._claim(binding)
+            if last != scope:
+                used = self.local.get("apps_accounts", {})
+                used.pop(scope, None)
+                if self._index(last):
+                    used[last] = self.wall()
+                    self.metrics.account_changed()
+                self.local.put("apps_accounts", used)
+            self.local.put("apps_scope", scope)
+            return scope
+
+    def _account_handle(self, ctx) -> str:
+        """The account as this one app may know it: the same on every device of the account, another for every app, so
+        two apps can't tell that they run for the same person. Remembered, for while the account is signed out."""
+        if self.account_ready():
+            bundle = self.account.bundle()
+            handle = crypto.mac(crypto.hkdf(bundle.names, "luma-sync-app-account-v1"), bundle.account, ctx.owner, ctx.app)[:16].hex()
+            if ctx.store.meta("account") != handle:
+                ctx.store.set_meta("account", handle)
+            return handle
+        return ctx.store.meta("account") or ""
+
+    # ------------------------------------------------------------ what an app's connection was told
+    def contact(self, ctx) -> bool:
+        """Whether the calling connection knows whose data it works with. A new one does: it has nothing from before."""
+        sender = ctx.caller.sender
+        with self.lock:
+            known = self.told.get(sender)
+            if known is None:
+                self.tell(ctx)
+                return True
+            return known[1] == ctx.binding.scope
+
+    def tell(self, ctx) -> None:
+        with self.lock:
+            ctx.knows = True
+            if self.told.get(ctx.caller.sender) != [ctx.app, ctx.binding.scope]:
+                self.told[ctx.caller.sender] = [ctx.app, ctx.binding.scope]
+                self.told_changed = True
+            self.restarted.pop(ctx.caller.sender, None)
+            while len(self.told) > MAX_TOLD:
+                self.told.pop(next(iter(self.told)))
+
+    def _starts_over(self, ctx, token: str) -> bool:
+        """FetchChanges from a connection that hasn't heard of the change: it is told to start over, and knows once it does."""
+        if ctx.knows:
+            return False
+        with self.lock:
+            if not token and self.restarted.get(ctx.caller.sender) == ctx.binding.scope:
+                self.tell(ctx)
+                return False
+            self.restarted[ctx.caller.sender] = ctx.binding.scope
+            return True
+
+    def knows(self, sender: str) -> bool:
+        with self.lock:
+            return self.told.get(sender, ["", self.binding.scope])[1] == self.binding.scope
+
+    def forget_connection(self, sender: str) -> None:
+        with self.lock:
+            self.told.pop(sender, None)
+            self.restarted.pop(sender, None)
+            for store in list(self.stores.values()):
+                store.given.forget(sender)
+
+    # ------------------------------------------------------------ moving stores to the scope they belong to
+    def _move_all(self, source: str, target: str) -> None:
+        """Every store of ``source`` to ``target``. The plan is written down first: after a crash the next start goes on."""
+        with self.lock:
+            self.local.put("apps_moving", [source, target])
+            for item in list(self._index(source).values()):
+                self._move(source, target, item["owner"], item["app"])
+            self.local.delete("apps_moving")
+
+    def _move(self, source: str, target: str, owner: str, app: str) -> None:
+        """One store: the folder is renamed, nothing copied or fetched again. If the account has one for this app
+        already, the unsent writes go into it and the rest is dropped (the account's Hub has it)."""
+        key = app_key(owner, app)
+        old, new = self._root(source) / key, self._root(target) / key
+        with self.lock:
+            store = self.stores.pop(self.store_key(source, owner, app), None)
+            merge = old.is_dir() and new.is_dir()
+            self._put_index(target, {**self._index(target), key: {"owner": owner, "app": app}})
+            if merge:
+                store = store or AppStore(self._root(source), owner, app)
+                self._merge(store, self.store(owner, app, target))
+            elif old.is_dir():
+                new.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                if store is not None:
+                    store.move(self._root(target), self.store_key(target, owner, app))
+                    self.stores[store.key] = store
+                else:
+                    os.rename(old, new)
+            if not merge:
+                for known in self.told.values():        # the same store: nothing changed for the app
+                    if known == [app, source]:
+                        known[1] = target
+                        self.told_changed = True
+            index = self._index(source)
+            index.pop(key, None)
+            self._put_index(source, index)
+            if not index and source != OLD:
+                shutil.rmtree(self._root(source), ignore_errors=True)
+
+    @staticmethod
+    def _merge(source: AppStore, target: AppStore) -> None:
+        """``source``'s unsent writes, with the files they name, go into ``target`` beside what it has; then ``source``
+        goes. Doing it twice changes nothing."""
+        with target.lock, source.lock:          # a file and the version that names it, at once; no write in between
+            for label, row in source.pending():
+                target.zone(label)
+                op, there = dict(row["pending"]), target.row(label, row["name"])
+                if op.get("op") == "put":
+                    for version in op["vs"]:
+                        for entry in version.get("a", {}).values():
+                            f = source.file(entry["id"])
+                            if f:
+                                src_dir, dst_dir = source.files_fd(), target.files_fd()
+                                try:
+                                    os.rename(f["asset"], f["asset"], src_dir_fd=src_dir, dst_dir_fd=dst_dir)
+                                finally:
+                                    os.close(src_dir)
+                                    os.close(dst_dir)
+                                target.add_file(entry["id"], f["size"], f["sha256"], f["kind"])
+                waits = (there or {}).get("pending")
+                if waits and op.get("op") != "put":
+                    continue                    # a write waits there: it stays
+                if waits or AppStore.view(there):
+                    have = {v["i"] for v in AppStore.view(there)}
+                    if op.get("op") == "put":
+                        fresh = [v for v in op["vs"] if v["i"] not in have]
+                        if not fresh:
+                            continue
+                        if waits and waits["op"] == "delete":
+                            gone = {waits["base"], *waits.get("x", [])} - {""}
+                            fresh[0] = {**fresh[0], "x": sorted(gone | set(fresh[0].get("x", [])))}
+                        op["vs"] = [*(waits or {}).get("vs", []), *fresh]
+                        op["left"] = bool(op.get("left") or (waits or {}).get("left"))
+                target.put_row(label, row["name"], pending=op, flags=row["flags"] & ~HELD,
+                               size=max(row["size"], (there or {}).get("size", 0)))
+            source.destroy()
+
+    # ------------------------------------------------------------ stores of the version before, one per app for everyone
+    def _take_over_old(self) -> None:
+        """Nothing is open yet. One sign-in ever: the stores are its account's. None: nobody's yet. More than one
+        account, or a sign-in whose account can't be told: ``unclaimed``."""
+        here = self.accounts_here()
+        accounts = set(here.values())
+        if not here:
+            target = LOCAL if not self.local.get("apps_scope") else UNCLAIMED
+        elif len(accounts) == 1 and None not in accounts:
+            target = scope_of("account", accounts.pop())
+        elif len(here) == 1:
+            target = scope_of("device", next(iter(here)))
+        else:
+            target = UNCLAIMED
+            log.warning("Apps' data from before can't be told apart by account; it stays here until its account is known")
+        if not self.local.get("apps_scope"):
+            if target not in (LOCAL, UNCLAIMED):
+                self.local.put("apps_devices", {device: target for device in here})
+            self.local.put("apps_scope", NOBODY if target == UNCLAIMED else target)
+        self._move_all(OLD, target)
+
+    def _claim(self, binding: Binding) -> None:
+        """The unclaimed stores that only this account's devices wrote in."""
+        here = self.accounts_here()
+        mine = {device for device, account in here.items() if account == binding.account_id} | {binding.device, *binding.devices()}
+        everything = bool(here) and set(here.values()) == {binding.account_id}
+        for item in list(self._index(UNCLAIMED).values()):
+            store = self.store(item["owner"], item["app"], UNCLAIMED)
+            writers = store.writers()
+            if everything or (writers and writers <= mine):
+                self._move(UNCLAIMED, binding.scope, item["owner"], item["app"])
+
+    # ------------------------------------------------------------ accounts not used here any more
+    def release_others(self) -> None:
+        """Another account's synced copies go 30 days after it was last used here: its Hub has them. What never left
+        stays, for when that account signs in again."""
+        used, now = self.local.get("apps_accounts", {}), self.wall()
+        for scope, since in list(used.items()):
+            if scope in (self.now.scope, self.binding.scope) or now - int(since) < OTHER_ACCOUNT_MS:
+                continue
+            with self.lock:
+                for owner, app in [(v["owner"], v["app"]) for v in self._index(scope).values()]:
+                    store = self.store(owner, app, scope)
+                    store.keep_unsent()
+                    if not store.pending():
+                        self.forget_store(owner, app, scope)
+                    else:
+                        self.stores.pop(store.key, None)
+                        store.close()
+                used.pop(scope)
+                self.local.put("apps_accounts", used)
+            log.info("An account's synced app copies were dropped: it wasn't used here for 30 days")
+
+
+def _bound(name: str) -> property:
+    return property(lambda self: getattr(self.now, name), lambda self, value: setattr(self.now, name, value))
+
+
+for _name in Binding.FIELDS:
+    setattr(Accounts, _name, _bound(_name))

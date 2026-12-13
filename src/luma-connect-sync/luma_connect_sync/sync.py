@@ -1292,6 +1292,24 @@ def apps_state_directory() -> Path:
     return base / "luma" / "connect-sync" / "apps"
 
 
+def accounts_here(keystore=None) -> dict[str, str | None]:
+    """Every device id this person signed in with here (each has its own state folder), and its account: None when this
+    device can't tell any more. For the app stores of versions that kept one store for every account."""
+    from .crypto import Bundle
+    keystore = keystore or open_keystore()
+    out: dict[str, str | None] = {}
+    for state in sorted(apps_state_directory().parent.glob("*/state.sqlite")):
+        device = state.parent.name
+        if device == "apps":
+            continue
+        try:
+            raw = keystore.get(device, "bundle")
+            out[device] = Bundle.from_bytes(raw).account if raw else None
+        except Exception:  # noqa: BLE001 - a locked keyring, keys of another security chip: not known
+            out[device] = None
+    return out
+
+
 def make_apps():
     """The apps API (ADR-057) on this device, signed in or not: (AppsApi, AppsCycle), or (None, None) if it can't load."""
     try:
@@ -1311,5 +1329,6 @@ def make_apps():
     api = AppsApi(engine=None, account=None, local=LocalState(base / "state.sqlite"), device="", device_name=socket.gethostname(),
                   device_class=klass, folder=base / "stores",
                   registry=Registry(base / "registry", url=os.environ.get("LUMA_SYNC_REGISTRY_URL") or REGISTRY_URL),
-                  metrics=Metrics(base / "metrics.sqlite", klass, report_url=os.environ.get("LUMA_SYNC_METRICS_URL") or REPORT_URL))
+                  metrics=Metrics(base / "metrics.sqlite", klass, report_url=os.environ.get("LUMA_SYNC_METRICS_URL") or REPORT_URL),
+                  accounts_here=accounts_here)
     return api, AppsCycle(api)

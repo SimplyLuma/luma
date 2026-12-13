@@ -162,6 +162,7 @@ class AppsPortal:
         connection.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged", "/org/freedesktop/DBus",
                                     None, Gio.DBusSignalFlags.NONE, self._name_owner_changed)
         GLib.timeout_add_seconds(60, self._reclaim_copies)
+        self._recall_told()
 
     def _reclaim_copies(self) -> bool:
         """Once a minute: free the asset copies apps have let go of (review N9)."""
@@ -183,8 +184,8 @@ class AppsPortal:
             with self.lock:
                 self.subs.pop(name, None)
             api = self.api_provider()
-            for store in list(api.stores.values()) if api is not None else ():
-                store.given.forget(name)
+            if api is not None:
+                api.forget_connection(name)
 
     # ------------------------------------------------------------ subscriptions over a restart
     def _bus_id(self) -> str:
@@ -193,6 +194,19 @@ class AppsPortal:
             self.bus_id = self.connection.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetId",
                                                     None, GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, 2000, None).unpack()[0]
         return self.bus_id
+
+    def _recall_told(self) -> None:
+        """Before any call: which account each connection was last told about. An app that ran on while another account
+        signed in must not be taken for a new one."""
+        api, told = self.api_provider(), (self.kept.value or {}).get("told")
+        try:
+            if api is None or not isinstance(told, dict) or self.kept.value.get("bus") != self._bus_id():
+                return
+        except GLib.Error:
+            return
+        with api.lock:
+            api.told.update({str(sender): [str(value[0]), str(value[1])] for sender, value in told.items()
+                             if isinstance(value, list) and len(value) == 2})
 
     def _keep(self) -> None:
         """Hand the subscriptions to the user manager for the next start (kept.py). Called with the lock held."""
@@ -203,8 +217,13 @@ class AppsPortal:
             if count[caller.app] <= KEPT_PER_APP:
                 out.append({"sender": sender, "app": caller.app, "kind": caller.kind, "installation": str(caller.installation),
                             "commit": caller.commit, "zones": sorted(sub["zones"])[:MAX_SUBSCRIBED]})
+        api = self.api_provider()
+        told = {}
+        if api is not None:
+            with api.lock:
+                told, api.told_changed = dict(api.told), False
         try:
-            self.kept.save({"bus": self._bus_id(), "subscriptions": out[::-1]})
+            self.kept.save({"bus": self._bus_id(), "subscriptions": out[::-1], "told": told})
         except GLib.Error as error:
             log.warning("Subscriptions won't outlive a restart of this service: %s", error.message)
 
@@ -235,7 +254,7 @@ class AppsPortal:
                 log.exception("A subscription couldn't be restored")
                 continue
             with self.lock:
-                entry = self.subs.setdefault(caller.sender, {"key": ctx.store.key, "caller": caller, "zones": set()})
+                entry = self.subs.setdefault(caller.sender, {"key": ctx.store.key, "owner": ctx.owner, "caller": caller, "zones": set()})
                 entry["zones"] |= zones
         with self.lock:
             self._keep()
@@ -411,7 +430,11 @@ class AppsPortal:
                     raise ApiError("failed", "Sync for apps isn't ready on this device.")
                 ctx = api.context(caller)
                 ctx.answer = []
-                variant, out_fds = self._dispatch(api, ctx, method, args, extra_fd, sender)
+                with api.pinned(ctx.binding):
+                    variant, out_fds = self._dispatch(api, ctx, method, args, extra_fd, sender)
+                if api.told_changed and self.kept.notify:
+                    with self.lock:
+                        self._keep()
                 if ctx.store is not None:
                     api.metrics.call(ctx.owner, ctx.app, method)
                 self._flush(api)
@@ -466,7 +489,7 @@ class AppsPortal:
                     ctx.store.zone(label, epoch=dirmod.Directory.epoch(api.directory.get(ctx.owner, ctx.app), label))
             with self.lock:
                 known = self.subs.get(ctx.caller.sender)
-                entry = self.subs.setdefault(ctx.caller.sender, {"key": ctx.store.key, "caller": ctx.caller, "zones": set()})
+                entry = self.subs.setdefault(ctx.caller.sender, {"key": ctx.store.key, "owner": ctx.owner, "caller": ctx.caller, "zones": set()})
                 if known is None or not entry["zones"].issuperset(zones):
                     entry["zones"] |= set(zones)
                     self._keep()
@@ -532,9 +555,26 @@ class AppsPortal:
         raise ApiError("not_supported", method)
 
     # ------------------------------------------------------------ signals
+    def _follow_account(self, api) -> None:
+        """Subscriptions go on with the store of the account signed in now. An app that was told about another one hears
+        StatusChanged, and Changed with ``reset`` for its zones; nothing of the other account's is signalled to it."""
+        with self.lock:
+            moved = []
+            for sender, sub in self.subs.items():
+                key = api.store_key(api.binding.scope, sub["owner"], sub["caller"].app)
+                if key != sub["key"]:
+                    sub["key"] = key
+                    if not api.knows(sender):
+                        moved.append((key, sorted(sub["zones"])))
+        with api.lock:
+            for key, zones in moved:
+                api.events.append((key, "StatusChanged", "", {}))
+                api.events.extend((key, "Changed", zone, {"reset": True}) for zone in zones)
+
     def _flush(self, api) -> None:
         if api is None or self.connection is None:
             return
+        self._follow_account(api)
         with api.lock:
             events, api.events = api.events, []
         with self.lock:
@@ -552,7 +592,7 @@ class AppsPortal:
                     continue
                 if signal == "StatusChanged":
                     try:
-                        status = api.get_status(api.context(sub["caller"]))
+                        status = api.status_out(api.context(sub["caller"]))
                     except ApiError:
                         continue
                     args = GLib.Variant("(sa{sv})", (destination, v_status(status)))

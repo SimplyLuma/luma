@@ -46,10 +46,11 @@ def app_key(owner: str, app: str) -> str:
 
 
 class AppStore:
-    def __init__(self, root: Path, owner: str, app: str) -> None:
+    def __init__(self, root: Path, owner: str, app: str, key: str = "") -> None:
+        """``key``: the store's name among the stores of every account here (accounts.py)."""
         self.owner, self.app = owner, app
-        self.key = app_key(owner, app)
-        self.folder = root / self.key
+        self.key = key or app_key(owner, app)
+        self.folder = root / app_key(owner, app)
         self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         (self.folder / "files").mkdir(mode=0o700, exist_ok=True)
         self.lock = threading.RLock()
@@ -109,6 +110,34 @@ class AppStore:
     def close(self) -> None:
         with self.lock:
             self.db.close()
+
+    def move(self, root: Path, key: str) -> None:
+        """The same store in another account's folder; a call that holds it goes on there."""
+        with self.lock:
+            self.db.close()
+            folder = root / self.folder.name
+            try:
+                os.rename(self.folder, folder)
+                self.folder, self.key = folder, key
+            finally:
+                self.db = sqlite3.connect(self.folder / "store.sqlite", check_same_thread=False, isolation_level=None)
+                self.db.execute("PRAGMA synchronous=FULL")
+
+    def writers(self) -> set[str]:
+        """The devices whose versions and leases this store holds ("": written signed out)."""
+        with self.lock:
+            rows = self.db.execute("SELECT hub, pending FROM records").fetchall()
+            holders = {r[0] for r in self.db.execute("SELECT holder FROM leases UNION SELECT holder FROM hub_leases")}
+        versions = [v for hub, pending in rows for v in [*json.loads(hub), *(json.loads(pending) if pending else {}).get("vs", [])]]
+        return ({v["w"] for v in versions} | holders) - {""}
+
+    def keep_unsent(self) -> None:
+        """Everything that is on the Hub goes; what never left stays, as the person's data on this device. It is offered
+        again once the account syncs here again (cycle._reoffer)."""
+        with self.lock:
+            self.keep_pending_local()
+            for label in self.labels():
+                self.reset_zone(label, self.zone(label, create=False)["epoch"])
 
     def destroy(self) -> None:
         """Everything this app has on this device: mirror, outbox, leases, files (§9.3)."""
