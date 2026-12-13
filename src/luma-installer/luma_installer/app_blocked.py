@@ -2,7 +2,7 @@
 """Say when an earlier "no" stops an application, and offer to undo it (ADR-052).
 
 A stored "no" for the camera, the microphone, the location or the network is
-never asked again, so the next use fails without a word. This is the way back:
+kept, so the next use fails without a word. This is the way back:
 ``AppPermissions1`` emits ``Blocked(app, kind)``, the Shell shows its offer
 card ("Player can't use the camera", Allow) when the person is using the
 application and says so with ``BlockedShown``, and ``AnswerBlocked`` changes
@@ -50,7 +50,7 @@ FRESH = 30
 
 
 def is_no(kind: str, value: list[str]) -> bool:
-    """A stored answer that refuses; an absent one, or "ask", is asked again by the portal."""
+    """A stored answer that refuses; an absent one, or "ask", allows (Amendment 4)."""
     if kind == "location":
         return len(value) >= 2 and value[0] == "NONE"
     if kind == "network":
@@ -65,10 +65,10 @@ def row(kind: str) -> tuple[str, str]:
 
 def refusals_in(batch, now: float | None = None) -> list[tuple[str, str]]:
     """The new refusals in one ``pw-dump`` batch: (application, kind)."""
-    from . import app_media_ask
+    from . import app_in_use
     now = time.time() if now is None else now
     found = []
-    for app, value in app_media_ask.entries_in(batch, METADATA):
+    for app, value in app_in_use.entries_in(batch, METADATA):
         at = value.get("at")
         if value.get("what") == "microphone" and isinstance(at, (int, float)) and abs(now - at) <= FRESH:
             found.append((app, "microphone"))
@@ -222,7 +222,7 @@ def start(service, *, watch=None) -> Blocked:
     """Follow the store and WirePlumber for ``AppPermissionsService``."""
     from gi.repository import Gio, GLib
 
-    from . import app_media_ask
+    from . import app_in_use
     from .app_permissions import PortalStore
     connection = service.connection
     blocked = Blocked(service.model, lambda app, kind: service.emit("Blocked", GLib.Variant("(ss)", (app, kind))))
@@ -231,6 +231,6 @@ def start(service, *, watch=None) -> Blocked:
         lambda _c, _s, _p, _i, _n, values: blocked.answers_changed(
             values.get_child_value(0).get_string(), values.get_child_value(1).get_string(),
             {} if values.get_child_value(2).get_boolean() else values.get_child_value(4).unpack()))
-    (watch or app_media_ask.watch)(None, command=("pw-dump", "-m", "-N", METADATA), read=refusals_in,
-                                   idle=lambda app, kind: GLib.idle_add(lambda: blocked.refused(app, kind) and False))
+    (watch or app_in_use.watch)(command=("pw-dump", "-m", "-N", METADATA), read=refusals_in,
+                                idle=lambda app, kind: GLib.idle_add(lambda: blocked.refused(app, kind) and False))
     return blocked

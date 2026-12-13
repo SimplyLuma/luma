@@ -8,9 +8,9 @@ strip above Files, and Done / Open.
 The sheet has no switch for the network, devices, notifications or running in
 the background. An app installed without one of them fails later in a way
 nobody connects to this sheet (a blank window without the network), so an
-install always gives them, the portals ask for the camera, microphone,
-location and screen when the app first uses them, and Settings has every
-switch.
+install always gives them. The same goes for the camera, microphone and location, at their
+first use (ADR-052, Amendment 4); sharing the screen keeps its picker.
+Settings has every switch.
 
 `Access` is the state; `AccessSheet` draws it in the ticket's main column; the
 phone and TV page (`valet_phone`) draws the same state as rows. Words, icons

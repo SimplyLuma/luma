@@ -96,3 +96,9 @@ from the SRPM pinned in `config/desktop/inputs.env` (desktop-components group
   back (`luma_installer.app_blocked`). Nothing waits for it, the application's
   answer is the same, and a "no" given in the dialog just now is not reported.
   Tests: `tests/test_luma_app_info.py`. Luma-specific.
+- `0008-camera-location-allow-the-first-use.patch`: the Camera and Location
+  portals ask nobody. An application without a stored answer is allowed and
+  "yes" (for the location "EXACT" and the time) is stored; "ask" is allowed and
+  left as it is; a stored "no", lockdown and the location switch refuse as
+  before (ADR-052, Amendment 4). The Shell shows both while in use. Tests:
+  `tests/test_luma_app_info.py`, `tests/test_camera.py`. Luma-specific.

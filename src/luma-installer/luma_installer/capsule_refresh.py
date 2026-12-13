@@ -261,6 +261,11 @@ def changed_packages(before: dict[str, str], after: dict[str, str]) -> list[str]
     return changes
 
 
+#: Raised when the hidden start changes what it gives an application: an update
+#: an earlier one refused is tried again once.
+TRIAL = 2
+
+
 def fingerprint(packages: dict[str, str]) -> str:
     return hashlib.sha256("\n".join(f"{n} {v}" for n, v in sorted(packages.items())).encode()).hexdigest()[:24]
 
@@ -352,8 +357,28 @@ def hidden_x11(runtime: Path, name: str) -> tuple[str, str] | None:
     return (display, authority) if display else None
 
 
+def hidden_relay(runtime: Path, name: str):
+    """A started relay to the hidden compositor's X server, or None.
+
+    An application that still needs X finds the server through the same kind of
+    socket of its own a real start gives it."""
+    from . import capsule_display
+    server = hidden_x11(runtime, name)
+    if server is None:
+        return None
+    try:
+        sockets = runtime / "luma-installer-bus"
+        sockets.mkdir(mode=0o700, parents=True, exist_ok=True)
+        relay = capsule_display.relay_for_session(sockets / f"smoke-{os.getpid()}.x11", runtime, *server)
+        if relay is not None:
+            relay.start()
+        return relay
+    except OSError:
+        return None
+
+
 def smoke_arguments(record: dict[str, object], image: str, home: Path, display: tuple[Path, str] | None,
-                    name: str) -> list[str]:
+                    name: str, x11: Path | None = None) -> list[str]:
     """The hidden start: the capsule as the launcher runs it, minus the person.
 
     No network, no session bus, no sound, none of the person's folders, and a
@@ -376,6 +401,10 @@ def smoke_arguments(record: dict[str, object], image: str, home: Path, display: 
         socket, display_name = display
         arguments.extend(("--volume", f"{socket}:{capsule_runtime_dir}/{display_name}:rw",
                           "--env", f"WAYLAND_DISPLAY={display_name}", "--env", "XDG_SESSION_TYPE=wayland"))
+    if x11 is not None:
+        from . import capsule_display
+        arguments.extend(("--volume", f"{x11}:{capsule_display.SOCKETS / f'X{capsule_display.NUMBER}'}:rw",
+                          "--env", f"DISPLAY=:{capsule_display.NUMBER}"))
     for variable in ("LANG", *capsule_runtime.DESKTOP_IDENTITY):
         if variable != "XDG_SESSION_TYPE" and os.environ.get(variable):
             arguments.extend(("--env", f"{variable}={os.environ[variable]}"))
@@ -395,13 +424,16 @@ def hidden_start(record: dict[str, object], image: str, seconds: float = SMOKE_S
     name = "luma-smoke-" + safe_id(str(record.get("application_id") or "application"))[:50]
     _podman(["rm", "-f", "--time=0", name], check=False)
     with tempfile.TemporaryDirectory(prefix="luma-smoke-", dir=_scratch_root()) as directory, \
-            hidden_display() as display:
+            hidden_display(x11=not console) as display:
         home = Path(directory)
         for folder in (".config", ".cache", ".local/share", ".local/state"):
             (home / folder).mkdir(parents=True, exist_ok=True)
         if display is None and not console:
             return True, "no hidden display on this system; libraries checked only"
-        arguments = smoke_arguments(record, image, home, None if console else display, name)
+        runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
+        relay = hidden_relay(runtime, display[1]) if display is not None and not console else None
+        arguments = smoke_arguments(record, image, home, None if console else display, name,
+                                    relay.path if relay is not None else None)
         if console:
             # A console program needs a terminal to stay up; asking for its
             # version proves the program and its libraries load.
@@ -412,6 +444,8 @@ def hidden_start(record: dict[str, object], image: str, seconds: float = SMOKE_S
             process = subprocess.Popen(arguments, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                        stderr=subprocess.PIPE)
         except OSError as error:
+            if relay is not None:
+                relay.stop()
             return False, str(error)
         try:
             _out, errors = process.communicate(timeout=seconds if not console else 120)
@@ -425,6 +459,8 @@ def hidden_start(record: dict[str, object], image: str, seconds: float = SMOKE_S
                 process.kill()
             return True, f"stayed up for {seconds:g} s"
         finally:
+            if relay is not None:
+                relay.stop()
             _podman(["rm", "-f", "--time=0", name], check=False)
         elapsed = time.monotonic() - started
         tail = [line for line in errors.decode("utf-8", "replace").splitlines() if line.strip()][-launch_guard.STDERR_LINES:]
@@ -512,7 +548,8 @@ def refresh(application_id: str, *, force: bool = False,
             if not changes:
                 _save(application_id, **checked, status=current.get("status") or "current", detail=note)
                 return str(current.get("status") or "current")
-            if current.get("refused") == fingerprint(after):
+            older_trial = current.get("status") == "update failed" and current.get("trial") != TRIAL
+            if current.get("refused") == fingerprint(after) and not older_trial:
                 # The same packages that already failed here; nothing new to try.
                 _save(application_id, **checked)
                 return str(current.get("status") or "current")
@@ -527,9 +564,14 @@ def refresh(application_id: str, *, force: bool = False,
         new_missing = sorted(set(missing) - set(record.get("missing_libraries") or []))
         works, why = (False, "missing after the update: " + ", ".join(new_missing)) if new_missing \
             else start(record, new_image)
+        if not works and not new_missing and not start(record, str(record["image"]))[0]:
+            # The capsule in use fails there too, for want of something a hidden
+            # start does not give (a device): that says nothing of the update. The
+            # first start by the person is watched and goes back if it fails.
+            works, why = True, f"not judged out of sight, the first start decides: {why}"[:300]
         if not works:
             _remove_image(new_image)
-            _save(application_id, **checked, status="update failed", refused=fingerprint(after),
+            _save(application_id, **checked, status="update failed", refused=fingerprint(after), trial=TRIAL,
                   detail=f"The updated capsule did not start and was not used: {why}"[:400])
             return "update failed"
         waiting = str(current.get("pending_image") or "")

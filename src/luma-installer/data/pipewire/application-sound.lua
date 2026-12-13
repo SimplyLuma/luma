@@ -1,7 +1,7 @@
 -- SPDX-License-Identifier: Apache-2.0
 --
--- What an installed application may do with sound: play, and record only
--- when the person allowed it the microphone.
+-- What an installed application may do with sound: play, and record unless
+-- the person took the microphone away from it.
 --
 -- Installed as /usr/share/wireplumber/scripts/luma/application-sound.lua by
 -- luma-application-installer and loaded by 70-luma-application-access.conf.
@@ -20,18 +20,17 @@
 --   mark with the access "flatpak" and its Flatpak ID.
 --
 -- The permission is the portal's own: the permission store's devices /
--- microphone row, ["yes"] for the application's ID. A change applies at
--- once: a grant makes the microphones visible and the next recording links;
--- a withdrawal hides them and ends any recording the application has open.
+-- microphone row for the application's ID. ["no"] refuses; an application
+-- without a row, or with any other answer, records at its first try and is
+-- never asked about (ADR-052, Amendment 4). A change applies at once: a "no"
+-- hides the microphones and ends any recording the application has open.
 --
--- An application the person never answered (no row) is asked, never
--- refused in silence: it sees the microphones, and its first recording is
--- held unlinked while the "luma-application-asks" metadata (key: the
--- application's ID) asks luma-app-permissions to show the portal's access
--- dialog (app_media_ask.py), whose answer is stored in that row. The row
--- changing links the recording or refuses it. One held longer than ASK_WAIT
--- (nobody could be asked: no session, no portal) is refused, and so is one
--- whose ask was withdrawn without an answer.
+-- Who records and who films is written to the "luma-application-uses"
+-- metadata (key: the application's ID, value: {"microphone":true,
+-- "camera":true}). luma-app-permissions reads it: it stores the first
+-- recording in the row, so Settings lists it, and it names the application
+-- beside the indicator in the bar (app_in_use.py). A camera reaches an
+-- application through the portal, whose connection carries its ID.
 --
 -- A refused recording is told so (an access error on its stream, which
 -- pipewire-pulse passes on as "Access denied") and is never left waiting.
@@ -55,10 +54,6 @@ SOURCES = {
   ["Audio/Source/Virtual"] = true,
   ["Audio/Duplex"] = true,
 }
--- Below libpulse's 30 s reply timeout, so the application gets the refusal
--- rather than a timeout.
-ASK_WAIT = 25000
-
 -- The application a client belongs to: (kind, app ID or nil), or nil for
 -- a client that is not an installed application.
 function identity (properties)
@@ -97,9 +92,25 @@ function grants ()
   return microphone
 end
 
--- "yes", "no", or nil when the person was never asked.
+-- devices / camera, the same way. The portal stores "yes" before it connects
+-- an application, so one without a row has not come through it.
+camera = nil
+
+function films_allowed (app)
+  camera = camera or pps:call ("lookup", "devices", "camera")
+  for _, value in pairs (camera and camera [app] or {}) do
+    if value == "yes" then
+      return true
+    end
+  end
+  return false
+end
+
+-- "yes", "no", or nil when nothing was stored yet. A recorder Luma cannot
+-- name, and any recorder while there is no permission store, counts as "no":
+-- a person's "no" could not be applied to it.
 function answer (app)
-  if app == nil then
+  if app == nil or pps == nil then
     return "no"
   end
   local row = grants () [app]
@@ -120,12 +131,12 @@ function answer (app)
 end
 
 function allowed (app)
-  return answer (app) == "yes"
+  return answer (app) ~= "no"
 end
 
--- Microphones are listed to an application that may record or may be asked.
+-- Microphones are listed to an application that may record.
 function listed (app)
-  return answer (app) ~= "no"
+  return allowed (app)
 end
 
 clients_om = ObjectManager { Interest { type = "client" } }
@@ -229,6 +240,53 @@ if PermissionManager ~= nil then
     end
   }:register ()
 
+  -- The camera portal's connections. WirePlumber 0.5.18 decides for them too
+  -- (find-portal-access.lua), but takes a change of any "devices" row for the
+  -- camera's: after one application's microphone row changed, an allowed
+  -- application was told "target not found" and a refused one could film.
+  -- The decision is the same here, from the camera's own rows.
+  camera_pm = PermissionManager ()
+  camera_pm:set_default_permissions (Perm.ALL)
+  camera_pm:add_interest_match (function (_, client, _)
+    return films_allowed (client.properties ["pipewire.access.portal.app_id"]) and Perm.ALL or Perm.NONE
+  end, Interest {
+    type = "node",
+    Constraint { "media.role", "=", "Camera" },
+    Constraint { "media.class", "=", "Video/Source" },
+  })
+  -- PipeWire holds such a connection back until it has its permissions.
+  camera_pm:connect ("client-properties-changed", function (_, client)
+    if client:get_property ("pipewire.access.portal.gated") == "true" then
+      client:update_permissions { [0] = "all" }
+    end
+  end)
+
+  SimpleEventHook {
+    name = "luma/application-sound/camera",
+    before = "client/find-portal-access",
+    interests = {
+      EventInterest {
+        Constraint { "event.type", "=", "select-access" },
+      },
+    },
+    execute = function (event)
+      local properties = event:get_subject ().properties
+      local app = properties ["pipewire.access.portal.app_id"]
+      if properties ["pipewire.access"] == "portal" and properties ["pipewire.access.portal.is_portal"] ~= "yes"
+          and app ~= nil and app ~= "" and pps ~= nil
+          and tostring (properties ["pipewire.access.portal.media_roles"]):find ("Camera", 1, true)
+          and event:get_data ("permission-manager") == nil then
+        event:set_data ("permission-manager", camera_pm)
+      end
+    end
+  }:register ()
+
+  camera_pm:activate (Features.ALL, function (_, e)
+    if e then
+      log:warning ("failed to activate the camera permission manager: " .. tostring (e))
+    end
+  end)
+
   application_pm:activate (Features.ALL, function (_, e)
     if e then
       log:warning ("failed to activate the application permission manager: " .. tostring (e))
@@ -331,8 +389,8 @@ refusals:activate (Features.ALL, function (_, e)
   end
 end)
 
-function refuse (client, node, kind, app, why, message)
-  message = message or "recording needs the microphone permission"
+function refuse (client, node, kind, app, why)
+  local message = "the microphone is switched off for this application"
   log:info (client, string.format ("recording refused (%s, %s): %s (%s)", kind, tostring (app), message, why))
   client:send_error (node ["bound-id"], -13, message)
   if app ~= nil then
@@ -341,89 +399,97 @@ function refuse (client, node, kind, app, why, message)
   end
 end
 
--- Recordings held for an answer, by node id: { node, client, kind, app };
--- the applications being asked.
-held = {}
-asking = {}
-asks = ImplMetadata ("luma-application-asks")
-asks:activate (Features.ALL, function (_, e)
+-- What each application has open now: in_use [app] [kind] [node id] = true.
+in_use = {}
+uses = ImplMetadata ("luma-application-uses")
+uses:activate (Features.ALL, function (_, e)
   if e then
-    log:warning ("cannot create the luma-application-asks metadata: " .. tostring (e))
+    log:warning ("cannot create the luma-application-uses metadata: " .. tostring (e))
   end
 end)
 
-function rescan ()
-  local source = Plugin.find ("standard-event-source")
-  if source ~= nil then
-    source:call ("schedule-rescan", "linking")
-  end
-end
-
-function release (id, message, why)
-  local entry = held [id]
-  held [id] = nil
-  if entry ~= nil and nodes_om:lookup {
-      Constraint { "bound-id", "=", id, type = "gobject" } } ~= nil then
-    refuse (entry.client, entry.node, entry.kind, entry.app, why, message)
-  end
-end
-
-function hold (client, node, kind, app)
-  local id = node ["bound-id"]
-  local first = held [id] == nil
-  held [id] = { node = node, client = client, kind = kind, app = app }
-  if not first then
+function set_use (app, kind, id, on)
+  if app == nil then
     return
   end
-  log:info (client, string.format ("recording held (%s, %s): asking", kind, app))
-  if not asking [app] then
-    asking [app] = true
-    asks:set (0, app, "Spa:String:JSON", "{\"what\":\"microphone\"}")
+  local kinds = in_use [app] or { microphone = {}, camera = {} }
+  in_use [app] = kinds
+  if (kinds [kind] [id] or false) == on then
+    return
   end
-  Core.timeout_add (ASK_WAIT, function ()
-    if held [id] ~= nil and answer (app) == nil then
-      release (id, "the microphone permission could not be asked", "no answer")
-      -- The next recording asks again.
-      if asking [app] then
-        asking [app] = nil
-        asks:set (0, app, nil, nil)
-      end
+  local before = next (kinds [kind]) ~= nil
+  kinds [kind] [id] = on or nil
+  if before == (next (kinds [kind]) ~= nil) then
+    return
+  end
+  local open = {}
+  for _, name in ipairs { "camera", "microphone" } do
+    if next (kinds [name]) ~= nil then
+      table.insert (open, string.format ("\"%s\":true", name))
     end
-    return false
+  end
+  -- An ended use is written as {}, not removed: a reader sees every change.
+  uses:set (0, app, "Spa:String:JSON", "{" .. table.concat (open, ",") .. "}")
+end
+
+-- The node is gone: so is every use of it.
+function forget_node (id)
+  for app, kinds in pairs (in_use) do
+    for kind, _ in pairs (kinds) do
+      set_use (app, kind, id, false)
+    end
+  end
+end
+
+-- Records: while the stream runs, not while an application only keeps one.
+function records (node, state)
+  local client = client_of (node)
+  if client ~= nil then
+    local _, app = identity (client.properties)
+    set_use (app, "microphone", node ["bound-id"], state == "running")
+  end
+end
+
+streams_om:connect ("object-added", function (_, node)
+  records (node, node.state)
+  node:connect ("state-changed", function (changed, _, state)
+    records (changed, state)
   end)
-end
-
--- An ask withdrawn without an answer (the dialog could not be shown)
--- refuses what waited for it.
-asks:connect ("changed", function (_, subject, key, _, value)
-  if subject ~= 0 or key == nil or value ~= nil or not asking [key] then
-    return
-  end
-  asking [key] = nil
-  if answer (key) ~= nil then
-    return
-  end
-  for id, entry in pairs (held) do
-    if entry.app == key then
-      release (id, "the microphone permission could not be asked", "ask withdrawn")
-    end
-  end
+end)
+streams_om:connect ("object-removed", function (_, node)
+  forget_node (node ["bound-id"])
 end)
 
--- An answer arrived: the held recordings are linked or refused by the
--- capture hook on the rescan, and the ask is cleared.
-function answered ()
-  for app, _ in pairs (asking) do
-    if answer (app) ~= nil then
-      asking [app] = nil
-      asks:set (0, app, nil, nil)
-    end
-  end
-  rescan ()
+-- Films from the camera portal: its connections carry the application's ID
+-- and the role Camera, set by the portal; a screen share's do not.
+films_om = ObjectManager {
+  Interest { type = "node", Constraint { "media.class", "=", "Stream/Input/Video" } },
+}
+
+-- (whether the connection is the camera portal's, the application's ID or nil)
+function filmer (node)
+  local client = client_of (node)
+  local properties = client ~= nil and client.properties or {}
+  local app = properties ["pipewire.access.portal.app_id"]
+  return tostring (properties ["pipewire.access.portal.media_roles"]):find ("Camera", 1, true) ~= nil,
+      app ~= "" and app or nil
 end
 
-streams_om:connect ("object-removed", function (_, node)
-  held [node ["bound-id"]] = nil
+function films (node, state)
+  local films_now, app = filmer (node)
+  if films_now then
+    set_use (app, "camera", node ["bound-id"], state == "running")
+  end
+end
+
+films_om:connect ("object-added", function (_, node)
+  films (node, node.state)
+  node:connect ("state-changed", function (changed, _, state)
+    films (changed, state)
+  end)
+end)
+films_om:connect ("object-removed", function (_, node)
+  forget_node (node ["bound-id"])
 end)
 
 -- A withdrawn grant ends the recordings already open. The stream node is
@@ -434,7 +500,7 @@ function withdraw ()
     local client = client_of (node)
     if client ~= nil then
       local kind, app = identity (client.properties)
-      if kind ~= nil and not allowed (app) and held [node ["bound-id"]] == nil then
+      if kind ~= nil and not allowed (app) then
         log:info (client, string.format ("recording ended (%s, %s): permission withdrawn", kind, tostring (app)))
         node:request_destroy ()
       end
@@ -444,14 +510,28 @@ end
 
 if pps ~= nil then
   pps:connect ("changed", function (_, table, id, deleted, permissions)
-    if table ~= "devices" or id ~= "microphone" then
+    if table ~= "devices" then
+      return
+    end
+    if id == "camera" then
+      camera = (not deleted and permissions) or {}
+      if camera_pm ~= nil then
+        camera_pm:update_permissions ()
+      end
+      for node in films_om:iterate () do
+        local films_now, app = filmer (node)
+        if films_now and app ~= nil and not films_allowed (app) then
+          node:request_destroy ()
+        end
+      end
+    end
+    if id ~= "microphone" then
       return
     end
     microphone = (not deleted and permissions) or {}
     microphone_loaded = true
     reapply ()
     withdraw ()
-    answered ()
   end)
 else
   log:warning ("no permission store: applications may not record")
@@ -479,21 +559,14 @@ SimpleEventHook {
       return
     end
     local kind, app = identity (client.properties)
-    local id = node ["bound-id"]
-    if kind == nil or allowed (app) then
-      if held [id] ~= nil then
-        held [id] = nil
-        log:info (client, string.format ("recording allowed (%s, %s)", kind, tostring (app)))
-      end
+    if kind == nil then
+      return
+    end
+    if allowed (app) then
       return
     end
     event:set_data ("target", nil)
-    if app ~= nil and answer (app) == nil then
-      hold (client, node, kind, app)
-    else
-      held [id] = nil
-      refuse (client, node, kind, app, tostring (si_props ["node.name"]))
-    end
+    refuse (client, node, kind, app, tostring (si_props ["node.name"]))
     event:stop_processing ()
   end
 }:register ()
@@ -501,3 +574,4 @@ SimpleEventHook {
 nodes_om:activate ()
 clients_om:activate ()
 streams_om:activate ()
+films_om:activate ()

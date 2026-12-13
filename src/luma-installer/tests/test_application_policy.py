@@ -47,7 +47,7 @@ class OwnSandbox(unittest.TestCase):
     def test_a_controller_plugged_in_later_is_noticed(self):
         # SDL and Steam watch /dev/input; the policy of each device stays the only way to open one.
         allows, _ = rules()
-        self.assertEqual(allows[("allow", "device_t", "dir")], {"watch"})
+        self.assertEqual(allows[("allow", "device_t", "dir")], {"watch", "mounton"})
         self.assertNotIn(("allow", "device_t", "chr_file"), allows)
 
 

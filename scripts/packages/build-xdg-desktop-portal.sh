@@ -89,6 +89,8 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/$package.spec" \
       grep -qxF 0006-luma-sync-portal-forwarder.patch
     rpm -qpl "SRPMS/'"$nevr"'.src.rpm" |
       grep -qxF 0007-app-info-tell-luma-when-a-stored-no-refuses.patch
+    rpm -qpl "SRPMS/'"$nevr"'.src.rpm" |
+      grep -qxF 0008-camera-location-allow-the-first-use.patch
     test -f "RPMS/$architecture/'"$nevr"'.${architecture}.rpm"
     # The portal reads its impl files as the user: no build-workspace modes.
     while IFS= read -r rpm_path; do

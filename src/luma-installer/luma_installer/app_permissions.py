@@ -265,11 +265,6 @@ def plan(*, categories: Iterable[str] = (), declared: dict[str, object] | None =
          desktop_app: bool = False) -> dict[str, object]:
     """The install transaction's permission part: what the sheet shows before Install."""
     files = {**suggest(categories, declared=declared, name=name, desktop_app=desktop_app), "chosen": False}
-    uses = list(uses)
-    from .app_sound import suggests_microphone
-    if "microphone" not in uses and suggests_microphone(categories):
-        # Calls, chat, recording, browsers: they record by what they are.
-        uses.append("microphone")
     return {"files": files, "uses": [use for use in uses if use in USES],
             "devices": devices or {"name": "", "icon": "", "kinds": [], "count": 0, "requests": [], "default": False},
             "never": True}
@@ -489,11 +484,6 @@ class Permissions:
                     self._history(app, "+", folder, by)
             uses = [use for use in chosen.get("uses") or [] if use in USES]  # type: ignore[union-attr]
             self._set("uses", app, uses)
-            # The microphone it asks for is allowed unless the person said no
-            # (application-sound.lua reads this row for every format).
-            table, entry = PORTAL_DEVICES["microphone"]
-            if "microphone" in uses and not self._get(entry, app, table=table):
-                self._set(entry, app, ["yes"], table=table)
             devices = dict(chosen.get("devices") or {})  # type: ignore[arg-type]
             requests = list(dict.fromkeys(str(token) for token in devices.get("requests") or []))  # type: ignore[union-attr]
             if requests:
@@ -986,6 +976,7 @@ INTERFACE_XML = """
     <property name="Apps" type="a{sa{sv}}" access="read"/>
     <property name="AllFilesApps" type="as" access="read"/>
     <property name="ReviewPending" type="as" access="read"/>
+    <property name="InUse" type="a(sss)" access="read"/>
     <method name="GetApp"><arg type="s" name="app" direction="in"/><arg type="a{sv}" name="detail" direction="out"/></method>
     <method name="Plan"><arg type="a{sv}" name="package" direction="in"/><arg type="a{sv}" name="plan" direction="out"/></method>
     <method name="SetFileLevel"><arg type="s" name="app" direction="in"/><arg type="s" name="level" direction="in"/></method>
@@ -1065,6 +1056,7 @@ class AppPermissionsService:
         self.registration = connection.register_object(OBJECT_PATH, self.interface, self._call, self._property, None)
         self.pending = PendingRestart(self._state, flatpak_instances, self._live)
         self._pending_watch = 0
+        self.in_use = None
         self.blocked = None  # app_blocked.Blocked, once main() started it
 
     def _live(self, app: str) -> bool:
@@ -1149,6 +1141,8 @@ class AppPermissionsService:
             return GLib.Variant("as", self.all_files())
         if name == "ReviewPending":
             return GLib.Variant("as", self.model.review_apps())
+        if name == "InUse":
+            return GLib.Variant("a(sss)", self.in_use.entries() if self.in_use is not None else [])
         return None
 
     def _caller_trusted(self, sender: str) -> bool:
@@ -1296,6 +1290,12 @@ class AppPermissionsService:
         self.connection.emit_signal(None, OBJECT_PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged",
                                     GLib.Variant("(sa{sv}as)", (BUS_NAME, {}, ["Apps", "AllFilesApps", "ReviewPending"])))
 
+    def in_use_changed(self) -> None:
+        from gi.repository import GLib
+        self.connection.emit_signal(None, OBJECT_PATH, "org.freedesktop.DBus.Properties", "PropertiesChanged",
+                                    GLib.Variant("(sa{sv}as)", (BUS_NAME, {
+                                        "InUse": GLib.Variant("a(sss)", self.in_use.entries())}, [])))
+
     def refused(self, app: str, folder: str) -> None:
         from gi.repository import GLib
         if self.model.refused(app, folder):
@@ -1415,10 +1415,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"luma-app-permissions: refusals are not reported: {error}", file=sys.stderr)
         watch_drives(model)
         try:
-            from . import app_media_ask
-            state["asker"] = app_media_ask.start(model, connection)
-        except Exception as error:  # noqa: BLE001 - recordings are then refused, not held for ever
-            print(f"luma-app-permissions: recordings are not asked about: {error}", file=sys.stderr)
+            from . import app_in_use
+            service.in_use = app_in_use.start(service)
+        except Exception as error:  # noqa: BLE001 - the Shell still shows what it sees itself
+            print(f"luma-app-permissions: who uses the camera and microphone is not said: {error}", file=sys.stderr)
         try:
             from . import app_blocked
             service.blocked = app_blocked.start(service)

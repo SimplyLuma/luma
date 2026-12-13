@@ -90,6 +90,26 @@ def seed_earlier(permissions, app: str) -> None:
                         by="earlier")
 
 
+def switched_off(permissions, key: str) -> set[str]:
+    """The camera and the microphone, where the person (or whoever manages the device) said no."""
+    from . import app_blocked
+    off = {kind for kind in ("camera", "microphone")
+           if app_blocked.is_no(kind, permissions.store.lookup("devices", kind).get(key, []))}
+    return off | {kind for kind in ("camera", "microphone") if _off_for_everyone(kind)}
+
+
+def _off_for_everyone(kind: str) -> bool:
+    """org.gnome.desktop.privacy disable-camera / disable-microphone, which the portals obey too."""
+    try:
+        from gi.repository import Gio
+        source = Gio.SettingsSchemaSource.get_default()
+        schema = source.lookup("org.gnome.desktop.privacy", True) if source else None
+        return bool(schema and schema.has_key(f"disable-{kind}") and
+                    Gio.Settings.new("org.gnome.desktop.privacy").get_boolean(f"disable-{kind}"))
+    except Exception:  # noqa: BLE001 - no GSettings here: nothing is switched off
+        return False
+
+
 def for_start(application_id: str, record: dict[str, object], *, backend: str = "bwrap",
               instance: str = "") -> Access:
     key = app_identity.desktop_app_id(str(record.get("application_id") or application_id))
@@ -101,10 +121,11 @@ def for_start(application_id: str, record: dict[str, object], *, backend: str = 
         granted = effective_folders(permissions, key)
         network = permissions.network(key)
         requests = [device_requests.parse_token(token) for token in permissions.devices(key)]
+        off = switched_off(permissions, key)
     except Exception as error:  # noqa: BLE001 - the permission store is down: start as before
         print(f"luma: permissions unavailable, starting with earlier folders: {error}", file=sys.stderr)
         return Access(key)
-    access = Access(key, network=network, devices=device_requests.nodes(requests))
+    access = Access(key, network=network, devices=device_requests.nodes(requests, off=off))
     view = permission_views.View(key, instance or str(os.getpid()), granted, backend=backend)
     access.places = list(view.places)
     if view.prepare():
