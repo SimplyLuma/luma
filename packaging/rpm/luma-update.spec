@@ -241,9 +241,14 @@ python3 -m unittest discover -v -s tests -p 'test_*.py'
 * Sun Dec 13 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.39
 - Cancel and the metered/battery policy stop a running download again: the
   cancellable callback takes no argument, so rpm-ostree was never asked.
+  libostree looks at a Cancel only when an open request ends; a pull still
+  fetching 3 seconds later ends with rpm-ostreed, and its files stay.
 - An interrupted download goes on by itself with the files already here, and
-  one that gets under 5 kB/s for three minutes is started again.
-- Progress counts bytes, including the whole files beside a static delta.
+  one that gets under 5 kB/s for three minutes is started again. Waits are
+  random and grow to minutes; it gives up after 12 tries in a row that
+  finished no file, or 5 that also fetched data.
+- Progress counts bytes, including the whole files beside a static delta,
+  never goes back, and stays at 95 % until rpm-ostree writes the new version.
 * Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.38
 - A Surface Pro 12-inch (microsoft,sp12in) may follow the generic ARM stream:
   its kernel comes from its device repository as an rpm-ostree override. Its

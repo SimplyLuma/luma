@@ -303,7 +303,15 @@ class RpmOstree:
             if "Transaction in progress" in text:
                 raise BusyError("another rpm-ostree transaction is in progress") from None
             raise TransactionError(text) from None
-        _TransactionRunner(address, progress, message, cancellable, watch).run()
+        _TransactionRunner(address, progress, message, cancellable, watch, self.stop_daemon).run()
+
+    def stop_daemon(self) -> None:
+        """Stop rpm-ostreed; the next call starts it again. Doesn't wait."""
+        self._registered = False
+        self.connection.call("org.freedesktop.systemd1", "/org/freedesktop/systemd1",
+                             "org.freedesktop.systemd1.Manager", "StopUnit",
+                             GLib.Variant("(ss)", ("rpm-ostreed.service", "replace")), None,
+                             Gio.DBusCallFlags.NONE, CALL_TIMEOUT_MS, None, None)
 
 
 #: A pull that gets less than this many bytes in this many seconds is stopped, so
@@ -312,22 +320,30 @@ class RpmOstree:
 STALL_WINDOW_SECONDS = 180.0
 STALL_WINDOW_BYTES = 900_000
 STALL_CHECK_SECONDS = 10
+#: libostree looks at a Cancel only when one of its open requests ends, and the one
+#: for a large file can take an hour. A pull still fetching this long after Cancel
+#: ends with rpm-ostreed itself. The finished files stay, as after any other Cancel.
+CANCEL_GRACE_SECONDS = 3
 
 
-def pull_fraction(delta, content, transfer) -> float | None:
+#: Without a delta libostree doesn't know how much there is to fetch, only how many
+#: files, and a few of them hold most of the bytes. The bar then also follows the
+#: bytes, and is halfway at this many.
+UNKNOWN_SIZE_HALF_BYTES = 300_000_000
+
+
+def pull_fraction(metadata, delta, content, transfer) -> float | None:
     """How much of a pull is done, from rpm-ostree's DownloadProgress counts.
 
-    delta: (total parts, fetched parts, super blocks, total bytes); the total
-    includes the whole objects fetched beside the parts (delta fallbacks), which
-    can be most of the download. content: (fetched, requested) objects.
-    transfer: (bytes, bytes/s)."""
+    metadata: (scanned, fetched, outstanding) objects. delta: (total parts, fetched
+    parts, super blocks, total bytes); the total includes the whole files fetched
+    beside the parts (delta fallbacks), which can be most of the download. content:
+    (fetched, requested) objects, metadata included. transfer: (bytes, bytes/s)."""
     if delta[3]:
         return min(1.0, transfer[0] / delta[3])
-    if delta[0]:
-        return delta[1] / delta[0]
-    if content[1]:
-        return content[0] / content[1]
-    return None
+    if metadata[2] or not content[1]:
+        return None  # the list of files still grows
+    return min(content[0] / content[1], transfer[0] / (transfer[0] + UNKNOWN_SIZE_HALF_BYTES))
 
 
 class StallWatch:
@@ -354,14 +370,25 @@ class StallWatch:
 
 
 class _TransactionRunner:
-    def __init__(self, address: str, progress, message, cancellable, watch: StallWatch | None = None) -> None:
+    def __init__(self, address: str, progress, message, cancellable, watch: StallWatch | None = None,
+                 stop_daemon=None) -> None:
         self.watch = watch
+        self.stop_daemon = stop_daemon
+        self.fetching = False
         self.stalled = False
+        self.parts_before = None
         self.address = address
         self.progress = progress
         self.message = message
         self.cancellable = cancellable
         self.result: tuple[bool, str] | None = None
+
+    def finished_files(self, metadata, delta, content) -> int:
+        """Files and delta parts this pull finished: they are kept if it fails. Parts
+        an earlier pull finished count as fetched from the first report on."""
+        if delta[0] and self.parts_before is None:
+            self.parts_before = delta[1]
+        return int(content[0] - metadata[1] + delta[1] - (self.parts_before or 0))
 
     def run(self) -> None:
         context = GLib.MainContext.new()
@@ -377,16 +404,22 @@ class _TransactionRunner:
                     self.result = (bool(values[0]), str(values[1]))
                     loop.quit()
                 elif name == "DownloadProgress" and self.progress:
-                    _time, outstanding, _metadata, delta, content, transfer = values
+                    _time, outstanding, metadata, delta, content, transfer = values
+                    self.fetching = outstanding[0] > 0
                     if self.watch is not None:
                         self.watch.update(int(outstanding[0]), int(transfer[0]))
-                    self.progress(pull_fraction(delta, content, transfer), int(transfer[0]), int(delta[3]))
+                    self.progress(pull_fraction(metadata, delta, content, transfer), int(transfer[0]),
+                                  int(delta[3]), self.finished_files(metadata, delta, content))
                 elif name == "PercentProgress" and self.progress:
+                    self.fetching = False
                     self.progress(values[1] / 100.0, None, 0)
                 elif name == "Message" and self.message:
                     self.message(str(values[0]))
-                elif name == "TaskBegin" and self.message:
-                    self.message(str(values[0]))
+                elif name == "TaskBegin":
+                    if self.progress:
+                        self.progress(0.0, None, 0)  # the first one, "Staging deployment", comes after the pull
+                    if self.message:
+                        self.message(str(values[0]))
 
             def on_closed(_conn, _remote_peer_vanished, _error):
                 if self.result is None:
@@ -397,10 +430,21 @@ class _TransactionRunner:
                                                        Gio.DBusSignalFlags.NONE, on_signal)
             closed = connection.connect("closed", on_closed)
 
+            def force_cancel(_data=None):
+                if not self.fetching or self.stop_daemon is None:
+                    return GLib.SOURCE_CONTINUE
+                self.stop_daemon()  # on_closed ends the loop
+                return GLib.SOURCE_REMOVE
+
+            force_source = GLib.timeout_source_new_seconds(CANCEL_GRACE_SECONDS)
+            force_source.set_callback(force_cancel)
+
             def ask_cancel():
                 # Ask without waiting; Finished(false) ends the loop.
                 connection.call(None, "/", TRANSACTION_IFACE, "Cancel", None, None,
                                 Gio.DBusCallFlags.NONE, 10000, None, None)
+                if force_source.get_context() is None and not force_source.is_destroyed():
+                    force_source.attach(context)
 
             cancel_id = 0
             if self.cancellable is not None:
@@ -426,6 +470,7 @@ class _TransactionRunner:
                 if self.result is None:
                     loop.run()
             finally:
+                force_source.destroy()
                 if speed_source is not None:
                     speed_source.destroy()
                 connection.signal_unsubscribe(subscription)

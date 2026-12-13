@@ -147,6 +147,7 @@ class RpmOstreeCancellable(unittest.TestCase):
 TRANSACTION_XML = """<node><interface name="org.projectatomic.rpmostree1.Transaction">
 <method name="Start"><arg type="b" direction="out"/></method><method name="Cancel"/>
 <signal name="Finished"><arg type="b"/><arg type="s"/></signal>
+<signal name="TaskBegin"><arg type="s"/></signal>
 <signal name="DownloadProgress"><arg type="(tt)"/><arg type="(uu)"/><arg type="(uuu)"/><arg type="(uuut)"/>
 <arg type="(uu)"/><arg type="(tt)"/></signal></interface></node>"""
 
@@ -160,6 +161,8 @@ class RunningTransaction(unittest.TestCase):
         self.GLib = GLib
         self.folder = tempfile.TemporaryDirectory()
         self.cancels = 0
+        self.finishes = False
+        self.deaf = False  # libostree: no request ends, so nothing looks at the Cancel
         self.started = threading.Event()
         ready = threading.Event()
 
@@ -194,11 +197,16 @@ class RunningTransaction(unittest.TestCase):
                 # 7 of 7 parts are here, and 45 MB of 800: the rest are whole files.
                 emit("DownloadProgress", self.GLib.Variant(
                     "((tt)(uu)(uuu)(uuut)(uu)(tt))",
-                    ((0, 1), (5, 0), (1, 1, 0), (7, 7, 1, 800_000_000), (0, 5), (45_000_000, 1500))))
+                    ((0, 1), (5, 0), (1, 1, 0), (7, 7, 1, 800_000_000), (1, 6), (45_000_000, 1500))))
                 self.started.set()
+                if self.finishes:
+                    emit("TaskBegin", self.GLib.Variant("(s)", ("Staging deployment",)))
+                    emit("Finished", self.GLib.Variant("(bs)", (True, "")))
             else:
                 self.cancels += 1
                 invocation.return_value(None)
+                if self.deaf:
+                    return
                 emit("Finished", self.GLib.Variant("(bs)", (False, "Operation was cancelled")))
         node = Gio.DBusNodeInfo.new_for_xml(TRANSACTION_XML)
         getattr(connection, "register_object_with_closures2", connection.register_object)(
@@ -206,10 +214,10 @@ class RunningTransaction(unittest.TestCase):
         self.connection = connection
         return True
 
-    def runner(self, *, cancellable=None, watch=None):
+    def runner(self, *, cancellable=None, watch=None, stop_daemon=None):
         self.progress = []
         return rpmostree._TransactionRunner(self.server.get_client_address(), lambda *seen: self.progress.append(seen),
-                                            None, cancellable, watch)
+                                            None, cancellable, watch, stop_daemon)
 
     def test_cancel_reaches_the_running_transaction(self):
         token = Gio.Cancellable.new()
@@ -217,7 +225,23 @@ class RunningTransaction(unittest.TestCase):
         with self.assertRaisesRegex(rpmostree.TransactionError, "cancelled"):
             self.runner(cancellable=token).run()
         self.assertEqual(self.cancels, 1)
-        self.assertEqual(self.progress, [(45 / 800, 45_000_000, 800_000_000)])
+        self.assertEqual(self.progress, [(45 / 800, 45_000_000, 800_000_000, 0)])
+
+    def test_writing_starts_when_the_download_is_done(self):
+        self.finishes = True
+        self.runner().run()
+        self.assertEqual([(fraction, received) for fraction, received, *_ in self.progress],
+                         [(45 / 800, 45_000_000), (0.0, None)])
+
+    def test_a_cancel_nobody_looks_at_stops_the_daemon(self):
+        self.deaf = True
+        stopped = []
+        token = Gio.Cancellable.new()
+        threading.Thread(target=lambda: (self.started.wait(5), token.cancel()), daemon=True).start()
+        with mock.patch.object(rpmostree, "CANCEL_GRACE_SECONDS", 1), \
+                self.assertRaises(rpmostree.TransactionError):
+            self.runner(cancellable=token, stop_daemon=lambda: (stopped.append(1), self.connection.close_sync())).run()
+        self.assertEqual((self.cancels, stopped), (1, [1]))
 
     def test_a_pull_that_hardly_moves_is_stopped(self):
         watch = rpmostree.StallWatch(window=0.0)
@@ -246,6 +270,26 @@ class StallWatching(unittest.TestCase):
         watch.update(0, 1_170_000)  # everything is here; rpm-ostree is writing
         now[0] += 1000
         self.assertFalse(watch.stalled())
+
+
+@unittest.skipIf(rpmostree is None, "PyGObject is not available")
+class PullCounts(unittest.TestCase):
+    def test_the_bytes_of_the_delta_and_its_whole_files(self):
+        # 7 of 7 parts are here, but only 45 of 800 MB.
+        self.assertEqual(rpmostree.pull_fraction((1, 1, 0), (7, 7, 1, 800), (1, 6), (45, 1)), 45 / 800)
+
+    def test_without_a_delta_the_bar_is_never_full(self):
+        self.assertIsNone(rpmostree.pull_fraction((9, 5, 3), (0, 0, 0, 0), (5, 6), (1000, 1)))  # files still listed
+        many_small = rpmostree.pull_fraction((1, 1, 0), (0, 0, 0, 0), (1743, 1749), (110_000_000, 1))
+        whole = rpmostree.pull_fraction((1, 1, 0), (0, 0, 0, 0), (1749, 1749), (1_102_000_000, 1))
+        self.assertLess(many_small, 0.3)
+        self.assertTrue(many_small < whole < 0.8, (many_small, whole))
+
+    def test_only_files_of_this_pull_count_as_finished(self):
+        runner = rpmostree._TransactionRunner("", None, None, None)
+        self.assertEqual(runner.finished_files((1, 1, 0), (0, 0, 0, 0), (1, 1)), 0)  # the commit
+        self.assertEqual(runner.finished_files((1, 1, 0), (7, 5, 1, 800), (1, 4)), 0)  # 5 parts from before
+        self.assertEqual(runner.finished_files((1, 1, 0), (7, 7, 1, 800), (4, 4)), 5)
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ import logging
 import os
 from pathlib import Path
 import platform
+import random
 import re
 import threading
 import time
@@ -109,6 +110,7 @@ FRIENDLY = {
 #: reply, send, receive, HTTP/2) or a server that is busy or down.
 _PULL_INTERRUPTED = re.compile(r"While fetching \S+: (?:\[(?:5|6|7|16|18|28|35|52|55|56|92)\]"
                                r"|Server returned HTTP (?:408|429|5\d\d)\b)")
+_SERVER_BUSY = re.compile(r"Server returned HTTP (?:408|429|5\d\d)\b")
 
 
 def classify_error(error: BaseException, *, credential_installed: bool = False) -> str:
@@ -311,10 +313,16 @@ POLICY_RECHECK_SECONDS = 15.0
 
 
 #: An interrupted download goes on by itself: libostree keeps every finished file
-#: until the next restart, so each try fetches only what is missing. Waits grow
-#: to the last value; it gives up once nothing has arrived for DOWNLOAD_GIVE_UP.
-DOWNLOAD_RETRY_WAITS = (5.0, 15.0, 30.0, 60.0, 120.0)
-DOWNLOAD_GIVE_UP_SECONDS = 2 * 3600.0
+#: until the next restart, so each try fetches only what is missing. Waits grow to
+#: the last value. Each is 50 to 150 % of these, so that many computers never ask a
+#: server that just came back at the same moment; one that says it is busy or down
+#: (HTTP 408, 429, 5xx) is left alone for the fourth wait at least.
+DOWNLOAD_RETRY_WAITS = (5.0, 15.0, 30.0, 60.0, 120.0, 300.0)
+#: It gives up after this many tries in a row that finished no file (about 40
+#: minutes), or this many that also fetched data: every further one would fetch the
+#: same bytes again. The next check, also one for a returned connection, starts over.
+DOWNLOAD_EMPTY_TRIES = 12
+DOWNLOAD_FRUITLESS_TRIES = 5
 #: A try that brought this much counts as a working connection. Before the first
 #: such try a failure is final: the server is out of reach, and a new check starts
 #: when the connection is back.
@@ -322,6 +330,40 @@ DOWNLOAD_PROGRESS_BYTES = 1_000_000
 #: After this many tries in a row stopped for being too slow, the next runs on at
 #: whatever speed the line has: stopping it again would only lose its open files.
 DOWNLOAD_SLOW_STOPS = 2
+#: One bar for the whole update: the download fills it up to here, and writing the
+#: new version to the disk is the rest.
+DOWNLOAD_SHARE = 0.95
+
+
+def retry_wait(waits: tuple[float, ...], failures: int, error: BaseException) -> float:
+    step = max(failures, 3) if _SERVER_BUSY.search(str(error)) else failures
+    return waits[min(step, len(waits) - 1)] * random.uniform(0.5, 1.5)
+
+
+class Bar:
+    """The fraction shown for one update, over all its tries. It never goes back."""
+
+    def __init__(self) -> None:
+        self.shown = self.base = 0.0
+
+    def downloaded(self, fraction: float) -> float:
+        """This try has ``fraction`` of the bytes it may need. It needs fewer when
+        an earlier one finished files, which are not counted again, so from
+        ``base`` on it can only promise too little."""
+        fraction = max(0.0, min(1.0, fraction))
+        return self._show(self.base + (DOWNLOAD_SHARE - self.base) * fraction)
+
+    def written(self, fraction: float) -> float:
+        # 1.0 is for the update that is staged.
+        return self._show(DOWNLOAD_SHARE + (0.99 - DOWNLOAD_SHARE) * max(0.0, min(1.0, fraction)))
+
+    def again(self, kept_files: bool) -> None:
+        if kept_files:
+            self.base = min(self.shown, DOWNLOAD_SHARE)
+
+    def _show(self, value: float) -> float:
+        self.shown = max(self.shown, value)
+        return round(self.shown, 3)
 
 
 @dataclass(frozen=True)
@@ -1243,20 +1285,18 @@ class Engine:
             self._policy_checked_at = time.monotonic()
         self._set(state=DOWNLOADING, progress=0.0, last_error="", last_error_class="")
 
-        # Across tries: what is already here, and what this try brought.
-        tries = {"base": 0.0, "shown": 0.0, "bytes": 0}
+        bar = Bar()
+        tried = {"bytes": 0, "files": 0}  # what the running try brought
 
-        def progress(fraction, transferred, total=0):
-            if transferred is not None:
-                tries["bytes"] = max(tries["bytes"], transferred)
+        def progress(fraction, transferred, total=0, files=0):
+            """``transferred`` is None while rpm-ostree writes what it has."""
             changes = {}
-            if total and self.status().download_bytes != total:
-                changes["download_bytes"] = total
+            if transferred is not None:
+                tried.update(bytes=max(tried["bytes"], transferred), files=max(tried["files"], files))
+                if total and self.status().download_bytes != total:
+                    changes["download_bytes"] = total
             if fraction is not None:
-                # A later try counts from zero but needs only what is missing.
-                shown = fraction if not tries["base"] else max(tries["base"], min(0.99, tries["base"] + fraction))
-                tries["shown"] = max(0.0, min(1.0, shown))
-                changes["progress"] = round(tries["shown"], 3)
+                changes["progress"] = bar.downloaded(fraction) if transferred is not None else bar.written(fraction)
             if changes:
                 self._set(**changes)
             if not user_initiated and time.monotonic() - self._policy_checked_at >= self.policy_recheck_seconds:
@@ -1277,11 +1317,10 @@ class Engine:
 
         def transfer(**options) -> None:
             """One rpm-ostree update, tried again while only the connection fails."""
-            failures = slow = 0
+            failures = slow = fruitless = 0  # in a row
             started = False
-            quiet_since = time.monotonic()
             while True:
-                tries["bytes"] = 0
+                tried.update(bytes=0, files=0)
                 try:
                     self.backend.update_deployment(progress=progress, cancellable=token,
                                                    message=lambda text: log.info("rpm-ostree: %s", text),
@@ -1293,15 +1332,19 @@ class Engine:
                             or preview.pulls_from_preview(self.paths, self.settings):
                         raise  # stage_from_any_repository() has the public repository for the last one
                     slow = slow + 1 if isinstance(error, StalledError) else 0
-                    if tries["bytes"] >= DOWNLOAD_PROGRESS_BYTES:
-                        started, failures, quiet_since = True, 0, time.monotonic()
-                    elif not started or time.monotonic() - quiet_since >= DOWNLOAD_GIVE_UP_SECONDS:
+                    if tried["files"]:
+                        fruitless = failures = 0
+                    elif tried["bytes"] >= DOWNLOAD_PROGRESS_BYTES:
+                        fruitless += 1
+                    started = started or tried["bytes"] >= DOWNLOAD_PROGRESS_BYTES
+                    if not started or fruitless >= DOWNLOAD_FRUITLESS_TRIES or failures >= DOWNLOAD_EMPTY_TRIES:
                         raise
-                    wait = self.download_retry_waits[min(failures, len(self.download_retry_waits) - 1)]
+                    wait = retry_wait(self.download_retry_waits, failures, error)
                     failures += 1
-                    tries["base"] = tries["shown"]
-                    log.warning("the download of %s was interrupted after %d MB (%s); going on in %d s",
-                                release.version, tries["bytes"] // 1_000_000, str(error).splitlines()[0][:300], wait)
+                    bar.again(kept_files=tried["files"] > 0)
+                    log.warning("the download of %s was interrupted after %d MB and %d files (%s); going on in %d s",
+                                release.version, tried["bytes"] // 1_000_000, tried["files"],
+                                str(error).splitlines()[0][:300], wait)
                     until = time.monotonic() + wait
                     while time.monotonic() < until and not token.is_cancelled():
                         time.sleep(min(1.0, max(0.0, until - time.monotonic())))
