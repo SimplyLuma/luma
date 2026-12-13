@@ -274,6 +274,19 @@ class Recognised(Case):
         self.sync(); self.sync()
         self.assertEqual((self.waiting(), self.everything("A")), (set(), a))
 
+    def test_what_is_kept_back_of_another_service_stays_so(self):
+        """An event that another account's person made here is kept back. Contacts, found to be the account's at the next
+        sign-in, start a record of their own: the event's still counts."""
+        self.fill(); self.switch("B"); self.sync(); self.evo.personal["VEVENT"]["b"] = ("made under B", "20261213120000")
+        self.switch("A"); self.sync(); self.sync(); a = self.everything("A")
+        self.assertIn("b", self.evo.personal["VEVENT"]); self.leave()
+        data = library._load(self.env); data["libraries"]["contacts"] = {"account": ""}; library._save(data, self.env)
+        self.evo.sources = {uid: items for uid, items in self.evo.sources.items() if uid not in self.of("CARD")}
+        self.evo.personal["CARD"] = {"one": self.evo.server["A", "CARD"]["one"]}
+        self.join("A"); self.sync(); self.sync(); self.sync()
+        self.assertEqual((self.waiting() - {"messages", "calls", "photos"}, self.everything("A")[1]), (set(), a[1]))
+        self.assertIn("b", self.evo.personal["VEVENT"])
+
     def test_an_unsent_deletion_is_discarded(self):
         """Deleted here before the update without being sent: the account's comes back, nothing is deleted there."""
         self.fill(); self.release_leaves(); self.store().soft_delete_note(self.one)
