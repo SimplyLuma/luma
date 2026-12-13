@@ -1177,8 +1177,8 @@ class NotesWindow(AppWindow):
         return GLib.SOURCE_REMOVE
 
     def _say_deleted_elsewhere(self) -> None:
-        """Pages deleted on another device went with changes made here: one line for all of them, there until the
-        person answers it. Nothing else counts as an answer: it is back at the next start."""
+        """Pages deleted on another device had changes made here, or were most of the library: one line for all of
+        them, there until the person answers it. Nothing else counts as an answer: it is back at the next start."""
         try:
             notice = deletion_notice(self.store)
         except (OSError, sqlite3.Error):

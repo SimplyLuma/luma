@@ -50,7 +50,7 @@ a person's own machine, say) without the device changing how it talks.
   changed both here and there keeps both versions, once. A page deleted
   elsewhere goes to Recently Deleted here, with any change made here since:
   the host's record of the deletion is the proof (connect_notes_deletions.py).
-  Without a record, a page changed here since goes up again. A device with
+  A page the host has neither in its list nor a record of goes up again. A device with
   a library of its own merges by page id on its first pull: nothing is
   duplicated.
 
@@ -74,7 +74,8 @@ from typing import Callable
 
 from .connect_guard import mass_drop
 from .connect_notes_deletions import (
-    follow_records, forget_listed, library_changed, move_to_recently_deleted, not_brought_back, still_deleted,
+    brought_back, follow_records, forget_listed, library_changed, move_to_recently_deleted, not_brought_back,
+    still_deleted,
 )
 from .notes_attachments import (
     MIME_TYPES, STORAGE_FULL, TOO_LARGE, PictureError, attachments_directory, picture_digest,
@@ -202,6 +203,8 @@ class NotesDeltaSync:
         self.revision: int | None = None
         # Pages this run neither sends nor removes: what happened to them on the host is not known yet.
         self.held: set[str] = set()
+        # Pages the host has nothing about, neither the page nor a deletion, though it answered in full.
+        self.unrecorded: set[str] = set()
 
     # ------------------------------------------------------------ capability
 
@@ -303,7 +306,7 @@ class NotesDeltaSync:
     def run(self) -> str:
         """Send what changed; keep the host's copy of anything it would not
         take, and then send this device's version of it straight away."""
-        self.held = set()
+        self.held, self.unrecorded = set(), set()
         self._bootstrap()
         totals = {"sent": 0, "deleted": 0, "kept": 0, "uploaded": 0}
         self._referenced: set[str] = set()
@@ -394,7 +397,7 @@ class NotesDeltaSync:
             if not isinstance(reply.get("accepted"), list):
                 raise ConnectError("The sync host's answer to the note changes could not be read.")
             if isinstance(reply.get("revision"), int):
-                self.revision = reply["revision"]
+                self.revision = self.record["sent_revision"] = reply["revision"]
             for accepted in reply.get("accepted", []):
                 note_id = accepted.get("id") if isinstance(accepted, dict) else None
                 if note_id in pending_sent:
@@ -407,7 +410,8 @@ class NotesDeltaSync:
                     if note_id in trashed and isinstance(reply.get("revision"), int):
                         page = trashed[note_id]
                         done[note_id] = {"scope": self.scope, "rev": reply["revision"], "at": page.deleted_at,
-                                         "etag": local_etag(page), "kept": bases.get(note_id) != local_etag(page)}
+                                         "etag": local_etag(page),
+                                         "kept": "edited" if bases.get(note_id) != local_etag(page) else ""}
             for item in reply.get("conflicts", []):
                 note_id = item.get("id") if isinstance(item, dict) else None
                 if note_id in trashed and item.get("etag") != bases.get(note_id):
@@ -466,6 +470,7 @@ class NotesDeltaSync:
         revision = reply.get("revision") if isinstance(reply, dict) else None
         if (isinstance(revision, int) and record.get("pulled_revision") == revision and record.get("details_pulled")
                 and record.get("deletions_read")   # Once after an update: pages an earlier version left here.
+                and not self._waiting_due()
                 and self.clock() - float(record.get("pulled_at", 0) or 0) < FULL_PULL_SECONDS
                 and not library_changed(self)):
             return counts
@@ -476,13 +481,21 @@ class NotesDeltaSync:
         remote = {item["id"]: item for item in items
                   if isinstance(item, dict) and isinstance(item.get("id"), str)
                   and isinstance(item.get("etag"), str) and isinstance(item.get("body"), str)}
-        deferred = 0
+        # The host went back to an earlier copy of its data: another version there may be the older one, so this
+        # device's is not replaced by it. Both stay, as for a page changed on both sides.
+        went_back = isinstance(revision, int) and revision < max(
+            record.get("pulled_revision") or 0, record.get("sent_revision") or 0)
+        deferred: set[str] = set()     # Pages that could not be taken as they are there.
         store = NotesStore(self.store_path)
         try:
             live = {note.id: note for note in store.list_notes()}
             trashed = {note.id: note for note in store.list_notes(deleted=True)}
             names = {folder.id: folder.name for folder in store.list_folders()}
+            back = brought_back(self, store, trashed, remote, revision)
+            look_again = bool(self.held)
             for note_id, item in remote.items():
+                if note_id in self.held:
+                    continue
                 etag, known = item["etag"], acked.get(note_id)
                 mine = live.get(note_id)
                 if mine is not None:
@@ -496,24 +509,24 @@ class NotesDeltaSync:
                         if (_details_digest(item) is not None and (not known or unchanged_here)
                                 and (known or {}).get("meta") != _details_digest(item)):
                             if self._fetch_details_blobs(item) == PICTURE_LATER:
-                                deferred += 1
+                                deferred.add(note_id)
                             elif self._take_details(store, item, mine, names):
                                 counts["received"] += 1
                             continue
                         if (_details_digest(item) is not None and (known or {}).get("meta") != _details_digest(item)
                                 and self._merge_host_ink(store, item, mine) is None):
-                            deferred += 1
+                            deferred.add(note_id)
                             continue
                         if not known or known.get("etag") != etag or not known.get("sent"):
                             acked[note_id] = {"etag": etag, "sent": sent, **_meta_fields(known, item.get("meta"))}
                         continue
                     if known and known.get("etag") == etag:
                         continue  # Unchanged there; the change here goes up.
-                    if unchanged_here and not known.get("refused"):
+                    if unchanged_here and not known.get("refused") and not went_back:
                         if self._take(store, item, mine):
                             counts["received"] += 1
                         else:
-                            deferred += 1
+                            deferred.add(note_id)
                         continue
                     # Changed here since it was last sent, and changed there:
                     # both versions stay, the host's as one copy.
@@ -521,9 +534,11 @@ class NotesDeltaSync:
                     continue
                 gone = trashed.get(note_id)
                 if gone is not None:
-                    if known and known.get("etag") == etag:
+                    if known and known.get("etag") == etag and note_id not in back:
                         continue  # Deleted here; the deletion goes up.
-                    if still_deleted(self, store, gone, item, revision):
+                    if went_back:
+                        acked.pop(note_id, None)   # The version deleted here is the newer one: its text is kept.
+                    if still_deleted(self, store, gone, item, revision, back=note_id in back):
                         # Deleted here after this very text: delete it there.
                         acked[note_id] = {"etag": etag, "sent": self._sent(store, gone, names)}
                         continue
@@ -532,16 +547,21 @@ class NotesDeltaSync:
                 if self._take(store, item, gone):
                     counts["received"] += 1
                 else:
-                    deferred += 1
-            moved, look_again = follow_records(self, store, remote, revision,
-                                               cut_short=len(items) >= HOST_LIST_LIMIT)
+                    deferred.add(note_id)
+            moved, again = follow_records(self, store, remote, revision, cut_short=len(items) >= HOST_LIST_LIMIT)
             counts["removed"] += moved
-            deferred += look_again
+            look_again = look_again or again
             live = {note.id: note for note in store.list_notes()}
             names = {folder.id: folder.name for folder in store.list_folders()}
             forget_listed(store, remote, live)
-            # What is left is gone from the list without a record.
-            missing = [note_id for note_id in acked if note_id not in remote and note_id not in self.held]
+            # What is left is gone from the list without a record. Where the host answered in full, it never had
+            # these pages or went back to an earlier copy of its data: they go up again.
+            for note_id in self.unrecorded & acked.keys() & live.keys():
+                acked[note_id] = dict(acked[note_id], sent="")
+                acked[note_id].pop("refused", None)
+                _log(f"notes: the host has neither page {note_id} nor a deletion of it; sending it again")
+            missing = [note_id for note_id in acked if note_id not in remote and note_id not in self.held
+                       and not (note_id in self.unrecorded and note_id in live)]
             if len(items) >= HOST_LIST_LIMIT:
                 missing = []
             elif not remote and sum(1 for note_id in missing if note_id in live) >= MASS_DELETE_FLOOR:
@@ -579,12 +599,30 @@ class NotesDeltaSync:
             self._settle_parents(store)
         finally:
             store.close()
-        if not deferred and isinstance(revision, int):
+        # A page that cannot be taken does not keep the rest open: what is settled at this revision stays so.
+        self._wait_for(deferred)
+        if not look_again and isinstance(revision, int):
             record["details_pulled"] = True
             record["deletions_read"] = True
             record["pulled_revision"] = revision
+            record.pop("sent_revision", None)
             record["pulled_at"] = self.clock()
         return counts
+
+    def _wait_for(self, pages: set[str]) -> None:
+        """Pages that could not be taken from the host: the list is read again for them on the next pass, then
+        less and less often, as some never can be (the next change on the host looks at them anyway)."""
+        before = self.record.pop("waiting", None) or {}
+        if pages:
+            tries = before.get("tries", 0) + 1 if pages <= set(before.get("pages", ())) else 1
+            self.record["waiting"] = {"pages": sorted(pages), "tries": tries, "at": self.clock()}
+
+    def _waiting_due(self) -> bool:
+        waiting = self.record.get("waiting")
+        if not waiting:
+            return False
+        tries = waiting["tries"]
+        return tries < 2 or not 0 <= self.clock() - waiting["at"] < 30 * 2 ** min(tries, 5)
 
     @staticmethod
     def etag_here(note: Note) -> str:

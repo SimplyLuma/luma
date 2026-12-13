@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 import threading
 from prairie_apps.connect_sync import ConnectError, HubResponseError
-from prairie_apps.notes_account import NotesSession
+from prairie_apps.notes_account import NotesHubClient, NotesSession
 from prairie_apps.notes_backend import NotesStore
 from prairie_apps.notes_library_sync import NotesLibrarySync
 from prairie_apps.notes_sync_metadata import payload, version
@@ -233,29 +233,30 @@ class HandwritingTests(unittest.TestCase):
 
 
 class DeletionTests(unittest.TestCase):
-    """Two devices with the app, and the Hub of connect_notes_deletions_unit."""
+    """Two devices with the app and the client it ships with, and the Hub of connect_notes_deletions_unit."""
     def setUp(self):
-        from connect_notes_deletions_unit import Hub
+        from connect_notes_deletions_unit import HttpHub,Hub
         self.temp=TemporaryDirectory()
         self.hub=Hub(refuses=True)
+        self.server=HttpHub(self.answer,self.answer)
         self.stores={}
         self.syncs={name:self.device(name,number) for number,name in enumerate('ab',1)}
     def tearDown(self):
         for store in self.stores.values():store.close()
+        self.server.close()
         self.temp.cleanup()
     def device(self,name,number):
         directory=Path(self.temp.name)/name
         directory.mkdir()
         self.stores[name]=NotesStore(directory/'notes.sqlite3')
-        client=FixtureClient()
-        client.request=self.request
+        client=NotesHubClient(self.server.address)
         session=NotesSession(f'00000000-0000-0000-0000-00000000000{number}','synthetic-notes-token','a'*64,'Notes fixture',client.origin)
         return NotesLibrarySync(session,client,directory)
-    def request(self,method,path,*,token,payload=None):
+    def answer(self,path,payload=None):
         from prairie_apps.notes_sync_metadata import digest
-        url='https://hub.example'+path
+        url=path
         if path.endswith('/capabilities'):return {'notes_delta':1,'notes_meta':2,'notes_files':1,'notes_layout':2,'notes_deletions':1}
-        if method=='GET':
+        if payload is None:
             reply=self.hub.get_json(url)
             if '/sync/notes' in path:
                 reply['items']=[item if item.get('deleted') else dict(item,meta_etag=digest(item['meta'])) for item in reply['items']]
@@ -278,11 +279,50 @@ class DeletionTests(unittest.TestCase):
         self.round('ba')
         for name in 'ab':self.assertEqual(self.live(name),set(ids[28:]),name)
         self.assertEqual(b.get_note(ids[0]).body,'text and more')
-        self.assertEqual(deletion_notice(b)[0],'“Page 0” was deleted on another device. Your changes are in Recently Deleted.')
+        self.assertEqual(deletion_notice(b)[0],'28 pages were deleted on another device. Your changes are in Recently Deleted.')
         b.restore_note(ids[0])
         self.round('ba')
         for name in 'ab':self.assertEqual(self.live(name),{ids[0],*ids[28:]},name)
         self.assertEqual(a.get_note(ids[0]).body,'text and more')
+    def test_the_client_takes_the_one_question_with_a_query(self):
+        client=NotesHubClient(self.server.address)
+        self.assertEqual(client.request('GET','/api/hub/sync/notes?since=0',token='t')['items'],[])
+        for method,path in (('GET','notes?since=-1'),('GET','notes?since='),('GET','notes?since=1&x=2'),('GET','notes?since=1#x'),
+                            ('GET','notes?since=1\n'),('GET','notes?since=\u0661'),('GET','notes?x=1'),('GET','events?since=1'),('POST','notes?since=1')):
+            with self.subTest(path=path),self.assertRaisesRegex(ConnectError,'Unsupported'):
+                client.request(method,'/api/hub/sync/'+path,token='t')
+    def test_a_page_brought_back_elsewhere_is_not_deleted_by_one_that_was_stopped(self):
+        a,b=self.stores['a'],self.stores['b']
+        page,other=(a.create_note(title=f'Page {index}',body='text').id for index in range(2))
+        self.round()
+        rows=b.connection.execute("SELECT key,value FROM metadata WHERE key LIKE 'cloud-ack:%'").fetchall()
+        a.soft_delete_note(page)
+        self.round('ab')
+        with b.connection:     # It ended before its acknowledgements were written.
+            b.connection.executemany('INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)',rows)
+        a.restore_note(page)
+        self.round('ab')
+        for name in 'ab':self.assertEqual(self.live(name),{page,other},name)
+    def test_pages_the_hub_lost_go_up_again(self):
+        a=self.stores['a']
+        ids={a.create_note(title=f'Page {index}',body='text').id for index in range(4)}
+        self.round()
+        self.hub.rows.clear()
+        self.round('ba')
+        self.assertEqual((self.live('a'),self.live('b'),self.hub.live()),(ids,ids,ids))
+    def test_while_the_hub_cannot_answer_new_pages_still_go_up(self):
+        a,b=self.stores['a'],self.stores['b']
+        page,other=(a.create_note(title=f'Page {index}',body='text').id for index in range(2))
+        self.round()
+        a.soft_delete_note(page)
+        self.round('a')
+        new=b.create_note(title='New',body='written here').id
+        self.hub.fail['?since=']=HubResponseError(503,'busy')
+        self.assertEqual(self.syncs['b'].run(),'Notes synced. Some pages are waiting for an answer from Luma Hub.')
+        self.assertEqual((self.live('b'),self.hub.live()),({page,other,new},{other,new}))
+        self.hub.fail.clear()
+        self.round('ba')
+        self.assertEqual(self.live('b'),{other,new})
     def test_deleted_here_comes_back_for_other_text_only(self):
         a,b=self.stores['a'],self.stores['b']
         ids=[a.create_note(title=f'Page {index}',body='text').id for index in range(4)]

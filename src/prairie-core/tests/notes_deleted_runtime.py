@@ -489,6 +489,17 @@ class NoticeTests(Window):
         self.assertEqual(w.layout.showing, 'list' if w.phone else w.layout.showing)
         self.assertEqual(self.seed.deletion_notices(), {})
 
+    def test_most_of_the_library_without_changes(self):
+        """Says nothing about changes, and leads to the list like the others."""
+        for note in [self.seed.create_note(title=f'Page {n}', body='Text') for n in range(46)]:
+            self.deleted_elsewhere(note, 'many')
+        w = self.open()
+        text, buttons = self.one_notice()
+        self.assertEqual(text, '46 pages were deleted on another device.')
+        buttons['Show'].emit('clicked')
+        pump(.5)
+        self.assertEqual((len(w.deleted.pages), self.seed.deletion_notices()), (46, {}))
+
     def test_dismiss(self):
         self.deleted_elsewhere(self.hills)
         w = self.open()
@@ -518,6 +529,7 @@ class PhoneNoticeTests(NoticeTests):
 
 class TypingNoticeTests(NoticeTests):
     test_waiting_at_the_start_and_show_opens_the_page = test_show_opens_the_list_for_several = test_dismiss = None
+    test_most_of_the_library_without_changes = None
 
     def test_the_page_being_typed_in_is_deleted_elsewhere(self):
         w = self.open()
