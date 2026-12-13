@@ -58,6 +58,8 @@ def _apply_window_context(window, context):
     reserved = phone and not context.tv and context.device_class != "tablet" and window.is_maximized()
     for name, enabled in (("lumaui-phone-device", phone),
                           ("lumaui-status-reserved", reserved),
+                          # Full screen drops the handheld frame only where it is the app's own request.
+                          ("lumaui-client-fullscreen", phone and not context.tv and context.client_fullscreen),
                           ("lumaui-tv", context.tv),
                           ("lumaui-tablet-mode", context.device_class == "tablet"),
                           ("luma-touch", context.input_mode is InputMode.TOUCH)):
@@ -139,7 +141,8 @@ class SessionContext:
             return
         mode, capabilities, posture, status, gesture = facts
         context = context_from_session(self.context, mode, capabilities, posture,
-                                       status_height=status, gesture_height=gesture)
+                                       status_height=status, gesture_height=gesture,
+                                       client_fullscreen=self._portal_settings.get("client-fullscreen") is True)
         if context == self.context:
             return
         self.context = context

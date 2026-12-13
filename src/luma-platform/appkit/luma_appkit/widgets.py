@@ -2134,6 +2134,11 @@ class AppWindow(Adw.ApplicationWindow):
         self._status_ink = Gio.SimpleAction.new_stateful("luma-status-ink", None, GLib.Variant("s", "auto"))
         self._status_ink.set_enabled(False)
         self.add_action(self._status_ink)
+        # Tells the Shell that this window keeps its status inset when Tablet maximizes it. Windows without it
+        # (earlier toolkits) are made full screen there instead.
+        tablet_maximized = Gio.SimpleAction.new("luma-tablet-maximized", None)
+        tablet_maximized.set_enabled(False)
+        self.add_action(tablet_maximized)
         from .session_context import session_context
         self._context_unsubscribe = session_context().watch(self._apply_session_context)
         # Maximized on a handheld means below the Shell's status bar: re-apply,

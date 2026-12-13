@@ -327,7 +327,7 @@ export class TabletTasks {
             this._clearPending();
             for (const group of this.groups) {
                 for (const window of [group.left, group.right].filter(live)) {
-                    if (this.home.mode === 'mobile') window.make_fullscreen();
+                    if (this.home.mode === 'mobile') this.home._placeHandheldWindow(window);
                 }
             }
             if (this.home.mode !== 'tablet') { this.groups = []; this.active = null; }
@@ -395,11 +395,11 @@ export class TabletTasks {
         const group = this.groupFor(window);
         // The pair ends: a partner kept in a one-sided group reopened the half
         // Home picker beside it, over this app, the next time it was focused.
-        // It comes back on its own, full screen.
+        // It comes back on its own, over the whole screen.
         for (const other of [group?.left, group?.right].filter(other => other && other !== window)) {
             this._detach(other);
             this.home._homeMinimized.add(other); other.minimize();
-            if (live(other)) other.make_fullscreen();
+            if (live(other)) this.home._placeHandheldWindow(other);
         }
         this._detach(window); this.active = null; this.pickerSide = null;
         this._trackPlacement([]);

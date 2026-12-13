@@ -57,5 +57,16 @@ int luma_context_get_status_height(LumaContext *self);
  * level 16.
  */
 int luma_context_get_gesture_height(LumaContext *self);
+/**
+ * luma_context_get_client_fullscreen:
+ * @self: a context
+ *
+ * Whether the Shell makes a window full screen on a tablet or phone only when
+ * the application asked for it (the `client-fullscreen` property, from the
+ * Settings portal). FALSE from a Shell that does not say: an older one makes
+ * every window full screen there, so full screen says nothing about the
+ * application and its frame stays. Since API level 21.
+ */
+gboolean luma_context_get_client_fullscreen(LumaContext *self);
 
 G_END_DECLS

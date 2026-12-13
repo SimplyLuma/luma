@@ -39,11 +39,15 @@ const Main = {layoutManager: {
 const apps = new Map();
 const Shell = {WindowTracker: {get_default: () => ({get_window_app: window => apps.get(window) ?? null})}};
 const Meta = {MaximizeFlags: {BOTH: 3}};
+const Gio = {DBus: {session: {}}, DBusCallFlags: {NONE: 0}};
+const GLib = {VariantType: class {}};
+const {earlierToolkit} = new Function(`${read('layout.js').match(/export (function earlierToolkit[\s\S]*?\n})/)[1]}
+return {earlierToolkit};`)();
 const context = {};
-new Function('Main', 'Shell', 'Meta', `${between(source, 'function clientFullscreen(window)', '\nfunction button')}
+new Function('Main', 'Shell', 'Meta', 'Gio', 'GLib', 'earlierToolkit', `${between(source, 'function clientFullscreen(window)', '\nfunction button')}
 this.Fixture = class {
 ${between(source, '    // A handheld window the side-by-side tasks do not place.', '    // Tablet and Mobile give the screen to an application')}
-}`).call(context, Main, Shell, Meta);
+}`).call(context, Main, Shell, Meta, Gio, GLib, earlierToolkit);
 
 // A window: fullscreen and maximized state, whether its application asked
 // for fullscreen (absent on a Mutter without 0049), and what the Shell did.
@@ -52,13 +56,15 @@ const window = ({fullscreen = false, maximized = false, asked = false, mutter004
         is_fullscreen() { return this.fullscreen; },
         is_maximized() { return this.maximized; },
         get_wm_class: () => wmClass,
+        unmaximize() { this.calls.push('unmaximize'); this.maximized = false; },
         make_fullscreen() { this.calls.push('make_fullscreen'); this.fullscreen = true; },
         unmake_fullscreen() { this.calls.push('unmake_fullscreen'); this.fullscreen = false; },
         maximize(flags) { this.calls.push(`maximize:${flags}`); this.maximized = true; }};
     if (mutter0049) w.get_client_fullscreen = () => asked;
     return w;
 };
-const fixture = mode => Object.assign(new context.Fixture(), {mode, _status: {name: 'status'}});
+const fixture = (mode, toolkits = []) => Object.assign(new context.Fixture(), {mode, _status: {name: 'status'},
+    _windows: new Map(toolkits), _queueKeep(window) { this._placeHandheldWindow(window); }});
 const placed = (mode, options, app = null) => {
     const w = window(options);
     if (app) apps.set(w, {get_id: () => app});
@@ -96,6 +102,48 @@ assert.equal(placed('tablet', {fullscreen: true}), 'unmake_fullscreen,maximize:3
 assert.equal(placed('tablet', {fullscreen: true, asked: true}), '', 'tablet: a window that asked for fullscreen keeps it');
 assert.equal(placed('tablet', {}, 'waydroid.org.example.game'), 'make_fullscreen',
     'tablet: an Android task window is made full screen');
+
+// A window of an earlier LumaUI loses its status inset while maximized, so
+// Tablet keeps it fullscreen, not maximized underneath, and Mobile places it
+// like any other.
+const earlier = (mode, options) => {
+    const w = window(options);
+    const p = fixture(mode, [[w, {earlierToolkit: true}]]);
+    p._placeHandheldWindow(w);
+    p._placeHandheldWindow(w);
+    return w.calls.join();
+};
+assert.equal(earlier('tablet', {maximized: true}), 'make_fullscreen,unmaximize,make_fullscreen',
+    'tablet: a window of an earlier LumaUI is fullscreen and not maximized');
+assert.equal(earlier('mobile', {}), 'maximize:3', 'mobile: a window of an earlier LumaUI uses the work area');
+
+// The toolkit answers from the window's own actions.
+for (const [actions, expected] of [
+    [['luma-status-ink', 'show-app-menu'], 'make_fullscreen'],
+    [['luma-status-ink', 'luma-tablet-maximized'], ''],
+    [['show-help-overlay'], ''],
+    [null, '']]) {
+    const w = Object.assign(window({maximized: true}), {get_gtk_unique_bus_name: () => ':1.7',
+        get_gtk_window_object_path: () => '/org/example/App/window/1'});
+    const p = fixture('tablet', [[w, {}]]);
+    let calls = 0;
+    Gio.DBus.session.call = (name, path, iface, method, _parameters, _type, _flags, _timeout, _cancellable, done) => {
+        calls++;
+        assert.deepEqual([name, path, iface, method], [':1.7', '/org/example/App/window/1', 'org.gtk.Actions', 'List']);
+        done({call_finish: () => { if (!actions) throw new Error('no such object'); return {deepUnpack: () => [actions]}; }}, null);
+    };
+    p._watchToolkit(w);
+    p._watchToolkit(w);
+    assert.equal(calls, 1, 'a window is asked once');
+    assert.equal(w.calls.join(), expected ? `${expected},unmaximize` : '', `tablet: placed by its actions ${actions}`);
+}
+
+// No window the application did not make fullscreen may be left fullscreen: a
+// LumaUI window reads it as its own request and drops its frame.
+const tasks = read('tabletTasks.js');
+assert.equal(tasks.match(/\.make_fullscreen\(\)/g).length, 1, 'side-by-side tasks place windows by the same rule');
+assert.match(source, /JSON\.stringify\(\{schema: 1, mode: this\.mode, top, bottom, clientFullscreen\}\)/,
+    'the bars say whether fullscreen is the application\'s own');
 
 // The status bar's strut: reserved in Mobile only, re-tracked once per change.
 const p = fixture('mobile');

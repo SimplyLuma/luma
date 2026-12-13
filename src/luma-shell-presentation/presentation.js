@@ -16,7 +16,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import {peekNotificationLip} from 'resource:///org/gnome/shell/ui/lumaNotificationBeacon.js';
 import {QuickMenuToggle} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 import {SwipeTracker} from 'resource:///org/gnome/shell/ui/swipeTracker.js';
-import {barsStepAside, displayDensity, hiddenFromHome, homeLayout, inkFor, pageProgress, PEEK_EDGE, peekPullUp, statusGlyph,
+import {barsStepAside, displayDensity, earlierToolkit, hiddenFromHome, homeLayout, inkFor, pageProgress, PEEK_EDGE, peekPullUp, statusGlyph,
     visiblePageRange} from './layout.js';
 import {bottomInset} from './keycap.js';
 import {bottomCornerClearance, readDisplayProfiles, selectDisplayProfile, statusInsets} from './safeAreas.js';
@@ -773,6 +773,7 @@ export class Presentation {
             const fullscreen = saved.fullscreen || clientFullscreen(window);
             if (!fullscreen) window.unmake_fullscreen();
             if (!saved.maximized) window.unmaximize();
+            else if (!window.is_maximized()) window.maximize(saved.maximized);
             // A window first configured in Mobile has no earlier windowed
             // rectangle. Let Mutter/client defaults restore it on Desktop.
             if (!fullscreen && !saved.maximized && saved.rect.width > 0 && saved.rect.height > 0)
@@ -900,6 +901,9 @@ export class Presentation {
             // unmaximizes it) is put back.
             this._windows.get(window).keepIds = ['notify::fullscreen', 'notify::maximized-horizontally',
                 'notify::maximized-vertically'].map(signal => window.connect(signal, () => this._queueKeep(window)));
+            for (const signal of ['notify::gtk-unique-bus-name', 'notify::gtk-window-object-path'])
+                this._windows.get(window).keepIds.push(window.connect(signal, () => this._watchToolkit(window)));
+            this._watchToolkit(window);
             // An application that asks for fullscreen in a side-by-side pair
             // takes the whole screen.
             if (typeof window.get_client_fullscreen === 'function') {
@@ -932,7 +936,32 @@ export class Presentation {
                 window.maximize(Meta.MaximizeFlags.BOTH);
         } else {
             window.make_fullscreen();
+            // An earlier toolkit drops its status inset while maximized, also
+            // under fullscreen.
+            if (this._windows.get(window)?.earlierToolkit && window.is_maximized())
+                window.unmaximize();
         }
+    }
+
+    // LumaUI windows say that they keep their status inset when Tablet
+    // maximizes them (the luma-tablet-maximized action). One that has only
+    // luma-status-ink comes from an earlier toolkit, which takes a maximized
+    // handheld window for one placed below the status bar: Tablet keeps it
+    // fullscreen, as before, and the bars stay (it did not ask).
+    _watchToolkit(window) {
+        const saved = this._windows.get(window);
+        const name = window.get_gtk_unique_bus_name?.(), path = window.get_gtk_window_object_path?.();
+        if (!saved || !name || !path || saved.toolkitPath === path) return;
+        saved.toolkitPath = path;
+        Gio.DBus.session.call(name, path, 'org.gtk.Actions', 'List', null, new GLib.VariantType('(as)'),
+            Gio.DBusCallFlags.NONE, -1, this._cancellable, (bus, result) => {
+                try {
+                    const [actions] = bus.call_finish(result).deepUnpack();
+                    if (this._windows.get(window) !== saved) return;
+                    saved.earlierToolkit = earlierToolkit(actions);
+                    if (saved.earlierToolkit) this._queueKeep(window);
+                } catch (_error) { /* No actions: not a LumaUI window. */ }
+            });
     }
 
     // Tablet and Mobile maximize ordinary clients into the work area. Only
@@ -940,7 +969,8 @@ export class Presentation {
     // full screen. Fullscreen is the client's own state: LumaUI drops its
     // frame and safe areas for it, browsers and players hide their chrome.
     _placesInWorkArea(window) {
-        return (this.mode === 'mobile' || this.mode === 'tablet') && !isAndroidTaskWindow(window);
+        if (isAndroidTaskWindow(window)) return false;
+        return this.mode === 'mobile' || this.mode === 'tablet' && !this._windows.get(window)?.earlierToolkit;
     }
 
     // Applications that draw nothing special for the Shell's status bar would
@@ -1253,7 +1283,11 @@ export class Presentation {
     // Applications that draw under Shell chrome (Android's status and
     // navigation bar insets) read the chrome's logical heights here.
     _publishBars(top, bottom) {
-        const text = `${JSON.stringify({schema: 1, mode: this.mode, top, bottom})}\n`;
+        // clientFullscreen: in Tablet and Mobile a window is fullscreen only
+        // when its application asked. LumaUI drops its frame on that word; a
+        // Shell that makes every window fullscreen does not say it.
+        const clientFullscreen = typeof Meta.Window.prototype.get_client_fullscreen === 'function';
+        const text = `${JSON.stringify({schema: 1, mode: this.mode, top, bottom, clientFullscreen})}\n`;
         if (text === this._publishedBars) return;
         try {
             const directory = GLib.build_filenamev([GLib.get_user_runtime_dir(), 'luma-shell']);
