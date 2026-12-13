@@ -23,7 +23,8 @@ service. A service missing from ``RETURN`` is never let through.
 ``libraries.json`` beside the sync state, kept through a sign-out. It names no account, only hashes:
 ``signed_in`` {registration, account, first, before}; ``accounts`` {account: its registrations here};
 ``libraries`` {service: {account, away: {before, after}, left: [items still held], different: registration compared
-in vain (connect_recognise)}}; ``held`` {service: reason} for every service,
+in vain (connect_recognise)}}; ``photos_made`` {registration: marks of the photos added here while it was signed in}, as long
+as nobody knows whose the photo library is (``photos_added``); ``held`` {service: reason} for every service,
 on or off: what ``status``, the apps (``why_held``) and luma-coeditd go by; ``lasting``: those of them held by
 the pass before as well; ``told``, see connect_notice.py. ``before`` and ``after`` name files next to it with a mark for every page and photo
 (``_remember``); ``before`` is null when it wasn't taken as the other account signed in. ``signed_in`` also has
@@ -67,7 +68,7 @@ TRACES = {
     "calls": ("calls|sent", "calls|store"),
 }
 # What the next registration of the same account goes on from; the rest belongs to one registration.
-CARRIED = ("account-id", "notes", "notes-delta", *(suffix for suffixes in TRACES.values() for suffix in suffixes
+CARRIED = ("account-id", "photos-withheld", "notes", "notes-delta", *(suffix for suffixes in TRACES.values() for suffix in suffixes
                                                   if suffix.startswith("collection|")), "dav-withheld")
 
 NOUNS = {
@@ -234,6 +235,7 @@ def record_sign_in(identity, environment=None, *, late: bool = False) -> dict:
     # Signed in and out again before anyone could ask who it was: told once this one's account is known (_unnamed).
     unnamed = [*before.get("unnamed", ()), {key: before.get(key) for key in ("registration", "before", "first", "old")}
                | {"synced_before": before.get("synced_before", [])}] if before and not before.get("account") else []
+    photos_added(data, environment)
     # The lock file is made by the first pass of a signed-in device (push). A registration nobody could name has
     # synced nothing, but one from before this record may have.
     first = (bool(before.get("first")) and not before.get("account") and not before.get("old") if before
@@ -245,6 +247,36 @@ def record_sign_in(identity, environment=None, *, late: bool = False) -> dict:
     data.update(held={}, lasting=[])
     _save(data, environment)
     return data
+
+
+def photos_added(data: dict, environment) -> None:
+    """As a sign-in ends (the sign-out, or the next sign-in when there was none): the photos added while it was
+    signed in. Only for a photo library of no known account. connect_adopt.py keeps back another account's."""
+    signed = data["signed_in"]
+    if not signed or signed.get("ended") or data["libraries"].get("photos", {}).get("account"):
+        return
+    from .connect_photos import PhotoSyncError, library_directory, photos_here
+    try:
+        before = json.loads((_file(environment).parent / str(signed.get("before"))).read_text(encoding="utf-8"))["photos"]
+        now = _photo_marks(photos_here(library_directory(environment)))
+        added = now - set(before)
+    except (OSError, ValueError, KeyError, TypeError, PhotoSyncError):
+        return      # what was here when it was made, or is now, can't be told
+    if now or not before:       # else its drive may be away: the next sign-in looks again
+        signed["ended"] = True
+    if added:
+        data.setdefault("photos_made", {})[signed["registration"]] = sorted(added)
+
+
+def signed_out(environment=None) -> None:
+    from .connect_sync import ConnectError
+    try:
+        data = _load(environment)
+        if data:
+            photos_added(data, environment)
+            _save(data, environment)
+    except (ConnectError, OSError):
+        pass        # the next sign-in notes it
 
 
 def _reason_held(service: str, environment, item: str = "") -> str:
@@ -311,11 +343,16 @@ def held_row(service: str, environment=None) -> dict:
         count = _local_count(service, environment)
         if count is not None:
             row["local_count"] = count
-        from .connect_adopt import READY, kept
-        if reason == OWNER_UNKNOWN and service in READY:
+        from .connect_adopt import kept, taken_on
+        if reason == OWNER_UNKNOWN and taken_on(service, count):
             row["answers"] = True       # Luma Connect can ask about it
             if kept(service, environment):
                 row["answer"] = "keep"
+    elif service == "photos":
+        from .connect_adopt import withheld_photos
+        count = withheld_photos(environment)
+        if count:
+            row["withheld_count"] = count
     return row
 
 
@@ -348,8 +385,11 @@ def _local_count(service: str, environment) -> int | None:
             finally:
                 store.close()
         if service == "photos":
-            from .connect_photos import _walk, library_directory
-            return sum(1 for _path in _walk(library_directory(environment)))
+            from .connect_photos import library_directory, photos_here
+            paths = photos_here(library_directory(environment))
+            if not all(os.access(path, os.R_OK) for path in paths):
+                return None
+            return len(paths) or (None if _had_photos(environment) else 0)
         if service == "contacts":
             from .connect_sync import load_contacts
             return len(load_contacts()) or None     # none and unreachable read the same
@@ -365,6 +405,18 @@ def _local_count(service: str, environment) -> int | None:
     except Exception:  # noqa: BLE001 - a count is extra: status never fails over it
         pass
     return None
+
+
+def _had_photos(environment) -> bool:
+    """Whether an empty photo folder held any before: its drive may be away."""
+    from .connect_sync import _load_state
+    for key, record in _load_state(environment).items():
+        if key.endswith("|photo-hashes") and record or key.endswith("|photos") and record.get("cache"):
+            return True
+    data = _load(environment)
+    names = {data["signed_in"].get("before"), data["libraries"].get("photos", {}).get("away", {}).get("before")}
+    return any(json.loads(path.read_text(encoding="utf-8")).get("photos")
+               for name in names if name and (path := _file(environment).parent / name).exists())
 
 
 def _tables(path: Path, *, but=()) -> bool:
@@ -580,6 +632,7 @@ class Libraries:
         """Turns off in ``enabled`` every service whose library isn't this account's. Returns why, per service."""
         from .connect_sync import AuthorisationError, ConnectError
         self._identify()
+        self.data["signed_in"].pop("ended", None)       # the sign-out was cut off
         held: dict[str, str] = {}
         stopped: dict[str, str] = {}
         # Every service, also one that is off: whose it is can be known now, and perhaps not when it is turned on.
@@ -590,7 +643,7 @@ class Libraries:
             except AuthorisationError:
                 raise
             except ConnectError as error:
-                reason = ACCOUNT_UNKNOWN
+                reason = getattr(error, "held_reason", ACCOUNT_UNKNOWN)
                 self.problem = error if on else self.problem
             if reason:
                 held[service] = reason
@@ -611,6 +664,8 @@ class Libraries:
         self.state.pop(f"{self.scope}|adopting", None)
         if merging:
             self.state[f"{self.scope}|adopting"] = merging
+        if self.data["libraries"].get("photos", {}).get("account"):
+            self.data.pop("photos_made", None)
         self._save()
         self._forget()
         return stopped
@@ -621,6 +676,8 @@ class Libraries:
         if not self.account:
             signed = self.data["signed_in"]
             used.update(entry.get("before") for entry in (signed, *signed.get("unnamed", ())))
+        if not self.data["libraries"].get("photos", {}).get("account"):
+            used.add(self.data["signed_in"].get("before"))      # photos_added
         for path in _file(self.environment).parent.glob("library-*.json"):
             if path.name not in used:
                 path.unlink(missing_ok=True)

@@ -20,6 +20,8 @@ Safety rules:
   MAX_DOWNLOAD_BYTES_PER_ROUND bytes; the rest follows.
 - A photo keeps the time it was taken: the account's time for one that
   arrived (its file gets that time), else EXIF, else the file's time.
+- A photo kept back (``photos-withheld`` in the sync state, connect_adopt.py) is
+  never sent, as long as the account doesn't have it.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import time
 
 from .connect_guard import file_identity, mass_drop, recreated, refusal, same_store, trashed_paths
 
@@ -49,6 +52,10 @@ MEDIA_SUFFIXES = frozenset((
 
 class PhotoSyncError(RuntimeError):
     pass
+
+
+class StillReading(PhotoSyncError):
+    """The time for this round is up; what was read so far is in the cache."""
 
 
 def library_directory(environment: dict[str, str] | None = None) -> Path:
@@ -83,13 +90,23 @@ def sniff(head: bytes) -> str | None:
     return None
 
 
-def _walk(root: Path):
-    for directory, subdirectories, files in os.walk(root, followlinks=False):
+def _walk(root: Path, unreadable=None):
+    for directory, subdirectories, files in os.walk(root, onerror=unreadable, followlinks=False):
         subdirectories[:] = [name for name in subdirectories if not name.startswith(".")]
         for name in files:
             if name.startswith(".") or Path(name).suffix.casefold() not in MEDIA_SUFFIXES:
                 continue
             yield Path(directory) / name
+
+
+def photos_here(root: Path) -> list[Path]:
+    """Every photo under ``root``. PhotoSyncError when the library or a folder in it isn't there or can't be read:
+    what is missing then says nothing about what the person has."""
+    def unreadable(error):
+        raise PhotoSyncError(f"The Pictures library can’t be read ({error}). Nothing was sent.") from error
+    if not root.is_dir():
+        raise PhotoSyncError(f"The Pictures library at {root} is not available. Nothing was sent.")
+    return list(_walk(root, unreadable))
 
 
 def _exif_taken(head: bytes) -> str | None:
@@ -162,21 +179,27 @@ def _mtime_taken(mtime: float) -> str:
     return datetime.fromtimestamp(mtime, timezone.utc).isoformat(timespec="seconds")
 
 
-def scan(root: Path, cache: dict[str, list], taken: dict[str, str] | None = None) -> tuple[list[dict], dict[str, list]]:
+def scan(root: Path, cache: dict[str, list], taken: dict[str, str] | None = None, *, whole: bool = False,
+         until: float | None = None) -> tuple[list[dict], dict[str, list]]:
     """Manifest items for every photo under ``root``, and the refreshed hash cache.
 
     A photo's time is the one the account already has for it (a photo that
     arrived from another device), else the time it was taken (EXIF), else
     the file's modification time.
+
+    ``whole``: all of it or PhotoSyncError, and what is read goes into ``cache`` at once. ``until`` (monotonic):
+    StillReading once that has passed, after at least one file.
     """
     if not root.is_dir():
         raise PhotoSyncError(f"The Pictures library at {root} is not available.")
     taken = taken or {}
-    items, fresh, seen = [], {}, set()
-    for path in _walk(root):
+    items, fresh, seen, read = [], {}, set(), 0
+    for path in photos_here(root) if whole else _walk(root):
         try:
             stat = path.stat(follow_symlinks=False)
-        except OSError:
+        except OSError as error:
+            if whole:
+                raise PhotoSyncError(f"The Pictures library can’t be read ({error}). Nothing was sent.") from error
             continue
         if not 0 < stat.st_size <= MAX_PHOTO_BYTES:
             continue
@@ -186,6 +209,8 @@ def scan(root: Path, cache: dict[str, list], taken: dict[str, str] | None = None
             sha, mime = cached[2], cached[3]
             when = cached[4] if len(cached) > 4 else _mtime_taken(stat.st_mtime)
         else:
+            if until is not None and read and time.monotonic() > until:
+                raise StillReading(f"The photos on this device are still being read, {len(cache)} so far.")
             digest = hashlib.sha256()
             try:
                 with path.open("rb") as stream:
@@ -196,11 +221,16 @@ def scan(root: Path, cache: dict[str, list], taken: dict[str, str] | None = None
                     digest.update(head)
                     for chunk in iter(lambda: stream.read(_CHUNK), b""):
                         digest.update(chunk)
-            except OSError:
+            except OSError as error:
+                if whole and not (path.is_symlink() and not path.exists()):
+                    raise PhotoSyncError(f"The Pictures library can’t be read ({error}). Nothing was sent.") from error
                 continue
             sha = digest.hexdigest()
+            read += 1
             when = (_exif_taken(head) if mime == "image/jpeg" else None) or _mtime_taken(stat.st_mtime)
         fresh[key] = [stat.st_size, stat.st_mtime_ns, sha, mime, when]
+        if whole:
+            cache[key] = fresh[key]
         if sha in seen:
             continue
         seen.add(sha)
@@ -232,8 +262,42 @@ def _timestamp(value: str) -> float | None:
         return None
 
 
+def fetch(item: dict, folder: Path, *, address: str, token: str, http) -> Path:
+    """One photo of the account, as a file in ``folder``."""
+    sha = str(item["sha256"])
+    folder.mkdir(mode=0o755, parents=True, exist_ok=True)
+    target = _unique(folder, str(item.get("name", "photo")))
+    handle, temporary = tempfile.mkstemp(prefix=".luma-hub-", dir=folder)
+    os.close(handle)
+    try:
+        http.download(f"{address}/api/hub/sync/photos/blob/{sha}", Path(temporary), token=token)
+        digest = hashlib.sha256()
+        with open(temporary, "rb") as stream:
+            for chunk in iter(lambda: stream.read(_CHUNK), b""):
+                digest.update(chunk)
+        if digest.hexdigest() != sha:
+            raise PhotoSyncError("A downloaded photo did not match its fingerprint; it was discarded.")
+        os.chmod(temporary, 0o644)
+        # The photo keeps the time it was taken, not the time it arrived.
+        when = _timestamp(item.get("taken_at"))
+        if when is not None:
+            os.utime(temporary, (when, when))
+        os.replace(temporary, target)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+    return target
+
+
+def manifest_mark(shas) -> str:
+    return hashlib.sha256(json.dumps(sorted(shas)).encode()).hexdigest()
+
+
 def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, scope: str,
                 environment: dict[str, str] | None, remote_changed: bool, accept_drop: bool = False) -> str:
+    from .connect_adopt import adopting, merge_photos
+    if adopting(state, scope, "photos"):
+        return merge_photos(address=address, token=token, device_id=device_id, http=http, state=state, scope=scope,
+                            environment=environment)
     root = library_directory(environment)
     key = f"{scope}|photos"
     record = state.get(key, {})
@@ -244,8 +308,10 @@ def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, 
     previous = record.get("cache", {})
     taken = dict(record.get("taken", {}))
     items, cache = scan(root, previous, taken)
+    withheld = set(state.get(f"{scope}|photos-withheld", ()))
+    items = [item for item in items if item["sha256"] not in withheld]
     local = {item["sha256"] for item in items}
-    held = {entry[2] for entry in previous.values()}
+    held = {entry[2] for entry in previous.values()} - withheld
     library = file_identity(root)
     note = ""
     carry = set(record.get("carry", []))
@@ -273,9 +339,12 @@ def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, 
     if listing is not None:
         # Only what the account still has can be taken back.
         carry &= set(by_listing)
+    known = sorted(withheld & by_listing.keys())
+    if known:       # another device sent it: it is the account's, and this device's from the next round on
+        state[f"{scope}|photos-withheld"] = sorted(withheld.difference(known))
     carried = [{field: by_listing[sha][field] for field in ("sha256", "name", "size", "mime", "taken_at")}
                for sha in sorted(carry)]
-    manifest_print = hashlib.sha256(json.dumps(sorted(local | carry)).encode()).hexdigest()
+    manifest_print = manifest_mark(local | carry)
     if manifest_print != record.get("manifest") or record.get("pending"):
         reply = http.post_json(f"{address}/api/hub/sync/photos/manifest",
                                {"device_id": device_id, "items": items + carried}, token=token)
@@ -295,33 +364,15 @@ def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, 
         budget = MAX_DOWNLOAD_BYTES_PER_ROUND
         for item in listing:
             sha = str(item.get("sha256", ""))
-            if sha in local or sha in downloaded_before or len(sha) != 64:
+            if sha in local or sha in downloaded_before or sha in withheld or len(sha) != 64:
                 continue
             size = int(item.get("size", 0) or 0)
             if downloaded >= MAX_DOWNLOADS_PER_ROUND or (downloaded and size > budget):
                 more = True   # the rest comes in the next rounds
                 break
-            folder.mkdir(mode=0o755, parents=True, exist_ok=True)
-            target = _unique(folder, str(item.get("name", "photo")))
-            handle, temporary = tempfile.mkstemp(prefix=".luma-hub-", dir=folder)
-            os.close(handle)
-            try:
-                http.download(f"{address}/api/hub/sync/photos/blob/{sha}", Path(temporary), token=token)
-                digest = hashlib.sha256()
-                with open(temporary, "rb") as stream:
-                    for chunk in iter(lambda: stream.read(_CHUNK), b""):
-                        digest.update(chunk)
-                if digest.hexdigest() != sha:
-                    raise PhotoSyncError("A downloaded photo did not match its fingerprint; it was discarded.")
-                os.chmod(temporary, 0o644)
-                # The photo keeps the time it was taken, not the time it arrived.
-                when = _timestamp(item.get("taken_at"))
-                if when is not None:
-                    os.utime(temporary, (when, when))
-                    taken[sha] = str(item["taken_at"])
-                os.replace(temporary, target)
-            finally:
-                Path(temporary).unlink(missing_ok=True)
+            fetch(item, folder, address=address, token=token, http=http)
+            if _timestamp(item.get("taken_at")) is not None:
+                taken[sha] = str(item["taken_at"])
             downloaded_before.add(sha)
             budget -= size
             downloaded += 1
