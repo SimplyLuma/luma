@@ -2,8 +2,8 @@
 
 """One notification when something stops syncing because of whose it is, from the pass that stops it.
 
-The words are those of the row Luma Connect shows under Needs a look (luma_continuity/connect_view.py,
-held_rows), and clicking it opens Luma Connect. Each signed-in account is told once per reason:
+It names the things the row under Needs a look in Luma Connect names (luma_continuity/connect_view.py, held_rows),
+shorter, and clicking it opens Luma Connect. Each signed-in account is told once per reason:
 ``told`` in libraries.json, {account: [reason]}, is kept through restarts and sign-outs, and is only
 written when the notification was taken by whoever shows notifications here.
 """
@@ -19,6 +19,7 @@ KINDS = {
     "weather-places": ("weather place", "weather places"), "leaf-books": ("book", "books"),
     "tide-sources": ("music server", "music servers"), "messages": ("message", "messages"), "calls": ("call", "calls"),
 }
+TITLE = 42      # characters: one line of the banner, on a phone as well
 
 
 def words(rows: list[dict], reason: str, device: str) -> tuple[str, str] | None:
@@ -30,15 +31,15 @@ def words(rows: list[dict], reason: str, device: str) -> tuple[str, str] | None:
     one = len(held) == 1 and held[0].get("local_count") == 1
     names = [KINDS[row["id"]][0 if one else 1] for row in held]
     things = " and ".join([", ".join(names[:-1]), names[-1]]) if len(names) > 1 else names[0]
+    title = f"One {things} is paused" if one else f"{things[0].upper()}{things[1:]} are paused"
     if reason == OTHER:
-        if one:
-            return (f"This {things} belongs to another Luma account",
-                    f"It stays on this {device} and doesn’t sync. Sign in to that account again to sync it.")
-        return (f"These {things} belong to another Luma account",
-                f"They stay on this {device} and don’t sync. Sign in to that account again to sync them.")
-    if one:
-        return f"One {things} is paused", "Luma can’t tell which account it belongs to."
-    return f"{things[0].upper()}{things[1:]} are paused", "Luma can’t tell which account they belong to."
+        text = (f"It belongs to another Luma account, so it stays on this {device} and doesn’t sync" if one else
+                f"They belong to another Luma account, so they stay on this {device} and don’t sync")
+    else:
+        text = f"Luma can’t tell which account {'it belongs' if one else 'they belong'} to"
+    if len(title) > TITLE:      # why comes first: a banner may not show all of the text
+        return "Some things are paused", f"{text}: {things}."
+    return title, f"{text}."
 
 
 def show(title: str, text: str) -> bool:
