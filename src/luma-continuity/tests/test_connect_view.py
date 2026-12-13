@@ -95,8 +95,22 @@ class ConnectViewTest(unittest.TestCase):
         self.assertEqual(row['title'], 'This note belongs to another Luma account')
         self.assertEqual(row['detail'], 'It stays on this TV and doesn’t sync. Sign in to that account again to sync it.')
 
-    def test_an_older_host_an_empty_library_and_other_reasons_show_no_row(self):
-        for services in (None, [{'id': 'notes', 'held': 'x'}], self.held('notes', count=0), self.held('notes', reason='changed-meanwhile')):
+    def test_being_checked_and_any_reason_not_known_here(self):
+        for reason in ('checking', 'made-up-later'):
+            row, = held_rows(self.held('notes', reason=reason), 'this computer')
+            self.assertEqual((row['title'], row['detail'], row['action']), (
+                'Notes are paused', 'Luma is checking them against your account. They sync again when that’s done.', None))
+        row, = held_rows(self.held('photos', 'messages', 'calls', reason='checking', count=None), 'this computer')
+        self.assertEqual(row['title'], 'Photos, messages and calls are paused')
+        row, = held_rows(self.held('notes', reason='checking', count=1), 'this computer')
+        self.assertEqual((row['title'], row['detail']), (
+            'One note is paused', 'Luma is checking it against your account. It syncs again when that’s done.'))
+        self.assertEqual(len(held_rows(self.held('photos', reason='checking', count=0), 'this computer')), 1)
+        self.assertEqual(len(held_rows(self.held('notes', reason='checking') + self.held('contacts')
+                                       + self.held('photos', reason='other-account'), 'this computer')), 3)
+
+    def test_an_older_host_and_an_empty_library_show_no_row(self):
+        for services in (None, [{'id': 'notes', 'held': 'x'}], self.held('notes', count=0)):
             self.assertEqual(held_rows(services, 'this computer'), [])
 
 
