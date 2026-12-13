@@ -132,6 +132,19 @@ class OutageTests(Base):
         self.hub_comes()
         self.assertEqual(self.seen(), [False] * 3, "the Hub's first answer does")
 
+    def test_an_older_account_view_says_nothing(self) -> None:
+        """An answer from before Laptop joined, after one that has it: Laptop isn't removed."""
+        names = lambda: {d["device"] for d in self.desk.account.state()["devices"]}
+        now = self.desk.account.state()
+        before = {**now, "seq": now["seq"] - 1, "devices": [d for d in now["devices"] if d["device"] == self.desk.hub.device]}
+        with mock.patch.object(self.desk.hub, "get", return_value=before):
+            self.assertIn(self.laptop.hub.device, names())
+            self.assertIn(self.laptop.hub.device, {d["device"] for d in self.desk.account.known_state()["devices"]})
+            self.desk.account._older_since -= 11 * 60
+            self.assertNotIn(self.laptop.hub.device, names(), "the Hub itself was set back")
+        self.fake.acct(self.account)["devices"][self.laptop.hub.device]["state"] = "revoked"
+        self.assertEqual(self.seen(), [False] * 3, "a newer one counts at once")
+
 
 CLOCK = r"""
 import os, time as _time
