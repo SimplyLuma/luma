@@ -198,10 +198,14 @@ impl Core {
                 }
             }
         };
-        let (keys, source) = crate::secret::load(backend.as_ref(), &dir).await?;
+        let (mut keys, source) = crate::secret::load(backend.as_ref(), &dir).await?;
         eprintln!("luma-nearbyd: device keys: {source:?}");
         let keys_in_secret = !matches!(source, crate::secret::Source::File(_));
         let trust = TrustStore::load(&dir)?;
+        let stale = trust.mine_for.as_ref().filter(|now| keys.mine_for.as_ref() != Some(now)).cloned();
+        if let Some(now) = &stale {
+            keys.renew_mine(now);
+        }
         let kind = Kind::detect();
         let (mut settings, settings_path) = Settings::load(&dir, kind)?;
         settings.expire(now());
@@ -229,7 +233,7 @@ impl Core {
                 advert: None,
                 advert_epoch: 0,
                 mine_links: vec![],
-                sign_in_unsaved: false,
+                sign_in_unsaved: stale.is_some(),
             }),
             endpoint,
             discovery: Mutex::new(backend),
@@ -933,6 +937,7 @@ impl Core {
                 for (conn, _) in s.mine_links.drain(..) {
                     conn.close(close::REACH_DENIED.into(), b"reach");
                 }
+                s.trust.mine_for = Some(sign_in.to_string());
                 s.trust.replace_mine(vec![])
             } else {
                 s.trust.save()

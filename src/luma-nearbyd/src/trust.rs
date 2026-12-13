@@ -109,6 +109,8 @@ impl Peer {
 #[derive(Default, Serialize, Deserialize)]
 struct Stored {
     v: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mine_for: Option<String>,
     peers: Vec<Peer>,
 }
 
@@ -118,6 +120,9 @@ pub struct TrustStore {
     path: PathBuf,
     saved: BTreeMap<String, Peer>,
     mine: BTreeMap<String, Peer>,
+    /// The sign-in `mine` is for. The keys say it too, but a locked keyring can't be written when the sign-in ends:
+    /// then this one tells the next start that the token it finds there is from before.
+    pub mine_for: Option<String>,
 }
 
 const CONNECT_SYNC: &str = "connect-sync";
@@ -126,18 +131,19 @@ impl TrustStore {
     pub fn load(dir: &Path) -> std::io::Result<TrustStore> {
         let path = dir.join("trust.json");
         let stored: Stored = store::read_json(&path)?.unwrap_or_default();
+        let mine_for = stored.mine_for;
         let (mine, saved) = stored
             .peers
             .into_iter()
             .filter(|p| p.public().is_some())
             .map(|p| (p.id(), p))
             .partition(|(_, p): &(String, Peer)| p.source == CONNECT_SYNC);
-        Ok(TrustStore { path, saved, mine })
+        Ok(TrustStore { path, saved, mine, mine_for })
     }
 
     pub fn save(&self) -> std::io::Result<()> {
         // Saved first: a version that keeps one entry per device takes the last one.
-        store::write_json_private(&self.path, &Stored { v: 1, peers: self.saved.values().chain(self.mine.values()).cloned().collect() })
+        store::write_json_private(&self.path, &Stored { v: 1, mine_for: self.mine_for.clone(), peers: self.saved.values().chain(self.mine.values()).cloned().collect() })
     }
 
     /// A blocked device is blocked; else the account's entry goes before the saved one.

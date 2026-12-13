@@ -150,7 +150,16 @@ pub async fn run(core: Arc<Core>, conn: zbus::Connection) {
             _ = next(&mut state) => false,
             owner = next(&mut owner) => if owner.is_some() { true } else { continue },
         };
-        if let Err(e) = refresh(&core, &conn, offers).await {
+        // A call can wait a minute for the Hub; the end of a sign-in or a removal (StateChanged) can't wait for the call.
+        let mut offers = offers;
+        let done = loop {
+            tokio::select! {
+                biased;
+                _ = next(&mut state) => offers = true,
+                done = refresh(&core, &conn, offers) => break done,
+            }
+        };
+        if let Err(e) = done {
             if !matches!(&e, zbus::Error::MethodError(n, _, _) if n.as_str() == "org.freedesktop.DBus.Error.ServiceUnknown") {
                 eprintln!("luma-nearbyd: Connect Sync: {e}");
             }

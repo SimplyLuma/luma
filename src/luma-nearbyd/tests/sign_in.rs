@@ -61,6 +61,8 @@ struct World {
     asked: usize,
     /// ListDevices' answer; none: the devices with an offer.
     devices: Option<serde_json::Value>,
+    /// NearbyPeers waits for the Hub and doesn't come back.
+    stuck: bool,
 }
 
 /// ListDevices as the service gives it: every device of the account, with an offer or without.
@@ -113,7 +115,10 @@ impl FakeSync {
         }
     }
 
-    fn nearby_peers(&self) -> Result<String, SyncError> {
+    async fn nearby_peers(&self) -> Result<String, SyncError> {
+        if self.0.lock().unwrap().stuck {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
         let w = self.0.lock().unwrap();
         match &w.answer {
             Answer::SignedOut => Err(SyncError::SignedOut("Sign in to Luma Connect first.".into())),
@@ -349,7 +354,7 @@ async fn lab(test: &str) -> Lab {
     std::fs::create_dir_all(&root).unwrap();
     let (mut desk, mut tv, phone) = (Node::new(&root, "Desk"), Node::new(&root, "TV"), Node::new(&root, "Phone"));
     desk.trusts(&[], &[&phone]);
-    let world = World { answer: Answer::Joined("desk-a", serde_json::json!([tv.offer(), phone.offer()])), offers: vec![], asked: 0, devices: None };
+    let world = World { answer: Answer::Joined("desk-a", serde_json::json!([tv.offer(), phone.offer()])), offers: vec![], asked: 0, devices: None, stuck: false };
     let mut sync = Sync { world: Arc::new(Mutex::new(world)), bus: desk.bus.clone(), conn: None };
     sync.start().await;
     desk.up().await;
@@ -580,6 +585,32 @@ async fn a_missing_offer_or_an_odd_list_ends_nothing() {
     until(8, "the service started again", || (desk.known() == both).then_some(())).await;
     assert!(!cast.try_iter().any(|l| l.starts_with("ended")), "the session goes on");
     assert_eq!(sync.last_offer().unwrap().1, desk.mine_token, "the same token");
+    drop((desk, tv, phone));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Connect Sync can wait a minute for the Hub with one answer; a sign-out meanwhile counts at once. The keyring was
+/// locked then: what it still has at the next start isn't used.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hanging_call_and_a_locked_keyring_keep_nothing() {
+    let Lab { root, mut desk, mut tv, phone, mut sync } = lab("locked").await;
+    desk.try_cli(&["receiver", "on"]).unwrap();
+    tv.discover();
+    until(30, "TV finds Desk", || tv.screen("Desk")).await;
+    let keys = std::fs::read(desk.state.join("keys.json")).unwrap();
+    sync.world.lock().unwrap().stuck = true;
+    sync.says("NearbyPeersChanged").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    sync.world.lock().unwrap().answer = Answer::SignedOut;
+    sync.says("StateChanged").await;
+    desk.knows("signed out", PAIRED).await;
+
+    sync.stop().await;
+    desk.kill();
+    std::fs::write(desk.state.join("keys.json"), keys).unwrap();
+    desk.up().await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(tv.screen("Desk").is_none(), "the token from before the sign-out is back");
     drop((desk, tv, phone));
     let _ = std::fs::remove_dir_all(&root);
 }
