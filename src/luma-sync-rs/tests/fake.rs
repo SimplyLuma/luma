@@ -769,3 +769,27 @@ fn another_account_signs_in() {
     fake.sync_all();
     assert_eq!(there.get("slot").unwrap().unwrap().value, b"second");
 }
+
+#[test]
+fn the_first_account_is_back_before_the_app_has_asked() {
+    let fake = Fake::new();
+    let desk = fake.device("Desk", DeviceClass::Computer);
+    let app = desk.client();
+    let store = app.store("saves").unwrap();
+    let mut signals = app.subscribe(&["saves"]).unwrap();
+    let first = store.status().unwrap().account;
+    let put = || store.put(&[Put { name: "slot", value: b"1", base: "" }], OnConflict::KeepBoth).map(|_| ());
+    let mut told = || {
+        let heard = std::iter::from_fn(|| signals.recv_timeout(Duration::ZERO).ok());
+        heard.filter_map(|e| if let Event::StatusChanged(s) = e { Some(s.account) } else { None }).last()
+    };
+    desk.sign_in("other");
+    assert!(told().is_some_and(|account| account != first));
+    desk.sign_in("");
+    assert_eq!(told(), Some(first.clone()));
+    assert_eq!(put().unwrap_err().kind(), ErrorKind::Failed);
+    assert!(store.fetch_changes("", 0).unwrap().more);
+    assert_eq!(store.fetch_changes("", 0).unwrap_err().kind(), ErrorKind::Failed);
+    assert_eq!(store.status().unwrap().account, first);
+    put().unwrap();
+}

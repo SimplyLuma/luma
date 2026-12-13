@@ -148,7 +148,7 @@ impl FakeDevice {
     ///
     /// Subscribers get [`Event::StatusChanged`] and [`Event::Changed`] with `reset`. As on a device, until a client
     /// asks for the status its other calls fail with [`ErrorKind::Failed`](crate::ErrorKind::Failed), and
-    /// `fetch_changes` answers no records, an empty token and `more`.
+    /// `fetch_changes` answers no records, an empty token and `more`, and fails when it is asked from `""` again.
     pub fn sign_in(&self, account: &str) {
         lock(&self.world).sign_in(self.index, account);
     }
@@ -262,7 +262,7 @@ impl Backend for App {
     }
 
     fn fetch_changes(&self, zone: &str, token: &str, limit: u32) -> Result<Changes> {
-        let reset = self.call(|w| Ok(w.starts_over(self.device, self.connection, token)));
+        let reset = self.call(|w| w.starts_over(self.device, self.connection, token));
         match reset {
             Ok(true) => return Ok(Changes { more: true, ..Changes::default() }),
             Ok(false) => {}

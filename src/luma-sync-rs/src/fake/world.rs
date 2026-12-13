@@ -152,8 +152,9 @@ pub(super) struct World {
     mounted: String,
     hubs: HashMap<String, Hub>,
     stores: u64,
-    /// The account each connection was last told about, and the one it was told to start over for.
-    told: HashMap<u64, String>,
+    /// The account each connection asked about (`None`: it heard of another one and hasn't asked since), and the one it
+    /// was told to start over for.
+    told: HashMap<u64, Option<String>>,
     restarted: HashMap<u64, String>,
     pub devices: Vec<Machine>,
     pub labels: Option<Vec<String>>,
@@ -416,6 +417,7 @@ impl World {
         let left = std::mem::replace(&mut device.account, account.to_owned());
         device.kept.insert(left, before);
         let zones: Vec<String> = device.subscriptions.iter().flat_map(|sub| sub.zones.iter().cloned()).collect();
+        self.told.extend(device.subscriptions.iter().map(|sub| (sub.connection, None)));
         self.mount(d);
         self.open_subscribed(d, &zones);
         self.service_is_back(d);
@@ -423,31 +425,35 @@ impl World {
 
     /// From this answer on the connection knows whose data it works with.
     pub fn told(&mut self, d: usize, connection: u64) {
-        self.told.insert(connection, self.devices[d].account.clone());
+        self.told.insert(connection, Some(self.devices[d].account.clone()));
         self.restarted.remove(&connection);
     }
 
-    /// A connection that was last told about another account does nothing; a new one has nothing from before.
+    /// A connection that asked about another account does nothing; a new one has nothing from before.
     pub fn check_account(&mut self, d: usize, connection: u64) -> Result<()> {
         let account = &self.devices[d].account;
-        if self.told.entry(connection).or_insert_with(|| account.clone()) == account {
+        if self.told.entry(connection).or_insert_with(|| Some(account.clone())).as_ref() == Some(account) {
             return Ok(());
         }
         Err(Error::new(ErrorKind::Failed, "Another Luma account is signed in on this device now."))
     }
 
-    /// `fetch_changes` from a connection that hasn't heard of the change: told to start over, it knows once it does.
-    pub fn starts_over(&mut self, d: usize, connection: u64, token: &str) -> bool {
-        if self.check_account(d, connection).is_ok() {
-            return false;
-        }
+    /// `fetch_changes` from a connection that hasn't asked since the change: told to start over, it knows once it does.
+    /// Not if the change was signalled to it: then only the status says whose the records are.
+    pub fn starts_over(&mut self, d: usize, connection: u64, token: &str) -> Result<bool> {
+        let Err(error) = self.check_account(d, connection) else {
+            return Ok(false);
+        };
         let account = self.devices[d].account.clone();
         if token.is_empty() && self.restarted.get(&connection) == Some(&account) {
+            if self.told.get(&connection) == Some(&None) {
+                return Err(error);
+            }
             self.told(d, connection);
-            return false;
+            return Ok(false);
         }
         self.restarted.insert(connection, account);
-        true
+        Ok(true)
     }
 
     pub fn portal_is_back(&mut self, d: usize) {

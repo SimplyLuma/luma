@@ -11,7 +11,7 @@ use std::time::Duration;
 use async_io::Timer;
 use futures_lite::{future, StreamExt};
 use zbus::export::serde::Serialize;
-use zbus::message::Type as MessageType;
+use zbus::message::{Sequence, Type as MessageType};
 use zbus::zvariant::{DynamicDeserialize, DynamicType, Fd, OwnedValue, Value};
 use zbus::{Connection, MatchRule, Message, MessageStream};
 
@@ -39,6 +39,21 @@ const RETRY: (Duration, Duration) = (Duration::from_secs(1), Duration::from_secs
 type Dict = HashMap<String, OwnedValue>;
 
 static CONNECTION: Mutex<Option<Connection>> = Mutex::new(None);
+/// The status in the newest message that had one, an answer or a signal, and its place on the bus. A signal can wait to
+/// be read while a later answer is here already: the app would end on the older one, and it names another account.
+static STATUS: Mutex<Option<(Sequence, StatusInfo)>> = Mutex::new(None);
+
+fn heard(message: &Message, status: &StatusInfo) {
+    let mut newest = STATUS.lock().unwrap_or_else(|e| e.into_inner());
+    let place = message.recv_position();
+    if newest.as_ref().is_none_or(|(before, _)| *before < place) {
+        *newest = Some((place, status.clone()));
+    }
+}
+
+fn newest_status() -> Option<StatusInfo> {
+    STATUS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, status)| status.clone())
+}
 
 fn cached() -> std::sync::MutexGuard<'static, Option<Connection>> {
     CONNECTION.lock().unwrap_or_else(|e| e.into_inner())
@@ -63,6 +78,7 @@ where
         let mut shared = cached();
         if shared.as_ref().is_some_and(|c| c.unique_name() == conn.unique_name()) {
             *shared = None; // the bus went away: the next call connects again
+            *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
     }
     Ok(reply?)
@@ -125,7 +141,9 @@ impl Backend for Portal {
     }
 
     fn status(&self, zone: &str) -> Result<StatusInfo> {
-        let (status,): (Dict,) = self.call("GetStatus", &())?;
+        let reply = self.send(self.timeout, "GetStatus", &())?;
+        let (status,): (Dict,) = parse(&reply)?;
+        heard(&reply, &StatusInfo::from_map(&status, None));
         Ok(StatusInfo::from_map(&status, Some(zone)))
     }
 
@@ -256,7 +274,7 @@ impl Backend for Portal {
             let owners = MessageStream::for_match_rule(owners, &conn, Some(QUEUED_SIGNALS)).await?;
             let signals = MessageStream::for_match_rule(signals, &conn, Some(QUEUED_SIGNALS)).await?;
             let owner = start(&conn, &zones).await?;
-            let mailbox = Arc::new(Mailbox::default());
+            let mailbox = Arc::new(Mailbox::with_status(newest_status));
             let pump = Pump { conn: conn.clone(), zones, owner: Some(owner), mailbox: mailbox.clone() };
             // On the connection's executor, so the bus is read whether or not the app reads its signals: a full
             // stream would hold up every call on the connection.
@@ -340,8 +358,11 @@ impl Pump {
         };
         self.owner = Some(owner);
         let status = within(DEFAULT_TIMEOUT, method(&self.conn, "GetStatus", &())).await;
-        if let Ok((status,)) = status.and_then(|reply| parse::<(Dict,)>(&reply)) {
-            self.mailbox.push(Event::StatusChanged(StatusInfo::from_map(&status, None)));
+        if let Ok((reply, (status,))) = status.and_then(|reply| parse::<(Dict,)>(&reply).map(|status| (reply, status)))
+        {
+            let status = StatusInfo::from_map(&status, None);
+            heard(&reply, &status);
+            self.mailbox.push(Event::StatusChanged(status));
         }
         for zone in &self.zones {
             let (siblings, leases) = (vec![], vec![]);
@@ -382,7 +403,9 @@ fn read(message: &Message, zones: &[String]) -> Option<Event> {
         }
         "StatusChanged" => {
             let (status,): (Dict,) = body.deserialize().ok()?;
-            Some(Event::StatusChanged(StatusInfo::from_map(&status, None)))
+            let status = StatusInfo::from_map(&status, None);
+            heard(message, &status);
+            Some(Event::StatusChanged(status))
         }
         _ => None,
     }

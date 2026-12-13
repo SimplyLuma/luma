@@ -211,8 +211,10 @@ data, its own unsent writes and its own permission on the device.
 
 Your app gets `StatusChanged`, and `Changed` with `reset` for each subscribed
 zone. Until it calls `GetStatus`, its other calls answer `Failed`, and
-`FetchChanges` answers no records, the token `""` and `more` true. So a save
-loaded under one account can't be written under the next by mistake.
+`FetchChanges` answers no records, the token `""` and `more` true; asked again
+from `""`, it answers `Failed` too. So a save loaded under one account can't be
+written under the next by mistake. This also holds when the first account comes
+back before your app has asked.
 
 Keep the `account` value of `GetStatus` beside your own data, and compare it at
 start and after every `StatusChanged`:
