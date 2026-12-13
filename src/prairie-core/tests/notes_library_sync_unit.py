@@ -337,5 +337,35 @@ class DeletionTests(unittest.TestCase):
         self.assertEqual(a.get_note(ids[0]).body,'from b')
         self.assertEqual(len(a.list_notes(deleted=True)),2,'and no other copy')
 
+    def sign_in_anew(self,name):
+        from uuid import uuid4
+        old=self.syncs[name]
+        session=NotesSession(str(uuid4()),'synthetic-notes-token','a'*64,'Notes fixture',old.session.hub)
+        self.syncs[name]=NotesLibrarySync(session,NotesHubClient(self.server.address),old.directory)
+    def restored_on_b(self):
+        a,b=self.stores['a'],self.stores['b']
+        page,other=(a.create_note(title=f'Page {index}',body='text').id for index in range(2))
+        self.round()
+        self.hub.revision+=500                          # an account with some history
+        a.soft_delete_note(page);self.round();b.restore_note(page)
+        return page,other
+    def test_restored_then_signed_in_anew_before_it_was_sent(self):
+        page,other=self.restored_on_b()
+        self.sign_in_anew('b');self.round('baba')
+        self.assertEqual((self.live('a'),self.live('b')),({page,other},)*2)
+        self.stores['a'].soft_delete_note(page);self.round()
+        self.assertEqual((self.live('a'),self.live('b')),({other},)*2)
+    def test_a_deletion_counts_after_the_host_started_over(self):
+        for anew in (False,True):
+            with self.subTest(signed_in_anew=anew):
+                page,other=self.restored_on_b();self.round('baba')
+                self.hub.rows.clear();self.hub.revision=0   # its revisions start from 1 again
+                if anew:self.sign_in_anew('a');self.sign_in_anew('b')
+                self.round()
+                self.assertLessEqual({page,other},self.hub.live())
+                self.stores['a'].soft_delete_note(page);self.round()
+                self.assertNotIn(page,self.live('a')|self.live('b'))
+                self.assertEqual(self.live('a'),self.live('b'))
+
 
 if __name__=='__main__':unittest.main()

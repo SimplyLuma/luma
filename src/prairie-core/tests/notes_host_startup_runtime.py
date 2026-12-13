@@ -126,6 +126,8 @@ def main():
         settle(lambda: window.editor.get_editable(), 'the shared page becomes editable once Connect answers',
                max(5.0, 40 * COST))
         filled = time.monotonic() - started
+        settle(lambda: 'Shared with me' in list(labels(window.sidebar_list)), 'the sidebar lists what is shared',
+               max(5.0, 40 * COST))
         text = list(labels(window.sidebar_list))
         assert 'Shared with me' in text, f'the shared page is listed as shared: {text}'
         assert named(window.sidebar_list, 'nt-collaboration-invitation'), 'the invitation is listed'

@@ -7,7 +7,7 @@ import time
 import uuid
 
 from .connect_notes import note_etag
-from .connect_notes_deletions import brought_back, follow_records, still_deleted
+from .connect_notes_deletions import brought_back, follow_records, forget_listed, still_deleted
 from .connect_sync import ConnectError, HubResponseError
 from .notes_account import NotesBlobClient
 from .notes_attachments import store_picture
@@ -317,6 +317,7 @@ class NotesLibrarySync:
             self._parents(store)
             # Pages the Hub has a deletion record for, the same way the system's sync follows them.
             follow_records(records,store,{**remote,**dict.fromkeys(held)},None,cut_short=False)
+            forget_listed(store,remote,{note.id for note in store.list_notes()})
             records.save(store)
             waiting = held - unreadable
             held |= records.held
