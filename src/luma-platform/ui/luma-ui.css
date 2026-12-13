@@ -10,6 +10,13 @@ window.luma-app-window.lumaui-tablet-mode .luma-window-body.lumaui-frame-sidebar
 window.luma-app-window.lumaui-tablet-mode .luma-island {
   padding-top: 0; border-radius: var(--lumaui-tablet-frame-island-radius);
 }
+/* Beside a frame sidebar the toolkit drops the body's bottom gutter and hangs
+ * it on the island and the details pane instead. Here the body keeps its own,
+ * so that margin would count twice (12 + 8 under the island, 12 beside it). */
+window.luma-app-window.lumaui-tablet-mode .luma-window-body.lumaui-frame-sidebar .luma-island:not(.compact),
+window.luma-app-window.lumaui-tablet-mode .luma-window-body.lumaui-frame-sidebar box.lumaui-details {
+  margin-bottom: 0;
+}
 /* Phone clients use the whole surface, with one shared status inset (none
  * when maximized below the Shell's own status strut: lumaui-status-reserved). Keep
  * frame ownership here too: an app's legacy island margin must not override
