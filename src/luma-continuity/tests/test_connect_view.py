@@ -1,6 +1,6 @@
 import unittest
 
-from luma_continuity.connect_view import (device_icon, discoverable_subtitle, format_phone, held_rows, held_things,
+from luma_continuity.connect_view import (device_icon, discoverable_subtitle, format_phone, held_rows, held_things, held_types,
                                          profile_subtitles,
                                          service_subtitle, sign_in_subtitle, stable, when_text)
 
@@ -85,6 +85,14 @@ class ConnectViewTest(unittest.TestCase):
         row, = held_rows(self.held('notes', count=1), 'this phone')
         self.assertEqual((row['title'], row['detail']), ('One note is paused', 'Luma can’t tell which account it belongs to.'))
         self.assertEqual(held_things(self.held('notes', 'leaf-books'))[0], 'notes and books')
+
+    def test_what_connect_sync_holds_joins_the_rows(self):
+        state = {'held': {'passwords': {'held': 'x', 'held_reason': 'other-account', 'local_count': 3}, 'wifi': {'held_reason': 'other-account', 'local_count': 0},
+                          'continue': {'held_reason': 'owner-unknown'}, 'later': {'held_reason': 'owner-unknown'}, 'apps': 'x'}}
+        rows = held_rows([*self.held('notes'), *held_types(state)], 'this computer')
+        self.assertEqual([row['title'] for row in rows], ['Notes and open items are paused', 'These passwords belong to another Luma account'])
+        for odd in (None, {}, {'held': None}, {'held': []}):
+            self.assertEqual(held_types(odd), [])
 
     def test_things_only_on_this_device(self):
         def said(count, name='Alex', **more):
