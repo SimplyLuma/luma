@@ -185,7 +185,8 @@ jobs:
       - name: The signed app bundles beside the OS commit and the first boot
         run: |
           root=$([ "$(id -u)" = 0 ] || echo sudo)
-          $root /usr/bin/python3 -B tests/os/test_app_baseline_ref.py
+          $root install -d -m 0755 "$PWD/build/first-boot-apps"
+          $root env LUMA_BASELINE_TEST_DIR="$PWD/build/first-boot-apps" /usr/bin/python3 -B tests/os/test_app_baseline_ref.py
           $root install -d -m 0755 /run/luma-handoff-test
           $root env PYTHONPATH=src/luma-installer /usr/bin/python3 -B tests/os/test_app_baseline_handoff.py /run/luma-handoff-test
 
