@@ -1,0 +1,798 @@
+From: Project Luma
+Subject: [PATCH] settings: Double-tap to wake on the Screen lock page
+
+Luma's Mutter (0060) wakes a dark screen on two taps of a touchscreen or a
+screen's own pen, switched by org.projectluma.peripherals.touchscreen
+double-tap-to-wake. Screen lock gets its switch, "Double-tap to wake", under
+"Turn the screen off after".
+
+The Settings window's page reads and writes the key through the Privacy
+adapter's GSettings table, a table of its own so the page is ready without
+it. The GNOME Privacy panel's native page binds it through a fourth
+CcLumaPreferences observer: writability, recovery record, async write and a
+redraw on change, as its other rows.
+
+The row is shown only where the key is installed and a touchscreen, or a pen
+digitizer libwacom describes as built into a display or the computer, is
+attached: the inputs Mutter's input mapper ties to a monitor. A separate
+drawing tablet wakes the screen as a mouse does and adds no row. Devices come
+from GsdDeviceManager (udev, as the Mouse and Wacom panels use), so the row
+follows hotplug.
+
+Tests: luma-settings-live-you writes and reads the key back on a test copy of
+the schema; test-luma-view /settings/view/double-tap-to-wake covers both
+pages, the row's place, no row without the key, without a touchscreen or with
+a separate tablet, and the row leaving with the last touchscreen.
+
+diff --git a/panels/privacy/screen/cc-screen-page.c b/panels/privacy/screen/cc-screen-page.c
+index 1b32324..1f3fb58 100644
+--- a/panels/privacy/screen/cc-screen-page.c
++++ b/panels/privacy/screen/cc-screen-page.c
+@@ -8,6 +8,7 @@
+  */
+ #include "cc-screen-page.h"
+ #include "../../../shell/cc-luma-view.h"
++#include "../../../shell/cc-luma-screen-touch.h"
+ #include <luma-ui.h>
+ 
+ struct _CcScreenPage { AdwNavigationPage parent_instance; };
+@@ -26,8 +27,12 @@ static void cc_screen_page_init (CcScreenPage *self)
+   g_autoptr(CcLumaPreferences) lock = cc_luma_preferences_new_native (CC_LUMA_PREFS_SCREEN_LOCK, &error);
+   g_autoptr(CcLumaPreferences) session = lock ? cc_luma_preferences_new_native (CC_LUMA_PREFS_SESSION_IDLE, &error) : NULL;
+   g_autoptr(CcLumaPreferences) notifications = session ? cc_luma_preferences_new_native (CC_LUMA_PREFS_NOTIFICATIONS, &error) : NULL;
++  /* Mutter 0060's key; without it the page has no double-tap row. */
++  const char * const wake_keys[] = { CC_LUMA_TOUCH_WAKE_KEY, NULL };
++  g_autoptr(CcLumaPreferences) wake = notifications && cc_luma_touch_wake_installed () ?
++    cc_luma_preferences_new_schema (CC_LUMA_TOUCH_WAKE_SCHEMA, NULL, wake_keys, NULL) : NULL;
+   g_autofree char *backup = g_build_filename (g_get_user_data_dir (), "luma", "settings", "backups", NULL);
+-  GtkWidget *view = notifications ? cc_luma_view_new_screen_lock (lock, session, notifications, backup, &error) : NULL;
++  GtkWidget *view = notifications ? cc_luma_view_new_screen_lock (lock, session, notifications, wake, backup, &error) : NULL;
+   if (view) cc_luma_view_set_error_handler (view, failed, NULL);
+   else {
+     view = gtk_label_new (error ? error->message : "Screen lock preferences are unavailable");
+diff --git a/shell/cc-luma-live-privacy.c b/shell/cc-luma-live-privacy.c
+index a130fe6..68134be 100644
+--- a/shell/cc-luma-live-privacy.c
++++ b/shell/cc-luma-live-privacy.c
+@@ -11,6 +11,9 @@
+  *  - file history and trash: org.gnome.desktop.privacy remember-recent-files,
+  *    recent-files-max-age, remove-old-trash-files, remove-old-temp-files,
+  *    old-files-age.
++ *  - double tap to wake: Luma's Mutter org.projectluma.peripherals.touchscreen
++ *    double-tap-to-wake (mutter 0060), only where it is installed; the page
++ *    shows it only with a touchscreen or a screen's own pen attached.
+  * Problem reports (v70's never/ask/auto has no GNOME owner) and device
+  * security (no firmware-security reader here yet) stay on their panel. */
+ #include "cc-luma-live-gsettings.h"
+@@ -35,13 +38,18 @@ static const CcLumaGsRow rows[] = {
+   { "temp", PRIVACY, "remove-old-temp-files", CC_LUMA_GS_BOOLEAN },
+ };
+ 
++/* Apart from rows: the page is ready without it (older Mutter has no key). */
++static const CcLumaGsRow touch_rows[] = {
++  { "lock.tapWake", "org.projectluma.peripherals.touchscreen", "double-tap-to-wake", CC_LUMA_GS_BOOLEAN },
++};
++
+ static const struct { const char *key, *table, *id; } stores[] = {
+   { "appLoc", "location", "location" }, { "appCam", "devices", "camera" }, { "appMic", "devices", "microphone" },
+ };
+ 
+ typedef struct {
+   CcLumaFixture *model;
+-  CcLumaGsTable *table;
++  CcLumaGsTable *table, *touch;
+   GSettings *saver, *privacy;
+   GDBusConnection *bus;
+   GCancellable *cancel;
+@@ -207,6 +215,7 @@ privacy_write (gpointer state, const char *key, JsonNode *value, GError **error)
+ {
+   Privacy *p = state;
+   if (cc_luma_gs_table_covers (p->table, key)) return cc_luma_gs_table_write (p->table, key, value, error);
++  if (cc_luma_gs_table_covers (p->touch, key)) return cc_luma_gs_table_write (p->touch, key, value, error);
+   GType type = value && JSON_NODE_HOLDS_VALUE (value) ? json_node_get_value_type (value) : G_TYPE_INVALID;
+   const char *text = type == G_TYPE_STRING ? json_node_get_string (value) : NULL;
+   char *end = NULL;
+@@ -278,6 +287,7 @@ privacy_start (CcLumaFixture *model)
+   for (guint s = 0; s < G_N_ELEMENTS (stores); s++)
+     p->app_ids[s] = g_hash_table_new_full (g_str_hash, g_str_equal, g_free, g_free);
+   p->table = cc_luma_gs_table_new (model, rows, G_N_ELEMENTS (rows));
++  p->touch = cc_luma_gs_table_new (model, touch_rows, G_N_ELEMENTS (touch_rows));
+   p->saver = installed (SAVER);
+   p->privacy = installed (PRIVACY);
+   const char *keys[] = { "lock.delay", "histKeep", "trashAge" };
+@@ -306,6 +316,7 @@ privacy_unref (Privacy *p)
+   g_clear_object (&p->saver);
+   g_clear_object (&p->privacy);
+   cc_luma_gs_table_free (p->table);
++  cc_luma_gs_table_free (p->touch);
+   for (guint s = 0; s < G_N_ELEMENTS (stores); s++) g_hash_table_unref (p->app_ids[s]);
+   g_object_unref (p->model);
+   g_free (p);
+diff --git a/shell/cc-luma-live.c b/shell/cc-luma-live.c
+index 790e511..bacdafd 100644
+--- a/shell/cc-luma-live.c
++++ b/shell/cc-luma-live.c
+@@ -229,6 +229,11 @@ cc_luma_live_model_new (GError **error)
+    * on a private bus (switch → SetCapability → Apps → the switch read back);
+    * the VM run with the real Shell is still owed. */
+   cc_luma_fixture_verify_key (model, "layerCap");
++  /* Double tap to wake: the switch writes Mutter's double-tap-to-wake and
++   * reads it back (luma-settings-live-you against the key's schema, and
++   * test-luma-view /settings/view/double-tap-to-wake); the run on a
++   * touchscreen under Mutter 0060 is still owed. */
++  cc_luma_fixture_verify_key (model, "lock.tapWake");
+   /* Connect Sync's switches: SetEnabled, SetCategory and SetAppEnabled on
+    * luma-connect-syncd, read back by StateChanged/AppsChanged (two-VM run
+    * connect-sync-ui, 2026-11-22). */
+diff --git a/shell/cc-luma-privacy.c b/shell/cc-luma-privacy.c
+index 8adcf23..45df25e 100644
+--- a/shell/cc-luma-privacy.c
++++ b/shell/cc-luma-privacy.c
+@@ -8,6 +8,7 @@ static const Field fields[] = {
+   { "p-lock", "lock.delay", G_TYPE_STRING, { "0", "30", "60", "300", NULL } },
+   { "p-lock", "lock.auto", G_TYPE_BOOLEAN, { NULL } },
+   { "p-lock", "lock.notes", G_TYPE_BOOLEAN, { NULL } },
++  { "p-lock", "lock.tapWake", G_TYPE_BOOLEAN, { NULL } },
+   { "p-loc", "loc", G_TYPE_BOOLEAN, { NULL } },
+   { "p-cam", "cam", G_TYPE_BOOLEAN, { NULL } },
+   { "p-mic", "mic", G_TYPE_BOOLEAN, { NULL } },
+@@ -29,6 +30,8 @@ gboolean cc_luma_privacy_page (const char *page)
+   for (guint i = 0; i < G_N_ELEMENTS (fields); i++) if (g_str_equal (page, fields[i].page)) return TRUE;
+   return FALSE;
+ }
++/* Only where its owner is installed (Mutter 0060); a fixture may omit it. */
++static gboolean optional (const Field *field) { return g_str_equal (field->key, "lock.tapWake"); }
+ static gboolean valid (const Field *field, JsonNode *value)
+ {
+   if (!value || !JSON_NODE_HOLDS_VALUE (value) || json_node_get_value_type (value) != field->type) return FALSE;
+@@ -54,7 +57,10 @@ static gboolean live_valid (CcLumaFixture *model)
+ gboolean cc_luma_privacy_validate (CcLumaFixture *model)
+ {
+   if (cc_luma_fixture_is_live (model)) return live_valid (model);
+-  for (guint i = 0; i < G_N_ELEMENTS (fields); i++) if (!valid (&fields[i], cc_luma_fixture_get (model, fields[i].key))) return FALSE;
++  for (guint i = 0; i < G_N_ELEMENTS (fields); i++) {
++    JsonNode *n = cc_luma_fixture_get (model, fields[i].key);
++    if (!(optional (&fields[i]) && !n) && !valid (&fields[i], n)) return FALSE;
++  }
+   for (guint i = 0; i < G_N_ELEMENTS (permissions); i++) {
+     JsonNode *node = cc_luma_fixture_get (model, permissions[i].key);
+     if (!node || !JSON_NODE_HOLDS_OBJECT (node)) return FALSE;
+diff --git a/shell/cc-luma-screen-touch.c b/shell/cc-luma-screen-touch.c
+new file mode 100644
+index 0000000..2eea0c6
+--- /dev/null
++++ b/shell/cc-luma-screen-touch.c
+@@ -0,0 +1,116 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++/* Double tap to wake takes taps from the inputs Mutter's input mapper ties
++ * to a monitor: touchscreens, and pen digitizers libwacom describes as
++ * built into a display or into the computer. A separate drawing tablet
++ * wakes the screen as a mouse does, so it doesn't count. Devices come from
++ * GsdDeviceManager (udev), the list the Mouse and Wacom panels use. */
++#include "cc-luma-screen-touch.h"
++#include "gsd-device-manager.h"
++#ifdef LUMA_SCREEN_TOUCH_WACOM
++#include <libwacom/libwacom.h>
++#endif
++
++gboolean
++cc_luma_touch_wake_installed (void)
++{
++  GSettingsSchemaSource *source = g_settings_schema_source_get_default ();
++  g_autoptr (GSettingsSchema) schema = source ? g_settings_schema_source_lookup (source, CC_LUMA_TOUCH_WAKE_SCHEMA, TRUE) : NULL;
++  if (!schema || !g_settings_schema_has_key (schema, CC_LUMA_TOUCH_WAKE_KEY)) return FALSE;
++  g_autoptr (GSettingsSchemaKey) key = g_settings_schema_get_key (schema, CC_LUMA_TOUCH_WAKE_KEY);
++  return g_variant_type_equal (g_settings_schema_key_get_value_type (key), G_VARIANT_TYPE_BOOLEAN);
++}
++
++struct _CcLumaScreenTouch {
++  GObject parent_instance;
++  GHashTable *devices; /* GsdDevice on a screen */
++};
++G_DEFINE_FINAL_TYPE (CcLumaScreenTouch, cc_luma_screen_touch, G_TYPE_OBJECT)
++static guint changed_signal;
++
++static gboolean
++on_a_screen (GsdDevice *device)
++{
++  GsdDeviceType type = gsd_device_get_device_type (device);
++  if (type & GSD_DEVICE_TYPE_TOUCHSCREEN) return TRUE;
++  if (!(type & GSD_DEVICE_TYPE_TABLET)) return FALSE;
++#ifdef LUMA_SCREEN_TOUCH_WACOM
++  static WacomDeviceDatabase *database;
++  const char *path = gsd_device_get_device_file (device);
++  if (!path) return FALSE;
++  if (!database) database = libwacom_database_new ();
++  if (!database) return FALSE;
++  WacomError *error = libwacom_error_new ();
++  WacomDevice *wacom = libwacom_new_from_path (database, path, WFALLBACK_NONE, error);
++  libwacom_error_free (&error);
++  if (!wacom) return FALSE;
++  gboolean built_in = (libwacom_get_integration_flags (wacom) &
++                       (WACOM_DEVICE_INTEGRATED_DISPLAY | WACOM_DEVICE_INTEGRATED_SYSTEM)) != 0;
++  libwacom_destroy (wacom);
++  return built_in;
++#else
++  return FALSE;
++#endif
++}
++
++static void
++device_added (CcLumaScreenTouch *self, GsdDevice *device)
++{
++  if (!GSD_IS_DEVICE (device) || g_hash_table_contains (self->devices, device) || !on_a_screen (device)) return;
++  g_hash_table_add (self->devices, g_object_ref (device));
++  if (g_hash_table_size (self->devices) == 1) g_signal_emit (self, changed_signal, 0);
++}
++
++static void
++device_removed (CcLumaScreenTouch *self, GsdDevice *device)
++{
++  if (g_hash_table_remove (self->devices, device) && g_hash_table_size (self->devices) == 0)
++    g_signal_emit (self, changed_signal, 0);
++}
++
++static void
++cc_luma_screen_touch_finalize (GObject *object)
++{
++  g_hash_table_unref (CC_LUMA_SCREEN_TOUCH (object)->devices);
++  G_OBJECT_CLASS (cc_luma_screen_touch_parent_class)->finalize (object);
++}
++
++static void
++cc_luma_screen_touch_class_init (CcLumaScreenTouchClass *klass)
++{
++  G_OBJECT_CLASS (klass)->finalize = cc_luma_screen_touch_finalize;
++  changed_signal = g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST,
++                                 0, NULL, NULL, NULL, G_TYPE_NONE, 0);
++}
++
++static void
++cc_luma_screen_touch_init (CcLumaScreenTouch *self)
++{
++  self->devices = g_hash_table_new_full (g_direct_hash, g_direct_equal, g_object_unref, NULL);
++}
++
++CcLumaScreenTouch *
++cc_luma_screen_touch_get (void)
++{
++  GdkDisplay *display = gdk_display_get_default ();
++  if (!display) return NULL;
++  CcLumaScreenTouch *self = g_object_get_data (G_OBJECT (display), "cc-luma-screen-touch");
++  if (self) return self;
++  self = g_object_new (CC_TYPE_LUMA_SCREEN_TOUCH, NULL);
++  g_object_set_data_full (G_OBJECT (display), "cc-luma-screen-touch", self, g_object_unref);
++  GsdDeviceManager *manager = gsd_device_manager_get ();
++  const GsdDeviceType types[] = { GSD_DEVICE_TYPE_TOUCHSCREEN, GSD_DEVICE_TYPE_TABLET };
++  for (guint i = 0; i < G_N_ELEMENTS (types); i++)
++    {
++      g_autoptr (GList) devices = gsd_device_manager_list_devices (manager, types[i]);
++      for (GList *l = devices; l; l = l->next) device_added (self, l->data);
++    }
++  g_signal_connect_object (manager, "device-added", G_CALLBACK (device_added), self, G_CONNECT_SWAPPED);
++  g_signal_connect_object (manager, "device-removed", G_CALLBACK (device_removed), self, G_CONNECT_SWAPPED);
++  return self;
++}
++
++gboolean
++cc_luma_screen_touch_present (CcLumaScreenTouch *self)
++{
++  return self && g_hash_table_size (self->devices) > 0;
++}
+diff --git a/shell/cc-luma-screen-touch.h b/shell/cc-luma-screen-touch.h
+new file mode 100644
+index 0000000..e77adbf
+--- /dev/null
++++ b/shell/cc-luma-screen-touch.h
+@@ -0,0 +1,20 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++#pragma once
++#include <gio/gio.h>
++
++G_BEGIN_DECLS
++/* Mutter's double tap to wake (mutter 0060). */
++#define CC_LUMA_TOUCH_WAKE_SCHEMA "org.projectluma.peripherals.touchscreen"
++#define CC_LUMA_TOUCH_WAKE_KEY "double-tap-to-wake"
++/* TRUE where the installed schemas have the boolean key. */
++gboolean cc_luma_touch_wake_installed (void);
++
++/* Whether a touchscreen, or a pen digitizer built into a screen, is
++ * attached: the inputs double tap to wake listens to. ::changed is emitted
++ * when the first one arrives or the last one leaves. */
++#define CC_TYPE_LUMA_SCREEN_TOUCH (cc_luma_screen_touch_get_type ())
++G_DECLARE_FINAL_TYPE (CcLumaScreenTouch, cc_luma_screen_touch, CC, LUMA_SCREEN_TOUCH, GObject)
++/* One per display; NULL without a display. */
++CcLumaScreenTouch *cc_luma_screen_touch_get (void);
++gboolean cc_luma_screen_touch_present (CcLumaScreenTouch *self);
++G_END_DECLS
+diff --git a/shell/cc-luma-view-live-lock.c b/shell/cc-luma-view-live-lock.c
+index 314e641..8480b91 100644
+--- a/shell/cc-luma-view-live-lock.c
++++ b/shell/cc-luma-view-live-lock.c
+@@ -1,11 +1,14 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+ #include "cc-luma-rows.h"
++#include "cc-luma-screen-touch.h"
+ 
+ struct _CcLumaLiveLock {
+-  CcLumaPreferences *prefs[3];
++  /* Screen lock, session idle, notifications; double tap to wake where
++   * Mutter has it (NULL otherwise). */
++  CcLumaPreferences *prefs[4];
+   GCancellable *write;
+   char *backup, *blank, *delay;
+-  gboolean ready, automatic, notifications;
++  gboolean ready, automatic, notifications, wake;
+   guint idle_seconds, delay_seconds;
+ };
+ static void changed (CcLumaPreferences *source, GtkWidget *root)
+@@ -15,11 +18,12 @@ static void changed (CcLumaPreferences *source, GtkWidget *root)
+ }
+ CcLumaLiveLock *cc_luma_live_lock_new (CcLumaPreferences *lock,
+   CcLumaPreferences *session, CcLumaPreferences *notifications,
+-  const char *backup, GError **error)
++  CcLumaPreferences *wake, const char *backup, GError **error)
+ {
+   if (g_getenv ("LUMA_SETTINGS_FIXTURE") || !CC_IS_LUMA_PREFERENCES (lock) ||
+       !CC_IS_LUMA_PREFERENCES (session) || !CC_IS_LUMA_PREFERENCES (notifications) ||
+       lock == session || lock == notifications || session == notifications ||
++      (wake && (!CC_IS_LUMA_PREFERENCES (wake) || wake == lock || wake == session || wake == notifications)) ||
+       !backup || !g_path_is_absolute (backup)) {
+     g_set_error_literal (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT,
+       "Live Screen lock requires dedicated native observers and a recovery directory outside fixture mode");
+@@ -28,11 +32,13 @@ CcLumaLiveLock *cc_luma_live_lock_new (CcLumaPreferences *lock,
+   CcLumaLiveLock *self = g_new0 (CcLumaLiveLock, 1);
+   self->prefs[0] = g_object_ref (lock); self->prefs[1] = g_object_ref (session);
+   self->prefs[2] = g_object_ref (notifications); self->backup = g_strdup (backup);
++  if (wake) self->prefs[3] = g_object_ref (wake);
+   return self;
+ }
+ void cc_luma_live_lock_start (View *v)
+ {
+-  for (guint i = 0; i < 3; i++) {
++  for (guint i = 0; i < G_N_ELEMENTS (v->live_lock->prefs); i++) {
++    if (!v->live_lock->prefs[i]) continue;
+     g_signal_connect_object (v->live_lock->prefs[i], "changed", G_CALLBACK (changed), v->root, 0);
+     cc_luma_preferences_start (v->live_lock->prefs[i]);
+   }
+@@ -42,7 +48,9 @@ void cc_luma_live_lock_free (CcLumaLiveLock *self)
+   if (!self) return;
+   if (self->write) g_cancellable_cancel (self->write);
+   g_clear_object (&self->write);
+-  for (guint i = 0; i < 3; i++) { cc_luma_preferences_stop (self->prefs[i]); g_object_unref (self->prefs[i]); }
++  for (guint i = 0; i < G_N_ELEMENTS (self->prefs); i++) if (self->prefs[i]) {
++    cc_luma_preferences_stop (self->prefs[i]); g_object_unref (self->prefs[i]);
++  }
+   g_free (self->backup); g_free (self->blank); g_free (self->delay); g_free (self);
+ }
+ const char *cc_luma_live_lock_text (CcLumaLiveLock *self, const char *key)
+@@ -53,6 +61,7 @@ const char *cc_luma_live_lock_text (CcLumaLiveLock *self, const char *key)
+ gboolean cc_luma_live_lock_flag (CcLumaLiveLock *self, const char *key)
+ {
+   return self->ready && (g_str_equal (key, "lock.auto") ? self->automatic :
++    g_str_equal (key, "lock.tapWake") ? self->wake :
+     g_str_equal (key, "lock.notes") && self->notifications);
+ }
+ static gint owner_key (const char *key, const char **native)
+@@ -61,12 +70,13 @@ static gint owner_key (const char *key, const char **native)
+   if (g_str_equal (key, "lock.delay")) { *native = "lock-delay"; return 0; }
+   if (g_str_equal (key, "lock.blank")) { *native = "idle-delay"; return 1; }
+   if (g_str_equal (key, "lock.notes")) { *native = "show-in-lock-screen"; return 2; }
++  if (g_str_equal (key, "lock.tapWake")) { *native = CC_LUMA_TOUCH_WAKE_KEY; return 3; }
+   return -1;
+ }
+ gboolean cc_luma_live_lock_editable (CcLumaLiveLock *self, const char *key)
+ {
+   const char *native = NULL; gint owner = owner_key (key, &native); gboolean writable = FALSE;
+-  if (!self->ready || self->write || owner < 0) return FALSE;
++  if (!self->ready || self->write || owner < 0 || !self->prefs[owner]) return FALSE;
+   g_autoptr(GVariant) values = cc_luma_preferences_dup_writable (self->prefs[owner]);
+   return values && g_variant_lookup (values, native, "b", &writable) && writable;
+ }
+@@ -162,6 +172,11 @@ void cc_luma_live_lock_render (View *v)
+   GtkWidget *blank = duration (v, "lock.blank", blanks, self->idle_seconds);
+   gtk_widget_add_css_class (blank, "cf-pk");
+   cf_row (rows, NULL, "Turn the screen off after", NULL, blank, FALSE);
++  /* Double tap to wake: where Mutter has the setting and a screen takes taps. */
++  g_autoptr(GVariant) wake = self->prefs[3] ? cc_luma_preferences_dup_values (self->prefs[3]) : NULL;
++  self->wake = FALSE;
++  if (wake && g_variant_lookup (wake, CC_LUMA_TOUCH_WAKE_KEY, "b", &self->wake) && cc_luma_view_screen_touch (v))
++    cf_sw (v, rows, "lock.tapWake", "Double-tap to wake", "Tap the dark screen twice to turn it on", NULL);
+   cf_sw (v, rows, "lock.auto", "Lock when the screen turns off", NULL, NULL);
+   if (self->automatic) {
+     GtkWidget *delay = duration (v, "lock.delay", delays, self->delay_seconds);
+diff --git a/shell/cc-luma-view-privacy.c b/shell/cc-luma-view-privacy.c
+index 24ecd23..88985cf 100644
+--- a/shell/cc-luma-view-privacy.c
++++ b/shell/cc-luma-view-privacy.c
+@@ -1,6 +1,7 @@
+ /* SPDX-License-Identifier: GPL-2.0-or-later */
+ #include "cc-luma-rows.h"
+ #include "cc-luma-privacy.h"
++#include "cc-luma-screen-touch.h"
+ 
+ /* The rBt row's button: row > cf-c > button. */
+ static GtkWidget *row_button (GtkWidget *row)
+@@ -60,6 +61,20 @@ static void privacy (View *v)
+     g_str_equal (diag, "never") ? "Off" : g_str_equal (diag, "ask") ? "Ask first" : "Automatic", cf_lead_icon ("triangle-alert"));
+   cf_nv (v, rows, "p-dev", "Device security", "Encryption, Secure Boot and firmware", NULL, cf_lead_icon ("shield-check"));
+ }
++static void screen_touch_changed (CcLumaScreenTouch *touch, GtkWidget *root)
++{
++  View *v = g_object_get_data (G_OBJECT (root), "cf-view");
++  if (v) cc_luma_view_queue_refresh (v);
++}
++gboolean cc_luma_view_screen_touch (View *v)
++{
++  CcLumaScreenTouch *touch = cc_luma_screen_touch_get ();
++  if (touch && !g_object_get_data (G_OBJECT (v->root), "cf-screen-touch")) {
++    g_object_set_data (G_OBJECT (v->root), "cf-screen-touch", touch);
++    g_signal_connect_object (touch, "changed", G_CALLBACK (screen_touch_changed), v->root, 0);
++  }
++  return cc_luma_screen_touch_present (touch);
++}
+ static void screen_lock (View *v)
+ {
+   cf_header (v, "Screen lock", cc_luma_view_flag (v, "lock.auto") ? "Locks when the screen turns off" : "Locks only when you lock it", NULL);
+@@ -67,6 +82,10 @@ static void screen_lock (View *v)
+   const char * const blank[] = { "1", "1 minute", "2", "2 minutes", "3", "3 minutes", "5", "5 minutes", "8", "8 minutes", "10", "10 minutes", "15", "15 minutes", "0", "Never", NULL };
+   const char * const delay[] = { "0", "Straight away", "30", "30 seconds", "60", "1 minute", "300", "5 minutes", NULL };
+   cf_pk (v, rows, "lock.blank", "Turn the screen off after", NULL, blank);
++  /* Published only where Mutter has double tap to wake (0060). */
++  JsonNode *wake = cc_luma_fixture_get (v->model, "lock.tapWake");
++  if (wake && JSON_NODE_HOLDS_VALUE (wake) && json_node_get_value_type (wake) == G_TYPE_BOOLEAN && cc_luma_view_screen_touch (v))
++    cf_sw (v, rows, "lock.tapWake", "Double-tap to wake", "Tap the dark screen twice to turn it on", NULL);
+   cf_sw (v, rows, "lock.auto", "Lock when the screen turns off", NULL, NULL);
+   if (cc_luma_view_flag (v, "lock.auto")) cf_pk (v, rows, "lock.delay", "Lock after", "Time to wake it without your password", delay);
+   cf_sw (v, rows, "lock.notes", "Notifications on the lock screen", NULL, NULL);
+diff --git a/shell/cc-luma-view-private.h b/shell/cc-luma-view-private.h
+index d593d17..38d6e04 100644
+--- a/shell/cc-luma-view-private.h
++++ b/shell/cc-luma-view-private.h
+@@ -97,7 +97,7 @@ gboolean cc_luma_live_permission_flag (CcLumaLivePermission *self, const char *k
+ gboolean cc_luma_live_permission_editable (CcLumaLivePermission *self, const char *key);
+ void cc_luma_live_permission_master (View *v, const char *key, gboolean enabled);
+ CcLumaLiveLock *cc_luma_live_lock_new (CcLumaPreferences *lock, CcLumaPreferences *session,
+-  CcLumaPreferences *notifications, const char *backup, GError **error);
++  CcLumaPreferences *notifications, CcLumaPreferences *wake, const char *backup, GError **error);
+ void cc_luma_live_lock_start (View *v);
+ void cc_luma_live_lock_free (CcLumaLiveLock *self);
+ void cc_luma_live_lock_render (View *v);
+@@ -107,6 +107,8 @@ gboolean cc_luma_live_lock_editable (CcLumaLiveLock *self, const char *key);
+ void cc_luma_live_lock_edit (View *v, const char *key, GVariant *value);
+ void cc_luma_live_lock_pick (View *v, const char *key, const char *value);
+ void cc_luma_view_queue_refresh (View *v);
++/* A touchscreen or a screen's own pen is attached; the page redraws when that changes. */
++gboolean cc_luma_view_screen_touch (View *v);
+ const char *cc_luma_view_text (View *v, const char *key);
+ gboolean cc_luma_view_flag (View *v, const char *key);
+ GtkWidget *cc_luma_view_label (const char *value, const char *role, gboolean muted);
+diff --git a/shell/cc-luma-view.c b/shell/cc-luma-view.c
+index 97e2151..4f8860e 100644
+--- a/shell/cc-luma-view.c
++++ b/shell/cc-luma-view.c
+@@ -1946,9 +1946,9 @@ GtkWidget *cc_luma_view_new (CcLumaFixture *model, const char *page, GError **er
+   return new_view (model, page, NULL, NULL, error);
+ }
+ GtkWidget *cc_luma_view_new_screen_lock (CcLumaPreferences *lock, CcLumaPreferences *session,
+-  CcLumaPreferences *notifications, const char *backup_dir, GError **error)
++  CcLumaPreferences *notifications, CcLumaPreferences *wake, const char *backup_dir, GError **error)
+ {
+-  CcLumaLiveLock *binding = cc_luma_live_lock_new (lock, session, notifications, backup_dir, error);
++  CcLumaLiveLock *binding = cc_luma_live_lock_new (lock, session, notifications, wake, backup_dir, error);
+   return binding ? new_view (NULL, "p-lock", binding, NULL, error) : NULL;
+ }
+ GtkWidget *cc_luma_view_new_permission (CcLumaPreferences *prefs, GDBusConnection *connection,
+diff --git a/shell/cc-luma-view.h b/shell/cc-luma-view.h
+index e71df05..11823b2 100644
+--- a/shell/cc-luma-view.h
++++ b/shell/cc-luma-view.h
+@@ -37,11 +37,12 @@ gboolean cc_luma_view_bind_search_locations (GtkWidget *view, GSettings *setting
+   const char *backup_dir, GError **error);
+ /* No fixture model is accepted or loaded. The view owns start/stop of these
+  * dedicated observers; injected memory settings support isolated tests.
+- * Production passes SCREEN_LOCK, SESSION_IDLE and NOTIFICATIONS catalogs.
++ * Production passes SCREEN_LOCK, SESSION_IDLE and NOTIFICATIONS catalogs,
++ * and Mutter's double-tap-to-wake key where it is installed (else NULL).
+  * Existing uncommon timeout values are displayed without normalization. */
+ GtkWidget *cc_luma_view_new_screen_lock (CcLumaPreferences *lock,
+   CcLumaPreferences *session, CcLumaPreferences *notifications,
+-  const char *backup_dir, GError **error);
++  CcLumaPreferences *wake, const char *backup_dir, GError **error);
+ /* Actual native permission records, without fixture data. NULL connection
+  * acquires the session bus asynchronously; private tests inject their bus.
+  * Dedicated observer is PRIVACY for camera/microphone, LOCATION for location. */
+diff --git a/shell/meson.build b/shell/meson.build
+index 45e55d1..6931c2c 100644
+--- a/shell/meson.build
++++ b/shell/meson.build
+@@ -141,6 +141,7 @@ common_sources = files(
+   'cc-luma-view-devices.c',
+   'cc-luma-view-privacy.c',
+   'cc-luma-view-live-lock.c',
++  'cc-luma-screen-touch.c',
+   'cc-luma-view-live-permission.c',
+   'cc-luma-view-keyboard.c',
+   'cc-luma-view-application-options.c',
+@@ -205,6 +206,13 @@ libshell_dep = declare_dependency(
+ 
+ shell_sources = common_sources + files('main.c')
+ 
++# Double tap to wake's row (cc-luma-screen-touch.c): touchscreens from
++# GsdDeviceManager, pen digitizers built into a screen from libwacom.
++screen_touch_deps = [libdevice_dep, gudev_dep]
++if host_is_linux_not_s390
++  screen_touch_deps += wacom_deps + [declare_dependency(compile_args: '-DLUMA_SCREEN_TOUCH_WACOM')]
++endif
++
+ shell_deps = common_deps + [
+   json_glib_dep,
+   libdevice_dep,
+@@ -221,7 +229,7 @@ shell_deps = common_deps + [
+   goa_dep,
+   dependency('goa-backend-1.0', version: goa_req_version),
+   dependency('xkbcommon'),
+-]
++] + screen_touch_deps
+ 
+ if host_is_linux
+   shell_deps += [network_manager_deps[0], mm_dep]
+@@ -400,7 +408,7 @@ test('luma-settings-applications', applications_test, env: ['G_DEBUG=fatal-warni
+ 
+ fixture_view_sources = ['cc-luma-view.c', 'cc-luma-rows.c', 'cc-luma-view-hardware.c', 'cc-luma-view-people.c', 'cc-luma-view-system.c', 'cc-luma-view-image.c', 'cc-luma-view-bluetooth.c', 'cc-luma-view-windows.c', 'cc-luma-view-shelf.c', 'cc-luma-view-tv.c', 'cc-luma-view-beam.c', 'cc-luma-view-nearby.c', 'cc-luma-view-appearance.c', 'cc-luma-view-discovery.c', 'cc-luma-view-displays.c', 'cc-luma-view-sound.c', 'cc-luma-view-mixer.c', 'cc-luma-view-nightlight.c', 'cc-luma-view-devices.c', 'cc-luma-view-privacy.c', 'cc-luma-view-keyboard.c', 'cc-luma-view-application-options.c', 'cc-luma-view-app-permissions.c', 'cc-luma-view-app-windows.c', 'cc-luma-app-permissions.c', 'cc-luma-fixture.c', 'cc-luma-bluetooth.c', 'cc-luma-desktop.c', 'cc-luma-discovery.c', 'cc-luma-displays.c', 'cc-luma-sound.c', 'cc-luma-device-options.c', 'cc-luma-privacy.c', 'cc-luma-keyboard.c', 'cc-luma-application-options.c', 'cc-luma-search-locations.c', 'cc-luma-backup.c']
+ fixture_view_sources += ['cc-luma-view-layer-shell.c', 'cc-luma-layer-shell.c']
+-fixture_view_sources += ['cc-luma-view-live-lock.c', 'cc-luma-preferences.c']
++fixture_view_sources += ['cc-luma-view-live-lock.c', 'cc-luma-preferences.c', 'cc-luma-screen-touch.c']
+ fixture_view_sources += ['cc-luma-view-live-permission.c', 'cc-luma-permissions.c', 'cc-luma-applications.c']
+ fixture_view_sources += ['../panels/privacy/screen/cc-screen-page.c']
+ fixture_view_sources += ['cc-luma-view-sync.c']
+@@ -410,6 +418,7 @@ fixture_view_deps += [goa_dep, dependency('goa-backend-1.0', version: goa_req_ve
+ fixture_view_deps += [dependency('gio-unix-2.0')]
+ # cc-luma-view-image.c decodes large pictures from the freedesktop thumbnail.
+ fixture_view_deps += [gnome_desktop_dep]
++fixture_view_deps += screen_touch_deps
+ live_pointer_test = executable('test-luma-live-pointer',
+   ['test-luma-live-pointer.c', 'cc-luma-live-gsettings.c'] + fixture_view_sources + generated_sources,
+   include_directories: top_inc, dependencies: fixture_view_deps)
+@@ -461,7 +470,8 @@ if host_is_linux
+ endif
+ 
+ fixture_view_test = executable('test-luma-view', ['test-luma-view.c'] + fixture_view_sources, dependencies: fixture_view_deps,
+-  c_args: ['-DLUMA_SHELL_SRCDIR="' + meson.current_source_dir() + '"'])
++  c_args: ['-DLUMA_SHELL_SRCDIR="' + meson.current_source_dir() + '"',
++           '-DLUMA_FIXTURE_SCHEMA_DIR="' + meson.current_build_dir() / 'test-fixture-schemas' + '"'])
+ apps_list_test = executable('test-luma-apps-list', ['test-luma-apps-list.c'] + fixture_view_sources, dependencies: fixture_view_deps)
+ test('luma-settings-apps-list', apps_list_test, timeout: 60,
+   env: ['GTK_A11Y=none', 'G_DEBUG=fatal-criticals', 'GSETTINGS_SCHEMA_DIR=' + meson.current_build_dir() / 'test-fixture-schemas'])
+diff --git a/shell/test-fixture-schemas/meson.build b/shell/test-fixture-schemas/meson.build
+index 4a47267..eb5c04c 100644
+--- a/shell/test-fixture-schemas/meson.build
++++ b/shell/test-fixture-schemas/meson.build
+@@ -2,14 +2,16 @@
+ foreach fixture_schema : ['luma-test.gschema.xml',
+     'org.project_luma.settings-search-test.gschema.xml',
+     'org.project_luma.settings-preferences-test.gschema.xml',
+-    'org.gnome.desktop.file-sharing.test.gschema.xml']
++    'org.gnome.desktop.file-sharing.test.gschema.xml',
++    'org.projectluma.peripherals.touchscreen.test.gschema.xml']
+   configure_file(input: fixture_schema, output: fixture_schema, copy: true)
+ endforeach
+ custom_target('settings-fixture-schemas',
+   input: ['luma-test.gschema.xml',
+     'org.project_luma.settings-search-test.gschema.xml',
+     'org.project_luma.settings-preferences-test.gschema.xml',
+-    'org.gnome.desktop.file-sharing.test.gschema.xml'],
++    'org.gnome.desktop.file-sharing.test.gschema.xml',
++    'org.projectluma.peripherals.touchscreen.test.gschema.xml'],
+   output: 'gschemas.compiled',
+   command: [find_program('glib-compile-schemas'), '--strict',
+     '--targetdir', '@OUTDIR@', meson.current_source_dir()],
+diff --git a/shell/test-fixture-schemas/org.projectluma.peripherals.touchscreen.test.gschema.xml b/shell/test-fixture-schemas/org.projectluma.peripherals.touchscreen.test.gschema.xml
+new file mode 100644
+index 0000000..e514f25
+--- /dev/null
++++ b/shell/test-fixture-schemas/org.projectluma.peripherals.touchscreen.test.gschema.xml
+@@ -0,0 +1,12 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!-- Test-only copy of the key Luma's Mutter adds for double tap to wake
++     (patches/mutter/0060), for containers without that Mutter; the same id,
++     path, type and default. Memory backend only. -->
++<schemalist>
++  <schema id="org.projectluma.peripherals.touchscreen"
++          path="/org/projectluma/peripherals/touchscreen/">
++    <key name="double-tap-to-wake" type="b">
++      <default>true</default>
++    </key>
++  </schema>
++</schemalist>
+diff --git a/shell/test-luma-live-you.c b/shell/test-luma-live-you.c
+index f76df3a..e46158b 100644
+--- a/shell/test-luma-live-you.c
++++ b/shell/test-luma-live-you.c
+@@ -83,6 +83,18 @@ test_privacy (void)
+   g_settings_set_uint (saver, "lock-delay", 120);
+   while (g_main_context_iteration (NULL, FALSE));
+   g_assert_cmpstr (text (model, "lock.delay"), ==, "120"); /* any value GNOME holds */
++  /* Double tap to wake, on the test copy of Mutter 0060's key: published,
++   * written to Mutter's key, and a change made elsewhere read back. */
++  g_assert_true (has_schema ("org.projectluma.peripherals.touchscreen"));
++  g_autoptr (GSettings) touch = g_settings_new ("org.projectluma.peripherals.touchscreen");
++  g_assert_true (flag (model, "lock.tapWake"));
++  g_assert_true (cc_luma_fixture_set (model, "lock.tapWake", off, NULL));
++  g_assert_false (g_settings_get_boolean (touch, "double-tap-to-wake"));
++  g_assert_false (cc_luma_fixture_set (model, "lock.tapWake", bad, NULL));
++  g_assert_false (g_settings_get_boolean (touch, "double-tap-to-wake"));
++  g_settings_set_boolean (touch, "double-tap-to-wake", TRUE);
++  while (g_main_context_iteration (NULL, FALSE));
++  g_assert_true (flag (model, "lock.tapWake"));
+   cc_luma_adapter_privacy.stop (state);
+ }
+ 
+diff --git a/shell/test-luma-view.c b/shell/test-luma-view.c
+index 7bbf510..b57d6be 100644
+--- a/shell/test-luma-view.c
++++ b/shell/test-luma-view.c
+@@ -10,6 +10,8 @@
+ #include "cc-luma-search-locations.h"
+ #include "cc-luma-device-options.h"
+ #include "cc-luma-desktop.h"
++#include "cc-luma-screen-touch.h"
++#include "gsd-device-manager.h"
+ 
+ static GtkWidget *find_name (GtkWidget *root, const char *name)
+ {
+@@ -1837,11 +1839,11 @@ static void live_screen_lock (void)
+     g_autoptr(CcLumaPreferences) np = cc_luma_preferences_new (notifications, notification_keys, NULL);
+     g_setenv ("LUMA_SETTINGS_FIXTURE", "", TRUE);
+     g_autoptr(GError) error = NULL;
+-    g_assert_null (cc_luma_view_new_screen_lock (lp, sp, np, backup, &error));
++    g_assert_null (cc_luma_view_new_screen_lock (lp, sp, np, NULL, backup, &error));
+     g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT); g_clear_error (&error);
+     g_unsetenv ("LUMA_SETTINGS_FIXTURE");
+     GtkWidget *window = gtk_window_new ();
+-    GtkWidget *view = cc_luma_view_new_screen_lock (lp, sp, np, backup, &error);
++    GtkWidget *view = cc_luma_view_new_screen_lock (lp, sp, np, NULL, backup, &error);
+     g_assert_no_error (error); g_assert_nonnull (view);
+     g_assert_true (has_text (view, "Loading…"));
+     g_assert_null (find_name (view, "cf-lock.auto"));
+@@ -1897,6 +1899,132 @@ static void live_screen_lock (void)
+   g_assert_cmpuint (count, >=, 3); g_clear_pointer (&files, g_dir_close); g_assert_cmpint (g_rmdir (backup), ==, 0);
+ }
+ 
++/* Double tap to wake (Mutter 0060) on both Screen lock pages: the row only
++ * with the key and a touchscreen or a screen's own pen, written through the
++ * native observer, read back, gone when the last touchscreen leaves. */
++static GsdDevice *fake_input (GsdDeviceType type, const char *file)
++{
++  return g_object_new (GSD_TYPE_DEVICE, "name", file, "device-file", file, "type", type, NULL);
++}
++static GtkWidget *wake_row_after_blank (GtkWidget *view)
++{
++  GtkWidget *row = find_name (view, "cf-lock.tapWake");
++  if (!row) return NULL;
++  GtkWidget *before = gtk_widget_get_prev_sibling (row);
++  g_assert_true (before && has_text (before, "Turn the screen off after"));
++  return row;
++}
++static void double_tap_to_wake (void)
++{
++  g_assert_cmpstr (g_getenv ("GSETTINGS_BACKEND"), ==, "memory");
++  CcLumaScreenTouch *touch = cc_luma_screen_touch_get ();
++  g_assert_nonnull (touch);
++  if (cc_luma_screen_touch_present (touch)) { g_test_skip ("this machine has a touchscreen"); return; }
++  GsdDeviceManager *devices = gsd_device_manager_get ();
++  g_autoptr(GError) error = NULL;
++  g_autoptr(GSettingsSchemaSource) source = g_settings_schema_source_new_from_directory (LUMA_FIXTURE_SCHEMA_DIR,
++    g_settings_schema_source_get_default (), FALSE, &error);
++  g_assert_no_error (error);
++  g_autoptr(GSettingsSchema) schema = g_settings_schema_source_lookup (source, CC_LUMA_TOUCH_WAKE_SCHEMA, FALSE);
++  g_assert_nonnull (schema);
++  g_autoptr(GSettings) wake = g_settings_new_full (schema, NULL, NULL);
++  g_autoptr(GSettings) lock = g_settings_new ("org.gnome.desktop.screensaver");
++  g_autoptr(GSettings) session = g_settings_new ("org.gnome.desktop.session");
++  g_autoptr(GSettings) notifications = g_settings_new ("org.gnome.desktop.notifications");
++  const char * const lock_keys[] = { "lock-enabled", "lock-delay", NULL };
++  const char * const idle_keys[] = { "idle-delay", NULL };
++  const char * const notification_keys[] = { "show-in-lock-screen", NULL };
++  const char * const wake_keys[] = { CC_LUMA_TOUCH_WAKE_KEY, NULL };
++  g_autofree char *backup = g_dir_make_tmp ("settings-wake-XXXXXX", NULL);
++  g_autoptr(CcLumaPreferences) lp = cc_luma_preferences_new (lock, lock_keys, NULL);
++  g_autoptr(CcLumaPreferences) sp = cc_luma_preferences_new (session, idle_keys, NULL);
++  g_autoptr(CcLumaPreferences) np = cc_luma_preferences_new (notifications, notification_keys, NULL);
++  g_autoptr(CcLumaPreferences) wp = cc_luma_preferences_new (wake, wake_keys, NULL);
++  g_assert_true (g_settings_get_boolean (wake, CC_LUMA_TOUCH_WAKE_KEY));
++  /* The same observer twice is refused. */
++  g_assert_null (cc_luma_view_new_screen_lock (lp, sp, np, lp, backup, &error));
++  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_INVALID_ARGUMENT); g_clear_error (&error);
++
++  GtkWidget *window = gtk_window_new ();
++  GtkWidget *view = cc_luma_view_new_screen_lock (lp, sp, np, wp, backup, &error);
++  g_assert_no_error (error);
++  gtk_window_set_child (GTK_WINDOW (window), view);
++  luma_layer_host_install (GTK_WINDOW (window));
++  gtk_window_set_default_size (GTK_WINDOW (window), 390, 740);
++  gtk_window_present (GTK_WINDOW (window)); wait_ms (150);
++  /* No touchscreen: no row. A drawing tablet libwacom doesn't place on a
++   * screen wakes it as a mouse does, so it adds none either. */
++  g_assert_nonnull (find_name (view, "cf-lock.blank"));
++  g_assert_null (find_name (view, "cf-lock.tapWake"));
++  g_autoptr(GsdDevice) tablet = fake_input (GSD_DEVICE_TYPE_TABLET, "/nonexistent/luma-test-tablet");
++  g_signal_emit_by_name (devices, "device-added", tablet); wait_ms (100);
++  g_assert_false (cc_luma_screen_touch_present (touch));
++  g_assert_null (find_name (view, "cf-lock.tapWake"));
++  /* A touchscreen arrives: the row, under the screen-off time, on by default. */
++  g_autoptr(GsdDevice) screen = fake_input (GSD_DEVICE_TYPE_TOUCHSCREEN, "/nonexistent/luma-test-touchscreen");
++  g_signal_emit_by_name (devices, "device-added", screen); wait_ms (100);
++  g_assert_true (cc_luma_screen_touch_present (touch));
++  GtkWidget *row = wake_row_after_blank (view);
++  g_assert_nonnull (row);
++  g_assert_true (has_text (view, "Double-tap to wake"));
++  g_assert_true (has_text (view, "Tap the dark screen twice to turn it on"));
++  g_assert_true (switch_on (row));
++  /* Off: written through the observer (recovery record first), read back. */
++  set_switch (row, FALSE);
++  gint64 deadline = g_get_monotonic_time () + 5000000;
++  while (g_settings_get_boolean (wake, CC_LUMA_TOUCH_WAKE_KEY) && g_get_monotonic_time () < deadline) wait_ms (10);
++  g_assert_false (g_settings_get_boolean (wake, CC_LUMA_TOUCH_WAKE_KEY)); wait_ms (100);
++  g_assert_false (switch_on (find_name (view, "cf-lock.tapWake")));
++  g_assert_true (g_settings_get_boolean (lock, "lock-enabled") == switch_on (find_name (view, "cf-lock.auto")));
++  /* Changed elsewhere (gsettings, another Settings): the switch follows. */
++  g_assert_true (g_settings_set_boolean (wake, CC_LUMA_TOUCH_WAKE_KEY, TRUE)); wait_ms (150);
++  g_assert_true (switch_on (find_name (view, "cf-lock.tapWake")));
++  g_assert_null (cc_luma_view_get_error (view));
++  /* Without Mutter's key the page has no row, touchscreen or not. */
++  GtkWidget *bare = g_object_ref_sink (cc_luma_view_new_screen_lock (lp, sp, np, NULL, backup, &error));
++  g_assert_no_error (error);
++  drain ();
++  g_assert_null (find_name (bare, "cf-lock.tapWake"));
++  g_object_unref (bare);
++
++  /* The Settings window's own Screen lock page (the Privacy model): the
++   * same row where the model has the key, the same rule for devices. */
++  g_autoptr(CcLumaFixture) model = load ();
++  GtkWidget *plain = g_object_ref_sink (cc_luma_view_new (model, "p-lock", &error));
++  g_assert_no_error (error);
++  g_assert_null (find_name (plain, "cf-lock.tapWake")); /* no key, no row */
++  g_object_unref (plain);
++  g_autoptr(JsonNode) on = json_node_init_boolean (json_node_alloc (), TRUE);
++  cc_luma_fixture_publish (model, "lock.tapWake", on);
++  GtkWidget *page_window = gtk_window_new ();
++  GtkWidget *page = cc_luma_view_new (model, "p-lock", &error);
++  g_assert_no_error (error);
++  gtk_window_set_child (GTK_WINDOW (page_window), page);
++  luma_layer_host_install (GTK_WINDOW (page_window));
++  gtk_window_set_default_size (GTK_WINDOW (page_window), 1180, 740);
++  gtk_window_present (GTK_WINDOW (page_window)); wait_ms (150);
++  row = wake_row_after_blank (page);
++  g_assert_nonnull (row);
++  g_assert_true (switch_on (row));
++  set_switch (row, FALSE); wait_ms (100);
++  g_assert_false (json_node_get_boolean (cc_luma_fixture_get (model, "lock.tapWake")));
++  g_assert_false (switch_on (find_name (page, "cf-lock.tapWake")));
++  g_assert_null (cc_luma_view_get_error (page));
++
++  /* The last touchscreen leaves: both pages drop the row. */
++  g_signal_emit_by_name (devices, "device-removed", screen); wait_ms (100);
++  g_signal_emit_by_name (devices, "device-removed", tablet); wait_ms (100);
++  g_assert_false (cc_luma_screen_touch_present (touch));
++  g_assert_null (find_name (view, "cf-lock.tapWake"));
++  g_assert_null (find_name (page, "cf-lock.tapWake"));
++  g_assert_nonnull (find_name (page, "cf-lock.auto"));
++  gtk_window_destroy (GTK_WINDOW (page_window));
++  gtk_window_destroy (GTK_WINDOW (window)); wait_ms (100);
++  g_autoptr(GDir) files = g_dir_open (backup, 0, NULL); const char *name;
++  while ((name = g_dir_read_name (files))) { g_autofree char *path = g_build_filename (backup, name, NULL); g_assert_cmpint (g_remove (path), ==, 0); }
++  g_clear_pointer (&files, g_dir_close); g_assert_cmpint (g_rmdir (backup), ==, 0);
++}
++
+ /* Live text fields: one write per edit (Enter or leaving the field), and a redraw keeps the draft. */
+ typedef struct { guint writes; char *last; } TextWrites;
+ static gboolean text_writer (CcLumaFixture *model, const char *key, JsonNode *value, gpointer data, GError **error)
+@@ -2564,6 +2692,7 @@ int main (int argc, char **argv)
+   g_test_add_func ("/settings/view/accessibility", accessibility_view);
+   g_test_add_func ("/settings/view/privacy", privacy_view);
+   g_test_add_func ("/settings/view/live-screen-lock", live_screen_lock);
++  g_test_add_func ("/settings/view/double-tap-to-wake", double_tap_to_wake);
+   g_test_add_func ("/settings/view/native-screen-lock-route", native_screen_lock_route);
+   g_test_add_func ("/settings/view/displays", displays_view);
+   g_test_add_func ("/settings/view/sound", sound_views);

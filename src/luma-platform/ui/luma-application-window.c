@@ -73,7 +73,8 @@ static void apply_window_context(GtkWindow *window, GtkWidget *titlebar,
   const gboolean tv = luma_context_get_tv(context);
   const gboolean decorated = luma_context_get_decorated(context) && !tv;
   luma_ui_set_css_class(GTK_WIDGET(window), "lumaui-tv", tv);
-  luma_tv_frame_set_active(window, tv);
+  /* Immersive full screen (a video, a game) is the whole screen on TV too: the TV frame and its safe area step aside. */
+  luma_tv_frame_set_active(window, tv && !gtk_widget_has_css_class(GTK_WIDGET(window), "lumaui-immersive"));
   luma_ui_set_css_class(GTK_WIDGET(window), "lumaui-tablet-mode",
       g_str_equal(luma_context_get_experience(context), "tablet"));
   if (decorated)
@@ -81,9 +82,14 @@ static void apply_window_context(GtkWindow *window, GtkWidget *titlebar,
   else
     gtk_widget_add_css_class(GTK_WIDGET(window), "lumaui-phone-device");
   /* Mobile maximizes an ordinary window into the work area below the Shell's status bar, which reserves that
-   * edge: the frame must not reserve it again. */
+   * edge: the frame must not reserve it again. Tablet maximizes too, but its work area is the whole screen, under
+   * the bar. */
   luma_ui_set_css_class(GTK_WIDGET(window), "lumaui-status-reserved",
-      !decorated && !tv && gtk_window_is_maximized(window));
+      !decorated && !tv && !g_str_equal(luma_context_get_experience(context), "tablet") &&
+      gtk_window_is_maximized(window));
+  /* Full screen drops the handheld frame only under a Shell that keeps it for the application's own request. */
+  luma_ui_set_css_class(GTK_WIDGET(window), "lumaui-client-fullscreen",
+      !decorated && !tv && luma_context_get_client_fullscreen(context));
   gtk_window_set_decorated(window, decorated);
   /* set_immersive_fullscreen: while full screen the content is the whole screen, the title row comes back with the
    * window */
@@ -157,6 +163,11 @@ static void luma_application_window_constructed(GObject *object) {
                                                 g_variant_new_string("auto"));
   g_simple_action_set_enabled(self->status_ink, FALSE);
   g_action_map_add_action(G_ACTION_MAP(self), G_ACTION(self->status_ink));
+  /* Tells the Shell that this window keeps its status inset when Tablet maximizes it. Windows without it (earlier
+   * toolkits) took any maximized handheld window for one below the status bar, and are made full screen instead. */
+  g_autoptr(GSimpleAction) tablet_maximized = g_simple_action_new("luma-tablet-maximized", NULL);
+  g_simple_action_set_enabled(tablet_maximized, FALSE);
+  g_action_map_add_action(G_ACTION_MAP(self), G_ACTION(tablet_maximized));
   /* GtkWindow:application is not a construct property: g_object_new() sets it after constructed(), so the
    * identity comes when the application does (a window made with one, or given one later). */
   g_signal_connect(self, "notify::application", G_CALLBACK(application_changed), NULL);
@@ -679,6 +690,20 @@ void luma_application_window_set_immersive_fullscreen(LumaApplicationWindow *sel
 gboolean luma_application_window_get_immersive_fullscreen(LumaApplicationWindow *self) {
   g_return_val_if_fail(LUMA_IS_APPLICATION_WINDOW(self), FALSE);
   return self->immersive_fullscreen;
+}
+
+void luma_application_window_set_immersive(LumaApplicationWindow *self, gboolean enabled) {
+  g_return_if_fail(LUMA_IS_APPLICATION_WINDOW(self));
+  luma_application_window_set_immersive_fullscreen(self, enabled);
+  if (enabled)
+    gtk_window_fullscreen(GTK_WINDOW(self));
+  else
+    gtk_window_unfullscreen(GTK_WINDOW(self));
+}
+
+gboolean luma_application_window_get_immersive(LumaApplicationWindow *self) {
+  g_return_val_if_fail(LUMA_IS_APPLICATION_WINDOW(self), FALSE);
+  return self->immersive_fullscreen && gtk_window_is_fullscreen(GTK_WINDOW(self));
 }
 
 void luma_application_window_set_status_bar_style(LumaApplicationWindow *self, const char *ink) {

@@ -31,6 +31,7 @@ struct _LumaContext {
   gboolean base_tv;
   int status_height;
   int gesture_height;
+  gboolean client_fullscreen;
 };
 G_DEFINE_FINAL_TYPE(LumaContext, luma_context, G_TYPE_OBJECT)
 G_DEFINE_ENUM_TYPE(LumaPresentationMode, luma_presentation_mode,
@@ -41,7 +42,7 @@ G_DEFINE_ENUM_TYPE(LumaInputMode, luma_input_mode,
                    G_DEFINE_ENUM_VALUE(LUMA_INPUT_POINTER, "pointer"),
                    G_DEFINE_ENUM_VALUE(LUMA_INPUT_TOUCH, "touch"))
 enum { PROP_0, PROP_PRESENTATION, PROP_INPUT, PROP_EXPERIENCE, PROP_TV,
-       PROP_STATUS_HEIGHT, PROP_GESTURE_HEIGHT, N_PROPS };
+       PROP_STATUS_HEIGHT, PROP_GESTURE_HEIGHT, PROP_CLIENT_FULLSCREEN, N_PROPS };
 static GParamSpec *properties[N_PROPS];
 
 #define PRESENTATION_NAMESPACE "org.projectluma.presentation"
@@ -148,6 +149,11 @@ static void portal_setting(LumaContext *self, const char *key, GVariant *value) 
     set_int(self, &self->status_height, (int)MIN(g_variant_get_uint32(value), (guint32)G_MAXINT), PROP_STATUS_HEIGHT);
   } else if (g_str_equal(key, "gesture-height") && g_variant_is_of_type(value, G_VARIANT_TYPE_UINT32)) {
     set_int(self, &self->gesture_height, (int)MIN(g_variant_get_uint32(value), (guint32)G_MAXINT), PROP_GESTURE_HEIGHT);
+  } else if (g_str_equal(key, "client-fullscreen") && g_variant_is_of_type(value, G_VARIANT_TYPE_BOOLEAN)) {
+    if (self->client_fullscreen != g_variant_get_boolean(value)) {
+      self->client_fullscreen = !self->client_fullscreen;
+      g_object_notify_by_pspec(G_OBJECT(self), properties[PROP_CLIENT_FULLSCREEN]);
+    }
   }
 }
 
@@ -234,6 +240,9 @@ static void luma_context_get_property(GObject *o, guint id, GValue *v,
   case PROP_GESTURE_HEIGHT:
     g_value_set_int(v, s->gesture_height);
     break;
+  case PROP_CLIENT_FULLSCREEN:
+    g_value_set_boolean(v, s->client_fullscreen);
+    break;
   default:
     G_OBJECT_WARN_INVALID_PROPERTY_ID(o, id, p);
   }
@@ -279,6 +288,11 @@ static void luma_context_class_init(LumaContextClass *k) {
       G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
   properties[PROP_GESTURE_HEIGHT] = g_param_spec_int(
       "gesture-height", NULL, NULL, 0, G_MAXINT, 0,
+      G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
+  /* Whether full screen on a tablet or phone is the application's own request.
+   * An older Shell makes every window full screen there and does not say. */
+  properties[PROP_CLIENT_FULLSCREEN] = g_param_spec_boolean(
+      "client-fullscreen", NULL, NULL, FALSE,
       G_PARAM_READABLE | G_PARAM_EXPLICIT_NOTIFY | G_PARAM_STATIC_STRINGS);
   g_object_class_install_properties(o, N_PROPS, properties);
 }
@@ -373,6 +387,11 @@ int luma_context_get_status_height(LumaContext *s) {
 int luma_context_get_gesture_height(LumaContext *s) {
   g_return_val_if_fail(LUMA_IS_CONTEXT(s), 0);
   return s->gesture_height;
+}
+
+gboolean luma_context_get_client_fullscreen(LumaContext *s) {
+  g_return_val_if_fail(LUMA_IS_CONTEXT(s), FALSE);
+  return s->client_fullscreen;
 }
 
 const char *luma_context_get_experience(LumaContext *s) {

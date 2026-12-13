@@ -87,6 +87,10 @@ install -D -m 0644 %{SOURCE14} \
 glib-compile-schemas %{_datadir}/glib-2.0/schemas &>/dev/null || :
 
 %changelog
+* Thu Dec 10 2026 Project Luma <builds@project-luma.local> - 0.1.0-@RELEASE@
+- luma-power-key-broker owns org.project_luma.PowerKeyBroker while it reads
+  the power key, so GNOME Shell's power button leaves the press to it.
+
 * Mon Dec 07 2026 Project Luma <builds@project-luma.local> - 0.1.0-1.luma.40
 - Build requires systemd-rpm-macros for the udev and user unit paths
 

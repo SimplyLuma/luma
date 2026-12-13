@@ -10,6 +10,30 @@ section: Overview
 Changes to these docs that affect what you build, newest first. Platform API
 changes name the platform version they apply to.
 
+## December 10, 2026: full screen is the whole screen
+
+**Added**
+
+- [Full screen](kit/windows-and-islands.md#full-screen):
+  `AppWindow.set_immersive()` (C `luma_application_window_set_immersive()`,
+  LumaUI API level 28, C level 21) takes the whole screen in every
+  presentation with one call. On a tablet or phone, edge swipes show the bars
+  for a few seconds.
+
+**Changed**
+
+- On a tablet or phone, only a window's own request makes it full screen. The
+  shell maximizes every other window. A full-screen window no longer keeps the
+  tablet or phone frame and safe areas.
+- `fullscreen-mobile` is the shell's placement, not full screen: call
+  `set_immersive(True)` for a video or a game.
+- On a Luma version whose shell makes every tablet window full screen, the
+  frame and its safe areas stay: the toolkit asks the shell
+  (`client-fullscreen`, C `luma_context_get_client_fullscreen()`, Python
+  `AppContext.client_fullscreen`), not the version.
+- The Tablet frame's panes begin 44 px below the top, where the status strip
+  ends, instead of 52 px.
+
 ## December 10, 2026: Connect Sync for apps
 
 **Added**

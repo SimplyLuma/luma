@@ -76,7 +76,7 @@ with tempfile.TemporaryDirectory(prefix='viewer-tablet-mode-') as temporary:
         assert all(window.mode_buttons[key] is button for key, button in stable_targets.items()), "Mode targets replaced during editing"
         valid, bounds = window.corner_slot.compute_bounds(window)
         _x, transform_y = window.get_surface_transform()
-        assert valid and bounds.get_y() - transform_y >= 52, (mode, bounds.get_y(), transform_y)
+        assert valid and bounds.get_y() - transform_y >= 44, (mode, bounds.get_y(), transform_y)
         # Let the actual native frame/layout settle before the next control.
         until = time.monotonic() + .08
         settle(lambda: time.monotonic() >= until)

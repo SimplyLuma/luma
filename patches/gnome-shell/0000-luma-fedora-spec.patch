@@ -14,7 +14,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  URL:            https://wiki.gnome.org/Projects/GnomeShell
  Source0:        https://download.gnome.org/sources/gnome-shell/%{major_version}/%{name}-%{tarball_version}.tar.xz
  
-@@ -32,6 +32,467 @@ Patch: gnome-shell-favourite-apps-firefox.patch
+@@ -32,6 +32,470 @@ Patch: gnome-shell-favourite-apps-firefox.patch
  # Some users might have a broken PAM config, so we really need this
  # downstream patch to stop trying on configuration errors.
  Patch: 0001-gdm-Work-around-failing-fingerprint-auth.patch
@@ -398,6 +398,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Patch1426:      0426-dock-menu-first-party-background-always-allowed.patch
 +Patch1427:      0427-glide-every-outer-screen-edge.patch
 +Patch1428:      0428-quick-options-bluetooth-pairing-stays-in-its-sheet.patch
++Patch1435:      0435-power-button-every-session-mode.patch
 +Source9000:     quick-options-page.js
 +Source9001:     quick-options-network.js
 +Source9002:     window-corners-first-commit.js
@@ -479,6 +480,8 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +Source9091:     callerWindow.js
 +Source9092:     materialTokens.js
 +Source9096:     glide-pointer-policy.js
++Source9097:     powerButtonModel.js
++Source9098:     power-button-policy.js
  
  %define eds_version 3.45.1
  %define gnome_desktop_version 44.0-7
@@ -509,7 +512,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  Requires:       %{name}-common = %{version}-%{release}
  Requires:       gcr%{?_isa}
  Requires:       gjs%{?_isa} >= %{gjs_version}
-@@ -189,8 +659,70 @@ BuildArch: noarch
+@@ -189,8 +659,71 @@ BuildArch: noarch
  
  %prep
  %autosetup -S git -n %{name}-%{tarball_version}
@@ -537,6 +540,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +cp %{SOURCE9027} js/ui/lumaPresentation/launcher.svg
 +cp %{SOURCE9028} js/ui/lumaPresentation/safeAreas.js
 +cp %{SOURCE9029} js/ui/lumaPresentation/powerButton.js
++cp %{SOURCE9097} js/ui/lumaPresentation/powerButtonModel.js
 +cp %{SOURCE9035} js/ui/lumaPresentation/incomingCall.js
 +cp %{SOURCE9030} js/ui/lumaPresentation/keycap.js
 +cp %{SOURCE9031} js/ui/lumaPresentation/keycapTokens.js
@@ -580,7 +584,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
  %meson \
    -Dextensions_app=false \
  %if %{portal_helper}
-@@ -208,9 +740,48 @@ BuildArch: noarch
+@@ -208,9 +740,49 @@ BuildArch: noarch
  mkdir -p %{buildroot}%{_datadir}/gnome-shell/extensions
  mkdir -p %{buildroot}%{_datadir}/gnome-shell/search-providers
  
@@ -626,6 +630,7 @@ diff --git a/gnome-shell.spec b/gnome-shell.spec
 +gjs -m %{SOURCE9084} js/ui/lumaConnectSyncModel.js
 +gjs -m %{SOURCE9090} js/ui/lumaAppPermissionsModel.js js/ui/lumaAppPermissions.js js/ui/lumaPermissionOffer.js js/ui/messageList.js
 +gjs -m %{SOURCE9096} js/ui/lumaGlidePointer.js js/ui/lumaGlide.js
++gjs -m %{SOURCE9098} js/ui/lumaPresentation/powerButtonModel.js js/ui/lumaPresentation/powerButton.js js/ui/main.js js/ui/lumaPresentation/presentation.js
  desktop-file-validate %{buildroot}%{_datadir}/applications/org.gnome.Shell.Extensions.desktop
  
  %if %{portal_helper}
