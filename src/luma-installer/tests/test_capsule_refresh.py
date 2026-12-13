@@ -248,6 +248,14 @@ class Reading(unittest.TestCase):
         for shared in ("Documents", "pulse", "pipewire", "DBUS_SESSION_BUS_ADDRESS", "at-spi", ".X11-unix"):
             self.assertNotIn(shared, text)
 
+    def test_the_hidden_start_has_an_x_server_for_who_needs_one(self):
+        # A Qt application without the Wayland plugin aborted (134), so its update was refused for ever.
+        record = {"format": "deb", "application_id": "fixture", "command": "fixture"}
+        arguments = refresh.smoke_arguments(record, "i", Path("/h"), (Path("/run/user/1/smoke"), "smoke"), "n",
+                                            Path("/run/user/1/luma-installer-bus/smoke-1.x11"))
+        self.assertIn("/run/user/1/luma-installer-bus/smoke-1.x11:/tmp/.X11-unix/X724:rw", arguments)
+        self.assertIn("DISPLAY=:724", arguments)
+
     def test_only_capsules_have_update_state(self):
         self.assertEqual(refresh.summary({"format": "appimage", "root": "/x"}), {})
         self.assertEqual(refresh.kind_of({"format": "portable", "image": "i"}), "rpm")

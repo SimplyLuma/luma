@@ -561,18 +561,7 @@ def hidden_start(store: Store, app_id: str, record: dict[str, object] | None = N
         environment = session_boundary.cleaned(dict(os.environ))
         if display is not None and not console:
             environment.update({"WAYLAND_DISPLAY": display[1], "XDG_SESSION_TYPE": "wayland"})
-            # An application that still needs X finds the hidden compositor's server, through the
-            # same kind of socket of its own a real start gives it.
-            server = capsule_refresh.hidden_x11(runtime, display[1])
-            if server is not None:
-                try:
-                    sockets = runtime / "luma-installer-bus"
-                    sockets.mkdir(mode=0o700, parents=True, exist_ok=True)
-                    relay = capsule_display.relay_for_session(sockets / f"smoke-{os.getpid()}.x11", runtime, *server)
-                    if relay is not None:
-                        relay.start()
-                except OSError:
-                    relay = None
+            relay = capsule_refresh.hidden_relay(runtime, display[1])
         try:
             session = session_boundary.view(runtime, Path(f"/run/user/{uid}"), environment, sound=False, display=relay)
             arguments, env = sandbox_arguments(checkout, described, data=home, instance=instance, session=session, level=level,
