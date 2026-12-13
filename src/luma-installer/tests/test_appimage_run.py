@@ -31,6 +31,16 @@ class OwnBusNameTests(unittest.TestCase):
         self.assertIn(wanted, capsule_runtime.own_bus_arguments(steam))
         self.assertNotIn(wanted, capsule_runtime.own_bus_arguments({**steam, "mime_types": ["text/plain"]}))
 
+    def test_a_tray_item_and_nothing_else_of_the_shell(self):
+        """The Shell answers to the tray's name with all its objects: every rule names the tray's own."""
+        arguments = [argument for argument in capsule_runtime.own_bus_arguments({"format": "appimage", "root": "/x"})
+                     if "StatusNotifier" in argument]
+        self.assertIn("--call=org.kde.StatusNotifierWatcher=org.kde.StatusNotifierWatcher."
+                      "RegisterStatusNotifierItem@/StatusNotifierWatcher", arguments)
+        self.assertTrue(all(argument.startswith(("--call=", "--broadcast=")) and
+                            argument.endswith("@/StatusNotifierWatcher") for argument in arguments), arguments)
+        self.assertFalse([argument for argument in arguments if "Properties.Set" in argument or "Properties.*" in argument])
+
     def test_the_session_services_every_desktop_app_uses(self):
         """A screen that stays on: by call, never the whole service."""
         arguments = capsule_runtime.own_bus_arguments({"format": "appimage", "root": "/nonexistent"})

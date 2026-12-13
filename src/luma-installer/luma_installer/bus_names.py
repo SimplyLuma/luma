@@ -137,8 +137,19 @@ SESSION_CALLS = (
 )
 
 
+# The tray: an application offers its own item, which the Shell then reads from the
+# application's connection. It owns no name for it, so it is nobody else's. The Shell
+# answers to this name with everything else it offers: without the path, `Properties`
+# would reach all of that.
+TRAY = "org.kde.StatusNotifierWatcher"
+TRAY_CALLS = (f"{TRAY}.RegisterStatusNotifierItem", "org.freedesktop.DBus.Properties.Get",
+              "org.freedesktop.DBus.Properties.GetAll", "org.freedesktop.DBus.Introspectable.Introspect")
+
+
 def session_arguments() -> list[str]:
-    return [f"--call={service}={call}" for service, calls in SESSION_CALLS for call in calls]
+    return [*(f"--call={service}={call}" for service, calls in SESSION_CALLS for call in calls),
+            *(f"--call={TRAY}={call}@/StatusNotifierWatcher" for call in TRAY_CALLS),
+            f"--broadcast={TRAY}={TRAY}.*@/StatusNotifierWatcher"]
 
 
 def proxy_arguments(names: Iterable[str]) -> list[str]:
