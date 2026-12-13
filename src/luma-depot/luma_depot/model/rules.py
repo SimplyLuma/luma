@@ -132,6 +132,11 @@ def work_word(work) -> str:
     return "Waiting…" if work.waiting else _WORK_WORDS.get(work.kind, "Working…")
 
 
+def toast_kind(words: str) -> str:
+    """A failure never wears the check mark of something done."""
+    return "error" if words.startswith("Couldn't ") else "done"
+
+
 def work_line(work) -> str:
     """The line beside the button: how much of it all, why it waits, or why it failed."""
     if work.failed:

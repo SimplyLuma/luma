@@ -27,6 +27,7 @@ from luma_appkit import (  # noqa: E402
     SidebarToggle, Toast, ToastHost, Tooltip, add_style_sheet, icons,
 )
 
+from .model import rules  # noqa: E402
 from .model.world import World, load_fixture  # noqa: E402
 
 __all__ = ["DepotShell", "PLACES"]
@@ -517,7 +518,7 @@ class DepotShell(AppWindow):
         self.refresh_bar()
         self.refresh_body()
         if words:
-            self.toast(words)
+            self.toast(words, kind=rules.toast_kind(words))
 
     def app_updates_changed(self, run) -> None:
         """The background app update (autoupdate.AppUpdateRun) moved on: once an app is done, or the

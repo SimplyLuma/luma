@@ -425,6 +425,9 @@ class LiveStore(Store):
                 done(self.world, "")
             else:
                 why = getattr(result.error, "hint", "") or str(result.error or "") or f"{failed}."
+                if why.startswith(f"{item.name} "):  # it stands under the name
+                    why = why[len(item.name) + 1:]
+                    why = why[:1].upper() + why[1:]
 
                 def settle(records: Result | None = None) -> None:
                     self._set_work(item.id, Work(kind, failed=why))

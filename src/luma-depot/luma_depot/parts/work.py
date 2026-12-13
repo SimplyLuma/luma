@@ -57,7 +57,9 @@ def work_line(store: Store, item_id: str, words: Gtk.Label) -> Gtk.Label:
         words.set_label(rules.work_line(work))
         words.add_css_class("dq-work")
         if work.failed:
-            words.set_tooltip_text(work.failed)  # a row cuts a long sentence
+            words.set_wrap(True)
+            words.set_lines(2)
+            words.set_tooltip_text(work.failed)  # a narrow row cuts a long sentence
         else:
             follow(words, store, item_id, lambda now: words.set_label(rules.work_line(now)))
     return words

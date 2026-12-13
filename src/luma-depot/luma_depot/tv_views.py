@@ -583,7 +583,7 @@ class DepotTV:
         self._signature = self._state()
         self.render(keep_focus=True)
         if words:
-            self.toast(words)
+            self.toast(words, lead="circle-alert" if rules.toast_kind(words) == "error" else "check")
 
     def _here_pending(self) -> list:
         world = self.world

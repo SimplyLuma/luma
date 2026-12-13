@@ -137,9 +137,15 @@ class Installing(StoreCase):
         self.assertEqual(rules.work_line(self.store.work[CHESS]), "There is no internet connection.")
         self.assertEqual(self.store.busy, set())
         self.assertEqual(self.said[-1], "Couldn't install Chess. Try again")
+        self.assertEqual(rules.toast_kind(self.said[-1]), "error")
         self.install()
         self.assertEqual(len(self.installer.calls), 2)
         self.assertFalse(self.store.work[CHESS].failed)
+
+    def test_a_failure_under_the_name_does_not_repeat_it(self):
+        call = self.install()
+        call.end(Result(error=ProviderError("x", hint="Chess couldn't be installed because the disk is full.")))
+        self.assertEqual(rules.work_line(self.store.work[CHESS]), "Couldn't be installed because the disk is full.")
 
     def test_cancelled_is_not_a_failure(self):
         call = self.install()
