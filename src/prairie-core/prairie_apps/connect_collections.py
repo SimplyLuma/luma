@@ -362,6 +362,35 @@ def sync_collection(collection: Collection, *, address: str, token: str, http, s
     if base and started_over(base, local):
         note = ", started over from the account's list"
         record, base = None, None
+    from .connect_adopt import adopting, first_list
+    from .connect_library import keep_here, returning
+    from .connect_services import SERVICE_OF
+    back = (returning(state, scope, SERVICE_OF.get(collection.name, collection.name))
+            and collection.name not in state.get(f"{scope}|returned", ()))
+    done = [*state.get(f"{scope}|returned", ()), collection.name]
+    if back and base and holds_all(base, local, ordered=collection.ordered):
+        state[f"{scope}|returned"], back = done, False      # nothing was changed here meanwhile
+    if back:
+        # Changed here while another account was signed in: never this account's changes. The
+        # account's list is taken; what this device had stays here as a file.
+        if local:
+            keep_here(environment, collection.name, [[uid, data] for uid, data in local])
+        reply = http.get_json(f"{address}/api/hub/sync/collections/{collection.name}", token=token)
+        merged = [(str(item["uid"]), dict(item["data"])) for item in reply.get("items", [])]
+        if not holds_all(merged, local, ordered=collection.ordered) and not collection.write(path, merged, raw):
+            raise OSError("changed during sync, will retry")
+        held = collection.read(path)
+        base = merged if held is None else merged + [entry for entry in held[0] if entry[0] not in dict(merged)]
+        state[key] = {"revision": int(reply.get("revision", 0)), "items": [[uid, data] for uid, data in base],
+                      "path": str(path)}
+        if collection.stable_file:
+            state[key]["file"] = file_identity(path)
+        state[f"{scope}|returned"] = done
+        return f"{collection.label}: {len(merged)} taken from the account"
+    if not record and local and adopting(state, scope, SERVICE_OF.get(collection.name, collection.name)):
+        reply = http.get_json(f"{address}/api/hub/sync/collections/{collection.name}", token=token)
+        base, (local, raw) = first_list(collection, path, local, raw, reply=reply, environment=environment)
+        record = {"revision": int(reply.get("revision", 0)), "items": base}
     if base is not None and collection.local_view is not None:
         local = collection.local_view(base, local, path)
     sticky = collection.sticky(path) if callable(collection.sticky) else collection.sticky
@@ -371,7 +400,7 @@ def sync_collection(collection: Collection, *, address: str, token: str, http, s
     if not collection.ordered:
         order = None
     url = f"{address}/api/hub/sync/collections/{collection.name}"
-    if not changes and order is None and record and not remote_changed:
+    if not changes and order is None and record and key in state and not remote_changed:
         return f"{collection.label}: unchanged"
     if changes or order is not None:
         revision = int(record["revision"]) if record else int(http.get_json(url, token=token)["revision"])

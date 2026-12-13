@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=org.projectluma.Connect
+Exec=/usr/bin/luma-connect --gapplication-service

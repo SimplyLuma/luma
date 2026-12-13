@@ -3,7 +3,8 @@
 
 The data mirrors the Design Center mockup's (mockups/apps/connect/data.js: fictional devices and counts) as
 ConnectSync1.GetState and the Overview interface would answer, so the comparison measures layout, not content.
-LUMA_CONFORM_CONNECT_STATE: home | sel | syncing | device | account. Nothing talks to D-Bus or the network.
+LUMA_CONFORM_CONNECT_STATE: home | sel | syncing | device | account | paused | question | kept, and plain-paused |
+plain-question | plain-kept | plain-account for an account without Connect Sync. Nothing talks to D-Bus or the network.
 """
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, Gio, Gtk  # noqa: E402
 
 Gio.DBusProxy.new_for_bus = staticmethod(lambda *a, **k: None)
 from luma_continuity import application as A, cloud_sync  # noqa: E402
@@ -80,6 +81,35 @@ CLOUD = {"signed_in": True, "reachable": True, "account": {"name": "Nick"}, "dev
          "services": []}
 
 
+def paused(window, phone: bool) -> None:
+    """Notes, contacts and calendars whose account can't be told (connect_view.held_rows)."""
+    names = {"dell": "Laptop", "surface": "Tablet", "fold": "Phone", "tv": "Living room TV"}
+    order = ["fold", "dell", "surface", "tv"] if phone else IDS
+    here = order[0]
+    devices = [{**d, "name": names[d["device"]], "this_device": d["device"] == here}
+               for d in sorted(DEVICES, key=lambda d: order.index(d["device"]))]
+    rows = [{**r, "state": "ok", "problem": None, "devices": {**r["devices"], "dell": "ok", "surface": "ok"}}
+            if r["id"] == "app_data" else r for r in CATEGORIES]
+    held = os.environ.get("LUMA_CONFORM_CONNECT_HELD", "notes contacts calendar").split()
+    window.cloud = {**CLOUD, "account": {"name": "Alex"}, "profile": {**CLOUD["profile"], "name": "Alex", "email": "alex@example.com"},
+                    "library_question": {"account": "0" * 64, "device": "fixture"},
+                    "services": [{"id": i, "name": i.title(), "enabled": True, "answers": True,
+                                  **({"answer": "keep"} if os.environ.get("LUMA_CONFORM_CONNECT_STATE", "").endswith("kept") else {}), "held_reason": os.environ.get("LUMA_CONFORM_CONNECT_REASON", "owner-unknown"),
+                                  "local_count": int(os.environ.get("LUMA_CONFORM_CONNECT_COUNT", "12"))} for i in held]}
+    window.ov = {**window.ov, "devices": devices, "categories": rows,
+                 "state": {"state": "idle", "member": True, "last_sync": NOW - 2 * MIN, "recovery": {"saved_at": NOW}, "enabled": True}}
+
+
+def plain(window) -> None:
+    """The same for an account without Connect Sync: no Overview, every service has its line on the Syncing page."""
+    names = {"notes": "Notes", "contacts": "Contacts", "calendar": "Calendar", "photos": "Photos", "world-clocks": "Clocks",
+             "weather-places": "Weather", "leaf-books": "Books", "tide-sources": "Music", "messages": "Messages", "calls": "Call history"}
+    held = {item["id"]: {**item, "name": names[item["id"]]} for item in window.cloud["services"]}
+    window.ov = None
+    window.cloud = {**window.cloud, "devices": [{"id": "dell", "name": "Laptop"}, {"id": "fold", "name": "Phone"}], "services": [
+        held.get(i) or {"id": i, "name": name, "enabled": True, "last_success_at": NOW - 2 * MIN, "item_count": 5} for i, name in names.items()]}
+
+
 def build(app: Adw.Application) -> None:
     A.install_appkit()
     A.install_style()
@@ -93,13 +123,22 @@ def build(app: Adw.Application) -> None:
                     "sync": {"items": [{"id": "clipboard", "label": "Clipboard", "enabled": True, "available": True}]}}
     window.cloud = CLOUD
     window.ov = {"state": STATE, "devices": DEVICES, "categories": CATEGORIES, "storage": STORAGE, "progress": {"items": []}}
+    if which.startswith(("paused", "question", "kept", "plain-")):
+        paused(window, A.AppContext.from_environment().device_class == "handheld")
+    if which.startswith("plain-"):
+        plain(window)
+        which = which.removeprefix("plain-")
     window._update()
-    if which == "device":
+    if window.ov is None:
+        window.select_panel("account" if which == "account" else "sync")
+    elif which == "device":
         window.ov_go("dev:surface")
     elif which == "account":
         window.ov_go("account")
     else:
         window.ov_go("home")
+    if which == "question":
+        GLib.idle_add(lambda: window._ask_paused() and False)
     if which == "sel":
         window.ov_select("wallpaper")
     if which == "syncing":

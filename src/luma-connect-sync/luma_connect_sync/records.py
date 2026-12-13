@@ -33,7 +33,7 @@ import logging
 import re
 from pathlib import Path
 
-from . import crypto
+from . import crypto, device_data
 from .account import SyncStateError
 from .hub import HubError
 
@@ -152,6 +152,7 @@ class Records:
         if not self.sync.settings()["enabled"]:
             raise SyncStateError("off", "Sync is turned off on this device.")
         self.sync.engine.bundle()       # not joined: HubError not_member
+        device_data.RECORD_ZONES.add(label)
         return app
 
     def _log(self, sender: str, label: str, app: str) -> None:

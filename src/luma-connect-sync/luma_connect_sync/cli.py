@@ -91,6 +91,8 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("status", "devices", "apps", "restore", "offers", "conflicts", "requests", "daemon"):
         commands.add_parser(name)
+    claim = commands.add_parser("claim", help="data on this device whose account isn't known belongs to the one signed in now")
+    claim.add_argument("type", nargs="?", default="", help="one data type, as status names it under other_account (default: all)")
     overview = commands.add_parser("overview", help="the account at a glance, as Luma Connect reads it (JSON)")
     overview.add_argument("what", choices=("devices", "categories", "storage", "progress"))
     setup = commands.add_parser("setup")
@@ -200,6 +202,9 @@ def main(argv: list[str] | None = None) -> int:
             _print(sync.offers())
         elif arguments.command == "conflicts":
             _print(sync.local.get("conflicts", []))
+        elif arguments.command == "claim":
+            with sync.exclusive():
+                _print({"claimed": sync.claim_device_data(arguments.type), "other_account": sync.owners.status()})
         elif arguments.command == "requests":
             _print(sync.account.join_requests())
         elif arguments.command == "setup":

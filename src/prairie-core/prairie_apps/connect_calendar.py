@@ -31,6 +31,9 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
+from .connect_library import changed_here, contents, copied, keep_back, keep_here, moved, to_move
+from .connect_sources import left_over
+
 COLLECTION = "luma"
 LOCAL_CALENDAR = "system-calendar"
 PROPFIND_DEPTH1 = (b'<?xml version="1.0" encoding="utf-8"?>'
@@ -104,6 +107,20 @@ def component_versions(text: str, component: str = "VEVENT") -> dict[str, str]:
     return versions
 
 
+def stamped(text: str, component: str, uids: set[str]) -> str:
+    """The calendar text with these UIDs' components as changed now: they replace the account's (connect_library.changed_here)."""
+    now = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+    def put(found):
+        block = re.sub(r"\r?\n[ \t]", "", found[0])
+        uid = re.search(r"^UID:(.*?)\r?$", block, re.MULTILINE)
+        if not uid or uid[1].strip() not in uids:
+            return found[0]
+        return re.sub(rf"^END:{component}", f"LAST-MODIFIED:{now}\r\nEND:{component}",
+                      re.sub(r"^LAST-MODIFIED[^\r\n]*\r?\n", "", block, flags=re.MULTILINE), flags=re.MULTILINE)
+    return re.sub(rf"^BEGIN:{component}\r?$.*?^END:{component}\r?$", put, text, flags=re.MULTILINE | re.DOTALL) if uids else text
+
+
 def only_components(text: str, component: str, keep: set[str]) -> str:
     """The calendar text with only the given UIDs' components (time zones and the rest kept)."""
     out, block = [], None
@@ -121,6 +138,79 @@ def only_components(text: str, component: str, keep: set[str]) -> str:
             continue
         out.append(line)
     return "\r\n".join(out) + "\r\n"
+
+
+def item_contents(text: str, component: str = "VEVENT") -> dict[str, str]:
+    """UID -> what the event or task says (connect_library.contents), a series with its exceptions."""
+    blocks: dict[str, list[str]] = {}
+    block = None
+    for line in re.sub(r"\r?\n[ \t]", "", text).splitlines():
+        if line == f"BEGIN:{component}":
+            block = []
+        elif block is not None and line == f"END:{component}":
+            uid = next((entry[4:].strip() for entry in block if entry.startswith("UID:")), "")
+            if uid:
+                blocks.setdefault(uid, []).append(contents("\n".join(block)))
+            block = None
+        elif block is not None:
+            block.append(line)
+    return {uid: contents("\n".join(found)) for uid, found in blocks.items()}
+
+
+def item_texts(text: str, component: str = "VEVENT") -> dict[str, str]:
+    """UID -> a calendar of its own with that event or task, a series with its exceptions, and every time zone."""
+    around, blocks, block = [], {}, None
+    for line in re.sub(r"\r?\n[ \t]", "", text).splitlines():
+        if line == f"BEGIN:{component}":
+            block = []
+        if block is None:
+            around.append(line)
+            continue
+        block.append(line)
+        if line == f"END:{component}":
+            uid = next((entry[4:].strip() for entry in block if entry.startswith("UID:")), "")
+            if uid:
+                blocks.setdefault(uid, []).extend(block)
+            block = None
+    return {uid: "\r\n".join((*around[:-1], *found, *around[-1:])) + "\r\n" for uid, found in blocks.items()}
+
+
+def copy_home(state: dict, scope: str, kind: str, uid: str, home: str, versions, environment=None) -> int | None:
+    """Copy a Luma calendar or task list into Personal and note what each copy says. The number, or None when
+    Personal doesn't hold every one of them: the source must stay then. Can be repeated."""
+    from .calendar_backend import export_ics, import_ics
+    component, tasks = ("VTODO", {"tasks": True}) if kind == "tasks" else ("VEVENT", {})
+    text = export_ics(uid, **tasks)
+    items = item_contents(text, component)
+    if not items:
+        return 0
+    personal = export_ics(home, **tasks)
+    here = item_contents(personal, component)
+    if replaced := {item for item in items if here.get(item, items[item]) != items[item]}:
+        keep_here(environment, f"personal-{kind}", only_components(personal, component, replaced))
+    import_ics(home, text, **tasks)
+    here = item_contents(export_ics(home, **tasks), component)
+    if not items.keys() <= here.keys():
+        return None
+    from .connect_sources import behind, unsent
+    late, changed = {}, unsent(kind, uid, environment)
+    try:
+        theirs = versions()
+        if changed is not None:     # Evolution also gives up on a change the server refused, and says nothing
+            changed |= moves(text, {item: version for item, version in theirs.items() if item in items}, component)[1] & theirs.keys()
+        record = state[f"{scope}|{kind}"]
+        late = behind(kind, record, login(record, scope, uid)[2], changed)
+    except Exception:  # noqa: BLE001 - not reachable, or this registration isn't accepted any more
+        theirs = None
+    copied(state, scope, kind, {item: here[item] for item in items}, theirs, late, changed)
+    return len(items)
+
+
+def login(record: dict, scope: str, uid: str) -> tuple[str, str, str]:
+    from .connect_dav import stored_password
+    address, device_id = scope.rsplit("|", 1)
+    return (record["url"], record.get("username") or "",
+            stored_password(device_id, address) or _source_password(uid) or "")
 
 
 def moves(text: str, held: dict[str, str], component: str = "VEVENT") -> tuple[list[str], set[str]]:
@@ -222,17 +312,18 @@ def sync_calendar(*, address: str, token: str, http, state: dict, scope: str,
         return f"calendar: calendar service unavailable ({error}), skipped"
     device_id = scope.rsplit("|", 1)[-1]
     uid = record.get("source_uid") or _source_uid(device_id)
-    if uid not in sources:
+    if uid not in sources or not record.get("url"):     # also added by a pass that ended before it could note it
         from .connect_dav import credential as dav_credential
         login = dav_credential(address=address, token=token, device_id=device_id, http=http,
                                legacy_password=lambda: _source_password(uid))
         username, password = login["username"], login["password"]
         url = ensure_collection(login["home"], username, password)
-        create_calendar("Luma", kind="luma", url=url, user=username, password=password, uid=uid,
-                        tone="blue", refresh_minutes=15)
+        if uid not in sources:
+            create_calendar("Luma", kind="luma", url=url, user=username, password=password, uid=uid,
+                            tone="blue", refresh_minutes=15)
         record.update({"source_uid": uid, "url": url, "username": username})
         default = next((source for source in sources.values() if source.is_default), None)
-        if default is None or default.uid == LOCAL_CALENDAR:
+        if default is None or default.uid == LOCAL_CALENDAR or left_over(default.uid, uid):
             set_default_calendar(uid)
         state[key] = record
         sources = {source.uid: source for source in list_sources()}
@@ -245,9 +336,15 @@ def sync_calendar(*, address: str, token: str, http, state: dict, scope: str,
     # every moved event. Counting resources before and after cannot work once
     # an earlier pass got the events there after it had stopped waiting: the
     # count never grows again and the move would wait forever.
-    if not record.get("migrated") and LOCAL_CALENDAR in sources:
+    # What stays in Personal, and what is only sent once it is changed again: connect_library.keep_back.
+    first = not record.get("migrated")
+    if LOCAL_CALENDAR in sources and (first or state.get(f"{scope}|dav-withheld", {}).get("calendar")):
+        from .connect_adopt import split_items
+        from .connect_dav import stored_password
+        split_items(state, scope, "calendar", record, stored_password(device_id, address) or _source_password(uid) or "", LOCAL_CALENDAR)
         text = export_ics(LOCAL_CALENDAR)
-        uids = _event_uids(text)
+        items = item_contents(text)
+        uids = to_move(state, scope, "calendar", items, first)
         if uids:
             backup = _backup(data_directory / "calendar-backups", text)
             username = record.get("username") or ""
@@ -257,8 +354,14 @@ def sync_calendar(*, address: str, token: str, http, state: dict, scope: str,
             # Luma calendar is updated, not duplicated, so it holds Personal's
             # current version before Personal's copy is removed. One the
             # account already has in a newer version is not sent at all.
-            uids, send = moves(text, server_event_versions(record["url"], username, password))
+            held = server_event_versions(record["url"], username, password)
+            stay, known = keep_back(state, scope, "calendar", {item: items[item] for item in uids}, held)
+            text = stamped(text, "VEVENT", changed_here(state, scope, "calendar", items) & held.keys() - stay - known)
+            ordered, send = moves(text, held)
+            uids, send = [event_uid for event_uid in ordered if event_uid in uids - stay], send & uids - stay - known
             if send:
+                from .connect_sources import ready
+                ready(uid)
                 import_ics(uid, only_components(text, "VEVENT", send))
             deadline = time.monotonic() + CONFIRM_SECONDS
             while True:
@@ -274,10 +377,12 @@ def sync_calendar(*, address: str, token: str, http, state: dict, scope: str,
                 status += (f", {len(uids) - len(missing)} of {len(uids)} event(s) from Personal "
                            f"confirmed by the Luma calendar, waiting for the rest; they stay in "
                            f"Personal for now (backup: {backup})")
+                record["sorted"] = True       # what stays here is written down; the rest only waits
                 state[key] = record
                 return status
             for event_uid in uids:
                 delete_event(LOCAL_CALENDAR, event_uid)
+            moved(state, scope, "calendar", uids)
             status += f", moved {len(uids)} event(s) from Personal (backup kept)"
         record["migrated"] = True
         state[key] = record
