@@ -66,6 +66,17 @@ class Offline(HubError):
         super().__init__(0, message, "offline")
 
 
+def refuses(error: HubError) -> str:
+    """Why the Hub itself turns this device away: ``not_enabled`` (Sync isn't open to its account), ``not_enrolled`` (it was
+    removed from Luma Connect), or "" for everything else: no connection, a Hub that is restarting or busy, another
+    server's answer, a request the Hub couldn't check (``signature_required``: often a wrong clock here)."""
+    if error.status == 403 and error.code == "not_enabled":
+        return "not_enabled"
+    if error.status == 401 and error.body.get("error") and error.code != "signature_required":
+        return "not_enrolled"
+    return ""
+
+
 @dataclass
 class Registration:
     device: str
