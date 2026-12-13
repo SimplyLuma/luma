@@ -184,6 +184,25 @@ class LightTests(unittest.TestCase):
         self.assertEqual(top, low)
         self.assertGreater(abs(sum(top) - sum(next(shot.pixels(over, 300, places[0], 1, 1)))), 200)     # it was drawn
 
+    def test_a_sheet_shows_the_light_under_its_text(self):
+        window, shot = self.open('\n'.join([WORDS] * LINES), (), lambda window: window._set_ink_layout('pages'))
+        frame = window.page.ink.frame
+        x, y = (int(at) for at in frame.origin)
+        sheet = {at: next(shot.pixels(frame, x + 24, y + at, 1, 1)) for at in (12, 420)}
+        want = (0x2e, 0x30, 0x38) if DARK else (255, 255, 255)
+        self.assertLessEqual(max(abs(a - b) for a, b in zip(sheet[420], want)), 1, sheet)
+        self.assertGreater(sum(abs(a - b) for a, b in zip(sheet[12], sheet[420])), 6, sheet)
+        # as the page beside it, which a wide window shows
+        if x > 40:
+            beside = {at: next(shot.pixels(frame, x - 24, y + at, 1, 1)) for at in sheet}
+            for a, b, c, d in zip(sheet[12], sheet[420], beside[12], beside[420]):
+                self.assertLessEqual(abs((a - b) - (c - d)), 6, (sheet, beside))
+        title = shot.ink(window.title_entry)
+        window.canvas.set_margin_top(LIGHT_HEIGHT + 20)
+        # a phone shows the sheet small: no stem covers a whole pixel
+        for a, b in zip(title, self.shot().ink(window.title_entry)):
+            self.assertLessEqual(abs(a - b), 4)
+
 
 class PhoneLightTests(LightTests):
     size = (390, 844)
