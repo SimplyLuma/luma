@@ -46,6 +46,12 @@ class DeltaRetention(unittest.TestCase):
         self.assertEqual(result.stdout.split(),
                          [f"{c[4]}-{c[5]}", f"{c[3]}-{c[5]}", f"{c[2]}-{c[5]}", f"{c[3]}-{c[4]}"])
 
+    def test_the_plan_for_a_commit_that_is_not_in_the_repository_yet(self):
+        c, new = self.commits, "f" * 64
+        result = self.helper(f'luma_os_delta_plan "$repo" {new} {c[5]}')
+        self.assertEqual((result.returncode, result.stdout.splitlines()),
+                         (0, [f"{c[5]} {new}", f"{c[4]} {new}", f"{c[3]} {new}"]))
+
     def test_a_new_channel_keeps_what_there_is(self):
         self.ostree("refs", "--create=young", self.commits[1])
         result = self.helper('luma_os_deltas_wanted "$repo" young')

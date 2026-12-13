@@ -28,9 +28,10 @@ luma_os_channel_head() {
 
 # Print "<from> <to>" delta pairs for a new head: from its nearest
 # LUMA_OS_DELTA_PREDECESSORS ancestors on the channel, and from empty.
+# A commit that is not in REPO yet names its parent as the third argument.
 luma_os_delta_plan() {
-  local repo=$1 new=$2 parent count=0
-  parent=$(ostree rev-parse --repo="$repo" "$new^" 2>/dev/null || true)
+  local repo=$1 new=$2 parent=${3:-} count=0
+  [ -n "$parent" ] || parent=$(ostree rev-parse --repo="$repo" "$new^" 2>/dev/null || true)
   while [ -n "$parent" ] && [ "$count" -lt "$LUMA_OS_DELTA_PREDECESSORS" ]; do
     # Only a predecessor whose content is in this repository can be a delta
     # base (a promoted channel's parent is always in its own repository).

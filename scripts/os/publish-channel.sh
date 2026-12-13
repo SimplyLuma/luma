@@ -132,7 +132,7 @@ release_dir="$(luma_os_releases_path "$repo")/$version"
 if [ "$dry_run" -eq 1 ]; then
   printf 'would publish %s as %s on %s in %s\n' "$candidate" "$version" "$ref" "$repo"
   printf '  parent: %s\n' "${head:-none (first release of the channel)}"
-  luma_os_delta_plan "$candidate_repo" "$candidate" | sed 's/^/  delta: /'
+  luma_os_delta_plan "$repo" "$candidate" "$head" | sed 's/^/  delta: /'
   for entry in "${mod_data[@]}"; do
     previous=$(ostree rev-parse --repo="$repo" "${entry%%=*}" 2>/dev/null || true)
     printf '  Mod data %s: %s (now %s)\n' "${entry%%=*}" "${entry#*=}" "${previous:-none}"
