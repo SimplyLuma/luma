@@ -35,6 +35,7 @@ TREE = 'usr/share/luma/app-baseline'
 # The data commit carries SELinux labels, so this folder's file system must take them (a container's own may not).
 HOME = os.environ.get('LUMA_BASELINE_TEST_DIR', '/run')
 sys.path.insert(0, str(REPO / 'src/luma-mods'))
+from luma_mods import data_refs  # noqa: E402
 
 
 def load(name, path):
@@ -46,6 +47,7 @@ def load(name, path):
 
 handoff = load('luma_app_baseline', LIBEXEC / 'luma-app-baseline')
 bundles = load('luma_app_baseline_bundles', LIBEXEC / 'luma-app-baseline-bundles')
+REAL_STATE = handoff.STATE, bundles.VAR / bundles.STATE  # before the tests patch them
 builder = load('app_baseline_ref', REPO / 'scripts/os/lib/app_baseline_ref.py')
 
 
@@ -105,8 +107,11 @@ class FirstBoot(unittest.TestCase):
         ostree('remote', 'add', f'--repo={self.system}', '--set=gpg-verify=true', '--set=gpg-verify-summary=true',
                f'--gpg-import={self.keys / "release.gpg"}', '--collection-id=org.projectluma.OS', 'luma',
                f'file://{self.published}')
-        self.state = self.home / 'state'
-        self.state.mkdir(mode=0o700)
+        # Where the stateroot's var is and what the running system has at /var.
+        stateroot = self.home / 'stateroot-var'
+        var = self.separate_var(stateroot, self.home / 'var')
+        self.state = var / bundles.STATE
+        self.state.mkdir(mode=0o700, parents=True)
         self.os_folder = self.home / 'os-app-baseline'
         self.os_folder.mkdir()
         self.deployed, self.installed, self.calls, self.started, self.log = [], {}, [], [], []
@@ -117,11 +122,24 @@ class FirstBoot(unittest.TestCase):
             mock.patch.object(bundles, 'deployment_commits', lambda: self.deployed),
             mock.patch.object(bundles, 'run', self.admin),
             mock.patch.object(bundles, 'online', lambda: self.network),
+            mock.patch.object(bundles, 'stateroot_var', lambda: stateroot), mock.patch.object(bundles, 'VAR', var),
+            mock.patch.object(bundles, 'ostree', self.checkout),
         ]
         self.network = False
         for patch in patches:
             patch.start()
             self.addCleanup(patch.stop)
+
+    HARD_LINKS = real = True
+
+    def separate_var(self, stateroot, var):
+        """The ordinary layout: /var is the stateroot's var."""
+        var.mkdir()
+        stateroot.symlink_to(var)
+        return var
+
+    def checkout(self, repo, *args, **kwargs):
+        return data_refs.ostree(repo, *args, **kwargs)
 
     def admin(self, *args, **_kwargs):
         self.assertEqual(args, ('ostree', 'admin', 'cleanup'))
@@ -225,12 +243,12 @@ class FirstBoot(unittest.TestCase):
         self.started.append(unit)
         report = self.log.append
         if unit == handoff.PREPARE:
-            bundles.prepare(self.system, self.state, 'luma', 'x86_64', report)
+            bundles.prepare(self.system, bundles.state_directory(), 'luma', 'x86_64', report)
             return True  # 'not yet' is no failed unit
         if unit == handoff.FETCH:
-            bundles.fetch(self.system, self.state, 'luma', OS_REF, 'x86_64', report)
+            bundles.fetch(self.system, bundles.state_directory(), 'luma', OS_REF, 'x86_64', report)
             return True
-        bundles.cleanup(self.system, self.state, 'x86_64')
+        bundles.cleanup(self.system, bundles.state_directory(), 'x86_64')
         return True
 
     def boot(self, install=None, wait=None):
@@ -278,11 +296,24 @@ class FirstBoot(unittest.TestCase):
         self.assertNotEqual(subprocess.run(['ostree', 'show', f'--repo={self.system}', data],
                                            capture_output=True).returncode, 0)
 
-    def test_checkout_takes_no_space(self):
+    def test_checkout_takes_no_space_where_it_can(self):
         self.new_system(self.folder('baseline'))
         self.assertTrue(self.start(handoff.PREPARE))
-        for path in (self.state / 'bundles').glob('*.flatpak'):
-            self.assertGreater(path.stat().st_nlink, 1)
+        links = {path.stat().st_nlink > 1 for path in (self.state / 'bundles').glob('*.flatpak')}
+        self.assertEqual(links, {self.HARD_LINKS or not self.real})
+
+    def test_a_copy_needs_room(self):
+        data = self.new_system(self.folder('baseline'))
+        size = sum(path.stat().st_size for path in (self.home / 'baseline').iterdir())
+        self.assertEqual(bundles.checkout_bytes(self.system, data), size)
+        full = mock.Mock(free=bundles.ROOM + size - 1)
+        with mock.patch.object(bundles.shutil, 'disk_usage', lambda _path: full):
+            self.start(handoff.PREPARE)
+            self.assertEqual((self.state / 'bundles').exists(), self.HARD_LINKS)
+            self.assertFalse((self.state / '.bundles.partial').exists())
+            self.assertTrue(self.refs(), 'the set stays for the next try')
+            full.free += 1
+            self.assertEqual(self.boot(), 'completed')
 
     def test_online_install_without_the_ref_downloads_it_after_the_login_screen(self):
         folder = self.folder('baseline')
@@ -499,6 +530,49 @@ class FirstBoot(unittest.TestCase):
             handoff.validate(folder, 'x86_64', inventory_only=True)
 
 
+@unittest.skipUnless(native(), 'needs root, ostree, gpg and the OSTree introspection')
+class SeparateSubvolume(FirstBoot):
+    """Every case again where /var is a subvolume of its own (Fedora's automatic
+    btrfs layout): it hides the stateroot's var and takes no hard links."""
+    HARD_LINKS = False
+
+    def separate_var(self, stateroot, var):
+        stateroot.mkdir()
+        btrfs = subprocess.run(['stat', '-f', '-c', '%T', str(self.home)], capture_output=True, text=True).stdout
+        self.real = btrfs.strip() == 'btrfs'
+        if self.real:
+            subprocess.run(['btrfs', 'subvolume', 'create', str(var)], check=True, capture_output=True)
+        else:
+            var.mkdir()
+        self.addCleanup(lambda: self.assertFalse(any(stateroot.iterdir()), 'written below the hidden folder'))
+        return var
+
+    def checkout(self, repo, *args, **kwargs):
+        """link(2) says EXDEV; without a real second one here this stands in for it."""
+        if '--require-hardlinks' in args and not self.real:
+            raise data_refs.DataError('ostree checkout: hardlinking: Invalid cross-device link')
+        return data_refs.ostree(repo, *args, **kwargs)
+
+
+@unittest.skipUnless(native(), 'needs root, ostree, gpg and the OSTree introspection')
+class SeparateFileSystem(SeparateSubvolume):
+    """The same on a file system of its own; LUMA_BASELINE_TEST_VAR names a folder on a real one."""
+
+    def separate_var(self, stateroot, var):
+        stateroot.mkdir()
+        other = os.environ.get('LUMA_BASELINE_TEST_VAR')
+        self.real = bool(other)
+        if self.real:
+            folder = tempfile.mkdtemp(prefix='app-baseline-var-', dir=other)
+            self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+            self.assertNotEqual(os.stat(folder).st_dev, os.stat(self.home).st_dev)
+            var = Path(folder)
+        else:
+            var.mkdir()
+        self.addCleanup(lambda: self.assertFalse(any(stateroot.iterdir()), 'written below the hidden folder'))
+        return var
+
+
 class Contracts(unittest.TestCase):
     """What the units and the release scripts promise, read from the source."""
 
@@ -539,6 +613,7 @@ class Contracts(unittest.TestCase):
         self.assertEqual('/' + TREE, bundles.TREE)
         self.assertEqual(builder.TREE, bundles.TREE)
         self.assertEqual(builder.KIND, bundles.KIND)
+        self.assertEqual(*REAL_STATE)
 
 
 if __name__ == '__main__':
