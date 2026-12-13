@@ -15,6 +15,8 @@ the host's version.
 - ``sync-library``: ``[count, random]``, renewed with every change to the
   records. The state keeps the same; where they differ, the library and the
   state are not of the same time, and the count says which is the older one.
+- ``sync-apart``: {page: its modified_at}, the pages written here while another account was signed in
+  (``withheld`` in the state), so that they stay here when the state is lost.
 
 - the table ``note_synced``: that version itself, title, text and formatting, for
   merging a page changed on two devices against it (notes_merge.py). Only for
@@ -33,7 +35,7 @@ import hashlib
 import json
 import os
 
-ROW, LIBRARY = "sync-version:", "sync-library"
+ROW, LIBRARY, APART = "sync-version:", "sync-library", "sync-apart"
 PAST = 64
 FIELDS = ("etag", "sent", "meta", "lossy")
 # The longest page kept whole, in bytes as written here: with a checklist, and without.
@@ -140,6 +142,19 @@ def library(store) -> list | None:
     row = store.connection.execute("SELECT value FROM metadata WHERE key=?", (LIBRARY,)).fetchone()
     mark = _read(row[0]) if row else None
     return mark if isinstance(mark, list) and len(mark) == 2 and type(mark[0]) is int else None
+
+
+def apart(store) -> dict[str, str]:
+    row = store.connection.execute("SELECT value FROM metadata WHERE key=?", (APART,)).fetchone()
+    pages = _read(row[0]) if row else None
+    return pages if isinstance(pages, dict) else {}
+
+
+def put_apart(store, pages: dict[str, str]) -> None:
+    if pages != apart(store):
+        with store.connection:
+            store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)",
+                                     (APART, json.dumps(pages, sort_keys=True)))
 
 
 def renew_library(connection, *seen) -> list:
