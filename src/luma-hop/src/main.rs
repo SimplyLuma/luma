@@ -96,9 +96,8 @@ async fn daemon() -> i32 {
     let bus = match zbus::Connection::session().await { Ok(b) => b, Err(e) => { eprintln!("luma-hop: no session bus: {e}"); return 1; } };
     let (key, stored) = keys::load_or_create().await;
     if !stored { eprintln!("luma-hop: no open login keyring; this run's Hop key is in memory only"); }
-    let key = Arc::new(key);
-    let dir = peers::Directory::default();
     let state = Arc::new(host::State::default());
+    let dir = state.dir.clone();
     state.wifi.spawn(wifihold::SystemBus::default());
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     *state.events.lock().unwrap() = Some(tx);
@@ -110,42 +109,20 @@ async fn daemon() -> i32 {
     let reload = Arc::new(tokio::sync::Notify::new());
     let (quit_tx, quit) = tokio::sync::watch::channel(None);
     let quit_tx = Arc::new(quit_tx);
-    {
-        let (bus, dir, reload, state, quit) = (bus.clone(), dir.clone(), reload.clone(), state.clone(), quit_tx.clone());
-        let signals = connect_signals(&bus).await;
-        let mut look = Look::default();
-        look.at(&bus, &dir, &state, true).await;
-        tokio::spawn(async move {
-            use futures_util::StreamExt;
-            let Some(mut signals) = signals else { return };
-            let mut tick = tokio::time::interval(std::time::Duration::from_secs(300));
-            tick.tick().await;
-            loop {
-                let offers = tokio::select! {
-                    m = signals.next() => {
-                        let Some(Ok(m)) = m else { return };
-                        match m.header().member().map(|n| n.as_str()) { Some("HopPeersChanged") => true, Some("StateChanged") => false, _ => continue }
-                    }
-                    _ = tick.tick() => true,
-                    _ = reload.notified() => { eprintln!("luma-hop: a device with a key not on the list tried to connect: reading the list again"); true }
-                };
-                let before = dir.list();
-                let signed_in = look.at(&bus, &dir, &state, offers).await;
-                if dir.list() != before {
-                    if let Ok(i) = bus.object_server().interface::<_, service::Hop>(service::PATH).await {
-                        let _ = service::Hop::peers_changed(i.signal_emitter()).await;
-                    }
-                }
-                if !signed_in {
-                    // The key, the p2p node and every connection still coming up were that sign-in's: start again.
-                    state.stop_and_wait().await;
-                    keys::replace().await;
-                    let _ = quit.send(Some(SIGN_IN_ENDED));
-                    return;
-                }
-            }
-        });
-    }
+    let follow = Follow::start(&bus, &state, reload.clone()).await;
+    tokio::spawn({
+        let (bus, state, quit) = (bus.clone(), state.clone(), quit_tx.clone());
+        async move {
+            follow.until_it_ends().await;
+            // The key, the p2p node and every connection still coming up were that sign-in's: start again.
+            state.end_all();
+            keys::void();
+            peers_changed(&bus).await;
+            state.stop_and_wait().await;
+            keys::replace().await;
+            let _ = quit.send(Some(SIGN_IN_ENDED));
+        }
+    });
     tokio::spawn(async move {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
         tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
@@ -168,36 +145,108 @@ async fn connect_signals(bus: &zbus::Connection) -> Option<zbus::MessageStream> 
     zbus::MessageStream::for_match_rule(rule, bus, None).await.ok()
 }
 
-/// Reads Connect Sync: who is signed in, the Hop offers, and which devices are still in the account.
-#[derive(Default)]
-struct Look { signed_in: Option<String>, seen: account::Seen }
+/// Follows Connect Sync for one sign-in: `State::dir` says who is allowed, and a device that was removed loses its
+/// sessions. GetState answers from what the service knows; HopPeers and ListDevices answer as late as the Hub does,
+/// minutes on a network that swallows everything. So the lists are read beside this, and a sign-out never waits for them.
+pub struct Follow {
+    bus: zbus::Connection, state: Arc<host::State>, reload: Arc<tokio::sync::Notify>, signals: Option<zbus::MessageStream>,
+    signed_in: Option<String>,
+}
 
-impl Look {
-    /// Brings `dir` up to date (`offers`: read HopPeers too) and ends the sessions of a device that was removed.
-    /// False when the sign-in ended or is another: `dir` is empty then.
-    async fn at(&mut self, bus: &zbus::Connection, dir: &peers::Directory, state: &host::State, offers: bool) -> bool {
-        let now = match account::sign_in(account::ask(bus, "GetState").await) {
+#[derive(PartialEq)]
+enum SignIn { Same, New, None, Ended }
+
+impl Follow {
+    /// Looks once: who is signed in, and the offers.
+    pub async fn start(bus: &zbus::Connection, state: &Arc<host::State>, reload: Arc<tokio::sync::Notify>) -> Follow {
+        let signals = connect_signals(bus).await;
+        let mut f = Follow { bus: bus.clone(), state: state.clone(), reload, signals, signed_in: None };
+        if f.look(true).await == SignIn::New { state.dir.refresh(bus).await; }
+        f
+    }
+
+    /// Nobody is allowed any more once this says `Ended`: signed out, another sign-in, or this device was removed.
+    async fn look(&mut self, offers: bool) -> SignIn {
+        let dir = &self.state.dir;
+        let now = match account::sign_in(account::ask(&self.bus, "GetState").await) {
             Ok(now) => now,
             // Nobody can tell: keep what is known. Before the first answer, the hand-written list or nothing.
-            Err(e) => { if self.signed_in.is_none() { dir.by_hand(&format!("GetState: {e}")); } return true; }
+            Err(e) => { if self.signed_in.is_none() { dir.by_hand(&format!("GetState: {e}")); } return SignIn::None; }
         };
         let was = self.signed_in.replace(now.clone());
         if was.as_ref().is_some_and(|w| !w.is_empty() && *w != now) {
+            dir.close();
             eprintln!("luma-hop: {}", if now.is_empty() { "signed out of Luma Connect" } else { "another Luma Connect sign-in" });
-            dir.set(vec![]);
-            return false;
+            return SignIn::Ended;
         }
         if now.is_empty() {
             if was.is_none() || offers { dir.by_hand("signed out of Luma Connect"); }
-            return true;
+            return SignIn::None;
         }
-        if offers || was.as_ref() != Some(&now) { dir.refresh(bus).await; }
-        if let Some(members) = account::devices(account::ask(bus, "ListDevices").await) {
-            let gone = self.seen.gone(&members);
-            dir.remove(&gone);
-            state.refuse(gone);
+        if was.as_ref() == Some(&now) { SignIn::Same } else { SignIn::New }
+    }
+
+    pub async fn until_it_ends(mut self) {
+        let wanted = Arc::new(Wanted::default());
+        let lists = tokio::spawn(lists(self.bus.clone(), self.state.clone(), wanted.clone()));
+        if self.signed_in.as_ref().is_some_and(|s| !s.is_empty()) { wanted.read(false); }
+        let mut signals = match self.signals.take() { Some(s) => s, None => std::future::pending().await };
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(300));
+        tick.tick().await;
+        loop {
+            use futures_util::StreamExt;
+            let offers = tokio::select! {
+                m = signals.next() => {
+                    let Some(Ok(m)) = m else { std::future::pending().await };
+                    match m.header().member().map(|n| n.as_str()) { Some("HopPeersChanged") => true, Some("StateChanged") => false, _ => continue }
+                }
+                _ = tick.tick() => true,
+                _ = self.reload.notified() => { eprintln!("luma-hop: a device with a key not on the list tried to connect: reading the list again"); true }
+            };
+            match self.look(offers).await {
+                SignIn::Ended => break,
+                SignIn::None => {}
+                now => wanted.read(offers || now == SignIn::New),
+            }
         }
-        true
+        lists.abort();
+    }
+}
+
+#[derive(Default)]
+struct Wanted { wake: tokio::sync::Notify, offers: std::sync::atomic::AtomicBool }
+impl Wanted {
+    fn read(&self, offers: bool) {
+        if offers { self.offers.store(true, std::sync::atomic::Ordering::SeqCst); }
+        self.wake.notify_one();
+    }
+}
+
+async fn peers_changed(bus: &zbus::Connection) {
+    if let Ok(i) = bus.object_server().interface::<_, service::Hop>(service::PATH).await {
+        let _ = service::Hop::peers_changed(i.signal_emitter()).await;
+    }
+}
+
+/// Reads the account's devices, and the offers when asked to, each time `wanted` says so. (The Hub may be slow: one
+/// read at a time, and what was asked for meanwhile is read once after it.)
+async fn lists(bus: zbus::Connection, state: Arc<host::State>, wanted: Arc<Wanted>) {
+    let mut seen = account::Seen::default();
+    let mut missed = false;
+    loop {
+        wanted.wake.notified().await;
+        let offers = wanted.offers.swap(false, std::sync::atomic::Ordering::SeqCst) || missed;
+        let before = state.dir.list();
+        if offers { missed = !state.dir.refresh(&bus).await; }
+        if let Some(members) = account::devices(account::ask(&bus, "ListDevices").await) {
+            let gone = seen.gone(&members);
+            // Off the list first: a session that starts meanwhile sees that, one that started is ended here.
+            let back = state.dir.remove(gone.clone());
+            state.end_removed(&gone);
+            // Back in the account: its offer may have been read while it was out.
+            if back && !offers { missed = !state.dir.refresh(&bus).await; }
+        }
+        if state.dir.list() != before { peers_changed(&bus).await; }
     }
 }
 

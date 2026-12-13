@@ -56,7 +56,7 @@ enum SyncError { #[zbus(error)] ZBus(zbus::Error), SignedOut(String), NotMember(
 /// What each method answers: JSON, or the error's name.
 type Answer = Result<String, &'static str>;
 #[derive(Clone)]
-struct World { state: Answer, peers: Answer, devices: Answer, offers: Vec<Vec<u8>> }
+struct World { state: Answer, peers: Answer, devices: Answer, offers: Vec<Vec<u8>>, /* HopPeers and ListDevices take this long (ms): the Hub doesn't answer */ slow: u64 }
 
 struct FakeSync(Arc<Mutex<World>>);
 fn say(a: &Answer) -> Result<String, SyncError> {
@@ -66,8 +66,8 @@ fn say(a: &Answer) -> Result<String, SyncError> {
 #[zbus::interface(name = "org.projectluma.ConnectSync1")]
 impl FakeSync {
     fn get_state(&self) -> Result<String, SyncError> { say(&self.0.lock().unwrap().state) }
-    fn hop_peers(&self) -> Result<String, SyncError> { say(&self.0.lock().unwrap().peers) }
-    fn list_devices(&self) -> Result<String, SyncError> { say(&self.0.lock().unwrap().devices) }
+    async fn hop_peers(&self) -> Result<String, SyncError> { let (a, ms) = { let w = self.0.lock().unwrap(); (w.peers.clone(), w.slow) }; sleep(ms).await; say(&a) }
+    async fn list_devices(&self) -> Result<String, SyncError> { let (a, ms) = { let w = self.0.lock().unwrap(); (w.devices.clone(), w.slow) }; sleep(ms).await; say(&a) }
     fn publish_hop_offer(&self, _port: u32, key: Vec<u8>) -> Result<String, SyncError> {
         let mut w = self.0.lock().unwrap();
         say(&w.peers)?;
@@ -118,6 +118,12 @@ fn fake_auth(path: PathBuf) -> Arc<Mutex<Vec<String>>> {
             let reply = match () {
                 _ if text.starts_with("op=state") => "result=ok\ntarget=locked\n",
                 _ if text.starts_with("op=verify") && text.ends_with("\n\nright") => "result=ok\naction=unlocked\npresence=unattended\napproval=none\n",
+                // Checking and unlocking take a moment (PAM, then logind; a GDM sign-in takes longer).
+                _ if text.starts_with("op=verify") && text.ends_with("\n\nright, slowly") => {
+                    std::thread::sleep(Duration::from_secs(2));
+                    log.lock().unwrap().push("unlocked".into());
+                    "result=ok\naction=unlocked\npresence=unattended\napproval=none\n"
+                }
                 _ if text.starts_with("op=verify") => "result=wrong\n",
                 _ => "result=ok\n",
             };
@@ -144,7 +150,8 @@ impl Desk {
         for (name, body) in [
             ("grdctl", "cat >/dev/null\n".to_string()),
             ("openssl", format!("case $1 in req) for a; do last=$a; done; touch \"$last\";; *) echo fp={};; esac\n", ["AB"; 32].join(":"))),
-            ("systemctl", format!("case \"$*\" in *restart*) ln -sf {0}/grd.sock {0}/run/luma-hop/rdp.sock;; esac\n", dir.display())),
+            ("systemctl", format!("case \"$*\" in *restart*) ln -sf {0}/grd.sock {0}/run/luma-hop/rdp.sock;; *stop*) [ -e {0}/slow-stop ] && sleep 3;; esac; exit 0\n", dir.display())),
+            ("secret-tool", format!("case $1 in store) cat > {0}/stored;; *) cat {0}/stored;; esac\n", dir.display())),
             ("luma-hop-viewer", format!("read -r pw; echo \"${{1#/v:}}\" > {0}/viewer; exec cat >/dev/null\n", dir.display())),
         ] {
             let p = dir.join("bin").join(name);
@@ -156,7 +163,7 @@ impl Desk {
         let mut line = String::new();
         std::io::BufRead::read_line(&mut std::io::BufReader::new(dbus.stdout.as_mut().unwrap()), &mut line).unwrap();
         let bus = line.trim().to_string();
-        let world = Arc::new(Mutex::new(World { state: state("desk"), peers: Ok(tv.offer()), devices: members(&["desk", "tv", "pad"]), offers: vec![] }));
+        let world = Arc::new(Mutex::new(World { state: state("desk"), peers: Ok(tv.offer()), devices: members(&["desk", "tv", "pad"]), offers: vec![], slow: 0 }));
         let auth = fake_auth(dir.join("auth.sock"));
         let d = |s: &str| dir.join(s).display().to_string();
         let env = HashMap::from([("DBUS_SESSION_BUS_ADDRESS", bus.clone()), ("DBUS_SYSTEM_BUS_ADDRESS", bus.clone()), ("HOME", d("home")),
@@ -215,15 +222,18 @@ impl Device {
                             "key": b64(&self.key.public), "expires": 4_000_000_000u64, "same_network": true}]).to_string()
     }
     /// Hop into Desk with the right password, as far as RDP: what TV types and sees goes through this link.
-    async fn hops_into(&self, desk: [u8; 32]) -> Result<Link, String> {
+    async fn hops_into(&self, desk: [u8; 32]) -> Result<Link, String> { self.hops_in(desk, "right", async {}).await }
+    /// The same with this password, `held` between the handshake and the first message.
+    async fn hops_in(&self, desk: [u8; 32], pw: &str, held: impl std::future::Future<Output = ()>) -> Result<Link, String> {
         let go = async {
             let e = |e: std::io::Error| e.to_string();
             let tcp = tokio::net::TcpStream::connect(DESK).await.map_err(e)?;
             let name = rustls::pki_types::ServerName::try_from("hop.invalid").unwrap();
             let mut io = BufReader::new(tokio_rustls::TlsConnector::from(tls::client(&self.key, desk)).connect(name, tcp).await.map_err(e)?);
+            held.await;
             send(&mut io, &Msg::Hello { v: 1, name: self.id.into() }).await.map_err(e)?;
             let Msg::Auth { .. } = recv(&mut io).await.map_err(e)? else { return Err("no password request".into()) };
-            send(&mut io, &Msg::Password { password: "right".into() }).await.map_err(e)?;
+            send(&mut io, &Msg::Password { password: pw.into() }).await.map_err(e)?;
             match recv(&mut io).await.map_err(e)? { Msg::Ready { .. } => Ok(io), m => Err(format!("{m:?}")) }
         };
         tokio::time::timeout(Duration::from_secs(8), go).await.map_err(|_| "timeout".to_string())?
@@ -383,3 +393,147 @@ async fn out_of_tv(change: impl FnOnce(&mut World)) {
 async fn into_the_other_device_signed_out() { out_of_tv(|w| { w.state = Err("SignedOut"); w.peers = Err("SignedOut") }).await; }
 #[tokio::test(flavor = "multi_thread")]
 async fn into_the_other_device_removed() { out_of_tv(|w| w.devices = members(&["desk"])).await; }
+
+// ---- in the middle of starting ----
+
+/// TV is removed while luma-hop-auth checks its password: the check still ends by unlocking Desk, with nobody there.
+#[tokio::test(flavor = "multi_thread")]
+async fn removed_while_its_password_is_checked() {
+    let _one = PORT.lock().await;
+    let tv = Device::new("tv");
+    let desk = Desk::start(&tv).await;
+    let removal = async { sleep(1000).await; desk.world.lock().unwrap().devices = members(&["desk"]); desk.says("StateChanged").await; };
+    let key = desk.key();
+    let (link, ()) = tokio::join!(tv.hops_in(key, "right, slowly", async {}), removal);
+    assert!(link.is_err(), "TV is in");
+    sleep(3000).await;
+    let seen = desk.auth.lock().unwrap().clone();
+    let unlocked = seen.iter().position(|o| o == "unlocked").expect("the check ended");
+    assert!(seen[unlocked..].iter().any(|o| o == "op=end"), "Desk stays unlocked, nobody is told: {seen:?}");
+}
+
+/// TV is through the handshake and says nothing; it goes on once it was removed.
+#[tokio::test(flavor = "multi_thread")]
+async fn removed_between_the_handshake_and_hello() {
+    let _one = PORT.lock().await;
+    let tv = Device::new("tv");
+    let desk = Desk::start(&tv).await;
+    let held = async { desk.world.lock().unwrap().devices = members(&["desk"]); desk.says("StateChanged").await; sleep(1000).await };
+    assert!(tv.hops_in(desk.key(), "right", held).await.is_err(), "TV is in");
+    assert!(!desk.auth.lock().unwrap().iter().any(|o| o == "op=verify"), "its password was still checked");
+}
+
+/// The same over a sign-out: Desk is on its way out (the RDP host takes a moment to stop) when TV goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn signed_out_between_the_handshake_and_hello() {
+    let _one = PORT.lock().await;
+    let tv = Device::new("tv");
+    let desk = Desk::start(&tv).await;
+    std::fs::write(desk.dir.join("slow-stop"), "").unwrap();
+    let held = async {
+        { let mut w = desk.world.lock().unwrap(); w.state = Err("SignedOut"); w.peers = Err("SignedOut"); w.devices = Err("SignedOut"); }
+        desk.says("StateChanged").await;
+        sleep(1000).await
+    };
+    let link = tv.hops_in(desk.key(), "right", held).await;
+    let checked = desk.auth.lock().unwrap().iter().any(|o| o == "op=verify");
+    assert!(link.is_err() && !checked, "TV is in: {}; Desk was unlocked for it: {checked}", link.is_ok());
+}
+
+/// The Hub takes the connection and never answers (a captive portal): the sign-out isn't kept waiting for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn signed_out_while_the_hub_does_not_answer() {
+    let _one = PORT.lock().await;
+    let tv = Device::new("tv");
+    let desk = Desk::start(&tv).await;
+    let mut link = tv.hops_into(desk.key()).await.unwrap();
+    desk.world.lock().unwrap().slow = 20_000;
+    desk.says("HopPeersChanged").await;
+    sleep(500).await;
+    { let mut w = desk.world.lock().unwrap(); w.state = Err("SignedOut"); w.peers = Err("SignedOut"); w.devices = Err("SignedOut"); }
+    desk.says("StateChanged").await;
+    let (t, mut b) = (Instant::now(), [0u8; 1]);
+    let _ = tokio::time::timeout(Duration::from_secs(60), link.read(&mut b)).await.expect("TV's session goes on");
+    assert!(t.elapsed() < Duration::from_secs(5), "TV's session went on for {} s after the sign-out", t.elapsed().as_secs());
+}
+
+/// TV is on the list again once the account has it again, also when only the list changed (StateChanged, no offer moved).
+#[tokio::test(flavor = "multi_thread")]
+async fn back_in_the_account_is_let_in_at_once() {
+    let _one = PORT.lock().await;
+    let tv = Device::new("tv");
+    let mut desk = Desk::start(&tv).await;
+    desk.becomes(&["StateChanged"], |w| w.devices = members(&["desk", "pad"])).await;
+    assert!(tv.hops_into(desk.key()).await.is_err());
+    sleep(1000).await;
+    desk.becomes(&["StateChanged"], |w| w.devices = members(&["desk", "tv", "pad"])).await;
+    // Each refused knock also makes Desk read its list again, at most every 30 s: that one was spent above.
+    if let Err(e) = tv.hops_into(desk.key()).await { panic!("TV is still refused: {e}"); }
+}
+
+// ---- this device's key ----
+
+/// The login keyring: there, and locked or not.
+struct Keyring(Arc<std::sync::atomic::AtomicBool>);
+#[zbus::interface(name = "org.freedesktop.Secret.Service")]
+impl Keyring { fn read_alias(&self, _name: &str) -> zbus::zvariant::OwnedObjectPath { zbus::zvariant::ObjectPath::try_from("/c").unwrap().into() } }
+struct Login(Arc<std::sync::atomic::AtomicBool>);
+#[zbus::interface(name = "org.freedesktop.Secret.Collection")]
+impl Login { #[zbus(property)] fn locked(&self) -> bool { self.0.load(std::sync::atomic::Ordering::SeqCst) } }
+
+/// The keyring can't be written while Desk signs out: the key in it is never used again all the same.
+#[tokio::test(flavor = "multi_thread")]
+async fn keyring_locked_at_the_sign_out() {
+    let _one = PORT.lock().await;
+    let tv = Device::new("tv");
+    let mut desk = Desk::start(&tv).await;
+    let locked = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _keyring = zbus::connection::Builder::address(desk.bus.as_str()).unwrap()
+        .serve_at("/org/freedesktop/secrets", Keyring(locked.clone())).unwrap().serve_at("/c", Login(locked.clone())).unwrap()
+        .name("org.freedesktop.secrets").unwrap().build().await.unwrap();
+    async fn again(desk: &mut Desk) -> [u8; 32] {
+        desk.daemon.as_mut().unwrap().kill().unwrap();
+        let _ = desk.daemon.as_mut().unwrap().wait();
+        desk.run().await;
+        desk.key()
+    }
+    let old = again(&mut desk).await;
+    assert_eq!(again(&mut desk).await, old, "a restart keeps the stored key");
+    locked.store(true, std::sync::atomic::Ordering::SeqCst);
+    desk.becomes(&["StateChanged"], |w| { w.state = Err("SignedOut"); w.peers = Err("SignedOut"); w.devices = Err("SignedOut") }).await;
+    desk.becomes(BOTH, |w| { w.state = state("desk-2"); w.peers = Ok(tv.offer()); w.devices = members(&["desk-2", "tv"]) }).await;
+    assert_ne!(again(&mut desk).await, old, "the keyring is still locked");
+    locked.store(false, std::sync::atomic::Ordering::SeqCst);
+    let new = again(&mut desk).await;
+    assert_ne!(new, old, "the old key is back once the keyring opens");
+    assert_eq!(again(&mut desk).await, new, "the new one is kept");
+}
+
+// ---- `luma-hop view` on a terminal ----
+
+async fn view_ends(change: impl FnOnce(&mut World)) {
+    let _one = PORT.lock().await;
+    let mut tv = Device::new("tv");
+    let listener = tv.listener.take().unwrap();
+    let mut desk = Desk::start(&tv).await;
+    let tv = Arc::new(tv);
+    let serving = tokio::spawn({ let tv = tv.clone(); async move { tv_serves(&tv, listener).await } });
+    let bin = std::env::var("LUMA_HOP_BIN").unwrap_or(env!("CARGO_BIN_EXE_luma-hop").into());
+    let mut view = tokio::process::Command::new(bin).args(["view", "tv", "--no-client", "--password-stdin"]).env_remove("WAYLAND_DISPLAY").envs(&desk.env)
+        .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).kill_on_drop(true).spawn().unwrap();
+    view.stdin.as_mut().unwrap().write_all(b"right\n").await.unwrap();
+    let mut sock = String::new();
+    tokio::io::AsyncBufReadExt::read_line(&mut BufReader::new(view.stdout.as_mut().unwrap()), &mut sock).await.unwrap();
+    let mut window = tokio::net::UnixStream::connect(sock.trim()).await.unwrap();
+    assert!(works(&mut window).await);
+    desk.becomes(&["StateChanged"], |w| w.devices = members(&["desk", "tv"])).await;
+    assert!(works(&mut window).await, "Pad was removed, not TV");
+    desk.becomes(&["StateChanged"], change).await;
+    assert!(!works(&mut window).await, "Desk is still in TV");
+    tokio::time::timeout(Duration::from_secs(3), serving).await.expect("TV's side goes on").unwrap();
+    assert!(!tokio::time::timeout(Duration::from_secs(3), view.wait()).await.expect("luma-hop view goes on").unwrap().success());
+}
+#[tokio::test(flavor = "multi_thread")]
+async fn view_on_a_terminal_signed_out() { view_ends(|w| { w.state = Err("SignedOut"); w.peers = Err("SignedOut"); w.devices = Err("SignedOut") }).await; }
+#[tokio::test(flavor = "multi_thread")]
+async fn view_on_a_terminal_removed() { view_ends(|w| w.devices = members(&["desk"])).await; }

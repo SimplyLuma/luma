@@ -13,6 +13,7 @@ import json
 import os
 import pwd
 import re
+import select
 import socket
 import struct
 import threading
@@ -84,6 +85,13 @@ def parse_request(packet: memoryview) -> tuple[dict[str, str], memoryview]:
     return header, packet[end + 2:]
 
 
+def still_there(conn: socket.socket) -> bool:
+    """The caller hasn't hung up: it sends one packet and waits, so there is nothing to read unless it did."""
+    poll = select.poll()
+    poll.register(conn, select.POLLIN | select.POLLRDHUP)
+    return not poll.poll(0)
+
+
 def format_reply(**fields) -> bytes:
     return "".join(f"{k.replace('_', '-')}={v}\n" for k, v in fields.items()).encode()
 
@@ -142,10 +150,10 @@ class Daemon:
         return name, entry.pw_uid
 
     # -- socket protocol ---------------------------------------------------
-    def handle(self, header: dict[str, str], secret: memoryview, pid: int | None = None) -> bytes:
+    def handle(self, header: dict[str, str], secret: memoryview, pid: int | None = None, waiting=lambda: True) -> bytes:
         op = header.get("op")
         if op == "verify":
-            return self.verify(header, secret, pid)
+            return self.verify(header, secret, pid, waiting)
         if op == "state":
             return self.report_state()
         if op == "end":
@@ -160,7 +168,9 @@ class Daemon:
             return format_reply(result="off")
         return format_reply(result="ok", paused=int(self.state.paused), target=self.target.target_state(owner[1]))
 
-    def verify(self, header: dict[str, str], secret: memoryview, pid: int | None = None) -> bytes:
+    def verify(self, header: dict[str, str], secret: memoryview, pid: int | None = None, waiting=lambda: True) -> bytes:
+        """``waiting``: the host still waits for the answer. It hangs up when the viewer may no longer come in (its
+        device was removed, this one signed out) or when it is gone: nothing is opened for it then."""
         device, connection = header.get("device", ""), header.get("connection", "")
         route, peer = header.get("route", ""), header.get("peer", "listed")
         if not ID_RE.match(device) or not ID_RE.match(connection) or route not in ROUTES or peer not in PEERS:
@@ -191,6 +201,10 @@ class Daemon:
             return format_reply(result=verdict, retry_after=retry)
 
         self.state.record_success(device)
+        if not waiting():
+            self._save_state()
+            self.audit.write("auth-refused", result="withdrawn", **ids)
+            return format_reply(result="error", detail="withdrawn")
         presence, action, approval = "unattended", "none", "none"
         if before == "attended":
             presence = "attended"
@@ -202,27 +216,32 @@ class Daemon:
                     return format_reply(result="approval-limit")
                 approval = "ask"
         elif before == "locked":
-            if not self.target.unlock(uid):
-                self._save_state()
-                self.audit.write("unlock-failed", **ids)
-                return format_reply(result="error", detail="unlock failed")
             action = "unlocked"
         elif before == "signed-out":
-            error = self.target.gdm_sign_in(user, secret)
-            if error is None and not self.target.wait_for_session(uid):
-                error = "session did not start"
-            if error is not None:
-                self._save_state()
-                self.audit.write("sign-in-failed", detail=error, **ids)
-                return format_reply(result="error", detail="sign-in failed")
             action = "signed-in"
         self._save_state()
+        # S-3: on record, with the host watched, before anything opens: whatever ends from here on locks again.
         self.connections[connection] = {"device": device, "name": name, "route": route, "peer": peer,
                                         "started": int(now * 1_000_000), "action": action}
         self._mark_active()
         if pid is not None and not self._watch_host(connection, pid):
             self.end(connection, "host gone")
             return format_reply(result="error", detail="host gone")
+        if action == "unlocked" and not self.target.unlock(uid):
+            self.audit.write("unlock-failed", **ids)
+            self.end(connection, "failed unlock")
+            return format_reply(result="error", detail="unlock failed")
+        if action == "signed-in":
+            error = self.target.gdm_sign_in(user, secret)
+            if error is None and not self.target.wait_for_session(uid):
+                error = "session did not start"
+            if error is not None:
+                self.audit.write("sign-in-failed", detail=error, **ids)
+                self.end(connection, "failed sign-in")
+                return format_reply(result="error", detail="sign-in failed")
+        if not waiting():
+            self.end(connection, "host, before the answer")
+            return format_reply(result="error", detail="withdrawn")
         self.audit.write("auth-ok", result=action if action != "none" else presence,
                          detail=f"peer={peer} approval={approval}", **ids)
         if action != "none":
@@ -337,8 +356,13 @@ class Daemon:
                 return
             with self.lock:
                 self.last_activity = time.monotonic()
-                reply = self.handle(header, secret, pid)
-            conn.sendall(reply)
+                reply = self.handle(header, secret, pid, lambda: still_there(conn))
+            try:
+                conn.sendall(reply)
+            except OSError:
+                with self.lock:   # the host never learned that it is in
+                    if header.get("op") == "verify" and reply.startswith(b"result=ok\n"):
+                        self.end(header.get("connection", ""), "host, before the answer")
         except OSError:
             pass
         finally:

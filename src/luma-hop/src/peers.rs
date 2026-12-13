@@ -51,12 +51,30 @@ pub fn config_dir() -> std::path::PathBuf {
         .join("luma-hop")
 }
 
+/// Who is allowed now: the one place every step that gives a device something asks (`allows`).
 #[derive(Clone, Default)]
-pub struct Directory { peers: Arc<Mutex<Vec<Peer>>> }
+pub struct Directory { now: Arc<Mutex<Now>> }
+
+#[derive(Default)]
+struct Now {
+    peers: Vec<Peer>,
+    /// Devices removed from the account, whatever their offers say.
+    removed: HashSet<String>,
+    /// The sign-in this run belongs to ended: nobody, for good.
+    over: bool,
+}
 
 impl Directory {
-    pub fn set(&self, v: Vec<Peer>) { *self.peers.lock().unwrap() = v; }
-    pub fn list(&self) -> Vec<Peer> { self.peers.lock().unwrap().clone() }
+    pub fn set(&self, v: Vec<Peer>) { self.now.lock().unwrap().peers = v; }
+    pub fn list(&self) -> Vec<Peer> {
+        let now = self.now.lock().unwrap();
+        if now.over { return vec![]; }
+        now.peers.iter().filter(|p| !p.member || !now.removed.contains(&p.device)).cloned().collect()
+    }
+    /// This device, with this key, is on the list right now.
+    pub fn allows(&self, peer: &Peer) -> bool { self.by_key(&peer.key).is_some_and(|p| p.device == peer.device) }
+    /// The sign-in ended: an answer still on its way changes nothing any more.
+    pub fn close(&self) { self.now.lock().unwrap().over = true; }
     pub fn find(&self, device: &str) -> Option<Peer> {
         self.list().into_iter().find(|p| p.device == device || p.name.eq_ignore_ascii_case(device))
     }
@@ -77,8 +95,11 @@ impl Directory {
         }
     }
 
-    /// Takes these devices off the list, whatever their offers say.
-    pub fn remove(&self, gone: &HashSet<String>) { self.peers.lock().unwrap().retain(|p| !p.member || !gone.contains(&p.device)); }
+    /// These are the removed devices now. True when one that was removed is back: the offers may have been read without it.
+    pub fn remove(&self, gone: HashSet<String>) -> bool {
+        let was = std::mem::replace(&mut self.now.lock().unwrap().removed, gone.clone());
+        !was.is_subset(&gone)
+    }
 
     /// Connect Sync's offers; an answer it can't give now (restarting, offline) leaves the list as it is.
     pub async fn refresh(&self, bus: &zbus::Connection) -> bool {

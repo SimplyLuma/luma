@@ -229,8 +229,25 @@ read by an attacker while powered off when the disk is not encrypted (see H-3).
    in L-1. With it they get in unattended (A-1), shown by the indicator and stopped by Stop on the
    target; a target with "Ask before letting my devices in" on also asks the person at it.
 4. When the target itself signs out, is removed or signs in to another account, every session ends and it
-   makes a new Hop key (luma-hop exits with 75 and its unit starts it again).
+   makes a new Hop key (luma-hop exits with 75 and its unit starts it again). The old key is void from that moment
+   (`~/.local/state/luma-hop/key-void`), also when the keyring is locked and can't be written. The sign-in is followed
+   apart from the Hub's lists, so a network that swallows everything delays none of this.
 5. If a target was the stolen one, revoking it ends its Hop host certificate (H-3).
+
+### Where the permission is checked
+
+The list (`peers::Directory::allows`: this sign-in, not removed, on the list with this key) is asked at each step. After
+Hello the session is registered, so a change of the list also stops it wherever it is.
+
+| Granted | Checked |
+|---|---|
+| Tunnel (LAN and across networks) | Handshake (`admit`), then the key's device on the list |
+| The password question | Hello (10 s), registered, then the list |
+| Password check | The list, before the password goes to luma-hop-auth |
+| Unlock, sign-in | luma-hop-auth, right before: the host is still on the line (it hangs up when the session is stopped). The session is on record and the host watched before anything opens; an answer the host doesn't take ends it |
+| Approval question | The list, after the password's answer |
+| Screen, input, clipboard, files (all RDP) | The list, right before the credentials are sent; a stop closes the RDP host's socket first, then locks, and the goodbye (1 s) holds up neither |
+| Hop out (window, `luma-hop view`) | The list when it starts; a stop cuts off dialling, the password and the client |
 
 ## Attack checklist (run before ship, in a VM)
 

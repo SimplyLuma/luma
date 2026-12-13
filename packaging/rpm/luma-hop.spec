@@ -68,11 +68,11 @@ found=$(find licenses/vendor -type f | wc -l)
 
 %check
 export CARGO_HOME=$PWD/.cargo-home
-# 47 in the binary, 15 in tests/sign_in.rs (one Desk at a time: Hop's port is fixed).
+# 47 in the binary, 23 in tests/sign_in.rs (one Desk at a time: Hop's port is fixed).
 cargo test --release --offline --locked 2>&1 | tee cargo-test.log
 passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' cargo-test.log | awk '{s+=$1} END {print s+0}')
 failed=$(grep -c '^test result: FAILED' cargo-test.log || true)
-[ "$failed" -eq 0 ] && [ "$passed" -ge 62 ] || { echo "cargo test: $passed passed, $failed failed runs; expected at least 62" >&2; exit 1; }
+[ "$failed" -eq 0 ] && [ "$passed" -ge 70 ] || { echo "cargo test: $passed passed, $failed failed runs; expected at least 70" >&2; exit 1; }
 # Without a session bus the daemon fails with an error, not a panic or a hang.
 rc=0
 env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR=$PWD/no-runtime timeout 20 target/release/luma-hop daemon >daemon.log 2>&1 || rc=$?
