@@ -43,6 +43,12 @@ SERVICE_FOLDERS = ("/usr/share/dbus-1/services", "/usr/local/share/dbus-1/servic
 METAINFO_FOLDERS = ("/usr/share/metainfo", "/usr/share/appdata")
 
 
+# Names of programs an application downloads for itself, which its package therefore does not
+# have, by the link type the package opens. Steam starts its client in its own runtime since
+# November 2026, and the runtime ends when it may not own its name.
+FETCHED = {"x-scheme-handler/steam": ("com.steampowered.PressureVessel",)}
+
+
 def allowed(name: str) -> bool:
     return (len(name) <= 200 and bool(NAME.fullmatch(name))
             and not any(name == prefix.rstrip(".") or name.startswith(prefix) for prefix in RESERVED_PREFIXES))

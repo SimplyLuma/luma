@@ -185,7 +185,9 @@ def own_bus_names(record: dict[str, object]) -> list[str]:
     recorded = record.get("bus_names")
     if isinstance(recorded, list):
         candidates.extend(name for name in recorded if isinstance(name, str))
-    return _bus_names.select(candidates)
+    opens = record.get("mime_types")
+    fetched = [name for kind, names in _bus_names.FETCHED.items() if isinstance(opens, list) and kind in opens for name in names]
+    return _bus_names.select(fetched, candidates)
 
 
 def own_bus_arguments(record: dict[str, object]) -> list[str]:
