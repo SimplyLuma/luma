@@ -1316,10 +1316,8 @@ class AppData:
         here = quick_state(target.folder, self.patterns_for(target))
         dconf = {path: dump for path in (dconf_paths(target.app) if target.kind == "flatpak" else []) if (dump := dconf_dump(path))}
         if not here and not dconf:
-            around = self.local.get("empty:app_data")
-            if not os.listdir(target.folder) if target.folder.is_dir() else around:
-                # Nothing at all in it, or in the folder around it: maybe a disk that isn't there now. The inodes tell
-                # when it is (_turned_up).
+            if not target.folder.is_dir() or not os.listdir(target.folder):
+                # Nothing at all: maybe a disk that isn't there now. The inodes tell when it is (_turned_up).
                 self.local.put(f"hollow:app_data:{target.app}", [_inode(target.folder.parent), _inode(target.folder)])
             return True
         if not head:
