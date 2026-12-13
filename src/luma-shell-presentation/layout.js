@@ -244,6 +244,13 @@ export function barsStepAside(mode, {clientFullscreen = false, home = false, pee
     return (mode === 'tablet' || mode === 'mobile') && clientFullscreen && !home && !peek && !menus;
 }
 
+// Whether a window's actions are those of a LumaUI from before Tablet
+// maximized windows: it has the status ink hint, but does not say that it
+// keeps its status inset while maximized.
+export function earlierToolkit(actions) {
+    return actions.includes('luma-status-ink') && !actions.includes('luma-tablet-maximized');
+}
+
 // Logical height of the edge band a peek pull starts in. Thin, so the
 // application keeps its own controls inside it.
 export const PEEK_EDGE = 20;

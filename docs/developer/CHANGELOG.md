@@ -27,6 +27,12 @@ changes name the platform version they apply to.
   tablet or phone frame and safe areas.
 - `fullscreen-mobile` is the shell's placement, not full screen: call
   `set_immersive(True)` for a video or a game.
+- On a Luma version whose shell makes every tablet window full screen, the
+  frame and its safe areas stay: the toolkit asks the shell
+  (`client-fullscreen`, C `luma_context_get_client_fullscreen()`, Python
+  `AppContext.client_fullscreen`), not the version.
+- The Tablet frame's panes begin 44 px below the top, where the status strip
+  ends, instead of 52 px.
 
 ## December 10, 2026: Connect Sync for apps
 

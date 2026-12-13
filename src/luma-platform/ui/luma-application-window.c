@@ -87,6 +87,9 @@ static void apply_window_context(GtkWindow *window, GtkWidget *titlebar,
   luma_ui_set_css_class(GTK_WIDGET(window), "lumaui-status-reserved",
       !decorated && !tv && !g_str_equal(luma_context_get_experience(context), "tablet") &&
       gtk_window_is_maximized(window));
+  /* Full screen drops the handheld frame only under a Shell that keeps it for the application's own request. */
+  luma_ui_set_css_class(GTK_WIDGET(window), "lumaui-client-fullscreen",
+      !decorated && !tv && luma_context_get_client_fullscreen(context));
   gtk_window_set_decorated(window, decorated);
   /* set_immersive_fullscreen: while full screen the content is the whole screen, the title row comes back with the
    * window */
@@ -160,6 +163,11 @@ static void luma_application_window_constructed(GObject *object) {
                                                 g_variant_new_string("auto"));
   g_simple_action_set_enabled(self->status_ink, FALSE);
   g_action_map_add_action(G_ACTION_MAP(self), G_ACTION(self->status_ink));
+  /* Tells the Shell that this window keeps its status inset when Tablet maximizes it. Windows without it (earlier
+   * toolkits) took any maximized handheld window for one below the status bar, and are made full screen instead. */
+  g_autoptr(GSimpleAction) tablet_maximized = g_simple_action_new("luma-tablet-maximized", NULL);
+  g_simple_action_set_enabled(tablet_maximized, FALSE);
+  g_action_map_add_action(G_ACTION_MAP(self), G_ACTION(tablet_maximized));
   /* GtkWindow:application is not a construct property: g_object_new() sets it after constructed(), so the
    * identity comes when the application does (a window made with one, or given one later). */
   g_signal_connect(self, "notify::application", G_CALLBACK(application_changed), NULL);
