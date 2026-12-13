@@ -624,3 +624,9 @@ renews only while its window is mapped and neither minimized nor suspended
 by the compositor, gives the lease up at once when it is hidden, and starts
 again when it is shown. Leaving the page or closing Settings also gives the
 lease up immediately instead of after the 30 s lapse.
+
+`0130-lumaui-reopen-apps-choice.patch`: under "Reopen windows after restart"
+(0113), while it is on, three choices bound to `org.projectluma.session`
+`reopen-apps` (Shell 0430, key `reopenApps`): All apps, Luma and Linux apps
+(Android apps don't reopen) or Android apps. A Shell without the key shows no
+choice.
