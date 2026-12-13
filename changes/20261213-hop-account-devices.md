@@ -1,7 +1,7 @@
 ---
 type: security
 component: Hop
-packages: [luma-hop, luma-hop-auth, luma-connect-sync]
+packages: [luma-hop, luma-hop-auth]
 highlight: false
 ---
 Summary: A Hop session ends when its device leaves your account

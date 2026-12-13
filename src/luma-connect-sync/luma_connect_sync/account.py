@@ -68,8 +68,6 @@ class JoinView:
     approvers: list[dict[str, str]] = field(default_factory=list)
     fingerprint: str = ""
 
-DISTRUST = 300.0   # seconds an account list with a lower sequence than the last one isn't believed
-
 
 class Account:
     def __init__(self, hub: Hub, keystore, local, device_class: str = "computer") -> None:
@@ -83,7 +81,6 @@ class Account:
         self._bundle: Bundle | None = None
         self._state: dict | None = None
         self._state_at = 0.0            # monotonic time of the last account fetch
-        self._older_since: float | None = None   # the Hub has answered with an older list since then
         self._log: tuple[object, list[dict]] | None = None   # (the membership it was fetched for, the log)
 
     # ------------------------------------------------------------ local keys
@@ -126,16 +123,7 @@ class Account:
         """The Hub's account view. ``max_age``: the copy from a fetch at most this many seconds ago will do."""
         stale = max_age is None or time.monotonic() - self._state_at > max_age
         if (fresh and stale) or self._state is None:
-            new, old = self.hub.get("account"), self._state
-            # A lower sequence of the same account is an older list (a replica behind, a restored backup): it can't
-            # tell who is in the account now, so the newer copy stays. Said again after DISTRUST it is the account.
-            if (old and all(new.get(k) == old.get(k) for k in ("account", "device"))
-                    and int(new.get("seq") or 0) < int(old.get("seq") or 0)):
-                self._older_since = self._older_since or time.monotonic()
-                if time.monotonic() - self._older_since < DISTRUST:
-                    return old
-            self._older_since = None
-            self._state = new
+            self._state = self.hub.get("account")
             self._state_at = time.monotonic()
         return self._state
 
