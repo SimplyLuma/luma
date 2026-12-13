@@ -97,9 +97,10 @@ def answer(choice: str, *, account: str, device: str, services, environment=None
         if libraries.account != account:
             return False
         entries = libraries.data["libraries"]
-        if choice == "adopt" and all(_merging(entries.get(name, {}), account) for name in services):
+        if choice == "adopt" and not any(libraries.data["held"].get(name) == OWNER_UNKNOWN for name in services) and all(
+                _merging(entries.get(name, {}), account) for name in services):
             return True     # pressed twice
-        from .connect_library import _local_count
+        from .connect_library import _local_count, look
         if services != {name for name, reason in libraries.data["held"].items() if reason == OWNER_UNKNOWN and name in shown
                         and taken_on(name, _local_count(name, environment) if name == "photos" else None)}:
             return False
@@ -108,6 +109,8 @@ def answer(choice: str, *, account: str, device: str, services, environment=None
             for_account[account] = sorted({*for_account.get(account, ()), *services})
         else:
             for_account[account] = sorted(set(for_account.get(account, ())) - services)
+            if "photos" in services:
+                look(libraries.data, environment, all_here=True)
             for name in services:
                 entries[name]["away"] = {"adopt": account, "start": True}
                 libraries.data["held"][name] = CHECKING
@@ -125,7 +128,7 @@ def pending(libraries, service: str) -> bool:
     """Whether this library is being taken into the account signed in now. What earlier sign-ins acknowledged
     goes once, before the first pass; what is withheld stays."""
     away = libraries.data["libraries"].get(service, {}).get("away") or {}
-    if not libraries.account or away.get("adopt") != libraries.account:
+    if not libraries.account or away.get("adopt") != libraries.account or away.get("ended"):
         return False
     if away.get("start"):
         _forget(libraries, service)
@@ -169,7 +172,7 @@ def _forget(libraries, service: str) -> None:
 
 def _forget_photos(libraries) -> None:
     """What was read of the files stays, so that no photo is read twice, and what another account's photos are."""
-    state, scope, data = libraries.state, libraries.scope, libraries.data
+    state, scope = libraries.state, libraries.scope
     read, withheld = {}, set()
     for key in [key for key in state if key.endswith(("|photos", "|photo-hashes", "|photos-withheld", "|photos-more"))]:
         record = state[key]
@@ -179,11 +182,8 @@ def _forget_photos(libraries) -> None:
             read.update(record.get("cache", {}) if key.endswith("|photos") else record)
         if not key.endswith("|photos"):
             state.pop(key, None)
-    own = set(data.get("accounts", {}).get(libraries.account, ()))
     state[f"{scope}|photo-hashes"] = read
     state[f"{scope}|photos-withheld"] = sorted(withheld)
-    state[f"{scope}|photos-made"] = sorted({mark for registration, marks in data.get("photos_made", {}).items()
-                                            if registration not in own for mark in marks})
 
 
 def finished(libraries, service: str) -> bool:
@@ -359,6 +359,7 @@ def first_list(collection, path, local, raw, *, reply, environment):
 def merge_photos(*, address: str, token: str, device_id: str, http, state: dict, scope: str, environment) -> str:
     """One round. ``photos`` is written by the last one: every photo here is in the account, and the account's are here."""
     from . import connect_photos as photos
+    from .connect_library import _load, look
     root = photos.library_directory(environment)
     until = time.monotonic() + ROUND_SECONDS
     more = state.setdefault(f"{scope}|photos-more", {"sent": ""})
@@ -373,11 +374,12 @@ def merge_photos(*, address: str, token: str, device_id: str, http, state: dict,
     if not items:
         raise photos.PhotoSyncError(f"No photo is in {root} now; its drive may not be connected. Nothing was sent.")
     cache = state[f"{scope}|photo-hashes"] = fresh
-    withheld = _withheld(state, scope, fresh, theirs)
-    mine = {item["sha256"]: item for item in items if item["sha256"] not in withheld}
+    withheld, unknown = withhold(state, scope, environment, fresh, theirs)      # what nobody knows came after the answer
+    mine = {item["sha256"]: item for item in items if item["sha256"] not in withheld | unknown}
     local = {item["sha256"] for item in items}
     rest = [item for sha, item in theirs.items() if sha not in local]
-    if len(mine) + len(rest) > photos.MAX_MANIFEST_ITEMS:
+    more["many"] = len(mine) + len(rest) > photos.MAX_MANIFEST_ITEMS
+    if more["many"]:
         raise photos.PhotoSyncError(f"This device and the account have {len(mine) + len(rest)} photos together; "
                                     f"sync handles {photos.MAX_MANIFEST_ITEMS} for now. Nothing was sent.")
     sent, uploaded, downloaded = photos.manifest_mark([*mine, *(item["sha256"] for item in rest)]), 0, 0
@@ -404,6 +406,8 @@ def merge_photos(*, address: str, token: str, device_id: str, http, state: dict,
         stat = path.stat()
         cache[str(path)] = [stat.st_size, stat.st_mtime_ns, item["sha256"], item["mime"], str(item["taken_at"])]
         downloaded, size = downloaded + 1, size + stat.st_size
+    if downloaded:
+        look(_load(environment), environment)       # this account's, also when their drive goes before the next round
     if rest:        # looked at once more before it is finished
         return f"photos: {len(items)} in library, uploaded {uploaded}, downloaded {downloaded}, more next round"
     state[f"{scope}|photos"] = {
@@ -415,18 +419,24 @@ def merge_photos(*, address: str, token: str, device_id: str, http, state: dict,
         f" but {len(withheld)} added under another account" if withheld else "")
 
 
-def _withheld(state, scope, files: dict[str, list], theirs) -> set[str]:
-    """What isn't sent: photos only added while another account was signed in. From here on by what is in them, so
-    that moving one doesn't send it; editing one makes it this person's."""
-    from pathlib import Path
-    from .connect_library import _photo_marks
+def withhold(state, scope, environment, files: dict[str, list], theirs=()) -> tuple[set[str], set[str]]:
+    """Of ``files`` (a scan): the contents that aren't sent because another sign-in made them, and those nobody knows. The
+    first are kept by what is in them, so that renaming one doesn't send it; editing one makes it this person's.
+    What the account has by now (``theirs``) is its own."""
+    from .connect_library import _load, look, photos_not_own
     key = f"{scope}|photos-withheld"
-    made, shas, others = set(state.pop(f"{scope}|photos-made", ())), set(state.get(key, ())), set()
-    for path, entry in files.items() if made else ():
-        (shas if _photo_marks([Path(path)]) <= made else others).add(entry[2])
-    shas -= others | theirs.keys()
-    state[key] = sorted(shas)
-    return shas
+    others, unknown = photos_not_own(environment, files)
+    others |= set(state.get(key, ()))
+    if known := {path: entry for path, entry in files.items() if entry[2] in (others | unknown) and entry[2] in theirs}:
+        look(_load(environment), environment, synced={"|photos": {"cache": known}})
+    state[key] = sorted(others - set(theirs))
+    return others - set(theirs), unknown - others - set(theirs)
+
+
+def too_many(environment) -> bool:
+    """Whether the merge of the photos stopped because both sides together are more than sync takes."""
+    from .connect_sync import _load_state
+    return any(record.get("many") for key, record in _load_state(environment).items() if key.endswith("|photos-more"))
 
 
 def withheld_photos(environment) -> int:

@@ -162,6 +162,11 @@ class ConnectViewTest(unittest.TestCase):
         self.assertIn('these notes and photos belong to', question['body'])
         self.assertEqual(question['services'], ['notes', 'photos'])
 
+    def test_more_photos_than_sync_takes(self):
+        row, = held_rows(self.held('photos', reason='too-many', count=20001), 'this computer')
+        self.assertEqual((row['title'], row['detail'], row['action']), ('Photos are paused',
+            'There are more than 20,000 on this computer, or there and in your account together. Luma can’t sync that many yet.', None))
+
     def test_being_checked_and_any_reason_not_known_here(self):
         for reason in ('checking', 'made-up-later'):
             row, = held_rows(self.held('notes', reason=reason), 'this computer')

@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 """One person with one account is no worse off than in the release before, and a library away for a while is
 not an empty one (connect_library.py). Made-up data."""
+import base64
 import hashlib
 import io
+import json
 from pathlib import Path
+import tempfile
 import time
 import unittest
 from unittest import mock
@@ -165,6 +168,90 @@ class Drive(LibraryCase):
                 self.setUp()
                 self.assertEqual(self.history(first=first), ([], set()))
                 self.assertNotEqual(self.held("photos"), "")
+
+    def test_what_another_account_added_to_a_drive_that_comes_and_goes(self):
+        """Away as A signs in, there while A adds a photo, away again as B, whose library it is, is back. By link, and as
+        a folder that is empty while the drive isn't mounted."""
+        for link in (True, False):
+            for looked in (True, False):
+                with self.subTest(link=link, looked=looked):
+                    self.setUp()
+                    sent = {"A": [], "B": []}
+                    real_get, real_post = base.TwoAccounts.get_json, base.TwoAccounts.post_json
+                    def get(hub, url, *, token="", timeout=None):
+                        return {"items": []} if url.endswith("/sync/photos") else real_get(hub, url, token=token, timeout=timeout)
+                    def post(hub, url, payload, *, token=""):
+                        if not url.endswith("/photos/manifest"):
+                            return real_post(hub, url, payload, token=token)
+                        sent[hub.tokens[token]] += [item["name"] for item in payload["items"]]
+                        return {"missing": []}
+                    folder = Path(library_directory(self.env)); folder.parent.mkdir(parents=True, exist_ok=True)
+                    drive, away = folder.with_name("drive"), folder.with_name("unplugged")
+                    (drive if link else folder).mkdir()
+                    if link:
+                        folder.symlink_to(drive)
+
+                    def plug(there):
+                        place = drive if link else folder
+                        if there:
+                            if not link:
+                                folder.rmdir()
+                            away.rename(place)
+                        else:
+                            place.rename(away)
+                            if not link:
+                                folder.mkdir()
+                    with mock.patch.object(base.TwoAccounts, "get_json", get), mock.patch.object(base.TwoAccounts, "post_json", post):
+                        self.join("B"); self.sync(fails=True); self.photo(folder, "b.jpg"); self.sync(fails=True)
+                        self.photo(folder, "b2.jpg"); plug(False); self.sync(fails=True); plug(True); self.sync(fails=True)
+                        self.assertEqual((self.held("photos"), set(sent["B"])), ("", {"b.jpg", "b2.jpg"}), "one sign-in")
+                        self.leave(); plug(False); self.join("A"); self.sync(fails=True)
+                        plug(True); self.photo(folder, "a.jpg")
+                        if looked:
+                            self.sync(fails=True)
+                        plug(False); self.leave(); self.join("B"); self.sync(fails=True); plug(True)
+                        for _ in range(3):
+                            self.sync(fails=True)
+                    self.assertEqual((set(sent["B"]), sent["A"]), ({"b.jpg", "b2.jpg"}, []))
+                    self.assertEqual(library.held_row("photos", self.env)["held_reason"], library.OWNER_UNKNOWN)
+
+
+class Contents(unittest.TestCase):
+    """As Evolution and a CardDAV server were seen to rewrite a card, and everything else is a difference."""
+
+    def test_cards(self):
+        card = lambda *lines: library.contents("\r\n".join(("BEGIN:VCARD", "VERSION:3.0", "UID:u", "FN:Ann", *lines, "END:VCARD")))
+        picture = base64.b64encode(b"\xff\xd8\xffx").decode()
+        with tempfile.NamedTemporaryFile() as file:
+            file.write(b"\xff\xd8\xffx"); file.flush()
+            for one, other in (("X-EVOLUTION-ANNIVERSARY:2001-02-03", "ANNIVERSARY:20010203"), ("N:A;B", "N:A;B;;;"), ("TEL;TYPE=CELL:1\\;2", "tel;TYPE=CELL;X-EVOLUTION-E164=12,\"+49\":1;2"),
+                               ("URL:https://example.org/a\\;b\\,c", "URL:https://example.org/a;b,c"), ("ORG:A\\, b;C", "ORG:A, b;C"), ("", "REV:2026"),
+                               ("", "X-EVOLUTION-WEBDAV-ETAG:1"), ("NOTE:a b", "NOTE:a\r\n  b"), ("LANG:de", "X-EVOLUTION-LANG:de"),
+                               (f"PHOTO;VALUE=uri:file://{file.name}", f"PHOTO;ENCODING=b;TYPE=JPEG:{picture}"), (f"PHOTO:data:image/jpeg;base64,{picture}", f"PHOTO;ENCODING=b:{picture}")):
+                self.assertEqual(card(one), card(other), (one, other))
+        for one, other in (("X-EVOLUTION-SPOUSE:Bob", "X-EVOLUTION-SPOUSE:Carl"), ("", "X-EVOLUTION-MANAGER:M"), ("X-EVOLUTION-ANNIVERSARY:2001-02-03", "X-EVOLUTION-ANNIVERSARY:2001-02-04"),
+                           ("ORG:A\\;B", "ORG:A;B"), ("N:A\\,B", "N:A,B"), ("CATEGORIES:a\\,b", "CATEGORIES:a,b"), ("", "X-NEVER-SEEN:1"), ("TEL;X-NEW=1:1", "TEL:1"),
+                           ("X-EVOLUTION-FILE-AS:Ann", "X-EVOLUTION-FILE-AS:Example"), (f"PHOTO;ENCODING=b:{picture}", "PHOTO;ENCODING=b:/9j/eHg=")):
+            self.assertNotEqual(card(one), card(other), (one, other))
+
+    def test_an_alarm_is_part_of_its_event(self):
+        event = lambda a, b: library.contents(f"BEGIN:VEVENT\nSUMMARY:{a}\nBEGIN:VALARM\nSUMMARY:{b}\nEND:VALARM\nEND:VEVENT")
+        self.assertNotEqual(event("a", "b"), event("b", "a"))
+        self.assertNotEqual(library.contents("X-EVOLUTION-RECURRENCE-ENDDATE:1"), library.contents(""))
+
+
+class Evidence(LibraryCase):
+    def test_an_earlier_sign_in_seen_once_does_not_decide_twice(self):
+        """Nobody knows whose the pages are, and another account was here since: also not once the old state was moved on."""
+        self.write("One", "a"); self.join("A"); self.sync()
+        path = sync.connect_data_directory(self.env) / "libraries.json"
+        self.switch("B"); self.sync(); self.write("Two", "of B")
+        data = json.loads(path.read_text()); data["libraries"]["notes"] = {"account": ""}; path.write_text(json.dumps(data))
+        self.switch("A")
+        for _ in range(3):
+            self.sync(fails=True)
+            self.assertNotEqual(self.held("notes"), "")
+        self.assertNotIn("Two", [note["title"] for note in self.hub.accounts["A"].notes.values()])
 
 
 if __name__ == "__main__":

@@ -79,7 +79,7 @@ def held_things(services,reason='owner-unknown'):
     reason this version doesn't know, and it counts an empty library too: that one is waiting to be filled."""
     def mine(item):
         said=item.get('held_reason')
-        if reason=='checking':return bool(said) and said not in ('owner-unknown','other-account','changed-meanwhile')
+        if reason=='checking':return bool(said) and said not in ('owner-unknown','other-account','changed-meanwhile','too-many')
         return said==reason and item.get('local_count')!=0
     held=[item for item in services or [] if isinstance(item,dict) and item.get('id') in KINDS and mine(item)]
     one=len(held)==1 and held[0].get('local_count')==1
@@ -140,6 +140,10 @@ def held_rows(services,device,name=None):
     if words:
         out.append(row(paused(words,one),
             f"{'It' if one else 'They'} may include changes made while another Luma account was signed in."))
+    words,one=held_things(services,'too-many')
+    if words:
+        out.append(row(paused(words,one),
+            f"There are more than 20,000 on {device}, or there and in your account together. Luma can’t sync that many yet."))
     words,one=held_things(services,'checking')
     if words:
         out.append(row(paused(words,one),
