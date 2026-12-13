@@ -125,6 +125,17 @@ class GlideZone(Base):
         self.surface.glide.withdraw()
         self.assertIsNone(self.surface.glide.reseal(), "a withdrawn offer is not sealed again")
 
+    def test_the_asked_offer_goes_out_again_when_the_network_is_back(self) -> None:
+        """After a sleep the offer on the Hub has lapsed: Sync offers it again itself, without waiting for luma-glide."""
+        self.assertIsNone(self.surface.glide.republish(), "nothing asked")
+        self.assertEqual(self.surface.glide.publish(47120, KEY), "published")
+        self.assertEqual(self.surface.glide.republish(), "unchanged", "still current: no Hub write")
+        self.surface.glide._offered = (self.surface.glide._offered[0], time.time() - 1)
+        self.assertEqual(self.surface.glide.republish(), "published")
+        self.assertEqual(unb64(self.dell.glide.peers()[0]["key"]), KEY)
+        self.surface.glide.withdraw()
+        self.assertIsNone(self.surface.glide.republish(), "withdrawn: not offered again")
+
     def test_same_network_flag(self) -> None:
         self.surface.glide.networks = lambda: [ipaddress.ip_interface("10.1.2.3/24")]
         self.surface.glide.publish(47120, KEY)
@@ -162,6 +173,11 @@ class GlideZone(Base):
         self.assertEqual(glide.display_name("", model=lambda: "Fairphone (Gen. 6)", pretty=lambda: "Kitchen phone"), "Kitchen phone")
         self.assertEqual(glide.display_name("localhost", model=none, pretty=none, hostname="h"), "localhost")
         self.assertEqual(glide.display_name("", model=none, pretty=none, hostname="h"), "h")
+        # The Zenbook A16 signed in as "1.0" (its DMI product_version): offered under its pretty host name.
+        self.assertEqual(glide.display_name("1.0", model=lambda: "Zenbook A16 UX3607OA", pretty=lambda: "Robin's A16"),
+                         "Robin's A16")
+        self.assertEqual(glide.display_name("V1.0", model=lambda: "Zenbook A16 UX3607OA", pretty=none),
+                         "Zenbook A16 UX3607OA")
         with tempfile.TemporaryDirectory() as root:
             root = Path(root)
             (root / "model").write_bytes(b"The Fairphone (Gen. 6)\x00")

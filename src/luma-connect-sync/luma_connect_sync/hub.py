@@ -234,7 +234,10 @@ class Hub:
             except (TimeoutError, socket.timeout, ssl.SSLError, http.client.HTTPException, OSError) as error:
                 connection.close()
                 why = getattr(error, "reason", None) or str(error) or type(error).__name__
-                if attempt + 1 < tries and method in ("GET", "HEAD", "PUT") and "wait?" not in target:
+                # The Hub's name doesn't resolve: no network yet (just after a resume) rather than a lossy link. Asking
+                # again only holds the caller (each try waits on the resolver), so it is Offline now; whoever asked
+                # tries again when the network is back.
+                if not isinstance(error, socket.gaierror) and attempt + 1 < tries and method in ("GET", "HEAD", "PUT") and "wait?" not in target:
                     time.sleep(random.uniform(1.0, 3.0))
                     continue
                 self.warn("connection", f"{method} {parsed.path}: {why}")

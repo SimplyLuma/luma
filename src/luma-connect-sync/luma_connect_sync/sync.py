@@ -467,6 +467,24 @@ class Sync:
             except (Offline, HubError) as error:
                 log.info("%s: the offer is sealed again on the next cycle (%s)", offers.ZONE, error)
 
+    def refresh_offers(self) -> dict[str, str]:
+        """The network is back (a resume, a new Wi-Fi): this device's Glide, Hop and Nearby offers go out again first,
+        so the other devices can list it within seconds instead of after the cycle or the clients' next renewal.
+        What became of each ("published", "unchanged", "offline", ...); "offline" or "paused" asks for another try."""
+        out = {}
+        for offers in (self.glide, self.hop, self.nearby):
+            try:
+                result = offers.republish()
+            except Offline:
+                result = "offline"
+            except HubError as error:
+                result = "paused" if error.status == 429 else "failed"
+                if result == "failed":
+                    log.warning("%s: the offer didn't go out after the network came back (%s)", offers.ZONE, error)
+            if result is not None:
+                out[offers.ZONE] = result
+        return out
+
     def _only_light_zones_changed(self) -> bool:
         """Every zone with something new since this device last read it is the Continue, Glide, Hop or Nearby zone or a settings zone,
         nothing changed here, and the sequence moved because of one (not a join, a device or a key change)."""
