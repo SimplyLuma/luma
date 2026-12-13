@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import os, tempfile, unittest
 from unittest.mock import patch
 from luma_android import cli
-from luma_android.engine import prewarm_wanted
+from luma_android.engine import prewarm_wanted, warm_start_wanted
 
 
 class PrewarmWanted(unittest.TestCase):
@@ -32,10 +32,24 @@ class PrewarmWanted(unittest.TestCase):
         (self.runtime / "luma-android" / "ready").write_text("key")
         self.assertTrue(prewarm_wanted(self.data))
 
+    def test_handheld_launches_android_on_demand(self):
+        (self.data / "app" / "~~r4nd0m==" / "org.example.App-x1y2==").mkdir(parents=True)
+        for starts, keep_warm, expected in (
+            (True, True, True),
+            (True, False, False),  # handheld profile: KEEP_WARM=false
+            (False, True, False),
+        ):
+            with self.subTest(keep_warm=keep_warm, starts=starts), \
+                    patch("luma_android.engine.load_runtime_config",
+                          return_value=SimpleNamespace(start_when_apps_installed=starts)), \
+                    patch("luma_android.engine.load_device_profile",
+                          return_value=SimpleNamespace(keep_warm=keep_warm)):
+                self.assertEqual(warm_start_wanted(self.data), expected)
+
     def test_command_skips_the_unit_without_failing_it(self):
-        with patch("luma_android.cli.prewarm_wanted", return_value=False):
+        with patch("luma_android.cli.warm_start_wanted", return_value=False):
             self.assertEqual(cli.main(["prewarm-wanted"]), 69)
-        with patch("luma_android.cli.prewarm_wanted", return_value=True):
+        with patch("luma_android.cli.warm_start_wanted", return_value=True):
             self.assertEqual(cli.main(["prewarm-wanted"]), 0)
 
     def test_broker_starts_android_only_for_installed_apps(self):
@@ -49,11 +63,7 @@ class PrewarmWanted(unittest.TestCase):
         (launchers / "waydroid.com.android.settings.desktop").write_text("[Desktop Entry]\n")
         service = Service.__new__(Service)
         for wanted, starts in ((False, 0), (True, 1)):
-            with patch("luma_android.service.prewarm_wanted", return_value=wanted), \
-                    patch("luma_android.service.load_runtime_config",
-                          return_value=SimpleNamespace(start_when_apps_installed=True)), \
-                    patch("luma_android.service.load_device_profile",
-                          return_value=SimpleNamespace(keep_warm=True)), \
+            with patch("luma_android.service.warm_start_wanted", return_value=wanted), \
                     patch("luma_android.service.subprocess.Popen") as popen, \
                     patch("pathlib.Path.home", return_value=self.root / "home"):
                 self.assertFalse(service.start_warm_session_if_needed())

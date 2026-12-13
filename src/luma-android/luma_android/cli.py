@@ -11,7 +11,7 @@ from pathlib import Path
 
 from .apk import inspect_android_package, stage_android_package, staged_package_root
 from .config import device_class, load_runtime_config
-from .engine import WaydroidEngine, fp6_gate_closed, prewarm_wanted
+from .engine import WaydroidEngine, fp6_gate_closed, warm_start_wanted
 from .errors import LumaAndroidError
 from .kernel import (
     ANDROID_RUNTIME_PAGE_SIZE, fp6_kernel_admission,
@@ -115,9 +115,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if arguments.command == "prewarm-wanted":
         # ExecCondition= of luma-android-prewarm: 69 skips it, unfailed.
-        if prewarm_wanted():
+        if warm_start_wanted():
             return 0
-        print("Android starts on first use: no Android app is installed", file=sys.stderr)
+        print("Android starts on first use", file=sys.stderr)
         return 69
     config = load_runtime_config()
     engine = WaydroidEngine(config.engine)

@@ -1,6 +1,6 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,157 @@
+@@ -28,14 +28,159 @@
  
  Name:           gnome-control-center
  Version:        50.4
@@ -146,6 +146,8 @@
 +Patch1127:      0128-settings-bluetooth-own-bluez-client.patch
 +Patch1128:      0129-settings-screen-lock-double-tap-to-wake.patch
 +Patch1129:      0130-settings-power-button-hold-for-menu.patch
++Patch1130:      0131-lumaui-bluetooth-discovery-only-while-shown.patch
++Patch1131:      0132-lumaui-reopen-apps-choice.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.150
@@ -159,7 +161,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +228,14 @@
+@@ -85,6 +230,14 @@
  %endif
  
  # Versioned library deps
@@ -174,7 +176,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -170,16 +321,10 @@
+@@ -170,16 +323,10 @@
  
  %build
  %meson \
@@ -193,7 +195,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +345,59 @@
+@@ -200,6 +347,59 @@
  
  %find_lang %{name} --all-name --with-gnome
  

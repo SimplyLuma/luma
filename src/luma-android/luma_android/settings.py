@@ -6,8 +6,9 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
+from .appearance import android_settings
 from .config import device_class, load_device_profile, load_runtime_config
 from .engine import WaydroidEngine
 from .errors import LumaAndroidError
@@ -45,6 +46,19 @@ class SettingsWindow(Adw.PreferencesWindow):
                 ),
             )
         )
+        self.android_settings = android_settings()
+        if self.android_settings is not None:
+            freeze = Adw.SwitchRow(
+                title="Freeze while the screen is off",
+                subtitle=(
+                    "Android apps resume instantly, but their notifications and "
+                    "alarms wait until the screen is back on."
+                ),
+            )
+            self.android_settings.bind(
+                "screen-off-freeze", freeze, "active", Gio.SettingsBindFlags.DEFAULT
+            )
+            runtime.add(freeze)
         pause = Adw.ActionRow(
             title="Pause Android applications",
             subtitle="Stops Android apps and notifications until resumed.",
@@ -73,7 +87,10 @@ class SettingsWindow(Adw.PreferencesWindow):
 
         self.applications = Adw.PreferencesGroup(
             title="Installed Android applications",
-            description="Permissions remain separate for each application.",
+            description=(
+                "Permissions remain separate for each application. "
+                "The switch shows or hides an application in the app grid."
+            ),
         )
         page.add(self.applications)
         self.application_rows: list[Adw.ActionRow] = []
@@ -143,6 +160,20 @@ class SettingsWindow(Adw.PreferencesWindow):
             row = Adw.ActionRow(title=application.name, subtitle=application.package)
             actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             actions.set_valign(Gtk.Align.CENTER)
+            shown = Gtk.Switch(
+                active=not self.engine.launcher_hidden(application.package),
+                valign=Gtk.Align.CENTER,
+                tooltip_text="Show in app grid",
+            )
+            shown.update_property(
+                [Gtk.AccessibleProperty.LABEL], [f"Show {application.name} in app grid"]
+            )
+            shown.connect(
+                "state-set",
+                lambda _switch, state, package=application.package:
+                    self.set_shown(package, state),
+            )
+            actions.append(shown)
             permissions = Gtk.Button(
                 icon_name="preferences-system-privacy-symbolic",
                 valign=Gtk.Align.CENTER,
@@ -172,6 +203,14 @@ class SettingsWindow(Adw.PreferencesWindow):
             row.add_suffix(actions)
             self.applications.add(row)
             self.application_rows.append(row)
+        return False
+
+    def set_shown(self, package: str, shown: bool) -> bool:
+        try:
+            self.engine.set_launcher_hidden(package, not shown)
+        except (LumaAndroidError, OSError) as error:
+            self.state.set_subtitle(str(error))
+            return True  # keep the switch where it was
         return False
 
     def confirm_remove(self, name: str, package: str) -> None:

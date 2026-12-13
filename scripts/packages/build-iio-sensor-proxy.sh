@@ -74,6 +74,7 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/$package.spec" \
     rpmbuild -ba --define "_topdir $PWD" SPECS/'"$package"'.spec
     # The Luma patch is in the source package and the binaries were built.
     rpm -qpl "SRPMS/'"$nevr"'.src.rpm" | grep -qxF 0001-poll-light-no-faster-than-default.patch
+    rpm -qpl "SRPMS/'"$nevr"'.src.rpm" | grep -qxF 0002-buffered-vector-compass.patch
     test -f "RPMS/$architecture/'"$nevr"'.${architecture}.rpm"
     # The compiled light poller carries the floor.
     verify_dir=$(mktemp -d "$PWD/verify.XXXXXX")

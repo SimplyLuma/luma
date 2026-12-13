@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Joshndroid <fmxjoshiewah@gmail.com>
+Date: Wed, 2 Dec 2026 17:20:00 +1000
+Subject: [PATCH] luma: keep ambient brightness off at the login screen
+
+The greeter and the user session share one panel backlight. With the
+schema default, the greeter's gsd-power follows the light sensor; in a
+dark room that drives the panel to its minimum. When a user signs in,
+the greeter's restore loses the logind foreground race (NotYourDevice)
+and the new session's Mutter adopts the hardware level it finds, so the
+session starts at minimum brightness. Turn ambient brightness off in the
+greeter's dconf defaults. Idle dimming and the user's own ambient
+setting are unchanged.
+
+---
+diff --git a/data/dconf/defaults/00-upstream-settings b/data/dconf/defaults/00-upstream-settings
+--- a/data/dconf/defaults/00-upstream-settings
++++ b/data/dconf/defaults/00-upstream-settings
+@@ -49,3 +49,6 @@
+ search=''
+ stop=''
+ www=''
++
++[org/gnome/settings-daemon/plugins/power]
++ambient-enabled=false

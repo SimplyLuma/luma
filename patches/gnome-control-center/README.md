@@ -635,3 +635,20 @@ separate drawing tablet).
 that holding the button opens the power menu, which GNOME Shell now owns
 (gnome-shell 0435). Sleep stays the default. Test: `test-luma-live-gsettings`
 writes Nothing and Sleep and reads Sleep back.
+
+`0131-lumaui-bluetooth-discovery-only-while-shown.patch`: the Bluetooth page
+renewed its discovery lease for as long as the page was open, so Settings
+left in the background (a phone after pairing) kept BlueZ inquiring every
+few seconds. Inquiry shares the radio with connected devices and starved
+A2DP on a Pixel 8 Pro into stop/start audio with WirePlumber "Missing
+completion reports" (smooth again with discovery stopped). The page now
+renews only while its window is mapped and neither minimized nor suspended
+by the compositor, gives the lease up at once when it is hidden, and starts
+again when it is shown. Leaving the page or closing Settings also gives the
+lease up immediately instead of after the 30 s lapse.
+
+`0132-lumaui-reopen-apps-choice.patch`: under "Reopen windows after restart"
+(0113), while it is on, three choices bound to `org.projectluma.session`
+`reopen-apps` (Shell 0438, key `reopenApps`): All apps, Luma and Linux apps
+(Android apps don't reopen) or Android apps. A Shell without the key shows no
+choice.

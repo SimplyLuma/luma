@@ -1390,3 +1390,21 @@ app's top row just under the bar); rounded corners would cut notches of
 wallpaper into that seam. Android task windows, a client fullscreen and Home
 are unchanged. Tested by `tests/gnome-shell/presentation/status-ink-capture.js`
 and `tests/gnome-shell/window-corners/first-commit.js`.
+
+`0437-osk-before-input-sources.patch`: the on-screen keyboard is built even
+when there is no current input source yet. The sources load asynchronously,
+and the greeter enables the keyboard on its first touch; if that came first,
+`KeyboardController.getCurrentGroup()` read `id` of null, the keyboard was
+never created and every later touch failed the same way. It uses the `us`
+group and plain text until `current-source-changed` brings the real source.
+
+`0438-session-reopen-apps-choice.patch`: `org.projectluma.session`
+`reopen-apps` chooses which apps the login restore (0392) reopens: `all` (the
+default, as before), `native` (everything except Android apps) or `android`.
+`reopen-windows` stays the switch for the whole restore. The windows of the
+apps not chosen are left out before the restore starts, so they are neither
+launched nor reported as missing or late. An Android app is one whose desktop
+entry has `X-Luma-Android=true`; an app that is no longer installed counts as
+native and is still reported as not installed. Continue is not affected.
+Settings shows the choice under "Reopen windows after restart"
+(gnome-control-center 0132).
