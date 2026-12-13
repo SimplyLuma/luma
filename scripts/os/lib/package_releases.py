@@ -22,7 +22,10 @@ from pathlib import Path
 
 PIN_FILES = ('config/desktop/inputs.env', 'config/desktop/packages.txt', 'config/desktop/repository-packages.txt',
              'config/depot/packages.txt')
-EXTRA = {'luma-developer-platform': (['src/luma-platform/'], 'packaging/rpm/luma-developer-platform.spec')}
+EXTRA = {'luma-developer-platform': (['src/luma-platform/'], 'packaging/rpm/luma-developer-platform.spec'),
+         # Built from a folder inside the toolkit's, which would otherwise own it.
+         'luma-portal': (['packaging/rpm/luma-portal.spec', 'scripts/packages/build-luma-portal.sh',
+                          'src/luma-platform/portal/'], 'packaging/rpm/luma-portal.spec')}
 # Sources a patch series' build copies in from outside patches/<dir>/ (no build group owns them).
 SERIES_EXTRA = {'gnome-shell': ['src/luma-shell-presentation/', 'scripts/packages/build-gnome-shell.sh']}
 # A release commit carries these trailers; Release-through names the last
