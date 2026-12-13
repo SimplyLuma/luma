@@ -119,7 +119,7 @@ class Adopt(cut.Dav):
 
     def test_the_ordinary_pass_loses(self):
         self.prepare(); self.assertTrue(self.say())
-        with mock.patch.object(adopt, "adopting", lambda *_a: False), mock.patch("prairie_apps.connect_collections.adopting", lambda *_a: False), \
+        with mock.patch.object(adopt, "adopting", lambda *_a: False), \
                 mock.patch.object(adopt, "notes_sync", lambda _l: __import__("prairie_apps.connect_notes", fromlist=["x"]).NotesDeltaSync):
             self.sync(); self.sync()
         pages = {n["title"]: n for n in self.hub.accounts["A"].notes.values() if not n.get("deleted")}
