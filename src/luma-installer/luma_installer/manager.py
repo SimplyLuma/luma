@@ -498,7 +498,8 @@ def _access(values) -> int:
         gone = flatpak_permissions.take(app, values.folder)
         flatpak_guard.refresh()
         print(f"{app} can’t use {values.folder} the next time it starts." if gone else
-              f"{app} still reaches {values.folder}: its own package or a wider folder gives it.")
+              f"{app} still reaches {values.folder}: its own package gives it your whole home folder. "
+              "Take one folder at a time.")
         return 0 if gone else 1
     entries, _shared = flatpak_guard.installations_of(app)
     shown = []

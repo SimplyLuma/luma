@@ -1265,6 +1265,10 @@ def guard_application(app: str, installations: list, shared: tuple[str, ...] = (
     before, policy = current(override), _bus_policy(override)
     written = _write_cancellations(app, places, names, data_home, runner=runner, locks=locks)
     added = _record(kept, written, names, before, policy, seen, values)
+    from .flatpak_places import home_again
+    for point, _place in home_again():
+        if point in places:  # also one written with the person's own change (_planned_override): gone with its mount
+            added["places"].setdefault(point, [])
     added.update(_give(app, data_home, list(dict.fromkeys([*anchors(effective), *drives(effective)])),
                        before=held, redundant=redundant))
     _write_added(data_home, app, added)

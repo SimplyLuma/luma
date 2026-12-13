@@ -91,6 +91,37 @@ class Specs(unittest.TestCase):
                 self.assertRaises(closure.InstallerError):
             closure.spec_for_file(Path("/x/oldapp.deb"))
 
+    def test_a_64_bit_package_that_recommends_32_bit_ones_gets_their_architecture(self):
+        facts = PackageFacts("deb", "game-launcher", "1", "amd64", ("libc6 (>= 2.15)", "x-terminal | xterm"), "",
+                             ("game-libs-amd64", "game-libs-i386", "libexample1:i386 (>= 2)", "i386-tools", "xdg-utils"))
+        with patch.object(closure, "read_package", return_value=facts), \
+                patch.object(closure, "host_architecture", return_value="x86_64"):
+            spec, _candidates = closure.spec_for_file(Path("/x/game-launcher.deb"))
+        self.assertEqual(spec.foreign_architectures, ("i386",))
+        self.assertEqual(spec.foreign_packages, ("game-libs-i386", "libexample1:i386"))
+        plain = PackageFacts("deb", "app", "1", "amd64", ("libc6",), "", ("app-armhf", "app-doc"))
+        self.assertEqual(closure.foreign_packages(plain), ("", ()))
+        self.assertEqual(closure.foreign_packages(PackageFacts("rpm", "app", "1", "x86_64", (), "", ("app-i386",))), ("", ()))
+
+    def test_the_32_bit_packages_are_built_in_and_their_installer_is_put_aside(self):
+        class Log:
+            def __init__(self):
+                self.steps = []
+
+            def run(self, name, arguments, check=True):
+                self.steps.append((name, arguments[-1], check))
+
+        with tempfile.TemporaryDirectory() as folder:
+            root, log = Path(folder), Log()
+            spec = closure.Spec("game-launcher", "deb", "debian-13", foreign_packages=("game-libs-i386",))
+            with patch.object(closure, "userns_prefix", return_value=[]), patch.object(closure, "_resolver", return_value=[]):
+                closure._settle_deb(root, spec, [], log)
+                self.assertEqual(log.steps, [("32-bit libraries game-libs-i386", "game-libs-i386", False)])
+                (root / "usr/bin").mkdir(parents=True)
+                (root / "usr/bin/steamdeps").touch()
+                closure._settle_deb(root, spec, [], log)
+            self.assertEqual(log.steps[-1], ("disable /usr/bin/steamdeps", "/usr/bin/steamdeps", True))
+
     def test_a_name_with_an_architecture_adds_that_architecture(self):
         spec = closure.spec_for_name("zsnes:i386", "debian-12")
         self.assertEqual((spec.app_id, spec.package, spec.foreign_architectures), ("zsnes", "zsnes:i386", ("i386",)))
@@ -172,6 +203,11 @@ class Lockfile(unittest.TestCase):
 
     def test_rpm_rows_have_no_status_column(self):
         self.assertEqual(closure.parse_lock("bash\t0:5.3.0-2.fc45\tx86_64\n"), [["bash", "0:5.3.0-2.fc45", "x86_64"]])
+
+    def test_an_rpm_has_the_programs_every_fedora_desktop_has(self):
+        # Steam's client runs getopt and ends without it; its package does not name util-linux.
+        for package in ("util-linux", "which", "tar", "gzip", "xz", "file", "procps-ng"):
+            self.assertIn(package, closure.RPM_BASE)
 
     def test_a_simulation_lists_what_would_change(self):
         text = ("Inst libssl3 [3.0.16-1~deb12u1] (3.0.18-1~deb12u2 Debian-Security:12/stable-security [amd64])\n"

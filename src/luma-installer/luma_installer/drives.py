@@ -81,6 +81,31 @@ def within(path: str, root: str) -> bool:
     return path == root or path.startswith(root.rstrip("/") + "/")
 
 
+def real(path: str, table: list[Mount]) -> str:
+    """``realpath`` without a look at any drive, which may have stopped answering (the look would
+    never return): from a drive's mount point on, the path is taken as it is spelled."""
+    points = {mount.point for mount in table if drive_kind(mount.kind) and mount.point not in SYSTEM}
+    done, left = "/", [part for part in path.split("/") if part]
+    for _ in range(256):
+        if done in points or not left:
+            break
+        part = left.pop(0)
+        if part in (".", ".."):
+            done = os.path.dirname(done) if part == ".." else done
+            continue
+        following = os.path.join(done, part)
+        try:
+            link = "" if following in points else os.readlink(following)
+        except OSError:
+            link = ""
+        if not link:
+            done = following
+            continue
+        done = "/" if link.startswith("/") else done
+        left = [*[name for name in link.split("/") if name], *left]
+    return os.path.normpath(os.path.join(done, *left))
+
+
 def _hidden(relative: str) -> bool:
     return any(part.startswith(".") for part in relative.split("/") if part)
 
@@ -125,15 +150,16 @@ def places(home: str, table: list[Mount] | None = None, fstab: list[str] | None 
            standard: tuple[str, ...] = STANDARD) -> list[str]:
     """Every place, at its real path. None lies inside another."""
     table = mounts() if table is None else table
-    found = list(dict.fromkeys(os.path.realpath(path) for path in standard if os.path.isdir(path)))
+    mounted = {mount.point for mount in table}
+    found = list(dict.fromkeys(path for path in (real(path, table) for path in standard)
+                               if path in mounted or os.path.isdir(path)))
     others = _other_homes(home)
     points = [mount.point for mount in table if drive_kind(mount.kind) and not closed(mount, table, home)]
     # Named in fstab and not mounted yet: bound now, the drive appears there when it is mounted.
-    mounted = {mount.point for mount in table}
     for point in fstab_points() if fstab is None else fstab:
-        real = os.path.realpath(point)
-        if real not in mounted and os.path.isdir(real):
-            points.append(real)
+        path = real(point, table)
+        if path not in mounted and os.path.isdir(path):
+            points.append(path)
     for point in sorted(set(points)):
         if not any(within(point, place) for place in found) and _place(point, home, others):
             found.append(point)
@@ -163,10 +189,14 @@ def valid(path: object) -> bool:
         and os.path.normpath(path) == path and not path.startswith("//") and not _hidden(path)
 
 
-def allowed(path: str, home: str, table: list[Mount] | None = None, listed: list[str] | None = None) -> bool:
-    """Whether a path a person names is a drive or a folder on one (and not the system's)."""
+def allowed(path: str, home: str, table: list[Mount] | None = None, listed: list[str] | None = None, *,
+            look: bool = True) -> bool:
+    """Whether a path a person names is a drive or a folder on one (and not the system's).
+
+    Without ``look`` nothing on a drive is touched, and a link there is not noticed: for a
+    start, which must not wait for a drive. Whoever mounts the path asks again with it."""
     table = mounts() if table is None else table
-    if not valid(path) or os.path.realpath(path) != path:
+    if not valid(path) or (os.path.realpath(path) if look else real(path, table)) != path:
         return False
     if not any(within(path, place) for place in (places(home, table) if listed is None else listed)):
         return False

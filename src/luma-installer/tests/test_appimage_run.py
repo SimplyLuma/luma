@@ -24,6 +24,13 @@ class OwnBusNameTests(unittest.TestCase):
         self.assertEqual(capsule_runtime.own_bus_arguments(record)[-2:],
                          ["--own=io.github.nmcmil.Tiles", "--own=io.github.nmcmil.Tiles.*"])
 
+    def test_the_name_steams_downloaded_client_registers(self):
+        steam = {"format": "rpm", "desktop_path": "/usr/share/applications/steam.desktop",
+                 "mime_types": ["x-scheme-handler/steam"]}
+        wanted = "--own=com.steampowered.PressureVessel.*"
+        self.assertIn(wanted, capsule_runtime.own_bus_arguments(steam))
+        self.assertNotIn(wanted, capsule_runtime.own_bus_arguments({**steam, "mime_types": ["text/plain"]}))
+
     def test_the_session_services_every_desktop_app_uses(self):
         """A screen that stays on: by call, never the whole service."""
         arguments = capsule_runtime.own_bus_arguments({"format": "appimage", "root": "/nonexistent"})

@@ -232,15 +232,40 @@ setup=$(pgrep -f 'libexec/luma-setup( |$)' | head -n 1)
 for _ in $(seq 1 18); do
   [ -n "$setup" ] && [ "$(ps -o etimes= -p "$setup" 2>/dev/null | tr -d ' ')" -ge 45 ] 2>/dev/null && break; sleep 5
 done
-if [ "${#problems[@]}" -eq 0 ]; then echo "PASS no account; luma-setup on screen"; else printf 'FAIL %s; ' "${problems[@]}"; echo; fi
+if [ "${#problems[@]}" -eq 0 ]; then echo "PASS no account; luma-setup running, screen drawn"; else printf 'FAIL %s; ' "${problems[@]}"; echo; fi
 EOF
 )
-python3 - "$work/qmp.sock" "$work/first-boot.png" <<'PY' || true
-import json, socket, sys
+# The greeter blanks after 5 idle minutes, which a slow host reaches before this point: a key
+# press wakes the screen. A picture of a blank screen fails the stage.
+screen=$(python3 - "$work/qmp.sock" "$work/first-boot" <<'PY' 2>&1
+import json, socket, sys, time
 s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1]); f = s.makefile("rw"); f.readline()
-for cmd in ({"execute": "qmp_capabilities"}, {"execute": "screendump", "arguments": {"filename": sys.argv[2], "format": "png"}}):
-    f.write(json.dumps(cmd) + "\n"); f.flush(); f.readline()
+def call(name, **arguments):
+    f.write(json.dumps({"execute": name, "arguments": arguments}) + "\n"); f.flush()
+    while True:
+        reply = json.loads(f.readline())
+        if "error" in reply: sys.exit(f"{name}: {reply['error']}")
+        if "return" in reply: return
+def colours(path):
+    data = open(path, "rb").read()
+    width, height = map(int, data.split(b"\n", 2)[1].split())
+    pixels = data[-width * height * 3:]
+    return len({pixels[i:i + 3] for i in range(0, len(pixels), 3)})
+call("qmp_capabilities")
+for _ in range(12):
+    call("send-key", keys=[{"type": "qcode", "data": "shift"}])
+    time.sleep(5)
+    call("screendump", filename=sys.argv[2] + ".ppm")
+    found = colours(sys.argv[2] + ".ppm")
+    if found > 256: break
+call("screendump", filename=sys.argv[2] + ".png", format="png")
+print("PASS" if found > 256 else f"the screen is blank ({found} colours)")
 PY
+) || true
+rm -f "$work/first-boot.ppm"
+if [ "$screen" != PASS ]; then
+  case "$account" in PASS*) account="FAIL $screen" ;; *) account="$account $screen" ;; esac
+fi
 # A failed no-account stage fails the gate but does not stop the update stage.
 if [[ "$account" == PASS* ]]; then stage no-account pass "${account#PASS } (screen: $work/first-boot.png)"
 else stage no-account fail "${account#FAIL } (screen: $work/first-boot.png)"; fi

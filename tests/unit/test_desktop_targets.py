@@ -41,6 +41,11 @@ class DesktopTargets(unittest.TestCase):
         self.assertIn('gstreamer1-1.28.7-1.fc44.aarch64', values)
         self.assertIn('greenboot', values)
 
+    def test_every_desktop_has_the_controller_rules(self):
+        """Steam, Wine and emulators cannot bring these themselves; without them they report it or find no pad."""
+        for architecture in ('x86_64', 'aarch64'):
+            self.assertIn('steam-devices', target.packages(ROOT, architecture, fedora=True), architecture)
+
     def test_arm_update_ref_and_graph_are_isolated(self):
         values = target.contract(ROOT, 'aarch64')
         self.assertEqual(values['LUMA_OS_REF_PREFIX'], 'luma/1/aarch64')

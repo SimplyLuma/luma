@@ -20,6 +20,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
@@ -126,6 +127,8 @@ class Hub:
         self._warn_lock = threading.Lock()
         # The Hub said "too many": every request waits until then (no thread keeps asking), monotonic seconds.
         self.paused_until = 0.0
+        # The Hub's clock in its last answer: (its Date in ms, time.monotonic() then).
+        self._date: tuple[int, float] | None = None
         # Signs requests that change something with this device's key (set by Account); see crypto.request_message.
         self.signer: Callable[[bytes], bytes] | None = None
 
@@ -215,6 +218,7 @@ class Hub:
                 response = connection.getresponse()
                 raw = response.read(MAX_RESPONSE + 1)
                 answer = {key.title(): value for key, value in response.getheaders()}
+                self._note_date(answer.get("Date"))
                 if response.will_close:
                     connection.close()
                 return response.status, raw, answer
@@ -236,6 +240,17 @@ class Hub:
                 self.warn("connection", f"{method} {parsed.path}: {why}")
                 raise Offline(f"{OFFLINE} ({why})") from None
         raise Offline(OFFLINE)
+
+    def _note_date(self, value: str | None) -> None:
+        try:
+            self._date = int(parsedate_to_datetime(value or "").timestamp() * 1000), time.monotonic()
+        except (TypeError, ValueError, OverflowError):
+            pass
+
+    def clock(self) -> int | None:
+        """The Hub's time now in ms, to about a second, from its last answer; None before the first one."""
+        seen = self._date
+        return None if seen is None else seen[0] + int((time.monotonic() - seen[1]) * 1000)
 
     WARN_EVERY = 60.0
 

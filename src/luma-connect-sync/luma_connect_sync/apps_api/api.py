@@ -53,6 +53,8 @@ class Ctx:
     status: str
     entry: dict | None
     store: AppStore | None
+    label: str = ""                                          # the zone of this call
+    answer: list[tuple[str, str, frozenset]] | None = None   # what the answer gives, noted when it goes out; None: at once
 
     @property
     def key(self) -> str:
@@ -216,23 +218,24 @@ class AppsApi:
             return
         source = self.store(f"key:{fingerprint}", app)
         target = self.store(owner, app)
-        for label, row in source.pending():
-            target.zone(label)
-            if target.row(label, row["name"]) is None:
-                op = dict(row["pending"])
-                if op.get("op") == "put":
-                    for version in op["vs"]:
-                        for entry in version.get("a", {}).values():
-                            f = source.file(entry["id"])
-                            if f:
-                                src_dir, dst_dir = source.files_fd(), target.files_fd()
-                                try:
-                                    os.rename(f["asset"], f["asset"], src_dir_fd=src_dir, dst_dir_fd=dst_dir)
-                                finally:
-                                    os.close(src_dir)
-                                    os.close(dst_dir)
-                                target.add_file(entry["id"], f["size"], f["sha256"], f["kind"])
-                target.put_row(label, row["name"], pending=op, flags=QUEUED)
+        with target.lock:               # a file and the version that names it, at once
+            for label, row in source.pending():
+                target.zone(label)
+                if target.row(label, row["name"]) is None:
+                    op = dict(row["pending"])
+                    if op.get("op") == "put":
+                        for version in op["vs"]:
+                            for entry in version.get("a", {}).values():
+                                f = source.file(entry["id"])
+                                if f:
+                                    src_dir, dst_dir = source.files_fd(), target.files_fd()
+                                    try:
+                                        os.rename(f["asset"], f["asset"], src_dir_fd=src_dir, dst_dir_fd=dst_dir)
+                                    finally:
+                                        os.close(src_dir)
+                                        os.close(dst_dir)
+                                    target.add_file(entry["id"], f["size"], f["sha256"], f["kind"])
+                    target.put_row(label, row["name"], pending=op, flags=QUEUED)
         self.forget_store(f"key:{fingerprint}", app)
 
     # ------------------------------------------------------------ status
@@ -365,6 +368,11 @@ class AppsApi:
 
     def record_out(self, ctx: Ctx, row: dict | None, name: str) -> dict:
         view = AppStore.view(row)
+        gives = (ctx.label, name, frozenset(v["i"] for v in view))
+        if ctx.answer is None:
+            ctx.store.given.record(ctx.caller.sender, *gives)
+        else:
+            ctx.answer.append(gives)
         row_flags = row["flags"] if row else 0
         flags = (F_QUEUED if row_flags & QUEUED else 0) | (F_HELD if row_flags & HELD else 0) \
             | (F_DELETE_DROPPED if row_flags & DELETE_DROPPED else 0)
@@ -425,12 +433,20 @@ class AppsApi:
         return set()
 
     @staticmethod
+    def _seen(ctx: Ctx, label: str, row: dict | None, view: list[dict], named: str) -> bool:
+        """Whether this connection has been given every version of the record but the one it named: nobody can have
+        decided about another (§3.5)."""
+        rest = {v["i"] for v in view} - {named}
+        return not rest or ctx.store.given.has(ctx.caller.sender, label, row, rest)
+
+    @staticmethod
     def _compose(row: dict | None, new: dict, mode: str) -> dict:
         """The record's pending write after ``new``: earlier unsent versions it supersedes are dropped."""
         old = (row or {}).get("pending") or {}
         keep = [v for v in AppsApi._pending_versions(row) if v["i"] not in set(new.get("x", []))]
         answered = "queued" if mode == "queue" or old.get("answered") == "queued" else "waited"
-        return {"op": "put", "vs": keep + [new], "local": mode == "local" or bool(old.get("local")), "answered": answered}
+        return {"op": "put", "vs": keep + [new], "local": mode == "local" or bool(old.get("local")), "answered": answered,
+                "left": bool(old.get("left"))}
 
     @staticmethod
     def _size(versions: list[dict]) -> int:
@@ -456,6 +472,7 @@ class AppsApi:
             if len(ctx.store.labels()) + 1 > self._limits(ctx)["zones"]:
                 raise self._refuse(ctx, "quota", "This app has as many zones as it may have.", "zones")
             ctx.store.zone(label, epoch=dirmod.Directory.epoch(self.directory.get(ctx.owner, ctx.app), label))
+        ctx.label = label
         return status, mode
 
     def _note(self, ctx: Ctx) -> None:
@@ -564,7 +581,7 @@ class AppsApi:
             with store.lock:
                 row = store.row(label, name)
                 view = AppStore.view(row)
-                decision = model.decide_delete(view, base)
+                decision = model.decide_delete(view, base, seen=self._seen(ctx, label, row, view, base))
                 if decision.outcome == "conflict":
                     self.metrics.add(ctx.owner, ctx.app, "health", "conflicts")
                     results.append({"name": name, "outcome": "conflict", "record": self.record_out(ctx, row, name)})
@@ -572,17 +589,18 @@ class AppsApi:
                 if not view:
                     results.append({"name": name, "outcome": self._outcome("saved", mode), "record": self.record_out(ctx, row, name)})
                     continue
-                if not row["hub"]:
+                if not row["hub"] and not row["pending"].get("left"):
                     # Nothing of it ever left: the unsent write simply goes.
                     for item in self._pending_versions(row):
                         for entry in item.get("a", {}).values():
                             store.drop_file(entry["id"])
                     row = store.put_row(label, name, pending=None, flags=0, size=0)
                 else:
-                    supersedes = sorted(self._inherited(row, base) | {v["i"] for v in self._pending_versions(row)} - {base})
+                    over = model.deleted_over(view, self._pending_versions(row), base)
                     old = row.get("pending") or {}
-                    op = {"op": "delete", "base": base, "x": supersedes, "local": mode == "local" or bool(old.get("local")),
-                          "answered": "queued" if mode == "queue" or old.get("answered") == "queued" else "waited"}
+                    op = {"op": "delete", "base": base, "x": over, "local": mode == "local" or bool(old.get("local")),
+                          "answered": "queued" if mode == "queue" or old.get("answered") == "queued" else "waited",
+                          "left": bool(old.get("left"))}
                     row = store.put_row(label, name, pending=op, flags=(0 if mode == "local" else QUEUED), size=0)
                 wrote = True
                 if len(view) > 1:
@@ -596,8 +614,15 @@ class AppsApi:
     def fetch_changes(self, ctx: Ctx, label: str, token: str, limit: int = 200) -> dict:
         self._store_ctx(ctx, label)
         limit = max(1, min(int(limit or 200), MAX_LIST))
-        after = ctx.store.parse_token(token or "")
-        rows, last, more = ctx.store.changed_since(label, after, limit)
+        with ctx.store.lock:
+            after = ctx.store.parse_token(label, token or "")
+            if after is None:
+                # The reset indication: the next token is "", and there is more. An app that goes on from the next token
+                # starts over by itself.
+                return {"records": [], "token": "", "more": True}
+            rows, last, more = ctx.store.changed_since(label, after, limit)
+        if after:
+            ctx.store.given.token(ctx.caller.sender, label, after)
         records = [self.record_out(ctx, row, row["name"]) for row in rows]
         return {"records": records, "token": ctx.store.token(last), "more": more}
 
@@ -816,15 +841,17 @@ class AppsApi:
             raise ApiError("invalid", "A lease lasts 1 to 3600 seconds.")
         store, now = ctx.store, self.wall()
         with store.lock:
-            current = store.lease(label, record)
-            if current and current["holder"] != self.device and current["until"] > now and not take_over:
+            current = store.lease_now(label, record, self.device, now)
+            if current and current["holder"] != self.device and not take_over:
                 return self.lease_out(ctx, record, current)
-            mine_now = current and current["holder"] == self.device and current["until"] > now
+            mine_now = current is not None and current["holder"] == self.device
+            # Renewed before a take-over went out: it still takes over.
+            take_over = take_over or bool(mine_now and current["pending"] and current["take_over"])
             if not mine_now and store.leases_held(self.device, now) >= MAX_LEASES:
                 raise self._refuse(ctx, "rate_limited", "This app holds as many leases as it may.", "leases")
             store.set_lease(label, record, self.device, now + seconds * 1000, self.hlc.now(), pending=mode != "local",
                             take_over=bool(take_over))
-            out = self.lease_out(ctx, record, store.lease(label, record))
+            out = self.lease_out(ctx, record, store.lease_now(label, record, self.device, now))
         self._note(ctx)
         return out
 
@@ -836,14 +863,14 @@ class AppsApi:
             current = store.lease(label, record)
             if current and current["holder"] == self.device and current["until"] > now:
                 store.set_lease(label, record, self.device, now, self.hlc.now(), pending=mode != "local")
-            out = self.lease_out(ctx, record, store.lease(label, record))
+            out = self.lease_out(ctx, record, store.lease_now(label, record, self.device, now))
         self._note(ctx)
         return out
 
     def get_lease(self, ctx: Ctx, label: str, record: str) -> dict:
         self._store_ctx(ctx, label)
         record = check_name(record)
-        return self.lease_out(ctx, record, ctx.store.lease(label, record))
+        return self.lease_out(ctx, record, ctx.store.lease_now(label, record, self.device, self.wall()))
 
     # ------------------------------------------------------------ siblings and zones
     def resolve_siblings(self, ctx: Ctx, label: str, record: str, keep: str) -> dict:
@@ -854,11 +881,12 @@ class AppsApi:
             row = store.row(label, record)
             view = AppStore.view(row)
             decision = model.decide_resolve(view, keep, self.device)
-            if decision.outcome != "saved":
-                # ``keep`` isn't a version any more: another write replaced it. A full record says so (luma-sync.h).
+            if decision.outcome != "saved" or not self._seen(ctx, label, row, view, keep):
+                # Another write replaced ``keep`` or came beside it. A full record says so (luma-sync.h).
                 outcome = "too_many_siblings" if len(view) >= MAX_VERSIONS else "conflict"
                 return {"name": record, "outcome": outcome, "record": self.record_out(ctx, row, record)}
-            new = {**decision.new, "x": sorted(set(decision.new["x"]) | self._inherited(row, keep))}
+            # What the unsent ones among them replaced goes too: without them nothing else says so.
+            new = {**decision.new, "x": sorted({i for v in [decision.new, *self._pending_versions(row)] for i in v.get("x", [])})}
             op = self._compose(row, new, mode)
             flags = (row["flags"] & ~(HELD | DELETE_DROPPED)) | (0 if mode == "local" else QUEUED)
             row = store.put_row(label, record, pending=op, flags=flags, size=self._size([new]))

@@ -43,9 +43,13 @@ folders are bound at start, and a change applies at the next start.
 from __future__ import annotations
 
 import ctypes
+import fcntl
+import gc
 import json
 import os
+import select
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -80,6 +84,7 @@ PROTECTED_FILES = frozenset({".bashrc", ".bash_profile", ".bash_login", ".profil
                              ".zshenv", ".zlogin", ".xprofile", ".xinitrc", ".xsession"})
 
 DRIVE_WAIT = 2.0  # seconds a start waits for its drives
+VIEW_WAIT = 30  # and for anything else
 
 _MS_BIND = 4096
 _MS_REC = 16384
@@ -342,7 +347,7 @@ def sync(entries: list[dict[str, object]], *, share_root: str = "") -> list[str]
             try:
                 stacked = mount_points().get(view, 0)
                 real_fd = -1
-                if not place:
+                if granted and not place:
                     real_fd = open_beneath(person, name)
                 elif granted:
                     try:
@@ -376,6 +381,85 @@ def sync(entries: list[dict[str, object]], *, share_root: str = "") -> list[str]
                 os.close(target)
         if granted:
             changed.extend(_cover(view, real, str(person)))
+    return changed
+
+
+def _fork(work) -> tuple[int, int]:
+    """Run ``work`` in a process of its own: (its number, where its report is read).
+
+    It keeps nothing of the caller's open, so one that a dead drive holds back holds
+    back neither the caller nor whoever waits for the caller's output to end."""
+    reader, writer = os.pipe()
+    child = os.fork()
+    if child:
+        os.close(writer)
+        return child, reader
+    try:
+        gc.disable()  # what the caller has of GLib is not this process's to free: its threads are not here
+        signal.alarm(VIEW_WAIT)
+        for number in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP, signal.SIGALRM):
+            signal.signal(number, signal.SIG_DFL)
+        writer = fcntl.fcntl(writer, fcntl.F_DUPFD, 3)
+        nothing = os.open("/dev/null", os.O_RDWR)
+        for standard in range(3):
+            os.dup2(nothing, standard)
+        os.closerange(3, writer)
+        os.closerange(writer + 1, 1 << 20)
+        try:
+            report = {"changed": work() or []}
+        except Exception as error:  # noqa: BLE001 - told to the caller
+            report = {"error": str(error) or type(error).__name__}
+        os.write(writer, json.dumps(report).encode()[:60000])
+    finally:
+        os._exit(0)
+
+
+def _report(child: int, reader: int, deadline: float) -> list[str]:
+    """What ``_fork`` did; an OSError when it failed or is not done by ``deadline``."""
+    text = b""
+    try:
+        while True:
+            if not select.select([reader], [], [], max(0.0, deadline - time.monotonic()))[0]:
+                raise TimeoutError("no answer")
+            chunk = os.read(reader, 65536)
+            if not chunk:
+                break
+            text += chunk
+    finally:
+        os.close(reader)
+    os.waitpid(child, 0)
+    report = json.loads(text.decode() or '{"error": "ended early"}')
+    if "error" in report:
+        raise OSError(report["error"])
+    return list(report["changed"])
+
+
+def spread(entries: list[dict[str, object]], *, pid: int = 0, share_root: str = "") -> list[str]:
+    """``sync`` in the keeper ``pid`` (0: already there), each drive on its own.
+
+    The folders are finished when this returns, or it raises. A drive that does not answer
+    costs ``DRIVE_WAIT``, whatever else is given, and turns up in the application if it
+    answers later. A folder of the home folder a drive is mounted on counts as a drive."""
+    mounted = {mount.point for mount in drives.mounts()}
+
+    def part(some: list[dict[str, object]], share: str = ""):
+        def work() -> list[str]:
+            if pid:
+                _enter(pid)
+            return sync(some, share_root=share)
+        return _fork(work)
+
+    slow = [entry for entry in entries
+            if entry.get("granted") and (entry.get("kind") == "place" or str(entry["real"]) in mounted)]
+    rest = [entry for entry in entries if not any(entry is other for other in slow)]
+    changed = _report(*part(rest, share_root), time.monotonic() + VIEW_WAIT) if rest or share_root else []
+    waiting = [(entry, part([entry])) for entry in slow]
+    deadline = time.monotonic() + DRIVE_WAIT
+    for entry, running_part in waiting:
+        try:
+            changed.extend(_report(*running_part, deadline))
+        except OSError as error:
+            print(f"luma: {entry['real']} not given: {error}", file=sys.stderr)
     return changed
 
 
@@ -427,7 +511,7 @@ def _same_fd(one: int, other: int) -> bool:
 
 
 def _enter(pid: int) -> None:
-    """Join a keeper's user and mount namespaces (a fresh, single-threaded process only)."""
+    """Join a keeper's user and mount namespaces (a process with one thread only, such as a fork)."""
     for kind, flag in (("user", os.CLONE_NEWUSER), ("mnt", os.CLONE_NEWNS)):
         descriptor = os.open(f"/proc/{pid}/ns/{kind}", os.O_RDONLY | os.O_CLOEXEC)
         try:
@@ -466,8 +550,23 @@ def _is_keeper(pid: int) -> bool:
 
 
 def run_in_keeper(pid: int, entries: list[dict[str, object]]) -> list[str]:
-    """Apply ``entries`` inside the bubblewrap keeper (a helper process joins it)."""
+    """Apply ``entries`` inside the bubblewrap keeper. A start forks, which costs a few
+    milliseconds; a process with threads of its own (the permission service) starts a helper."""
+    if threading.active_count() == 1:
+        return spread(entries, pid=pid)
     return _helper(["--pid", str(pid)], entries)
+
+
+def release_in_keeper(pid: int, entries: list[dict[str, object]]) -> None:
+    """Take the views of ``entries`` out of the keeper."""
+    if threading.active_count() > 1:
+        _helper(["--pid", str(pid), "--release"], entries)
+        return
+
+    def work() -> None:
+        _enter(pid)
+        _release(entries)
+    _report(*_fork(work), time.monotonic() + VIEW_WAIT)
 
 
 def run_in_podman(entries: list[dict[str, object]], share_root: str) -> list[str]:
@@ -488,6 +587,7 @@ def _helper(arguments: list[str], entries: list[dict[str, object]], prefix: list
         raise OSError(f"the folder view could not be changed: {error}") from error
     if done.returncode:
         raise OSError(f"the folder view could not be changed: {done.stderr.strip()[-400:]}")
+    sys.stderr.write(done.stderr)
     return [line for line in done.stdout.splitlines() if line]
 
 
@@ -511,7 +611,7 @@ class View:
         listed = drives.places(str(self.home))
         table = drives.mounts()
         named = sorted(path for path in self.granted if path.startswith("/") and path not in listed
-                       and drives.allowed(path, str(self.home), table, listed))
+                       and drives.allowed(path, str(self.home), table, listed, look=False))
         named = [path for path in named if not any(drives.within(path, other) for other in self.granted if other != path)]
         found = [place for place in listed if place in self.granted or not any(drives.within(path, place) for path in named)]
         # podman reads ":" in a path as its own separator.
@@ -573,7 +673,7 @@ class View:
         found, table = [], drives.mounts()
         for path in self.places:
             for destination in self._destinations(path):
-                if path not in self.granted:
+                if path not in self.granted or not drives.allowed(path, str(self.home)):
                     found.append((str(CLOSED_STUB), destination))
                     continue
                 found.append((path, destination))
@@ -596,10 +696,11 @@ class View:
     def nsenter(self) -> list[str]:
         return ["nsenter", f"--target={self.keeper}", "--user", "--mount", "--preserve-credentials"] if self.keeper else []
 
-    def grant_now(self, sandbox_pid: int = 0, timeout: float = 5.0) -> None:
-        """Put the grants on top once the sandbox has bound its stubs."""
+    def grant_now(self, sandbox_pid: int = 0, timeout: float = 5.0, bound: set[str] | None = None) -> None:
+        """Put the grants on top once the sandbox has bound its stubs (``bound``: what it binds)."""
         if sandbox_pid:
             wanted = {str(self.home / name) for name in self.folders} | set(self.places)
+            wanted &= wanted if bound is None else bound
             deadline = time.monotonic() + timeout
             while time.monotonic() < deadline:
                 try:
@@ -609,33 +710,17 @@ class View:
                     break
                 if wanted <= points:
                     break
-                time.sleep(0.02)
-        # Side by side: a drive that does not answer holds the application up this long and no
-        # longer, and turns up in it if it answers later.
-        waiting = threading.Thread(target=self.apply, args=(self.granted, ("place",)), daemon=True)
-        waiting.start()
-        try:
-            self.apply(self.granted, (None,))
-        finally:
-            waiting.join(DRIVE_WAIT)
+                time.sleep(0.005)
+        self.apply(self.granted)
 
-    def apply(self, granted: set[str], kinds: tuple[str | None, ...] = (None, "place")) -> list[str]:
+    def apply(self, granted: set[str]) -> list[str]:
         self.granted = set(granted)
         entries = [entry for entry in self.entries() if Path(str(entry["view"])).is_dir()]
-        changed: list[str] = []
-        # The drives last and on their own: one that does not answer must not cost the folders.
-        for kind in kinds:
-            part = [entry for entry in entries if entry.get("kind") == kind]
-            try:
-                if part and self.backend == "podman":
-                    changed.extend(run_in_podman(part, str(self.root)))
-                elif part and self.keeper:
-                    changed.extend(run_in_keeper(self.keeper, part))
-            except OSError as error:
-                if kind is None:
-                    raise
-                print(f"luma: drives not given to {self.app}: {error}", file=sys.stderr)
-        return changed
+        if entries and self.backend == "podman":
+            return run_in_podman(entries, str(self.root))
+        if entries and self.keeper:
+            return run_in_keeper(self.keeper, entries)
+        return []
 
     def record(self) -> None:
         """What a running start is, for the permission service to find (which takes from it
@@ -667,7 +752,7 @@ class View:
             if self.backend == "podman":
                 _helper(["--release"], entries, prefix=["podman", "unshare"])
             elif self.keeper:
-                _helper(["--pid", str(self.keeper), "--release"], entries)
+                release_in_keeper(self.keeper, entries)
         except OSError:
             pass
         shutil.rmtree(self.root, ignore_errors=True)
@@ -682,7 +767,6 @@ class View:
 def gate(view: View, command: list[str]) -> int:
     """Run ``command`` (which contains ``bwrap``) so that the application starts only
     after its sandbox has bound the stubs and the grants are on top of them."""
-    import signal
     if "bwrap" not in command:
         return subprocess.call(command)
     position = command.index("bwrap") + 1
@@ -708,7 +792,7 @@ def gate(view: View, command: list[str]) -> int:
         except (ValueError, OSError):
             child = 0
     try:
-        view.grant_now(child)
+        view.grant_now(child, bound=set(command))
     except OSError as error:
         print(f"luma: folders not granted for this start: {error}", file=sys.stderr)
     try:
@@ -808,8 +892,15 @@ def link_folders(data: Path, places: list[str], root: Path | None = None) -> Non
     root = root or home()
     try:
         entries = [entry for entry in os.scandir(root) if plain(entry.name)]
+        if not any(entry.is_symlink() or (data / entry.name).is_symlink() for entry in entries):
+            return
+        # On its own: a link to a drive that does not answer must not hold the start.
+        _report(*_fork(lambda: _link_folders(entries, data, places, root)), time.monotonic() + DRIVE_WAIT)
     except OSError:
         return
+
+
+def _link_folders(entries: list[os.DirEntry], data: Path, places: list[str], root: Path) -> None:
     for entry in entries:
         inside = data / entry.name
         try:
@@ -859,12 +950,12 @@ def main(argv: list[str] | None = None) -> int:
     pid = int(arguments[arguments.index("--pid") + 1]) if "--pid" in arguments else 0
     share = arguments[arguments.index("--share") + 1] if "--share" in arguments else ""
     entries = json.loads(sys.stdin.read() or "[]")
-    if pid:
-        _enter(pid)
     if "--release" in arguments:
+        if pid:
+            _enter(pid)
         _release(entries)
         return 0
-    for line in sync(entries, share_root=share):
+    for line in spread(entries, pid=pid, share_root=share):
         print(line)
     return 0
 

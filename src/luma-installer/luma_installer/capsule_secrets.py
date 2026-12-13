@@ -43,7 +43,10 @@ import socket
 import struct
 import threading
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
+
+from . import capsule_signals
 
 SERVICE = "org.freedesktop.secrets"
 ROOT = "/org/freedesktop/secrets"
@@ -175,7 +178,8 @@ def _line(source: socket.socket) -> bytes:
     return data
 
 
-def pump_bus(source: socket.socket, sink: socket.socket, old: bytes, new: bytes, from_client: bool) -> None:
+def pump_bus(source: socket.socket, sink: socket.socket, old: bytes, new: bytes, from_client: bool,
+             connection: capsule_signals.Connection | None = None) -> None:
     """Carry one direction of a D-Bus connection, exchanging `old` for `new`.
 
     The connection opens with lines of text and goes on, after the client's
@@ -183,7 +187,8 @@ def pump_bus(source: socket.socket, sink: socket.socket, old: bytes, new: bytes,
     the next one: a file descriptor travels beside the bytes of the message
     it belongs to, and the filtered bus downstream holds a sender to that.
     Names are length-prefixed strings and the two are equally long, so a
-    message keeps its size.
+    message keeps its size. A signal for another `connection` of the same
+    application may not need the bus at all (capsule_signals).
     """
     if len(old) != len(new) or not old:
         raise ValueError("names must have the same length")
@@ -210,7 +215,14 @@ def pump_bus(source: socket.socket, sink: socket.socket, old: bytes, new: bytes,
                 for descriptor in descriptors:
                     os.close(descriptor)
                 break
-            _send(sink, (header + body).replace(old, new), descriptors)
+            message = header + body
+            if connection is not None and from_client and connection.outgoing(message, bool(descriptors)):
+                continue
+            message = message.replace(old, new)
+            if connection is None or from_client:
+                _send(sink, message, descriptors)
+            else:
+                connection.incoming(message, partial(_send, sink, message, descriptors))
     except (OSError, ValueError):
         pass
     finally:
@@ -218,12 +230,14 @@ def pump_bus(source: socket.socket, sink: socket.socket, old: bytes, new: bytes,
 
 
 class Relay:
-    """The application's bus socket: the filtered bus with one name exchanged."""
+    """The application's bus socket: the filtered bus with one name exchanged,
+    and signals from one connection of the application to another."""
 
     def __init__(self, listen: Path, upstream: Path, inner: str, outer: str):
         self.path, self.upstream = listen, upstream
         self.inner, self.outer = inner.encode(), outer.encode()
         self._server: socket.socket | None = None
+        self.connections = capsule_signals.Table()
 
     def start(self) -> None:
         self.path.unlink(missing_ok=True)
@@ -249,9 +263,13 @@ class Relay:
             self._serve(client, bus)
 
     def _serve(self, client: socket.socket, bus: socket.socket) -> None:
+        connection = capsule_signals.Connection(self.connections, client)
+
         def run(source: socket.socket, sink: socket.socket, old: bytes, new: bytes, from_client: bool,
                 last: threading.Event, other: threading.Event) -> None:
-            pump_bus(source, sink, old, new, from_client)
+            pump_bus(source, sink, old, new, from_client, connection)
+            if not from_client:
+                connection.close()
             last.set()
             if other.is_set():
                 client.close()

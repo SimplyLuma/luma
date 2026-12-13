@@ -309,6 +309,7 @@ class Permissions:
         self.store = store if store is not None else MemoryStore()
         self.home = home or Path.home().resolve()
         self.apply = apply  # callable(app) -> None, after a folder or file-level change
+        self.choose = None  # callable(app, folder, allowed) -> None, before that, for a Flatpak's own "no"
         self.lock = threading.RLock()
 
     # one value
@@ -520,6 +521,8 @@ class Permissions:
         folder = self._drive(app, folder, allowed) if folder.startswith("/") else folder
         if not _plain(folder) and not drives.valid(folder):
             raise ValueError(f"{folder!r} cannot be given to an application")
+        if self.choose is not None and not app.startswith(app_identity.PREFIX):
+            self.choose(app, folder, allowed)
         with self.lock:
             level = self.level(app)
             named = self.named_folders(app)
@@ -728,14 +731,8 @@ def flatpak_apps() -> dict[str, dict[str, object]]:
 def declared_level(app: str) -> str:
     """A Flatpak's own file level from its deployed metadata (no subprocess); "" if not a Flatpak."""
     from . import flatpak_permissions
-    for root in (Path.home() / ".local/share/flatpak", Path("/var/lib/flatpak")):
-        metadata = root / "app" / app / "current/active/metadata"
-        try:
-            text = metadata.read_text(encoding="utf-8")
-        except (OSError, UnicodeError):
-            continue
-        return flatpak_permissions.level(flatpak_permissions.filesystems_from_metadata(text))[0]
-    return ""
+    declared = flatpak_permissions.deployed_filesystems(app)
+    return "" if declared is None else flatpak_permissions.level(declared)[0]
 
 
 def origin(record: dict[str, object]) -> tuple[str, str]:
@@ -856,9 +853,38 @@ def follow_drives(model: "Permissions", seen: list | None = None) -> list | None
     now = sorted((mount.point, mount.device, mount.root) for mount in drives.mounts() if drives.drive_kind(mount.kind))
     if now == seen:
         return seen
+    guard_flatpaks(seen)
     for app in permission_views.running_apps():
         permission_views.apply_running(app, sandbox_permissions.effective_folders(model, app))
     return now
+
+
+_home_again: list | None = None
+
+
+def guard_flatpaks(seen: list | None, runner=subprocess.run) -> bool:
+    """Run the Flatpak guard when the disk Luma runs from was mounted a second time, or that mount
+    went: a Flatpak given the drives would find its own overrides there. The guard leaves the
+    mount out of every later start. One that is running keeps the view it started with."""
+    global _home_again
+    from . import flatpak_places
+    before, _home_again = _home_again, sorted(flatpak_places.home_again())
+    if seen is None or before is None or before == _home_again:
+        return False
+    unit = "luma-flatpak-guard.service"
+
+    def run() -> None:
+        try:
+            # A run that has begun may have read the mounts before this change: after it, another.
+            state = runner(["systemctl", "--user", "show", "-P", "ActiveState", unit], capture_output=True, text=True, timeout=10)
+            for _ in range(2 if state.stdout.strip() == "activating" else 1):
+                runner(["systemctl", "--user", "start", unit], capture_output=True, timeout=300)
+        except (OSError, subprocess.SubprocessError) as error:
+            print(f"luma-app-permissions: the Flatpak guard did not run: {error}", file=sys.stderr)
+
+    thread = threading.Thread(target=run, name="flatpak-guard", daemon=True)
+    thread.start()
+    return True
 
 
 def watch_drives(model: "Permissions") -> threading.Thread:
@@ -1010,6 +1036,15 @@ def _variant_dict(values: dict[str, object]):
     return {str(key): wrap(value) for key, value in values.items()}
 
 
+def _with_own(app: str, shown: dict[str, object]) -> None:
+    """Settings never shows a folder as off that the Flatpak still reads: its package's own count."""
+    from . import flatpak_permissions
+    folders = list(shown.get("folders") or [])  # type: ignore[call-overload]
+    more = [name for name in flatpak_permissions.own_folders(app) if name not in folders]
+    if more and shown.get("level") != "all":
+        shown["level"], shown["folders"] = "folders", [*folders, *more]
+
+
 class AppPermissionsService:
     """``org.projectluma.AppPermissions1`` on the session bus."""
 
@@ -1031,7 +1066,9 @@ class AppPermissionsService:
                     or record is None and not app.startswith(app_identity.PREFIX))
 
     def _state(self, app: str):
-        return (self.model.level(app), tuple(self.model.named_folders(app)), self.model.network(app),
+        from . import flatpak_permissions
+        own = () if app.startswith(app_identity.PREFIX) else tuple(flatpak_permissions.own_folders(app))
+        return (self.model.level(app), (*self.model.named_folders(app), *own), self.model.network(app),
                 self.model.background(app), self.model.autostart(app))
 
     def _watch_pending(self) -> None:
@@ -1062,6 +1099,8 @@ class AppPermissionsService:
                 if declared:
                     summary["level"] = declared
                     summary["reason"] = summary["reason"] or "declared"
+            if kind == "flatpak":
+                _with_own(app, summary)
             listed[app] = {"name": str(record.get("name") or app), "format": kind, "origin": source,
                            "icon": str(record.get("icon") or ""),
                            "application_id": str(record.get("application_id") or record.get("_id") or ""),
@@ -1081,7 +1120,10 @@ class AppPermissionsService:
             from . import flatpak_permissions
             declared = flatpak_permissions.level(flatpak_permissions.declared_filesystems(app))[0]
         strays = stray_documents(data)
-        return {**self.apps().get(app, {"name": app}), **self.model.detail(app), "format": kind, "origin": source,
+        shown = {**self.apps().get(app, {"name": app}), **self.model.detail(app)}
+        if kind == "flatpak":
+            _with_own(app, shown)
+        return {**shown, "format": kind, "origin": source,
                 # A Flatpak cannot be narrowed below what its package declares (flatpak_permissions).
                 "declared_level": declared,
                 "version": str(record.get("version") or ""), "data_folder": str(data or ""),
@@ -1358,6 +1400,8 @@ def main(argv: list[str] | None = None) -> int:
     def acquired(connection, _name):
         model = Permissions(PortalStore(connection))
         model.apply = applier(model)
+        from . import flatpak_permissions
+        model.choose = flatpak_permissions.choose
         service = AppPermissionsService(model, connection)
         state["service"] = service
         try:

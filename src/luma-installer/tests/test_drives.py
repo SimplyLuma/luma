@@ -226,36 +226,77 @@ class Sandbox(unittest.TestCase):
             self.assertEqual(permission_views.View(APP, "1", set(), root=Path(root)).places, ["/run/media", "/var/mnt"])
 
 
-    def test_a_drive_that_does_not_answer_does_not_hold_the_start(self):
-        import threading
+    def test_a_path_is_resolved_without_a_look_at_a_drive(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root / "var/mnt/nas").mkdir(parents=True)
+            (root / "var/mnt/nas/link").symlink_to("/etc")
+            (root / "mnt").symlink_to("var/mnt")
+            table = [Mount(str(root / "var/mnt/nas"), "0:9", "/", "nfs4")]
+            with mock.patch.object(drives.os, "readlink", wraps=os.readlink) as looked:
+                self.assertEqual(drives.real(f"{root}/mnt/nas/link/x", table), f"{root}/var/mnt/nas/link/x")
+                self.assertEqual(drives.real(f"{root}/mnt/../mnt/other", table), f"{root}/var/mnt/other")
+            self.assertFalse([call for call in looked.call_args_list if "/var/mnt/nas" in call.args[0]])
+            self.assertEqual(drives.real(f"{root}/mnt/nas/link", []), "/etc")
+            with mock.patch.object(drives.os.path, "isdir", side_effect=lambda path: self.fail(path)), \
+                    mock.patch.object(drives.os.path, "realpath", side_effect=lambda path: path):
+                self.assertEqual(drives.places("/home/sam", table, [f"{root}/mnt/nas"], (f"{root}/mnt/nas",)),
+                                 [f"{root}/var/mnt/nas"])
+
+    def test_a_drive_that_does_not_answer_holds_neither_the_start_nor_another_drive(self):
         import time
-        answer, given = threading.Event(), []
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(permission_views, "DRIVE_WAIT", 1.0):
+            told = Path(root)
 
-        def keeper(_pid, entries):
-            if entries[0].get("kind") == "place":
-                answer.wait(20)
-            given.append(entries[0].get("kind"))
-            return []
+            def sync(entries, share_root=""):
+                if any(entry["real"] == "/dead" for entry in entries):
+                    time.sleep(20)
+                (told / os.path.basename(entries[0]["real"])).touch()
+                return [entry["real"] for entry in entries]
 
-        with tempfile.TemporaryDirectory() as root, mock.patch.object(permission_views, "run_in_keeper", keeper), \
-                mock.patch.object(permission_views, "DRIVE_WAIT", 0.1), \
-                mock.patch.object(permission_views, "runtime_dir", lambda: Path(root) / "run"), \
-                mock.patch.object(drives, "places", lambda *a, **k: ["/run/media"]):
-            (Path(root) / "Docs").mkdir()
-            view = permission_views.View(APP, "1", {"Docs", "/run/media"}, root=Path(root))
-            view.keeper = 1
-            for entry in view.entries():
-                Path(entry["view"]).mkdir(parents=True)
+            entries = [{"kind": "place", "real": "/dead", "granted": True}, {"kind": "place", "real": "/usb", "granted": True},
+                       {"kind": "place", "real": "/off", "granted": False}, {"real": "/h/Docs", "granted": True}]
             before = time.monotonic()
-            view.grant_now()
+            with mock.patch.object(permission_views, "sync", sync):
+                self.assertEqual(permission_views.spread(entries), ["/off", "/h/Docs", "/usb"])
             self.assertLess(time.monotonic() - before, 5)
-            self.assertEqual(given, [None])
-            answer.set()
-            for _ in range(100):
-                if len(given) == 2:
-                    break
-                time.sleep(0.02)
-            self.assertEqual(given, [None, "place"])
+            self.assertTrue((told / "usb").exists() and not (told / "dead").exists())
+
+            def broken(entries, share_root=""):
+                raise OSError("no view")
+            with mock.patch.object(permission_views, "sync", broken), self.assertRaisesRegex(OSError, "no view"):
+                permission_views.spread(entries)
+            # A start has one thread and needs no second Python; the permission service has several.
+            with mock.patch.object(permission_views, "_helper", return_value=["helper"]) as helper, \
+                    mock.patch.object(permission_views, "spread", return_value=["fork"]):
+                with mock.patch.object(permission_views.threading, "active_count", return_value=1):
+                    self.assertEqual(permission_views.run_in_keeper(7, []), ["fork"])
+                with mock.patch.object(permission_views.threading, "active_count", return_value=2):
+                    self.assertEqual(permission_views.run_in_keeper(7, []), ["helper"])
+
+    def test_the_flatpak_guard_runs_when_the_home_disk_is_mounted_again(self):
+        from luma_installer import app_permissions, flatpak_places
+        import subprocess
+        import threading
+        ran = []
+
+        def runner(command, **_options):
+            ran.append(command[2])
+            return subprocess.CompletedProcess(command, 0, "activating\n" if command[2] == "show" else "", "")
+
+        again = [("/sysroot", "/sysroot/home/sam")]
+        with mock.patch.object(app_permissions, "_home_again", None), \
+                mock.patch.object(flatpak_places, "home_again", side_effect=lambda: list(again)):
+            self.assertFalse(app_permissions.guard_flatpaks(None, runner))
+            self.assertFalse(app_permissions.guard_flatpaks([], runner), "another drive")
+            again.append(("/run/media/sam/sys", "/run/media/sam/sys/home/sam"))
+            self.assertTrue(app_permissions.guard_flatpaks([], runner))
+            for thread in threading.enumerate():
+                if thread.name == "flatpak-guard":
+                    thread.join(5)
+            self.assertEqual(ran, ["show", "start", "start"], "a run that had begun does not count")
+            again.pop()
+            self.assertTrue(app_permissions.guard_flatpaks([], runner), "its folder is nobody's to hide any more")
 
 
 KERNEL = r'''
