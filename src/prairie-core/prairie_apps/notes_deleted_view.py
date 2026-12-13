@@ -400,6 +400,7 @@ class NotesDeleted:
 
     def _show_phone_page(self) -> None:
         if self.phone:
+            self.phone_list_host.set_visible(True)      # a stack does not turn to a hidden child
             self.phone_lists.set_visible_child_name('notes' if self.deleted is None else 'deleted')
         super()._show_phone_page()
 

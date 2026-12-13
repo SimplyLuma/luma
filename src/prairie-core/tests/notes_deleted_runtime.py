@@ -428,6 +428,16 @@ class PhoneTests(Window):
         w._set_phone(True)
         self.assertEqual((w.deleted.open_id, w.phone_lists.get_visible_child_name()), (None, 'deleted'))
 
+    def test_wide_and_back_shows_the_home_list(self):
+        w = self.open()
+        w._set_phone(False)
+        pump(.3)
+        self.assertFalse(w.phone_list_host.get_visible())
+        w._set_phone(True)
+        pump(.6)
+        self.assertEqual(w.phone_lists.get_visible_child_name(), 'notes')
+        self.assertTrue(w.phone_list_host.get_mapped())
+
 
 class NoticeTests(Window):
     """Pages deleted on another device with changes made here: one notice, which leads into the view."""

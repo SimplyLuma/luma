@@ -490,6 +490,7 @@ class NotesPhone:
     def _show_phone_page(self):
         listing = self.phone and self.phone_page == 'list'
         self.phone_lists.set_visible(self.phone)
+        self.phone_list_host.set_visible(self.phone)
         # On a phone the list is v71's #n-side; the folder tree steps aside under another name.
         self.sidebar.set_name('nt-tree' if self.phone else 'nt-sidebar')
         self.lists.set_name('nt-sidebar' if self.phone else 'nt-lists')
