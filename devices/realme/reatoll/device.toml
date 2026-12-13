@@ -8,7 +8,7 @@ form_factor = "phone"
 year = 2020
 soc = "qcom/sm7125"
 tier = "experimental"
-maintainers = ["@libbin-256"]
+maintainers = ["@arielrossolato"]
 fastboot_product = "RMX2061"
 
 [kernel]
