@@ -7,7 +7,7 @@ import time
 import uuid
 
 from .connect_notes import note_etag
-from .connect_notes_deletions import deleted_here_since, follow_records, keep_text_of_deleted
+from .connect_notes_deletions import follow_records, still_deleted
 from .connect_sync import ConnectError, HubResponseError
 from .notes_account import NotesBlobClient
 from .notes_attachments import store_picture
@@ -187,7 +187,7 @@ class NotesLibrarySync:
     def _content(item):
         return digest({key:item[key] for key in ('title','body','folder_id','favorite','attachments','meta')})
 
-    def _write(self, store, item, expected, *, copy=False, guard=None, keep_deleted=False):
+    def _write(self, store, item, expected, *, copy=False, guard=None):
         """Keep page content, formatting, mark, order and receipt atomically."""
         self._attachments(item, upload=False)
         store._backup_before_v70_write()
@@ -209,8 +209,6 @@ class NotesLibrarySync:
             target_id = str(uuid.uuid4()) if copy else item['id']
             title = item['title'][:227] + ' (other copy)' if copy else item['title']
             folder = item.get('folder_id')
-            if keep_deleted and folder not in {entry.id for entry in store.list_folders()}:
-                folder = None   # A page that stays deleted never brings its folder back.
             if folder is not None:
                 connection.execute('INSERT OR IGNORE INTO folders(id,name,favorite,sort_order,expanded) VALUES(?,?,0,0,1)',
                                    (folder, item['folder_name'].strip()[:240] or 'Notes'))
@@ -219,8 +217,7 @@ class NotesLibrarySync:
             connection.execute('''INSERT INTO notes(id,title,body,runs_json,created_at,modified_at,folder_id,favorite,sort_order)
                 VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,body=excluded.body,
                 runs_json=excluded.runs_json,created_at=excluded.created_at,modified_at=excluded.modified_at,
-                folder_id=excluded.folder_id,favorite=excluded.favorite,sort_order=excluded.sort_order,
-                deleted_at=CASE WHEN ? THEN deleted_at END''', (*values, int(keep_deleted)))
+                folder_id=excluded.folder_id,favorite=excluded.favorite,sort_order=excluded.sort_order,deleted_at=NULL''', values)
             mark_key = 'mark:note:' + target_id
             if item['meta']['mark'] is None:
                 connection.execute('DELETE FROM metadata WHERE key=?', (mark_key,))
@@ -285,12 +282,12 @@ class NotesLibrarySync:
                 if not changed_remote:
                     continue
                 if mine is not None and mine.deleted_at is not None:
-                    keep_text_of_deleted(records,store,mine,item,None)
-                    stays = bool(known) or deleted_here_since(records,store,mine,item,None)
+                    if still_deleted(records,store,mine,item):
+                        with store.connection:     # The deletion goes up below.
+                            self._remember(store,note_id,{'etag':item['etag'],'meta_etag':item['meta_etag'],'sent':expected,'content':self._content(item)})
+                        continue
                     try:
-                        if self._write(store,item,expected,keep_deleted=stays) and stays and (
-                                (mine.title,mine.body) != (item['title'],item['body'])):
-                            store.add_deletion_notice(note_id,'changed')
+                        self._write(store,item,expected)
                     except BlobLater:
                         held.add(note_id)
                     continue

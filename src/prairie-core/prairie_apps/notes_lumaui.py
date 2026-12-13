@@ -43,12 +43,75 @@ SCROLL_QUIET_MS = 150
 
 class _ToastBridge:
     """Keep existing event handlers while the kit owns every toast pixel."""
-    def __init__(self, region):
+    def __init__(self, region, home=None):
         self.region = region
+        self.home = home or (lambda: region)    # Where a toast that stays is seen: a phone starts on its list.
 
     def add_toast(self, toast):
         undo = (lambda: toast.emit("button-clicked")) if toast.get_button_label() else None
         Toast.show(self.region, toast.get_title(), kind="deleted" if undo else "warning", undo=undo)
+
+    def keep(self, title, word, answer):
+        return _KeptToast(self, title, word, answer)
+
+
+class _KeptToast:
+    """A toast that stays until the person answers it: answer(True) from its button, answer(False) from its ✕.
+    A region shows one toast at a time; after another one took its place, this one comes back."""
+    def __init__(self, bridge, title, word, answer):
+        self.bridge, self.title, self.word, self.answer = bridge, title, word, answer
+        self.toast, self.done, self._later = None, False, 0
+        self._show()
+
+    def _show(self):
+        self._later = 0
+        region = self.bridge.home()
+        if self.done or self.toast is not None and self.toast.get_parent() is region:
+            return GLib.SOURCE_REMOVE
+        hidden = next((part for part in (region.get_root(), region) if not part.get_mapped()), None)
+        if hidden is not None:      # The bar the toast sits above has no place yet.
+            def mapped(part):
+                part.disconnect(waiting)
+                self._look_again()
+            waiting = hidden.connect("map", mapped)
+            return GLib.SOURCE_REMOVE
+        child = region.get_first_child()
+        while child is not None:
+            if isinstance(child, Toast):
+                self._look_again()      # One the person is reading.
+                return GLib.SOURCE_REMOVE
+            child = child.get_next_sibling()
+        if self.toast is not None:
+            self.toast.dismiss()
+        self.toast = Toast.show(region, self.title, kind="deleted", action=(self.word, lambda: self._answered(True)))
+        self.toast.hold()
+        text = self.toast.get_first_child().get_next_sibling()
+        text.set_ellipsize(Pango.EllipsizeMode.NONE)    # It must be readable on a phone too.
+        text.set_wrap(True)
+        close = Gtk.Button(child=icons.image("x"), valign=Gtk.Align.CENTER, tooltip_text="Dismiss")
+        close.update_property([Gtk.AccessibleProperty.LABEL], ["Dismiss"])
+        close.add_css_class("lumaui-toast-undo")
+        close.connect("clicked", lambda *_: self._answered(False))
+        self.toast.append(close)
+        self.toast.connect("notify::parent", self._look_again)
+        self.toast.connect("unmap", self._look_again)
+        return GLib.SOURCE_REMOVE
+
+    def _look_again(self, *_):
+        if not self.done and not self._later:
+            self._later = GLib.timeout_add(1000, self._show)
+
+    def _answered(self, yes):
+        self.dismiss()
+        self.answer(yes)
+
+    def dismiss(self):
+        self.done = True
+        if self._later:
+            GLib.source_remove(self._later)
+            self._later = 0
+        if self.toast is not None:
+            self.toast.dismiss()
 
 
 class _SaveStatusBridge:
@@ -384,7 +447,8 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
         self.document_host.set_hexpand(True)
         self.layout = ListFirst(self.lists, self.document_host, push_on_activate=False)
         self.set_body(self.layout)
-        self.toast_overlay = _ToastBridge(self.document_host)
+        self.toast_overlay = _ToastBridge(self.document_host, lambda: (
+            self.phone_list_host if getattr(self, 'phone', False) else self.document_host))
         self.sidebar.set_size_request(284, -1)
         self.sidebar.set_margin_end(0)
         narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 899px"))
