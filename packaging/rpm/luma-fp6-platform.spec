@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 Name:           luma-fp6-platform
 Version:        0.1.0
-Release:        1.luma.23%{?dist}
+Release:        1.luma.24%{?dist}
 Summary:        Fairphone 6 platform services for Luma
 License:        Apache-2.0
 URL:            https://github.com/SimplyLuma/luma
@@ -121,7 +121,7 @@ dconf update || :
 %{_datadir}/dbus-1/system.d/org.projectluma.AudioRoute1.conf
 
 %changelog
-* Thu Dec 10 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-@RELEASE@
+* Thu Dec 10 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.24
 - power-button-action is 'suspend' (Sleep) in the session and on the login
   screen: GNOME Shell's power button reads it now, and on a handheld sleep
   locks and turns the screen off as before; holding the key opens the power
