@@ -217,12 +217,16 @@ class Bundle:
         nxt.sig = signer_keys.sign.sign(nxt.signed_bytes())
         return nxt
 
+    def chained(self, previous: "Bundle") -> bool:
+        """Made by someone who held ``previous``. Only one of the checks in ``follows``."""
+        expected = hmac.new(hkdf(previous.ask, "luma-sync-epoch-chain-v2"), canonical(self.body()), hashlib.sha256).digest()
+        return hmac.compare_digest(self.prev, expected)
+
     def follows(self, previous: "Bundle", approved: dict[str, dict[str, str]] | None = None) -> bool:
         """The checks every device makes before adopting a new account key (review H2)."""
         if not (self.epoch == previous.epoch + 1 and self.account == previous.account and self.names == previous.names):
             return False
-        expected = hmac.new(hkdf(previous.ask, "luma-sync-epoch-chain-v2"), canonical(self.body()), hashlib.sha256).digest()
-        if not hmac.compare_digest(self.prev, expected):
+        if not self.chained(previous):
             return False
         # Signed by a member of the previous epoch (in its bundle, or approved during it) that is not being removed.
         allowed = {d: {"sign": k["sign"], "box": k["box"]} for d, k in (dict(previous.members) | dict(approved or {})).items()}
