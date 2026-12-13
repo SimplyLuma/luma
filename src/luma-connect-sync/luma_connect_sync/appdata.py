@@ -562,14 +562,19 @@ def walk(folder: Path, patterns: list[str], left: dict[str, str] | None = None):
 
 
 def left_out(folder: Path, patterns: list[str], known=()) -> set[str]:
-    """The files that don't sync now though nothing excludes them: too large (with the rest of their unit, a database's
-    -wal), or, of those in ``known``, in a folder that can't be read. Never read as deleted, never replaced here."""
+    """The files that don't sync here though the account may have them: too large (with the rest of their unit, a
+    database's -wal), or, of those in ``known`` (the account's), in a folder that can't be read or on this device's
+    never-sync list, which another Luma version may not have. They never land here and are never read as deleted: this
+    device passes them on as the account has them."""
     left: dict[str, str] = {}
     seen = [rel for rel, _info in walk(folder, patterns, left)]
     large = {rel for rel, why in left.items() if why == "large"}
     units = {unit_of(rel) for rel in large}
     folders = tuple(f"{rel}/" for rel, why in left.items() if why == "unreadable")
-    return large | {rel for rel in seen if unit_of(rel) in units} | {rel for rel in known if unit_of(rel) in units or rel.startswith(folders)}
+    return large | {rel for rel in seen if unit_of(rel) in units} | {
+        rel for rel in known if unit_of(rel) in units or rel.startswith(folders)
+        # A -wal on the list whose database syncs isn't passed on: it belongs to that database as it was.
+        or is_excluded(rel, patterns) and is_excluded(unit_of(rel), patterns)}
 
 
 def everything(folder: Path, rel: str = "", closed=lambda _rel: False):
@@ -610,20 +615,6 @@ def manifest_state(manifest: dict | None, arch: str | None = None) -> dict[str, 
         else:
             out[rel] = ["f", entry.get("ds", entry["s"]), entry["mt"], entry["m"]]
     return out
-
-
-def with_unlisted(manifest: dict, base: dict | None) -> dict:
-    """Another device's manifest with the files it lacks only because its device doesn't sync them: its never-sync list
-    names them (another Luma version, or the app's own list there). They are as they were, not deleted."""
-    listed = manifest.get("excludes")
-    if not base or not isinstance(listed, list) or not all(isinstance(p, str) for p in listed):
-        return manifest
-
-    def added(files: dict, before: dict) -> dict:
-        return {**{rel: entry for rel, entry in before.items() if rel not in files and is_excluded(rel, listed)}, **files}
-    arch_files, before = manifest.get("arch_files") or {}, base.get("arch_files") or {}
-    return {**manifest, "files": added(manifest.get("files") or {}, base.get("files") or {}),
-            "arch_files": {arch: added(arch_files.get(arch) or {}, before.get(arch) or {}) for arch in {*arch_files, *before}}}
 
 
 def remove_tree(folder: Path) -> None:
@@ -869,7 +860,7 @@ class AppData:
             if own:
                 arch_files[self.arch] = own
             manifest = {"v": 2, "app": target.app, "owner": target.owner, "kind": target.kind, "files": files,
-                        "arch_files": arch_files, "excludes": self.patterns_for(target),
+                        "arch_files": arch_files,
                         "dconf": {path: dconf_state(path) for path in (dconf_paths(target.app) if target.kind == "flatpak" else [])},
                         "version_date": version_date, "version": version, "device": self.device, "created": int(time.time())}
             manifest = self.store_manifest(zone, manifest, parent, uploads)
@@ -913,11 +904,6 @@ class AppData:
         if hashlib.sha256(body).hexdigest()[:32] != head["snapshot"]:
             raise SnapshotAborted("the snapshot's manifest does not match its id")
         manifest = check_manifest(target, json.loads(body))
-        # What this device never syncs never lands here, whatever an older device's list let through (a linker
-        # cache, a keyring, a cookie): the receiver's list wins, so a newer rule protects it at once.
-        manifest["files"] = {rel: entry for rel, entry in manifest["files"].items() if not is_excluded(rel, self.patterns_for(target))}
-        manifest["arch_files"] = {arch: {rel: entry for rel, entry in entries.items() if not is_excluded(rel, self.patterns_for(target))}
-                                  for arch, entries in manifest["arch_files"].items()}
         manifest["_snapshot"] = head["snapshot"]
         return manifest
 
@@ -1362,7 +1348,7 @@ class AppData:
         if not local_new and not remote_new:
             return self._state(app, "synced")
         if remote_new and not local_new:
-            remote = with_unlisted(self.remote_manifest(target, head), base)
+            remote = self.remote_manifest(target, head)
             # Valet's restore row shows "180 of 410 MB": the size of what is being brought over.
             total = sum(e.get("s", 0) for e in remote["files"].values() if e["t"] == "f")
             self._set_progress(app, "restoring", 0.0, total=total)
@@ -1381,7 +1367,7 @@ class AppData:
                     return self._state(app, "synced")
                 _version, head = self.engine.get(target.zone, "head")
                 remote_new = True
-            remote = with_unlisted(self.remote_manifest(target, head), base)  # type: ignore[arg-type]
+            remote = self.remote_manifest(target, head)  # type: ignore[arg-type]
             merged, kept = self.merge(target, base, manifest, remote, head.get("device_name") or "another device")  # type: ignore[union-attr]
             zone = self.engine.zone(target.zone, create=False)["zone"]  # type: ignore[index]
             who = head.get("device_name") or head.get("device") or "another device"  # type: ignore[union-attr]

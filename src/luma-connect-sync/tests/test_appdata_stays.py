@@ -154,6 +154,36 @@ os._exit(0)"""], check=True)
         self.sync(self.a, self.b, self.a)
         self.assertFalse(mine.exists())                                                 # deleted by the person
 
+    def test_a_third_device_that_never_had_the_file(self) -> None:
+        c = self.device("Third")
+        self.joined(self.a, c)
+        self.put(self.a, "data/list", b"1")
+        self.b.appdata.patterns = [*self.b.appdata.patterns, "index"]
+        mine = self.put(self.a, "data/index/one", b"one")
+        self.sync(self.a, self.b)
+        self.put(self.b, "data/list", b"b")
+        self.sync(self.b, c)
+        self.assertEqual(self.at(c, "data/index/one").read_bytes(), b"one", "it gets it, though the state came from B")
+        self.put(c, "data/list", b"cc")
+        self.sync(c, self.a)
+        self.assertEqual(mine.read_bytes(), b"one")
+        self.assertFalse(self.at(self.b, "data/index").exists(), "never lands on B")
+
+    def test_a_never_sync_list_that_grows_and_shrinks_again(self) -> None:
+        self.put(self.a, "data/index/one", b"one")
+        self.sync(self.a, self.b)
+        patterns = self.b.appdata.patterns
+        self.b.appdata.patterns = [*patterns, "index"]
+        self.put(self.b, "data/index/one", b"B's own")
+        self.put(self.a, "data/index/one", b"A's new one")
+        self.sync(self.b, self.a, self.b)
+        self.assertEqual(self.at(self.b, "data/index/one").read_bytes(), b"B's own")
+        self.b.appdata.patterns = patterns
+        self.sync(self.b, self.a)
+        everywhere = [p.read_bytes() for p in self.root.rglob("one")]
+        self.assertIn(b"B's own", everywhere)
+        self.assertIn(b"A's new one", everywhere)
+
     def test_a_never_sync_list_that_differs_and_a_deletion(self) -> None:
         self.put(self.a, "data/list", b"1")
         theirs = self.put(self.a, "data/one", b"one")

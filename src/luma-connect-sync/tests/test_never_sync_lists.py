@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
-"""What never syncs, as released. Both ways of changing it delete files on devices that aren't updated yet:
+"""What never syncs, as released. Changing it can delete files on devices that aren't updated yet.
 
-A name added: a device with a shorter list reads the files the updated one stops sending as deleted, and deletes its own.
-A name removed: the updated device starts to sync such files, reads their absence in an older device's state as a
-deletion, and deletes its own.
+A name added: the updated device passes such files on as the account has them (appdata.left_out), so nobody deletes theirs.
+That holds only for versions that have left_out: one before it drops them, and devices with a shorter list then delete theirs.
+A name removed: the updated device starts to sync such files, an older one drops them from the account again, and the
+updated device reads that as a deletion and deletes its own.
 
-Versions with appdata.with_unlisted say in each state what they leave out, older ones don't. Change a list
-only when no device of an account can have an older version any more, and change it here too.
+Change a list only when no device of an account can have a version from before left_out any more, and change it here too.
 """
 import sys
 import unittest
