@@ -32,7 +32,8 @@ OS_REF = 'luma/1/x86_64/nightly'
 DATA_REF = 'luma/mods/1/x86_64/app-baseline/nightly'
 TREE = 'usr/share/luma/app-baseline'
 # The handoff refuses a state directory below a world-writable one.
-HOME = '/run'
+# The data commit carries SELinux labels, so this folder's file system must take them (a container's own may not).
+HOME = os.environ.get('LUMA_BASELINE_TEST_DIR', '/run')
 sys.path.insert(0, str(REPO / 'src/luma-mods'))
 
 
@@ -75,7 +76,7 @@ class Ref:
 class FirstBoot(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.keys = Path(tempfile.mkdtemp(prefix='luma-keys-', dir=HOME))
+        cls.keys = Path(tempfile.mkdtemp(prefix='luma-keys-', dir='/run'))  # short: gpg-agent's socket lies below it
         cls.addClassCleanup(shutil.rmtree, cls.keys, ignore_errors=True)
         cls.key = {name: cls.make_key(name) for name in ('release', 'foreign')}
 
