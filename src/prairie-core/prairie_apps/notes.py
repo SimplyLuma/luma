@@ -1406,7 +1406,7 @@ class NotesWindow(AppWindow):
                 live.row_changed(stored)
             elif stored is not None and self.store.deleted_elsewhere(stored):
                 # Deleted on another device: what was being written goes to Recently Deleted with it first.
-                writing = self._has_local_edits() or self._in_body()
+                writing = self._has_local_edits() or self._in_page()
                 if self._has_local_edits():
                     if self.save_source:
                         GLib.source_remove(self.save_source)
@@ -1993,6 +1993,12 @@ class NotesWindow(AppWindow):
     def _in_body(self) -> bool:
         focus = self.get_focus()
         return focus is not None and (focus is self.editor or focus.is_ancestor(self.editor))
+
+    def _in_page(self) -> bool:
+        """Whether the keyboard is in the open page: its title or its text."""
+        focus = self.get_focus()
+        return self._in_body() or (focus is not None and (
+            focus is self.title_entry or focus.is_ancestor(self.title_entry)))
 
     def _key_pressed(self, _controller, keyval: int, _keycode: int, state: Gdk.ModifierType) -> bool:
         control = bool(state & Gdk.ModifierType.CONTROL_MASK)

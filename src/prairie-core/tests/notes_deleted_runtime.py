@@ -615,6 +615,38 @@ class OpenPageDeletedTests(NoticeTests):
         self.assertEqual((w.current.id, w.current.body), (self.kept.id, 'Still here, typed before and after'))
         self.assertTrue(w.editor.get_editable())
 
+    def test_the_title_typed_in(self):
+        """The keyboard in the title, saved a moment ago: what follows lands in no other page's title."""
+        w = self.open()
+        w._phone_open(w.store.get_note(self.kept.id)) if w.phone else w._open_note(w.store.get_note(self.kept.id))
+        pump(.3)
+        titles = {note.id: note.title for note in self.seed.list_notes()}
+        w.title_entry.grab_focus()
+        w.title_entry.set_position(-1)
+        text = w.title_entry.get_delegate()
+        text.emit('insert-at-cursor', ' new')
+        self.assertTrue(pump_until(lambda: not w._has_local_edits() and not w.save_source))
+        titles[self.kept.id] += ' new'
+        self.deleted_elsewhere(self.seed.get_note(self.kept.id), '')
+        self.assertTrue(pump_until(lambda: w.current is None or w.current.id != self.kept.id))
+        focus = w.get_focus()
+        self.assertFalse(focus is not None and focus.is_ancestor(w.title_entry))
+        text.emit('insert-at-cursor', 'kitchen ')
+        pump(1.2)
+        self.assertIsNone(w.current)
+        self.assertEqual({note.id: note.title for note in self.seed.list_notes() + self.seed.list_notes(deleted=True)
+                          if note.id in titles}, titles)
+
+    def test_restored_without_asking_the_notice(self):
+        w = self.type_while_it_goes(self.kept)
+        self.one_notice()
+        if w.phone:
+            w._show_deleted(self.kept.id)
+        w._restore_deleted()
+        pump(.5)
+        self.assertEqual(w.current.id, self.kept.id)
+        self.assertFalse([text for text in self.notices() if 'was deleted' in text])
+
     def test_only_read(self):
         """Nothing was being written: the next page, as when one is deleted here."""
         w = self.open()

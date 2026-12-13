@@ -105,7 +105,7 @@ class NotesDeleted:
             return False
         if getattr(self, '_recorder', None) is not None:
             self._finish_recording()            # kept in the page it was made for
-        if self._in_body():
+        if self._in_page():
             self.set_focus(None)                # what is still being typed goes nowhere, and no caret stays drawn
         if self.deleted is None:
             self._deleted_from = self.current.id if self.current is not None else None
@@ -183,6 +183,7 @@ class NotesDeleted:
             self._reload_sidebar()
             return
         self._undo_delete(note_id)
+        self._say_deleted_elsewhere()           # a notice about this page is answered
         if self.phone and self.deleted is None:
             self.phone_page = 'note'
             self._show_phone_page()
@@ -202,7 +203,7 @@ class NotesDeleted:
         if self.deleted is not None:
             self._follow_deleted()
         before = self.current
-        writing = before is not None and (self._has_local_edits() or self._in_body())
+        writing = before is not None and (self._has_local_edits() or self._in_page())
         self._typed_in = before.id if writing and not self.phone else None
         try:
             super()._take_change_from_elsewhere()
