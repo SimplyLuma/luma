@@ -10,6 +10,8 @@ StartLimitIntervalSec=0
 [Service]
 Type=oneshot
 ExecStart=/usr/libexec/luma-app-baseline-bundles prepare
+# No complete set yet: the caller goes on to the next source.
+SuccessExitStatus=75
 UMask=0022
 PrivateTmp=yes
 PrivateNetwork=yes

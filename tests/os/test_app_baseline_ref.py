@@ -224,9 +224,11 @@ class FirstBoot(unittest.TestCase):
         self.started.append(unit)
         report = self.log.append
         if unit == handoff.PREPARE:
-            return bundles.prepare(self.system, self.state, 'luma', 'x86_64', report)
+            bundles.prepare(self.system, self.state, 'luma', 'x86_64', report)
+            return True  # 'not yet' is no failed unit
         if unit == handoff.FETCH:
-            return bundles.fetch(self.system, self.state, 'luma', OS_REF, 'x86_64', report)
+            bundles.fetch(self.system, self.state, 'luma', OS_REF, 'x86_64', report)
+            return True
         bundles.cleanup(self.system, self.state, 'x86_64')
         return True
 
@@ -374,6 +376,21 @@ class FirstBoot(unittest.TestCase):
         self.assertEqual(self.boot(), 'completed')
         self.assert_all_installed(folder)
 
+    def test_a_damaged_checkout_is_replaced_or_removed(self):
+        folder = self.folder('a')
+        self.new_system(folder)
+        self.assertTrue(bundles.prepare(self.system, self.state, 'luma', 'x86_64', self.log.append))
+        def damage():
+            path = next((self.state / 'bundles').glob('*.flatpak'))
+            path.unlink()
+            path.write_bytes(b'damaged')
+        damage()
+        self.assertTrue(bundles.prepare(self.system, self.state, 'luma', 'x86_64', self.log.append))
+        damage()
+        bundles.drop_refs(self.system, 'x86_64')
+        self.assertFalse(bundles.prepare(self.system, self.state, 'luma', 'x86_64', self.log.append))
+        self.assertFalse((self.state / 'bundles').exists())
+
     def test_a_system_that_finished_on_an_older_image_drops_a_leftover_ref(self):
         folder = self.folder('baseline')
         self.new_system(folder)
@@ -500,6 +517,9 @@ class Contracts(unittest.TestCase):
         self.assertEqual(self.settings(UNITS / handoff.PREPARE)['ConditionPathExists'], '!' + marker)
         self.assertEqual(self.settings(UNITS / handoff.FETCH)['ConditionPathExists'], '!' + marker)
         self.assertEqual(self.settings(UNITS / handoff.CLEANUP)['ConditionPathExists'], marker)
+        for name in (handoff.PREPARE, handoff.FETCH):
+            self.assertEqual(self.settings(UNITS / name)['SuccessExitStatus'], '75')
+        self.assertIn('NOT_YET = 75', (LIBEXEC / 'luma-app-baseline-bundles').read_text())
         for name in (handoff.PREPARE, handoff.FETCH, handoff.CLEANUP):
             self.assertNotIn('[Install]', (UNITS / name).read_text(), 'only luma-app-baseline starts them')
 

@@ -11,6 +11,8 @@ StartLimitIntervalSec=0
 [Service]
 Type=oneshot
 ExecStart=/usr/libexec/luma-app-baseline-bundles fetch
+# No complete set yet: the caller goes on to the next source.
+SuccessExitStatus=75
 TimeoutStartSec=infinity
 Nice=10
 UMask=0022

@@ -36,6 +36,7 @@ TREE = '/usr/share/luma/app-baseline'
 KIND = 'app-baseline'
 REF_TEMPLATE = 'luma/mods/{major}/{arch}/app-baseline/{channel}'
 STATE = 'lib/luma/app-baseline'
+NOT_YET = 75  # SuccessExitStatus of the units: no complete set from here
 BASELINE = runpy.run_path(str(Path(__file__).with_name('luma-app-baseline')), run_name='luma_app_baseline')
 
 
@@ -117,6 +118,7 @@ def prepare(repo, state, remote, arch, report=print):
             return True
         except Unusable as error:
             report(f'luma-app-baseline-bundles: {error}')
+            shutil.rmtree(state / 'bundles')
     pinned = BASELINE['digest'](Path(TREE) / 'manifest.json') if Path(TREE, 'manifest.json').is_file() else ''
     refs = sorted(data_refs(repo, arch), key=lambda item: commit_metadata(
         repo, item[1], 'org.projectluma.app-baseline.manifest-sha256') != pinned)
@@ -215,8 +217,8 @@ def main(argv):
         except (DataError, OSError, ValueError) as error:
             print(f'luma-app-baseline-bundles: origin not read: {error}', file=sys.stderr)
         if argv == ['prepare']:
-            return 0 if prepare(repo, state, remote, arch) else 1
-        return 0 if fetch(repo, state, remote, os_ref, arch) else 1
+            return 0 if prepare(repo, state, remote, arch) else NOT_YET
+        return 0 if fetch(repo, state, remote, os_ref, arch) else NOT_YET
 
 
 if __name__ == '__main__':
