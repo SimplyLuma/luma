@@ -92,9 +92,19 @@ class MissedKeys(test_sync.Base):
                 with self.assertRaises(crypto.CryptoError):
                     crypto.unwrap(unb64(row["ciphertext"]), new.account.keys().box, new.account.account, new.hub.device, epoch)
 
+    def name(self, epoch: int) -> str:
+        """The record that holds the away device's step of ``epoch``."""
+        for name, row in self.rows().items():
+            try:
+                crypto.unwrap(unb64(row["ciphertext"]), self.away.account.keys().box, self.a.account.account, self.away.hub.device, epoch)
+                return name
+            except crypto.CryptoError:
+                continue
+        raise KeyError(epoch)
+
     def forge(self, epoch: int, bundle) -> None:
         """The Hub puts another key where the away device's step is."""
-        name = account_module.step_name(bundle, epoch, self.away.hub.device)
+        name = self.name(epoch)
         self.rows()[name]["ciphertext"] = b64(crypto.wrap(bundle, self.away.hub.device, self.away.account.keys().box_pub))
 
     def test_a_step_the_hub_made(self) -> None:
@@ -122,11 +132,11 @@ class MissedKeys(test_sync.Base):
 
     def test_a_step_left_out_or_swapped(self) -> None:
         self.change(3)
-        rows, bundle = self.rows(), self.a.account.bundle()
-        names = {epoch: account_module.step_name(bundle, epoch, self.away.hub.device) for epoch in (2, 3)}
+        rows = self.rows()
+        names = {epoch: self.name(epoch) for epoch in (2, 3)}
         second, third = dict(rows[names[2]]), dict(rows[names[3]])
         rows[names[2]]["ciphertext"], rows[names[3]]["ciphertext"] = third["ciphertext"], second["ciphertext"]
-        self.refused()
+        # The order on the Hub says nothing: the keys' own chain does. One of them left out is refused, both swapped are not.
         rows[names[2]], rows[names[3]] = second, third
         missing = rows.pop(names[3])
         self.refused()
