@@ -713,7 +713,7 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
         return
     # Notes go change by change to a host that can take them that way; the
     # whole-library snapshot is for hosts that cannot, and for stub transports.
-    notes_delta = None
+    notes_delta, notes_unsure = None, False
     if http is not None and not dry_run and enabled.get("notes", True) and transport is send_json:
         from .connect_notes import NotesDeltaSync
         candidate = NotesDeltaSync(address=address, token=identity.token, device_id=identity.device_id,
@@ -727,8 +727,10 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
                 raise _reauthorise(address) from None
             _note_backoff(state, scope, error, environment)
             problems.append(ConnectError(f"The hub could not say what it supports: {error}"))
+            notes_unsure = True
         except ConnectError as error:
             problems.append(error)
+            notes_unsure = True
     for service, fields, build in (
         ("contacts", CONTACT_FIELDS,
          lambda: contacts_snapshot(identity.device_id, observed_at=observed_at,
@@ -739,6 +741,8 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
     ):
         if not enabled.get(service, True):
             continue
+        if service == "notes" and notes_unsure:
+            continue   # No answer is not "snapshots only": a snapshot deletes there what this device lacks.
         if service == "notes" and notes_delta is not None:
             snapshots.append((service, fields, None))
             continue
