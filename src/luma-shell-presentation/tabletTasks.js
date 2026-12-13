@@ -107,23 +107,31 @@ export class TabletTasks {
             }
         });
         this._bindings = [
-            ['toggle-tiled-left', () => this.place(this.focused(), 'left')],
-            ['toggle-tiled-right', () => this.place(this.focused(), 'right')],
-            ['maximize', () => this.fill(this.focused())],
+            ['toggle-tiled-left', () => this._shortcut('left')],
+            ['toggle-tiled-right', () => this._shortcut('right')],
+            ['maximize', () => this._shortcut('fill')],
         ];
     }
 
     get navigationEnabled() { return this.home.mode !== 'desktop' && !Main.sessionMode.isLocked && !Main.sessionMode.isGreeter; }
     get enabled() { return this.home.mode === 'tablet' && !Main.sessionMode.isLocked && !Main.sessionMode.isGreeter; }
-    get monitor() { return Main.layoutManager.primaryMonitor; }
+    get monitor() { return this.home._displays.tablet; }
     // Height applications get: the display less what the keyboard keeps.
     _windowHeight() {
-        const inset = global.display.get_input_panel_inset?.(Main.layoutManager.primaryIndex) ?? 0;
+        const inset = global.display.get_input_panel_inset?.(this.monitor?.index ?? -1) ?? 0;
         return (this.monitor?.height ?? 0) - inset;
     }
     focused() {
         const focused = global.display.focus_window;
         return this.home._windows.has(focused) ? focused : this.home._lastFocusedWindow;
+    }
+    _shortcut(action) {
+        const window = global.display.focus_window, displays = this.home._displays;
+        if (window && !displays.onTablet(window)) {
+            if (action === 'fill') window.maximize();
+            else displays.tile(window, action);
+        } else if (action === 'fill') this.fill(this.focused());
+        else this.place(this.focused(), action);
     }
     _add(actor) {
         Main.layoutManager.addChrome(actor, {affectsStruts: false, trackFullscreen: false});
@@ -514,6 +522,13 @@ export class TabletTasks {
         const app = this.home._appSystem.lookup_app(info.get_id());
         const existing = app?.get_windows().find(window => this.home._windows.has(window));
         if (existing) return this.place(existing, side, base);
+        const displays = this.home._displays;
+        const elsewhere = displays.split ? displays.windowFor(app) : null;
+        if (elsewhere) {
+            displays.bring(elsewhere);
+            return this.place(elsewhere, side, base);
+        }
+        displays.launched(info.get_id());
         this._clearPending();
         this.pending = {id: info.get_id(), side, base};
         this._pendingTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 15, () => {
