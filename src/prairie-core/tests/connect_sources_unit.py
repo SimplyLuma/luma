@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 
 """What an earlier sign-in's address book, calendar and task list hold reaches its account (connect_sources.py). Made-up data."""
+import contextlib
+import importlib
+import io
 from pathlib import Path
 import sys
 import tempfile
@@ -96,6 +99,132 @@ class LeftOver(ret.DavReturn):
         self.evo.put("CARD", "new", "Signed out"); self.join("A"); self.pass_()
         self.assertEqual((self.said("CARD"), self.evo.personal["CARD"]), (["One", "Signed out"], {}))
 
+    def here(self, kind):
+        """What a person sees of one kind, in every place there is."""
+        of = {"CARD": "contacts", "VEVENT": "calendar", "VTODO": "tasks"}[kind]
+        return sorted(text for uid in self.evo.store(of).uids for text, _stamp in self.evo.where(uid, kind).values())
+
+    def test_a_sign_out_the_hub_refuses(self):
+        """The person stays signed in: everything goes back to where it was, with what was made meanwhile."""
+        self.account({"one": "One", "two": "Two"}); self.join("A"); self.pass_()
+        refused = sync.HubResponseError(503, "away")
+        for _ in range(2):
+            with mock.patch.object(ret.services, "stop_units"), mock.patch.object(
+                    ret.base.TwoAccounts, "post_json", side_effect=refused), self.assertRaises(sync.ConnectError):
+                sync.sign_out(environment=self.env, http=self.hub, out=io.StringIO())
+            self.assertIsNotNone(sync.load_identity(self.env))
+        for kind in KINDS:
+            self.evo.put(kind, "new", "Made meanwhile")
+        self.pass_(); self.pass_()
+        for kind in KINDS:
+            self.assertEqual((self.here(kind), self.said(kind)), (["Made meanwhile", "One", "Two"],) * 2)
+            self.assertEqual(self.evo.personal[kind], {})
+
+    def test_a_sign_out_cut_off_anywhere(self):
+        """Then a pass, or the sign-out again and a sign-in: everything is there once, and back where it was."""
+        steps = [(connect_contacts, "_client"), (connect_contacts, "_all_cards"), (connect_contacts, "server_cards"), (sync, "_save_state"),
+                 (library, "_save"), (library, "after_sign_out"), ("prairie_apps.calendar_backend", "import_ics"),
+                 ("prairie_apps.calendar_backend", "remove_calendar"), ("prairie_apps.calendar_backend", "export_ics"), (ret.base.TwoAccounts, "post_json")]
+        steps = [(importlib.import_module(owner) if isinstance(owner, str) else owner, name) for owner, name in steps]
+        for again in (False, True):
+            at = 0
+            while True:
+                at += 1
+                self.setUp(); self.account({"one": "One", "two": "Two"}); self.join("A"); self.pass_()
+                count = [0]
+
+                def cut(run):
+                    def step(*args, **how):
+                        for after in (False, True):
+                            count[0] += 1
+                            if count[0] == at:
+                                raise Killed
+                            done = done if after else run(*args, **how)
+                        return done
+                    return step
+                killed = False
+                with contextlib.ExitStack() as stack:
+                    for owner, name in steps:
+                        stack.enter_context(mock.patch.object(owner, name, cut(getattr(owner, name))))
+                    try:
+                        self.leave()
+                    except Killed:
+                        killed = True
+                if again and sync.load_identity(self.env) is not None:
+                    self.leave()
+                if sync.load_identity(self.env) is None:
+                    self.join("A")
+                self.pass_(); self.pass_()
+                for kind in KINDS:
+                    with self.subTest(at=at, kind=kind, again=again):
+                        self.assertEqual((self.here(kind), self.said(kind), self.evo.personal[kind]), (["One", "Two"], ["One", "Two"], {}))
+                self.doCleanups()
+                if not killed:
+                    break
+            self.assertGreater(at, 30)
+
+    def test_what_was_changed_just_before_the_sign_out(self):
+        """Evolution hadn't sent it yet. Changed in the account after that as well: both stay."""
+        for there in (False, True):
+            self.setUp(); self.account({"one": "One", "two": "Two"}); self.join("A"); self.pass_()
+            for uid in [uid for uid in self.evo.sources]:
+                self.evo.sources[uid] = {**self.evo.sources[uid], "one": ("One, changed", "20261213080000"), "new": ("New", "20261213080000")}
+                self.evo.owners[uid], self.evo.unsent[uid] = "A", {"one", "new"}
+            self.leave()
+            if there:
+                for kind in KINDS:
+                    self.evo.server["A", kind]["one"] = ("One, there", "20261213090000")
+            self.join("A"); self.pass_(); self.pass_()
+            for kind in KINDS:
+                with self.subTest(kind=kind, there=there):
+                    want = ["New", "One, changed", *["One, there"] * there, "Two"]
+                    self.assertEqual((self.said(kind), self.evo.personal[kind]), (want, {}))
+            self.doCleanups()
+
+    def test_changed_on_both_sides_while_signed_out(self):
+        for later in ("here", "there"):
+            self.setUp(); self.account({"one": "One", "two": "Two"}); self.join("A"); self.pass_(); self.leave()
+            for kind in KINDS:
+                self.evo.put(kind, "one", "One here", 5)
+                self.evo.server["A", kind]["one"] = ("One there", "20261213090900" if later == "there" else "20261213090100")
+                self.evo.put(kind, "two", "Two here", 5)
+            self.join("A"); self.pass_(); self.pass_()
+            for kind in KINDS:
+                with self.subTest(kind=kind, later=later):
+                    self.assertEqual((self.said(kind), self.evo.personal[kind]), (["One here", "One there", "Two here"], {}))
+                    self.assertEqual(self.evo.server["A", kind]["one"][0], "One there", "the account's keeps its id")
+            self.doCleanups()
+
+    def test_sent_as_the_sign_out_ran_and_another_account_between(self):
+        self.account({"one": "One"}); self.join("A"); self.pass_()
+        for uid in self.evo.sources:
+            self.evo.sources[uid] = {"one": ("One, changed", "20261213070000"), "new": ("New", "20261213070000")}
+            self.evo.owners[uid], self.evo.unsent[uid] = "A", {"one", "new"}
+        self.leave()
+        self.account({"one": "One, changed", "new": "New"})
+        self.join("B"); self.pass_(); self.leave(); self.join("A"); self.pass_(); self.pass_()
+        for kind in KINDS:
+            self.assertEqual(self.here(kind), ["New", "One, changed"])
+
+    def test_another_account_never_gets_the_copies(self):
+        self.account({"one": "One", "two": "Two"}); self.join("A"); self.pass_(); self.leave()
+        for kind in KINDS:
+            self.evo.put(kind, "one", "One, edited signed out", 5)
+        for _ in range(2):
+            self.join("B"); self.pass_()
+            identity = sync.load_identity(self.env)
+            from prairie_apps import connect_adopt
+            asked = connect_adopt.question(self.env, identity)
+            self.assertFalse(connect_adopt.answer("adopt", **asked, services=["contacts", "calendar"], environment=self.env, http=self.hub))
+            for kind in KINDS:
+                self.evo.put(kind, "two", "Two, edited under B", 6); self.evo.put(kind, "b", "Of B", 6)
+            self.pass_(); self.leave()
+        self.assertEqual(self.evo.all("B"), {kind: {} for kind in KINDS})
+        self.join("A"); self.pass_(); self.pass_()
+        for kind in KINDS:
+            self.assertEqual(self.said(kind), ["One", "Two"])
+            self.assertEqual(self.said(kind, self.evo.personal[kind]), ["Of B", "One, edited signed out", "Two, edited under B"])
+
     def test_a_sign_out_the_address_book_service_refuses(self):
         self.join("A"); self.pass_()
         with mock.patch.object(connect_contacts, "disconnect_contacts", side_effect=RuntimeError("no")):
@@ -157,6 +286,12 @@ class Text(unittest.TestCase):
                 self.assertEqual(library.contents(connect_contacts._with_pictures(text)), library.contents(plain))
             path.unlink()
             self.assertIn("file:", connect_contacts._with_pictures(card))
+
+    def test_a_nickname_as_the_account_writes_it(self):
+        """Evolution sends it without the backslash."""
+        card = "BEGIN:VCARD\r\nFN:One\r\nNICKNAME:{}\r\nCATEGORIES:{}\r\nEND:VCARD".format
+        self.assertEqual(library.contents(card("A\\, b", "x")), library.contents(card("A, b", "x")))
+        self.assertNotEqual(library.contents(card("A", "x\\,y")), library.contents(card("A", "x,y")))
 
     def test_what_an_item_says_whatever_its_uid(self):
         event = "BEGIN:VEVENT\r\nUID:{0}\r\nSUMMARY:S\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:{0}\r\nRECURRENCE-ID:1\r\nSUMMARY:{1}\r\nEND:VEVENT\r\n"

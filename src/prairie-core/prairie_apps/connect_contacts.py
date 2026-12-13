@@ -25,8 +25,8 @@ import time
 from urllib.parse import unquote, urlsplit
 
 from .connect_dav import DavError, credential, ensure_collection
-from .connect_library import contents, copied, keep_back, keep_here, moved, to_move
-from .connect_sources import left_over
+from .connect_library import back_home, contents, copied, keep_back, keep_here, moved, to_move
+from .connect_sources import behind, left_over
 
 COLLECTION = "contacts"
 LOCAL_BOOK = "system-address-book"
@@ -290,6 +290,8 @@ def disconnect_contacts(state: dict, scope: str, environment=None, save=lambda: 
     uid = state.get(f"{scope}|contacts-dav", {}).get("source_uid")
     if not uid or registry.ref_source(uid) is None:
         return "no Luma address book on this device"
+    back_home(state, scope, "contacts-dav")
+    save()
     read = lambda client: {card.get_property("id"): _vcard(contacts_api, card) for card in _all_cards(client)}
     cards = read(_client(registry, uid, book))
     if cards and registry.ref_source(LOCAL_BOOK) is not None:
@@ -310,12 +312,16 @@ def disconnect_contacts(state: dict, scope: str, environment=None, save=lambda: 
         from .connect_dav import stored_password
         address, device_id = scope.rsplit("|", 1)
         record = state[f"{scope}|contacts-dav"]
+        late: dict = {}
         try:
+            late = behind("contacts", uid, record, stored_password(device_id, address) or "", environment)
             theirs = server_cards(record["url"], record.get("username") or "", stored_password(device_id, address) or "")
         except Exception:  # noqa: BLE001 - not reachable, or this registration isn't accepted any more
             theirs = None
-        copied(state, scope, "contacts", {card_uid: contents(here[card_uid]) for card_uid in cards}, theirs)
+        copied(state, scope, "contacts", {card_uid: contents(here[card_uid]) for card_uid in cards}, theirs, late)
         save()
-        registry.set_default_address_book(registry.ref_source(LOCAL_BOOK))
+        default = registry.ref_default_address_book()
+        if default is None or default.get_uid() == uid:
+            registry.set_default_address_book(registry.ref_source(LOCAL_BOOK))
     registry.ref_source(uid).remove_sync(None)
     return f"copied {len(cards)} contact(s) into Personal and disconnected the Luma address book"

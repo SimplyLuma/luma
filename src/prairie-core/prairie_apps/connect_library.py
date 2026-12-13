@@ -888,7 +888,7 @@ def returning(state: dict, scope: str, service: str) -> bool:
 # Contacts, events and tasks in Personal. A sign-out and a switch to another account copy the account's into
 # Personal, and the next sign-in moves Personal into the account. ``dav-withheld`` {kind: {uid: [contents,
 # copied]}} names what isn't sent as long as it is as it was then:
-# - copied (True): the account had it. Gone from there since: deleted on another device.
+# - copied (True): the account had it, with these contents. Gone from there since: deleted on another device.
 # - not copied (False): added or changed here while another account was signed in.
 # - None: copied while the account couldn't be asked. Nothing is kept back: it moves as it did before this record.
 # Changed again afterwards it is the person's own change, and goes the way of everything in Personal.
@@ -898,7 +898,7 @@ _VOLATILE = frozenset({"VERSION", "LAST-MODIFIED", "DTSTAMP", "CREATED", "SEQUEN
                        "X-EVOLUTION-WEBDAV-HREF", "X-EVOLUTION-CALDAV-ETAG", "X-EVOLUTION-CALDAV-HREF"})
 _VOLATILE_PARAMETERS = ("X-EVOLUTION-E164", "X-EVOLUTION-UI-SLOT", "X-EVOLUTION-ENDDATE")
 # Where ";" or "," separates values, a backslash before it is part of what is said. Elsewhere a server may add or drop it.
-_SEPARATORS = {"N": ";,", "ADR": ";,", "ORG": ";", "CATEGORIES": ",", "NICKNAME": ",", "RESOURCES": ","}
+_SEPARATORS = {"N": ";,", "ADR": ";,", "ORG": ";", "CATEGORIES": ",", "RESOURCES": ","}
 
 _HEAD = re.compile(r'((?:[^":]|"[^"]*")*):(.*)', re.DOTALL)
 _PARAMETER = re.compile(r';((?:[^";]|"[^"]*")*)')
@@ -954,16 +954,16 @@ def contents(text: str) -> str:
     return _hash(json.dumps([sorted(part) for part in parts]))
 
 
-def copied(state: dict, scope: str, kind: str, items: dict[str, str], theirs) -> None:
+def copied(state: dict, scope: str, kind: str, items: dict[str, str], theirs, behind: dict[str, str] = {}) -> None:
     """``items`` {uid: contents} are in Personal now as copies of the account's. ``theirs``: what the account
     has, None when it can't be asked: only what an earlier copy says is known then. One it never got isn't deleted
-    there: it stays the person's to send."""
+    there: it stays the person's to send. ``behind``: what the account still says of those changed here last."""
     record = state.setdefault(f"{scope}|dav-withheld", {}).setdefault(kind, {})
     for uid, now in items.items():
         if theirs is None:
             record[uid] = [now, True if record.get(uid) == [now, True] else None]
         elif uid in theirs:
-            record[uid] = [now, True]
+            record[uid] = [behind.get(uid, now), True]
         else:
             record.pop(uid, None)
 
@@ -998,6 +998,13 @@ def moved(state: dict, scope: str, kind: str, uids) -> None:
     """The account has these, and Personal no longer does."""
     for uid in uids:
         state.get(f"{scope}|dav-withheld", {}).get(kind, {}).pop(uid, None)
+
+
+def back_home(state: dict, scope: str, suffix: str) -> None:
+    """Saved before its items are copied into Personal. Should this sign-in go on (the Hub refused the sign-out, or it
+    was cut off), the next pass moves Personal again, as after a sign-in."""
+    for done in ("migrated", "sorted"):
+        state.get(f"{scope}|{suffix}", {}).pop(done, None)
 
 
 def keep_here(environment, name: str, value) -> Path:

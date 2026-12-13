@@ -150,6 +150,16 @@ def unsent(kind: str, uid: str, environment) -> set[str] | None:
         return None
 
 
+def behind(kind: str, uid: str, record: dict, password: str, environment) -> dict[str, str]:
+    """{id: what the account says} for what was changed here and hasn't reached it: read before the account's list."""
+    from .connect_recognise import server_texts
+    changed = unsent(kind, uid, environment)
+    if changed is not None and not changed:
+        return {}
+    return {item: _whole(kind, item, text) for item, text in server_texts(
+        COMPONENTS[kind], record["url"], record.get("username") or "", password).items() if changed is None or item in changed}
+
+
 def says(kind: str, text: str) -> str:
     """What an item says, whatever its UID."""
     from .connect_adopt import _renamed

@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 
 from . import connect_calendar
-from .connect_library import keep_back, moved, to_move
+from .connect_library import back_home, keep_back, moved, to_move
 from .connect_sources import left_over
 from .connect_calendar import (CalendarSyncError, _backup, _event_uids, _source_password, _source_uid, moves,
                                copy_home, item_contents, login, only_components, server_event_uids, server_event_versions)
@@ -152,6 +152,8 @@ def disconnect_tasks(state: dict, scope: str, environment=None, save=lambda: Non
     uid = record.get("source_uid")
     if not uid or uid not in lists:
         return "no Luma task list on this device"
+    back_home(state, scope, "tasks")
+    save()
     copied = copy_home(state, scope, "tasks", uid, LOCAL_TASK_LIST, lambda: server_event_versions(
         *login(record, scope, uid), component="VTODO", label=LABEL), environment) if LOCAL_TASK_LIST in lists else 0
     if copied is None:

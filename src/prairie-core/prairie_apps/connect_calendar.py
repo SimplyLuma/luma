@@ -178,11 +178,15 @@ def copy_home(state: dict, scope: str, kind: str, uid: str, home: str, versions,
     here = item_contents(export_ics(home, **tasks), component)
     if not items.keys() <= here.keys():
         return None
+    late: dict = {}
     try:
+        from .connect_sources import behind
+        record = state[f"{scope}|{kind}"]
+        late = behind(kind, uid, record, login(record, scope, uid)[2], environment)
         theirs = versions()
     except Exception:  # noqa: BLE001 - not reachable, or this registration isn't accepted any more
         theirs = None
-    copied(state, scope, kind, {item: here[item] for item in items}, theirs)
+    copied(state, scope, kind, {item: here[item] for item in items}, theirs, late)
     return len(items)
 
 

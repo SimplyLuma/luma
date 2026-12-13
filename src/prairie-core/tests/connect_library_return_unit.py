@@ -298,6 +298,7 @@ class Evolution:
             b + "delete_event": lambda _c, u: self.personal["VEVENT"].pop(u), b + "delete_task": lambda _c, u: self.personal["VTODO"].pop(u),
             b + "remove_calendar": lambda u, **_k: self.sources.pop(u), b + "task_lists": lists,
             "prairie_apps.connect_sources.store": self.store, "prairie_apps.connect_recognise.server_texts": self.texts,
+            "prairie_apps.connect_adopt.server_texts": self.texts,
             "prairie_apps.connect_sources.unsent": lambda kind, uid, env: self.unsent[uid] if uid in self.unsent else unsent(kind, uid, env),
             "prairie_apps.connect_dav.credential": login, "prairie_apps.connect_dav.stored_password": lambda *_a: "x",
             c + "ensure_collection": lambda home, *_a, **_k: home, c + "server_event_versions": self.versions, t + "server_event_versions": self.versions,
