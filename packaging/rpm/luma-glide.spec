@@ -22,6 +22,8 @@ BuildRequires:  cargo >= 1.85
 BuildRequires:  rust >= 1.85
 BuildRequires:  gcc
 BuildRequires:  systemd-rpm-macros
+# The sign-in tests (check) run the daemon beside stand-ins on their own session bus.
+BuildRequires:  dbus-daemon
 # Mutter's InputCapture and RemoteDesktop (ConnectToEIS).
 Requires:       mutter
 # Peers come from offers in Connect Sync's glide zone.
@@ -57,11 +59,11 @@ found=$(find licenses/vendor -type f | wc -l)
 %check
 export CARGO_HOME=$PWD/.cargo-home
 # Every test binary must run tests; "0 passed" from a runner that reached
-# nothing is a failure here. peers 1, wire 3.
+# nothing is a failure here. 19 in the binary, 11 in tests/sign_in.rs.
 cargo test --release --offline --locked 2>&1 | tee cargo-test.log
 passed=$(sed -n 's/^test result: ok\. \([0-9]*\) passed.*/\1/p' cargo-test.log | awk '{s+=$1} END {print s+0}')
 failed=$(grep -c '^test result: FAILED' cargo-test.log || true)
-[ "$failed" -eq 0 ] && [ "$passed" -ge 4 ] || { echo "cargo test: $passed passed, $failed failed runs; expected at least 4" >&2; exit 1; }
+[ "$failed" -eq 0 ] && [ "$passed" -ge 30 ] || { echo "cargo test: $passed passed, $failed failed runs; expected at least 30" >&2; exit 1; }
 # Without a session bus the client fails with an error, not a panic or a hang.
 rc=0
 env -u DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR=$PWD/no-runtime timeout 20 target/release/luma-glide status >status.log 2>&1 || rc=$?
