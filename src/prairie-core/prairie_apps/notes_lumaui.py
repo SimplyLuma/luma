@@ -67,9 +67,14 @@ class _SaveStatusBridge:
         self.error = None
         if self.window.fixture:
             return
-        # Saved here but not synced: said once, when a page opens or is saved.
-        from .connect_library import passing, why_held
-        held = why_held('notes')
+        from .connect_library import ask_held
+        ask_held('notes', self._held)
+
+    def _held(self, held):
+        """Saved here but not synced: said once, when a page opens or is saved. May come later than the save."""
+        from .connect_library import passing
+        if getattr(self.window, '_closed', False):
+            return
         if held and held != self.held and not passing('notes', held):
             Toast.show(self.window.document_host, held, kind='error')
         self.held = held

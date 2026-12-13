@@ -65,7 +65,6 @@ class _MetadataCache:
 
 
 _metadata = _MetadataCache()
-_notice = _MetadataCache()
 _invalidation_connection = None
 _invalidation_subscriptions = []
 _invalidation_lock = threading.Lock()
@@ -84,7 +83,7 @@ def remove_invalidation_listener(callback):
 
 def _invalidated(*_args):
     _metadata.invalidate()
-    _notice.invalidate()
+    _notice.forget()
     for callback in list(_invalidation_listeners):
         callback()
 
@@ -138,16 +137,69 @@ def identity():
 
 def library_notice():
     """Why this app's library isn't syncing (connect_library.why_held, on the host), or "": also when the
-    host doesn't run or is older and doesn't know the question."""
+    host doesn't run or is older and doesn't know the question. Waits for the host: an app's window uses
+    ask_library_notice."""
     try:
-        _subscribe_invalidations()
-    except Exception:
-        _notice.invalidate()
-    try:
-        value = _notice.get(lambda: call('GetLibraryNotice', quick=True))
+        value = call('GetLibraryNotice', quick=True)
     except ConnectError:
         return ''
     return value['held'] if isinstance(value.get('held'), str) else ''
+
+
+class _Notice:
+    """The last answer of library_notice, for an app's main loop, which never waits for it. Used on that loop only,
+    but for ``forget`` and the request itself."""
+    def __init__(self):
+        self.value, self.until, self.generation = None, 0.0, 0
+        self.asking, self.waiting = False, []
+
+    def forget(self):
+        self.generation += 1
+        self.value = None
+
+    def ask(self, answer):
+        if self.value is not None and time.monotonic() < self.until:
+            answer(self.value)
+            return
+        if answer not in self.waiting:
+            self.waiting.append(answer)
+        if not self.asking:
+            self._request()
+
+    def _request(self):
+        from gi.repository import GLib
+        self.asking, generation = True, self.generation
+
+        def fetch():
+            value, kept = '', 0.0
+            try:
+                try:
+                    _subscribe_invalidations()
+                    kept = 30.0
+                except Exception:
+                    pass        # nothing would say that it changed: asked each time
+                value = library_notice()
+            finally:
+                GLib.idle_add(self._arrived, generation, value, kept)
+        threading.Thread(target=fetch, daemon=True, name='connect-library-notice').start()
+
+    def _arrived(self, generation, value, kept):
+        if generation != self.generation:
+            self._request()     # signed in or out meanwhile
+            return False
+        self.asking, self.value, self.until = False, value, time.monotonic() + kept
+        waiting, self.waiting = self.waiting, []
+        for answer in waiting:
+            answer(value)
+        return False
+
+
+_notice = _Notice()
+
+
+def ask_library_notice(answer):
+    """``answer(library_notice())``: at once when it is known, else from the main loop when the host has said."""
+    _notice.ask(answer)
 
 
 class BrokerHTTP:
