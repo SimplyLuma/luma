@@ -1,7 +1,7 @@
 ---
 type: security
 component: Luma Connect
-packages: [prairie-core-apps]
+packages: [prairie-core-apps, luma-continuity, luma-connect-sync]
 highlight: true
 ---
 Summary: Your notes and lists stay with the Luma account they belong to
