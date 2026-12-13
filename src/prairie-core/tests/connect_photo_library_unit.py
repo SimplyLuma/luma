@@ -19,7 +19,9 @@ from unittest import mock
 import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from connect_records_fake import FakeAccount, Service  # noqa: E402
 from prairie_apps import connect_photo_library as cpl  # noqa: E402
 from prairie_apps import connect_photos  # noqa: E402
 from prairie_apps.photos_adjustments import AdjustmentStore  # noqa: E402
@@ -34,42 +36,8 @@ def png(seed: int) -> bytes:
             + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 
 
-class FakeHub:
-    """luma-connect-syncd's records interface for one zone: versions, conflicts, a change feed (the Hub's semantics)."""
-
-    def __init__(self):
-        self.records: dict[str, tuple[int, object, int]] = {}    # name -> (version, value or None, seq)
-        self.seq = 0
-        self.writes = 0
-        self.state = "available"
-
-    def status(self, zone):
-        return {"zone": zone, "app": "org.projectluma.Photos", "state": self.state}
-
-    def fetch_changes(self, zone, token):
-        rows = sorted((seq, name, version, value) for name, (version, value, seq) in self.records.items() if seq > token)
-        return {"records": [{"name": name, "version": version, "value": value, "deleted": value is None, "writer": "d",
-                             "updated": 0} for _seq, name, version, value in rows[:3]],
-                "token": rows[:3][-1][0] if rows else token, "more": len(rows) > 3}
-
-    def put(self, zone, records):
-        assert len(records) <= 200
-        answer = {"saved": [], "conflicts": []}
-        for record in records:
-            version, value, _seq = self.records.get(record["name"], (0, None, 0))
-            if version != record["base"]:
-                answer["conflicts"].append({"name": record["name"], "version": version, "value": value,
-                                            "deleted": value is None, "writer": "d", "updated": 0})
-                continue
-            self.seq += 1
-            self.records[record["name"]] = (version + 1, record["value"], self.seq)
-            self.writes += 1
-            answer["saved"].append({"name": record["name"], "version": version + 1})
-        return answer
-
-
 class Device:
-    def __init__(self, root: Path, name: str, hub: FakeHub, seeds=()):
+    def __init__(self, root: Path, name: str, hub: FakeAccount, seeds=()):
         self.home = root / name
         self.pictures = self.home / "Photos"
         self.pictures.mkdir(parents=True)
@@ -77,7 +45,8 @@ class Device:
                     "XDG_PICTURES_DIR": str(self.pictures), "XDG_CONFIG_HOME": str(self.home / ".config")}
         for seed in seeds:
             (self.pictures / f"photo-{seed}.png").write_bytes(png(seed))
-        self.zone = cpl.Zone(self.env, client=hub)
+        self.service = Service(hub, name)
+        self.zone = cpl.Zone(self.env, client=self.service.client())
         self.state: dict = {}
         self.scope = f"hub|{name}"
         self.catalog = PhotoLibrary(cpl.catalog_path(self.env))
@@ -124,7 +93,7 @@ class Device:
 class PhotoLibrarySyncTest(unittest.TestCase):
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
-        self.hub = FakeHub()
+        self.hub = FakeAccount()
         self.a = Device(self.root, "a", self.hub, range(1, 6))
         self.b = Device(self.root, "b", self.hub, range(1, 6))
 
@@ -339,36 +308,19 @@ class PhotoLibrarySyncTest(unittest.TestCase):
         self.assertTrue(self.b.trashed(4), "rows missing from a new catalog are no permanent delete")
 
     def test_sync_off_or_no_records_interface(self):
-        self.hub.state = "off"
-        with mock.patch.object(cpl, "RecordsClient", return_value=self.hub):
+        self.a.service.state = "off"
+        with mock.patch.object(cpl, "RecordsClient", self.a.service.client):
             line = cpl.sync_photo_library(environment=self.a.env, state=self.a.state, scope=self.a.scope)
         self.assertIn("not synced (Sync is turned off on this device)", line)
 
         class NoService:
+            def changed(self):
+                return False
+
             def status(self, zone):
                 raise cpl.ZoneUnavailable("this Luma Connect Sync has no records interface yet")
         with self.assertRaises(cpl.ZoneUnavailable):
             cpl.Zone(self.a.env, client=NoService())
-
-    def test_the_engine_era_copy_is_read_again(self):
-        path = Path(self.a.env["XDG_DATA_HOME"]) / "luma/connect/photos-library.sqlite"
-        path.unlink(missing_ok=True)
-        with closing(sqlite3.connect(path)) as connection:
-            connection.executescript("""
-                CREATE TABLE kv(key TEXT PRIMARY KEY, value TEXT NOT NULL);
-                CREATE TABLE tokens(zone TEXT PRIMARY KEY, seq INTEGER NOT NULL);
-                CREATE TABLE mirror(zone TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL,
-                    deleted INTEGER NOT NULL, value TEXT, writer TEXT, updated_at INTEGER, PRIMARY KEY(zone, name));
-                INSERT INTO kv VALUES('library','{"photos": {}}'), ('zone_floor','{"z": 2}');
-                INSERT INTO tokens VALUES('zhash', 99);
-                INSERT INTO mirror VALUES('zhash','p:00',4,0,'{}','d',0);
-            """)
-            connection.commit()
-        mirror = cpl.Mirror(path)
-        self.assertEqual(mirror.records(), {})
-        self.assertEqual(mirror.token(), 0)
-        self.assertEqual(mirror.get("library"), {"photos": {}}, "the merge base is kept")
-        self.assertIsNone(mirror.get("zone_floor"), "no key state stays here")
 
     def test_merge_rules(self):
         base = {"f": 1, "al": {"x": 1}}

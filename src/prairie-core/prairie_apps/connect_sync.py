@@ -1050,6 +1050,29 @@ def _remote_changed(state: dict, scope: str, revision: int, own_bumps: int) -> b
     return revision not in (previous, previous + own_bumps)
 
 
+def _still_signed_in(environment: dict[str, str] | None, scope: str) -> bool:
+    """Whether ``scope``'s registration is still this device's: another sign-in replaces device.json."""
+    identity = load_identity(environment)
+    return identity is not None and scope.endswith(f"|{identity.device_id}")
+
+
+def _photo_account(state: dict, scope: str, *, http, address: str, token: str) -> str:
+    """The account of this registration, as connect_photo_owner.py knows it. The first time, what this device
+    remembered of the photo files under an earlier registration of the same account comes along."""
+    from .connect_photo_owner import registration_account
+    account = registration_account(state, scope, http=http, address=address, token=token)
+    if f"{scope}|photos" not in state:
+        earlier = [key[:-len("|photos")] for key in state if key.endswith("|photos")]
+        earlier = [other for other in earlier if state.get(f"{other}|account") == account]
+        for other in earlier:
+            record = state.pop(f"{other}|photos")
+            state.pop(f"{other}|account", None)
+            # As forget_state(): never again what was deleted here, and the library is sent whole.
+            state[f"{scope}|photos"] = {key: value for key, value in record.items()
+                                        if key not in ("manifest", "count", "pending", "more")}
+    return account
+
+
 def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, scope: str,
                  environment: dict[str, str] | None, stream, problems: list, own_bumps: int = 0,
                  observed_revision=_UNOBSERVED_REVISION, force: bool = False,
@@ -1078,8 +1101,25 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
     # first, so an edit in Photos goes out before the slower services, and before the files, so
     # nothing deleted elsewhere is downloaded; again after the files, for what just arrived.
     from .connect_photo_library import PhotoLibrarySyncError, sync_photo_library
-    tasks = [("photo-library", lambda: sync_photo_library(
-        environment=environment, state=state, scope=scope, fetch=pull, accept_drop=force))]
+
+    def photo_account() -> str:
+        return _photo_account(state, scope, http=http, address=address, token=identity.token)
+
+    def photo_library(fetch: bool) -> str:
+        photo_account()
+        return sync_photo_library(environment=environment, state=state, scope=scope, fetch=fetch, accept_drop=force,
+                                  signed_in=lambda: _still_signed_in(environment, scope))
+
+    def photo_files() -> str:
+        # The files aren't divided by account: another account than the library's sends and gets none.
+        from .connect_photo_owner import held
+        from .connect_photos import library_directory
+        why = held(environment, library_directory(environment), account=photo_account())
+        return f"photos: {why}" if why else sync_photos(
+            address=address, token=identity.token, device_id=identity.device_id, http=http, state=state,
+            scope=scope, environment=environment, remote_changed=remote_changed, accept_drop=force)
+
+    tasks = [("photo-library", lambda: photo_library(pull))]
     tasks += [(collection.name, lambda c=collection: sync_collection(
         c, address=address, token=identity.token, http=http, state=state, scope=scope,
         environment=environment, remote_changed=remote_changed)) for collection in active_collections(environment)]
@@ -1117,11 +1157,8 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
     tasks.append(("tide-sources", lambda: sync_tide(
         address=address, token=identity.token, http=http, state=state, scope=scope,
         environment=environment, remote_changed=remote_changed)))
-    tasks.append(("photos", lambda: sync_photos(
-        address=address, token=identity.token, device_id=identity.device_id, http=http, state=state,
-        scope=scope, environment=environment, remote_changed=remote_changed, accept_drop=force)))
-    tasks.append(("photo-library", lambda: sync_photo_library(
-        environment=environment, state=state, scope=scope, fetch=False, accept_drop=force)))
+    tasks.append(("photos", photo_files))
+    tasks.append(("photo-library", lambda: photo_library(False)))
     for label, task in tasks:
         if only is not None and label not in only and not (label == "photo-library" and "photos" in only):
             continue
@@ -1283,15 +1320,24 @@ def _zone_wakes(environment: dict[str, str] | None, scope: str, stream, stop, *,
     waits on Sync's long-poll (a read: the device token, no key). A wake
     costs one request; the library is read only when the zone changed.
     """
-    from .connect_photo_library import PhotoLibrarySyncError, ZoneUnavailable, Zone, sync_photo_library
+    from .connect_photo_library import AccountChanged, PhotoLibrarySyncError, ZoneUnavailable, Zone, sync_photo_library
 
     def wait(after: int, seconds: int) -> int:
         return int(http.get_json(f"{address}/api/sync/v1/wait?after={after}&timeout={seconds}",
                                  token=token, timeout=seconds + 30)["seq"])
 
+    def again() -> None:
+        nonlocal zone
+        zone, old = None, zone
+        if old is not None:
+            old.close()
+
     zone, after, delay = None, None, 60.0
     while not stop.is_set():
         try:
+            if not _still_signed_in(environment, scope):
+                again()
+                return      # this token is another sign-in's; its own watch follows the zone
             if zone is None:
                 zone = Zone(environment)
                 after = None
@@ -1306,16 +1352,24 @@ def _zone_wakes(environment: dict[str, str] | None, scope: str, stream, stop, *,
             if not enabled_services(connect_data_directory(environment)).get("photos", True):
                 continue
             with _sync_lock(environment):
-                if not zone.fetch():
+                if not _still_signed_in(environment, scope):
+                    continue
+                try:
+                    moved = bool(zone.fetch())
+                except AccountChanged:      # the service restarted, or another sign-in: from the start
+                    moved = None
+                if moved is False:
                     continue
                 state = _load_state(environment)
-                line = sync_photo_library(environment=environment, state=state, scope=scope, fetch=False, zone=zone)
+                _photo_account(state, scope, http=http, address=address, token=token)
+                line = sync_photo_library(environment=environment, state=state, scope=scope, fetch=moved is None,
+                                          zone=zone, signed_in=lambda: _still_signed_in(environment, scope))
                 _save_state(state, environment)
             print(line, file=stream)
             delay = 60.0
         except ZoneUnavailable as error:
             print(f"luma-connect-sync: photo library not synced ({error}); trying again in 10 min", file=sys.stderr)
-            zone = None
+            again()
             stop.wait(600)
         except PhotoLibrarySyncError as error:
             print(f"luma-connect-sync: {error}", file=sys.stderr)
@@ -1324,7 +1378,7 @@ def _zone_wakes(environment: dict[str, str] | None, scope: str, stream, stop, *,
         except Exception as error:  # offline, rate-limited: wait and start over
             print(f"luma-connect-sync: photo library wake: {type(error).__name__}: {error}; "
                   f"retrying in {int(delay)}s", file=sys.stderr)
-            zone = None
+            again()
             stop.wait(max(delay, float(getattr(error, "retry_after", 0) or 0)))
             delay = min(delay * 2, 1800.0)
 
@@ -1496,11 +1550,15 @@ def status(*, environment: dict[str, str] | None = None, http=None) -> dict:
         except ConnectError as error:
             result["problem"] = str(error)
     reported = {item.get("id"): item for item in remote_row.get("services", [])}
+    from .connect_photo_owner import choice_open
     for service in SERVICES:
         remote = reported.get(service.id, {})
         services.append({"id": service.id, "name": service.name, "enabled": enabled[service.id],
                          "last_success_at": remote.get("last_success_at"), "item_count": remote.get("item_count"),
                          "on": service.on, "off": service.off})
+        if service.id == "photos":
+            # Another account's library: nothing syncs until the person says what happens to it.
+            services[-1]["choice_open"] = identity is not None and choice_open(environment)
     result["services"] = services
     return result
 
@@ -1679,8 +1737,15 @@ def sign_out(*, device_id: str = "", environment: dict[str, str] | None = None, 
                 if error.status not in (401, 404):
                     raise ConnectError(f"The hub could not sign this device out: {error}") from None
             stop_units()
-            for path in (device_file(environment), state_file(environment)):
-                path.unlink(missing_ok=True)
+            device_file(environment).unlink(missing_ok=True)
+            # Only what the photo files need when this account is back (_photo_account): what was deleted here
+            # isn't brought again.
+            kept = {key: value for key, value in state.items() if key.endswith("|photos")}
+            kept.update({key: state[key] for key in (f"{name[:-len('|photos')]}|account" for name in list(kept)) if key in state})
+            if any(key.endswith("|account") for key in kept):
+                _save_state(kept, environment)
+            else:
+                state_file(environment).unlink(missing_ok=True)
             # The cache of other devices' history is cloud data, not this device's.
             from .connect_messages import forget_cloud_history
             forget_cloud_history("all", environment)
@@ -1772,7 +1837,8 @@ def main(argv: list[str] | None = None) -> int:
                     for line in profile_lines(report["profile"]):
                         print(f"  {line}")
                 for item in report["services"]:
-                    print(f"  {item['name']}: {'on' if item['enabled'] else 'off'}")
+                    waits = " · not synced: these photos were synced with another Luma account" if item.get("choice_open") else ""
+                    print(f"  {item['name']}: {'on' if item['enabled'] else 'off'}{waits}")
                 for device in report["devices"]:
                     print(f"  device {device['name']} ({device['id']}){' · signed out' if device.get('revoked') else ''}")
             return 0

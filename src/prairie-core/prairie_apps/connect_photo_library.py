@@ -35,6 +35,11 @@ Safety rules:
   account's albums and states and sends nothing it lacks.
 - More than half of the library going to the Trash at once (and at least 20)
   is refused in either direction until ``push --force``.
+- The copy of the zone, its change token, the merge base, what waits to go out
+  and the tombstones are kept per Luma account, in a file of its own, under
+  the account GetZone names. Another account starts with none of it; going
+  back goes on where it stopped. The library itself belongs to one account
+  (connect_photo_owner.py): for another, nothing is sent and nothing applied.
 - No key ever reaches this process: luma-connect-syncd seals and opens the
   records (its records interface, ADR-057 Amendment 1). Nothing syncs while
   Sync is off or this device has not joined.
@@ -53,6 +58,7 @@ import time
 from urllib.parse import quote, unquote, urlparse
 
 from .connect_guard import file_identity, mass_drop
+from .connect_photo_owner import held, load as owner
 
 ZONE = "photos-library"
 FIELDS = ("f", "c", "pl", "e")
@@ -61,6 +67,7 @@ FIELDS = ("f", "c", "pl", "e")
 WRITES_PER_HOUR = 300
 WRITE_BURST = 300
 CONFLICT_ROUNDS = 3
+ACCOUNT_ROUNDS = 3
 _CHUNK = 1024 * 1024
 
 
@@ -70,6 +77,10 @@ class PhotoLibrarySyncError(RuntimeError):
 
 class ZoneUnavailable(PhotoLibrarySyncError):
     """Sync can't carry the library on this device now (not set up, off, waiting for a key)."""
+
+
+class AccountChanged(PhotoLibrarySyncError):
+    """Another Luma account may be signed in now: nothing known goes on until GetZone says whose the zone is."""
 
 
 # ── The zone ───────────────────────────────────────────────────────────────
@@ -91,23 +102,63 @@ CALL_TIMEOUT_MS = 120_000
 
 
 class RecordsClient:
-    """luma-connect-syncd's records interface (org.projectluma.ConnectSync1.Records) on the session bus."""
+    """luma-connect-syncd's records interface (org.projectluma.ConnectSync1.Records) on the session bus.
 
-    def __init__(self, connection=None) -> None:
-        self.connection = connection
+    Each client has a connection of its own. The service refuses a connection that hasn't asked GetZone since
+    the sign-in changed; on the process's shared connection, a GetZone of one thread would let another thread
+    go on writing the account before into the new one.
+    """
+
+    def __init__(self) -> None:
+        self.connection = None
+        self.context = None
+        self._moved = False
+
+    def _connect(self):
+        import gi
+        gi.require_version("Gio", "2.0")
+        from gi.repository import Gio, GLib
+        if self.connection is not None and not self.connection.is_closed():
+            return self.connection
+        flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+        self.context = GLib.MainContext.new()
+        self.context.push_thread_default()
+        try:
+            self.connection = Gio.DBusConnection.new_for_address_sync(
+                Gio.dbus_address_get_for_bus_sync(Gio.BusType.SESSION, None), flags, None, None)
+            self.connection.signal_subscribe(BUS_NAME, BUS_NAME, "StateChanged", OBJECT_PATH, None,
+                                             Gio.DBusSignalFlags.NONE, self._state_changed)
+        finally:
+            self.context.pop_thread_default()
+        return self.connection
+
+    def _state_changed(self, *_args) -> None:
+        self._moved = True
+
+    def changed(self) -> bool:
+        """Whether Sync's state (the account, on or off) changed since the last call of this."""
+        while self.context is not None and self.context.pending():
+            self.context.iteration(False)
+        moved, self._moved = self._moved, False
+        return moved
+
+    def close(self) -> None:
+        connection, self.connection = self.connection, None
+        if connection is not None and not connection.is_closed():
+            connection.close_sync(None)
 
     def call(self, method: str, signature: str, *args):
         import gi
         gi.require_version("Gio", "2.0")
         from gi.repository import Gio, GLib
         try:
-            if self.connection is None:
-                self.connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-            reply = self.connection.call_sync(BUS_NAME, OBJECT_PATH, RECORDS, method, GLib.Variant(signature, args),
+            reply = self._connect().call_sync(BUS_NAME, OBJECT_PATH, RECORDS, method, GLib.Variant(signature, args),
                                               GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, CALL_TIMEOUT_MS, None)
         except GLib.Error as error:
             remote = Gio.DBusError.get_remote_error(error) or ""
             code = remote[len(ERROR):] if remote.startswith(ERROR) else ""
+            if code == "AccountChanged":
+                raise AccountChanged("another Luma account may be signed in now") from None
             if code in UNAVAILABLE:
                 raise ZoneUnavailable(UNAVAILABLE[code]) from None
             if remote in ("org.freedesktop.DBus.Error.ServiceUnknown", "org.freedesktop.DBus.Error.UnknownInterface",
@@ -127,8 +178,9 @@ class RecordsClient:
 
 
 class Mirror:
-    """This process's copy of the zone (the base of every write) and its own small values, in
-    photos-library.sqlite. Never a key: records are sealed and opened in luma-connect-syncd."""
+    """This process's copy of one account's zone (the base of every write) and its own small values
+    (the merge base, the write budget). One file for each account, so no query can mix two.
+    Never a key: records are sealed and opened in luma-connect-syncd."""
 
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -141,13 +193,9 @@ class Mirror:
             CREATE TABLE IF NOT EXISTS mirror(zone TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL,
                 deleted INTEGER NOT NULL, value TEXT, writer TEXT, updated_at INTEGER, PRIMARY KEY(zone, name));
         """)
-        if self.get("records_api") != 1:
-            # Made by the in-process engine before (rows keyed by the Hub's zone id, its key generations):
-            # forget them, keep the merge base and the write budget; the first fetch reads the zone whole.
-            self.db.execute("DELETE FROM mirror")
-            self.db.execute("DELETE FROM tokens")
-            self.db.execute("DELETE FROM kv WHERE key IN ('zone_floor','zone_generations')")
-            self.put("records_api", 1)
+
+    def close(self) -> None:
+        self.db.close()
 
     def get(self, key: str, default=None):
         row = self.db.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
@@ -180,28 +228,92 @@ class Mirror:
                          writer, int(updated or 0)))
 
 
+def mirror_path(environment: dict[str, str] | None, account: str) -> Path:
+    """Where this device keeps its copy of ``account``'s zone. The name is opaque: hashed, never a path."""
+    name = hashlib.sha256(account.encode()).hexdigest()[:32]
+    return _data_home(environment) / "luma" / "connect" / f"photos-library-{name}.sqlite"
+
+
 class Zone:
     """The photos-library zone through luma-connect-syncd's records interface (ADR-057 Amendment 1).
 
     The service seals and opens every record with the zone key; this process never reads a key or Sync's
     state. It keeps its own copy of the zone, whose versions are the base of the next write, and its change
     token. A stale write comes back with the account's record, which the next round merges.
+
+    ``open`` asks whose zone it is and takes up that account's copy. Once the account may have changed, every
+    call raises AccountChanged until ``open`` is called again: a copy never meets another account's zone.
     """
 
-    def __init__(self, environment: dict[str, str] | None = None, *, client=None, local=None) -> None:
+    def __init__(self, environment: dict[str, str] | None = None, *, client=None) -> None:
+        self.environment = environment
         self.client = client or RecordsClient()
+        self.account = ""
+        self.local: Mirror | None = None
+        try:
+            self.open()
+        except BaseException:
+            if client is None:
+                self.client.close()
+            raise
+
+    def _whose(self) -> str:
+        """The account GetZone names; raises ZoneUnavailable when there is none."""
+        self.client.changed()               # what changed before the question is in the answer
         status = self.client.status(ZONE)
         state = status.get("state")
         if state != "available":
             raise ZoneUnavailable({"off": UNAVAILABLE["Off"], "not-member": UNAVAILABLE["NotMember"],
                                    "unknown-zone": UNAVAILABLE["UnknownZone"]}.get(state, f"Sync says {state}"))
-        self.local = local or Mirror(_data_home(environment) / "luma" / "connect" / "photos-library.sqlite")
+        account = status.get("account")
+        if not isinstance(account, str) or not account:
+            raise ZoneUnavailable("this Luma Connect Sync doesn't say which Luma account it is; it needs an update")
+        return account
+
+    def open(self) -> None:
+        self._leave()
+        account = self._whose()
+        self.local = Mirror(mirror_path(self.environment, account))
+        self.account = account
+
+    def _leave(self) -> None:
+        self.account = ""
+        local, self.local = self.local, None
+        if local is not None:
+            local.close()
+
+    def close(self) -> None:
+        self._leave()
+        self.client.close()
+
+    def check(self) -> None:
+        """Raises AccountChanged unless this is still the zone of the account ``local`` is about."""
+        if not self.account:
+            raise AccountChanged("another Luma account may be signed in now")
+        if self.client.changed():
+            try:
+                account = self._whose()
+            except BaseException:
+                self._leave()
+                raise
+            if account != self.account:
+                self._leave()               # the service takes this connection for the new account's now
+                raise AccountChanged("another Luma account is signed in now")
+
+    def _call(self, method, *args) -> dict:
+        self.check()
+        try:
+            return method(ZONE, *args)
+        except AccountChanged:
+            self._leave()
+            raise
 
     def fetch(self) -> int:
         """Records changed since the last fetch, into the copy; how many changed."""
         changed = 0
         while True:
-            page = self.client.fetch_changes(ZONE, self.local.token())
+            self.check()
+            page = self._call(self.client.fetch_changes, self.local.token())
             for row in page.get("records", []):
                 self.local.set_record(row["name"], row["version"], None if row.get("deleted") else row.get("value"),
                                       row.get("writer", ""), row.get("updated", 0))
@@ -226,8 +338,9 @@ class Zone:
         names = list(values)
         for start in range(0, len(names), 200):
             chunk = names[start:start + 200]
-            answer = self.client.put(ZONE, [{"name": name, "value": values[name], "base": self.local.record(name)[0]}
-                                            for name in chunk])
+            self.check()
+            answer = self._call(self.client.put, [{"name": name, "value": values[name],
+                                                   "base": self.local.record(name)[0]} for name in chunk])
             for row in answer.get("saved", []):
                 if row.get("name") in values:
                     self.local.set_record(row["name"], row["version"], values[row["name"]], "", int(time.time() * 1000))
@@ -779,16 +892,64 @@ def shard(sha: str) -> str:
 
 
 def sync_photo_library(*, environment: dict[str, str] | None, state: dict, scope: str, fetch: bool = True,
-                       accept_drop: bool = False, zone=None) -> str:
-    """One pass: fetch (unless ``fetch`` is False), merge, apply here, send what moved here."""
+                       accept_drop: bool = False, zone=None, signed_in=None) -> str:
+    """One pass: fetch (unless ``fetch`` is False), merge, apply here, send what moved here.
+
+    ``state`` and ``scope`` are of one registration; ``signed_in()`` says whether it still is this device's.
+    When Sync's account may have changed, the pass stops and starts over with what is kept for the account
+    GetZone names then.
+    """
     from .connect_photos import library_directory
     root = library_directory(environment)
     if not root.is_dir():
         return "photo library: no Pictures library, skipped"
+    mine = None
     try:
-        zone = zone or Zone(environment)
+        if zone is None:
+            zone = mine = Zone(environment)
+        for _round in range(ACCOUNT_ROUNDS):
+            try:
+                if not zone.account:
+                    zone.open()
+                if signed_in is not None and not signed_in():
+                    return "photo library: not synced (another sign-in on this device; its own pass follows)"
+                why = held(environment, root, account=str(state.get(f"{scope}|account", "")), records=zone.account)
+                if why:
+                    return f"photo library: {why}"
+                return _sync(environment, state, scope, root, zone, fetch, accept_drop)
+            except AccountChanged:
+                fetch = True        # this account's news may never have been asked for
+        return "photo library: not synced (the Luma account on this device is changing; next pass)"
     except ZoneUnavailable as error:
         return f"photo library: not synced ({error})"
+    finally:
+        if mine is not None:
+            mine.close()
+
+
+def _adopt(environment, zone, ours: bool) -> None:
+    """The one file kept for every account before they were kept apart, once. Its merge base goes to the
+    account it is known to be of, else it is dropped: without one the account and this device are joined.
+    The copy of the zone in it is read again from the account either way."""
+    before = _data_home(environment) / "luma" / "connect" / "photos-library.sqlite"
+    if not before.is_file():
+        return
+    if ours and zone.get("library") is None:
+        old = Mirror(before)
+        try:
+            for key in ("library", "write_budget"):
+                value = old.get(key)
+                if value is not None:
+                    zone.put(key, {**value, "tenure": owner(environment).get("tenure")} if key == "library" else value)
+        finally:
+            old.close()
+    for suffix in ("-wal", "-shm", ""):
+        before.with_name(before.name + suffix).unlink(missing_ok=True)
+
+
+def _sync(environment, state: dict, scope: str, root: Path, zone, fetch: bool, accept_drop: bool) -> str:
+    # Only this module writes "skip", under the registration the pass ran for.
+    _adopt(environment, zone, "skip" in state.get(f"{scope}|photos", {}))
     fetched = zone.fetch() if fetch else 0
     totals = {"applied": 0, "sent": 0, "catalogued": 0}
     for _round in range(CONFLICT_ROUNDS):
@@ -826,6 +987,10 @@ def _three_way(local, base, remote):
 def _pass(environment, state: dict, scope: str, root: Path, zone, accept_drop: bool) -> dict:
     photos = state.get(f"{scope}|photos", {})
     record = zone.get("library", {})
+    tenure = owner(environment).get("tenure")
+    if record and record.get("tenure") != tenure:
+        # The library was another account's meanwhile: as a new catalog, it agrees nothing.
+        record = {**record, "catalog": "another account's", "known": {}, "tried": []}
     kept = json.dumps(record, sort_keys=True)
     catalog_identity = file_identity(catalog_path(environment))
     same_catalog = bool(record.get("catalog")) and catalog_identity == record.get("catalog")
@@ -992,7 +1157,7 @@ def _pass(environment, state: dict, scope: str, root: Path, zone, accept_drop: b
             base_photos[sha] = merged
         else:
             base_photos.pop(sha, None)
-    record.update({"photos": base_photos, "albums": base_albums, "catalog": catalog_identity,
+    record.update({"photos": base_photos, "albums": base_albums, "catalog": catalog_identity, "tenure": tenure,
                    "known": {copy: sha for copy, sha in library.known.items() if sha in library.photos
                              and not (copy in library.gone and base_photos.get(sha, {}).get("x"))}})
     # Emptied (here or elsewhere) and agreed: the catalog forgets the copies whose files are gone.

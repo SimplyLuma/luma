@@ -63,6 +63,8 @@ class WatchTests(unittest.TestCase):
         parent = self
         class Client:
             def get_json(self, url, **kw):
+                if url.endswith('/api/hub/sync/account'):
+                    return {'account': {'id': 'account-of-tests'}}
                 parent.events.append(url)
                 return next(replies)
         return Client()
