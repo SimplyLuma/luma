@@ -345,6 +345,8 @@ def sync_calendar(*, address: str, token: str, http, state: dict, scope: str,
             ordered, send = moves(text, held)
             uids, send = [event_uid for event_uid in ordered if event_uid in uids - stay], send & uids - stay - known
             if send:
+                from .connect_sources import ready
+                ready(uid)
                 import_ics(uid, only_components(text, "VEVENT", send))
             deadline = time.monotonic() + CONFIRM_SECONDS
             while True:

@@ -98,6 +98,15 @@ def _writable(client):
     return client
 
 
+def ready(uid: str, **tasks) -> None:
+    """Waits for a calendar or task list that was just made."""
+    try:
+        from .calendar_backend import _client
+        _writable(_client(uid, **tasks)[0])
+    except Exception:  # noqa: BLE001 - what comes next says what is wrong
+        pass
+
+
 def _owner(source) -> tuple[str, str]:
     """The Hub and the account's name there, from the address the source was made with (connect_dav.credential)."""
     import gi

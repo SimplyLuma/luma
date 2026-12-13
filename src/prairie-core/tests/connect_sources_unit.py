@@ -190,6 +190,27 @@ class LeftOver(ret.DavReturn):
                     self.assertEqual((self.said(kind), self.evo.personal[kind]), (want, {}))
             self.doCleanups()
 
+    def test_a_calendar_that_was_just_made_is_waited_for(self):
+        """Evolution lets nothing be written into it before the server answered."""
+        writable = []
+
+        class Client:
+            def is_readonly(self):
+                writable.append(len(writable) >= 1)
+                return not writable[-1]
+
+        def take(uid, text, tasks=False):
+            if not uid.startswith("system"):
+                self.assertTrue(writable and writable[-1]); writable.clear()
+            return self.evo.take(uid, text, tasks=tasks)
+        for kind in KINDS:
+            self.evo.put(kind, "one", "One")
+        with mock.patch("prairie_apps.calendar_backend._client", lambda *_a, **_k: (Client(),)), \
+                mock.patch("prairie_apps.calendar_backend.import_ics", take), mock.patch("time.sleep"):
+            self.join("A"); self.pass_()
+        for kind in KINDS:
+            self.assertEqual(self.said(kind), ["One"])
+
     def test_changed_on_both_sides_while_signed_out(self):
         for later in ("here", "there"):
             self.setUp(); self.account({"one": "One", "two": "Two"}); self.join("A"); self.pass_(); self.leave()

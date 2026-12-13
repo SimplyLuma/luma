@@ -294,7 +294,7 @@ class Evolution:
         from prairie_apps.connect_tasks import LOCAL_TASK_LIST
         fakes = {
             b + "list_sources": calendars, b + "create_calendar": self.create, b + "export_ics": self.export, b + "import_ics": self.take,
-            b + "set_default_calendar": lambda _u: None, b + "set_default_task_list": lambda _u: None,
+            b + "_client": mock.Mock(side_effect=RuntimeError("not here")), b + "set_default_calendar": lambda _u: None, b + "set_default_task_list": lambda _u: None,
             b + "delete_event": lambda _c, u: self.personal["VEVENT"].pop(u), b + "delete_task": lambda _c, u: self.personal["VTODO"].pop(u),
             b + "remove_calendar": lambda u, **_k: self.sources.pop(u), b + "task_lists": lists,
             "prairie_apps.connect_sources.store": self.store, "prairie_apps.connect_recognise.server_texts": self.texts,

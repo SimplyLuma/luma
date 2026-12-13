@@ -29,7 +29,7 @@ from pathlib import Path
 
 from . import connect_calendar
 from .connect_library import back_home, keep_back, moved, to_move
-from .connect_sources import left_over
+from .connect_sources import left_over, ready
 from .connect_calendar import (CalendarSyncError, _backup, _event_uids, _source_password, _source_uid, moves,
                                copy_home, item_contents, login, only_components, server_event_uids, server_event_versions)
 
@@ -106,6 +106,7 @@ def sync_tasks(*, address: str, token: str, http, state: dict, scope: str,
             ordered, send = moves(text, held, "VTODO")
             uids, send = [task_uid for task_uid in ordered if task_uid in uids - stay], send & uids - stay - known
             if send:
+                ready(uid, tasks=True)
                 import_ics(uid, only_components(text, "VTODO", send), tasks=True)
             deadline = time.monotonic() + CONFIRM_SECONDS
             while True:
