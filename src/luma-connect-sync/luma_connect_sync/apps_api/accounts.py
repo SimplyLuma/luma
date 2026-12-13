@@ -49,6 +49,10 @@ MAX_READS = 10
 CHANGED = "Another Luma account is signed in on this device now. Ask for the status, then fetch from the start."
 
 
+# What changes something and has no options to name an account in.
+UNNAMED = {"delete_zone", "remove_asset", "resolve_siblings", "lease", "release", "pin_asset", "evict_asset"}
+
+
 def scope_of(kind: str, name: str) -> str:
     return kind[0] + hashlib.sha256(crypto.lp("luma-sync-app-scope-v1", kind, name)).hexdigest()[:32]
 
@@ -74,8 +78,8 @@ def in_account(method):
     @wraps(method)
     def call(self, ctx, *args, **kwargs):
         with self.pinned(ctx.binding):
-            if method.__name__ != "fetch_changes" and ctx.store is not None and not ctx.knows:
-                raise ApiError("failed", CHANGED)
+            if ctx.store is not None and (method.__name__ in UNNAMED or not ctx.knows):
+                self.check_told(ctx, method.__name__)
             return method(self, ctx, *args, **kwargs)
     return call
 
@@ -92,7 +96,8 @@ class Accounts:
         self.turn = 0                                   # grows with every sign-in and answer: what was read before is old
         self.setting: dict[str, tuple[str, str]] = {}   # app -> the row being written
         self.watched = False                            # a sign-in was here since this process began
-        # App connection -> [app, the scope it asked about]; "": it heard of another one and hasn't asked since.
+        # App connection -> [app, the scope it asked about]; "": it heard of another one and hasn't asked since. A third
+        # item for one that names the account in its calls: the scope it named last, "" once that was another account.
         self.told: dict[str, list[str]] = {}
         self.told_changed = False
         self.restarted: dict[str, str] = {}             # connections told to start over, and in which scope
@@ -388,12 +393,13 @@ class Accounts:
     def tell(self, ctx) -> None:
         with self.lock:
             ctx.knows = True
-            if self.told.get(ctx.caller.sender) != [ctx.app, ctx.binding.scope]:
-                self.told[ctx.caller.sender] = [ctx.app, ctx.binding.scope]
+            known = self.told.get(ctx.caller.sender, [])
+            if known[:2] != [ctx.app, ctx.binding.scope]:
+                self.told[ctx.caller.sender] = [ctx.app, ctx.binding.scope, *known[2:]]
                 self.told_changed = True
             self.restarted.pop(ctx.caller.sender, None)
             if len(self.told) > MAX_TOLD:               # the oldest of the app with the most: no app makes another's forgotten
-                count = Counter(app for app, _scope in self.told.values())
+                count = Counter(known[0] for known in self.told.values())
                 most = max(count, key=count.__getitem__)
                 self.told.pop(next(sender for sender, known in self.told.items() if known[0] == most))
 
@@ -403,8 +409,35 @@ class Accounts:
         with self.lock:
             known = self.told.get(sender, ["", ""])
             if known[1] not in ("", scope) or not known[0]:
-                self.told[sender] = [app, ""]
+                self.told[sender] = [app, "", *known[2:]]
                 self.told_changed = True
+
+    def named(self, ctx, account: object) -> None:
+        """The call says which account's data it is about, as GetStatus gave it. Another one than is signed in: refused.
+        From the first such call on only a name lets the connection's calls without options through: an app's library asks
+        for the status by itself, so that says nothing about what the app knows."""
+        if not isinstance(account, str):
+            raise ApiError("invalid", "account is the text GetStatus answered.")
+        with self.lock:
+            scope = ctx.binding.scope
+            here = self._index(scope).get(app_key(ctx.owner, ctx.app), {})
+            right = account == self._account_handle(ctx) or (account == "" and bool(here.get("nobodys")))
+            if right:
+                self.tell(ctx)
+            known = self.told.get(ctx.caller.sender, [ctx.app, ""])
+            now = [*known[:2], scope if right else ""]
+            if known != now:
+                self.told[ctx.caller.sender], self.told_changed = now, True
+        if not right:
+            raise ApiError("account_changed", CHANGED)
+
+    def check_told(self, ctx, method: str) -> None:
+        with self.lock:
+            names = self.told.get(ctx.caller.sender, [])[2:]
+            if names and method in UNNAMED and names != [ctx.binding.scope]:
+                raise ApiError("account_changed", CHANGED)
+        if not ctx.knows and method != "fetch_changes":
+            raise ApiError("account_changed" if names else "failed", CHANGED)
 
     def _starts_over(self, ctx, token: str) -> bool:
         """FetchChanges from a connection that hasn't heard of the change: it is told to start over, and knows once it
@@ -456,7 +489,11 @@ class Accounts:
         with self.lock:
             store = self.stores.pop(self.store_key(source, owner, app), None)
             merge = old.is_dir() and new.is_dir()
-            self._put_index(target, {**self._index(target), key: {"owner": owner, "app": app}})
+            there = self._index(target)
+            item = {"owner": owner, "app": app}
+            if (there if merge else self._index(source)).get(key, {}).get("nobodys") or (source == LOCAL and not merge):
+                item["nobodys"] = True                  # an app that named "" goes on in this store with the same data
+            self._put_index(target, {**there, key: item})
             if merge:
                 store = store or AppStore(self._root(source), owner, app)
                 self._merge(store, self.store(owner, app, target), self.device)
@@ -469,8 +506,8 @@ class Accounts:
                     os.rename(old, new)
             if not merge:
                 for known in self.told.values():        # the same store: nothing changed for the app
-                    if known == [app, source]:
-                        known[1] = target
+                    if known[0] == app and source in known[1:]:
+                        known[1:] = [target if scope == source else scope for scope in known[1:]]
                         self.told_changed = True
                 was, now = self.store_key(source, owner, app), self.store_key(target, owner, app)
                 for seen in (self.status_seen, self.limited):
