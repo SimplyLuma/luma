@@ -427,7 +427,7 @@ def held_row(service: str, environment=None) -> dict:
     row: dict = {"held": sentence(service, reason, environment) if reason else ""}
     if reason in (OTHER, OWNER_UNKNOWN):
         row["held_reason"] = reason
-        count = _local_count(service, environment)
+        count = _local_count(service, environment, account=_account_of(service, reason, environment))
         if count:       # none to be seen, and still not known to be empty: shown without a number
             row["local_count"] = count
         from .connect_adopt import kept, taken_on
@@ -448,7 +448,12 @@ def held_row(service: str, environment=None) -> dict:
     return row
 
 
-def _local_count(service: str, environment) -> int | None:
+def _account_of(service: str, reason: str, environment) -> str:
+    data = _load(environment)
+    return (data["libraries"].get(service, {}) if reason == OTHER else data["signed_in"]).get("account") or ""
+
+
+def _local_count(service: str, environment, account: str = "") -> int | None:
     """None for what can't be counted cheaply or can't be read now."""
     try:
         if service in ("messages", "calls"):
@@ -483,12 +488,11 @@ def _local_count(service: str, environment) -> int | None:
                 return None
             return len(paths) or (None if _had_photos(environment) else 0)
         if service == "contacts":
-            from .connect_sync import load_contacts
-            return len(load_contacts()) or None     # none and unreachable read the same
+            from .connect_sources import count
+            return count(service, account) or None
         if service == "calendar":
-            from .calendar_backend import export_ics
-            from .connect_calendar import LOCAL_CALENDAR, _event_uids
-            return len(_event_uids(export_ics(LOCAL_CALENDAR)))
+            from .connect_sources import count
+            return count(service, account)
         from .connect_collections import active_collections
         for collection in active_collections(environment):
             if collection.name == service:
@@ -884,7 +888,7 @@ def returning(state: dict, scope: str, service: str) -> bool:
 # Contacts, events and tasks in Personal. A sign-out and a switch to another account copy the account's into
 # Personal, and the next sign-in moves Personal into the account. ``dav-withheld`` {kind: {uid: [contents,
 # copied]}} names what isn't sent as long as it is as it was then:
-# - copied (True): the account had it. Gone from there since: deleted on another device.
+# - copied (True): the account had it, with these contents. Gone from there since: deleted on another device.
 # - not copied (False): added or changed here while another account was signed in.
 # - None: copied while the account couldn't be asked. Nothing is kept back: it moves as it did before this record.
 # Changed again afterwards it is the person's own change, and goes the way of everything in Personal.
@@ -894,7 +898,7 @@ _VOLATILE = frozenset({"VERSION", "LAST-MODIFIED", "DTSTAMP", "CREATED", "SEQUEN
                        "X-EVOLUTION-WEBDAV-HREF", "X-EVOLUTION-CALDAV-ETAG", "X-EVOLUTION-CALDAV-HREF"})
 _VOLATILE_PARAMETERS = ("X-EVOLUTION-E164", "X-EVOLUTION-UI-SLOT", "X-EVOLUTION-ENDDATE")
 # Where ";" or "," separates values, a backslash before it is part of what is said. Elsewhere a server may add or drop it.
-_SEPARATORS = {"N": ";,", "ADR": ";,", "ORG": ";", "CATEGORIES": ",", "NICKNAME": ",", "RESOURCES": ","}
+_SEPARATORS = {"N": ";,", "ADR": ";,", "ORG": ";", "CATEGORIES": ",", "RESOURCES": ","}
 
 _HEAD = re.compile(r'((?:[^":]|"[^"]*")*):(.*)', re.DOTALL)
 _PARAMETER = re.compile(r';((?:[^";]|"[^"]*")*)')
@@ -950,16 +954,19 @@ def contents(text: str) -> str:
     return _hash(json.dumps([sorted(part) for part in parts]))
 
 
-def copied(state: dict, scope: str, kind: str, items: dict[str, str], theirs) -> None:
+def copied(state: dict, scope: str, kind: str, items: dict[str, str], theirs, behind: dict[str, str] = {},
+           changed: set[str] | None = None) -> None:
     """``items`` {uid: contents} are in Personal now as copies of the account's. ``theirs``: what the account
     has, None when it can't be asked: only what an earlier copy says is known then. One it never got isn't deleted
-    there: it stays the person's to send."""
+    there: it stays the person's to send. ``behind``: what the account still says of those ``changed`` here last."""
+    changed = changed or set()
     record = state.setdefault(f"{scope}|dav-withheld", {}).setdefault(kind, {})
     for uid, now in items.items():
         if theirs is None:
-            record[uid] = [now, True if record.get(uid) == [now, True] else None]
+            # "": changed here, and what the account says isn't known.
+            record[uid] = ["", True] if uid in changed else [now, True if record.get(uid) == [now, True] else None]
         elif uid in theirs:
-            record[uid] = [now, True]
+            record[uid] = [behind.get(uid, now), True]
         else:
             record.pop(uid, None)
 
@@ -994,6 +1001,20 @@ def moved(state: dict, scope: str, kind: str, uids) -> None:
     """The account has these, and Personal no longer does."""
     for uid in uids:
         state.get(f"{scope}|dav-withheld", {}).get(kind, {}).pop(uid, None)
+
+
+def changed_here(state: dict, scope: str, kind: str, items: dict[str, str]) -> set[str]:
+    """Of ``items``, in Personal: those copied at a sign-out that say something else than the account did then. Their time
+    doesn't tell: Evolution leaves a card's REV as it was when it is changed in the account's address book."""
+    record = state.get(f"{scope}|dav-withheld", {}).get(kind, {})
+    return {uid for uid, now in items.items() if uid in record and record[uid][1] and record[uid][0] != now}
+
+
+def back_home(state: dict, scope: str, suffix: str) -> None:
+    """Saved before its items are copied into Personal. Should this sign-in go on (the Hub refused the sign-out, or it
+    was cut off), the next pass moves Personal again, as after a sign-in."""
+    for done in ("migrated", "sorted"):
+        state.get(f"{scope}|{suffix}", {}).pop(done, None)
 
 
 def keep_here(environment, name: str, value) -> Path:

@@ -202,11 +202,6 @@ def own_copy(libraries, uid: str) -> bool:
 
 def unsent(uid: str, environment) -> bool:
     """From Evolution's cache of an address book; what can't be read counts as a change."""
-    env = os.environ if environment is None else environment
-    cache = Path(env.get("XDG_CACHE_HOME") or Path(env.get("HOME") or Path.home()) / ".cache")
-    path = cache / "evolution" / "addressbook" / uid / "cache.db"
-    try:
-        with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)) as database:
-            return database.execute("SELECT 1 FROM ECacheObjects WHERE ECacheState IS NOT 0 LIMIT 1").fetchone() is not None
-    except sqlite3.Error:
-        return True
+    from .connect_sources import unsent as changed
+    found = changed("contacts", uid, environment)
+    return found is None or bool(found)

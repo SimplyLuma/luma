@@ -166,6 +166,7 @@ def disconnect_calendar(state: dict, scope: str, environment=None, save=lambda: 
     writes the state: what was copied is on disk before its source goes."""
     from .calendar_backend import CalendarUnavailable, list_sources, remove_calendar
     from .connect_calendar import LOCAL_CALENDAR, copy_home, login, server_event_versions
+    from .connect_library import back_home
     from .connect_tasks import disconnect_tasks
     record = state.get(f"{scope}|calendar", {})
     try:
@@ -176,6 +177,8 @@ def disconnect_calendar(state: dict, scope: str, environment=None, save=lambda: 
     if not uid or uid not in sources:
         events = "no Luma calendar on this device"
     else:
+        back_home(state, scope, "calendar")
+        save()
         copied = copy_home(state, scope, "calendar", uid, LOCAL_CALENDAR, lambda: server_event_versions(
             *login(record, scope, uid)), environment) if LOCAL_CALENDAR in sources else 0
         if copied is None:

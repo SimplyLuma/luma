@@ -31,7 +31,8 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
-from .connect_library import contents, copied, keep_back, keep_here, moved, to_move
+from .connect_library import changed_here, contents, copied, keep_back, keep_here, moved, to_move
+from .connect_sources import left_over
 
 COLLECTION = "luma"
 LOCAL_CALENDAR = "system-calendar"
@@ -106,6 +107,20 @@ def component_versions(text: str, component: str = "VEVENT") -> dict[str, str]:
     return versions
 
 
+def stamped(text: str, component: str, uids: set[str]) -> str:
+    """The calendar text with these UIDs' components as changed now: they replace the account's (connect_library.changed_here)."""
+    now = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+    def put(found):
+        block = re.sub(r"\r?\n[ \t]", "", found[0])
+        uid = re.search(r"^UID:(.*?)\r?$", block, re.MULTILINE)
+        if not uid or uid[1].strip() not in uids:
+            return found[0]
+        return re.sub(rf"^END:{component}", f"LAST-MODIFIED:{now}\r\nEND:{component}",
+                      re.sub(r"^LAST-MODIFIED[^\r\n]*\r?\n", "", block, flags=re.MULTILINE), flags=re.MULTILINE)
+    return re.sub(rf"^BEGIN:{component}\r?$.*?^END:{component}\r?$", put, text, flags=re.MULTILINE | re.DOTALL) if uids else text
+
+
 def only_components(text: str, component: str, keep: set[str]) -> str:
     """The calendar text with only the given UIDs' components (time zones and the rest kept)."""
     out, block = [], None
@@ -142,6 +157,24 @@ def item_contents(text: str, component: str = "VEVENT") -> dict[str, str]:
     return {uid: contents("\n".join(found)) for uid, found in blocks.items()}
 
 
+def item_texts(text: str, component: str = "VEVENT") -> dict[str, str]:
+    """UID -> a calendar of its own with that event or task, a series with its exceptions, and every time zone."""
+    around, blocks, block = [], {}, None
+    for line in re.sub(r"\r?\n[ \t]", "", text).splitlines():
+        if line == f"BEGIN:{component}":
+            block = []
+        if block is None:
+            around.append(line)
+            continue
+        block.append(line)
+        if line == f"END:{component}":
+            uid = next((entry[4:].strip() for entry in block if entry.startswith("UID:")), "")
+            if uid:
+                blocks.setdefault(uid, []).extend(block)
+            block = None
+    return {uid: "\r\n".join((*around[:-1], *found, *around[-1:])) + "\r\n" for uid, found in blocks.items()}
+
+
 def copy_home(state: dict, scope: str, kind: str, uid: str, home: str, versions, environment=None) -> int | None:
     """Copy a Luma calendar or task list into Personal and note what each copy says. The number, or None when
     Personal doesn't hold every one of them: the source must stay then. Can be repeated."""
@@ -159,11 +192,17 @@ def copy_home(state: dict, scope: str, kind: str, uid: str, home: str, versions,
     here = item_contents(export_ics(home, **tasks), component)
     if not items.keys() <= here.keys():
         return None
+    from .connect_sources import behind, unsent
+    late, changed = {}, unsent(kind, uid, environment)
     try:
         theirs = versions()
+        if changed is not None:     # Evolution also gives up on a change the server refused, and says nothing
+            changed |= moves(text, {item: version for item, version in theirs.items() if item in items}, component)[1] & theirs.keys()
+        record = state[f"{scope}|{kind}"]
+        late = behind(kind, record, login(record, scope, uid)[2], changed)
     except Exception:  # noqa: BLE001 - not reachable, or this registration isn't accepted any more
         theirs = None
-    copied(state, scope, kind, {item: here[item] for item in items}, theirs)
+    copied(state, scope, kind, {item: here[item] for item in items}, theirs, late, changed)
     return len(items)
 
 
@@ -284,7 +323,7 @@ def sync_calendar(*, address: str, token: str, http, state: dict, scope: str,
                             tone="blue", refresh_minutes=15)
         record.update({"source_uid": uid, "url": url, "username": username})
         default = next((source for source in sources.values() if source.is_default), None)
-        if default is None or default.uid == LOCAL_CALENDAR:
+        if default is None or default.uid == LOCAL_CALENDAR or left_over(default.uid, uid):
             set_default_calendar(uid)
         state[key] = record
         sources = {source.uid: source for source in list_sources()}
@@ -317,9 +356,12 @@ def sync_calendar(*, address: str, token: str, http, state: dict, scope: str,
             # account already has in a newer version is not sent at all.
             held = server_event_versions(record["url"], username, password)
             stay, known = keep_back(state, scope, "calendar", {item: items[item] for item in uids}, held)
+            text = stamped(text, "VEVENT", changed_here(state, scope, "calendar", items) & held.keys() - stay - known)
             ordered, send = moves(text, held)
             uids, send = [event_uid for event_uid in ordered if event_uid in uids - stay], send & uids - stay - known
             if send:
+                from .connect_sources import ready
+                ready(uid)
                 import_ics(uid, only_components(text, "VEVENT", send))
             deadline = time.monotonic() + CONFIRM_SECONDS
             while True:

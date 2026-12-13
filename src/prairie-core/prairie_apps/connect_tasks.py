@@ -28,9 +28,10 @@ import time
 from pathlib import Path
 
 from . import connect_calendar
-from .connect_library import keep_back, moved, to_move
+from .connect_library import back_home, changed_here, keep_back, moved, to_move
+from .connect_sources import left_over, ready
 from .connect_calendar import (CalendarSyncError, _backup, _event_uids, _source_password, _source_uid, moves,
-                               copy_home, item_contents, login, only_components, server_event_uids, server_event_versions)
+                               copy_home, item_contents, login, only_components, stamped, server_event_uids, server_event_versions)
 
 COLLECTION = "luma-tasks"
 LOCAL_TASK_LIST = "system-task-list"
@@ -75,7 +76,7 @@ def sync_tasks(*, address: str, token: str, http, state: dict, scope: str,
             create_calendar("Luma", kind="luma", url=url, user=username, password=password, uid=uid,
                             tone="blue", refresh_minutes=15, tasks=True)
         record.update({"source_uid": uid, "url": url, "username": username})
-        if not default or default == LOCAL_TASK_LIST:
+        if not default or default == LOCAL_TASK_LIST or left_over(default, uid):
             set_default_task_list(uid)
         state[key] = record
         lists, _default = task_lists()
@@ -102,9 +103,11 @@ def sync_tasks(*, address: str, token: str, http, state: dict, scope: str,
             versions = lambda: server_event_versions(record["url"], username, password, component="VTODO", label=LABEL)
             held = versions()
             stay, known = keep_back(state, scope, "tasks", {item: items[item] for item in uids}, held)
+            text = stamped(text, "VTODO", changed_here(state, scope, "tasks", items) & held.keys() - stay - known)
             ordered, send = moves(text, held, "VTODO")
             uids, send = [task_uid for task_uid in ordered if task_uid in uids - stay], send & uids - stay - known
             if send:
+                ready(uid, tasks=True)
                 import_ics(uid, only_components(text, "VTODO", send), tasks=True)
             deadline = time.monotonic() + CONFIRM_SECONDS
             while True:
@@ -151,6 +154,8 @@ def disconnect_tasks(state: dict, scope: str, environment=None, save=lambda: Non
     uid = record.get("source_uid")
     if not uid or uid not in lists:
         return "no Luma task list on this device"
+    back_home(state, scope, "tasks")
+    save()
     copied = copy_home(state, scope, "tasks", uid, LOCAL_TASK_LIST, lambda: server_event_versions(
         *login(record, scope, uid), component="VTODO", label=LABEL), environment) if LOCAL_TASK_LIST in lists else 0
     if copied is None:

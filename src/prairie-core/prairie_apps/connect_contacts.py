@@ -16,14 +16,17 @@ it — after a backup, and only once the server confirms it holds every one.
 
 from __future__ import annotations
 
+import base64
 from datetime import datetime, timezone
 import os
 from pathlib import Path
 import re
 import time
+from urllib.parse import unquote, urlsplit
 
 from .connect_dav import DavError, credential, ensure_collection
-from .connect_library import contents, copied, keep_back, keep_here, moved, to_move
+from .connect_library import back_home, changed_here, contents, copied, keep_back, keep_here, moved, to_move
+from .connect_sources import behind, left_over, unsent
 
 COLLECTION = "contacts"
 LOCAL_BOOK = "system-address-book"
@@ -62,9 +65,26 @@ def _vcard(contacts, card) -> str:
     """A card as vCard text. EDS 3.60 writes the card in its own version;
     older bindings took the version as an argument."""
     try:
-        return card.to_string()
+        text = card.to_string()
     except TypeError:
-        return card.to_string(getattr(contacts.VCardVersion, "30"))
+        text = card.to_string(getattr(contacts.VCardVersion, "30"))
+    return _with_pictures(text)
+
+
+_PICTURE = re.compile(r"^(PHOTO|LOGO)[;:][^\r\n]*?(file://[^\r\n]*)", re.MULTILINE | re.IGNORECASE)
+
+
+def _with_pictures(text: str) -> str:
+    """Evolution keeps a picture as a file of the address book the card is in, which goes with the book."""
+    def inline(found):
+        path = Path(unquote(urlsplit(found[2].replace("\\", "")).path))
+        try:
+            data = base64.b64encode(path.read_bytes()).decode()
+        except OSError:
+            return found[0]
+        return f"{found[1].upper()};ENCODING=b;TYPE={path.suffix[1:].upper() or 'JPEG'}:{data}"
+    unfolded = re.sub(r"\r?\n[ \t]", "", text)
+    return _PICTURE.sub(inline, unfolded) if "file:" in unfolded else text
 
 
 def _all_cards(client) -> list:
@@ -119,7 +139,7 @@ def sync_contacts(*, address: str, token: str, http, state: dict, scope: str,
                              password=login["password"])
         record.update({"source_uid": uid, "url": url, "username": login["username"]})
         default = registry.ref_default_address_book()
-        if default is None or default.get_uid() == LOCAL_BOOK:
+        if default is None or default.get_uid() == LOCAL_BOOK or left_over(default.get_uid(), uid):
             registry.set_default_address_book(registry.ref_source(uid))
         state[key] = record
         status = "contacts: Luma address book added"
@@ -157,9 +177,11 @@ def sync_contacts(*, address: str, token: str, http, state: dict, scope: str,
                 raise ContactsSyncError(str(error)) from None
             stay, known = keep_back(state, scope, "contacts", {item: items[item] for item in moving}, held)
             texts = {card_uid: text for card_uid, text in texts.items() if card_uid in moving - stay}
+            changed = changed_here(state, scope, "contacts", items)
             fresh = [card_uid for card_uid in texts if card_uid not in held]
             newer = [card_uid for card_uid in texts if card_uid in held and card_uid not in known
-                     and _newer(_rev(texts[card_uid]), held[card_uid])]
+                     and (_newer(_rev(texts[card_uid]), held[card_uid]) or card_uid in changed)]
+            texts.update({card_uid: _stamped(texts[card_uid]) for card_uid in newer if card_uid in changed})
             remote = _client(registry, uid, book)
             if fresh:
                 ok, _uids = remote.add_contacts_sync(
@@ -168,9 +190,11 @@ def sync_contacts(*, address: str, token: str, http, state: dict, scope: str,
                 if not ok:
                     raise ContactsSyncError("The Luma address book did not accept the contacts; they stay in "
                                             f"Personal (backup: {backup}).")
+            present = {card.get_property("id"): _vcard(contacts_api, card) for card in _all_cards(remote)} if newer else {}
             for card_uid in newer:
                 try:
-                    remote.modify_contacts_sync([contacts_api.Contact.new_from_vcard_with_uid(texts[card_uid], card_uid)],
+                    text = _tagged(texts[card_uid], present.get(card_uid, ""))
+                    remote.modify_contacts_sync([contacts_api.Contact.new_from_vcard_with_uid(text, card_uid)],
                                                 contacts_api.BookOperationFlags.NONE, None)
                 except Exception:
                     pass   # not confirmed below: it stays in Personal and is tried again
@@ -222,6 +246,23 @@ def _rev(text: str) -> str:
     return re.sub(r"\D", "", found.group(1))[:14] if found else ""
 
 
+def _stamped(text: str) -> str:
+    """The card as one changed now: it replaces the account's, and the server's list tells when it has."""
+    text = re.sub(r"^REV[^:\r\n]*:[^\r\n]*\r?\n", "", re.sub(r"\r?\n[ \t]", "", text), flags=re.MULTILINE | re.IGNORECASE)
+    now = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return re.sub(r"^END:VCARD", f"REV:{now}\r\nEND:VCARD", text, flags=re.MULTILINE | re.IGNORECASE)
+
+
+_TAG = re.compile(r"^X-EVOLUTION-WEBDAV-(?:ETAG|HREF)[^\r\n]*\r?\n", re.MULTILINE | re.IGNORECASE)
+
+
+def _tagged(text: str, present: str) -> str:
+    """The card with the tag of the one it replaces: with that of an earlier copy the server refuses it, every time."""
+    text, present = (re.sub(r"\r?\n[ \t]", "", card) for card in (text, present))
+    tags = "".join(_TAG.findall(present))
+    return re.sub(r"^END:VCARD", lambda end: tags + end[0], _TAG.sub("", text), flags=re.MULTILINE | re.IGNORECASE) if tags else text
+
+
 def _newer(mine: str, theirs: str) -> bool:
     return bool(mine) and bool(theirs) and mine > theirs
 
@@ -270,6 +311,8 @@ def disconnect_contacts(state: dict, scope: str, environment=None, save=lambda: 
     uid = state.get(f"{scope}|contacts-dav", {}).get("source_uid")
     if not uid or registry.ref_source(uid) is None:
         return "no Luma address book on this device"
+    back_home(state, scope, "contacts-dav")
+    save()
     read = lambda client: {card.get_property("id"): _vcard(contacts_api, card) for card in _all_cards(client)}
     cards = read(_client(registry, uid, book))
     if cards and registry.ref_source(LOCAL_BOOK) is not None:
@@ -290,12 +333,19 @@ def disconnect_contacts(state: dict, scope: str, environment=None, save=lambda: 
         from .connect_dav import stored_password
         address, device_id = scope.rsplit("|", 1)
         record = state[f"{scope}|contacts-dav"]
+        late, changed = {}, unsent("contacts", uid, environment)
         try:
-            theirs = server_cards(record["url"], record.get("username") or "", stored_password(device_id, address) or "")
+            password = stored_password(device_id, address) or ""
+            theirs = server_cards(record["url"], record.get("username") or "", password)
+            if changed is not None:     # Evolution also gives up on a change the server refused, and says nothing
+                changed |= {card_uid for card_uid, card in cards.items() if _newer(_rev(card), theirs.get(card_uid, ""))}
+            late = behind("contacts", record, password, changed)
         except Exception:  # noqa: BLE001 - not reachable, or this registration isn't accepted any more
             theirs = None
-        copied(state, scope, "contacts", {card_uid: contents(here[card_uid]) for card_uid in cards}, theirs)
+        copied(state, scope, "contacts", {card_uid: contents(here[card_uid]) for card_uid in cards}, theirs, late, changed)
         save()
-        registry.set_default_address_book(registry.ref_source(LOCAL_BOOK))
+        default = registry.ref_default_address_book()
+        if default is None or default.get_uid() == uid:
+            registry.set_default_address_book(registry.ref_source(LOCAL_BOOK))
     registry.ref_source(uid).remove_sync(None)
     return f"copied {len(cards)} contact(s) into Personal and disconnected the Luma address book"
