@@ -54,6 +54,8 @@ pub enum Role { Controller, Controlled }
 pub enum Command {
     Start { device: String, edge: u8, reply: oneshot::Sender<Result<(), String>> },
     Stop { reply: oneshot::Sender<()> },
+    /// Stop, and use this private key from now on.
+    NewKey { key: Vec<u8>, reply: oneshot::Sender<()> },
     Bench { device: String, seconds: u32, rate: u32, reply: oneshot::Sender<Result<String, String>> },
     Stats { reply: oneshot::Sender<String> },
 }
@@ -305,12 +307,21 @@ impl Daemon {
                 }
             }
             Command::Stop { reply } => {
-                self.stop_controller(st).await;
-                if self.controlled.is_some() { self.drop_controlled(st).await; }
+                self.stop_all(st).await;
+                let _ = reply.send(());
+            }
+            Command::NewKey { key, reply } => {
+                self.stop_all(st).await;
+                self.key = key;
                 let _ = reply.send(());
             }
             Command::Stats { reply } => { let _ = reply.send(self.stats.report()); }
         }
+    }
+
+    async fn stop_all(&mut self, st: &mut Streams) {
+        self.stop_controller(st).await;
+        if self.controlled.is_some() { self.drop_controlled(st).await; }
     }
 
     async fn initiate(&mut self, peer: Peer, edge: u8, reply: Option<oneshot::Sender<Result<(), String>>>,
