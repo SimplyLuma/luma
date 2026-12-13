@@ -3,8 +3,11 @@
 //! "my devices" token key to the account's other devices, and treat exactly the keys in their current offers as
 //! trust "mine". Renewed every five minutes (offers live ten), whenever ConnectSync1 says the zone changed and when
 //! its service comes up. The set is the signed-in account's only: signed out, or signed in anew, it is emptied
-//! (Core::set_sign_in). Whatever says nothing about the sign-in (service not running, offline, busy) leaves it as it was.
+//! (Core::set_sign_in). On StateChanged too: a device that ListDevices no longer names was removed from the account
+//! (Core::keep_members); one that only has no offer was not. Whatever says nothing about the sign-in (service not
+//! running, offline, busy) leaves it as it was.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -46,6 +49,21 @@ fn sign_in(reply: zbus::Result<String>) -> zbus::Result<String> {
     }
 }
 
+/// The account's devices in a ListDevices reply; None when it doesn't say: an error, or a list this device isn't a
+/// member in (an empty one).
+fn devices(reply: zbus::Result<String>) -> Option<HashSet<String>> {
+    #[derive(Deserialize)]
+    struct Listed {
+        device: String,
+        state: String,
+        #[serde(default)]
+        this_device: bool,
+    }
+    let list: Vec<Listed> = serde_json::from_str(&reply.ok()?).ok()?;
+    let members = || list.iter().filter(|d| d.state == "member");
+    members().any(|d| d.this_device).then(|| members().map(|d| d.device.clone()).collect())
+}
+
 #[derive(Deserialize)]
 struct Offer {
     device: String,
@@ -66,12 +84,13 @@ pub fn parse_peers(json: &str) -> Vec<Peer> {
             let token = store::unb64_32(&o.token)?;
             Some(Peer {
                 key: store::b64(&key),
-                name: if o.name.is_empty() { o.device } else { o.name },
+                name: if o.name.is_empty() { o.device.clone() } else { o.name },
                 trust: Trust::Mine,
                 contact: String::new(),
                 kind: o.class,
                 token_keys: vec![store::b64(&token)],
                 source: "connect-sync".into(),
+                device: o.device,
             })
         })
         .collect()
@@ -81,13 +100,21 @@ async fn proxy(conn: &zbus::Connection) -> zbus::Result<zbus::Proxy<'static>> {
     zbus::Proxy::new(conn, NAME, PATH, NAME).await
 }
 
-async fn refresh(core: &Core, conn: &zbus::Connection) -> zbus::Result<()> {
+/// The sign-in and the account's devices, then (`offers`, or at another sign-in) this device's offer and the others'.
+async fn refresh(core: &Core, conn: &zbus::Connection, offers: bool) -> zbus::Result<()> {
     let p = proxy(conn).await?;
     let sign_in = sign_in(p.call("GetState", &()).await)?;
+    let same = core.state.lock().await.keys.mine_for.as_ref() == Some(&sign_in);
     if let Err(e) = core.set_sign_in(&sign_in).await {
         eprintln!("luma-nearbyd: keeping the change of sign-in: {e}");
     }
     if sign_in.is_empty() {
+        return Ok(());
+    }
+    if let Some(members) = devices(p.call("ListDevices", &()).await) {
+        core.keep_members(&members).await.map_err(|e| zbus::Error::Failure(e.to_string()))?;
+    }
+    if same && !offers {
         return Ok(());
     }
     let (public, token) = {
@@ -111,20 +138,19 @@ async fn next<S: Stream + Unpin>(stream: &mut Option<S>) -> S::Item {
 
 /// Runs for the life of the service.
 pub async fn run(core: Arc<Core>, conn: zbus::Connection) {
-    let (mut changed, mut owner) = match proxy(&conn).await {
-        Ok(p) => (p.receive_signal("NearbyPeersChanged").await.ok(), p.receive_owner_changed().await.ok()),
-        Err(_) => (None, None),
+    let (mut changed, mut state, mut owner) = match proxy(&conn).await {
+        Ok(p) => (p.receive_signal("NearbyPeersChanged").await.ok(), p.receive_signal("StateChanged").await.ok(), p.receive_owner_changed().await.ok()),
+        Err(_) => (None, None, None),
     };
     let mut tick = tokio::time::interval(RENEW);
     loop {
-        tokio::select! {
-            _ = tick.tick() => {}
-            _ = next(&mut changed) => {}
-            owner = next(&mut owner) => if owner.is_none() {
-                continue;
-            },
-        }
-        if let Err(e) = refresh(&core, &conn).await {
+        let offers = tokio::select! {
+            _ = tick.tick() => true,
+            _ = next(&mut changed) => true,
+            _ = next(&mut state) => false,
+            owner = next(&mut owner) => if owner.is_some() { true } else { continue },
+        };
+        if let Err(e) = refresh(&core, &conn, offers).await {
             if !matches!(&e, zbus::Error::MethodError(n, _, _) if n.as_str() == "org.freedesktop.DBus.Error.ServiceUnknown") {
                 eprintln!("luma-nearbyd: Connect Sync: {e}");
             }
@@ -152,6 +178,16 @@ mod tests {
         assert!(ok(r#"{"this_device": ""}"#).is_err());
         assert!(ok("not json").is_err());
         assert!(sign_in(Err(zbus::Error::Failure("busy".into()))).is_err());
+    }
+
+    #[test]
+    fn members_from_list_devices() {
+        let list = |json: &str| devices(Ok(json.into()));
+        let two = r#"[{"device":"me","state":"member","this_device":true},{"device":"tv","state":"member"},{"device":"new","state":"pending"}]"#;
+        assert_eq!(list(two).unwrap(), ["me", "tv"].map(String::from).into());
+        assert!(list("[]").is_none() && list("{}").is_none());
+        assert!(list(r#"[{"device":"tv","state":"member"}]"#).is_none(), "a list without this device says nothing");
+        assert!(devices(Err(zbus::Error::Failure("offline".into()))).is_none());
     }
 
     #[test]

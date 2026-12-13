@@ -87,6 +87,9 @@ pub struct Peer {
     /// Where the entry came from: "connect-sync" (my devices, refreshed from offers) or "saved".
     #[serde(default)]
     pub source: String,
+    /// My devices: its id in the account.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub device: String,
 }
 
 impl Peer {
@@ -211,6 +214,7 @@ mod tests {
             kind: "computer".into(),
             token_keys: vec![],
             source: source.into(),
+            device: String::new(),
         };
         t.replace_mine(vec![peer(1, Trust::Mine, "connect-sync")]).unwrap();
         t.put(peer(2, Trust::Known, "saved")).unwrap();
@@ -234,6 +238,7 @@ mod tests {
             kind: String::new(),
             token_keys: vec![],
             source: source.into(),
+            device: String::new(),
         };
         let mut t = TrustStore::load(&dir).unwrap();
         t.put(peer(1, Trust::Known, "saved")).unwrap();
