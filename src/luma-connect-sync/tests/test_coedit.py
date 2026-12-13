@@ -137,10 +137,10 @@ class Libraries(unittest.TestCase):
         connect.mkdir(parents=True)
         now = Registration("device-2", "t", "https://hub.example", "Fixture")
         check = lambda reg=now, joining=True, app=APP, doc="page": coedit_service.check_library(app, doc, reg, joining=joining)
-        def record(held=(), account="a", registration="device-2"):
+        def record(held=(), account="a", registration="device-2", left=()):
             (connect / "libraries.json").write_text(json.dumps({
                 "signed_in": {"account": account, "registration": hashlib.sha256(registration.encode()).hexdigest()},
-                "libraries": {}, "held": dict.fromkeys(held, "other-account")}))
+                "libraries": {"notes": {"left": list(left)}}, "held": dict.fromkeys(held, "other-account")}))
         with mock.patch.dict(os.environ, {"XDG_DATA_HOME": str(root)}), \
                 mock.patch.object(coedit_service, "load_registration", return_value=now):
             check()                                     # prairie-core-apps from before the record
@@ -153,6 +153,10 @@ class Libraries(unittest.TestCase):
                 with self.assertRaises(PermissionError, msg=wrong):
                     check(joining=False)
                 check(app="org.projectluma.Hop")
+            record(left=("page",))
+            with self.assertRaises(PermissionError):
+                check(joining=False)
+            check(joining=False, doc="another")
             record(held=("photos",))
             (connect / "sync-state.json").write_text(json.dumps(
                 {"https://hub.example|device-2|notes-delta": {"withheld": {"page": "then"}}, "https://hub.example|device-2|revision": 3}))
