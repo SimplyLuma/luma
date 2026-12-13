@@ -1,6 +1,6 @@
 import unittest
 
-from luma_continuity.connect_view import (device_icon, discoverable_subtitle, format_phone, held_rows, held_things, paused_question,
+from luma_continuity.connect_view import (device_icon, discoverable_subtitle, format_phone, held_rows, held_things, held_types, paused_question,
                                          profile_subtitles,
                                          service_subtitle, sign_in_subtitle, stable, when_text)
 
@@ -81,9 +81,9 @@ class ConnectViewTest(unittest.TestCase):
     def test_things_whose_account_is_not_known(self):
         row, = held_rows(self.held('notes', 'contacts', 'calendar'), 'this phone')
         self.assertEqual((row['title'], row['detail']), ('Notes, contacts and calendars are paused',
-                                                         'Luma can’t tell which account they belong to. Sign in to the account you used here before to sync them.'))
+                                                         'Luma can’t tell which account they belong to.'))
         row, = held_rows(self.held('notes', count=1), 'this phone')
-        self.assertEqual((row['title'], row['detail']), ('One note is paused', 'Luma can’t tell which account it belongs to. Sign in to the account you used here before to sync it.'))
+        self.assertEqual((row['title'], row['detail']), ('One note is paused', 'Luma can’t tell which account it belongs to.'))
         self.assertEqual(held_things(self.held('notes', 'leaf-books'))[0], 'notes and books')
 
     def test_the_question_is_only_for_what_this_host_takes_an_answer_for(self):
@@ -94,9 +94,11 @@ class ConnectViewTest(unittest.TestCase):
         self.assertEqual([(row['title'], row['action'], row['do']) for row in held_rows(rows, 'this computer')],
                          [('Notes are paused', 'Choose…', ('paused', None)), ('Messages are paused', None, None)])
         self.assertEqual(held_rows(rows, 'this computer')[0]['detail'], 'Luma can’t tell which account they belong to.')
-        self.assertIn('Sign in to the account you used here before', held_rows(rows, 'this computer')[1]['detail'])
+        self.assertEqual(held_rows(rows, 'this computer')[1]['detail'], 'Luma can’t tell which account they belong to.')
         kept = ask('notes', answer='keep')
         self.assertEqual(held_rows(kept, 'this computer'), [])
+        after = held_rows(kept + self.held('messages'), 'this computer')
+        self.assertEqual([(row['title'], row['action']) for row in after], [('Messages are paused', None)], 'what the answer was not for')
         self.assertEqual(paused_question(kept, 'Alex', 'this computer')['services'], ['notes'])
 
     def test_the_question(self):
@@ -112,6 +114,14 @@ class ConnectViewTest(unittest.TestCase):
                          'If it’s yours, Luma can sync it with your account. You can change this later in Luma Connect.')
         self.assertEqual((one['keep'], one['sync']), ('Keep It Here', 'Sync It'))
         self.assertIsNone(paused_question(asked('notes', reason='other-account'), 'Alex', 'this computer'))
+
+    def test_what_connect_sync_holds_joins_the_rows(self):
+        state = {'held': {'passwords': {'held': 'x', 'held_reason': 'other-account', 'local_count': 3}, 'wifi': {'held_reason': 'other-account', 'local_count': 0},
+                          'continue': {'held_reason': 'owner-unknown'}, 'later': {'held_reason': 'owner-unknown'}, 'apps': 'x'}}
+        rows = held_rows([*self.held('notes'), *held_types(state)], 'this computer')
+        self.assertEqual([row['title'] for row in rows], ['Notes and open items are paused', 'These passwords belong to another Luma account'])
+        for odd in (None, {}, {'held': None}, {'held': []}):
+            self.assertEqual(held_types(odd), [])
 
     def test_things_only_on_this_device(self):
         def said(count, name='Alex', **more):

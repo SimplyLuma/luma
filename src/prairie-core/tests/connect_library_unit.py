@@ -402,7 +402,7 @@ class UpgradeTests(LibraryCase):
         shown = rows()
         self.assertEqual(shown["notes"], {"held_reason": "owner-unknown", "local_count": 2})
         self.assertEqual(shown["photos"], {"held_reason": "owner-unknown", "local_count": 1})
-        self.assertEqual(shown["messages"], {"held_reason": "owner-unknown"}, "not counted")
+        self.assertEqual(shown["messages"], {"held_reason": "owner-unknown", "local_count": 0})
         self.assertEqual(shown["contacts"], {}, "off")
         self.before(now)
         self.sync(fails=True)

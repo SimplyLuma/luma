@@ -25,6 +25,7 @@ import re
 import uuid
 
 from .connect_library import CHECKING, OWNER_UNKNOWN, TRACES, contents, keep_here
+from .connect_recognise import server_texts
 
 COPY = " (other copy)"
 TAKING = "connect-taking:"
@@ -355,33 +356,6 @@ def split_items(state, scope, kind, record, password, local: str) -> None:
             unfolded = re.sub(r"\r?\n[ \t]", "", only_components(text, component, {uid}))
             import_ics(local, _renamed(unfolded, uid, new), tasks=tasks)
         (delete_task if tasks else delete_event)(local, uid)
-
-
-def server_texts(component: str, url: str, username: str, password: str) -> dict[str, str]:
-    """UID -> the whole card, event or task the server holds."""
-    from xml.etree import ElementTree
-    from . import connect_calendar, connect_contacts
-    from .connect_dav import DavError, request
-    if component == "CARD":
-        query = re.sub(rb"<card:address-data>.*</card:address-data>", b"<card:address-data/>", connect_contacts.CARD_QUERY)
-        tag = "{urn:ietf:params:xml:ns:carddav}address-data"
-    else:
-        query = connect_calendar.CALENDAR_QUERY.replace(b'name="VEVENT"', f'name="{component}"'.encode())
-        tag = "{urn:ietf:params:xml:ns:caldav}calendar-data"
-    try:
-        status, body = request("REPORT", url, username, password, query, {"Depth": "1"})
-        if status != 207:
-            raise DavError(f"HTTP {status}")
-        root = ElementTree.fromstring(body)
-    except (DavError, ElementTree.ParseError) as error:
-        raise OSError(f"the account's items could not be read ({error})") from None
-    found = {}
-    for data in root.iter(tag):
-        text = re.sub(r"\r?\n[ \t]", "", data.text or "")
-        uid = re.search(r"^UID[^:\r\n]*:([^\r\n]*)", text, re.MULTILINE)
-        if uid:
-            found[uid[1].strip()] = data.text
-    return found
 
 
 # ------------------------------------------------------------------ music sign-ins

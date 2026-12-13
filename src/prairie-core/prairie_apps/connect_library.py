@@ -22,7 +22,8 @@ service. A service missing from ``RETURN`` is never let through.
 
 ``libraries.json`` beside the sync state, kept through a sign-out. It names no account, only hashes:
 ``signed_in`` {registration, account, first, before}; ``accounts`` {account: its registrations here};
-``libraries`` {service: {account, away: {before, after}, left: [items still held]}}; ``held`` {service: reason} for every service,
+``libraries`` {service: {account, away: {before, after}, left: [items still held], different: registration compared
+in vain (connect_recognise)}}; ``held`` {service: reason} for every service,
 on or off: what ``status``, the apps (``why_held``) and luma-coeditd go by; ``lasting``: those of them held by
 the pass before as well; ``told``, see connect_notice.py. ``before`` and ``after`` name files next to it with a mark for every page and photo
 (``_remember``); ``before`` is null when it wasn't taken as the other account signed in. ``signed_in`` also has
@@ -319,8 +320,22 @@ def held_row(service: str, environment=None) -> dict:
 
 
 def _local_count(service: str, environment) -> int | None:
-    """None for what can't be counted cheaply (messages, calls) or can't be read now."""
+    """None for what can't be counted cheaply or can't be read now."""
     try:
+        if service in ("messages", "calls"):
+            from .connect_messages import LUMA_TRANSPORT, _read_rows, _store
+            sent = f" WHERE coalesce(transport_id,'') NOT LIKE '{LUMA_TRANSPORT}%'" if service == "messages" else ""
+            rows = _read_rows(_store(service, environment)[0], f"SELECT count(*) FROM {service}{sent}")
+            return rows[0][0] if rows else 0
+        if service == "tide-sources":
+            from .connect_tide import library
+            found = library(environment)
+            if found is None or not found[0].exists():
+                return 0
+            with closing(sqlite3.connect(f"file:{found[0]}?mode=ro", uri=True, timeout=5)) as database:
+                servers, other = (database.execute(f"SELECT count(*) FROM {rows}").fetchone()[0] for rows in (
+                    "sources WHERE local=0", "(SELECT 1 FROM tracks WHERE favorite=1 UNION ALL SELECT 1 FROM playlists)"))
+            return servers or (None if other else 0)
         if service == "notes":
             from .connect_sync import notes_store_path
             from .notes_backend import NotesStore
@@ -554,7 +569,8 @@ class Libraries:
         others = {device for scope in self._scopes(service) - {self.scope}
                   if (device := scope.rsplit("|", 1)[-1]) != self.identity.device_id}
         if others:
-            return others <= self._own_devices()
+            # Another account was here since, when nothing was noted yet: what was made under it is in the library too.
+            return others <= self._own_devices() and not self.data.get("accounts", {}).keys() - {self.account}
         signed = self.data["signed_in"]
         return bool(self._scopes(service) or signed.get("first") or service in signed.get("synced_before", ()))
 
@@ -626,9 +642,11 @@ class Libraries:
             return ""
         if not entry["account"]:
             if not self._first_owner(service):
-                if not _empty(service, self.environment):
+                from .connect_recognise import recognised
+                if _empty(service, self.environment):
+                    self.start_over(service)
+                elif not (enabled and recognised(self, service)):
                     return OWNER_UNKNOWN
-                self._start_over(service)
                 entry.pop("away", None)
             entry["account"] = self.account
         if entry["account"] != self.account:
@@ -644,9 +662,10 @@ class Libraries:
                 return ADDED
         return ""
 
-    def _start_over(self, service: str) -> None:
-        """Nothing is here and whose it was isn't known: a first sync for this account. What any earlier sign-in
-        acknowledged goes first, so that nothing missing here now is taken as deleted."""
+    def start_over(self, service: str, agreed: dict | None = None) -> None:
+        """Whose it was isn't known, and nothing is here, or only what the account has too (``agreed``: the state
+        to go on from, connect_recognise): a first sync for this account. What any earlier sign-in acknowledged
+        goes first, so that nothing missing here now is taken as deleted."""
         from .connect_sync import _save_state, notes_store_path
         suffixes = {*TRACES[service], *({"tide-secrets"} if service == "tide-sources" else ())}
         for key in [key for key in self.state if key.count("|") >= 2 and key.split("|", 2)[2] in suffixes]:
@@ -655,7 +674,14 @@ class Libraries:
             if key.endswith("|dav-withheld"):
                 for kind in {"contacts": ("contacts",), "calendar": ("calendar", "tasks")}.get(service, ()):
                     record.pop(kind, None)
-        if service == "notes":
+        for suffix, record in (agreed or {}).items():
+            if suffix == "dav-withheld":
+                self.state.setdefault(f"{self.scope}|{suffix}", {}).update(record)
+            else:
+                self.state[f"{self.scope}|{suffix}"] = record
+        for suffix in ("revision", "revision-held"):       # everything is fetched, whatever another service saw
+            self.state.pop(f"{self.scope}|{suffix}", None)
+        if service == "notes" and agreed is None:
             from .notes_backend import NotesStore
             store = NotesStore(notes_store_path(self.environment))
             try:

@@ -40,10 +40,8 @@ def words(rows: list[dict], reason: str, device: str) -> tuple[str, str] | None:
         return ((f"One {things} is paused", "Luma can’t tell which account it belongs to.") if one else
                 (f"{things[0].upper()}{things[1:]} are paused", "Luma can’t tell which account they belong to."))
     if one:
-        return f"One {things} is paused", ("Luma can’t tell which account it belongs to."
-                                        " Sign in to the account you used here before to sync it.")
-    return f"{things[0].upper()}{things[1:]} are paused", (
-        "Luma can’t tell which account they belong to. Sign in to the account you used here before to sync them.")
+        return f"One {things} is paused", "Luma can’t tell which account it belongs to."
+    return f"{things[0].upper()}{things[1:]} are paused", "Luma can’t tell which account they belong to."
 
 
 def show(title: str, text: str) -> bool:

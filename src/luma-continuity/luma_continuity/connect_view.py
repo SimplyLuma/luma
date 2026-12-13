@@ -50,8 +50,17 @@ def service_subtitle(item):
 KINDS={'notes':('note','notes'),'contacts':('contact','contacts'),'calendar':('calendar','calendars'),
     'photos':('photo','photos'),'world-clocks':('clock','clocks'),'weather-places':('weather place','weather places'),
     'leaf-books':('book','books'),'tide-sources':('music server','music servers'),
-    'messages':('message','messages'),'calls':('call','calls')}
+    'messages':('message','messages'),'calls':('call','calls'),
+    # What luma-connect-syncd syncs (held_types).
+    'apps':('app','apps'),'app_data':('app’s data','apps’ files'),'sign_ins':('app sign-in','app sign-ins'),
+    'passwords':('password','passwords'),'wifi':('Wi-Fi network','Wi-Fi networks'),'settings':('setting','settings'),
+    'continue':('open item','open items')}
 WITHHELD={'calendar':('event','events')}     # counted one by one, not as a library
+
+def held_types(state):
+    """What luma-connect-syncd holds (GetState ``held``: {type: {held_reason, local_count}}), as rows like a service's."""
+    held=state.get('held') if isinstance(state,dict) else None
+    return [{**row,'id':kind} for kind,row in held.items() if isinstance(row,dict) and kind in KINDS] if isinstance(held,dict) else []
 
 def held_things(services,reason='owner-unknown'):
     """(words, one) for what isn't syncing for ``reason``: "notes, contacts and calendars". "checking" is also every
@@ -96,14 +105,13 @@ def held_rows(services,device,name=None):
     def row(title,detail):return {'k':'wait','icon':'cloud-off','title':title,'detail':detail,'action':None,'do':None}
     def paused(words,one):return f"One {words} is paused" if one else f"{words[0].upper()}{words[1:]} are paused"
     out=[]
-    def unknown(items,advice,**more):
+    def unknown(items,**more):
         words,one=held_things(items)
-        if words:out.append({**row(paused(words,one),f"Luma can’t tell which account {'it belongs' if one else 'they belong'} to."
-            f"{advice and advice+(' it.' if one else ' them.')}"),**more})
+        if words:out.append({**row(paused(words,one),f"Luma can’t tell which account {'it belongs' if one else 'they belong'} to."),**more})
     asked=[item.get('id') for item in answerable(services)]
-    unknown(answerable(services,unanswered=True),'',action='Choose…',do=('paused',None))
-    unknown([item for item in services or [] if isinstance(item,dict) and item.get('id') not in asked],
-        ' Sign in to the account you used here before to sync')
+    unknown(answerable(services,unanswered=True),action='Choose…',do=('paused',None))
+    # Not in the question: its row stays, whatever the answer was.
+    unknown([item for item in services or [] if isinstance(item,dict) and item.get('id') not in asked])
     words,one=held_things(services,'other-account')
     if words:
         out.append(row(f"This {words} belongs to another Luma account" if one else f"These {words} belong to another Luma account",

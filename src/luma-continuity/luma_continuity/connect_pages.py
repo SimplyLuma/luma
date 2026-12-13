@@ -17,7 +17,7 @@ import time
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from . import connect_overview as V
-from .connect_view import answerable, held_rows
+from .connect_view import answerable, held_rows, held_types
 
 # A category here → the services behind it, where the names differ.
 SERVICES = {"messages": ("messages", "calls"), "clocks": ("world-clocks",), "weather": ("weather-places",),
@@ -362,14 +362,18 @@ class OverviewMixin:
                     "line": "On" if on else "Off"}
             at = next((n for n, r in enumerate(rows) if r["id"] == "continue"), len(rows))
             rows.insert(at, clip)
-        held = {i["id"] for i in (self.cloud or {}).get("services") or [] if i.get("held_reason")}
+        held = {i["id"] for i in self._ov_held() if i.get("held_reason")}
         paused = {r["id"] for r in rows if held & set(SERVICES.get(r["id"], (r["id"],)))}
         me = self._ov_me()["device"]
         return [{**r, "state": "paused", "devices": {**r["devices"], me: "wait"}} if r["id"] in paused else r for r in rows]
 
+    def _ov_held(self) -> list[dict]:
+        """The services, and what luma-connect-syncd holds back itself."""
+        return [*((self.cloud or {}).get("services") or []), *held_types((self.ov or {}).get("state"))]
+
     def _ov_issues(self) -> list[dict]:
         from luma_appkit import device_noun
-        return [*held_rows((self.cloud or {}).get("services"), device_noun(), ((self.cloud or {}).get("account") or {}).get("name")),
+        return [*held_rows(self._ov_held(), device_noun(), ((self.cloud or {}).get("account") or {}).get("name")),
                 *V.issues(self.ov["state"], self.ov["categories"], self.ov["devices"])]
 
     def _ov_mode(self) -> str:
