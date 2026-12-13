@@ -929,7 +929,7 @@ class ManyClearingTests(ClearingTests):
         self.timed('first look', self.window._clear_soon)
         self.timed('open', w._show_deleted)
         self.assertTrue(pump_until(lambda: len(self.list()) == self.count, 60))
-        self.timed('one page', lambda: w._open_deleted('p1500'))
+        self.timed('one page', lambda: (w._phone_open_deleted if w.phone else w._open_deleted)('p1500'))
         self.timed('look', lambda: self.look(1))
         self.timed('delete one', lambda: w._delete_for_good({'p1500': self.seed.deleted_stamps()['p1500']}))
         self.assertEqual(len(self.list()), self.count - 1)
