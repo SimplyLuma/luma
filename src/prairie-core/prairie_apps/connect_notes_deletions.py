@@ -36,7 +36,9 @@ a removal needs; a page merely missing from the host's list is not (connect_guar
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
+import json
 import sqlite3
 import sys
 
@@ -69,10 +71,47 @@ def in_common(store: NotesStore, note_id: str, known: dict | None) -> dict:
     return {"synced": etag} if etag else {}
 
 
+def _text_there(sync, store: NotesStore, page: Note, known: dict | None) -> bool:
+    """Whether the account had this text, last synced as ``known``. Deleting a folder takes its pages out of it."""
+    if known and known.get("etag") == sync.etag_here(page):
+        return True
+    layout = store.connection.execute("SELECT value FROM metadata WHERE key='cloud-layout'").fetchone()
+    return bool(known) and known.get("etag") in {
+        sync.etag_here(replace(page, folder_id=folder, favorite=favorite))
+        for folder in {page.folder_id, *(json.loads(layout[0]) if layout else ())} for favorite in (False, True)}
+
+
+def _all_there(sync, store: NotesStore, page: Note, known: dict | None) -> bool:
+    """The same of everything in the page: formatting, pictures, ink and recordings too."""
+    from .notes_sync_metadata import digest, metadata
+    try:
+        details = metadata(store, page)
+    except (ValueError, TypeError, KeyError):
+        return False
+    above = store.connection.execute("SELECT parent_id FROM note_hierarchy WHERE child_id=?", (page.id,)).fetchone()
+    return _text_there(sync, store, page, known) and (known.get("meta") or known.get("meta_etag")) in {
+        digest({**details, "parent": parent}) for parent in (details["parent"], above and above[0])}
+
+
 def written_here(sync, store: NotesStore, page: Note, known: dict | None) -> str:
     """Whether a page in Recently Deleted has text written here that was never synced ("" if not)."""
-    memory = store.account_deletion(page.id) or {}
-    return memory.get("kept") or ("edited" if known and known.get("etag") != sync.etag_here(page) else "")
+    if known:
+        return "" if _text_there(sync, store, page, known) else "edited"
+    return (store.account_deletion(page.id) or {}).get("kept", "")
+
+
+def deletion_memory(sync, store: NotesStore, page, known: dict | None, rev: int) -> dict:
+    """What is remembered of the account's deletion of a page in Recently Deleted or cleared here
+    (NotesStore.account_deletion). ``changed``: something in it was never sent, so another device's Delete Now does not
+    take it along."""
+    memory = {"scope": sync.scope, "rev": rev, "at": page.deleted_at}
+    if not isinstance(page, Note):
+        return {**memory, "etag": page.etag, "kept": "", **in_common(store, page.id, known or page.synced)}
+    before = followed(sync, store, page.id, any_sign_in=True)
+    if not known and before and (before["rev"], before.get("at")) == (rev, page.deleted_at):
+        return {**before, **memory}     # The sync state was lost; the library knows more.
+    return {**memory, "etag": sync.etag_here(page), "kept": written_here(sync, store, page, known),
+            **in_common(store, page.id, known), **({} if _all_there(sync, store, page, known) else {"changed": True})}
 
 
 def brought_back(sync, store: NotesStore, trashed: dict[str, Note], remote, revision=None) -> set[str]:
@@ -237,17 +276,9 @@ def follow_records(sync, store: NotesStore, remote: dict, revision, *, cut_short
                     and not getattr(sync, "other_library", False))
         sync.held |= {i for i in wanted - gone.keys() if i in acked or not finished}
     seen = {}
-    for note_id in gone.keys() & trashed.keys():
-        page = trashed[note_id]
-        seen[note_id] = {"scope": sync.scope, "rev": gone[note_id], "etag": sync.etag_here(page), "at": page.deleted_at,
-                         "kept": written_here(sync, store, page, acked.get(note_id)),
-                         **in_common(store, note_id, acked.get(note_id))}
-        acked.pop(note_id, None)
-    for note_id in gone.keys() & cleared.keys():
-        seen[note_id] = {"scope": sync.scope, "rev": gone[note_id], "etag": cleared[note_id].etag,
-                         "at": cleared[note_id].deleted_at, "kept": "",
-                         **in_common(store, note_id, acked.get(note_id) or cleared[note_id].synced)}
-        acked.pop(note_id, None)
+    for note_id, page in {**trashed, **cleared}.items():
+        if note_id in gone:
+            seen[note_id] = deletion_memory(sync, store, page, acked.pop(note_id, None), gone[note_id])
     if seen:
         store.remember_account_deletions(seen)
     moves = not_brought_back(sync, store, {i: rev for i, rev in gone.items() if i in live}, revision)
@@ -308,11 +339,9 @@ def move_to_recently_deleted(sync, store: NotesStore, records: dict[str, int]) -
             else:
                 notice = "many" if many else ""
             try:
-                # ``changed``: something of it was never sent, so another device's Delete Now does not take it along.
-                changed = bool(known) and sync.unsent(store, mine, known)
                 store.trash_synced_note(note_id, expected=mine, notice=notice, deletion={
                     "scope": sync.scope, "rev": rev, "etag": etag, **in_common(store, note_id, known),
-                    **({"changed": True} if changed else {})})
+                    **({} if _all_there(sync, store, mine, known) else {"changed": True})})
             except NoteChangedError:
                 continue   # Saved in Notes this moment: looked at again, with what was saved.
             break
