@@ -83,23 +83,25 @@ def sniff(head: bytes) -> str | None:
     return None
 
 
-def _walk(root: Path, unreadable=None):
+def _walk(root: Path, unreadable=None, folders: set | None = None):
     for directory, subdirectories, files in os.walk(root, onerror=unreadable, followlinks=False):
         subdirectories[:] = [name for name in subdirectories if not name.startswith(".")]
+        if folders is not None:
+            folders.add(Path(directory))
         for name in files:
             if name.startswith(".") or Path(name).suffix.casefold() not in MEDIA_SUFFIXES:
                 continue
             yield Path(directory) / name
 
 
-def photos_here(root: Path) -> list[Path]:
-    """Every photo under ``root``. PhotoSyncError when the library or a folder in it isn't there or can't be read:
+def photos_here(root: Path, folders: set | None = None) -> list[Path]:
+    """Every photo under ``root``, and in ``folders`` every folder. PhotoSyncError when the library or a folder in it isn't there or can't be read:
     what is missing then says nothing about what the person has."""
     def unreadable(error):
         raise PhotoSyncError(f"The Pictures library can’t be read ({error}). Nothing was sent.") from error
     if not root.is_dir():
         raise PhotoSyncError(f"The Pictures library at {root} is not available. Nothing was sent.")
-    return list(_walk(root, unreadable))
+    return list(_walk(root, unreadable, folders))
 
 
 def _exif_taken(head: bytes) -> str | None:
