@@ -1353,3 +1353,10 @@ pairing while RegisterAgent was in flight and left that agent registered in
 BlueZ (one per sender), so every later tap failed with AlreadyExists. Once
 RegisterAgent is sent the agent is always unregistered, and an AlreadyExists
 reply is replaced by unregistering and registering again.
+
+`0429-osk-before-input-sources.patch`: the on-screen keyboard is built even
+when there is no current input source yet. The sources load asynchronously,
+and the greeter enables the keyboard on its first touch; if that came first,
+`KeyboardController.getCurrentGroup()` read `id` of null, the keyboard was
+never created and every later touch failed the same way. It uses the `us`
+group and plain text until `current-source-changed` brings the real source.
