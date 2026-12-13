@@ -147,9 +147,19 @@ class Empty(LibraryCase):
             path().parent.mkdir(parents=True); path().write_bytes(b"not a database" * 99)
         def bare():
             path().parent.mkdir(parents=True); path().touch()
-        for prepare in (lambda: None, in_the_trash, unreadable, bare, lambda: self.store().create_folder("x")):
+        def backup():
+            path().parent.mkdir(parents=True); path().with_name(path().name + ".before-v70").touch()
+        def link():
+            path().parent.mkdir(parents=True); path().symlink_to("/nowhere/notes.sqlite3")
+        def other_install():
+            from prairie_apps.app_installs import NOTES, flatpak_data_home
+            there = flatpak_data_home(NOTES, self.env) / path().relative_to(self.env["XDG_DATA_HOME"])
+            there.parent.mkdir(parents=True); there.touch()
+        for prepare in (backup, link, other_install, unreadable, bare, lambda: self.store().create_folder("x")):
             self.assertEqual(held(prepare), "owner-unknown")
         self.assertIsNone(held(self.store))
+        self.assertIsNone(held(lambda: None), "never made")
+        self.assertIsNone(held(in_the_trash), "deleted pages are never sent")
 
 
 class Live(LibraryCase):

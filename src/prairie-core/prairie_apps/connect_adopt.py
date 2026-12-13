@@ -175,6 +175,11 @@ def _notes_class(base):
     from . import connect_notes as notes
 
     class Adopting(base):
+        def _bootstrap(self) -> None:
+            """What the account holds is never taken as seen here, not even as sent from here: a pass that was cut off
+            may have sent a page that was edited since, and _set_aside compares every page."""
+            self.record["bootstrapped"] = True
+
         def _set_aside(self) -> int:
             from .connect_sync import ConnectError
             if int(self.state.get(f"{self.scope}|capabilities", {}).get("notes_layout", 0) or 0) >= 2:

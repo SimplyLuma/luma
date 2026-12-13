@@ -400,7 +400,7 @@ def sync_collection(collection: Collection, *, address: str, token: str, http, s
     if not collection.ordered:
         order = None
     url = f"{address}/api/hub/sync/collections/{collection.name}"
-    if not changes and order is None and record and not remote_changed:
+    if not changes and order is None and record and key in state and not remote_changed:
         return f"{collection.label}: unchanged"
     if changes or order is not None:
         revision = int(record["revision"]) if record else int(http.get_json(url, token=token)["revision"])
