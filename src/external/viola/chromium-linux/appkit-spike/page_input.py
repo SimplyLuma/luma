@@ -141,6 +141,7 @@ class PageInput:
                 return
             self.session = result['sessionId']
             self.page_requests.call('Page.enable', {}, self.session, lambda _: None)
+            getattr(self, 'on_session_attached', lambda _session: None)(self.session)
             self.flush_resize()
         self.page_requests.call('Target.attachToTarget', {
             'targetId': target, 'flatten': True}, None, attached)
@@ -494,13 +495,37 @@ class PageInput:
 
     def _focus(self, focused):
         if focused:
-            self.ime.focus_in()
+            self.apply_text_input()
         else:
             if hasattr(self, 'touch'):
                 self.touch.cancel()
             self.ime.focus_out()
             self.ime.reset()
         self.dispatch('Emulation.setFocusEmulationEnabled', {'enabled': focused})
+
+    def wants_text(self):
+        # The input method (and with it a touch shell's keyboard) is the
+        # page's only while it edits text.
+        return getattr(self, 'page_editing', True)
+
+    def apply_text_input(self):
+        # GTK's key controller enables its input method on every focus-in by
+        # itself, so the method is attached only while the page wants text;
+        # otherwise keys still reach the page through _unfiltered_key.
+        wants = self.wants_text()
+        if wants != (self.text_keys.get_im_context() is not None):
+            self.text_keys.set_im_context(self.ime if wants else None)
+        if wants and self.page.has_focus():
+            self.ime.focus_in()
+        elif not wants:
+            self.ime.focus_out()
+            self.ime.reset()
+
+    def set_page_editing(self, editing):
+        if editing == getattr(self, 'page_editing', True):
+            return
+        self.page_editing = editing
+        self.apply_text_input()
 
     def _key_event(self, pressed, keyval, keycode, state):
         # These commands belong to AppKit. Forwarding them as page keys too
