@@ -33,7 +33,8 @@ class VoiceController:
         self._screening = self._screened = self._rejected = None
         self.on_capability, self.on_error = on_capability, on_error
         self.session = CallSession()
-        self.provider = self.transport = self.monitor = self.ringer = None
+        self.provider = self.transport = self.ringer = None
+        self.monitors = []
         self.closed = self.pending = False
         self._audio_call = None
         self.audio_pending = False
@@ -117,14 +118,17 @@ class VoiceController:
             self.provider.start(self._paired_changed)
         elif not capability.no_modem:
             # Without Luma's IMS service, calls are ModemManager's (as in phone_agent).
+            # Its bus name is all the Flatpak sees of it, so without an owner both are watched:
+            # the IMS monitor picks the service up when it starts.
             ims = ims_present()
-            monitor = IncomingCallMonitor if ims else ModemCallMonitor
-            self.monitor = monitor(on_state=self._native_changed, on_ended=self._native_ended,
-                                   on_added=self._native_added)
-            try:
-                self.monitor.start()
-            except Exception as error:
-                self.on_error(str(error))
+            for monitor in (IncomingCallMonitor,) if ims else (IncomingCallMonitor, ModemCallMonitor):
+                monitor = monitor(on_state=self._native_changed, on_ended=self._native_ended,
+                                  on_added=self._native_added)
+                self.monitors.append(monitor)
+                try:
+                    monitor.start()
+                except Exception as error:
+                    self.on_error(str(error))
             if not ims:
                 return  # ModemCallMonitor reports calls that already exist itself.
             generation = self._generation
@@ -334,8 +338,8 @@ class VoiceController:
 
     def close(self) -> None:
         self.closed = True
-        if self.monitor:
-            self.monitor.stop()
+        for monitor in self.monitors:
+            monitor.stop()
         if self.provider:
             self.provider.close()
         if self.ringer:

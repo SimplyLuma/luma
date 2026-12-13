@@ -470,6 +470,8 @@ class CallStore:
         return tuple(CallRecord(row["uid"],row["address"],row["direction"],row["started"],row["duration"],row["outcome"]) for row in rows)
 
 
+IMSD_UNIT = Path("/usr/lib/systemd/system/luma-fp6-imsd.service")
+
 MM_BUS = "org.freedesktop.ModemManager1"
 MM_ROOT = "/org/freedesktop/ModemManager1"
 MM_MODEM = MM_BUS + ".Modem"
@@ -527,6 +529,14 @@ def _modem_text(objects: dict):
     return "\n".join(objects), status
 
 
+def _voice_modems(objects: dict) -> dict:
+    """The modems that can carry a call: a ready one without Modem.Voice is data only (a laptop's
+    WWAN card). ModemManager exports Voice once a modem is set up, so one still locked, failed or
+    starting stays listed for its reason."""
+    return {path: interfaces for path, interfaces in objects.items()
+            if MM_VOICE in interfaces or interfaces[MM_MODEM].get("State", 0) < 3}
+
+
 class ModemVoiceTransport:
     """Calls through ModemManager's Modem.Voice and Call D-Bus interfaces."""
 
@@ -539,7 +549,7 @@ class ModemVoiceTransport:
         if not capability.available:
             raise RuntimeError(capability.reason)
         address = normalize_address(address)
-        _indexes, modem, _status = choose_modem(*_modem_text(_modem_objects()))
+        _indexes, modem, _status = choose_modem(*_modem_text(_voice_modems(_modem_objects())))
         if modem is None:
             raise RuntimeError("No cellular modem is ready.")
         path = self.bus(f"{MM_ROOT}/Modem/{modem}", MM_VOICE, "CreateCall",
@@ -992,6 +1002,9 @@ def ims_present() -> bool:
     gi.require_version("Gio", "2.0")
     from gi.repository import Gio, GLib
     from .background_agent import name_has_owner
+    # imsd is a plain unit, not bus-activatable: while it starts or restarts only its unit says it is there.
+    if IMSD_UNIT.is_file():
+        return True
     try:
         system = Gio.bus_get_sync(Gio.BusType.SYSTEM, None)
         if name_has_owner(system, ImsVoiceTransport.BUS_NAME):
@@ -1025,7 +1038,7 @@ def preferred_voice_transport():
     """Keep the installed native IMS owner through discovery/registration loss."""
     # This packaged service is the FP6 native voice ownership contract.
     # A slow or restarting owner must not redirect dialing to MM voice.
-    if Path("/usr/lib/systemd/system/luma-fp6-imsd.service").is_file():
+    if IMSD_UNIT.is_file():
         return ImsVoiceTransport()
     busctl = shutil.which("busctl")
     if busctl:
@@ -1066,7 +1079,7 @@ def _run(arguments: list[str]) -> str:
 
 def inspect_phone_capability() -> PhoneCapability:
     # Key/value status is parsed in memory and never logged.
-    listing, status_of = _modem_text(_modem_objects())
+    listing, status_of = _modem_text(_voice_modems(_modem_objects()))
     if not modem_indexes(listing):
         return PhoneCapability(False, NO_MODEM_REASON, no_modem=True)
     if mobile_data_mode():

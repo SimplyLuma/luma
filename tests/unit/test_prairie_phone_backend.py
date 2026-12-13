@@ -333,6 +333,14 @@ class PhoneCapabilityTests(unittest.TestCase):
         self.assertNotIn("ModemManager", result.reason)
         self.assertIn("Connect", result.reason)
 
+    def test_a_data_only_modem_is_not_a_phone(self):
+        objects = self._modem()
+        del objects[self.MODEM][self.MM + ".Voice"]
+        with mock.patch("prairie_apps.phone_backend._modem_objects", return_value=objects):
+            result = inspect_phone_capability()
+        self.assertFalse(result.available)
+        self.assertTrue(result.no_modem)
+
     def test_sim_missing_disables_call(self) -> None:
         with mock.patch("prairie_apps.phone_backend._modem_objects",
                         return_value=self._modem(state=-1, failed=2, registration=0)):

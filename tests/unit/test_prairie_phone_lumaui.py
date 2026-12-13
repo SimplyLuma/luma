@@ -221,7 +221,7 @@ class PhoneNativeVoiceTests(unittest.TestCase):
         self.assertEqual(VoiceController._log_uid(ims), "ims-7")
 
     def test_constructor_does_not_start_services_or_open_stores(self):
-        self.assertIsNone(self.voice.monitor)
+        self.assertEqual(self.voice.monitors, [])
         self.assertIsNone(self.voice.provider)
         self.assertIsNone(self.voice.transport)
         self.assertEqual(self.voice.session.phase, CallPhase.IDLE)
