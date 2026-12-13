@@ -62,6 +62,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, GLib, GObject, Graphene, Gtk, Pango  # noqa: E402
 
+from ._weakly import kept, weakly
 from . import icons, lumaui  # noqa: E402
 from . import lumaui_tokens as tokens  # noqa: E402
 from .structure_layers import LayerHost  # noqa: E402
@@ -483,7 +484,7 @@ def _favourite_star(button: Gtk.Button, glyph: Gtk.Image) -> None:
 
     def sync(*_args) -> None:
         glyph.set_from_icon_name(icons.icon_name("star-filled" if button.has_css_class("on") else "star"))
-    button.connect("notify::css-classes", sync)
+    button.connect("notify::css-classes", kept(button, sync))
     sync()
 
 
@@ -555,7 +556,7 @@ def _connect(button: Gtk.Button, item: BarAction) -> None:
             bar_menu(button, list(rows), label=item.label or item.tooltip or "Menu", align="center",
                      width=item.menu_width)   # crPop: centred on the key
 
-        button.connect("clicked", open_menu)
+        button.connect("clicked", kept(button, open_menu))
     elif item.panel is not None:
         button.update_property([Gtk.AccessibleProperty.HAS_POPUP], [True])
         button.update_state([Gtk.AccessibleState.EXPANDED], [GObject.Value(GObject.TYPE_INT, int(False))])
@@ -568,7 +569,7 @@ def _connect(button: Gtk.Button, item: BarAction) -> None:
                 raise ValueError("a bar action with a panel lives in an ActionCenter")
             center.grow(item.key or item.icon or item.label, item.panel, anchor=button)
 
-        button.connect("clicked", toggle)
+        button.connect("clicked", kept(button, toggle))
     elif item.on_activate is not None:
         button.connect("clicked", lambda _b: item.on_activate())
 
@@ -632,7 +633,7 @@ class ActionEditor(Gtk.Box):
             self.mode_button.set_can_focus(False)
             self.mode_button.set_can_target(False)
         else:
-            self.mode_button.connect("clicked", self._choose_mode)
+            self.mode_button.connect("clicked", weakly(self._choose_mode))
             self.mode_button.set_tooltip_text("Change")
         self._fill_mode(title, icon)
         header.append(self.mode_button)
@@ -679,7 +680,7 @@ class ActionEditor(Gtk.Box):
             self._placeholder.add_css_class("lumaui-ac-placeholder")
             overlay = Gtk.Overlay(child=self.text_view)
             overlay.add_overlay(self._placeholder)
-            self.text_view.get_buffer().connect("changed", self._text_changed)
+            self.text_view.get_buffer().connect("changed", weakly(self._text_changed))
             body = overlay
             self.add_css_class("composer")
         self.body = body
@@ -691,7 +692,7 @@ class ActionEditor(Gtk.Box):
         self.append(self.scroller)
         # An empty section (a hidden body) takes no room: no blank band, no extra rule.
         if self.text_view is None:
-            body.connect("notify::visible", lambda *_a: self._collapse_empty())
+            body.connect("notify::visible", weakly(self, lambda self, *_a: self._collapse_empty()))
             self._collapse_empty()
 
         if revert is not None:
@@ -699,7 +700,7 @@ class ActionEditor(Gtk.Box):
             return
         footer = Gtk.Box()
         footer.add_css_class("lumaui-ac-footer")
-        self.discard_button = make_control(BarAction("trash-2", tooltip="Discard", on_activate=self._discard))
+        self.discard_button = make_control(BarAction("trash-2", tooltip="Discard", on_activate=weakly(self._discard)))
         footer.append(self.discard_button)
         footer.append(Gtk.Box(hexpand=True))
         hint = Gtk.Label(label="Esc to cancel" + ((" · Return to " + (primary.label or "submit").lower())
@@ -734,7 +735,7 @@ class ActionEditor(Gtk.Box):
         if self.modes:
             from .structure_placement import ModeSwitch
             self.mode_switch = ModeSwitch([(k, label) for k, label, _i in self.modes], current=self.mode,
-                                          on_change=self._mode_chosen, label="Tools", compact=True)
+                                          on_change=weakly(self._mode_chosen), label="Tools", compact=True)
             header.append(self.mode_switch)
         header.append(Gtk.Box(hexpand=True))
         for item in tools:
@@ -757,7 +758,7 @@ class ActionEditor(Gtk.Box):
         self.cancel_button = Gtk.Button(label="Cancel", valign=Gtk.Align.CENTER)
         self.cancel_button.add_css_class("lumaui-text-button")
         self.cancel_button.add_css_class("lumaui-ac-cancel")
-        self.cancel_button.connect("clicked", lambda _b: self._discard())
+        self.cancel_button.connect("clicked", weakly(self, lambda self, _b: self._discard()))
         footer.append(self.cancel_button)
         self.discard_button = self.cancel_button
         self.hint = Gtk.Label(visible=False)
@@ -773,7 +774,7 @@ class ActionEditor(Gtk.Box):
         top.add_css_class("lumaui-ac-edit-top")
         cancel = Gtk.Button(label="Cancel", valign=Gtk.Align.CENTER)
         cancel.add_css_class("lumaui-ac-edit-cancel")
-        cancel.connect("clicked", lambda _b: self._discard())
+        cancel.connect("clicked", weakly(self, lambda self, _b: self._discard()))
         top.set_start_widget(cancel)
         name = Gtk.Label(label=title)
         name.add_css_class("lumaui-ac-edit-title")
@@ -800,7 +801,7 @@ class ActionEditor(Gtk.Box):
             return button
 
         for key, label, mode_icon in self.modes:
-            button = tile(mode_icon, label, lambda k=key: self._mode_chosen(k))
+            button = tile(mode_icon, label, weakly(self, lambda self, k=key: self._mode_chosen(k)))
             lumaui.set_css_class(button, "on", key == self.mode)
             self._tiles[key] = button
             foot.append(button)
@@ -1046,7 +1047,7 @@ class ActionCenter(Gtk.Box):
                      self.entry_row):
             self.bar.append(part)
         panel_keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        panel_keys.connect("key-pressed", self._panel_key_pressed)
+        panel_keys.connect("key-pressed", weakly(self._panel_key_pressed))
         self.bar.add_controller(panel_keys)
 
         # The editor card.
@@ -1054,7 +1055,7 @@ class ActionCenter(Gtk.Box):
                             accessible_role=Gtk.AccessibleRole.GROUP)
         self.card.add_css_class("lumaui-ac-editor")
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
-        keys.connect("key-pressed", self._editor_key)
+        keys.connect("key-pressed", weakly(self._editor_key))
         self.card.add_controller(keys)
 
         # Split: two bars.
@@ -1089,9 +1090,9 @@ class ActionCenter(Gtk.Box):
             return
         press = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY, propagation_phase=Gtk.PropagationPhase.CAPTURE,
                                  name="lumaui-light-dismiss")
-        press.connect("pressed", self._outside_pressed)
+        press.connect("pressed", weakly(self._outside_pressed))
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE, name="lumaui-light-dismiss")
-        keys.connect("key-pressed", self._outside_key)
+        keys.connect("key-pressed", weakly(self._outside_key))
         root.add_controller(press)
         root.add_controller(keys)
         self._dismiss = (root, press, keys)
@@ -1192,7 +1193,7 @@ class ActionCenter(Gtk.Box):
         host.add_overlay(self)
         host.set_measure_overlay(self, False)
         if self._host is not host:
-            host.connect("get-child-position", self._position)
+            host.connect("get-child-position", weakly(self._position))
         self._host = host
         if hasattr(host, "track_bar"):
             host.track_bar(self)
@@ -1352,7 +1353,7 @@ class ActionCenter(Gtk.Box):
         self.show_bar([*before, BarWidget(slot), *after], more=more, head=head, toolbar=toolbar,
                       phone_control_size=phone_control_size, head_inset=False)
         self._tools, self._tool_slot, self._tool_head_slot = tools, slot, head_slot
-        self._tool_watch = (tools, tools.connect("notify::visible", lambda *_: self._sync_tool_head()))
+        self._tool_watch = (tools, tools.connect("notify::visible", weakly(self, lambda self, *_: self._sync_tool_head())))
         lumaui.set_css_class(self.bar, "tool-mode", True)
         lumaui.set_css_class(self.bar, "wide", False)   # as wide as its tools on a computer, not a span
         self._place_tool_keys()
@@ -2207,7 +2208,7 @@ class ActionCenter(Gtk.Box):
             button.set_child(line)
         else:
             button.set_child(label)
-        button.connect("clicked", lambda _b: self._prompt_activated(prompt))
+        button.connect("clicked", weakly(self, lambda self, _b: self._prompt_activated(prompt)))
         button.prompt_label = label
         self.prompt_button = button
         self._refresh_prompt()

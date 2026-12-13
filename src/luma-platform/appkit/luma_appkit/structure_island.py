@@ -39,6 +39,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, GObject, Gtk, Pango  # noqa: E402
 
+from ._weakly import weakly
 from . import icons, lumaui  # noqa: E402
 from . import lumaui_tokens as tokens  # noqa: E402
 from .structure_adapt import window_tier, window_width  # noqa: E402
@@ -136,7 +137,7 @@ class TitleIsland(Gtk.Box):
 
         self.title_button = Gtk.Button(hexpand=False)
         self.title_button.add_css_class("lumaui-title-island-title")
-        self.title_button.connect("clicked", lambda _b: self._title_pressed())
+        self.title_button.connect("clicked", weakly(self, lambda self, _b: self._title_pressed()))
         inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         inner.add_css_class("lumaui-title-island-inner")
         self.faces_slot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, valign=Gtk.Align.CENTER)
@@ -192,13 +193,13 @@ class TitleIsland(Gtk.Box):
         self.revealer.add_css_class("lumaui-title-island-revealer")
         self.panel = Gtk.ScrolledWindow(hscrollbar_policy=Gtk.PolicyType.NEVER, propagate_natural_height=True)
         self.panel.add_css_class("lumaui-title-island-panel")
-        self.panel.get_vadjustment().connect("value-changed", self._scrolled)
+        self.panel.get_vadjustment().connect("value-changed", weakly(self._scrolled))
         self.revealer.set_child(self.panel)
         self.append(self.revealer)
-        self.revealer.connect("notify::child-revealed", self._revealed)
+        self.revealer.connect("notify::child-revealed", weakly(self._revealed))
 
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._key)
+        keys.connect("key-pressed", weakly(self._key))
         self.add_controller(keys)
 
         self._lead_icon = None
@@ -287,7 +288,7 @@ class TitleIsland(Gtk.Box):
                             focusable=not merged)
         button.add_css_class("lumaui-title-island-lead")
         button.remove_css_class("image-button")
-        button.connect("clicked", lambda _b: self._lead_pressed())
+        button.connect("clicked", weakly(self, lambda self, _b: self._lead_pressed()))
         self._lead_merged = merged
         return button
 
@@ -525,7 +526,7 @@ class TitleIsland(Gtk.Box):
             # Picking a place folds it.
             lists = [child] if isinstance(child, Gtk.ListBox) else []
             for listbox in lists + list(_descendants(child, Gtk.ListBox)):
-                self._row_handlers.append((listbox, listbox.connect("row-activated", lambda *_a: self.fold())))
+                self._row_handlers.append((listbox, listbox.connect("row-activated", weakly(self, lambda self, *_a: self.fold()))))
 
     def _release_child(self) -> None:
         for widget, handler in self._row_handlers:
@@ -638,7 +639,7 @@ class TitleIsland(Gtk.Box):
         scrim = Gtk.Box(hexpand=True, vexpand=True, can_focus=False)
         scrim.add_css_class("lumaui-title-island-scrim")
         click = Gtk.GestureClick()
-        click.connect("released", lambda *_a: self.fold())
+        click.connect("released", weakly(self, lambda self, *_a: self.fold()))
         scrim.add_controller(click)
         # Under the island, over the page: a tap beside the grown island folds it.
         scrim.insert_before(host, self)
@@ -669,8 +670,8 @@ class TitleIsland(Gtk.Box):
         if self.get_root() is None:
             return
         watch = window_tier(self._tier_anchor())
-        self._tier_handler = (watch, watch.connect("tier-changed", lambda _w, tier: self._tiered(tier)))
-        self._width_handler = watch.connect("width-changed", self._queue_size)
+        self._tier_handler = (watch, watch.connect("tier-changed", weakly(self, lambda self, _w, tier: self._tiered(tier))))
+        self._width_handler = watch.connect("width-changed", weakly(self._queue_size))
         watch.schedule()
         if watch._tier is not None:
             self._tiered(watch._tier)

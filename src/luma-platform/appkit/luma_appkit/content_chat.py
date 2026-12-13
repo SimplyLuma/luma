@@ -27,6 +27,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
+from ._weakly import weakly
 from . import icons, lumaui  # noqa: E402
 
 __all__ = ["ChatLine", "ChatFeed", "CHAT_BADGES", "CHAT_KINDS", "readable_color"]
@@ -168,7 +169,7 @@ class ChatFeed(Gtk.Overlay):
         self.set_child(self.scroller)
         from .content_controls import TextButton
         self.jump = TextButton("Jump to newest", icon="arrow-down", size="small", style="raised",
-                               on_click=self.scroll_to_newest)
+                               on_click=weakly(self.scroll_to_newest))
         self.jump.set_halign(Gtk.Align.CENTER)
         self.jump.set_valign(Gtk.Align.END)
         self.jump.add_css_class("lumaui-chat-jump")
@@ -177,8 +178,8 @@ class ChatFeed(Gtk.Overlay):
         self._following = True
         self._count = 0
         adjustment = self.scroller.get_vadjustment()
-        adjustment.connect("value-changed", self._scrolled)
-        adjustment.connect("notify::upper", self._grew)
+        adjustment.connect("value-changed", weakly(self._scrolled))
+        adjustment.connect("notify::upper", weakly(self._grew))
 
     @property
     def lines(self) -> int:

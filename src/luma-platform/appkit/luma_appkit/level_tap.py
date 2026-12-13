@@ -120,7 +120,7 @@ class LevelTap:
         self._closed = False
         self._handlers = [widget.connect("map", lambda _w: self._start()),
                           widget.connect("unmap", lambda _w: self.stop()),
-                          widget.connect("destroy", lambda _w: self._on_destroy())]
+                          widget.connect("destroy", self._on_destroy)]
         if widget.get_mapped():
             self._start()
 
@@ -144,9 +144,10 @@ class LevelTap:
         self._handlers = []
         self._meter = self._widget = self._source = None
 
-    def _on_destroy(self) -> None:
+    def _on_destroy(self, _widget) -> None:
         # The widget is being disposed (perhaps at interpreter exit): stop, and
-        # leave its handlers to go with it.
+        # leave its handlers to go with it. Connected as a method: the collector
+        # may have emptied a lambda by now, and calling that crashes.
         if getattr(self, "_closed", True):
             return
         self._closed = True

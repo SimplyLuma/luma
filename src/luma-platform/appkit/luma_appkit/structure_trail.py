@@ -39,6 +39,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk, Pango  # noqa: E402
 
+from ._weakly import weakly
 from . import icons  # noqa: E402
 from .navigation import NavigationTrail, Place  # noqa: E402
 from .structure_adapt import children  # noqa: E402
@@ -70,7 +71,7 @@ class NavigationTrailBar(Gtk.Box):
         self.back_label = Gtk.Label(ellipsize=Pango.EllipsizeMode.END, max_width_chars=24)
         back_line.append(self.back_label)
         self.back.set_child(back_line)
-        self.back.connect("clicked", lambda _b: self.trail.back())
+        self.back.connect("clicked", weakly(self, lambda self, _b: self.trail.back()))
         self.append(self.back)
         if title:
             self.back.add_css_class("icon-only")
@@ -85,8 +86,8 @@ class NavigationTrailBar(Gtk.Box):
         self.meta_box.add_css_class("lumaui-trail-meta")
         self.append(self.meta_box)
 
-        self._stop = trail.add_listener(lambda _place, _direction: self.refresh())
-        self.connect("destroy", lambda *_a: self._stop())
+        # The trail outlives the pages that show it.
+        self.weak_ref(trail.add_listener(weakly(self, lambda self, _place, _direction: self.refresh())))
         self.connect("direction-changed", lambda *_a: self.refresh())
         self.refresh()
 
@@ -156,8 +157,7 @@ class PageHeader(Gtk.Box):
         from .structure_adapt import WidthWatch
         self._watch = WidthWatch(self, lambda width: self._stack(width <= tokens.PHONE_MAX_WIDTH),
                                  threshold=tokens.PHONE_MAX_WIDTH)
-        stop = trail.add_listener(lambda _place, _direction: self._first_dot())
-        self.connect("destroy", lambda *_a: stop())
+        self.weak_ref(trail.add_listener(weakly(self, lambda self, _place, _direction: self._first_dot())))
 
     @property
     def trail(self) -> NavigationTrail:

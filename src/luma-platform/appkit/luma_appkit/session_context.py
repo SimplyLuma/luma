@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """One asynchronous session context subscription per native application."""
-import weakref
 
 from gi.repository import Gio, GLib
 
+from ._weakly import method_ref
 from .context import AppContext, InputMode, PresentationMode, context_from_session, _set_session_context
 
 _broker = None
@@ -78,7 +78,7 @@ class SessionContext:
             "org.project_luma.ShellState1", None, self._ready)
 
     def watch(self, callback):
-        reference = weakref.WeakMethod(callback)
+        reference = method_ref(callback)
         self._listeners.append(reference)
         callback(self.context)
         def unsubscribe():

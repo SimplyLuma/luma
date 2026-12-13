@@ -33,6 +33,15 @@ def _touch(controller: Gtk.EventController) -> bool:
     return device is not None and device.get_source() == Gdk.InputSource.TOUCHSCREEN
 
 
+def _let_go(widget: Gtk.Widget) -> None:
+    child = widget.get_first_child()
+    while child is not None:
+        following = child.get_next_sibling()
+        if child.has_css_class("lumaui-tooltip"):
+            child.unparent()
+        child = following
+
+
 class Tooltip(Gtk.Popover):
     """The label's surface. Use `Tooltip.attach(widget, text)`."""
 
@@ -73,7 +82,8 @@ class Tooltip(Gtk.Popover):
         widget.add_controller(click)
         # The popover is the widget's child: let go of it while the widget is disposed, or it
         # outlives its parent ("Finalizing ... still has children left") holding a stale parent.
-        widget.connect("destroy", lambda *_a: tip.detach())
+        # A module function: when the collector frees the widget, a lambda is already emptied.
+        widget.connect("destroy", _let_go)
         widget.connect("unrealize", lambda *_a: tip.hide_now())
         return tip
 

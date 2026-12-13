@@ -18,7 +18,6 @@ exactly where they were when it ends. A window whose TV posture shows its own TV
 
 from __future__ import annotations
 
-import weakref
 
 import gi
 
@@ -26,6 +25,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("LumaUI", "1")
 from gi.repository import Adw, GLib, Gtk, LumaUI  # noqa: E402
+
+from ._weakly import ref
 
 __all__ = ["schedule", "sidebar_classes_changed", "supported"]
 
@@ -42,7 +43,7 @@ def schedule(widget: Gtk.Widget) -> None:
         return
     if getattr(window, "_tv_frame_idle", 0):
         return
-    window._tv_frame_idle = GLib.idle_add(_sync, weakref.ref(window))
+    window._tv_frame_idle = GLib.idle_add(_sync, ref(window))
 
 
 # ── what the window shows ──────────────────────────────────────────────────

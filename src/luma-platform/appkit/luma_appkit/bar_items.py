@@ -42,6 +42,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
+from ._weakly import kept
 from . import bar_tokens, icons, lumaui  # noqa: E402
 from .action_bubble import FloatingMenu, MenuItem  # noqa: E402
 from .action_center import BarChip, register_item  # noqa: E402
@@ -92,10 +93,10 @@ def _follow_phone(widget: Gtk.Widget, apply: Callable[[bool], None]) -> None:
         if center is None or getattr(widget, "_phone_center", None) is center:
             return
         widget._phone_center = center
-        center.connect("notify::css-classes", lambda c, _p: apply(c.has_css_class("phone")))
+        center.connect("notify::css-classes", kept(widget, lambda c, _p: apply(c.has_css_class("phone"))))
         apply(center.has_css_class("phone"))
 
-    widget.connect("map", mapped)
+    widget.connect("map", kept(widget, mapped))
 
 
 class _SearchLayout(Gtk.BoxLayout):

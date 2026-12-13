@@ -41,7 +41,6 @@ Each tile reads as its title, then "Favourite", the badge and "Selected".
 from __future__ import annotations
 
 import math
-import weakref
 from typing import Callable, Iterable
 
 import gi
@@ -52,6 +51,7 @@ gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, Gio, GLib, GObject, Graphene, Gsk, Gtk  # noqa: E402
 
+from ._weakly import ref, weakly
 from . import media_style as style  # noqa: E402
 from . import lumaui_tokens as tokens  # noqa: E402
 
@@ -191,14 +191,14 @@ class MediaTile(Gtk.Widget):
         self.set_cursor_from_name("zoom-in" if kind == "photo" else "pointer")
 
         click = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
-        click.connect("released", self._clicked)
+        click.connect("released", weakly(self._clicked))
         self.add_controller(click)
         motion = Gtk.EventControllerMotion()
-        motion.connect("enter", lambda *_: self._hover_to(1.0))
-        motion.connect("leave", lambda *_: self._hover_to(0.0))
+        motion.connect("enter", weakly(self, lambda self, *_: self._hover_to(1.0)))
+        motion.connect("leave", weakly(self, lambda self, *_: self._hover_to(0.0)))
         self.add_controller(motion)
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._key)
+        keys.connect("key-pressed", weakly(self._key))
         self.add_controller(keys)
 
         self.connect("map", self._mapped)
@@ -274,7 +274,7 @@ class MediaTile(Gtk.Widget):
             self._picture = cached
             self.queue_draw()
             return
-        owner = weakref.ref(self)
+        owner = ref(self)
 
         def arrived(texture: Gdk.Texture | None, wanted: tuple = key) -> None:
             tile = owner()
@@ -378,7 +378,7 @@ class MediaTile(Gtk.Widget):
         self._item, self._grid, self._position = item, grid, position
         self._sync_item()
         for prop in _ITEM_PROPS:
-            self._item_handlers.append(item.connect(f"notify::{prop}", lambda *_: self._sync_item()))
+            self._item_handlers.append(item.connect(f"notify::{prop}", weakly(self, lambda self, *_: self._sync_item())))
         if grid._meta is not None:
             self.set_meta(grid._meta(item))
 
@@ -694,22 +694,22 @@ class MediaGrid(Gtk.Widget):
                 store.append(item)
             items = store
         self._model = items
-        self._model.connect("items-changed", self._items_changed)
+        self._model.connect("items-changed", weakly(self._items_changed))
 
         self._flat: list[MediaTile] | None = None
         self.view: Gtk.GridView | None = None
         if scrolls:
             factory = Gtk.SignalListItemFactory()
-            factory.connect("setup", self._setup)
-            factory.connect("bind", self._bind)
-            factory.connect("unbind", self._unbind)
-            factory.connect("teardown", self._teardown)
+            factory.connect("setup", weakly(self._setup))
+            factory.connect("bind", weakly(self._bind))
+            factory.connect("unbind", weakly(self._unbind))
+            factory.connect("teardown", weakly(self._teardown))
             self.view = Gtk.GridView(model=Gtk.NoSelection(model=self._model), factory=factory,
                                      min_columns=1, max_columns=1, single_click_activate=False)
             self.view.add_css_class("lumaui-media-view")
             self.view.add_css_class(kind)
             self.view.update_property([Gtk.AccessibleProperty.LABEL], [label])
-            self.view.connect("activate", lambda _view, position: self._opened(self._model.get_item(position)))
+            self.view.connect("activate", weakly(self, lambda self, _view, position: self._opened(self._model.get_item(position))))
             self._outer = Gtk.ScrolledWindow(child=self.view, hscrollbar_policy=Gtk.PolicyType.NEVER)
             self._outer.set_parent(self)
         else:
@@ -736,7 +736,7 @@ class MediaGrid(Gtk.Widget):
         self._disconnect_viewport()
         viewport = self._viewport()
         if viewport is not None:
-            owner = weakref.ref(self)
+            owner = ref(self)
             def changed(*_args):
                 grid = owner()
                 if grid is not None:
@@ -761,7 +761,7 @@ class MediaGrid(Gtk.Widget):
     def _queue_visibility(self) -> None:
         if self._visibility_idle or not self.get_mapped():
             return
-        owner = weakref.ref(self)
+        owner = ref(self)
         def refresh():
             grid = owner()
             if grid is not None:
