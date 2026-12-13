@@ -27,6 +27,7 @@ import uuid
 from .connect_library import CHECKING, OWNER_UNKNOWN, TRACES, contents, keep_here
 
 COPY = " (other copy)"
+TAKING = "connect-taking:"
 
 
 def _other_id(*parts: str) -> str:
@@ -187,7 +188,12 @@ def _notes_class(base):
                     mine = here.get(item.get("id")) if isinstance(item, dict) else None
                     if mine is None or item["id"] in acked or self.record["withheld"].get(mine.id) == mine.modified_at:
                         continue
-                    if self._same(store, mine, item, names):
+                    # Taking the account's page is several writes: noted once this device's version is safe,
+                    # so that a half-taken page isn't kept as another version of it.
+                    half = store.connection.execute("SELECT value FROM metadata WHERE key=?", (TAKING + mine.id,)).fetchone()
+                    if half and (half[0] == mine.modified_at or notes.local_etag(mine) == item.get("etag")):
+                        pass
+                    elif self._same(store, mine, item, names):
                         if not mine.deleted_at:
                             acked[mine.id] = {"etag": item["etag"], "sent": self._sent(store, mine, names),
                                               **notes._meta_fields(None, item.get("meta"))}
@@ -195,8 +201,14 @@ def _notes_class(base):
                     else:
                         self._copy(store, mine, names)
                         copies += not mine.deleted_at
+                    with store.connection:
+                        store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)",
+                                                 (TAKING + mine.id, mine.modified_at))
                     store.drop_page_state(mine.id)
-                    if not self._take(store, item, mine, ink=False):
+                    if self._take(store, item, mine, ink=False):
+                        with store.connection:
+                            store.connection.execute("DELETE FROM metadata WHERE key=?", (TAKING + mine.id,))
+                    else:
                         self._waiting.add(mine.id)
             finally:
                 store.close()
