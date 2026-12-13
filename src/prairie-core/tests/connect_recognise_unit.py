@@ -379,6 +379,14 @@ class Recognised(Case):
                 self.assertEqual(library.held_row("photos", self.env).get("local_count"), None)
                 self.doCleanups()
 
+    def test_photos_that_were_here_at_the_sign_in(self):
+        """Noted as the account signed in, gone at its first pass: their drive may be away."""
+        self.fill(); self.release_leaves(); a = self.everything("A"); self.join("A"); self.sent.clear()
+        for path in self.pictures:
+            path.unlink()
+        self.sync(); self.sync()
+        self.assertEqual((self.waiting(), self.sent, self.everything("A")), ({"photos"}, [], a))
+
     def test_nothing_was_ever_opened_here(self):
         """No store of any service: the account's items arrive, and nothing is sent."""
         self.fill(); self.release_leaves(); a = self.everything("A")

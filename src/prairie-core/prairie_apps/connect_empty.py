@@ -35,7 +35,7 @@ def empty(service: str, libraries) -> bool:
     environment = libraries.environment
     try:
         if service == "photos":
-            return not _known(service, libraries.state) and _no_photos(environment)
+            return not _known(service, libraries) and _no_photos(environment)
         if service == "calendar":
             from .calendar_backend import export_ics, list_sources, task_lists
             from .connect_calendar import LOCAL_CALENDAR
@@ -54,7 +54,7 @@ def empty(service: str, libraries) -> bool:
         path, app = _store(service, environment)
         paths = _installs(path, app, environment)
         if not any(os.path.lexists(entry) for entry in paths):
-            return not _known(service, libraries.state) and all(_never_made(entry, environment) for entry in paths)
+            return not _known(service, libraries) and all(_never_made(entry, environment) for entry in paths)
         if service == "notes":
             return not _tables(path, but=("metadata", "kept_versions", "note_crdt"))
         if service in ("messages", "calls"):
@@ -115,8 +115,8 @@ def _installs(path: Path, app: str, environment) -> list[Path]:
     return [path] if inside is None else [home / inside for home in homes]
 
 
-def _known(service: str, state: dict) -> bool:
-    """Whether any sign-in's sync state says that the library had something in it."""
+def _known(service: str, libraries) -> bool:
+    """Whether any sign-in's sync state, or what was noted as an account signed in, says that the library had something in it."""
     from .connect_library import TRACES
     def items(value) -> bool:
         if isinstance(value, dict):
@@ -124,7 +124,9 @@ def _known(service: str, state: dict) -> bool:
         return bool(value)
     suffixes = {*(suffix for suffix in TRACES[service] if not suffix.endswith("|store")),
                 *{"tide-sources": ("tide-secrets",), "photos": ("photo-hashes",)}.get(service, ())}
-    return any(items(record) for key, record in state.items() if key.count("|") >= 2 and key.split("|", 2)[2] in suffixes)
+    return any(items(record) for key, record in libraries.state.items()
+               if key.count("|") >= 2 and key.split("|", 2)[2] in suffixes) or service in ("notes", "photos") and any(
+        libraries._marks(name, service) for name in (libraries.data["signed_in"].get("before"), (libraries.away(service) or {}).get("before")) if name)
 
 
 def _never_made(path: Path, environment) -> bool:
