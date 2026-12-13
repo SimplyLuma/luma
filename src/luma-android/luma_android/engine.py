@@ -18,7 +18,7 @@ from pathlib import Path
 
 from .apk import native_abis_for_apk
 from .appearance import surface_treatment
-from .config import device_class, load_runtime_config
+from .config import device_class, load_device_profile, load_runtime_config
 from .errors import LumaAndroidError, RuntimeUnavailableError
 from .presentation import current_presentation, presentation_density
 from .kernel import (
@@ -1517,6 +1517,16 @@ def prewarm_wanted(data_root: Path | None = None) -> bool:
     (a recovery restart re-warms it). Otherwise Android starts on first use
     and a fresh system does not hold its memory at idle."""
     return bool(user_installed_packages(data_root)) or _ready_stamp_path().exists()
+
+
+def warm_start_wanted(data_root: Path | None = None) -> bool:
+    """Start Android before an app is opened only where the device profile
+    keeps it warm and the runtime starts for installed apps. Handheld
+    launches on demand: a background Android keeps its push connections
+    open and wakes a suspended phone."""
+    return (load_runtime_config().start_when_apps_installed
+            and load_device_profile().keep_warm
+            and prewarm_wanted(data_root))
 
 
 def _validate_package_name(package: str) -> None:

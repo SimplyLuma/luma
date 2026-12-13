@@ -18,8 +18,8 @@ from .apk import local_android_package_from_uri, supports_content_type
 from .appearance import settings as appearance_settings
 from .appearance import accessibility_settings, android_settings, surface_treatment
 from .appearance import treatment_settings
-from .config import device_class, load_device_profile, load_runtime_config
-from .engine import WaydroidEngine, fp6_gate_closed, host_bars_path, prewarm_wanted
+from .config import device_class, load_runtime_config
+from .engine import WaydroidEngine, fp6_gate_closed, host_bars_path, warm_start_wanted
 from .activation import activate_for_caller
 from .errors import LumaAndroidError
 from .installer_activation import launch_installer
@@ -371,9 +371,7 @@ class Service:
         # Waydroid writes launchers for the image's own apps too, so their
         # presence does not mean the person installed anything: the same test
         # as luma-android-prewarm decides.
-        config = load_runtime_config()
-        profile = load_device_profile()
-        if config.start_when_apps_installed and profile.keep_warm and prewarm_wanted():
+        if warm_start_wanted():
             subprocess.Popen(
                 [
                     "/usr/bin/systemctl",
