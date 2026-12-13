@@ -126,7 +126,7 @@ function scene({mode = 'tablet', displays = [PANEL, MONITOR], primary = 0} = {})
             get_compositor_private: () => !window.gone, get_window_type: () => 0,
             is_override_redirect: () => false, is_skip_taskbar: () => false, get_transient_for: () => null,
             get_monitor: () => window.monitor, has_focus: () => Boolean(window.focused),
-            get_frame_rect: () => window.rect, is_fullscreen: () => window.full, get_maximize_flags: () => window.max,
+            get_frame_rect: () => window.rect, get_buffer_rect: () => window.buffer ?? window.rect, is_fullscreen: () => window.full, get_maximize_flags: () => window.max,
             make_fullscreen: () => { window.full = true; }, unmake_fullscreen: () => { window.full = false; },
             set_maximize_flags: flags => { window.max = flags; }, unmaximize: () => { window.max = 0; },
             minimize: () => { window.minimized = true; }, unminimize: () => { window.minimized = false; },
@@ -301,8 +301,16 @@ for (const [pointer, inUse, opens] of [[0, 1, 1], [1, 1, 1], [0, 0, 0], [1, 0, 0
     s.displayRules.arrange();
     s.settle();
     let half = 0;
+    const {move_to_monitor: move} = far;
+    far.move_to_monitor = () => {};
     s.displayRules.bring(far, () => half++);
+    equal(s.home._windows.has(far), true, 'managed before its application has answered');
+    move(0);
     equal([far.monitor, s.home._windows.has(far), half], [0, true, 0], 'brought to the tablet, not in its half yet');
+    far.buffer = {x: -100, y: -60, width: 1500, height: 1000};
+    for (let turn = 0; turn < 5; turn++) [...s.timers].forEach(([id, run]) => run() || s.timers.delete(id));
+    equal(half, 0, 'nor while its shadow reaches the other display');
+    far.buffer = null;
     s.settle();
     equal(half, 1, 'then in its half');
     s.displayRules.bring(far, () => half++);

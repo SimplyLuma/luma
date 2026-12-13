@@ -159,11 +159,12 @@ export class Displays {
         this._forget(window);
         window.unminimize();
         window.move_to_monitor(this._tabletIndex);
-        this.home._manage(window);
+        // A Wayland window is there only once its application has answered.
         if (then) {
             const {x, y, width, height} = this.tablet;
-            this._settle(window, {x, y, width, height}, {kept: true, then});
+            this._settle(window, {x, y, width, height}, {kept: true, whole: true, then});
         }
+        this.home._manage(window);
     }
 
     // -- Keeping track -----------------------------------------------------
@@ -307,15 +308,16 @@ export class Displays {
 
     // An application answers each change in its own time, and a late answer to
     // leaving full screen brings the old size or place back. The new place is
-    // asked for until the window keeps it.
-    _settle(window, rect, {then = () => {}, kept = false} = {}) {
+    // asked for until the window keeps it; `whole`: with no shadow around it.
+    _settle(window, rect, {then = () => {}, kept = false, whole = false} = {}) {
         this._stopSettling(window);
         let tries = 0, held = 0;
         const ask = () => window.move_resize_frame(false, rect.x, rect.y, rect.width, rect.height);
         ask();
         const source = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SETTLE_MS, () => {
             const usable = window.get_compositor_private() && this.split && !global.display.is_grabbed();
-            held = usable && samePlace(window.get_frame_rect(), rect) ? held + 1 : 0;
+            held = usable && samePlace(window.get_frame_rect(), rect) &&
+                (!whole || samePlace(window.get_buffer_rect(), rect)) ? held + 1 : 0;
             if (usable && held < 3 && ++tries < SETTLE_TRIES) {
                 if (!held) ask();
                 return GLib.SOURCE_CONTINUE;
