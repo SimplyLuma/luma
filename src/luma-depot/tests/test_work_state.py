@@ -325,6 +325,22 @@ class Drawn(StoreCase):
 
 
 @unittest.skipUnless(DISPLAY, "needs a display")
+class RestingPointer(unittest.TestCase):
+    """GTK finds what lies under a resting pointer only after a frame that changed something on screen."""
+
+    def test_a_new_page_makes_gtk_look_after_its_layout(self):
+        from gi.repository import Gdk, Gtk
+        from luma_depot.shell import DepotShell
+        shell, ticks, asked = DepotShell.__new__(DepotShell), [], []
+        shell.frame = Gtk.Box()
+        with patch.object(DepotShell, "add_tick_callback", lambda _s, tick: ticks.append(tick)):
+            shell._set_body(Gtk.Box())
+        clock = SimpleNamespace(request_phase=asked.append)
+        self.assertEqual([ticks[0](None, clock) for _ in range(4)], [True, True, True, False])
+        self.assertEqual(asked, [Gdk.FrameClockPhase.FLUSH_EVENTS] * 4)
+
+
+@unittest.skipUnless(DISPLAY, "needs a display")
 class Presses(unittest.TestCase):
     """A page drawn again between a button going down and up would take the button, and the press, away."""
 

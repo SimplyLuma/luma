@@ -349,6 +349,18 @@ class DepotShell(AppWindow):
         while (child := self.frame.get_first_child()) is not None:
             self.frame.remove(child)
         self.frame.append(widget)
+        self._pointer_finds_body()
+
+    def _pointer_finds_body(self) -> None:
+        """A pointer that rests finds the new page. After a layout GTK looks for what is under the pointer once
+        the compositor has shown the frame; a page drawn the same again sends no frame, GTK never looks, and the
+        next press goes to the page that is gone. So GTK is told to look, after the layout and after the scroll."""
+        frames = iter(range(3))
+
+        def look(_widget, clock) -> bool:
+            clock.request_phase(Gdk.FrameClockPhase.FLUSH_EVENTS)
+            return next(frames, None) is not None
+        self.add_tick_callback(look)
 
     def refresh_body(self) -> None:
         """Rebuild only the page body: the bar, its open menu and the search field's focus stay (3.11)."""
