@@ -148,6 +148,16 @@ class RecordsTests(Base):
             self.assertEqual(refused.exception.code, "invalid")
         self.assertEqual(self.ra.fetch_changes(":1.1", ZONE, 0)["records"], [], "nothing was written")
 
+    def test_an_older_listing_that_arrives_last_hides_no_new_zone(self) -> None:
+        engine, refresh = self.a.engine, self.a.engine.refresh_zones
+
+        def overtaken():
+            zones = refresh()
+            engine._zones = {}                  # what another thread had asked for before the zone was made
+            return zones
+        with mock.patch.object(engine, "refresh_zones", overtaken):
+            self.assertEqual(len(self.put(self.ra, ("p:00", 1, 0))["saved"]), 1)
+
     def test_fetch_before_the_zone_exists(self) -> None:
         self.assertEqual(self.rb.fetch_changes(":1.2", ZONE, 0), {"records": [], "token": 0, "more": False})
 
