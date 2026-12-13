@@ -10,6 +10,7 @@ from __future__ import annotations
 import fcntl
 import os
 import struct
+import time
 from pathlib import Path
 
 INTERFACE = 'lineageos.waydroid.IHardware'
@@ -36,16 +37,57 @@ def admitted(request, allowed_uids=(0, 1000)) -> bool:
     return type(uid) is int and uid in allowed_uids
 
 
+class RetryBackoff:
+    """Pace the provider's registration retries.
+
+    Waydroid's service threads call add_service() again as soon as it
+    returns. When the presence handler or the registration fails, for
+    example after the container's servicemanager went away, that loop
+    retries without a pause and spins a CPU and the journal for as long as
+    the session lives. Waiting here between failed attempts bounds it to
+    one attempt per `maximum` seconds; a registration that succeeds resets
+    the delay.
+    """
+
+    def __init__(self, initial=0.5, maximum=10.0, sleep=time.sleep):
+        self.initial = initial
+        self.maximum = maximum
+        self.sleep = sleep
+        self.delay = initial
+
+    def failed(self):
+        self.sleep(self.delay)
+        self.delay = min(self.delay * 2, self.maximum)
+
+    def succeeded(self):
+        self.delay = self.initial
+
+
 class GuardedServiceManager:
     def __init__(self, backend, *args, interface=INTERFACE, allowed_uids=(0, 1000),
-                 last_operation=7, **kwargs):
+                 last_operation=7, backoff=None, **kwargs):
         self.interface = interface
         self.allowed_uids = allowed_uids
         self.last_operation = last_operation
+        self.backoff = backoff if backoff is not None else RetryBackoff()
         self.manager = backend.ServiceManager(*args, **kwargs)
 
     def __getattr__(self, name):
         return getattr(self.manager, name)
+
+    def add_presence_handler(self, handler):
+        status = self.manager.add_presence_handler(handler)
+        if not status:
+            self.backoff.failed()
+        return status
+
+    def add_service_sync(self, name, local):
+        status = self.manager.add_service_sync(name, local)
+        if status:
+            self.backoff.failed()
+        else:
+            self.backoff.succeeded()
+        return status
 
     def new_local_object(self, interface, handler):
         if interface != self.interface:
@@ -75,9 +117,12 @@ class GuardedGbinder:
         self.backend = backend
         self.policy = dict(interface=interface, allowed_uids=allowed_uids,
                            last_operation=last_operation)
+        # One pace per provider: every retry builds a new ServiceManager.
+        self.backoff = RetryBackoff()
 
     def ServiceManager(self, *args, **kwargs):
-        return GuardedServiceManager(self.backend, *args, **self.policy, **kwargs)
+        return GuardedServiceManager(self.backend, *args, **self.policy,
+                                     backoff=self.backoff, **kwargs)
 
     def __getattr__(self, name):
         return getattr(self.backend, name)
