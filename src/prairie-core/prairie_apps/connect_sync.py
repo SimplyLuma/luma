@@ -837,9 +837,9 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
                                              account_wins=account_wins), file=stream)
                     if account_wins:
                         state[f"{scope}|returned"] = [*returned, "notes-layout"]
-                if notes_delta.settled and libraries.away("notes"):
+                if libraries.away("notes"):
                     _save_state(state, environment)     # what stays here is on disk before the window closes
-                    libraries.settled("notes")
+                    libraries.settled("notes", left=notes_delta.left)
             except HubResponseError as error:
                 if error.status == 401:
                     raise _reauthorise(address) from None
@@ -1380,6 +1380,9 @@ def set_service(service: str, on: bool, *, environment: dict[str, str] | None = 
     detail = ""
     with _sync_lock(environment):
         state = _load_state(environment)
+        if not on:
+            from .connect_library import settle_owners
+            settle_owners(environment=environment, identity=identity, address=address, http=http, state=state, scope=scope)
         if not on and service == "calendar":
             detail = disconnect_calendar(state, scope, environment, lambda: _save_state(state, environment))
         if not on and service == "contacts":
@@ -1410,6 +1413,7 @@ def set_service(service: str, on: bool, *, environment: dict[str, str] | None = 
 
 def sign_out(*, device_id: str = "", environment: dict[str, str] | None = None, http=None, out=None) -> str:
     """Sign a device out of Luma Connect. For this device, keep every local file."""
+    from .connect_library import after_sign_out, settle_owners
     from .connect_services import disconnect_calendar, stop_units
     stream = sys.stdout if out is None else out
     identity = load_identity(environment)
@@ -1421,6 +1425,8 @@ def sign_out(*, device_id: str = "", environment: dict[str, str] | None = None, 
     if target == identity.device_id:
         with _sync_lock(environment):
             state = _load_state(environment)
+            settle_owners(environment=environment, identity=identity, address=address, http=http, state=state,
+                          scope=f"{address}|{identity.device_id}")
             detail = disconnect_calendar(state, f"{address}|{identity.device_id}", environment,
                                          lambda: _save_state(state, environment))
             try:
@@ -1430,7 +1436,6 @@ def sign_out(*, device_id: str = "", environment: dict[str, str] | None = None, 
                     raise ConnectError(f"The hub could not sign this device out: {error}") from None
             stop_units()
             # Whose the libraries are, and what was last acknowledged, stay for the next sign-in.
-            from .connect_library import after_sign_out
             _save_state(after_sign_out(state), environment)
             device_file(environment).unlink(missing_ok=True)
             # The cache of other devices' history is cloud data, not this device's.

@@ -152,7 +152,8 @@ def finished(libraries, service: str) -> bool:
     if service == "notes":
         return "pulled_revision" in state.get(f"{scope}|notes-delta", {})
     if service in ("contacts", "calendar"):
-        return True     # Libraries.settled asks for "migrated"
+        return all(state.get(f"{scope}|{suffix}", {}).get("migrated") for suffix in
+                   {"contacts": ("contacts-dav",), "calendar": ("calendar", "tasks")}[service])
     from .connect_collections import active_collections
     from .connect_services import SERVICE_OF
     names = [f"collection|{entry.name}" for entry in active_collections(libraries.environment)
@@ -312,7 +313,9 @@ def first_list(collection, path, local, raw, *, reply, environment):
 
 def _differing(state, scope, kind, mine: dict[str, str], theirs: dict[str, str]) -> list[str]:
     record = state.get(f"{scope}|dav-withheld", {}).get(kind, {})
-    return [uid for uid, now in mine.items() if uid in theirs and theirs[uid] != now and record.get(uid, (None,))[0] != now]
+    # One kept back stays as it is; None: copied while the account couldn't be asked, it moves like the rest.
+    return [uid for uid, now in mine.items() if uid in theirs and theirs[uid] != now
+            and (record.get(uid, (None, None))[0] != now or record[uid][1] is None)]
 
 
 def _renamed(text: str, uid: str, new: str) -> str:

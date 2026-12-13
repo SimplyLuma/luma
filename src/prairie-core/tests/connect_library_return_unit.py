@@ -306,6 +306,7 @@ class MessagesReturn(LibraryCase):
             self.switch("B"); self.sync(); self.switch("A"); self.sync(); self.sync()
             self.assertEqual(ran, [])
         self.assertIn("made while another Luma account", self.held("messages"))
+        self.assertEqual(library.held_row("messages", self.env)["held_reason"], "changed-meanwhile")
 
 
 class MusicReturn(LibraryCase):
@@ -393,7 +394,7 @@ class PhotosReturn(LibraryCase):
             self.assertEqual(row(), {"held": ""}, "not said while it may pass")
             self.sync()
             self.assertIn("another Luma account", self.held("photos"))
-            self.assertEqual((row()["held_reason"], "local_count" in row()), ("checking", False))
+            self.assertEqual((row()["held_reason"], "local_count" in row()), ("changed-meanwhile", False))
             self.switch("B"); self.sync(); (pictures / "two.jpg").unlink(); (pictures / "one.jpg").unlink()
             self.switch("A"); self.sync()
             self.assertEqual(manifests["A"], a, "a photo deleted meanwhile stays in the account")

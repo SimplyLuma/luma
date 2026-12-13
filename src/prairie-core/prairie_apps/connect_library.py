@@ -22,10 +22,11 @@ service. A service missing from ``RETURN`` is never let through.
 
 ``libraries.json`` beside the sync state, kept through a sign-out. It names no account, only hashes:
 ``signed_in`` {registration, account, first, before}; ``accounts`` {account: its registrations here};
-``libraries`` {service: {account, away: {before, after}}}; ``held`` {service: reason} for every service,
+``libraries`` {service: {account, away: {before, after}, left: [items still held]}}; ``held`` {service: reason} for every service,
 on or off: what ``status``, the apps (``why_held``) and luma-coeditd go by; ``lasting``: those of them held by
 the pass before as well; ``told``, see connect_notice.py. ``before`` and ``after`` name files next to it with a mark for every page and photo
-(``_remember``); ``before`` is null when it wasn't taken as the other account signed in.
+(``_remember``); ``before`` is null when it wasn't taken as the other account signed in. ``signed_in`` also has
+``unnamed``: the sign-ins just before it whose account nobody could ask for.
 """
 
 from __future__ import annotations
@@ -218,6 +219,7 @@ def _away(data: dict, account: str, before: str | None) -> None:
     other account's library was away."""
     for entry in data["libraries"].values():
         if not account or entry.get("account") != account:
+            entry.pop("left", None)
             entry["away"] = {"before": entry.get("away", {}).get("before", before)}
 
 
@@ -228,19 +230,23 @@ def record_sign_in(identity, environment=None, *, late: bool = False) -> dict:
     before, registration = data["signed_in"], _registration(identity)
     if before.get("registration") == registration:
         return data
-    if before and not before.get("account"):
-        _away(data, "", before.get("before"))      # signed in and out again before anyone could ask who it was
-    # The lock file is made by the first pass of a signed-in device (push). A registration nobody could name has synced nothing.
-    first = (bool(before.get("first")) and not before.get("account") if before
+    # Signed in and out again before anyone could ask who it was: told once this one's account is known (_unnamed).
+    unnamed = [*before.get("unnamed", ()), {key: before.get(key) for key in ("registration", "before", "first", "old")}
+               | {"synced_before": before.get("synced_before", [])}] if before and not before.get("account") else []
+    # The lock file is made by the first pass of a signed-in device (push). A registration nobody could name has
+    # synced nothing, but one from before this record may have.
+    first = (bool(before.get("first")) and not before.get("account") and not before.get("old") if before
              else not (_file(environment).parent / ".sync.lock").exists())
     data["signed_in"] = {"registration": registration, "account": "", "first": first,
                          "before": None if late else _remember(environment, f"before-{registration[:12]}")}
+    if unnamed:
+        data["signed_in"]["unnamed"] = unnamed
     data.update(held={}, lasting=[])
     _save(data, environment)
     return data
 
 
-def _reason_held(service: str, environment) -> str:
+def _reason_held(service: str, environment, item: str = "") -> str:
     from .connect_sync import ConnectError, load_identity
     try:
         identity = load_identity(environment)
@@ -250,9 +256,11 @@ def _reason_held(service: str, environment) -> str:
     except ConnectError:
         return ACCOUNT_UNKNOWN
     if data.get("signed_in", {}).get("registration") != _registration(identity):
-        return ACCOUNT_UNKNOWN      # no pass has run since this sign-in
+        return CHECKING     # no pass has run since this sign-in, or since the update
     if not data["signed_in"].get("account"):
         return ACCOUNT_UNKNOWN if service in data.get("lasting", ()) else CHECKING
+    if item and item in data["libraries"].get(service, {}).get("left", ()):
+        return CHECKING
     return _shown(data, service)
 
 
@@ -276,25 +284,26 @@ def passing(service: str, notice: str) -> bool:
     return notice == sentence(service, CHECKING)
 
 
-def why_held(service: str, environment=None) -> str:
-    """Why this library isn't syncing, or "". Reads only: for ``status`` and the apps."""
+def why_held(service: str, environment=None, item: str = "") -> str:
+    """Why this library, or this ``item`` of it, isn't syncing, or "". Reads only: for ``status`` and the apps."""
     env = os.environ if environment is None else environment
     if env.get("FLATPAK_ID"):
         from .collaboration_transport import library_notice
         return library_notice()     # the record is the host's, not in the sandbox
-    reason = _reason_held(service, environment)
+    reason = _reason_held(service, environment, item)
     return sentence(service, reason, environment) if reason else ""
 
 
 def held_row(service: str, environment=None) -> dict:
     """What ``status`` says of a service that is on: ``held``, the sentence or "". A library of another or of no
     known account also has ``held_reason`` and, where it is cheap to know, ``local_count``: how much of it is here.
-    Any other reason is left out while it is new, and is ``checking`` once it lasts."""
+    Any other reason is left out while it is new. Once it lasts it is ``changed-meanwhile`` for what doesn't end by
+    itself (messages, calls, photos added or removed meanwhile), else ``checking``."""
     reason = _reason_held(service, environment)
     if reason not in ("", OTHER, OWNER_UNKNOWN):
         if not lasting(service, environment):
             return {"held": ""}
-        return {"held": sentence(service, reason, environment), "held_reason": CHECKING}
+        return {"held": sentence(service, reason, environment), "held_reason": reason if reason == ADDED else CHECKING}
     row: dict = {"held": sentence(service, reason, environment) if reason else ""}
     if reason in (OTHER, OWNER_UNKNOWN):
         row["held_reason"] = reason
@@ -361,11 +370,7 @@ def _empty(service: str, environment) -> bool:
             from .connect_sync import notes_store_path
             return not _tables(notes_store_path(environment), but=("metadata", "kept_versions", "note_crdt"))
         if service == "photos":
-            from .connect_photos import library_directory
-            def unreadable(error):
-                raise error
-            root = library_directory(environment)
-            return root.is_dir() and not any(files for _d, _s, files in os.walk(root, onerror=unreadable))
+            return False    # an empty folder looks the same as one whose drive isn't mounted
         if service in ("messages", "calls"):
             from .connect_messages import _store
             return not _tables(_store(service, environment)[0], but=("meta", "metadata"))
@@ -403,6 +408,17 @@ def _empty(service: str, environment) -> bool:
         return False
 
 
+def settle_owners(**how) -> None:
+    """Before a sign-out or a service turned off takes away what tells the owner, if no pass has settled it yet."""
+    from .connect_sync import ConnectError
+    try:
+        libraries = Libraries(**how)
+        if not libraries.data["signed_in"].get("account"):
+            libraries.gate({})
+    except (ConnectError, OSError):
+        pass        # signing out goes on; what is known so far is written down
+
+
 class Libraries:
     """The owners, for one pass of one registration. Called under the sync lock."""
 
@@ -419,7 +435,7 @@ class Libraries:
             if not recorded:
                 # Signed in before this record was kept.
                 signed = self.data["signed_in"]
-                signed["first"] = not self._earlier_sign_in()
+                signed.update(first=not self._earlier_sign_in(), old=True)
                 if f"{scope}|revision" in state:
                     from .connect_services import enabled_services
                     services = enabled_services(_file(environment).parent)
@@ -437,6 +453,28 @@ class Libraries:
             self._reply = _account(self.http, self.identity, self.address)
         return self._reply
 
+    def _unnamed(self) -> None:
+        """The sign-ins just before this one whose account nobody could ask for. This account lists them: nobody
+        else was here, and what the first of them says of its library is true of this one's."""
+        from .connect_sync import ConnectError
+        signed = self.data["signed_in"]
+        unnamed = signed.pop("unnamed", [])
+        try:
+            own = {_hash(device) for device in self._own_devices()} if unnamed else set()
+        except ConnectError:
+            own = set()
+        for earlier in unnamed:
+            mine = earlier["registration"] in own
+            if not mine:
+                for service in RETURN:      # also a library that never synced: what was made under that account isn't this one's
+                    self.data["libraries"].setdefault(service, {"account": ""})
+            _away(self.data, self.account if mine else "", earlier.get("before"))
+            if mine:
+                self.data.setdefault("accounts", {}).setdefault(self.account, []).append(earlier["registration"])
+        # Only the first can be from before this record; those after it have synced nothing.
+        if unnamed and unnamed[0].get("old") and all(earlier["registration"] in own for earlier in unnamed):
+            signed.update(first=bool(unnamed[0].get("first")), synced_before=unnamed[0]["synced_before"])
+
     def _identify(self) -> None:
         """Whose this registration is; asked once, a registration never changes account."""
         from .connect_sync import AuthorisationError, ConnectError
@@ -452,6 +490,7 @@ class Libraries:
                 self.state[key] = self._known(found)
         self.account = str(self.state.get(key) or "")
         if self.account and self.data["signed_in"].get("account") != self.account:
+            self._unnamed()
             self.data["signed_in"]["account"] = self.account
             _away(self.data, self.account, self.data["signed_in"].get("before"))
             registrations = self.data.setdefault("accounts", {}).setdefault(self.account, [])
@@ -542,7 +581,7 @@ class Libraries:
                 enabled[service] = False
                 if on:
                     stopped[service] = reason
-            elif self.away(service):
+            elif self.away(service) and "left" not in self.data["libraries"][service]:
                 held[service] = CHECKING        # until settled()
         before = self.data["held"]
         self.data.update(held=held, lasting=[service for service, reason in held.items()
@@ -564,7 +603,8 @@ class Libraries:
         """Marks no library needs any more."""
         used = {name for entry in self.data["libraries"].values() for name in entry.get("away", {}).values()}
         if not self.account:
-            used.add(self.data["signed_in"].get("before"))
+            signed = self.data["signed_in"]
+            used.update(entry.get("before") for entry in (signed, *signed.get("unnamed", ())))
         for path in _file(self.environment).parent.glob("library-*.json"):
             if path.name not in used:
                 path.unlink(missing_ok=True)
@@ -662,6 +702,7 @@ class Libraries:
         """{before, after}: the mark of every page when another account signed in here, and when this one was back."""
         away = self.away("notes")
         return away and {**{name: self._marks(away.get(name), "notes") for name in ("before", "after")},
+                         "left": self.data["libraries"]["notes"].get("left"),
                          "keep": lambda value: keep_here(self.environment, "notes-arrangement", value)}
 
     def hold(self, service: str, reason: str) -> str:
@@ -670,17 +711,24 @@ class Libraries:
         self._save()
         return sentence(service, reason, self.environment)
 
-    def settled(self, service: str) -> None:
-        """What was changed here while another account was signed in is sorted out."""
+    def settled(self, service: str, left=()) -> None:
+        """What was changed here while another account was signed in is sorted out, but for the items ``left``:
+        the library syncs, and only those are still held."""
         # The address book service may have been away: Personal has not been looked at then.
         for suffix in {"contacts": ("contacts-dav",), "calendar": ("calendar", "tasks")}.get(service, ()):
-            if not self.state.get(f"{self.scope}|{suffix}", {}).get("migrated"):
+            if not self.state.get(f"{self.scope}|{suffix}", {}).keys() & {"migrated", "sorted"}:
                 return
         if "adopt" in (self.away(service) or {}):
             from .connect_adopt import finished
-            if not finished(self, service):
+            if left or not finished(self, service):
                 return
             self.data["libraries"][service]["account"] = self.account
+        if left:
+            self.data["libraries"][service]["left"] = sorted(left)
+            self.data["held"].pop(service, None)
+            self._save()
+            return
+        self.data["libraries"].get(service, {}).pop("left", None)
         if self.data["libraries"].get(service, {}).pop("away", None) is not None:
             key = f"{self.scope}|returning"
             self.state[key] = [name for name in self.state.get(key, []) if name != service]
@@ -698,6 +746,7 @@ def returning(state: dict, scope: str, service: str) -> bool:
 # copied]}} names what isn't sent as long as it is as it was then:
 # - copied (True): the account had it. Gone from there since: deleted on another device.
 # - not copied (False): added or changed here while another account was signed in.
+# - None: copied while the account couldn't be asked. Nothing is kept back: it moves as it did before this record.
 # Changed again afterwards it is the person's own change, and goes the way of everything in Personal.
 
 _VOLATILE = re.compile(r"(LAST-MODIFIED|DTSTAMP|CREATED|SEQUENCE|REV|PRODID|X-EVOLUTION[^:;]*)[:;]", re.IGNORECASE)
@@ -711,10 +760,13 @@ def contents(text: str) -> str:
 
 def copied(state: dict, scope: str, kind: str, items: dict[str, str], theirs) -> None:
     """``items`` {uid: contents} are in Personal now as copies of the account's. ``theirs``: what the account
-    has, None when it can't be asked. One it never got isn't deleted there: it stays the person's to send."""
+    has, None when it can't be asked: only what an earlier copy says is known then. One it never got isn't deleted
+    there: it stays the person's to send."""
     record = state.setdefault(f"{scope}|dav-withheld", {}).setdefault(kind, {})
     for uid, now in items.items():
-        if theirs is None or uid in theirs:
+        if theirs is None:
+            record[uid] = [now, True if record.get(uid) == [now, True] else None]
+        elif uid in theirs:
             record[uid] = [now, True]
         else:
             record.pop(uid, None)
@@ -722,9 +774,10 @@ def copied(state: dict, scope: str, kind: str, items: dict[str, str], theirs) ->
 
 def to_move(state: dict, scope: str, kind: str, items: dict[str, str], first: bool) -> set[str]:
     """Which of Personal's items may move into the account: all of them on the ``first`` pass of a sign-in,
-    then only those kept back so far that were changed."""
+    then only those kept back so far that were changed, and copies made while the account couldn't be asked."""
     record = state.get(f"{scope}|dav-withheld", {}).get(kind, {})
-    return {uid for uid, now in items.items() if first or record.get(uid, (now,))[0] != now}
+    return {uid for uid, now in items.items() if first or record.get(uid, (now, True))[0] != now
+            or record.get(uid, (now, True))[1] is None}
 
 
 def keep_back(state: dict, scope: str, kind: str, items: dict[str, str], theirs) -> tuple[set[str], set[str]]:
@@ -735,6 +788,8 @@ def keep_back(state: dict, scope: str, kind: str, items: dict[str, str], theirs)
     stay, known = set(), set()
     for uid, now in items.items():
         then = record.get(uid)
+        if then and then[0] == now and then[1] is None:
+            continue
         if then and then[0] == now:
             (known if then[1] and uid in theirs else stay).add(uid)
         elif back:

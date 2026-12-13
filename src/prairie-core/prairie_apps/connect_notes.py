@@ -185,10 +185,10 @@ class NotesDeltaSync:
     def __init__(self, *, address: str, token: str, device_id: str, http, state: dict, scope: str,
                  store_path: Path, observed_at: int, clock: Callable[[], float] = time.time,
                  attachments: Path | None = None, away: dict | None = None) -> None:
-        # {before, after}: another account was signed in here (Libraries.pages_away). ``settled`` says
-        # that every page changed here in that time has been dealt with.
+        # {before, after, left}: another account was signed in here (Libraries.pages_away). ``left``: the pages
+        # changed here in that time that couldn't be dealt with yet; after the first pass only those are looked at.
         self.away = away
-        self.settled = away is None
+        self.left: set[str] = set()
         self._waiting: set[str] = set()
         self.address = address
         self.token = token
@@ -304,7 +304,7 @@ class NotesDeltaSync:
                     totals[key] += counts[key]
                 if not counts["conflicts"]:
                     break
-            self.settled = not self._waiting
+            self.left = set(self._waiting)
             self._check_host_pictures()
             totals["uploaded"] += self._upload_pending()
         finally:
@@ -570,11 +570,14 @@ class NotesDeltaSync:
                   if isinstance(item, dict) and isinstance(item.get("id"), str)
                   and isinstance(item.get("etag"), str) and isinstance(item.get("body"), str)}
         acked, withheld = self.record["notes"], self.record["withheld"]
+        left = self.away.get("left")
         kept, arranged = 0, False
         store = NotesStore(self.store_path)
         try:
             names = {folder.id: folder.name for folder in store.list_folders()}
             for gone in store.list_notes(deleted=True):
+                if left is not None and gone.id not in left:
+                    continue
                 known, item = acked.get(gone.id), remote.get(gone.id)
                 if known and not self._meanwhile(gone):
                     continue    # deleted here under this account, before the other one signed in
@@ -588,7 +591,7 @@ class NotesDeltaSync:
                     if not self._take(store, item, gone):
                         self._waiting.add(gone.id)
             for mine in store.list_notes():
-                if withheld.get(mine.id) == mine.modified_at:
+                if withheld.get(mine.id) == mine.modified_at or (left is not None and mine.id not in left):
                     continue
                 known, item = acked.get(mine.id), remote.get(mine.id)
                 sent = self._sent(store, mine, names)
