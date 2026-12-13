@@ -24,6 +24,7 @@ def place(name, latitude=1.0):
 
 
 class Adopt(cut.Dav):
+    locals().update({name: None for name in dir(cut.Dav) if name.startswith("test_")})
     ON = ("notes", "weather-places", "contacts", "calendar")
 
     def texts(self, component, url, *_a):
@@ -35,6 +36,9 @@ class Adopt(cut.Dav):
     def setUp(self):
         super().setUp()
         patch = mock.patch.object(adopt, "server_texts", self.texts); patch.start(); self.addCleanup(patch.stop)
+
+    def sync(self, env=None, fails=True):
+        return super().sync(env, fails)
 
     def put_places(self, env, *places):
         path = WEATHER.path(env); path.parent.mkdir(parents=True, exist_ok=True); path.write_text(json.dumps(places))
@@ -70,6 +74,8 @@ class Adopt(cut.Dav):
         for name in ("trash", "oldtrash"):
             self.store().soft_delete_note(self.ids[name])
         self.put_places(self.other, place("Same"), place("Differs", 9.0), place("There"))
+        from prairie_apps import connect_services as services
+        services.save_enabled(sync.connect_data_directory(self.other), {s: s in ("notes", "weather-places") for s in services.SERVICE_IDS}, self.other)
         self.join("A", self.other); self.sync(self.other)
         for kind in self.evo.personal:
             server = self.evo.server["A", kind]
