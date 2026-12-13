@@ -126,6 +126,8 @@ class MemoryStore:
     def lookup(self, table: str, entry: str) -> dict[str, list[str]]:
         return {app: list(values) for app, values in self.tables.get(table, {}).get(entry, {}).items()}
 
+    rows = lookup
+
     def set(self, table: str, entry: str, app: str, values: list[str]) -> None:
         self.tables.setdefault(table, {}).setdefault(entry, {})[app] = list(values)
         self._save()
@@ -143,11 +145,16 @@ class MemoryStore:
             self.path.write_text(json.dumps(self.tables))
 
 
+class StoreUnavailable(Exception):
+    """The permission store did not answer: what it holds is not known."""
+
+
 class PortalStore:
     """``org.freedesktop.impl.portal.PermissionStore`` on the session bus."""
 
     NAME = "org.freedesktop.impl.portal.PermissionStore"
     PATH = "/org/freedesktop/impl/portal/PermissionStore"
+    NOT_FOUND = "org.freedesktop.portal.Error.NotFound"
 
     def __init__(self, bus=None) -> None:
         from gi.repository import Gio
@@ -161,11 +168,23 @@ class PortalStore:
                                   self.Gio.DBusCallFlags.NONE, 10000, None)
 
     def lookup(self, table: str, entry: str) -> dict[str, list[str]]:
+        try:
+            return self.rows(table, entry)
+        except StoreUnavailable:
+            return {}
+
+    def rows(self, table: str, entry: str) -> dict[str, list[str]]:
+        """``lookup`` for a caller that writes what it finds missing: raises when the store did not answer.
+
+        The store answers NotFound for an entry nobody wrote yet; that one is empty.
+        """
         from gi.repository import GLib
         try:
             result = self._call("Lookup", GLib.Variant("(ss)", (table, entry)), "(a{sas}v)")
-        except GLib.Error:
-            return {}
+        except GLib.Error as error:
+            if self.Gio.DBusError.get_remote_error(error) == self.NOT_FOUND:
+                return {}
+            raise StoreUnavailable(error.message) from error
         return {app: list(values) for app, values in result.unpack()[0].items()}
 
     def set(self, table: str, entry: str, app: str, values: list[str]) -> None:
