@@ -328,7 +328,7 @@ timeout 120s xvfb-run -a --server-args="-screen 0 1920x1080x24" dbus-run-session
 rm -rf "$username_root"
 # Luma Hub sync engine: exporter, shared lists/photos, Tide sources, messages/calls logs,
 # and which install (system package or Flatpak) of each synced app it targets.
-for unit in connect_sync_unit connect_profile_unit connect_shared_unit connect_tide_unit connect_messages_unit messages_cloud_unit connect_leaf_unit messages_accounts_unit connect_installs_unit connect_notes_unit connect_watch_unit notes_model_unit notes_layout_sync_unit notes_crdt_unit connect_calendar_unit connect_tasks_unit connect_hardening_unit collaboration_recipients_unit collaboration_ownership_unit collaboration_transport_unit collaboration_generation_unit phone_shared_data_unit; do
+for unit in connect_sync_unit connect_profile_unit connect_shared_unit connect_tide_unit connect_messages_unit messages_cloud_unit connect_leaf_unit messages_accounts_unit connect_installs_unit connect_notes_unit connect_notes_deletions_unit notes_deleted_unit notes_deleted_elsewhere_unit connect_watch_unit notes_model_unit notes_layout_sync_unit notes_library_sync_unit notes_crdt_unit connect_calendar_unit connect_tasks_unit connect_hardening_unit collaboration_recipients_unit collaboration_ownership_unit collaboration_transport_unit collaboration_generation_unit phone_shared_data_unit; do
   env PYTHONPATH=%{buildroot}%{python3_sitelib} HOME=$(mktemp -d) python3 tests/$unit.py
 done
 # Notes invitation kinds, readonly recovery and live metadata invalidation.
@@ -566,6 +566,26 @@ dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x900x24" \
     LUMA_NOTES_STYLE_PATH=%{buildroot}%{_datadir}/prairie-core/notes.css \
     PYTHONPATH=%{buildroot}%{python3_sitelib} \
   python3 tests/notes_live_reload_runtime.py
+
+# Notes' Recently Deleted: its row, its list, a page read only, Restore, the notice that leads there, and what
+# sync does meanwhile; at window and phone width.
+dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x900x24" \
+  env GSK_RENDERER=cairo PRAIRIE_EDS_MODE=disabled HOME=$(mktemp -d) \
+    LUMA_APPKIT_TOKENS_PATH=%{_datadir}/luma-appkit/luma-appkit-tokens.css \
+    LUMA_APPKIT_STYLE_PATH=%{_datadir}/luma-appkit/luma-appkit.css \
+    PRAIRIE_STYLE_PATH=%{buildroot}%{_datadir}/prairie-core/prairie.css \
+    LUMA_NOTES_STYLE_PATH=%{buildroot}%{_datadir}/prairie-core/notes.css \
+    PYTHONPATH=%{buildroot}%{python3_sitelib} \
+  python3 tests/notes_deleted_runtime.py
+# Undo in an open note ends at the note as it was opened.
+dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x900x24" \
+  env GSK_RENDERER=cairo PRAIRIE_EDS_MODE=disabled HOME=$(mktemp -d) \
+    LUMA_APPKIT_TOKENS_PATH=%{_datadir}/luma-appkit/luma-appkit-tokens.css \
+    LUMA_APPKIT_STYLE_PATH=%{_datadir}/luma-appkit/luma-appkit.css \
+    PRAIRIE_STYLE_PATH=%{buildroot}%{_datadir}/prairie-core/prairie.css \
+    LUMA_NOTES_STYLE_PATH=%{buildroot}%{_datadir}/prairie-core/notes.css \
+    PYTHONPATH=%{buildroot}%{python3_sitelib} \
+  python3 tests/notes_undo_runtime.py
 
 for fixture in empty_states_runtime_smoke rest_empty_states_runtime_smoke; do
   dbus-run-session -- xvfb-run -a --server-args="-screen 0 1920x1200x24" \

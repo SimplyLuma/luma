@@ -15,6 +15,8 @@ from .connect_sync import ConnectError, HubResponseError, hub_url
 
 HUB = 'https://hub.simplyluma.com'
 MAX_REPLY = 8 * 1024 * 1024
+# The one request with a query: the account's note changes after a revision.
+NOTES_SINCE = re.compile(r'/api/hub/sync/notes\?since=[0-9]+')
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -35,7 +37,8 @@ class NotesHubClient:
     def request(self, method, path, *, token='', payload=None):
         if token and (not isinstance(token, str) or len(token) > 16384 or any(ord(c) < 33 or ord(c) > 126 for c in token)):
             raise ConnectError('Invalid Notes authorization credential.')
-        if not path.startswith('/api/hub/') or '?' in path or '#' in path:
+        if (not path.startswith('/api/hub/') or '#' in path
+                or '?' in path and not (method == 'GET' and NOTES_SINCE.fullmatch(path))):
             raise ConnectError('Unsupported Notes account request.')
         body = None if payload is None else json.dumps(payload, allow_nan=False).encode('utf-8')
         if body is not None and len(body) > MAX_REPLY:
