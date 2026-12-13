@@ -613,3 +613,14 @@ reported, and the page keeps renewing its discovery lease until the adapter
 is powered (also after power returns from Quick Options). Test:
 `luma-settings-live-bluetooth` (its BlueZ keeps one agent and one discovery
 per sender; GNOME's panel holds both on the shared connection).
+
+`0129-lumaui-bluetooth-discovery-only-while-shown.patch`: the Bluetooth page
+renewed its discovery lease for as long as the page was open, so Settings
+left in the background (a phone after pairing) kept BlueZ inquiring every
+few seconds. Inquiry shares the radio with connected devices and starved
+A2DP on a Pixel 8 Pro into stop/start audio with WirePlumber "Missing
+completion reports" (smooth again with discovery stopped). The page now
+renews only while its window is mapped and neither minimized nor suspended
+by the compositor, gives the lease up at once when it is hidden, and starts
+again when it is shown. Leaving the page or closing Settings also gives the
+lease up immediately instead of after the 30 s lapse.
