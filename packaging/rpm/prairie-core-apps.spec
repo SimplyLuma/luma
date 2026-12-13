@@ -331,6 +331,10 @@ rm -rf "$username_root"
 for unit in connect_sync_unit connect_profile_unit connect_shared_unit connect_tide_unit connect_messages_unit messages_cloud_unit connect_leaf_unit messages_accounts_unit connect_installs_unit connect_notes_unit connect_notes_deletions_unit notes_deleted_unit notes_deleted_elsewhere_unit notes_clearing_unit connect_watch_unit notes_model_unit notes_layout_sync_unit notes_library_sync_unit notes_crdt_unit connect_calendar_unit connect_tasks_unit connect_hardening_unit collaboration_recipients_unit collaboration_ownership_unit collaboration_transport_unit collaboration_generation_unit phone_shared_data_unit; do
   env PYTHONPATH=%{buildroot}%{python3_sitelib} HOME=$(mktemp -d) python3 tests/$unit.py
 done
+# Notes' handwriting, its sync, and attached files. The ink is the kit's, from the installed developer platform.
+for unit in notes_ink_unit notes_ink_sync_unit notes_files_unit; do
+  env PYTHONPATH=%{buildroot}%{python3_sitelib} HOME=$(mktemp -d) python3 tests/$unit.py
+done
 # Notes invitation kinds, readonly recovery and live metadata invalidation.
 timeout 120s xvfb-run -a --server-args="-screen 0 1440x1080x24" dbus-run-session -- \
   env GSK_RENDERER=cairo GTK_A11Y=none GSETTINGS_BACKEND=memory \
