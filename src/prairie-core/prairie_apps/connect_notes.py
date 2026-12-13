@@ -186,9 +186,8 @@ def held_by_document(store: NotesStore, note_id: str, item: dict) -> bool:
 def placed_here(mine: Note, details: dict | None, pictures: list[str], known: dict | None, item: dict, folders,
                 kinds=("ink", "ogg")) -> dict | None:
     """The text here is the one last synced (``known``: its ``etag`` and ``meta``), so a newer one from the host
-    replaces it, though the page was moved here, or got another icon or formatting: what of that is this
-    device's, to be done again on the host's version (formatting belongs to the text it was on). None: the text
-    was changed here, or the page has blobs of these ``kinds`` that the host's version lacks."""
+    replaces it, though the page was moved here, or got another icon: what of that is this device's, to be done
+    again on the host's version. None: the text or its formatting was changed here, or the page has blobs of these ``kinds`` that the host's version lacks."""
     from .notes_sync_metadata import digest
     meta = item.get("meta") if isinstance(item.get("meta"), dict) else {}
     theirs = detail_blobs([run for run in meta.get("runs") or [] if isinstance(run, dict)])
@@ -206,13 +205,17 @@ def placed_here(mine: Note, details: dict | None, pictures: list[str], known: di
         changed["favorite"] = mine.favorite
     if details is None:
         return changed if folder == mine.folder_id else {**changed, "folder_id": mine.folder_id}
-    if folder != mine.folder_id:
-        return {**changed, "folder_id": mine.folder_id, "parent": details["parent"], "order": details["order"],
-                **({"mark": details["mark"]} if details["mark"] else {})}
-    for fields in (("order",), ("mark",), ("parent",), ("parent", "order"), ("mark", "order"),
+    for fields in ((), ("order",), ("mark",), ("parent",), ("parent", "order"), ("mark", "order"),
                    ("mark", "parent", "order")):
         if meta and digest({**details, **{key: meta.get(key) for key in fields}}) == known.get("meta"):
+            if folder != mine.folder_id:
+                fields = {*fields, "parent", "order"}
+                changed["folder_id"] = mine.folder_id
             return {**changed, **{key: details[key] for key in fields}}
+    if meta and known.get("meta"):
+        return None   # The formatting was changed here: a box ticked, a link made.
+    if folder != mine.folder_id:
+        return {**changed, "folder_id": mine.folder_id, "parent": details["parent"], "order": details["order"]}
     return changed
 
 

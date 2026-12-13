@@ -442,5 +442,84 @@ class NotesApp(unittest.TestCase):
         self.settled("Wednesday", page="Wednesday")
 
 
+TEXT = "milk\neggs"
+HERE = {"ticked": ({"start": 0, "end": 4, "style": "checklist"}, {"start": 5, "end": 9, "style": "checklist"},
+                   {"start": 0, "end": 4, "style": "checked"}),
+        "link": ({"start": 0, "end": 4, "style": "link", "href": "https://example.org/a"},),
+        "highlight": ({"start": 0, "end": 4, "style": "highlight"},)}
+
+
+def kept(stores, run):
+    """The run is still on some page, at least on one device."""
+    return any(any(run["style"] == other["style"] for note in store.list_notes() for other in note.runs)
+               for store in stores)
+
+
+class Formatting(Case):
+    def stores(self):
+        return [device.store for device in self.devices]
+
+    def start(self):
+        self.page = "00000000-0000-4000-8000-000000000001"
+        self.a.make(self.page, "Page", TEXT)
+        self.settle()
+
+    def settle(self):
+        self.round(4)
+
+    def put(self, which, body, runs):
+        {"a": self.a, "b": self.b}[which].store.update_note(self.page, title="Page", body=body, runs=runs)
+
+    def test_formatting_here_text_there(self):
+        for name, runs in HERE.items():
+            with self.subTest(name):
+                self.doCleanups(); self.setUp(); self.start()
+                self.put("b", TEXT, runs)
+                self.put("a", TEXT + "\nbread", ())
+                self.settle()
+                for store in self.stores():
+                    self.assertIn(TEXT + "\nbread", [n.body for n in store.list_notes()])
+                self.assertTrue(kept(self.stores(), runs[-1]), f"{name}: on no page any more")
+
+
+class FormattingInTheApp(Formatting):
+    def setUp(self):
+        from notes_library_sync_unit import DeletionTests
+        self.case = DeletionTests("test_pages_the_hub_lost_go_up_again")
+        self.case.setUp()
+        self.addCleanup(self.case.tearDown)
+
+    def stores(self):
+        return [self.case.stores[n] for n in "ab"]
+
+    def start(self):
+        self.page = self.case.stores["a"].create_note(title="Page", body=TEXT).id
+        self.settle()
+
+    def settle(self):
+        self.case.round("abababab")
+
+    def put(self, which, body, runs):
+        self.case.stores[which].update_note(self.page, title="Page", body=body, runs=runs)
+
+
+class DamagedRecords(Case):
+    def damaged(self, key, value):
+        ids = self.fill(2)
+        with self.b.store.connection:
+            self.b.store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)",
+                                            (key.format(ids[0]), value))
+        self.a.write(ids[1], "newer")
+        self.round(3)
+        self.assertEqual(sorted(n.body for n in self.b.store.list_notes()), sorted(n.body for n in self.a.store.list_notes()))
+        self.assertIn("newer", [n.body for n in self.b.store.list_notes()])
+
+    def test_damaged(self):
+        for key in ("sync-version:{}", "sync-library"):
+            for value in ("", "{", "null", "[]", "{}", '"x"', '{"etag": 3}'):
+                with self.subTest(key=key, value=value):
+                    self.doCleanups(); self.setUp(); self.damaged(key, value)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -54,9 +54,19 @@ def is_past(row: dict | None, item: dict) -> bool:
     return bool(row) and at < str(row.get("at")) and _version(str(item.get("etag")), at) in row.get("past", ())
 
 
+def _read(value: str) -> object:
+    try:
+        return json.loads(value)
+    except ValueError:
+        return None
+
+
 def rows(store) -> dict[str, dict]:
-    return {key.removeprefix(ROW): json.loads(value) for key, value in store.connection.execute(
+    """A record that cannot be read is as none."""
+    found = {key.removeprefix(ROW): _read(value) for key, value in store.connection.execute(
         "SELECT key,value FROM metadata WHERE key LIKE ?", (ROW + "%",))}
+    return {note_id: row for note_id, row in found.items()
+            if isinstance(row, dict) and isinstance(row.get("etag"), str) and isinstance(row.get("past", []), list)}
 
 
 def put_row(connection, note_id: str, row: dict) -> None:
@@ -66,7 +76,8 @@ def put_row(connection, note_id: str, row: dict) -> None:
 
 def library(store) -> list | None:
     row = store.connection.execute("SELECT value FROM metadata WHERE key=?", (LIBRARY,)).fetchone()
-    return json.loads(row[0]) if row else None
+    mark = _read(row[0]) if row else None
+    return mark if isinstance(mark, list) and len(mark) == 2 and type(mark[0]) is int else None
 
 
 def renew_library(connection, *seen) -> list:
