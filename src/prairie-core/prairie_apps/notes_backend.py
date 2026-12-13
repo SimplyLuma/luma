@@ -254,6 +254,14 @@ class NotesStore:
         with self.connection:
             self.connection.execute("UPDATE note_crdt SET taken_from=? WHERE note_id=?", (device or None, note_id))
 
+    def forget_sync(self) -> None:
+        """What is left in an empty library of the account it synced with: the next exchange is the first."""
+        with self.connection:
+            for table in ("note_crdt", "kept_versions"):
+                self.connection.execute(f"DELETE FROM {table}")
+            self.connection.execute("DELETE FROM metadata WHERE key IN ('cloud-layout','sidebar-root-order') "
+                                    "OR key LIKE 'connect-parent:%' OR key LIKE 'mark:%' OR key LIKE 'folder-parent:%'")
+
     def drop_page_state(self, note_id: str) -> None:
         """The page's live document is another account's work: the next one comes from the account."""
         with self.connection:

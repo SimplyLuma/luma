@@ -389,7 +389,14 @@ class PhotosReturn(LibraryCase):
             time.sleep(1.1); self.switch("B"); self.sync(); add("two.jpg"); self.sync()
             self.switch("A"); self.sync()
             self.assertEqual((manifests["A"], manifests["B"]), (a, []))
+            row = lambda: library.held_row("photos", self.env)
+            self.assertEqual(row(), {"held": ""}, "not said while it may pass")
+            self.sync()
             self.assertIn("another Luma account", self.held("photos"))
+            self.assertEqual((row()["held_reason"], "local_count" in row()), ("checking", False))
+            self.switch("B"); self.sync(); (pictures / "two.jpg").unlink(); (pictures / "one.jpg").unlink()
+            self.switch("A"); self.sync()
+            self.assertEqual(manifests["A"], a, "a photo deleted meanwhile stays in the account")
 
 
 if __name__ == "__main__":

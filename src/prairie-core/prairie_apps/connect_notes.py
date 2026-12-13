@@ -530,11 +530,21 @@ class NotesDeltaSync:
         return counts
 
     def _meanwhile(self, note: Note) -> bool:
-        """Whether this version of a page was made here while another account was signed in."""
-        from .connect_library import mark
+        """Whether this page was changed here while another account was signed in, whatever was done to it since."""
         before, after = self.away.get("before"), self.away.get("after")
-        now = mark(note)
-        return before is None or (before.get(note.id) != now and (after is None or after.get(note.id) == now))
+        if after is not None and note.id not in after:
+            return False    # made since this account is back
+        return before is None or after is None or before.get(note.id) != after[note.id]
+
+    def _rewritten(self, note: Note, item: dict) -> bool:
+        """Whether the page's title or contents may be another than the account's, not only its icon or place."""
+        from .connect_library import page_contents
+        before = (self.away.get("before") or {}).get(note.id)
+        if before and before[0] == page_contents(note):
+            return False
+        meta = item.get("meta")
+        return (note.title, note.body) != (_clean_note_title(str(item.get("title", ""))), item["body"]) or (
+            not isinstance(meta, dict) or list(meta.get("runs") or []) != list(note.runs))
 
     def _set_aside(self) -> int:
         """Back on this library's account after another was signed in here: what was done on this device
@@ -543,6 +553,8 @@ class NotesDeltaSync:
         - A page deleted here meanwhile: the deletion is not sent; the account's page comes back.
         - A page changed here meanwhile: the account's version is the page again, and this device's version
           is kept next to it as "… (other copy)", also when it was edited in the app.
+        - A page only moved, or given another icon: the account's place and icon, without a copy of the page;
+          this device's are kept in a file (connect_library.keep_here).
         - Those copies, and pages written here meanwhile, stay on this device until they are edited again.
         - A page the account no longer has, changed here meanwhile, stays here and is not sent.
 
@@ -558,7 +570,7 @@ class NotesDeltaSync:
                   if isinstance(item, dict) and isinstance(item.get("id"), str)
                   and isinstance(item.get("etag"), str) and isinstance(item.get("body"), str)}
         acked, withheld = self.record["notes"], self.record["withheld"]
-        kept = 0
+        kept, arranged = 0, False
         store = NotesStore(self.store_path)
         try:
             names = {folder.id: folder.name for folder in store.list_folders()}
@@ -571,16 +583,16 @@ class NotesDeltaSync:
                         acked.pop(gone.id, None)
                     else:
                         self._waiting.add(gone.id)
-                elif self._take(store, item, gone):
-                    store.drop_page_state(gone.id)
                 else:
-                    self._waiting.add(gone.id)
+                    store.drop_page_state(gone.id)
+                    if not self._take(store, item, gone):
+                        self._waiting.add(gone.id)
             for mine in store.list_notes():
                 if withheld.get(mine.id) == mine.modified_at:
                     continue
                 known, item = acked.get(mine.id), remote.get(mine.id)
                 sent = self._sent(store, mine, names)
-                if known and known.get("sent") in (sent, _sent_hash(_item(mine, names))):
+                if known and known.get("sent") == sent:
                     continue
                 same = item is not None and local_etag(mine) == item["etag"]
                 # A copy made below by a pass that was cut off before it could note it.
@@ -594,21 +606,34 @@ class NotesDeltaSync:
                     acked.pop(mine.id, None)
                     withheld[mine.id] = mine.modified_at
                     continue
+                # Its live document holds what was written meanwhile too; it goes before the page is the account's.
+                store.drop_page_state(mine.id)
+                theirs = str(item.get("folder_name") or "")
+                if theirs and mine.folder_id and mine.folder_id == item.get("folder_id") and names.get(mine.folder_id) != theirs:
+                    store.rename_folder(mine.folder_id, theirs)     # it is sent with every page in the folder
+                    names[mine.folder_id] = theirs
+                    sent = self._sent(store, mine, names)
                 if same and _details_digest(item) is None:
                     acked[mine.id] = {"etag": item["etag"], "sent": sent}
                     continue
                 if same and _details_digest(item) == _details_digest(self._describe(store, mine, names)):
                     acked[mine.id] = {"etag": item["etag"], "sent": sent, **_meta_fields(known, item.get("meta"))}
                     continue
-                version = kept_version(mine.id, sent)
-                copy = store.keep_other_copy(version, title=f"{mine.title or 'Untitled page'}{CONFLICT_SUFFIX}",
-                                             body=mine.body, runs=mine.runs, folder_id=mine.folder_id)
+                copy = None
+                if self._rewritten(mine, item):
+                    copy = store.keep_other_copy(
+                        kept_version(mine.id, sent), title=f"{mine.title or 'Untitled page'}{CONFLICT_SUFFIX}",
+                        body=mine.body, runs=mine.runs, folder_id=mine.folder_id)
+                elif not arranged:
+                    arranged = True
+                    self.away["keep"]({note.id: {
+                        "title": note.title, "folder": names.get(note.folder_id or "", ""), "favorite": note.favorite,
+                        "icon": store.get_mark("note", note.id), "order": note.sort_order,
+                        "parent": store.parent_of(note.id)} for note in store.list_notes()})
                 if copy is not None:
                     withheld[copy.id] = store.get_note(copy.id).modified_at
                     kept += 1
-                if self._take(store, item, mine, ink=False):
-                    store.drop_page_state(mine.id)      # its live document holds what was written meanwhile too
-                else:
+                if not self._take(store, item, mine, ink=False):
                     self._waiting.add(mine.id)
         finally:
             store.close()
