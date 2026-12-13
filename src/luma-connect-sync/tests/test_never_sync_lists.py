@@ -37,6 +37,13 @@ class NeverSyncLists(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(now.get(name, []), RELEASED.get(name, []), __doc__)
 
+    def test_a_log_is_never_listed_without_its_database(self) -> None:
+        """The database would sync without its newest writes, or beside another state's log. A -shm holds nothing."""
+        for name, patterns in RELEASED.items():
+            for pattern in patterns:
+                if pattern.endswith(("-wal", "-journal")):
+                    self.assertIn(pattern.rpartition("-")[0], patterns, name)
+
 
 if __name__ == "__main__":
     unittest.main()

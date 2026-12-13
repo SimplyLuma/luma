@@ -132,6 +132,89 @@ os._exit(0)"""], check=True)
         self.sync(self.b, self.a)
         self.assertTrue(link.is_symlink())
 
+    def test_a_data_folder_on_another_drive(self) -> None:
+        """B keeps ``data`` elsewhere, behind a link: B goes on syncing the rest, its files stay out of it, and A keeps A's."""
+        drive = self.root / "drive"
+        drive.mkdir()
+        (drive / "list").write_bytes(b"B's own")
+        self.put(self.a, "data/list", b"1")
+        self.put(self.a, "data/deep/two", b"2")
+        self.at(self.a, "data/empty").mkdir()
+        self.at(self.a, "data/to").symlink_to("list")
+        link = self.at(self.b, "data")
+        link.parent.mkdir(parents=True)
+        link.symlink_to(drive)
+        for number in range(3):
+            self.put(self.b, "config/b", b"b%d" % number)
+            self.put(self.a, "config/a", b"a%d" % number)
+            self.put(self.a, "data/list", b"list %d" % number)
+            self.sync(self.a, self.b, self.a, self.b)
+            self.assertEqual(self.at(self.b, "config/a").read_bytes(), b"a%d" % number)
+            self.assertEqual(self.at(self.a, "config/b").read_bytes(), b"b%d" % number)
+        self.assertTrue(link.is_symlink())
+        self.assertEqual({p.name: p.read_bytes() for p in drive.iterdir()}, {"list": b"B's own"})
+        self.assertEqual(self.at(self.a, "data/list").read_bytes(), b"list 2")
+        self.assertEqual(self.at(self.a, "data/deep/two").read_bytes(), b"2")
+        self.assertTrue(self.at(self.a, "data/empty").is_dir())
+        self.assertTrue(self.at(self.a, "data/to").is_symlink())
+        link.unlink()                                              # B gives the link up: what never arrived comes now
+        self.sync(self.b, self.a)
+        for device in (self.a, self.b):
+            self.assertEqual(self.at(device, "data/list").read_bytes(), b"list 2")
+            self.assertEqual(self.at(device, "data/deep/two").read_bytes(), b"2")
+            self.assertTrue(self.at(device, "data/empty").is_dir())
+            self.assertTrue(self.at(device, "data/to").is_symlink())
+
+    def test_a_synced_folder_that_moves_to_another_drive(self) -> None:
+        """The person moves ``data`` away and puts a link there: the other devices keep theirs; moved back, all goes on."""
+        mine = self.put(self.a, "data/list", b"1")
+        self.sync(self.a, self.b)
+        here, drive = self.at(self.b, "data"), self.root / "drive"
+        here.rename(drive)
+        here.symlink_to(drive)
+        self.put(self.b, "config/b", b"b")
+        self.sync(self.b, self.a)
+        self.assertEqual(mine.read_bytes(), b"1")
+        self.assertEqual(self.at(self.a, "config/b").read_bytes(), b"b")
+        self.put(self.a, "data/list", b"A's newer")
+        self.sync(self.a, self.b)
+        self.assertEqual((drive / "list").read_bytes(), b"1", "never written through the link")
+        here.unlink()
+        drive.rename(here)
+        self.sync(self.b, self.a)
+        self.assertEqual(mine.read_bytes(), b"A's newer")
+        self.assertEqual((here / "list").read_bytes(), b"A's newer")
+
+    def test_a_kept_copy_is_not_put_back_through_a_link(self) -> None:
+        self.put(self.b, "data/list", b"1")
+        target, drive = self.b.target(APP), self.root / "drive"
+        self.b.appdata.keep_version(target, "data/list", target.folder / "data/list", "Laptop")
+        label = self.b.appdata.kept_versions(APP)[0]["label"]
+        (target.folder / "data").rename(drive)
+        (target.folder / "data").symlink_to(drive)
+        (drive / "list").write_bytes(b"outside")
+        with self.assertRaises(appdata.SnapshotAborted):
+            self.b.appdata.use_version(target, label)
+        self.assertEqual((drive / "list").read_bytes(), b"outside")
+        self.assertEqual([v["label"] for v in self.b.appdata.kept_versions(APP)], [label], "the copy is still kept")
+
+    def test_a_link_out_of_the_folder_in_a_files_place(self) -> None:
+        mine = self.put(self.a, "data/list", b"1")
+        self.sync(self.a, self.b)
+        outside = self.root / "elsewhere"
+        outside.write_bytes(b"outside")
+        here = self.at(self.b, "data/list")
+        here.unlink()
+        here.symlink_to(outside)
+        self.put(self.b, "data/b", b"b")
+        self.sync(self.b, self.a)
+        self.put(self.a, "data/list", b"22")
+        self.sync(self.a, self.b, self.a)
+        self.assertEqual(mine.read_bytes(), b"22")
+        self.assertTrue(here.is_symlink())
+        self.assertEqual(outside.read_bytes(), b"outside")
+        self.assertEqual(self.at(self.a, "data/b").read_bytes(), b"b")
+
     def test_a_never_sync_list_that_differs(self) -> None:
         """B syncs less than A (a newer Luma, or the app's own list there): A's files aren't deleted, whoever changes what."""
         self.put(self.a, "data/list", b"1")

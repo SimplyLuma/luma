@@ -527,7 +527,8 @@ def walk(folder: Path, patterns: list[str], left: dict[str, str] | None = None):
     """(relative path, lstat) for everything that may sync, in a stable order. Never follows a symlink.
 
     An excluded folder is never entered, so each entry checks only its own name (and its path at that depth).
-    ``left`` collects what it can't take along: {path: "large" | "unreadable"}."""
+    ``left`` collects what it can't take along: {path: "large" | "unreadable" | "link"}, a link being one that
+    leaves the folder: every device drops those from a manifest (check_manifest)."""
     if folder.is_symlink() or not folder.is_dir():
         return
     matcher = _matcher(patterns)
@@ -558,23 +559,37 @@ def walk(folder: Path, patterns: list[str], left: dict[str, str] | None = None):
                     if left is not None:
                         left[rel] = "large"
                     continue
+                if stat.S_ISLNK(info.st_mode) and not safe_link(rel, os.readlink(folder / rel)):
+                    if left is not None:
+                        left[rel] = "link"
+                    continue
                 yield rel, info
 
 
 def left_out(folder: Path, patterns: list[str], known=()) -> set[str]:
-    """The files that don't sync here though the account may have them: too large (with the rest of their unit, a
-    database's -wal), or, of those in ``known`` (the account's), in a folder that can't be read or on this device's
-    never-sync list, which another Luma version may not have. They never land here and are never read as deleted: this
-    device passes them on as the account has them."""
+    """What doesn't sync here though the account may have it:
+    - files too large (with the rest of their unit, a database's -wal) and links that leave the folder;
+    - of those in ``known`` (the account's), what lies behind such a link (a data folder moved to another drive) or such
+      a file, in a folder that can't be read, or on this device's never-sync list, which another Luma version may not have.
+    It never lands here and is never read as deleted: this device passes it on as the account has it."""
     left: dict[str, str] = {}
-    seen = [rel for rel, _info in walk(folder, patterns, left)]
-    large = {rel for rel, why in left.items() if why == "large"}
-    units = {unit_of(rel) for rel in large}
-    folders = tuple(f"{rel}/" for rel, why in left.items() if why == "unreadable")
-    return large | {rel for rel in seen if unit_of(rel) in units} | {
-        rel for rel in known if unit_of(rel) in units or rel.startswith(folders)
-        # A -wal on the list whose database syncs isn't passed on: it belongs to that database as it was.
-        or is_excluded(rel, patterns) and is_excluded(unit_of(rel), patterns)}
+    here = dict(walk(folder, patterns, left))
+
+    def behind() -> set[str]:
+        own = {rel for rel, why in left.items() if why != "unreadable"}
+        units, folders = {unit_of(rel) for rel in own}, tuple(f"{rel}/" for rel in left)
+        return own | {rel for rel in here if unit_of(rel) in units} | {
+            rel for rel in known if unit_of(rel) in units or rel.startswith(folders)
+            # A -shm (on the list, its database isn't) is never passed on: it belongs to that database as it was.
+            or is_excluded(rel, patterns) and is_excluded(unit_of(rel), patterns)}
+    out = behind()
+    # A file here where the account keeps a folder with such files: both can't be in one state, so the file stays here only.
+    above = {"/".join(parts[:i]) for parts in (rel.split("/") for rel in out) for i in range(1, len(parts))}
+    instead = {rel: "instead" for rel in above if rel in here and not stat.S_ISDIR(here[rel].st_mode)}
+    if instead:
+        left.update(instead)
+        out = behind()
+    return out
 
 
 def everything(folder: Path, rel: str = "", closed=lambda _rel: False):
@@ -753,7 +768,8 @@ class AppData:
         if target.folder.is_symlink():
             raise SnapshotAborted("the app's data folder is a symlink")
         zone = self.engine.zone(target.zone)["zone"]  # type: ignore[index]
-        previous = {rel: entry for rel, entry in view(base, self.arch).items() if entry["t"] == "f"}
+        account = view(base, self.arch)
+        previous = {rel: entry for rel, entry in account.items() if entry["t"] == "f"}
         files: dict[str, dict] = {}
         uploads = Uploads(self.engine, zone, self.root / f".spool-{secrets.token_hex(4)}")
         pack: list[tuple[str, bytes]] = []
@@ -775,8 +791,9 @@ class AppData:
         try:
             root = open_folder(target.folder) if target.folder.is_dir() else None
             units: dict[str, list[str]] = {}
-            stay, left = left_out(target.folder, self.patterns_for(target), previous), {}
-            files.update({rel: dict(previous[rel]) for rel in stay if rel in previous})    # as the account has them
+            stay, left = left_out(target.folder, self.patterns_for(target), account), {}
+            files.update({rel: dict(account[rel]) for rel in stay if rel in account         # as the account has them
+                          and (account[rel]["t"] != "l" or safe_link(rel, account[rel]["to"]))})
             for rel, info in walk(target.folder, self.patterns_for(target), left):
                 if rel in stay:
                     continue
@@ -846,8 +863,8 @@ class AppData:
             flush_pack()
             if root is not None:
                 os.close(root)
-            if {rel for rel, why in left.items() if why == "large"} - stay:
-                raise SnapshotAborted("a file grew too large to sync while the folder was read")
+            if {rel for rel, why in left.items() if why != "unreadable"} - stay:
+                raise SnapshotAborted("a file that can't sync appeared while the folder was read")
             for unit, members in units.items():
                 if len(members) > 1:
                     for rel in members:
@@ -971,8 +988,8 @@ class AppData:
             if rel in own or rel in current and same:
                 continue
             taken = os.path.lexists(staging / rel)
-            if special and taken:
-                continue
+            if special and taken or rel.endswith("-shm") and unit_of(rel) in units:
+                continue                        # SQLite makes a database's -shm anew from its log
             if taken or unit_of(rel) in units:
                 raise SnapshotAborted(f"{rel} isn't synced as it is here")
             try:
@@ -992,6 +1009,7 @@ class AppData:
 
     def _finish(self, target: Target, old: Path, whole: list[str]) -> None:
         """After the swap: the folders that never sync move over, then the old folder goes. What can't move keeps it."""
+        stays = False
         for rel in whole:
             source, destination = old / rel, target.folder / rel
             try:
@@ -1000,12 +1018,11 @@ class AppData:
                 continue                    # moved before an update was stopped
             if os.path.lexists(destination):
                 log.warning("%s: the app made %s again; the one before stays in %s", target.app, rel, old.name)
-                self.set_info(target.app, swap=None)
-                return
+                stays = True
+                continue
             try:
                 destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                if source.parent != old:
-                    os.chmod(source.parent, 0o700)          # on its way out, and it may be read-only
+                os.chmod(source.parent, 0o700)              # on its way out, and it may be read-only
                 if not mode & 0o200:
                     os.chmod(source, mode | 0o700)          # a folder that isn't writable can't change its parent
                 os.rename(source, destination)
@@ -1014,7 +1031,8 @@ class AppData:
             except OSError as error:
                 log.warning("%s: %s couldn't be moved over yet: %s", target.app, rel, error)      # the next cycle tries again
                 return
-        remove_tree(old)
+        if not stays:
+            remove_tree(old)
         self.set_info(target.app, swap=None)
 
     def _recover(self, target: Target) -> None:
@@ -1040,10 +1058,11 @@ class AppData:
         self.set_info(target.app, swap=None)
 
     def apply(self, target: Target, manifest: dict, *, local_keep: set[str] | None = None, sent: dict | None = None,
-              progress=None) -> dict:
+              account: dict | None = None, progress=None) -> dict:
         """Build the folder described by manifest beside the current one and swap it in. Returns the manifest as applied.
 
-        ``sent``: what this device had when it was merged, kept by the merge."""
+        ``sent``: what this device had when it was merged, kept by the merge. ``account``: what the account has while the
+        merged state isn't published. It becomes the base: what only this device has is new then, not deleted there."""
         zone = self.engine.zone(target.zone, create=False)["zone"]  # type: ignore[index]
         manifest = check_manifest(target, manifest)
         folder = target.folder
@@ -1181,10 +1200,21 @@ class AppData:
             applied["files"] = {rel: entry for rel, entry in applied["files"].items() if rel not in foreign}
         before, earlier = view(base, self.arch), set(self.info(target.app).get("unseen") or ())
         here = {unit_of(rel) for rel in stay}
+
+        def what(entry: dict | None) -> tuple:
+            return tuple((entry or {}).get(key) for key in ("t", "h", "to"))
         self.set_info(target.app, unseen=sorted({unit_of(rel) for rel in {*mine, *before} if unit_of(rel) in here and
-                                                 (unit_of(rel) in earlier or (mine.get(rel) or {}).get("h") != (before.get(rel) or {}).get("h"))}))
-        # The folder now holds exactly the manifest (mtimes included), so it becomes the base.
-        self._keep_base(target, applied, manifest["_snapshot"])
+                                                 (unit_of(rel) in earlier or what(mine.get(rel)) != what(before.get(rel)))}))
+        if account is None:
+            # The folder now holds exactly the manifest (mtimes included), so it becomes the base.
+            self._keep_base(target, applied, manifest["_snapshot"])
+        else:
+            def as_here(rel: str, entry: dict) -> dict:
+                new = applied["files"].get(rel)
+                return new if new and [new.get(k) for k in ("t", "h", "to", "m")] == [entry.get(k) for k in ("t", "h", "to", "m")] else entry
+            self._keep_base(target, {**{key: value for key, value in account.items() if not key.startswith("_")},
+                                     "files": {rel: as_here(rel, entry) for rel, entry in account["files"].items() if rel not in foreign}},
+                            account["_snapshot"])
         return applied
 
     # -- conflicts
@@ -1233,7 +1263,7 @@ class AppData:
             if not safe_relative(rel):
                 raise SnapshotAborted("a kept version names a path outside the app's folder")
             current = target.folder / rel
-            if current.is_symlink():
+            if current.is_symlink() or current.parent.resolve() != target.folder.resolve() / Path(rel).parent:
                 raise SnapshotAborted("a kept version would write through a link")
             if current.is_file():
                 self.keep_version(target, rel, current, self.device_name or "this device")
@@ -1394,8 +1424,9 @@ class AppData:
                 portal_secrets.restore(self.engine, self.local, target)
             merged = self.store_manifest(zone, merged, head["snapshot"])  # type: ignore[index]
             local_keep = {rel for rel, entry in merged["files"].items() if manifest["files"].get(rel) == entry}
-            self.apply(target, merged, local_keep=local_keep, sent=manifest)
+            applied = self.apply(target, merged, local_keep=local_keep, sent=manifest, account=remote)
             if self.publish(target, merged["_snapshot"], merged):
+                self._keep_base(target, applied, merged["_snapshot"])
                 # Both copies are kept either way; the card only when the person used the app on both devices.
                 # A device before this field counts as opened (the card it always had).
                 if kept and opened_here and head.get("opened", True):  # type: ignore[union-attr]
@@ -1407,11 +1438,10 @@ class AppData:
                     log.info("%s: changed by the app on two devices; the newest copy is in use, the other kept for %d days",
                              app, VERSION_DAYS)
                 return self._state(app, "synced", conflict=bool(kept) and opened_here and bool(head.get("opened", True)))  # type: ignore[union-attr]
-            base_id, base = merged["_snapshot"], self.base_manifest(target)
+            # Another device was faster: what was merged here is this device's change to the state it was merged with.
+            base_id, base = remote["_snapshot"], self.base_manifest(target)
             _version, head = self.engine.get(target.zone, "head")
             remote_new = bool(head) and head["snapshot"] != base_id
-            if not remote_new:
-                return self._state(app, "synced")
         return self._state(app, "waiting")
 
     def _state(self, app: str, state: str, **extra) -> str:
