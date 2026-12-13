@@ -301,9 +301,11 @@ def held_row(service: str, environment=None) -> dict:
         count = _local_count(service, environment)
         if count is not None:
             row["local_count"] = count
-        from .connect_adopt import kept
-        if reason == OWNER_UNKNOWN and kept(service, environment):
-            row["answer"] = "keep"
+        from .connect_adopt import READY, kept
+        if reason == OWNER_UNKNOWN and service in READY:
+            row["answers"] = True       # Luma Connect can ask about it
+            if kept(service, environment):
+                row["answer"] = "keep"
     return row
 
 

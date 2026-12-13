@@ -888,6 +888,8 @@ class OverviewMixin:
             self.ov_go(value)
         elif kind == "sync":
             self._ov_sync_now()
+        elif kind == "paused":
+            self._ask_paused()
         else:
             self._ov_settings("recovery" if kind == "recovery" else "sync")
 

@@ -64,9 +64,15 @@ def held_things(services,reason='owner-unknown'):
     words=[KINDS[item['id']][0 if one else 1] for item in held]
     return (' and '.join([', '.join(words[:-1]),words[-1]]) if len(words)>1 else ''.join(words)),one
 
+def answerable(services,unanswered=False):
+    """What the question can be asked about: this host takes an answer for it. ``unanswered``: and has none yet."""
+    return [item for item in services or [] if isinstance(item,dict) and item.get('held_reason')=='owner-unknown'
+        and item.get('answers') is True and not (unanswered and item.get('answer'))]
+
 def paused_question(services,name,device,later=False):
     """The question about them, or None: {title, body, keep, sync, services}. ``device``: "this computer"…
     ``services`` is what the answer is for; ``later``: it can be changed in Luma Connect."""
+    services=answerable(services)
     words,one=held_things(services)
     if not words:return None
     whose=f'{name}’s account' if name else 'your account'
@@ -79,7 +85,7 @@ def paused_question(services,name,device,later=False):
     if later:body+=' You can change this later in Luma Connect.'
     return {'title':f'Sync what’s on {device}?','body':body,
         'keep':'Keep It Here' if one else 'Keep Them Here','sync':'Sync It' if one else 'Sync Them',
-        'services':sorted(item['id'] for item in services if item.get('held_reason')=='owner-unknown')}
+        'services':sorted(item['id'] for item in services)}
 
 def held_rows(services,device):
     """Their rows under Needs a look (connect_overview.issues). ``device``: "this computer", "this phone"…
@@ -87,8 +93,12 @@ def held_rows(services,device):
     def row(title,detail):return {'k':'wait','icon':'cloud-off','title':title,'detail':detail,'action':None,'do':None}
     def paused(words,one):return f"One {words} is paused" if one else f"{words[0].upper()}{words[1:]} are paused"
     out=[]
-    words,one=held_things(services)
-    if words:out.append(row(paused(words,one),f"Luma can’t tell which account {'it belongs' if one else 'they belong'} to."))
+    def unknown(items,**more):
+        words,one=held_things(items)
+        if words:out.append({**row(paused(words,one),f"Luma can’t tell which account {'it belongs' if one else 'they belong'} to."),**more})
+    asked=[item.get('id') for item in answerable(services)]
+    unknown(answerable(services,unanswered=True),action='Choose…',do=('paused',None))
+    unknown([item for item in services or [] if isinstance(item,dict) and item.get('id') not in asked])
     words,one=held_things(services,'other-account')
     if words:
         out.append(row(f"This {words} belongs to another Luma account" if one else f"These {words} belong to another Luma account",

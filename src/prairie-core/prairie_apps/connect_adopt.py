@@ -11,8 +11,8 @@ is set apart here, under an id made from the old one and the contents, so that a
 runs again makes no second copy:
 - the same on both sides: one; only on one side: sent or fetched;
 - different in anything that is sent: the account's keeps the id, this device's becomes an item of its own.
-  A list has one entry per city, book or server: the account's is in the list and this device's list is kept
-  as a file (connect_library.keep_here);
+  A book is one entry: its marks are joined and the later position is taken (connect_leaf). A list that differs is
+  also kept as it was here, order included, as a file (connect_library.keep_here);
 - in Recently Deleted here: never deleted in the account. The account's page comes back, and a deleted version
   with other contents stays in Recently Deleted.
 What is withheld as another, known account's (``withheld``, ``dav-withheld``) stays withheld.
@@ -28,6 +28,8 @@ from .connect_library import CHECKING, OWNER_UNKNOWN, TRACES, contents, keep_her
 
 COPY = " (other copy)"
 TAKING = "connect-taking:"
+# What can be merged here. The others stay paused and the question doesn't name them.
+READY = frozenset({"notes", "contacts", "calendar", "world-clocks", "weather-places", "leaf-books"})
 
 
 def _other_id(*parts: str) -> str:
@@ -80,7 +82,7 @@ def answer(choice: str, *, account: str, device: str, services, environment=None
         entries = libraries.data["libraries"]
         if choice == "adopt" and all(_merging(entries.get(name, {}), account) for name in services):
             return True     # pressed twice
-        if services != {name for name, reason in libraries.data["held"].items() if reason == OWNER_UNKNOWN and name in shown}:
+        if services != {name for name, reason in libraries.data["held"].items() if reason == OWNER_UNKNOWN and name in shown & READY}:
             return False
         for_account = libraries.data.setdefault("kept", {})
         if choice == "keep":
@@ -287,8 +289,8 @@ def _notes_class(base):
 # ------------------------------------------------------------------ lists
 
 def first_list(collection, path, local, raw, *, reply, environment):
-    """The list to go on from: (what the account has, what is here now). Different entries are the account's
-    from here on, and the list as it was here is a file."""
+    """The list to go on from: (what the account has, what is here now). An entry that differs is the account's,
+    followed by this device's under an id of its own."""
     from .connect_collections import holds_all
     theirs = [(str(item["uid"]), dict(item["data"])) for item in reply.get("items", [])]
     account, mine = dict(theirs), dict(local)
@@ -297,6 +299,9 @@ def first_list(collection, path, local, raw, *, reply, environment):
     if differs or (collection.ordered and common != [uid for uid, _data in local if uid in account]):
         keep_here(environment, collection.name, [[uid, data] for uid, data in local])
     merged = theirs + [(uid, data) for uid, data in local if uid not in account]
+    if collection.name != "leaf-books":
+        merged += [(other, mine[uid]) for uid in differs
+                   if (other := _other_id(uid, json.dumps(mine[uid], sort_keys=True))) not in {*account, *mine}]
     if not holds_all(merged, local, ordered=collection.ordered) and not collection.write(path, merged, raw):
         raise OSError("changed during sync, will retry")
     now = collection.read(path)
