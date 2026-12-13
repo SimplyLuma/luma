@@ -156,6 +156,8 @@ class InterleavingTests(test_sync.Base):
         again since that listing doesn't count: nobody told the device."""
         wrong = []
         for index, zone, generation, key, entry, epoch in self.used:
+            if entry and entry["epoch"] < epoch:
+                continue        # a late listing from before the key change, which replaced every envelope at once: the key used is the newer one
             if entry and self.bundles[entry["epoch"]].unwrap_zone_key(zone, generation, test_sync.crypto.unb64(entry["envelope"])) != key:
                 wrong.append(f"D{index} at epoch {epoch} writes with another key than the one listed for epoch {entry['epoch']}")
         for index, zone, row, entry, epoch in self.unread:
