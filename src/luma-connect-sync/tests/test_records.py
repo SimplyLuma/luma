@@ -37,10 +37,10 @@ class RecordsTests(Base):
         self.a, self.b = as_sync(a), as_sync(b)
         declared = lambda: {ZONE: "org.projectluma.Photos"}  # noqa: E731
         self.ra, self.rb = records.Records(self.a, declared), records.Records(self.b, declared)
+        self.ra.status(":1.1", ZONE), self.rb.status(":1.2", ZONE)
 
-    @staticmethod
-    def put(r, *items):
-        return r.put(":1.1", ZONE, json.dumps([{"name": n, "value": v, "base": base} for n, v, base in items]))
+    def put(self, r, *items):
+        return r.put(":1.1" if r is self.ra else ":1.2", ZONE, json.dumps([{"name": n, "value": v, "base": base} for n, v, base in items]))
 
     def test_put_fetch_and_the_callers_token(self) -> None:
         answer = self.put(self.ra, ("p:00", {"f": 1}, 0), ("a:x", {"n": "Trip"}, 0))
@@ -83,7 +83,7 @@ class RecordsTests(Base):
             with self.assertRaises(SyncStateError) as refused:
                 self.ra.put(":1.1", zone, json.dumps([{"name": "x", "value": 1, "base": 0}]))
             self.assertEqual(refused.exception.code, "unknown_zone")
-        self.assertEqual(self.ra.status("keychain")["state"], "unknown-zone")
+        self.assertEqual(self.ra.status(":1.1", "keychain")["state"], "unknown-zone")
 
     def test_declarations_never_open_a_system_zone(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
@@ -99,12 +99,12 @@ class RecordsTests(Base):
 
     def test_off_and_not_joined(self) -> None:
         self.b.set_setting(enabled=False)
-        self.assertEqual(self.rb.status(ZONE)["state"], "off")
+        self.assertEqual(self.rb.status(":1.2", ZONE)["state"], "off")
         with self.assertRaises(SyncStateError) as refused:
             self.rb.fetch_changes(":1.2", ZONE, 0)
         self.assertEqual(refused.exception.code, "off")
         outsider = records.Records(as_sync(self.device("stranger")), lambda: {ZONE: "org.projectluma.Photos"})
-        self.assertEqual(outsider.status(ZONE)["state"], "not-member")
+        self.assertEqual(outsider.status(":1.3", ZONE)["state"], "not-member")
         with self.assertRaises(HubError):
             outsider.put(":1.3", ZONE, json.dumps([{"name": "x", "value": 1, "base": 0}]))
 
@@ -125,6 +125,18 @@ class RecordsTests(Base):
         self.assertEqual(self.a.local.mirror(zone, "r000"), (1, 0))
         self.assertEqual(self.a.local.mirror(zone, "r199"), (1, 199))
         self.assertEqual(self.a.local.mirror(zone, "r200")[0], 0, "not sent")
+
+    def test_a_connection_asks_for_the_zone_first(self) -> None:
+        for call in (lambda: self.ra.fetch_changes(":1.9", ZONE, 0), lambda: self.ra.put(":1.9", ZONE, "[]"), lambda: self.ra.delete(":1.9", ZONE, "[]")):
+            with self.assertRaises(SyncStateError) as refused:
+                call()
+            self.assertEqual(refused.exception.code, "account_changed")
+        self.assertEqual(self.ra.status(":1.9", ZONE)["account"], self.rb.status(":1.9", ZONE)["account"])
+        self.assertEqual(self.ra.put(":1.9", ZONE, "[]"), {"saved": [], "conflicts": []})
+        with mock.patch.object(records, "MAX_TOLD", 2):
+            for number in range(3):
+                self.ra.status(f":3.{number}", ZONE)
+        self.assertEqual([sender for sender, _zone in self.ra.told], [":3.1", ":3.2"])
 
     def test_bad_calls(self) -> None:
         for text in ("{}", "nope", json.dumps([{"name": "x", "value": 1}] * 201), json.dumps([{"name": "", "value": 1}]),

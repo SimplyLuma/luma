@@ -20,6 +20,11 @@ Model: a record is a name and a JSON value with a version (the Hub's). Writes na
 one comes back as a conflict with the current value and the caller merges. The caller keeps its own copy and its own
 change token: the service keeps nothing per caller, so a caller that saves the token after applying a page never
 misses a change. Records are padded before they are sealed (ADR-057 §2.4).
+
+Another Luma account may sign in here at any time (service.py, ``_try_sign_in``), and the caller's copy and token are
+about one account. A call works to its end for the account signed in when it began. GetZone names the account
+(``account``: opaque, the same for as long as it is that account); until a connection has asked for the zone since the
+change, its other calls are refused with ``account_changed``, so nothing it kept of one account reaches another.
 """
 from __future__ import annotations
 
@@ -45,6 +50,7 @@ MAX_NAME = 255
 MAX_VALUE = 256 * 1024          # canonical JSON bytes of one value, as Sync for apps (ADR-057 §3.3)
 MAX_BATCH = 200                 # one Hub request
 MAX_ARGUMENT = 8 * 1024 * 1024
+MAX_TOLD = 1024                 # connections remembered; one forgotten asks again
 
 
 def _owned_by_root(path: Path) -> bool:
@@ -118,10 +124,25 @@ def _base(item: dict) -> int:
 
 
 class Records:
+    """For one sign-in: the next one's knows no connection yet."""
+
     def __init__(self, sync, declared=declarations) -> None:
         self.sync = sync
         self.declared = declared
         self.seen: set[tuple[str, str]] = set()
+        self.told: dict[tuple[str, str], str] = {}      # (connection, zone) -> the account GetZone answered
+
+    def account(self, app: str) -> str:
+        """The account as this app may know it; "": not joined. Made from a key only the account's devices have."""
+        bundle = self.sync.account.bundle()
+        return crypto.mac(crypto.hkdf(bundle.names, "luma-sync-records-account-v1"), bundle.account, app)[:16].hex() if bundle else ""
+
+    def _allow(self, sender: str, label: str) -> None:
+        """Only a connection that knows whose zone it is."""
+        app = self._zone(label)
+        if self.told.get((sender, label)) != self.account(app):
+            raise SyncStateError("account_changed", "Ask GetZone whose records these are: another Luma account may be signed in now.")
+        self._log(sender, label, app)
 
     def _zone(self, label: str) -> str:
         """The zone's app, once Sync can carry it on this device."""
@@ -138,22 +159,28 @@ class Records:
             self.seen.add((sender, label))
             log.info("records: %s uses zone %s (%s)", sender, label, app)
 
-    def status(self, label: str) -> dict:
-        """{zone, app, state}: available, off, not-member or unknown-zone. Never raises for those."""
+    def status(self, sender: str, label: str) -> dict:
+        """{zone, app, state, account}: available, off, not-member or unknown-zone ("account" is "" then). Never raises
+        for those."""
         try:
             app = self._zone(label)
         except SyncStateError as error:
-            return {"zone": label, "app": self.declared().get(label, ""), "state": error.code.replace("_", "-")}
+            return {"zone": label, "app": self.declared().get(label, ""), "state": error.code.replace("_", "-"), "account": ""}
         except HubError as error:
             if error.code != "not_member":
                 raise
-            return {"zone": label, "app": self.declared().get(label, ""), "state": "not-member"}
-        return {"zone": label, "app": app, "state": "available"}
+            return {"zone": label, "app": self.declared().get(label, ""), "state": "not-member", "account": ""}
+        account = self.account(app)
+        self.told.pop((sender, label), None)
+        self.told[sender, label] = account
+        for key in list(self.told)[:-MAX_TOLD]:
+            self.told.pop(key, None)
+        return {"zone": label, "app": app, "state": "available", "account": account}
 
     def fetch_changes(self, sender: str, label: str, token: int) -> dict:
         """One page of records changed after ``token`` (0: every record, deletions included):
         {records: [{name, version, value, deleted, writer, updated}], token, more}."""
-        self._log(sender, label, self._zone(label))
+        self._allow(sender, label)
         engine = self.sync.engine
         info = engine.zone(label, create=False)
         if info is None:
@@ -186,10 +213,9 @@ class Records:
         return self._write(sender, label, items)
 
     def _write(self, sender: str, label: str, items: list[tuple[str, object, int]]) -> dict:
-        app = self._zone(label)
+        self._allow(sender, label)
         if len({name for name, _value, _base in items}) != len(items):
             raise SyncStateError("invalid", "A record appears twice in one call.")
-        self._log(sender, label, app)
         if not items:
             return {"saved": [], "conflicts": []}
         engine = self.sync.engine

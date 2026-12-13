@@ -152,7 +152,11 @@ Photos' library, later Notes), which the Sync portal refuses as host callers.
 They send and receive plaintext JSON records; the service seals and opens them
 with the zone key, pads them (ADR-057 §2.4) and never hands out a key. A write
 names the version it replaces; a stale one answers a conflict with the current
-value. The caller keeps its own copy and change token. Callers are judged as on
+value. The caller keeps its own copy and change token, one for each `account`
+that `GetZone` names. A call ends for the account it began with; after another
+sign-in every connection gets `AccountChanged` until it calls `GetZone` again
+(`StateChanged` on `ConnectSync1` says that the sign-in changed, too). Use one
+connection for one pass. Callers are judged as on
 `ConnectSync1` (sandboxes refused, no list of programs); zones are only those
 declared in root-owned `/usr/share/luma/sync/records.d/*.json`
 (`{"app": ..., "zones": [...]}`), never a system zone.
