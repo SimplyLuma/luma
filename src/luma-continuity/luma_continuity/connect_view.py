@@ -60,6 +60,23 @@ def held_things(services,reason='owner-unknown'):
     words=[KINDS[item['id']][0 if one else 1] for item in held]
     return (' and '.join([', '.join(words[:-1]),words[-1]]) if len(words)>1 else ''.join(words)),one
 
+def paused_question(services,name,device,later=False):
+    """The question about them, or None: {title, body, keep, sync, services}. ``device``: "this computer"…
+    ``services`` is what the answer is for; ``later``: it can be changed in Luma Connect."""
+    words,one=held_things(services)
+    if not words:return None
+    whose=f'{name}’s account' if name else 'your account'
+    if one:
+        body=(f'Luma can’t tell which account this {words} belongs to, so it’s paused. '
+              f'If it’s yours, Luma can sync it with {whose}.')
+    else:
+        body=(f'Luma can’t tell which account these {words} belong to, so they’re paused. '
+              f'If they’re yours, Luma can sync them with {whose}.')
+    if later:body+=' You can change this later in Luma Connect.'
+    return {'title':f'Sync what’s on {device}?','body':body,
+        'keep':'Keep It Here' if one else 'Keep Them Here','sync':'Sync It' if one else 'Sync Them',
+        'services':sorted(item['id'] for item in services if item.get('held_reason')=='owner-unknown')}
+
 def held_rows(services,device):
     """Their rows under Needs a look (connect_overview.issues). ``device``: "this computer", "this phone"…
     The notification about them says the same (prairie_apps/connect_notice.py)."""

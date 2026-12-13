@@ -1,6 +1,6 @@
 import unittest
 
-from luma_continuity.connect_view import (device_icon, discoverable_subtitle, format_phone, held_rows, held_things,
+from luma_continuity.connect_view import (device_icon, discoverable_subtitle, format_phone, held_rows, held_things, paused_question,
                                          profile_subtitles,
                                          service_subtitle, sign_in_subtitle, stable, when_text)
 
@@ -85,6 +85,19 @@ class ConnectViewTest(unittest.TestCase):
         row, = held_rows(self.held('notes', count=1), 'this phone')
         self.assertEqual((row['title'], row['detail']), ('One note is paused', 'Luma can’t tell which account it belongs to.'))
         self.assertEqual(held_things(self.held('notes', 'leaf-books'))[0], 'notes and books')
+
+    def test_the_question(self):
+        three = paused_question(self.held('notes', 'contacts', 'calendar'), 'Alex', 'this phone')
+        self.assertEqual(three['title'], 'Sync what’s on this phone?')
+        self.assertEqual(three['body'], 'Luma can’t tell which account these notes, contacts and calendars belong to, so they’re '
+                         'paused. If they’re yours, Luma can sync them with Alex’s account.')
+        self.assertEqual((three['keep'], three['sync']), ('Keep Them Here', 'Sync Them'))
+        self.assertEqual(three['services'], ['calendar', 'contacts', 'notes'])
+        one = paused_question(self.held('notes', count=1), '', 'this computer', later=True)
+        self.assertEqual(one['body'], 'Luma can’t tell which account this note belongs to, so it’s paused. '
+                         'If it’s yours, Luma can sync it with your account. You can change this later in Luma Connect.')
+        self.assertEqual((one['keep'], one['sync']), ('Keep It Here', 'Sync It'))
+        self.assertIsNone(paused_question(self.held('notes', reason='other-account'), 'Alex', 'this computer'))
 
     def test_another_accounts_things(self):
         row, = held_rows(self.held('notes', reason='other-account'), 'this computer')

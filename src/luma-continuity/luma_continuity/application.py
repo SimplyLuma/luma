@@ -50,7 +50,7 @@ from .connect_pages import OverviewMixin,style as overview_style
 from .cloud_sync import CloudSync,DEFAULT_HUB,HUB_CONNECT_PAGE,device_name
 from .companion_contract import DEFAULT_DESKTOP_TO_PHONE,DEFAULT_PHONE_TO_DESKTOP
 from .connect_view import (COUNT_WORDS,device_icon,discoverable_subtitle,profile_subtitles,provider_name,
-    format_phone as connect_format_phone,
+    format_phone as connect_format_phone,paused_question,
     service_subtitle,sign_in_subtitle,stable,when_text)
 
 APP_ID='org.projectluma.Connect'
@@ -1224,6 +1224,19 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
                     self._refresh_cloud()
                 self.cloud_sync.sign_out('',done)
         dialog.connect('response',answered);dialog.present(self)
+
+    def _ask_paused(self):
+        """Whose are these? Nothing is sent, received or deleted before an answer; closing keeps them here."""
+        cloud=self.cloud or {}
+        question=paused_question(cloud.get('services'),(cloud.get('account') or {}).get('name'),
+            device_noun() if device_noun else here())
+        if question is None:return None
+        dialog=Adw.AlertDialog(heading=question['title'],body=question['body'])
+        dialog.add_response('sync',question['sync']);dialog.add_response('keep',question['keep'])
+        dialog.set_response_appearance('keep',Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response('keep');dialog.set_close_response('keep')
+        dialog.present(self)
+        return dialog
 
     # Syncing ──────────────────────────────────────────────────────────────
     def _sync_page(self):
