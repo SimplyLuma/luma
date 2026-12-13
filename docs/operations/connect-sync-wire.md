@@ -34,6 +34,7 @@ format 2 and was never used for real data.
 | Record name | hex mac(HKDF(names, `luma-sync-record-name-v2`), zone, name) |
 | Sealed object | format byte (2) ‖ nonce (24) ‖ XChaCha20-Poly1305 with AD = format byte ‖ the object's AD |
 | Zone key wrap | sealed under HKDF(ask, `luma-sync-zone-wrap-v1`), AD lp(`luma-sync-zone-key-v2`, account, zone, generation, epoch) |
+| Zone key generations | an account key change adds one to every zone. A device writes with none older than the newest it has opened plus one for each account key change since. When the Hub lists only older ones (the zone was deleted and made again, or a newer one is held back), the device makes those missing itself, one generation at a time |
 | Record | sealed zlib(canonical `{n, v, w, t}` or tombstone `{n, d:true, w, t}`; `w` writer device, `t` ms) under the zone key of its generation, AD lp(`luma-sync-record-v2`, account, zone, record name, generation, version); inflated size at most 4 MiB |
 | Blob id | hex HMAC-SHA256(HKDF(zone key of the generation, `luma-sync-blob-id-v2\0<zone>`), plaintext) |
 | Blob | generation (4 BE) ‖ sealed(length (4 BE) ‖ payload ‖ zero padding), AD lp(`luma-sync-blob-v2`, account, zone, blob id, generation); at most 4 MiB in all; no compression |

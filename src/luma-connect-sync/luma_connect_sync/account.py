@@ -43,7 +43,7 @@ from .keystore import KeystoreError
 
 log = logging.getLogger("luma-connect-sync")
 STEPS = "account-key-steps"          # the zone that keeps each account key for the members that were away
-MAX_CHECKS = 2000                    # of the steps a device takes after it was away
+MAX_CHECKS, MAX_COMPARED = 2000, 50_000      # of the steps a device takes after it was away
 
 
 def step_name(bundle: Bundle, device: str) -> str:
@@ -117,9 +117,10 @@ class Account:
             # New writes only with zone keys made for this epoch (review H2.4). Each change adds one generation to every
             # zone, counted from the newest this device saw opened or already asked for. Noted before the key is stored:
             # a stop in between leaves neither the new key without its floor nor a floor without the key.
-            floor = dict(self.local.get("zone_generations", {}))
-            if self.local.get("zone_floor_exact"):          # one from an earlier version may be too high
-                for zone, generation in self.zone_floor().items():
+            # Too high, after an earlier version's count or a zone made again, costs a key or two (Engine.current).
+            floor, before = dict(self.local.get("zone_generations", {})), self.zone_floor()
+            if self.local.get("zone_floor_exact"):          # one from an earlier version isn't worth that
+                for zone, generation in before.items():
                     floor[zone] = max(generation, floor.get(zone, 0))
             self.local.put("zone_floor_next", {"epoch": bundle.epoch, "floor": {
                 zone: generation + bundle.epoch - previous.epoch for zone, generation in floor.items()}})
@@ -145,15 +146,20 @@ class Account:
         coming, bundle = self.local.get("recovery_next"), self.bundle()
         if not coming or bundle is None:
             return
-        raw = self.keystore.get(self.device, "recovery-next")
-        if raw and crypto.recovery_keys(crypto.recovery_entropy(raw.decode().split()), bundle.account).auth_pub == bundle.recovery_auth_pub:
-            self.keystore.put(self.device, "recovery", raw)
+        tried = (self.keystore.get(self.device, "recovery-next") or b"").decode().splitlines()
+        found = next((words for words in tried if self._opens(words, bundle)), None)
+        if found:
+            self.keystore.put(self.device, "recovery", found.encode())
             # Never silent (review S1): the person is asked to write the new words down until they have seen them.
             self.local.put("recovery_replaced", {"epoch": bundle.epoch, "at": int(time.time()), "why": coming["why"]})
-        elif raw and not decided:
+        elif tried and not decided:
             return
         self.local.delete("recovery_next")
         self.keystore.delete(self.device, "recovery-next")
+
+    @staticmethod
+    def _opens(words: str, bundle: Bundle) -> bool:
+        return crypto.recovery_keys(crypto.recovery_entropy(words.split()), bundle.account).auth_pub == bundle.recovery_auth_pub
 
     def forget(self) -> None:
         """This device was removed: its copy of the account key goes; local data stays."""
@@ -328,6 +334,9 @@ class Account:
         raw = self.keystore.get(self.device, "recovery")
         if not raw:
             raise SyncStateError("no_recovery", "This device doesn't hold the recovery key. Show it on the device that turned Sync on.")
+        bundle = self.bundle()
+        if bundle is not None and not self._opens(raw.decode(), bundle):
+            raise SyncStateError("no_recovery", "The recovery key was replaced on another device. Show it there.")
         return raw.decode().split()
 
     # ------------------------------------------------------------ keeping up with the account key
@@ -428,6 +437,7 @@ class Account:
         Records that fit the chain are found from the newest back. Another member of the time could leave a second one
         that fits, so every way through them is tried."""
         sealed, box, layers = list(self._steps(previous).values()), self.keys().box, [[newest]]
+        compared = 0
         for epoch in range(newest.epoch - 1, previous.epoch, -1):
             fitting: dict[bytes, Bundle] = {}
             for ciphertext in sealed:
@@ -435,6 +445,9 @@ class Account:
                     bundle = crypto.unwrap(ciphertext, box, self.account, self.device, epoch)
                 except CryptoError:
                     continue
+                compared += len(layers[-1])
+                if compared > MAX_COMPARED:
+                    break
                 if any(after.chained(bundle) for after in layers[-1]):
                     fitting[bundle.to_bytes()] = bundle
             if not fitting:
@@ -575,21 +588,26 @@ class Account:
             envelopes.append({"device": device, "ciphertext": b64(envelope),
                               "signature": b64(keys.sign.sign(crypto.envelope_message(new.account, device, new.epoch, envelope)))})
             certs[device] = b64(new.cert(device, unb64(entry["sign"]), unb64(entry["box"])))
-        zone_keys, fresh_generations = [], {}
+        zone_keys, fresh_generations, floor = [], {}, self.zone_floor()
         for zone in self.hub.get("zones")["zones"]:
             for key in zone["keys"]:
                 plain = bundle.unwrap_zone_key(zone["zone"], key["generation"], unb64(key["envelope"]))  # type: ignore[union-attr]
                 zone_keys.append({"zone": zone["zone"], "generation": key["generation"],
                                   "envelope": b64(new.wrap_zone_key(zone["zone"], key["generation"], plain))})
-            fresh = max(zone["generation"], self.local.get("zone_generations", {}).get(zone["zone"], 0)) + 1
+            # One more than the newest this device knows of. A zone that was deleted and made again counts from 1 on the
+            # Hub, which takes the keys only in order: those in between go along.
+            fresh = max(zone["generation"], self.local.get("zone_generations", {}).get(zone["zone"], 0), floor.get(zone["zone"], 0)) + 1
             fresh_generations[zone["zone"]] = fresh
-            zone_keys.append({"zone": zone["zone"], "generation": fresh,
-                              "envelope": b64(new.wrap_zone_key(zone["zone"], fresh, secrets.token_bytes(32)))})
+            zone_keys += [{"zone": zone["zone"], "generation": generation,
+                           "envelope": b64(new.wrap_zone_key(zone["zone"], generation, secrets.token_bytes(32)))}
+                          for generation in range(zone["generation"] + 1, fresh + 1)]
         body = {"epoch": new.epoch, "envelopes": envelopes, "recovery": b64(crypto.wrap_recovery(new)), "certs": certs, "zone_keys": zone_keys}
         if recovery is not None:
             body["recovery_auth_pub"] = b64(recovery.auth_pub)
         if words:
-            self.keystore.put(self.device, "recovery-next", " ".join(words).encode())
+            # After a lost answer, the words of the try before may still be the ones that count.
+            before = (self.keystore.get(self.device, "recovery-next") or b"").decode().splitlines() if self.local.get("recovery_next") else []
+            self.keystore.put(self.device, "recovery-next", "\n".join([*before, " ".join(words)]).encode())
             self.local.put("recovery_next", {"why": why})
         try:
             self.hub.post("keys/epoch", body)
