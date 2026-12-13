@@ -167,7 +167,18 @@ async fn set_peers(bus: &zbus::Connection, dir: &peers::Directory, list: Vec<pee
 /// After an address change, wait this long for the burst to settle (DHCP, IPv6 DAD and temporary addresses).
 const ADDRESS_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
 
-enum Wake { Renew, Read, State, Addresses, Settled, WatchFailed }
+enum Wake { Renew, Read, State, Addresses, Settled, WatchFailed, Again(bool, bool) }
+
+/// Connect Sync's answer, or None when StateChanged comes before it: a call can wait a minute for the Hub, the end of a
+/// sign-in or a removal can't wait for the call.
+async fn unless_changed<T>(state: &mut Option<StateChangedStream>, call: impl std::future::Future<Output = T>) -> Option<T> {
+    use futures_util::StreamExt;
+    tokio::select! {
+        biased;
+        Some(_) = async { match state.as_mut() { Some(s) => s.next().await, None => std::future::pending().await } } => None,
+        answer = call => Some(answer),
+    }
+}
 
 /// Keep this device's offer in Connect Sync's glide zone and the list of devices it may reach. The offer is renewed
 /// every five minutes and offered again ADDRESS_SETTLE after this device's addresses change, so the other devices
@@ -194,12 +205,13 @@ async fn connect_task(bus: zbus::Connection, dir: peers::Directory, port: u16, m
     let mut renew = tokio::time::interval(std::time::Duration::from_secs(300));
     let mut reread = tokio::time::interval(std::time::Duration::from_secs(60));
     let mut offered = String::new();
+    let mut again = None;
     loop {
-        let w = tokio::select! {
+        let w = if let Some((publish, read)) = again.take() { Wake::Again(publish, read) } else { tokio::select! {
             _ = renew.tick() => Wake::Renew,
             _ = reread.tick() => Wake::Read,
             Some(_) = wake.recv() => {
-                if !options::get().allow_control { let _ = proxy.withdraw_glide_offer().await; }
+                if !options::get().allow_control { let p = proxy.clone(); tokio::spawn(async move { p.withdraw_glide_offer().await }); }
                 Wake::Read
             }
             Some(_) = async { match changed.as_mut() { Some(c) => c.next().await, None => std::future::pending().await } } => Wake::Read,
@@ -207,7 +219,7 @@ async fn connect_task(bus: zbus::Connection, dir: peers::Directory, port: u16, m
             r = async { match watch.as_ref() { Some(w) => w.changed().await, None => std::future::pending().await } } =>
                 if r.is_ok() { Wake::Addresses } else { Wake::WatchFailed },
             _ = async { match settle { Some(t) => tokio::time::sleep_until(t).await, None => std::future::pending().await } } => Wake::Settled,
-        };
+        } };
         let (mut publish, mut read) = match w {
             Wake::Renew => (true, false),
             Wake::Read => (false, true),
@@ -220,8 +232,9 @@ async fn connect_task(bus: zbus::Connection, dir: peers::Directory, port: u16, m
             Wake::WatchFailed => { daemon::log("address watch failed: offering every five minutes only"); watch = None; (false, false) }
             // My subnets changed too: read again for the same-network flags.
             Wake::Settled => { settle = None; (true, true) }
+            Wake::Again(publish, read) => (publish, read),
         };
-        if !publish && !read && !matches!(w, Wake::State) { continue; }
+        if !publish && !read && !matches!(w, Wake::State | Wake::Again(..)) { continue; }
         let now = match sign_in(proxy.get_state().await) {
             Ok(now) => now,
             Err(e) => { daemon::debug(&format!("GetState: {e}")); continue; }
@@ -240,7 +253,8 @@ async fn connect_task(bus: zbus::Connection, dir: peers::Directory, port: u16, m
             seen = Default::default();
         }
         if signed_in.as_deref() == Some("") { continue; }
-        if let Some(members) = account::devices(proxy.list_devices().await) {
+        let Some(listed) = unless_changed(&mut state, proxy.list_devices()).await else { again = Some((publish, read)); continue };
+        if let Some(members) = account::devices(listed) {
             let devices = seen.gone(&members);
             if !devices.is_empty() {
                 // The list first: then no handshake brings back a session that ends here.
@@ -250,15 +264,18 @@ async fn connect_task(bus: zbus::Connection, dir: peers::Directory, port: u16, m
         }
         if publish {
             let t = std::time::Instant::now();
-            let r = if options::get().allow_control { proxy.publish_glide_offer(port as u32, &public).await }
-                    else { proxy.withdraw_glide_offer().await.map(|_| "withdrawn".to_string()) };
+            let Some(r) = unless_changed(&mut state, async {
+                if options::get().allow_control { proxy.publish_glide_offer(port as u32, &public).await }
+                else { proxy.withdraw_glide_offer().await.map(|_| "withdrawn".to_string()) }
+            }).await else { again = Some((true, read)); continue };
             let raw = match r { Ok(s) => s, Err(e) => e.to_string() };
             if matches!(w, Wake::Settled) { daemon::log(&format!("addresses changed: offer {raw} ({} ms)", t.elapsed().as_millis())); }
             let now = if raw == "unchanged" { offered.clone() } else { raw };
             if now != offered { daemon::log(&format!("offer: {now}")); offered = now; }
         }
         if read {
-            match proxy.glide_peers().await {
+            let Some(peers) = unless_changed(&mut state, proxy.glide_peers()).await else { again = Some((false, true)); continue };
+            match peers {
                 Ok(json) => set_peers(&bus, &dir, peers::from_connect(&json)).await,
                 Err(e) => daemon::debug(&format!("GlidePeers: {e}")),
             }

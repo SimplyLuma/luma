@@ -242,6 +242,8 @@ impl Daemon {
         loop {
             tokio::select! {
                 biased;
+                // Before the socket: a device whose session is to end can't put that off by sending without a pause.
+                Some(cmd) = commands.recv() => self.on_command(cmd, &mut st).await,
                 r = self.sock.recv_from(&mut buf) => {
                     if let Ok((n, from)) = r { let pkt = buf[..n].to_vec(); self.on_datagram(&pkt, from, &mut st).await; }
                 }
@@ -256,7 +258,6 @@ impl Daemon {
                 }
                 Some(_) = next_of(&mut st.cap_closed) => { log("capture session closed by Mutter"); self.end_capture(&mut st).await; }
                 Some(_) = next_of(&mut st.inj_closed) => { log("injection session closed by Mutter"); self.end_inject(&mut st).await; }
-                Some(cmd) = commands.recv() => self.on_command(cmd, &mut st).await,
                 // 4 ms while anything is connected; idle, one wake a second (no radio, no battery cost).
                 _ = tick.tick(), if self.busy() => self.on_tick(&mut st).await,
                 _ = idle.tick(), if !self.busy() => self.on_tick(&mut st).await,

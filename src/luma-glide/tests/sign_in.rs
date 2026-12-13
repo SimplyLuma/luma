@@ -81,6 +81,8 @@ struct World {
     asked: usize,
     /// ListDevices' answer; none: the devices with an offer.
     devices: Option<serde_json::Value>,
+    /// GlidePeers waits for the Hub and doesn't come back.
+    stuck: bool,
 }
 
 impl World {
@@ -130,7 +132,8 @@ impl FakeSync {
             _ => Err(w.error()),
         }
     }
-    fn glide_peers(&self) -> Result<String, SyncError> {
+    async fn glide_peers(&self) -> Result<String, SyncError> {
+        if self.0.lock().unwrap().stuck { sleep(60_000).await; }
         let mut w = self.0.lock().unwrap();
         w.asked += 1;
         match &w.answer { Answer::Joined(_, peers) => Ok(peers.to_string()), _ => Err(w.error()) }
@@ -406,7 +409,7 @@ impl Drop for Desk {
 async fn lab(test: &str) -> (Desk, Device, Sync, (u16, Vec<u8>)) {
     let mut desk = Desk::new(test).await;
     let tv = Device::new("tv").await;
-    let world = World { answer: Answer::Joined("desk-a", serde_json::json!([tv.offer()])), offers: vec![], asked: 0, devices: None };
+    let world = World { answer: Answer::Joined("desk-a", serde_json::json!([tv.offer()])), offers: vec![], asked: 0, devices: None, stuck: false };
     let mut sync = Sync { world: Arc::new(Mutex::new(world)), bus: desk.bus.clone(), conn: None };
     sync.start().await;
     desk.up().await;
@@ -461,6 +464,26 @@ async fn the_accounts_devices_are_out_when_the_sign_in_ends() {
     let mut found = vec![];
     for (case, task) in cases { found.push((case, task.await.unwrap())); }
     assert!(found.iter().all(|(_, still)| still.is_empty()), "A's TV after A's sign-in ended: {found:#?}");
+}
+
+/// Connect Sync can wait a minute for the Hub with one answer; what it says meanwhile counts at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_call_that_hangs_holds_nothing_up() {
+    for removed in [false, true] {
+        let (desk, tv, sync, (port, key)) = lab(if removed { "stuckremoved" } else { "stuckout" }).await;
+        let mut open = tv.dial(port, &key).await.expect("TV connects");
+        assert!(open.uses(&desk, KEY_A).await);
+        sync.world.lock().unwrap().stuck = true;
+        sync.says("GlidePeersChanged").await;
+        sleep(500).await;
+        if removed { sync.world.lock().unwrap().devices = Some(account("desk-a", &[])); }
+        else { sync.world.lock().unwrap().answer = Answer::SignedOut; }
+        sync.says("StateChanged").await;
+        sleep(1000).await;
+        assert!(desk.knows().is_empty(), "removed: {removed}");
+        assert!(!open.uses(&desk, KEY_A + 1).await, "removed: {removed}");
+        assert!(tv.dial(port, &key).await.is_none(), "removed: {removed}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -591,7 +614,7 @@ async fn devices_listed_by_hand_stay() {
     let list = serde_json::json!({"me": {"device": "desk", "name": "Desk"},
         "peers": [{"device": "tv", "name": "TV", "addr": format!("127.0.0.1:{}", tv.port()), "pubkey": hex(&tv.public)}]});
     std::fs::write(desk.root.join("luma-glide/peers.json"), list.to_string()).unwrap();
-    let mut sync = Sync { world: Arc::new(Mutex::new(World { answer: Answer::SignedOut, offers: vec![], asked: 0, devices: None })), bus: desk.bus.clone(), conn: None };
+    let mut sync = Sync { world: Arc::new(Mutex::new(World { answer: Answer::SignedOut, offers: vec![], asked: 0, devices: None, stuck: false })), bus: desk.bus.clone(), conn: None };
     sync.start().await;
     desk.up().await;
     sync.becomes(Answer::SignedOut).await;
