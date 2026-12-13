@@ -512,7 +512,7 @@ expect 'build check: payload signed by another key is refused' "! ostree pull --
 # luma-device-name helper names it in install mode; without the helper the
 # name is left unset (placeholders removed); a name the install was given is
 # kept either way.
-awk '/^%post --nochroot --erroronfail --interpreter=\/usr\/bin\/bash/{on=1; next} on && /^%end/{exit} on' "$ks" > "$t/hostname.sh"
+awk '/^%post --nochroot --erroronfail --interpreter=\/usr\/bin\/bash/{on=1; body=""; next} on && /^%end/{if (body ~ /luma-device-name/) {printf "%s", body; exit}; on=0; next} on {body = body $0 "\n"}' "$ks" > "$t/hostname.sh"
 grep -q 'luma-device-name' "$t/hostname.sh" || { echo 'could not find the hostname %post' >&2; exit 1; }
 ! grep -q 'DEFAULT_HOSTNAME' "$t/hostname.sh" || bad 'hostname: the %post no longer names machines after DEFAULT_HOSTNAME'
 hostname_target() {
@@ -605,7 +605,7 @@ expect 'mod data: nothing temporary is left after a refusal' \
 # 27. The first-boot apps: the installed commit carries only their inventory,
 # so a medium without the matching data ref stops the installation; an online
 # installation goes on (its first boot downloads them).
-awk '/^%post --nochroot --erroronfail --interpreter=\/usr\/bin\/bash/{on=1; next} on && /^%end/{exit} on' "$ks" > "$t/first-apps.sh"
+awk '/^%post --nochroot --erroronfail --interpreter=\/usr\/bin\/bash/{on=1; body=""; next} on && /^%end/{if (body ~ /app-baseline/) {printf "%s", body; exit}; on=0; next} on {body = body $0 "\n"}' "$ks" > "$t/first-apps.sh"
 grep -q 'app-baseline' "$t/first-apps.sh" || { echo 'could not find the first-boot apps %post' >&2; exit 1; }
 run_first_apps() { ANA_INSTALL_PATH=/mnt/sysroot bash "$t/first-apps.sh" > "$t/first-apps.out" 2>&1; }
 apps_ref=luma/mods/1/x86_64/app-baseline/nightly
