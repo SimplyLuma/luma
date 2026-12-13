@@ -181,6 +181,7 @@ class SwitchTests(LibraryCase):
         shown = {row["id"]: row for row in sync.status(environment=self.env, http=self.hub)["services"]}
         self.assertEqual(shown["notes"]["held"], sentence)
         self.assertTrue(shown["notes"]["enabled"], "the person's switch is theirs")
+        self.assertEqual((shown["notes"]["held_reason"], shown["notes"]["local_count"]), ("other-account", 3))
 
     def test_back_on_its_account_nothing_done_meanwhile_is_taken_as_its_own(self):     # scenario 4
         self.a_with_two()
@@ -378,6 +379,30 @@ class UpgradeTests(LibraryCase):
         self.join("A")
         self.sync()
         self.assertIn("so they’re paused", self.held())
+
+    def test_status_says_why_and_how_much_is_here(self):
+        old, now = self.join("A"), self.join("B")
+        self.write("One", "one"), self.write("Two", "two")
+        pictures = Path(self.env["HOME"]) / "Pictures"
+        pictures.mkdir()
+        (pictures / "a.jpg").write_bytes(b"fixture")
+        services.save_enabled(sync.connect_data_directory(self.env), {s: s in (*self.ON, "photos", "messages")
+                                                                      for s in services.SERVICE_IDS}, self.env)
+        rows = lambda: {row["id"]: {key: row[key] for key in ("held_reason", "local_count") if key in row}
+                        for row in sync.status(environment=self.env, http=self.hub)["services"]}
+        self.before(old)
+        state = sync._load_state(self.env)
+        state.update({f"{HUB}|{old}|{key}": {} for key in ("photos", "messages|sent", "collection|weather-places")})
+        sync._save_state(state, self.env)
+        self.sync(fails=True)
+        shown = rows()
+        self.assertEqual(shown["notes"], {"held_reason": "owner-unknown", "local_count": 2})
+        self.assertEqual(shown["photos"], {"held_reason": "owner-unknown", "local_count": 1})
+        self.assertEqual(shown["messages"], {"held_reason": "owner-unknown"}, "not counted")
+        self.assertEqual(shown["contacts"], {}, "off")
+        self.before(now)
+        self.sync(fails=True)
+        self.assertEqual(rows()["notes"], {}, "syncing")
 
     def test_a_second_person_cannot_pass_as_the_owner_on_what_a_sign_out_left(self):
         """A used Notes here and left nothing that says so; B left an address book, a folder of Sync's daemon, or

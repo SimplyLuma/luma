@@ -1207,7 +1207,7 @@ def status(*, environment: dict[str, str] | None = None, http=None) -> dict:
     result: dict[str, object] = {"signed_in": identity is not None, "hub": None, "account": None,
                                  "profile": None, "device": None, "reachable": False, "devices": [],
                                  "problem": ""}
-    from .connect_library import why_held
+    from .connect_library import held_row
     services = []
     remote_row: dict = {}
     if identity is not None:
@@ -1233,7 +1233,7 @@ def status(*, environment: dict[str, str] | None = None, http=None) -> dict:
                          "last_success_at": remote.get("last_success_at"), "item_count": remote.get("item_count"),
                          "on": service.on, "off": service.off,
                          "kept_here": len(records.get("withheld") or ()) if service.id == "notes" else 0,
-                         "held": why_held(service.id, environment) if enabled[service.id] else ""})
+                         **(held_row(service.id, environment) if enabled[service.id] else {"held": ""})})
     result["services"] = services
     return result
 

@@ -223,24 +223,75 @@ def record_sign_in(identity, environment=None) -> dict:
     return data
 
 
-def why_held(service: str, environment=None) -> str:
-    """Why this library isn't syncing, or "". Reads only: for ``status`` and the apps."""
+def _reason_held(service: str, environment) -> str:
     from .connect_sync import ConnectError, load_identity
-    env = os.environ if environment is None else environment
-    if env.get("FLATPAK_ID"):
-        from .collaboration_transport import library_notice
-        return library_notice()     # the record is the host's, not in the sandbox
     try:
         identity = load_identity(environment)
         if identity is None:
             return ""
         data = _load(environment)
     except ConnectError:
-        return sentence(service, ACCOUNT_UNKNOWN)
+        return ACCOUNT_UNKNOWN
     if data.get("signed_in", {}).get("registration") != _registration(identity):
-        return sentence(service, ACCOUNT_UNKNOWN)    # no pass has run since this sign-in
-    reason = data["held"].get(service)
+        return ACCOUNT_UNKNOWN      # no pass has run since this sign-in
+    return data["held"].get(service, "")
+
+
+def why_held(service: str, environment=None) -> str:
+    """Why this library isn't syncing, or "". Reads only: for ``status`` and the apps."""
+    env = os.environ if environment is None else environment
+    if env.get("FLATPAK_ID"):
+        from .collaboration_transport import library_notice
+        return library_notice()     # the record is the host's, not in the sandbox
+    reason = _reason_held(service, environment)
     return sentence(service, reason, environment) if reason else ""
+
+
+def held_row(service: str, environment=None) -> dict:
+    """What ``status`` says of a service that is on: ``held``, the sentence or "". A library of another or of no
+    known account also has ``held_reason`` and, where it is cheap to know, ``local_count``: how much of it is here."""
+    reason = _reason_held(service, environment)
+    row: dict = {"held": sentence(service, reason, environment) if reason else ""}
+    if reason in (OTHER, OWNER_UNKNOWN):
+        row["held_reason"] = reason
+        count = _local_count(service, environment)
+        if count is not None:
+            row["local_count"] = count
+    return row
+
+
+def _local_count(service: str, environment) -> int | None:
+    """None for what can't be counted cheaply (messages, calls) or can't be read now."""
+    try:
+        if service == "notes":
+            from .connect_sync import notes_store_path
+            from .notes_backend import NotesStore
+            path = notes_store_path(environment)
+            if not path.exists():
+                return 0
+            store = NotesStore(path)
+            try:
+                return len(store.list_notes())
+            finally:
+                store.close()
+        if service == "photos":
+            from .connect_photos import _walk, library_directory
+            return sum(1 for _path in _walk(library_directory(environment)))
+        if service == "contacts":
+            from .connect_sync import load_contacts
+            return len(load_contacts()) or None     # none and unreachable read the same
+        if service == "calendar":
+            from .calendar_backend import export_ics
+            from .connect_calendar import LOCAL_CALENDAR, _event_uids
+            return len(_event_uids(export_ics(LOCAL_CALENDAR)))
+        from .connect_collections import active_collections
+        for collection in active_collections(environment):
+            if collection.name == service:
+                found = collection.read(collection.path(environment))
+                return len(found[0]) if found else None
+    except Exception:  # noqa: BLE001 - a count is extra: status never fails over it
+        pass
+    return None
 
 
 class Libraries:
