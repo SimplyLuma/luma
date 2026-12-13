@@ -37,6 +37,8 @@ from pathlib import Path
 
 BUILTIN = Path('/usr/share/luma/mods/builtin')
 LOCAL_REF = 'luma-mod/{name}/{data}'
+VAR = Path('/var')
+ROOM = 256 << 20  # what a copy of Mod data leaves free
 SYSROOT = Path('/sysroot')
 
 
@@ -204,6 +206,28 @@ def stateroot_var():
     return Path(*parts[:index + 2]) / 'var'
 
 
+def running_var():
+    """/var as the system runs on it: the stateroot's own (hard links to the
+    repository), unless /var is a subvolume or file system of its own."""
+    var = stateroot_var()
+    return var if os.path.samefile(var, VAR) else VAR
+
+
+def checkout_data(repo, commit, root, target):
+    """Hard links, or a copy where /var is not on the repository's mount."""
+    try:
+        ostree(repo, 'checkout', '-H', '--require-hardlinks', f'--subpath={root}', commit, str(target))
+        return
+    except DataError:
+        shutil.rmtree(target, ignore_errors=True)
+    rows = [line.split(None, 5) for line in ostree(repo, 'ls', '-R', commit, root).stdout.splitlines()]
+    need = sum(int(row[3]) for row in rows if row[0].startswith('-'))
+    free = shutil.disk_usage(target.parent).free
+    if free < need + ROOM:
+        raise DataError(f'no room for the Mod data: {need >> 20} MiB needed, {free >> 20} MiB free')
+    ostree(repo, 'checkout', f'--subpath={root}', commit, str(target))
+
+
 def enter_private_namespace():
     """Write the system repository and /var through one writable /sysroot
     mount, so checkouts are hard links (same mount) and nothing else on the
@@ -273,12 +297,12 @@ def ensure(name):
         print(f'luma-mod-data: {name} is not enabled')
         return 0
     repo = SYSROOT / 'ostree/repo'
-    var_root = stateroot_var()
+    var_root, var = stateroot_var(), running_var()
     remote, os_ref, deployments = booted_origin()
     with open(SYSROOT / 'ostree/lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         for data in manifest['data']:
-            checkout = var_root / data['checkout'].removeprefix('/var/')
+            checkout = var / data['checkout'].removeprefix('/var/')
             current = checkout / 'current'
             stamp = checkout / '.verified'
             header_ref = LOCAL_REF.format(name=name, data=data['name'])
@@ -307,8 +331,7 @@ def ensure(name):
             if not target.is_dir():
                 partial = checkout / f'.{commit}.partial'
                 shutil.rmtree(partial, ignore_errors=True)
-                ostree(repo, 'checkout', '-H', '--require-hardlinks', f'--subpath={data["package_root"]}',
-                       commit, str(partial))
+                checkout_data(repo, commit, data['package_root'], partial)
                 verify_files(partial, data)
                 os.rename(partial, target)
             else:
@@ -386,7 +409,7 @@ def remove(name, delete_data=False):
 def drop_data(name, delete_data=False):
     manifest = json.loads((BUILTIN / f'{name}.json').read_text())
     repo = SYSROOT / 'ostree/repo'
-    var_root = stateroot_var()
+    var = running_var()
     with open(SYSROOT / 'ostree/lock', 'a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         remote, os_ref, _ = booted_origin()
@@ -399,10 +422,10 @@ def drop_data(name, delete_data=False):
                     ostree(repo, 'refs', '--delete', f'{remote}:{published_ref(data["ref"], os_ref)}', check=False)
                 except DataError:
                     pass
-            checkout = var_root / data['checkout'].removeprefix('/var/')
+            checkout = var / data['checkout'].removeprefix('/var/')
             shutil.rmtree(checkout, ignore_errors=True)
             # Its parent (/var/lib/luma/mods/<name>) only ever holds checkouts.
-            stop, parent = var_root / 'lib/luma/mods', checkout.parent
+            stop, parent = var / 'lib/luma/mods', checkout.parent
             while parent != stop and stop in parent.parents:
                 try:
                     parent.rmdir()
@@ -411,13 +434,13 @@ def drop_data(name, delete_data=False):
                 parent = parent.parent
         for path in manifest.get('runtime_files', {}):
             if path.startswith('/var/lib/'):
-                target = var_root / path.removeprefix('/var/')
+                target = var / path.removeprefix('/var/')
                 if target.is_file() and not target.is_symlink():
                     target.unlink()
         if delete_data:
             for directory in manifest.get('state_directories', []):
                 if directory.startswith('/var/'):
-                    shutil.rmtree(var_root / directory.removeprefix('/var/'), ignore_errors=True)
+                    shutil.rmtree(var / directory.removeprefix('/var/'), ignore_errors=True)
     run('ostree', 'admin', 'cleanup', check=False)
     return 0
 
