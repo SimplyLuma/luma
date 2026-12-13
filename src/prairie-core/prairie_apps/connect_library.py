@@ -324,10 +324,10 @@ def _local_count(service: str, environment) -> int | None:
             return rows[0][0] if rows else 0
         if service == "tide-sources":
             from .connect_tide import library
-            path = library(environment)[0]
-            if not path.exists():
+            found = library(environment)
+            if found is None or not found[0].exists():
                 return 0
-            with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)) as database:
+            with closing(sqlite3.connect(f"file:{found[0]}?mode=ro", uri=True, timeout=5)) as database:
                 servers, other = (database.execute(f"SELECT count(*) FROM {rows}").fetchone()[0] for rows in (
                     "sources WHERE local=0", "(SELECT 1 FROM tracks WHERE favorite=1 UNION ALL SELECT 1 FROM playlists)"))
             return servers or (None if other else 0)
