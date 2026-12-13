@@ -75,10 +75,12 @@ class Base(unittest.TestCase):
                                  "command": "fixture", "name": "Fixture"})
         self.started: list[str] = []
 
-    def start(self, works: bool = True):
+    def start(self, works: bool = True, current: bool = True):
+        """A hidden start: `works` for the updated capsule, `current` for the one in use."""
         def run(record, image):
             self.started.append(image)
-            return works, "stayed up for 10 s" if works else "error while loading shared libraries: libfoo.so.1"
+            good = current if image == IMAGE else works
+            return good, "stayed up for 10 s" if good else "error while loading shared libraries: libfoo.so.1"
         return run
 
     def record(self):
@@ -134,6 +136,22 @@ class Refreshing(Base):
         refresh.refresh("fixture", start=self.start())
         self.assertEqual(self.started, [])
         self.assertFalse(any(c[0] == "commit" for c in self.engine.commands))
+
+    def test_a_hidden_start_the_capsule_in_use_fails_too_does_not_refuse_an_update(self):
+        # AntiMicroX needs /dev/uinput, which no hidden start gives.
+        self.assertEqual(refresh.refresh("fixture", start=self.start(False, current=False)), "updated")
+        self.assertEqual(self.started[-1], IMAGE)
+        state = refresh.state(self.record())
+        self.assertIs(state["confirmed"], False)
+        self.assertEqual(state["previous_image"], IMAGE)
+
+    def test_an_update_an_older_hidden_start_refused_is_tried_again_once(self):
+        refresh.refresh("fixture", start=self.start(False))
+        record = self.record()
+        del record["refresh"]["trial"]
+        write_record("fixture", record)
+        self.engine.upgraded = False
+        self.assertEqual(refresh.refresh("fixture", start=self.start()), "updated")
 
     def test_a_library_that_went_missing_fails_the_update_before_any_start(self):
         with patch.object(refresh.capsule_runtime, "package_files", return_value="/usr/bin/fixture\n"), \
@@ -249,7 +267,7 @@ class Reading(unittest.TestCase):
             self.assertNotIn(shared, text)
 
     def test_the_hidden_start_has_an_x_server_for_who_needs_one(self):
-        # A Qt application without the Wayland plugin aborted (134), so its update was refused for ever.
+        # AntiMicroX aborted (134) with Wayland alone.
         record = {"format": "deb", "application_id": "fixture", "command": "fixture"}
         arguments = refresh.smoke_arguments(record, "i", Path("/h"), (Path("/run/user/1/smoke"), "smoke"), "n",
                                             Path("/run/user/1/luma-installer-bus/smoke-1.x11"))

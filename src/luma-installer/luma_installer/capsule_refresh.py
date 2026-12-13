@@ -261,6 +261,11 @@ def changed_packages(before: dict[str, str], after: dict[str, str]) -> list[str]
     return changes
 
 
+#: Raised when the hidden start changes what it gives an application: an update
+#: an earlier one refused is tried again once.
+TRIAL = 2
+
+
 def fingerprint(packages: dict[str, str]) -> str:
     return hashlib.sha256("\n".join(f"{n} {v}" for n, v in sorted(packages.items())).encode()).hexdigest()[:24]
 
@@ -543,7 +548,8 @@ def refresh(application_id: str, *, force: bool = False,
             if not changes:
                 _save(application_id, **checked, status=current.get("status") or "current", detail=note)
                 return str(current.get("status") or "current")
-            if current.get("refused") == fingerprint(after):
+            older_trial = current.get("status") == "update failed" and current.get("trial") != TRIAL
+            if current.get("refused") == fingerprint(after) and not older_trial:
                 # The same packages that already failed here; nothing new to try.
                 _save(application_id, **checked)
                 return str(current.get("status") or "current")
@@ -558,9 +564,14 @@ def refresh(application_id: str, *, force: bool = False,
         new_missing = sorted(set(missing) - set(record.get("missing_libraries") or []))
         works, why = (False, "missing after the update: " + ", ".join(new_missing)) if new_missing \
             else start(record, new_image)
+        if not works and not new_missing and not start(record, str(record["image"]))[0]:
+            # The capsule in use fails there too, for want of something a hidden
+            # start does not give (a device): that says nothing of the update. The
+            # first start by the person is watched and goes back if it fails.
+            works, why = True, f"not judged out of sight, the first start decides: {why}"[:300]
         if not works:
             _remove_image(new_image)
-            _save(application_id, **checked, status="update failed", refused=fingerprint(after),
+            _save(application_id, **checked, status="update failed", refused=fingerprint(after), trial=TRIAL,
                   detail=f"The updated capsule did not start and was not used: {why}"[:400])
             return "update failed"
         waiting = str(current.get("pending_image") or "")
