@@ -66,6 +66,9 @@ pub async fn load_or_create() -> (DeviceKey, bool) {
     (key, stored)
 }
 
+/// A new key in place of the stored one. Without an open keyring the next run makes its own (load_or_create).
+pub async fn replace() { if keyring_open().await { store(&DeviceKey::generate()).await; } }
+
 async fn store(key: &DeviceKey) -> bool {
     let Ok(mut child) = tokio::process::Command::new("secret-tool")
         .args(["store", "--label=Hop device key"]).args(ATTRS)

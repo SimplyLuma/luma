@@ -134,7 +134,7 @@ fn reason_of(e: &str) -> &'static str {
 pub async fn run(device: &str, opts: Options) -> Result<(), String> {
     let bus = zbus::Connection::session().await.ok();
     let dir = crate::peers::Directory::default();
-    dir.refresh(bus.as_ref()).await;
+    dir.load(bus.as_ref()).await;
     let peer = dir.find(device).ok_or_else(|| format!("{device} does not offer Hop (luma-hop peers lists who does)"))?;
     if let Some(bus) = &bus {
         let key = crate::keys::load_or_create().await.0;

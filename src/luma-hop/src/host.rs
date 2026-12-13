@@ -6,7 +6,7 @@
 //! luma-hop-auth's (L-1). The session is always visible here with a Stop (V-1, the shell's indicator).
 use crate::proto::{recv, send, Msg};
 use crate::transport::Route;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
@@ -38,6 +38,8 @@ pub struct State {
     pub events: Mutex<Option<tokio::sync::mpsc::UnboundedSender<Event>>>,
     busy: tokio::sync::Mutex<()>,
     pub cert_sha256: Mutex<String>,
+    /// Devices that were removed from the account.
+    refused: Mutex<HashSet<String>>,
     /// Wi-Fi low latency while any session is active, in either direction (wifihold.rs).
     pub wifi: crate::wifihold::WifiHold,
 }
@@ -67,6 +69,23 @@ impl State {
     }
     pub fn stop(&self, id: &str) { if let Some((_, n)) = self.sessions.lock().unwrap().get(id) { n.notify_one(); } }
     pub fn list(&self) -> Vec<Session> { self.sessions.lock().unwrap().values().map(|(s, _)| s.clone()).collect() }
+    /// These devices were removed from the account: their sessions end, and none of them starts another.
+    pub fn refuse(&self, gone: HashSet<String>) {
+        *self.refused.lock().unwrap() = gone;
+        for s in self.list() {
+            if self.refuses(&s.device) { audit(&format!("{} was removed from the account: its session ends", s.name)); self.stop(&s.id); }
+        }
+    }
+    fn refuses(&self, device: &str) -> bool { self.refused.lock().unwrap().contains(device) }
+    /// Ends every session and waits until each has been closed on both sides and relocked (S-3).
+    pub async fn stop_and_wait(&self) {
+        for _ in 0..100 {
+            let open = self.list();
+            if open.is_empty() { return; }
+            for s in open { self.stop(&s.id); }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
     fn sync_wifi(&self) {
         let mut with: Vec<String> = self.sessions.lock().unwrap().values()
             .filter(|(s, _)| s.state == "active").map(|(s, _)| s.name.clone()).collect();
@@ -120,6 +139,7 @@ pub async fn serve<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Sen
     let stop = state.add(Session { id: id.clone(), direction: "incoming", device: dev.clone(), name: peer.name.clone(),
                                    state: "authenticating", route, rtt_ms: rtt.as_ref().and_then(|f| f()).unwrap_or(0.0), started: now_us(),
                                    auth: AuthInfo::default() });
+    if state.refuses(&dev) { stop.notify_one(); }   // removed between the handshake and the line above
     crate::auth::audit("tunnel-open", &ids, "").await;
     let user = user_name();
     let mut verified = false;

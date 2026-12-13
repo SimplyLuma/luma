@@ -5,6 +5,7 @@
 //!   luma-hop view <device>     open a Hop window into a device (password prompt on the terminal for now)
 //!   luma-hop peers             devices that offer Hop
 //!   luma-hop key               this device's Hop public key (hex)
+mod account;
 mod auth;
 mod grd;
 mod host;
@@ -59,7 +60,7 @@ async fn main() {
         Some("peers") => {
             let bus = zbus::Connection::session().await.ok();
             let d = peers::Directory::default();
-            d.refresh(bus.as_ref()).await;
+            d.load(bus.as_ref()).await;
             for p in d.list() {
                 println!("{}\t{}\t{}\t{}", p.device, p.name, p.addrs.iter().map(|a| a.to_string()).collect::<Vec<_>>().join(","), peers::hex(&p.key));
             }
@@ -97,7 +98,6 @@ async fn daemon() -> i32 {
     if !stored { eprintln!("luma-hop: no open login keyring; this run's Hop key is in memory only"); }
     let key = Arc::new(key);
     let dir = peers::Directory::default();
-    dir.refresh(Some(&bus)).await;
     let state = Arc::new(host::State::default());
     state.wifi.spawn(wifihold::SystemBus::default());
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
@@ -108,39 +108,97 @@ async fn daemon() -> i32 {
     tokio::spawn(service::pump(bus.clone(), rx));
     tokio::spawn(service::watch_stop(bus.clone(), state.clone()));
     let reload = Arc::new(tokio::sync::Notify::new());
+    let (quit_tx, quit) = tokio::sync::watch::channel(None);
+    let quit_tx = Arc::new(quit_tx);
     {
-        let (bus, dir, reload) = (bus.clone(), dir.clone(), reload.clone());
+        let (bus, dir, reload, state, quit) = (bus.clone(), dir.clone(), reload.clone(), state.clone(), quit_tx.clone());
+        let signals = connect_signals(&bus).await;
+        let mut look = Look::default();
+        look.at(&bus, &dir, &state, true).await;
         tokio::spawn(async move {
             use futures_util::StreamExt;
-            let Ok(rule) = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface("org.projectluma.ConnectSync1")
-                .and_then(|b| b.member("HopPeersChanged")).map(|b| b.build()) else { return };
-            let Ok(mut s) = zbus::MessageStream::for_match_rule(rule, &bus, None).await else { return };
+            let Some(mut signals) = signals else { return };
             let mut tick = tokio::time::interval(std::time::Duration::from_secs(300));
+            tick.tick().await;
             loop {
-                tokio::select! {
-                    _ = s.next() => {}, _ = tick.tick() => {},
-                    _ = reload.notified() => eprintln!("luma-hop: a device with a key not on the list tried to connect: reading the list again"),
-                }
+                let offers = tokio::select! {
+                    m = signals.next() => {
+                        let Some(Ok(m)) = m else { return };
+                        match m.header().member().map(|n| n.as_str()) { Some("HopPeersChanged") => true, Some("StateChanged") => false, _ => continue }
+                    }
+                    _ = tick.tick() => true,
+                    _ = reload.notified() => { eprintln!("luma-hop: a device with a key not on the list tried to connect: reading the list again"); true }
+                };
                 let before = dir.list();
-                dir.refresh(Some(&bus)).await;
+                let signed_in = look.at(&bus, &dir, &state, offers).await;
                 if dir.list() != before {
                     if let Ok(i) = bus.object_server().interface::<_, service::Hop>(service::PATH).await {
                         let _ = service::Hop::peers_changed(i.signal_emitter()).await;
                     }
                 }
+                if !signed_in {
+                    // The key, the p2p node and every connection still coming up were that sign-in's: start again.
+                    state.stop_and_wait().await;
+                    keys::replace().await;
+                    let _ = quit.send(Some(SIGN_IN_ENDED));
+                    return;
+                }
             }
         });
     }
-    let (quit_tx, quit) = tokio::sync::watch::channel(false);
     tokio::spawn(async move {
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).unwrap();
         tokio::select! { _ = term.recv() => {}, _ = tokio::signal::ctrl_c() => {} }
-        let _ = quit_tx.send(true);
+        let _ = quit_tx.send(Some(0));
     });
     tokio::spawn(start_p2p(bus.clone(), key.clone(), dir.clone(), reload.clone()));
     let ctx = Ctx { bus, key, dir, state, reload, quit };
     let on = allowed().await;
-    cycle(on, || serve(&ctx), || idle(&ctx)).await
+    let code = cycle(on, || serve(&ctx), || idle(&ctx)).await;
+    let asked = *ctx.quit.borrow();
+    if code == 0 { asked.unwrap_or(0) } else { code }
+}
+
+/// Exit status when the sign-in this run belonged to ended; luma-hop.service starts it again.
+const SIGN_IN_ENDED: i32 = 75;
+
+/// ConnectSync1's StateChanged (sign-in, removals: after each of its looks at the account) and HopPeersChanged.
+async fn connect_signals(bus: &zbus::Connection) -> Option<zbus::MessageStream> {
+    let rule = zbus::MatchRule::builder().msg_type(zbus::message::Type::Signal).interface("org.projectluma.ConnectSync1").ok()?.build();
+    zbus::MessageStream::for_match_rule(rule, bus, None).await.ok()
+}
+
+/// Reads Connect Sync: who is signed in, the Hop offers, and which devices are still in the account.
+#[derive(Default)]
+struct Look { signed_in: Option<String>, seen: account::Seen }
+
+impl Look {
+    /// Brings `dir` up to date (`offers`: read HopPeers too) and ends the sessions of a device that was removed.
+    /// False when the sign-in ended or is another: `dir` is empty then.
+    async fn at(&mut self, bus: &zbus::Connection, dir: &peers::Directory, state: &host::State, offers: bool) -> bool {
+        let now = match account::sign_in(account::ask(bus, "GetState").await) {
+            Ok(now) => now,
+            // Nobody can tell: keep what is known. Before the first answer, the hand-written list or nothing.
+            Err(e) => { if self.signed_in.is_none() { dir.by_hand(&format!("GetState: {e}")); } return true; }
+        };
+        let was = self.signed_in.replace(now.clone());
+        if was.as_ref().is_some_and(|w| !w.is_empty() && *w != now) {
+            eprintln!("luma-hop: {}", if now.is_empty() { "signed out of Luma Connect" } else { "another Luma Connect sign-in" });
+            dir.set(vec![]);
+            return false;
+        }
+        if now.is_empty() {
+            if was.is_none() || offers { dir.by_hand("signed out of Luma Connect"); }
+            return true;
+        }
+        if offers || was.as_ref() != Some(&now) { dir.refresh(bus).await; }
+        if let Some(members) = account::devices(account::ask(bus, "ListDevices").await) {
+            let gone = self.seen.gone(&members);
+            dir.remove(&gone);
+            state.refuse(gone);
+        }
+        true
+    }
 }
 
 /// Hop across networks (p2p.rs), tried again every minute until Sync's live channel is there.
@@ -179,10 +237,10 @@ where S: FnMut() -> SF, SF: std::future::Future<Output = Ended>, I: FnMut() -> I
 
 struct Ctx {
     bus: zbus::Connection, key: Arc<keys::DeviceKey>, dir: peers::Directory, state: Arc<host::State>,
-    reload: Arc<tokio::sync::Notify>, quit: tokio::sync::watch::Receiver<bool>,
+    reload: Arc<tokio::sync::Notify>, quit: tokio::sync::watch::Receiver<Option<i32>>,
 }
 
-async fn quitting(ctx: &Ctx) { let mut q = ctx.quit.clone(); let _ = q.wait_for(|q| *q).await; }
+async fn quitting(ctx: &Ctx) { let mut q = ctx.quit.clone(); let _ = q.wait_for(|q| q.is_some()).await; }
 
 /// Hop1.Allowed and Hop1.Listening, with PropertiesChanged.
 async fn flags(bus: &zbus::Connection, allowed: bool, listening: bool) {
