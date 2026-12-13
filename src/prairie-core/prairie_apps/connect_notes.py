@@ -738,10 +738,10 @@ class NotesDeltaSync:
                 if mine is not None:
                     sent = self._sent(store, mine, names)
                     unchanged_here = bool(known) and known.get("sent") in (sent, _sent_hash(_item(mine, names)))
-                    if (local_etag(mine) == etag and not unchanged_here and not went_back
+                    if (etag in (local_etag(mine), (known or {}).get("etag")) and not unchanged_here and not went_back
                             and _details_digest(item) not in (None, (known or {}).get("meta"))
                             and not notes_versions.is_past(self.versions.get(note_id), item)):
-                        # The same text, formatted on both sides: two boxes ticked.
+                        # Only the formatting changed there, which the host's version does not count: a box ticked.
                         merged = self._merged(store, mine, item, names)
                         earlier = merged not in (None, item) and self._went_back_for(item, revision)
                         if earlier is None or merged not in (None, item) and not earlier:
@@ -1115,7 +1115,7 @@ class NotesDeltaSync:
             return None
         merged = notes_merge.items(
             notes_versions.page(store, mine.id, known.get("etag"), known.get("meta")), here, item,
-            settle=local_etag(mine) == item["etag"], place="mine" if known else "theirs")
+            settle=item["etag"] in (local_etag(mine), known.get("etag")), place="mine" if known else "theirs")
         if merged is None:
             return None
         try:

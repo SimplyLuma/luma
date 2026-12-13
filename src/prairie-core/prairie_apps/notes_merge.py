@@ -262,7 +262,7 @@ def _rewritten(base: list[_Line], side: list[_Line], pairs: dict, moved: dict) -
     return found | {i for i, j in pairs.items() if base[i].token != side[j].token}
 
 
-def _body(base: list[_Line], one: list[_Line], other: list[_Line]) -> list[_Line]:
+def _body(base: list[_Line], one: list[_Line], other: list[_Line], settle: list[_Line] | None) -> list[_Line]:
     sides = (one, other)
     found = [_matched(base, side) for side in sides]
     changed = [_rewritten(base, side, *match) for side, match in zip(sides, found)]
@@ -294,7 +294,8 @@ def _body(base: list[_Line], one: list[_Line], other: list[_Line]) -> list[_Line
             j = pairs.get(i, moved.get(i))
             partners.append(None if j is None else side[j])
         if all(partner is not None for partner in partners):
-            return _line(base[i], *partners)
+            return _line(base[i], *partners, settle=next(
+                (partner for partner, side in zip(partners, sides) if side is settle), None))
         stays = partners[0] if partners[0] is not None else partners[1]
         return stays if stays is not None and stays.token != base[i].token else None
 
@@ -362,7 +363,7 @@ def merge(base: dict | None, mine: dict, theirs: dict, *, settle: bool = False, 
             else:
                 # In one order, whichever side asks: the order of lines added in the same place depends on it.
                 sides = sorted((ours, yours), key=lambda lines: json.dumps(_page(lines, None), sort_keys=True))
-                lines = _body(old, *sides)
+                lines = _body(old, *sides, ours if settle else None)
         body, runs = _page(lines, ink)
     except _Unclear:
         return None
