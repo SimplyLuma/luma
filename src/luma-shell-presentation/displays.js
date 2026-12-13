@@ -31,6 +31,7 @@ export class Displays {
         this._origins = new Map();
         this._returned = new Map();
         this._launches = [];
+        this._asked = new WeakMap(); // window -> its application opened it maximized
         this._bound = new Map(); // window -> {index, at}: the display it is on its way to
         this._reported = null;
         this._used = null;
@@ -145,6 +146,10 @@ export class Displays {
         return Main.layoutManager.monitors[origin] ? origin : this._tabletIndex;
     }
 
+    opening(window, maximized) {
+        this._asked.set(window, maximized);
+    }
+
     // At map, before the first paint.
     place(window) {
         if (!this._origins.has(window)) return;
@@ -154,6 +159,10 @@ export class Displays {
         const id = this.home._tasks._appId(window);
         this._launches = this._launches.filter(launch => launch.id !== id);
         if (window.get_monitor() === target) return;
+        // Mutter maximizes a window that covers most of the display it is
+        // created on. That was the tablet, not the one it opens on.
+        if (target !== this._tabletIndex && window.get_maximize_flags() && this._asked.get(window) === false)
+            window.unmaximize();
         this._bound.set(window, {index: target, at: Date.now()});
         const gone = window.connect('unmanaged', () => {
             window.disconnect(gone);

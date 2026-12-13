@@ -210,6 +210,17 @@ for (const [pointer, inUse, opens] of [[0, 1, 1], [1, 1, 1], [0, 0, 0], [1, 0, 0
     move(0);
     equal(s.displayRules.onTablet(slow), true, 'and brought back later: a tablet window');
 }
+// Mutter maximizes a window that is large for the tablet. On the monitor it is
+// a window, unless its application asked.
+for (const [asked, max] of [[false, 0], [true, 3]]) {
+    const s = scene(), other = s.window('other', 1);
+    s.displayRules.used(other);
+    const large = s.window('large', 0, {max: 3});
+    s.displayRules.created(large);
+    s.displayRules.opening(large, asked);
+    s.displayRules.place(large);
+    equal([large.monitor, large.max], [1, max], asked ? 'opened maximized by its application' : 'maximized by Mutter');
+}
 // One that opens minimized is never shown.
 {
     const s = scene(), opening = s.window('opening', 0, {minimized: true});

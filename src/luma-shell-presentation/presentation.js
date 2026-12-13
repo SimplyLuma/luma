@@ -894,8 +894,10 @@ export class Presentation {
         this._initialWindows.set(window, [
             window.connect('configure', (_window, config) => {
                 if (!config.get_is_initial()) return;
-                if (this._displays.split) this._configureTabletWindow(window, config);
-                else this._configureMobileWindow(window, config);
+                if (this._displays.split) {
+                    this._displays.opening(window, config.get_is_maximized?.() ?? true);
+                    this._configureTabletWindow(window, config);
+                } else this._configureMobileWindow(window, config);
                 stop();
             }),
             window.connect('unmanaged', stop),
