@@ -451,6 +451,18 @@ class LiveStore(Store):
                                self._finished(done, f"{item.name} was installed on {self.world.this_device.name}", item,
                                               f"Couldn't install {item.name}", "install"), cancellable)
 
+    def open(self, item: Item, failed: Callable[[str], None]) -> None:
+        """The installer opens it: Depot's sandbox sees no launcher of another app."""
+        words = f"Couldn't open {item.name}"
+        if hasattr(self.installer, "open"):
+            self.installer.open(item.id, lambda result: None if result.ok else failed(words))
+            return
+        from gi.repository import Gio
+        try:
+            self.installer.launch(item.id, Gio.AppLaunchContext())
+        except Exception:  # noqa: BLE001 - gone, or its launcher is broken: say so
+            failed(words)
+
     def uninstall(self, item: Item, device: str, done: Done) -> None:
         if item.id in self.busy:
             return

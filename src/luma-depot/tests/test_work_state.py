@@ -49,6 +49,9 @@ class Installer:
     def remove(self, app_id, *, keep_data, callback, cancellable=None):
         self.calls.append(SimpleNamespace(kind="remove", id=app_id, end=callback))
 
+    def open(self, app_id, callback):
+        self.calls.append(SimpleNamespace(kind="open", id=app_id, end=callback))
+
 
 class Application:
     def __init__(self):
@@ -167,6 +170,17 @@ class Installing(StoreCase):
         self.assertEqual(rules.work_line(again.work[CHESS]), "Installing · 40%")
         call.end(Result())
         self.assertEqual(self.application.held, 0)
+
+
+class Opening(StoreCase):
+    def test_the_installer_opens_it_and_a_failure_is_said(self):
+        self.store.open(self.item, self.said.append)
+        call = self.installer.calls[-1]
+        self.assertEqual((call.kind, call.id), ("open", CHESS))
+        call.end(Result())
+        self.assertEqual(self.said, [])
+        call.end(Result(error=ProviderError("This application is no longer available.")))
+        self.assertEqual(self.said, ["Couldn't open Chess"])
 
 
 class OneShareOfTheWhole(unittest.TestCase):

@@ -25,7 +25,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
-from gi.repository import Gdk, Gio, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
+from gi.repository import Gdk, GLib, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
 from luma_appkit import icons  # noqa: E402
 from luma_appkit import lumaui_tokens as tokens  # noqa: E402
@@ -1229,18 +1229,8 @@ class DepotTV:
     def _open(self, item) -> None:
         if item.kind != "app" or item.app is None:
             return
-        try:
-            info = Gio.DesktopAppInfo.new(f"{item.app.flatpak_id or item.app.app_id.removesuffix('.desktop')}.desktop")
-        except TypeError:
-            info = None
-        if info is None:
-            self.toast(f"{item.name} isn't on this TV", lead="circle-alert")
-            return
         self.toast(f"Opening {item.name}", lead="play")
-        try:
-            info.launch([], self.stage.get_display().get_app_launch_context())
-        except GLib.Error:
-            self.toast(f"{item.name} could not open", lead="circle-alert")
+        self.store.open(item, lambda words: self.toast(words, lead="circle-alert"))
 
     def _update(self, item) -> None:
         if self.store.held(item.id):

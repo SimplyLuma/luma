@@ -65,6 +65,9 @@ class Store:
     def update(self, item: Item, devices: tuple[str, ...], done: Done, *, approve: bool = False) -> None:
         raise NotImplementedError
 
+    def open(self, item: Item, failed: Callable[[str], None]) -> None:
+        """Open an installed app; `failed(words)` when it could not be."""
+
     #: What runs, waits or failed, by item id. Every page draws its buttons and lines from this.
     work: dict = {}
 

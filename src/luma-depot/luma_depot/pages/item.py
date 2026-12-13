@@ -229,13 +229,7 @@ class ItemPage(Page):
         item = self.item
         if item.kind != "app" or item.app is None:
             return
-        from gi.repository import Gio
-        try:
-            info = Gio.DesktopAppInfo.new(f"{item.app.flatpak_id or item.app.app_id}.desktop")
-        except TypeError:
-            info = None
-        if info is not None:
-            info.launch([], None)
+        self.shell.store.open(item, lambda words: self.shell.toast(words, kind=rules.toast_kind(words)))
 
     def install_here(self) -> None:
         self.shell.store.install(self.item, [self.world.here], self.shell.done)
