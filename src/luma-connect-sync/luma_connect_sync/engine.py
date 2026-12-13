@@ -141,13 +141,13 @@ class Engine:
 
     def _newest_opened(self, zone: str, info: dict, above: int) -> int:
         bundle = self.account.bundle()
-        keys = [entry for entry in info.get("keys") or [] if isinstance(entry.get("generation"), int)] if bundle else []
+        keys = [entry for entry in info.get("keys") or [] if isinstance(entry, dict) and isinstance(entry.get("generation"), int)] if bundle else []
         for entry in sorted(keys, key=lambda entry: -entry["generation"]):
             if entry["generation"] <= above:
                 break
             try:
                 self._keys[(zone, entry["generation"], bundle.epoch)] = bundle.unwrap_zone_key(zone, entry["generation"], unb64(entry["envelope"]))
-            except CryptoError:
+            except (CryptoError, KeyError, TypeError, ValueError, OverflowError):      # not for this key, or malformed
                 continue
             return entry["generation"]
         return 0
@@ -228,7 +228,7 @@ class Engine:
         account key change: the Hub reports generations, devices decide which they accept (review H2.4)."""
         generation = (self._zones.get(zone) or self.refresh_zones()[zone])["generation"]
         seen = self.local.get("zone_generations", {})
-        floor = self.local.get("zone_floor", {}).get(zone, 0)
+        floor = self.account.zone_floor().get(zone, 0)
         if generation < max(seen.get(zone, 0), floor):
             generation = (self.refresh_zones().get(zone) or {}).get("generation", 0)
             if generation < max(seen.get(zone, 0), floor):

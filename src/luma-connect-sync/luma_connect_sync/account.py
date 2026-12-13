@@ -43,6 +43,7 @@ from .keystore import KeystoreError
 
 log = logging.getLogger("luma-connect-sync")
 STEPS = "account-key-steps"          # the zone that keeps each account key for the members that were away
+MAX_CHECKS = 2000                    # of the steps a device takes after it was away
 
 
 def step_name(bundle: Bundle, device: str) -> str:
@@ -112,15 +113,47 @@ class Account:
 
     def _keep(self, bundle: Bundle) -> None:
         previous = self.bundle()
+        if previous is not None and bundle.epoch > previous.epoch:
+            # New writes only with zone keys made for this epoch (review H2.4). Each change adds one generation to every
+            # zone, counted from the newest this device saw opened or already asked for. Noted before the key is stored:
+            # a stop in between leaves neither the new key without its floor nor a floor without the key.
+            floor = dict(self.local.get("zone_generations", {}))
+            if self.local.get("zone_floor_exact"):          # one from an earlier version may be too high
+                for zone, generation in self.zone_floor().items():
+                    floor[zone] = max(generation, floor.get(zone, 0))
+            self.local.put("zone_floor_next", {"epoch": bundle.epoch, "floor": {
+                zone: generation + bundle.epoch - previous.epoch for zone, generation in floor.items()}})
         self.keystore.put(self.device, "bundle", bundle.to_bytes())
         self._bundle = bundle
         removed = set(self.local.get("removed", [])) | set(bundle.removed)
         self.local.put("removed", sorted(removed))
-        if previous is not None and bundle.epoch > previous.epoch:
-            # New writes only with zone keys made for this epoch (review H2.4).
-            seen = self.local.get("zone_generations", {})
-            # Each change adds one generation to every zone; ``seen`` is as of the previous epoch (Engine.refresh_zones).
-            self.local.put("zone_floor", {zone: generation + bundle.epoch - previous.epoch for zone, generation in seen.items()})
+        self.zone_floor()
+        self._settle_recovery(decided=True)
+
+    def zone_floor(self) -> dict[str, int]:
+        """{zone: the oldest generation new writes may use}."""
+        coming, bundle = self.local.get("zone_floor_next"), self.bundle()
+        if coming and bundle is not None and bundle.epoch >= coming["epoch"]:
+            self.local.put("zone_floor", coming["floor"])
+            self.local.put("zone_floor_exact", True)
+            self.local.delete("zone_floor_next")
+        return self.local.get("zone_floor", {})
+
+    def _settle_recovery(self, decided: bool = False) -> None:
+        """New recovery words are kept aside until the account key that uses them is here: the Hub's answer may be lost,
+        or this device stopped. ``decided``: a newer account key was just taken, so words it doesn't use never count."""
+        coming, bundle = self.local.get("recovery_next"), self.bundle()
+        if not coming or bundle is None:
+            return
+        raw = self.keystore.get(self.device, "recovery-next")
+        if raw and crypto.recovery_keys(crypto.recovery_entropy(raw.decode().split()), bundle.account).auth_pub == bundle.recovery_auth_pub:
+            self.keystore.put(self.device, "recovery", raw)
+            # Never silent (review S1): the person is asked to write the new words down until they have seen them.
+            self.local.put("recovery_replaced", {"epoch": bundle.epoch, "at": int(time.time()), "why": coming["why"]})
+        elif raw and not decided:
+            return
+        self.local.delete("recovery_next")
+        self.keystore.delete(self.device, "recovery-next")
 
     def forget(self) -> None:
         """This device was removed: its copy of the account key goes; local data stays."""
@@ -291,6 +324,7 @@ class Account:
         self.keystore.put(self.device, "recovery", " ".join(crypto.recovery_words(entropy)).encode())
 
     def recovery_words(self) -> list[str]:
+        self._settle_recovery()
         raw = self.keystore.get(self.device, "recovery")
         if not raw:
             raise SyncStateError("no_recovery", "This device doesn't hold the recovery key. Show it on the device that turned Sync on.")
@@ -321,6 +355,7 @@ class Account:
             return "revoked"
         if state.get("rekey"):
             self.rekey()
+        self._settle_recovery()
         self._leave_step(self.bundle())  # type: ignore[arg-type]
         self._publish_class(mine)
         return "member"
@@ -387,23 +422,45 @@ class Account:
                 return found
             after = page["seq"]
 
-    def _missed_steps(self, previous: Bundle, newest: Bundle) -> list[Bundle]:
-        """The keys between the two, oldest first: from the newest back, each the one the next is chained to."""
-        sealed, box, path, after = list(self._steps(previous).values()), self.keys().box, [], newest
+    def _missed_steps(self, previous: Bundle, newest: Bundle, statements: list[dict]) -> list[Bundle]:
+        """The keys after ``previous`` up to ``newest``, oldest first, each checked as a single change (_check_step).
+
+        Records that fit the chain are found from the newest back. Another member of the time could leave a second one
+        that fits, so every way through them is tried."""
+        sealed, box, layers = list(self._steps(previous).values()), self.keys().box, [[newest]]
         for epoch in range(newest.epoch - 1, previous.epoch, -1):
+            fitting: dict[bytes, Bundle] = {}
             for ciphertext in sealed:
                 try:
                     bundle = crypto.unwrap(ciphertext, box, self.account, self.device, epoch)
                 except CryptoError:
                     continue
-                if after.chained(bundle):
-                    break
-            else:
+                if any(after.chained(bundle) for after in layers[-1]):
+                    fitting[bundle.to_bytes()] = bundle
+            if not fitting:
                 raise SyncStateError("join_again", "This device was away while your account's key changed more than once, and the "
                                      "steps in between are missing. Join again with a code or the recovery key.")
-            path.append(bundle)
-            after = bundle
-        return path[::-1]
+            layers.append(list(fitting.values()))
+        layers.reverse()
+        refused, checks, ways = None, 0, [(previous, iter(layers[0]))]
+        while ways:
+            before, left = ways[-1]
+            step = next(left, None)
+            if step is None:
+                ways.pop()
+                continue
+            checks += 1
+            if checks > MAX_CHECKS:
+                break
+            try:
+                self._check_step(before, step, statements)
+            except SyncStateError as error:
+                refused = refused or error
+                continue
+            if step is newest:
+                return [way for way, _left in ways[1:]] + [newest]
+            ways.append((step, iter(layers[len(ways)])))
+        raise refused or SyncStateError("join_again", "A new account key arrived that your devices didn't make. It was refused.")
 
     def _leave_step(self, bundle: Bundle) -> None:
         """Leave ``bundle`` for the members that may be away now. Any member does, once: the first one's stay."""
@@ -449,9 +506,7 @@ class Account:
             return
         # Key changes this device missed come first, one by one, each under the same checks as if it had been there.
         statements = self.membership_log()
-        for step in self._missed_steps(previous, bundle):
-            self._check_step(previous, step, statements)
-            previous = step
+        previous = [previous, *self._missed_steps(previous, bundle, statements)][-2]
         signer = self._check_step(previous, bundle, statements)
         if envelope.get("wrapper") != bundle.signer or not signer or not crypto.verify(
                 unb64(signer), unb64(envelope["signature"]), crypto.envelope_message(bundle.account, self.device, bundle.epoch, ciphertext)):
@@ -533,6 +588,9 @@ class Account:
         body = {"epoch": new.epoch, "envelopes": envelopes, "recovery": b64(crypto.wrap_recovery(new)), "certs": certs, "zone_keys": zone_keys}
         if recovery is not None:
             body["recovery_auth_pub"] = b64(recovery.auth_pub)
+        if words:
+            self.keystore.put(self.device, "recovery-next", " ".join(words).encode())
+            self.local.put("recovery_next", {"why": why})
         try:
             self.hub.post("keys/epoch", body)
             self._members_moved()
@@ -542,11 +600,7 @@ class Account:
                 return self.bundle().epoch, None  # type: ignore[union-attr]
             raise
         self._keep(new)
-        self.local.put("zone_floor", {**self.local.get("zone_floor", {}), **fresh_generations})
-        if words:
-            self.keystore.put(self.device, "recovery", " ".join(words).encode())
-            # Never silent (review S1): the person is asked to write the new words down until they have seen them.
-            self.local.put("recovery_replaced", {"epoch": new.epoch, "at": int(time.time()), "why": why})
+        self.local.put("zone_floor", {**self.zone_floor(), **fresh_generations})
         self._leave_step(bundle)        # type: ignore[arg-type]  # two changes in a row: the one before may not be there yet
         self._leave_step(new)
         return new.epoch, words
