@@ -748,6 +748,10 @@ def main(argv: list[str] | None = None) -> int:
             # has been tried and waits for it to be closed.
             from . import closure_launcher, store_refresh
             record = store_refresh.before_start(record)
+            ready = store_refresh.prepared(record)
+            if ready is None:
+                return 1
+            record = ready
             if record.get("store"):
                 try:
                     from .backends import adopt_own_schemes

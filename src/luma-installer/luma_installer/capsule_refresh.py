@@ -152,6 +152,10 @@ def label(record: dict[str, object]) -> str:
             "update waiting": "Update waiting", "update failed": "Update failed"}.get(status, "")
 
 
+class AlreadyUpdating(InstallerError):
+    pass
+
+
 @contextmanager
 def _locked(application_id: str) -> Iterator[None]:
     root = records_root()
@@ -160,7 +164,7 @@ def _locked(application_id: str) -> Iterator[None]:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as error:
-            raise InstallerError("This application is already being updated.") from error
+            raise AlreadyUpdating("This application is already being updated.") from error
         yield
 
 
@@ -457,6 +461,10 @@ def due(record: dict[str, object], now: float | None = None) -> bool:
     current = state(record)
     if current.get("held"):
         return False
+    if in_store(record):
+        from . import store_refresh
+        if store_refresh.older_builder(record):
+            return True
     return (now if now is not None else time.time()) - float(current.get("checked_unix") or 0) >= CHECK_SECONDS
 
 
