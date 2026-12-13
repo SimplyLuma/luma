@@ -48,7 +48,7 @@ from .account import Account  # noqa: E402
 from .crypto import CryptoError  # noqa: E402
 from .engine import Engine, LocalState, state_directory  # noqa: E402
 from .hub import Hub, HubError, SignIn, connect_directory, load_registration  # noqa: E402
-from .keystore import open_keystore  # noqa: E402
+from .keystore import KeystoreError, open_keystore  # noqa: E402
 
 BUS_NAME = "org.projectluma.Coedit1"
 OBJECT_PATH = "/org/projectluma/Coedit1"
@@ -179,7 +179,12 @@ class Relay:
         if self.open or self.connecting or self.retry_source:
             return
         keys = self.service.keys
-        if keys.bundle() is None:
+        try:
+            if keys.bundle() is None:
+                return
+        except KeystoreError as error:
+            self.service.channel("offline", str(error))
+            self.later()
             return
         url = keys.registration.hub.replace("https://", "wss://", 1).replace("http://", "ws://", 1) + "/api/sync/v1/live"
         message = Soup.Message.new("GET", url)
@@ -213,6 +218,7 @@ class Relay:
             self.service.channel("unavailable" if int(status) in (401, 403) else "offline", reason)
             self.later(int(retry) if retry and retry.isdigit() else None, permanent=int(status) in (401, 403))
             return
+        self.service.follow_sign_in()           # let in for the sign-in there was when it asked
         if self.ended:
             self.close()
             return
@@ -276,7 +282,10 @@ class Relay:
         self.connection = None
 
     def _message(self, _connection, kind, data) -> None:
-        if kind != Soup.WebsocketDataType.TEXT or self.ended:
+        if kind != Soup.WebsocketDataType.TEXT:
+            return
+        self.service.follow_sign_in()           # a frame can come before the notice about the file
+        if self.ended:
             return
         try:
             frame = json.loads(bytes(data.get_data()).decode())
@@ -304,6 +313,7 @@ class Service:
     def run(self) -> int:
         Gio.bus_own_name(Gio.BusType.SESSION, BUS_NAME, Gio.BusNameOwnerFlags.NONE, self._bus, None, lambda *_: self.loop.quit())
         self.watch_sign_in()
+        self.watch_sync()
         self._idle()
         self.loop.run()
         return 0
@@ -316,6 +326,29 @@ class Service:
             log.warning("the sign-in is looked at on calls only: %s", error.message)
             return
         self.sign_in_file.connect("changed", lambda *_: self.follow_sign_in())
+
+    def watch_sync(self) -> None:
+        """Sync says when it did something: the account key may be another one since, or gone with this device's place."""
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        except GLib.Error as error:
+            log.warning("a removed device is noticed at the next page only: %s", error.message)
+            return
+        bus.signal_subscribe("org.projectluma.ConnectSync1", "org.projectluma.ConnectSync1", "StateChanged", None, None,
+                             Gio.DBusSignalFlags.NONE, lambda *_: self.follow_sync())
+
+    def follow_sync(self) -> None:
+        if not self.rooms.all() or self.follow_sign_in() or self.keys.account is None:
+            return
+        held = self.keys.account._bundle
+        self.keys.account._bundle = None        # what is sent from here on is sealed with the key there is now
+        try:
+            gone = self.keys.bundle() is None
+        except (KeystoreError, CryptoError, OSError, ValueError):
+            self.keys.account._bundle = held    # it can't be told now: nobody is cut off for that
+            return
+        if gone:
+            self._end(self.keys.registration, "This device hasn't joined Sync.")
 
     def _bus(self, connection, _name) -> None:
         self.connection = connection
@@ -353,7 +386,7 @@ class Service:
             invocation.return_dbus_error(ERROR, f"No method {method}.")
         except PermissionError as error:
             invocation.return_dbus_error("org.freedesktop.DBus.Error.AccessDenied", str(error))
-        except (ValueError, CryptoError, HubError) as error:
+        except (ValueError, CryptoError, HubError, KeystoreError, OSError) as error:
             invocation.return_dbus_error(ERROR, str(error))
 
     def _signal(self, destination: str, name: str, value: GLib.Variant) -> None:
@@ -385,15 +418,26 @@ class Service:
         was = self.keys.registration
         if (now and (now.device, now.token, now.hub)) == (was and (was.device, was.token, was.hub)):
             return False
+        self._end(now, "This device signed in again." if now else "This device isn't signed in to Luma Connect.")
+        return True
+
+    def _end(self, now, reason: str) -> None:
+        """Nothing here waits: not for the relay, the Hub, a request that still runs or the keyring."""
         self.relay.ended = True
         self.relay.close()
         if self.keys.hub is not None:
             self.keys.hub.retire()
-        self.channel("unavailable", "This device signed in again." if now else "This device isn't signed in to Luma Connect.")
-        self.rooms, self.keys, self.relay = coedit.Rooms(), Keys(now), Relay(self)
+        self.channel("unavailable", reason)
+        self.rooms, self.relay = coedit.Rooms(), Relay(self)
+        for source in self.presence_sources.values():
+            GLib.source_remove(source)
+        self.presence_sources = {}
         self.state = coedit.status_json("offline")
+        # A request that hangs doesn't hold up the next sign-in's; one that still waits finds its Hub client retired.
+        self.pool.shutdown(wait=False)
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="coedit-hub")
         self._idle()
-        return True
+        self.keys = Keys(now)
 
     def join(self, app: str, doc: str, sender: str, invocation) -> None:
         bundle = self.keys.bundle(fresh=True)
@@ -516,6 +560,8 @@ class Service:
         if kind not in ("u", "p"):
             return
         device, payload = str(frame.get("f", "")), str(frame.get("d", ""))
+        if device in self._removed():
+            return              # removed from the account: what it still sends with the key before is nobody's
         try:
             plain = self._open(room, kind, device, payload)
         except (CryptoError, ValueError):
@@ -523,6 +569,13 @@ class Service:
         name = "Message" if kind == "u" else "Presence"
         for subscriber in room.subscribers:
             self._signal(subscriber, name, GLib.Variant("(says)", (room.doc, plain, device)))
+
+    def _removed(self) -> set[str]:
+        newest = max(self.keys.bundles, default=None)
+        if newest is None:
+            return set()
+        bundle = self.keys.bundles[newest]
+        return {entry.split("/", 1)[0] for entry in bundle.removed} - set(bundle.members)
 
     def _open(self, room: coedit.Room, kind: str, device: str, payload: str) -> bytes:
         epoch = coedit.frame_epoch(payload)

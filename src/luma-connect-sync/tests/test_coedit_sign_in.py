@@ -174,6 +174,127 @@ class SignInTests(Devices):
         self.assertIn('"saved": false', waiting.value[0])
         self.assertEqual(self.stored(), b"mine")
 
+    # -- let in, or asked, before the change and used after it
+    def test_a_connection_and_a_frame_from_before_the_switch(self) -> None:
+        self.opened()
+        waiting = json.dumps({"t": "u", "r": self.service.rooms.by_doc[(TABS, "tabs")].room})
+        self.signs_in(self.other_account())
+        self.assertEqual(self.arrives(TABS, "tabs", b"queued before the notice"), [], waiting)
+        self.assertEqual(self.socket.state, Soup.WebsocketState.CLOSED)
+
+        relay, late = self.service.relay, Socket()      # B's connection is let in when A is signed in again
+        late.set_keepalive_interval = late.set_max_incoming_payload_size = late.connect = lambda *_: None
+        self.signs_in(self.a.hub.registration)
+        session = mock.Mock(websocket_connect_finish=lambda _result: late)
+        relay._connected(session, None, None)
+        self.assertEqual(late.state, Soup.WebsocketState.CLOSED)
+        self.assertIsNot(self.service.relay, relay)
+
+    def test_ending_waits_for_nothing(self) -> None:
+        self.opened()
+        go = threading.Event()
+        self.addCleanup(go.set)
+        self.service.pool.submit(go.wait)               # a request of A's that hangs
+        self.signs_in(self.other_account())
+        self.told.clear()
+        start = time.monotonic()
+        self.assertTrue(self.service.follow_sign_in())
+        self.assertLess(time.monotonic() - start, 1)
+        self.assertEqual([json.loads(t[2][0])["state"] for t in self.told if t[1] == "Channel"], ["unavailable"])
+        self.signs_in(self.a.hub.registration)          # and the next sign-in's requests don't queue behind it
+        reply = self.call(TABS, "Join", "tabs", wait=5)
+        self.assertEqual(coedit.unb64u(json.loads(reply.value[0])["state"]), b"mine")
+
+    def test_the_keyring_is_locked_at_the_change(self) -> None:
+        locked = coedit_service.KeystoreError("The keyring is locked or not running.")
+        for next_one in (None, self.other_account()):
+            self.signs_in(self.a.hub.registration)
+            self.service.follow_sign_in()
+            self.socket = self.service.relay.connection = Socket()
+            self.relay = self.service.relay
+            self.assertIsNotNone(self.call(TABS, "Join", "tabs").value)
+            self.socket.sent.clear()
+            with self.subTest(next_one), mock.patch.object(type(self.service.keys.keystore), "get", side_effect=locked):
+                self.file.unlink() if next_one is None else self.signs_in(next_one)
+                self.pump(1)
+                self.assertEqual(self.socket.state, Soup.WebsocketState.CLOSED)
+                self.assertEqual(self.arrives(TABS, "tabs", b"theirs"), [])
+                self.assertIsNotNone(self.call(TABS, "Join", "tabs", wait=2).error, "answered, not left waiting")
+                self.assertIsNotNone(self.call(TABS, "Send", "tabs", b"mine", wait=2).error)
+            self.assertEqual(self.socket.sent, [])
+
+    def test_killed_and_started_again_around_the_change(self) -> None:
+        self.opened()
+        self.call(TABS, "Commit", "tabs", b"mine")
+        self.signs_in(self.other_account())             # killed before it looked; the next one starts under B
+        self.service = coedit_service.Service()
+        self.service._signal = lambda to, name, value: self.told.append((to, name, value.unpack()))
+        self.service._watch = lambda _sender: None
+        self.addCleanup(self.service.pool.shutdown)
+        self.relay, self.socket = self.service.relay, Socket()
+        self.relay.connection = self.socket
+        self.assertIsNotNone(self.call(TABS, "Send", "tabs", b"typed under B").error)
+        self.assertIsNotNone(self.call(TABS, "Commit", "tabs", b"typed under B").error)
+        self.assertEqual(self.arrives(TABS, "tabs", b"theirs"), [])
+        self.assertEqual((self.socket.sent, self.stored()), ([], b"mine"))
+
+    # -- a device removed from the account
+    def test_the_other_device_is_removed_while_a_page_is_open(self) -> None:
+        self.opened()
+        epoch = self.service.keys.bundle().epoch
+        self.a.account.revoke(self.b.hub.device)
+        self.service.follow_sync()
+        self.assertIsNone(self.call(TABS, "Send", "tabs", b"after the removal").error)
+        sent = self.socket.sent[-1]["d"]
+        self.assertGreater(coedit.frame_epoch(sent), epoch)
+        with self.assertRaises(Exception):
+            coedit.open_frame(self.b.account.bundle(), TABS, "tabs", "u", self.a.hub.device, sent)
+        self.assertEqual(self.arrives(TABS, "tabs", b"still typing"), [])
+        self.assertEqual(self.socket.state, Soup.WebsocketState.OPEN, "this device goes on")
+
+    def test_this_device_is_removed_while_a_page_is_open(self) -> None:
+        self.opened()
+        self.a.account.forget()                         # what Sync does then
+        self.service.follow_sync()
+        self.assertEqual(self.socket.state, Soup.WebsocketState.CLOSED)
+        self.assertIsNotNone(self.call(TABS, "Send", "tabs", b"typed after").error)
+        self.assertEqual(self.arrives(TABS, "tabs", b"theirs"), [])
+
+    # -- one account, two devices, nothing changes
+    def test_two_devices_of_one_account_notice_nothing(self) -> None:
+        self.opened()
+        for number in range(30):
+            self.assertIsNone(self.call(NOTES, "Send", "page", f"key {number}".encode()).error)
+            self.assertEqual([bytes(t[2][1]) for t in self.arrives(NOTES, "page", f"other {number}".encode())], [f"other {number}".encode()])
+            if number % 10 == 5:
+                self.service.follow_sync()              # Sync's cycle, the file written again, a locked keyring
+                self.signs_in(self.a.hub.registration)
+                with mock.patch.object(type(self.service.keys.keystore), "get", side_effect=coedit_service.KeystoreError("locked")):
+                    self.service.follow_sync()
+        bundle = self.b.account.bundle()
+        typed = [coedit.open_frame(bundle, NOTES, "page", "u", self.a.hub.device, f["d"]) for f in self.socket.sent if f["t"] == "u"]
+        self.assertEqual(typed, [f"key {number}".encode() for number in range(30)])
+        self.assertIs(self.service.relay, self.relay)
+        self.assertEqual(self.socket.state, Soup.WebsocketState.OPEN)
+        self.assertEqual([t for t in self.told if t[1] == "Channel"], [])
+
+    def test_the_hub_is_away_or_the_network_changes(self) -> None:
+        self.opened()
+        rooms = self.service.rooms
+        self.socket.get_close_code = lambda: 1006
+        self.relay._closed(self.socket)
+        self.assertIsNone(self.call(NOTES, "Send", "page", b"typed offline").error)
+        self.assertIs(self.service.rooms, rooms)
+        again = Socket()
+        again.set_keepalive_interval = again.set_max_incoming_payload_size = again.connect = lambda *_: None
+        self.relay._connected(mock.Mock(websocket_connect_finish=lambda _result: again), None, None)
+        self.assertEqual([f["t"] for f in again.sent], ["join", "join"])
+        self.told.clear()
+        self.service.frame({"t": "joined", "r": rooms.by_doc[(NOTES, "page")].room, "peers": [self.b.hub.device]})
+        self.assertEqual([t[1] for t in self.told], ["Peers"], "the app then asks for, and gives, what the other lacks")
+        GLib.source_remove(self.relay.retry_source)
+        self.relay.retry_source = 0
+
     def test_a_new_name_or_an_unreadable_file_ends_nothing(self) -> None:
         self.opened()
         self.signs_in(self.a.hub.registration, "Kitchen")
