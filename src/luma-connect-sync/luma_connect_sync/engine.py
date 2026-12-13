@@ -35,6 +35,9 @@ def state_directory(device: str) -> Path:
     return base / "luma" / "connect-sync" / device
 
 
+MAX_MISSING_KEYS = 1000     # of one zone; more is nobody's real count
+
+
 class LocalState:
     """Small values the device keeps for itself: change tokens, the record mirror, app states."""
 
@@ -105,6 +108,7 @@ class Engine:
         self.local = local
         self._zones: dict[str, dict] = {}
         self._keys: dict[tuple[str, int, int], bytes] = {}
+        self._key_from: dict[tuple[str, int, int], str] = {}        # the envelope each was opened from
         self.listing_fresh = False          # set by a cycle that listed the zones at its start, for its length
         # The service's long-poll keeps the listing current between cycles: hub_seq is the newest account sequence
         # it heard of, listed_for the sequence the zones were last listed for (Sync.list_zones, Sync.cycle).
@@ -124,6 +128,13 @@ class Engine:
 
     def refresh_zones(self) -> dict[str, dict]:
         zones = self._zones = {zone["zone"]: zone for zone in self.hub.get("zones")["zones"]}
+        # A zone deleted and made again has other keys under the same generations.
+        listed = {(zone, entry.get("generation")): entry.get("envelope") for zone, info in zones.items()
+                  for entry in info.get("keys") or [] if isinstance(entry, dict) and isinstance(entry.get("generation"), int)}
+        for known, envelope in list(self._key_from.items()):
+            if listed.get(known[:2]) != envelope:
+                self._keys.pop(known, None)
+                self._key_from.pop(known, None)
         # Every zone's generation is remembered, not only those this device wrote, so the floor set at the next
         # account key change covers them all (review S3).
         seen = self.local.get("zone_generations", {})
@@ -146,7 +157,7 @@ class Engine:
             if entry["generation"] <= above:
                 break
             try:
-                self._keys[(zone, entry["generation"], bundle.epoch)] = bundle.unwrap_zone_key(zone, entry["generation"], unb64(entry["envelope"]))
+                self._open_key(bundle, zone, entry)
             except (CryptoError, KeyError, TypeError, ValueError, OverflowError):      # not for this key, or malformed
                 continue
             return entry["generation"]
@@ -219,8 +230,12 @@ class Engine:
             entry = next((k for k in (info or {}).get("keys", []) if k["generation"] == generation), None)
         if entry is None:
             raise CryptoError("a zone key is missing")
-        key = bundle.unwrap_zone_key(zone, generation, unb64(entry["envelope"]))
-        self._keys[(zone, generation, bundle.epoch)] = key
+        return self._open_key(bundle, zone, entry)
+
+    def _open_key(self, bundle, zone: str, entry: dict) -> bytes:
+        key = bundle.unwrap_zone_key(zone, entry["generation"], unb64(entry["envelope"]))
+        self._key_from[(zone, entry["generation"], bundle.epoch)] = entry["envelope"]
+        self._keys[(zone, entry["generation"], bundle.epoch)] = key
         return key
 
     def _make_generations(self, zone: str, needed: int) -> int:
@@ -228,6 +243,8 @@ class Engine:
         a newer one back. This device makes the missing keys itself. Only the account's members can open those, so it
         never waits for good and never writes with a key a removed device may hold."""
         generation = (self._zones.get(zone) or {}).get("generation", 0)
+        if needed - generation > MAX_MISSING_KEYS:
+            raise HubError(409, "This zone's key hasn't been replaced yet; writing waits.", "stale_generation")
         while 0 < generation < needed:
             bundle = self.bundle()
             try:
