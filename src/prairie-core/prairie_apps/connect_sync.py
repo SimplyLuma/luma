@@ -667,6 +667,17 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
     if not profile_ready(NOTES, environment):
         enabled['notes'] = False
         print('Notes: open the app to finish the native profile handoff before syncing.', file=stream)
+    # Every service passes this one check; everything below goes by ``enabled``.
+    libraries = None
+    if http is not None and not dry_run:
+        from .connect_library import Libraries, sentence
+        libraries = Libraries(environment=environment, identity=identity, address=address, http=http,
+                              state=state, scope=scope)
+        for service, reason in libraries.gate(enabled).items():
+            print(f"{service}: {sentence(service, reason)}", file=stream)
+        if libraries.problem is not None:
+            problems.append(libraries.problem)
+        _save_state(state, environment)
     # Collaboration uses the same live-change owner and local file invalidation
     # as personal sync; memberships are rechecked on every operation.
     if http is not None and not dry_run and enabled.get("notes", True) and transport is send_json:
@@ -687,7 +698,7 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
                 problems.append(error)
         except ConnectError as error:
             problems.append(error)
-    if http is not None and not dry_run and transport is send_json:
+    if http is not None and not dry_run and transport is send_json and not libraries.foreign("calendar"):
         from .tasks_collaboration import sync_tasks_collaboration
         try:
             count = sync_tasks_collaboration(environment=environment, http=http)
@@ -718,10 +729,15 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
         from .connect_notes import NotesDeltaSync
         candidate = NotesDeltaSync(address=address, token=identity.token, device_id=identity.device_id,
                                    http=http, state=state, scope=scope, store_path=notes_store,
-                                   observed_at=observed_at)
+                                   observed_at=observed_at, away=libraries.away("notes"))
         try:
             if candidate.supported():
                 notes_delta = candidate
+            elif libraries.away("notes"):
+                # A whole-library snapshot can't be compared with the account's pages first.
+                from .connect_library import OLD_HUB
+                enabled["notes"] = False
+                print(f"notes: {libraries.hold('notes', OLD_HUB)}", file=stream)
         except HubResponseError as error:
             if error.status == 401:
                 raise _reauthorise(address) from None
@@ -744,7 +760,9 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
             continue
         # Contacts travel over CardDAV once the Luma address book exists; a
         # snapshot as well would count every synced card as this device's own.
-        if service == "contacts" and state.get(f"{scope}|contacts-dav", {}).get("source_uid"):
+        # Coming back after another account, the cards are compared over CardDAV first.
+        if service == "contacts" and (state.get(f"{scope}|contacts-dav", {}).get("source_uid")
+                                      or libraries is not None and libraries.away("contacts")):
             continue
         try:
             snapshots.append((service, fields, build()))
@@ -799,7 +817,15 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
                 own_bumps += 1
             try:
                 if int(state.get(f"{scope}|capabilities", {}).get("notes_layout", 0) or 0) >= 2:
-                    print(_sync_notes_layout(http, address, identity.token, notes_store), file=stream)
+                    returned = state.get(f"{scope}|returned", [])
+                    account_wins = bool(libraries.away("notes")) and "notes-layout" not in returned
+                    print(_sync_notes_layout(http, address, identity.token, notes_store,
+                                             account_wins=account_wins), file=stream)
+                    if account_wins:
+                        state[f"{scope}|returned"] = [*returned, "notes-layout"]
+                if notes_delta.settled and libraries.away("notes"):
+                    _save_state(state, environment)     # what stays here is on disk before the window closes
+                    libraries.settled("notes")
             except HubResponseError as error:
                 if error.status == 401:
                     raise _reauthorise(address) from None
@@ -851,14 +877,14 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
     if http is not None:
         _sync_shared(identity=identity, address=address, http=http, state=state, scope=scope,
                      environment=environment, stream=stream, problems=problems, own_bumps=own_bumps,
-                     observed_revision=observed_revision, force=force)
+                     observed_revision=observed_revision, force=force, enabled=enabled, libraries=libraries)
     if problems:
         if observed_revision is not None:
             raise PartialSyncError(problems[0], observed_revision)
         raise problems[0]
 
 
-def _sync_notes_layout(http, address: str, token: str, store_path: Path) -> str:
+def _sync_notes_layout(http, address: str, token: str, store_path: Path, *, account_wins: bool = False) -> str:
     """How the person arranged Notes: folders (name, the folder they are in,
     icon, place, favourite) and the sidebar's order, through the account's
     ``notes-layout`` list, as the standalone Notes app keeps them."""
@@ -870,7 +896,7 @@ def _sync_notes_layout(http, address: str, token: str, store_path: Path) -> str:
 
     store = NotesStore(store_path)
     try:
-        NotesLayoutSync(request).run(store)
+        NotesLayoutSync(request).run(store, account_wins=account_wins)
     finally:
         store.close()
     return "notes folders: in step"
@@ -969,7 +995,8 @@ def _remote_changed(state: dict, scope: str, revision: int, own_bumps: int) -> b
 
 def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, scope: str,
                  environment: dict[str, str] | None, stream, problems: list, own_bumps: int = 0,
-                 observed_revision=_UNOBSERVED_REVISION, force: bool = False) -> None:
+                 observed_revision=_UNOBSERVED_REVISION, force: bool = False,
+                 enabled: dict[str, bool], libraries) -> None:
     """World clocks, Weather places and Photos. Each stands alone."""
     from .connect_collections import active_collections, sync_collection
     from .connect_photos import PhotoSyncError, sync_photos
@@ -987,8 +1014,7 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
         return
     remote_changed = revision is None or _remote_changed(state, scope, revision, own_bumps)
     complete = revision is not None and not problems
-    from .connect_services import SERVICE_OF, enabled_services
-    enabled = enabled_services(connect_data_directory(environment))
+    from .connect_services import SERVICE_OF
     tasks = [(collection.name, lambda c=collection: sync_collection(
         c, address=address, token=identity.token, http=http, state=state, scope=scope,
         environment=environment, remote_changed=remote_changed)) for collection in active_collections(environment)]
@@ -1029,11 +1055,19 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
     tasks.append(("photos", lambda: sync_photos(
         address=address, token=identity.token, device_id=identity.device_id, http=http, state=state,
         scope=scope, environment=environment, remote_changed=remote_changed, accept_drop=force)))
+    services = [SERVICE_OF.get(label, label) for label, _task in tasks]
+    finished: list[str] = []
     for label, task in tasks:
-        if not enabled.get(SERVICE_OF.get(label, label), True):
+        service = SERVICE_OF.get(label, label)
+        # A step whose service has no switch has passed no check either: it doesn't run.
+        if not enabled.get(service, False):
             continue
         try:
             print(task(), file=stream)
+            finished.append(service)
+            if finished.count(service) == services.count(service) and libraries.away(service):
+                _save_state(state, environment)
+                libraries.settled(service)
         except HubResponseError as error:
             if error.status == 401:
                 raise _reauthorise(address) from None
@@ -1165,6 +1199,7 @@ def status(*, environment: dict[str, str] | None = None, http=None) -> dict:
     result: dict[str, object] = {"signed_in": identity is not None, "hub": None, "account": None,
                                  "profile": None, "device": None, "reachable": False, "devices": [],
                                  "problem": ""}
+    from .connect_library import why_held
     services = []
     remote_row: dict = {}
     if identity is not None:
@@ -1181,12 +1216,16 @@ def status(*, environment: dict[str, str] | None = None, http=None) -> dict:
             result.update(signed_in=False, problem=str(error))
         except ConnectError as error:
             result["problem"] = str(error)
+    records = (_load_state(environment).get(f"{result['hub']}|{identity.device_id}|notes-delta") or {}
+               if identity is not None else {})
     reported = {item.get("id"): item for item in remote_row.get("services", [])}
     for service in SERVICES:
         remote = reported.get(service.id, {})
         services.append({"id": service.id, "name": service.name, "enabled": enabled[service.id],
                          "last_success_at": remote.get("last_success_at"), "item_count": remote.get("item_count"),
-                         "on": service.on, "off": service.off})
+                         "on": service.on, "off": service.off,
+                         "kept_here": len(records.get("withheld") or ()) if service.id == "notes" else 0,
+                         "held": why_held(service.id, environment) if enabled[service.id] else ""})
     result["services"] = services
     return result
 
@@ -1365,8 +1404,10 @@ def sign_out(*, device_id: str = "", environment: dict[str, str] | None = None, 
                 if error.status not in (401, 404):
                     raise ConnectError(f"The hub could not sign this device out: {error}") from None
             stop_units()
-            for path in (device_file(environment), state_file(environment)):
-                path.unlink(missing_ok=True)
+            # Whose the libraries are, and what was last acknowledged, stay for the next sign-in.
+            from .connect_library import after_sign_out
+            _save_state(after_sign_out(state), environment)
+            device_file(environment).unlink(missing_ok=True)
             # The cache of other devices' history is cloud data, not this device's.
             from .connect_messages import forget_cloud_history
             forget_cloud_history("all", environment)
@@ -1454,7 +1495,7 @@ def main(argv: list[str] | None = None) -> int:
                     for line in profile_lines(report["profile"]):
                         print(f"  {line}")
                 for item in report["services"]:
-                    print(f"  {item['name']}: {'on' if item['enabled'] else 'off'}")
+                    print(f"  {item['name']}: {item['held'] or 'on' if item['enabled'] else 'off'}")
                 for device in report["devices"]:
                     print(f"  device {device['name']} ({device['id']}){' · signed out' if device.get('revoked') else ''}")
             return 0

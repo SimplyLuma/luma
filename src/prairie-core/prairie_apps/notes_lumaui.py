@@ -53,7 +53,7 @@ class _ToastBridge:
 class _SaveStatusBridge:
     """The existing save controller reports through Notes' visible kit parts."""
     def __init__(self, window):
-        self.window, self.error = window, None
+        self.window, self.error, self.held = window, None, ''
 
     def pending(self):
         if self.window.fixture and self.window.current:
@@ -65,6 +65,14 @@ class _SaveStatusBridge:
 
     def saved(self, *_args):
         self.error = None
+        if self.window.fixture:
+            return
+        # Saved here but not synced: said once, when a page opens or is saved.
+        from .connect_library import why_held
+        held = why_held('notes')
+        if held and held != self.held:
+            Toast.show(self.window.document_host, held, kind='error')
+        self.held = held
 
     def failed(self, message):
         if message != self.error:

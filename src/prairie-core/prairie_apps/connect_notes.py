@@ -63,6 +63,7 @@ Hosts without the capability get the whole-library snapshot, as before.
 
 from __future__ import annotations
 
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -184,7 +185,12 @@ class NotesDeltaSync:
 
     def __init__(self, *, address: str, token: str, device_id: str, http, state: dict, scope: str,
                  store_path: Path, observed_at: int, clock: Callable[[], float] = time.time,
-                 attachments: Path | None = None) -> None:
+                 attachments: Path | None = None, away: dict | None = None) -> None:
+        # {since, until}: another account was signed in here (connect_library.py). ``settled`` says
+        # that every page changed here in that time has been dealt with.
+        self.away = away
+        self.settled = away is None
+        self._waiting: set[str] = set()
         self.address = address
         self.token = token
         self.device_id = device_id
@@ -261,6 +267,9 @@ class NotesDeltaSync:
         record.setdefault("on_host", {})
         # Pictures of pages taken without them, the host not having them: {sha256: asked at}.
         record.setdefault("absent", {})
+        # Pages written here while another account was signed in, which stay on this device:
+        # {note id: its modified_at then}. One changed again afterwards goes up like any page.
+        record.setdefault("withheld", {})
         return record
 
     def _bootstrap(self) -> None:
@@ -285,7 +294,9 @@ class NotesDeltaSync:
         totals = {"sent": 0, "deleted": 0, "kept": 0, "uploaded": 0}
         self._referenced: set[str] = set()
         try:
+            aside = self._set_aside() if self.away else 0
             pulled = self._pull()
+            pulled["kept"] += aside
             for _attempt in range(2):
                 counts = self._exchange()
                 if counts is None:
@@ -294,6 +305,7 @@ class NotesDeltaSync:
                     totals[key] += counts[key]
                 if not counts["conflicts"]:
                     break
+            self.settled = not self._waiting
             self._check_host_pictures()
             totals["uploaded"] += self._upload_pending()
         finally:
@@ -310,6 +322,8 @@ class NotesDeltaSync:
             parts.append(f"deleted {totals['deleted']}")
         if totals["kept"]:
             parts.append(f"kept {totals['kept']} other copy(ies)")
+        if self.record["withheld"]:
+            parts.append(f"{len(self.record['withheld'])} page(s) from another account's time stay on this device")
         if totals["uploaded"]:
             parts.append(f"uploaded {totals['uploaded']} picture(s)")
         return ", ".join(parts)
@@ -319,8 +333,12 @@ class NotesDeltaSync:
         acked: dict[str, dict] = self.record["notes"]
         store = NotesStore(self.store_path)
         try:
-            live = store.list_notes()
-            trashed = {note.id: note for note in store.list_notes(deleted=True)}
+            withheld = self.record["withheld"]
+            live = [note for note in store.list_notes()
+                    if note.id not in self._waiting and withheld.get(note.id) != note.modified_at]
+            for note in live:
+                withheld.pop(note.id, None)
+            trashed = {note.id: note for note in store.list_notes(deleted=True) if note.id not in self._waiting}
             names = {folder.id: folder.name for folder in store.list_folders()}
             described = {note.id: self._describe(store, note, names) for note in live}
         finally:
@@ -401,7 +419,8 @@ class NotesDeltaSync:
             record["pull_migrated"] = True
         reply = self.http.get_json(f"{self.address}/api/hub/sync/events?after=0&wait=0", token=self.token)
         revision = reply.get("revision") if isinstance(reply, dict) else None
-        if (isinstance(revision, int) and record.get("pulled_revision") == revision and record.get("details_pulled")
+        if (not self.away and isinstance(revision, int) and record.get("pulled_revision") == revision
+                and record.get("details_pulled")
                 and self.clock() - float(record.get("pulled_at", 0) or 0) < FULL_PULL_SECONDS):
             return counts
         reply = self.http.get_json(f"{self.address}/api/hub/sync/notes", token=self.token)
@@ -418,6 +437,9 @@ class NotesDeltaSync:
             trashed = {note.id: note for note in store.list_notes(deleted=True)}
             names = {folder.id: folder.name for folder in store.list_folders()}
             for note_id, item in remote.items():
+                if note_id in self._waiting:
+                    deferred += 1
+                    continue
                 etag, known = item["etag"], acked.get(note_id)
                 mine = live.get(note_id)
                 if mine is not None:
@@ -508,7 +530,89 @@ class NotesDeltaSync:
             record["pulled_at"] = self.clock()
         return counts
 
-    def _take(self, store: NotesStore, item: dict, mine: Note | None) -> bool:
+    def _meanwhile(self, text: str | None) -> bool:
+        """Whether a time Notes wrote falls in the time another account was signed in here."""
+        try:
+            at = datetime.fromisoformat(str(text)).timestamp()
+        except ValueError:
+            return True
+        return int(self.away["since"]) <= at <= self.away.get("until", self.clock())
+
+    def _set_aside(self) -> int:
+        """Back on this library's account after another was signed in here: what was done on this device
+        meanwhile is never taken as this account's. Runs before anything is sent.
+
+        - A page deleted here meanwhile: the deletion is not sent; the account's page comes back.
+        - A page changed here meanwhile: the account's version is the page again, and this device's version
+          is kept next to it as "… (other copy)", also when it was edited in the app.
+        - Those copies, and pages written here meanwhile, stay on this device until they are edited again.
+        - A page the account no longer has, changed here meanwhile, stays here and is not sent.
+
+        Pages not touched here in that time sync as always. A page whose version on the host can't be taken
+        yet (a picture to fetch) waits, and neither version of it is sent or deleted.
+        """
+        from .connect_sync import ConnectError
+        reply = self.http.get_json(f"{self.address}/api/hub/sync/notes", token=self.token)
+        items = reply.get("items") if isinstance(reply, dict) else None
+        if not isinstance(items, list):
+            raise ConnectError("The sync host's list of notes could not be read.")
+        remote = {item["id"]: item for item in items
+                  if isinstance(item, dict) and isinstance(item.get("id"), str)
+                  and isinstance(item.get("etag"), str) and isinstance(item.get("body"), str)}
+        acked, withheld = self.record["notes"], self.record["withheld"]
+        kept = 0
+        store = NotesStore(self.store_path)
+        try:
+            names = {folder.id: folder.name for folder in store.list_folders()}
+            for gone in store.list_notes(deleted=True):
+                known, item = acked.get(gone.id), remote.get(gone.id)
+                if known and not self._meanwhile(gone.deleted_at):
+                    continue    # deleted here under this account, before the other one signed in
+                if item is None:
+                    if len(items) < HOST_LIST_LIMIT:
+                        acked.pop(gone.id, None)
+                    else:
+                        self._waiting.add(gone.id)
+                elif not self._take(store, item, gone):
+                    self._waiting.add(gone.id)
+            for mine in store.list_notes():
+                if withheld.get(mine.id) == mine.modified_at:
+                    continue
+                known, item = acked.get(mine.id), remote.get(mine.id)
+                sent = self._sent(store, mine, names)
+                if known and known.get("sent") in (sent, _sent_hash(_item(mine, names))):
+                    continue
+                same = item is not None and local_etag(mine) == item["etag"]
+                # A copy made below by a pass that was cut off before it could note it.
+                cut_off = not known and item is None and mine.title.endswith(CONFLICT_SUFFIX)
+                if not self._meanwhile(mine.modified_at) and not cut_off and (known or item is None or same):
+                    continue    # changed here under this account, or not at all
+                if item is None:
+                    if known and len(items) >= HOST_LIST_LIMIT:
+                        self._waiting.add(mine.id)
+                        continue
+                    acked.pop(mine.id, None)
+                    withheld[mine.id] = mine.modified_at
+                    continue
+                if same and _details_digest(item) is None:
+                    acked[mine.id] = {"etag": item["etag"], "sent": sent}
+                    continue
+                if same and _details_digest(item) == _details_digest(self._describe(store, mine, names)):
+                    acked[mine.id] = {"etag": item["etag"], "sent": sent, **_meta_fields(known, item.get("meta"))}
+                    continue
+                version = kept_version(mine.id, sent)
+                copy = store.keep_other_copy(version, title=f"{mine.title or 'Untitled page'}{CONFLICT_SUFFIX}",
+                                             body=mine.body, runs=mine.runs, folder_id=mine.folder_id)
+                if copy is not None:
+                    withheld[copy.id] = store.get_note(copy.id).modified_at
+                    kept += 1
+                if not self._take(store, item, mine, ink=False):
+                    self._waiting.add(mine.id)
+        finally:
+            store.close()
+        return kept
+
+    def _take(self, store: NotesStore, item: dict, mine: Note | None, *, ink: bool = True) -> bool:
         """Write the host's version of a page here, pictures first. False when
         it cannot be written exactly yet (a picture not fetched): it is tried
         again on the next pull and nothing is sent for it meanwhile."""
@@ -538,7 +642,7 @@ class NotesDeltaSync:
             _log(f"notes: page {note_id} from the host cannot be kept exactly here; left as it is")
             return False
         host_runs = runs
-        if mine is not None:
+        if mine is not None and ink:
             # Handwriting merges (notes_ink): this device's strokes join the host's, never a second page.
             from .notes_ink import merge_ink_runs
             runs = merge_ink_runs(runs, mine.runs, self.attachments)

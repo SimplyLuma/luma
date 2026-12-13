@@ -81,7 +81,9 @@ class NotesLayoutSync:
             raise ConnectError('The cloud folder layout is invalid. Local folders are unchanged.') from None
         return result
 
-    def run(self,store,*,publish=True):
+    def run(self,store,*,publish=True,account_wins=False):
+        """``account_wins``: folders were arranged here while another account was signed in. The account's
+        arrangement is taken, nothing is published, and folders only this device has stay here."""
         reply = self.request('GET','collections/notes-layout')
         account = self.validate(reply.get('items'))
         remote = {key:_known_fields(item) for key,item in account.items()}
@@ -93,6 +95,9 @@ class NotesLayoutSync:
         incoming = {}
         for key,item in remote.items():
             if local.get(key)==item:
+                continue
+            if account_wins:
+                incoming[key] = item
                 continue
             if key not in local:
                 # Removed here since the last exchange: publish the delete
@@ -142,6 +147,10 @@ class NotesLayoutSync:
                 if not store.list_notes(folder_id=key) and not any(parent==key for parent in store.folder_parents().values()):
                     store.delete_folder(key)
         if not publish:
+            return
+        if account_wins:
+            with store.connection:
+                store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('cloud-layout',?)",(json.dumps(self.snapshot(store),allow_nan=False),))
             return
         current = self.snapshot(store)
         # A folder deleted on another device that is kept here (it still holds pages, or changed

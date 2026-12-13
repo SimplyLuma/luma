@@ -31,6 +31,8 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
+from .connect_library import returning
+
 COLLECTION = "luma"
 LOCAL_CALENDAR = "system-calendar"
 PROPFIND_DEPTH1 = (b'<?xml version="1.0" encoding="utf-8"?>'
@@ -122,6 +124,9 @@ def only_components(text: str, component: str, keep: set[str]) -> str:
         out.append(line)
     return "\r\n".join(out) + "\r\n"
 
+
+# returning(): after another account was signed in here, Personal may hold events added or changed
+# meanwhile. Only copies the account already has move out of Personal; nothing of it is sent.
 
 def moves(text: str, held: dict[str, str], component: str = "VEVENT") -> tuple[list[str], set[str]]:
     """What a move from Personal sends: every UID the server lacks, and one it
@@ -258,6 +263,8 @@ def sync_calendar(*, address: str, token: str, http, state: dict, scope: str,
             # current version before Personal's copy is removed. One the
             # account already has in a newer version is not sent at all.
             uids, send = moves(text, server_event_versions(record["url"], username, password))
+            if returning(state, scope, "calendar"):
+                uids, send = [event_uid for event_uid in uids if event_uid not in send], set()
             if send:
                 import_ics(uid, only_components(text, "VEVENT", send))
             deadline = time.monotonic() + CONFIRM_SECONDS
