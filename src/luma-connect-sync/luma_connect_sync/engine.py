@@ -127,11 +127,30 @@ class Engine:
         # Every zone's generation is remembered, not only those this device wrote, so the floor set at the next
         # account key change covers them all (review S3).
         seen = self.local.get("zone_generations", {})
-        grown = {zone: info["generation"] for zone, info in zones.items()
-                 if isinstance(info.get("generation"), int) and info["generation"] > seen.get(zone, 0)}
+        # Only generations whose key this device's account key opens: a listing read before a new account key is taken
+        # already has the new generations, and the floor (Account._keep) adds one for each change to what was seen here.
+        grown = {}
+        for zone, info in zones.items():
+            if isinstance(info.get("generation"), int) and info["generation"] > seen.get(zone, 0):
+                opened = self._newest_opened(zone, info, seen.get(zone, 0))
+                if opened:
+                    grown[zone] = opened
         if grown:
             self.local.put("zone_generations", {**seen, **grown})
         return zones
+
+    def _newest_opened(self, zone: str, info: dict, above: int) -> int:
+        bundle = self.account.bundle()
+        keys = [entry for entry in info.get("keys") or [] if isinstance(entry, dict) and isinstance(entry.get("generation"), int)] if bundle else []
+        for entry in sorted(keys, key=lambda entry: -entry["generation"]):
+            if entry["generation"] <= above:
+                break
+            try:
+                self._keys[(zone, entry["generation"], bundle.epoch)] = bundle.unwrap_zone_key(zone, entry["generation"], unb64(entry["envelope"]))
+            except (CryptoError, KeyError, TypeError, ValueError, OverflowError):      # not for this key, or malformed
+                continue
+            return entry["generation"]
+        return 0
 
     def listing_current(self) -> bool:
         """The zones were listed for the newest sequence the long-poll heard of: a zone whose listed sequence this
@@ -204,19 +223,43 @@ class Engine:
         self._keys[(zone, generation, bundle.epoch)] = key
         return key
 
+    def _make_generations(self, zone: str, needed: int) -> int:
+        """The zone's newest key is older than this device accepts: the zone was deleted and made again, or the Hub holds
+        a newer one back. This device makes the missing keys itself. Only the account's members can open those, so it
+        never waits for good and never writes with a key a removed device may hold."""
+        generation = (self._zones.get(zone) or {}).get("generation", 0)
+        while 0 < generation < needed:
+            bundle = self.bundle()
+            try:
+                self.hub.put(f"zones/{zone}", {"generation": generation + 1, "epoch": bundle.epoch,
+                                               "envelope": b64(bundle.wrap_zone_key(zone, generation + 1, secrets.token_bytes(32)))})
+                generation += 1
+            except HubError as error:
+                if error.code not in ("zone_exists", "epoch_conflict", "rekey_pending"):
+                    raise
+                listed = (self.refresh_zones().get(zone) or {}).get("generation", 0) if error.code == "zone_exists" else 0
+                if listed <= generation:
+                    raise HubError(409, "This zone's key hasn't been replaced yet; writing waits.", "stale_generation") from error
+                generation = listed             # another device was faster
+        listed = (self.refresh_zones().get(zone) or {}).get("generation", 0)
+        if listed < needed:
+            raise HubError(409, "This zone's key hasn't been replaced yet; writing waits.", "stale_generation")
+        return listed
+
     def current(self, zone: str) -> tuple[int, bytes]:
         """The generation new writes use. Never one older than this device has seen or than the floor set at the last
         account key change: the Hub reports generations, devices decide which they accept (review H2.4)."""
         generation = (self._zones.get(zone) or self.refresh_zones()[zone])["generation"]
         seen = self.local.get("zone_generations", {})
-        floor = self.local.get("zone_floor", {}).get(zone, 0)
+        floor = self.account.zone_floor().get(zone, 0)
         if generation < max(seen.get(zone, 0), floor):
             generation = (self.refresh_zones().get(zone) or {}).get("generation", 0)
             if generation < max(seen.get(zone, 0), floor):
-                raise HubError(409, "This zone's key hasn't been replaced yet; writing waits.", "stale_generation")
+                generation = self._make_generations(zone, max(seen.get(zone, 0), floor))
+        key = self.key(zone, generation)        # opened first: a generation of an account key not taken yet wasn't seen
         if generation > seen.get(zone, 0):
-            self.local.put("zone_generations", {**seen, zone: generation})
-        return generation, self.key(zone, generation)
+            self.local.put("zone_generations", {**self.local.get("zone_generations", {}), zone: generation})
+        return generation, key
 
     def delete_zone(self, label: str) -> None:
         zone = self.zone_id(label)

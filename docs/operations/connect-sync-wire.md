@@ -19,6 +19,9 @@ format 2 and was never used for real data.
 | `prev` | HMAC-SHA256(HKDF(previous ask, `luma-sync-epoch-chain-v2`), canonical bundle body without `prev`, `sig`); empty at epoch 1 |
 | `sig` | the signer's Ed25519 over `luma-sync-bundle-v2\0` ‖ canonical(body ‖ prev); signer is a member of the previous epoch and not removed; empty at epoch 1 |
 | Accepting epoch N+1 | chain and signature as above; `removed` ⊇ previous `removed`; every member was a member of epoch N (bundle or signed statement) with the same keys; nothing in the device's own removed list signs or is a member |
+| Missed epochs | a device more than one epoch behind takes each epoch in between in order, each under "Accepting epoch N+1", then the newest envelope; nothing is kept unless every step passes |
+| Steps (zone `account-key-steps`) | record `<epoch>:<device>:<SHA-256 of the bundle, hex>` = the epoch's bundle as an Envelope (same HPKE and info) for that member, not sealed with the zone key and without an envelope signature: the bundle's own `sig` and `prev` prove it. Left once per epoch by any member of it, for every member not removed since. A returning device finds them by `prev`, from the newest key back |
+| Residual of missed epochs | a removed device that was a member during an epoch a returning device missed can, with the Hub's help, sign that device a false next epoch and then read what it writes. With one missed epoch that holds for a member of the epoch before it |
 | Envelope | HPKE base, X25519 / HKDF-SHA256 / ChaCha20-Poly1305, info lp(`luma-sync-envelope-v2`, account, target, epoch); target a device id or `recovery` |
 | Envelope signature (Hub-checked) | Ed25519 over `luma-sync-envelope-sig-v1\0<account>\0<target>\0<epoch>\0` ‖ SHA-256(ciphertext), by the wrapping device |
 | Membership statement (Hub-checked) | canonical `{v:1, kind:"add", account, epoch, device, sign_pub, box_pub, via, signer, envelope_sha256, cert_sha256}`, signed Ed25519 over `luma-sync-membership-v1\0` ‖ canonical; `via` `approval` (signer = approving member) or `recovery` (signer `recovery`, signed by the recovery auth key) |
@@ -31,6 +34,7 @@ format 2 and was never used for real data.
 | Record name | hex mac(HKDF(names, `luma-sync-record-name-v2`), zone, name) |
 | Sealed object | format byte (2) ‖ nonce (24) ‖ XChaCha20-Poly1305 with AD = format byte ‖ the object's AD |
 | Zone key wrap | sealed under HKDF(ask, `luma-sync-zone-wrap-v1`), AD lp(`luma-sync-zone-key-v2`, account, zone, generation, epoch) |
+| Zone key generations | an account key change adds one to every zone. A device writes with none older than the newest it has opened plus one for each account key change since. When the Hub lists only older ones (the zone was deleted and made again, or a newer one is held back), the device makes those missing itself, one generation at a time |
 | Record | sealed zlib(canonical `{n, v, w, t}` or tombstone `{n, d:true, w, t}`; `w` writer device, `t` ms) under the zone key of its generation, AD lp(`luma-sync-record-v2`, account, zone, record name, generation, version); inflated size at most 4 MiB |
 | Blob id | hex HMAC-SHA256(HKDF(zone key of the generation, `luma-sync-blob-id-v2\0<zone>`), plaintext) |
 | Blob | generation (4 BE) ‖ sealed(length (4 BE) ‖ payload ‖ zero padding), AD lp(`luma-sync-blob-v2`, account, zone, blob id, generation); at most 4 MiB in all; no compression |

@@ -222,9 +222,11 @@ class H2Revocation(Members):
         z["generation"] = 1
         z["keys"] = {1: z["keys"][1]}
         self.a.engine._zones.clear()
-        with self.assertRaises(HubError) as stale:
-            self.a.engine.save("apps", "flatpak:org.example.Three", {"kind": "flatpak", "id": "org.example.Three"})
-        self.assertEqual(stale.exception.code, "stale_generation")
+        self.a.engine.save("apps", "flatpak:org.example.Three", {"kind": "flatpak", "id": "org.example.Three"})
+        # It makes one itself. The removed device can't open it.
+        self.assertEqual(z["generation"], 2)
+        with self.assertRaises(crypto.CryptoError):
+            self.b.account.bundle().unwrap_zone_key(zone, 2, crypto.unb64(z["keys"][2]["envelope"]))
 
 
 class H3Keystore(unittest.TestCase):
