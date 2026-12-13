@@ -501,9 +501,12 @@ skip_if_unavailable=False
 
 # RPM dependencies are complete, so there is no "required" set to start from: the
 # release's identity, a shell and the text tools package scripts and the
-# library check below take for granted.
+# library check below take for granted, and the programs every Fedora desktop
+# has, which launchers run without a dependency (Steam: getopt, without which
+# its client ends at once). Debian's are Essential, so a .deb has them.
 RPM_BASE = ("filesystem", "setup", "fedora-release", "fedora-repos", "glibc-minimal-langpack", "bash", "coreutils",
-            "grep", "gawk", "sed", "findutils")
+            "grep", "gawk", "sed", "findutils", "util-linux", "which", "tar", "gzip", "xz", "diffutils", "file",
+            "hostname", "procps-ng")
 
 RPM_LOCK = ["rpm", "--root", "/target", "-qa", "--qf", "%{NAME}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}\t%{ARCH}\n"]
 

@@ -173,6 +173,11 @@ class Lockfile(unittest.TestCase):
     def test_rpm_rows_have_no_status_column(self):
         self.assertEqual(closure.parse_lock("bash\t0:5.3.0-2.fc45\tx86_64\n"), [["bash", "0:5.3.0-2.fc45", "x86_64"]])
 
+    def test_an_rpm_has_the_programs_every_fedora_desktop_has(self):
+        # Steam's client runs getopt and ends without it; its package does not name util-linux.
+        for package in ("util-linux", "which", "tar", "gzip", "xz", "file", "procps-ng"):
+            self.assertIn(package, closure.RPM_BASE)
+
     def test_a_simulation_lists_what_would_change(self):
         text = ("Inst libssl3 [3.0.16-1~deb12u1] (3.0.18-1~deb12u2 Debian-Security:12/stable-security [amd64])\n"
                 "Inst newpkg (1.0-1 Debian:12.13/stable [amd64])\nConf libssl3 (3.0.18-1~deb12u2 Debian [amd64])\n")
