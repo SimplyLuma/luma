@@ -1353,3 +1353,40 @@ pairing while RegisterAgent was in flight and left that agent registered in
 BlueZ (one per sender), so every later tap failed with AlreadyExists. Once
 RegisterAgent is sent the agent is always unregistered, and an AlreadyExists
 reply is replaced by unregistering and registering again.
+
+`0435-power-button-every-session-mode.patch`: one power button for every
+presentation and session mode, built by main.js outside the Presentation (the
+greeter-only button of 0337 and the Presentation's handheld one are gone). A
+short press sleeps: a laptop or desktop suspends through logind
+(`Suspend(false)` after `CanSuspend` is `yes` and no `sleep` block inhibitor
+is held), else it locks and turns the screen off; a tablet or phone
+(`/etc/luma-device-class`, hostnamed's tablet/handset chassis, or the tablet
+and phone presentations) locks and turns the screen off at once, so
+double-tap-to-wake keeps working and the idle policy decides on suspend. A
+press while the screen is off wakes it; presses during and 1.5 s after a
+resume are ignored. The grab carries `TRIGGER_RELEASE`, so Mutter reports the
+release (`accelerator-deactivated`): held for 1 s the key opens the power menu
+(Power off, Restart, Sleep, Lock; Lock not on the lock or login screen; Cancel
+has the focus). Power off and restart go through `SystemActions`, so
+gnome-session's end-session dialog still shows its countdown and any
+application holding the session up (gnome-session 50 has no dialog-free
+request).
+`power-button-action` is read on each press: `suspend` (Sleep, the default) as
+above, `interactive` the power off dialog (screen off on the lock screen),
+`hibernate`, `nothing`. gsd-media-keys no longer takes the key
+(`power-static=@as []` in the luma and gdm dconf databases) but keeps logind's
+power-key handling inhibited. Where `luma-power-key-broker` reads the PMIC key
+it owns `org.project_luma.PowerKeyBroker` and the Shell leaves the key alone.
+Decisions are in `powerButtonModel.js`, tested by `power-button-policy.js` in
+`%check`; the packaged verification checks main.js and the model.
+
+`0436-handheld-full-screen-window-square-corners.patch`: on a handheld in
+portrait, a window covering the whole work area is the screen and keeps square
+corners (`fillsHandheldScreen()`, used by the mask and `windowCornerRadius()`).
+The status bar above it takes the app's top colour
+(`src/luma-shell-presentation/presentation.js`: `_tintsStatus()` and
+`_tintFrom()`, read in the same `pick_colors` capture as the ink, from the
+app's top row just under the bar); rounded corners would cut notches of
+wallpaper into that seam. Android task windows, a client fullscreen and Home
+are unchanged. Tested by `tests/gnome-shell/presentation/status-ink-capture.js`
+and `tests/gnome-shell/window-corners/first-commit.js`.
