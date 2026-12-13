@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import os
+import time
 from pathlib import Path
 
 import gi
@@ -26,6 +27,7 @@ from luma_appkit import (  # noqa: E402
     SidebarToggle, Toast, ToastHost, Tooltip, add_style_sheet, icons,
 )
 
+from .model import rules  # noqa: E402
 from .model.world import World, load_fixture  # noqa: E402
 
 __all__ = ["DepotShell", "PLACES"]
@@ -84,7 +86,7 @@ class DepotShell(AppWindow):
                                                   here=here))
         else:
             from .model.live import LiveStore
-            self.store = LiveStore(self._world_changed)
+            self.store = LiveStore.of(application, self._world_changed)
         self.world = self.store.world
         self.tv = None  # Depot's TV presentation while the shell is in TV posture (_apply_posture)
         super().__init__(application=application, app_id=application.get_application_id() or "org.projectluma.Depot",
@@ -128,6 +130,9 @@ class DepotShell(AppWindow):
         # TV posture: the same world and store drawn for the room (tv_views), followed live, since a
         # sandbox learns the posture just after it starts.
         self.connect("notify::tv-posture", lambda *_a: self._apply_posture())
+        self._came_back_at = time.monotonic()
+        self.connect("notify::is-active", lambda *_a: self._came_back())
+        GLib.timeout_add_seconds(20, self._at_updates)
         self._apply_posture()
         if os.environ.get("LUMA_DEPOT_STATE"):
             GLib.idle_add(self._stage_state, os.environ["LUMA_DEPOT_STATE"])
@@ -500,14 +505,20 @@ class DepotShell(AppWindow):
         self.go({"home": "today", "mine": "library", "updates": "updates", "mods": "mods"}.get(view, "today"))
 
     def done(self, world: World, words: str = "") -> None:
-        """An action finished: the world changes, the bar follows (a key may flip), then the toast."""
+        """An action finished: the world changes, the bar follows (a key may flip), then the toast.
+        One that ends after this window closed is for the window opened since, if there is one."""
+        if self.get_application() is None:
+            shown = self.store.application.shown_window() if getattr(self.store, "application", None) else None
+            if isinstance(shown, DepotShell) and shown is not self:
+                (shown.tv or shown).done(world, words)
+            return
         self.set_world(world)
         if self.center.grown is not None:
             self.center.fold_panel()
         self.refresh_bar()
         self.refresh_body()
         if words:
-            self.toast(words)
+            self.toast(words, kind=rules.toast_kind(words))
 
     def app_updates_changed(self, run) -> None:
         """The background app update (autoupdate.AppUpdateRun) moved on: once an app is done, or the
@@ -532,9 +543,25 @@ class DepotShell(AppWindow):
         run = getattr(application, "app_updates", None) if application is not None else None
         return run if run is not None and run.active else None
 
+    def _came_back(self) -> None:
+        """The person is back at this window, or stays at Updates: Luma's own service updates apps too, and
+        what it has done leaves the list by itself."""
+        check = getattr(self.store, "check_installed", None)
+        now = time.monotonic()
+        if check is not None and self.is_active() and now - self._came_back_at > 10:
+            self._came_back_at = now
+            check()
+
+    def _at_updates(self) -> bool:
+        if self.get_application() is None:
+            return GLib.SOURCE_REMOVE
+        if self.place == "updates":
+            self._came_back()
+        return GLib.SOURCE_CONTINUE
+
     def _world_changed(self, world: World) -> None:
         """The live store reloaded: redraw what shows, unless the person is typing or a panel is grown."""
-        if not hasattr(self, "pages"):
+        if not hasattr(self, "pages") or self.get_application() is None:
             return
         self.set_world(world)
         if self.tv is not None:

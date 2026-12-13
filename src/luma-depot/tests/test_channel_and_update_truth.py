@@ -111,6 +111,8 @@ class RemoteVersions(unittest.TestCase):
               patch.object(native, "change_rows", return_value=tuple(changes)),
               patch("luma_installer.flatpak_guard.luma_origin",
                     side_effect=lambda app, data_home=None, base=None: app in first_party),
+              patch.object(native.Gio.NetworkMonitor, "get_default",
+                           lambda: SimpleNamespace(get_network_available=lambda: True)),
               patch.object(native, "_installations", return_value=())):
             return native.NativeInstallation()._check_updates()
 
