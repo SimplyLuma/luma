@@ -93,17 +93,49 @@ class BigFileTests(test_sync.Base):
             self.sync(self.b)
 
     def test_an_update_that_stops(self) -> None:
-        for at in (1, 2):
+        for at in (1, 2, 3):                    # before the swap, in the middle, before the cache moves over
             with self.subTest(at=at):
                 folder = self.ready()
+                self.put(self.b, "cache/page", b"page")
                 disk = self.put(self.b, "data/images/disk", b"x" * 5000)
                 self.sync(self.a)
                 self.stopped(at)
-                self.assertEqual(folder.exists(), at == 1)
+                self.assertEqual(folder.exists(), at != 2)
                 self.sync(self.b)
                 self.assertEqual(disk.read_bytes(), b"x" * 5000)
                 self.assertEqual((folder / "data/list").read_bytes(), b"22")
                 self.assertEqual((folder / "data/sub/one").read_bytes(), b"one")
+                self.assertEqual((folder / "cache/page").read_bytes(), b"page")
+                self.assertEqual([path.name for path in folder.parent.iterdir() if "luma-sync-old" in path.name], [])
+
+    def test_a_folder_that_never_syncs_and_cant_be_read(self) -> None:
+        folder = self.ready()
+        self.put(self.b, "cache/page", b"page")
+        os.chmod(folder / "cache", 0)
+        self.sync(self.a, self.b)
+        self.assertEqual((folder / "data/list").read_bytes(), b"22")
+        self.assertEqual(stat.S_IMODE((folder / "cache").stat().st_mode), 0)
+        os.chmod(folder / "cache", 0o700)
+        self.assertEqual((folder / "cache/page").read_bytes(), b"page")
+
+    def test_a_folder_that_never_syncs_in_a_read_only_one(self) -> None:
+        folder = self.ready()
+        self.put(self.b, "data/sub/GPUCache/page", b"page")
+        os.chmod(folder / "data/sub", 0o500)
+        self.sync(self.a, self.b)
+        self.assertEqual((folder / "data/list").read_bytes(), b"22")
+        self.assertEqual((folder / "data/sub/GPUCache/page").read_bytes(), b"page")
+        self.assertEqual([path.name for path in folder.parent.iterdir() if "luma-sync" in path.name], [])
+
+    def test_a_folder_that_never_syncs_moves_whole(self) -> None:
+        folder = self.ready()
+        for number in range(300):
+            self.put(self.b, f"cache/{number}", b"page")
+        self.sync(self.a)
+        link, links = os.link, []
+        with mock.patch.object(appdata.os, "link", lambda *a, **k: (links.append(a), link(*a, **k))):
+            self.sync(self.b)
+        self.assertEqual((len(links), len(list((folder / "cache").iterdir()))), (0, 300))
 
     def test_the_app_opened_after_an_update_that_stopped(self) -> None:
         folder = self.ready()

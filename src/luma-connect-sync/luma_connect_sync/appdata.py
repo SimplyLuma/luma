@@ -29,7 +29,10 @@ written through a symlink, no symlink may point out of the folder or use
 """
 from __future__ import annotations
 
+import contextlib
 import fnmatch
+import filecmp
+import glob
 import hashlib
 import json
 import os
@@ -569,15 +572,16 @@ def left_out(folder: Path, patterns: list[str], known=()) -> set[str]:
     return large | {rel for rel in seen if unit_of(rel) in units} | {rel for rel in known if unit_of(rel) in units or rel.startswith(folders)}
 
 
-def everything(folder: Path, rel: str = ""):
-    """(path, lstat) of all there is in the folder, parents first. Raises SnapshotAborted where it can't look."""
+def everything(folder: Path, rel: str = "", closed=lambda _rel: False):
+    """(path, lstat) of all there is in the folder, parents first. Raises SnapshotAborted where it can't look.
+    ``closed``: folders it doesn't go into."""
     try:
         for entry in sorted(os.scandir(folder / rel if rel else folder), key=lambda entry: entry.name):
             path = f"{rel}/{entry.name}" if rel else entry.name
             info = entry.stat(follow_symlinks=False)
             yield path, info
-            if stat.S_ISDIR(info.st_mode):
-                yield from everything(folder, path)
+            if stat.S_ISDIR(info.st_mode) and not closed(path):
+                yield from everything(folder, path, closed)
     except OSError as error:
         raise SnapshotAborted(f"{rel or 'the folder'} can't be read: {error.strerror}") from None
 
@@ -606,6 +610,24 @@ def manifest_state(manifest: dict | None, arch: str | None = None) -> dict[str, 
         else:
             out[rel] = ["f", entry.get("ds", entry["s"]), entry["mt"], entry["m"]]
     return out
+
+
+def remove_tree(folder: Path) -> None:
+    """Delete a folder of this service's own, read-only folders in it too: what stayed would keep its files' space."""
+    for root, dirs, _files in os.walk(folder):
+        for name in dirs:
+            if not os.path.islink(os.path.join(root, name)):
+                with contextlib.suppress(OSError):
+                    os.chmod(os.path.join(root, name), 0o700)
+    shutil.rmtree(folder, ignore_errors=True)
+
+
+def without(manifest: dict, units: set[str]) -> dict:
+    """The manifest with these units left out, for every CPU."""
+    def rest(files: dict) -> dict:
+        return {rel: entry for rel, entry in files.items() if unit_of(rel) not in units}
+    return {**manifest, "files": rest(manifest.get("files") or {}),
+            "arch_files": {arch: rest(files) for arch, files in (manifest.get("arch_files") or {}).items()}}
 
 
 def folder_bytes(folder: Path, patterns: list[str]) -> int:
@@ -905,12 +927,14 @@ class AppData:
             raise SnapshotAborted("a file did not match its manifest")
 
     def _keep_rest(self, folder: Path, staging: Path, current: dict[str, os.stat_result], synced: dict[str, dict],
-                   own: set[str]) -> None:
+                   own: set[str], patterns: list[str]) -> list[str]:
         """What is in the folder and not in the new state stays, whatever the reason it isn't there. Only what may sync and
         was synced exactly as it is now (``synced``) is left behind: then it was deleted or replaced on another device.
         ``own``: this device's copies that are in the new state already.
 
-        Files are linked, so nothing is without a name whenever the update stops. What can't be kept stops the update."""
+        Files are linked, so nothing is without a name whenever the update stops. What can't be kept stops the update.
+        Returns the folders that never sync: they are moved whole after the swap (_finish), a cache holds too many files."""
+        matcher, whole = _matcher(patterns), []
         base, new = staging.resolve(), dict(everything(staging))
         units = {unit_of(rel) for rel, info in new.items() if not stat.S_ISDIR(info.st_mode)}
         folders: list[tuple[str, os.stat_result]] = []
@@ -924,8 +948,13 @@ class AppData:
                 raise SnapshotAborted("the manifest would write through a symlink")
             return staging / rel
 
-        for rel, info in everything(folder):
+        for rel, info in everything(folder, closed=lambda rel: matcher.one(rel.split("/"))):
             entry, special = synced.get(rel), False
+            if stat.S_ISDIR(info.st_mode) and matcher.one(rel.split("/")):
+                if os.path.lexists(room(rel)):
+                    raise SnapshotAborted(f"{rel} isn't synced as it is here")
+                whole.append(rel)
+                continue
             if stat.S_ISDIR(info.st_mode):
                 folders.append((rel, info))
                 if not (rel in current and entry and entry["t"] == "d") and not os.path.lexists(staging / rel):
@@ -934,7 +963,9 @@ class AppData:
             if stat.S_ISREG(info.st_mode):
                 same = bool(entry) and entry["t"] == "f" and [entry.get("ds", entry["s"]), entry["mt"], entry["m"]] == _stat_key(info)
             elif stat.S_ISLNK(info.st_mode):
-                same = bool(entry) and entry["t"] == "l" and entry["to"] == os.readlink(folder / rel)
+                to = os.readlink(folder / rel)
+                # One that leaves the folder is dropped by the other devices: nobody deleted it.
+                same = bool(entry) and entry["t"] == "l" and entry["to"] == to and safe_link(rel, to)
             else:
                 same, special = False, True     # a socket or pipe holds nothing
             if rel in own or rel in current and same:
@@ -942,7 +973,7 @@ class AppData:
             taken = os.path.lexists(staging / rel)
             if special and taken:
                 continue
-            if taken or rel in current and unit_of(rel) in units:
+            if taken or unit_of(rel) in units:
                 raise SnapshotAborted(f"{rel} isn't synced as it is here")
             try:
                 os.link(folder / rel, room(rel), follow_symlinks=False)
@@ -957,10 +988,42 @@ class AppData:
             if rel not in new and os.path.isdir(staging / rel):
                 os.chmod(staging / rel, stat.S_IMODE(info.st_mode) | 0o700)
                 os.utime(staging / rel, ns=(info.st_mtime_ns, info.st_mtime_ns))
+        return whole
+
+    def _finish(self, target: Target, old: Path, whole: list[str]) -> None:
+        """After the swap: the folders that never sync move over, then the old folder goes. What can't move keeps it."""
+        for rel in whole:
+            source, destination = old / rel, target.folder / rel
+            try:
+                mode = stat.S_IMODE(os.lstat(source).st_mode)
+            except FileNotFoundError:
+                continue                    # moved before an update was stopped
+            if os.path.lexists(destination):
+                log.warning("%s: the app made %s again; the one before stays in %s", target.app, rel, old.name)
+                self.set_info(target.app, swap=None)
+                return
+            try:
+                destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                if source.parent != old:
+                    os.chmod(source.parent, 0o700)          # on its way out, and it may be read-only
+                if not mode & 0o200:
+                    os.chmod(source, mode | 0o700)          # a folder that isn't writable can't change its parent
+                os.rename(source, destination)
+                if not mode & 0o200:
+                    os.chmod(destination, mode)
+            except OSError as error:
+                log.warning("%s: %s couldn't be moved over yet: %s", target.app, rel, error)      # the next cycle tries again
+                return
+        remove_tree(old)
+        self.set_info(target.app, swap=None)
 
     def _recover(self, target: Target) -> None:
         """An update that was stopped between its two renames left the app without its folder: the old one goes back."""
         folder, swap = target.folder, self.info(target.app).get("swap")
+        for left in folder.parent.glob(f".{glob.escape(folder.name)}.luma-sync-[0-9a-f]*"):
+            # A folder that was being built when the service was stopped: copies and links, nothing of its own.
+            if left.is_dir() and not left.is_symlink() and time.time() - left.stat().st_ctime > 86400:
+                remove_tree(left)
         if not swap:
             return
         old = folder.parent / str(swap[0])
@@ -968,7 +1031,8 @@ class AppData:
             if not os.path.lexists(folder):
                 os.rename(old, folder)
             elif folder.stat().st_ino == swap[1]:
-                shutil.rmtree(old, ignore_errors=True)      # the new one is in place and holds all that stays
+                self._finish(target, old, swap[2])      # the new one is in place
+                return
             else:
                 # What isn't in the app's new folder was never deleted by anyone: without a base it comes back.
                 log.warning("%s: an update was stopped and the app made a new folder since; the one before is %s", target.app, old.name)
@@ -1081,24 +1145,25 @@ class AppData:
             for rel, entry in entries:
                 if entry["t"] == "d":
                     os.chmod(staging / rel, (int(entry["m"]) & 0o777) | 0o700)
+            whole: list[str] = []
             if folder.is_dir():
-                self._keep_rest(folder, staging, {rel: info for rel, info in current.items() if rel not in stay},
-                                {**view(base, self.arch), **view(sent, self.arch)}, foreign & set(current))
+                whole = self._keep_rest(folder, staging, {rel: info for rel, info in current.items() if rel not in stay},
+                                {**view(base, self.arch), **view(sent, self.arch)}, foreign & set(current),
+                                        self.patterns_for(target))
             if not self.still_quiet(target.app):
                 raise SnapshotAborted("the app opened during the update; it applies at the next quiet point")
             for path, dump in (manifest.get("dconf") or {}).items():
                 dconf_load(path, carry_window_state(dump, dconf_dump(path)))
             if folder.exists():
                 old = folder.parent / f".{folder.name}.luma-sync-old-{secrets.token_hex(4)}"
-                self.set_info(target.app, swap=[old.name, staging.stat().st_ino])
+                self.set_info(target.app, swap=[old.name, staging.stat().st_ino, whole])
                 os.rename(folder, old)
                 os.rename(staging, folder)
-                shutil.rmtree(old, ignore_errors=True)
-                self.set_info(target.app, swap=None)
+                self._finish(target, old, whole)
             else:
                 os.rename(staging, folder)
         except BaseException:
-            shutil.rmtree(staging, ignore_errors=True)
+            remove_tree(staging)
             self._recover(target)
             raise
         finally:
@@ -1114,6 +1179,10 @@ class AppData:
         if foreign:
             # Not what the folder holds: left out of the base, so this device's own copy goes out tagged next time.
             applied["files"] = {rel: entry for rel, entry in applied["files"].items() if rel not in foreign}
+        before, earlier = view(base, self.arch), set(self.info(target.app).get("unseen") or ())
+        here = {unit_of(rel) for rel in stay}
+        self.set_info(target.app, unseen=sorted({unit_of(rel) for rel in {*mine, *before} if unit_of(rel) in here and
+                                                 (unit_of(rel) in earlier or (mine.get(rel) or {}).get("h") != (before.get(rel) or {}).get("h"))}))
         # The folder now holds exactly the manifest (mtimes included), so it becomes the base.
         self._keep_base(target, applied, manifest["_snapshot"])
         return applied
@@ -1122,6 +1191,11 @@ class AppData:
     def keep_version(self, target: Target, rel: str, source: Path, who: str) -> Path:
         if not safe_relative(rel):
             raise SnapshotAborted("a kept version names a path outside the app's folder")
+        for same in sorted((self.versions_root / target.app).glob(f"* {glob.escape(who)}")):
+            # An update that is stopped again and again keeps one copy, not one each time.
+            if (same / rel).is_file() and not (same / rel).is_symlink() and filecmp.cmp(source, same / rel, shallow=False):
+                os.utime(same)
+                return same / rel
         stamp = time.strftime("%Y%m%d-%H%M")
         destination = self.versions_root / target.app / f"{stamp} {who}" / rel
         destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1260,6 +1334,12 @@ class AppData:
         if remote_new and apps.newer_build(head, version, version_date):
             return self._state(app, "waiting_update")
         base = self.base_manifest(target) if base_id else None
+        unseen = set(info.get("unseen") or ()) if base else set()
+        if unseen:
+            # What others put where this device had a file too large to sync never arrived here. Now that the file syncs
+            # again or is gone, that is another device's change, not something this one replaced or deleted.
+            unseen -= {unit_of(rel) for rel in left_out(target.folder, self.patterns_for(target), view(base, self.arch))}
+            base, remote_new = without(base, unseen), remote_new or bool(unseen and head)
         opened_here = self.opened_since_sync(app)
         local_new = self.local_changed(target, base) or (target.kind == "flatpak" and portal_secrets.changed(self.engine, self.local, target))
         if target.kind == "flatpak" and not remote_new:
