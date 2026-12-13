@@ -4,7 +4,7 @@ Date: Mon, 30 Nov 2026 16:00:00 +1000
 Subject: [PATCH] luma: Windows: choose which apps reopen after restart
 
 Under "Reopen windows after restart", while it is on, three choices bound
-to org.projectluma.session reopen-apps (Shell 0430): All apps, Luma and
+to org.projectluma.session reopen-apps (Shell 0438): All apps, Luma and
 Linux apps (Android apps don't reopen) or Android apps. The row only
 appears when the Shell has the key. The Windows choice validator accepts
 the three values; without that every pick was refused ("Choose a value

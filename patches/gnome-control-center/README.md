@@ -614,7 +614,7 @@ is powered (also after power returns from Quick Options). Test:
 `luma-settings-live-bluetooth` (its BlueZ keeps one agent and one discovery
 per sender; GNOME's panel holds both on the shared connection).
 
-`0129-lumaui-bluetooth-discovery-only-while-shown.patch`: the Bluetooth page
+`0131-lumaui-bluetooth-discovery-only-while-shown.patch`: the Bluetooth page
 renewed its discovery lease for as long as the page was open, so Settings
 left in the background (a phone after pairing) kept BlueZ inquiring every
 few seconds. Inquiry shares the radio with connected devices and starved
@@ -625,8 +625,8 @@ by the compositor, gives the lease up at once when it is hidden, and starts
 again when it is shown. Leaving the page or closing Settings also gives the
 lease up immediately instead of after the 30 s lapse.
 
-`0130-lumaui-reopen-apps-choice.patch`: under "Reopen windows after restart"
+`0132-lumaui-reopen-apps-choice.patch`: under "Reopen windows after restart"
 (0113), while it is on, three choices bound to `org.projectluma.session`
-`reopen-apps` (Shell 0430, key `reopenApps`): All apps, Luma and Linux apps
+`reopen-apps` (Shell 0438, key `reopenApps`): All apps, Luma and Linux apps
 (Android apps don't reopen) or Android apps. A Shell without the key shows no
 choice.

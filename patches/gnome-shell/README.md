@@ -1354,14 +1354,14 @@ BlueZ (one per sender), so every later tap failed with AlreadyExists. Once
 RegisterAgent is sent the agent is always unregistered, and an AlreadyExists
 reply is replaced by unregistering and registering again.
 
-`0429-osk-before-input-sources.patch`: the on-screen keyboard is built even
+`0437-osk-before-input-sources.patch`: the on-screen keyboard is built even
 when there is no current input source yet. The sources load asynchronously,
 and the greeter enables the keyboard on its first touch; if that came first,
 `KeyboardController.getCurrentGroup()` read `id` of null, the keyboard was
 never created and every later touch failed the same way. It uses the `us`
 group and plain text until `current-source-changed` brings the real source.
 
-`0430-session-reopen-apps-choice.patch`: `org.projectluma.session`
+`0438-session-reopen-apps-choice.patch`: `org.projectluma.session`
 `reopen-apps` chooses which apps the login restore (0392) reopens: `all` (the
 default, as before), `native` (everything except Android apps) or `android`.
 `reopen-windows` stays the switch for the whole restore. The windows of the
@@ -1370,4 +1370,4 @@ launched nor reported as missing or late. An Android app is one whose desktop
 entry has `X-Luma-Android=true`; an app that is no longer installed counts as
 native and is still reported as not installed. Continue is not affected.
 Settings shows the choice under "Reopen windows after restart"
-(gnome-control-center 0130).
+(gnome-control-center 0132).
