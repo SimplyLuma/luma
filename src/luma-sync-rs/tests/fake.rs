@@ -744,6 +744,7 @@ fn another_account_signs_in() {
     let first = store.status().unwrap().account;
     let put = |value: &[u8]| store.put(&[Put { name: "slot", value, base: "" }], OnConflict::KeepBoth).map(|_| ());
     put(b"first").unwrap();
+    assert_ne!(first, there.status().unwrap().account, "the value is for one device");
     let token = store.fetch_changes("", 0).unwrap().next_token;
     desk.sign_in("other");
     let events: Vec<Event> = std::iter::from_fn(|| signals.recv_timeout(Duration::ZERO).ok()).collect();

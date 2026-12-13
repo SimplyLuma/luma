@@ -450,9 +450,10 @@ pub struct StatusInfo {
     pub usage: Option<Usage>,
     /// The zone labels Luma approved for the app; `None` when the service didn't say.
     pub labels: Option<Vec<String>>,
-    /// Whose data this is: the same on every device of the Luma account, another for every account and every app.
-    /// `None` until the account is known, and from a service that doesn't say. When it changes, another account
-    /// signed in: put your own data aside and fetch every zone from `""`.
+    /// Whose data this is: one value for each sign-in on this device, the same once it joins Sync, and another for
+    /// every app and every device. `None` before anybody signed in, and from a service that doesn't say. When it
+    /// changes from one value to another, someone else may be signed in: put your own data aside and fetch every zone
+    /// from `""`.
     pub account: Option<String>,
     /// The status of each zone the app has on this device.
     pub zones: HashMap<String, Status>,

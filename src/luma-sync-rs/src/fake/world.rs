@@ -307,7 +307,7 @@ impl World {
             return info;
         }
         info.usage = Some(self.usage(d));
-        info.account = Some(format!("account:{}", device.account));
+        info.account = Some(format!("account:{d}:{}", device.account));
         info.labels = if device.status == Status::NotApproved { Some(vec![]) } else { self.labels.clone() };
         info.zones = device.zones.keys().map(|label| (label.clone(), info.for_zone(label))).collect();
         info.status = zone.map_or(device.status, |zone| info.for_zone(zone));
