@@ -1,0 +1,8 @@
+---
+type: fix
+component: Apps
+packages: [luma-application-installer]
+highlight: true
+---
+Summary: Steam opens from its .deb and .rpm packages
+Details: Steam installed from a package file reaches its sign-in window; it used to stop before showing one. A Steam .deb installed earlier has to be installed again to get its 32-bit libraries. Programs of one app can signal each other on the app's own bus.
