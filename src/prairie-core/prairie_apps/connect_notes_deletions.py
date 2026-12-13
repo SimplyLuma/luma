@@ -123,6 +123,11 @@ class _Later(Exception):
 
 def _changes(sync, since: int) -> list[dict] | None:
     """What the host wrote after this revision, deletions as records. None: it has no such list, or not all of it."""
+    reply = _answer(sync, since)
+    return None if reply is None else reply["items"]
+
+
+def _answer(sync, since: int) -> dict | None:
     from .connect_sync import ConnectError, HubResponseError
     try:
         reply = sync.http.get_json(f"{sync.address}/api/hub/sync/notes?since={since}", token=sync.token)
@@ -137,7 +142,7 @@ def _changes(sync, since: int) -> list[dict] | None:
     items = reply.get("items") if isinstance(reply, dict) else None
     if not isinstance(items, list) or reply.get("complete") is not True:
         return None
-    return [item for item in items if isinstance(item, dict)]
+    return {**reply, "items": [item for item in items if isinstance(item, dict)]}
 
 
 def _ask(sync, wanted: set[str], recent: set[str], first: bool) -> tuple[dict[str, int], set[str], bool]:
@@ -191,7 +196,7 @@ def library_changed(sync) -> bool:
     store = NotesStore(sync.store_path)
     try:
         live, waiting = store.list_notes(), (sync.record.get("waiting") or {}).get("pages", ())
-        if acked.keys() - {note.id for note in (*live, *store.list_notes(deleted=True))} - set(waiting):
+        if acked.keys() - {note.id for note in (*live, *store.list_notes(deleted=True))} - set(waiting) - store.cleared_pages().keys():
             return True
         return any(note.created_at <= looked and note.id not in acked and note.id not in apart
                    and followed(sync, store, note.id) is None
@@ -201,12 +206,16 @@ def library_changed(sync) -> bool:
 
 
 def follow_records(sync, store: NotesStore, remote: dict, revision, *, cut_short: bool) -> tuple[int, bool]:
-    """Follow the host's records for every page here that it no longer lists. (pages moved, whether to look again)"""
+    """Follow the host's records for every page here that it no longer lists. (pages moved, whether to look again)
+    Of a page cleared here only which deletion it was is remembered."""
+    from .connect_notes_clearing import cleared_pages
     record, acked = sync.record, sync.record["notes"]
     first = not record.get("deletions_read")
     live = {note.id: note for note in store.list_notes()}
     trashed = {note.id: note for note in store.list_notes(deleted=True)}
-    wanted = {note_id for note_id in live.keys() | (trashed.keys() if first else trashed.keys() & acked.keys())
+    cleared = cleared_pages(store)
+    away = trashed.keys() | cleared.keys()
+    wanted = {note_id for note_id in live.keys() | (away if first else away & acked.keys())
               if note_id not in remote} - _apart(sync)
     if not wanted:
         return 0, False
@@ -226,9 +235,13 @@ def follow_records(sync, store: NotesStore, remote: dict, revision, *, cut_short
         seen[note_id] = {"scope": sync.scope, "rev": gone[note_id], "etag": sync.etag_here(page), "at": page.deleted_at,
                          "kept": written_here(sync, store, page, acked.get(note_id))}
         acked.pop(note_id, None)
+    for note_id in gone.keys() & cleared.keys():
+        seen[note_id] = {"scope": sync.scope, "rev": gone[note_id], "etag": cleared[note_id].etag,
+                         "at": cleared[note_id].deleted_at, "kept": ""}
+        acked.pop(note_id, None)
     if seen:
         store.remember_account_deletions(seen)
-    moves = not_brought_back(sync, store, {i: rev for i, rev in gone.items() if i not in trashed}, revision)
+    moves = not_brought_back(sync, store, {i: rev for i, rev in gone.items() if i in live}, revision)
     moved = move_to_recently_deleted(sync, store, moves)
     return moved, owed or moved < len(moves) or (bool(present) and not cut_short)
 
@@ -268,7 +281,10 @@ def move_to_recently_deleted(sync, store: NotesStore, records: dict[str, int]) -
         many = mass_drop(synced, synced - len(records))
     for note_id, rev in sorted(records.items()):
         for _attempt in range(3):
-            mine = store.get_note(note_id)
+            try:
+                mine = store.get_note(note_id)
+            except KeyError:
+                break   # Deleted and cleared here this moment.
             if mine.deleted_at is not None:
                 break
             known, before = acked.get(note_id), followed(sync, store, note_id)
@@ -283,8 +299,10 @@ def move_to_recently_deleted(sync, store: NotesStore, records: dict[str, int]) -
             else:
                 notice = "many" if many else ""
             try:
-                store.trash_synced_note(note_id, expected=mine, notice=notice,
-                                        deletion={"scope": sync.scope, "rev": rev, "etag": etag})
+                # ``changed``: something of it was never sent, so another device's Delete Now does not take it along.
+                changed = bool(known) and sync.unsent(store, mine, known)
+                store.trash_synced_note(note_id, expected=mine, notice=notice, deletion={
+                    "scope": sync.scope, "rev": rev, "etag": etag, **({"changed": True} if changed else {})})
             except NoteChangedError:
                 continue   # Saved in Notes this moment: looked at again, with what was saved.
             break

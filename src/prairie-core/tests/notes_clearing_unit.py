@@ -253,7 +253,7 @@ class WhatGoesTests(Library):
         at = self.store.get_note(note).deleted_at
         self.assertEqual(self.clear(note), [note])
         self.assertRaises(KeyError, self.store.restore_note, note)
-        self.assertEqual(self.store.cleared_pages(), {note: {'at': at, 'folder': None, 'favorite': False, 'now': True}})
+        self.assertEqual({i: {key: row[key] for key in ("at", "folder", "favorite", "now")} for i, row in self.store.cleared_pages().items()}, {note: {'at': at, 'folder': None, 'favorite': False, 'now': True}})
         for path in self.path.parent.glob('notes.sqlite3*'):
             data = path.read_bytes().lower()
             self.assertNotIn(b'secret', data, path.name)
