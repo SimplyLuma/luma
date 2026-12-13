@@ -53,9 +53,13 @@ KINDS={'notes':('note','notes'),'contacts':('contact','contacts'),'calendar':('c
     'messages':('message','messages'),'calls':('call','calls')}
 
 def held_things(services,reason='owner-unknown'):
-    """(words, one) for what isn't syncing for ``reason``: "notes, contacts and calendars". Nothing here, nothing said."""
-    held=[item for item in services or [] if isinstance(item,dict) and item.get('held_reason')==reason
-        and item.get('id') in KINDS and item.get('local_count')!=0]
+    """(words, one) for what isn't syncing for ``reason``: "notes, contacts and calendars". "checking" is also every
+    reason this version doesn't know, and it counts an empty library too: that one is waiting to be filled."""
+    def mine(item):
+        said=item.get('held_reason')
+        if reason=='checking':return bool(said) and said not in ('owner-unknown','other-account')
+        return said==reason and item.get('local_count')!=0
+    held=[item for item in services or [] if isinstance(item,dict) and item.get('id') in KINDS and mine(item)]
     one=len(held)==1 and held[0].get('local_count')==1
     words=[KINDS[item['id']][0 if one else 1] for item in held]
     return (' and '.join([', '.join(words[:-1]),words[-1]]) if len(words)>1 else ''.join(words)),one
@@ -79,20 +83,22 @@ def paused_question(services,name,device,later=False):
 
 def held_rows(services,device):
     """Their rows under Needs a look (connect_overview.issues). ``device``: "this computer", "this phone"…
-    The notification about them says the same (prairie_apps/connect_notice.py)."""
+    The notification about the first two says the same (prairie_apps/connect_notice.py)."""
+    def row(title,detail):return {'k':'wait','icon':'cloud-off','title':title,'detail':detail,'action':None,'do':None}
+    def paused(words,one):return f"One {words} is paused" if one else f"{words[0].upper()}{words[1:]} are paused"
     out=[]
     words,one=held_things(services)
-    if words:
-        out.append({'k':'wait','icon':'cloud-off','title':f"One {words} is paused" if one else f"{words[0].upper()}{words[1:]} are paused",
-            'detail':f"Luma can’t tell which account {'it belongs' if one else 'they belong'} to.",
-            'action':None,'do':None})
+    if words:out.append(row(paused(words,one),f"Luma can’t tell which account {'it belongs' if one else 'they belong'} to."))
     words,one=held_things(services,'other-account')
     if words:
-        out.append({'k':'wait','icon':'cloud-off',
-            'title':f"This {words} belongs to another Luma account" if one else f"These {words} belong to another Luma account",
-            'detail':(f"It stays on {device} and doesn’t sync. Sign in to that account again to sync it." if one else
-                      f"They stay on {device} and don’t sync. Sign in to that account again to sync them."),
-            'action':None,'do':None})
+        out.append(row(f"This {words} belongs to another Luma account" if one else f"These {words} belong to another Luma account",
+            f"It stays on {device} and doesn’t sync. Sign in to that account again to sync it." if one else
+            f"They stay on {device} and don’t sync. Sign in to that account again to sync them."))
+    words,one=held_things(services,'checking')
+    if words:
+        out.append(row(paused(words,one),
+            'Luma is checking it against your account. It syncs again when that’s done.' if one else
+            'Luma is checking them against your account. They sync again when that’s done.'))
     return out
 
 def stable(value):

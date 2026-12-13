@@ -7,7 +7,7 @@ import unittest
 from unittest import mock
 
 from connect_library_unit import LibraryCase
-from prairie_apps import connect_notice as notice, connect_services as services, connect_sync as sync
+from prairie_apps import connect_library as library, connect_notice as notice, connect_services as services, connect_sync as sync
 
 OTHER = ("These notes belong to another Luma account",
          "They stay on this computer and don’t sync. Sign in to that account again to sync them.")
@@ -72,6 +72,13 @@ class NoticeTests(LibraryCase):
         sync._save_state(state, self.env)
         self.sync(), self.sync()
         self.assertEqual(self.shown, [OTHER, ("Notes are paused", "Luma can’t tell which account they belong to.")])
+
+    def test_being_checked_shows_a_row_and_no_notification(self):
+        self.to_b()
+        with mock.patch.object(library.Libraries, "gate",
+                               lambda libraries, enabled: enabled.update(notes=False) or {"notes": "checking"}):
+            self.sync()
+        self.assertEqual(self.shown, [])
 
     def test_no_account_known_yet_says_nothing(self):
         self.to_b()
