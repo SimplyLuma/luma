@@ -10,12 +10,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+import re
 
 from .world import Item, World, form
 
 __all__ = ["BarButton", "BarPlan", "Narrowing", "bar_for", "category_name", "filter_count", "fmt_count", "listed_apps",
            "narrowed", "narrowed_line", "popular_title", "rating_line", "recently_updated", "row_action", "short_date",
-           "sort_date", "today_fresh", "today_popular", "top_apps"]
+           "sort_date", "today_fresh", "today_popular", "top_apps", "work_line", "work_word"]
 
 
 # ── words ─────────────────────────────────────────────────────────────────
@@ -119,6 +120,30 @@ def row_action(item: Item, world: World) -> tuple[str, str]:
     if item.app is not None and not item.app.installable:
         return "none", "Not available yet"
     return "install", "Install"
+
+
+# ── work in progress ──────────────────────────────────────────────────────
+
+_WORK_WORDS = {"install": "Installing…", "update": "Updating…", "uninstall": "Removing…"}
+
+
+def work_word(work) -> str:
+    """The button while something runs on its item."""
+    return "Waiting…" if work.waiting else _WORK_WORDS.get(work.kind, "Working…")
+
+
+def work_line(work) -> str:
+    """The line beside the button: the step and how much of it all, why it waits, or why it failed."""
+    if work.failed:
+        return work.failed
+    if work.waiting:
+        return "Waiting for another app to finish"
+    if not work.stage or work.stage == "Starting":
+        return "Getting ready"
+    steps = re.fullmatch(r"(.+) \((\d+) of (\d+)\)", work.stage)
+    words = f"{steps[1]} {steps[2]} of {steps[3]}" if steps else work.stage
+    # A step that waits (for permission) is not on its way anywhere: no share.
+    return words if words.startswith("Waiting") else f"{words} · {int(work.fraction * 100)}%"
 
 
 # ── Today (4.2) ───────────────────────────────────────────────────────────

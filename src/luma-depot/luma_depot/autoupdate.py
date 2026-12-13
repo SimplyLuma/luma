@@ -77,8 +77,30 @@ class AppUpdateRun:
         """Whether this run is updating the app or will in a moment."""
         return self.active and (app_id in self.running or app_id in self.queue)
 
+    def _store(self):
+        return getattr(self.application, "live_store", None)
+
+    def tell(self) -> None:
+        """Say in the shell's store which apps this run updates, so every page shows them running."""
+        store = self._store()
+        if store is None or not self.active:
+            return
+        from .model.store import Work
+        for app_id in self.queue:
+            store.outside(app_id, Work("update", stage="Queued"))
+        for app_id in self.running:
+            if app_id not in store.busy or store.work[app_id].waiting:
+                store.outside(app_id, Work("update", stage="Starting"))
+
+    def update_progress(self, app_id, progress) -> None:
+        store = self._store()
+        if store is not None and app_id in self.running:
+            from .model.store import Work
+            store.outside(app_id, Work("update", progress.fraction, progress.stage))
+
     def _changed(self) -> None:
         """Tell every window that follows the run (the redesigned shell) that it moved on."""
+        self.tell()
         for window in tuple(getattr(self.application, "get_windows", tuple)()):
             follow = getattr(window, "app_updates_changed", None)
             if follow is not None:
@@ -144,7 +166,8 @@ class AppUpdateRun:
         if plan.available:
             if self._notify_apps(plan.available, completed=False):
                 depot_autoupdate.mark_announced(plan.available, "available")
-        self.queue = [app_id for app_id in plan.install if app_id not in self.window.jobs]
+        theirs = getattr(self._store(), "busy", ())  # already updating because the person asked
+        self.queue = [app_id for app_id in plan.install if app_id not in self.window.jobs and app_id not in theirs]
         if not self.queue:
             self._finish()
             return
@@ -169,6 +192,8 @@ class AppUpdateRun:
                                       expected_commit=self.pending[app_id].commit,
                                       expected_installed_commit=self.pending[app_id].installed_commit)
         if started is False:
+            if self._store() is not None:
+                self._store().outside_ended(app_id)
             return False
         self.running.add(app_id)
         return True
@@ -188,6 +213,8 @@ class AppUpdateRun:
         if app_id not in self.running:
             return
         self.running.discard(app_id)
+        if self._store() is not None:
+            self._store().outside_ended(app_id)
         if result.ok and not cancelled and app_id in self.pending:
             self.completed.append(self.pending[app_id])
         GLib.idle_add(self._next)

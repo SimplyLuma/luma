@@ -10,14 +10,28 @@ they report.
 """
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Callable
 
 from .world import Item, World
 
-__all__ = ["SampleStore", "Store"]
+__all__ = ["SampleStore", "Store", "Work"]
 
 Done = Callable[[World, str], None]
+
+
+@dataclass(frozen=True)
+class Work:
+    """An install, update or removal of one item: running, waiting its turn, or failed (until tried again)."""
+
+    kind: str  # install · update · uninstall
+    fraction: float = 0.0
+    stage: str = ""  # the provider's words ("Installing (2 of 7)"), "" before it says anything
+    failed: str = ""
+
+    @property
+    def waiting(self) -> bool:
+        return self.stage == "Queued"
 
 
 class Store:
@@ -35,11 +49,23 @@ class Store:
     def update(self, item: Item, devices: tuple[str, ...], done: Done, *, approve: bool = False) -> None:
         raise NotImplementedError
 
-    #: Items with an install, removal or update running (the key reads Installing…).
-    busy: set = set()
-    #: How far each running update is (0–1), and who wants to hear as it moves: (app id, fraction).
-    progress: dict = {}
-    on_progress: Callable[[str, float], None] | None = None
+    #: What runs, waits or failed, by item id. Every page draws its buttons and lines from this.
+    work: dict = {}
+
+    @property
+    def busy(self) -> set:
+        """Items with an install, removal or update running or waiting (the key reads Installing…)."""
+        return {key for key, work in self.work.items() if not work.failed}
+
+    def follow(self, item_id: str, moved: Callable[[Work], None]) -> Callable[[], None]:
+        """Run `moved(work)` as that item's work goes on; returns what stops it."""
+        return lambda: None
+
+    def can_cancel(self, item_id: str) -> bool:
+        return False
+
+    def cancel(self, item_id: str) -> None:
+        """Stop an install or update that runs or waits. What is already committed stays."""
 
     def held(self, app_id: str) -> bool:
         """Whether an update waits for the person to approve what it asks for more."""
@@ -51,6 +77,10 @@ class Store:
     def permission_changes(self, app_id: str) -> tuple:
         """What a waiting update adds, widens, narrows or removes (Permission rows with `change`)."""
         return ()
+
+    def waiting(self) -> list:
+        """The app updates Update all would start: not running already, not held for approval."""
+        return [p for p in self.world.pending if not self.held(p.app) and p.app not in self.busy]
 
     def update_all(self, done: Done) -> None:
         raise NotImplementedError

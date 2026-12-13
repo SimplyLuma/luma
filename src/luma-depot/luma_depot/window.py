@@ -2250,7 +2250,11 @@ class DepotWindow(UpdatesPage, AppWindow):
         return False
 
     def _progress_for_job(self, job, progress):
-        if self.jobs.get(job.app_id) is job: return self._progress(progress)
+        if self.jobs.get(job.app_id) is job:
+            for listener in tuple(self.install_listeners):
+                told = getattr(listener, "update_progress", None)
+                if told is not None: told(job.app_id, progress)
+            return self._progress(progress)
         return GLib.SOURCE_REMOVE
 
     def _install_done(self, app: App, result: Result, owned=None) -> None:

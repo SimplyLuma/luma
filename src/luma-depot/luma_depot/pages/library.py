@@ -9,8 +9,10 @@ from gi.repository import Gtk  # noqa: E402
 
 from luma_appkit import BarWidget, Button, Tooltip, icons
 
+from ..model import rules
 from ..parts.face import face
 from ..parts.grid import Grid
+from ..parts.work import follow
 from .base import Page, intro, label
 from .common import empty, install_here, opener
 from .menus import choice_button
@@ -155,7 +157,13 @@ class LibraryPage(Page):
         open_button.update_property([Gtk.AccessibleProperty.LABEL], [item.name])
         open_button.connect("clicked", lambda _b: opener(shell, "app", item.id)())
         tile.append(open_button)
-        if here and pending is not None and me in pending.devices:
+        work = shell.store.work.get(item.id)
+        if work is not None and not work.failed:
+            doing = label(rules.work_word(work), ("dq-tile-state",), xalign=0.5)
+            doing.set_yalign(0)
+            follow(doing, shell.store, item.id, lambda now: doing.set_label(rules.work_word(now)))
+            tile.append(doing)
+        elif here and pending is not None and me in pending.devices:
             state = Gtk.Box(halign=Gtk.Align.CENTER)
             state.add_css_class("dq-tile-state")
             state.add_css_class("up")
@@ -188,7 +196,7 @@ class LibraryPage(Page):
         items = [choice_button(lambda: dict(self.choices())[self.show], "layers", "Show", self.choices,
                                lambda: self.show, self.pick, name="dq-libmenu")]
         count = self.world.update_count()
-        if count:
+        if count and self.shell.store.waiting():
             waiting = f"{count} waiting across your devices"
             update = Button("Update" if self.shell.is_compact() else "Update all", variant=Button.KEY,
                             icon="refresh-cw", tooltip=waiting,

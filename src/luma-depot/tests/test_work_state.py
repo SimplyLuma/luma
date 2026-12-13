@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Installs, updates and removals as every page shows them: the press, the wait, the step, the failure."""
+from __future__ import annotations
+
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from luma_depot import autoupdate  # noqa: E402
+from luma_depot.model import live, rules  # noqa: E402
+from luma_depot.model.store import Work  # noqa: E402
+from luma_depot.providers import App, Catalogue, InstalledApp, Progress, ProviderError, Result  # noqa: E402
+
+try:
+    import gi
+    gi.require_version("Gtk", "4.0")
+    from gi.repository import Gtk
+    DISPLAY = Gtk.init_check()
+except (ImportError, ValueError):
+    DISPLAY = False
+
+CHESS, TIDE = "org.example.Chess", "org.example.Tide"
+
+
+class Installer:
+    """The host's side: calls are kept until the test answers them."""
+
+    def __init__(self):
+        self.records, self.calls, self.reads, self.fail_next_read = {}, [], 0, False
+
+    def installed(self, callback, cancellable=None):
+        self.reads += 1
+        if self.fail_next_read:
+            self.fail_next_read = False
+            callback(Result(error=ProviderError("Update permissions could not be refreshed.")))
+            return
+        callback(Result(value=tuple(self.records.values())))
+
+    def install(self, app, on_progress, callback, cancellable=None):
+        self.calls.append(SimpleNamespace(kind="install", id=app.app_id, progress=on_progress, end=callback,
+                                          cancellable=cancellable))
+
+    def update(self, app_id, on_progress, callback, cancellable=None, **_extra):
+        self.calls.append(SimpleNamespace(kind="update", id=app_id, progress=on_progress, end=callback,
+                                          cancellable=cancellable))
+
+    def remove(self, app_id, *, keep_data, callback, cancellable=None):
+        self.calls.append(SimpleNamespace(kind="remove", id=app_id, end=callback))
+
+
+class Application:
+    def __init__(self):
+        self.held, self.app_updates = 0, None
+
+    def hold(self):
+        self.held += 1
+
+    def release(self):
+        self.held -= 1
+
+
+def app(app_id, name):
+    return App(app_id, name, f"{name} summary", "Example", "games")
+
+
+def installed(app_id, name, *, update=False):
+    return InstalledApp(app_id, "1", 1, app=app(app_id, name), commit="a" * 64,
+                        update_commit="b" * 64 if update else "", update_version="2" if update else "")
+
+
+class StoreCase(unittest.TestCase):
+    def setUp(self):
+        self.installer, self.application = Installer(), Application()
+        listed = Catalogue(apps=(app(CHESS, "Chess"), app(TIDE, "Tide")), categories=())
+        self.catalogue = SimpleNamespace(load_catalogue=lambda callback: callback(Result(value=listed)))
+        for target in (patch("luma_depot.native.providers", lambda: (self.catalogue, self.installer, None)),
+                       patch.object(live.LiveStore, "_load_listings", lambda s: None),
+                       patch("luma_depot.system_updates.SystemUpdates", side_effect=OSError),
+                       patch("luma_depot.model.events.send", lambda *_a: None)):
+            target.start()
+            self.addCleanup(target.stop)
+        self.worlds, self.said = [], []
+        self.store = live.LiveStore.of(self.application, self.worlds.append)
+        self.item = SimpleNamespace(id=CHESS, name="Chess", kind="app", app=app(CHESS, "Chess"))
+
+    def done(self, _world, words=""):
+        self.said.append(words)
+
+    def install(self):
+        self.store.install(self.item, ["here"], self.done)
+        return self.installer.calls[-1]
+
+
+class Installing(StoreCase):
+    def test_the_press_shows_at_once_and_steps_are_followed(self):
+        call = self.install()
+        self.assertEqual(rules.work_word(self.store.work[CHESS]), "Installing…")
+        seen = []
+        stop = self.store.follow(CHESS, seen.append)
+        call.progress(Progress(CHESS, 0.0, 0, 0, "Queued"))
+        self.assertEqual((rules.work_word(seen[-1]), rules.work_line(seen[-1])),
+                         ("Waiting…", "Waiting for another app to finish"))
+        call.progress(Progress(CHESS, 0.214, 5, 9, "Installing (2 of 7)"))
+        self.assertEqual(rules.work_line(seen[-1]), "Installing 2 of 7 · 21%")
+        stop()
+        call.progress(Progress(CHESS, 0.5, 5, 9, "Installing (4 of 7)"))
+        self.assertEqual(len(seen), 2)
+
+    def test_a_second_press_never_queues_a_second_install(self):
+        self.install()
+        self.install()
+        self.assertEqual(len(self.installer.calls), 1)
+
+    def test_done_reads_what_is_installed_before_the_button_changes(self):
+        call = self.install()
+        self.installer.records[CHESS] = installed(CHESS, "Chess")
+        call.end(Result())
+        self.assertEqual(self.store.work, {})
+        self.assertIn(CHESS, self.store.installed)
+        self.assertEqual(self.said[-1], f"Chess was installed on {self.store.world.this_device.name}")
+
+    def test_a_failure_stays_as_a_sentence_until_tried_again(self):
+        call = self.install()
+        call.end(Result(error=ProviderError("x", hint="There is no internet connection.")))
+        self.assertEqual(rules.work_line(self.store.work[CHESS]), "There is no internet connection.")
+        self.assertEqual(self.store.busy, set())
+        self.assertEqual(self.said[-1], "Couldn't install Chess. Try again")
+        self.install()
+        self.assertEqual(len(self.installer.calls), 2)
+        self.assertFalse(self.store.work[CHESS].failed)
+
+    def test_cancelled_is_not_a_failure(self):
+        call = self.install()
+        self.assertTrue(self.store.can_cancel(CHESS))
+        self.store.cancel(CHESS)
+        self.assertTrue(call.cancellable.is_cancelled())
+        self.assertIn(CHESS, self.store.busy)  # until the service says it has stopped
+        self.assertFalse(self.store.can_cancel(CHESS))
+        call.end(Result(error=ProviderError("Cancelled")))
+        self.assertEqual((self.store.work, self.said[-1]), ({}, ""))
+
+    def test_a_closed_window_leaves_the_work_and_the_next_one_shows_it(self):
+        call = self.install()
+        self.assertEqual(self.application.held, 1)
+        call.progress(Progress(CHESS, 0.4, 5, 9, "Installing (3 of 7)"))
+        again = live.LiveStore.of(self.application, lambda _w: None)
+        self.assertIs(again, self.store)
+        self.assertEqual(rules.work_line(again.work[CHESS]), "Installing 3 of 7 · 40%")
+        call.end(Result())
+        self.assertEqual(self.application.held, 0)
+
+
+class Updating(StoreCase):
+    def setUp(self):
+        super().setUp()
+        self.installer.records = {CHESS: installed(CHESS, "Chess", update=True), TIDE: installed(TIDE, "Tide", update=True)}
+        self.store.reload()
+
+    def pending(self):
+        return [p.app for p in self.store.world.pending]
+
+    def test_update_all_counts_only_what_waits(self):
+        self.store.outside(TIDE, Work("update", 0.1, "Updating"))
+        self.assertEqual([p.app for p in self.store.waiting()], [CHESS])
+        self.store.update_all(self.done)
+        self.assertEqual([c.id for c in self.installer.calls], [CHESS])
+        self.assertEqual(self.said[-1], "Updating 1 app")
+        self.assertEqual(self.store.waiting(), [])
+        self.store.update_all(self.done)
+        self.assertEqual(len(self.installer.calls), 1)
+
+    def test_a_check_that_fails_still_drops_what_was_updated_meanwhile(self):
+        self.installer.records[TIDE] = installed(TIDE, "Tide")
+        self.installer.fail_next_read = True
+        self.store.reload()
+        self.assertEqual(self.pending(), [CHESS])
+
+    def test_an_update_something_else_made_is_not_a_failure(self):
+        self.store.update_all(self.done)
+        self.installer.records[CHESS] = installed(CHESS, "Chess")
+        self.installer.calls[0].end(Result(error=ProviderError("This update changed. Refresh and review it again.")))
+        self.assertNotIn(CHESS, self.store.work)
+        self.assertNotIn(CHESS, self.pending())
+
+    def test_the_background_run_shows_in_the_same_state(self):
+        run = autoupdate.AppUpdateRun(self.application, SimpleNamespace(jobs={}, install_listeners=[]))
+        run.active, run.queue, run.running, run.pending = True, [CHESS], {TIDE}, {}
+        run.tell()
+        self.assertTrue(self.store.work[CHESS].waiting)
+        run.update_progress(TIDE, Progress(TIDE, 0.5, 1, 2, "Updating"))
+        self.assertEqual(rules.work_line(self.store.work[TIDE]), "Updating · 50%")
+        self.assertEqual(self.store.waiting(), [])
+        self.installer.records[TIDE] = installed(TIDE, "Tide")
+        with patch.object(autoupdate.GLib, "idle_add", lambda *_a: 0):
+            run.update_finished(TIDE, Result(), False)
+        self.assertNotIn(TIDE, self.store.busy)
+        self.assertEqual(self.pending(), [CHESS])
+
+
+@unittest.skipUnless(DISPLAY, "needs a display")
+class Drawn(StoreCase):
+    @staticmethod
+    def words(widget):
+        found, stack = [], [widget]
+        while stack:
+            at = stack.pop(0)
+            if isinstance(at, Gtk.Label):
+                found.append(at.get_label())
+            child = at.get_first_child()
+            while child is not None:
+                stack.append(child)
+                child = child.get_next_sibling()
+        return found
+
+    def row(self):
+        from luma_depot.parts.work import work_button, work_line
+        box = Gtk.Box()
+        box.append(work_line(self.store, CHESS, Gtk.Label(label="Games · Example")))
+        box.append(work_button(self.store, CHESS, "Install", lambda: None))
+        return box
+
+    def test_a_row_says_what_its_app_is_doing(self):
+        self.assertEqual(self.words(self.row()), ["Games · Example", "Install"])
+        call = self.install()
+        call.progress(Progress(CHESS, 0.214, 5, 9, "Installing (2 of 7)"))
+        row = self.row()
+        self.assertEqual(self.words(row), ["Installing 2 of 7 · 21%", "Installing…"])
+        self.assertFalse(row.get_last_child().get_sensitive())
+        call.end(Result(error=ProviderError("x", hint="There is no internet connection.")))
+        row = self.row()
+        self.assertEqual(self.words(row), ["There is no internet connection.", "Try again"])
+        self.assertTrue(row.get_last_child().get_sensitive())
+
+
+if __name__ == "__main__":
+    unittest.main()

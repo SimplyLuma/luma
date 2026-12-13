@@ -42,6 +42,7 @@ from luma_appkit.tv_toast import TvToast  # noqa: E402
 
 from . import tv_facts  # noqa: E402
 from .model import rules  # noqa: E402
+from .parts.work import follow  # noqa: E402
 
 TV = tokens.TV
 #: The desktop's places (shell.PLACES), then Search: (key, title, lead glyph).
@@ -569,7 +570,7 @@ class DepotTV:
 
     def _state(self) -> tuple:
         world, store = self.world, self.store
-        return (id(world), tuple(sorted(getattr(store, "busy", ()) or ())), store.system_phase, world.update_count(),
+        return (id(world), tuple(sorted((key, rules.work_word(store.work[key])) for key in store.busy)), store.system_phase, world.update_count(),
                 tuple(sorted(world.installed.get(world.here, ()))), getattr(store, "_failed", ""))
 
     def toast(self, title: str, *, lead: str | None = "check") -> None:
@@ -755,7 +756,7 @@ class DepotTV:
         """A tile's quiet line: what state it is in here, else what it is."""
         world, store = self.world, self.store
         if item.id in (getattr(store, "busy", ()) or ()):
-            return ("Installing…" if not self._mine(item) else "Working…"), False, None
+            return rules.work_word(store.work[item.id]), False, None
         pending = world.pending_for(item.id) if item.kind == "app" else None
         if self._mine(item) and pending is not None and world.here in pending.devices:
             return "Update ready", True, "refresh-cw"
@@ -1005,7 +1006,7 @@ class DepotTV:
         item = self.world.item("app", pending.app)
         busy = item.id in (getattr(self.store, "busy", ()) or ())
         held = self.store.held(item.id)
-        value = "Updating…" if busy else ("Review" if held else "Update")
+        value = rules.work_word(self.store.work[item.id]) if busy else ("Review" if held else "Update")
         row = _Row(item.name, pending.change
                    + (f" · {pending.size}" if pending.size else ""), value, lead=_lead(self.world, item))
         key = f"update:{item.id}"
@@ -1199,7 +1200,12 @@ class DepotTV:
         key = plan.key_button
         busy = item.id in (getattr(store, "busy", ()) or ())
         if busy:
-            button = TvProgressButton("Installing…" if not self._mine(item) else "Working…")
+            button = TvProgressButton(rules.work_word(store.work[item.id]))
+
+            def moved(work) -> None:
+                button.set_progress(None if work.waiting else work.fraction,
+                                    rules.work_word(work) if work.waiting else rules.work_line(work))
+            follow(button, store, item.id, moved)
             acts.append(self._add(button, "main", lambda: None, first=True))
         elif key is not None:
             action = {"install": lambda: store.install(item, [world.here], self.done),

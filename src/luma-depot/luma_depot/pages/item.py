@@ -26,6 +26,7 @@ from ..parts.grow_panels import install_on_panel, uninstall_panel
 from ..parts.installed_on import installed_on
 from ..parts.ratings import ratings
 from ..parts.technical_info import technical_info
+from ..parts.work import work_button, work_line
 from ..pictures import pictures_for
 from .base import Page, label
 
@@ -135,7 +136,7 @@ class ItemPage(Page):
         head.append(icon)
         words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER)
         words.append(label(item.name, "dq-iname", wrap=True))
-        words.append(label(item.line, "dq-iline", wrap=True))
+        words.append(work_line(self.shell.store, item.id, label(item.line, "dq-iline", wrap=True)))
         head.append(words)
         top.append(head)
         return top
@@ -204,17 +205,24 @@ class ItemPage(Page):
                 Tooltip.attach(widget, button.tooltip.split(" on ")[0] if button.key == "uninstall" else button.tooltip,
                                label=False)
             else:
-                busy = button.variant == "key" and self.item.id in self.shell.store.busy
-                widget = Button("Installing…" if busy and button.key == "install" else
-                                "Updating…" if busy and button.key == "update" else button.label,
-                                variant=Button.KEY if button.variant == "key" else Button.FILL,
-                                icon=None if busy else button.icon, tooltip=button.tooltip or None,
-                                on_click=actions[button.key], sensitive=not busy)
+                style = {"variant": Button.KEY if button.variant == "key" else Button.FILL,
+                         "icon": button.icon, "tooltip": button.tooltip or None}
+                store, me = self.shell.store, self.item.id
+                if button.variant == "key" and (me in store.busy or button.key in ("install", "update")):
+                    widget = work_button(store, me, button.label, actions[button.key], **style)
+                else:
+                    widget = Button(button.label, on_click=actions[button.key], **style)
             if button.key == "try":
                 widget.set_chosen(self.trying)  # raised while this window wears the Look
             self.bar_buttons[button.key] = widget
             items.append(BarWidget(widget))
+            if button.variant == "key" and self.shell.store.can_cancel(self.item.id):
+                items.append(BarWidget(IconOnlyButton("x", "Cancel", on_click=self.cancel)))
         return items
+
+    def cancel(self) -> None:
+        self.shell.store.cancel(self.item.id)
+        self.shell.refresh_bar()  # asked once; the key says what it does until the work has stopped
 
     def open_it(self) -> None:
         """Open launches the app (a Look in use or an installed Tweak has nothing more to do)."""
