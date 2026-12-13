@@ -141,6 +141,7 @@ class AppsPortal:
         self.api_provider = api_provider
         self.roots = roots                            # tests only: Flatpak installations to accept
         self.wake = wake or (lambda: None)
+        self.follow = lambda: None                    # the service: take up a sign-in that changed, before a call is answered
         self.proc = proc
         self.trust_any_portal = trust_any_portal      # tests only: a session bus without a real portal service
         self.connection: Gio.DBusConnection | None = None
@@ -202,11 +203,13 @@ class AppsPortal:
         try:
             if api is None or not isinstance(told, dict) or self.kept.value.get("bus") != self._bus_id():
                 return
+            here = set(self.connection.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames",
+                                                 None, GLib.VariantType("(as)"), Gio.DBusCallFlags.NONE, 2000, None).unpack()[0])
         except GLib.Error:
             return
         with api.lock:
             api.told.update({str(sender): [str(value[0]), str(value[1])] for sender, value in told.items()
-                             if isinstance(value, list) and len(value) == 2})
+                             if isinstance(value, list) and len(value) == 2 and sender in here})
 
     def _keep(self) -> None:
         """Hand the subscriptions to the user manager for the next start (kept.py). Called with the lock held."""
@@ -423,9 +426,10 @@ class AppsPortal:
         source.attach(self.main_context)
 
         def run() -> None:
-            api = self.api_provider()
-            ctx = None
+            api = ctx = None
             try:
+                self.follow()
+                api = self.api_provider()
                 if api is None:
                     raise ApiError("failed", "Sync for apps isn't ready on this device.")
                 ctx = api.context(caller)

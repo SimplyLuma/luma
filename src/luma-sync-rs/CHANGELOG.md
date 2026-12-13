@@ -11,6 +11,8 @@
 - The cargo feature `fake`: Sync in memory, with several devices, for an app's tests.
 - `resolve_siblings` and `delete` answer `Conflict` when a version came that this client hasn't been given; nothing
   is lost.
+- `StatusInfo::account`: changes when another Luma account signs in on the device. The fake's
+  `FakeDevice::sign_in` does that, with the service's rules.
 - `Changes::reset`: the token was from before the zone was reset, so start over.
 - New: `request_asset`, `pin_asset`, `evict_asset`.
 - A process that found no session bus tries again on the next call.

@@ -16,6 +16,8 @@ import random
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager, nullcontext
+from functools import wraps
 from pathlib import Path
 
 import gi
@@ -24,7 +26,7 @@ from gi.repository import Gio, GLib  # noqa: E402
 
 from . import appdata, callers, camera_media, crypto, handoff  # noqa: E402
 from .account import SyncStateError  # noqa: E402
-from .hub import HubError, Offline  # noqa: E402
+from .hub import HubError, Offline, SignIn  # noqa: E402
 from .hub import refuses as hub_turns_away  # noqa: E402
 from .logind_lock import LockedHintWatch  # noqa: E402
 from .longpoll import LongPoll  # noqa: E402
@@ -80,15 +82,60 @@ def introspection() -> str:
     raise FileNotFoundError("org.projectluma.ConnectSync1.xml")
 
 
+def for_one_sign_in(method):
+    """A piece of work for the account signed in when it starts, to its end (Service.sync)."""
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        with self.one_sign_in():
+            return method(self, *args, **kwargs)
+    return call
+
+
 class Service(OverviewMethods, RecordsMethods):
+    _sync: Sync | None = None
+    _pins = threading.local()
+    sign_in: SignIn | None = None       # the registration on disk; None: a test handed the Sync over
+
+    @property
+    def sync(self) -> Sync | None:
+        """The Sync of the account signed in, or of the one this thread's work began with (None: signed out)."""
+        return self._pins.sync if getattr(self._pins, "service", None) is self else self._sync
+
+    @sync.setter
+    def sync(self, sync: Sync | None) -> None:
+        self._sync = sync
+
+    @property
+    def seq(self) -> int:
+        """The newest sequence heard of the account's changes. Every account counts for itself."""
+        return getattr(self.sync, "heard_seq", 0)
+
+    @seq.setter
+    def seq(self, value: int) -> None:
+        if self.sync is not None:
+            self.sync.heard_seq = value
+
+    @contextmanager
+    def one_sign_in(self):
+        before = self._pins.__dict__.copy()
+        sync = self._sync if before.get("service") is not self else self._pins.sync
+        self._pins.service, self._pins.sync = self, sync
+        try:
+            binding = getattr(sync, "apps_binding", None)
+            with sync.apps_api.pinned(binding) if binding is not None else nullcontext():
+                yield sync
+        finally:
+            self._pins.__dict__.clear()
+            self._pins.__dict__.update(before)
+
+    def next_sign_in(self) -> None:
+        """For a thread that loops: from here on it works for the account signed in now."""
+        self._try_sign_in()
+        self._pins.service, self._pins.sync = self, self._sync
+
     def __init__(self, sync: Sync | None = None) -> None:
         self.apps = (sync.apps_api, sync.apps_cycle) if sync is not None else make_apps()
-        try:
-            self.sync = sync or Sync(apps=self.apps, service=True)
-        except SyncStateError as error:
-            if error.code != "signed_out":
-                raise
-            self.sync = None            # not signed in: the apps API still answers (no-account), Sync waits for a sign-in
+        self.sync = sync
         self.portal = AppsPortal(lambda: self.apps[0], wake=lambda: self.wake.set())
         if self.apps[0] is not None:
             self.apps[0].wake = lambda: self.wake.set()
@@ -104,22 +151,17 @@ class Service(OverviewMethods, RecordsMethods):
         self._offers_round = 0
         self.connection: Gio.DBusConnection | None = None
         self.setup = None
-        self.seq = 0
         self.closed_at: dict[str, float] = {}
         self.settings_wake = threading.Event()
         self._settings_names: set[str] | None = set()
         self._settings_names_lock = threading.Lock()
         self.watcher = Watcher(on_closed=self._closed, on_installed=self.wake.set, on_settings=self._settings_changed)
-        if self.sync is not None:
-            self.sync.watcher = self.watcher
-        self.offers: dict[int, str] = {}
+        self.offers: dict[int, tuple[str, object]] = {}       # notification id -> the app, and the sign-in it is asked for
         self.settings_toasts: dict[int, str] = {}     # notification id -> the settings pass it offers to undo
         self.extra_callers = callers.extra_callers()
         self.refusals_logged: set[tuple[str, str]] = set()
         # Continue: the session goes out as it changes and before sleep (handoff.py).
         self.handoff = handoff.Handoff()
-        if self.sync is not None:
-            self.sync.sessions.may_withdraw = self.handoff.may_withdraw
         self.network = threading.Event()
         self.network.set()
         self._sleep_lock = threading.Lock()
@@ -138,16 +180,24 @@ class Service(OverviewMethods, RecordsMethods):
         # A Hub wake reads the clipboard zone at once, apart from the full cycle (clipboard.py).
         self.clipboard_wake = threading.Event()
         self._sign_in_lock = threading.Lock()     # the sync thread and a D-Bus call may both notice a sign-in
+        self.registration_moved = threading.Event()
+        if sync is not None:
+            self._equip(sync)
+        else:
+            self.sign_in = SignIn()
+            self._try_sign_in()         # not signed in: the apps API still answers (no-account), Sync waits for a sign-in
+            self.portal.follow = self._try_sign_in
 
     # ------------------------------------------------------------ background work
     def _closed(self, apps: set[str]) -> None:
         # The watcher calls once these apps are quiet (closed QUIET_SECONDS ago, or holding newer state that
         # waited on them); its own helpers' runs never count (quiet.Helpers).
         now = time.monotonic()
+        sync = self.sync
         for app in apps:
             self.closed_at[app] = now
-            if self.sync is not None:
-                self.sync.appdata.mark_opened(app)
+            if sync is not None:
+                sync.appdata.mark_opened(app)
         self.wake.set()
 
     def _settings_changed(self, names: set[str] | None) -> None:
@@ -164,6 +214,7 @@ class Service(OverviewMethods, RecordsMethods):
             self.settings_wake.clear()
             with self._settings_names_lock:
                 names, self._settings_names = self._settings_names, set()
+            self.next_sign_in()
             if self.sync is None or names == set():
                 continue
             try:
@@ -201,10 +252,9 @@ class Service(OverviewMethods, RecordsMethods):
         self._rate_at, self._rate_count = 0.0, 0
         offline = 0                         # cycles in a row that couldn't reach the Hub
         while not self.stop.is_set():
+            self.next_sign_in()
             self._log_rate()
             try:
-                if self.sync is None:
-                    self._try_sign_in()
                 if self.sync is not None:
                     self.sync.cycle(remote_seq=self.seq if self.seq else None)
                 # Signed out: nothing reaches the network, the registry included.
@@ -224,6 +274,7 @@ class Service(OverviewMethods, RecordsMethods):
             offline = offline + 1 if self.sync is not None and self.sync.last.get("state") == "offline" else 0
             woke = self.wake.wait(min(300.0, 10.0 * 2 ** min(offline - 1, 5)) * random.uniform(0.8, 1.2) if offline else 300)
             self.wake.clear()
+            self.next_sign_in()
             if not woke:
                 self._continue_look()
             if woke:
@@ -233,6 +284,7 @@ class Service(OverviewMethods, RecordsMethods):
                     if time.monotonic() >= deadline:
                         break
 
+    @for_one_sign_in
     def _continue_look(self) -> None:
         """Every 5 minutes: a Continue snapshot SnapshotTaken didn't bring out (missed, or the service started after
         it) goes out now. Publishing reads the snapshot file and sends nothing when it went out already."""
@@ -251,9 +303,15 @@ class Service(OverviewMethods, RecordsMethods):
         self.sync.recheck = True
         self.wake.set()
 
+    def hub_wait(self) -> None:
+        """The long-poll, for one sign-in after the other: each waits on its own Hub connection from its own sequence."""
+        while not self.stop.is_set():
+            self.next_sign_in()
+            self.poller()
+
     def poller(self) -> None:
         attempt, poll = 0, LongPoll()
-        while not self.stop.is_set():
+        while not self.stop.is_set() and self.sync is self._sync:
             if self.sync is None or not self.sync.account.activated():
                 # Nothing to wait for on the Hub until Sync is turned on here (the sync thread says when it is).
                 self.poll_wake.wait(30)
@@ -329,6 +387,7 @@ class Service(OverviewMethods, RecordsMethods):
         while not self.stop.is_set():
             self.clipboard_wake.wait()
             self.clipboard_wake.clear()
+            self.next_sign_in()
             if self.sync is None:
                 continue
             try:
@@ -367,9 +426,16 @@ class Service(OverviewMethods, RecordsMethods):
         threading.Thread(target=self.watcher.run, daemon=True, name="quiet").start()
         threading.Thread(target=self.reporter, daemon=True, name="reports").start()
         threading.Thread(target=self.worker, daemon=True, name="sync").start()
-        threading.Thread(target=self.poller, daemon=True, name="hub-wait").start()
+        threading.Thread(target=self.hub_wait, daemon=True, name="hub-wait").start()
         threading.Thread(target=self.clipboard_reader, daemon=True, name="clipboard").start()
         threading.Thread(target=self.settings_worker, daemon=True, name="settings").start()
+        threading.Thread(target=self.sign_in_watcher, daemon=True, name="sign-in").start()
+        if self.sign_in is not None:
+            # Connect writes the registration at a sign-in and removes it at a sign-out (a rename in, an unlink).
+            self._registration_monitor = Gio.File.new_for_path(str(self.sign_in.path.parent)).monitor_directory(Gio.FileMonitorFlags.WATCH_MOVES, None)
+            self._registration_monitor.set_rate_limit(0)
+            self._registration_monitor.connect("changed", lambda *_args: self.registration_moved.set())
+            self.registration_moved.set()           # changed since __init__ looked
 
         def acquired(connection: Gio.DBusConnection, _name: str) -> None:
             self.connection = connection
@@ -393,6 +459,7 @@ class Service(OverviewMethods, RecordsMethods):
         finally:
             self.stop.set()
             self.settings_wake.set()
+            self.registration_moved.set()
             if self.sync is not None:
                 self.sync.cameras.shutdown()      # streams end with the service; asks are withdrawn
             self.watcher.stop()
@@ -418,9 +485,11 @@ class Service(OverviewMethods, RecordsMethods):
         def run() -> None:
             # Signed in since the last look (Settings asks right after the sign-in): Sync starts now, not at the next cycle.
             try:
-                if self.sync is None and not self._try_sign_in():
-                    raise SyncStateError("signed_out", "Sign in to Luma Connect first.")
-                result = handler(sender, *parameters.unpack())
+                self._try_sign_in()
+                with self.one_sign_in() as sync:
+                    if sync is None:
+                        raise SyncStateError("signed_out", "Sign in to Luma Connect first.")
+                    result = handler(sender, *parameters.unpack())
             except SyncStateError as error:
                 GLib.idle_add(invocation.return_dbus_error, f"{ERROR}.{_camel(error.code)}", str(error))
                 return
@@ -486,14 +555,16 @@ class Service(OverviewMethods, RecordsMethods):
 
     # Turning Sync on
     def m_BeginSetup(self, _sender):
-        self.setup = self.sync.account.begin_setup()
-        return GLib.Variant("(asai)", (self.setup.words, self.setup.check))
+        setup = self.sync.account.begin_setup()
+        self.setup = (self.sync, setup)
+        return GLib.Variant("(asai)", (setup.words, setup.check))
 
     def m_FinishSetup(self, _sender, answers):
-        if self.setup is None:
+        setup_for, setup = self.setup or (None, None)
+        if setup is None or setup_for is not self.sync:         # or it was begun for another account's sign-in
             raise SyncStateError("no_setup", "Start again: the key wasn't shown on this device.")
         with self.sync.exclusive():
-            self.sync.account.finish_setup(self.setup, {int(k): str(v) for k, v in answers.items()})
+            self.sync.account.finish_setup(setup, {int(k): str(v) for k, v in answers.items()})
         self.sync.local.put("recovery_saved_at", int(time.time()))
         self.setup = None
         self.wake.set()
@@ -807,7 +878,7 @@ class Service(OverviewMethods, RecordsMethods):
         for owner, app in sorted(local - set(api.directory.cache)):
             rows.append({"owner": owner, "app": app, "name": app, "luma_state": "not-approved" if owner.startswith("key:") else
                          ((snapshot.entry(owner, app) or {}).get("state", "not-approved") if snapshot else "not-approved"),
-                         "off": api.permissions.get(app) == "off", "here": True, "usage": api.store(owner, app).usage(),
+                         "off": api.answer(app) == "off", "here": True, "usage": api.store(owner, app).usage(),
                          "on_devices": [], "purged": 0, "bin": []})
         return self._json(rows)
 
@@ -910,23 +981,82 @@ class Service(OverviewMethods, RecordsMethods):
         self.wake.set()
         return None
 
-    def _try_sign_in(self) -> bool:
-        """Sync once the Connect registration exists; True when signed in. Cheap while signed out: one stat."""
-        with self._sign_in_lock:
-            if self.sync is not None:
-                return True
+    def sign_in_watcher(self) -> None:
+        while not self.stop.is_set():
+            self.registration_moved.wait()
+            self.registration_moved.clear()
             try:
-                sync = Sync(apps=self.apps, service=True)
-            except SyncStateError as error:
-                if error.code != "signed_out":
-                    log.warning("Sync can't start yet: %s", error)
+                self._try_sign_in()
+            except Exception:  # noqa: BLE001 - logged; the next call or cycle looks again
+                log.exception("Following the sign-in failed")
+
+    def _try_sign_in(self) -> bool:
+        """Follow the Connect registration: the Sync of the account signed in now, none when signed out. True when
+        signed in. Asked before every D-Bus call and cycle and when the file changes; cheap while nothing did: one stat.
+
+        Whatever this answers, a request never goes out for a sign-in that has ended: the old Sync's Hub asks the same
+        file before each one (Hub.signed_in). Work under way keeps the Sync it began with and ends at its next request."""
+        sign_in = self.sign_in
+        if sign_in is None or self._is_for(self._sync, sign_in.now()):
+            return self._sync is not None
+        with self._sign_in_lock:
+            old = self._sync
+            if self._is_for(old, sign_in.now()):
+                return old is not None
+            if old is not None:
+                old.hub.retire()
+            sync, now = None, sign_in.now()
+            device = now.device if now is not None else ""
+            if now is not None:
+                try:
+                    sync = Sync(apps=self.apps, service=True)
+                except SyncStateError as error:
+                    if error.code != "signed_out":
+                        log.warning("Sync can't start yet: %s", error)
+                except Exception:  # noqa: BLE001 - logged; signed out until it can start
+                    log.exception("Sync can't start for this sign-in")
+            if sync is None and old is None:
                 return False
-            sync.watcher = self.watcher
-            sync.sessions.may_withdraw = self.handoff.may_withdraw
-            self.sync = sync                # published last: other threads only see a ready Sync
-        log.info("Signed in to Luma Connect: Sync is ready")
+            if sync is not None:
+                self._equip(sync, old)
+            elif self.apps[0] is not None:
+                self.apps[0].detach(device)     # signed out, or a sign-in Sync can't start for: nothing leaves
+            self._sync = sync               # published last: other threads only see a ready Sync
+        log.info("Signed in to Luma Connect: Sync is ready" if sync is not None else "Signed out of Luma Connect: Sync waits")
+        self._signed_in(old)
+        return sync is not None
+
+    @staticmethod
+    def _is_for(sync: Sync | None, registration) -> bool:
+        if sync is None or registration is None:
+            return sync is None and registration is None
+        mine = sync.registration
+        return (mine.device, mine.token, mine.hub) == (registration.device, registration.token, registration.hub)
+
+    def _equip(self, sync: Sync, old: Sync | None = None) -> None:
+        sync.watcher = self.watcher
+        sync.sessions.may_withdraw = self.handoff.may_withdraw
+        if self.sign_in is not None:
+            sync.hub.signed_in = lambda: self.sign_in.holds(sync.registration)
+        if old is not None:
+            sync.previous = old
+            for name in ("glide", "hop", "nearby"):     # what those services listen on is offered to this account's devices next
+                getattr(sync, name)._asked = getattr(old, name)._asked
+
+    def _signed_in(self, old: Sync | None) -> None:
+        """Another sign-in, or none, is the device's now: whoever shows or uses the account's things looks again."""
+        self.setup, self.settings_toasts, self._rate_at = None, {}, 0.0
+        if old is not None:
+            try:
+                old.cameras.shutdown()
+            except Exception:  # noqa: BLE001 - logged; its Hub is closed to it anyway
+                log.exception("Ending the account's cameras failed")
+            for name in ("StateChanged", "AppsChanged", "ContinueOfferChanged", "CamerasChanged", "GlidePeersChanged",
+                         "HopPeersChanged", "NearbyPeersChanged"):
+                GLib.idle_add(self._signal, name, ())
+            self._apps_status_changed()
+        self.poll_wake.set()
         self.wake.set()                     # the first cycle runs now
-        return True
 
     def reporter(self) -> None:
         """Daily usage reports, each at its own random time, never alongside a sync request (§10.5)."""
@@ -934,6 +1064,7 @@ class Service(OverviewMethods, RecordsMethods):
             api = self.apps[0]
             if api is None:
                 return
+            self.next_sign_in()
             if self.sync is None or not api.account_ready() or not self.sync.settings().get("enabled", True):
                 self.stop.wait(600)         # reports only while Sync is on: no network otherwise
                 continue
@@ -961,7 +1092,7 @@ class Service(OverviewMethods, RecordsMethods):
                                                  {"urgency": GLib.Variant("y", 0), "desktop-entry": GLib.Variant("s", "org.projectluma.Settings")},
                                                  -1)),
                 GLib.VariantType("(u)"), Gio.DBusCallFlags.NONE, 5000, None)
-            self.offers[int(reply.unpack()[0])] = app
+            self.offers[int(reply.unpack()[0])] = (app, api.now if api else None)
         except GLib.Error as error:
             log.info("The sync offer couldn't be shown: %s", error.message)
 
@@ -995,7 +1126,8 @@ class Service(OverviewMethods, RecordsMethods):
         if sender != owner:
             return                              # only the notification server answers a notice
 
-        def run() -> None:
+        @for_one_sign_in
+        def run(self) -> None:
             if self.sync is None:
                 return
             try:
@@ -1003,14 +1135,14 @@ class Service(OverviewMethods, RecordsMethods):
             except SyncStateError:
                 return
             self._flush_events()
-        self.pool.submit(run)
+        self.pool.submit(run, self)
 
     def _offer_answered(self, _conn, sender, _path, _iface, _signal, params) -> None:
         notification, action = params.unpack()
         if int(notification) in self.settings_toasts:
             self._settings_toast_answered(sender, self.settings_toasts.pop(int(notification)), action)
             return
-        app = self.offers.pop(int(notification), None)
+        app, asked_for = self.offers.pop(int(notification), (None, None))
         api = self.apps[0]
         if app is None or api is None:
             return
@@ -1023,7 +1155,8 @@ class Service(OverviewMethods, RecordsMethods):
             return
         if sender != owner:
             return
-        api.permissions.set(app, "on" if action == "allow" else "off")
+        with api.pinned(asked_for):             # an answer counts for the account it was asked for, whoever is here now
+            api.set_answer(app, "on" if action == "allow" else "off")
         self._apps_status_changed()
         self.wake.set()
 
@@ -1176,6 +1309,7 @@ class Service(OverviewMethods, RecordsMethods):
         self.pool.submit(self._publish_continue, reason)
         return False
 
+    @for_one_sign_in
     def _publish_continue(self, why: str) -> str:
         if not self._continue_ready():
             return "off"

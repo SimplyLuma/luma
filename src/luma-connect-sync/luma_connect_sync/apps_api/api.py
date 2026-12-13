@@ -91,7 +91,8 @@ def app_version(caller: identity.Caller) -> str:
 
 
 class Permissions:
-    """The ADR-052 permission row ``luma / sync``: on, off or absent (§4.1)."""
+    """The ADR-052 permission row ``luma / sync``: on, off or absent (§4.1), and, when this service wrote it, the scope
+    of the account it was answered for (accounts.Accounts.answer)."""
 
     def __init__(self, store=None) -> None:
         self.store = store
@@ -102,15 +103,13 @@ class Permissions:
             self.store = _PortalPermissions()
         return self.store
 
-    def get(self, app: str) -> str | None:
-        try:
-            values = self._store().lookup("luma", "sync").get(app)
-        except Exception:  # noqa: BLE001 - no permission store: as if absent
-            return None
-        return values[0] if values and values[0] in ("on", "off") else None
+    def rows(self) -> dict[str, tuple[str, str]]:
+        """app -> (on or off, the scope it was answered for; "" when someone else wrote the row)."""
+        return {app: (values[0], values[1] if len(values) > 1 else "") for app, values in self._store().lookup("luma", "sync").items()
+                if values and values[0] in ("on", "off")}
 
-    def set(self, app: str, value: str) -> None:
-        self._store().set("luma", "sync", app, [value])
+    def set(self, app: str, value: str, scope: str) -> None:
+        self._store().set("luma", "sync", app, [value, scope])
 
 
 class _PortalPermissions:
@@ -126,8 +125,10 @@ class _PortalPermissions:
         try:
             result = self.bus.call_sync(self.NAME, self.PATH, self.NAME, "Lookup", GLib.Variant("(ss)", (table, entry)),
                                         GLib.VariantType("(a{sas}v)"), Gio.DBusCallFlags.NONE, 5000, None)
-        except GLib.Error:
-            return {}
+        except GLib.Error as error:
+            if "NotFound" in (Gio.DBusError.get_remote_error(error) or ""):
+                return {}               # nobody answered anything yet
+            raise
         return {app: list(v) for app, v in result.unpack()[0].items()}
 
     def set(self, table: str, entry: str, app: str, values: list[str]) -> None:
@@ -167,15 +168,20 @@ class AppsApi(Accounts):
                                      settings=settings or (lambda: {"enabled": True}), hub_refuses=lambda: False,
                                      devices=devices or (lambda: {}), directory=dirmod.Directory(engine)), accounts_here)
 
-    def attach(self, sync) -> None:
+    def attach(self, sync) -> Binding:
         """Signed in (or the Sync object was rebuilt): from now on its Hub, account and device, and that account's stores.
         A call or a cycle that began before ends on the sign-in it began with."""
-        with self.lock:
-            self.binding = Binding(engine=sync.engine, account=sync.account, device=sync.registration.device,
-                                   device_name=sync.registration.name or self.binding.device_name, device_class=sync.device_class,
-                                   settings=sync.settings, hub_refuses=sync.hub_refuses, devices=sync.device_map,
-                                   directory=dirmod.Directory(sync.engine))
-            self.settle_account()
+        return self._bind(Binding(engine=sync.engine, account=sync.account, device=sync.registration.device,
+                                  device_name=sync.registration.name or self.binding.device_name, device_class=sync.device_class,
+                                  settings=sync.settings, hub_refuses=sync.hub_refuses, devices=sync.device_map,
+                                  directory=dirmod.Directory(sync.engine)))
+
+    def detach(self, device: str = "") -> Binding:
+        """Signed out: the stores of the account that was here go on, and nothing leaves. ``device``: a sign-in there is
+        no Sync for yet; its writes wait for its own account."""
+        return self._bind(Binding(engine=None, account=None, device=device, device_name=self.binding.device_name,
+                                  device_class=self.binding.device_class, settings=lambda: {"enabled": True},
+                                  hub_refuses=lambda: False, devices=lambda: {}, directory=dirmod.Directory(None)))
 
     # ------------------------------------------------------------ stores
     def store(self, owner: str, app: str, scope: str | None = None) -> AppStore:
@@ -251,7 +257,7 @@ class AppsApi(Accounts):
         record = self.directory.get(ident.owner, app)
         if dirmod.Directory.off(record):
             return "not-allowed", entry
-        permission = self.permissions.get(app)
+        permission = self.answer(app)
         if permission == "off":
             return "not-allowed", entry
         if permission is None:
@@ -302,8 +308,8 @@ class AppsApi(Accounts):
                 store.set_meta("version_commit", caller.commit)
                 store.set_meta("app_version", app_version(caller))
             self.metrics.context(ident.owner, caller.app, store.meta("app_version") or "0")
-            if status == "offered" and not self.local.get(f"apps_offered:{caller.app}"):
-                self.local.put(f"apps_offered:{caller.app}", self.wall())
+            if status == "offered" and not self.local.get(f"apps_offered:{self.now.scope}:{caller.app}"):
+                self.local.put(f"apps_offered:{self.now.scope}:{caller.app}", self.wall())
                 try:
                     self.offer(caller.app, ident.owner)
                 except Exception:  # noqa: BLE001 - the offer is best effort, never blocking

@@ -450,6 +450,10 @@ pub struct StatusInfo {
     pub usage: Option<Usage>,
     /// The zone labels Luma approved for the app; `None` when the service didn't say.
     pub labels: Option<Vec<String>>,
+    /// Whose data this is: the same on every device of the Luma account, another for every account and every app.
+    /// `None` until the account is known, and from a service that doesn't say. When it changes, another account
+    /// signed in: put your own data aside and fetch every zone from `""`.
+    pub account: Option<String>,
     /// The status of each zone the app has on this device.
     pub zones: HashMap<String, Status>,
 }
@@ -464,6 +468,7 @@ impl StatusInfo {
             device_class: DeviceClass::Unknown,
             usage: None,
             labels: None,
+            account: None,
             zones: HashMap::new(),
         }
     }
@@ -708,6 +713,7 @@ impl StatusInfo {
             device_class: DeviceClass::from_wire(&f.str("device_class")),
             usage,
             labels: f.get("labels").map(|_| f.strs("labels")),
+            account: Some(f.str("account")).filter(|account| !account.is_empty()),
             zones,
         };
         if let Some(zone) = zone {

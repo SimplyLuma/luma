@@ -158,7 +158,7 @@ class AppsCycle:
         entry = self._approved_entry(owner, app)
         if entry is None or not api.settings().get("enabled", True):
             return None
-        if dirmod.Directory.off(api.directory.get(owner, app)) or api.permissions.get(app) != "on":
+        if dirmod.Directory.off(api.directory.get(owner, app)) or api.answer(app) != "on":
             return None
         return entry
 
@@ -860,7 +860,7 @@ class AppsCycle:
         api = self.api
         now = api.wall()
         api.directory.update(owner, app, lambda rec: rec.__setitem__("off", {"v": not on, "t": now}))
-        api.permissions.set(app, "on" if on else "off")
+        api.set_answer(app, "on" if on else "off")
 
 
 def _installed_flatpaks() -> dict[str, tuple[Path, str]] | None:

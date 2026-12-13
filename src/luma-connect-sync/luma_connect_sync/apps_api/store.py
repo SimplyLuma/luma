@@ -129,7 +129,7 @@ class AppStore:
             rows = self.db.execute("SELECT hub, pending FROM records").fetchall()
             holders = {r[0] for r in self.db.execute("SELECT holder FROM leases UNION SELECT holder FROM hub_leases")}
         versions = [v for hub, pending in rows for v in [*json.loads(hub), *(json.loads(pending) if pending else {}).get("vs", [])]]
-        return ({v["w"] for v in versions} | holders) - {""}
+        return {v["w"] for v in versions} | holders
 
     def keep_unsent(self) -> None:
         """Everything that is on the Hub goes; what never left stays, as the person's data on this device. It is offered

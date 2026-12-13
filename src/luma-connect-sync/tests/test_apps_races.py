@@ -668,7 +668,10 @@ class AccountSwitches(AccountsBase):
         handle: dict[int, str] = {}                 # window -> the account it was last told about
         last: dict[int, dict[str, str]] = {n: {} for n in range(4)}
         written: dict[str, str] = {}                # record -> handle
-        refused, numbers, busy, calm = [0], itertools.count(), [], [False]
+        refused, numbers, busy, calm, died = [0], itertools.count(), [], [False], [0]
+
+        class Died(BaseException):
+            """The service's process ends here."""
 
         def check(window: int, record: dict | None) -> None:
             for item in [record, *record["siblings"]] if record and record["version"] else []:
@@ -719,6 +722,9 @@ class AccountSwitches(AccountsBase):
                     device.sync()
                 except Offline:
                     pass
+                except Died:
+                    self.next_process(device)
+                    died[0] += 1
                 finally:
                     busy.remove(device)
 
@@ -738,6 +744,8 @@ class AccountSwitches(AccountsBase):
                 meanwhile()
                 if not calm[0] and rng.random() < 0.05:
                     raise Offline("the connection was lost")
+                if not calm[0] and rng.random() < 0.05 and len(busy) == 1:
+                    raise Died                  # in the middle of a send, the answer not read
                 return answer
             engine.write = racing
             engine.upload = lambda *args: (meanwhile(), upload(*args))[1]
@@ -745,9 +753,11 @@ class AccountSwitches(AccountsBase):
             for dev in sign.values():
                 watch(dev.engine)
         for _ in range(self.CALLS):
-            rng.choices((call, lambda: sync(rng.choice((self.a, self.b))), lambda: switch(rng.choice((self.a, self.b)))), (12, 3, 1))[0]()
+            rng.choices((call, lambda: sync(rng.choice((self.a, self.b))), lambda: switch(rng.choice((self.a, self.b))),
+                         lambda: self.next_process(rng.choice((self.a, self.b)))), (24, 6, 2, 1))[0]()
         calm[0] = True
         self.assertGreater(refused[0], 5)
+        self.assertGreater(died[0], 1)
         handles = set()
         for number, sign in enumerate(signs):
             for device in (self.a, self.b):

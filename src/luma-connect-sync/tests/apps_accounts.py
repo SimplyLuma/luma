@@ -6,14 +6,18 @@ import itertools
 import uuid
 from types import SimpleNamespace
 
-from apps_harness import AppsBase, Device
+from apps_harness import APP, AppsBase, Device
 from harness import enrol_fake, make_device
+from luma_connect_sync.apps_api.api import AppsApi
+from luma_connect_sync.apps_api.cycle import AppsCycle
+from luma_connect_sync.engine import LocalState
 
 _numbers = itertools.count(1)
 
 
 class AccountsBase(AppsBase):
-    def enrol(self, device: Device, account: str, via=None, *, attach_first: bool = True, setup: bool = True):
+    def enrol(self, device: Device, account: str, via=None, *, attach_first: bool = True, setup: bool = True,
+              allow: bool = True):
         """``device`` signs in to ``account`` with a new device id; ``via``: a member that approves it."""
         name = f"{device.name} {next(_numbers)}"
         device_id, token = enrol_fake(self.url, account, name)
@@ -24,7 +28,21 @@ class AccountsBase(AppsBase):
             self.join(dev, via)
         if not attach_first:
             self.attach(device, dev)
+        if allow:
+            device.api.set_answer(APP, "on")        # the person is asked again for every account
         return dev
+
+    def next_process(self, device: Device) -> None:
+        """The service's next process: the same files, and what kept.py hands over."""
+        old = device.api
+        for store in old.stores.values():
+            store.close()
+        device.api = AppsApi(engine=None, account=None, local=LocalState(old.local.path), device="", device_name=device.name,
+                             device_class="computer", folder=old.folder, registry=old.registry, metrics=old.metrics,
+                             permissions=old.permissions, wall=old.wall)
+        device.api.told = dict(old.told)
+        device.cycle = AppsCycle(device.api, installed=lambda: device.installed, metered=lambda: device.metered)
+        self.attach(device, device.dev)
 
     def join(self, dev, via=None) -> None:
         if via is not None:

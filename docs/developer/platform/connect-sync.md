@@ -204,6 +204,58 @@ What happens next depends on which one it is:
   - If you don't register again, ship an update that stops using Sync. Your
     app keeps working from its own files.
 
+## When the account changes
+
+Another Luma account can sign in while your app runs. Each account has its own
+data, its own unsent writes and its own permission on the device.
+
+Your app gets `StatusChanged`, and `Changed` with `reset` for each subscribed
+zone. Until it calls `GetStatus`, its other calls answer `Failed`, and
+`FetchChanges` answers no records, the token `""` and `more` true. So a save
+loaded under one account can't be written under the next by mistake.
+
+Keep the `account` value of `GetStatus` beside your own data, and compare it at
+start and after every `StatusChanged`:
+
+- **The same:** go on.
+- **You have none, and now there is one:** your data belongs to it. Store it.
+- **Another one:** put this account's data aside (by `account`, for when it comes
+  back), forget change tokens and base versions, and fetch every zone from `""`.
+  Don't write the old data into the new account.
+- **`""`:** the account isn't known yet. If you had one, treat it as another.
+
+Signed out, `account` stays the last one, and writes wait for that account. The
+value is made for your app alone: it doesn't say who the person is, and it is
+the same on each of their devices.
+
+Rust:
+
+```rust
+let now = saves.status()?.account.unwrap_or_default();
+if now != game.account && !game.account.is_empty() {
+    game.put_aside();                   // your files, by game.account
+    game.start_empty();
+}
+game.account = now;
+game.fetch_from_the_start(&saves)?;     // fetch_changes from ""
+```
+
+Python, through the portal:
+
+```python
+def status_changed(bus, game):
+    status, = bus.call_sync('org.freedesktop.portal.Desktop',
+                            '/org/freedesktop/portal/desktop',
+                            'org.projectluma.portal.Sync', 'GetStatus', None,
+                            None, Gio.DBusCallFlags.NONE, 15000, None).unpack()
+    now = status.get('account', '')
+    if now != game.account and game.account:
+        game.put_aside()
+        game.start_empty()
+    game.account = now
+    game.fetch_from_the_start()
+```
+
 ## Declare that your app syncs
 
 Add the zone labels your app uses to its AppStream metainfo, separated by
@@ -224,7 +276,8 @@ devices?" Until the person answers, the status is `offered` and writes wait.
 There is never a blocking prompt.
 
 The offer is a notification with **Allow** and **Not now**. It is shown once
-per device; **Not now** turns sync off for your app (`not-allowed`). For a test
+per device and account; **Not now** turns sync off for your app (`not-allowed`).
+The answer counts for the account signed in. For a test
 device you can answer it from a terminal, which sets the same switch:
 
 ```sh
@@ -716,10 +769,11 @@ version and both are kept.
 | `device_class` | `s` | `computer`, `handheld` or `tv` |
 | `usage` | `a{sv}` | `record_bytes`, `asset_bytes`, `records`, `assets`, `zones`, `held`, `outbox_bytes` (`x`), `limited_by` (`s`, the limit holding writes back, or `""`) |
 | `limits` | `a{sv}` | `record_bytes`, `asset_bytes`, `zones`, `records`, `transit_bytes`, `relay_bytes_month`, `writes_per_hour`, `upload_bytes_per_hour`, `outbox_bytes` (`x`) |
+| `account` | `s` | Changes when [another account](#when-the-account-changes) signs in; `""` until the account is known |
 | `labels` | `as` | Zone labels Luma approved for your app |
 | `zones` | `a{sv}` | Each of your zones on this device and its status (`s`) |
 
-`usage`, `limits`, `labels` and `zones` are absent for `unverified`.
+`usage`, `limits`, `account`, `labels` and `zones` are absent for `unverified`.
 
 ### Asset states
 

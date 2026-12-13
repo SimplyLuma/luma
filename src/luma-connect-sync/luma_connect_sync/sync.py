@@ -17,6 +17,7 @@ import socket
 import threading
 import time
 from contextlib import contextmanager
+from functools import wraps
 from pathlib import Path
 
 from . import apps, apps_used, appdata, camera, clipboard, glide, hop, nearby, passwords, portal_secrets, profile, sessions, settings_sync, wifi
@@ -117,7 +118,21 @@ def recovery_notice(replaced: dict) -> dict:
 DEVICES_MAX_AGE = 300.0
 
 
+def _own_apps(method):
+    """The apps API serves whoever is signed in now; this Sync's work on it is always for this Sync's own sign-in."""
+    @wraps(method)
+    def call(self, *args, **kwargs):
+        if getattr(self, "apps_binding", None) is None:
+            return method(self, *args, **kwargs)
+        with self.apps_api.pinned(self.apps_binding):
+            return method(self, *args, **kwargs)
+    return call
+
+
 class Sync:
+    apps_binding = None                 # this sign-in, as the apps API knows it (apps_api/accounts.py)
+    previous: "Sync | None" = None      # the sign-in this one replaced: its last cycle ends before this one's first begins
+    heard_seq = 0                       # the newest account sequence the service's long-poll heard of
     _signal_lock = threading.Lock()     # the long-poll and the sync thread both tell Glide, Hop and Nearby
 
     def _device_class(self, service: bool) -> str:
@@ -168,7 +183,7 @@ class Sync:
         self.last: dict[str, object] = self.local.get("last", {})
         self.apps_api, self.apps_cycle = apps if apps is not None else make_apps()
         if self.apps_api is not None:
-            self.apps_api.attach(self)
+            self.apps_binding = self.apps_api.attach(self)
 
     def clipboard_on(self) -> bool:
         settings = self.settings()
@@ -229,9 +244,20 @@ class Sync:
         self.local.put("settings", values)
         self.emit("StateChanged")
 
+    def _after_previous(self) -> None:
+        """Wait for the last pass of the account that was signed in before. Its Hub refuses by now, so it ends at its next
+        request. Only then may this account's data reach the device, where the other account's pass could pick it up."""
+        previous = self.previous
+        if previous is not None:
+            with previous.exclusive():
+                pass
+            with previous._settings_lock:
+                self.previous = None
+
     @contextmanager
     def exclusive(self):
         """One cycle or key change at a time, between the service and the CLI."""
+        self._after_previous()
         path = self.local.path.parent / "sync.lock"
         with open(path, "a") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
@@ -292,6 +318,7 @@ class Sync:
     def _listed_for(self, seq: int | None) -> bool:
         return seq is not None and self.engine.listed_for == seq
 
+    @_own_apps
     def cycle(self, *, only_app: str | None = None, remote_seq: int | None = None) -> dict:
         settings = self.settings()
         started = time.time()
@@ -911,6 +938,7 @@ class Sync:
         return self.sync_settings(categories, listed=self._listed_for(seq))
 
     def sync_settings(self, categories: set[str] | None = None, listed: bool = False) -> dict | None:
+        self._after_previous()
         choices = self.system_settings.choices
         if choices.ask_if_new(fresh=not self._kv_prefix("setting:")):
             self.emit("StateChanged")           # Settings and Connect show the one join question
