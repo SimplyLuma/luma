@@ -480,8 +480,8 @@ class NotesStore:
     # brings its own.
 
     def account_deletion(self, note_id: str) -> dict | None:
-        """{"scope", "rev", "etag", "at"}: the last deletion record followed for this page, the page's version
-        then and when it was deleted here."""
+        """{"scope", "rev", "etag", "at", "kept"}: the last deletion record followed for this page, the page's
+        version then, when it was deleted here, and whether it has text that was never synced."""
         row = self.connection.execute("SELECT value FROM metadata WHERE key=?", (DELETION_KEY + note_id,)).fetchone()
         return json.loads(row[0]) if row else None
 
@@ -512,7 +512,7 @@ class NotesStore:
             if _content(_note(row) if row is not None else None) != _content(expected):
                 raise NoteChangedError(note_id)
             self.connection.execute("UPDATE notes SET deleted_at=?,modified_at=? WHERE id=?", (now, now, note_id))
-            self._put_account_deletion(note_id, dict(deletion, at=now))
+            self._put_account_deletion(note_id, dict(deletion, at=now, kept=bool(notice)))
             if notice:
                 self._add_deletion_notice(note_id, notice)
 
@@ -528,6 +528,7 @@ class NotesStore:
                 raise KeyError(note_id)
             if page_state is not None:
                 self._put_page_state(note_id, *page_state)
+            self._put_account_deletion(note_id, dict(self.account_deletion(note_id) or {}, kept=True))
             self._add_deletion_notice(note_id, "edited")
         return self.get_note(note_id)
 

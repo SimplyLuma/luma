@@ -213,9 +213,13 @@ class Device:
         shutil.copy(copy, self.path)
         self.store = NotesStore(self.path)
 
-    def empty_recently_deleted(self) -> None:
+    def empty_recently_deleted(self) -> list[str]:
+        """Only what the account knows as deleted: an unsent deletion has nothing else to go by."""
+        where = "deleted_at IS NOT NULL AND 'sync-deletion:' || id IN (SELECT key FROM metadata)"
         with self.store.connection:
-            self.store.connection.execute("DELETE FROM notes WHERE deleted_at IS NOT NULL")
+            bodies = [row[0] for row in self.store.connection.execute(f"SELECT body FROM notes WHERE {where}")]
+            self.store.connection.execute(f"DELETE FROM notes WHERE {where}")
+        return bodies
 
     def make(self, note_id: str, title: str, body: str) -> None:
         """A page written under an id the library does not have (an import, a page given back)."""
@@ -322,8 +326,13 @@ class DeletionTests(Case):
         self.a.sync()
         self.b.state["https://hub.example|b|notes-delta"].pop("deletions_read")
         self.b.write(ids[0], "more text")
-        full = sqlite3.OperationalError("database or disk is full")
-        with mock.patch.object(NotesStore, "_backup_before_v70_write", side_effect=full):
+        real = NotesStore._backup_before_v70_write
+
+        def full(store, kind="v70"):
+            if kind == "deletions":
+                raise sqlite3.OperationalError("database or disk is full")
+            real(store, kind)
+        with mock.patch.object(NotesStore, "_backup_before_v70_write", full):
             self.b.sync()
         self.assertEqual(self.b.live(), set(ids))
         self.assertIn("nothing was moved", self.b.log)
@@ -361,7 +370,7 @@ class DeletionTests(Case):
         self.delete(self.a, ids[:1])
         self.a.sync()
         note = self.b.store.get_note(ids[0])
-        run = {"start": 0, "end": 0, "style": "ink", "src": "a" * 64 + ".ink"}
+        run = {"start": 0, "end": 0, "style": "ink", "id": "i1", "src": "a" * 64 + ".ink"}
         with mock.patch("prairie_apps.notes_backend._validate_runs"), \
                 mock.patch.object(NotesDeltaSync, "_describe", lambda self, store, note, names: connect_notes._item(note, names)):
             self.b.store.update_note(note.id, title=note.title, body=note.body, runs=(run,))
@@ -727,8 +736,7 @@ class History:
             device.wipe_library()
             self.wiped = True
         elif move == "empty" and trash:
-            self.forget(device, device.trash().values())
-            device.empty_recently_deleted()
+            self.forget(device, device.empty_recently_deleted())
         elif move == "again":
             missing = [page for page in known if page not in live and page not in trash]
             if missing:

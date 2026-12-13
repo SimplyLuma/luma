@@ -100,16 +100,18 @@ class NotesLayoutSync:
                 continue
             if key not in local:
                 # Removed here since the last exchange: publish the delete
-                # instead of taking the folder back from the account.
-                if key in known and item==known[key]:
+                # instead of taking the folder back from the account, also
+                # when its name, icon or place changed there meanwhile.
+                if key in known:
                     continue
                 incoming[key] = item
             elif local[key]==known.get(key):
                 incoming[key] = item
-            elif not row:
-                # The first layout exchange here: nothing says this device
-                # changed anything since, so the account's layout is taken
-                # as it is, without copies.
+            elif not row or key not in known:
+                # The first layout exchange here, or a folder that came with a
+                # page just before this: nothing says this device changed
+                # anything since, so the account's layout is taken as it is,
+                # without copies.
                 incoming[key] = item
             elif item!=known.get(key):
                 # Keep a concurrent local folder version before taking the cloud

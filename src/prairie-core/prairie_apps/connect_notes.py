@@ -75,7 +75,8 @@ from typing import Callable
 
 from .connect_guard import mass_drop
 from .connect_notes_deletions import (
-    deleted_here_since, follow_records, forget_listed, move_to_recently_deleted, not_brought_back,
+    deleted_here_since, follow_records, forget_listed, keep_text_of_deleted, library_changed,
+    move_to_recently_deleted, not_brought_back,
 )
 from .notes_attachments import (
     MIME_TYPES, STORAGE_FULL, TOO_LARGE, PictureError, attachments_directory, picture_digest,
@@ -406,8 +407,9 @@ class NotesDeltaSync:
                 if acked.pop(note_id, None) is not None:
                     counts["deleted"] += 1
                     if note_id in trashed and isinstance(reply.get("revision"), int):
-                        done[note_id] = {"scope": self.scope, "rev": reply["revision"],
-                                         "etag": local_etag(trashed[note_id]), "at": trashed[note_id].deleted_at}
+                        page = trashed[note_id]
+                        done[note_id] = {"scope": self.scope, "rev": reply["revision"], "at": page.deleted_at,
+                                         "etag": local_etag(page), "kept": bases.get(note_id) != local_etag(page)}
             for item in reply.get("conflicts", []):
                 note_id = item.get("id") if isinstance(item, dict) else None
                 if note_id in trashed and item.get("etag") != bases.get(note_id):
@@ -467,7 +469,8 @@ class NotesDeltaSync:
         revision = reply.get("revision") if isinstance(reply, dict) else None
         if (isinstance(revision, int) and record.get("pulled_revision") == revision and record.get("details_pulled")
                 and record.get("deletions_read")   # Once after an update: pages an earlier version left here.
-                and self.clock() - float(record.get("pulled_at", 0) or 0) < FULL_PULL_SECONDS):
+                and self.clock() - float(record.get("pulled_at", 0) or 0) < FULL_PULL_SECONDS
+                and not library_changed(self)):
             return counts
         reply = self.http.get_json(f"{self.address}/api/hub/sync/notes", token=self.token)
         items = reply.get("items") if isinstance(reply, dict) else None
@@ -523,6 +526,7 @@ class NotesDeltaSync:
                 if gone is not None:
                     if known and known.get("etag") == etag:
                         continue  # Deleted here; the deletion goes up.
+                    keep_text_of_deleted(self, store, gone, item, revision)
                     if known or deleted_here_since(self, store, gone, item, revision):
                         # Deleted here, and the host does not know yet. A version written elsewhere
                         # meanwhile is kept in the deleted page; then the deletion goes up.

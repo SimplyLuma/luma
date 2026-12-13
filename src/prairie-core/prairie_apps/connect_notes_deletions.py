@@ -27,10 +27,9 @@ a removal needs; a page merely missing from the host's list is not (connect_guar
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 import sqlite3
 import sys
-import time
 
 from .notes_backend import Note, NoteChangedError, NotesStore
 
@@ -49,6 +48,12 @@ def followed(sync, store: NotesStore, note_id: str, revision: int | None = None)
     return memory
 
 
+def written_here(sync, store: NotesStore, page: Note, known: dict | None) -> bool:
+    """Whether a page in Recently Deleted has text written here that was never synced."""
+    memory = store.account_deletion(page.id) or {}
+    return bool(memory.get("kept")) or bool(known) and known.get("etag") != sync.etag_here(page)
+
+
 def deleted_here_since(sync, store: NotesStore, gone: Note, item: dict, revision) -> bool:
     """A page in Recently Deleted here that the host lists: whether it was deleted here and the host does not
     know yet (True), or was brought back elsewhere after the deletion this device knows of."""
@@ -61,6 +66,20 @@ def deleted_here_since(sync, store: NotesStore, gone: Note, item: dict, revision
     except ValueError:
         return False
     return here >= float(item.get("updated_at") or 0) / 1000
+
+
+def keep_text_of_deleted(sync, store: NotesStore, gone: Note, item: dict, revision) -> None:
+    """The host's version is about to take the place of a page in Recently Deleted here. Text in it that no
+    other device has (written here after it was last synced) is kept as a page of its own: live when the
+    page comes back, in Recently Deleted when it stays deleted."""
+    from .connect_notes import keep_other_copy, note_attachments
+    known, memory = sync.record["notes"].get(gone.id), followed(sync, store, gone.id, revision)
+    if not (written_here(sync, store, gone, known) or (known is None and memory is None)) or (gone.title, gone.body, note_attachments(gone)) == (
+            item.get("title"), item.get("body"), sorted(item.get("attachments") or [])):
+        return
+    copy = keep_other_copy(store, gone)
+    if copy is not None and (known or deleted_here_since(sync, store, gone, item, revision)):
+        store.soft_delete_note(copy.id)
 
 
 def _ask(sync, wanted: set[str], recent: set[str], first: bool) -> tuple[dict[str, int], set[str], bool]:
@@ -104,6 +123,22 @@ def _ask(sync, wanted: set[str], recent: set[str], first: bool) -> tuple[dict[st
     return gone, present, False
 
 
+def _looked(sync) -> str:
+    return datetime.fromtimestamp(float(sync.record.get("pulled_at", 0) or 0), timezone.utc).isoformat(timespec="microseconds")
+
+
+def library_changed(sync) -> bool:
+    """Whether the library holds a page older than the last look that this device has no record of: another
+    copy of the library is in place. The host is asked about it before anything goes up."""
+    looked, acked = _looked(sync), sync.record["notes"]
+    store = NotesStore(sync.store_path)
+    try:
+        return any(note.created_at <= looked and note.id not in acked and followed(sync, store, note.id) is None
+                   for note in store.list_notes())
+    finally:
+        store.close()
+
+
 def follow_records(sync, store: NotesStore, remote: dict, revision, *, cut_short: bool) -> tuple[int, bool]:
     """Follow the host's records for every page here that it no longer lists. (pages moved, whether to look again)"""
     record, acked = sync.record, sync.record["notes"]
@@ -114,7 +149,7 @@ def follow_records(sync, store: NotesStore, remote: dict, revision, *, cut_short
               if note_id not in remote}
     if not wanted:
         return 0, False
-    looked = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(float(record.get("pulled_at", 0) or 0)))
+    looked = _looked(sync)
     recent = {note_id for note_id in wanted if note_id in live and note_id not in acked
               and followed(sync, store, note_id) is None and live[note_id].created_at > looked}
     gone, present, owed = _ask(sync, wanted, recent, first)
@@ -125,7 +160,8 @@ def follow_records(sync, store: NotesStore, remote: dict, revision, *, cut_short
     seen = {}
     for note_id in gone.keys() & trashed.keys():
         page = trashed[note_id]
-        seen[note_id] = {"scope": sync.scope, "rev": gone[note_id], "etag": sync.etag_here(page), "at": page.deleted_at}
+        seen[note_id] = {"scope": sync.scope, "rev": gone[note_id], "etag": sync.etag_here(page), "at": page.deleted_at,
+                         "kept": written_here(sync, store, page, acked.get(note_id))}
         acked.pop(note_id, None)
     if seen:
         store.remember_account_deletions(seen)
