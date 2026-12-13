@@ -820,7 +820,8 @@ class AppData:
         self._put_by(target, base, base_id)
         if back:
             log.info("%s: the folder from before is back", target.app)
-            self._keep_base(target, back[1], back[1]["_base"], back[1]["_places"])
+            self._keep_base(target, back[1], back[1]["_base"], back[1]["_places"],
+                            **{mark: back[1][mark] for mark in ("_had", "_new") if mark in back[1]})
             if (base.get("_places") or {}).get("") != now[""]:
                 back[0].unlink(missing_ok=True)
             return self.base_manifest(target)  # type: ignore[return-value]

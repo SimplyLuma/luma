@@ -284,7 +284,7 @@ class History:
             last, over = text, self.over.get(text)
             while over in self.dropped:
                 last, over = over, self.over.get(over)
-            assert over is None or over == "deleted" and last in self.vague or over in self.anew & kept or over in hidden, f"{name}: {text!r} is back, over {over!r}"
+            assert over is None or over == "deleted" and last in self.vague or over in self.anew & kept or over in hidden, f"{name}: {text!r} is back, over {over!r}{' (kept)' if over in kept else ''}"
         for text in self.made - set(self.over) - set(one.values()) - self.dropped:
             assert text in kept or text in hidden, f"lost: {text!r}"
 
