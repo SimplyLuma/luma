@@ -103,6 +103,55 @@ class ThereAndBack(LibraryCase):
         self.assertEqual(self.hub.holds("A"), a)
 
 
+class Empty(LibraryCase):
+    """A library of no known account with nothing in it: the account's, as a first sync."""
+
+    def test_nothing_old_is_applied_and_everything_arrives(self):
+        from prairie_apps.connect_collections import COLLECTIONS
+        from prairie_apps.notes_layout_sync import NotesLayoutSync
+        places = next(c for c in COLLECTIONS if c.name == "weather-places").path(self.env)
+        city = {"uid": "Alpha", "name": "Alpha", "latitude": 1.0, "longitude": 2.0, "timezone": "UTC"}
+        there = next(c for c in COLLECTIONS if c.name == "weather-places").path(self.other)
+        there.parent.mkdir(parents=True); there.write_text(json.dumps([city]))
+        self.join("B", self.other); page = self.write("Of B", "of B", self.other); self.sync(self.other)
+        b = self.hub.holds("B"); self.assertEqual((len(b[0]), len(b[1])), (1, 1))
+        etag = self.hub.accounts["B"].notes[page]["etag"]
+        # State of a sign-in this account doesn't list, which had that very page and city, and then lost them.
+        old = f"{base.HUB}|99999999-0000-4000-8000-000000000000"
+        store = self.store()
+        with store.connection:
+            store.connection.execute("INSERT INTO metadata(key,value) VALUES('cloud-layout',?)", (json.dumps(
+                {"root": {"kind": "root", "id": "root", "order": [f"note:{page}"]}}),))
+            store.connection.execute("INSERT INTO kept_versions VALUES(?,'')", (f"{page}|{etag}",))
+        sync._save_state({f"{old}|notes-delta": {"store": str(sync.notes_store_path(self.env)), "bootstrapped": True,
+                                                 "notes": {page: {"etag": etag, "sent": "x"}}, "withheld": {page: "x"}},
+                          f"{old}|collection|weather-places": {"revision": 1, "items": [["Alpha", city]], "path": str(places)}}, self.env)
+        places.parent.mkdir(parents=True); places.write_text("[]")
+        self.join("B"); self.sync(); self.sync()
+        self.assertEqual((self.held(), self.held("weather-places")), ("", ""))
+        self.assertEqual(self.hub.holds("B"), b)
+        self.assertEqual((self.bodies(), len(json.loads(places.read_text()))), (["of B"], 1))
+        self.assertIsNone(store.connection.execute("SELECT 1 FROM kept_versions").fetchone())
+        self.assertFalse(any(key.startswith(old) for key in json.loads(sync.state_file(self.env).read_text())))
+
+    def test_what_is_not_certainly_empty_is_held(self):
+        def held(prepare):
+            self.setUp()
+            sync._save_state({f"{base.HUB}|99999999-0000-4000-8000-000000000000|notes": {}}, self.env)
+            prepare(); self.join("A"); self.sync(fails=True)
+            return library._load(self.env)["held"].get("notes")
+        path = lambda: sync.notes_store_path(self.env)
+        def in_the_trash():
+            store = self.store(); store.soft_delete_note(store.create_note(title="x").id)
+        def unreadable():
+            path().parent.mkdir(parents=True); path().write_bytes(b"not a database" * 99)
+        def bare():
+            path().parent.mkdir(parents=True); path().touch()
+        for prepare in (lambda: None, in_the_trash, unreadable, bare, lambda: self.store().create_folder("x")):
+            self.assertEqual(held(prepare), "owner-unknown")
+        self.assertIsNone(held(self.store))
+
+
 class Live(LibraryCase):
     def test_no_live_page_until_what_was_typed_under_b_is_set_aside(self):
         """Back on A the pass lifts the hold before the pages are compared. If that step fails (or just hasn't

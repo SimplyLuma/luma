@@ -30,12 +30,14 @@ the pass before as well. ``before`` and ``after`` name files next to it with a m
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import tempfile
 from urllib.parse import urlsplit
 
@@ -188,6 +190,8 @@ def _remember(environment, name: str) -> str:
     try:
         path = notes_store_path(environment)
         if path.exists():
+            if not path.stat().st_size:
+                raise OSError("cut short")      # opening it would make an empty library of it
             store = NotesStore(path)
             try:
                 names = {folder.id: folder.name for folder in store.list_folders()}
@@ -332,6 +336,66 @@ def _local_count(service: str, environment) -> int | None:
     except Exception:  # noqa: BLE001 - a count is extra: status never fails over it
         pass
     return None
+
+
+def _tables(path: Path, *, but=()) -> bool:
+    """Whether a database has a row in any table, those named in ``but`` left out."""
+    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)) as database:
+        names = [row[0] for row in database.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+        if not names:
+            raise ValueError("not set up yet")
+        return any(database.execute(f'SELECT 1 FROM "{name}" LIMIT 1').fetchone() for name in names
+                   if name not in but and not name.startswith("sqlite_"))
+
+
+def _empty(service: str, environment) -> bool:
+    """Whether nothing of this service is on this device for certain: its store is there, can be read, and holds
+    no item, nothing deleted and nothing waiting to be sent."""
+    try:
+        if service == "notes":
+            from .connect_sync import notes_store_path
+            return not _tables(notes_store_path(environment), but=("metadata", "kept_versions", "note_crdt"))
+        if service == "photos":
+            from .connect_photos import library_directory
+            def unreadable(error):
+                raise error
+            root = library_directory(environment)
+            return root.is_dir() and not any(files for _d, _s, files in os.walk(root, onerror=unreadable))
+        if service in ("messages", "calls"):
+            from .connect_messages import _store
+            return not _tables(_store(service, environment)[0], but=("meta", "metadata"))
+        if service == "calendar":
+            from .calendar_backend import export_ics, list_sources, task_lists
+            from .connect_calendar import LOCAL_CALENDAR
+            from .connect_tasks import LOCAL_TASK_LIST
+            uids = {*(source.uid for source in list_sources()), *task_lists()[0]}
+            return ({LOCAL_CALENDAR, LOCAL_TASK_LIST} <= uids and not any(uid.startswith("luma-connect-") for uid in uids)
+                    and "BEGIN:VEVENT" not in export_ics(LOCAL_CALENDAR)
+                    and "BEGIN:VTODO" not in export_ics(LOCAL_TASK_LIST, tasks=True))
+        if service == "contacts":
+            from .connect_contacts import LOCAL_BOOK, _all_cards, _client, _modules
+            data_server, book, _contacts, _glib = _modules()
+            registry = data_server.SourceRegistry.new_sync(None)
+            uids = {source.get_uid() for source in registry.list_sources(data_server.SOURCE_EXTENSION_ADDRESS_BOOK)}
+            return (LOCAL_BOOK in uids and not any(uid.startswith("luma-connect-") for uid in uids)
+                    and not _all_cards(_client(registry, LOCAL_BOOK, book)))
+        if service == "tide-sources":
+            from .connect_tide import library
+            with closing(sqlite3.connect(f"file:{library(environment)[0]}?mode=ro", uri=True, timeout=5)) as database:
+                return not any(database.execute(f"SELECT 1 FROM {rows} LIMIT 1").fetchone() for rows in (
+                    "sources WHERE local=0", "tracks WHERE favorite=1", "playlists"))
+        from .connect_collections import COLLECTIONS
+        collection = next(entry for entry in COLLECTIONS if entry.name == service)
+        path = collection.path(environment)
+        if service == "leaf-books":
+            found = collection.read(path)
+            return path.is_file() and found is not None and not found[0]
+        value = json.loads(path.read_text(encoding="utf-8"))
+        # As the file has it, also what connect_collections wouldn't send.
+        return not value if isinstance(value, list) else not any(
+            value[name] for name in (("places",) if service == "weather-places" else ("world", "alarms")))
+    except Exception:  # noqa: BLE001 - not there yet, or not readable: that is not empty
+        return False
 
 
 class Libraries:
@@ -509,7 +573,10 @@ class Libraries:
         entry = self.data["libraries"].setdefault(service, {"account": ""})
         if not entry["account"]:
             if not self._first_owner(service):
-                return OWNER_UNKNOWN
+                if not _empty(service, self.environment):
+                    return OWNER_UNKNOWN
+                self._start_over(service)
+                entry.pop("away", None)
             entry["account"] = self.account
         if entry["account"] != self.account:
             return OTHER
@@ -523,6 +590,26 @@ class Libraries:
             if RETURN[service] == "hold" or (RETURN[service] == "unless-added" and enabled and self._photos_added(away)):
                 return ADDED
         return ""
+
+    def _start_over(self, service: str) -> None:
+        """Nothing is here and whose it was isn't known: a first sync for this account. What any earlier sign-in
+        acknowledged goes first, so that nothing missing here now is taken as deleted."""
+        from .connect_sync import _save_state, notes_store_path
+        suffixes = {*TRACES[service], *({"tide-secrets"} if service == "tide-sources" else ())}
+        for key in [key for key in self.state if key.count("|") >= 2 and key.split("|", 2)[2] in suffixes]:
+            del self.state[key]
+        for key, record in self.state.items():
+            if key.endswith("|dav-withheld"):
+                for kind in {"contacts": ("contacts",), "calendar": ("calendar", "tasks")}.get(service, ()):
+                    record.pop(kind, None)
+        if service == "notes":
+            from .notes_backend import NotesStore
+            store = NotesStore(notes_store_path(self.environment))
+            try:
+                store.forget_sync()
+            finally:
+                store.close()
+        _save_state(self.state, self.environment)       # before the library has an owner
 
     def foreign(self, service: str) -> bool:
         """For sharing that goes on while its service is switched off: not with another account's library."""
