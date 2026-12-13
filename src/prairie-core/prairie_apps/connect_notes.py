@@ -215,6 +215,8 @@ class NotesDeltaSync:
         self.other_library = False
         # Pages in Recently Deleted of an older library that were live when last synced.
         self.revived: set[str] = set()
+        # Pages only the library knows as synced: one the host lacks without a word is not taken as deleted.
+        self.recalled: set[str] = set()
         self.versions: dict[str, dict] = {}
         self._written = False
 
@@ -360,7 +362,7 @@ class NotesDeltaSync:
         """Go by what the library says of its own pages where the sync state is about another time."""
         record = self.record
         acked, mine = record["notes"], record.get("library")
-        self.revived, self._written = set(), False
+        self.revived, self.recalled, self._written = set(), set(), False
         store = NotesStore(self.store_path)
         try:
             self.versions, here = notes_versions.rows(store), notes_versions.library(store)
@@ -372,7 +374,10 @@ class NotesDeltaSync:
                     memory = store.account_deletion(note.id)
                     if (note.id in acked and not acked[note.id].get("deleting")
                             and (memory is None or memory.get("at") != note.deleted_at)):
-                        self.revived.add(note.id)
+                        if note.deleted_at <= _looked(self):
+                            self.revived.add(note.id)
+                        elif acked[note.id]["etag"] != local_etag(note):
+                            del acked[note.id]   # Deleted after it was put back: that text, not a newer one.
             differs = [note_id for note_id in live & (acked.keys() | self.versions.keys())
                        if notes_versions.acknowledgement(acked.get(note_id, {}))
                        != notes_versions.acknowledgement(self.versions.get(note_id, {}))]
@@ -388,6 +393,7 @@ class NotesDeltaSync:
                     if followed(self, store, note_id) is not None:
                         continue   # Deleted, and brought back here: a new page.
                     self.other_library = True
+                    self.recalled.add(note_id)
                 if row is not None:
                     acked[note_id] = entry = notes_versions.acknowledgement(row)
                     sent = self._sent(store, note, names)
@@ -752,7 +758,7 @@ class NotesDeltaSync:
                     del acked[note_id]
                     continue
                 if (known.get("sent") in (self._sent(store, mine, names), _sent_hash(_item(mine, names)))
-                        and not known.get("refused")):
+                        and not known.get("refused") and note_id not in self.recalled):
                     store.soft_delete_note(note_id)
                     del acked[note_id]
                     counts["removed"] += 1

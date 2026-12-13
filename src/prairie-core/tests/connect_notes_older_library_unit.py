@@ -138,6 +138,12 @@ class Library(Case):
         self.b.put_back(copy)
         self.same("text 0", "text 1")
 
+    def test_deleted_after_it_was_put_back(self):
+        page, other, copy = self.older()
+        self.b.put_back(copy)
+        self.delete(self.b, [page, other])
+        self.same("newer")
+
     # libraries from before the versions were kept in them
     def test_an_older_library_without_versions_keeps_both(self):
         for state in (True, False):
