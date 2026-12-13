@@ -1204,9 +1204,15 @@ class NoteInk:
         self._target()
         self._tools(self.drawing or self.pen_mode)
 
+    @property
+    def read_only(self) -> bool:
+        """The page takes no input (a deleted page, a page shared to read): no pen, no finger, no handles."""
+        return not self.view.get_editable()
+
     def set_markup(self, on: bool) -> None:
         """The note's Draw toggle: on draws with any pointer (pen, finger, mouse); off is typing, and a
         pen that woke the tools steps back too until it comes near again."""
+        on = on and not self.read_only
         if not on:
             self.pen_mode = False
         else:
@@ -1317,6 +1323,8 @@ class NoteInk:
             self._pen(True)
 
     def _pen(self, near: bool) -> None:
+        if self.read_only:
+            return
         self._last_pen = time.monotonic()
         if near and not self.pen_mode:
             self.pen_mode = True
@@ -1328,12 +1336,12 @@ class NoteInk:
 
     def _pen_watch_down(self, gesture, x, y) -> None:
         # A pen with no hover touches down on the text: that first stroke is ink, not a caret move.
-        if self.over.get_can_target():
+        if self.read_only or self.over.get_can_target():
             return
         self._forward(gesture, x, y)
 
     def _pen_late_down(self, gesture, x, y) -> None:
-        if not self.over.get_can_target() or self._forwarding:
+        if self.read_only or not self.over.get_can_target() or self._forwarding:
             return                                 # (tools away: the watch above has it)
         self._forward(gesture, x, y)
 
@@ -1421,7 +1429,7 @@ class NoteInk:
 
     def _key(self, _controller, keyval, _code, state) -> bool:
         Gdk = _gtk()[0]
-        if keyval == Gdk.KEY_Escape and not self.over.has_selection:
+        if keyval == Gdk.KEY_Escape and not self.over.has_selection and not self.read_only:
             return self.leave_text()
         control = bool(state & Gdk.ModifierType.CONTROL_MASK)
         if control and keyval in (Gdk.KEY_z, Gdk.KEY_Z) and self.tools_shown():
@@ -2468,7 +2476,7 @@ class NoteInk:
             gesture.set_state(Gtk.EventSequenceState.CLAIMED)
             return
         hit = None
-        if not pen and not self.tools_shown() and gesture.get_current_button() in (0, 1):
+        if not pen and not self.read_only and not self.tools_shown() and gesture.get_current_button() in (0, 1):
             hit = self.pictures.hit(vx, vy, touch=touch)      # the pen never picks a picture: it writes
         if self.pictures.crop is not None:
             if hit is None or hit[1] == "crop-out":
@@ -2488,14 +2496,14 @@ class NoteInk:
         if self.frame.layout == "scroll" or self.tools_shown() or gesture.get_current_button() not in (0, 1):
             gesture.set_state(Gtk.EventSequenceState.DENIED)
             return
-        found = self.block_edge(vx, vy)
+        found = self.block_edge(vx, vy) if not self.read_only else None
         if found is not None:
             self._edge = ("edge", found)
         else:
             boxes = self.block_boxes()
             hit = self._hit(vx, vy, boxes)
             right = float("inf") if self.frame.layout == "canvas" else self._column() + GRID_X * 4
-            if hit is None and -GRID_X * 4 <= vx <= right and vy >= 0:
+            if hit is None and not self.read_only and -GRID_X * 4 <= vx <= right and vy >= 0:
                 # Typing: a tap on empty space ends it (caret and keyboard go away); otherwise it starts a block.
                 self._edge = ("leave" if self.view.has_focus() else "tap", (vx, vy))
             elif hit is not None and hit[1]:
@@ -2575,6 +2583,8 @@ class NoteInk:
         device = _motion.get_current_event_device() if _motion is not None else None
         if device is not None and device.get_source() == _gtk()[0].InputSource.TOUCHSCREEN:
             return                                 # a finger does not hover: nothing to work out per move
+        if self.read_only:
+            x = -1e9
         if self.frame.layout != "scroll" and not self.tools_shown() and x > -1e8:
             vx, vy = self._view_point(x, y)
             picture = self.pictures.hit(vx, vy)
@@ -3013,6 +3023,8 @@ class NoteInk:
         if ids:
             self.open_full_size(ids)                   # a drawing shrunk to fit opens full size
             return "drawing"
+        if self.read_only:
+            return "none"
         vx, vy = self._view_point(x, y)
         found = self._picture_at(vx, vy)
         if found is not None:
