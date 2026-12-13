@@ -54,6 +54,15 @@ class LeftOver(ret.DavReturn):
         directory = sync.connect_data_directory(self.env)
         self.assertEqual({path.stem for path in directory.glob("*-backups/luma-*")}, set(KINDS.values()))
 
+    def test_a_change_evolution_gave_up_on(self):
+        self.account({"one": "One", "old": "Newer there"}); self.left({"one": "One", "old": "Older"})
+        for kind, old in KINDS.items():
+            self.evo.sources[old]["one"] = ("One, changed", "20261213080000")
+            self.evo.server["A", kind]["old"] = ("Newer there", "20261213080000")
+        self.join("A"); self.pass_(); self.pass_()
+        for kind in KINDS:
+            self.assertEqual(self.said(kind), ["Newer there", "One", "One, changed"])
+
     def test_a_place_the_person_chose_stays(self):
         self.join("A"); self.pass_()
         self.evo.sources["own"] = {}; self.evo.default["VEVENT"] = "own"; self.evo.default["CARD"] = HOME["CARD"]
@@ -164,19 +173,19 @@ class LeftOver(ret.DavReturn):
             self.assertGreater(at, 30)
 
     def test_what_was_changed_just_before_the_sign_out(self):
-        """Evolution hadn't sent it yet. Changed in the account after that as well: both stay."""
-        for there in (False, True):
+        """Evolution hadn't sent it yet, or was refused and says nothing. Changed in the account after that as well: both stay."""
+        for there, said in ((False, True), (True, True), (False, False)):
             self.setUp(); self.account({"one": "One", "two": "Two"}); self.join("A"); self.pass_()
             for uid in [uid for uid in self.evo.sources]:
                 self.evo.sources[uid] = {**self.evo.sources[uid], "one": ("One, changed", "20261213080000"), "new": ("New", "20261213080000")}
-                self.evo.owners[uid], self.evo.unsent[uid] = "A", {"one", "new"}
+                self.evo.owners[uid], self.evo.unsent[uid] = "A", {"one", "new"} if said else set()
             self.leave()
             if there:
                 for kind in KINDS:
                     self.evo.server["A", kind]["one"] = ("One, there", "20261213090000")
             self.join("A"); self.pass_(); self.pass_()
             for kind in KINDS:
-                with self.subTest(kind=kind, there=there):
+                with self.subTest(kind=kind, there=there, said=said):
                     want = ["New", "One, changed", *["One, there"] * there, "Two"]
                     self.assertEqual((self.said(kind), self.evo.personal[kind]), (want, {}))
             self.doCleanups()

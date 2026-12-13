@@ -178,12 +178,14 @@ def copy_home(state: dict, scope: str, kind: str, uid: str, home: str, versions,
     here = item_contents(export_ics(home, **tasks), component)
     if not items.keys() <= here.keys():
         return None
-    late: dict = {}
+    from .connect_sources import behind, unsent
+    late, changed = {}, unsent(kind, uid, environment)
     try:
-        from .connect_sources import behind
-        record = state[f"{scope}|{kind}"]
-        late = behind(kind, uid, record, login(record, scope, uid)[2], environment)
         theirs = versions()
+        if changed is not None:     # Evolution also gives up on a change the server refused, and says nothing
+            changed |= moves(text, {item: version for item, version in theirs.items() if item in items}, component)[1] & theirs.keys()
+        record = state[f"{scope}|{kind}"]
+        late = behind(kind, record, login(record, scope, uid)[2], changed)
     except Exception:  # noqa: BLE001 - not reachable, or this registration isn't accepted any more
         theirs = None
     copied(state, scope, kind, {item: here[item] for item in items}, theirs, late)

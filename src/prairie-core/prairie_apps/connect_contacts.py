@@ -26,7 +26,7 @@ from urllib.parse import unquote, urlsplit
 
 from .connect_dav import DavError, credential, ensure_collection
 from .connect_library import back_home, contents, copied, keep_back, keep_here, moved, to_move
-from .connect_sources import behind, left_over
+from .connect_sources import behind, left_over, unsent
 
 COLLECTION = "contacts"
 LOCAL_BOOK = "system-address-book"
@@ -312,10 +312,13 @@ def disconnect_contacts(state: dict, scope: str, environment=None, save=lambda: 
         from .connect_dav import stored_password
         address, device_id = scope.rsplit("|", 1)
         record = state[f"{scope}|contacts-dav"]
-        late: dict = {}
+        late, changed = {}, unsent("contacts", uid, environment)
         try:
-            late = behind("contacts", uid, record, stored_password(device_id, address) or "", environment)
-            theirs = server_cards(record["url"], record.get("username") or "", stored_password(device_id, address) or "")
+            password = stored_password(device_id, address) or ""
+            theirs = server_cards(record["url"], record.get("username") or "", password)
+            if changed is not None:     # Evolution also gives up on a change the server refused, and says nothing
+                changed |= {card_uid for card_uid, card in cards.items() if _newer(_rev(card), theirs.get(card_uid, ""))}
+            late = behind("contacts", record, password, changed)
         except Exception:  # noqa: BLE001 - not reachable, or this registration isn't accepted any more
             theirs = None
         copied(state, scope, "contacts", {card_uid: contents(here[card_uid]) for card_uid in cards}, theirs, late)

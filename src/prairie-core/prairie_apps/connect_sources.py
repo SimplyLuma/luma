@@ -150,14 +150,22 @@ def unsent(kind: str, uid: str, environment) -> set[str] | None:
         return None
 
 
-def behind(kind: str, uid: str, record: dict, password: str, environment) -> dict[str, str]:
-    """{id: what the account says} for what was changed here and hasn't reached it: read before the account's list."""
+def behind(kind: str, record: dict, password: str, changed: set[str] | None) -> dict[str, str]:
+    """{id: what the account says} for what was ``changed`` here and may not have reached it. None: any of it."""
     from .connect_recognise import server_texts
-    changed = unsent(kind, uid, environment)
     if changed is not None and not changed:
         return {}
     return {item: _whole(kind, item, text) for item, text in server_texts(
         COMPONENTS[kind], record["url"], record.get("username") or "", password).items() if changed is None or item in changed}
+
+
+def _later(kind: str, mine: str, theirs: str) -> bool:
+    if kind == "contacts":
+        from .connect_contacts import _newer, _rev
+        return _newer(_rev(mine), _rev(theirs))
+    from .connect_calendar import component_versions
+    mine, theirs = (max(component_versions(text, COMPONENTS[kind]).values(), default="") for text in (mine, theirs))
+    return bool(theirs) and mine > theirs
 
 
 def says(kind: str, text: str) -> str:
@@ -200,12 +208,15 @@ def _take(kind, uid, present, here, libraries, record, data_directory, save) -> 
     from .connect_recognise import server_texts
     state, scope = libraries.state, libraries.scope
     address, device = scope.rsplit("|", 1)
-    theirs = lambda: {item: says(kind, text) for item, text in server_texts(
-        COMPONENTS[kind], record["url"], record.get("username") or "", stored_password(device, address) or "").items()}
+    ask = lambda: server_texts(COMPONENTS[kind], record["url"], record.get("username") or "", stored_password(device, address) or "")
+    theirs = lambda: {item: says(kind, text) for item, text in ask().items()}
     texts = here.read(uid)
     mine = {item: says(kind, text) for item, text in texts.items()}
-    changed, held = unsent(kind, uid, libraries.environment), theirs()
-    changed = set(mine) if changed is None else changed
+    changed, account = unsent(kind, uid, libraries.environment), ask()
+    held = {item: says(kind, text) for item, text in account.items()}
+    # Evolution also gives up on a change the server refused, and says nothing.
+    changed = set(mine) if changed is None else changed | {
+        item for item in texts if item in account and _later(kind, texts[item], account[item])}
     # What an earlier pass sent under its own UID and may have been changed in the account since.
     sent = record.get("sent", {}).get(uid, {})
     new_ = {item for item, now in mine.items() if now not in held.values()
