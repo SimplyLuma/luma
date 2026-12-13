@@ -368,7 +368,9 @@ class ReturnTests(base.DeviceDataTests):
         with mock.patch.object(self.sync.sessions, "publish", claim):
             self.sync.cycle(remote_seq=self.fake.accounts[self.other]["seq"])
         for _ in range(3):
-            self.sync.cycle(remote_seq=self.fake.accounts[self.other]["seq"])
+            seq = self.fake.accounts[self.other]["seq"]
+            self.sync.list_zones(seq)               # as the long-poll does: a light cycle must not swallow the claim
+            self.sync.cycle(remote_seq=seq)
         self.assertIn("made later", json.dumps(self.held_by(self.other)))
 
     # -- nothing secret where it doesn't belong

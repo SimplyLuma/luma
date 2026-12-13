@@ -135,6 +135,12 @@ def _held(sync, kind: str) -> bool:
     return owners is not None and bool(owners.held(kind))
 
 
+def _whose(owners) -> dict[str, dict]:
+    if owners is None:
+        return {"other_account": {}, "held": {}, "only_here": {}}
+    return {"other_account": owners.status(), "held": owners.rows(), "only_here": owners.only_here()}
+
+
 def _apps_apart(local, here: set[str], published: dict, listable: set[str]) -> set[str]:
     """Apps added here while another account was signed in: they stay, and this account isn't told about them. Each kind of
     app is compared once its list could be read (``compared:apps``); until then one of it that turns up is, too."""
@@ -227,15 +233,10 @@ class Sync:
             raise SyncStateError("unknown_category", str(error)) from None
         if done:
             self.recheck = True                     # the next cycle isn't idle, also when one is running now
+            self.local.put("cycle_seq", None)
             self.local.put("claimed", self.local.get("claimed", 0) + 1)
             self.emit("StateChanged")
         return done
-
-    def _whose(self) -> dict[str, dict]:
-        owners = getattr(self, "owners", None)
-        if owners is None:
-            return {"other_account": {}, "held": {}, "only_here": {}}
-        return {"other_account": owners.status(), "held": owners.rows(), "only_here": owners.only_here()}
 
     _counted = 0.0
 
@@ -608,6 +609,8 @@ class Sync:
         nothing changed here, and the sequence moved because of one (not a join, a device or a key change)."""
         if self.idle_local_changed():
             return False
+        if self.local.get("cycle_seq") is None:
+            return False                    # a claim, or a sign-in whose account isn't known yet: every type is looked at
         if self._listing is None:
             return False                    # the first cycle of this process looks at everything
         light = {self.engine.zone_id(sessions.ZONE), self.engine.zone_id(glide.ZONE), self.engine.zone_id(hop.ZONE), self.engine.zone_id(nearby.ZONE)} | {self.engine.zone_id(f"settings-{c}-{k}") for c in settings_sync.CATEGORIES
@@ -1306,7 +1309,7 @@ class Sync:
                 "recovery": {"saved_at": self.local.get("recovery_saved_at")},
                 "enabled": settings["enabled"], "categories": settings["categories"], "apps_follow": settings.get("apps_follow", "on"),
                 "phase_one": sorted(PHASE_ONE),
-                **self._whose(),
+                **_whose(getattr(self, "owners", None)),
                 "storage": {"used": usage.get("bytes", 0), "quota": usage.get("quota_bytes", 0)},
                 "devices": len([d for d in hub.get("devices", []) if d["state"] == "member"]), "this_device": self.hub.device,
                 "join_requests_held": self.local.get("join_requests_held", 0),
