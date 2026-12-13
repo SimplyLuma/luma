@@ -24,9 +24,19 @@ def batch(*entries, name=app_in_use.METADATA):
 class Metadata(unittest.TestCase):
     def test_only_wireplumbers_object_and_only_application_ids(self):
         said = app_in_use.uses_in(batch((APP, {"camera": True}), ("../x", {"camera": True}), ("b", "{}")))
-        self.assertEqual(said, [({APP: frozenset({"camera"}), "b": frozenset()},)])
-        self.assertEqual(app_in_use.uses_in(batch((APP, {"camera": True}), name="default")), [])
-        self.assertEqual(app_in_use.uses_in(None), [])
+        self.assertEqual(said, {APP: frozenset({"camera"}), "b": frozenset()})
+        self.assertEqual(app_in_use.uses_in(batch((APP, {"camera": True}), name="default")), {})
+        self.assertEqual(app_in_use.uses_in(None), {})
+
+    def test_a_later_batch_has_only_what_changed(self):
+        uses = app_in_use.Uses()
+        both = {APP: frozenset({"microphone"}), "b": frozenset({"camera"})}
+        self.assertEqual(uses.read(batch((APP, {"microphone": True}))), [({APP: both[APP]},)])
+        self.assertEqual(uses.read(batch(("b", {"camera": True}))), [(both,)])
+        self.assertEqual(uses.read([{"id": 41, "info": {}}]), [])
+        self.assertEqual(uses.read([{"id": 40, "info": None}]), [({},)])  # WirePlumber ended
+        self.assertEqual(uses.read(batch((APP, {"microphone": True}))), [({APP: both[APP]},)])
+        self.assertEqual(uses.read(None), [({},)])  # PipeWire ended
 
     def test_a_host_units_application(self):
         self.assertEqual(app_in_use.unit_app("app-gnome-org.example.Chat-4021.scope"), "org.example.Chat")

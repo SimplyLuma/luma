@@ -289,7 +289,7 @@ class Recording(Server):
 
     def uses(self):
         batch = json.loads(subprocess.run(["pw-dump"], env=self.environment, capture_output=True, timeout=15).stdout)
-        return app_in_use.uses_in(batch)[0][0]
+        return app_in_use.uses_in(batch)
 
     def record(self):
         process = subprocess.Popen(["parec", "--raw"], env={**self.environment, "PULSE_SERVER": f"unix:{self.address}"},

@@ -79,17 +79,42 @@ def entries_in(batch, name: str) -> list[tuple[str, dict]]:
     return found
 
 
-def uses_in(batch) -> list[tuple[dict[str, frozenset[str]]]]:
-    """Everything in use through PipeWire after one ``pw-dump`` batch, when the batch says it."""
-    if not any(isinstance(item, dict) and (item.get("props") or {}).get("metadata.name") == METADATA
-               for item in (batch if isinstance(batch, list) else [])):
-        return []
-    return [({app: frozenset(kind for kind in ("camera", "microphone") if value.get(kind) is True)
-              for app, value in entries_in(batch, METADATA)},)]
+def uses_in(batch) -> dict[str, frozenset[str]]:
+    """What one ``pw-dump`` batch says of each application in it: the kinds in use through PipeWire."""
+    return {app: frozenset(kind for kind in ("camera", "microphone") if value.get(kind) is True)
+            for app, value in entries_in(batch, METADATA)}
+
+
+class Uses:
+    """Everything in use through PipeWire, kept over the batches of ``pw-dump -m``.
+
+    The first batch has all entries, each later one only those that changed.
+    The object goes, with what it said, when WirePlumber ends; None is the end
+    of ``pw-dump``, with PipeWire.
+    """
+
+    def __init__(self) -> None:
+        self.object = None
+        self.known: dict[str, frozenset[str]] = {}
+
+    def read(self, batch) -> list[tuple[dict[str, frozenset[str]]]]:
+        before = dict(self.known)
+        if batch is None:
+            self.object, self.known = None, {}
+        for item in batch if isinstance(batch, list) else []:
+            if not isinstance(item, dict):
+                continue
+            named = (item.get("props") or {}).get("metadata.name") == METADATA
+            if item.get("id") != self.object and named or item.get("id") == self.object and not named:
+                self.known = {}
+                self.object = item.get("id") if named else None
+            self.known.update(uses_in([item]))
+        return [(dict(self.known),)] if self.known != before else []
 
 
 def watch(*, command, idle, read) -> threading.Thread:
-    """Follow a metadata object for the session's lifetime; ``read`` finds what is new in a batch.
+    """Follow a metadata object for the session's lifetime; ``read`` finds what is new in a batch,
+    and is given None when ``pw-dump`` has ended.
 
     ``pw-dump -m`` follows the metadata object by name, so it finds the new one
     when WirePlumber restarts (``pw-metadata -m`` stays bound to the removed
@@ -113,11 +138,13 @@ def watch(*, command, idle, read) -> threading.Thread:
                 try:
                     batch = json.loads("".join(lines))
                 except ValueError:
-                    batch = None
+                    batch = []
                 lines = []
                 for found in read(batch):
                     idle(*found)
             process.wait()
+            for found in read(None):
+                idle(*found)
             pause = 2 if time.monotonic() - started > 60 else min(pause * 2, 60)
             time.sleep(pause)
 
@@ -423,7 +450,7 @@ def start(service) -> InUse:
         lambda _c, _s, _p, _i, _n, values: in_use.answers_changed(
             values.get_child_value(0).get_string(), values.get_child_value(1).get_string(),
             {} if values.get_child_value(2).get_boolean() else values.get_child_value(4).unpack()))
-    watch(command=("pw-dump", "-m", "-N", METADATA), read=uses_in,
+    watch(command=("pw-dump", "-m", "-N", METADATA), read=Uses().read,
           idle=lambda uses: GLib.idle_add(lambda: in_use.through_pipewire(uses) and False))
     devices = Devices(in_use.through_devices,
                       lambda seconds, function: GLib.timeout_add(max(1, int(seconds * 1000)),
