@@ -98,7 +98,7 @@ rm -rf "$work"
 mkdir -p "$work/root"/{proc,sys,dev,tmp,run,sysroot,luma/bin,luma/lib,luma/modules,luma/handheld,luma/mesa} "$obj"
 
 # --- initramfs ----------------------------------------------------------------
-(cd "$work" && rpm2cpio "$busybox_rpm" | cpio -idm --quiet ./usr/bin/busybox)
+(cd "$work" && rpm2cpio "$busybox_rpm" >busybox.cpio && cpio -idm --quiet ./usr/bin/busybox <busybox.cpio && rm busybox.cpio)
 echo "$busybox_sha256  $work/usr/bin/busybox" | sha256sum -c --quiet
 install -m 0755 "$work/usr/bin/busybox" "$work/root/luma/bin/busybox"
 install -m 0755 "$here/initramfs/init" "$work/root/init"
