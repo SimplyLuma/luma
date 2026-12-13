@@ -703,6 +703,8 @@ class SetupWindow(Gtk.ApplicationWindow):
         self.connect("notify::default-height", lambda *_a: self._fit())
         self._page_size = 0.0
         self.body.get_vadjustment().connect("changed", self._body_resized)
+        # Each page has its own footer: fit again once the new page's is in place.
+        self.stack.connect("notify::visible-child", lambda *_a: GLib.idle_add(lambda: (self._fit(), False)[1]))
         self.connect("realize", lambda *_a: GLib.idle_add(lambda: (self._fit(), False)[1]))
         if frame is not None:
             self._finishing = True

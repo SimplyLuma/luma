@@ -108,7 +108,8 @@ luma_assert_spec_release "$rpmbuild_dir/SPECS/libssc.spec" \
     # The daemon links libssc and the package depends on it.
     verify_dir=$(mktemp -d "$PWD/verify.XXXXXX")
     ( cd "$verify_dir" &&
-      rpm2cpio "$OLDPWD/RPMS/$architecture/'"$nevr"'.${architecture}.rpm" | cpio -idm --quiet ./usr/libexec/iio-sensor-proxy &&
+      rpm2cpio "$OLDPWD/RPMS/$architecture/'"$nevr"'.${architecture}.rpm" >iio.cpio &&
+      cpio -idm --quiet ./usr/libexec/iio-sensor-proxy <iio.cpio &&
       readelf -d usr/libexec/iio-sensor-proxy | grep -q "NEEDED.*libssc\.so\.2" )
     rpm -qpR "RPMS/$architecture/'"$nevr"'.${architecture}.rpm" | grep -q "^libssc\.so\.2"
     rm -rf "$verify_dir"
