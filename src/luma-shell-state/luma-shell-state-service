@@ -33,6 +33,7 @@ from luma_shell_state import (
     normalize_app_ids,
     normalize_appearance,
     normalize_idle_delay,
+    desktop_outputs,
     presentation_button_layout,
     presentation_idle_default,
     normalize_shelf,
@@ -58,6 +59,7 @@ ACCESS_DENIED = "org.freedesktop.DBus.Error.AccessDenied"
 SETTERS = frozenset({
     "SetFavorites", "SetHomeApps", "SetWallpaper", "SetAppearance", "SetIdleDelay",
     "SetPresentation", "SetPosture", "SetHomeLayout", "ReportInputCapabilities",
+    "ReportDesktopOutputs",
 })
 
 
@@ -81,6 +83,7 @@ INTROSPECTION_XML = """
     <property name="Presentation" type="s" access="read"/>
     <property name="Posture" type="s" access="read"/>
     <property name="InputCapabilities" type="a{sb}" access="read"/>
+    <property name="DesktopOutputs" type="as" access="read"/>
     <property name="Weather" type="a{ss}" access="read"/>
     <method name="GetSnapshot">
       <arg name="snapshot" type="s" direction="out"/>
@@ -112,6 +115,9 @@ INTROSPECTION_XML = """
     </method>
     <method name="ReportInputCapabilities">
       <arg name="capabilities" type="s" direction="in"/>
+    </method>
+    <method name="ReportDesktopOutputs">
+      <arg name="connectors" type="as" direction="in"/>
     </method>
     <signal name="Changed">
       <arg name="key" type="s"/>
@@ -165,6 +171,7 @@ class ShellStateService:
         )
         for settings, group in watched:
             settings.connect("changed", self._on_settings_changed, group)
+        self._outputs: list[str] = []
         self._weather_model = None
         self._weather = {}
         self._watch_weather()
@@ -229,6 +236,10 @@ class ShellStateService:
         if not self._luma.props.settings_schema.has_key("presentation-button-layout"):
             return
         mode = self._presentation()["effective"]
+        # The setting is one for the session: with a Desktop display attached
+        # to a tablet, windows there need their controls.
+        if self._desktop_outputs(mode):
+            mode = "desktop"
         current = self._wm.get_user_value("button-layout")
         kept = self._luma.get_value("presentation-button-layout").get_maybe()
         saved = kept.get_string() if kept is not None else None
@@ -411,8 +422,12 @@ class ShellStateService:
             "Posture": GLib.Variant("s", self._posture(state)["effective"]),
             "InputCapabilities": GLib.Variant("a{sb}", {
                 key: value for key, value in state["capabilities"].items() if value is not None}),
+            "DesktopOutputs": GLib.Variant("as", self._desktop_outputs(state["effective"])),
             "Weather": GLib.Variant("a{ss}", self._weather),
         }
+
+    def _desktop_outputs(self, mode: str) -> list[str]:
+        return desktop_outputs(mode, self._outputs)
 
     def _on_get_property(self, _connection, _sender, _path, _interface, name):
         return self._context_properties().get(name)
@@ -522,16 +537,26 @@ class ShellStateService:
                 os.close(pidfd)
         return reason, pid
 
-    def _report_capabilities(self, sender: str, payload: str) -> None:
-        # Only the compositor's bus identity can describe native seat posture.
-        # Ordinary clients can choose a mode, but cannot impersonate hardware.
-        # Which name that is comes from the running session's provider
-        # (org.gnome.Shell in the default session).
+    def _require_compositor(self, sender: str) -> None:
+        # Only the compositor's bus identity can describe native seat posture
+        # and displays. Ordinary clients can choose a mode, but cannot
+        # impersonate hardware. Which name that is comes from the running
+        # session's provider (org.gnome.Shell in the default session).
         desktops = os.environ.get("XDG_CURRENT_DESKTOP", "").split(":") + [
             os.environ.get("XDG_SESSION_DESKTOP", "")]
         reporter = posture_reporter(desktops)
         if not reporter or self._name_owner(reporter) != sender:
-            raise AccessDenied("only the compositor may report input capabilities")
+            raise AccessDenied("only the compositor may report the hardware")
+
+    def _report_outputs(self, sender: str, connectors: list[str]) -> None:
+        self._require_compositor(sender)
+        if connectors == self._outputs:
+            return
+        self._outputs = list(connectors)
+        self._on_settings_changed(self._luma, "desktop-outputs", "presentation")
+
+    def _report_capabilities(self, sender: str, payload: str) -> None:
+        self._require_compositor(sender)
         if len(payload) > 4096:
             raise InvalidState("capability report is too large")
         capabilities = normalize_capabilities(json.loads(payload))
@@ -603,6 +628,9 @@ class ShellStateService:
                 invocation.return_value(None)
             elif method_name == "ReportInputCapabilities":
                 self._report_capabilities(_sender, values[0])
+                invocation.return_value(None)
+            elif method_name == "ReportDesktopOutputs":
+                self._report_outputs(_sender, values[0])
                 invocation.return_value(None)
             else:
                 invocation.return_dbus_error(
