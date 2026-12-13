@@ -334,16 +334,18 @@ class ReturnTests(base.DeviceDataTests):
         away.mkdir()
         (away / "film.mp4").write_text("film under B")
         self.data("films").symlink_to(away)
-        self.file("closed/film.mp4", "film under B")
-        self.data("closed").chmod(0)
-        self.addCleanup(lambda: self.data("closed").exists() and self.data("closed").chmod(0o700))
+        if os.geteuid():                        # root reads every folder
+            self.file("closed/film.mp4", "film under B")
+            self.data("closed").chmod(0)
+            self.addCleanup(lambda: self.data("closed").exists() and self.data("closed").chmod(0o700))
         self.sign_in(self.account)
         for note in ("note of A", "note 2 of A"):       # an update can't keep a folder it can't read: it waits
             self.file("note.txt", note)
             self.cycles()
         self.data("films").unlink()
         away.rename(self.data("films"))
-        self.data("closed").chmod(0o700)
+        if os.geteuid():
+            self.data("closed").chmod(0o700)
         self.cycles(3)
         self.assertNotIn("under B", self.a_holds())
         self.file("films/second.mp4", "film of A")
