@@ -25,7 +25,9 @@ from gi.repository import Gio, GLib  # noqa: E402
 from . import appdata, callers, camera_media, crypto, handoff  # noqa: E402
 from .account import SyncStateError  # noqa: E402
 from .hub import HubError, Offline  # noqa: E402
+from .hub import refuses as hub_turns_away  # noqa: E402
 from .logind_lock import LockedHintWatch  # noqa: E402
+from .longpoll import LongPoll  # noqa: E402
 from .quiet import Watcher  # noqa: E402
 from .sync import Sync, make_apps  # noqa: E402
 from .apps_api.dbus import AppsPortal  # noqa: E402
@@ -232,8 +234,14 @@ class Service(OverviewMethods):
         except Exception:  # noqa: BLE001 - logged; the next look tries again
             log.exception("continue: the 5-minute look failed")
 
+    def _ask_account(self) -> None:
+        """The Hub turned a wait away, or takes them again: the next cycle asks for the account, however idle this
+        device is. Only that second answer changes the status."""
+        self.sync.recheck = True
+        self.wake.set()
+
     def poller(self) -> None:
-        attempt = 0
+        attempt, poll = 0, LongPoll()
         while not self.stop.is_set():
             if self.sync is None or not self.sync.account.activated():
                 # Nothing to wait for on the Hub until Sync is turned on here (the sync thread says when it is).
@@ -241,18 +249,25 @@ class Service(OverviewMethods):
                 self.poll_wake.clear()
                 continue
             try:
-                registry = self.apps[0].registry.version if self.apps[0] is not None else -1
-                answer = self.sync.hub.get(f"wait?after={self.seq}&timeout={IDLE_WAIT}&registry={registry}", timeout=IDLE_WAIT + 30)
+                query, timeout = f"after={self.seq}", IDLE_WAIT
+                if self.apps[1] is not None:
+                    version, timeout, fetch = poll.ask(self.apps[0].registry.version, IDLE_WAIT)
+                    query += f"&registry={version}"
+                    if fetch:
+                        self.apps[1].hint = poll.registry   # the registry changed: fetch it now, not in 6 hours (§10.3)
+                        self.wake.set()
+                if self.sync.hub_refuses():
+                    timeout = 0                         # answered at once when the Hub takes this device again
+                started = time.monotonic()
+                answer = self.sync.hub.get(f"wait?{query}&timeout={timeout}", timeout=timeout + 30)
                 seq = int(answer["seq"])
                 attempt = 0
-                hinted = answer.get("registry")
-                if isinstance(hinted, int) and self.apps[1] is not None and hinted != registry:
-                    self.apps[1].hint = hinted          # the registry changed: fetch it now, not in 6 hours (§10.3)
-                    self.wake.set()
+                news = poll.told(answer.get("registry")) or seq > self.seq
+                if self.sync.hub_refuses():
+                    self._ask_account()
                 if self.sync.engine.heard(seq):
                     self.seq = max(self.seq, seq)       # only this device's own writes since the last listing
-                    continue
-                if seq != self.seq:
+                elif seq != self.seq:
                     first = self.seq == 0
                     self.seq = seq
                     # One zone listing for this sequence, shared by the settings pass, the light cycle below and every
@@ -268,12 +283,19 @@ class Service(OverviewMethods):
                     self.clipboard_wake.set()           # after the listing, so the clipboard reads it
                     self.wake.set()
                     self._pace()
+                self.stop.wait(poll.hold(started, timeout, news))
             except Offline:
                 attempt += 1
                 self.stop.wait(backoff(attempt))
             except HubError as error:
                 attempt += 1
+                if hub_turns_away(error) and not self.sync.hub_refuses():
+                    self._ask_account()
                 self.stop.wait(error.retry_after or backoff(attempt))
+            except Exception:  # noqa: BLE001 - an answer that makes no sense: this thread outlives it
+                attempt += 1
+                log.exception("The Hub's answer to a wait couldn't be read")
+                self.stop.wait(backoff(attempt))
 
     def _pace(self) -> None:
         """Past half the Hub's hourly allowance, changes elsewhere gather for a while before the next wait: a busy
