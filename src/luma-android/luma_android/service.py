@@ -241,8 +241,10 @@ class Service:
         # Thaw only what this policy froze.
         if not self.frozen_for_screen:
             return
-        self.frozen_for_screen = False
+        # Cleared only once Android runs again: a failed thaw is retried at
+        # the next screen-on.
         container_lifecycle("Unfreeze")
+        self.frozen_for_screen = False
 
     def session_running(self) -> bool:
         # The status query activates the container service over D-Bus. Do not
