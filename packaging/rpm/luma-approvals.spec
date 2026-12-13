@@ -3,7 +3,7 @@
 # approval cards. Inert in the GNOME session (its unit's ExecCondition skips it there).
 Name:           luma-approvals
 Version:        0.1.0
-Release:        1.luma.1%{?dist}
+Release:        1.luma.2%{?dist}
 Summary:        Approve joins, Beams and Nearby sends in sessions without Luma's shell
 License:        Apache-2.0
 URL:            https://github.com/SimplyLuma/luma
