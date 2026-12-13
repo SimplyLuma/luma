@@ -117,7 +117,7 @@ def _installs(path: Path, app: str, environment) -> list[Path]:
 
 def _known(service: str, libraries) -> bool:
     """Whether any sign-in's sync state, or what was noted as an account signed in, says that the library had something in it."""
-    from .connect_library import TRACES
+    from .connect_library import TRACES, _seen
     def items(value) -> bool:
         if isinstance(value, dict):
             return any(items(entry) for name, entry in value.items() if name not in _ABOUT)
@@ -125,8 +125,8 @@ def _known(service: str, libraries) -> bool:
     suffixes = {*(suffix for suffix in TRACES[service] if not suffix.endswith("|store")),
                 *{"tide-sources": ("tide-secrets",), "photos": ("photo-hashes",)}.get(service, ())}
     return any(items(record) for key, record in libraries.state.items()
-               if key.count("|") >= 2 and key.split("|", 2)[2] in suffixes) or service in ("notes", "photos") and any(
-        libraries._marks(name, service) for name in (libraries.data["signed_in"].get("before"), (libraries.away(service) or {}).get("before")) if name)
+               if key.count("|") >= 2 and key.split("|", 2)[2] in suffixes) or service == "photos" and bool(
+        _seen(libraries.environment)["of"]) or service == "notes" and any(libraries._marks(name) for name in (libraries.data["signed_in"].get("before"), (libraries.away(service) or {}).get("before")) if name)
 
 
 def _never_made(path: Path, environment) -> bool:
@@ -186,24 +186,6 @@ def _no_photos(environment) -> bool:
                                          for _folder, _folders, files in os.walk(root, onerror=stop) for name in files):
             return False
     return True
-
-
-def photo_folder(environment) -> int:
-    """The empty photo folder, made if need be: what is kept of it."""
-    from .connect_photos import library_directory
-    root = library_directory(environment)
-    root.mkdir(exist_ok=True)
-    return os.stat(root).st_ino
-
-
-def same_folder(number: int, environment) -> bool:
-    """Whether the photo folder is still the one that was empty, not a drive mounted there since in a way no list names."""
-    from .connect_photos import library_directory
-    root = library_directory(environment)
-    try:
-        return own_folder(root, environment) and os.stat(root).st_ino == number
-    except OSError:
-        return False
 
 
 # --------------------------------------------------- the address book of an earlier sign-in

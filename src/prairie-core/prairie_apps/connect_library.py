@@ -23,16 +23,16 @@ service. A service missing from ``RETURN`` is never let through.
 ``libraries.json`` beside the sync state, kept through a sign-out. It names no account, only hashes:
 ``signed_in`` {registration, account, first, before}; ``accounts`` {account: its registrations here};
 ``libraries`` {service: {account, away: {before, after}, left: [items still held], different: registration compared
-in vain (connect_recognise), empty: the photo folder
-that had nothing in it (connect_empty)}}; ``held`` {service: reason} for every service,
+in vain (connect_recognise)}}; ``held`` {service: reason} for every service,
 on or off: what ``status``, the apps (``why_held``) and luma-coeditd go by; ``lasting``: those of them held by
-the pass before as well; ``told``, see connect_notice.py. ``before`` and ``after`` name files next to it with a mark for every page and photo
+the pass before as well; ``told``, see connect_notice.py. ``before`` and ``after`` name files next to it with a mark for every page
 (``_remember``); ``before`` is null when it wasn't taken as the other account signed in. ``signed_in`` also has
 ``unnamed``: the sign-ins just before it whose account nobody could ask for.
 """
 
 from __future__ import annotations
 
+import base64
 from contextlib import closing
 from datetime import datetime
 import hashlib
@@ -42,16 +42,16 @@ from pathlib import Path
 import re
 import sqlite3
 import tempfile
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 # How a service comes back to its own account after another was signed in here:
 # "compare": it takes the account's version and keeps this device's changes here (returning());
-# "unless-added": it goes on when nothing was changed meanwhile, else it stays held;
+# "proof": it goes on when every photo here is known to be its own (look), else it stays held;
 # "hold": it can't tell what was added meanwhile, so it stays held.
 RETURN = {
     "notes": "compare", "contacts": "compare", "calendar": "compare", "world-clocks": "compare",
     "weather-places": "compare", "leaf-books": "compare", "tide-sources": "compare",
-    "photos": "unless-added", "messages": "hold", "calls": "hold",
+    "photos": "proof", "messages": "hold", "calls": "hold",
 }
 # What each service leaves in the sync state once it has synced: "hub|device id|" + one of these.
 TRACES = {
@@ -184,12 +184,10 @@ def mark(store, note, names: dict) -> list:
 
 
 def _remember(environment, name: str) -> str:
-    """A mark for every page and photo here now, in a file; its name. None for what can't be read."""
-    from .connect_photos import _walk, library_directory
+    """A mark for every page here now, in a file; its name. None when they can't be read."""
     from .connect_sync import notes_store_path
     from .notes_backend import NotesStore
     notes: dict | None = {}
-    photos: list | None = []
     try:
         path = notes_store_path(environment)
         if path.exists():
@@ -203,17 +201,99 @@ def _remember(environment, name: str) -> str:
                 store.close()
     except Exception:  # noqa: BLE001 - any reason at all: nothing here counts as known
         notes = None
-    try:
-        photos = sorted(_photo_marks(_walk(library_directory(environment))))
-    except OSError:
-        photos = None
     name = f"library-{name}.json"
-    _write(_file(environment).parent / name, {"notes": notes, "photos": photos})
+    _write(_file(environment).parent / name, {"notes": notes})
     return name
 
 
-def _photo_marks(paths) -> set[str]:
-    return {_hash(f"{path}|{found.st_size}|{found.st_mtime_ns}")[:16] for path in paths for found in (path.stat(),)}
+# Whose each photo is, in library-photos.json: ``of`` {the sign-in it is of, "" when that isn't known: marks}, and ``last``
+# {store: the sign-in of the last complete look at it}. A photo that is new in a look is of the sign-in only when the
+# look before at the same store was of the same one: in between it was there for nobody else. What can't be looked at
+# (missing, unreadable) notes nothing, and an empty folder says nothing of the drive that belongs there: that is another store.
+
+def _seen(environment) -> dict:
+    try:
+        value = json.loads((_file(environment).parent / "library-photos.json").read_text(encoding="utf-8"))
+        return {"of": dict(value["of"]), "last": dict(value["last"])}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"of": {}, "last": {}}       # nothing is proved
+
+
+def _mark(name: str, size: int, changed: int) -> str:
+    return _hash(f"{name}|{size}|{changed}")[:16]
+
+
+def _stores(root: Path):
+    """folder -> the store it is on: the photo folder itself, or another filesystem mounted inside it."""
+    home, known = os.stat(root), {}
+    def store(folder: Path) -> str:
+        if folder not in known:
+            device = os.stat(folder).st_dev
+            known[folder] = f"{os.statvfs(folder).f_fsid or f'device {device}'}|{home.st_ino if device == home.st_dev else ''}"
+        return known[folder]
+    return store
+
+
+def _proved(data: dict, seen: dict, store: str) -> str:
+    """The sign-in a photo not seen before is of. ``alone``: the first one ever on this device, nobody was here before."""
+    signed = data["signed_in"]
+    return signed["registration"] if signed.get("alone") or seen["last"].get(store) == signed["registration"] else ""
+
+
+def look(data: dict, environment, *, synced: dict | None = None) -> set[str]:
+    """Looks at every photo here, and returns the sign-ins they are of. ``synced`` (the sync state): the library was
+    just found to be this account's, with all that is here and was sent, but for what is of another sign-in."""
+    from .connect_photos import PhotoSyncError, library_directory, photos_here
+    root, registration = library_directory(environment), data["signed_in"]["registration"]
+    here: dict[str, str] = {}
+    complete = True
+    try:
+        paths, store = photos_here(root), _stores(root)
+        for path in paths:
+            found = path.lstat()
+            here[_mark(path.name, found.st_size, found.st_mtime_ns)] = store(path.parent)
+        stores = {store(root), *here.values()}
+    except (OSError, PhotoSyncError):
+        here, stores, complete = {}, set(), False
+    seen = _seen(environment)
+    owner = {mark: of for of, marks in seen["of"].items() for mark in marks}
+    was = dict(owner), dict(seen["last"])
+    for mark, at in here.items():
+        owner.setdefault(mark, _proved(data, seen, at))
+    if synced is not None:
+        sent = {_mark(Path(path).name, *entry[:2]) for key, record in synced.items() if key.endswith("|photos")
+                for path, entry in record.get("cache", {}).items()}
+        owner.update({mark: registration for mark in {*here, *sent} if not owner.get(mark)})
+    seen["last"].update(dict.fromkeys(stores, registration))
+    if was != (owner, seen["last"]):
+        of: dict[str, list] = {}
+        for mark, whose in owner.items():
+            of.setdefault(whose, []).append(mark)
+        _write(_file(environment).parent / "library-photos.json", {**seen, "of": of})
+    return {owner[mark] for mark in here} if complete else set()
+
+
+def _own(data: dict) -> set[str]:
+    signed = data["signed_in"]
+    return {signed["registration"], *data.get("accounts", {}).get(signed.get("account"), ())}
+
+
+def photos_not_own(environment, files: dict[str, list]) -> tuple[set[str], set[str]]:
+    """Of the photos a pass is about to send ({path: [size, time, sha256, ...]}): what is another sign-in's, and what
+    nobody knows. A drive may have come since the check."""
+    data = _load(environment)
+    if not data or not files:
+        return set(), set()
+    from .connect_photos import library_directory
+    seen, own, store = _seen(environment), _own(data), _stores(library_directory(environment))
+    owner = {mark: of for of, marks in seen["of"].items() for mark in marks}
+    mine, others, unknown = set(), set(), set()
+    for path, (size, changed, sha, *_rest) in files.items():
+        whose = owner.get(_mark(Path(path).name, size, changed))
+        if whose is None:
+            whose = _proved(data, seen, store(Path(path).parent))
+        (mine if whose in own else others if whose else unknown).add(sha)
+    return others - mine, unknown - mine
 
 
 def _away(data: dict, account: str, before: str | None) -> None:
@@ -239,13 +319,32 @@ def record_sign_in(identity, environment=None, *, late: bool = False) -> dict:
     # synced nothing, but one from before this record may have.
     first = (bool(before.get("first")) and not before.get("account") and not before.get("old") if before
              else not (_file(environment).parent / ".sync.lock").exists())
+    if before and not before.get("ended"):
+        look(data, environment)
     data["signed_in"] = {"registration": registration, "account": "", "first": first,
                          "before": None if late else _remember(environment, f"before-{registration[:12]}")}
     if unnamed:
         data["signed_in"]["unnamed"] = unnamed
+    if not before:
+        (_file(environment).parent / "library-photos.json").unlink(missing_ok=True)
+        data["signed_in"]["alone"] = first and not late
+    look(data, environment)
     data.update(held={}, lasting=[])
     _save(data, environment)
     return data
+
+
+def signed_out(environment=None) -> None:
+    """What is here as a sign-in ends is of it; what comes after isn't."""
+    from .connect_sync import ConnectError
+    try:
+        data = _load(environment)
+        if data:
+            look(data, environment)
+            data["signed_in"]["ended"] = True
+            _save(data, environment)
+    except (ConnectError, OSError):
+        pass        # the next sign-in notes it
 
 
 def _reason_held(service: str, environment, item: str = "") -> str:
@@ -401,6 +500,7 @@ class Libraries:
                 # Signed in before this record was kept.
                 signed = self.data["signed_in"]
                 signed.update(first=not self._earlier_sign_in(), old=True)
+                signed["alone"] = signed["first"]
                 if f"{scope}|revision" in state:
                     from .connect_services import enabled_services
                     services = enabled_services(_file(environment).parent)
@@ -518,9 +618,10 @@ class Libraries:
         sign-in it can have synced under; UPGRADE.md says why what a sign-out leaves behind doesn't."""
         others = {device for scope in self._scopes(service) - {self.scope}
                   if (device := scope.rsplit("|", 1)[-1]) != self.identity.device_id}
+        if self.data.get("accounts", {}).keys() - {self.account}:
+            return False        # another account was here since: what was made under it is in the library too
         if others:
-            # Another account was here since, when nothing was noted yet: what was made under it is in the library too.
-            return others <= self._own_devices() and not self.data.get("accounts", {}).keys() - {self.account}
+            return others <= self._own_devices()
         signed = self.data["signed_in"]
         return bool(self._scopes(service) or signed.get("first") or service in signed.get("synced_before", ()))
 
@@ -530,6 +631,7 @@ class Libraries:
         """Turns off in ``enabled`` every service whose library isn't this account's. Returns why, per service."""
         from .connect_sync import AuthorisationError, ConnectError
         self._identify()
+        self.data["signed_in"].pop("ended", None)       # the sign-out was cut off
         held: dict[str, str] = {}
         stopped: dict[str, str] = {}
         # Every service, also one that is off: whose it is can be known now, and perhaps not when it is turned on.
@@ -562,19 +664,19 @@ class Libraries:
 
     def _forget(self) -> None:
         """Marks no library needs any more."""
-        used = {name for entry in self.data["libraries"].values() for name in entry.get("away", {}).values()}
+        used = {"library-photos.json"} | {name for entry in self.data["libraries"].values() for name in entry.get("away", {}).values()}
         if not self.account:
             signed = self.data["signed_in"]
             used.update(entry.get("before") for entry in (signed, *signed.get("unnamed", ())))
-        if any(not self.data["libraries"].get(service, {}).get("account") for service in ("notes", "photos")):
+        if not self.data["libraries"].get("notes", {}).get("account"):
             used.add(self.data["signed_in"].get("before"))      # connect_empty: what was here is gone since
         for path in _file(self.environment).parent.glob("library-*.json"):
             if path.name not in used:
                 path.unlink(missing_ok=True)
 
-    def _marks(self, name: str | None, kind: str):
+    def _marks(self, name: str | None):
         try:
-            return json.loads((_file(self.environment).parent / str(name)).read_text(encoding="utf-8"))[kind]
+            return json.loads((_file(self.environment).parent / str(name)).read_text(encoding="utf-8"))["notes"]
         except (OSError, ValueError, KeyError, TypeError):
             return None
 
@@ -584,24 +686,27 @@ class Libraries:
         if service not in RETURN:
             return OWNER_UNKNOWN
         entry = self.data["libraries"].setdefault(service, {"account": ""})
-        if entry.get("empty"):
-            from .connect_empty import same_folder
-            if not same_folder(entry["empty"], self.environment):
-                return OWNER_UNKNOWN    # this account's only because the folder was empty; it is a drive's or another one now
+        if entry["account"] not in ("", self.account):
+            return OTHER
         if not entry["account"]:
             if not self._first_owner(service):
-                from .connect_empty import empty, photo_folder
+                from .connect_empty import empty
+                from .connect_photos import library_directory
                 from .connect_recognise import recognised
                 if empty(service, self):
                     self.start_over(service)
-                    if service == "photos":
-                        entry["empty"] = photo_folder(self.environment)
+                    if service == "photos":     # made if need be, so that it can be looked at from now on
+                        library_directory(self.environment).mkdir(exist_ok=True)
                 elif not (enabled and recognised(self, service)):
                     return OWNER_UNKNOWN
                 entry.pop("away", None)
             entry["account"] = self.account
-        if entry["account"] != self.account:
-            return OTHER
+            if service == "photos" and not self.data["signed_in"].get("first"):
+                look(self.data, self.environment, synced=self.state)
+        if RETURN[service] == "proof":
+            entry.pop("away", None)
+            strangers = look(self.data, self.environment) - _own(self.data)
+            return OWNER_UNKNOWN if "" in strangers else ADDED if strangers else ""
         away = entry.get("away")
         if away:
             if "after" not in away:
@@ -609,7 +714,7 @@ class Libraries:
                     self.after = _remember(self.environment, f"after-{_registration(self.identity)[:12]}")
                 away["after"] = self.after
                 self.state.pop(f"{self.scope}|returned", None)
-            if RETURN[service] == "hold" or (RETURN[service] == "unless-added" and enabled and self._photos_added(away)):
+            if RETURN[service] == "hold":
                 return ADDED
         return ""
 
@@ -645,16 +750,6 @@ class Libraries:
         """For sharing that goes on while its service is switched off: not with another account's library."""
         return not self.account or self.data["held"].get(service, CHECKING) != CHECKING
 
-    def _photos_added(self, away: dict) -> bool:
-        """Or taken away: a photo missing here is removed from the account as well."""
-        from .connect_photos import _walk, library_directory
-        before, after = (self._marks(away.get(name), "photos") for name in ("before", "after"))
-        try:
-            return before is None or (after != before and sorted(
-                _photo_marks(_walk(library_directory(self.environment)))) != before)
-        except OSError:
-            return True
-
     def _carry(self) -> None:
         """A new registration of the same account goes on from what the one before had acknowledged."""
         own = {key[:-len("|account-id")] for key, value in self.state.items()
@@ -684,7 +779,7 @@ class Libraries:
     def pages_away(self) -> dict | None:
         """{before, after}: the mark of every page when another account signed in here, and when this one was back."""
         away = self.away("notes")
-        return away and {**{name: self._marks(away.get(name), "notes") for name in ("before", "after")},
+        return away and {**{name: self._marks(away.get(name)) for name in ("before", "after")},
                          "left": self.data["libraries"]["notes"].get("left"),
                          "keep": lambda value: keep_here(self.environment, "notes-arrangement", value)}
 
@@ -727,29 +822,65 @@ def returning(state: dict, scope: str, service: str) -> bool:
 # - None: copied while the account couldn't be asked. Nothing is kept back: it moves as it did before this record.
 # Changed again afterwards it is the person's own change, and goes the way of everything in Personal.
 
-_VOLATILE = re.compile(r"(LAST-MODIFIED|DTSTAMP|CREATED|SEQUENCE|REV|PRODID|X-EVOLUTION[^:;]*)[:;]", re.IGNORECASE)
-
+# Written by a store or by its sync, never by a person. Everything else counts, known here or not.
+_VOLATILE = frozenset({"VERSION", "LAST-MODIFIED", "DTSTAMP", "CREATED", "SEQUENCE", "REV", "PRODID", "X-EVOLUTION-WEBDAV-ETAG",
+                       "X-EVOLUTION-WEBDAV-HREF", "X-EVOLUTION-CALDAV-ETAG", "X-EVOLUTION-CALDAV-HREF"})
+_VOLATILE_PARAMETERS = ("X-EVOLUTION-E164", "X-EVOLUTION-UI-SLOT", "X-EVOLUTION-ENDDATE")
+# Where ";" or "," separates values, a backslash before it is part of what is said. Elsewhere a server may add or drop it.
+_SEPARATORS = {"N": ";,", "ADR": ";,", "ORG": ";", "CATEGORIES": ",", "NICKNAME": ",", "RESOURCES": ","}
 
 _HEAD = re.compile(r'((?:[^":]|"[^"]*")*):(.*)', re.DOTALL)
 _PARAMETER = re.compile(r';((?:[^";]|"[^"]*")*)')
 
 
+def _picture(value: str) -> str:
+    """What is in a card's picture: Personal keeps it as a file, the account as text in the card."""
+    try:
+        if value.startswith("file://"):
+            path = Path(unquote(urlsplit(value).path))
+            data = path.read_bytes() if path.is_file() else b""
+        else:
+            data = base64.b64decode(value.partition("base64,")[2] or value, validate=True)
+    except (OSError, ValueError):
+        return ""
+    return hashlib.sha256(data).hexdigest() if data else ""
+
+
 def _said(line: str) -> str:
-    """One line, its parameters in one order and without the quotes a server may leave out, its value without the
-    backslashes one may add (an address with a ";"). Evolution's own parameters go: it adds one to every phone number."""
+    """One line, "" for a volatile one: its parameters in one order and without the quotes a server may leave out."""
     found = _HEAD.fullmatch(line)
     if not found:
         return line
-    name = found[1].split(";", 1)[0]
-    parameters = sorted(entry.replace('"', "") for entry in _PARAMETER.findall(found[1][len(name):])
-                        if not entry.upper().startswith("X-EVOLUTION"))
-    return ";".join((name, *parameters)) + ":" + re.sub(r"\\([;,])", r"\1", found[2])
+    raw = found[1].split(";", 1)[0]
+    if raw.upper() in _VOLATILE:
+        return ""
+    name = raw.upper().removeprefix("X-EVOLUTION-")     # its name in a vCard 3 for what only vCard 4 has
+    parameters = sorted(key.upper() + equals + value.replace('"', "") for entry in _PARAMETER.findall(found[1][len(raw):])
+                        for key, equals, value in (entry.partition("="),) if key.upper() not in _VOLATILE_PARAMETERS and entry.upper() != "VALUE=URI")
+    if name in ("PHOTO", "LOGO") and (picture := _picture(found[2])):
+        return f"{name}:{picture}"
+    if name in ("BDAY", "ANNIVERSARY"):
+        return f"{name}:{found[2].replace('-', '')}"
+    keep = _SEPARATORS.get(name, "")
+    value = re.sub(r"\\(.)", lambda code: code[1] if code[1] in ";," and code[1] not in keep else code[0], found[2])
+    if ";" in keep:
+        value = re.sub(r"(?<!\\);+$", "", value)        # parts left empty at the end
+    return ";".join((name, *parameters)) + ":" + value
 
 
 def contents(text: str) -> str:
-    """What a card, event or task says, however and whenever it was written down."""
-    lines = re.sub(r"\r?\n[ \t]", "", text).splitlines()
-    return _hash("\n".join(sorted(_said(line) for line in lines if line and not _VOLATILE.match(line))))
+    """What a card, event or task says, however and whenever it was written down: its lines in any order, each in the
+    part it stands in (an alarm, an exception)."""
+    parts: list[list[str]] = [[]]
+    for line in re.sub(r"\r?\n[ \t]", "", text).splitlines():
+        if line.upper().startswith("BEGIN:"):
+            parts.append([])
+        elif line.upper().startswith("END:") and len(parts) > 1:
+            part = sorted(parts.pop())
+            parts[-1].append(json.dumps([line[4:].upper(), part]))
+        elif said := _said(line):
+            parts[-1].append(said)
+    return _hash(json.dumps([sorted(part) for part in parts]))
 
 
 def copied(state: dict, scope: str, kind: str, items: dict[str, str], theirs) -> None:

@@ -83,13 +83,23 @@ def sniff(head: bytes) -> str | None:
     return None
 
 
-def _walk(root: Path):
-    for directory, subdirectories, files in os.walk(root, followlinks=False):
+def _walk(root: Path, unreadable=None):
+    for directory, subdirectories, files in os.walk(root, onerror=unreadable, followlinks=False):
         subdirectories[:] = [name for name in subdirectories if not name.startswith(".")]
         for name in files:
             if name.startswith(".") or Path(name).suffix.casefold() not in MEDIA_SUFFIXES:
                 continue
             yield Path(directory) / name
+
+
+def photos_here(root: Path) -> list[Path]:
+    """Every photo under ``root``. PhotoSyncError when the library or a folder in it isn't there or can't be read:
+    what is missing then says nothing about what the person has."""
+    def unreadable(error):
+        raise PhotoSyncError(f"The Pictures library can’t be read ({error}). Nothing was sent.") from error
+    if not root.is_dir():
+        raise PhotoSyncError(f"The Pictures library at {root} is not available. Nothing was sent.")
+    return list(_walk(root, unreadable))
 
 
 def _exif_taken(head: bytes) -> str | None:
@@ -234,6 +244,7 @@ def _timestamp(value: str) -> float | None:
 
 def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, scope: str,
                 environment: dict[str, str] | None, remote_changed: bool, accept_drop: bool = False) -> str:
+    from .connect_library import _load, look, photos_not_own
     root = library_directory(environment)
     key = f"{scope}|photos"
     record = state.get(key, {})
@@ -244,6 +255,8 @@ def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, 
     previous = record.get("cache", {})
     taken = dict(record.get("taken", {}))
     items, cache = scan(root, previous, taken)
+    if any(photos_not_own(environment, cache)):
+        raise PhotoSyncError("Photos arrived that Luma hasn’t checked yet. Nothing was sent; the next pass looks again.")
     local = {item["sha256"] for item in items}
     held = {entry[2] for entry in previous.values()}
     library = file_identity(root)
@@ -273,6 +286,8 @@ def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, 
     if listing is not None:
         # Only what the account still has can be taken back.
         carry &= set(by_listing)
+        if "downloaded" not in record and len(local | by_listing.keys()) <= MAX_MANIFEST_ITEMS:
+            carry |= by_listing.keys() - local      # a new sign-in: what is gone from here since the last one isn't deleted
     carried = [{field: by_listing[sha][field] for field in ("sha256", "name", "size", "mime", "taken_at")}
                for sha in sorted(carry)]
     manifest_print = hashlib.sha256(json.dumps(sorted(local | carry)).encode()).hexdigest()
@@ -334,6 +349,8 @@ def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, 
     if downloaded:
         # The new files belong in this device's manifest; the next round sends it.
         record["manifest"] = ""
+        if signed := _load(environment):
+            look(signed, environment)       # this account's, also when their drive goes before the next pass
     state[key] = record
     return f"photos: {len(items)} in library, uploaded {uploaded}, downloaded {downloaded}" + (
         ", more next round" if more else "") + note
