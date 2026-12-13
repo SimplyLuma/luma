@@ -302,34 +302,21 @@ class Owners:
         return self.held(kind) if kind else ""
 
     def rows(self) -> dict[str, dict]:
-        """{data type: {held, held_reason, local_count}} of what doesn't sync, as connect_library.held_row says it.
-        "checking" ends by itself with the next cycle; it is only said once the Hub was asked in vain."""
-        out = {}
+        """{data type: {held, held_reason, local_count}} of what is here and doesn't sync, as connect_library.held_row says
+        it. A type there is nothing of here is left out. "checking" ends by itself with the next cycle; it is only said
+        once the Hub was asked in vain."""
+        out, counts = {}, self.local.get("held_counts", {})
         for kind in TYPES:
-            reason = self.reason(kind)
-            if reason and (reason != CHECKING or self.problem):
+            reason, count = self.reason(kind), counts.get(kind)
+            if reason and count != 0 and (reason != CHECKING or self.problem):
                 out[kind] = {"held": sentence(kind, reason), "held_reason": reason}
-                count = self._local_count(kind) if reason != CHECKING else None
                 if count is not None:
                     out[kind]["local_count"] = count
         return out
 
     def status(self) -> dict[str, str]:
-        """{data type: sentence} of what doesn't sync because it is another account's."""
-        return {kind: row["held"] for kind, row in self.rows().items()}
-
-    @staticmethod
-    def _local_count(kind: str) -> int | None:
-        """Only what a listing tells; a keyring or NetworkManager isn't asked for a status."""
-        try:
-            if kind == "app_data":
-                return len(os.listdir(Path.home() / ".var/app"))
-            if kind == "apps":
-                from . import apps
-                return len(apps.installed_names())
-        except Exception:  # noqa: BLE001 - a count is extra
-            pass
-        return None
+        """{data type: sentence} of every type that doesn't sync because it is another account's."""
+        return {kind: self.held(kind) for kind in TYPES if (reason := self.reason(kind)) and (reason != CHECKING or self.problem)}
 
     def only_here(self) -> dict[str, int]:
         """{data type: how many of its items stay on this device only}: made here while another account was signed in."""

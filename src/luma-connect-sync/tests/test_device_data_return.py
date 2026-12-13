@@ -275,7 +275,16 @@ class ReturnTests(base.DeviceDataTests):
         state = self.sync.state()
         self.assertEqual({row["held_reason"] for row in state["held"].values()}, {"other-account"})
         self.assertEqual(state["held"]["app_data"]["local_count"], 1)
-        self.assertEqual(state["held"]["passwords"]["held"], state["other_account"]["passwords"])
+        self.assertEqual(state["held"]["passwords"], {"held": state["other_account"]["passwords"], "held_reason": "other-account",
+                                                      "local_count": 3})
+        self.assertEqual({kind: row.get("local_count") for kind, row in state["held"].items()},
+                         {"apps": 1, "app_data": 1, "passwords": 3, "wifi": 1, "settings": 1, "continue": None})
+        self.keyring.items.clear()                  # nothing of it here: no row
+        self.keyring.locked = False
+        self.sync._counted = 0
+        self.sync.cycle(remote_seq=self.sync.local.get("cycle_seq"))
+        self.assertNotIn("passwords", self.sync.state()["held"])
+        self.assertIn("passwords", self.sync.state()["other_account"])
         self.assertEqual(self.held_by(self.account), a)
 
     def test_the_identity_is_the_one_the_library_uses(self) -> None:

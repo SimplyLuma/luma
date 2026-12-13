@@ -128,7 +128,8 @@ store answered in full was made by the account signed in, and syncs. Where that 
 before the store answered, new secrets under the same attributes inside an app (apps renew tokens by themselves).
 
 `GetState` gives the held types under `other_account`, a sentence each, and under `held` as Luma Connect's other services
-say it: `held`, `held_reason` (`other-account`, `owner-unknown`, `checking`) and, where cheap, `local_count`. `only_here`
+say it: `held`, `held_reason` (`other-account`, `owner-unknown`, `checking`) and, where cheap, `local_count`;
+a type there is nothing of here has no row. `only_here`
 counts what stayed on this device per type. A device's category state is `held`.
 
 A version before this one sends what is held once it runs again. Marked passwords, networks, settings and sign-ins are

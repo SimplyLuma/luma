@@ -317,6 +317,13 @@ class Wifi:
                              "synced": bool(state.get("synced"))})
         return rows
 
+    def count(self) -> int | None:
+        """How many networks here could sync; None while NetworkManager can't say."""
+        profiles = self._profiles() if self.backend.available() else None
+        if profiles is None or not getattr(self.backend, "whole", True):
+            return None
+        return sum(stays_here(rows[0]["settings"], rows[0].get("flags", 0), self.user) is None for rows in profiles.values())
+
     # -- one pass
     def run(self) -> dict[str, int]:
         counts = {"sent": 0, "applied": 0, "added": 0, "removed": 0, "kept": 0, "skipped": 0}

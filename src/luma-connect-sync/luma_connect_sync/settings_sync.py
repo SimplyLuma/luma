@@ -408,6 +408,11 @@ class SystemSettings:
             os.replace(temporary, target)
         return "'" + target.as_uri() + "'"
 
+    def count(self, categories: set[str]) -> int:
+        """How many keys that sync have a value of their own here."""
+        return sum(self.backend.read(entry.schema, entry.key) is not None and self.backend.chosen(entry.schema, entry.key)
+                   for entry in self.entries(categories))
+
     # -- one pass
     def _apart(self, compared: set[str] | None) -> dict[str, dict]:
         """The marks of what stays here since another account was signed in (``foreign:settings``: name -> value), and the

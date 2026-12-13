@@ -215,6 +215,12 @@ class Passwords:
             return ""
         return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
 
+    def count(self) -> int | None:
+        """How many items here could sync, without reading a secret; None while the keyring is locked."""
+        if not self.keyring.available():
+            return None
+        return len({json.dumps(stamp[0]) for query in self._searches() for stamp in self.keyring.stamps(query)})
+
     # -- one pass
     def _state_names(self) -> dict[str, dict]:
         with self.local.lock:

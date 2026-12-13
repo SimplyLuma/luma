@@ -233,9 +233,34 @@ class Sync:
 
     def _whose(self) -> dict[str, dict]:
         owners = getattr(self, "owners", None)
-        rows = owners.rows() if owners is not None else {}
-        return {"other_account": {kind: row["held"] for kind, row in rows.items()}, "held": rows,
-                "only_here": owners.only_here() if owners is not None else {}}
+        if owners is None:
+            return {"other_account": {}, "held": {}, "only_here": {}}
+        return {"other_account": owners.status(), "held": owners.rows(), "only_here": owners.only_here()}
+
+    _counted = 0.0
+
+    def _count_held(self, again: bool = False) -> None:
+        """How many items of each held type are here, for GetState. Local only, no secrets read; a store that can't be
+        asked now has no count."""
+        if self.owners is None or (not again and time.monotonic() - self._counted < 60):
+            return
+        self._counted = time.monotonic()
+        root = Path.home() / ".var/app"
+        folders = lambda: [path for path in root.iterdir() if path.is_dir() and any(path.iterdir())] if root.is_dir() else []  # noqa: E731
+        count = {"apps": lambda: len(apps.installed_names()), "app_data": lambda: len(folders()),
+                 "sign_ins": lambda: sum(portal_secrets.keyring_file(path.name).is_file() for path in folders()),
+                 "passwords": lambda: self.passwords.count(), "wifi": lambda: self.wifi.count(),
+                 "settings": lambda: self.system_settings.count(self._setting_categories())}
+        found = {}
+        for kind, ask in count.items():
+            if self.owners.reason(kind):
+                try:
+                    found[kind] = ask()
+                except Exception as error:  # noqa: BLE001 - a count is extra
+                    log.debug("%s can't be counted now: %s", kind, error)
+        if found != self.local.get("held_counts", {}):
+            self.local.put("held_counts", found)
+            self.emit("StateChanged")
 
     def clipboard_on(self) -> bool:
         settings = self.settings()
@@ -377,6 +402,8 @@ class Sync:
         settings = self.settings()
         started = time.time()
         requests_at_start = self.hub.requests
+        if only_app is None and self.account.activated():
+            self._count_held()
         if only_app is None and self.idle(remote_seq):
             return self.last
         if not self.account.activated():
@@ -425,7 +452,9 @@ class Sync:
             if self.last.get("state") == "new":
                 self._record("syncing", "")         # the first cycle after turning Sync on can take a while
             if self.owners is not None:
+                before = self.owners.settled()
                 self.owners.settle()
+                self._count_held(again=not before)
             self.engine.listing_fresh = True
             listing = self._listed()
             if only_app is None and remote_seq is not None and self._only_light_zones_changed():
