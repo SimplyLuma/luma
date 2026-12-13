@@ -34,7 +34,8 @@ Requires:       luma-hop-viewer
 Requires:       openssl
 Requires:       libsecret
 # Password checks, lockout, unlock and the admin-gated switch (docs/hop/security.md P-3).
-Requires:       luma-hop-auth
+# From luma.3 on it opens nothing once luma-hop withdraws a check.
+Requires:       luma-hop-auth >= 0.1.0-1.luma.3
 # Peers come from offers in Connect Sync's hop zone.
 Recommends:     luma-connect-sync
 
