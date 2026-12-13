@@ -47,6 +47,7 @@ LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 TIMEOUT = 30
 # A new connection may take long on a poor link (seen: a TLS handshake of ~14 s at 15 % packet loss on 2.4 GHz Wi-Fi).
 CONNECT_TIMEOUT = 45
+CATCH_UP = 10 * 60         # after an outage: the other devices write what they renew every five minutes again
 OFFLINE = "Can't reach Luma's server."
 SIGNED_IN_ELSE = "The Luma account on this device changed."
 log = logging.getLogger("luma-connect-sync")
@@ -193,6 +194,10 @@ class Hub:
         self.paused_until = 0.0
         # The Hub's clock in its last answer: (its Date in ms, time.monotonic() then).
         self._date: tuple[int, float] | None = None
+        # time.time() of the Hub's last answer, and of the last time without one: from the last answer before it to the
+        # first after it (None while it lasts).
+        self._answered_at = 0.0
+        self._quiet: tuple[float, float | None] | None = None
         # Signs requests that change something with this device's key (set by Account); see crypto.request_message.
         self.signer: Callable[[bytes], bytes] | None = None
 
@@ -234,7 +239,12 @@ class Hub:
             self._recent.append(time.monotonic())
             kind = request_kind(method, path)
             self._kinds[kind] = self._kinds.get(kind, 0) + 1
-        status, raw, answer_headers = self._exchange(method, url, data, headers, timeout or self.timeout)
+        try:
+            status, raw, answer_headers = self._exchange(method, url, data, headers, timeout or self.timeout)
+        except Offline:
+            self._heard(False)
+            raise
+        self._heard(status < 500 and status != 429 and not 300 <= status < 400)
         if 200 <= status < 300:
             if len(raw) > MAX_RESPONSE:
                 raise HubError(0, "The Hub's answer was larger than Sync accepts.", "too_large")
@@ -343,6 +353,31 @@ class Hub:
         finally:
             with self._recent_lock:
                 self._waiting.discard(sock)
+
+    def _heard(self, answered: bool) -> None:
+        """A request got an answer, or none: no connection, a Hub that is restarting or broken, or one that said wait."""
+        now = time.time()
+        with self._recent_lock:
+            if answered:
+                if self._quiet and self._quiet[1] is None:
+                    self._quiet = (self._quiet[0], now)
+                self._answered_at = now
+            else:
+                self._quiet = (self._quiet[0] if self._catching_up(now) else self._answered_at, None)
+
+    def _catching_up(self, now: float) -> bool:
+        """The Hub doesn't answer, or does again for no longer than it didn't (CATCH_UP at most)."""
+        if self._quiet is None:
+            return False
+        since, back = self._quiet
+        return back is None or now - back <= min(back - since, CATCH_UP)
+
+    def current_to(self) -> float:
+        """Up to when this device can have seen what the others write: now, or the Hub's last answer before it went
+        quiet, until it is back and the others had the time to write again."""
+        now = time.time()
+        with self._recent_lock:
+            return self._quiet[0] if self._catching_up(now) else now  # type: ignore[index]
 
     def _note_date(self, value: str | None) -> None:
         try:

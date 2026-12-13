@@ -41,6 +41,7 @@ from .hub import Hub, HubError, Offline
 from .keystore import KeystoreError
 
 log = logging.getLogger("luma-connect-sync")
+OLDER_HOLD = 10 * 60       # a Hub that answers with an older account than before is believed after this long
 
 
 class SyncStateError(Exception):
@@ -119,13 +120,29 @@ class Account:
         self._bundle = None
 
     # ------------------------------------------------------------ the Hub's view
+    _older_since: float | None = None      # since when the Hub's answers are older than the one known
+
     def state(self, fresh: bool = True, max_age: float | None = None) -> dict:
         """The Hub's account view. ``max_age``: the copy from a fetch at most this many seconds ago will do."""
         stale = max_age is None or time.monotonic() - self._state_at > max_age
         if (fresh and stale) or self._state is None:
-            self._state = self.hub.get("account")
+            self._state = self._latest(self.hub.get("account"))
             self._state_at = time.monotonic()
         return self._state
+
+    def _latest(self, state: dict) -> dict:
+        """``state``, unless it is from before the one known (an answer that was overtaken, a Hub that lags): a device
+        that joined since isn't in it and would look removed. After OLDER_HOLD it counts: the Hub was set back."""
+        known = self._state
+        older = (known is not None and known.get("account") == state.get("account")
+                 and (state.get("epoch") or 0, state.get("seq") or 0) < (known.get("epoch") or 0, known.get("seq") or 0))
+        if not older:
+            self._older_since = None
+            return state
+        now = time.monotonic()
+        if self._older_since is None:
+            self._older_since = now
+        return state if now - self._older_since > OLDER_HOLD else known  # type: ignore[return-value]
 
     def known_state(self) -> dict | None:
         """The account as last fetched, without asking the Hub (None before the first fetch)."""
