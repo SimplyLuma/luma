@@ -249,6 +249,10 @@ game.account = now;
 game.fetch_from_the_start(&saves)?;     // fetch_changes from ""
 ```
 
+Your fetch loop ends up here as well: when it answers `Failed`, ask for the
+status, then fetch from `""`. An app that only fetches from its saved token stays
+on `Failed` until it does.
+
 Python, through the portal:
 
 ```python
@@ -524,14 +528,32 @@ if result.get_outcome() == LumaSync.SyncOutcome.CONFLICT:
 In changes, a deleted record has an empty version:
 
 ```python
-changes = store.fetch_changes(saved_token, None)
-for record in changes.get_records():
-    if record.get_version():
-        keep(record)
-    else:
-        forget(record.get_name())
-saved_token = changes.get_token()   # save it now; fetch again while changes.get_more()
+def fetch(asked=False):
+    global saved_token
+    try:
+        while True:
+            changes = store.fetch_changes(saved_token, None)
+            for record in changes.get_records():
+                if record.get_version():
+                    keep(record)
+                else:
+                    forget(record.get_name())
+            saved_token = changes.get_token()   # save it now
+            if not changes.get_more():
+                return
+    except GLib.Error as error:
+        if asked or not error.matches(LumaSync.sync_error_quark(), LumaSync.SyncError.FAILED):
+            raise
+    store.refresh_status_sync(None)     # another account may have signed in
+    saved_token = None
+    fetch(asked=True)
+
+store.connect('changed', lambda store: fetch())
+store.connect('notify::status', lambda *_: fetch())
 ```
+
+If your app keeps its own copy of the data, compare `account` before it fetches
+from the start ([When the account changes](#when-the-account-changes)).
 
 **Files.** In the order of [Records with files](#records-with-files):
 
@@ -589,8 +611,13 @@ let signals = sync.subscribe(&["saves", "library"])?;
 let stopper = signals.stopper();
 std::thread::spawn(move || {
     for event in signals {
-        if let Event::Changed { zone, reset, .. } = event {
+        match event {
             // On your main thread: fetch_changes from the saved token, or from "" if `reset`.
+            // On ErrorKind::Failed: `saves.status()`, then fetch from "".
+            Event::Changed { zone, reset, .. } => fetch(zone, reset),
+            // Maybe another account's: ask for the status, compare `account`, then fetch.
+            Event::StatusChanged(_) => status_changed(),
+            _ => {}
         }
     }
 });
