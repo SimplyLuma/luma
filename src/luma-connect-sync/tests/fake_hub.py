@@ -159,6 +159,11 @@ class FakeHub:
                 left = self.paused.get(device, 0) - time.time()
                 if left > 0:
                     raise Refused(429, "rate_limited", "Sync is busy on this device. It will try again shortly.", retry_after=int(left) + 1)
+            if path == "/api/hub/sync/account" and method == "GET":      # Connect's own view: the account's name and its registrations
+                if getattr(self, "nameless", False):
+                    raise Refused(503, "unavailable")
+                return 200, {"dav_username": f"u-{who['account']}",
+                             "overview": {"devices": [{"id": t["device"]} for t in self.tokens.values() if t["account"] == who["account"]]}}
             revoke = path.startswith("/api/hub/sync/devices/") and path.endswith("/revoke")
             if revoke:
                 target = path.split("/")[5]

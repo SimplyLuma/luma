@@ -226,6 +226,8 @@ class Sessions:
             return self._publish(force)
 
     def _publish(self, force: bool) -> str:
+        if self.engine.refuses(ZONE):
+            return "other_account"
         if not _setting("continue-share"):
             return self.withdraw()
         try:

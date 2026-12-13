@@ -97,6 +97,49 @@ The form-factor classes are **Computer** (desktop and laptop), **Handheld** (pho
 - **Secrets never reach a TV.** TVs get Wi-Fi and their own apps' sign-ins, never the password vault.
 - **An app that uses the Connect Sync API is not also folder-snapshotted** unless its store record asks for both.
 
+### 3a. Whose the data on a device is
+
+Sync's state is kept per registration, so a new sign-in starts with an empty one. What is on the device outlives it, and
+belongs to the account it was synced with. `luma_connect_sync/device_data.py` keeps that per data type in `owners.json`
+(mode 0600), as a hash of the Hub's address and the account's name there, the identity `connect_library.py` uses. The
+first cycle of a sign-in asks the Hub for it; until it answers nothing is sent. The engine asks it before it touches a zone; a zone that is in
+neither of its tables can't be used.
+
+| Data type | Another account is signed in | Back on its own account, what was made meanwhile |
+| --- | --- | --- |
+| saved passwords, Wi-Fi networks | held | stays, isn't sent, until it is edited here, equals the account's copy or is deleted here |
+| sign-ins stored inside apps | held | the app keeps them; nothing is sent or stored over them until they are gone from the app |
+| app folders | held | the account's copy applies; the files changed here are kept as a version (30 days, Settings) |
+| settings, appearance, wallpaper, keyboard, dock | held | stays, on this device only (Settings lists it), until it is changed here |
+| installed apps | held | stay; this account isn't told about them |
+| Continue (what is open) | held | a new snapshot replaces the last |
+| live clipboard, Glide, Hop, Nearby, camera offers | go on | live, sealed to the devices on now; nothing stored |
+| device profile | goes on | describes the device |
+| Sync for apps, coediting, records of Luma's own apps | go on | each account has its own stores (ADR-057 §1.8), or the app is refused until it asks whose records they are |
+
+Held means that a read finds nothing and a write is refused, both ways. A deletion made meanwhile isn't one for the
+account: its copy comes back. The first account that syncs on a device gets all types. A new sign-in to the same account
+goes on, also after one that never joined Sync in between: the Hub lists an account's own registrations to it.
+
+What was made meanwhile is told from what the account last had here, item by item. A store that didn't answer in full (a
+locked keyring, NetworkManager starting, an app not listed, an empty folder where a disk belongs) is compared once it
+does, and its contents are remembered, so an item that disappears and comes back isn't new. An item first seen after its
+store answered in full was made by the account signed in, and syncs. Where that can't be told, it stays: an item made
+before the store answered, new secrets under the same attributes inside an app (apps renew tokens by themselves).
+
+`GetState` gives the held types under `other_account`, a sentence each, and under `held` as Luma Connect's other services
+say it: `held`, `held_reason` (`other-account`, `owner-unknown`, `checking`) and, where cheap, `local_count`;
+a type there is nothing of here has no row. `only_here`
+counts what stayed on this device per type. A device's category state is `held`.
+
+A version before this one sends what is held once it runs again. Marked passwords, networks, settings and sign-ins are
+written so that it leaves them alone while they don't change; app folders and the list of apps can't be.
+
+A device that syncs already when this version starts tells the owner from the state folders of its earlier registrations:
+the Hub lists them as the account's, or their zone ids, a keyed hash no other account shares, are. Where two accounts synced a type, or a folder can't be read, the type
+is held for everybody. `ClaimDeviceData` (`luma-connect-sync claim`) then gives it to the account signed in; it is refused
+for data known to be another account's.
+
 ### 4. App state for apps that know nothing about Luma
 
 1. **What is synced.** The app's ADR-052 data folder (for a Flatpak, `~/.var/app/<id>`). For apps that write host dconf, also their dconf path. For Flatpak apps using the secret portal, also their per-app portal secret, so that `data/keyrings/` opens on the other device.
