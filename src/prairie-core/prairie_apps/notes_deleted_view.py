@@ -105,6 +105,8 @@ class NotesDeleted:
             return False
         if getattr(self, '_recorder', None) is not None:
             self._finish_recording()            # kept in the page it was made for
+        if self._in_body():
+            self.set_focus(None)                # what is still being typed goes nowhere, and no caret stays drawn
         if self.deleted is None:
             self._deleted_from = self.current.id if self.current is not None else None
         self._leave_live_page()
