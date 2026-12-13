@@ -1606,6 +1606,9 @@ class NotesDeltaSync:
                     pictures = [sha for sha in conflict.get("attachments", []) or [] if _is_sha(sha)]
                     runs = (self._runs_for(body, pictures, None)
                             if all(self._fetch_picture(sha) for sha in pictures) else ())
+                    details = self._usable_details(conflict, body, pictures)
+                    if details and not detail_blobs(details["runs"]):
+                        runs = tuple(details["runs"])       # Its ticks too.
                     store.update_note(copy.id, title=copy.title, body=body, runs=runs)
                     store.remember_kept_version(version)
                     kept_versions.append(version)

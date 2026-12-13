@@ -106,10 +106,11 @@ class System(Case):
     def test_the_same_line_with_other_words_keeps_both(self):
         self.start()
         self.put(0, "- oat milk", "- eggs", "- bread")
-        self.put(1, "- whole milk", "- eggs", "- bread")
+        self.put(1, "x whole milk", "- eggs", "- bread")
         self.settle()
         for store in self.stores():
-            self.assertEqual(sorted(note.body.split("\n")[0] for note in store.list_notes()), ["oat milk", "whole milk"])
+            self.assertEqual(sorted(shown({"body": note.body, "runs": note.runs})[0] for note in store.list_notes()),
+                             ["- oat milk", "x whole milk"])
 
     def test_three_devices(self):
         self.start(devices=3)
