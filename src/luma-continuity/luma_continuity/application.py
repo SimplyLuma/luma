@@ -1306,6 +1306,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
                     row=self._row(look,issue['title'],issue['detail'],f"lumaui-{issue['icon']}-symbolic")
                     if issue['action']:row.add_suffix(self._suffix_button(issue['action'],lambda do=issue['do']:self._ov_do(do)))
             group=Adw.PreferencesGroup();page.add(group)
+            asked={item['id'] for item in answerable(self.cloud.get('services'))}
             for item in self.cloud.get('services',[]):
                 row=Adw.ActionRow(title=item['name'],subtitle=service_subtitle(item),use_markup=False)
                 row.add_prefix(self._app_icon(SERVICE_APPS.get(item['id'],''),'luma-connect-cloud-symbolic'))
@@ -1315,7 +1316,10 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
                     switch=Gtk.Switch(active=bool(item.get('enabled')),valign=Gtk.Align.CENTER)
                     switch.update_property([Gtk.AccessibleProperty.LABEL],[item['name']])
                     switch.connect('notify::active',self._service_toggled,item)
-                    row.add_suffix(switch);row.set_activatable_widget(switch)
+                    row.add_suffix(switch)
+                    if item['id'] in asked:     # as ov_select: paused until that is answered, or answered with Keep and asked again
+                        row.set_activatable(True);row.connect('activated',lambda *_:self._ask_paused())
+                    else:row.set_activatable_widget(switch)
                 group.add(row)
         # Settings the relay account carries, when it has any this computer can use.
         state=self.state or {}
