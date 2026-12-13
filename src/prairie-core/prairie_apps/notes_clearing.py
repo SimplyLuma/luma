@@ -1,0 +1,156 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Clearing Recently Deleted: pages leave it for good after 30 days, or when the person says so.
+
+The 30 days are counted, never read off the calendar, so a clock that is set wrong cannot clear anything
+early. The library keeps the seconds that have passed as far as this computer can prove them:
+
+- since the last look in the same boot, by the boot clock, which also runs in sleep and which setting the
+  clock does not move;
+- across a restart, by the wall clock when it was set from the network at both ends, and otherwise only
+  the time since this boot. Time that cannot be proven is not counted: a page then stays longer.
+- After more than a week without a look (the computer was off, or an older copy of the library was put
+  back) nothing is cleared for another week.
+
+A page's own count starts at the first look that finds it deleted, and again when its text or its deletion
+changed since. So it starts when this device learns of a deletion, however old that is.
+"""
+from __future__ import annotations
+
+import ctypes
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import sys
+import time
+
+KEEP_DAYS = 30
+DAY = 86400
+#: No look for this long, and nothing is cleared for as long again.
+AWAY = 7 * DAY
+#: Looks closer together than this, with nothing new among the pages, write nothing.
+WRITE_EVERY = 3600
+CLOCK_KEY = "deletion-clock"
+SINCE_KEY = "deleted-since:"
+
+
+@dataclass(frozen=True)
+class Clock:
+    """What this computer can say about time now."""
+    boot: str            # this boot's id
+    running: float       # seconds since it began, sleep included
+    wall: float | None   # the date, when it was set from the network; None when nothing vouches for it
+
+
+def _network_time() -> bool:
+    """Whether the kernel's clock is kept by a time service. Setting the clock by hand clears this."""
+    try:
+        status = ctypes.create_string_buffer(512)       # struct timex with modes=0: only reads
+        return 0 <= ctypes.CDLL(None, use_errno=True).adjtimex(status) < 5
+    except (AttributeError, OSError):
+        return False
+
+
+def clock_now() -> Clock:
+    try:
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+        running = time.clock_gettime(time.CLOCK_BOOTTIME)
+    except (AttributeError, OSError):
+        boot, running = "", 0.0
+    return Clock(boot, running, time.time() if _network_time() else None)
+
+
+def _read(store, key: str) -> dict:
+    row = store.connection.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
+    try:
+        value = json.loads(row[0]) if row else {}
+    except ValueError:
+        value = {}
+    return value if isinstance(value, dict) else {}
+
+
+def _counted(known: dict, now: Clock) -> dict:
+    """The library's clock moved on to `now`: {elapsed, boot, running, wall, at, hold}; at = elapsed when the wall
+    clock was last proven, hold = nothing is cleared before this much has elapsed."""
+    before = elapsed = float(known.get("elapsed", 0))
+    if now.boot and known.get("boot") == now.boot:
+        elapsed += max(0.0, now.running - float(known.get("running", 0)))
+    elif known:
+        elapsed += max(0.0, now.running)                # this boot began after the last look
+        if now.wall is not None and known.get("wall") is not None:
+            elapsed = max(elapsed, float(known["at"]) + now.wall - float(known["wall"]))
+    found = {"elapsed": elapsed, "boot": now.boot, "running": now.running, "wall": known.get("wall"),
+             "at": known.get("at", elapsed), "hold": float(known.get("hold", 0))}
+    if now.wall is not None:
+        found.update(wall=now.wall, at=elapsed)
+    if known and elapsed - before > AWAY:
+        found["hold"] = elapsed + AWAY
+    return found
+
+
+def _look(store, now: Clock | None) -> dict:
+    return _counted(_read(store, CLOCK_KEY), now or clock_now())
+
+
+def _stamp(deleted_at: str, modified_at: str) -> str:
+    return f"{deleted_at}|{modified_at}"
+
+
+def _starts(store, elapsed: float) -> dict[str, tuple[str, float]]:
+    """{page: (its stamp, the count it started at)} of every deleted page; one not seen yet starts now."""
+    known = {key.removeprefix(SINCE_KEY): value for key, value in store.connection.execute(
+        "SELECT key,value FROM metadata WHERE key LIKE ?", (SINCE_KEY + "%",))}
+    found = {}
+    for note_id, deleted_at, modified_at in store.connection.execute(
+            "SELECT id,deleted_at,modified_at FROM notes WHERE deleted_at IS NOT NULL"):
+        stamp, start = _stamp(deleted_at, modified_at), elapsed
+        try:
+            seen = json.loads(known.get(note_id, "{}"))
+            if seen.get("stamp") == stamp:
+                start = min(elapsed, float(seen["elapsed"]))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            pass
+        found[note_id] = stamp, start
+    return found
+
+
+def days_left(store, now: Clock | None = None) -> dict[str, int]:
+    """{page: full days it still has}, at least 1 while it is there. Reads only."""
+    clock = _look(store, now)
+    least = max(0.0, clock["hold"] - clock["elapsed"])
+    return {note_id: max(1, round(max(least, KEEP_DAYS * DAY - (clock["elapsed"] - start)) / DAY))
+            for note_id, (_stamp_, start) in _starts(store, clock["elapsed"]).items()}
+
+
+def days_left_line(days: int | None) -> str:
+    days = KEEP_DAYS if days is None else days
+    return "1 day left" if days == 1 else f"{days} days left"
+
+
+def clear_due(store, now: Clock | None = None) -> list[str]:
+    """Count the time that passed and clear the pages whose 30 days are over. Pages with a notice the person
+    has not answered stay."""
+    with store.connection:
+        store.connection.execute("BEGIN IMMEDIATE")
+        known = _read(store, CLOCK_KEY)
+        clock = _counted(known, now or clock_now())
+        starts = _starts(store, clock["elapsed"])
+        kept = {key.removeprefix(SINCE_KEY) for (key,) in store.connection.execute(
+            "SELECT key FROM metadata WHERE key LIKE ?", (SINCE_KEY + "%",))}
+        new = kept != starts.keys() or any(start == clock["elapsed"] for _s, start in starts.values())
+        if known.get("boot") == clock["boot"] and not new and clock["elapsed"] - float(known["elapsed"]) < WRITE_EVERY:
+            return []
+        put = [(CLOCK_KEY, json.dumps(clock, sort_keys=True))]
+        put += [(SINCE_KEY + i, json.dumps({"stamp": s, "elapsed": e}, sort_keys=True)) for i, (s, e) in starts.items()]
+        store.connection.executemany("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)", put)
+        store.connection.executemany("DELETE FROM metadata WHERE key=?", [(SINCE_KEY + i,) for i in kept - starts.keys()])
+    if clock["elapsed"] < clock["hold"]:
+        due = {}
+    else:
+        waiting = store.deletion_notices()
+        due = {i: s for i, (s, start) in starts.items()
+               if clock["elapsed"] - start >= KEEP_DAYS * DAY and i not in waiting}
+    cleared = store.clear_deleted(due) if due else []
+    store.remove_cleared_files()
+    if cleared:
+        print(f"luma-notes: {len(cleared)} page(s) left Recently Deleted after {KEEP_DAYS} days", file=sys.stderr)
+    return cleared

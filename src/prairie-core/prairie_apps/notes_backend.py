@@ -63,6 +63,9 @@ class Folder:
 # Metadata rows about deletions the account made known to this library (see account_deletion).
 DELETION_KEY = "sync-deletion:"
 NOTICE_KEY = "sync-deletion-notice:"
+# What stays of a page cleared from Recently Deleted: no text (see clear_deleted).
+CLEARED_KEY = "cleared:"
+CLEARED_FILES_KEY = "cleared-files"
 
 
 class NotesStore:
@@ -548,6 +551,78 @@ class NotesStore:
         with self.connection:
             self.connection.executemany("DELETE FROM metadata WHERE key=?", [(NOTICE_KEY + i,) for i in note_ids])
 
+    # ---- pages cleared from Recently Deleted (notes_clearing)
+
+    def clear_deleted(self, pages: dict[str, str], *, by_person: bool = False) -> list[str]:
+        """Delete pages in Recently Deleted for good, the cleared ones returned: {id: "<deleted_at>|<modified_at>"},
+        each only while it is still that very deletion and text. The page's row goes, so no Notes version can
+        restore an empty one; a record without text stays for sync, which still owes the account the deletion
+        perhaps (connect_notes_clearing). ``by_person``: Delete Now, which the other devices follow at once."""
+        gone, files = [], set()
+        self.connection.execute("PRAGMA secure_delete=ON")      # the text is overwritten, not only let go
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            for note_id, stamp in pages.items():
+                row = self.connection.execute("SELECT * FROM notes WHERE id=? AND deleted_at IS NOT NULL", (note_id,)).fetchone()
+                if row is None or f"{row['deleted_at']}|{row['modified_at']}" != stamp:
+                    continue
+                files |= _run_files(row["runs_json"])
+                self.connection.execute("DELETE FROM notes WHERE id=?", (note_id,))      # its document and place go along
+                self.connection.executemany("DELETE FROM metadata WHERE key=?", [
+                    (key + note_id,) for key in ("mark:note:", "deleted-since:", NOTICE_KEY)])
+                self.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)", (CLEARED_KEY + note_id, json.dumps(
+                    {"at": row["deleted_at"], "folder": row["folder_id"], "favorite": bool(row["favorite"]),
+                     "now": bool(by_person)}, sort_keys=True)))
+                gone.append(note_id)
+            if files:
+                files |= set(self._cleared_files())
+                self.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)",
+                                        (CLEARED_FILES_KEY, json.dumps(sorted(files))))
+        self.remove_cleared_files()
+        if gone:
+            try:
+                self.connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()   # nor does it stay in the journal
+            except sqlite3.Error:
+                pass    # another process reads; SQLite does it later
+        return gone
+
+    def _cleared_files(self) -> list[str]:
+        row = self.connection.execute("SELECT value FROM metadata WHERE key=?", (CLEARED_FILES_KEY,)).fetchone()
+        return [name for name in json.loads(row[0]) if isinstance(name, str)] if row else []
+
+    def remove_cleared_files(self) -> None:
+        """Remove the pictures, ink and recordings cleared pages used and no page uses, deleted ones included.
+        The list is written with the clearing, so what was not removed then goes the next time."""
+        if not self._cleared_files():
+            return
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")          # no page is saved with one of them meanwhile
+            used, left = set(), []
+            for (runs,) in self.connection.execute("SELECT runs_json FROM notes"):
+                used |= _run_files(runs)
+            for name in self._cleared_files():
+                if name in used or not STORED_NAME.fullmatch(name):
+                    continue
+                try:
+                    (self.path.parent / name).unlink(missing_ok=True)
+                except OSError:
+                    left.append(name)
+            if left:
+                self.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)",
+                                        (CLEARED_FILES_KEY, json.dumps(left)))
+            else:
+                self.connection.execute("DELETE FROM metadata WHERE key=?", (CLEARED_FILES_KEY,))
+
+    def cleared_pages(self) -> dict[str, dict]:
+        """{id: {"at", "folder", "favorite", "now"}} of the pages cleared here that are not back."""
+        return {row[0].removeprefix(CLEARED_KEY): json.loads(row[1]) for row in self.connection.execute(
+            "SELECT key,value FROM metadata WHERE key LIKE ? AND substr(key,?) NOT IN (SELECT id FROM notes)",
+            (CLEARED_KEY + "%", len(CLEARED_KEY) + 1))}
+
+    def deleted_stamps(self) -> dict[str, str]:
+        return {row[0]: f"{row[1]}|{row[2]}" for row in self.connection.execute(
+            "SELECT id,deleted_at,modified_at FROM notes WHERE deleted_at IS NOT NULL")}
+
     def note_parents(self) -> dict[str, str]:
         """Local sidebar relationships whose endpoints are still in one scope.
 
@@ -890,6 +965,9 @@ RUN_STYLES = V70_RUN_STYLES | frozenset({
 INK_NAME = re.compile(r"^[0-9a-f]{64}\.ink$")
 PICTURE_NAME = re.compile(r"^[0-9a-f]{64}\.(png|jpg|gif|webp)$")
 
+# A stored file beside the library, as clearing names it.
+STORED_NAME = re.compile(r"(attachments|files)/[0-9a-f]{64}\.[a-z0-9]{1,15}")
+
 
 def _validate_runs(body: str, runs: tuple[dict[str, object], ...]) -> None:
     for run in runs:
@@ -922,6 +1000,16 @@ def _validate_runs(body: str, runs: tuple[dict[str, object], ...]) -> None:
             if end != start + 1 or body[start] != '\ufffc':
                 raise ValueError('an attachment must occupy one object character')
             validate_file(run)
+
+
+def _run_files(runs_json: str) -> set[str]:
+    """The stored pictures, ink and recordings a page's formatting names, as paths beside the library."""
+    try:
+        runs = json.loads(runs_json)
+    except ValueError:
+        return set()
+    return {("files/" if run["style"] == "file" else "attachments/") + run["src"] for run in runs
+            if isinstance(run, dict) and run.get("style") in ("image", "ink", "file") and isinstance(run.get("src"), str)}
 
 
 class NoteChangedError(RuntimeError):

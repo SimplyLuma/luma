@@ -9,6 +9,9 @@ A deleted page shows on the note's own surface, so it looks as it did. Nothing c
 it: no page is current (`current` and `_page_note_id` are None), so there is no autosave, no live document
 and no page command; the text, the title and the ink (NoteInk.read_only) take no input. Opening any page
 (`_open_note`: Restore, New note, Back, a search) leaves the view.
+
+Delete Now (the page's bar) and Delete All (the list's heading; on a phone the list's bar) ask once, as nothing
+brings the pages back. A page goes by itself after 30 days (notes_clearing); its line says how many are left.
 """
 from __future__ import annotations
 
@@ -16,9 +19,10 @@ import sqlite3
 
 from gi.repository import Gdk, GLib, Gtk, Pango
 
-from luma_appkit import (BarAction, MarkButton, NavigationTrail, NavigationTrailBar, PanelRow, Place, RowLead, ScrollView,
-                         SidebarRow, apply_type, icons)
+from luma_appkit import (ActionCenter, BarAction, DestructiveDialog, MarkButton, NavigationTrail, NavigationTrailBar, PanelRow, Place, RowLead, ScrollView,
+                         SidebarRow, ToastHost, apply_type, icons)
 
+from .notes_clearing import days_left
 from .notes_deleted import DeletedView, count_deleted, deleted_day, deleted_line
 
 TITLE, ICON = "Recently Deleted", "trash-2"
@@ -26,6 +30,8 @@ TITLE, ICON = "Recently Deleted", "trash-2"
 FIRST_ROWS, MORE_ROWS = 40, 25
 # v71 phone: the list starts under the title island (the list screen is 44 below the window's top).
 PHONE_LIST_TOP = 70
+# The last card clears the bar (it floats 34 up).
+PHONE_LIST_FOOT = 112
 
 
 class _Filler:
@@ -74,23 +80,35 @@ class NotesDeleted:
         self.deleted_heading = NavigationTrailBar(self._deleted_trail)
         self.deleted_heading.set_name('nt-deleted-heading')
         self.deleted_heading.set_visible(False)
+        self.deleted_heading.title.set_hexpand(True)
+        self.deleted_all = Gtk.Button(label='Delete All', valign=Gtk.Align.CENTER)
+        self.deleted_all.add_css_class('lumaui-filter-heading-button')      # the kit's word beside a list's heading
+        self.deleted_all.set_name('nt-delete-all')
+        self.deleted_all.connect('clicked', lambda _b: self._ask_delete_all())
+        self.deleted_heading.append(self.deleted_all)
         self.sidebar.append_header(self.deleted_heading)
         self._deleted_rows = _Filler(self.sidebar_list.append, self._deleted_row)
 
     def _build_deleted_phone(self) -> Gtk.Widget:
         """The phone's list screens: home, and the deleted pages pushed over it."""
         self.deleted_cards = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_start=16, margin_end=16,
-                                     margin_top=PHONE_LIST_TOP, margin_bottom=16)
+                                     margin_top=PHONE_LIST_TOP, margin_bottom=PHONE_LIST_FOOT)
         self.deleted_cards.set_name('nt-deleted-cards')
         self._deleted_cards = _Filler(self.deleted_cards.append, self._deleted_card)
         self._deleted_cards_shown = None
         self.deleted_scroll = ScrollView(self.deleted_cards, vexpand=True, hexpand=True)
         self.deleted_scroll.set_name('nt-deleted-scroll')
+        self.deleted_list_host = ToastHost(self.deleted_scroll)
+        self.deleted_list_host.set_hexpand(True)
+        self.deleted_list_bar = ActionCenter().attach(self.deleted_list_host)
+        self.deleted_list_bar.set_name('nt-deleted-bar')
+        self.deleted_list_bar.show_bar([BarAction('trash-2', 'Delete All', self._ask_delete_all, danger=True,
+                                                  keep_label=True)])
         self.phone_lists = Gtk.Stack(hexpand=True, vexpand=True,
                                      transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
                                      transition_duration=self.layout.stack.get_transition_duration())
         self.phone_lists.add_named(self.phone_list_host, 'notes')
-        self.phone_lists.add_named(self.deleted_scroll, 'deleted')
+        self.phone_lists.add_named(self.deleted_list_host, 'deleted')
         return self.phone_lists
 
     # ── opening and leaving ───────────────────────────────────────────────
@@ -188,6 +206,43 @@ class NotesDeleted:
             self.phone_page = 'note'
             self._show_phone_page()
 
+    def _deleted_said(self, page) -> str:
+        return deleted_line(page.deleted_at, days_left(self.store).get(page.id))
+
+    # ── for good ──────────────────────────────────────────────────────────
+
+    def _ask_delete_now(self) -> None:
+        page = self.deleted.page(self.deleted.open_id) if self.deleted is not None else None
+        if page is None:
+            return
+        title = page.display_title if len(page.display_title) <= 60 else page.display_title[:59].rstrip() + '\u2026'
+        self._ask_for_good(self.editor, f'Delete \u201c{title}\u201d?', 'Delete Now', (page.id,))
+
+    def _ask_delete_all(self) -> None:
+        if self.deleted is None:
+            return
+        pages = tuple(page.id for page in self.deleted.pages)
+        self._ask_for_good(self.deleted_list_host if self.phone else self.editor, f'Delete all {len(pages)} pages?' if len(pages) > 1
+                           else 'Delete 1 page?', 'Delete All', pages)
+
+    def _ask_for_good(self, where, title, action, ids) -> None:
+        """Ask; what is deleted is what was there when asked, so a page that came or changed meanwhile stays."""
+        stamps = {i: stamp for i, stamp in self.store.deleted_stamps().items() if i in ids}
+        DestructiveDialog.ask(where, title=title, body=self._for_good_body(len(stamps)), action=action,
+                              on_confirm=lambda _checked: self._delete_for_good(stamps))
+
+    def _for_good_body(self, count: int) -> str:
+        return 'This can\u2019t be undone.'
+
+    def _delete_for_good(self, stamps: dict[str, str]) -> None:
+        self.store.clear_deleted(stamps, by_person=True)
+        self._say_deleted_elsewhere()           # a notice about one of them is answered
+        if self.deleted is not None:
+            self._follow_deleted()
+        self._reload_sidebar()
+        if self.phone:
+            self._render_phone_list()
+
     def _follow_deleted(self) -> None:
         """The library changed: the view shows what is deleted now; with nothing left it closes."""
         view = self.deleted
@@ -284,7 +339,7 @@ class NotesDeleted:
         self.mark_slot.set_margin_bottom(8 if chosen else 6)
         while (child := self.meta.get_first_child()) is not None:
             self.meta.remove(child)
-        line = apply_type(Gtk.Label(label=deleted_line(note.deleted_at), xalign=0), 'caption')
+        line = apply_type(Gtk.Label(label=self._deleted_said(note), xalign=0), 'caption')
         line.set_name('nt-deleted-line')
         self.meta.append(line)
         self.meta.set_visible(not self.phone)   # a phone says it in the title island
@@ -297,15 +352,18 @@ class NotesDeleted:
         self._render_phone_island()
 
     def _deleted_tools(self) -> bool:
-        """The bar while the view is open: Restore."""
+        """The bar while the view is open: Restore, Delete Now."""
         if self.deleted is None:
             return False
         if self.deleted.open_id is None:
             self.format_toolbar.hide_bar()
         else:
             self.format_toolbar.show_bar([BarAction('rotate-ccw', 'Restore', self._restore_deleted, primary=True,
-                                                    keep_label=True)])
-            self.format_toolbar.bar_row.get_first_child().set_name('nt-restore')
+                                                    keep_label=True, fill=self.phone),
+                                          BarAction('trash-2', 'Delete Now', self._ask_delete_now, danger=True,
+                                                    keep_label=True, fill=self.phone)], fill=self.phone)
+            for child, name in zip(self.format_toolbar.bar_row, ('nt-restore', 'nt-delete-now')):
+                child.set_name(name)
         return True
 
     # ── the sidebar ───────────────────────────────────────────────────────
@@ -406,7 +464,7 @@ class NotesDeleted:
         line.add_css_class('nt-phone-card-text')
         box.append(line)
         card.set_child(box)
-        card.update_property([Gtk.AccessibleProperty.LABEL], [f'{page.display_title}, {deleted_line(page.deleted_at)}'])
+        card.update_property([Gtk.AccessibleProperty.LABEL], [f'{page.display_title}, {self._deleted_said(page)}'])
         card.connect('clicked', lambda _b: self._phone_open_deleted(page.id))
         return card
 
@@ -451,7 +509,7 @@ class NotesDeleted:
         page = self.deleted.page(self.deleted.open_id)
         self.phone_island.set_grow(None)
         self.phone_island.set_status(None)
-        self.phone_island.set_title(TITLE, deleted_line(page.deleted_at) if page is not None else '')
+        self.phone_island.set_title(TITLE, self._deleted_said(page) if page is not None else '')
         self.phone_island.set_lead('back', TITLE if page is not None else 'All notes')
         self._phone_island_shown()
 

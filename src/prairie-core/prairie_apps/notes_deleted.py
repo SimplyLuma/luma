@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """What Notes' Recently Deleted shows: the deleted pages, newest first, and which one is open.
 
-Reads only. Deleting and restoring stay NotesStore's (soft_delete_note, restore_note), so a page
-restored from here syncs as any restored page does.
+Reads only. Deleting, restoring and clearing stay NotesStore's (soft_delete_note, restore_note,
+clear_deleted), so a page restored from here syncs as any restored page does.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
+
+from .notes_clearing import days_left_line
 
 #: Enough of a page's text for its line in a list, read without its formatting or the rest of it.
 PREVIEW_CHARS = 400
@@ -59,12 +61,11 @@ def deleted_day(at: str, now: datetime | None = None) -> str:
     return when.strftime("%b %-d" if when.year == now.year else "%b %-d, %Y")
 
 
-def deleted_line(at: str, now: datetime | None = None) -> str:
-    """The page's own line: Deleted today at 2:05 PM, Deleted yesterday, Deleted Dec 3."""
+def deleted_line(at: str, days: int | None = None, now: datetime | None = None) -> str:
+    """The page's own line: Deleted today \u00b7 30 days left, Deleted Dec 3 \u00b7 21 days left."""
     day = deleted_day(at, now)
-    if day == "Today":
-        return "Deleted today at " + _local(at).strftime("%-I:%M %p")
-    return "Deleted " + (day.lower() if day == "Yesterday" else day) if day else "Deleted"
+    said = "Deleted " + (day.lower() if day in ("Today", "Yesterday") else day) if day else "Deleted"
+    return f"{said} \u00b7 {days_left_line(days)}"
 
 
 class DeletedView:

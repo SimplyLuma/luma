@@ -52,6 +52,8 @@ row.lumaui-row.nt-deleted-row label.lumaui-row-subtitle { color: @luma_ink_secon
 #nt-deleted-heading label.lumaui-trail-title {
   font-size: var(--lumaui-nav-tree-title-size); font-weight: var(--lumaui-nav-tree-folder-weight); letter-spacing: 0;
 }
+#nt-deleted-heading button#nt-delete-all { color: @luma_danger_ink; }
+#nt-meta label#nt-deleted-line { color: @luma_ink; }
 
 /* v71 phone: the list-first home (?phone=1&app=notes, .nlist2). Layout and tokens only. */
 #nt-phone-list { margin: 12px 16px 0; }
