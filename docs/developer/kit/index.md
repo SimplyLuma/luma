@@ -433,7 +433,7 @@ Most of this is automatic once you use the parts.
 ## Tablets
 
 A tablet runs the phone's design with room, never the desktop shell. The
-Tablet presentation, its frame (the 44 px status strip, panes 52 px down,
+Tablet presentation, its frame (the 44 px status strip, panes right below it,
 12 px edges, 20 px page island) and two apps side by side are available. The
 pane rules below were decided on 22 Oct 2026 and their sizes are in the
 tokens; turning them into LumaUI parts that apps get by naming their panes is
@@ -445,7 +445,7 @@ planned. Until then a tablet shows an app's phone layout at tablet size.
   radius, 12 px from the edges).
 - **Portrait, two panes**: list and page; the places are the drawer again,
   unless they are the app's only side pane.
-- Every pane starts under the status strip (52 px down).
+- Every pane starts under the status strip (44 px down).
 - Bars stay the phone's, each under its own pane. Views move to the page's
   title row.
 - No Back and no ☰ while the list is on screen. The selected row shows as a

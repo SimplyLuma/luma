@@ -100,4 +100,4 @@ GUTTER = {'phone': 16, 'phone_tiles': 8}
 PHONE_FRAME = {'status': 44, 'home': 34, 'row_top': 44, 'row_height': 52, 'row_padding_x': 16, 'pill': 44, 'pill_radius': 16, 'island_top': 52, 'back_top': 50, 'list_title_top': 16}
 MODES_LARGE = {'height': 44, 'radius': 14, 'inset': 3, 'button_radius': 11, 'font_size': 14, 'font_weight': 600}
 FACTS_CARD = {'radius': 16, 'padding_x': 16, 'row_height': 48, 'value_weight': 600}
-TABLET_FRAME = {'status': 44, 'top': 52, 'edge': 12, 'island_radius': 20, 'places': 248, 'list': 340, 'details': 300}
+TABLET_FRAME = {'status': 44, 'top': 44, 'edge': 12, 'island_radius': 20, 'places': 248, 'list': 340, 'details': 300}
