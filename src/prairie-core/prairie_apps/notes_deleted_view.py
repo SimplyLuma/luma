@@ -183,6 +183,7 @@ class NotesDeleted:
             self._reload_sidebar()
             return
         self._undo_delete(note_id)
+        self._say_deleted_elsewhere()           # a notice about this page is answered
         if self.phone and self.deleted is None:
             self.phone_page = 'note'
             self._show_phone_page()

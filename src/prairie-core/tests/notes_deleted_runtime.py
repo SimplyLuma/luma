@@ -637,6 +637,16 @@ class OpenPageDeletedTests(NoticeTests):
         self.assertEqual({note.id: note.title for note in self.seed.list_notes() + self.seed.list_notes(deleted=True)
                           if note.id in titles}, titles)
 
+    def test_restored_without_asking_the_notice(self):
+        w = self.type_while_it_goes(self.kept)
+        self.one_notice()
+        if w.phone:
+            w._show_deleted(self.kept.id)
+        w._restore_deleted()
+        pump(.5)
+        self.assertEqual(w.current.id, self.kept.id)
+        self.assertFalse([text for text in self.notices() if 'was deleted' in text])
+
     def test_only_read(self):
         """Nothing was being written: the next page, as when one is deleted here."""
         w = self.open()
