@@ -92,6 +92,20 @@ function grants ()
   return microphone
 end
 
+-- devices / camera, the same way. The portal stores "yes" before it connects
+-- an application, so one without a row has not come through it.
+camera = nil
+
+function films_allowed (app)
+  camera = camera or pps:call ("lookup", "devices", "camera")
+  for _, value in pairs (camera and camera [app] or {}) do
+    if value == "yes" then
+      return true
+    end
+  end
+  return false
+end
+
 -- "yes", "no", or nil when nothing was stored yet. A recorder Luma cannot
 -- name, and any recorder while there is no permission store, counts as "no":
 -- a person's "no" could not be applied to it.
@@ -225,6 +239,53 @@ if PermissionManager ~= nil then
       event:set_data ("permission-manager", application_pm)
     end
   }:register ()
+
+  -- The camera portal's connections. WirePlumber 0.5.18 decides for them too
+  -- (find-portal-access.lua), but takes a change of any "devices" row for the
+  -- camera's: after one application's microphone row changed, an allowed
+  -- application was told "target not found" and a refused one could film.
+  -- The decision is the same here, from the camera's own rows.
+  camera_pm = PermissionManager ()
+  camera_pm:set_default_permissions (Perm.ALL)
+  camera_pm:add_interest_match (function (_, client, _)
+    return films_allowed (client.properties ["pipewire.access.portal.app_id"]) and Perm.ALL or Perm.NONE
+  end, Interest {
+    type = "node",
+    Constraint { "media.role", "=", "Camera" },
+    Constraint { "media.class", "=", "Video/Source" },
+  })
+  -- PipeWire holds such a connection back until it has its permissions.
+  camera_pm:connect ("client-properties-changed", function (_, client)
+    if client:get_property ("pipewire.access.portal.gated") == "true" then
+      client:update_permissions { [0] = "all" }
+    end
+  end)
+
+  SimpleEventHook {
+    name = "luma/application-sound/camera",
+    before = "client/find-portal-access",
+    interests = {
+      EventInterest {
+        Constraint { "event.type", "=", "select-access" },
+      },
+    },
+    execute = function (event)
+      local properties = event:get_subject ().properties
+      local app = properties ["pipewire.access.portal.app_id"]
+      if properties ["pipewire.access"] == "portal" and properties ["pipewire.access.portal.is_portal"] ~= "yes"
+          and app ~= nil and app ~= "" and pps ~= nil
+          and tostring (properties ["pipewire.access.portal.media_roles"]):find ("Camera", 1, true)
+          and event:get_data ("permission-manager") == nil then
+        event:set_data ("permission-manager", camera_pm)
+      end
+    end
+  }:register ()
+
+  camera_pm:activate (Features.ALL, function (_, e)
+    if e then
+      log:warning ("failed to activate the camera permission manager: " .. tostring (e))
+    end
+  end)
 
   application_pm:activate (Features.ALL, function (_, e)
     if e then
@@ -442,7 +503,16 @@ end
 
 if pps ~= nil then
   pps:connect ("changed", function (_, table, id, deleted, permissions)
-    if table ~= "devices" or id ~= "microphone" then
+    if table ~= "devices" then
+      return
+    end
+    if id == "camera" then
+      camera = (not deleted and permissions) or {}
+      if camera_pm ~= nil then
+        camera_pm:update_permissions ()
+      end
+    end
+    if id ~= "microphone" then
       return
     end
     microphone = (not deleted and permissions) or {}

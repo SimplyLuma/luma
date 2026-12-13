@@ -121,6 +121,13 @@ class Script(unittest.TestCase):
         self.assertIn("node:request_destroy ()", script)
         self.assertIn('before = "client/find-config-access"', script)
 
+    def test_the_camera_is_decided_from_its_own_row(self):
+        # WirePlumber 0.5.18 takes any changed "devices" row for the camera's.
+        script = code("application-sound.lua")
+        self.assertIn('pps:call ("lookup", "devices", "camera")', script)
+        self.assertIn('before = "client/find-portal-access"', script)
+        self.assertIn('if id == "camera" then', script)
+
     def test_only_a_stored_no_refuses_and_nobody_is_asked(self):
         script = code("application-sound.lua")
         self.assertIn('return answer (app) ~= "no"', script)
