@@ -58,9 +58,11 @@ def busctl(*args: str) -> dict:
 
 
 def agent(app: str) -> dict:
-    reply = busctl("call", "org.projectluma.Background1", "/org/projectluma/Background1",
-                   "org.projectluma.Background1", "GetAgent", "s", app)
-    return {key: value["data"] for key, value in reply["data"][0].items()}
+    # An app reads only its own agent; the Shell and Settings read them all.
+    reply = shell("GetAgent", app)
+    if "value" not in reply:
+        raise RuntimeError(f"GetAgent {app}: {reply}")
+    return reply["value"]
 
 
 def values(app: str) -> dict:
@@ -290,9 +292,8 @@ print(seen)
            and mask.is_symlink() and os.readlink(mask) == "/dev/null",
            {"flatpak argv": started, "autostart unit masked": mask.is_symlink(),
             "slice": unit_property("app-org.example.Flatchat-agent.service", "Slice")})
-    notify = busctl("call", "org.freedesktop.impl.portal.desktop.luma.background", "/org/freedesktop/portal/desktop",
-                    "org.freedesktop.impl.portal.Background", "NotifyBackground", "oss",
-                    "/org/freedesktop/portal/desktop/notify/background1", "org.example.Flatquiet", "Flatquiet")
+    notify = busctl("call", "org.freedesktop.portal.Desktop", "/org/example/BgaFrontend", "org.example.BgaFrontend",
+                    "Notify", "ss", "org.example.Flatquiet", "Flatquiet")
     stored = busctl("call", "org.freedesktop.impl.portal.PermissionStore", "/org/freedesktop/impl/portal/PermissionStore",
                     "org.freedesktop.impl.portal.PermissionStore", "GetPermission", "sss", "background", "background",
                     "org.example.Flatquiet")
@@ -300,8 +301,8 @@ print(seen)
            notify["data"][1]["result"]["data"] == 1 and stored["data"][0] == ["yes"],
            {"reply": notify["data"], "permission store": stored["data"]})
     app_state = subprocess.run(["runuser", "-u", "luma", "--", "env", *[f"{k}={v}" for k, v in ENV.items()], "busctl", "--user",
-                                "call", "org.freedesktop.impl.portal.desktop.luma.background", "/org/freedesktop/portal/desktop",
-                                "org.freedesktop.impl.portal.Background", "GetAppState"], capture_output=True, text=True)
+                                "call", "org.freedesktop.portal.Desktop", "/org/example/BgaFrontend",
+                                "org.example.BgaFrontend", "GetAppState"], capture_output=True, text=True)
     record("GetAppState refuses to guess when the window list is unavailable",
            app_state.returncode != 0 and "window state is unavailable" in app_state.stderr, app_state.stderr.strip())
     denied = shell("SetAllowed", "org.example.Flatchat", "false")
@@ -324,10 +325,9 @@ print(seen)
     idle = wait(lambda: agent("org.example.Counter")["state"] == "idle" and agent("org.example.Counter"), 20)
     record("Stop Now from the dock stops the agent until its next wake", bool(idle) and idle["last-exit"] == "stopped",
            idle and {k: idle[k] for k in ("state", "last-exit", "last-run")})
-    listing = busctl("call", "org.projectluma.Background1", "/org/projectluma/Background1",
-                     "org.projectluma.Background1", "ListAgents")
-    summary = [{k: item[k]["data"] for k in ("app-id", "state", "decision", "memory", "cpu-percent", "last-run")}
-               for item in listing["data"][0]]
+    listing = shell("ListAgents").get("value", [])
+    summary = [{k: item[k] for k in ("app-id", "state", "decision", "memory", "cpu-percent", "last-run")}
+               for item in listing]
     record("ListAgents reports every agent with state, decision and resource use", len(summary) >= 4, summary)
 
     passed = sum(item["pass"] for item in RESULTS)
