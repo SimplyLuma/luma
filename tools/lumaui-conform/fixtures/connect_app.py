@@ -16,7 +16,7 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GLib, Gio, Gtk  # noqa: E402
 
 Gio.DBusProxy.new_for_bus = staticmethod(lambda *a, **k: None)
 from luma_continuity import application as A, cloud_sync  # noqa: E402

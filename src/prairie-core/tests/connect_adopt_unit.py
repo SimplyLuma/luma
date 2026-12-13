@@ -12,7 +12,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 import connect_library_cutoff_unit as cut
 import connect_library_return_unit as ret
 import connect_library_unit as base
-from prairie_apps import connect_adopt as adopt, connect_library as library, connect_sync as sync
+from prairie_apps import connect_adopt as adopt, connect_collections as collections, connect_library as library, connect_sync as sync
 from prairie_apps.connect_collections import COLLECTIONS
 from prairie_apps.connect_notes import NotesDeltaSync
 
@@ -102,7 +102,8 @@ class Adopt(cut.Dav):
                              ["here", "mine", "mine", "same", "theirs", "theirs", "there"], kind)
             self.assertEqual(self.evo.personal[kind], {})
         places = self.hub.accounts["A"].places
-        self.assertEqual({k: v["latitude"] for k, v in places.items()}, {"Same": 1.0, "Differs": 9.0, "There": 1.0, "Here": 1.0})
+        self.assertEqual({k: v["latitude"] for k, v in places.items()}, {
+            "Same": 1.0, "Differs": 9.0, "There": 1.0, "Here": 1.0, next(k for k in places if len(k) == 36): 5.0})
         kept = list((sync.connect_data_directory(self.env) / "kept").glob("weather-places-*.json"))
         self.assertIn("5.0", "".join(path.read_text() for path in kept))
         self.assertEqual([self.held(name) for name in self.ON], [""] * len(self.ON))
@@ -222,6 +223,76 @@ class Adopt(cut.Dav):
                 break
         print(f"cut off at {at - 1} points", file=sys.stderr)
         self.assertGreater(at, 60)
+
+
+class Lists(unittest.TestCase):
+    """Every list, against a Hub that takes changes one by one, with the ordinary first pass as the control."""
+
+    def play(self, collection, env, theirs, adopting=True):
+        hub, posts = {uid: dict(data) for uid, data in theirs}, []
+        def reply():
+            return {"revision": len(posts), "items": [{"uid": u, "data": d} for u, d in hub.items()]}
+        def post(_url, payload, *, token=""):
+            posts.append(payload)
+            for change in payload["changes"]:
+                hub.pop(change["uid"], None) if change["op"] == "delete" else hub.__setitem__(change["uid"], change["data"])
+            return reply()
+        http = mock.Mock(get_json=lambda _url, token="": reply(), post_json=post)
+        state = {"s|adopting": ["world-clocks", "leaf-books"]} if adopting else {}
+        run = lambda: collections.sync_collection(collection, address="h", token="t", http=http, state=state, scope="s", environment=env, remote_changed=True)
+        def died(*_a, **_kw):
+            raise Died
+        if adopting:        # ended once the list here is written, before anything is noted or sent
+            http.post_json = died
+            try:
+                run()
+            except Died:
+                state.pop(f"s|collection|{collection.name}", None)
+            http.post_json = post
+        run(); run()
+        return hub, dict(collection.read(collection.path(env))[0])
+
+    def setUp(self):
+        import tempfile
+        folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup)
+        self.env = {"HOME": folder.name, "XDG_DATA_HOME": folder.name + "/data", "XDG_DATA_DIRS": folder.name + "/none", "XDG_CONFIG_HOME": folder.name + "/config"}
+
+    def test_clocks_and_alarms(self):
+        alarm = lambda uid, hour: {"uid": uid, "label": uid, "time": f"{hour:02d}:00", "hour": hour, "minute": 0, "days": [], "enabled": True}
+        clock = lambda uid, zone: {"uid": uid, "label": uid, "zone": zone}
+        for collection, key, make, values in ((next(c for c in COLLECTIONS if c.name == "world-clocks"), "world", clock, ("UTC", "Etc/GMT-1")),
+                                              (collections.ALARM_COLLECTIONS["handheld"], "alarms", alarm, (7, 8))):
+            for adopting in (True, False):
+                path = collection.path(self.env); path.parent.mkdir(parents=True, exist_ok=True)
+                read = lambda *rows: (path.write_text(json.dumps({key: list(rows)})), collection.read(path)[0])[1]
+                theirs = read(make("same", values[0]), make("differs", values[0]), make("there", values[0]))
+                mine = dict(read(make("here", values[0]), make("differs", values[1]), make("same", values[0])))
+                hub, here = self.play(collection, self.env, theirs, adopting)
+                with self.subTest(collection.name, adopting=adopting):
+                    self.assertEqual(len(mine), 3)
+                    self.assertEqual(hub["differs"] == dict(theirs)["differs"], adopting, "the ordinary pass overwrites the account's")
+                    if adopting:
+                        self.assertEqual((len(hub), here), (5, hub))
+                        self.assertIn(mine["differs"], [data for uid, data in hub.items() if uid != "differs"])
+
+    def test_books(self):
+        import sqlite3
+        import connect_leaf_unit as leaf
+        books = next(c for c in COLLECTIONS if c.name == "leaf-books")
+        mark = lambda name: {"id": name, "updated": 5.0, "deleted": False, "range": "epubcfi(/6/4!/4/2,/1:0,/1:5)", "colour": "y", "text": name, "note": ""}
+        for adopting in (True, False):
+            path = books.path(self.env); path.unlink(missing_ok=True); path.parent.mkdir(parents=True, exist_ok=True)
+            database = sqlite3.connect(path); database.executescript(leaf.SCHEMA)
+            database.execute("INSERT INTO books (id, title, shelf, added_at, position, position_at) VALUES ('b', 'Fixture', 'reading', 1, 'epubcfi(/6/4!/4)', 9)")
+            database.execute("INSERT INTO highlights VALUES ('mine', 'b', 'epubcfi(/6/4!/4/2,/1:0,/1:5)', 'y', 'mine', '', 1, 5, 5, 0)")
+            database.commit(); database.close()
+            mine = books.read(path)[0][0][1]
+            theirs = [("b", {**mine, "highlights": [mark("theirs")], "position": {"cfi": "epubcfi(/6/2!/4)", "at": 2.0, "device": "x"}}), ("other", {**mine, "book": "other"})]
+            hub, _here = self.play(books, self.env, theirs, adopting)
+            with self.subTest(adopting=adopting):
+                self.assertEqual(sorted(h["id"] for h in hub["b"]["highlights"]), ["mine", "theirs"] if adopting else ["mine"])
+                if adopting:
+                    self.assertEqual((hub["b"]["position"]["at"], sorted(hub)), (9.0, ["b", "other"]))
 
 
 if __name__ == "__main__":
