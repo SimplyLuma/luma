@@ -155,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
 
     from .sync import Sync
     try:
-        sync = Sync()
+        sync = Sync(apps=(None, None))      # apps' stores have one owner, the service: it moves them when an account comes to be known
         if arguments.command == "status":
             try:
                 hub = sync.account.state()

@@ -46,10 +46,11 @@ def app_key(owner: str, app: str) -> str:
 
 
 class AppStore:
-    def __init__(self, root: Path, owner: str, app: str) -> None:
+    def __init__(self, root: Path, owner: str, app: str, key: str = "") -> None:
+        """``key``: the store's name among the stores of every account here (accounts.py)."""
         self.owner, self.app = owner, app
-        self.key = app_key(owner, app)
-        self.folder = root / self.key
+        self.key = key or app_key(owner, app)
+        self.folder = root / app_key(owner, app)
         self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         (self.folder / "files").mkdir(mode=0o700, exist_ok=True)
         self.lock = threading.RLock()
@@ -110,6 +111,36 @@ class AppStore:
         with self.lock:
             self.db.close()
 
+    def move(self, root: Path, key: str) -> None:
+        """The same store in another account's folder; a call that holds it goes on there."""
+        with self.lock:
+            self.db.close()
+            folder = root / self.folder.name
+            try:
+                os.rename(self.folder, folder)
+                self.folder, self.key = folder, key
+            finally:
+                self.db = sqlite3.connect(self.folder / "store.sqlite", check_same_thread=False, isolation_level=None)
+                self.db.execute("PRAGMA synchronous=FULL")
+
+    def writers(self) -> set[str]:
+        """The devices whose versions and leases this store holds ("": written signed out)."""
+        with self.lock:
+            rows = self.db.execute("SELECT hub, pending FROM records").fetchall()
+            holders = {r[0] for r in self.db.execute("SELECT holder FROM leases UNION SELECT holder FROM hub_leases")}
+        versions = [v for hub, pending in rows for v in [*json.loads(hub), *(json.loads(pending) if pending else {}).get("vs", [])]]
+        return {v["w"] for v in versions} | holders
+
+    def keep_unsent(self) -> None:
+        """Everything that is on the Hub goes; what never left stays, as the person's data on this device. It is offered
+        again once the account syncs here again (cycle._reoffer). An on-demand file this device gave is the only copy:
+        it stays too, and the record finds it again when it comes back from the Hub."""
+        with self.lock:
+            self.keep_pending_local()
+            only_here = self.held_files()
+            for label in self.labels():
+                self.reset_zone(label, self.zone(label, create=False)["epoch"], only_here)
+
     def destroy(self) -> None:
         """Everything this app has on this device: mirror, outbox, leases, files (§9.3)."""
         self.close()
@@ -152,11 +183,11 @@ class AppStore:
             self.recount()
         return sorted(assets)
 
-    def reset_zone(self, label: str, epoch: int) -> None:
+    def reset_zone(self, label: str, epoch: int, keep_files: frozenset[str] | set[str] = frozenset()) -> None:
         """The zone moved to another epoch elsewhere (deleted, restored or purged): synced copies go, local-only writes stay."""
         with self.lock:
             keep = [row for lbl, row in self.pending(label) if row["pending"].get("local")]
-            kept_assets = {a for row in keep for a in model.asset_ids(row["pending"].get("vs", []))}
+            kept_assets = {a for row in keep for a in model.asset_ids(row["pending"].get("vs", []))} | keep_files
             for asset in self.drop_zone(label):
                 if asset not in kept_assets:
                     self.drop_file(asset)
@@ -400,9 +431,16 @@ class AppStore:
         with self.lock:
             return int(self.db.execute("SELECT COUNT(*) FROM leases WHERE holder=? AND until>?", (device, now_ms)).fetchone()[0])
 
+    def own_leases(self) -> list[tuple[str, dict]]:
+        """The leases this device asked for or released itself, sent or not."""
+        return self._leases("t>0")
+
     def pending_leases(self) -> list[tuple[str, dict]]:
+        return self._leases("pending=1")
+
+    def _leases(self, which: str) -> list[tuple[str, dict]]:
         with self.lock:
-            rows = self.db.execute("SELECT label, record FROM leases WHERE pending=1").fetchall()
+            rows = self.db.execute(f"SELECT label, record FROM leases WHERE {which}").fetchall()
         return [(label, self.lease(label, record)) for label, record in rows]
 
     # ------------------------------------------------------------ asset files
@@ -484,6 +522,11 @@ class AppStore:
         with self.lock:
             self.db.execute("DELETE FROM files WHERE asset=?", (name,))
         self.unlink(name)
+
+    def held_files(self) -> set[str]:
+        """On-demand files this device gave: the Hub never has them, so this may be the only copy."""
+        with self.lock:
+            return {row[0] for row in self.db.execute("SELECT asset FROM files WHERE kind='held'")}
 
     def held_bytes(self) -> int:
         """On-demand bytes held on this device (never on the Hub); a device-local cap applies (review L1)."""

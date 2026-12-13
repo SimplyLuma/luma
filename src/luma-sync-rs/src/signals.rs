@@ -7,7 +7,7 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use crate::types::Event;
+use crate::types::{Event, StatusInfo};
 
 #[derive(Default)]
 struct Queue {
@@ -20,9 +20,15 @@ struct Queue {
 pub(crate) struct Mailbox {
     queue: Mutex<Queue>,
     ready: Condvar,
+    /// The newest status there is, also from an answer that came after the event waiting here.
+    status: Option<fn() -> Option<StatusInfo>>,
 }
 
 impl Mailbox {
+    pub(crate) fn with_status(newest: fn() -> Option<StatusInfo>) -> Mailbox {
+        Mailbox { status: Some(newest), ..Mailbox::default() }
+    }
+
     fn lock(&self) -> MutexGuard<'_, Queue> {
         self.queue.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -57,7 +63,10 @@ impl Mailbox {
         let mut queue = self.lock();
         loop {
             if let Some(event) = queue.events.pop_front() {
-                return Ok(event);
+                return Ok(match (event, self.status.and_then(|newest| newest())) {
+                    (Event::StatusChanged(_), Some(newest)) => Event::StatusChanged(newest),
+                    (event, _) => event,
+                });
             }
             if queue.ended {
                 return Err(RecvTimeoutError::Disconnected);
@@ -184,6 +193,17 @@ mod tests {
 
     fn changed(zone: &str, sibling: &str, missed: bool) -> Event {
         Event::Changed { zone: zone.into(), siblings: vec![sibling.into()], leases: vec![], reset: false, missed }
+    }
+
+    #[test]
+    fn a_status_read_late_is_the_newest_one() {
+        fn named(account: &str) -> StatusInfo {
+            StatusInfo { account: Some(account.into()), ..StatusInfo::unavailable() }
+        }
+        let mailbox = Arc::new(Mailbox::with_status(|| Some(named("answered"))));
+        let mut signals = Signals::new(mailbox.clone(), None);
+        mailbox.push(Event::StatusChanged(named("signalled before")));
+        assert_eq!(signals.recv_timeout(Duration::ZERO), Ok(Event::StatusChanged(named("answered"))));
     }
 
     fn signals() -> (Arc<Mailbox>, Signals) {

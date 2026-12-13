@@ -107,6 +107,8 @@ struct HubZone {
 }
 
 pub(super) struct Machine {
+    account: String,
+    kept: HashMap<String, Kept>,
     name: String,
     class: DeviceClass,
     pub status: Status,
@@ -125,7 +127,35 @@ pub(super) struct Machine {
     last_seen: Option<i64>,
 }
 
+/// What a device keeps of an account that isn't signed in on it now.
+#[derive(Default)]
+struct Kept {
+    zones: BTreeMap<String, Zone>,
+    files: HashMap<String, LocalFile>,
+    pins: BTreeSet<String>,
+    requests: HashMap<(i64, String), u32>,
+    deletions: BTreeMap<String, u64>,
+    seq: u64,
+    store: u64,
+}
+
+/// One account's side of the Hub.
+#[derive(Default)]
+struct Hub {
+    zones: BTreeMap<String, HubZone>,
+    seq: u64,
+    files: HashMap<String, Arc<[u8]>>,
+}
+
 pub(super) struct World {
+    /// The account whose Hub `hub`, `hub_seq` and `hub_files` are; the others' wait in `hubs`.
+    mounted: String,
+    hubs: HashMap<String, Hub>,
+    stores: u64,
+    /// The account each connection asked about (`None`: it heard of another one and hasn't asked since), and the one it
+    /// was told to start over for.
+    told: HashMap<u64, Option<String>>,
+    restarted: HashMap<u64, String>,
     pub devices: Vec<Machine>,
     pub labels: Option<Vec<String>>,
     now: i64,
@@ -141,6 +171,11 @@ pub(super) struct World {
 impl Default for World {
     fn default() -> World {
         World {
+            mounted: String::new(),
+            hubs: HashMap::new(),
+            stores: 1 << 32,
+            told: HashMap::new(),
+            restarted: HashMap::new(),
             devices: vec![],
             labels: None,
             now: START_MS,
@@ -208,6 +243,8 @@ fn read_all(file: BorrowedFd<'_>, limit: u64) -> Result<Arc<[u8]>> {
 impl World {
     pub fn add_device(&mut self, name: &str, class: DeviceClass) -> usize {
         self.devices.push(Machine {
+            account: String::new(),
+            kept: HashMap::new(),
             name: name.to_owned(),
             class,
             status: Status::Available,
@@ -271,6 +308,7 @@ impl World {
             return info;
         }
         info.usage = Some(self.usage(d));
+        info.account = Some(format!("account:{d}:{}", device.account));
         info.labels = if device.status == Status::NotApproved { Some(vec![]) } else { self.labels.clone() };
         info.zones = device.zones.keys().map(|label| (label.clone(), info.for_zone(label))).collect();
         info.status = zone.map_or(device.status, |zone| info.for_zone(zone));
@@ -341,6 +379,81 @@ impl World {
             (Status::Unavailable, _) => self.portal_is_back(d),
             _ => self.tell(d, None, Event::StatusChanged(self.status(d, None))),
         }
+    }
+
+    /// The Hub of the account signed in on `d`, for what comes next.
+    pub fn mount(&mut self, d: usize) {
+        let account = self.devices[d].account.clone();
+        if account == self.mounted {
+            return;
+        }
+        let next = self.hubs.remove(&account).unwrap_or_default();
+        let hub = Hub {
+            zones: std::mem::replace(&mut self.hub, next.zones),
+            seq: std::mem::replace(&mut self.hub_seq, next.seq),
+            files: std::mem::replace(&mut self.hub_files, next.files),
+        };
+        self.hubs.insert(std::mem::replace(&mut self.mounted, account), hub);
+    }
+
+    pub fn sign_in(&mut self, d: usize, account: &str) {
+        if self.devices[d].account == account {
+            return;
+        }
+        self.revision += 1;
+        self.stores += 1;
+        let fresh = Kept { store: self.stores, ..Kept::default() };
+        let device = &mut self.devices[d];
+        let next = device.kept.remove(account).unwrap_or(fresh);
+        let before = Kept {
+            zones: std::mem::replace(&mut device.zones, next.zones),
+            files: std::mem::replace(&mut device.files, next.files),
+            pins: std::mem::replace(&mut device.pins, next.pins),
+            requests: std::mem::replace(&mut device.requests, next.requests),
+            deletions: std::mem::replace(&mut device.deletions, next.deletions),
+            seq: std::mem::replace(&mut device.seq, next.seq),
+            store: std::mem::replace(&mut device.store, next.store),
+        };
+        let left = std::mem::replace(&mut device.account, account.to_owned());
+        device.kept.insert(left, before);
+        let zones: Vec<String> = device.subscriptions.iter().flat_map(|sub| sub.zones.iter().cloned()).collect();
+        self.told.extend(device.subscriptions.iter().map(|sub| (sub.connection, None)));
+        self.mount(d);
+        self.open_subscribed(d, &zones);
+        self.service_is_back(d);
+    }
+
+    /// From this answer on the connection knows whose data it works with.
+    pub fn told(&mut self, d: usize, connection: u64) {
+        self.told.insert(connection, Some(self.devices[d].account.clone()));
+        self.restarted.remove(&connection);
+    }
+
+    /// A connection that asked about another account does nothing; a new one has nothing from before.
+    pub fn check_account(&mut self, d: usize, connection: u64) -> Result<()> {
+        let account = &self.devices[d].account;
+        if self.told.entry(connection).or_insert_with(|| Some(account.clone())).as_ref() == Some(account) {
+            return Ok(());
+        }
+        Err(Error::new(ErrorKind::Failed, "Another Luma account is signed in on this device now."))
+    }
+
+    /// `fetch_changes` from a connection that hasn't asked since the change: told to start over, it knows once it does.
+    /// Not if the change was signalled to it: then only the status says whose the records are.
+    pub fn starts_over(&mut self, d: usize, connection: u64, token: &str) -> Result<bool> {
+        let Err(error) = self.check_account(d, connection) else {
+            return Ok(false);
+        };
+        let account = self.devices[d].account.clone();
+        if token.is_empty() && self.restarted.get(&connection) == Some(&account) {
+            if self.told.get(&connection) == Some(&None) {
+                return Err(error);
+            }
+            self.told(d, connection);
+            return Ok(false);
+        }
+        self.restarted.insert(connection, account);
+        Ok(true)
     }
 
     pub fn portal_is_back(&mut self, d: usize) {
@@ -987,6 +1100,7 @@ impl World {
     }
 
     pub fn sync(&mut self, d: usize) {
+        self.mount(d);
         let status = self.devices[d].status;
         match status {
             Status::Off | Status::NoAccount | Status::Unverified | Status::Unavailable => return,
