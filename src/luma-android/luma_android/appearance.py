@@ -27,6 +27,11 @@ def accessibility_settings():
     return _settings("org.gnome.desktop.a11y.interface", "high-contrast")
 
 
+def android_settings():
+    """Luma's own Android settings; None before the schema is installed."""
+    return _settings("org.projectluma.android", "screen-off-freeze")
+
+
 def color_scheme():
     interface = settings()
     return "dark" if interface and interface.get_string("color-scheme") == "prefer-dark" else "light"

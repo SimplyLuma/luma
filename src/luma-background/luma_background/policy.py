@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: MPL-2.0
 """Who may run in the background: the person's decisions over Luma's defaults.
 
-A decision is only ever made by the person -- in Settings, in the dock menu,
-in the one-time prompt, or through the portal's own permission tools. The
-defaults decide what happens before that, and only for apps the system
-itself installed. Luma's own apps are not the person's decision: the system
-allows them and they are never asked.
+An app that asks to work in the background may, from its first request, and
+nobody is asked: the person turns it off in Settings, in the dock menu or
+through the portal's own permission tools, and that decision stands. The
+defaults decide what happens before the first request, and only for apps the
+system itself installed. Luma's own apps are not the person's decision: the
+system allows them.
 """
 
 from __future__ import annotations

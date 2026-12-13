@@ -349,7 +349,7 @@ index 85d6c0eb7..f6b8feac0 100644
  on_before_tests (MetaContext *context)
  {
 @@ -1541,6 +1660,8 @@ init_tests (void)
-                    meta_test_timeline_actor_tree_clear);
+                    meta_test_stage_views_offscreen_effect_resource_scale);
    g_test_add_func ("/stage-views/fractional-position",
                     meta_test_stage_views_fractional_position);
 +  g_test_add_func ("/stage-views/redraw-updates-its-views",

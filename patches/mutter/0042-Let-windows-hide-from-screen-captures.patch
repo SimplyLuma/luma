@@ -241,10 +241,10 @@ diff --git a/clutter/clutter/clutter-offscreen-effect.c b/clutter/clutter/clutte
 index 8a046e5..6abf7a0 100644
 --- a/clutter/clutter/clutter-offscreen-effect.c
 +++ b/clutter/clutter/clutter-offscreen-effect.c
-@@ -123,6 +123,9 @@ typedef struct _ClutterOffscreenEffectPrivate
-   int target_height;
+@@ -124,6 +124,9 @@ typedef struct _ClutterOffscreenEffectPrivate
  
    gulong purge_handler_id;
+   gulong resource_scale_changed_id;
 +
 +  /* The cached image was last drawn by a capture paint (see paint()). */
 +  gboolean painted_for_capture;

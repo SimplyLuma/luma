@@ -163,9 +163,10 @@ class S3FloorCoversEveryZone(Members):
         z["generation"] = 1                               # the Hub (with the removed device) hides the new key
         z["keys"] = {1: z["keys"][1]}
         self.b.engine._zones.clear()
-        with self.assertRaises(HubError) as stale:
-            self.b.engine.save("apps", "flatpak:org.example.Two", {"id": "org.example.Two"})
-        self.assertEqual(stale.exception.code, "stale_generation")
+        self.b.engine.save("apps", "flatpak:org.example.Two", {"id": "org.example.Two"})
+        self.assertEqual(z["generation"], 2, "it makes the missing key itself")
+        with self.assertRaises(crypto.CryptoError):
+            c.account.bundle().unwrap_zone_key(zone, 2, crypto.unb64(z["keys"][2]["envelope"]))
 
 
 class S5TokenAloneDeletesNothing(Members):

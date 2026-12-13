@@ -1,0 +1,741 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <noreply@projectluma.org>
+Date: Tue, 1 Dec 2026 19:20:00 +1000
+Subject: [PATCH] Add an opt-in buffered vector compass
+
+Base: iio-sensor-proxy 3.9
+
+Feed gravity from the existing buffered acceleration driver, and take the
+magnetic vector buffer only when clients claim the compass.
+
+diff --git a/src/drivers.h b/src/drivers.h
+index 5e0347c..3b313eb 100644
+--- a/src/drivers.h
++++ b/src/drivers.h
+@@ -32,6 +32,7 @@ typedef struct {
+ 	int accel_y;
+ 	int accel_z;
+ 	AccelScale scale;
++	gint64 timestamp_ns;
+ } AccelReadings;
+ 
+ typedef struct {
+@@ -60,6 +61,7 @@ typedef struct {
+ 	SensorDevice * (*open)        (GUdevDevice        *device);
+ 	void           (*set_polling) (SensorDevice       *device,
+ 				       gboolean            state);
++	void           (*update_accel) (SensorDevice *, const AccelReadings *);
+ 	void           (*close)       (SensorDevice       *device);
+ } SensorDriver;
+ 
+@@ -158,6 +160,8 @@ extern SensorDriver iio_poll_light;
+ extern SensorDriver hwmon_light;
+ extern SensorDriver iio_buffer_light;
+ extern SensorDriver iio_buffer_compass;
++extern SensorDriver iio_buffer_magn_compass;
++void iio_buffer_accel_set_fast (SensorDevice *sensor, gboolean fast);
+ extern SensorDriver iio_poll_proximity;
+ extern SensorDriver input_proximity;
+ 
+diff --git a/src/drv-iio-buffer-accel.c b/src/drv-iio-buffer-accel.c
+index 5900ac5..7dd2478 100644
+--- a/src/drv-iio-buffer-accel.c
++++ b/src/drv-iio-buffer-accel.c
+@@ -18,6 +18,7 @@
+ 
+ typedef struct {
+ 	guint              timeout_id;
++	gboolean           fast;
+ 
+ 	GUdevDevice *dev;
+ 	char *dev_path;
+@@ -34,7 +35,7 @@ process_scan (IIOSensorData data, SensorDevice *sensor_device)
+ 	int i;
+ 	int accel_x, accel_y, accel_z;
+ 	gboolean present_x, present_y, present_z;
+-	AccelReadings readings;
++	AccelReadings readings = { 0 };
+ 	AccelVec3 tmp;
+ 	AccelScale scale;
+ 
+@@ -57,6 +58,9 @@ process_scan (IIOSensorData data, SensorDevice *sensor_device)
+ 	process_scan_1(data.data + drv_data->buffer_data->scan_size*i, drv_data->buffer_data, "in_accel_y", &accel_y, &scale.y, &present_y);
+ 	process_scan_1(data.data + drv_data->buffer_data->scan_size*i, drv_data->buffer_data, "in_accel_z", &accel_z, &scale.z, &present_z);
+ 
++	if (!present_x || !present_y || !present_z)
++		return 0;
++
+ 	g_debug ("Accel read from IIO on '%s': %d, %d, %d (scale %lf,%lf,%lf)", sensor_device->name,
+ 		 accel_x, accel_y, accel_z,
+ 		 scale.x, scale.y, scale.z);
+@@ -73,6 +77,8 @@ process_scan (IIOSensorData data, SensorDevice *sensor_device)
+ 	readings.accel_y = tmp.y;
+ 	readings.accel_z = tmp.z;
+ 	copy_accel_scale (&readings.scale, scale);
++	readings.timestamp_ns = iio_scan_timestamp (
++		data.data + drv_data->buffer_data->scan_size*i, drv_data->buffer_data);
+ 	sensor_device->callback_func (sensor_device, (gpointer) &readings, sensor_device->user_data);
+ 
+ 	return 1;
+@@ -139,13 +145,27 @@ iio_buffer_accel_set_polling (SensorDevice *sensor_device,
+ 
+ 	if (state) {
+ 		enable_ring_buffer (drv_data->buffer_data);
+-		drv_data->timeout_id = g_timeout_add (700, read_orientation, sensor_device);
++		drv_data->timeout_id = g_timeout_add (drv_data->fast ? 20 : 700, read_orientation, sensor_device);
+ 		g_source_set_name_by_id (drv_data->timeout_id, "[iio_buffer_accel_set_polling] read_orientation");
+ 
+ 		read_orientation (sensor_device);
+ 	}
+ }
+ 
++void
++iio_buffer_accel_set_fast (SensorDevice *sensor, gboolean fast)
++{
++	DrvData *drv = sensor->priv;
++
++	if (drv->fast == fast)
++		return;
++	drv->fast = fast;
++	if (drv->timeout_id) {
++		g_source_remove (drv->timeout_id);
++		drv->timeout_id = g_timeout_add (fast ? 20 : 700, read_orientation, sensor);
++	}
++}
++
+ static SensorDevice *
+ iio_buffer_accel_open (GUdevDevice *device)
+ {
+diff --git a/src/drv-iio-buffer-magn-compass.c b/src/drv-iio-buffer-magn-compass.c
+new file mode 100644
+index 0000000..b075851
+--- /dev/null
++++ b/src/drv-iio-buffer-magn-compass.c
+@@ -0,0 +1,245 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#include "drivers.h"
++#include "iio-buffer-utils.h"
++#include "utils.h"
++#include "vector-heading.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <math.h>
++#include <string.h>
++#include <time.h>
++#include <unistd.h>
++
++#define BIAS_FILE "/etc/iio-sensor-proxy/compass-bias.conf"
++#define PAIR_NS G_GINT64_CONSTANT (30000000)
++#define MAX_AGE_NS G_GINT64_CONSTANT (120000000)
++
++typedef struct {
++	GUdevDevice *dev;
++	char *path;
++	BufferDrvData *buffer;
++	int fd;
++	double matrix[9];
++	double bias[3];
++	double previous;
++	gint64 last_timestamp;
++	gint64 last_publish;
++} MagnCompass;
++
++static gboolean
++parse_vector (const char *text, const char *separators, double *values, guint count)
++{
++	g_auto(GStrv) fields = g_strsplit_set (text, separators, -1);
++	guint n = 0;
++
++	for (guint i = 0; fields[i]; i++) {
++		char *end;
++		char *word = g_strstrip (fields[i]);
++
++		if (!*word)
++			continue;
++		if (n == count)
++			return FALSE;
++		values[n] = g_ascii_strtod (word, &end);
++		if (end == word || *end || !isfinite (values[n]))
++			return FALSE;
++		n++;
++	}
++	return n == count;
++}
++
++static gboolean
++discover (GUdevDevice *device)
++{
++	const char *label = g_udev_device_get_sysfs_attr (device, "label");
++	const char *selected = g_udev_device_get_property (device, "LUMA_COMPASS_MAGNETOMETER");
++
++	return g_strcmp0 (g_udev_device_get_subsystem (device), "iio") == 0 &&
++	       selected && *selected && g_strcmp0 (label, selected) == 0 &&
++	       g_udev_device_get_sysfs_attr (device, "in_magn_mount_matrix") &&
++	       g_udev_device_get_sysfs_attr (device, "scan_elements/in_timestamp_type");
++}
++
++static SensorDevice *
++magn_open (GUdevDevice *device)
++{
++	const char *matrix = g_udev_device_get_sysfs_attr (device, "in_magn_mount_matrix");
++	g_autofree char *path = get_device_file (device);
++	double values[9];
++	SensorDevice *sensor;
++	MagnCompass *drv;
++
++	if (!path || !matrix || !parse_vector (matrix, ",;", values, 9))
++		return NULL;
++	sensor = g_new0 (SensorDevice, 1);
++	drv = g_new0 (MagnCompass, 1);
++	sensor->priv = drv;
++	sensor->name = g_strdup (g_udev_device_get_sysfs_attr (device, "label"));
++	drv->dev = g_object_ref (device);
++	drv->path = g_steal_pointer (&path);
++	drv->fd = -1;
++	memcpy (drv->matrix, values, sizeof values);
++	return sensor;
++}
++
++static void
++polling (SensorDevice *sensor, gboolean active)
++{
++	MagnCompass *drv = sensor->priv;
++	g_autofree char *contents = NULL;
++	g_autoptr(GError) error = NULL;
++	g_autofree char *enabled = NULL;
++	g_autofree char *enable_path = NULL;
++
++	if (active == (drv->fd >= 0))
++		return;
++	if (!active) {
++		close (drv->fd);
++		drv->fd = -1;
++		g_clear_pointer (&drv->buffer, buffer_drv_data_free);
++		return;
++	}
++
++	memset (drv->bias, 0, sizeof drv->bias);
++	if (g_file_get_contents (BIAS_FILE, &contents, NULL, &error)) {
++		if (!parse_vector (contents, " \t\r\n", drv->bias, 3)) {
++			g_warning ("Invalid magnetic bias in %s", BIAS_FILE);
++			return;
++		}
++	} else if (!g_error_matches (error, G_FILE_ERROR, G_FILE_ERROR_NOENT)) {
++		g_warning ("Cannot read %s: %s", BIAS_FILE, error->message);
++		return;
++	}
++
++	enable_path = g_build_filename (g_udev_device_get_sysfs_path (drv->dev), "buffer", "enable", NULL);
++	if (!g_file_get_contents (enable_path, &enabled, NULL, NULL) ||
++	    g_strcmp0 (g_strstrip (enabled), "0") != 0) {
++		g_warning ("Magnetometer buffer is already owned or unavailable");
++		return;
++	}
++	drv->fd = open (drv->path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
++	if (drv->fd < 0) {
++		g_warning ("Cannot open %s: %s", drv->path, g_strerror (errno));
++		return;
++	}
++	drv->buffer = buffer_drv_data_new (drv->dev);
++	if (!drv->buffer || drv->buffer->scan_size <= 0) {
++		g_clear_pointer (&drv->buffer, buffer_drv_data_free);
++		close (drv->fd);
++		drv->fd = -1;
++		return;
++	}
++	drv->last_timestamp = 0;
++	drv->last_publish = 0;
++}
++
++static void
++invalidate (SensorDevice *sensor)
++{
++	MagnCompass *drv = sensor->priv;
++	CompassReadings readings = { .heading = -1 };
++
++	if (!drv->last_timestamp)
++		return;
++	drv->last_timestamp = 0;
++	drv->last_publish = 0;
++	sensor->callback_func (sensor, &readings, sensor->user_data);
++}
++
++static void
++update_accel (SensorDevice *sensor, const AccelReadings *accel)
++{
++	MagnCompass *drv = sensor->priv;
++	g_autoptr(IIOSensorData) scan = NULL;
++	const char *axis[] = { "in_magn_x", "in_magn_y", "in_magn_z" };
++	double m[3], corrected[3], gravity[3], best[3], heading;
++	gint64 now, best_time = 0, best_delta = PAIR_NS + 1;
++	struct timespec boot;
++	ssize_t bytes;
++	CompassReadings readings;
++
++	if (drv->fd < 0 || clock_gettime (CLOCK_BOOTTIME, &boot) != 0)
++		return;
++	now = (gint64) boot.tv_sec * G_GINT64_CONSTANT (1000000000) + boot.tv_nsec;
++	if (drv->last_timestamp && now - drv->last_timestamp > MAX_AGE_NS)
++		invalidate (sensor);
++	if (accel->timestamp_ns <= 0 || accel->timestamp_ns > now ||
++	    now - accel->timestamp_ns > MAX_AGE_NS)
++		return;
++
++	scan = iio_sensor_data_new (drv->buffer->scan_size * 128);
++	bytes = read (drv->fd, scan->data, drv->buffer->scan_size * 128);
++	if (bytes < 0 && errno != EAGAIN && errno != EINTR)
++		g_debug ("Cannot read %s: %s", drv->path, g_strerror (errno));
++	for (ssize_t offset = 0; offset + drv->buffer->scan_size <= bytes;
++	     offset += drv->buffer->scan_size) {
++		char *record = scan->data + offset;
++		gint64 ts = iio_scan_timestamp (record, drv->buffer);
++		gint64 delta;
++
++		if (ts <= drv->last_timestamp || ts > now || now - ts > MAX_AGE_NS)
++			continue;
++		delta = ABS (ts - accel->timestamp_ns);
++		if (delta >= best_delta)
++			continue;
++		for (guint i = 0; i < 3; i++) {
++			gboolean present;
++			double scale;
++			int raw;
++
++			process_scan_1 (record, drv->buffer, axis[i], &raw, &scale, &present);
++			if (!present || !(scale > 0) || !isfinite (scale)) {
++				invalidate (sensor);
++				return;
++			}
++			m[i] = raw * scale;
++		}
++		memcpy (best, m, sizeof best);
++		best_time = ts;
++		best_delta = delta;
++	}
++	if (!best_time)
++		return;
++
++	for (guint i = 0; i < 3; i++)
++		corrected[i] = drv->matrix[i*3] * best[0] + drv->matrix[i*3+1] * best[1] +
++		               drv->matrix[i*3+2] * best[2] - drv->bias[i];
++	gravity[0] = accel->accel_x * accel->scale.x;
++	gravity[1] = accel->accel_y * accel->scale.y;
++	gravity[2] = accel->accel_z * accel->scale.z;
++	if (!vector_heading (gravity, corrected, &heading)) {
++		invalidate (sensor);
++		return;
++	}
++	if (drv->last_timestamp && best_time - drv->last_timestamp <= MAX_AGE_NS)
++		heading = vector_heading_smooth (drv->previous, heading);
++	drv->last_timestamp = best_time;
++	drv->previous = heading;
++	if (drv->last_publish && best_time - drv->last_publish < G_GINT64_CONSTANT (100000000))
++		return;
++	drv->last_publish = best_time;
++	readings.heading = heading;
++	sensor->callback_func (sensor, &readings, sensor->user_data);
++}
++
++static void
++magn_close (SensorDevice *sensor)
++{
++	MagnCompass *drv = sensor->priv;
++
++	g_object_unref (drv->dev);
++	g_free (drv->path);
++	g_free (drv);
++	g_free (sensor);
++}
++
++SensorDriver iio_buffer_magn_compass = {
++	.driver_name = "IIO Vector Compass",
++	.type = DRIVER_TYPE_COMPASS,
++	.discover = discover,
++	.open = magn_open,
++	.set_polling = polling,
++	.close = magn_close,
++	.update_accel = update_accel,
++};
+diff --git a/src/iio-buffer-utils.c b/src/iio-buffer-utils.c
+index 29163ee..a384d6b 100644
+--- a/src/iio-buffer-utils.c
++++ b/src/iio-buffer-utils.c
+@@ -561,6 +561,24 @@ process_scan_1 (char              *data,
+ 		g_warning ("IIO channel '%s' could not be found", ch_name);
+ }
+ 
++gint64
++iio_scan_timestamp (const char *record, BufferDrvData *data)
++{
++	for (int i = 0; i < data->channels_count; i++) {
++		iio_channel_info *info = data->channels[i];
++		guint64 value;
++
++		if (strcmp (info->name, "in_timestamp") != 0)
++			continue;
++		if (info->bytes != 8 || info->bits_used != 64 || info->shift ||
++		    !info->is_signed || info->location > data->scan_size - 8)
++			return 0;
++		memcpy (&value, record + info->location, sizeof value);
++		return info->be ? GUINT64_FROM_BE (value) : GUINT64_FROM_LE (value);
++	}
++	return 0;
++}
++
+ /**
+  * iio_round_sampling_frequency: Round sampling_frequency to a supported value
+  * @dev: the IIO device to round the sampling frequency for
+diff --git a/src/iio-buffer-utils.h b/src/iio-buffer-utils.h
+index 2b95625..147d53a 100644
+--- a/src/iio-buffer-utils.h
++++ b/src/iio-buffer-utils.h
+@@ -33,6 +33,8 @@ IIOSensorData *iio_sensor_data_new (gsize size);
+ void iio_sensor_data_free (IIOSensorData *data);
+ G_DEFINE_AUTOPTR_CLEANUP_FUNC(IIOSensorData, iio_sensor_data_free)
+ 
++gint64 iio_scan_timestamp (const char *record, BufferDrvData *data);
++
+ void process_scan_1                    (char              *data,
+ 				        BufferDrvData     *buffer_data,
+ 				        const char        *ch_name,
+diff --git a/src/iio-sensor-proxy.c b/src/iio-sensor-proxy.c
+index 9c7e8cd..70d5e68 100644
+--- a/src/iio-sensor-proxy.c
++++ b/src/iio-sensor-proxy.c
+@@ -62,6 +62,8 @@ typedef struct {
+ 
+ 	/* Compass */
+ 	gdouble previous_heading;
++	guint sleep_subscription;
++	gboolean sleeping;
+ 
+ 	/* Proximity */
+ 	gboolean previous_prox_near;
+@@ -79,6 +81,7 @@ static const SensorDriver * const drivers[] = {
+ 	&iio_buffer_compass,
+ 	&iio_poll_proximity,
+ 	&input_proximity,
++	&iio_buffer_magn_compass,
+ #ifdef HAS_LIBSSC
+ 	&ssc_proximity,
+ 	&ssc_light,
+@@ -147,7 +150,8 @@ find_sensors (GUdevClient *client,
+ 
+ 		for (i = 0; i < G_N_ELEMENTS(drivers); i++) {
+ 			SensorDriver *driver = (SensorDriver *) drivers[i];
+-			if (!driver_type_exists (data, driver->type) &&
++			if (driver != &iio_buffer_magn_compass &&
++			    !driver_type_exists (data, driver->type) &&
+ 			    driver_discover (driver, dev)) {
+ 				g_debug ("Found device %s of type %s at %s",
+ 					 g_udev_device_get_sysfs_path (dev),
+@@ -167,6 +171,18 @@ find_sensors (GUdevClient *client,
+ 			break;
+ 	}
+ 
++	/* Only use the opt-in fallback if no scalar compass was found. */
++	if (!driver_type_exists (data, DRIVER_TYPE_COMPASS)) {
++		for (l = devices; l != NULL; l = l->next) {
++			if (!driver_discover (&iio_buffer_magn_compass, l->data))
++				continue;
++			UDEV_DEVICE_FOR_TYPE(DRIVER_TYPE_COMPASS) = g_object_ref (l->data);
++			DRIVER_FOR_TYPE(DRIVER_TYPE_COMPASS) = &iio_buffer_magn_compass;
++			found = TRUE;
++			break;
++		}
++	}
++
+ 	g_list_free_full (devices, g_object_unref);
+ 	return found;
+ }
+@@ -405,6 +421,56 @@ any_sensors_left (SensorData *data)
+ 	return exists;
+ }
+ 
++static gboolean
++vector_compass (SensorData *data)
++{
++	return DRIVER_FOR_TYPE(DRIVER_TYPE_COMPASS) == &iio_buffer_magn_compass;
++}
++
++static gboolean
++vector_accel (SensorData *data)
++{
++	return DRIVER_FOR_TYPE(DRIVER_TYPE_ACCEL) == &iio_buffer_accel &&
++	       g_strcmp0 (g_udev_device_get_property (
++	                  UDEV_DEVICE_FOR_TYPE(DRIVER_TYPE_ACCEL), "LUMA_COMPASS_ACCEL"),
++	                  "1") == 0;
++}
++
++static void
++update_vector_polling (SensorData *data)
++{
++	SensorDevice *accel = DEVICE_FOR_TYPE(DRIVER_TYPE_ACCEL);
++	gboolean compass_active;
++
++	if (!vector_compass (data))
++		return;
++
++	compass_active = !data->sleeping && vector_accel (data) &&
++	                 g_hash_table_size (data->clients[DRIVER_TYPE_COMPASS]) > 0;
++	if (!compass_active && data->previous_heading != -1) {
++		data->previous_heading = -1;
++		send_dbus_event (data, PROP_COMPASS_HEADING);
++	}
++	driver_set_polling (DEVICE_FOR_TYPE(DRIVER_TYPE_COMPASS), compass_active);
++	if (accel && vector_accel (data)) {
++		iio_buffer_accel_set_fast (accel, compass_active);
++		driver_set_polling (accel, compass_active ||
++		                    g_hash_table_size (data->clients[DRIVER_TYPE_ACCEL]) > 0);
++	}
++}
++
++static void
++sleep_changed (GDBusConnection *connection, const gchar *sender,
++               const gchar *path, const gchar *interface, const gchar *signal_name,
++               GVariant *parameters, gpointer user_data)
++{
++	SensorData *data = user_data;
++
++	g_variant_get (parameters, "(b)", &data->sleeping);
++	if (data->clients[DRIVER_TYPE_COMPASS])
++		update_vector_polling (data);
++}
++
+ static void
+ client_release (SensorData            *data,
+ 		const char            *sender,
+@@ -423,6 +489,13 @@ client_release (SensorData            *data,
+ 
+ 	g_hash_table_remove (ht, sender);
+ 
++	if (vector_compass (data) &&
++	    (driver_type == DRIVER_TYPE_COMPASS ||
++	     (driver_type == DRIVER_TYPE_ACCEL && vector_accel (data)))) {
++		update_vector_polling (data);
++		return;
++	}
++
+ 	if (driver_type_exists (data, driver_type) &&
+ 	    g_hash_table_size (ht) == 0) {
+ 		SensorDevice *sensor_device = DEVICE_FOR_TYPE(driver_type);
+@@ -522,6 +595,15 @@ handle_generic_method_call (SensorData            *data,
+ 							   NULL);
+ 		g_hash_table_insert (ht, g_strdup (sender), GUINT_TO_POINTER (watch_id));
+ 
++		/* An uncalibrated or disturbed field can remain invalid indefinitely. */
++		if (vector_compass (data) &&
++		    (driver_type == DRIVER_TYPE_COMPASS ||
++		     (driver_type == DRIVER_TYPE_ACCEL && vector_accel (data)))) {
++			update_vector_polling (data);
++			g_dbus_method_invocation_return_value (invocation, NULL);
++			return;
++		}
++
+ 		if (driver_type_exists (data, driver_type)) {
+ 			SensorDevice *sensor_device = DEVICE_FOR_TYPE(driver_type);
+ 
+@@ -746,6 +828,10 @@ bus_acquired_handler (GDBusConnection *connection,
+ 		data->clients[i] = create_clients_hash_table ();
+ 
+ 	data->connection = g_object_ref (connection);
++	data->sleep_subscription = g_dbus_connection_signal_subscribe (
++		connection, "org.freedesktop.login1", "org.freedesktop.login1.Manager",
++		"PrepareForSleep", "/org/freedesktop/login1", NULL,
++		G_DBUS_SIGNAL_FLAGS_NONE, sleep_changed, data, NULL);
+ }
+ 
+ static void
+@@ -784,6 +870,8 @@ name_acquired_handler (GDBusConnection *connection,
+ 	if (!any_sensors_left (data))
+ 		goto bail;
+ 
++	if (vector_compass (data))
++		data->previous_heading = -1;
+ 	send_dbus_event (data, PROP_ALL);
+ 	send_dbus_event (data, PROP_ALL_COMPASS);
+ 	return;
+@@ -890,6 +978,8 @@ accel_changed_func (SensorDevice *sensor_device,
+ 	}
+ 
+ 	maybe_notify_sensor_startup_finished (data, DRIVER_TYPE_ACCEL);
++	if (vector_compass (data) && vector_accel (data))
++		iio_buffer_magn_compass.update_accel (DEVICE_FOR_TYPE(DRIVER_TYPE_COMPASS), readings);
+ }
+ 
+ static void
+@@ -1015,6 +1105,8 @@ free_sensor_data (SensorData *data)
+ 
+ 	g_clear_object (&data->auth);
+ 	g_clear_pointer (&data->introspection_data, g_dbus_node_info_unref);
++	if (data->sleep_subscription)
++		g_dbus_connection_signal_unsubscribe (data->connection, data->sleep_subscription);
+ 	g_clear_object (&data->connection);
+ 	g_clear_object (&data->client);
+ 	g_clear_pointer (&data->loop, g_main_loop_unref);
+@@ -1044,6 +1136,8 @@ sensor_changes (GUdevClient *client,
+ 					 driver_type_to_str (i),
+ 					 g_udev_device_get_sysfs_path (dev));
+ 
++				gboolean was_vector = i == DRIVER_TYPE_COMPASS && vector_compass (data);
++
+ 				g_clear_object (&UDEV_DEVICE_FOR_TYPE(i));
+ 				driver_close (DEVICE_FOR_TYPE(i));
+ 				DEVICE_FOR_TYPE(i) = NULL;
+@@ -1071,6 +1165,12 @@ sensor_changes (GUdevClient *client,
+ 					}
+ 				}
+ 
++				if (was_vector && vector_accel (data)) {
++					SensorDevice *accel = DEVICE_FOR_TYPE(DRIVER_TYPE_ACCEL);
++					iio_buffer_accel_set_fast (accel, FALSE);
++					driver_set_polling (accel, g_hash_table_size (data->clients[DRIVER_TYPE_ACCEL]) > 0);
++				}
++				update_vector_polling (data);
+ 				send_driver_changed_dbus_event (data, i);
+ 			}
+ 		}
+@@ -1103,7 +1203,14 @@ sensor_changes (GUdevClient *client,
+ 
+ 					ht = data->clients[driver->type];
+ 
+-					if (g_hash_table_size (ht) > 0) {
++					if (vector_compass (data) &&
++					    (driver->type == DRIVER_TYPE_COMPASS ||
++					     driver->type == DRIVER_TYPE_ACCEL)) {
++						if (driver->type == DRIVER_TYPE_COMPASS)
++							data->previous_heading = -1;
++						update_vector_polling (data);
++						send_driver_changed_dbus_event (data, driver->type);
++					} else if (g_hash_table_size (ht) > 0) {
+ 						SensorDevice *sensor_device = DEVICE_FOR_TYPE(driver->type);
+ 
+ 						/* Sensor just appeared but it's already claimed by some clients. Wait
+diff --git a/src/meson.build b/src/meson.build
+index 3337e24..861939d 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -34,6 +34,8 @@ sources = [
+   'drv-hwmon-light.c',
+   'drv-iio-buffer-light.c',
+   'drv-iio-buffer-compass.c',
++  'drv-iio-buffer-magn-compass.c',
++  'vector-heading.c',
+   'drv-iio-poll-proximity.c',
+   'drv-input-proximity.c',
+   'iio-buffer-utils.c',
+@@ -83,6 +85,13 @@ test_orientation = executable('test-orientation',
+ 
+ test('test-orientation', test_orientation)
+ 
++test_heading = executable('test-vector-heading',
++  ['test-vector-heading.c', 'vector-heading.c'],
++  dependencies: mathlib_dep,
++  install: false,
++)
++test('test-vector-heading', test_heading)
++
+ if get_option('gtk-tests')
+   executable('test-orientation-gtk',
+     [ 'test-orientation-gtk.c', 'orientation.c', 'accel-scale.c' ],
+diff --git a/src/test-vector-heading.c b/src/test-vector-heading.c
+new file mode 100644
+index 0000000..4770d23
+--- /dev/null
++++ b/src/test-vector-heading.c
+@@ -0,0 +1,29 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#include "vector-heading.h"
++
++#include <assert.h>
++#include <math.h>
++#include <stdio.h>
++
++int
++main (void)
++{
++	const double up[] = { 0, 0, 9.8 };
++	const double cardinals[][3] = { {0,.4,0}, {-.4,0,0}, {0,-.4,0}, {.4,0,0} };
++	double d = sqrt (.5), heading;
++
++	for (int i = 0; i < 4; i++) {
++		assert (vector_heading (up, cardinals[i], &heading));
++		assert (fabs (heading - i * 90) < 1e-8);
++	}
++	assert (vector_heading ((double[]){9.8*d,0,9.8*d}, (double[]){-.1*d,0,.5*d}, &heading));
++	assert (fabs (heading - 90) < 1e-8);
++	assert (fabs (vector_heading_smooth (359, 1) - 359.4) < 1e-8);
++	assert (fabs (vector_heading_smooth (1, 359) - .6) < 1e-8);
++	assert (!vector_heading (up, (double[]){0,0,.4}, &heading));
++	assert (!vector_heading (up, (double[]){6,0,0}, &heading));
++	assert (!vector_heading ((double[]){0,9.8,0}, cardinals[1], &heading));
++	assert (!vector_heading ((double[]){NAN,0,9.8}, cardinals[1], &heading));
++	puts ("cardinals, tilt and dip, wrap, and invalid vectors: OK");
++	return 0;
++}
+diff --git a/src/vector-heading.c b/src/vector-heading.c
+new file mode 100644
+index 0000000..636953b
+--- /dev/null
++++ b/src/vector-heading.c
+@@ -0,0 +1,46 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#include "vector-heading.h"
++
++#include <math.h>
++
++static double
++dot (const double a[3], const double b[3])
++{
++	return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
++}
++
++bool
++vector_heading (const double accel[3], const double magnetic[3], double *heading)
++{
++	double up[3], forward[3], north[3], right[3], az, mz;
++	double g = sqrt (dot (accel, accel));
++	double field = sqrt (dot (magnetic, magnetic));
++
++	if (!(g >= 8 && g <= 12 && field >= .15 && field <= .85))
++		return false;
++	for (int i = 0; i < 3; i++)
++		up[i] = accel[i] / g;
++	az = up[1];
++	mz = dot (magnetic, up);
++	for (int i = 0; i < 3; i++) {
++		forward[i] = (i == 1) - az * up[i];
++		north[i] = magnetic[i] - mz * up[i];
++	}
++	if (dot (forward, forward) < .2 * .2 || dot (north, north) < .05 * .05)
++		return false;
++
++	right[0] = forward[1] * up[2] - forward[2] * up[1];
++	right[1] = forward[2] * up[0] - forward[0] * up[2];
++	right[2] = forward[0] * up[1] - forward[1] * up[0];
++	*heading = fmod (atan2 (-dot (north, right), dot (north, forward)) *
++	                 (180 / acos (-1)) + 360, 360);
++	return true;
++}
++
++double
++vector_heading_smooth (double previous, double current)
++{
++	double delta = fmod (current - previous + 540, 360) - 180;
++
++	return fmod (previous + .2 * delta + 360, 360);
++}
+diff --git a/src/vector-heading.h b/src/vector-heading.h
+new file mode 100644
+index 0000000..0934ced
+--- /dev/null
++++ b/src/vector-heading.h
+@@ -0,0 +1,7 @@
++/* SPDX-License-Identifier: GPL-3.0-or-later */
++#pragma once
++
++#include <stdbool.h>
++
++bool vector_heading (const double up[3], const double magnetic[3], double *heading);
++double vector_heading_smooth (double previous, double current);

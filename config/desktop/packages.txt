@@ -25,8 +25,8 @@ luma-calculator-0.1.0-1.luma.4.creator20261004.1.fc44.noarch
 luma-disks-0.1.0-1.luma.4.creator20261004.1.fc44.noarch
 luma-maps-0.1.0-1.luma.7.creator20261005.1.fc44.noarch
 luma-terminal-0.1.0-1.luma.12.fc44.noarch
-mutter-50.4-1.luma.39.fc44.x86_64
-mutter-common-50.4-1.luma.39.fc44.noarch
+mutter-50.6-1.luma.40.fc44.x86_64
+mutter-common-50.6-1.luma.40.fc44.noarch
 ibus-1.5.34-4.luma.2.fc44.x86_64
 ibus-gtk3-1.5.34-4.luma.2.fc44.x86_64
 ibus-gtk4-1.5.34-4.luma.2.fc44.x86_64
@@ -52,7 +52,8 @@ luma-boot-theme-0.1.0-1.luma.21.creator20261006.2.fc44.noarch
 fwupd-2.1.7-1.luma.1.fc44.x86_64
 fwupd-plugin-modem-manager-2.1.7-1.luma.1.fc44.x86_64
 fwupd-plugin-uefi-capsule-data-2.1.7-1.luma.1.fc44.x86_64
-iio-sensor-proxy-3.8-2.luma.1.fc44.x86_64
+iio-sensor-proxy-3.9-3.luma.1.fc44.x86_64
+libssc-0.4.4-1.luma.1.fc44.x86_64
 xdg-desktop-portal-1.22.1-1.luma.9.fc44.x86_64
 
 # Camera stack (replace Fedora base packages)
@@ -93,7 +94,7 @@ luma-audio-policy-0.1.0-1.luma.7.fc44.noarch
 luma-sound-theme-0.1.0-2.luma.1.fc44.noarch
 luma-background-0.1.0-1.luma.8.fc44.noarch
 luma-backgrounds-0.2.0-1.luma.4.fc44.noarch
-luma-desktop-launcher-policy-0.1.0-33.fc44.noarch
+luma-desktop-launcher-policy-0.1.0-34.fc44.noarch
 luma-cast-0.1.0-1.luma.8.fc44.noarch
 luma-cast-backend-common-0.1.0-1.luma.3.fc44.noarch
 luma-cast-dlna-0.1.0-1.luma.3.fc44.noarch

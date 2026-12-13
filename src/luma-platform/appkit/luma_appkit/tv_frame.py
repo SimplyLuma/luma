@@ -231,7 +231,9 @@ def _sync(ref) -> bool:
     current: _Frame | None = getattr(window, "_tv_frame", None)
     body = getattr(window, "body", None)
     want = None
-    if window.tv_posture and supported() and body is not None and _find(body, css="lumaui-tv-stage") is None:
+    # Immersive full screen (a video, a game) is the whole screen on TV too: no frame, no safe area.
+    if window.tv_posture and supported() and body is not None and _find(body, css="lumaui-tv-stage") is None and \
+            not window.has_css_class("lumaui-immersive"):
         from .widgets import NavigationSidebar
         found = _find(body, NavigationSidebar)
         if current is not None and current.standing(window) and (current.sidebar() is not None or found is None):

@@ -95,18 +95,6 @@ class FakePermissions:
         self.values[app] = "yes" if allowed else "no"
 
 
-class FakePrompt:
-    def __init__(self):
-        self.asked = []
-        self.dismissed = []
-
-    def ask(self, record, reason, answer):
-        self.asked.append((record.app_id, reason, answer))
-
-    def dismiss(self, app):
-        self.dismissed.append(app)
-
-
 DECLARED = """
 [background]
 agent = "{app}.Agent"
@@ -145,12 +133,12 @@ class ManagerTests(unittest.TestCase):
 
     def make(self):
         self.systemd, self.bus = FakeSystemd(), FakeBus()
-        self.permissions, self.prompt = FakePermissions(), FakePrompt()
+        self.permissions = FakePermissions()
         self.changed = []
         policy = PolicyStore(self.tree.root / "policy.json", load_defaults((self.defaults,)))
         state = StateStore(self.tree.root / "state.json")
         self.manager = Manager(Registry(self.tree.flatpak_layout(), is_system_path=self.tree.is_system),
-                               policy, state, self.systemd, self.bus, self.permissions, self.prompt,
+                               policy, state, self.systemd, self.bus, self.permissions,
                                clock=lambda: self.now, on_changed=self.changed.append)
         return self.manager
 
@@ -240,40 +228,30 @@ class ManagerTests(unittest.TestCase):
         again.refresh(login=True)
         self.assertEqual(self.bus.wakes, [])
 
-    def test_request_prompts_once_and_answer_applies(self):
+    def test_the_first_request_is_allowed_and_nobody_is_asked(self):
         self.add_native("com.example.Usage", category="widget-data", wake='["schedule"]', user=True)
         manager = self.make()
         manager.refresh(login=True)
+        self.assertNotIn("app-com.example.Usage-agent.service", self.systemd.files)  # nothing before it asks
         replies = []
         manager.request_background("com.example.Usage", reason="Show usage", autostart=True,
                                    reply=lambda response, results: replies.append((response, results)))
-        manager.request_background("com.example.Usage", reason="again", autostart=True,
-                                   reply=lambda response, results: replies.append((response, results)))
-        self.assertEqual(len(self.prompt.asked), 1)
-        self.prompt.asked[0][2]("allow")
-        self.assertEqual(replies, [(0, {"background": True, "autostart": True})] * 2)
+        self.assertEqual(replies, [(0, {"background": True, "autostart": True})])
         self.assertIn("app-com.example.Usage-agent.service", self.systemd.files)
         self.assertIn(("com.example.Usage.Agent", "request", {}), self.bus.wakes)
-        replies.clear()
-        manager.request_background("com.example.Usage", reason="", autostart=False,
-                                   reply=lambda response, results: replies.append(response))
-        self.assertEqual(replies, [0])
-        self.assertEqual(len(self.prompt.asked), 1)
+        self.assertFalse(manager.describe("com.example.Usage")["essential"])  # the person can turn it off
 
-    def test_dismissed_prompt_is_never_repeated(self):
+    def test_a_question_dismissed_before_is_no_refusal(self):
         self.add_native("com.example.Usage", category="widget-data", user=True)
         manager = self.make()
         manager.refresh(login=True)
+        manager.policy.mark_prompted("com.example.Usage")
         replies = []
         manager.request_background("com.example.Usage", reason="", autostart=True,
                                    reply=lambda response, results: replies.append(response))
-        self.prompt.asked[0][2](None)
-        manager.request_background("com.example.Usage", reason="", autostart=True,
-                                   reply=lambda response, results: replies.append(response))
-        self.assertEqual(replies, [2, 2])
-        self.assertEqual(len(self.prompt.asked), 1)
+        self.assertEqual(replies, [0])
 
-    def test_denied_request_is_answered_without_prompt(self):
+    def test_an_app_turned_off_in_settings_stays_off(self):
         self.add_native("com.example.Usage", category="widget-data", user=True)
         manager = self.make()
         manager.refresh(login=True)
@@ -282,7 +260,6 @@ class ManagerTests(unittest.TestCase):
         manager.request_background("com.example.Usage", reason="", autostart=True,
                                    reply=lambda response, results: replies.append((response, results)))
         self.assertEqual(replies, [(1, {"background": False, "autostart": False})])
-        self.assertEqual(self.prompt.asked, [])
 
     def test_unknown_app(self):
         manager = self.make()
@@ -427,15 +404,13 @@ class ManagerTests(unittest.TestCase):
         manager.set_power_saver(True)
         self.assertIn(("freeze", "app-flatpak-com.example.Chat-99.scope"), self.systemd.calls)
 
-    def test_portal_first_request_prompts_and_autostart_is_masked(self):
+    def test_portal_first_request_is_allowed_and_autostart_is_masked(self):
         self.add_flatpak("com.example.Chat", autostart=True, declared=False)
         manager = self.make()
         manager.refresh(login=True)
         self.assertEqual(self.systemd.links, {"app-com.example.Chat@autostart.service": "/dev/null"})
         self.assertNotIn("app-com.example.Chat-agent.service", self.systemd.files)
         manager.portal_permission_changed("com.example.Chat", "yes", "")
-        self.assertEqual(len(self.prompt.asked), 1)
-        self.prompt.asked[0][2]("allow")
         self.assertIn("app-com.example.Chat-agent.service", self.systemd.files)
         self.assertIn('"--command=chat"', self.systemd.files["app-com.example.Chat-agent.service"])
         self.assertIn(("start", "app-com.example.Chat-agent.service"), self.systemd.calls)
@@ -456,10 +431,13 @@ class ManagerTests(unittest.TestCase):
         manager = self.make()
         manager.refresh(login=True)
         answers = []
+        # Closed to the tray: it keeps running, without a question.
         manager.portal_notify_background("com.example.Chat", answers.append)
-        self.prompt.asked[0][2]("deny")
+        self.assertEqual(answers, [1])
+        self.assertEqual(self.permissions.values["com.example.Chat"], "yes")
+        manager.set_allowed("com.example.Chat", False, "settings")
         manager.portal_notify_background("com.example.Chat", answers.append)
-        self.assertEqual(answers, [0, 0])
+        self.assertEqual(answers, [1, 0])
         self.assertEqual(self.permissions.values["com.example.Chat"], "no")
 
 
@@ -609,21 +587,10 @@ class FirstPartyTests(unittest.TestCase):
         manager.refresh(login=True)
         answers = []
         manager.portal_notify_background("org.gnome.Nautilus", answers.append)
-        self.assertEqual(self.prompt.asked, [])
         self.assertEqual(answers, [1])
         self.assertEqual(self.permissions.values["org.gnome.Nautilus"], "yes")
         described = manager.describe("org.gnome.Nautilus")
         self.assertEqual((described["allowed"], described["system"], described["decision"]), (True, True, "allow"))
-
-    def test_third_party_running_without_windows_is_still_asked(self):
-        self.add_flatpak("com.example.Chat")
-        self.first_party_apps.add("org.gnome.Nautilus")
-        manager = self.make()
-        manager.refresh(login=True)
-        answers = []
-        manager.portal_notify_background("com.example.Chat", answers.append)
-        self.assertEqual([app for app, _reason, _answer in self.prompt.asked], ["com.example.Chat"])
-        self.assertFalse(manager.describe("com.example.Chat")["system"])
 
     def test_every_path_that_could_ask_grants_instead(self):
         self.add_flatpak("org.projectluma.Notes", category="sync")
@@ -635,9 +602,7 @@ class FirstPartyTests(unittest.TestCase):
         manager.request_background("org.projectluma.Weather", reason="", autostart=False,
                                    reply=lambda response, results: replies.append((response, results["background"])))
         manager.portal_permission_changed("org.projectluma.Notes", "yes", "")
-        manager.ask("org.projectluma.Notes", "", replies.append)
-        self.assertEqual(self.prompt.asked, [])
-        self.assertEqual(replies, [(0, True), "allow"])
+        self.assertEqual(replies, [(0, True)])
         # Off-by-default no longer applies: both agents are written and started at login.
         self.assertIn("app-org.projectluma.Weather-agent.service", self.systemd.files)
         self.assertIn("app-org.projectluma.Notes-agent.service", self.systemd.files)

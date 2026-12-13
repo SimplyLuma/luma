@@ -11,7 +11,7 @@ Summary:        Peer-to-peer QUIC between a person's own Luma devices
 # ring Apache-2.0 AND ISC; rustls-webpki ISC; untrusted ISC; curve25519-dalek, subtle BSD-3-Clause;
 # unicode-ident with Unicode-3.0; memchr Unlicense OR MIT; attohttpc (UPnP, via igd-next) MPL-2.0.
 License:        Apache-2.0 AND (MIT OR Apache-2.0) AND MIT AND BSD-3-Clause AND ISC AND MPL-2.0 AND Unicode-3.0 AND (Unlicense OR MIT)
-URL:            https://gitlab.com/simplyluma/luma
+URL:            https://github.com/SimplyLuma/luma
 ExclusiveArch:  x86_64 aarch64
 # scripts/packages/build-luma-hop-net-source.sh: the crate with every dependency vendored against
 # Cargo.lock, so the build needs no network.

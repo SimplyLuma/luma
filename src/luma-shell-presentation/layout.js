@@ -236,21 +236,37 @@ export function statusPullZone(x, y, {status, clock = null, island = null, right
 
 // Tablet and Mobile give the whole screen to an application that asked for
 // fullscreen itself (a game, a video): the status bar and the home gesture
-// bar step aside while it has the focus, unless Home is open or a pull from
-// the top edge peeks them. Desktop and TV keep their own rules.
-export function barsStepAside(mode, {clientFullscreen = false, home = false, peek = false} = {}) {
-    return (mode === 'tablet' || mode === 'mobile') && clientFullscreen && !home && !peek;
+// bar step aside while it has the focus, unless Home is open, a pull from a
+// screen edge peeks them, or Quick Options, the calendar or notifications
+// are open over it (they keep the time and status icons in view). Desktop
+// and TV keep their own rules.
+export function barsStepAside(mode, {clientFullscreen = false, home = false, peek = false, menus = false} = {}) {
+    return (mode === 'tablet' || mode === 'mobile') && clientFullscreen && !home && !peek && !menus;
 }
 
-// Logical height of the top-edge band a peek pull starts in. Thin, so the
-// application keeps its own controls below it.
-const PEEK_EDGE = 20;
+// Whether a window's actions are those of a LumaUI from before Tablet
+// maximized windows: it has the status ink hint, but does not say that it
+// keeps its status inset while maximized.
+export function earlierToolkit(actions) {
+    return actions.includes('luma-status-ink') && !actions.includes('luma-tablet-maximized');
+}
+
+// Logical height of the edge band a peek pull starts in. Thin, so the
+// application keeps its own controls inside it.
+export const PEEK_EDGE = 20;
 
 // Whether a pull starting at (x, y) and moving dy (positive: down) peeks
 // bars that stepped aside. status is where the hidden status bar sits.
 export function peekPull(x, y, dy, status, scale = 1) {
     return dy > 0 && x >= status.x && x <= status.x + status.width &&
         y >= status.y && y <= status.y + PEEK_EDGE * scale;
+}
+
+// The same from the bottom edge, moving up. bar is where the hidden home
+// gesture bar sits; its bottom is the screen's bottom edge.
+export function peekPullUp(x, y, dy, bar, scale = 1) {
+    return dy < 0 && x >= bar.x && x <= bar.x + bar.width &&
+        y <= bar.y + bar.height && y >= bar.y + bar.height - PEEK_EDGE * scale;
 }
 
 // The LumaUI (Lucide) glyph that draws a GNOME status icon's state, or null

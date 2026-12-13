@@ -195,9 +195,9 @@ An app that must keep working with its windows closed ships a small
 running.
 
 - **Ask at a moment people understand.** Call `request_background()` after the
-  person does something that needs it, such as adding an account. Luma asks
-  “Let *App* work in the background?” with your category’s sentence. Asking at
-  launch is rejected at review, and an app that was declined must not ask
+  person does something that needs it, such as adding an account. Luma allows
+  it and lists the app in Settings with your category’s sentence. Asking at
+  launch is rejected at review, and an app the person turned off must not ask
   again.
 - **The category is a promise.** `communication`, `calendar` and `alarms` keep
   running in Power Saver because people rely on them. Declaring one of them

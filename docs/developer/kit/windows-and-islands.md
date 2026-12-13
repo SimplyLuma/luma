@@ -208,14 +208,48 @@ guess it.
 
 ## Handheld presentation
 
-When the context is `fullscreen-mobile`, the shell owns the surface chrome:
+When the context is `fullscreen-mobile`, the shell places the window over the
+whole screen and owns the surface chrome:
 the window is undecorated and the title row is hidden. Your app shows each page
 with a header of its own, such as a
 [`MobileHeader`](appkit-reference.md#mobileheader), and every command remains
 reachable through navigation, sheets or overflow menus. See
 [adaptive layouts](adaptive-layouts.md).
 
-## Your stylesheet
+## Full screen
+
+Full screen means the whole screen, in every presentation: desktop, tablet,
+phone and TV.
+
+```python
+window.set_immersive(True)    # take the whole screen
+window.set_immersive(False)   # give it back
+```
+
+In C: `luma_application_window_set_immersive(window, TRUE)`. One call (API
+level 28; C level 21) asks for full screen and drops the title row, the
+gutter, the tablet and phone safe areas, every corner and shadow, and the TV
+frame. The shell hides the menu bar and dock, or on a tablet or phone the
+status bar and home bar.
+
+Any window that asks for full screen gets the same screen from the shell:
+GTK's `fullscreen()`, SDL, Qt, and a web page's `Element.requestFullscreen()`
+in Viola. Only a window's own request makes it full screen. On a tablet or
+phone the shell maximizes every other window, so GTK reports full screen only
+after you ask for it.
+
+While your app is full screen on a tablet or phone:
+
+- A swipe from the top edge shows the status bar for a few seconds, with the
+  time, date and status icons. A swipe from the bottom edge shows the home bar.
+  A second swipe opens notifications and Quick Options, or goes home.
+- The first edge swipe never reaches your app. Touches that start in a thin
+  band at the top and bottom edges go to the shell, and all other touches go
+  to your app.
+- Ignore the `status-height` and `gesture-height` portal settings. Those bars
+  aren't on screen.
+- Give people a way out on screen and on Escape.
+
 
 Add app styles with `add_style_sheet()` (Python) or
 `luma_ui_add_style_resource()` (C) so they follow appearance changes. Style only

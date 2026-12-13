@@ -258,6 +258,8 @@ class FakeHub:
                     zone = a["zones"].get(zone_key["zone"])
                     if zone is None:
                         raise Refused(400, "fields")
+                    if not 1 <= zone_key["generation"] <= zone["generation"] + 1:
+                        raise Refused(400, "fields")
                     zone["keys"][zone_key["generation"]] = {"generation": zone_key["generation"], "epoch": data["epoch"], "envelope": zone_key["envelope"]}
                     zone["generation"] = max(zone["generation"], zone_key["generation"])
                 if any(k["epoch"] != data["epoch"] for z in a["zones"].values() for k in z["keys"].values()):
@@ -369,7 +371,15 @@ class FakeHub:
                 if a["rekey"]:
                     raise Refused(409, "rekey_pending")
                 if zone_id in a["zones"]:
-                    raise Refused(409, "zone_exists")
+                    zone = a["zones"][zone_id]
+                    if data["epoch"] != a["epoch"]:
+                        raise Refused(409, "epoch_conflict")
+                    if data["generation"] != zone["generation"] + 1:
+                        raise Refused(409, "zone_exists")
+                    zone["generation"] = data["generation"]
+                    zone["keys"][data["generation"]] = {"generation": data["generation"], "epoch": data["epoch"], "envelope": data["envelope"]}
+                    zone["seq"] = self.bump(a)
+                    return 201, {"zone": zone_id}
                 tag = data.get("owner")
                 if isinstance(tag, str) and APP_TAG.fullmatch(tag):
                     tags = {z["owner"] for z in a["zones"].values() if isinstance(z.get("owner"), str) and APP_TAG.fullmatch(z["owner"])}

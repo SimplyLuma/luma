@@ -12,7 +12,7 @@ Summary:        Keyboard and mouse across a person's own Luma devices
 # Unlicense OR MIT; unicode-ident with Unicode-3.0; rustix and linux-raw-sys
 # Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT.
 License:        Apache-2.0 AND (MIT OR Apache-2.0) AND MIT AND BSD-3-Clause AND Unicode-3.0 AND (Unlicense OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
-URL:            https://gitlab.com/simplyluma/luma
+URL:            https://github.com/SimplyLuma/luma
 ExclusiveArch:  x86_64 aarch64
 # scripts/packages/build-luma-glide-source.sh: the crate with every dependency
 # vendored against Cargo.lock, so the build needs no network.

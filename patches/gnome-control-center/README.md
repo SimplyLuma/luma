@@ -613,3 +613,49 @@ reported, and the page keeps renewing its discovery lease until the adapter
 is powered (also after power returns from Quick Options). Test:
 `luma-settings-live-bluetooth` (its BlueZ keeps one agent and one discovery
 per sender; GNOME's panel holds both on the shared connection).
+
+`0129-settings-screen-lock-double-tap-to-wake.patch`: Screen lock gets a
+**Double-tap to wake** switch under "Turn the screen off after", bound to
+Mutter's `org.projectluma.peripherals.touchscreen` `double-tap-to-wake`
+(mutter 0060). The Settings window's page reads and writes it through the
+Privacy adapter's GSettings table (a table of its own, so the page is ready
+without it); the GNOME Privacy panel's native page through a fourth
+CcLumaPreferences observer (writability, recovery record, async write,
+redraw on change). The row is there only where the key is installed and a
+touchscreen, or a pen digitizer libwacom describes as built into a display or
+the computer, is attached: the inputs Mutter's input mapper ties to a screen.
+Devices come from GsdDeviceManager (udev), so the row comes and goes with
+hotplug. Tests: `luma-settings-live-you` (write and readback on a test copy
+of the schema) and `test-luma-view -p /settings/view/double-tap-to-wake`
+(both pages; no row without the key, without a touchscreen, or with a
+separate drawing tablet).
+
+`0130-settings-power-button-hold-for-menu.patch`: the Power button row
+(`power-button-action`) chooses what a short press does and its subtitle says
+that holding the button opens the power menu, which GNOME Shell now owns
+(gnome-shell 0435). Sleep stays the default. Test: `test-luma-live-gsettings`
+writes Nothing and Sleep and reads Sleep back.
+
+`0131-lumaui-bluetooth-discovery-only-while-shown.patch`: the Bluetooth page
+renewed its discovery lease for as long as the page was open, so Settings
+left in the background (a phone after pairing) kept BlueZ inquiring every
+few seconds. Inquiry shares the radio with connected devices and starved
+A2DP on a Pixel 8 Pro into stop/start audio with WirePlumber "Missing
+completion reports" (smooth again with discovery stopped). The page now
+renews only while its window is mapped and neither minimized nor suspended
+by the compositor, gives the lease up at once when it is hidden, and starts
+again when it is shown. Leaving the page or closing Settings also gives the
+lease up immediately instead of after the 30 s lapse.
+
+`0132-lumaui-reopen-apps-choice.patch`: under "Reopen windows after restart"
+(0113), while it is on, three choices bound to `org.projectluma.session`
+`reopen-apps` (Shell 0438, key `reopenApps`): All apps, Luma and Linux apps
+(Android apps don't reopen) or Android apps. A Shell without the key shows no
+choice.
+
+`0133-lumaui-phone-scroll-hint-fade.patch`: on a phone a Settings page with
+more below its last visible row gave no sign that it scrolled, because
+overlay scroll bars are hidden at rest. A Bluetooth headset listed below the
+first few nearby devices was never seen. While the page can scroll down, its
+foot now fades darker (GTK's own `undershoot` indicator, styled in
+`luma-settings.css`); the fade goes at the end of the page. Phone width only.
