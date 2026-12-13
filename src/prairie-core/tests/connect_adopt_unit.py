@@ -14,6 +14,7 @@ import connect_library_return_unit as ret
 import connect_library_unit as base
 from prairie_apps import connect_adopt as adopt, connect_library as library, connect_sync as sync
 from prairie_apps.connect_collections import COLLECTIONS
+from prairie_apps.connect_notes import NotesDeltaSync
 
 Died = cut.Died
 WEATHER = next(c for c in COLLECTIONS if c.name == "weather-places")
@@ -120,7 +121,7 @@ class Adopt(cut.Dav):
     def test_the_ordinary_pass_loses(self):
         self.prepare(); self.assertTrue(self.say())
         with mock.patch.object(adopt, "adopting", lambda *_a: False), \
-                mock.patch.object(adopt, "notes_sync", lambda _l: __import__("prairie_apps.connect_notes", fromlist=["x"]).NotesDeltaSync):
+                mock.patch.object(adopt, "notes_sync", lambda _l: lambda **kw: NotesDeltaSync(**{**kw, "away": None})):
             self.sync(); self.sync()
         pages = {n["title"]: n for n in self.hub.accounts["A"].notes.values() if not n.get("deleted")}
         self.assertNotIn("trash", pages)
