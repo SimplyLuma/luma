@@ -20,7 +20,7 @@ class ClearingHub(Hub):
     """With ``cleared`` as the Hub answers it (hub: 2026-12-13-notes-30-days)."""
     def __init__(self, *, clears: bool = True, **options) -> None:
         super().__init__(refuses=True, **options)
-        self.clears = clears
+        self.clears, self.refusals = clears, []
 
     def get_json(self, url: str, *, token: str = "", timeout=None) -> dict:
         reply = super().get_json(url, token=token, timeout=timeout)
@@ -47,8 +47,12 @@ class ClearingHub(Hub):
         done, refused, after = [], [], self.revision + 1
         for entry in asked:
             row = self.rows.get(entry["id"])
+            if not isinstance(entry.get("etag"), str) or not entry["etag"]:
+                refused.append({"id": entry["id"], "reason": "malformed"})
+                continue
             reason = ("unknown" if row is None else "live" if not row["deleted"] else
-                      "changed" if row["rev"] != entry["rev"] and not row.get("cleared") else "")
+                      "changed" if row["rev"] != entry["rev"] and not row.get("cleared") else
+                      "other_text" if row["etag"] != entry["etag"] and not row.get("cleared") else "")
             if reason:
                 refused.append({"id": entry["id"], "reason": reason})
                 continue
@@ -56,6 +60,7 @@ class ClearingHub(Hub):
                 row.update(cleared=after, title="", body="", attachments=[], etag="", meta=None)
                 self.revision = after
             done.append({"id": entry["id"], "rev": row["rev"]})
+        self.refusals += [entry["reason"] for entry in refused]
         return {**reply, "revision": self.revision, "cleared": done, "not_cleared": refused}
 
 
@@ -73,7 +78,7 @@ class SystemSync(Case):
         patch.start()
         self.addCleanup(patch.stop)
         super().setUp()
-        self.hub.__class__, self.hub.clears = ClearingHub, self.clears
+        self.hub.__class__, self.hub.clears, self.hub.refusals = ClearingHub, self.clears, []
         self.hub.refuses = True
         self.stores = {"a": self.a.store, "b": self.b.store}
 
@@ -207,6 +212,54 @@ class SystemSync(Case):
         self.assertEqual(self.bin("b"), {text: "text 0 and more", ticks: "text 1"})
         self.quiet()
         self.assertEqual(self.bin("b"), {text: "text 0 and more", ticks: "text 1"})
+
+    def test_text_of_another_device_that_never_came_here_stays_there(self) -> None:
+        page, *_ = self.pages()
+        self.edit("b", page, "written there")
+        self.go("b")
+        self.stores["b"].soft_delete_note(page)
+        self.go("ba")
+        self.assertEqual(self.bin("a"), {page: "text 0"})
+        clear(self.stores["a"], page, everywhere=True)
+        self.go("ab")
+        self.assertEqual(self.hub.refusals, ["other_text"])
+        self.assertEqual((self.bin("a"), self.bin("b"), self.hub.rows[page]["body"]),
+                         ({}, {page: "written there"}, "written there"))
+        self.quiet()
+        self.assertEqual(len(self.wishes()), 1, "not asked again")
+        self.stores["b"].restore_note(page)
+        self.go("ba")
+        self.assertEqual(self.here("a")[page], "written there")
+        self.quiet()
+
+    def test_changes_made_here_and_never_sent_go_along(self) -> None:
+        mine, theirs, _ = self.pages()
+        for page in (mine, theirs):
+            self.edit("a", page, "never sent")
+        self.stores["a"].soft_delete_note(mine)
+        self.stores["b"].soft_delete_note(theirs)
+        self.go("ba")
+        self.assertEqual(set(self.bin("a")), {mine, theirs})
+        clear(self.stores["a"], mine, theirs, everywhere=True)
+        self.go("ab")
+        self.assertEqual((self.hub.refusals, self.bin("a"), self.bin("b")), ([], {}, {}))
+        self.quiet()
+
+    def test_a_deletion_followed_by_an_earlier_version_of_the_app(self) -> None:
+        same, other, _ = self.pages()
+        self.edit("b", other, "written there")
+        self.go("b")
+        for page in (same, other):
+            self.stores["b"].soft_delete_note(page)
+        self.go("ba")
+        for page in (same, other):
+            memory = self.stores["a"].account_deletion(page)
+            del memory["synced"]
+            self.stores["a"].remember_account_deletions({page: memory})
+        clear(self.stores["a"], same, other, everywhere=True)
+        self.go("ab")
+        self.assertEqual((self.hub.refusals, self.bin("b")), (["other_text"], {other: "written there"}))
+        self.quiet()
 
     def test_a_device_that_was_off_for_both(self) -> None:
         page, *_ = self.pages()

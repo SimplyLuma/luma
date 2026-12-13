@@ -62,6 +62,13 @@ def followed(sync, store: NotesStore, note_id: str, revision: int | None = None,
     return memory
 
 
+def in_common(store: NotesStore, note_id: str, known: dict | None) -> dict:
+    """{"synced": etag} of the version this device and the account last had in common, for the memory of a deletion.
+    A page brought back here and not sent since has it from its last deletion."""
+    etag = (known or {}).get("etag") or (store.account_deletion(note_id) or {}).get("synced")
+    return {"synced": etag} if etag else {}
+
+
 def written_here(sync, store: NotesStore, page: Note, known: dict | None) -> str:
     """Whether a page in Recently Deleted has text written here that was never synced ("" if not)."""
     memory = store.account_deletion(page.id) or {}
@@ -233,11 +240,13 @@ def follow_records(sync, store: NotesStore, remote: dict, revision, *, cut_short
     for note_id in gone.keys() & trashed.keys():
         page = trashed[note_id]
         seen[note_id] = {"scope": sync.scope, "rev": gone[note_id], "etag": sync.etag_here(page), "at": page.deleted_at,
-                         "kept": written_here(sync, store, page, acked.get(note_id))}
+                         "kept": written_here(sync, store, page, acked.get(note_id)),
+                         **in_common(store, note_id, acked.get(note_id))}
         acked.pop(note_id, None)
     for note_id in gone.keys() & cleared.keys():
         seen[note_id] = {"scope": sync.scope, "rev": gone[note_id], "etag": cleared[note_id].etag,
-                         "at": cleared[note_id].deleted_at, "kept": ""}
+                         "at": cleared[note_id].deleted_at, "kept": "",
+                         **in_common(store, note_id, acked.get(note_id) or cleared[note_id].synced)}
         acked.pop(note_id, None)
     if seen:
         store.remember_account_deletions(seen)
@@ -255,9 +264,9 @@ def not_brought_back(sync, store: NotesStore, records: dict[str, int], revision=
         if before is not None and rev <= before["rev"]:
             acked.pop(note_id, None)
         elif (acked.get(note_id) or {}).get("deleting"):
-            acked.pop(note_id)
             store.remember_account_deletions({note_id: {
-                "scope": sync.scope, "rev": rev, "etag": sync.etag_here(store.get_note(note_id))}})
+                "scope": sync.scope, "rev": rev, "etag": sync.etag_here(store.get_note(note_id)),
+                **in_common(store, note_id, acked.pop(note_id))}})
         else:
             moves[note_id] = rev
     return moves
@@ -302,7 +311,8 @@ def move_to_recently_deleted(sync, store: NotesStore, records: dict[str, int]) -
                 # ``changed``: something of it was never sent, so another device's Delete Now does not take it along.
                 changed = bool(known) and sync.unsent(store, mine, known)
                 store.trash_synced_note(note_id, expected=mine, notice=notice, deletion={
-                    "scope": sync.scope, "rev": rev, "etag": etag, **({"changed": True} if changed else {})})
+                    "scope": sync.scope, "rev": rev, "etag": etag, **in_common(store, note_id, known),
+                    **({"changed": True} if changed else {})})
             except NoteChangedError:
                 continue   # Saved in Notes this moment: looked at again, with what was saved.
             break

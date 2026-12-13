@@ -393,7 +393,7 @@ class NotesLibrarySync:
                     if type(result.get('revision')) is int:
                         etag = note.etag if isinstance(note,Cleared) else records.etag_here(note)
                         store.remember_account_deletions({note.id:{'scope':records.scope,'rev':result['revision'],
-                            'etag':etag,'at':note.deleted_at,'kept':'edited' if etag!=known['etag'] else ''}})
+                            'etag':etag,'at':note.deleted_at,'kept':'edited' if etag!=known['etag'] else '','synced':known['etag']}})
                     with store.connection:
                         store.connection.execute('DELETE FROM metadata WHERE key=?',('cloud-ack:'+note.id,))
             notes_clearing.offered(store,notes_clearing.STANDALONE if cap.get(OFFERED) else None)

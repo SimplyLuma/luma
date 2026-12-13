@@ -8,7 +8,9 @@ by that record, never by an empty page:
 - The host lists the page: where it is still the version that was deleted here, the deletion goes up. Where it was
   written in since, or brought back after a deletion the account had, it is taken whole, as a page never seen here.
 - Delete Now is passed on when the question said so (``everywhere``) and the account has the deletion: the host is
-  told once which deletion it was, by its revision. What it refuses was restored or deleted again meanwhile, and is let go.
+  told once which deletion it was, by its revision, and which version this device last had in common with it. What the
+  host refuses is let go: the page was restored or deleted again meanwhile, or holds text of another device that never
+  came here. Delete Now removes only what this device knew, so that page keeps its own 30 days everywhere else.
 - Here, a page another device cleared by Delete Now is cleared only while it lies in Recently Deleted from that very
   deletion, with nothing in it the account never had. Any other page keeps its own 30 days.
 """
@@ -61,21 +63,22 @@ def deletion_stands(sync, store: NotesStore, page: Cleared, item: dict, revision
 
 def pass_on(sync, store: NotesStore) -> None:
     """Tell the account which deletions the person made final with Delete Now."""
-    revisions = {}
+    entries = {}
     for page in cleared_pages(store).values():
         memory = page.everywhere and followed(sync, store, page.id, any_sign_in=True)
         if memory and memory.get("at") == page.deleted_at:
-            revisions[page.id] = memory["rev"]
-    wanted = sorted(revisions)
+            # (A deletion followed by an earlier version of this app names its text here: only the same text passes.)
+            entries[page.id] = {"id": page.id, "rev": memory["rev"], "etag": memory.get("synced") or memory["etag"]}
+    wanted = sorted(entries)
     for start in range(0, len(wanted), MOST):
         reply = sync.http.post_json(f"{sync.address}/api/hub/sync/notes/changes", {
             "device_id": sync.device_id, "observed_at": sync.observed_at, "upserts": [], "deletes": [],
-            "cleared": [{"id": note_id, "rev": revisions[note_id]} for note_id in wanted[start:start + MOST]]},
+            "cleared": [entries[note_id] for note_id in wanted[start:start + MOST]]},
             token=sync.token)
         if isinstance(reply.get("revision"), int):
             sync.record["sent_revision"] = reply["revision"]
         store.cleared_everywhere({row.get("id") for key in ("cleared", "not_cleared")
-                                  for row in reply.get(key) or () if isinstance(row, dict)} & revisions.keys())
+                                  for row in reply.get(key) or () if isinstance(row, dict)} & entries.keys())
 
 
 def follow(sync, store: NotesStore, revision: int | None = None) -> bool:
