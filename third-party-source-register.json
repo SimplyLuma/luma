@@ -5952,6 +5952,12 @@
     "src/luma-platform/ui/luma-content-private.h": [
       "Apache-2.0"
     ],
+    "src/luma-platform/ui/luma-context-private.h": [
+      "Apache-2.0"
+    ],
+    "src/luma-platform/ui/luma-context-window.c": [
+      "Apache-2.0"
+    ],
     "src/luma-platform/ui/luma-context.c": [
       "Apache-2.0"
     ],

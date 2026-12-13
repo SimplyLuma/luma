@@ -368,7 +368,7 @@ export class HomeEditor {
     _motion(event) {
         if (event.source?.homeEditor !== this) return DND.DragMotionResult.CONTINUE;
         const p = this.home;
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = this.home._displays.tablet;
         const x = event.x - monitor.x;
         const y = event.y - monitor.y;
         const rtl = Clutter.get_default_text_direction() === Clutter.TextDirection.RTL;

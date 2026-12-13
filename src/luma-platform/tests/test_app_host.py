@@ -232,16 +232,16 @@ from gi.repository import GLib
 from luma_appkit import apphost
 host, spare = socket.socketpair(socket.AF_UNIX, socket.SOCK_SEQPACKET)
 ticks = []
-GLib.timeout_add(10, lambda: (ticks.append(1), len(ticks) < 5)[1])
-def ping():
-    apphost._send(host, {'ping': True})
-    return False
-def launch():
-    r, w = os.pipe()
-    apphost._send(host, {'argv': ['x']}, [r, w, r, w])
-    return False
-GLib.timeout_add(80, ping)
-GLib.timeout_add(160, launch)
+# The loop's own ticks send the ping and the launch, so a busy builder only makes this slower.
+def tick():
+    ticks.append(1)
+    if len(ticks) == 3:
+        apphost._send(host, {'ping': True})
+    if len(ticks) == 5:
+        r, w = os.pipe()
+        apphost._send(host, {'argv': ['x']}, [r, w, r, w])
+    return len(ticks) < 5
+GLib.timeout_add(10, tick)
 request, fds = apphost._wait_for_launch(spare)
 answer, _ = apphost._receive(host)
 print(json.dumps({'ticks': len(ticks), 'answer': answer, 'request': request, 'fds': len(fds)}))

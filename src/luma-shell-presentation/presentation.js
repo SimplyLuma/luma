@@ -28,6 +28,7 @@ import {TabletTasks, HandheldMotion, HandheldBackNavigation} from './tabletTasks
 import {SwitcherDrag} from './switcherDrag.js';
 import {HandheldOptions, StatusPulls} from './handheldOptions.js';
 import {tabletFrame} from './frameTokens.js';
+import {Displays} from './displays.js';
 import {TvPresentation} from './tv.js';
 import {gettext as _} from 'gettext';
 
@@ -132,6 +133,7 @@ export class Presentation {
         this._signals = [];
         this._windows = new Map();
         this._initialWindows = new Map();
+        this._openedHere = new Map();
         this._homeMinimized = new Set();
         this._lastFocusedWindow = global.display.focus_window;
         this._statusWindowSignals = [];
@@ -141,6 +143,7 @@ export class Presentation {
         this._callTakeover = new CallTakeover(this);
         this._motion = new HandheldMotion(this);
         this._page = 0;
+        this._displays = new Displays(this);
         this._displayProfiles = null;
         this._displayGeometry = null;
         this._displayGeometrySerial = 0;
@@ -339,6 +342,8 @@ export class Presentation {
         this._connect(Gio.AppInfoMonitor.get(), 'changed', () => this._queueRebuild());
         this._connect(Main.layoutManager, 'monitors-changed', () => {
             this._editor.cancel();
+            this._displays.refresh();
+            this._displays.report();
             // No display (a TV switched off or on another input): nothing is
             // laid out until a monitor is back, which runs all of this again.
             if (!Main.layoutManager.primaryMonitor) return;
@@ -346,13 +351,19 @@ export class Presentation {
             this._refreshDensity();
             this._tasks.layout();
             this._queueRebuild();
+            this._queueArrange();
         });
+        this._connect(global.display, 'window-entered-monitor', () => this._queueArrange());
+        this._connect(global.display, 'grab-op-end', () => this._queueArrange());
         const themeContext = St.ThemeContext.get_for_stage(global.stage);
         this._connect(themeContext, 'notify::scale-factor', () => this._queueRebuild());
         this._connect(themeContext, 'notify::font', () => this._queueRebuild());
         this._connect(global.display, 'window-created', (_display, window) => {
+            this._displays.created(window);
             this._watchInitialConfigure(window);
-            if (this.mode !== 'desktop') {
+            // With another display attached a window is adopted once it is on
+            // its own one, at map.
+            if (this.mode !== 'desktop' && !this._displays.split) {
                 GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
                     if (this._destroyed || this.mode === 'desktop' || Main.sessionMode.isLocked ||
                         Main.sessionMode.isGreeter || !window.get_compositor_private())
@@ -363,22 +374,19 @@ export class Presentation {
             }
         });
         this._connect(global.window_manager, 'map', (_manager, actor) => {
+            this._displays.place(actor.meta_window);
             if (this.mode !== 'desktop' && !Main.sessionMode.isLocked &&
-                this._manage(actor.meta_window)) {
-                this._home.hide();
-                this._tasks.focus(actor.meta_window);
-                this._setStatusWindow(actor.meta_window);
-            }
+                this._manage(actor.meta_window))
+                this._inFront(actor.meta_window);
         });
         this._connect(global.display, 'notify::focus-window', () => {
             const window = global.display.focus_window;
-            if (window && window.get_window_type() === Meta.WindowType.NORMAL && !window.is_skip_taskbar()) {
+            if (window) this._displays.used(window);
+            if (window && window.get_window_type() === Meta.WindowType.NORMAL && !window.is_skip_taskbar() &&
+                this._displays.onTablet(window)) {
                 this._lastFocusedWindow = window;
-                if (this.mode !== 'desktop' && !Main.sessionMode.isLocked && !Main.sessionMode.isGreeter) {
-                    this._home.hide();
-                    this._tasks.focus(window);
-                    this._setStatusWindow(window);
-                }
+                if (this.mode !== 'desktop' && !Main.sessionMode.isLocked && !Main.sessionMode.isGreeter)
+                    this._inFront(window);
             }
         });
         this._connect(Main.sessionMode, 'updated', () => {
@@ -476,8 +484,10 @@ export class Presentation {
             option.reactive = ready;
             option.can_focus = ready;
         }
+        this._displays.forgetReport();
         if (!ready)
             return;
+        this._displays.report();
         this._call('GetSnapshot', null, result => {
             this._snapshot(JSON.parse(result.deep_unpack()[0]));
             this._reportInput();
@@ -531,7 +541,46 @@ export class Presentation {
             for (const window of this._windows.keys()) this._queueKeep(window);
         }
         this._tasks.setMode();
+        this._displays.report();
+        if (mode === 'tablet') this._displays.arrange();
+        else this._displays.clear();
         this._tv.setActive(tv);
+    }
+
+    _reportDesktopOutputs(connectors, onError) {
+        // An older state service has no such method; windows on another
+        // display then keep the session's form.
+        this._call('ReportDesktopOutputs', new GLib.Variant('(as)', [connectors]), null, onError);
+    }
+
+    onOtherDisplay(window) { return this.mode === 'tablet' && !this._displays.onTablet(window); }
+
+    // The app in use replaces Home.
+    _inFront(window) {
+        this._home.hide();
+        this._tasks.focus(window);
+        this._setStatusWindow(window);
+    }
+
+    // A window being dragged takes the rules of the display it is let go on.
+    _queueArrange() {
+        if (this._arrangeSource || this.mode !== 'tablet') return;
+        this._arrangeSource = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            this._arrangeSource = 0;
+            if (!this._destroyed && !global.display.is_grabbed()) this._displays.arrange();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    // Home is what the tablet shows when no app is open on it, whatever is
+    // open on another display.
+    _homeIfEmpty() {
+        if (this._destroyed || this._tasks?._switcherPopup || this.mode === 'desktop' || Main.sessionMode.isLocked ||
+            global.get_window_actors().some(actor => actor.meta_window.get_window_type() === Meta.WindowType.NORMAL &&
+                !actor.meta_window.minimized && actor.meta_window.showing_on_its_workspace() &&
+                this._displays.onTablet(actor.meta_window)))
+            return;
+        this._home.show();
     }
 
     // Runs on every monitor change: the primary display's connector picks its
@@ -545,7 +594,7 @@ export class Presentation {
                 try {
                     const state = bus.call_finish(result).deep_unpack();
                     if (this._destroyed || serial !== this._displayGeometrySerial) return;
-                    const monitor = Main.layoutManager.primaryMonitor;
+                    const monitor = this._displays.tablet;
                     const logical = state[2].find(entry => entry[0] === monitor?.x && entry[1] === monitor?.y);
                     const connector = logical?.[5]?.[0]?.[0];
                     const native = state[1].find(entry => entry[0][0] === connector);
@@ -572,7 +621,7 @@ export class Presentation {
             }));
         Promise.all([call('GetCurrentState'), call('GetResources')]).then(([state, resources]) => {
             if (this._destroyed || serial !== this._densitySerial) return;
-            const monitor = Main.layoutManager.primaryMonitor;
+            const monitor = this._displays.tablet;
             const density = monitor ? displayDensity(state, resources, monitor.x, monitor.y) : null;
             if (JSON.stringify(density) === JSON.stringify(this._density)) return;
             this._density = density;
@@ -705,7 +754,8 @@ export class Presentation {
         if (focused) {
             this._home.hide();
             this._setStatusWindow(focused);
-            Main.activateWindow(focused);
+            const inUse = global.display.focus_window;
+            if (!inUse || this._displays.onTablet(inUse)) Main.activateWindow(focused);
         } else {
             this._home.show();
             this._home.grab_key_focus();
@@ -823,7 +873,7 @@ export class Presentation {
             return 0;
         // The display profile describes the primary (built-in) panel only.
         // Insets are logical pixels; the layout monitor is in stage pixels.
-        const profile = monitor === Main.layoutManager.primaryMonitor ? this._displayGeometry : null;
+        const profile = monitor === this._displays.tablet ? this._displayGeometry : null;
         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const corner = bottomCornerClearance(profile,
             {width: monitor.width / scale, height: monitor.height / scale});
@@ -835,7 +885,7 @@ export class Presentation {
     }
 
     _watchInitialConfigure(window) {
-        if (this.mode !== 'mobile' || Main.sessionMode.isLocked || Main.sessionMode.isGreeter)
+        if ((this.mode !== 'mobile' && !this._displays.split) || Main.sessionMode.isLocked || Main.sessionMode.isGreeter)
             return;
         const stop = () => {
             for (const id of this._initialWindows.get(window) ?? []) window.disconnect(id);
@@ -844,7 +894,10 @@ export class Presentation {
         this._initialWindows.set(window, [
             window.connect('configure', (_window, config) => {
                 if (!config.get_is_initial()) return;
-                this._configureMobileWindow(window, config);
+                if (this._displays.split) {
+                    this._displays.opening(window, config.get_is_maximized?.() ?? true);
+                    this._configureTabletWindow(window, config);
+                } else this._configureMobileWindow(window, config);
                 stop();
             }),
             window.connect('unmanaged', stop),
@@ -872,13 +925,63 @@ export class Presentation {
         config.set_size(monitor.width, monitor.height);
     }
 
+    // Beside another display a window opening on the tablet says so from its
+    // first configure: an app on a Desktop display draws its own title row,
+    // and must know which of the two it is before it paints. It has no earlier
+    // place, so it gets the one it takes as a window on Desktop.
+    _configureTabletWindow(window, config) {
+        const {tablet} = this._displays;
+        if (window.get_transient_for() || this._displays.target(window) !== tablet.index) return;
+        if (!this._placesInWorkArea(window) || clientFullscreen(window)) {
+            config.set_is_fullscreen(true);
+            config.set_position(tablet.x, tablet.y);
+            config.set_size(tablet.width, tablet.height);
+            return;
+        }
+        const rect = this._displays.windowedPlace(tablet.index);
+        config.set_is_maximized(true);
+        config.set_position(rect.x, rect.y);
+        config.set_size(rect.width, rect.height);
+        this._openedHere.set(window, rect);
+        const id = window.connect('unmanaged', () => {
+            window.disconnect(id);
+            this._openedHere.delete(window);
+        });
+    }
+
+    // Hands a window back to ordinary window management; returns its state
+    // from before it was managed.
+    _release(window) {
+        const saved = this._windows.get(window);
+        if (!saved) return null;
+        window.disconnect(saved.unmanagedId);
+        window.disconnect(saved.identityId);
+        saved.keepIds?.forEach(id => window.disconnect(id));
+        if (saved.keepSource) GLib.source_remove(saved.keepSource);
+        this._windows.delete(window);
+        this._homeMinimized.delete(window);
+        this._tasks.unmanaged(window);
+        if (this._statusWindow === window || this._lastFocusedWindow === window) {
+            const next = global.display.sort_windows_by_stacking([...this._windows.keys()]
+                .filter(other => other.get_compositor_private() && !other.minimized)).at(-1) ?? null;
+            this._lastFocusedWindow = next;
+            this._setStatusWindow(next);
+            if (next) this._tasks.focus(next);
+        }
+        return saved;
+    }
+
     _manage(window) {
         if (window.get_window_type() !== Meta.WindowType.NORMAL || window.is_override_redirect() ||
-            window.is_skip_taskbar())
+            window.is_skip_taskbar() || !this._displays.onTablet(window))
             return false;
         if (!this._windows.has(window)) {
+            // Maximized in its first configure by the Shell, not by itself.
+            const rect = this._openedHere.get(window);
+            this._openedHere.delete(window);
             this._windows.set(window, {fullscreen: window.is_fullscreen(),
-                maximized: window.get_maximize_flags(), rect: window.get_frame_rect()});
+                maximized: rect ? 0 : window.get_maximize_flags(),
+                rect: rect ?? window.get_frame_rect(), opened: Boolean(rect)});
             const unmanagedId = window.connect('unmanaged', () => {
                 window.disconnect(this._windows.get(window).identityId);
                 const kept = this._windows.get(window);
@@ -888,11 +991,7 @@ export class Presentation {
                 this._windows.delete(window);
                 this._homeMinimized.delete(window);
                 GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
-                    if (!this._destroyed && !this._tasks?._switcherPopup && this.mode !== 'desktop' && !Main.sessionMode.isLocked &&
-                        !global.get_window_actors().some(actor => actor.meta_window.get_window_type() ===
-                            Meta.WindowType.NORMAL && !actor.meta_window.minimized &&
-                            actor.meta_window.showing_on_its_workspace()))
-                        this._home.show();
+                    this._homeIfEmpty();
                     return GLib.SOURCE_REMOVE;
                 });
             });
@@ -1156,6 +1255,8 @@ export class Presentation {
                 for (const window of saved.minimized)
                     if (window.get_compositor_private()) window.minimize();
                 if (saved.home) { this._home.show(); this._home.grab_key_focus(); }
+                // Displays attached or removed behind the lock screen.
+                this._queueArrange();
             }
         }
         if (this.mode !== 'desktop') {
@@ -1261,7 +1362,7 @@ export class Presentation {
     // clock, indicators and the centred island. The gesture handle follows
     // the bottom row beside it.
     _sampleInk() {
-        const display = Main.layoutManager.primaryMonitor;
+        const display = this._displays.tablet;
         if (!display || this._home.visible || !this._statusWindow || this.mode === 'desktop') return;
         this._inkSampling = true;
         try {
@@ -1329,18 +1430,20 @@ export class Presentation {
         // State, app and monitor signals keep Home current while hidden. Reuse
         // its actors on return instead of rebuilding every icon and widget on
         // the same frame as the navigation animation.
-        const rect = this._tasks.homeRect() ?? Main.layoutManager.primaryMonitor;
+        const rect = this._tasks.homeRect() ?? this._displays.tablet;
         if (rect && (!this._layout || this._home.x !== rect.x || this._home.y !== rect.y ||
             this._home.width !== rect.width || this._home.height !== rect.height))
             this._rebuild();
         for (const actor of global.get_window_actors()) {
             const window = actor.meta_window;
-            if (window.get_window_type() === Meta.WindowType.NORMAL && !window.minimized) {
+            if (window.get_window_type() === Meta.WindowType.NORMAL && !window.minimized &&
+                this._displays.onTablet(window)) {
                 this._homeMinimized.add(window);
                 Main.wm.skipNextEffect(actor);
                 window.minimize();
             }
         }
+        this._displays.used(null);
         this._home.show();
         this._tasks.finishLift(true);
         this._home.grab_key_focus();
@@ -1361,6 +1464,13 @@ export class Presentation {
         if (this._tasks.launchFromHome(info)) return;
         this._tasks.closeOverlay();
         const app = this._appSystem.lookup_app(info.get_id());
+        const open = this._displays.split ? this._displays.windowFor(app) : null;
+        if (open) {
+            this._displays.bring(open);
+            Main.activateWindow(open);
+            return;
+        }
+        this._displays.launched(info.get_id());
         try {
             if (app) app.activate();
             else info.launch([], global.create_app_launch_context(0, -1));
@@ -1411,7 +1521,7 @@ export class Presentation {
     _rebuild() {
         if (this.mode === 'desktop') return;
         if (this._editor.dragging || this._editor.resizing || this._editor.savingResize || this._editor.reflowing) { this._queueRebuild(); return; }
-        const display = Main.layoutManager.primaryMonitor;
+        const display = this._displays.tablet;
         if (!display) return;
         const monitor = this._tasks.homeRect() ?? display;
         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
@@ -1693,6 +1803,8 @@ export class Presentation {
         if (this._rebuildSource) GLib.source_remove(this._rebuildSource);
         if (this._inkSampleSource) GLib.source_remove(this._inkSampleSource);
         if (this._visibilitySource) GLib.source_remove(this._visibilitySource);
+        if (this._arrangeSource) GLib.source_remove(this._arrangeSource);
+        this._displays.clear();
         this._endPeek();
         for (const [object, id] of this._signals) object.disconnect(id);
         this._editor.destroy();

@@ -90,6 +90,10 @@ static void apply_window_context(GtkWindow *window, GtkWidget *titlebar,
   /* Full screen drops the handheld frame only under a Shell that keeps it for the application's own request. */
   luma_ui_set_css_class(GTK_WIDGET(window), "lumaui-client-fullscreen",
       !decorated && !tv && luma_context_get_client_fullscreen(context));
+  /* Beside another display the Shell gives a maximized window its whole display: a shadow would fall on the next one,
+   * and put the window there too. */
+  luma_ui_set_css_class(GTK_WIDGET(window), "lumaui-fills-display",
+      luma_context_get_beside_desktop(context) && gtk_window_is_maximized(window));
   gtk_window_set_decorated(window, decorated);
   /* set_immersive_fullscreen: while full screen the content is the whole screen, the title row comes back with the
    * window */
@@ -157,8 +161,10 @@ static void luma_application_window_constructed(GObject *object) {
   if (self->context == NULL)
     self->context = luma_context_new_from_environment();
   apply_context(self);
-  if (self->context != NULL)
+  if (self->context != NULL) {
     g_signal_connect_object(self->context, "notify", G_CALLBACK(context_changed), self, 0);
+    luma_context_follow_window(self->context, GTK_WINDOW(self));
+  }
   self->status_ink = g_simple_action_new_stateful("luma-status-ink", NULL,
                                                 g_variant_new_string("auto"));
   g_simple_action_set_enabled(self->status_ink, FALSE);
@@ -478,6 +484,7 @@ GtkWidget *luma_application_window_frame_adopt(AdwApplicationWindow *window) {
   LumaContext *context = luma_context_new_from_environment();
   g_object_set_data_full(G_OBJECT(window), "luma-adopted-context", context, g_object_unref);
   g_signal_connect_object(context, "notify", G_CALLBACK(adopted_context_changed), window, 0);
+  luma_context_follow_window(context, GTK_WINDOW(window));
   apply_window_context(GTK_WINDOW(window), titlebar, context);
   return titlebar;
 }

@@ -35,7 +35,7 @@ import json, re, sys
 out = sys.argv[1]
 checks = json.load(open(f"{out}/checks.json"))
 log = open(f"{out}/state.log").read()
-# The Shell's own start-up reports (ReportInputCapabilities) must not be refused.
+# The Shell's own start-up reports (ReportInputCapabilities, ReportDesktopOutputs) must not be refused.
 refused = re.findall(r"refused (\w+) from (\S+)", log)
 checks.append({"name": "only the started program was refused", "detail": str(refused),
                "ok": bool(refused) and all(method == "SetIdleDelay" for method, _ in refused)})

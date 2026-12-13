@@ -18,7 +18,7 @@ log() { printf '%s %s\n' "$(date -u +%T)" "$*" | tee -a "$EVIDENCE/session.log";
 app=$work/app
 flatpak build-init "$app" org.projectluma.PresentationProbe org.freedesktop.Sdk//25.08 org.freedesktop.Platform//25.08 >/dev/null
 mkdir -p "$app/files/src/new" "$app/files/src/old"
-cp "$SRC/src/luma-platform/ui/luma-context."[ch] "$here/probe.c" "$here/shim/luma-ui-kit.h" "$app/files/src/new/"
+cp "$SRC/src/luma-platform/ui/"luma-context{.c,.h,-private.h} "$here/probe.c" "$here/shim/luma-ui-kit.h" "$app/files/src/new/"
 cp "$BASELINE" "$app/files/src/old/luma-context.c"
 cp "$SRC/src/luma-platform/ui/luma-context.h" "$here/probe.c" "$here/shim/luma-ui-kit.h" "$app/files/src/old/"
 flatpak build "$app" sh -c '

@@ -77,6 +77,14 @@ class Settings(unittest.TestCase):
         settings = keys(presentation.presentation_settings({"Presentation": "desktop"}, BARS))
         self.assertEqual((settings["status-height"], settings["gesture-height"]), (0, 0))
 
+    def test_desktop_displays_beside_a_tablet(self):
+        settings = presentation.presentation_settings(dict(TABLET, DesktopOutputs=["DP-2", 3]), BARS)
+        self.assertEqual(settings["desktop-outputs"].get_type_string(), "as")
+        self.assertEqual(keys(settings)["desktop-outputs"], ["DP-2"])
+        self.assertEqual(keys(settings)["mode"], "tablet")
+        # An older Shell does not say.
+        self.assertNotIn("desktop-outputs", presentation.presentation_settings(TABLET, BARS))
+
     def test_unknown_shell_claims_nothing(self):
         self.assertEqual(presentation.presentation_settings(None, BARS), {})
         self.assertEqual(presentation.presentation_settings({"Presentation": "car"}, BARS), {})
@@ -176,6 +184,13 @@ class Backend(unittest.TestCase):
         self.assertEqual(self.changed(), {"client-fullscreen": True})
         self.backend.update(bars=dict(BARS, clientFullscreen="yes"))
         self.assertNotIn("client-fullscreen", self.backend.settings)
+
+    def test_a_display_attached_and_removed_changes_one_key(self):
+        self.backend.update(shell=dict(TABLET, DesktopOutputs=[]), bars=BARS)
+        for outputs in (["DP-2"], []):
+            self.connection.signals.clear()
+            self.backend.update(shell=dict(TABLET, DesktopOutputs=outputs))
+            self.assertEqual(self.changed(), {"desktop-outputs": outputs})
 
     def test_bars_change_alone(self):
         self.backend.update(shell={"Presentation": "mobile"}, bars=BARS)

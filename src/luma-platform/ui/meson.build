@@ -125,6 +125,7 @@ ui_sources = files(
   'luma-curve-editor.c',
   'luma-color-well.c',
   'luma-context.c',
+  'luma-context-window.c',
   'luma-surface-backdrop.c',
   'luma-window-shape.c',
   'luma-window-capture.c',

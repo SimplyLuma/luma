@@ -36,7 +36,8 @@ before changing the canonical settings.
 Every setter changes the whole session, so it answers only GNOME Shell,
 Phosh, Settings (`gnome-control-center`) and `luma-shell-statectl`; anything
 else gets `org.freedesktop.DBus.Error.AccessDenied` and nothing changes.
-`ReportInputCapabilities` answers only the compositor.
+`ReportInputCapabilities` and `ReportDesktopOutputs` answer only the
+compositor.
 
 The caller is identified the way luma-background identifies a trusted host:
 from its process, never from its arguments or a bus name it chose. The bus

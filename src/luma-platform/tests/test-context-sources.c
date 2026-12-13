@@ -2,7 +2,7 @@
 /* LumaContext's sources, in order (ADR-058): the Settings portal's
  * org.projectluma.presentation namespace, then ShellState1, then what the
  * context was built with. Both services are stubs on a private bus. */
-#include "luma-context.h"
+#include "luma-context-private.h"
 #include <gio/gio.h>
 
 static const char SHELL_XML[] =
@@ -10,6 +10,7 @@ static const char SHELL_XML[] =
   "<property name='Presentation' type='s' access='read'/>"
   "<property name='Posture' type='s' access='read'/>"
   "<property name='InputCapabilities' type='a{sb}' access='read'/>"
+  "<property name='DesktopOutputs' type='as' access='read'/>"
   "</interface></node>";
 static const char PORTAL_XML[] =
   "<node><interface name='org.freedesktop.portal.Settings'>"
@@ -23,6 +24,10 @@ static const char *shell_presentation = "tablet";
 static const char *portal_mode = "mobile";
 static gboolean portal_has_namespace = TRUE;
 static gboolean portal_client_fullscreen = TRUE;
+static const char *const NO_OUTPUTS[] = { NULL };
+static const char *const MONITOR[] = { "DP-2", NULL };
+static const char *const PANEL[] = { "eDP-1", NULL };
+static const char *const *shell_outputs = NO_OUTPUTS;
 
 static GVariant *shell_get(GDBusConnection *c, const char *sender, const char *path,
                            const char *iface, const char *name, GError **error,
@@ -32,6 +37,8 @@ static GVariant *shell_get(GDBusConnection *c, const char *sender, const char *p
     return g_variant_new_string(shell_presentation);
   if (g_str_equal(name, "Posture"))
     return g_variant_new_string(shell_presentation);
+  if (g_str_equal(name, "DesktopOutputs"))
+    return g_variant_new_strv(shell_outputs, -1);
   GVariantBuilder caps;
   g_variant_builder_init(&caps, G_VARIANT_TYPE("a{sb}"));
   g_variant_builder_add(&caps, "{sb}", "touchscreen", FALSE);
@@ -159,6 +166,66 @@ static void test_shell_without_namespace(void) {
   g_assert_false(luma_context_get_touch_targets(context));
 }
 
+static void assert_form(LumaContext *context, const char *experience, gboolean decorated, int status, int gesture) {
+  g_assert_cmpstr(luma_context_get_experience(context), ==, experience);
+  g_assert_true(luma_context_get_decorated(context) == decorated);
+  g_assert_cmpint(luma_context_get_status_height(context), ==, status);
+  g_assert_cmpint(luma_context_get_gesture_height(context), ==, gesture);
+}
+
+static void count_notify(GObject *object, GParamSpec *pspec, guint *count) {
+  (void)object; (void)pspec;
+  (*count)++;
+}
+
+/* A display beside a tablet is a Desktop one: the window there takes that form, the same window on the tablet's own
+ * panel does not, and it changes as the window moves or the display goes. */
+static void outputs_follow(LumaContext *context, int status, int gesture) {
+  assert_form(context, "tablet", FALSE, status, gesture); /* on no display yet */
+  luma_context_set_outputs(context, NULL, TRUE);          /* about to open, not maximized */
+  assert_form(context, "desktop", TRUE, 0, 0);
+  luma_context_set_outputs(context, PANEL, FALSE);
+  assert_form(context, "tablet", FALSE, status, gesture);
+  luma_context_set_outputs(context, MONITOR, FALSE);
+  assert_form(context, "desktop", TRUE, 0, 0);
+  guint notified = 0;
+  gulong id = g_signal_connect(context, "notify", G_CALLBACK(count_notify), &notified);
+  luma_context_set_outputs(context, MONITOR, FALSE);
+  g_assert_cmpuint(notified, ==, 0);
+  g_signal_handler_disconnect(context, id);
+}
+
+static void test_desktop_outputs(void) {
+  own("org.project_luma.ShellState1", TRUE);
+  own("org.freedesktop.portal.Desktop", TRUE);
+  shell_presentation = portal_mode = "tablet";
+  portal_has_namespace = TRUE;
+  g_autoptr(LumaContext) context = luma_context_new_from_environment();
+  settle(context, "tablet", 44);
+  luma_context_set_outputs(context, MONITOR, FALSE); /* no Desktop display is named */
+  assert_form(context, "tablet", FALSE, 44, 28);
+  luma_context_set_outputs(context, NULL, FALSE);
+  setting_changed("desktop-outputs", g_variant_new_strv(MONITOR, -1));
+  settle(context, "tablet", 44);
+  outputs_follow(context, 44, 28);
+  setting_changed("desktop-outputs", g_variant_new_strv(NO_OUTPUTS, -1)); /* unplugged */
+  settle(context, "tablet", 44);
+  assert_form(context, "tablet", FALSE, 44, 28);
+  /* Desktop and TV are one form on every display. */
+  setting_changed("desktop-outputs", g_variant_new_strv(MONITOR, -1));
+  setting_changed("mode", g_variant_new_string("tv"));
+  settle(context, "tablet", 44);
+  g_assert_true(luma_context_get_tv(context));
+  portal_mode = "mobile";
+
+  shell_outputs = MONITOR; /* a portal without Luma's backend */
+  portal_has_namespace = FALSE;
+  g_autoptr(LumaContext) without = luma_context_new_from_environment();
+  settle(without, "tablet", 0);
+  outputs_follow(without, 0, 0);
+  shell_outputs = NO_OUTPUTS;
+}
+
 static void test_shell_without_portal(void) {
   own("org.project_luma.ShellState1", TRUE);
   own("org.freedesktop.portal.Desktop", FALSE);
@@ -205,6 +272,7 @@ int main(int argc, char **argv) {
   g_test_add_func("/luma/context/sources/older-shell", test_older_shell);
   g_test_add_func("/luma/context/sources/shell-without-namespace", test_shell_without_namespace);
   g_test_add_func("/luma/context/sources/shell-without-portal", test_shell_without_portal);
+  g_test_add_func("/luma/context/desktop-outputs", test_desktop_outputs);
   g_test_add_func("/luma/context/sources/defaults", test_defaults);
   int status = g_test_run();
   g_dbus_connection_close_sync(stub, NULL, NULL);

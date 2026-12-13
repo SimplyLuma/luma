@@ -359,6 +359,17 @@ def presentation_button_layout(mode: str, user_value: str | None, saved: str | N
     return HANDHELD_BUTTON_LAYOUT, user_value or ""
 
 
+def desktop_outputs(mode: str, reported: object) -> list[str]:
+    """The connectors of displays in the Desktop form while the session is in Tablet.
+
+    Tablet belongs to the tablet's own panel; a display attached to it keeps
+    the Desktop form. Every other presentation is one form on every display.
+    """
+    if mode != "tablet" or not isinstance(reported, (list, tuple)):
+        return []
+    return [name for name in reported if isinstance(name, str) and 0 < len(name) <= 64][:16]
+
+
 def normalize_idle_delay(value: int) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise InvalidState("idle delay must be an integer")

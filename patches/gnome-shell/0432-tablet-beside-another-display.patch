@@ -1,0 +1,67 @@
+From: Project Luma <engineering@projectluma.org>
+Subject: [PATCH] Tablet beside another display
+
+Packages lumaPresentation/displays.js and its model. Grid hides the window
+group on every display and lists every window; with a tablet it is the
+tablet's alone, so the windows of another display are neither in it nor
+hidden by it.
+---
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -202,6 +202,8 @@
+     <file>ui/lumaPresentation/tvAppSwitcher.js</file>
+     <file>ui/lumaPresentation/tvAppSwitcherModel.js</file>
+     <file>ui/lumaPresentation/tvPointer.js</file>
++    <file>ui/lumaPresentation/displays.js</file>
++    <file>ui/lumaPresentation/displaysModel.js</file>
+     <file>ui/lumaPresentation/callerWindow.js</file>
+     <file>ui/lumaPresentation/cellularStatus.js</file>
+     <file>ui/lumaPresentation/mediaRow.js</file>
+--- a/js/ui/lumaGrid.js
++++ b/js/ui/lumaGrid.js
+@@ -19,6 +19,9 @@
+ 
+ let activeGrid = null;
+ let windowDragHandler = null;
++
++// With a tablet, Grid is the tablet's: a window on another display is not in it.
++const onOtherDisplay = window => Main.presentation?.onOtherDisplay?.(window) ?? false;
+ 
+ // The presentation supplies placement policy for these same native cards.
+ export function setWindowDragHandler(handler) {
+@@ -565,7 +568,8 @@
+         const recent = global.display.get_tab_list(Meta.TabList.NORMAL_ALL, null)
+             .map(w => w.is_attached_dialog() ? w.get_transient_for() : w)
+             .filter((w, i, list) => w && !w.skip_taskbar && list.indexOf(w) === i &&
+-                w.get_compositor_private());
++                w.get_compositor_private() && !onOtherDisplay(w));
++        this._keepOtherDisplays();
+         const windows = orderedForDisplay(recent);
+         windows.forEach((window, index) => {
+             // Recency drives the label, position does not: a card reading
+@@ -1021,6 +1025,14 @@
+         // Every card starts over its window on the first frame.
+         if (this._cards.length)
+             this._enter();
++    }
++
++    // Grid hides the window group on every display. The windows of a display
++    // beside a tablet are not in it and stay in view.
++    _keepOtherDisplays() {
++        this._others = global.get_window_actors().filter(({meta_window: w}) => !w.minimized &&
++            w.showing_on_its_workspace() && onOtherDisplay(w)).map(source => new Clutter.Clone({source}));
++        this._others.forEach(clone => this.insert_child_below(clone, this._stage));
+     }
+ 
+     // One line per card when Grid opens, and a warning if resting cards
+@@ -1273,6 +1285,10 @@
+             return;
+         if (!this._detachedWallpaper)
+             allocate(this._wallpaper, 0, 0, box.get_width(), box.get_height());
++        this._others?.filter(({source}) => source).forEach(clone => {
++            const {x, y, width, height} = clone.source;
++            allocate(clone, x, y, width, height);
++        });
+         const area = Main.layoutManager.getWorkAreaForMonitor(Main.layoutManager.primaryIndex);
+         const monitor = Main.layoutManager.primaryMonitor ?? area;
+         // Span the monitor across, clip to the work area down: the side struts

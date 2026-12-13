@@ -7,10 +7,14 @@
 
 #include <gtk/gtk.h>
 
+#include "luma-context-private.h"
 #include "luma-ui-kit.h"
 #include "luma-ui-tokens-private.h"
 
 G_BEGIN_DECLS
+
+/* Reports the displays of a window to the context it is drawn from, for as long as the window lives. */
+void luma_context_follow_window(LumaContext *self, GtkWindow *window);
 
 /* Register a final subtype of a GTK type whose instance struct is private
  * (GtkLabel, GtkOverlay), so the part keeps its Python twin's CSS node
