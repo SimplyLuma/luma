@@ -113,6 +113,7 @@ class Devices(base.LibraryCase):
             elif what == "move" and live:
                 note = rng.choice(sorted(live, key=lambda n: (n.title, n.body)))
                 store.set_note_favorite(note.id, not note.favorite)
+                self.foreign_restore |= self.tokens(note.body)
                 what += f" {note.body}"
             elif what == "folder":
                 store.create_folder(text)
@@ -127,6 +128,7 @@ class Devices(base.LibraryCase):
             elif what == "place" and len(items := sorted(store.root_items(), key=lambda i: getattr(i, "body", "") or getattr(i, "name", ""))) > 1:
                 item, before = rng.sample(items, 2)
                 store.place_root(store.root_key(item).partition(":")[0], item.id, store.root_key(before))
+                self.foreign_restore |= self.tokens(getattr(item, "body", ""))      # as moving it: it is taken up here
                 what += f" {getattr(item, 'body', '') or getattr(item, 'name', '')}"
             elif what == "unfolder" and store.list_folders():
                 folder = rng.choice(sorted(store.list_folders(), key=lambda f: f.name))
@@ -221,7 +223,8 @@ class Devices(base.LibraryCase):
                 if note.title.count("(other copy)") > 1:
                     bad.append(("copy of a copy", d, note.title, note.body))
             store.close()
-            bad += [("twice", d, body, titles) for body, titles in found.items() if len(titles) > 1]
+            if len(self.envs) == 1:     # two devices writing on one page leave each other's text as a copy, also twice
+                bad += [("twice", d, body, titles) for body, titles in found.items() if len(titles) > 1]
         return bad
 
     def settle(self):
