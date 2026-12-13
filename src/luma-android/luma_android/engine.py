@@ -349,6 +349,12 @@ class WaydroidEngine:
             has_startup_notify = any(
                 line.startswith("StartupNotify=") for line in original.splitlines()
             )
+            # Waydroid marks the image's own apps NoDisplay, and adds the key
+            # only where it is missing. Luma shows them in the app grid unless
+            # the person hid one (X-Luma-Hidden), so the key is always written.
+            no_display = "NoDisplay=" + (
+                "true" if f"{HIDDEN_KEY}=true" in main_entry else "false")
+            has_no_display = any(line.startswith("NoDisplay=") for line in main_entry)
             lines: list[str] = []
             for line in original.splitlines(keepends=True):
                 ending = "\n" if line.endswith("\n") else ""
@@ -357,6 +363,8 @@ class WaydroidEngine:
                     in_main_entry = body == '[Desktop Entry]'
                 if in_main_entry and body.startswith('Icon=') and prepared_icon is not None:
                     body = 'Icon=' + str(prepared_icon)
+                if in_main_entry and body.startswith("NoDisplay="):
+                    body = no_display
                 match = launch_pattern.fullmatch(body)
                 if match:
                     package = match.group("package")
@@ -378,23 +386,48 @@ class WaydroidEngine:
                         lines.append("X-Luma-TV=true\nX-Luma-TV-Presentation=fullscreen\n")
                     if not has_startup_notify:
                         lines.append("StartupNotify=true\n")
+                    if not has_no_display:
+                        lines.append(no_display + "\n")
             updated = "".join(lines)
             if updated == original:
                 continue
-            descriptor, temporary_name = tempfile.mkstemp(
-                dir=application_root, prefix=f".{launcher.name}.", text=True
-            )
-            try:
-                with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-                    stream.write(updated)
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                os.chmod(temporary_name, launcher.stat().st_mode & 0o777)
-                os.replace(temporary_name, launcher)
-            finally:
-                Path(temporary_name).unlink(missing_ok=True)
+            _replace_launcher(launcher, updated)
             changed += 1
         return changed
+
+    def launcher_hidden(self, package: str) -> bool:
+        """Whether the person hid this Android app from the app grid."""
+        launcher = _launcher_path(package)
+        try:
+            entry = launcher.read_text(encoding="utf-8").split("\n[", 1)[0]
+        except OSError:
+            return False
+        return f"{HIDDEN_KEY}=true" in entry.splitlines()
+
+    def set_launcher_hidden(self, package: str, hidden: bool) -> None:
+        """Hide an Android app from the app grid, or show it again.
+
+        The choice lives in the app's own launcher, which Waydroid rewrites
+        key by key, so it lasts as long as the app is installed.
+        """
+        launcher = _launcher_path(package)
+        if launcher.is_symlink() or not launcher.is_file():
+            raise RuntimeUnavailableError(f"{package} has no launcher to change.")
+        lines: list[str] = []
+        in_main_entry = False
+        for line in launcher.read_text(encoding="utf-8").splitlines(keepends=True):
+            body = line.rstrip("\n")
+            if body.startswith("["):
+                in_main_entry = body == "[Desktop Entry]"
+            if in_main_entry and (body.startswith(HIDDEN_KEY + "=")
+                                  or body.startswith("NoDisplay=")):
+                continue
+            lines.append(line if line.endswith("\n") else line + "\n")
+            if body == "[Desktop Entry]":
+                if hidden:
+                    lines.append(f"{HIDDEN_KEY}=true\n")
+                lines.append(f"NoDisplay={'true' if hidden else 'false'}\n")
+        _replace_launcher(launcher, "".join(lines))
 
     def _run(self, *arguments: str, timeout: int = 120, check: bool = True) -> CommandResult:
         if not self.available():
@@ -1433,6 +1466,32 @@ def _fp6_software_viewer_arguments(local_username: str) -> list[str]:
         "/wm-class:org.projectluma.Android",
         "/network:lan",
     ]
+
+
+HIDDEN_KEY = "X-Luma-Hidden"
+
+
+def _launcher_path(package: str) -> Path:
+    _validate_package_name(package)
+    data_root = Path(
+        os.environ.get("XDG_DATA_HOME", str(Path.home() / ".local/share"))
+    )
+    return data_root / "applications" / f"waydroid.{package}.desktop"
+
+
+def _replace_launcher(launcher: Path, text: str) -> None:
+    descriptor, temporary_name = tempfile.mkstemp(
+        dir=launcher.parent, prefix=f".{launcher.name}.", text=True
+    )
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary_name, launcher.stat().st_mode & 0o777)
+        os.replace(temporary_name, launcher)
+    finally:
+        Path(temporary_name).unlink(missing_ok=True)
 
 
 def user_installed_packages(data_root: Path | None = None) -> set[str]:
