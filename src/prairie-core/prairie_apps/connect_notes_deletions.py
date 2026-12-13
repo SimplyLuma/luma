@@ -74,7 +74,8 @@ def keep_text_of_deleted(sync, store: NotesStore, gone: Note, item: dict, revisi
     page comes back, in Recently Deleted when it stays deleted."""
     from .connect_notes import keep_other_copy, note_attachments
     known, memory = sync.record["notes"].get(gone.id), followed(sync, store, gone.id, revision)
-    if not (written_here(sync, store, gone, known) or (known is None and memory is None)) or (gone.title, gone.body, note_attachments(gone)) == (
+    unknown = known is None and (memory is None or memory.get("at") != gone.deleted_at)
+    if not (unknown or written_here(sync, store, gone, known)) or (gone.title, gone.body, note_attachments(gone)) == (
             item.get("title"), item.get("body"), sorted(item.get("attachments") or [])):
         return
     copy = keep_other_copy(store, gone)

@@ -730,19 +730,31 @@ class History:
                     self.note(device, "gone", page)
         elif move == "state":
             device.state.clear()
+            # Whether an unsent deletion or a later edit elsewhere came first is only told by their times now.
+            self.open_to_both(self.seen[device.name] - self.account)
         elif move == "library":
             self.forget(device, [*device.trash().values(), *(note.body for note in store.list_notes()
                                                              if self.case.hub.rows.get(note.id, {}).get("body") != note.body)])
             device.wipe_library()
             self.wiped = True
+            # What was not sent went with it.
+            self.open_to_both(self.seen[device.name] - self.account)
         elif move == "empty" and trash:
             self.forget(device, device.empty_recently_deleted())
         elif move == "again":
-            missing = [page for page in known if page not in live and page not in trash]
+            missing = [page for page in known if page not in live and page not in trash and page in self.case.hub.rows]
             if missing:
                 page = pick.choice(missing)
+                # Other text under the same id takes the place of what it was.
+                self.forget(device, [row["body"] for row in [self.case.hub.rows.get(page)] if row]
+                            + [other.trash().get(page, "") for other in self.devices])
                 device.make(page, "again", self.word())
                 self.note(device, "back", page)
+                if store.account_deletion(page) is None:
+                    self.open_to_both({len(self.moves) - 1})    # never seen deleted here: Recently Deleted once
+
+    def open_to_both(self, moves: set[int]) -> None:
+        self.moves = [(n, "either" if n in moves else kind, page, seen) for n, kind, page, seen in self.moves]
 
     def forget(self, device: Device, bodies) -> None:
         for body in bodies:
