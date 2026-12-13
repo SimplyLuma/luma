@@ -44,6 +44,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
+from ._weakly import kept, weakly
 from . import bar_tokens, icons, lumaui  # noqa: E402
 from .action_bubble import FloatingMenu, MenuItem, rect_in  # noqa: E402
 from .content_cards import PersonAvatar  # noqa: E402
@@ -579,7 +580,7 @@ class ShareSheet(Gtk.Box):
                 line.append(hint)
             button.set_child(line)
             button.update_property([Gtk.AccessibleProperty.LABEL], [label])
-            button.connect("clicked", lambda b, c=choice, g=glyph, n=name, lbl=label: self._acted(c, g, n, lbl))
+            button.connect("clicked", weakly(self, lambda self, b, c=choice, g=glyph, n=name, lbl=label: self._acted(c, g, n, lbl)))
             actions.append(button)
             self.action_buttons[choice] = button
         self.page.append(actions)
@@ -597,8 +598,8 @@ class ShareSheet(Gtk.Box):
         self.invite.update_property([Gtk.AccessibleProperty.LABEL], ["Add people by name or @username"])
         self.invite.set_input_hints(Gtk.InputHints.NO_SPELLCHECK)
         self.invite.set_text(self.query)
-        self.invite.connect("changed", self._query_changed)
-        self.invite.connect("activate", lambda _t: self._invite_first())
+        self.invite.connect("changed", weakly(self._query_changed))
+        self.invite.connect("activate", weakly(self, lambda self, _t: self._invite_first()))
         invite.append(self.invite)
         invite.set_visible(self.manage_access)
         self.page.append(invite)
@@ -640,7 +641,7 @@ class ShareSheet(Gtk.Box):
             button.add_css_class("sent")
             badge.set_visible(True)
 
-        button.connect("clicked", send)
+        button.connect("clicked", kept(button, send))
         return button
 
     def _target_tile(self, target: ShareTarget) -> Gtk.Widget:
@@ -661,7 +662,7 @@ class ShareSheet(Gtk.Box):
             if not isinstance(result, ShareResult) or result.completed:
                 self.close()
 
-        button.connect("clicked", go)
+        button.connect("clicked", kept(button, go))
         return button
 
     def _acted(self, choice: str, glyph: Gtk.Image, name: Gtk.Label, label: str) -> None:
@@ -736,7 +737,7 @@ class ShareSheet(Gtk.Box):
 
             GLib.timeout_add(1600, back)
 
-        chip.connect("clicked", copied)
+        chip.connect("clicked", kept(chip, copied))
         row.append(chip)
         return row
 
@@ -860,7 +861,7 @@ class ShareSheet(Gtk.Box):
                 hint.add_css_class("lumaui-share-key")
                 line.append(hint)
             button.set_child(line)
-            button.connect("clicked", lambda _b, p=person: self._invite(p))
+            button.connect("clicked", weakly(self, lambda self, _b, p=person: self._invite(p)))
             self.suggestions.append(button)
         self.suggestions.set_visible(bool(matches))
         query = self.query.strip()
@@ -1007,7 +1008,7 @@ class SharePanel(Gtk.Box):
                 button.set_child(stack)
                 button.update_property([Gtk.AccessibleProperty.LABEL], [_first(person.name)])
                 button.set_tooltip_text(f"Send to {person.name}")
-                button.connect("clicked", lambda _b, p=person: self._chose("send-to", p))
+                button.connect("clicked", weakly(self, lambda self, _b, p=person: self._chose("send-to", p)))
                 faces.append(button)
             self.append(faces)
             self.parts.append(faces)
@@ -1025,7 +1026,7 @@ class SharePanel(Gtk.Box):
             self.remove(self.tiles)
             self.parts.remove(self.tiles)
         targets = self.shown_targets()
-        self.tiles = BarTiles([BarTile(icon, words, lambda c=choice: self._chose(c, None), closes=False)
+        self.tiles = BarTiles([BarTile(icon, words, weakly(self, lambda self, c=choice: self._chose(c, None)), closes=False)
                                for icon, words, choice in targets], columns=min(4, len(targets)) or 1)
         self.tiles.set_visible(self.nearby_view is None)
         self.append(self.tiles)
@@ -1043,7 +1044,7 @@ class SharePanel(Gtk.Box):
             part.set_visible(False)
         self.nearby_view = NearbyView(self.nearby, items=subject.items, title=subject.title, subtitle=subject.subtitle,
                                       picture=subject.picture, icon=subject.icon, image=subject.image,
-                                      on_back=self._close_nearby,
+                                      on_back=weakly(self._close_nearby),
                                       phone=lumaui.is_phone_width(self))
         self.append(self.nearby_view)
 

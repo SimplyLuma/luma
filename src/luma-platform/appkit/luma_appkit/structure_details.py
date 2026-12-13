@@ -48,6 +48,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
+from ._weakly import weakly
 from . import icons, lumaui  # noqa: E402
 from . import lumaui_tokens as tokens  # noqa: E402
 from .structure_adapt import _LayoutWatch, WidthWatch, icon_button, is_phone  # noqa: E402
@@ -460,14 +461,14 @@ class DetailsPane(Gtk.Box):
         self.back_button = icon_button("chevron-left", "Back", "lumaui-details-close")
         self.back_button.add_css_class("lumaui-details-back")
         self.back_button.set_visible(False)
-        self.back_button.connect("clicked", lambda _b: self._on_back and self._on_back())
+        self.back_button.connect("clicked", weakly(self, lambda self, _b: self._on_back and self._on_back()))
         self._on_back: Callable[[], None] | None = None
         self.header.append(self.back_button)
         self.title_label = _label(title, "lumaui-details-title", hexpand=True)
         self.title_content: Gtk.Widget | None = None
         self.header.append(self.title_label)
         self.close_button = icon_button("x", "Close", "lumaui-details-close")
-        self.close_button.connect("clicked", lambda _b: self.close())
+        self.close_button.connect("clicked", weakly(self, lambda self, _b: self.close()))
         self.close_button.set_visible(self._closable)
         self.header.append(self.close_button)
         self.sheet.append(self.header)
@@ -486,7 +487,7 @@ class DetailsPane(Gtk.Box):
         self.set_title(title)
         self.append(self.sheet)
         self.sheet.set_visible(False)
-        self._drawer_layout = _LayoutWatch(self.sheet, self._drawer_resized)
+        self._drawer_layout = _LayoutWatch(self.sheet, weakly(self._drawer_resized))
         self._watch = WidthWatch(self, lambda _w: self._reflow(), threshold=tokens.PHONE_MAX_WIDTH)
         # A pane in a view that is not showing (another page, a closed tab) never
         # floats over the window: its drawer waits until the view shows again.
@@ -751,7 +752,7 @@ class DetailsPane(Gtk.Box):
         """The Info control for this pane: pressed while it shows. CornerPill(info=pane) uses it."""
         button = icon_button("info", "Information", "lumaui-corner-button", toggle=True)
         button.set_active(self._shown)
-        button.connect("toggled", self._info_toggled)
+        button.connect("toggled", weakly(self._info_toggled))
         self._info_buttons.append(button)
         return button
 
@@ -818,7 +819,7 @@ class DetailsPane(Gtk.Box):
             self._limit_drawer_body(height)
             self.scroller.set_propagate_natural_height(True)
             self.sheet.set_vexpand(False)
-            self._drawer = host.present_modal(self.sheet, on_cancel=self._drawer_cancelled, drawer=True)
+            self._drawer = host.present_modal(self.sheet, on_cancel=weakly(self._drawer_cancelled), drawer=True)
         finally:
             self._presenting_drawer = False
 
@@ -899,7 +900,7 @@ class DetailsPane(Gtk.Box):
             self._esc = self._esc_root = None
         if on and self._esc is None and root is not None and self._closable:
             keys = Gtk.EventControllerKey()
-            keys.connect("key-pressed", self._key)
+            keys.connect("key-pressed", weakly(self._key))
             root.add_controller(keys)
             self._esc, self._esc_root = keys, root
 

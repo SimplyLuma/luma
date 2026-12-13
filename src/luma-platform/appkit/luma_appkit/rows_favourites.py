@@ -24,6 +24,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gtk, Pango  # noqa: E402
 
+from ._weakly import weakly
 from . import icons, rows_tokens  # noqa: E402
 
 __all__ = ["FAVOURITE_KINDS", "Favourite", "FavouritesStrip"]
@@ -64,7 +65,7 @@ class FavouritesStrip(Gtk.Grid):
         self.items: list[Favourite] = []
         self.set_items(items)
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._key)
+        keys.connect("key-pressed", weakly(self._key))
         self.add_controller(keys)
 
     def _favourite(self, item: Favourite | tuple) -> Favourite:
@@ -125,7 +126,7 @@ class FavouritesStrip(Gtk.Grid):
             spoken = item.label + (f", {item.sub}" if item.sub else "")
             button.update_property([Gtk.AccessibleProperty.LABEL], [spoken])
             button.set_tooltip_text(item.person if item.person and item.person != item.label else None)
-            button.connect("clicked", lambda _b, it=item: self.on_open(it) if self.on_open else None)
+            button.connect("clicked", weakly(self, lambda self, _b, it=item: self.on_open(it) if self.on_open else None))
             self.attach(button, index % columns, index // columns + row_offset, 1, 1)
             self.buttons.append(button)
         self.set_visible(bool(self.items))

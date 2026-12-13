@@ -43,6 +43,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GObject, Gtk  # noqa: E402
 
+from ._weakly import weakly
 from . import lumaui_tokens as tokens  # noqa: E402
 from . import media_style as style  # noqa: E402
 
@@ -108,11 +109,11 @@ class ValueRange(Gtk.Widget):
         self.update_property([Gtk.AccessibleProperty.LABEL, Gtk.AccessibleProperty.VALUE_MIN,
                               Gtk.AccessibleProperty.VALUE_MAX], [label, self.minimum, self.maximum])
         drag = Gtk.GestureDrag(button=Gdk.BUTTON_PRIMARY)
-        drag.connect("drag-begin", lambda _g, x, _y: self._pointer(x))
-        drag.connect("drag-update", lambda g, dx, _dy: self._pointer(g.get_start_point()[1] + dx))
+        drag.connect("drag-begin", weakly(self, lambda self, _g, x, _y: self._pointer(x)))
+        drag.connect("drag-update", weakly(self, lambda self, g, dx, _dy: self._pointer(g.get_start_point()[1] + dx)))
         self.add_controller(drag)
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._key)
+        keys.connect("key-pressed", weakly(self._key))
         self.add_controller(keys)
         self.set_value(value)
 
@@ -223,7 +224,7 @@ class ValueSlider(Gtk.Box):
         self.value_label = Gtk.Label(xalign=1)
         self.value_label.add_css_class("value")
         self.range = ValueRange(value, self.minimum, self.maximum, self.step, label=label)
-        self.range.connect("value-changed", self._moved)
+        self.range.connect("value-changed", weakly(self._moved))
         if layout == "row":
             self.append(self.name_label)
             self.append(self.range)
@@ -237,11 +238,11 @@ class ValueSlider(Gtk.Box):
             self.append(head)
             self.append(self.range)
         twice = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
-        twice.connect("pressed", lambda _g, n, _x, _y: self.reset() if n == 2 else None)
+        twice.connect("pressed", weakly(self, lambda self, _g, n, _x, _y: self.reset() if n == 2 else None))
         self.add_controller(twice)
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", lambda _c, k, _code, _s: (self.reset(), True)[1]
-                     if k in (Gdk.KEY_Delete, Gdk.KEY_BackSpace) else False)
+        keys.connect("key-pressed", weakly(self, lambda self, _c, k, _code, _s: (self.reset(), True)[1]
+                     if k in (Gdk.KEY_Delete, Gdk.KEY_BackSpace) else False))
         self.range.add_controller(keys)
         self._show()
 
@@ -335,13 +336,13 @@ class AdjustmentGroup(Gtk.Box):
         self.chevron.add_css_class("chevron")
         row.append(self.chevron)
         self.header.set_child(row)
-        self.header.connect("clicked", lambda _b: self.set_open(not self.open, notify=True))
+        self.header.connect("clicked", weakly(self, lambda self, _b: self.set_open(not self.open, notify=True)))
         self.append(self.header)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         body.add_css_class("lumaui-adjust-sliders")
         for slider in self.sliders:
             body.append(slider)
-            slider._listen(lambda _s: self._refresh())
+            slider._listen(weakly(self, lambda self, _s: self._refresh()))
         self.revealer = Gtk.Revealer(child=body, transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN)
         self.append(self.revealer)
         self.open = False
@@ -392,7 +393,7 @@ class AdjustmentPanel(Gtk.Box):
         head.append(heading)
         self.reset_button = Gtk.Button(label="Reset", valign=Gtk.Align.CENTER)
         self.reset_button.add_css_class("lumaui-adjust-reset")
-        self.reset_button.connect("clicked", lambda _b: self.reset())
+        self.reset_button.connect("clicked", weakly(self, lambda self, _b: self.reset()))
         head.append(self.reset_button)
         self.append(head)
         body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
@@ -416,13 +417,13 @@ class AdjustmentPanel(Gtk.Box):
                     body.append(slider)
             for slider in sliders:
                 self.sliders.append(slider)
-                slider._listen(lambda _s: self._refresh())
+                slider._listen(weakly(self, lambda self, _s: self._refresh()))
             first = False
         self.scroller = Gtk.ScrolledWindow(child=body, hscrollbar_policy=Gtk.PolicyType.NEVER,
                                            propagate_natural_height=True, vexpand=True)
         self.append(self.scroller)
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._key)
+        keys.connect("key-pressed", weakly(self._key))
         self.add_controller(keys)
         self._overlay: Gtk.Overlay | None = None
         self._shown = False
@@ -456,7 +457,7 @@ class AdjustmentPanel(Gtk.Box):
         """Float over `overlay` (the picture): top right on a computer, a bottom sheet on a phone."""
         self._overlay = overlay
         overlay.add_overlay(self)
-        overlay.connect("get-child-position", self._position)
+        overlay.connect("get-child-position", weakly(self._position))
         return self
 
     def set_shown(self, shown: bool) -> None:

@@ -23,6 +23,7 @@ gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, GLib, Graphene, Gsk, Gtk  # noqa: E402
 
+from ._weakly import weakly
 from . import icons, lumaui  # noqa: E402
 
 __all__ = ["EdgeFadeScroller"]
@@ -57,8 +58,8 @@ class EdgeFadeScroller(Gtk.Widget):
         self._started = 0
         self._tick = 0
         adjustment = self.scroller.get_hadjustment()
-        adjustment.connect("changed", lambda _a: self._measure())
-        adjustment.connect("value-changed", lambda _a: self._measure())
+        adjustment.connect("changed", weakly(self, lambda self, _a: self._measure()))
+        adjustment.connect("value-changed", weakly(self, lambda self, _a: self._measure()))
         self.set_arrows(arrows)
 
     def _arrow(self, icon: str, label: str, step: int) -> Gtk.Button:
@@ -66,7 +67,7 @@ class EdgeFadeScroller(Gtk.Widget):
         button.add_css_class("lumaui-edge-fade-arrow")
         button.set_child(icons.image(icon))
         button.update_property([Gtk.AccessibleProperty.LABEL], [label])
-        button.connect("clicked", lambda _b: self.page(step))
+        button.connect("clicked", weakly(self, lambda self, _b: self.page(step)))
         button.set_parent(self)
         return button
 

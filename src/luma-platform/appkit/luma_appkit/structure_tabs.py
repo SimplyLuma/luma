@@ -29,6 +29,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GObject, Gtk, Pango  # noqa: E402
 
+from ._weakly import weakly
 from . import icons, lumaui  # noqa: E402
 from . import lumaui_tokens as tokens  # noqa: E402
 
@@ -88,7 +89,7 @@ class TabBar(Gtk.Box):
             overlay.add_overlay(dot)
             tab.set_child(overlay)
             tab.set_active(key == self._current)
-            tab.connect("toggled", self._toggled, key)
+            tab.toggled_id = tab.connect("toggled", weakly(self._toggled), key)
             self.tabs[key] = tab
             self._dots[key] = dot
             self._overlays = getattr(self, "_overlays", {})
@@ -111,9 +112,9 @@ class TabBar(Gtk.Box):
         self._current = key
         tab = self.tabs[key]
         if not tab.get_active():
-            tab.handler_block_by_func(self._toggled)
+            tab.handler_block(tab.toggled_id)
             tab.set_active(True)
-            tab.handler_unblock_by_func(self._toggled)
+            tab.handler_unblock(tab.toggled_id)
         if notify and changed:
             self._changed(key)
 

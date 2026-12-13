@@ -22,12 +22,14 @@ from __future__ import annotations
 import math
 from typing import Callable, Sequence
 
+
 import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gtk  # noqa: E402
 
+from ._weakly import ref, weakly
 from . import lumaui_tokens as tokens  # noqa: E402
 from . import media_style as style  # noqa: E402
 
@@ -52,18 +54,18 @@ class _Progress(Gtk.Widget):
 
     def __init__(self, clip: "VoiceClip") -> None:
         super().__init__(css_name="lumaui-voice-bar", hexpand=True, valign=Gtk.Align.CENTER, focusable=True)
-        self._clip = clip
+        self._clip = clip = ref(clip)  # its ancestor
         self.set_accessible_role(Gtk.AccessibleRole.SLIDER)
         self.update_property([Gtk.AccessibleProperty.LABEL], ["Position"])
         click = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
-        click.connect("pressed", lambda _g, _n, x, _y: clip._seek_fraction(x / max(1, self.get_width())))
+        click.connect("pressed", weakly(self, lambda self, _g, _n, x, _y: clip()._seek_fraction(x / max(1, self.get_width()))))
         self.add_controller(click)
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._key)
+        keys.connect("key-pressed", weakly(self._key))
         self.add_controller(keys)
 
     def _key(self, _controller, keyval: int, _code: int, _state: Gdk.ModifierType) -> bool:
-        clip = self._clip
+        clip = self._clip()
         moves = {Gdk.KEY_Left: -1.0, Gdk.KEY_Right: 1.0}
         if keyval in moves:
             clip._seek(clip.position + moves[keyval])
@@ -83,7 +85,8 @@ class _Progress(Gtk.Widget):
         box = style.rect(0, 0, width, height)
         snapshot.push_rounded_clip(style.rounded(box, V["bar_radius"]))
         snapshot.append_color(style.colour(self, "luma_control_fill"), box)
-        fraction = self._clip.position / self._clip.duration if self._clip.duration else 0.0
+        clip = self._clip()
+        fraction = clip.position / clip.duration if clip is not None and clip.duration else 0.0
         if self.get_direction() == Gtk.TextDirection.RTL:
             snapshot.append_color(style.colour(self, "luma_media_wave_played"),
                                   style.rect(width * (1 - fraction), 0, width * fraction, height))
@@ -120,13 +123,13 @@ class VoiceClip(Gtk.Box):
         self._glyph = MediaGlyph("play", V["key_icon"] if waveform else V["big_key_icon"], filled=True)
         self.key = Gtk.Button(child=self._glyph, valign=Gtk.Align.CENTER)
         self.key.add_css_class("lumaui-voice-key")
-        self.key.connect("clicked", lambda _b: self.toggle())
+        self.key.connect("clicked", weakly(self, lambda self, _b: self.toggle()))
         self.append(self.key)
         if waveform:
             self.shape = AudioWaveform("clip")
             self.shape.set_audio(peaks or (), self.duration)
             self.shape.set_valign(Gtk.Align.CENTER)
-            self.shape.connect("seek", lambda _w, seconds: self._seek(seconds))
+            self.shape.connect("seek", weakly(self, lambda self, _w, seconds: self._seek(seconds)))
         else:
             self.shape = _Progress(self)
         self.append(self.shape)

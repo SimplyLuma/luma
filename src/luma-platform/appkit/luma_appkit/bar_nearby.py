@@ -25,6 +25,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
+from ._weakly import weakly
 from . import icons, lumaui  # noqa: E402
 from .content_cards import PersonAvatar  # noqa: E402
 
@@ -275,7 +276,7 @@ class _Ring(Gtk.DrawingArea):
         super().__init__(content_width=22, content_height=22, accessible_role=Gtk.AccessibleRole.PROGRESS_BAR)
         self.add_css_class("lumaui-nearby-ring")
         self.fraction = fraction
-        self.set_draw_func(self._draw)
+        self.set_draw_func(weakly(self._draw))
 
     def set_fraction(self, fraction: float) -> None:
         self.fraction = max(0.0, min(1.0, fraction))
@@ -323,7 +324,7 @@ class NearbyView(Gtk.Box):
         self.back.add_css_class("lumaui-nearby-back")
         self.back.set_child(icons.image("chevron-left"))
         self.back.update_property([Gtk.AccessibleProperty.LABEL], ["Back"])
-        self.back.connect("clicked", lambda _b: self.on_back and self.on_back())
+        self.back.connect("clicked", weakly(self, lambda self, _b: self.on_back and self.on_back()))
         top.append(self.back)
         heading = Gtk.Label(label="Nearby", xalign=0, hexpand=True)
         heading.add_css_class("lumaui-nearby-title")
@@ -449,7 +450,7 @@ class NearbyView(Gtk.Box):
         tail.add_css_class("lumaui-nearby-tail")
         line.append(tail)
         button.set_child(line)
-        button.connect("clicked", lambda _b, p=peer: self.tapped(p))
+        button.connect("clicked", weakly(self, lambda self, _b, p=peer: self.tapped(p)))
         self.rows[peer.id] = (button, small, tail)
         self._update_row(peer.id)
         return button
@@ -522,7 +523,7 @@ class NearbyView(Gtk.Box):
             line.append(words)
             button.set_child(line)
             button.update_property([Gtk.AccessibleProperty.LABEL], ["Use a code"])
-            button.connect("clicked", lambda _b: self.service.show_code(self._code_ready))
+            button.connect("clicked", weakly(self, lambda self, _b: self.service.show_code(self._code_ready)))
             self.code_box.append(button)
             return
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)

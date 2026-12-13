@@ -30,6 +30,8 @@ gi.require_version("Gsk", "4.0")
 gi.require_version("Gtk", "4.0")
 from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, GObject, Graphene, Gsk, Gtk, Pango  # noqa: E402
 
+from ._weakly import ref, weakly
+
 MAX_ZOOM = 8.0
 MIN_ZOOM = 1.0
 FULL_DECODE_LIMIT = 8192          # longest side decoded for zooming in
@@ -127,11 +129,13 @@ class _Canvas(Gtk.Widget):
 
     def __init__(self, lightbox: "Lightbox") -> None:
         super().__init__(hexpand=True, vexpand=True)
-        self._lightbox = lightbox
+        self._lightbox = ref(lightbox)  # its ancestor
         self.set_overflow(Gtk.Overflow.HIDDEN)
 
     def do_snapshot(self, snapshot: Gtk.Snapshot) -> None:
-        box = self._lightbox
+        box = self._lightbox()
+        if box is None:
+            return
         paintable = box.current_paintable()
         rect = box.picture_rect()
         if paintable is None or rect is None or rect[2] < 1 or rect[3] < 1:
@@ -208,45 +212,53 @@ class Lightbox(Gtk.Widget):
         self.status_label.add_css_class("luma-lightbox-status-text")
         self.retry_button = Gtk.Button(label="Try Again", halign=Gtk.Align.CENTER, visible=False)
         self.retry_button.add_css_class("luma-lightbox-action")
-        self.retry_button.connect("clicked", self._retry)
+        self.retry_button.connect("clicked", weakly(self._retry))
         for widget in (self.spinner, self.status_label, self.retry_button):
             self.status.append(widget)
         stage.add_overlay(self.status)
 
         self.close_button = self._round_button("window-close-symbolic", "Close", Gtk.Align.END, Gtk.Align.START)
-        self.close_button.connect("clicked", lambda *_: self.close())
+        self.close_button.connect("clicked", weakly(self, lambda self, *_: self.close()))
         stage.add_overlay(self.close_button)
         self.previous_button = self._round_button("pan-start-symbolic", "Previous picture", Gtk.Align.START, Gtk.Align.CENTER)
-        self.previous_button.connect("clicked", lambda *_: self.step(-1))
+        self.previous_button.connect("clicked", weakly(self, lambda self, *_: self.step(-1)))
         stage.add_overlay(self.previous_button)
         self.next_button = self._round_button("pan-end-symbolic", "Next picture", Gtk.Align.END, Gtk.Align.CENTER)
-        self.next_button.connect("clicked", lambda *_: self.step(1))
+        self.next_button.connect("clicked", weakly(self, lambda self, *_: self.step(1)))
         stage.add_overlay(self.next_button)
 
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._key_pressed)
+        keys.connect("key-pressed", weakly(self._key_pressed))
         self.add_controller(keys)
         click = Gtk.GestureClick(button=Gdk.BUTTON_PRIMARY)
-        click.connect("released", self._clicked)
+        click.connect("released", weakly(self._clicked))
         self.canvas.add_controller(click)
         scroll = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.BOTH_AXES)
-        scroll.connect("scroll", self._scrolled)
+        scroll.connect("scroll", weakly(self._scrolled))
         self.canvas.add_controller(scroll)
         self._pointer = (0.0, 0.0)
         motion = Gtk.EventControllerMotion()
-        motion.connect("motion", lambda _c, x, y: setattr(self, "_pointer", (x, y)))
+        motion.connect("motion", weakly(self, lambda self, _c, x, y: setattr(self, "_pointer", (x, y))))
         self.canvas.add_controller(motion)
         pinch = Gtk.GestureZoom()
-        pinch.connect("begin", lambda *_: setattr(self, "_pinch_zoom", self.zoom))
-        pinch.connect("scale-changed", self._pinched)
+        pinch.connect("begin", weakly(self, lambda self, *_: setattr(self, "_pinch_zoom", self.zoom)))
+        pinch.connect("scale-changed", weakly(self._pinched))
         self.canvas.add_controller(pinch)
         drag = Gtk.GestureDrag()
-        drag.connect("drag-begin", lambda *_: setattr(self, "_drag_pan", self.pan))
-        drag.connect("drag-update", self._dragged)
-        drag.connect("drag-end", self._drag_ended)
+        drag.connect("drag-begin", weakly(self, lambda self, *_: setattr(self, "_drag_pan", self.pan)))
+        drag.connect("drag-update", weakly(self._dragged))
+        drag.connect("drag-end", weakly(self._drag_ended))
         self.canvas.add_controller(drag)
 
     # ── Construction helpers ────────────────────────────────────────────────
+
+    def do_dispose(self) -> None:
+        child = self.get_first_child()
+        while child is not None:
+            following = child.get_next_sibling()
+            child.unparent()
+            child = following
+        Gtk.Widget.do_dispose(self)
 
     @staticmethod
     def _round_button(icon: str, label: str, halign: Gtk.Align, valign: Gtk.Align) -> Gtk.Button:
@@ -270,11 +282,11 @@ class Lightbox(Gtk.Widget):
         actions = Adw.WrapBox(child_spacing=6, line_spacing=6, halign=Gtk.Align.END) if hasattr(Adw, "WrapBox") \
             else Gtk.Box(spacing=6, halign=Gtk.Align.END)
         self.save_button = Gtk.Button(label="Save As…")
-        self.save_button.connect("clicked", self._save_as)
+        self.save_button.connect("clicked", weakly(self._save_as))
         self.copy_button = Gtk.Button(label="Copy")
-        self.copy_button.connect("clicked", self._copy)
+        self.copy_button.connect("clicked", weakly(self._copy))
         self.open_with_button = Gtk.Button(label="Open With…")
-        self.open_with_button.connect("clicked", self._open_with)
+        self.open_with_button.connect("clicked", weakly(self._open_with))
         for button in (self.save_button, self.copy_button, self.open_with_button):
             button.add_css_class("luma-lightbox-action")
             actions.append(button)

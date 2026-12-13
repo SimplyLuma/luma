@@ -29,6 +29,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GObject, Gtk  # noqa: E402
 
+from ._weakly import weakly
 from . import icons, lumaui  # noqa: E402
 
 __all__ = ["MARK_HUES", "MARK_ICONS", "MARK_KINDS", "Mark", "MarkButton", "MarkPicker", "MarkValue"]
@@ -236,7 +237,7 @@ class MarkPicker(Gtk.Box):
                 first = button
             else:
                 button.set_group(first)
-            button.connect("toggled", self._tab_toggled, kind)
+            button.connect("toggled", weakly(self._tab_toggled), kind)
             self.tabs[kind] = button
             switch.append(button)
         head.append(switch)
@@ -247,7 +248,7 @@ class MarkPicker(Gtk.Box):
         self.tabs[self.tab].set_active(True)
         self._draw()
         keys = Gtk.EventControllerKey()
-        keys.connect("key-pressed", self._key)
+        keys.connect("key-pressed", weakly(self._key))
         self.add_controller(keys)
 
     # ── what the picker shows ──────────────────────────────────────────────
@@ -271,7 +272,7 @@ class MarkPicker(Gtk.Box):
             search = Gtk.SearchEntry(placeholder_text="Search icons" if self.tab == "icon" else "Search emoji",
                                      text=self.query)
             search.add_css_class("lumaui-mark-search")
-            search.connect("search-changed", self._searched)
+            search.connect("search-changed", weakly(self._searched))
             self.search = search
             self.body.append(search)
             self.grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
@@ -301,7 +302,7 @@ class MarkPicker(Gtk.Box):
             lumaui.set_css_class(button, "on", on)
             button.update_property([Gtk.AccessibleProperty.LABEL], [hue.title()])
             button.update_state([Gtk.AccessibleState.CHECKED], [GObject.Value(GObject.TYPE_INT, int(on))])
-            button.connect("clicked", lambda _b, h=hue: self._pick_hue(h))
+            button.connect("clicked", weakly(self, lambda self, _b, h=hue: self._pick_hue(h)))
             self.hue_buttons.append(button)
             row.append(button)
         return row
@@ -319,8 +320,8 @@ class MarkPicker(Gtk.Box):
                 button.set_child(icons.image(name))
                 button.update_property([Gtk.AccessibleProperty.LABEL], [name.replace("-", " ")])
                 lumaui.set_css_class(button, "on", self.value.kind == "icon" and self.value.icon == name)
-                button.connect("clicked", lambda _b, n=name: self._pick(replace(self.value, kind="icon", icon=n,
-                                                                                    emoji=None), close=True))
+                button.connect("clicked", weakly(self, lambda self, _b, n=name: self._pick(replace(self.value, kind="icon", icon=n,
+                                                                                    emoji=None), close=True)))
                 self.grid.append(button)
                 self.grid_buttons.append(button)
         else:
@@ -330,8 +331,8 @@ class MarkPicker(Gtk.Box):
                 button.add_css_class("emoji")
                 button.update_property([Gtk.AccessibleProperty.LABEL], [words.split()[0]])
                 lumaui.set_css_class(button, "on", self.value.kind == "emoji" and self.value.emoji == emoji)
-                button.connect("clicked", lambda _b, e=emoji: self._pick(MarkValue("emoji", self.value.hue, None, e),
-                                                                         close=True))
+                button.connect("clicked", weakly(self, lambda self, _b, e=emoji: self._pick(MarkValue("emoji", self.value.hue, None, e),
+                                                                         close=True)))
                 self.grid.append(button)
                 self.grid_buttons.append(button)
         self.none.set_visible(not self.grid_buttons)
