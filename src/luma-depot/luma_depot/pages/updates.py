@@ -18,7 +18,7 @@ from ..assets import data_file, wallpaper
 from ..model import rules
 from ..parts.face import Backdrop, face, paint_gradient
 from ..parts.grid import Grid
-from ..parts.work import progress_line, work_button, work_line
+from ..parts.work import follow, progress_line, work_button, work_line
 from .base import Page, intro, label, section
 from .common import opener
 
@@ -217,14 +217,24 @@ class UpdatesPage(Page):
             progress = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             progress.add_css_class("dq-lprog")
             words = Gtk.Box()
-            words.append(label("Downloading in the background…", "dq-lprog-title"))
+            store = self.shell.store
+            title = label(rules.system_line(store.system_progress), "dq-lprog-title")
+            words.append(title)
             later = label("You can keep working", "dq-lprog-note")
             later.set_hexpand(True)
             later.set_xalign(1)
             words.append(later)
             progress.append(words)
-            bar = Gtk.ProgressBar(fraction=0.42)
+            bar = Gtk.ProgressBar(fraction=store.system_progress)
             bar.add_css_class("dq-lbar")
+
+            bar.set_visible(0 < store.system_progress < 1)
+
+            def moved(_work) -> None:
+                bar.set_fraction(store.system_progress)
+                bar.set_visible(0 < store.system_progress < 1)
+                title.set_label(rules.system_line(store.system_progress))
+            follow(bar, store, "luma", moved)
             progress.append(bar)
             body.append(progress)
         elif self.system_state == "downloaded":

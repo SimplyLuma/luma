@@ -263,7 +263,8 @@ class LiveStore(Store):
         self._load_listings()
         try:
             from ..system_updates import SystemUpdates
-            self.system = SystemUpdates(self.rebuild)
+            self._system_seen = None
+            self.system = SystemUpdates(self._system_changed)
         except Exception:  # noqa: BLE001 - a missing agent leaves Luma's card out, nothing more
             self.system = None
         super().__init__(world_from(None, {}))
@@ -529,6 +530,24 @@ class LiveStore(Store):
         self.reload()
 
     # ── Luma itself ───────────────────────────────────────────────────────
+
+    def _system_changed(self) -> None:
+        """The update service said something. Its progress alone moves the bar, not the page."""
+        state = self.system.state if getattr(self, "system", None) else None
+        seen = (replace(state, progress=0.0) if state is not None else None, getattr(self, "system", None)
+                and self.system.busy)
+        if seen == self._system_seen:
+            work = Work("update", state.progress if state is not None else 0.0, "Installing")
+            for follower in tuple(self._followers.get("luma", ())):
+                follower(work)
+            return
+        self._system_seen = seen
+        self.rebuild()
+
+    @property
+    def system_progress(self) -> float:
+        state = self.system.state if self.system else None
+        return state.progress if state is not None else 0.0
 
     @property
     def system_phase(self) -> str:

@@ -132,6 +132,14 @@ def work_word(work) -> str:
     return "Waiting…" if work.waiting else _WORK_WORDS.get(work.kind, "Working…")
 
 
+def system_line(progress: float) -> str:
+    """Luma's own update while it downloads. The last twentieth is the service writing what has come.
+    Older services say 1 for each small part that is done, so 1 is no figure (0.99 is the newer ones' last)."""
+    if not 0 < progress < 1:
+        return "Downloading in the background…"
+    return "Getting it ready…" if progress >= 0.95 else f"Downloading in the background · {int(progress * 100)}%"
+
+
 def toast_kind(words: str) -> str:
     """A failure never wears the check mark of something done."""
     return "error" if words.startswith("Couldn't ") else "done"

@@ -259,6 +259,25 @@ class Updating(StoreCase):
         self.assertEqual(self.pending(), [CHESS])
 
 
+class LumaItself(StoreCase):
+    def test_its_share_is_the_services_and_moves_without_a_new_page(self):
+        from luma_installer.depot_system_update import SystemUpdate
+        self.store.system = SimpleNamespace(busy="", state=SystemUpdate(service="dbus", state="downloading", progress=0.1))
+        self.store._system_seen = None
+        self.store._system_changed()
+        drawn, heard = len(self.worlds), []
+        self.store.follow("luma", lambda _w: heard.append(rules.system_line(self.store.system_progress)))
+        for share in (0.11, 0.5, 0.96, 1.0):
+            self.store.system.state = SystemUpdate(service="dbus", state="downloading", progress=share)
+            self.store._system_changed()
+        self.assertEqual(heard, ["Downloading in the background · 11%", "Downloading in the background · 50%",
+                                 "Getting it ready…", "Downloading in the background…"])
+        self.assertEqual(len(self.worlds), drawn)
+        self.store.system.state = SystemUpdate(service="dbus", state="staged", progress=1.0)
+        self.store._system_changed()
+        self.assertEqual(len(self.worlds), drawn + 1)
+
+
 @unittest.skipUnless(DISPLAY, "needs a display")
 class Drawn(StoreCase):
     @staticmethod

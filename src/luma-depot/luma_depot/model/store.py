@@ -134,6 +134,11 @@ class Store:
         return (self.world.system.channel if self.world.system else "").lower() or "stable"
 
     @property
+    def system_progress(self) -> float:
+        """How far Luma's own update is while it downloads (0 to 1); `follow("luma", …)` hears it move."""
+        return 0.42
+
+    @property
     def system_phase(self) -> str:
         """ready · downloading · downloaded · current"""
         return "current" if self.world.system is None or self.world.system.up_to_date else "ready"
