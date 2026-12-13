@@ -284,6 +284,15 @@ class ShellStateModelTests(unittest.TestCase):
         with self.assertRaises(state.InvalidState):
             layout("automatic", None, None)
 
+    def test_only_a_tablet_has_desktop_displays(self):
+        outputs = state.desktop_outputs
+        self.assertEqual(outputs("tablet", ["DP-2", "HDMI-1"]), ["DP-2", "HDMI-1"])
+        for mode in ("desktop", "mobile", "tv"):
+            self.assertEqual(outputs(mode, ["DP-2"]), [])
+        self.assertEqual(outputs("tablet", None), [])
+        self.assertEqual(outputs("tablet", ["", "x" * 65, 3, "DP-2"]), ["DP-2"])
+        self.assertEqual(len(outputs("tablet", [f"DP-{n}" for n in range(40)])), 16)
+
     def test_idle_delay_accepts_off_or_phone_safe_interval(self):
         self.assertEqual(state.normalize_idle_delay(0), 0)
         self.assertEqual(state.normalize_idle_delay(60), 60)

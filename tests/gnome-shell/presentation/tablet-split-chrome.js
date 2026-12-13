@@ -71,7 +71,7 @@ const setup = () => {
     const left = window('left'), right = window('right');
     const t = Object.assign(new scope.Tasks(), {
         enabled: true, monitor: {width: 1280, height: 800}, pickerSide: null,
-        home: {_homeMinimized: new Set(), _home: {hide() {}}, _scale: 1},
+        home: {_homeMinimized: new Set(), _home: {hide() {}}, _scale: 1, _placeHandheldWindow: w => w.make_fullscreen()},
         closeOverlay() {}, sync() {}, _trackPlacement() {},
         canFit: w => w.fits});
     t.groups = [{left, right, ratio: .5}];

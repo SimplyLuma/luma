@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 import os
 from pathlib import Path
-from typing import Mapping
+from typing import Collection, Mapping
 
 _session_context = None
 
@@ -73,6 +73,22 @@ class AppContext:
     #: application asked. False from a Shell that does not say: an older one
     #: makes every window full screen there (API level 28).
     client_fullscreen: bool = False
+    #: Connectors of the displays in the Desktop form while the session is in
+    #: Tablet (a monitor attached to a tablet); empty otherwise.
+    desktop_outputs: tuple[str, ...] = ()
+
+    def on_outputs(self, outputs: Collection[str] | None) -> "AppContext":
+        """This session's context for a window on the named displays.
+
+        A window on a Desktop display is a Desktop window, whatever the rest
+        of the session is. None is a window that is on no display yet and that
+        the Shell did not open maximized, as it does every Tablet window.
+        """
+        if not self.desktop_outputs or self.tv or (
+                outputs is not None and not set(outputs) & set(self.desktop_outputs)):
+            return self
+        return replace(self, presentation=PresentationMode.WINDOWED, device_class="desktop",
+                       status_height=0, gesture_height=0)
 
     @property
     def tv(self) -> bool:
@@ -116,7 +132,8 @@ def context_from_session(base: AppContext, mode: str,
                          capabilities: Mapping[str, bool],
                          posture: str | None = None, *,
                          status_height: int = 0, gesture_height: int = 0,
-                         client_fullscreen: bool = False) -> AppContext:
+                         client_fullscreen: bool = False,
+                         desktop_outputs: Collection[str] = ()) -> AppContext:
     """Project a resolved service choice; never resolve hardware policy here.
 
     `posture` is the service's effective posture (desktop, tablet, mobile or
@@ -133,7 +150,8 @@ def context_from_session(base: AppContext, mode: str,
     resolved = base.posture if posture is None or forced else (TV_POSTURE if posture == TV_POSTURE else "")
     return AppContext(presentation, input_mode, device, resolved,
                       max(0, int(status_height)), max(0, int(gesture_height)),
-                      client_fullscreen is True)
+                      client_fullscreen is True,
+                      tuple(desktop_outputs) if mode == "tablet" else ())
 
 
 def _set_session_context(context: AppContext) -> None:

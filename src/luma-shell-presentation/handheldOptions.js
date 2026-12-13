@@ -93,7 +93,7 @@ export class HandheldOptions {
         this._dismissGesture.connect('may-recognize', gesture => {
             const event = gesture.get_point_event(0);
             if (!event) return false;
-            const monitor = Main.layoutManager.primaryMonitor;
+            const monitor = this.home._displays.tablet;
             const startY = event.get_coords()[1] - gesture.get_accumulated_delta_abs().get_y();
             return startY >= monitor.y + monitor.height - 64 * (this.home._scale ?? 1);
         });
@@ -118,7 +118,7 @@ export class HandheldOptions {
     }
     resize() {
         if (!this.enabled) return;
-        const monitor = Main.layoutManager.primaryMonitor;
+        const monitor = this.home._displays.tablet;
         if (!monitor) return;
         const scale = St.ThemeContext.get_for_stage(global.stage).scale_factor;
         const key = JSON.stringify([monitor.x, monitor.y, monitor.width, monitor.height, scale, this.home.mode, this.home._displayGeometry]);

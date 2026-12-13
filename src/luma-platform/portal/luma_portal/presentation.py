@@ -19,9 +19,12 @@ Keys (all read-only, emitted with SettingChanged when they change):
   client-fullscreen  b  full screen on a tablet or phone is the application's
                      own request (the Shell maximizes other windows); absent
                      from a Shell that makes every window full screen there
+  desktop-outputs as connectors of displays in the Desktop form while the mode
+                     is tablet; a window there takes that form, whatever `mode`
+                     says (only with a Shell that reports them)
 
 The host state comes from ShellState1 (Presentation, Posture,
-InputCapabilities) and from the bar heights the Shell writes to
+InputCapabilities, DesktopOutputs) and from the bar heights the Shell writes to
 $XDG_RUNTIME_DIR/luma-shell/bars.json. Without ShellState1 the namespace is
 empty and applications keep their own fallbacks.
 """
@@ -117,6 +120,9 @@ def presentation_settings(shell: Mapping[str, Any] | None,
     client = (bars or {}).get("clientFullscreen")
     if isinstance(client, bool):
         settings["client-fullscreen"] = GLib.Variant("b", client)
+    outputs = shell.get("DesktopOutputs")
+    if isinstance(outputs, list):
+        settings["desktop-outputs"] = GLib.Variant("as", [name for name in outputs if isinstance(name, str)])
     settings["presentation"] = GLib.Variant("s", presentation)
     settings["mode"] = GLib.Variant("s", mode)
     return settings
@@ -194,7 +200,7 @@ class PresentationSettings:
         shell = None
         if self._proxy is not None and self._proxy.get_name_owner() is not None:
             shell = {}
-            for name in ("Presentation", "Posture", "InputCapabilities"):
+            for name in ("Presentation", "Posture", "InputCapabilities", "DesktopOutputs"):
                 value = self._proxy.get_cached_property(name)
                 if value is not None:
                     shell[name] = value.unpack()

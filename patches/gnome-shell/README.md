@@ -1354,6 +1354,12 @@ BlueZ (one per sender), so every later tap failed with AlreadyExists. Once
 RegisterAgent is sent the agent is always unregistered, and an AlreadyExists
 reply is replaced by unregistering and registering again.
 
+`0432-tablet-beside-another-display.patch`: packages
+`src/luma-shell-presentation/displays.js` and `displaysModel.js`, and keeps
+Grid to the tablet's windows while another display is attached. Grid hid the
+window group on every display and listed every window, so opening the switcher
+blanked the other display; its windows now stay in view and out of the cards.
+
 `0435-power-button-every-session-mode.patch`: one power button for every
 presentation and session mode, built by main.js outside the Presentation (the
 greeter-only button of 0337 and the Presentation's handheld one are gone). A

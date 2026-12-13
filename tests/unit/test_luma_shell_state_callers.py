@@ -17,13 +17,14 @@ SOURCE = ROOT / "src/luma-shell-state"
 SETTERS = {
     "SetIdleDelay": "(u)", "SetWallpaper": "(s)", "SetAppearance": "(s)", "SetFavorites": "(as)",
     "SetHomeApps": "(as)", "SetPresentation": "(s)", "SetPosture": "(s)", "SetHomeLayout": "(ss)",
-    "ReportInputCapabilities": "(s)",
+    "ReportInputCapabilities": "(s)", "ReportDesktopOutputs": "(as)",
 }
 ARGUMENTS = {
     "SetIdleDelay": [900], "SetWallpaper": ["file:///usr/share/backgrounds/x.png"],
     "SetAppearance": ["prefer-dark"], "SetFavorites": [["org.example.Evil.desktop"]],
     "SetHomeApps": [["org.example.Evil.desktop"]], "SetPresentation": ["mobile"], "SetPosture": ["tv"],
     "SetHomeLayout": ["mobile", "{}"], "ReportInputCapabilities": ["{}"],
+    "ReportDesktopOutputs": [["DP-1"]],
 }
 
 CLIENT = textwrap.dedent("""
