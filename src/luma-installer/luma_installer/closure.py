@@ -263,7 +263,7 @@ def foreign_packages(facts: PackageFacts) -> tuple[str, tuple[str, ...]]:
 
 # Raised when the builder settles something in a tree that it left out before (`behind` says
 # what). An application whose last check was made by an older builder is checked at once.
-BUILDER = 2
+BUILDER = 3
 
 
 def _described_in_tree(root: Path, package: str) -> PackageFacts | None:
@@ -588,7 +588,10 @@ skip_if_unavailable=False
 # its client ends at once). Debian's are Essential, so a .deb has them.
 RPM_BASE = ("filesystem", "setup", "fedora-release", "fedora-repos", "glibc-minimal-langpack", "bash", "coreutils",
             "grep", "gawk", "sed", "findutils", "util-linux", "which", "tar", "gzip", "xz", "diffutils", "file",
-            "hostname", "procps-ng")
+            "hostname", "procps-ng",
+            # Keyboard layouts: an AppImage brings libxkbcommon without them, and Qt on Wayland crashes
+            # when the compositor sends the first keymap.
+            "xkeyboard-config")
 
 RPM_LOCK = ["rpm", "--root", "/target", "-qa", "--qf", "%{NAME}\t%{EPOCHNUM}:%{VERSION}-%{RELEASE}\t%{ARCH}\n"]
 

@@ -244,7 +244,7 @@ class Lockfile(unittest.TestCase):
 
     def test_an_rpm_has_the_programs_every_fedora_desktop_has(self):
         # Steam's client runs getopt and ends without it; its package does not name util-linux.
-        for package in ("util-linux", "which", "tar", "gzip", "xz", "file", "procps-ng"):
+        for package in ("util-linux", "which", "tar", "gzip", "xz", "file", "procps-ng", "xkeyboard-config"):
             self.assertIn(package, closure.RPM_BASE)
 
     def test_a_simulation_lists_what_would_change(self):
