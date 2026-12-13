@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from luma_installer import flatpak_guard, flatpak_permissions, flatpak_places, flatpak_told, permission_views
+from luma_installer import app_permissions, flatpak_guard, flatpak_permissions, flatpak_places, flatpak_told, permission_views
 from luma_installer.app_permissions import MemoryStore, Permissions
 
 LINUX = sys.platform.startswith("linux")
@@ -1611,12 +1611,66 @@ class Appctl(Machine, unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn(words, text)
             self.assertEqual(self.said, [])
-            self.assertEqual(self.appctl("take", self.APP, "~/Music")[0], 1)  # its package has it
             (session.home / "Games").mkdir()
             self.assertEqual(self.appctl("give", self.APP, "~/Games")[0], 0)
             self.assertIn("Games", self.store.named_folders(self.APP))
             self.assertEqual(self.appctl("take", self.APP, "~/Games")[0], 0)
             self.assertNotIn("Games", self.store.named_folders(self.APP))
+
+
+    def settings(self):
+        """Luma's permission service as Settings uses it, with this machine's override."""
+        store = app_permissions.Permissions(app_permissions.MemoryStore(), home=Path(os.path.expanduser("~")))
+        store.choose = flatpak_permissions.choose
+        store.apply = lambda app: flatpak_permissions.apply(app, store.level(app), store.named_folders(app), runner=self.runner)
+        return store
+
+    def shown(self, store):
+        values = store.summary(self.APP)
+        app_permissions._with_own(self.APP, values)
+        return values["level"], values["folders"]
+
+    def test_a_folder_its_own_package_names_can_be_taken_away_and_given_again(self):
+        with Session("Music", "Videos", "Pictures") as session:
+            (session.home / "Pictures/Shots").mkdir()
+            self.machine(session, declared="xdg-music:ro;~/Pictures/Shots;xdg-videos;")
+            self.assertEqual(sorted(flatpak_permissions.own_folders(self.APP)), ["Music", "Videos"])
+            self.assertEqual(self.appctl("take", self.APP, "~/Pictures")[0], 0)
+            self.assertIn("!~/Pictures/Shots", self.now())
+            self.assertEqual(self.appctl("take", self.APP, "~/Music"),
+                             (0, f"{self.APP} can’t use ~/Music the next time it starts.\n"))
+            self.assertIn("!xdg-music", self.now())
+            self.assertEqual(flatpak_permissions.own_folders(self.APP), ["Videos"])
+            self.assertEqual(self.appctl("give", self.APP, "~/Music")[0], 0)
+            store = self.settings()
+            self.assertEqual(self.shown(store), ("folders", ["Music", "Videos"]))
+            store.set_folder(self.APP, "Videos", False)
+            self.assertIn("!xdg-videos", self.now())
+            self.assertEqual(self.shown(store), ("folders", ["Music"]))
+            store.set_folder(self.APP, "Videos", True)
+            self.assertNotIn("!xdg-videos", self.now())
+            self.assertIn("xdg-videos", self.now())
+            self.assertEqual(sorted(self.shown(store)[1]), ["Music", "Videos"])
+
+    def test_one_folder_of_the_whole_home_folder_is_left_out(self):
+        with Session("Music", "Videos") as session:
+            (session.home / ".ssh").mkdir()
+            self.machine(session, declared="home;")
+            self.assertEqual(self.appctl("take", self.APP, "~/Music")[0], 0)
+            self.assertIn("!~/Music", self.now())
+            code, text = self.appctl("take", self.APP, "~")
+            self.assertEqual(code, 1)
+            self.assertIn("whole home folder", text)
+            store = self.settings()
+            store.set_level(self.APP, "all")
+            self.assertIn("!~/Music", self.now())
+            closed = {item for item in self.now() if ".ssh" in item}
+            store.set_folder(self.APP, "Music", True)
+            self.assertNotIn("!~/Music", self.now())
+            self.assertEqual({item for item in self.now() if ".ssh" in item}, closed)
+            store.set_folder(self.APP, "Videos", False)
+            self.assertIn("!~/Videos", self.now())
+            self.assertNotIn("Videos", self.shown(store)[1])
 
 
 class Drives(Machine, unittest.TestCase):

@@ -583,22 +583,117 @@ def give(app_id: str, folder: str, *, read_only: bool = False, runner=subprocess
     why = flatpak_places.closed(path, app_id)
     if why:
         raise InstallerError(f"{folder} can’t be given to an app: Luma keeps every app out of {why}.")
+    accept(app_id, path)
     _override(app_id, f"--filesystem={_spelled(path)}{':ro' if read_only else ''}", runner)
     return path
 
 
 def take(app_id: str, folder: str, *, runner=subprocess.run) -> bool:
-    """``luma-appctl take``: the override no longer gives this folder. False where the application
-    still reaches it, through its own package or a wider folder."""
+    """``luma-appctl take``: the application no longer has this folder, whoever gave it. False for
+    the whole home folder where its own package gives that: it is narrowed one folder at a time."""
     path = os.path.realpath(os.path.expanduser(folder))
-    override = _data_home() / "flatpak/overrides" / app_id
+    declared = declared_filesystems(app_id, runner)
+    refuse(app_id, path, declared)
+    return not _reads(_items(_read(_override_path(app_id)), "filesystems"), declared, path)
+
+
+def _override_path(app_id: str) -> Path:
+    return _data_home() / "flatpak/overrides" / app_id
+
+
+def _standing(items: list[str], declared: list[str]) -> list[str]:
+    """The filesystems the override and the package give. The override's "no" takes away only the
+    same spelling: of two spellings of one place Flatpak takes the one that gives more."""
+    from .flatpak_guard import _base
+    spelled = {_base(item.lstrip("!")) for item in items}
+    return [*(item for item in items if not item.startswith("!")),
+            *(item for item in declared if _base(item) not in spelled)]
+
+
+def _reads(items: list[str], declared: list[str], path: str) -> bool:
+    """Whether an application with this override reads ``path``: the nearest line above it decides."""
+    def nearest(lines) -> int:
+        places = [_real(item) for item in lines]
+        return max((len(place) for place in places if place and flatpak_places.within(path, place)), default=0)
+    given = nearest(_standing(items, declared))
+    return given > 0 and given >= nearest(item[1:] for item in items if item.startswith("!"))
+
+
+def _place(folder: str) -> str:
+    """The real path of a folder as Luma names it: by name in the home folder, else by path."""
+    return os.path.realpath(folder) if folder.startswith("/") else _real(_XDG.get(folder, "~/" + written(folder)))
+
+
+def refuse(app_id: str, path: str, declared: list[str]) -> None:
+    """The person took this folder away. Where the package itself names it, or a place in it, the
+    override says no in the same spelling, the only one Flatpak takes as the same place; where a
+    wider folder gives it, it is left out of that one."""
+    from .flatpak_guard import _base
+    mine = flatpak_places.home()
+    override = _override_path(app_id)
+    for _attempt in range(5):
+        text = _read(override)
+        items = [item for item in _items(text, "filesystems") if item.startswith("!") or _real(item) != path]
+        if not flatpak_places.within(mine, path):
+            refused = {_base(item[1:]) for item in items if item.startswith("!")}
+            for item in declared:
+                place = _real(item)
+                if place and flatpak_places.within(place, path) and _base(item) not in refused:
+                    items = [*(other for other in items if _base(other) != _base(item)), "!" + _base(item)]
+                    refused.add(_base(item))
+            if _reads(items, declared, path):
+                items.append("!" + (written("~/" + os.path.relpath(path, mine)) if flatpak_places.within(path, mine)
+                                    else written(path)))
+        if items == _items(text, "filesystems") or _replace(override, text, _with(text, items)):
+            return
+
+
+def accept(app_id: str, path: str) -> None:
+    """The person gave this folder: a "no" of theirs to it, or to a place in it, goes. The closed
+    list's stay."""
+    closed = {_real("~/" + name) for name in PROTECTED}
+    override = _override_path(app_id)
     for _attempt in range(5):
         text = _read(override)
         items = _items(text, "filesystems")
-        if _replace(override, text, _with(text, [item for item in items if item.startswith("!") or _real(item) != path])):
-            break
-    left = [*_items(_read(override), "filesystems"), *declared_filesystems(app_id, runner)]
-    return not any(_real(item) and flatpak_places.within(path, _real(item)) for item in left if not item.startswith("!"))
+        keep = [item for item in items if not item.startswith("!") or not _real(item[1:])
+                or not flatpak_places.within(_real(item[1:]), path) or _real(item[1:]) in closed
+                or flatpak_places.closed(_real(item[1:]), app_id)]
+        if keep == items or _replace(override, text, _with(text, keep)):
+            return
+
+
+def choose(app_id: str, folder: str, allowed: bool) -> None:
+    """Settings' switch for one folder of a Flatpak, before ``apply`` writes the rest."""
+    place = _place(folder)
+    if not _APP_ID.fullmatch(app_id) or not place:
+        return
+    if allowed:
+        accept(app_id, place)
+    else:
+        refuse(app_id, place, deployed_filesystems(app_id) or [])
+
+
+def deployed_filesystems(app_id: str) -> list[str] | None:
+    """``declared_filesystems`` from the deployed metadata, without a subprocess; None if not installed."""
+    for root in (_data_home() / "flatpak", Path("/var/lib/flatpak")):
+        try:
+            return filesystems_from_metadata((root / "app" / app_id / "current/active/metadata").read_text(encoding="utf-8"))
+        except (OSError, UnicodeError):
+            continue
+    return None
+
+
+def own_folders(app_id: str) -> list[str]:
+    """Folders of the home folder the application's own package gives it and its override does not
+    refuse, by Luma's names. It reads them whatever Luma's permission store says."""
+    declared = deployed_filesystems(app_id)
+    if not declared:
+        return []
+    from .flatpak_guard import _base
+    items = _items(_read(_override_path(app_id)), "filesystems")
+    own = {_base(item) for item in declared}
+    return level([item for item in _standing(items, declared) if _base(item) in own and _reads(items, declared, _real(item))])[1]
 
 
 def _override(app_id: str, argument: str, runner) -> None:
