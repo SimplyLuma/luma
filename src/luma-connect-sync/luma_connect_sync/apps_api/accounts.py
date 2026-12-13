@@ -154,6 +154,7 @@ class Accounts:
             self._settle(binding, accounts[1], here, rows)
             self.binding = binding
             self.turn += 1
+            self.restarted.clear()              # starting over for a sign-in that has left since says nothing about this one
         self._stamp()
         return binding
 

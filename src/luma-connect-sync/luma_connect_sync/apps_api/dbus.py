@@ -148,6 +148,7 @@ class AppsPortal:
         self.lock = threading.Lock()
         self.pools: dict[tuple, ThreadPoolExecutor] = {}
         self.subs: dict[str, dict] = {}               # app connection -> {"key", "caller", "zones"}
+        self.heard: dict[str, str] = {}               # app connection -> the scope of the last StatusChanged to it
         self.kept = kept if kept is not None else Kept()
         self.bus_id = ""
         self.missed = False                           # signals had no portal to go to: told when it is back
@@ -184,6 +185,7 @@ class AppsPortal:
         elif name.startswith(":") and not new:
             with self.lock:
                 self.subs.pop(name, None)
+            self.heard.pop(name, None)
             api = self.api_provider()
             if api is not None:
                 api.forget_connection(name)
@@ -569,7 +571,9 @@ class AppsPortal:
 
     def _answer_status(self, api, caller, ctx, send) -> None:
         """GetStatus. The answer goes out only while it is about the sign-in of that moment: one that a switch overtook
-        would reach the app after the signal about the next one. The connection knows once the answer has left."""
+        would reach the app after the signal about the next one. An app that goes by the signals has the one about this
+        sign-in first. The connection knows once the answer has left."""
+        signalled = api.told.get(caller.sender, ["", ""])[1] == "" or caller.sender in self.subs
         while True:
             scope = ctx.binding.scope
             variant = GLib.Variant("(a{sv})", (v_status(api.status_out(ctx)),))
@@ -581,17 +585,20 @@ class AppsPortal:
             self._keep_told(api)
             self._flush(api)
             with api.lock:
-                if scope == api.binding.scope:
+                now = scope == api.binding.scope
+                owed = signalled and api.told.get(caller.sender, ["", ""])[1] == "" and self.heard.get(caller.sender) != scope
+                if now and not owed:
                     if send(variant):
                         api.tell(ctx)
                     break
+            if now:
+                self._signal_status(api, self._current_portal(), caller)
             ctx = api.context(caller)
         self._keep_told(api)
 
-    def _signal_status(self, api, portal: str, sub: dict) -> None:
+    def _signal_status(self, api, portal: str, caller: identity.Caller) -> None:
         """StatusChanged to one connection, about the sign-in of the moment it goes out. If that is another one than the
         connection asked about, it knows nothing from here on, and that is kept before it can hear."""
-        caller = sub["caller"]
         while True:
             api.unsettle(caller.sender, caller.app, api.told.get(caller.sender, ["", ""])[1])      # forgotten: it must ask
             try:
@@ -606,6 +613,7 @@ class AppsPortal:
             with api.lock:
                 if ctx.store is None or (scope == api.binding.scope and api.told.get(caller.sender, ["", ""])[1] in ("", scope)):
                     self._emit(portal, "StatusChanged", args)
+                    self.heard[caller.sender] = scope
                     return
 
     # ------------------------------------------------------------ signals
@@ -652,7 +660,7 @@ class AppsPortal:
                 if sub["key"] != key:
                     continue
                 if signal == "StatusChanged":
-                    self._signal_status(api, portal, sub)
+                    self._signal_status(api, portal, sub["caller"])
                     continue
                 if zone not in sub["zones"]:
                     continue

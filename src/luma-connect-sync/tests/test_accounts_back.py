@@ -207,10 +207,11 @@ class RandomApps(Case):
         api.status_out = status_out
 
         def ask(name):
-            answer = []
-            portal._answer_status(api, callers[name], api.context(callers[name]), lambda variant: answer.append(variant) or True)
-            if name == ":7.2" or name not in believes:
-                believes[name] = answer[0].unpack()[0]["account"]
+            def send(variant):
+                if name == ":7.2" or name not in believes:
+                    believes[name] = variant.unpack()[0]["account"]
+                return True
+            portal._answer_status(api, callers[name], api.context(callers[name]), send)
 
         def write(name):
             if name not in believes:
@@ -220,6 +221,7 @@ class RandomApps(Case):
             try:
                 if rng.random() < 0.3:
                     api.fetch_changes(ctx, "saves", "")
+                    portal._flush(api)                      # before the answer leaves, as after every call
                     ctx = api.context(callers[name])
                 api.save(ctx, "saves", [[f"n{wrote[0]}", b"x", ""]], {})
             except ApiError as error:
