@@ -90,6 +90,19 @@ if [ -f "$published_repo/config" ]; then
   current_parent=$(ostree rev-parse --repo="$published_repo" "$ref" 2>/dev/null || true)
 fi
 [ "$current_parent" = "$parent" ] || luma_os_die 'published parent moved during native export verification'
+# Data commits come from the native builder too. The app baseline must be the
+# one the verified candidate's own inventory names before it gets a signature.
+app_ref=$(luma_os_app_baseline_ref "$ref")
+app_commit=
+if [ -s "$build_dir/mod-data.env" ]; then
+  while read -r data_ref data_commit; do
+    [ -n "$data_ref" ] || continue
+    ostree show --repo="$candidate_repo" "$data_commit" >/dev/null 2>&1 ||
+      ostree pull-local --repo="$candidate_repo" --untrusted "$prepared_repo" "$data_commit" >>"$log" 2>&1
+    [ "$data_ref" != "$app_ref" ] || app_commit=$data_commit
+  done <"$build_dir/mod-data.env"
+fi
+luma_os_app_baseline_check "$candidate_repo" "$LUMA_EXPORT_CANDIDATE" "${app_commit:-unlisted}" >>"$log"
 luma_os_gpg_unlock
 trap 'luma_os_gpg_lock; rm -f "$verified"' EXIT
 ostree gpg-sign --repo="$candidate_repo" --gpg-homedir="$(luma_os_gpg_home)" \

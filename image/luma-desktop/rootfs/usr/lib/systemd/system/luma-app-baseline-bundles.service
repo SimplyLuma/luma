@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Started by luma-app-baseline.service only, until the first-boot apps are in.
+[Unit]
+Description=Check the signed first-boot app bundles out of the system repository
+Documentation=file:///usr/libexec/luma-app-baseline-bundles
+After=local-fs.target ostree-remount.service
+ConditionPathExists=!/var/lib/luma/app-baseline/installed-v1.json
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/luma-app-baseline-bundles prepare
+UMask=0022
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectHome=yes

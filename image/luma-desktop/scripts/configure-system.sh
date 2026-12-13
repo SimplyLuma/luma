@@ -99,9 +99,12 @@ with path.open('w') as stream:
 PYGRAPH
 
 
-# The immutable OS contains only public, signed app bundles. Flatpak deploys
-# missing apps into persistent /var at first handoff; later OS updates and
-# rollbacks preserve independent app updates and deliberate removals.
+# The OS carries the inventory of its signed offline app bundles. The bundles
+# are the app-baseline data commit beside the OS commit (export-ostree.sh), on
+# the installer medium and in device images: a computer reads them once, so no
+# update carries them. Flatpak deploys missing apps into persistent /var at
+# first handoff; later OS updates and rollbacks preserve independent app
+# updates and deliberate removals.
 baseline=/run/luma/app-baseline
 : "${LUMA_APP_BASELINE_SHA256:?The declared signed app baseline is required}"
 python3 "$src/scripts/os/lib/app_baseline.py" "$baseline" \
@@ -110,13 +113,17 @@ python3 "$src/scripts/os/lib/app_baseline.py" "$baseline" \
   fail 'the declared application baseline changed'
 install -d -m 0755 /usr/share/luma/app-baseline
 for input in "$baseline"/*; do
+  case "$input" in *.flatpak) continue ;; esac
   install -m 0644 "$input" "/usr/share/luma/app-baseline/$(basename "$input")"
 done
-python3 "$src/scripts/os/lib/app_baseline.py" /usr/share/luma/app-baseline \
+python3 "$src/scripts/os/lib/app_baseline.py" /usr/share/luma/app-baseline --inventory-only \
   --shipping "$src/config/os/first-party-app-baseline.json" >/tmp/luma-app-installed-input.json
 cmp /tmp/luma-app-input.json /tmp/luma-app-installed-input.json || fail 'the composed application baseline differs'
 install -m 0644 "$baseline/roles.json" /usr/share/luma/first-party-app-roles.json
 systemctl enable luma-app-baseline.service
+# The helper uses luma-mods' repository functions: prove it loads here.
+/usr/libexec/luma-app-baseline-bundles --help 2>&1 | grep -Fq 'prepare|fetch|cleanup' ||
+  fail 'luma-app-baseline-bundles does not run'
 systemctl enable luma-selinux-homedirs.service
 
 # The Luma OS Release public key (the only key the luma remote trusts) and the

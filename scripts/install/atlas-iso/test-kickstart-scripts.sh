@@ -602,6 +602,36 @@ expect 'mod data: a commit signed by another key is refused, the install goes on
 expect 'mod data: nothing temporary is left after a refusal' \
     "[ -z \"\$(ostree --repo=/mnt/sysroot/ostree/repo remote list)\" ] && [ -z \"\$(ostree --repo=/mnt/sysroot/ostree/repo refs)\" ]"
 
+# 27. The first-boot apps: the installed commit carries only their inventory,
+# so a medium without the matching data ref stops the installation; an online
+# installation goes on (its first boot downloads them).
+awk '/^%post --nochroot --erroronfail --interpreter=\/usr\/bin\/bash/{on=1; next} on && /^%end/{exit} on' "$ks" > "$t/first-apps.sh"
+grep -q 'app-baseline' "$t/first-apps.sh" || { echo 'could not find the first-boot apps %post' >&2; exit 1; }
+run_first_apps() { ANA_INSTALL_PATH=/mnt/sysroot bash "$t/first-apps.sh" > "$t/first-apps.out" 2>&1; }
+apps_ref=luma/mods/1/x86_64/app-baseline/nightly
+inventory=/mnt/sysroot/usr/share/luma/app-baseline
+apps_on_medium() {
+    ostree commit --repo=/run/install/repo/luma/repo --branch="$apps_ref" --tree=dir="$t/data" --gpg-sign="$key_id" \
+        --add-metadata-string=org.projectluma.app-baseline.manifest-sha256="$1" >/dev/null
+    ostree summary --repo=/run/install/repo/luma/repo --update --gpg-sign="$key_id"
+    mod_data_target
+    mkdir -p "$inventory" && echo '{"bundles": []}' > "$inventory/manifest.json"
+}
+named=$(printf '%s\n' '{"bundles": []}' | sha256sum | cut -d' ' -f1)
+apps_on_medium "$named"
+expect 'first-boot apps: no copy from the medium stops the installation' '! run_first_apps'
+expect 'first-boot apps: copied with the other data refs, the installation goes on' \
+    "run_mod_data; run_first_apps && grep -q 'are in place' $t/first-apps.out"
+apps_on_medium 0000
+expect 'first-boot apps: another set than the installed commit names stops the installation' \
+    'run_mod_data; ! run_first_apps'
+: > "$inventory/x.flatpak"
+expect 'first-boot apps: a release that carries its bundles needs no data ref' 'run_first_apps'
+rm -f "$inventory/x.flatpak"
+python3 -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["source"]="online"; json.dump(d,open(p,"w"))' /run/luma-atlas/payload.json
+expect 'first-boot apps: an online installation goes on without them' \
+    "run_first_apps && grep -q 'first boot downloads them' $t/first-apps.out"
+
 rm -rf "$t"
 printf '\n%d passed, %d failed\n' "$passed" "$failed"
 [ "$failed" = 0 ]

@@ -98,6 +98,8 @@ check 'the shipped release key is the contract key' \
   bash -c "gpg --batch --no-options --homedir \"\$(mktemp -d)\" --with-colons --show-keys '$key_path' | grep -q '^fpr:::::::::$fingerprint:'"
 check 'no Fedora OSTree remote definitions' \
   bash -c '! ls /etc/ostree/remotes.d/ | grep -Ev "^luma\.conf$"'
+check 'the OS carries the inventory of its first-boot apps and not their bundles' \
+  bash -c 'test -s /usr/share/luma/app-baseline/manifest.json && ! compgen -G "/usr/share/luma/app-baseline/*.flatpak"'
 check 'GNOME Software is absent' \
   bash -c '! rpm -q gnome-software gnome-software-rpm-ostree'
 check 'the sign-in screen calls the default session Prairie and offers no GNOME Classic' \

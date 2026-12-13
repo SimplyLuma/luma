@@ -417,6 +417,20 @@ luma_os_mod_data_sign() {
   done <"$list"
 }
 
+# The first-boot app bundles are a data commit beside the OS commit
+# (scripts/os/lib/app_baseline_ref.py), listed with the Mod data.
+luma_os_app_baseline_ref() { printf 'luma/mods/%s/app-baseline/%s\n' "$(cut -d/ -f2,3 <<<"$1")" "${1##*/}"; }
+
+# luma_os_app_baseline_check REPO OS_COMMIT [DATA_COMMIT | OS_REF]: the bundles
+# the OS commit's inventory names are in REPO, complete. Prints the data
+# commit, or "carried" for an OS commit that still has the bundles itself.
+luma_os_app_baseline_check() {
+  local args=(--repo "$1" --os-commit "$2")
+  case "$3" in luma/*) args+=(--os-ref "$3") ;; *) args+=(--data-commit "$3") ;; esac
+  python3 "$luma_os_repo_root/scripts/os/lib/app_baseline_ref.py" check "${args[@]}" ||
+    luma_os_die "the first-boot apps of $2 are missing or incomplete in $1"
+}
+
 luma_os_commit_and_sign() {
   local repository=$1 commit
   shift
