@@ -68,9 +68,9 @@ class _SaveStatusBridge:
         if self.window.fixture:
             return
         # Saved here but not synced: said once, when a page opens or is saved.
-        from .connect_library import why_held
+        from .connect_library import passing, why_held
         held = why_held('notes')
-        if held and held != self.held:
+        if held and held != self.held and not passing('notes', held):
             Toast.show(self.window.document_host, held, kind='error')
         self.held = held
         if held and getattr(self.window, 'live', None) is not None:

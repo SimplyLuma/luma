@@ -23,7 +23,7 @@ import re
 import time
 
 from .connect_dav import DavError, credential, ensure_collection
-from .connect_library import keep_back
+from .connect_library import contents, copied, keep_back, keep_here, moved, to_move
 
 COLLECTION = "contacts"
 LOCAL_BOOK = "system-address-book"
@@ -98,7 +98,7 @@ def sync_contacts(*, address: str, token: str, http, state: dict, scope: str,
     if os.environ.get("PRAIRIE_EDS_MODE") == "disabled":
         return "contacts: address book service disabled, skipped"
     try:
-        data_server, book, contacts, glib = _modules()
+        data_server, book, contacts_api, glib = _modules()
         registry = data_server.SourceRegistry.new_sync(None)
     except Exception as error:  # no EDS on this device
         return f"contacts: address book service unavailable ({error}), skipped"
@@ -107,14 +107,16 @@ def sync_contacts(*, address: str, token: str, http, state: dict, scope: str,
     device_id = scope.rsplit("|", 1)[-1]
     uid = record.get("source_uid") or source_uid(device_id)
     status = "contacts: connected"
-    if registry.ref_source(uid) is None:
+    if registry.ref_source(uid) is None or not record.get("url"):
         try:
             login = credential(address=address, token=token, device_id=device_id, http=http,
                                legacy_password=lambda: _legacy_calendar_password(registry, scope))
             url = ensure_collection(login["home"] + f"{COLLECTION}/", login["username"], login["password"], MKCOL, "MKCOL")
         except DavError as error:
             raise ContactsSyncError(str(error)) from None
-        add_address_book(registry, data_server, glib, uid=uid, url=url, username=login["username"], password=login["password"])
+        if registry.ref_source(uid) is None:
+            add_address_book(registry, data_server, glib, uid=uid, url=url, username=login["username"],
+                             password=login["password"])
         record.update({"source_uid": uid, "url": url, "username": login["username"]})
         default = registry.ref_default_address_book()
         if default is None or default.get_uid() == LOCAL_BOOK:
@@ -128,14 +130,19 @@ def sync_contacts(*, address: str, token: str, http, state: dict, scope: str,
     # account's cards into Personal; on again finds them there) is the
     # account's: it is not sent again unless Personal's copy is newer (REV),
     # so a stale copy never overwrites an edit made on another device.
-    if not record.get("migrated") and registry.ref_source(LOCAL_BOOK) is not None:
+    # What stays in Personal, and what is only sent once it is changed again: connect_library.keep_back.
+    first = not record.get("migrated")
+    if registry.ref_source(LOCAL_BOOK) is not None and (
+            first or state.get(f"{scope}|dav-withheld", {}).get("contacts")):
         local = _client(registry, LOCAL_BOOK, book)
-        cards = _all_cards(local)
-        if cards:
+        texts = {card.get_property("id"): _vcard(contacts_api, card) for card in _all_cards(local)}
+        items = {card_uid: contents(text) for card_uid, text in texts.items()}
+        moving = to_move(state, scope, "contacts", items, first)
+        if moving:
             backups = data_directory / "contacts-backups"
             backups.mkdir(mode=0o700, parents=True, exist_ok=True)
             backup = backups / f"personal-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.vcf"
-            backup.write_text("".join(_vcard(contacts, card) + "\r\n" for card in cards), encoding="utf-8")
+            backup.write_text("".join(text + "\r\n" for text in texts.values()), encoding="utf-8")
             os.chmod(backup, 0o600)
             from .connect_dav import stored_password
             password = stored_password(device_id, address) or ""
@@ -144,25 +151,23 @@ def sync_contacts(*, address: str, token: str, http, state: dict, scope: str,
                 held = server_cards(record["url"], username, password)
             except DavError as error:
                 raise ContactsSyncError(str(error)) from None
-            texts = {card.get_property("id"): _vcard(contacts, card) for card in cards}
+            stay, known = keep_back(state, scope, "contacts", {item: items[item] for item in moving}, held)
+            texts = {card_uid: text for card_uid, text in texts.items() if card_uid in moving - stay}
             fresh = [card_uid for card_uid in texts if card_uid not in held]
-            newer = [card_uid for card_uid in texts if card_uid in held and _newer(_rev(texts[card_uid]), held[card_uid])]
-            # Cards added or changed here while another account was signed in stay in Personal.
-            back = keep_back(state, scope, "contacts", {*fresh, *newer})
-            texts = {card_uid: text for card_uid, text in texts.items() if card_uid not in back}
-            fresh, newer = [u for u in fresh if u not in back], [u for u in newer if u not in back]
+            newer = [card_uid for card_uid in texts if card_uid in held and card_uid not in known
+                     and _newer(_rev(texts[card_uid]), held[card_uid])]
             remote = _client(registry, uid, book)
             if fresh:
                 ok, _uids = remote.add_contacts_sync(
-                    [contacts.Contact.new_from_vcard_with_uid(texts[card_uid], card_uid) for card_uid in fresh],
-                    contacts.BookOperationFlags.NONE, None)
+                    [contacts_api.Contact.new_from_vcard_with_uid(texts[card_uid], card_uid) for card_uid in fresh],
+                    contacts_api.BookOperationFlags.NONE, None)
                 if not ok:
                     raise ContactsSyncError("The Luma address book did not accept the contacts; they stay in "
                                             f"Personal (backup: {backup}).")
             for card_uid in newer:
                 try:
-                    remote.modify_contacts_sync([contacts.Contact.new_from_vcard_with_uid(texts[card_uid], card_uid)],
-                                                contacts.BookOperationFlags.NONE, None)
+                    remote.modify_contacts_sync([contacts_api.Contact.new_from_vcard_with_uid(texts[card_uid], card_uid)],
+                                                contacts_api.BookOperationFlags.NONE, None)
                 except Exception:
                     pass   # not confirmed below: it stays in Personal and is tried again
             deadline = time.monotonic() + CONFIRM_SECONDS
@@ -175,16 +180,17 @@ def sync_contacts(*, address: str, token: str, http, state: dict, scope: str,
                 time.sleep(2)
             confirmed = [card_uid for card_uid in texts if card_uid not in waiting]
             if confirmed:
-                local.remove_contacts_sync(confirmed, contacts.BookOperationFlags.NONE, None)
+                local.remove_contacts_sync(confirmed, contacts_api.BookOperationFlags.NONE, None)
+                moved(state, scope, "contacts", confirmed)
             if waiting:
                 # Not a failure: nothing was lost, and the next pass tries again.
                 status += (f", {len(confirmed)} of {len(texts)} contact(s) from Personal confirmed by the Luma "
                            f"address book, waiting for the rest; they stay in Personal for now (backup: {backup})")
                 state[key] = record
                 return status
-            moved = len(fresh) + len(newer)
-            status += f", moved {moved} contact(s) from Personal (backup kept)" + (
-                f", {len(texts) - moved} already in your account" if len(texts) > moved else "")
+            sent = len(fresh) + len(newer)
+            status += f", moved {sent} contact(s) from Personal (backup kept)" + (
+                f", {len(texts) - sent} already in your account" if len(texts) > sent else "")
         record["migrated"] = True
         state[key] = record
 
@@ -248,25 +254,43 @@ def _legacy_calendar_password(registry, scope: str) -> str | None:
     return (found[1] if isinstance(found, tuple) else found) or None
 
 
-def disconnect_contacts(state: dict, scope: str) -> str:
-    """Copy Luma contacts into Personal on this device, then remove the address book here."""
+def disconnect_contacts(state: dict, scope: str, environment=None, save=lambda: None) -> str:
+    """Copy Luma contacts into Personal on this device, then remove the address book here, once Personal holds
+    every one of them. Cut off in between, it can be repeated."""
     try:
-        data_server, book, contacts, _glib = _modules()
+        data_server, book, contacts_api, _glib = _modules()
         registry = data_server.SourceRegistry.new_sync(None)
     except Exception:
         return "address book service unavailable; nothing changed on this device"
     uid = state.get(f"{scope}|contacts-dav", {}).get("source_uid")
     if not uid or registry.ref_source(uid) is None:
         return "no Luma address book on this device"
-    cards = _all_cards(_client(registry, uid, book))
-    copied = 0
+    read = lambda client: {card.get_property("id"): _vcard(contacts_api, card) for card in _all_cards(client)}
+    cards = read(_client(registry, uid, book))
     if cards and registry.ref_source(LOCAL_BOOK) is not None:
         local = _client(registry, LOCAL_BOOK, book)
-        copies = [contacts.Contact.new_from_vcard_with_uid(_vcard(contacts, card), card.get_property("id")) for card in cards]
-        ok, _uids = local.add_contacts_sync(copies, contacts.BookOperationFlags.NONE, None)
-        if not ok:
+        here = read(local)
+        # The address book service refuses a card whose UID is there already.
+        other = [card_uid for card_uid in cards if card_uid in here and contents(here[card_uid]) != contents(cards[card_uid])]
+        if other:
+            keep_here(environment, "personal-contacts", [here[card_uid] for card_uid in other])
+        for put, uids in ((local.add_contacts_sync, [card_uid for card_uid in cards if card_uid not in here]),
+                          (local.modify_contacts_sync, other)):
+            if uids:
+                put([contacts_api.Contact.new_from_vcard_with_uid(cards[card_uid], card_uid) for card_uid in uids],
+                    contacts_api.BookOperationFlags.NONE, None)
+        here = read(local)
+        if not cards.keys() <= here.keys():
             return "Personal did not accept the copies; the Luma address book was kept"
-        copied = len(copies)
+        from .connect_dav import stored_password
+        address, device_id = scope.rsplit("|", 1)
+        record = state[f"{scope}|contacts-dav"]
+        try:
+            theirs = server_cards(record["url"], record.get("username") or "", stored_password(device_id, address) or "")
+        except Exception:  # noqa: BLE001 - not reachable, or this registration isn't accepted any more
+            theirs = None
+        copied(state, scope, "contacts", {card_uid: contents(here[card_uid]) for card_uid in cards}, theirs)
+        save()
         registry.set_default_address_book(registry.ref_source(LOCAL_BOOK))
     registry.ref_source(uid).remove_sync(None)
-    return f"copied {copied} contact(s) into Personal and disconnected the Luma address book"
+    return f"copied {len(cards)} contact(s) into Personal and disconnected the Luma address book"

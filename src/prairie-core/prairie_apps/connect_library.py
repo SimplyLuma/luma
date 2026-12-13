@@ -14,7 +14,8 @@ in here finds the first one's library. So each library remembers the account it 
   and takes the account's version; without a way to compare, the library stays held.
 
 What was changed in between is told from what the library held when the other account signed in
-(``before``), never from the clock.
+(``before``), never from the clock. Until that is sorted out and saved (``settled``) the library is
+``checking``: its service works on it, and the apps and luma-coeditd still take it as held.
 
 ``Libraries.gate`` is called once per pass, under the sync lock, before anything is requested for a
 service. A service missing from ``RETURN`` is never let through.
@@ -22,24 +23,27 @@ service. A service missing from ``RETURN`` is never let through.
 ``libraries.json`` beside the sync state, kept through a sign-out. It names no account, only hashes:
 ``signed_in`` {registration, account, first, before}; ``accounts`` {account: its registrations here};
 ``libraries`` {service: {account, away: {before, after}}}; ``held`` {service: reason} for every service,
-on or off: what ``status``, the apps (``why_held``) and luma-coeditd go by; ``told``, see connect_notice.py. ``before`` and ``after`` name
-files next to it with a mark for every page and photo (``_remember``).
+on or off: what ``status``, the apps (``why_held``) and luma-coeditd go by; ``lasting``: those of them held by
+the pass before as well; ``told``, see connect_notice.py. ``before`` and ``after`` name files next to it with a mark for every page and photo
+(``_remember``); ``before`` is null when it wasn't taken as the other account signed in.
 """
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import tempfile
 from urllib.parse import urlsplit
 
 # How a service comes back to its own account after another was signed in here:
 # "compare": it takes the account's version and keeps this device's changes here (returning());
-# "unless-added": it goes on when nothing was added meanwhile, else it stays held;
+# "unless-added": it goes on when nothing was changed meanwhile, else it stays held;
 # "hold": it can't tell what was added meanwhile, so it stays held.
 RETURN = {
     "notes": "compare", "contacts": "compare", "calendar": "compare", "world-clocks": "compare",
@@ -70,8 +74,8 @@ NOUNS = {
     "tide-sources": "This music library", "messages": "These messages", "calls": "This call history",
 }
 SINGULAR = frozenset({"calendar", "tide-sources", "calls"})
-OTHER, OWNER_UNKNOWN, ACCOUNT_UNKNOWN, ADDED, OLD_HUB = (
-    "other-account", "owner-unknown", "account-unknown", "changed-meanwhile", "cannot-compare")
+OTHER, OWNER_UNKNOWN, ACCOUNT_UNKNOWN, ADDED, OLD_HUB, CHECKING = (
+    "other-account", "owner-unknown", "account-unknown", "changed-meanwhile", "cannot-compare", "checking")
 
 
 def sentence(service: str, reason: str, environment=None) -> str:
@@ -89,6 +93,8 @@ def sentence(service: str, reason: str, environment=None) -> str:
                 "Sign in to that account again to sync them.")
     if reason in (ADDED, OLD_HUB):
         return f"{noun} may include changes made while another Luma account was signed in, {stop}"
+    if reason == CHECKING:
+        return f"Luma Connect is still checking {noun[0].lower() + noun[1:]}, {stop}"
     if reason == ACCOUNT_UNKNOWN:
         return f"Luma Connect can’t tell yet which account this is, {stop}"
     return (f"Luma can’t tell which account {noun[0].lower() + noun[1:]} {'belongs' if one else 'belong'} to, "
@@ -162,10 +168,16 @@ def _write(path: Path, value) -> None:
         raise
 
 
-def mark(note) -> list:
-    """This very version of a page, deleted or not."""
-    from .connect_notes import local_etag
-    return [note.modified_at, note.deleted_at, local_etag(note)]
+def page_contents(note) -> str:
+    return _hash(json.dumps([note.title, note.body, list(note.runs)], sort_keys=True))
+
+
+def mark(store, note, names: dict) -> list:
+    """This very version of a page: [its title and contents, everything that is sent for it and whether it is
+    deleted]. Built from what connect_notes sends, so a field sent later is compared as well."""
+    from .connect_notes import _details, _item, _sent_hash
+    return [page_contents(note),
+            f"{_sent_hash(_item(note, names, _details(store, note)))}|{note.deleted_at}"]
 
 
 def _remember(environment, name: str) -> str:
@@ -178,9 +190,12 @@ def _remember(environment, name: str) -> str:
     try:
         path = notes_store_path(environment)
         if path.exists():
+            if not path.stat().st_size:
+                raise OSError("cut short")      # opening it would make an empty library of it
             store = NotesStore(path)
             try:
-                notes = {note.id: mark(note) for deleted in (False, True) for note in store.list_notes(deleted=deleted)}
+                names = {folder.id: folder.name for folder in store.list_folders()}
+                notes = {note.id: mark(store, note, names) for deleted in (False, True) for note in store.list_notes(deleted=deleted)}
             finally:
                 store.close()
     except Exception:  # noqa: BLE001 - any reason at all: nothing here counts as known
@@ -206,19 +221,21 @@ def _away(data: dict, account: str, before: str | None) -> None:
             entry["away"] = {"before": entry.get("away", {}).get("before", before)}
 
 
-def record_sign_in(identity, environment=None) -> dict:
-    """A registration this record hasn't seen, noted as it is made (save_identity)."""
+def record_sign_in(identity, environment=None, *, late: bool = False) -> dict:
+    """A registration this record hasn't seen, noted as it is made (save_identity). ``late``: found by a pass
+    instead, so what was here when it was made isn't known."""
     data = _load(environment) or {"signed_in": {}, "libraries": {}, "held": {}}
     before, registration = data["signed_in"], _registration(identity)
     if before.get("registration") == registration:
         return data
     if before and not before.get("account"):
         _away(data, "", before.get("before"))      # signed in and out again before anyone could ask who it was
-    # The lock file is made by the first sync ever. A registration nobody could name has synced nothing.
+    # The lock file is made by the first pass of a signed-in device (push). A registration nobody could name has synced nothing.
     first = (bool(before.get("first")) and not before.get("account") if before
              else not (_file(environment).parent / ".sync.lock").exists())
     data["signed_in"] = {"registration": registration, "account": "", "first": first,
-                         "before": _remember(environment, f"before-{registration[:12]}")}
+                         "before": None if late else _remember(environment, f"before-{registration[:12]}")}
+    data.update(held={}, lasting=[])
     _save(data, environment)
     return data
 
@@ -234,7 +251,29 @@ def _reason_held(service: str, environment) -> str:
         return ACCOUNT_UNKNOWN
     if data.get("signed_in", {}).get("registration") != _registration(identity):
         return ACCOUNT_UNKNOWN      # no pass has run since this sign-in
-    return data["held"].get(service, "")
+    if not data["signed_in"].get("account"):
+        return ACCOUNT_UNKNOWN if service in data.get("lasting", ()) else CHECKING
+    return _shown(data, service)
+
+
+def _shown(data: dict, service: str) -> str:
+    """What passes by itself is called "checking" until it has lasted longer than one pass."""
+    reason = data["held"].get(service, "")
+    return reason if reason in ("", OTHER, OWNER_UNKNOWN) or service in data.get("lasting", ()) else CHECKING
+
+
+def lasting(service: str, environment=None) -> bool:
+    """Whether a hold that usually ends with the pass is still there after one."""
+    from .connect_sync import ConnectError
+    try:
+        return service in _load(environment).get("lasting", ())
+    except ConnectError:
+        return True
+
+
+def passing(service: str, notice: str) -> bool:
+    """Whether what why_held says ends by itself with the next pass: nothing to tell a person."""
+    return notice == sentence(service, CHECKING)
 
 
 def why_held(service: str, environment=None) -> str:
@@ -249,8 +288,13 @@ def why_held(service: str, environment=None) -> str:
 
 def held_row(service: str, environment=None) -> dict:
     """What ``status`` says of a service that is on: ``held``, the sentence or "". A library of another or of no
-    known account also has ``held_reason`` and, where it is cheap to know, ``local_count``: how much of it is here."""
+    known account also has ``held_reason`` and, where it is cheap to know, ``local_count``: how much of it is here.
+    Any other reason is left out while it is new, and is ``checking`` once it lasts."""
     reason = _reason_held(service, environment)
+    if reason not in ("", OTHER, OWNER_UNKNOWN):
+        if not lasting(service, environment):
+            return {"held": ""}
+        return {"held": sentence(service, reason, environment), "held_reason": CHECKING}
     row: dict = {"held": sentence(service, reason, environment) if reason else ""}
     if reason in (OTHER, OWNER_UNKNOWN):
         row["held_reason"] = reason
@@ -294,6 +338,66 @@ def _local_count(service: str, environment) -> int | None:
     return None
 
 
+def _tables(path: Path, *, but=()) -> bool:
+    """Whether a database has a row in any table, those named in ``but`` left out."""
+    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)) as database:
+        names = [row[0] for row in database.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+        if not names:
+            raise ValueError("not set up yet")
+        return any(database.execute(f'SELECT 1 FROM "{name}" LIMIT 1').fetchone() for name in names
+                   if name not in but and not name.startswith("sqlite_"))
+
+
+def _empty(service: str, environment) -> bool:
+    """Whether nothing of this service is on this device for certain: its store is there, can be read, and holds
+    no item, nothing deleted and nothing waiting to be sent."""
+    try:
+        if service == "notes":
+            from .connect_sync import notes_store_path
+            return not _tables(notes_store_path(environment), but=("metadata", "kept_versions", "note_crdt"))
+        if service == "photos":
+            from .connect_photos import library_directory
+            def unreadable(error):
+                raise error
+            root = library_directory(environment)
+            return root.is_dir() and not any(files for _d, _s, files in os.walk(root, onerror=unreadable))
+        if service in ("messages", "calls"):
+            from .connect_messages import _store
+            return not _tables(_store(service, environment)[0], but=("meta", "metadata"))
+        if service == "calendar":
+            from .calendar_backend import export_ics, list_sources, task_lists
+            from .connect_calendar import LOCAL_CALENDAR
+            from .connect_tasks import LOCAL_TASK_LIST
+            uids = {*(source.uid for source in list_sources()), *task_lists()[0]}
+            return ({LOCAL_CALENDAR, LOCAL_TASK_LIST} <= uids and not any(uid.startswith("luma-connect-") for uid in uids)
+                    and "BEGIN:VEVENT" not in export_ics(LOCAL_CALENDAR)
+                    and "BEGIN:VTODO" not in export_ics(LOCAL_TASK_LIST, tasks=True))
+        if service == "contacts":
+            from .connect_contacts import LOCAL_BOOK, _all_cards, _client, _modules
+            data_server, book, _contacts, _glib = _modules()
+            registry = data_server.SourceRegistry.new_sync(None)
+            uids = {source.get_uid() for source in registry.list_sources(data_server.SOURCE_EXTENSION_ADDRESS_BOOK)}
+            return (LOCAL_BOOK in uids and not any(uid.startswith("luma-connect-") for uid in uids)
+                    and not _all_cards(_client(registry, LOCAL_BOOK, book)))
+        if service == "tide-sources":
+            from .connect_tide import library
+            with closing(sqlite3.connect(f"file:{library(environment)[0]}?mode=ro", uri=True, timeout=5)) as database:
+                return not any(database.execute(f"SELECT 1 FROM {rows} LIMIT 1").fetchone() for rows in (
+                    "sources WHERE local=0", "tracks WHERE favorite=1", "playlists"))
+        from .connect_collections import COLLECTIONS
+        collection = next(entry for entry in COLLECTIONS if entry.name == service)
+        path = collection.path(environment)
+        if service == "leaf-books":
+            found = collection.read(path)
+            return path.is_file() and found is not None and not found[0]
+        value = json.loads(path.read_text(encoding="utf-8"))
+        # As the file has it, also what connect_collections wouldn't send.
+        return not value if isinstance(value, list) else not any(
+            value[name] for name in (("places",) if service == "weather-places" else ("world", "alarms")))
+    except Exception:  # noqa: BLE001 - not there yet, or not readable: that is not empty
+        return False
+
+
 class Libraries:
     """The owners, for one pass of one registration. Called under the sync lock."""
 
@@ -306,7 +410,7 @@ class Libraries:
         self.after: str | None = None
         self.data = _load(environment)
         if self.data.get("signed_in", {}).get("registration") != _registration(identity):
-            recorded, self.data = bool(self.data), record_sign_in(identity, environment)
+            recorded, self.data = bool(self.data), record_sign_in(identity, environment, late=True)
             if not recorded:
                 # Signed in before this record was kept.
                 signed = self.data["signed_in"]
@@ -383,6 +487,23 @@ class Libraries:
         except (TypeError, ValueError):
             return True
 
+    def own(self, device: str) -> bool | None:
+        """Whether an earlier registration of this device is this account's; None when that can't be known now."""
+        from .connect_sync import ConnectError
+        if not self.account:
+            return None
+        for account, registrations in self.data.get("accounts", {}).items():
+            if _hash(device) in registrations:
+                return account == self.account
+        try:
+            if device not in self._own_devices():
+                return False
+        except ConnectError:
+            return None
+        self.data.setdefault("accounts", {}).setdefault(self.account, []).append(_hash(device))
+        self._save()
+        return True
+
     def _first_owner(self, service: str) -> bool:
         """Whether a library whose owner was never written down is this account's. Only on what covers every
         sign-in it can have synced under; UPGRADE.md says why what a sign-out leaves behind doesn't."""
@@ -416,7 +537,11 @@ class Libraries:
                 enabled[service] = False
                 if on:
                     stopped[service] = reason
-        self.data["held"] = held
+            elif self.away(service):
+                held[service] = CHECKING        # until settled()
+        before = self.data["held"]
+        self.data.update(held=held, lasting=[service for service, reason in held.items()
+                                             if reason not in (OTHER, OWNER_UNKNOWN) and service in before])
         if self.account:
             self._carry()
         self.state[f"{self.scope}|returning"] = sorted(
@@ -448,7 +573,10 @@ class Libraries:
         entry = self.data["libraries"].setdefault(service, {"account": ""})
         if not entry["account"]:
             if not self._first_owner(service):
-                return OWNER_UNKNOWN
+                if not _empty(service, self.environment):
+                    return OWNER_UNKNOWN
+                self._start_over(service)
+                entry.pop("away", None)
             entry["account"] = self.account
         if entry["account"] != self.account:
             return OTHER
@@ -463,15 +591,37 @@ class Libraries:
                 return ADDED
         return ""
 
+    def _start_over(self, service: str) -> None:
+        """Nothing is here and whose it was isn't known: a first sync for this account. What any earlier sign-in
+        acknowledged goes first, so that nothing missing here now is taken as deleted."""
+        from .connect_sync import _save_state, notes_store_path
+        suffixes = {*TRACES[service], *({"tide-secrets"} if service == "tide-sources" else ())}
+        for key in [key for key in self.state if key.count("|") >= 2 and key.split("|", 2)[2] in suffixes]:
+            del self.state[key]
+        for key, record in self.state.items():
+            if key.endswith("|dav-withheld"):
+                for kind in {"contacts": ("contacts",), "calendar": ("calendar", "tasks")}.get(service, ()):
+                    record.pop(kind, None)
+        if service == "notes":
+            from .notes_backend import NotesStore
+            store = NotesStore(notes_store_path(self.environment))
+            try:
+                store.forget_sync()
+            finally:
+                store.close()
+        _save_state(self.state, self.environment)       # before the library has an owner
+
     def foreign(self, service: str) -> bool:
         """For sharing that goes on while its service is switched off: not with another account's library."""
-        return not self.account or service in self.data["held"]
+        return not self.account or self.data["held"].get(service, CHECKING) != CHECKING
 
     def _photos_added(self, away: dict) -> bool:
+        """Or taken away: a photo missing here is removed from the account as well."""
         from .connect_photos import _walk, library_directory
-        before = self._marks(away.get("before"), "photos")
+        before, after = (self._marks(away.get(name), "photos") for name in ("before", "after"))
         try:
-            return before is None or not _photo_marks(_walk(library_directory(self.environment))) <= set(before)
+            return before is None or (after != before and sorted(
+                _photo_marks(_walk(library_directory(self.environment)))) != before)
         except OSError:
             return True
 
@@ -498,7 +648,8 @@ class Libraries:
     def pages_away(self) -> dict | None:
         """{before, after}: the mark of every page when another account signed in here, and when this one was back."""
         away = self.away("notes")
-        return away and {name: self._marks(away.get(name), "notes") for name in ("before", "after")}
+        return away and {**{name: self._marks(away.get(name), "notes") for name in ("before", "after")},
+                         "keep": lambda value: keep_here(self.environment, "notes-arrangement", value)}
 
     def hold(self, service: str, reason: str) -> str:
         """A service that finds out on the way that it can't go on."""
@@ -515,6 +666,7 @@ class Libraries:
         if self.data["libraries"].get(service, {}).pop("away", None) is not None:
             key = f"{self.scope}|returning"
             self.state[key] = [name for name in self.state.get(key, []) if name != service]
+            self.data["held"].pop(service, None)
             self._save()
 
 
@@ -523,14 +675,60 @@ def returning(state: dict, scope: str, service: str) -> bool:
     return service in state.get(f"{scope}|returning", ())
 
 
-def keep_back(state: dict, scope: str, kind: str, items: set[str]) -> set[str]:
-    """Which of these contacts, events or tasks in Personal, new to the account or newer than its own, are
-    never sent to it: they were added or changed while another account was signed in. Remembered for good,
-    because every later sign-in moves Personal into the account again."""
-    record = state.setdefault(f"{scope}|dav-withheld", {})
-    if returning(state, scope, "contacts" if kind == "contacts" else "calendar"):
-        record[kind] = sorted({*record.get(kind, ()), *items})
-    return items & set(record.get(kind, ()))
+# Contacts, events and tasks in Personal. A sign-out and a switch to another account copy the account's into
+# Personal, and the next sign-in moves Personal into the account. ``dav-withheld`` {kind: {uid: [contents,
+# copied]}} names what isn't sent as long as it is as it was then:
+# - copied (True): the account had it. Gone from there since: deleted on another device.
+# - not copied (False): added or changed here while another account was signed in.
+# Changed again afterwards it is the person's own change, and goes the way of everything in Personal.
+
+_VOLATILE = re.compile(r"(LAST-MODIFIED|DTSTAMP|CREATED|SEQUENCE|REV|PRODID|X-EVOLUTION[^:;]*)[:;]", re.IGNORECASE)
+
+
+def contents(text: str) -> str:
+    """What a card, event or task says, however and whenever it was written down."""
+    lines = re.sub(r"\r?\n[ \t]", "", text).splitlines()
+    return _hash("\n".join(sorted(line for line in lines if line and not _VOLATILE.match(line))))
+
+
+def copied(state: dict, scope: str, kind: str, items: dict[str, str], theirs) -> None:
+    """``items`` {uid: contents} are in Personal now as copies of the account's. ``theirs``: what the account
+    has, None when it can't be asked. One it never got isn't deleted there: it stays the person's to send."""
+    record = state.setdefault(f"{scope}|dav-withheld", {}).setdefault(kind, {})
+    for uid, now in items.items():
+        if theirs is None or uid in theirs:
+            record[uid] = [now, True]
+        else:
+            record.pop(uid, None)
+
+
+def to_move(state: dict, scope: str, kind: str, items: dict[str, str], first: bool) -> set[str]:
+    """Which of Personal's items may move into the account: all of them on the ``first`` pass of a sign-in,
+    then only those kept back so far that were changed."""
+    record = state.get(f"{scope}|dav-withheld", {}).get(kind, {})
+    return {uid for uid, now in items.items() if first or record.get(uid, (now,))[0] != now}
+
+
+def keep_back(state: dict, scope: str, kind: str, items: dict[str, str], theirs) -> tuple[set[str], set[str]]:
+    """Of ``items``, in Personal: (those that stay there and are never sent, those that aren't sent because the
+    account has them already)."""
+    record = state.setdefault(f"{scope}|dav-withheld", {}).setdefault(kind, {})
+    back = returning(state, scope, "contacts" if kind == "contacts" else "calendar")
+    stay, known = set(), set()
+    for uid, now in items.items():
+        then = record.get(uid)
+        if then and then[0] == now:
+            (known if then[1] and uid in theirs else stay).add(uid)
+        elif back:
+            record[uid] = [now, False]
+            stay.add(uid)
+    return stay, known
+
+
+def moved(state: dict, scope: str, kind: str, uids) -> None:
+    """The account has these, and Personal no longer does."""
+    for uid in uids:
+        state.get(f"{scope}|dav-withheld", {}).get(kind, {}).pop(uid, None)
 
 
 def keep_here(environment, name: str, value) -> Path:
