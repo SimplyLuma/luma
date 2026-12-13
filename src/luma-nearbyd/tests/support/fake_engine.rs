@@ -149,7 +149,12 @@ async fn main() {
         .unwrap();
     start.recv().await;
     let s2 = seen.clone();
-    std::thread::spawn(move || io(seq, s2));
+    std::thread::spawn(move || {
+        io(seq, s2);
+        // luma-nearbyd closed the channel, or went away without a Stop.
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        std::process::exit(0);
+    });
     stop.recv().await;
     save(&seen.lock().unwrap());
     tokio::time::sleep(std::time::Duration::from_millis(200)).await;

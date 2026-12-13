@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! My devices from Luma Connect Sync (nearby.py in luma-connect-sync): offer this device's transport key and
 //! "my devices" token key to the account's other devices, and treat exactly the keys in their current offers as
-//! trust "mine". Renewed every five minutes (offers live ten) and whenever ConnectSync1 says the zone changed.
-//! Without Connect Sync (signed out, not running) nothing is offered and the "mine" set is left as it was.
+//! trust "mine". Renewed every five minutes (offers live ten), whenever ConnectSync1 says the zone changed and when
+//! its service comes up. The set is the signed-in account's only: signed out, or signed in anew, it is emptied
+//! (Core::set_sign_in). Whatever says nothing about the sign-in (service not running, offline, busy) leaves it as it was.
 
 use std::sync::Arc;
 use std::time::Duration;
 
-use futures_util::StreamExt;
+use futures_util::{Stream, StreamExt};
 use serde::Deserialize;
 
 use crate::core::Core;
@@ -16,7 +17,34 @@ use crate::trust::{Peer, Trust};
 
 const NAME: &str = "org.projectluma.ConnectSync1";
 const PATH: &str = "/org/projectluma/ConnectSync1";
+const SIGNED_OUT: &str = "org.projectluma.ConnectSync1.Error.SignedOut";
 const RENEW: Duration = Duration::from_secs(300);
+
+/// What GetState says about the sign-in.
+#[derive(Deserialize)]
+struct SyncState {
+    this_device: String,
+    attention: Option<Attention>,
+}
+
+#[derive(Deserialize)]
+struct Attention {
+    reason: String,
+}
+
+/// The sign-in in a GetState reply: this device's id in the account, "" when signed out. The Hub drops a device that
+/// signed out or was removed ("revoked"); a service that still runs for it says so. An error when it can't be told.
+fn sign_in(reply: zbus::Result<String>) -> zbus::Result<String> {
+    let json = match reply {
+        Err(zbus::Error::MethodError(name, _, _)) if name.as_str() == SIGNED_OUT => return Ok(String::new()),
+        reply => reply?,
+    };
+    match serde_json::from_str::<SyncState>(&json) {
+        Ok(s) if s.attention.as_ref().is_some_and(|a| a.reason == "revoked") => Ok(String::new()),
+        Ok(s) if !s.this_device.is_empty() => Ok(s.this_device),
+        _ => Err(zbus::Error::Failure("GetState names no device".into())),
+    }
+}
 
 #[derive(Deserialize)]
 struct Offer {
@@ -55,6 +83,13 @@ async fn proxy(conn: &zbus::Connection) -> zbus::Result<zbus::Proxy<'static>> {
 
 async fn refresh(core: &Core, conn: &zbus::Connection) -> zbus::Result<()> {
     let p = proxy(conn).await?;
+    let sign_in = sign_in(p.call("GetState", &()).await)?;
+    if let Err(e) = core.set_sign_in(&sign_in).await {
+        eprintln!("luma-nearbyd: keeping the change of sign-in: {e}");
+    }
+    if sign_in.is_empty() {
+        return Ok(());
+    }
     let (public, token) = {
         let s = core.state.lock().await;
         (s.keys.public(), s.keys.mine_token)
@@ -64,22 +99,30 @@ async fn refresh(core: &Core, conn: &zbus::Connection) -> zbus::Result<()> {
     core.set_mine(parse_peers(&json)).await.map_err(|e| zbus::Error::Failure(e.to_string()))
 }
 
+async fn next<S: Stream + Unpin>(stream: &mut Option<S>) -> S::Item {
+    match stream {
+        Some(s) => match s.next().await {
+            Some(item) => item,
+            None => std::future::pending().await,
+        },
+        None => std::future::pending().await,
+    }
+}
+
 /// Runs for the life of the service.
 pub async fn run(core: Arc<Core>, conn: zbus::Connection) {
-    let mut changed = match proxy(&conn).await {
-        Ok(p) => p.receive_signal("NearbyPeersChanged").await.ok(),
-        Err(_) => None,
+    let (mut changed, mut owner) = match proxy(&conn).await {
+        Ok(p) => (p.receive_signal("NearbyPeersChanged").await.ok(), p.receive_owner_changed().await.ok()),
+        Err(_) => (None, None),
     };
     let mut tick = tokio::time::interval(RENEW);
     loop {
-        match changed.as_mut() {
-            Some(stream) => tokio::select! {
-                _ = tick.tick() => {}
-                _ = stream.next() => {}
+        tokio::select! {
+            _ = tick.tick() => {}
+            _ = next(&mut changed) => {}
+            owner = next(&mut owner) => if owner.is_none() {
+                continue;
             },
-            None => {
-                tick.tick().await;
-            }
         }
         if let Err(e) = refresh(&core, &conn).await {
             if !matches!(&e, zbus::Error::MethodError(n, _, _) if n.as_str() == "org.freedesktop.DBus.Error.ServiceUnknown") {
@@ -99,6 +142,17 @@ pub async fn withdraw(conn: &zbus::Connection) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sign_in_from_get_state() {
+        let ok = |json: &str| sign_in(Ok(json.into()));
+        assert_eq!(ok(r#"{"state": "off", "this_device": "d1", "member": false, "attention": null}"#).unwrap(), "d1");
+        assert_eq!(ok(r#"{"this_device": "d1", "attention": {"reason": "quota", "used": 1}}"#).unwrap(), "d1");
+        assert_eq!(ok(r#"{"this_device": "d1", "attention": {"reason": "revoked"}}"#).unwrap(), "");
+        assert!(ok(r#"{"this_device": ""}"#).is_err());
+        assert!(ok("not json").is_err());
+        assert!(sign_in(Err(zbus::Error::Failure("busy".into()))).is_err());
+    }
 
     #[test]
     fn peers_from_offers() {

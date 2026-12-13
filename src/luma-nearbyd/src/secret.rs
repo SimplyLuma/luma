@@ -81,6 +81,15 @@ pub enum Source {
     File(String),
 }
 
+/// Keep changed keys where `load` found them: the Secret Service (`secret`), else keys.json.
+pub async fn save(keys: &Keys, dir: &Path, secret: bool) -> Result<(), String> {
+    if secret {
+        SecretService::connect(dir).await?.store(&keys.to_json()).await
+    } else {
+        keys.save(dir).map_err(|e| e.to_string())
+    }
+}
+
 /// The keys from `backend`, moving or creating them there; keys.json when the backend fails.
 pub async fn load<B: SecretBackend>(backend: Option<&B>, dir: &Path) -> std::io::Result<(Keys, Source)> {
     let Some(backend) = backend else {
