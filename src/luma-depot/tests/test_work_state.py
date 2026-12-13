@@ -258,6 +258,16 @@ class Updating(StoreCase):
         self.assertNotIn(TIDE, self.store.busy)
         self.assertEqual(self.pending(), [CHESS])
 
+    def test_an_app_the_run_could_not_start_does_not_wait_for_ever(self):
+        window = SimpleNamespace(jobs={CHESS: SimpleNamespace(failed=False)}, install_listeners=[])
+        run = autoupdate.AppUpdateRun(self.application, window)
+        run.active, run.queue, run.running, run.pending = True, [CHESS], set(), {}
+        run.tell()
+        self.assertTrue(self.store.work[CHESS].waiting)
+        self.assertFalse(run._start(run.queue.pop(0)))
+        self.assertNotIn(CHESS, self.store.work)
+        self.assertEqual(self.application.held, 0)
+
 
 class LumaItself(StoreCase):
     def test_its_share_is_the_services_and_moves_without_a_new_page(self):
@@ -311,6 +321,55 @@ class Drawn(StoreCase):
         row = self.row()
         self.assertEqual(self.words(row), ["There is no internet connection.", "Try again"])
         self.assertTrue(row.get_last_child().get_sensitive())
+
+
+@unittest.skipUnless(DISPLAY, "needs a display")
+class Presses(unittest.TestCase):
+    """A page drawn again between a button going down and up would take the button, and the press, away."""
+
+    def setUp(self):
+        from luma_depot.shell import DepotShell
+        shell = self.shell = DepotShell.__new__(DepotShell)
+        shell._pressed = shell._body_waits = False
+        self.drawn = []
+
+    def event(self, kind, buttons=0):
+        from gi.repository import Gdk
+        from luma_depot import shell as module
+        idle = []
+        with patch.object(module.GLib, "idle_add", lambda call, *_a: idle.append(call)):
+            module.DepotShell._pointer(self.shell, None, SimpleNamespace(
+                get_event_type=lambda: getattr(Gdk.EventType, kind),
+                get_modifier_state=lambda: Gdk.ModifierType(buttons)))
+        for call in idle:
+            call()
+
+    def drawing(self):
+        from luma_depot import shell as module
+        with patch.object(module.DepotShell, "scroller", SimpleNamespace(get_vadjustment=lambda: SimpleNamespace(
+                get_value=lambda: 0, get_upper=lambda: 0, set_value=lambda _v: None)), create=True), \
+             patch.object(module.DepotShell, "current_page", SimpleNamespace(build=lambda: "page")), \
+             patch.object(module.DepotShell, "_set_body", lambda _s, page: self.drawn.append(page)):
+            yield
+
+    def test_the_page_waits_for_the_button_to_come_up(self):
+        for _ in self.drawing():
+            self.event("BUTTON_PRESS")
+            self.shell.refresh_body()
+            self.shell.refresh_body()
+            self.event("MOTION_NOTIFY", buttons=256)
+            self.assertEqual(self.drawn, [])
+            self.event("BUTTON_RELEASE", buttons=256)
+            self.assertEqual(self.drawn, ["page"])
+            self.shell.refresh_body()
+            self.assertEqual(self.drawn, ["page", "page"])
+
+    def test_a_release_outside_the_window_is_noticed(self):
+        for _ in self.drawing():
+            self.event("BUTTON_PRESS")
+            self.shell.refresh_body()
+            self.event("MOTION_NOTIFY")
+            self.assertEqual(self.drawn, ["page"])
 
 
 if __name__ == "__main__":

@@ -48,6 +48,9 @@ PLACES: tuple[tuple[str, str, str, str], ...] = (
 )
 
 
+_BUTTONS = Gdk.ModifierType.BUTTON1_MASK | Gdk.ModifierType.BUTTON2_MASK | Gdk.ModifierType.BUTTON3_MASK
+
+
 @dataclass
 class Visit:
     """Where Back returns to: the page, the item, its scroll and its filters."""
@@ -126,6 +129,10 @@ class DepotShell(AppWindow):
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._key)
         self.add_controller(keys)
+        self._pressed = self._body_waits = False
+        presses = Gtk.EventControllerLegacy(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        presses.connect("event", self._pointer)
+        self.add_controller(presses)
         self.show_place("today")
         # TV posture: the same world and store drawn for the room (tv_views), followed live, since a
         # sandbox learns the posture just after it starts.
@@ -343,10 +350,32 @@ class DepotShell(AppWindow):
 
     def refresh_body(self) -> None:
         """Rebuild only the page body: the bar, its open menu and the search field's focus stay (3.11)."""
+        if self._pressed:
+            self._body_waits = True  # a new page under the finger would swallow the press
+            return
+        self._body_waits = False
         adjustment = self.scroller.get_vadjustment()
         scroll = adjustment.get_value()
         self._set_body(self.current_page.build())
         GLib.idle_add(lambda: (adjustment.set_value(min(scroll, adjustment.get_upper())), False)[1])
+
+    def _pointer(self, _controller, event) -> bool:
+        kind = event.get_event_type()
+        if kind in (Gdk.EventType.BUTTON_PRESS, Gdk.EventType.TOUCH_BEGIN):
+            self._pressed = True
+        elif self._pressed and (
+                kind in (Gdk.EventType.BUTTON_RELEASE, Gdk.EventType.TOUCH_END, Gdk.EventType.TOUCH_CANCEL,
+                         Gdk.EventType.GRAB_BROKEN)
+                or kind in (Gdk.EventType.MOTION_NOTIFY, Gdk.EventType.ENTER_NOTIFY)
+                and not event.get_modifier_state() & _BUTTONS):  # let go where this window heard nothing
+            self._pressed = False
+            GLib.idle_add(self._body_now)  # after the button has had its press
+        return False
+
+    def _body_now(self) -> bool:
+        if self._body_waits:
+            self.refresh_body()
+        return GLib.SOURCE_REMOVE
 
     def refresh_bar(self) -> None:
         page = self.current_page

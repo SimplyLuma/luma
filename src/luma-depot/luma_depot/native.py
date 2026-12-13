@@ -721,6 +721,7 @@ class NativeInstallation:
                            'commit': remote.get_commit() or '',
                            'bytes': remote.get_download_size(), 'summary': summary,
                            'changes': changes, 'installed_commit': ref.get_commit() or ''}
+        from gi.repository import Flatpak
         # libflatpak lists nothing for a remote it could not reach. An update known before, for the
         # build still installed, stands until its remote says otherwise.
         for name, known in self._updates.items():
@@ -732,8 +733,9 @@ class NativeInstallation:
             try:
                 installation.fetch_remote_ref_sync(
                     ref.get_origin(), ref.get_kind(), name, ref.get_arch(), ref.get_branch(), cancellable)
-            except GLib.Error:
-                found[name] = known
+            except GLib.Error as error:
+                if not error.matches(Flatpak.Error.quark(), Flatpak.Error.REF_NOT_FOUND):
+                    found[name] = known  # no answer; a remote that has no such build any more has withdrawn it
         return found
 
     def free_bytes(self):

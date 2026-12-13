@@ -187,6 +187,8 @@ class AppUpdateRun:
     def _start(self, app_id: str) -> bool:
         job = self.window.jobs.get(app_id)
         if job is not None and not job.failed:
+            if self._store() is not None:
+                self._store().outside_ended(app_id)
             return False
         started = self.window._update(app_id, approve=False, automatic=True,
                                       expected_commit=self.pending[app_id].commit,

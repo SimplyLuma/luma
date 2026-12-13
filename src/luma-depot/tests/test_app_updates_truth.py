@@ -41,8 +41,13 @@ class AnUnreachableRemote(unittest.TestCase):
     """No answer is not "every app is up to date"."""
     KNOWN = {'io.luma.Monitor': {'version': '2', 'installed_commit': 'a' * 64}}
 
-    def check(self, *, network=True, commit='a' * 64, answers=False):
+    def check(self, *, network=True, commit='a' * 64, answers=False, withdrawn=False):
         def fetch(*_args):
+            if withdrawn:
+                import gi
+                gi.require_version('Flatpak', '1.0')
+                from gi.repository import Flatpak
+                raise native.GLib.Error.new_literal(Flatpak.Error.quark(), 'no such ref', Flatpak.Error.REF_NOT_FOUND)
             if not answers:
                 raise native.GLib.Error('unreachable')
         ref = SimpleNamespace(get_commit=lambda: commit, get_origin=lambda: 'luma', get_kind=lambda: 0,
@@ -65,6 +70,7 @@ class AnUnreachableRemote(unittest.TestCase):
         self.assertEqual(self.check(), self.KNOWN)
         self.assertEqual(self.check(answers=True), {})
         self.assertEqual(self.check(commit='b' * 64), {})  # updated meanwhile
+        self.assertEqual(self.check(withdrawn=True), {})
 
 
 class Window:
