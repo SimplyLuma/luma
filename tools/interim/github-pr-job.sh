@@ -16,7 +16,10 @@ if [ "$mode" = result ]; then
   prev=$(git -C $G rev-parse -q --verify "refs/interim/merge/$branch" || true)
   if [ -n "$prev" ] && git -C $G merge-base --is-ancestor "$sha" "$prev" && [ -f "$D/artifacts/$prev/ci.json" ]; then
     python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); s=r.get("status"); x=[j["name"] for j in r["jobs"] if j.get("result",{}).get("status")=="pending" and not j["name"].endswith("/aarch64")]; print("pass" if s=="pass" or (s=="pending" and not x) else s or "running")' "$D/artifacts/$prev/ci.json"
-  elif [ -e "$D/github-prs/$pr-$sha" ]; then echo running
+  elif [ -e "$D/github-prs/$pr-$sha" ]; then
+    # A check refused before its first job (merge conflict, release rules) writes no ci.json; its log says so.
+    log=$(grep -oE '/[^ ]+\.log' "$D/github-prs/$pr-$sha" | tail -1 || true)
+    if [ -n "$log" ] && grep -qE '^[0-9T:-]+Z REFUSED: ' "$log" 2>/dev/null; then echo fail; else echo running; fi
   else echo none; fi
   exit 0
 fi
