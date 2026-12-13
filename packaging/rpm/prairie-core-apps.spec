@@ -634,6 +634,8 @@ PRAIRIE_EDS_MODE=disabled \
 python3 tests/connect_native_session.py -- python3 tests/calls_connect_runtime_smoke.py
 
 %post
+# Sign-in only starts these; without the links nothing brings them back after a restart.
+systemctl --no-reload --global preset luma-connect-sync.timer luma-connect-sync.path luma-connect-sync-watch.service >/dev/null 2>&1 || :
 update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
 
