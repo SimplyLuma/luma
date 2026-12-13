@@ -51,6 +51,7 @@ KINDS={'notes':('note','notes'),'contacts':('contact','contacts'),'calendar':('c
     'photos':('photo','photos'),'world-clocks':('clock','clocks'),'weather-places':('weather place','weather places'),
     'leaf-books':('book','books'),'tide-sources':('music server','music servers'),
     'messages':('message','messages'),'calls':('call','calls')}
+WITHHELD={'calendar':('event','events')}     # counted one by one, not as a library
 
 def held_things(services,reason='owner-unknown'):
     """(words, one) for what isn't syncing for ``reason``: "notes, contacts and calendars". "checking" is also every
@@ -64,14 +65,17 @@ def held_things(services,reason='owner-unknown'):
     words=[KINDS[item['id']][0 if one else 1] for item in held]
     return (' and '.join([', '.join(words[:-1]),words[-1]]) if len(words)>1 else ''.join(words)),one
 
-def held_rows(services,device):
+def held_rows(services,device,name=None):
     """Their rows under Needs a look (connect_overview.issues). ``device``: "this computer", "this phone"…
-    The notification about the first two says the same (prairie_apps/connect_notice.py)."""
+    ``name``: whose account is signed in.
+    The notification about the first two says the same (prairie_apps/connect_notice.py). ``withheld_count``: things of a
+    service that syncs which are only here, because the account doesn't have them and nobody can tell whose they are."""
     def row(title,detail):return {'k':'wait','icon':'cloud-off','title':title,'detail':detail,'action':None,'do':None}
     def paused(words,one):return f"One {words} is paused" if one else f"{words[0].upper()}{words[1:]} are paused"
     out=[]
     words,one=held_things(services)
-    if words:out.append(row(paused(words,one),f"Luma can’t tell which account {'it belongs' if one else 'they belong'} to."))
+    if words:out.append(row(paused(words,one),f"Luma can’t tell which account {'it belongs' if one else 'they belong'} to. "
+        f"Sign in to the account you used here before to sync {'it' if one else 'them'}."))
     words,one=held_things(services,'other-account')
     if words:
         out.append(row(f"This {words} belongs to another Luma account" if one else f"These {words} belong to another Luma account",
@@ -82,6 +86,13 @@ def held_rows(services,device):
         out.append(row(paused(words,one),
             'Luma is checking it against your account. It syncs again when that’s done.' if one else
             'Luma is checking them against your account. They sync again when that’s done.'))
+    whose=f'{name}’s account' if name else 'your account'
+    for item in services or []:
+        count=item.get('withheld_count') if isinstance(item,dict) else None
+        if item and item.get('id') in KINDS and not item.get('held_reason') and type(count) is int and count>0:
+            one,many=WITHHELD.get(item['id'],KINDS[item['id']])
+            out.append(row(f"1 {one} is only on {device}" if count==1 else f"{count:,} {many} are only on {device}",
+                f"It isn’t in {whose}. Edit it to sync it." if count==1 else f"They aren’t in {whose}. Edit one to sync it."))
     return out
 
 def stable(value):

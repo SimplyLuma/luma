@@ -364,7 +364,7 @@ class OverviewMixin:
 
     def _ov_issues(self) -> list[dict]:
         from luma_appkit import device_noun
-        return [*held_rows((self.cloud or {}).get("services"), device_noun()),
+        return [*held_rows((self.cloud or {}).get("services"), device_noun(), ((self.cloud or {}).get("account") or {}).get("name")),
                 *V.issues(self.ov["state"], self.ov["categories"], self.ov["devices"])]
 
     def _ov_mode(self) -> str:

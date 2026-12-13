@@ -81,10 +81,18 @@ class ConnectViewTest(unittest.TestCase):
     def test_things_whose_account_is_not_known(self):
         row, = held_rows(self.held('notes', 'contacts', 'calendar'), 'this phone')
         self.assertEqual((row['title'], row['detail']), ('Notes, contacts and calendars are paused',
-                                                         'Luma can’t tell which account they belong to.'))
+                                                         'Luma can’t tell which account they belong to. Sign in to the account you used here before to sync them.'))
         row, = held_rows(self.held('notes', count=1), 'this phone')
-        self.assertEqual((row['title'], row['detail']), ('One note is paused', 'Luma can’t tell which account it belongs to.'))
+        self.assertEqual((row['title'], row['detail']), ('One note is paused', 'Luma can’t tell which account it belongs to. Sign in to the account you used here before to sync it.'))
         self.assertEqual(held_things(self.held('notes', 'leaf-books'))[0], 'notes and books')
+
+    def test_things_only_on_this_device(self):
+        def said(count, name='Alex', **more):
+            return [(row['title'], row['detail']) for row in held_rows([{'id': 'notes', 'withheld_count': count, **more}], 'this computer', name)]
+        self.assertEqual(said(3), [('3 notes are only on this computer', 'They aren’t in Alex’s account. Edit one to sync it.')])
+        self.assertEqual(said(1, None), [('1 note is only on this computer', 'It isn’t in your account. Edit it to sync it.')])
+        self.assertEqual(said(0) + said(None), [])
+        self.assertEqual(len(said(3, held_reason='owner-unknown')), 1)
 
     def test_another_accounts_things(self):
         row, = held_rows(self.held('notes', reason='other-account'), 'this computer')

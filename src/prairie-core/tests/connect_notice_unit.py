@@ -71,7 +71,7 @@ class NoticeTests(LibraryCase):
             state.pop(key)
         sync._save_state(state, self.env)
         self.sync(), self.sync()
-        self.assertEqual(self.shown, [OTHER, ("Notes are paused", "Luma can’t tell which account they belong to.")])
+        self.assertEqual(self.shown, [OTHER, ("Notes are paused", "Luma can’t tell which account they belong to. Sign in to the account you used here before to sync them.")])
 
     def test_being_checked_shows_a_row_and_no_notification(self):
         self.to_b()
