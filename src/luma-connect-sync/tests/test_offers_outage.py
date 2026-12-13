@@ -198,7 +198,8 @@ class ServiceOutageTests(unittest.TestCase):
             with contextlib.suppress(OSError):
                 sock.shutdown(socket.SHUT_RDWR)
         lab.children[1].kill()                  # or it would offer itself again
-        time.sleep(1)
+        with self.assertRaises(GLib.Error):     # it has noticed: the clock below moves faster than its long-poll
+            lab.call(desk, "ListJoinRequests", None, "(s)")
         for after in (60, 11 * 60, HOUR):
             clock.write_text(str(after))
             self.assertEqual({name: ask(name) for name in lists}, {name: [laptop_id] for name in lists}, f"{after} s without the Hub")
