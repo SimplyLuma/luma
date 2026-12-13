@@ -1353,3 +1353,14 @@ pairing while RegisterAgent was in flight and left that agent registered in
 BlueZ (one per sender), so every later tap failed with AlreadyExists. Once
 RegisterAgent is sent the agent is always unregistered, and an AlreadyExists
 reply is replaced by unregistering and registering again.
+
+`0430-session-reopen-apps-choice.patch`: `org.projectluma.session`
+`reopen-apps` chooses which apps the login restore (0392) reopens: `all` (the
+default, as before), `native` (everything except Android apps) or `android`.
+`reopen-windows` stays the switch for the whole restore. The windows of the
+apps not chosen are left out before the restore starts, so they are neither
+launched nor reported as missing or late. An Android app is one whose desktop
+entry has `X-Luma-Android=true`; an app that is no longer installed counts as
+native and is still reported as not installed. Continue is not affected.
+Settings shows the choice under "Reopen windows after restart"
+(gnome-control-center 0130).

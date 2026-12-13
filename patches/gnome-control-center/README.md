@@ -613,3 +613,9 @@ reported, and the page keeps renewing its discovery lease until the adapter
 is powered (also after power returns from Quick Options). Test:
 `luma-settings-live-bluetooth` (its BlueZ keeps one agent and one discovery
 per sender; GNOME's panel holds both on the shared connection).
+
+`0130-lumaui-reopen-apps-choice.patch`: under "Reopen windows after restart"
+(0113), while it is on, three choices bound to `org.projectluma.session`
+`reopen-apps` (Shell 0430, key `reopenApps`): All apps, Luma and Linux apps
+(Android apps don't reopen) or Android apps. A Shell without the key shows no
+choice.
