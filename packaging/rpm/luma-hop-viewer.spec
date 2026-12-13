@@ -8,7 +8,7 @@ Summary:        The Hop window: see and use your other devices
 # The program: Apache-2.0. The app icon (data/icons): Luma icon-family artwork, CC-BY-SA-4.0, drawn on Lucide
 # monitor-up geometry, ISC.
 License:        Apache-2.0 AND CC-BY-SA-4.0 AND ISC
-URL:            https://gitlab.com/simplyluma/luma
+URL:            https://github.com/SimplyLuma/luma
 ExclusiveArch:  x86_64 aarch64
 # scripts/packages/build-luma-hop-viewer.sh: src/luma-hop-viewer with the licence texts.
 Source0:        luma-hop-viewer-%{version}.tar.gz

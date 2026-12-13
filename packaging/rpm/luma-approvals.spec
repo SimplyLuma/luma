@@ -6,7 +6,7 @@ Version:        0.1.0
 Release:        1.luma.1%{?dist}
 Summary:        Approve joins, Beams and Nearby sends in sessions without Luma's shell
 License:        Apache-2.0
-URL:            https://gitlab.com/simplyluma/luma
+URL:            https://github.com/SimplyLuma/luma
 ExclusiveArch:  x86_64 aarch64
 # scripts/packages/build-luma-approvals.sh: src/luma-approvals with the licence text.
 Source0:        luma-approvals.tar.gz
