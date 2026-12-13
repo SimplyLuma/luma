@@ -662,6 +662,12 @@ class Libraries:
             same = scope.rsplit("|", 1)[-1] == self.identity.device_id
             for suffix in [key[len(scope) + 1:] for key in self.state if key.startswith(f"{scope}|")] if same else CARRIED:
                 value = self.state.pop(f"{scope}|{suffix}", None)
+                if suffix == "dav-withheld" and value and f"{self.scope}|{suffix}" in self.state:
+                    # One service was looked at already (start_over): what is kept back of the others goes along.
+                    for kind, items in value.items():
+                        self.state[f"{self.scope}|{suffix}"].setdefault(kind, {}).update(
+                            {uid: entry for uid, entry in items.items() if uid not in self.state[f"{self.scope}|{suffix}"][kind]})
+                    continue
                 if suffix == "account-id" or value is None or f"{self.scope}|{suffix}" in self.state:
                     continue
                 if isinstance(value, dict):
