@@ -130,7 +130,8 @@ class ViewTests(StoreCase):
 
     def test_the_open_page_changed(self):
         self.view.open_id = self.b
-        self.store.keep_deleted_edit(self.b, title='B', body='More', runs=())
+        with self.store.connection:
+            self.store.connection.execute("UPDATE notes SET body='More' WHERE id=?", (self.b,))
         self.assertTrue(self.view.refresh())
         self.assertEqual(self.view.open_id, self.b)
 

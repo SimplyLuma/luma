@@ -278,7 +278,7 @@ class DeletionTests(unittest.TestCase):
         self.round('ba')
         for name in 'ab':self.assertEqual(self.live(name),set(ids[28:]),name)
         self.assertEqual(b.get_note(ids[0]).body,'text and more')
-        self.assertEqual(deletion_notice(b)[0],'“Page 0” was deleted on another device. You had changes in it here.')
+        self.assertEqual(deletion_notice(b)[0],'“Page 0” was deleted on another device. Your changes are in Recently Deleted.')
         b.restore_note(ids[0])
         self.round('ba')
         for name in 'ab':self.assertEqual(self.live(name),{ids[0],*ids[28:]},name)

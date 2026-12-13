@@ -11,8 +11,6 @@ import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from contextlib import redirect_stderr
-import io
 
 from prairie_apps import connect_notes
 from prairie_apps.connect_notes import keep_other_copy
@@ -133,7 +131,7 @@ class WindowTests(unittest.TestCase):
         self.store = NotesStore(self.path)
         self.addCleanup(lambda: self.store.close())
         self.time, self.region, self.list = FakeGLib(), FakeWidget(), FakeWidget()
-        self.phone = False
+        self.phone, self.unsaved, self.opened = False, False, []
         self.window = self.open()
 
     def open(self):
@@ -161,6 +159,12 @@ class WindowTests(unittest.TestCase):
 
             def _page_state(self):
                 return self.typed
+
+            def _show_deleted(self, note_id=None) -> bool:
+                if case.unsaved:
+                    return False
+                case.opened.append(note_id)
+                return True
 
             def _save(self) -> None:
                 assert self._keep_in_recently_deleted(self.typed, None)
@@ -197,27 +201,27 @@ class WindowTests(unittest.TestCase):
 
     def test_it_stays_until_answered_also_over_a_restart(self) -> None:
         self.deleted_elsewhere("Plan")
-        said = ["“Plan” was deleted on another device. You had changes in it here."]
+        said = ["“Plan” was deleted on another device. Your changes are in Recently Deleted."]
         for _ in range(2):
             self.restart()
             self.assertEqual(self.shown(), said)
             self.assertTrue(self.region.children[0].held, "no time limit")
-            self.assertEqual(self.region.children[0].action[0], "Restore")
+            self.assertEqual(self.region.children[0].action[0], "Show")
         self.region.children[0].children[-1].emit("clicked")     # ✕
         self.assertEqual(self.shown(), [])
         self.restart()
         self.assertEqual(self.shown(), [])
         self.assertEqual(len(self.store.list_notes()), 0, "and the page stays deleted")
 
-    def test_one_line_for_all_and_restore_brings_all_back(self) -> None:
+    def test_one_line_for_all_and_show_opens_the_list(self) -> None:
         ids = self.deleted_elsewhere("Plan")
         self.window._say_deleted_elsewhere()
         ids += self.deleted_elsewhere("Two", "Three")
         self.window._say_deleted_elsewhere()
-        self.assertEqual(self.shown(), ["3 pages were deleted on another device. You had changes in them here."])
+        self.assertEqual(self.shown(), ["3 pages were deleted on another device. Your changes are in Recently Deleted."])
         self.region.children[0].press()
-        self.assertEqual({note.id for note in self.store.list_notes()}, set(ids))
-        self.assertIn(self.window.current.id, ids)
+        self.assertEqual(self.opened, [None])
+        self.assertEqual(len(self.store.list_notes(deleted=True)), len(ids), "only Restore in there brings one back")
         self.time.pass_time()
         self.restart()
         self.assertEqual(self.shown(), [])
@@ -251,7 +255,7 @@ class WindowTests(unittest.TestCase):
         self.window._say_deleted_elsewhere()
         self.store.restore_note(first)
         self.window._say_deleted_elsewhere()
-        self.assertEqual(self.shown(), ["“Two” was deleted on another device. You had changes in it here."])
+        self.assertEqual(self.shown(), ["“Two” was deleted on another device. Your changes are in Recently Deleted."])
         self.store.answer_deletion_notices([second])
         self.window._say_deleted_elsewhere()
         self.time.pass_time()
@@ -267,22 +271,18 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(self.store.get_note(page.id).body, "text, still typing")
         self.assertIsNone(self.window.current, "no other page under the person's typing")
         self.time.pass_time()
-        self.assertEqual(self.shown(), ["“Plan” was deleted on another device. You had changes in it here."])
+        self.assertEqual(self.shown(), ["“Plan” was deleted on another device. Your changes are in Recently Deleted."])
         self.region.children[0].press()
-        self.assertEqual(self.window.current.body, "text, still typing")
-        self.assertEqual({note.id for note in self.store.list_notes()}, {page.id, other.id})
+        self.assertEqual(self.opened, [page.id])
+        self.assertEqual([note.id for note in self.store.list_notes()], [other.id])
 
-    def test_a_restore_that_fails_is_asked_again(self) -> None:
+    def test_what_could_not_be_shown_is_asked_again(self) -> None:
         self.deleted_elsewhere("Plan")
         self.window._say_deleted_elsewhere()
-
-        def refuse(_note_id):
-            raise sqlite3.OperationalError("database is locked")
-        real, self.store.restore_note = self.store.restore_note, refuse
-        with redirect_stderr(io.StringIO()):
-            self.region.children[0].press()
+        self.unsaved = True         # the open page's edits cannot be saved now: it stays open
+        self.region.children[0].press()
         self.assertEqual(len(self.shown()), 1)
-        self.store.restore_note = real
+        self.unsaved = False
         self.region.children[0].press()
         self.assertEqual(self.shown(), [])
 

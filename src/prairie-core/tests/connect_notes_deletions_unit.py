@@ -357,7 +357,7 @@ class DeletionTests(Case):
         self.b.write(ids[0], "text 0 and more")
         self.b.sync()
         self.assertEqual(self.b.trash()[ids[0]], "text 0 and more")
-        said = "“Page 0” was deleted on another device. You had changes in it here."
+        said = "“Page 0” was deleted on another device. Your changes are in Recently Deleted."
         self.assertEqual(self.b.says(), said)
         self.b.reopen()
         self.assertEqual(self.b.says(), said, "only an answer ends it")
@@ -375,7 +375,7 @@ class DeletionTests(Case):
             self.delete(self.a, [note_id])
             self.a.sync()
             self.b.sync()
-        self.assertEqual(self.b.says(), "3 pages were deleted on another device. You had changes in them here.")
+        self.assertEqual(self.b.says(), "3 pages were deleted on another device. Your changes are in Recently Deleted.")
         self.b.restore_said()
         self.settled(ids)
         for note_id in ids[:3]:
@@ -416,7 +416,7 @@ class DeletionTests(Case):
                 mock.patch.object(NotesDeltaSync, "_describe", lambda self, store, note, names: connect_notes._item(note, names)):
             self.b.store.update_note(note.id, title=note.title, body=note.body, runs=(run,))
             self.b.sync()
-        self.assertIn("You had changes in it here", self.b.says() or "")
+        self.assertIn("Your changes are in Recently Deleted", self.b.says() or "")
         self.assertEqual(self.b.store.get_note(ids[0]).runs[0]["src"], run["src"])
 
     def test_restored_anywhere_is_back_everywhere_until_deleted_again(self) -> None:
@@ -582,7 +582,7 @@ class DeletionTests(Case):
         with mock.patch.object(NotesStore, "trash_synced_note", meanwhile):
             self.b.sync()
         self.assertEqual(self.b.trash()[ids[0]], "typed this moment")
-        self.assertIn("You had changes in it here", self.b.says())
+        self.assertIn("Your changes are in Recently Deleted", self.b.says())
 
     def test_text_not_saved_yet_in_the_open_page_joins_it_in_recently_deleted(self) -> None:
         ids = self.fill(2)
@@ -592,7 +592,7 @@ class DeletionTests(Case):
         self.b.store.keep_deleted_edit(ids[0], title="Page 0", body="text 0, still typing", runs=())
         self.b.reopen()
         self.settled(ids[1:])
-        self.assertEqual(self.b.says(), "“Page 0” was deleted on another device. You had changes in it here.")
+        self.assertEqual(self.b.says(), "“Page 0” was deleted on another device. Your changes are in Recently Deleted.")
         self.b.store.restore_note(ids[0])
         self.settled(ids)
         self.assertEqual(self.a.store.get_note(ids[0]).body, "text 0, still typing")
@@ -713,7 +713,7 @@ class RefusingHostTests(DeletionTests):
             self.skipTest("this host does not refuse")
         self.assertEqual(self.hub.live(), set(ids[1:]))
         self.assertEqual(self.b.trash()[ids[0]], "edited on b")
-        self.assertIn("You had changes in it here", self.b.says())
+        self.assertIn("Your changes are in Recently Deleted", self.b.says())
         self.settled(ids[1:])
 
 

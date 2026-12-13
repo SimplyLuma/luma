@@ -242,8 +242,8 @@ def deletion_notice(store: NotesStore) -> tuple[str, list[str]] | None:
     if count == 1:
         title = store.get_note(ids[0]).display_title
         title = title if len(title) <= 60 else title[:59].rstrip() + "…"
-        text, them = f"“{title}” was deleted on another device.", "it"
+        text = f"“{title}” was deleted on another device."
     else:
-        text, them = f"{count} pages were deleted on another device.", "them" if edited == count else "some of them"
+        text = f"{count} pages were deleted on another device."
     # "unsynced": nothing here says whether it was changed, so that is not said either.
-    return f"{text} You had changes in {them} here." if edited else text, ids
+    return f"{text} Your changes are in Recently Deleted." if edited else text, ids

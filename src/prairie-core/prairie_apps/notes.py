@@ -1190,23 +1190,18 @@ class NotesWindow(AppWindow):
         if shown is not None:
             shown.dismiss()
         if notice is not None:
-            self._deletion_toast = self.toast_overlay.keep(notice[0], "Restore", self._answer_deleted_elsewhere)
+            self._deletion_toast = self.toast_overlay.keep(notice[0], "Show", self._answer_deleted_elsewhere)
             self._deletion_toast.notice = notice
 
-    def _answer_deleted_elsewhere(self, restore: bool) -> None:
-        """Restore brings those pages back, here and (sync sends them) on every device."""
+    def _answer_deleted_elsewhere(self, show: bool) -> None:
+        """Show opens that page in Recently Deleted, or the list when there are several."""
         (_text, ids), self._deletion_toast = self._deletion_toast.notice, None
         try:
-            if restore:
-                for note_id in ids[1:]:
-                    if self.store.get_note(note_id).deleted_at is not None:
-                        self.store.restore_note(note_id)
-                self._undo_delete(ids[0])
-            else:
+            if not show or self._show_deleted(ids[0] if len(ids) == 1 else None):
                 self.store.answer_deletion_notices(ids)
-        except (KeyError, OSError, sqlite3.Error) as error:
+        except (OSError, sqlite3.Error) as error:
             print(f"prairie-notes: {len(ids)} deleted page(s) not answered for: {error}", file=sys.stderr)
-        self._say_deleted_elsewhere()   # What could not be brought back, or came meanwhile.
+        self._say_deleted_elsewhere()   # What could not be shown, or came meanwhile.
 
     def _losses(self, state: tuple) -> list[str]:
         """What saving ``state`` would take out of the page as last saved here that the person did not remove

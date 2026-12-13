@@ -25,7 +25,7 @@ from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
 from prairie_apps import notes as notes_module  # noqa: E402
 from prairie_apps.notes_attachments import store_picture  # noqa: E402
 from prairie_apps.notes_backend import NotesStore  # noqa: E402
-from prairie_apps.notes_lumaui import NotesLumaWindow, _children  # noqa: E402
+from prairie_apps.notes_lumaui import NotesLumaWindow, Toast, _children, _descendants  # noqa: E402
 
 mock.patch('luma_appkit.widgets._prefers_dark', lambda: Adw.StyleManager.get_default().get_dark()).start()
 context = GLib.MainContext.default()
@@ -394,6 +394,106 @@ class PhoneTests(Window):
         self.assertTrue(w.meta.get_visible())
         w._set_phone(True)
         self.assertEqual((w.deleted.open_id, w.phone_lists.get_visible_child_name()), (None, 'deleted'))
+
+
+class NoticeTests(Window):
+    """Pages deleted on another device with changes made here: one notice, which leads into the view."""
+    def fill(self):
+        pass
+
+    def deleted_elsewhere(self, note, notice='edited'):
+        self.seed.trash_synced_note(note.id, expected=self.seed.get_note(note.id), notice=notice,
+                                    deletion={'scope': 's', 'rev': 1, 'etag': 'e'})
+
+    def notices(self):
+        """{its text: its buttons} of the toasts on screen."""
+        return {toast.get_first_child().get_next_sibling().get_label():
+                {button.get_label() or button.get_tooltip_text(): button for button in _children(toast)
+                 if isinstance(button, Gtk.Button)}
+                for toast in _descendants(self.window) if isinstance(toast, Toast) and toast.get_mapped()}
+
+    def one_notice(self):
+        self.assertTrue(pump_until(self.notices))
+        (text, buttons), = self.notices().items()
+        self.assertEqual(list(buttons), ['Show', 'Dismiss'])
+        return text, buttons
+
+    def test_waiting_at_the_start_and_show_opens_the_page(self):
+        self.deleted_elsewhere(self.hills)
+        w = self.open()
+        text, buttons = self.one_notice()
+        self.assertEqual(text, '“Hills” was deleted on another device. Your changes are in Recently Deleted.')
+        buttons['Show'].emit('clicked')
+        pump(.5)
+        self.assertEqual((w.deleted.open_id, w.title_entry.get_text()), (self.hills.id, 'Hills'))
+        self.assertEqual((self.seed.deletion_notices(), self.notices()), ({}, {}))
+        if w.phone:
+            self.assertEqual((w.layout.showing, w.phone_page), ('detail', 'note'))
+        w._restore_deleted()
+        pump(.5)
+        self.assertEqual(w.current.id, self.hills.id)
+        self.assertIsNone(self.stored(self.hills).deleted_at)
+
+    def test_show_opens_the_list_for_several(self):
+        for note in (self.hills, self.paint, self.kept):
+            self.deleted_elsewhere(note)
+        w = self.open()
+        text, buttons = self.one_notice()
+        self.assertEqual(text, '3 pages were deleted on another device. Your changes are in Recently Deleted.')
+        buttons['Show'].emit('clicked')
+        pump(.5)
+        self.assertEqual(len(w.deleted.pages), 3)
+        self.assertEqual(w.layout.showing, 'list' if w.phone else w.layout.showing)
+        self.assertEqual(self.seed.deletion_notices(), {})
+
+    def test_dismiss(self):
+        self.deleted_elsewhere(self.hills)
+        w = self.open()
+        self.one_notice()[1]['Dismiss'].emit('clicked')
+        pump(.5)
+        self.assertEqual((w.deleted, self.seed.deletion_notices(), self.notices()), (None, {}, {}))
+        self.assertIsNotNone(self.stored(self.hills).deleted_at)
+
+
+class PhoneNoticeTests(NoticeTests):
+    size = (402, 874)
+
+    def test_the_list_while_pages_disappear(self):
+        w = self.open()
+        cards = lambda: [card.get_name() for card in _children(w.phone_cards)]  # noqa: E731
+        for note, notice in ((self.paint, ''), (self.hills, 'edited'), (self.kept, '')):
+            self.assertIn('nt-card-' + note.id, cards())
+            self.deleted_elsewhere(note, notice)
+            self.assertTrue(pump_until(lambda: 'nt-card-' + note.id not in cards()))
+        self.assertEqual(cards(), ['nt-phone-empty'])
+        self.one_notice()
+        toast = next(part for part in _descendants(w) if isinstance(part, Toast) and part.get_mapped())
+        _ok, box = toast.compute_bounds(w)
+        self.assertGreaterEqual(box.get_x(), 0)
+        self.assertLessEqual(box.get_x() + box.get_width(), w.get_width())
+
+
+class TypingNoticeTests(NoticeTests):
+    test_waiting_at_the_start_and_show_opens_the_page = test_show_opens_the_list_for_several = test_dismiss = None
+
+    def test_the_page_being_typed_in_is_deleted_elsewhere(self):
+        w = self.open()
+        w._open_note(w.store.get_note(self.kept.id))
+        w.editor.grab_focus()
+        w.buffer.place_cursor(w.buffer.get_end_iter())
+        w.editor.emit('insert-at-cursor', ', typed before')
+        self.deleted_elsewhere(self.kept, '')
+        w.editor.emit('insert-at-cursor', ' and after')
+        self.assertTrue(pump_until(lambda: w.current is None))
+        w.editor.emit('insert-at-cursor', ' later')
+        pump(1.2)
+        self.assertIsNone(w.current)            # no other page under the typing
+        self.assertEqual(self.stored(self.kept).body, 'Still here, typed before and after')
+        self.assertEqual({note.id for note in self.seed.list_notes()}, {self.hills.id, self.paint.id})
+        self.one_notice()[1]['Show'].emit('clicked')
+        pump(.5)
+        self.assertEqual(w.page.serialize()[0], 'Still here, typed before and after')
+        self.assertFalse(w.editor.get_editable())
 
 
 if __name__ == '__main__':
