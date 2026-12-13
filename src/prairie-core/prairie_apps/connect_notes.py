@@ -772,7 +772,8 @@ class NotesDeltaSync:
                         # Its details (formatting, icon, place) may have moved
                         # there; taken when nothing changed here.
                         if (_details_digest(item) is not None and (not known or unchanged_here)
-                                and (known or {}).get("meta") != _details_digest(item)):
+                                and ((known or {}).get("meta") != _details_digest(item)
+                                     or self._kept_without_details(item, mine, known))):
                             if self._fetch_details_blobs(item) == PICTURE_LATER:
                                 deferred.add(note_id)
                             elif self._take_details(store, item, mine, names):
@@ -1258,12 +1259,18 @@ class NotesDeltaSync:
                 return None   # files arrive only through the standalone app's sync
             if run.get("style") == "image":
                 sha = picture_digest(str(run.get("src", "")))
-                name = self._picture_name(sha) if sha in attachments else None
-                if name is None:
+                if sha not in attachments:
                     return None
-                run = dict(run, src=name)
+                # One that is not here yet keeps its place: Notes shows it as missing, and finds the file by its
+                # content address once it arrives.
+                run = dict(run, src=self._picture_name(sha) or run["src"])
             runs.append(run)
         return {**details, "runs": runs}
+
+    def _kept_without_details(self, item: dict, mine: Note, known: dict | None) -> bool:
+        """Earlier versions took a page whose picture the host did not have without its details, for good."""
+        return bool(known and known.get("lossy")) and self._usable_details(
+            item, mine.body, [sha for sha in item.get("attachments") or [] if _is_sha(sha)]) is not None
 
     def _apply_details(self, store: NotesStore, note_id: str, details: dict) -> None:
         store.set_mark("note", note_id, details["mark"])
@@ -1618,8 +1625,10 @@ class NotesDeltaSync:
                                              title=f"{title}{CONFLICT_SUFFIX}")
                     body = str(conflict.get("body", ""))
                     pictures = [sha for sha in conflict.get("attachments", []) or [] if _is_sha(sha)]
-                    runs = (self._runs_for(body, pictures, None)
-                            if all(self._fetch_picture(sha) for sha in pictures) else ())
+                    for sha in pictures:
+                        if self._fetch_picture(sha) != PICTURE_HERE:
+                            self.record["absent"][sha] = self.clock()
+                    runs = self._runs_for(body, pictures, None)
                     details = self._usable_details(conflict, body, pictures)
                     if details and not detail_blobs(details["runs"]):
                         runs = tuple(details["runs"])       # Its ticks too.
