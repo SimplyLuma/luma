@@ -45,6 +45,36 @@ luma_os_delta_plan() {
   fi
 }
 
+# luma_os_deltas_wanted REPO REF
+# The deltas retention keeps for REF, one "from-to" (or "to" for from-empty) per
+# line: everything the plan makes for the head, and the previous head's delta
+# from its own parent, for devices a graph still offers that release.
+luma_os_deltas_wanted() {
+  local repo=$1 head previous from to
+  head=$(ostree rev-parse --repo="$repo" "$2")
+  while read -r from to; do
+    if [ "$from" = empty ]; then printf '%s\n' "$to"; else printf '%s-%s\n' "$from" "$to"; fi
+  done < <(luma_os_delta_plan "$repo" "$head")
+  previous=$(ostree rev-parse --repo="$repo" "$head^" 2>/dev/null || true)
+  [ -n "$previous" ] || return 0
+  luma_os_delta_plan "$repo" "$previous" | awk 'NR == 1 && $1 != "empty" { print $1 "-" $2 }'
+}
+
+# luma_os_index_deltas REPO TO
+# Write the index clients find the deltas to TO by. A repository with
+# indexed-deltas lists them nowhere else, and `static-delta generate` alone
+# leaves the index as it was. Fails when a planned delta is not listed.
+luma_os_index_deltas() {
+  local repo=$1 to=$2 index from
+  [ "$(ostree config --repo="$repo" get core.indexed-deltas 2>/dev/null || true)" = true ] || return 0
+  ostree static-delta reindex --repo="$repo" --to="$to" >/dev/null
+  index="$repo/delta-indexes/$(python3 "$luma_os_repo_root/scripts/os/lib/delta_path.py" "" "$to").index"
+  while read -r from _; do
+    [ "$from" = empty ] || grep -aqF -- "$from-$to" "$index" ||
+      luma_os_die "the delta index does not list $from -> $to"
+  done < <(luma_os_delta_plan "$repo" "$to")
+}
+
 # luma_os_advance_channel REPO REF NEW_COMMIT
 # NEW_COMMIT must already be in REPO, signed, with its parent equal to the
 # current head of REF. Generates deltas, moves REF, signs the summary, prunes
@@ -98,6 +128,7 @@ luma_os_advance_channel() {
     --gpg-sign="$(luma_os_gpg_fingerprint)" --gpg-homedir="$(luma_os_gpg_home)" \
     --add-metadata="org.projectluma.generated-utc='$(date -u +%Y-%m-%dT%H:%M:%SZ)'"
 
+  luma_os_index_deltas "$repo" "$new"
   luma_os_verify_as_client "$repo" "$ref" "$new"
   printf '%s\n' "$delta_json"
 }
