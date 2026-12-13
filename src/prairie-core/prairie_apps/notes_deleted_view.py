@@ -257,7 +257,9 @@ class NotesDeleted:
 
     def _for_good_body(self, count: int) -> str:
         if notes_clearing.reaches_every_device(self.store):
-            return f'This deletes {"it" if count == 1 else "them"} from all your devices. It can\u2019t be undone.'
+            # no-break spaces: the last sentence wraps whole, never its last word alone
+            return (f'This deletes {"it" if count == 1 else "them"} from all your devices. '
+                    'It\u00a0can\u2019t\u00a0be\u00a0undone.')
         return 'This can\u2019t be undone.'
 
     def _delete_for_good(self, stamps: dict[str, str]) -> None:

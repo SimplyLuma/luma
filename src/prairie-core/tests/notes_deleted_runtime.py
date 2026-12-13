@@ -784,14 +784,14 @@ class ClearingTests(Window):
         with mock.patch.object(notes_clearing, 'reaches_every_device', return_value=True):
             question = self.ask_now()
             self.assertEqual(question.body_label.get_label(),
-                             'This deletes it from all your devices. It can\u2019t be undone.')
+                             'This deletes it from all your devices. It\u00a0can\u2019t\u00a0be\u00a0undone.')
             self.answer(question.cancel_button)
             if w.phone:
                 w._phone_back()
                 pump()
             question = self.ask_all()
             self.assertEqual(question.body_label.get_label(),
-                             'This deletes them from all your devices. It can\u2019t be undone.')
+                             'This deletes them from all your devices. It\u00a0can\u2019t\u00a0be\u00a0undone.')
             self.answer(question.cancel_button)
 
     def test_what_changed_while_asked_stays(self):
