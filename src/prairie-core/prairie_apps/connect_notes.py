@@ -86,7 +86,7 @@ from . import notes_clearing, notes_merge, notes_versions
 from .connect_guard import mass_drop
 from .connect_notes_clearing import OFFERED, cleared_pages, deletion_stands, follow, pass_on
 from .connect_notes_deletions import (
-    _changes, _Later, _looked, brought_back, follow_records, forget_listed, library_changed,
+    _changes, _Later, _looked, brought_back, deletion_memory, follow_records, forget_listed, library_changed,
     move_to_recently_deleted, not_brought_back, still_deleted,
 )
 from .notes_attachments import (
@@ -617,7 +617,7 @@ class NotesDeltaSync:
         counts = {"sent": 0, "deleted": 0, "kept": 0, "uploaded": 0, "conflicts": 0}
         conflicts: list[dict] = []
         records: dict[str, int] = {}
-        done: dict[str, dict] = {}
+        done: dict[str, tuple[dict, int]] = {}
         capable = self.state.get(f"{self.scope}|capabilities", {}).get("notes_deletions", 0)
         for batch_upserts, batch_deletes in self._batches(upserts, deletes):
             for item in batch_upserts:
@@ -646,14 +646,11 @@ class NotesDeltaSync:
             if taken:
                 self._keep_versions(taken)
             for note_id in reply.get("deleted", []):
-                if acked.pop(note_id, None) is not None:
+                known = acked.pop(note_id, None)
+                if known is not None:
                     counts["deleted"] += 1
                     if note_id in trashed and isinstance(reply.get("revision"), int):
-                        page = trashed[note_id]
-                        etag = local_etag(page) if isinstance(page, Note) else page.etag
-                        done[note_id] = {"scope": self.scope, "rev": reply["revision"], "at": page.deleted_at,
-                                         "etag": etag, "kept": "edited" if bases.get(note_id) != etag else "",
-                                         "synced": bases.get(note_id)}
+                        done[note_id] = known, reply["revision"]
             for item in reply.get("conflicts", []):
                 note_id = item.get("id") if isinstance(item, dict) else None
                 if note_id in trashed and item.get("etag") != bases.get(note_id):
@@ -673,7 +670,8 @@ class NotesDeltaSync:
         if done or records:
             store = NotesStore(self.store_path)
             try:
-                store.remember_account_deletions(done)
+                store.remember_account_deletions({note_id: deletion_memory(self, store, trashed[note_id], known, rev)
+                                                  for note_id, (known, rev) in done.items()})
                 counts["removed"] = move_to_recently_deleted(
                     self, store, not_brought_back(self, store, records))
             finally:
@@ -864,7 +862,7 @@ class NotesDeltaSync:
                         acked.pop(note_id, None)   # The version deleted here is the newer one: its text is kept.
                     if still_deleted(self, store, gone, item, revision, back=note_id in back):
                         # Deleted here after this very text: delete it there.
-                        acked[note_id] = {"etag": etag, "sent": self._sent(store, gone, names)}
+                        acked[note_id] = {"etag": etag, "sent": self._sent(store, gone, names), **_meta_fields(None, item.get("meta"))}
                         continue
                     _log(f"notes: page {note_id} was changed elsewhere after it was deleted here; "
                          "bringing it back")

@@ -232,6 +232,47 @@ class SystemSync(Case):
         self.assertEqual(self.here("a")[page], "written there")
         self.quiet()
 
+    def test_a_deleted_folder_and_its_pages(self) -> None:
+        """Deleting a folder takes its pages out of it: they are still the pages the account had."""
+        store = self.stores["a"]
+        folder = store.create_folder("Plans")
+        inside = store.create_note(title="Inside", body="in the folder", folder_id=folder.id).id
+        above, below = (store.create_note(title=name, body=name).id for name in ("Above", "Below"))
+        with store.connection:
+            store.connection.execute("INSERT INTO note_hierarchy VALUES(?,?)", (below, above))
+        self.go("ababab")
+        self.assertEqual((self.stores["b"].get_note(inside).folder_id, self.stores["b"].parent_of(below)), (folder.id, above))
+        store.trash_folder(folder.id)
+        store.soft_delete_note(below)
+        self.go("abab")
+        self.assertEqual(set(self.bin("b")), {inside, below})
+        for here, there in ("ab", "ba"):
+            with self.subTest(cleared_on=here):
+                page = inside if here == "a" else below
+                clear(self.stores[here], page, everywhere=True)
+                self.go("abab")
+                self.assertNotIn(page, self.bin(there))
+        self.quiet()
+
+    def test_formatting_never_sent_is_kept_where_it_is(self) -> None:
+        """Deleted here with formatting the account never had; another device's Delete Now does not take that."""
+        sent, met, back = self.pages()
+        bold = ({"start": 0, "end": 4, "style": "bold"},)
+        self.stores["b"].soft_delete_note(met)
+        self.stores["b"].soft_delete_note(back)
+        self.go("b")
+        self.edit("a", met, "text 1", bold)
+        for page in (sent, back):
+            self.edit("a", page, self.stores["a"].get_note(page).body, bold)
+        self.stores["a"].soft_delete_note(sent)
+        self.stores["a"].soft_delete_note(met)
+        self.go("ab")
+        self.assertEqual((len(self.bin("a")), len(self.bin("b"))), (3, 3))
+        clear(self.stores["b"], sent, met, back, everywhere=True)
+        self.go("bab")
+        self.assertEqual(self.bin("a"), {sent: "text 0", met: "text 1", back: "text 2"})
+        self.quiet()
+
     def test_changes_made_here_and_never_sent_go_along(self) -> None:
         mine, theirs, _ = self.pages()
         for page in (mine, theirs):

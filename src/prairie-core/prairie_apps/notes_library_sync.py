@@ -8,8 +8,8 @@ import uuid
 
 from . import notes_clearing, notes_merge, notes_versions
 from .connect_notes import CONFLICT_SUFFIX, kept_version, note_etag, placed_here
-from .connect_notes_clearing import OFFERED, Cleared, cleared_pages, deletion_stands, follow, pass_on
-from .connect_notes_deletions import brought_back, follow_records, forget_listed, still_deleted
+from .connect_notes_clearing import OFFERED, cleared_pages, deletion_stands, follow, pass_on
+from .connect_notes_deletions import brought_back, deletion_memory, follow_records, forget_listed, still_deleted
 from .connect_sync import ConnectError, HubResponseError
 from .notes_account import NotesBlobClient
 from .notes_attachments import store_picture
@@ -414,9 +414,7 @@ class NotesLibrarySync:
                     'upserts':[],'deletes':[{'id':note.id,'base_etag':known['etag'],'base_meta_etag':known['meta_etag']}]})
                 if note.id in result.get('deleted',[]):
                     if type(result.get('revision')) is int:
-                        etag = note.etag if isinstance(note,Cleared) else records.etag_here(note)
-                        store.remember_account_deletions({note.id:{'scope':records.scope,'rev':result['revision'],
-                            'etag':etag,'at':note.deleted_at,'kept':'edited' if etag!=known['etag'] else '','synced':known['etag']}})
+                        store.remember_account_deletions({note.id:deletion_memory(records,store,note,known,result['revision'])})
                     with store.connection:
                         store.connection.execute('DELETE FROM metadata WHERE key=?',('cloud-ack:'+note.id,))
             notes_clearing.offered(store,notes_clearing.STANDALONE if cap.get(OFFERED) else None)

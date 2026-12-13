@@ -91,7 +91,7 @@ def follow(sync, store: NotesStore, revision: int | None = None) -> bool:
     for page in store.list_notes(deleted=True):
         memory = followed(sync, store, page.id, revision, any_sign_in=True)
         if (memory and memory.get("at") == page.deleted_at and not memory.get("kept") and not memory.get("changed")
-                and page.id not in notices and memory.get("etag") == sync.etag_here(page)):
+                and page.id not in notices):
             waiting[page.id] = memory["rev"]
     looked = sync.record.get("cleared_looked") or {}
     if revision is not None and looked.get("revision", 0) > revision:
