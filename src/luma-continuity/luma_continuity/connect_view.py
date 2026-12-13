@@ -36,8 +36,20 @@ COUNT_WORDS={'notes':('note','notes'),'contacts':('contact','contacts'),'photos'
     'world-clocks':('city','cities'),'weather-places':('place','places'),'tide-sources':('server','servers'),
     'calendar':('calendar','calendars'),'leaf-books':('book','books'),'messages':('message','messages'),'calls':('call','calls')}
 
+PAUSED='Paused on this device'     # as connect_overview.category_line says it
+
+def paused_services(services):
+    """Those that are on and don't sync because of whose things they hold."""
+    return [item for item in services or [] if item.get('enabled') and item.get('held_reason')]
+
+def not_synced_text(services):
+    """For an account nothing has synced with yet."""
+    on=[item for item in services or [] if item.get('enabled')]
+    return PAUSED if on and len(paused_services(on))==len(on) else 'Waiting for the first sync'
+
 def service_subtitle(item):
     if not item.get('enabled'):return 'Off'
+    if item.get('held_reason'):return PAUSED
     parts=[]
     if item.get('last_success_at'):parts.append(when_text(item['last_success_at'],prefix='Synced '))
     else:parts.append('Waiting for the first sync')
@@ -45,6 +57,67 @@ def service_subtitle(item):
     if isinstance(count,int) and count>0 and item['id'] in COUNT_WORDS and item['id']!='calendar':
         single,plural=COUNT_WORDS[item['id']];parts.append(f'{count} {single if count==1 else plural}')
     return ' · '.join(parts)
+
+# ── Things that aren't syncing because of whose they are ────────────────────
+KINDS={'notes':('note','notes'),'contacts':('contact','contacts'),'calendar':('calendar','calendars'),
+    'photos':('photo','photos'),'world-clocks':('clock','clocks'),'weather-places':('weather place','weather places'),
+    'leaf-books':('book','books'),'tide-sources':('music server','music servers'),
+    'messages':('message','messages'),'calls':('call','calls'),
+    # What luma-connect-syncd syncs (held_types).
+    'apps':('app','apps'),'app_data':('app’s data','apps’ files'),'sign_ins':('app sign-in','app sign-ins'),
+    'passwords':('password','passwords'),'wifi':('Wi-Fi network','Wi-Fi networks'),'settings':('setting','settings'),
+    'continue':('open item','open items')}
+WITHHELD={'calendar':('event','events')}     # counted one by one, not as a library
+
+def held_types(state):
+    """What luma-connect-syncd holds (GetState ``held``: {type: {held_reason, local_count}}), as rows like a service's."""
+    held=state.get('held') if isinstance(state,dict) else None
+    return [{**row,'id':kind} for kind,row in held.items() if isinstance(row,dict) and kind in KINDS] if isinstance(held,dict) else []
+
+def held_things(services,reason='owner-unknown'):
+    """(words, one) for what isn't syncing for ``reason``: "notes, contacts and calendars". "checking" is also every
+    reason this version doesn't know, and it counts an empty library too: that one is waiting to be filled."""
+    def mine(item):
+        said=item.get('held_reason')
+        if reason=='checking':return bool(said) and said not in ('owner-unknown','other-account','changed-meanwhile')
+        return said==reason and item.get('local_count')!=0
+    held=[item for item in services or [] if isinstance(item,dict) and item.get('id') in KINDS and mine(item)]
+    one=len(held)==1 and held[0].get('local_count')==1
+    words=[KINDS[item['id']][0 if one else 1] for item in held]
+    return (' and '.join([', '.join(words[:-1]),words[-1]]) if len(words)>1 else ''.join(words)),one
+
+def held_rows(services,device,name=None):
+    """Their rows under Needs a look, on the Overview and on the plain Syncing page (ConnectWindow._held_rows). ``device``: "this computer", "this phone"…
+    ``name``: whose account is signed in.
+    The notification about the first two names the same things (prairie_apps/connect_notice.py). ``withheld_count``: things of a
+    service that syncs which are only here, because the account doesn't have them and nobody can tell whose they are."""
+    def row(title,detail):return {'k':'wait','icon':'cloud-off','title':title,'detail':detail,'action':None,'do':None}
+    def paused(words,one):return f"One {words} is paused" if one else f"{words[0].upper()}{words[1:]} are paused"
+    out=[]
+    words,one=held_things(services)
+    if words:out.append(row(paused(words,one),f"Luma can’t tell which account {'it belongs' if one else 'they belong'} to."))
+    words,one=held_things(services,'other-account')
+    if words:
+        out.append(row(f"This {words} belongs to another Luma account" if one else f"These {words} belong to another Luma account",
+            f"It stays on {device} and doesn’t sync. Sign in to that account again to sync it." if one else
+            f"They stay on {device} and don’t sync. Sign in to that account again to sync them."))
+    words,one=held_things(services,'changed-meanwhile')
+    if words:
+        out.append(row(paused(words,one),
+            f"{'It' if one else 'They'} may include changes made while another Luma account was signed in."))
+    words,one=held_things(services,'checking')
+    if words:
+        out.append(row(paused(words,one),
+            'Luma is checking it against your account. It syncs again when that’s done.' if one else
+            'Luma is checking them against your account. They sync again when that’s done.'))
+    whose=f'{name}’s account' if name else 'your account'
+    for item in services or []:
+        count=item.get('withheld_count') if isinstance(item,dict) else None
+        if item and item.get('id') in KINDS and not item.get('held_reason') and type(count) is int and count>0:
+            one,many=WITHHELD.get(item['id'],KINDS[item['id']])
+            out.append(row(f"1 {one} is only on {device}" if count==1 else f"{count:,} {many} are only on {device}",
+                f"It isn’t in {whose}. Edit it to sync it." if count==1 else f"They aren’t in {whose}. Edit one to sync it."))
+    return out
 
 def stable(value):
     """A value with its per-refresh bookkeeping removed, for 'did anything visible change?'."""

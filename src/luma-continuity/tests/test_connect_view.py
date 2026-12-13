@@ -1,7 +1,8 @@
 import unittest
 
-from luma_continuity.connect_view import (device_icon, discoverable_subtitle, format_phone, profile_subtitles,
-                                         service_subtitle, sign_in_subtitle, stable, when_text)
+from luma_continuity.connect_view import (device_icon, discoverable_subtitle, format_phone, held_rows, held_things, held_types,
+                                         profile_subtitles,
+                                         not_synced_text, paused_services, service_subtitle, sign_in_subtitle, stable, when_text)
 
 
 class ConnectViewTest(unittest.TestCase):
@@ -72,6 +73,76 @@ class ConnectViewTest(unittest.TestCase):
     def test_sign_in_names_where_the_password_lives(self):
         self.assertEqual(sign_in_subtitle(self.profile()), 'GitHub · Your password and two-step verification are managed by GitHub')
         self.assertEqual(sign_in_subtitle(self.profile(sign_in={'provider': 'luma-connect', 'name': 'Luma Connect', 'manage_url': None})), 'Luma Connect')
+
+    @staticmethod
+    def held(*ids, reason='owner-unknown', count=5):
+        return [{'id': i, 'held_reason': reason, 'local_count': count} for i in ids] + [{'id': 'photos', 'held_reason': None}]
+
+    def test_things_whose_account_is_not_known(self):
+        row, = held_rows(self.held('notes', 'contacts', 'calendar'), 'this phone')
+        self.assertEqual((row['title'], row['detail']), ('Notes, contacts and calendars are paused',
+                                                         'Luma can’t tell which account they belong to.'))
+        row, = held_rows(self.held('notes', count=1), 'this phone')
+        self.assertEqual((row['title'], row['detail']), ('One note is paused', 'Luma can’t tell which account it belongs to.'))
+        self.assertEqual(held_things(self.held('notes', 'leaf-books'))[0], 'notes and books')
+
+    def test_what_connect_sync_holds_joins_the_rows(self):
+        state = {'held': {'passwords': {'held': 'x', 'held_reason': 'other-account', 'local_count': 3}, 'wifi': {'held_reason': 'other-account', 'local_count': 0},
+                          'continue': {'held_reason': 'owner-unknown'}, 'later': {'held_reason': 'owner-unknown'}, 'apps': 'x'}}
+        rows = held_rows([*self.held('notes'), *held_types(state)], 'this computer')
+        self.assertEqual([row['title'] for row in rows], ['Notes and open items are paused', 'These passwords belong to another Luma account'])
+        for odd in (None, {}, {'held': None}, {'held': []}):
+            self.assertEqual(held_types(odd), [])
+
+    def test_things_only_on_this_device(self):
+        def said(count, name='Alex', **more):
+            return [(row['title'], row['detail']) for row in held_rows([{'id': 'notes', 'withheld_count': count, **more}], 'this computer', name)]
+        self.assertEqual(said(3), [('3 notes are only on this computer', 'They aren’t in Alex’s account. Edit one to sync it.')])
+        self.assertEqual(said(1, None), [('1 note is only on this computer', 'It isn’t in your account. Edit it to sync it.')])
+        self.assertEqual(said(0) + said(None), [])
+        self.assertEqual(len(said(3, held_reason='owner-unknown')), 1)
+
+    def test_another_accounts_things(self):
+        row, = held_rows(self.held('notes', reason='other-account'), 'this computer')
+        self.assertIsNone(row['action'])
+        self.assertEqual(row['title'], 'These notes belong to another Luma account')
+        self.assertEqual(row['detail'], 'They stay on this computer and don’t sync. Sign in to that account again to sync them.')
+        row, = held_rows(self.held('notes', reason='other-account', count=1), 'this TV')
+        self.assertEqual(row['title'], 'This note belongs to another Luma account')
+        self.assertEqual(row['detail'], 'It stays on this TV and doesn’t sync. Sign in to that account again to sync it.')
+
+    def test_what_may_hold_another_accounts_changes(self):
+        row, = held_rows(self.held('messages', 'calls', reason='changed-meanwhile', count=None), 'this computer')
+        self.assertEqual((row['title'], row['detail']), ('Messages and calls are paused',
+                         'They may include changes made while another Luma account was signed in.'))
+
+    def test_being_checked_and_any_reason_not_known_here(self):
+        for reason in ('checking', 'made-up-later'):
+            row, = held_rows(self.held('notes', reason=reason), 'this computer')
+            self.assertEqual((row['title'], row['detail'], row['action']), (
+                'Notes are paused', 'Luma is checking them against your account. They sync again when that’s done.', None))
+        row, = held_rows(self.held('photos', 'messages', 'calls', reason='checking', count=None), 'this computer')
+        self.assertEqual(row['title'], 'Photos, messages and calls are paused')
+        row, = held_rows(self.held('notes', reason='checking', count=1), 'this computer')
+        self.assertEqual((row['title'], row['detail']), (
+            'One note is paused', 'Luma is checking it against your account. It syncs again when that’s done.'))
+        self.assertEqual(len(held_rows(self.held('photos', reason='checking', count=0), 'this computer')), 1)
+        self.assertEqual(len(held_rows(self.held('notes', reason='checking') + self.held('contacts')
+                                       + self.held('photos', reason='other-account'), 'this computer')), 3)
+
+    def test_a_paused_service_waits_for_no_sync(self):
+        on = [{**item, 'enabled': True} for item in self.held('notes', 'contacts')]
+        self.assertEqual([service_subtitle(item) for item in on], ['Paused on this device'] * 2 + ['Waiting for the first sync'])
+        self.assertEqual(service_subtitle({**on[0], 'enabled': False, 'last_success_at': 1789435408}), 'Off')
+        self.assertEqual(service_subtitle({**on[0], 'last_success_at': 1789435408}), 'Paused on this device')
+        self.assertEqual([item['id'] for item in paused_services([*on, {**on[0], 'id': 'calls', 'enabled': False}])], ['notes', 'contacts'])
+        self.assertEqual(not_synced_text(on), 'Waiting for the first sync')
+        self.assertEqual(not_synced_text([*on[:2], {'id': 'photos', 'enabled': False}]), 'Paused on this device')
+        self.assertEqual(not_synced_text(None), 'Waiting for the first sync')
+
+    def test_an_older_host_and_an_empty_library_show_no_row(self):
+        for services in (None, [{'id': 'notes', 'held': 'x'}], self.held('notes', count=0)):
+            self.assertEqual(held_rows(services, 'this computer'), [])
 
 
 if __name__ == '__main__':

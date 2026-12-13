@@ -25,7 +25,7 @@ service. A service missing from ``RETURN`` is never let through.
 ``libraries`` {service: {account, away: {before, after}, left: [items still held], different: registration compared
 in vain (connect_recognise)}}; ``held`` {service: reason} for every service,
 on or off: what ``status``, the apps (``why_held``) and luma-coeditd go by; ``lasting``: those of them held by
-the pass before as well. ``before`` and ``after`` name files next to it with a mark for every page
+the pass before as well; ``told``, see connect_notice.py. ``before`` and ``after`` name files next to it with a mark for every page
 (``_remember``); ``before`` is null when it wasn't taken as the other account signed in. ``signed_in`` also has
 ``unnamed``: the sign-ins just before it whose account nobody could ask for.
 """
