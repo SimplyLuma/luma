@@ -183,6 +183,39 @@ def held_by_document(store: NotesStore, note_id: str, item: dict) -> bool:
     return bool(origin) and any(isinstance(v, dict) and v.get("device") == origin for v in versions.values())
 
 
+def placed_here(mine: Note, details: dict | None, pictures: list[str], known: dict | None, item: dict, folders,
+                kinds=("ink", "ogg")) -> dict | None:
+    """The text here is the one last synced (``known``: its ``etag`` and ``meta``), so a newer one from the host
+    replaces it, though the page was moved here, or got another icon or formatting: what of that is this
+    device's, to be done again on the host's version (formatting belongs to the text it was on). None: the text
+    was changed here, or the page has blobs of these ``kinds`` that the host's version lacks."""
+    from .notes_sync_metadata import digest
+    meta = item.get("meta") if isinstance(item.get("meta"), dict) else {}
+    theirs = detail_blobs([run for run in meta.get("runs") or [] if isinstance(run, dict)])
+    if not known or any(kind in kinds and sha not in theirs for sha, kind in detail_blobs(mine.runs).items()):
+        return None
+    changed = {}
+    for folder in dict.fromkeys((mine.folder_id, item.get("folder_id"), None, *folders)):
+        favorite = next((value for value in (mine.favorite, not mine.favorite) if known.get("etag") == note_etag(
+            mine.title, mine.body, folder, value, pictures)), None)
+        if favorite is not None:
+            break
+    else:
+        return None
+    if favorite != mine.favorite:
+        changed["favorite"] = mine.favorite
+    if details is None:
+        return changed if folder == mine.folder_id else {**changed, "folder_id": mine.folder_id}
+    if folder != mine.folder_id:
+        return {**changed, "folder_id": mine.folder_id, "parent": details["parent"], "order": details["order"],
+                **({"mark": details["mark"]} if details["mark"] else {})}
+    for fields in (("order",), ("mark",), ("parent",), ("parent", "order"), ("mark", "order"),
+                   ("mark", "parent", "order")):
+        if meta and digest({**details, **{key: meta.get(key) for key in fields}}) == known.get("meta"):
+            return {**changed, **{key: details[key] for key in fields}}
+    return changed
+
+
 def _sent_hash(item: dict) -> str:
     """Everything sent for a note, so a folder rename is sent even though the
     note's version (which does not include the folder's name) is unchanged."""
@@ -843,36 +876,8 @@ class NotesDeltaSync:
 
     @staticmethod
     def _placed_here(store: NotesStore, mine: Note, known: dict | None, item: dict, names: dict) -> dict | None:
-        """The text here is the one last synced, so a newer one from the host replaces it, though the page was
-        moved here, or got another icon or formatting: what of that is this device's, to be done again on the
-        host's version (formatting belongs to the text it was on). None: the text was changed here, or the page
-        has a recording the host's version lacks."""
-        from .notes_sync_metadata import digest
-        meta = item.get("meta") if isinstance(item.get("meta"), dict) else {}
-        theirs = detail_blobs([run for run in meta.get("runs") or [] if isinstance(run, dict)])
-        if not known or any(kind == "ogg" and sha not in theirs for sha, kind in detail_blobs(mine.runs).items()):
-            return None
-        pictures, changed = note_attachments(mine), {}
-        for folder in dict.fromkeys((mine.folder_id, item.get("folder_id"), None, *names)):
-            favorite = next((value for value in (mine.favorite, not mine.favorite) if known.get("etag") == note_etag(
-                mine.title, mine.body, folder, value, pictures)), None)
-            if favorite is not None:
-                break
-        else:
-            return None
-        if favorite != mine.favorite:
-            changed["favorite"] = mine.favorite
-        details = _details(store, mine)
-        if details is None:
-            return changed if folder == mine.folder_id else {**changed, "folder_id": mine.folder_id}
-        if folder != mine.folder_id:
-            return {**changed, "folder_id": mine.folder_id, "parent": details["parent"], "order": details["order"],
-                    **({"mark": details["mark"]} if details["mark"] else {})}
-        for fields in (("order",), ("mark",), ("parent",), ("parent", "order"), ("mark", "order"),
-                       ("mark", "parent", "order")):
-            if meta and digest({**details, **{key: meta.get(key) for key in fields}}) == known.get("meta"):
-                return {**changed, **{key: details[key] for key in fields}}
-        return changed
+        """See placed_here. Ink merges into the host's version, so only a recording it lacks keeps both."""
+        return placed_here(mine, _details(store, mine), note_attachments(mine), known, item, names, kinds=("ogg",))
 
     def _place_again(self, store: NotesStore, item: dict, placed: dict, names: dict) -> None:
         """What _placed_here found, on the host's version just taken; it goes up."""

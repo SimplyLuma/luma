@@ -7,7 +7,7 @@ import time
 import uuid
 
 from . import notes_versions
-from .connect_notes import CONFLICT_SUFFIX, kept_version, note_etag
+from .connect_notes import CONFLICT_SUFFIX, kept_version, note_etag, placed_here
 from .connect_notes_deletions import brought_back, follow_records, still_deleted
 from .connect_sync import ConnectError, HubResponseError
 from .notes_account import NotesBlobClient
@@ -192,8 +192,13 @@ class NotesLibrarySync:
     def _content(item):
         return digest({key:item[key] for key in ('title','body','folder_id','favorite','attachments','meta')})
 
-    def _write(self, store, item, expected, *, copy=False, guard=None):
-        """Keep page content, formatting, mark, order and receipt atomically."""
+    def _write(self, store, item, expected, *, copy=False, guard=None, placed=None):
+        """Keep page content, formatting, mark, order and receipt atomically. ``placed``: where this device moved
+        the page (connect_notes.placed_here); it goes up after."""
+        synced = item
+        if placed:
+            item = {**item,**{key:placed[key] for key in ('folder_id','favorite') if key in placed},
+                    'meta':{**item['meta'],**{key:placed[key] for key in ('mark','order','parent') if key in placed}}}
         self._attachments(item, upload=False)
         store._backup_before_v70_write()
         if any(run['style']=='file' for run in item['meta']['runs']):
@@ -233,7 +238,8 @@ class NotesLibrarySync:
                                ('cloud-parent:' + target_id,json.dumps(None if copy else item['meta']['parent'])))
             if not copy:
                 self._remember(store, target_id, {'etag':item['etag'],'meta_etag':item['meta_etag'],
-                                                 'sent':self._fingerprint(item),'content':self._content(item)},item['modified_at'])
+                                                 'sent':'' if placed else self._fingerprint(item),
+                                                 'content':self._content(synced)},item['modified_at'])
             if guard:
                 connection.execute('INSERT OR IGNORE INTO kept_versions(version,kept_at) VALUES(?,?)',
                                    (guard, item['modified_at']))
@@ -314,6 +320,12 @@ class NotesLibrarySync:
                                               body=mine.body,runs=mine.runs,folder_id=mine.folder_id)
                         self._write(store,item,expected)
                     elif mine and mine_content != (known or {}).get('content') and mine_content != self._content(item):
+                        meta = payload(store,mine)['meta']
+                        placed = placed_here(mine,meta,listed_attachments(meta),known and {'etag':known['etag'],'meta':known['meta_etag']},
+                                             item,[folder.id for folder in store.list_folders()])
+                        if placed is not None:
+                            self._write(store,item,expected,placed=placed)
+                            continue
                         # Keep the remote version exactly before rebasing local changes.
                         guard = note_id + '|' + item['etag'] + '|' + (item['meta_etag'] or 'plain')
                         if not store.has_kept_version(guard):
