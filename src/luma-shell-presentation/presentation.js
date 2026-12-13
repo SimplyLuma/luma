@@ -331,6 +331,10 @@ export class Presentation {
         // fullscreen application bring the status bar back while they are open.
         for (const menu of [Main.panel.statusArea.quickSettings?.menu, Main.panel.statusArea.dateMenu?.menu])
             if (menu) this._connect(menu, 'open-state-changed', () => this._syncBars());
+        // GNOME's drag from the top edge takes fullscreen from any window. In
+        // Tablet and Mobile that edge peeks the bars and opens Quick Options.
+        const unfullscreen = global.stage.get_action('Window unfullscreen top drag');
+        if (unfullscreen) this._connect(unfullscreen, 'may-recognize', () => this.mode === 'desktop');
         this._connect(this._appSystem, 'installed-changed', () => this._rebuild());
         this._connect(Gio.AppInfoMonitor.get(), 'changed', () => this._queueRebuild());
         this._connect(Main.layoutManager, 'monitors-changed', () => {
@@ -773,7 +777,7 @@ export class Presentation {
             const fullscreen = saved.fullscreen || clientFullscreen(window);
             if (!fullscreen) window.unmake_fullscreen();
             if (!saved.maximized) window.unmaximize();
-            else if (!window.is_maximized()) window.maximize(saved.maximized);
+            else if (!window.is_maximized()) window.set_maximize_flags(saved.maximized);
             // A window first configured in Mobile has no earlier windowed
             // rectangle. Let Mutter/client defaults restore it on Desktop.
             if (!fullscreen && !saved.maximized && saved.rect.width > 0 && saved.rect.height > 0)
@@ -927,13 +931,17 @@ export class Presentation {
             // only when it asked for it: a window whose application asked
             // (a video, a game) keeps it, and the bars step aside
             // (_barsStepAside). Fullscreen the Shell gave a window earlier,
-            // before this rule, becomes the work area.
-            if (clientFullscreen(window))
+            // before this rule, becomes the work area; fullscreen the Shell
+            // took from a window that asked is given back.
+            if (clientFullscreen(window)) {
+                if (!window.is_fullscreen())
+                    window.make_fullscreen();
                 return;
+            }
             if (window.is_fullscreen() && typeof window.get_client_fullscreen === 'function')
                 window.unmake_fullscreen();
             if (!window.is_fullscreen() && !window.is_maximized())
-                window.maximize(Meta.MaximizeFlags.BOTH);
+                window.maximize();
         } else {
             window.make_fullscreen();
             // An earlier toolkit drops its status inset while maximized, also
