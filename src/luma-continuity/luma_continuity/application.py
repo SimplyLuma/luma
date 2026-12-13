@@ -577,7 +577,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         super().__init__(application=application,app_id=APP_ID,title='Luma Connect',
             icon_name=APP_ID,commands=CommandRegistry(()),
             default_width=940,default_height=660,minimum_width=360 if handheld else 560,minimum_height=440)
-        self.state=None;self.proxy=None;self.closed=False;self.handheld=handheld;self.compact=handheld
+        self.state=None;self.proxy=None;self.closed=False;self.missed=False;self.handheld=handheld;self.compact=handheld
         self.panel=self.recall('panel','account')
         if self.panel not in {key for key,*_ in PANELS}:self.panel='account'
         if self.panel in {'sync','devices'}:self.panel='home'
@@ -606,13 +606,26 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         Gio.DBusProxy.new_for_bus(Gio.BusType.SESSION,Gio.DBusProxyFlags.NONE,None,
             BUS,PATH,BUS,None,self._connected)
         self._refresh_cloud()
-        self.cloud_timer=GLib.timeout_add_seconds(CLOUD_REFRESH_SECONDS,self._cloud_tick)
+        self.cloud_timer=0
         self._ov_start()
+        # A window nobody sees (kept ready for a quick launch, or not shown yet) loads once, then
+        # leaves what changes alone until it is shown.
+        self.connect('map',self._shown);self.connect('unmap',self._hidden)
 
     def _close(self,*_):
-        self.closed=True
-        if self.cloud_timer:GLib.source_remove(self.cloud_timer);self.cloud_timer=0
+        self.closed=True;self._hidden()
         return False
+    def _shown(self,*_):
+        if self.closed:return
+        if not self.cloud_timer:self.cloud_timer=GLib.timeout_add_seconds(CLOUD_REFRESH_SECONDS,self._cloud_tick)
+        if self.missed:self.missed=False;self._refresh();self._refresh_cloud();self._ov_refresh()
+    def _hidden(self,*_):
+        if self.cloud_timer:GLib.source_remove(self.cloud_timer);self.cloud_timer=0
+        self.missed=True
+    def _unseen(self):
+        """Nobody sees the window: what changed is read when it is shown."""
+        if self.get_mapped():return False
+        self.missed=True;return True
 
     def _loading(self):
         if self.shape is None and not self.closed:
@@ -652,7 +665,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         if not self.proxy.get_name_owner():self._unavailable()
         else:self._refresh()
     def _refresh(self):
-        if not self.proxy or self.closed:return
+        if not self.proxy or self.closed or (self.state is not None and self._unseen()):return
         self.request_serial=getattr(self,'request_serial',0)+1;serial=self.request_serial
         def received(proxy,result):
             if self.closed or serial!=self.request_serial:return
@@ -674,7 +687,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
     # ── Luma Connect ───────────────────────────────────────────────────────
     def _cloud_tick(self):
         if self.closed:return GLib.SOURCE_REMOVE
-        if self.is_visible() and not self.cloud_busy:self._refresh_cloud()
+        if not self.cloud_busy:self._refresh_cloud()
         return GLib.SOURCE_CONTINUE
     def _refresh_cloud(self):
         if self.closed or self.cloud_loading:return
