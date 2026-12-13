@@ -80,7 +80,7 @@ from typing import Callable
 from . import notes_versions
 from .connect_guard import mass_drop
 from .connect_notes_deletions import (
-    _changes, _Later, _looked, brought_back, follow_records, followed, forget_listed, library_changed,
+    _changes, _Later, _looked, brought_back, follow_records, forget_listed, library_changed,
     move_to_recently_deleted, not_brought_back, still_deleted,
 )
 from .notes_attachments import (
@@ -369,11 +369,17 @@ class NotesDeltaSync:
             self.other_library = here != mine
             older = bool(mine) and (here is None or here[0] <= mine[0] and here != mine)
             live = {row[0] for row in store.connection.execute("SELECT id FROM notes WHERE deleted_at IS NULL")}
-            if older:
+            if older or new_state:
                 for note in store.list_notes(deleted=True):
                     memory = store.account_deletion(note.id)
-                    if (note.id in acked and not acked[note.id].get("deleting")
-                            and (memory is None or memory.get("at") != note.deleted_at)):
+                    if memory is not None and memory.get("at") == note.deleted_at:
+                        continue
+                    if new_state:
+                        # What the host lists says nothing of the text that was deleted; the library may.
+                        acked.pop(note.id, None)
+                        if note.id in self.versions:
+                            acked[note.id] = notes_versions.acknowledgement(self.versions[note.id])
+                    elif note.id in acked and not acked[note.id].get("deleting"):
                         if note.deleted_at <= _looked(self):
                             self.revived.add(note.id)
                         elif acked[note.id]["etag"] != local_etag(note):
@@ -390,8 +396,6 @@ class NotesDeltaSync:
                 if known and known.get("sent") and known["sent"] == self._sent(store, note, names):
                     continue
                 if known is None:
-                    if followed(self, store, note_id) is not None:
-                        continue   # Deleted, and brought back here: a new page.
                     self.other_library = True
                     self.recalled.add(note_id)
                 if row is not None:
@@ -576,7 +580,16 @@ class NotesDeltaSync:
         if conflicts:
             live_by_id = {note.id: note for note in live}
             refused = [item for item in conflicts if self._refused(item, bases, pending_sent, trashed)]
-            conflicts = [item for item in conflicts if item not in refused]
+            store = NotesStore(self.store_path)
+            try:
+                # Written there this moment, only moved here: the next pull takes that text, and moves it.
+                moved = [item for item in conflicts if item.get("id") in live_by_id and item["id"] in acked
+                         and not item.get("deleted") and isinstance(item.get("body"), str)
+                         and bases.get(item["id"]) and item not in refused
+                         and self._placed_here(store, live_by_id[item["id"]], acked[item["id"]], item, names) is not None]
+            finally:
+                store.close()
+            conflicts = [item for item in conflicts if item not in refused and item not in moved]
             counts["conflicts"] += len(conflicts)
             counts["kept"] = self._keep_conflicts(conflicts, live_by_id, trashed, bases)
         return counts
@@ -675,7 +688,8 @@ class NotesDeltaSync:
                             deferred.add(note_id)
                             self.held.add(note_id)
                         continue
-                    if unchanged_here and not known.get("refused") and not went_back:
+                    placed = {} if unchanged_here else self._placed_here(store, mine, known, item, names)
+                    if placed is not None and not known.get("refused") and not went_back:
                         earlier = self._went_back_for(item, revision)
                         if earlier is None:
                             self.held.add(note_id)
@@ -686,8 +700,11 @@ class NotesDeltaSync:
                             continue
                         if self._take(store, item, mine):
                             counts["received"] += 1
+                            self._place_again(store, item, placed, names)
                         else:
                             deferred.add(note_id)
+                            if not unchanged_here:
+                                self.held.add(note_id)
                         continue
                     # Changed here since it was last sent, and changed there:
                     # both versions stay, the host's as one copy.
@@ -823,6 +840,57 @@ class NotesDeltaSync:
         names = {folder.id: folder.name for folder in store.list_folders()}
         return (bool(detail_blobs(mine.runs))
                 and known.get("sent") not in (self._sent(store, mine, names), _sent_hash(_item(mine, names))))
+
+    @staticmethod
+    def _placed_here(store: NotesStore, mine: Note, known: dict | None, item: dict, names: dict) -> dict | None:
+        """The text here is the one last synced, so a newer one from the host replaces it, though the page was
+        moved here, or got another icon or formatting: what of that is this device's, to be done again on the
+        host's version (formatting belongs to the text it was on). None: the text was changed here, or the page
+        has a recording the host's version lacks."""
+        from .notes_sync_metadata import digest
+        meta = item.get("meta") if isinstance(item.get("meta"), dict) else {}
+        theirs = detail_blobs([run for run in meta.get("runs") or [] if isinstance(run, dict)])
+        if not known or any(kind == "ogg" and sha not in theirs for sha, kind in detail_blobs(mine.runs).items()):
+            return None
+        pictures, changed = note_attachments(mine), {}
+        for folder in dict.fromkeys((mine.folder_id, item.get("folder_id"), None, *names)):
+            favorite = next((value for value in (mine.favorite, not mine.favorite) if known.get("etag") == note_etag(
+                mine.title, mine.body, folder, value, pictures)), None)
+            if favorite is not None:
+                break
+        else:
+            return None
+        if favorite != mine.favorite:
+            changed["favorite"] = mine.favorite
+        details = _details(store, mine)
+        if details is None:
+            return changed if folder == mine.folder_id else {**changed, "folder_id": mine.folder_id}
+        if folder != mine.folder_id:
+            return {**changed, "folder_id": mine.folder_id, "parent": details["parent"], "order": details["order"],
+                    **({"mark": details["mark"]} if details["mark"] else {})}
+        for fields in (("order",), ("mark",), ("parent",), ("parent", "order"), ("mark", "order"),
+                       ("mark", "parent", "order")):
+            if meta and digest({**details, **{key: meta.get(key) for key in fields}}) == known.get("meta"):
+                return {**changed, **{key: details[key] for key in fields}}
+        return changed
+
+    def _place_again(self, store: NotesStore, item: dict, placed: dict, names: dict) -> None:
+        """What _placed_here found, on the host's version just taken; it goes up."""
+        if not placed:
+            return
+        note = store.get_note(item["id"])
+        folder = placed.get("folder_id", note.folder_id)
+        try:
+            store.put_synced_note(note.id, title=note.title, body=note.body, runs=note.runs, folder_id=folder,
+                                  folder_name=names.get(folder or "", ""), expected=note,
+                                  favorite=placed.get("favorite", note.favorite),
+                                  created_at=note.created_at, modified_at=note.modified_at)
+        except NoteChangedError:
+            return
+        details = {**(_details(store, note) or {}), **(item.get("meta") or {}), **placed}
+        if {"mark", "parent", "order"} <= details.keys():
+            self._apply_details(store, note.id, details)
+        self.record["notes"][note.id]["sent"] = ""
 
     def _take(self, store: NotesStore, item: dict, mine: Note | None) -> bool:
         """Write the host's version of a page here, pictures first. False when

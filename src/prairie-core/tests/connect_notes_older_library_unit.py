@@ -144,6 +144,123 @@ class Library(Case):
         self.delete(self.b, [page, other])
         self.same("newer")
 
+    def test_deleted_in_the_older_library_with_the_state_lost(self):
+        page, other = self.fill(2)
+        copy = self.a.keep_copy()
+        self.a.write(page, "newer")   # a sent both versions, so the hub lists the page as a's
+        self.round()
+        self.a.put_back(copy)
+        self.a.state = {}
+        self.delete(self.a, [page, other])
+        self.same("newer")
+
+    def test_unsent_text_deleted_with_the_state_lost(self):
+        page, _other = self.fill(2)
+        self.a.write(page, "never sent")
+        for device in self.devices:   # as the one who sent the page, and as another
+            device.state = {}
+        self.delete(self.a, [page])
+        self.same("text 1")
+
+    def test_never_synced_and_deleted_since(self):
+        self.b.sync()
+        state = json.dumps(self.b.state)
+        page = self.b.store.create_note(title="p", body="first").id
+        copy = self.b.keep_copy()
+        self.round()
+        self.delete(self.a, [page])
+        self.round()
+        self.b.put_back(copy)
+        self.b.state = json.loads(state)
+        self.same()
+        self.assertEqual(self.bodies(self.b, deleted=True), ["first"])
+
+    def brought_back(self):
+        """b's library with a page deleted by a, followed and brought back here, not sent yet."""
+        page, _other = self.fill(2)
+        self.delete(self.a, [page])
+        self.round()
+        self.b.store.restore_note(page)
+        return page, self.b.keep_copy()
+
+    def test_brought_back_in_the_backup_and_written_in_since(self):
+        page, copy = self.brought_back()
+        self.round()
+        self.a.write(page, "newer")
+        self.round()
+        for name in ("b", "b2"):   # with the state lost, and signed in again
+            self.b.put_back(copy)
+            self.b.state, self.b.name = {}, name
+            self.same("newer", "text 1")
+
+    def test_brought_back_in_the_backup_only(self):
+        page, copy = self.brought_back()
+        self.b.put_back(copy)
+        self.b.state, self.b.name = {}, "b2"
+        self.same("text 0", "text 1")
+        self.assertIn(page, self.hub.live())
+
+    # a page only moved here, and written in elsewhere
+
+    def moved(self):
+        page, other = self.fill(2)
+        folder = self.b.store.create_folder("place").id
+        return page, other, folder
+
+    def test_moved_here_and_written_elsewhere(self):
+        page, other, folder = self.moved()
+        self.b.store.move_note(page, folder)
+        self.b.store.set_mark("note", other, {"kind": "dot", "hue": 20})
+        self.a.write(page, "newer")
+        self.a.write(other, "newer too")
+        self.a.sync()
+        self.same("newer", "newer too")
+        for device in self.devices:
+            self.assertEqual(device.store.get_note(page).folder_id, folder)
+            self.assertEqual(device.store.get_mark("note", other), {"kind": "dot", "hue": 20})
+
+    def test_moved_in_the_backup(self):
+        page, other, folder = self.moved()
+        self.b.store.move_note(page, folder)
+        copy = self.b.keep_copy()
+        self.b.write(page, "newer")
+        self.round()
+        self.b.put_back(copy)
+        self.same("newer", "text 1")
+
+    def test_inside_another_page_here(self):
+        page, other, _folder = self.moved()
+        self.b.store.move_note(page, None, parent_id=other)
+        self.a.write(page, "newer")
+        self.a.sync()
+        self.same("newer", "text 1")
+        for device in self.devices:
+            self.assertEqual(device.store.parent_of(page), other)
+
+    def test_written_there_between_the_list_and_the_answer(self):
+        page, _other, folder = self.moved()
+        self.b.store.move_note(page, folder)
+        post, wrote = self.hub.post_json, []
+
+        def late(url, payload, **options):
+            if not wrote:
+                wrote.append(1)
+                self.a.write(page, "newer")
+                self.a.sync()
+            return post(url, payload, **options)
+        with mock.patch.object(self.hub, "post_json", late):
+            self.b.sync()
+        self.same("newer", "text 1")
+        self.assertEqual(self.a.store.get_note(page).folder_id, folder)
+
+    def test_written_and_moved_here_keeps_both(self):
+        page, _other, folder = self.moved()
+        self.b.write(page, "mine")
+        self.b.store.move_note(page, folder)
+        self.a.write(page, "newer")
+        self.a.sync()
+        self.same("mine", "newer", "text 1")
+
     # libraries from before the versions were kept in them
     def test_an_older_library_without_versions_keeps_both(self):
         for state in (True, False):

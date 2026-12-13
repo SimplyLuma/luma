@@ -151,7 +151,8 @@ def _ask(sync, wanted: set[str], recent: set[str], first: bool) -> tuple[dict[st
     complete = False
     for since in dict.fromkeys((0, pulled) if first else (pulled, 0)):
         open_questions = wanted - gone.keys() - present
-        if not (open_questions if since or first else open_questions - recent):
+        # (With nothing pulled yet, from the beginning is since the last look.)
+        if not (open_questions if since or first or not pulled else open_questions - recent):
             break
         try:
             items = _changes(sync, since)
