@@ -677,6 +677,8 @@ class NativeInstallation:
             return self._updates
 
     def _check_updates(self, cancellable=None):
+        if not Gio.NetworkMonitor.get_default().get_network_available():
+            raise ProviderError('There is no internet connection.')  # not the same as nothing new
         from luma_installer.depot_flatpak import pending_updates, metadata_text
         from luma_installer.depot_app_history import newer
         found = {}
@@ -719,6 +721,19 @@ class NativeInstallation:
                            'commit': remote.get_commit() or '',
                            'bytes': remote.get_download_size(), 'summary': summary,
                            'changes': changes, 'installed_commit': ref.get_commit() or ''}
+        # libflatpak lists nothing for a remote it could not reach. An update known before, for the
+        # build still installed, stands until its remote says otherwise.
+        for name, known in self._updates.items():
+            if name in found:
+                continue
+            installation, ref = installed_flatpak_refs().get(name, (None, None))
+            if ref is None or ref.get_commit() != known.get('installed_commit'):
+                continue
+            try:
+                installation.fetch_remote_ref_sync(
+                    ref.get_origin(), ref.get_kind(), name, ref.get_arch(), ref.get_branch(), cancellable)
+            except GLib.Error:
+                found[name] = known
         return found
 
     def free_bytes(self):
