@@ -275,9 +275,10 @@ class NotesStore:
         self.forget_versions()
 
     def forget_versions(self) -> None:
-        """Which versions were synced (notes_versions) says nothing of another account's pages."""
+        """Which versions were synced (notes_versions), and what was cleared, says nothing of another account's pages."""
         with self.connection:
-            self.connection.execute("DELETE FROM metadata WHERE key IN ('sync-library','sync-apart') OR key LIKE 'sync-version:%'")
+            self.connection.execute("DELETE FROM metadata WHERE key IN ('sync-library','sync-apart','sync-clears') "
+                                    "OR key LIKE 'sync-version:%' OR key LIKE 'cleared:%'")
 
     def drop_page_state(self, note_id: str) -> None:
         """The page's live document is another account's work: the next one comes from the account."""
@@ -373,6 +374,7 @@ class NotesStore:
                     """UPDATE notes SET title=?,body=?,runs_json=?,created_at=?,modified_at=?,folder_id=?,
                        favorite=?,deleted_at=NULL,sort_order=COALESCE(?,sort_order) WHERE id=?""",
                     (*values, order, note_id))
+            self.connection.execute("DELETE FROM metadata WHERE key=?", (CLEARED_KEY + note_id,))
             if version is not None:
                 from .notes_versions import put_row
                 put_row(self.connection, note_id, version, synced)
@@ -585,7 +587,8 @@ class NotesStore:
         """Delete pages in Recently Deleted for good, the cleared ones returned: {id: "<deleted_at>|<modified_at>"},
         each only while it is still that very deletion and text. The page's row goes, so no Notes version can
         restore an empty one; a record without text stays for sync, which still owes the account the deletion
-        perhaps (connect_notes_clearing). ``by_person``: Delete Now, which the other devices follow at once."""
+        perhaps (connect_notes_clearing). ``by_person``: Delete Now, with the person told that the page goes from the
+        other devices too; they follow it at once."""
         gone, files = [], set()
         self.connection.execute("PRAGMA secure_delete=ON")      # the text is overwritten, not only let go
         with self.connection:
@@ -595,12 +598,12 @@ class NotesStore:
                 if row is None or f"{row['deleted_at']}|{row['modified_at']}" != stamp:
                     continue
                 files |= _run_files(row["runs_json"])
+                record = self._cleared_record(_note(row), by_person)
                 self.connection.execute("DELETE FROM notes WHERE id=?", (note_id,))      # its document and place go along
                 self.connection.executemany("DELETE FROM metadata WHERE key=?", [
-                    (key + note_id,) for key in ("mark:note:", "deleted-since:", NOTICE_KEY)])
-                self.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)", (CLEARED_KEY + note_id, json.dumps(
-                    {"at": row["deleted_at"], "folder": row["folder_id"], "favorite": bool(row["favorite"]),
-                     "now": bool(by_person)}, sort_keys=True)))
+                    (key + note_id,) for key in ("mark:note:", "deleted-since:", NOTICE_KEY, "sync-version:")])
+                self.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)",
+                                        (CLEARED_KEY + note_id, json.dumps(record, sort_keys=True)))
                 gone.append(note_id)
             if files:
                 files |= set(self._cleared_files())
@@ -613,6 +616,32 @@ class NotesStore:
             except sqlite3.Error:
                 pass    # another process reads; SQLite does it later
         return gone
+
+    def _cleared_record(self, note: Note, everywhere: bool) -> dict:
+        """What sync needs to tell this very page from one written in since, without its text."""
+        from .connect_notes import local_etag
+        from .notes_sync_metadata import digest
+        row = self.connection.execute(
+            "SELECT value FROM metadata WHERE key IN (?,?)", ("sync-version:" + note.id, "cloud-ack:" + note.id)).fetchone()
+        try:
+            known = json.loads(row[0]) if row else {}
+            synced = {"etag": known.get("etag"), "meta": known.get("meta") or known.get("meta_etag")}
+        except (ValueError, AttributeError):
+            synced = {}
+        return {"at": note.deleted_at, "folder": note.folder_id, "favorite": note.favorite, "now": bool(everywhere),
+                "etag": local_etag(note), "runs": digest({"runs": list(note.runs)}), "synced": synced}
+
+    def cleared_everywhere(self, note_ids) -> None:
+        """The account was told that these went by Delete Now."""
+        with self.connection:
+            for note_id, record in self.cleared_pages().items():
+                if note_id in note_ids:
+                    self.connection.execute("UPDATE metadata SET value=? WHERE key=?", (
+                        json.dumps({**record, "now": False}, sort_keys=True), CLEARED_KEY + note_id))
+
+    def forget_cleared(self, note_ids) -> None:
+        with self.connection:
+            self.connection.executemany("DELETE FROM metadata WHERE key=?", [(CLEARED_KEY + i,) for i in note_ids])
 
     def _cleared_files(self) -> list[str]:
         row = self.connection.execute("SELECT value FROM metadata WHERE key=?", (CLEARED_FILES_KEY,)).fetchone()
@@ -642,7 +671,7 @@ class NotesStore:
                 self.connection.execute("DELETE FROM metadata WHERE key=?", (CLEARED_FILES_KEY,))
 
     def cleared_pages(self) -> dict[str, dict]:
-        """{id: {"at", "folder", "favorite", "now"}} of the pages cleared here that are not back."""
+        """{id: its record (_cleared_record)} of the pages cleared here that are not back."""
         return {row[0].removeprefix(CLEARED_KEY): json.loads(row[1]) for row in self.connection.execute(
             "SELECT key,value FROM metadata WHERE key LIKE ? AND substr(key,?) NOT IN (SELECT id FROM notes)",
             (CLEARED_KEY + "%", len(CLEARED_KEY) + 1))}

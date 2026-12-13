@@ -252,19 +252,22 @@ class NotesDeleted:
     def _ask_for_good(self, where, title, action, ids) -> None:
         """Ask; what is deleted is what was there when asked, so a page that came or changed meanwhile stays."""
         stamps = {i: stamp for i, stamp in self.store.deleted_stamps().items() if i in ids}
-        DestructiveDialog.ask(where, title=title, body=self._for_good_body(len(ids)), action=action,
-                              on_confirm=lambda _checked: self._delete_for_good(stamps))
+        everywhere = notes_clearing.reaches_every_device(self.store)
+        DestructiveDialog.ask(where, title=title, body=self._for_good_body(len(ids), everywhere), action=action,
+                              on_confirm=lambda _checked: self._delete_for_good(stamps, everywhere))
 
-    def _for_good_body(self, count: int) -> str:
-        if notes_clearing.reaches_every_device(self.store):
+    @staticmethod
+    def _for_good_body(count: int, everywhere: bool) -> str:
+        if everywhere:
             # no-break spaces: the last sentence wraps whole, never its last word alone
             return (f'This deletes {"it" if count == 1 else "them"} from all your devices. '
                     'It\u00a0can\u2019t\u00a0be\u00a0undone.')
         return 'This can\u2019t be undone.'
 
-    def _delete_for_good(self, stamps: dict[str, str]) -> None:
+    def _delete_for_good(self, stamps: dict[str, str], everywhere: bool) -> None:
+        """What the person was told is what is done."""
         try:
-            self.store.clear_deleted(stamps, by_person=True)
+            self.store.clear_deleted(stamps, by_person=everywhere)
         except (OSError, sqlite3.Error) as error:
             Toast.show(self.document_host, f'Not deleted. {error}', kind='error')
         self._say_deleted_elsewhere()           # a notice about one of them is answered

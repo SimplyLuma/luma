@@ -6,8 +6,9 @@ from pathlib import Path
 import time
 import uuid
 
-from . import notes_merge, notes_versions
+from . import notes_clearing, notes_merge, notes_versions
 from .connect_notes import CONFLICT_SUFFIX, kept_version, note_etag, placed_here
+from .connect_notes_clearing import OFFERED, Cleared, cleared_pages, deletion_stands, follow, pass_on
 from .connect_notes_deletions import brought_back, follow_records, forget_listed, still_deleted
 from .connect_sync import ConnectError, HubResponseError
 from .notes_account import NotesBlobClient
@@ -27,7 +28,10 @@ class _Records:
         self.record = {'notes':{key.removeprefix('cloud-ack:'):json.loads(value) for key,value in rows},
                        'deletions_read':bool(store.connection.execute(
                            "SELECT 1 FROM metadata WHERE key='cloud-deletions-read'").fetchone()),
-                       'pulled_at':time.time()}     # every look goes back to the beginning
+                       'pulled_at':time.time(),     # every look goes back to the beginning
+                       'cleared_looked':json.loads((store.connection.execute(
+                           "SELECT value FROM metadata WHERE key='cloud-cleared-looked'").fetchone() or ('{}',))[0])}
+        self.device_id,self.observed_at = sync.session.device_id,int(time.time()*1000)
         self.known, self.unrecorded = set(self.record['notes']), set()
         # Acknowledgements are in the library itself: one that has any has finished a sync of this account.
         self.record['finished'] = bool(self.known) or self.record['deletions_read']
@@ -35,17 +39,25 @@ class _Records:
     def get_json(self, url, *, token=''):
         return self.sync._request('GET', url.removeprefix('/api/hub/sync/'))
 
+    def post_json(self, url, value, *, token=''):
+        return self.sync._request('POST', url.removeprefix('/api/hub/sync/'), value)
+
     def etag_here(self, note):
         return note_etag(note.title,note.body,note.folder_id,note.favorite,listed_attachments({'runs':list(note.runs)}))
 
     def handwriting_or_voice_changed(self, store, mine, known):
-        return bool(detail_blobs(mine.runs)) and known.get('sent') != self.sync._fingerprint(payload(store,mine))
+        return bool(detail_blobs(mine.runs)) and self.unsent(store,mine,known)
+
+    def unsent(self, store, mine, known):
+        return known.get('sent') != self.sync._fingerprint(payload(store,mine))
 
     def save(self, store):
         """Acknowledgements of pages whose deletion was followed are done with."""
         with store.connection:
             store.connection.executemany('DELETE FROM metadata WHERE key=?',
                                          [('cloud-ack:'+note_id,) for note_id in self.known-set(self.record['notes'])])
+            store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('cloud-cleared-looked',?)",
+                                     (json.dumps(self.record['cleared_looked'],sort_keys=True),))
             if not self.held:
                 store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('cloud-deletions-read','1')")
 
@@ -242,6 +254,7 @@ class NotesLibrarySync:
             connection.execute('INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)',
                                ('cloud-parent:' + target_id,json.dumps(None if copy else item['meta']['parent'])))
             if not copy:
+                connection.execute('DELETE FROM metadata WHERE key=?', ('cleared:' + target_id,))
                 self._remember(store, target_id, {'etag':synced['etag'],'meta_etag':synced['meta_etag'],
                                                  'sent':'' if placed or onto else self._fingerprint(item),
                                                  'content':self._content(synced)},synced['modified_at'],page=synced)
@@ -301,7 +314,8 @@ class NotesLibrarySync:
                 self._attachments({'meta':{'runs':[run]}},upload=True,store=store,force=True)
             from .notes_layout_sync import NotesLayoutSync
             NotesLayoutSync(self._request).run(store,publish=False)
-            back = brought_back(records,store,{note.id:note for note in store.list_notes(deleted=True)},remote)
+            cleared = cleared_pages(store)
+            back = brought_back(records,store,{**cleared,**{note.id:note for note in store.list_notes(deleted=True)}},remote)
             for note_id,item in remote.items():
                 if note_id in records.held:
                     continue
@@ -323,6 +337,10 @@ class NotesLibrarySync:
                         self._write(store,item,expected)
                     except BlobLater:
                         held.add(note_id)
+                    continue
+                if mine is None and note_id in cleared and deletion_stands(records,store,cleared[note_id],item,back=note_id in back):
+                    with store.connection:     # The deletion goes up below.
+                        self._remember(store,note_id,{'etag':item['etag'],'meta_etag':item['meta_etag'],'sent':'','content':self._content(item)},item['modified_at'])
                     continue
                 mine_content = self._content(payload(store,mine)) if mine else None
                 try:
@@ -367,6 +385,8 @@ class NotesLibrarySync:
             # Pages the Hub has a deletion record for, the same way the system's sync follows them.
             follow_records(records,store,{**remote,**dict.fromkeys(held)},None,cut_short=False)
             forget_listed(store,remote,{note.id for note in store.list_notes()})
+            if cap.get(OFFERED):
+                follow(records,store)
             records.save(store)
             waiting = held - unreadable
             held |= records.held
@@ -386,7 +406,7 @@ class NotesLibrarySync:
                 with store.connection:
                     store.connection.execute('DELETE FROM metadata WHERE key=?',('cloud-ack:'+note.id,))
             # Only explicit local trash entries become remote deletions.
-            for note in store.list_notes(deleted=True):
+            for note in (*store.list_notes(deleted=True),*cleared_pages(store).values()):
                 known = self._ack(store,note.id)
                 if known is None or note.id in held:
                     continue
@@ -394,11 +414,14 @@ class NotesLibrarySync:
                     'upserts':[],'deletes':[{'id':note.id,'base_etag':known['etag'],'base_meta_etag':known['meta_etag']}]})
                 if note.id in result.get('deleted',[]):
                     if type(result.get('revision')) is int:
-                        etag = records.etag_here(note)
+                        etag = note.etag if isinstance(note,Cleared) else records.etag_here(note)
                         store.remember_account_deletions({note.id:{'scope':records.scope,'rev':result['revision'],
                             'etag':etag,'at':note.deleted_at,'kept':'edited' if etag!=known['etag'] else ''}})
                     with store.connection:
                         store.connection.execute('DELETE FROM metadata WHERE key=?',('cloud-ack:'+note.id,))
+            notes_clearing.offered(store,notes_clearing.STANDALONE if cap.get(OFFERED) else None)
+            if cap.get(OFFERED):
+                pass_on(records,store)
             batch, batch_bytes = [], 0
             def publish():
                 nonlocal pending, batch, batch_bytes
@@ -485,6 +508,10 @@ class NotesLibrarySync:
                 try:
                     ancestor = store.get_note(parent)
                 except KeyError:
+                    if parent in store.cleared_pages():
+                        desired[child] = None
+                        parents.pop(child,None)
+                        continue
                     raise ConnectError('A cloud page is waiting for its parent. It has not been uploaded.') from None
                 if ancestor.deleted_at is not None or ancestor.folder_id != note.folder_id:
                     desired[child] = None     # Deleted or moved away meanwhile: the page is in its folder itself.

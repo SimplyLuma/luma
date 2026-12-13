@@ -36,6 +36,8 @@ AWAY = 7 * DAY
 WRITE_EVERY = 3600
 CLOCK_KEY = "deletion-clock"
 SINCE_KEY = "deleted-since:"
+OFFERED_KEY = "sync-clears"
+STANDALONE = "notes-app"
 
 
 @dataclass(frozen=True)
@@ -118,10 +120,33 @@ def _starts(store, elapsed: float) -> dict[str, tuple[str, float]]:
     return found
 
 
-def reaches_every_device(_store) -> bool:
+def offered(store, by: str | None) -> None:
+    """Sync says after each pass whether the account passes Delete Now on: the sign-in it went by, or None."""
+    known = store.connection.execute("SELECT value FROM metadata WHERE key=?", (OFFERED_KEY,)).fetchone()
+    if by != (known and known[0]):
+        with store.connection:
+            store.connection.execute("DELETE FROM metadata WHERE key=?", (OFFERED_KEY,))
+            if by:
+                store.connection.execute("INSERT INTO metadata(key,value) VALUES(?,?)", (OFFERED_KEY, by))
+
+
+def reaches_every_device(store) -> bool:
     """Whether Delete Now here deletes the page from the account and the other devices too: signed in, sync on, and
-    the account takes it (notes_cleared). The question says so only then. Sync does not pass it on yet."""
-    return False
+    the account takes it (``offered``). The question says so only then, and only then is it passed on."""
+    known = store.connection.execute("SELECT value FROM metadata WHERE key=?", (OFFERED_KEY,)).fetchone()
+    if known is None:
+        return False
+    if known[0] == STANDALONE:
+        return True     # its library of the account is open only while signed in
+    from .connect_library import held_row
+    from .connect_services import enabled_services
+    from .connect_sync import ConnectError, connect_data_directory, hub_url, load_identity
+    try:
+        identity = load_identity()
+        return (identity is not None and known[0] == f"{hub_url(identity.hub)}|{identity.device_id}"
+                and bool(enabled_services(connect_data_directory()).get("notes")) and not held_row("notes").get("held"))
+    except (ConnectError, OSError, ValueError):
+        return False
 
 
 def days_left(store, now: Clock | None = None) -> dict[str, int]:

@@ -82,8 +82,9 @@ import sys
 import time
 from typing import Callable
 
-from . import notes_merge, notes_versions
+from . import notes_clearing, notes_merge, notes_versions
 from .connect_guard import mass_drop
+from .connect_notes_clearing import OFFERED, cleared_pages, deletion_stands, follow, pass_on
 from .connect_notes_deletions import (
     _changes, _Later, _looked, brought_back, follow_records, forget_listed, library_changed,
     move_to_recently_deleted, not_brought_back, still_deleted,
@@ -282,6 +283,7 @@ class NotesDeltaSync:
             blobs = int(reply.get("notes_blobs", 0) or 0) >= 1
             layout = int(reply.get("notes_layout", 0) or 0)
             deletions = int(reply.get("notes_deletions", 0) or 0)
+            clears = int(reply.get(OFFERED, 0) or 0)
             usage = _usage(reply)
         except HubResponseError as error:
             # A host that predates the question answers it however it answers
@@ -291,7 +293,7 @@ class NotesDeltaSync:
             if error.status == 429 or error.status >= 500:
                 raise
             delta = blobs = False
-            layout = deletions = 0
+            layout = deletions = clears = 0
             usage = {}
         if not delta and self._has_spoken_delta():
             # A whole-library snapshot deletes there what this device lacks. A host that took changes
@@ -300,7 +302,7 @@ class NotesDeltaSync:
         if delta:
             self.state[f"{self.address}|notes-delta-spoken"] = True
         self.state[key] = {"notes_delta": delta, "notes_blobs": blobs, "notes_layout": layout,
-                           "notes_deletions": deletions, "checked": self.clock(), **usage}
+                           "notes_deletions": deletions, OFFERED: clears, "checked": self.clock(), **usage}
         return delta
 
     def _has_spoken_delta(self) -> bool:
@@ -389,6 +391,7 @@ class NotesDeltaSync:
                 if not counts["conflicts"]:
                     break
             self.left = set(self._waiting)
+            self._pass_on_cleared()
             self._keep_versions()
             self._keep_apart()
             self._check_host_pictures()
@@ -412,6 +415,19 @@ class NotesDeltaSync:
         if totals["uploaded"]:
             parts.append(f"uploaded {totals['uploaded']} picture(s)")
         return ", ".join(parts)
+
+    @property
+    def _clears(self) -> bool:
+        return bool(self.state.get(f"{self.scope}|capabilities", {}).get(OFFERED))
+
+    def _pass_on_cleared(self) -> None:
+        store = NotesStore(self.store_path)
+        try:
+            notes_clearing.offered(store, self.scope if self._clears else None)
+            if self._clears:
+                pass_on(self, store)
+        finally:
+            store.close()
 
     def _compare_library(self, new_state: bool) -> None:
         """Go by what the library says of its own pages where the sync state is about another time."""
@@ -568,6 +584,7 @@ class NotesDeltaSync:
             for note in live:
                 withheld.pop(note.id, None)
             trashed = {note.id: note for note in store.list_notes(deleted=True) if note.id not in self._waiting}
+            trashed.update(cleared_pages(store))
             names = {folder.id: folder.name for folder in store.list_folders()}
             described = {note.id: self._describe(store, note, names) for note in live}
         finally:
@@ -633,9 +650,9 @@ class NotesDeltaSync:
                     counts["deleted"] += 1
                     if note_id in trashed and isinstance(reply.get("revision"), int):
                         page = trashed[note_id]
+                        etag = local_etag(page) if isinstance(page, Note) else page.etag
                         done[note_id] = {"scope": self.scope, "rev": reply["revision"], "at": page.deleted_at,
-                                         "etag": local_etag(page),
-                                         "kept": "edited" if bases.get(note_id) != local_etag(page) else ""}
+                                         "etag": etag, "kept": "edited" if bases.get(note_id) != etag else ""}
             for item in reply.get("conflicts", []):
                 note_id = item.get("id") if isinstance(item, dict) else None
                 if note_id in trashed and item.get("etag") != bases.get(note_id):
@@ -736,9 +753,9 @@ class NotesDeltaSync:
         store = NotesStore(self.store_path)
         try:
             live = {note.id: note for note in store.list_notes()}
-            trashed = {note.id: note for note in store.list_notes(deleted=True)}
+            trashed, cleared = {note.id: note for note in store.list_notes(deleted=True)}, cleared_pages(store)
             names = {folder.id: folder.name for folder in store.list_folders()}
-            back = brought_back(self, store, trashed, remote, revision)
+            back = brought_back(self, store, {**cleared, **trashed}, remote, revision)
             look_again = bool(self.held)
             for note_id, item in remote.items():
                 if note_id in self._waiting:
@@ -850,13 +867,16 @@ class NotesDeltaSync:
                         continue
                     _log(f"notes: page {note_id} was changed elsewhere after it was deleted here; "
                          "bringing it back")
+                elif note_id in cleared and deletion_stands(self, store, cleared[note_id], item, revision, back=note_id in back):
+                    acked[note_id] = {"etag": etag, "sent": ""}
+                    continue
                 if self._take(store, item, gone):
                     counts["received"] += 1
                 else:
                     deferred.add(note_id)
             moved, again = follow_records(self, store, remote, revision, cut_short=len(items) >= HOST_LIST_LIMIT)
             counts["removed"] += moved
-            look_again = look_again or again
+            look_again = look_again or again or self._clears and follow(self, store, revision)
             live = {note.id: note for note in store.list_notes()}
             names = {folder.id: folder.name for folder in store.list_folders()}
             forget_listed(store, remote, live)
@@ -1003,6 +1023,14 @@ class NotesDeltaSync:
                         kept += 1
                     if not self._take(store, item, gone):
                         self._waiting.add(gone.id)
+            # Cleared here, but deleted only while the other account was signed in: the account's page comes back.
+            before, after = self.away.get("before") or {}, self.away.get("after") or {}
+            meanwhile = {page.id for page in cleared_pages(store).values() if left is None and page.id in acked
+                         and (page.id not in before or before[page.id] != after.get(page.id)
+                              and before[page.id][1].partition("|")[2] != page.deleted_at)}
+            store.forget_cleared(meanwhile)
+            for note_id in meanwhile:
+                self._unsynced(store, note_id)
             for mine in store.list_notes():
                 if withheld.get(mine.id) == mine.modified_at or (left is not None and mine.id not in left):
                     continue
@@ -1093,9 +1121,12 @@ class NotesDeltaSync:
         """For a page whose text is as last synced: whether its ink or recordings may not be. They are in the
         page's details, and the host's version does not count them, so any other detail changed here on a page
         that has some counts too: better told once too often than strokes nobody knows went away."""
+        return bool(detail_blobs(mine.runs)) and self.unsent(store, mine, known)
+
+    def unsent(self, store: NotesStore, mine: Note, known: dict) -> bool:
+        """Whether anything of the page was changed here since it was last synced."""
         names = {folder.id: folder.name for folder in store.list_folders()}
-        return (bool(detail_blobs(mine.runs))
-                and known.get("sent") not in (self._sent(store, mine, names), _sent_hash(_item(mine, names))))
+        return known.get("sent") not in (self._sent(store, mine, names), _sent_hash(_item(mine, names)))
 
     @staticmethod
     def _placed_here(store: NotesStore, mine: Note, known: dict | None, item: dict, names: dict) -> dict | None:
