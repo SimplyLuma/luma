@@ -525,8 +525,8 @@ export class TabletTasks {
         const displays = this.home._displays;
         const elsewhere = displays.split ? displays.windowFor(app) : null;
         if (elsewhere) {
-            displays.bring(elsewhere);
-            return this.place(elsewhere, side, base);
+            displays.bring(elsewhere, () => this.place(elsewhere, side, base));
+            return true;
         }
         displays.launched(info.get_id());
         this._clearPending();

@@ -294,6 +294,21 @@ for (const [pointer, inUse, opens] of [[0, 1, 1], [1, 1, 1], [0, 0, 0], [1, 0, 0
     equal([far.monitor, s.home._windows.has(far)], [0, true], 'and moved by the person since: it stays');
 }
 
+// Brought from the other display into a pair: whole first, so that it has left
+// that display before it takes its half.
+{
+    const s = scene(), far = s.window('far', 1);
+    s.displayRules.arrange();
+    s.settle();
+    let half = 0;
+    s.displayRules.bring(far, () => half++);
+    equal([far.monitor, s.home._windows.has(far), half], [0, true, 0], 'brought to the tablet, not in its half yet');
+    s.settle();
+    equal(half, 1, 'then in its half');
+    s.displayRules.bring(far, () => half++);
+    equal(half, 2, 'one that is there already: at once');
+}
+
 // A tablet that never had another display is left alone.
 {
     const s = scene({displays: [PANEL]});

@@ -148,12 +148,22 @@ export class Displays {
         return windows.find(window => this.onTablet(window)) ?? windows[0] ?? null;
     }
 
-    bring(window) {
-        if (this.onTablet(window)) return;
+    // `then` runs once the window has taken the whole tablet. Half of it at once
+    // would leave its shadow on the other display, and it would keep the form
+    // it had there.
+    bring(window, then = null) {
+        if (this.onTablet(window)) {
+            then?.();
+            return;
+        }
         this._forget(window);
         window.unminimize();
         window.move_to_monitor(this._tabletIndex);
         this.home._manage(window);
+        if (then) {
+            const {x, y, width, height} = this.tablet;
+            this._settle(window, {x, y, width, height}, {kept: true, then});
+        }
     }
 
     // -- Keeping track -----------------------------------------------------
