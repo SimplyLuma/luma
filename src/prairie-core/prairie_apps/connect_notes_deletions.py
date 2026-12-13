@@ -184,14 +184,17 @@ def _apart(sync) -> set[str]:
 
 
 def library_changed(sync) -> bool:
-    """Whether the library holds a page older than the last look that this device has no record of: another
-    copy of the library is in place. The host is asked about it before anything goes up."""
+    """Whether the library holds a page older than the last look that this device has no record of, or lacks one
+    it has a record of: another copy of the library is in place, or none. The host is asked before anything goes up."""
     looked, acked, apart = _looked(sync), sync.record["notes"], _apart(sync)
     store = NotesStore(sync.store_path)
     try:
+        live, waiting = store.list_notes(), (sync.record.get("waiting") or {}).get("pages", ())
+        if acked.keys() - {note.id for note in (*live, *store.list_notes(deleted=True))} - set(waiting):
+            return True
         return any(note.created_at <= looked and note.id not in acked and note.id not in apart
                    and followed(sync, store, note.id) is None
-                   for note in store.list_notes())
+                   for note in live)
     finally:
         store.close()
 

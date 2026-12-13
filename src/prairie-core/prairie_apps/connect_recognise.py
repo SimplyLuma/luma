@@ -131,7 +131,7 @@ def _notes(libraries, _service) -> dict:
         with store.connection:
             # Of documents and folders at another sign-in. Only what is here: a folder the account has besides is new.
             store.connection.execute("DELETE FROM note_crdt")
-            store.connection.execute("DELETE FROM metadata WHERE key='cloud-layout'")
+            store.connection.execute("DELETE FROM metadata WHERE key IN ('cloud-layout','cloud-layout-apart')")
             if folders:
                 store.connection.execute("INSERT INTO metadata(key,value) VALUES('cloud-layout',?)", (json.dumps(mine),))
             for note in undeleted:

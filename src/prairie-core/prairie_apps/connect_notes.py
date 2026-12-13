@@ -461,6 +461,12 @@ class NotesDeltaSync:
             counts["kept"] = self._keep_conflicts(conflicts, live_by_id, trashed, bases)
         return counts
 
+    def account_pages(self) -> tuple[set[str], set[str]]:
+        """After a pass: the pages the account has, and those this device can't say it of now."""
+        record = self.record
+        return (record["notes"].keys() - record["withheld"].keys(),
+                self._waiting | self.held | set((record.get("waiting") or {}).get("pages", ())))
+
     # ------------------------------------------------------------------ pull
 
     def _pull(self) -> dict:
@@ -637,12 +643,19 @@ class NotesDeltaSync:
             return False    # made since this account is back
         return before is None or after is None or before.get(note.id) != after[note.id]
 
-    def _rewritten(self, note: Note, item: dict) -> bool:
-        """Whether the page's title or contents may be another than the account's, not only its icon or place."""
+    def _unknown_there(self, store: NotesStore, note: Note, item: dict) -> bool:
+        """Whether the page's title or contents here are none the account has or had: not only another icon or
+        place, nor the version last synced, which was replaced there since."""
         from .connect_library import page_contents
-        before = (self.away.get("before") or {}).get(note.id)
+        known, before = self.record["notes"].get(note.id) or {}, (self.away.get("before") or {}).get(note.id)
         if before and before[0] == page_contents(note):
-            return False
+            if known.get("sent") and before[1].partition("|")[0] == known["sent"]:
+                return False
+            places = {(folder, favorite) for folder in (note.folder_id, item.get("folder_id")) for favorite in (False, True)}
+            had = {known.get("etag"), (store.account_deletion(note.id) or {}).get("etag")}
+            if not detail_blobs(note.runs) and had & {note_etag(note.title, note.body, *place, note_attachments(note))
+                                                      for place in places}:
+                return False
         meta = item.get("meta")
         return (note.title, note.body) != (_clean_note_title(str(item.get("title", ""))), item["body"]) or (
             not isinstance(meta, dict) or list(meta.get("runs") or []) != list(note.runs))
@@ -651,9 +664,11 @@ class NotesDeltaSync:
         """Back on this library's account after another was signed in here: what was done on this device
         meanwhile is never taken as this account's. Runs before anything is sent.
 
-        - A page deleted here meanwhile: the deletion is not sent; the account's page comes back.
+        - A page deleted here meanwhile: the deletion is not sent; the account's page comes back. Text in it that
+          the account never had stays in Recently Deleted, once, as "… (other copy)".
         - A page changed here meanwhile: the account's version is the page again, and this device's version
           is kept next to it as "… (other copy)", also when it was edited in the app.
+        - A change made under this account that was never sent, on a page touched meanwhile: kept the same way.
         - A page only moved, or given another icon: the account's place and icon, without a copy of the page;
           this device's are kept in a file (connect_library.keep_here).
         - Those copies, and pages written here meanwhile, stay on this device until they are edited again.
@@ -689,6 +704,10 @@ class NotesDeltaSync:
                         self._waiting.add(gone.id)
                 else:
                     store.drop_page_state(gone.id)
+                    copy = keep_other_copy(store, gone) if self._unknown_there(store, gone, item) else None
+                    if copy is not None:
+                        store.soft_delete_note(copy.id)
+                        kept += 1
                     if not self._take(store, item, gone):
                         self._waiting.add(gone.id)
             for mine in store.list_notes():
@@ -724,7 +743,7 @@ class NotesDeltaSync:
                     acked[mine.id] = {"etag": item["etag"], "sent": sent, **_meta_fields(known, item.get("meta"))}
                     continue
                 copy = None
-                if self._rewritten(mine, item):
+                if self._unknown_there(store, mine, item):
                     copy = store.keep_other_copy(
                         kept_version(mine.id, sent), title=f"{mine.title or 'Untitled page'}{CONFLICT_SUFFIX}",
                         body=mine.body, runs=mine.runs, folder_id=mine.folder_id)

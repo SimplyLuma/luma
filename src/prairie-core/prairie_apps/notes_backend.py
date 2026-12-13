@@ -264,7 +264,7 @@ class NotesStore:
         with self.connection:
             for table in ("note_crdt", "kept_versions"):
                 self.connection.execute(f"DELETE FROM {table}")
-            self.connection.execute("DELETE FROM metadata WHERE key IN ('cloud-layout','sidebar-root-order') "
+            self.connection.execute("DELETE FROM metadata WHERE key IN ('cloud-layout','cloud-layout-apart','sidebar-root-order') "
                                     "OR key LIKE 'connect-parent:%' OR key LIKE 'mark:%' OR key LIKE 'folder-parent:%'")
 
     def drop_page_state(self, note_id: str) -> None:

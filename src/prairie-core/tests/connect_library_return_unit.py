@@ -434,10 +434,7 @@ class FoldersReturn(LibraryCase):
         store.create_note(title="B", folder_id=store.create_folder("Made under B").id)
         layout.run(store, account_wins=True); layout.run(store)
         self.assertEqual(sorted(f.name for f in store.list_folders()), ["Made under B", "Of A"])
-        # The sidebar's order may name that folder's id; the folder itself, its name and its pages never go up.
-        self.assertEqual([change["uid"] for post in posted for change in post["changes"]], ["root"])
-        order = items.pop("root"); self.assertEqual(json.dumps({**items, "root": json.loads(a)["root"]}, sort_keys=True), a)
-        self.assertNotIn("Made under B", json.dumps(order))
+        self.assertEqual((posted, json.dumps(items, sort_keys=True)), ([], a))
 
 
 class PhotosReturn(LibraryCase):

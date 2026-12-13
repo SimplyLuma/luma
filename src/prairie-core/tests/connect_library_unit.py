@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """A library syncs only with its own account (connect_library.py). Two accounts, one Hub, made-up notes.
 
-What counts is what the Hub holds for both accounts before and after, not what the device shows."""
+What counts is what the Hub holds for both accounts before and after, not what the device shows.
+
+The Hub keeps deletion records and the list of folders, as it does today. LUMA_LIBRARY_HUB=plain runs these tests, and
+those of the modules built on this one, against one that has neither."""
 import copy
 from datetime import datetime, timezone
 import inspect
@@ -18,6 +21,7 @@ from unittest import mock
 
 sys.path[:0] = [str(Path(__file__).parents[1]), str(Path(__file__).parent)]
 os.environ["PRAIRIE_EDS_MODE"] = "disabled"
+from connect_notes_deletions_unit import Hub
 from connect_notes_unit import FakeHost
 from prairie_apps import connect_library as library, connect_services as services, connect_sync as sync
 from prairie_apps.notes_backend import NotesStore
@@ -26,10 +30,60 @@ HUB = "https://hub.example"
 PLACES = "/api/hub/sync/collections/weather-places"
 
 
-class Account(FakeHost):
+class PlainAccount(FakeHost):
     def __init__(self, number, **kw):
         super().__init__(**kw)
         self.number, self.devices, self.places = number, [], {}
+
+
+class RecordingAccount(Hub):
+    """One account of a Hub that keeps deletion records, with its devices and pictures."""
+    put_bytes, exists, used = FakeHost.put_bytes, FakeHost.exists, FakeHost.used
+
+    def __init__(self, number, *, delta=True, **kw):
+        super().__init__(**{"refuses": True, **kw})
+        self.number, self.devices, self.places, self.delta = number, [], {}, delta
+        self.blobs, self.quota, self.refuse_blob, self.requests, self.posts = {}, 10 ** 9, None, [], 0
+        self.revision = 1
+
+    @property
+    def notes(self):
+        return self.rows
+
+    @notes.setter
+    def notes(self, rows):
+        self.rows = rows
+
+    def _whole(self):
+        for row in self.rows.values():      # put there by a test
+            for key, value in {"deleted": False, "rev": self.revision, "folder_id": None, "favorite": False, "attachments": []}.items():
+                row.setdefault(key, value)
+
+    def get_json(self, url, *, token="", timeout=None):
+        self._whole()
+        if url.endswith("/capabilities"):
+            if not self.delta:
+                raise sync.HubResponseError(401, "Unauthorized")
+            return dict(super().get_json(url, token=token), notes_blobs=1, note_blob_quota_bytes=self.quota,
+                        note_blob_used_bytes=self.used)
+        if "notes-layout" in url or "/sync/notes" in url or "/events" in url:
+            return super().get_json(url, token=token)
+        return {"revision": self.revision, "items": []}
+
+    def post_json(self, url, payload, *, token=""):
+        if url.endswith("/revoke"):
+            return {}
+        self._whole()
+        self.posts += 1
+        reply = super().post_json(url, payload, token=token)
+        if "accepted" in reply:
+            reply["missing_blobs"] = sorted({sha for item in payload["upserts"] for sha in item.get("attachments", [])
+                                             if sha not in self.blobs})
+        return reply
+
+
+PLAIN = os.environ.get("LUMA_LIBRARY_HUB") == "plain"
+Account = PlainAccount if PLAIN else RecordingAccount
 
 
 class TwoAccounts:
@@ -56,7 +110,7 @@ class TwoAccounts:
             raise sync.HubResponseError(404, "Not Found")
         if url.endswith(PLACES):
             return {"revision": account.revision, "items": [{"uid": u, "data": d} for u, d in account.places.items()]}
-        if "/collections/" in url:
+        if "/collections/" in url and (PLAIN or "notes-layout" not in url):
             return {"revision": 0, "items": []}
         return account.get_json(url, token=token)
 

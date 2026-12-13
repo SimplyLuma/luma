@@ -157,7 +157,7 @@ def _forget(libraries, service: str) -> None:
             try:
                 with store.connection:
                     store.connection.execute("DELETE FROM note_crdt")       # of documents at the other account
-                    store.connection.execute("DELETE FROM metadata WHERE key='cloud-layout'")
+                    store.connection.execute("DELETE FROM metadata WHERE key IN ('cloud-layout','cloud-layout-apart')")
             finally:
                 store.close()
     for kind in {"contacts": ("contacts",), "calendar": ("calendar", "tasks")}.get(service, ()):

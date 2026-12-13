@@ -223,7 +223,7 @@ class Device:
             try:
                 assert delta.supported()
                 delta.run()
-                NotesLayoutSync(self._layout).run(self.store)
+                NotesLayoutSync(self._layout).run(self.store, pages=delta.account_pages())
             finally:
                 self.state = json.loads(json.dumps(self.state))     # as it is kept on disk
                 self.log = said.getvalue()

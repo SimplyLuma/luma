@@ -840,7 +840,7 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
                     returned = state.get(f"{scope}|returned", [])
                     account_wins = bool(libraries.away("notes")) and "adopt" not in libraries.away("notes") and "notes-layout" not in returned
                     print(_sync_notes_layout(http, address, identity.token, notes_store,
-                                             account_wins=account_wins), file=stream)
+                                             account_wins=account_wins, pages=notes_delta.account_pages()), file=stream)
                     if account_wins:
                         state[f"{scope}|returned"] = [*returned, "notes-layout"]
                 if libraries.away("notes"):
@@ -904,7 +904,8 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
         raise problems[0]
 
 
-def _sync_notes_layout(http, address: str, token: str, store_path: Path, *, account_wins: bool = False) -> str:
+def _sync_notes_layout(http, address: str, token: str, store_path: Path, *, account_wins: bool = False,
+                       pages=None) -> str:
     """How the person arranged Notes: folders (name, the folder they are in,
     icon, place, favourite) and the sidebar's order, through the account's
     ``notes-layout`` list, as the standalone Notes app keeps them."""
@@ -916,7 +917,7 @@ def _sync_notes_layout(http, address: str, token: str, store_path: Path, *, acco
 
     store = NotesStore(store_path)
     try:
-        NotesLayoutSync(request).run(store, account_wins=account_wins)
+        NotesLayoutSync(request).run(store, account_wins=account_wins, pages=pages)
     finally:
         store.close()
     return "notes folders: in step"

@@ -163,7 +163,10 @@ class Merge(au.Adopt):
         if leak := {text for text in sent if text.startswith("B's ")}: bad.append(("LEAK", leak))
         account = {p: n["body"] for p, n in self.hub.accounts["A"].notes.items() if not n.get("deleted")}
         here = {n.id: n.body for n in self.store().list_notes() if not n.body.startswith("B's ")}; trash = {n.body for n in self.store().list_notes(deleted=True)}
-        if lost := self.need["notes"] - set(account.values()): bad.append(("pages not in the account", lost, [b for b in lost if b in here.values()]))
+        # A page the account has as deleted goes to Recently Deleted here, with what was written in it.
+        dead = set() if base.PLAIN else {n.body for n in self.store().list_notes(deleted=True)
+                                         if self.hub.accounts["A"].notes.get(n.id, {}).get("deleted")}
+        if lost := self.need["notes"] - set(account.values()) - dead: bad.append(("pages not in the account", lost, [b for b in lost if b in here.values()]))
         if here != account: bad.append(("device and account differ", here, account))
         if lost := self.trash - trash - set(account.values()) - set(self.replaced): bad.append(("trash lost", lost))
         for kind in self.evo.personal:
