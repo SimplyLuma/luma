@@ -1256,6 +1256,8 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
                 self.paused_offered=None
                 self._refresh_cloud()
             self.cloud_busy.add('paused')
+            # HERE: the same answer for luma-connect-syncd (passwords, app sign-ins, settings, Wi-Fi, installed apps),
+            # ConnectSync1.ClaimDeviceData, once its GetState says which of them have no known account.
             self.cloud_sync.answer('adopt' if response=='sync' else 'keep',shown,question['services'],done)
         dialog.connect('response',answered);self.paused_dialog=dialog
         dialog.present(self)
