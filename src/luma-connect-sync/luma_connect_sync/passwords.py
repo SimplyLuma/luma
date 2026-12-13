@@ -245,6 +245,8 @@ class Passwords:
         known = {name: st.get("attrs") or {} for name, st in states.items()}
         known.update({name: rec["attributes"] for name, rec in remote.items() if not rec.get("gone") and name not in known})
         items = self._local(known)
+        if not self.keyring.available() or device_data.unanswered(self.local, "passwords", not items):
+            return counts                       # it locked while it was read: what isn't in the list isn't gone
         synced_here = [n for n, st in states.items() if st.get("synced") and not st.get("gone") and not st.get("detached")]
         if len(synced_here) > 1 and not items:
             # Every synced item gone at once is a keyring that started over (made again, or reset), not deletes: this
@@ -260,10 +262,10 @@ class Passwords:
         if before - set(items):
             before &= set(items)
             self.local.put(key, sorted(before))
-        back = device_data.returning(self.local, "passwords")
+        fresh = self._not_compared(items)
         outgoing: dict[str, tuple[dict, dict]] = {}
         for name in sorted(set(items) | set(remote) | set(states)):
-            state = self._kept_apart(name, items.get(name), remote.get(name), states.get(name), back)
+            state = self._kept_apart(name, items.get(name), remote.get(name), states.get(name), name in fresh)
             if state and state.get("foreign"):
                 counts["kept"] += 1
                 continue
@@ -279,27 +281,36 @@ class Passwords:
                     counts["sent"] += 1
                 else:
                     counts["skipped"] += 1
-        if back:
+        if fresh or (device_data.returning(self.local, "passwords") and not self.local.get("empty:passwords")):
             device_data.returned(self.local, "passwords")
+            self.local.put("compared:passwords", [json.dumps(query, sort_keys=True) for query in self._searches()])
         return counts
 
+    def _not_compared(self, items: dict[str, dict]) -> set[str]:
+        """The items to compare because another account was signed in here: all at the first pass after it; later those
+        that only an entry the list of apps didn't have then finds, and those this device didn't take before."""
+        if device_data.returning(self.local, "passwords"):
+            return set(items)
+        done = self.local.get("compared:passwords")
+        if done is None:
+            return set()
+        old = [json.loads(query) for query in done]
+        new = [query for query in self._searches() if query not in old]
+        found = lambda item, query: all(item["attributes"].get(k) == v for k, v in query.items())  # noqa: E731
+        return {name for name, item in items.items() if new and any(found(item, q) for q in new) and not any(found(item, q) for q in old)}
+
     def _kept_apart(self, name, item, record, state, back: bool) -> dict | None:
-        """The item's state. After another account was signed in here (``back``, the first pass), an item that isn't as this
-        account last had it here was added or changed meanwhile: it stays as it is, marked ``foreign``, and isn't sent. The
-        mark goes when the item is the account's again, or is deleted here (then the account's copy comes back)."""
-        if state is None and back and item is not None:
-            here = fingerprint(item["label"], item["attributes"], item["secret"], item.get("type") or "text/plain")
-            base = self.local.get(f"base:password:{self.zone}:{name}") or {}
-            if not (base.get("synced") and not base.get("gone") and base.get("fp") == here):
-                state = {"foreign": True, "attrs": item["attributes"]}
-                self._put_state(name, state)
-        if not (state and state.get("foreign")):
+        """The item's state. After another account was signed in here, an item that isn't as this account last had it here
+        was added or changed meanwhile: it stays as it is and isn't sent (``foreign``, device_data.apart) until it is
+        edited here, is the account's again, or is deleted here (then the account's copy comes back)."""
+        if item is None:
+            if state and state.get("foreign"):
+                self._put_state(name, None)
+                return None
             return state
-        here = item and fingerprint(item["label"], item["attributes"], item["secret"], item.get("type") or "text/plain")
-        if item is not None and not (record and not record.get("gone") and record_fingerprint(record) == here):
-            return state
-        self._put_state(name, None)
-        return None
+        here = fingerprint(item["label"], item["attributes"], item["secret"], item.get("type") or "text/plain")
+        theirs = bool(record and not record.get("gone") and not record.get("device_only") and record_fingerprint(record) == here)
+        return device_data.apart(self.local, f"password:{self.zone}:{name}", here, state, record, theirs, back, attrs=item["attributes"])
 
     def _one(self, name, item, record, state, before, outgoing) -> str | None:
         if item is not None and never(item["attributes"], item["label"]):

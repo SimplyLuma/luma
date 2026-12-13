@@ -135,17 +135,25 @@ def _held(sync, kind: str) -> bool:
     return owners is not None and bool(owners.held(kind))
 
 
-def _apps_apart(local, here: set[str], published: dict) -> set[str]:
-    """Apps added here while another account was signed in: they stay, and this account isn't told about them."""
+def _apps_apart(local, here: set[str], published: dict, listable: set[str]) -> set[str]:
+    """Apps added here while another account was signed in: they stay, and this account isn't told about them. Each kind of
+    app is compared once its list could be read (``compared:apps``); until then one of it that turns up is, too."""
+    kind_of = lambda name: name.split(":", 1)[0]  # noqa: E731
     apart = set(local.get("foreign:apps", []))
+    base, kinds = set(local.get("base:apps_seen") or []), {"flatpak", "store", "used"}
+    read = {kind for kind in kinds & listable if any(kind_of(name) == kind for name in here) or not any(kind_of(name) == kind for name in base)}
     if device_data.returning(local, "apps"):
-        apart |= here - set(local.get("base:apps_seen") or []) - set(published)
-    apart &= here
+        done = set(local.get("compared:apps", []))
+        apart |= {name for name in here if kind_of(name) not in done} - base - set(published)
+        if not apart <= set(local.get("foreign:apps", [])):
+            local.put("foreign:apps", sorted(apart))        # before anything says that they were compared
+        local.put("compared:apps", sorted(done | read))
+        if kinds <= done | read:
+            device_data.returned(local, "apps")
+            local.delete("base:apps_seen")
+    apart = {name for name in apart if name in here or kind_of(name) not in read}       # gone for certain: added again, it is new
     if sorted(apart) != local.get("foreign:apps", []):
         local.put("foreign:apps", sorted(apart))
-    if device_data.returning(local, "apps"):
-        device_data.returned(local, "apps")
-        local.delete("base:apps_seen")
     seen = sorted(here - apart)
     if seen != local.get("apps_seen"):
         local.put("apps_seen", seen)
@@ -183,7 +191,7 @@ class Sync:
         self.device_class = self._device_class(service)
         self.account = Account(self.hub, self.keystore, self.local, self.device_class)
         self.engine = Engine(self.hub, self.account, self.local)
-        self.owners = device_data.Owners(self.local, registration.device, self.account.bundle)
+        self.owners = device_data.Owners(self.local, registration.device, self.account.bundle, self.hub)
         self.owners.signed_in()
         self.engine.refuses = self.owners.refuses
         self.appdata = appdata.AppData(self.engine, self.local, registration.device, registration.name or socket.gethostname())
@@ -218,9 +226,16 @@ class Sync:
         except ValueError as error:
             raise SyncStateError("unknown_category", str(error)) from None
         if done:
-            self.local.delete("cycle_seq")          # the next cycle isn't idle
+            self.recheck = True                     # the next cycle isn't idle, also when one is running now
+            self.local.put("claimed", self.local.get("claimed", 0) + 1)
             self.emit("StateChanged")
         return done
+
+    def _whose(self) -> dict[str, dict]:
+        owners = getattr(self, "owners", None)
+        rows = owners.rows() if owners is not None else {}
+        return {"other_account": {kind: row["held"] for kind, row in rows.items()}, "held": rows,
+                "only_here": owners.only_here() if owners is not None else {}}
 
     def clipboard_on(self) -> bool:
         settings = self.settings()
@@ -336,6 +351,8 @@ class Sync:
             return False
         if self.waiting_and_quiet():
             return False
+        if self.local.get("empty:passwords") or self.local.get("empty:wifi"):
+            return False                    # a store that listed nothing after a switch is asked again (device_data.unanswered)
         return self.local_fingerprint() == self.local.get("cycle_local")
 
     def waiting_and_quiet(self) -> bool:
@@ -367,6 +384,7 @@ class Sync:
             return self._record("new", "Sync is off on this device.")
         with self.exclusive():
             recheck, self.recheck = self.recheck, False
+            claimed = self.local.get("claimed", 0)
             if (only_app is None and not recheck and self._listed_for(remote_seq) and self.last.get("state") == "up_to_date"
                     and settings["enabled"] and self._only_light_zones_changed()):
                 # The wait's own listing shows only Continue or settings zones moved: no account or zone request.
@@ -455,7 +473,8 @@ class Sync:
                 self._peers_changed(listing)
                 self._listing = listing
                 # Our own writes raised the sequence; the next cycle sees them once and is then idle.
-                self.local.put("cycle_seq", seq_at_start)
+                whole = self.owners is None or self.owners.settled() and self.local.get("claimed", 0) == claimed
+                self.local.put("cycle_seq", seq_at_start if whole else None)
                 self.local.put("cycle_local", self.local_fingerprint())
             if time.time() - self.local.get("pruned", 0) > 86400:
                 self.appdata.prune_versions()
@@ -634,7 +653,7 @@ class Sync:
         self._send_targets(published)
         used = apps_used.local_records(self.hub.device, self.device_class)
         mine = apps.local_records(self.hub.device, self.device_class)
-        apart = _apps_apart(self.local, set(mine) | set(used), published)
+        apart = _apps_apart(self.local, set(mine) | set(used), published, apps.listable_kinds() | {"used"})
         mine = {name: value for name, value in mine.items() if name not in apart}
         used = {name: value for name, value in used.items() if name not in apart}
         for name, value in {**mine, **used}.items():
@@ -919,13 +938,9 @@ class Sync:
             return
         targets = appdata.targets(self.hub.device)
         if device_data.returning(self.local, "app_data"):
-            self.appdata.look_back(set(targets))
-            self.local.delete("return:app_data")
+            self.appdata.look_back("app_data", set(targets))
         if not _held(self, "sign_ins") and device_data.returning(self.local, "sign_ins"):
-            for target in targets.values():
-                if target.kind == "flatpak":
-                    portal_secrets.look_back(self.local, target)
-            device_data.returned(self.local, "sign_ins")
+            self.appdata.look_back("sign_ins", set())
         waiting: set[str] = set()
         for app, target in sorted(targets.items()):
             if only_app and app != only_app:
@@ -1262,7 +1277,7 @@ class Sync:
                 "recovery": {"saved_at": self.local.get("recovery_saved_at")},
                 "enabled": settings["enabled"], "categories": settings["categories"], "apps_follow": settings.get("apps_follow", "on"),
                 "phase_one": sorted(PHASE_ONE),
-                "other_account": self.owners.status() if getattr(self, "owners", None) is not None else {},
+                **self._whose(),
                 "storage": {"used": usage.get("bytes", 0), "quota": usage.get("quota_bytes", 0)},
                 "devices": len([d for d in hub.get("devices", []) if d["state"] == "member"]), "this_device": self.hub.device,
                 "join_requests_held": self.local.get("join_requests_held", 0),

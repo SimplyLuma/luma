@@ -29,6 +29,7 @@ written through a symlink, no symlink may point out of the folder or use
 """
 from __future__ import annotations
 
+import filecmp
 import fnmatch
 import hashlib
 import json
@@ -620,6 +621,10 @@ class Uploads:
 
 # ---------------------------------------------------------------- the sync of one app
 
+def _inode(folder: Path) -> int:
+    return folder.stat().st_ino if folder.is_dir() else 0
+
+
 class AppData:
     def __init__(self, engine: Engine, local: LocalState, device: str, device_name: str = "") -> None:
         self.engine = engine
@@ -1021,6 +1026,8 @@ class AppData:
         if foreign:
             # Not what the folder holds: left out of the base, so this device's own copy goes out tagged next time.
             applied["files"] = {rel: entry for rel, entry in applied["files"].items() if rel not in foreign}
+        if self.local.get(f"hollow:app_data:{target.app}") is not None:
+            self.local.put(f"hollow:app_data:{target.app}", [_inode(folder.parent), _inode(folder)])
         # The folder now holds exactly the manifest (mtimes included), so it becomes the base.
         self._keep_base(target, applied, manifest["_snapshot"])
         return applied
@@ -1030,7 +1037,13 @@ class AppData:
         if not safe_relative(rel):
             raise SnapshotAborted("a kept version names a path outside the app's folder")
         stamp = time.strftime("%Y%m%d-%H%M")
-        destination = self.versions_root / target.app / f"{stamp} {who}" / rel
+        # A copy already kept is never replaced: another one in the same minute goes into a folder of its own.
+        for number in range(1, 10_000):
+            destination = self.versions_root / target.app / f"{stamp} {who}{f' {number}' if number > 1 else ''}" / rel
+            if not os.path.lexists(destination):
+                break
+            if destination.is_file() and source.is_file() and filecmp.cmp(source, destination, shallow=False):
+                return destination
         destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         shutil.copy2(source, destination, follow_symlinks=False)
         return destination
@@ -1154,6 +1167,7 @@ class AppData:
         if self.engine.zone(target.zone, create=False) is not None:
             self.engine.fetch(target.zone)
         _version, head = self.engine.get(target.zone, "head")
+        self._turned_up(target)
         info = self.info(app)
         back = app in self.local.get("foreign:app_data", [])
         if back and quiet:
@@ -1250,11 +1264,42 @@ class AppData:
         return self._state(app, "waiting")
 
     # -- after another account was signed in here (device_data.py)
-    def look_back(self, apps_here: set[str]) -> None:
-        """The first pass after it: every app with a folder here is compared before anything of it syncs."""
-        left = Path.home() / ".var/app"
-        folders = {path.name for path in left.iterdir()} if left.is_dir() else set()
-        self.local.put("foreign:app_data", sorted(apps_here | folders))
+    def look_back(self, kind: str, apps_here: set[str]) -> None:
+        """After another account was signed in here: every app with a folder here, installed or not, is compared before
+        anything of it syncs (``foreign:app_data``, ``pending:sign_ins``). An app without one made nothing meanwhile."""
+        root = Path.home() / ".var/app"
+        folders = {path.name for path in root.iterdir()} if root.is_dir() else set()
+        inode = _inode(root) or (-1 if root.is_symlink() else 0)
+        was = self.local.get(f"empty:{kind}")
+        if folders and was == inode:
+            folders = set()                                 # the same folder was empty then: what is in it came after
+        elif not folders and inode:
+            self.local.put(f"empty:{kind}", inode)          # maybe a disk that isn't there now: look again
+        if kind == "app_data":
+            if was is None:
+                stores = Path.home() / ".local/share/luma/apps-data"
+                folders |= {path.name for path in stores.iterdir()} if stores.is_dir() else set()
+                folders |= {spec["id"] for spec in native_apps() if native_folder(spec).exists()} | apps_here
+            folders -= {app for app in folders if self.info(app).get("base")}       # compared by an earlier look
+        mark = "foreign:app_data" if kind == "app_data" else "pending:sign_ins"
+        self.local.put(mark, sorted({*self.local.get(mark, []), *folders}))
+        if self.local.get(f"empty:{kind}") != inode or was == inode and any(root.iterdir()):
+            self.local.delete(f"return:{kind}")
+            self.local.delete(f"empty:{kind}")
+
+    def _turned_up(self, target: Target) -> None:
+        """The app's folder was empty when it was compared and is another folder now: its disk is there again."""
+        key = f"hollow:app_data:{target.app}"
+        was = self.local.get(key)
+        if was is None or not target.folder.is_dir() or _inode(target.folder) == was[1]:
+            return
+        if not was[1] and _inode(target.folder.parent) == was[0]:
+            self.local.delete(key)          # made since, where nothing was
+            return
+        self.local.put("foreign:app_data", sorted({*self.local.get("foreign:app_data", []), target.app}))
+        self.local.put("pending:sign_ins", sorted({*self.local.get("pending:sign_ins", []), target.app}))
+        self.set_info(target.app, base=None)
+        self.local.delete(key)
 
     def _adopt(self, target: Target) -> None:
         """A folder that is still as this account last synced it here goes on from there."""
@@ -1271,6 +1316,11 @@ class AppData:
         here = quick_state(target.folder, self.patterns_for(target))
         dconf = {path: dump for path in (dconf_paths(target.app) if target.kind == "flatpak" else []) if (dump := dconf_dump(path))}
         if not here and not dconf:
+            around = self.local.get("empty:app_data")
+            if not os.listdir(target.folder) if target.folder.is_dir() else around:
+                # Nothing at all in it, or in the folder around it: maybe a disk that isn't there now. The inodes tell
+                # when it is (_turned_up).
+                self.local.put(f"hollow:app_data:{target.app}", [_inode(target.folder.parent), _inode(target.folder)])
             return True
         if not head:
             return False

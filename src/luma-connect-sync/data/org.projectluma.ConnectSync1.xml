@@ -41,7 +41,8 @@
     <method name="SetJoinChoice"><arg name="choice" type="s" direction="in"/></method>
     <!-- What is on this device belongs to the account it was synced with. GetState's other_account says what doesn't sync
          because it is another account's: {type: sentence}; types: apps, app_data, sign_ins, passwords, wifi, settings,
-         continue. ClaimDeviceData(type, "" for all): it is the signed-in account's, where this device can't tell whose it
+         continue. held: {type: {held, held_reason: other-account | owner-unknown | checking, local_count?}}. only_here:
+         {type: count} of what was made under another account and stays on this device only. ClaimDeviceData(type, "" for all): it is the signed-in account's, where this device can't tell whose it
          is (the error OtherAccount when it can). Returns JSON, the types that changed. Needs the manage action. -->
     <method name="ClaimDeviceData"><arg name="type" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
     <!-- A pass that changed something visible here: {id, at, from, from_name, categories, headline, keys}. Also in

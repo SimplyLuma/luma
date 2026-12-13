@@ -201,6 +201,10 @@ class Backend:
             value = self.settings(schema).get_value(key)
         return value.get_type_string(), value.print_(False)
 
+    def chosen(self, schema: str, key: str) -> bool:
+        """The key has a value of its own here, not its default."""
+        return self._kept(schema, key) is not None or self.settings(schema).get_user_value(key) is not None
+
     def unpack(self, kind: str, text: str):
         """A GVariant text as Python values (None if it doesn't parse as ``kind``)."""
         try:
@@ -294,9 +298,12 @@ class SystemSettings:
         return self._backend
 
     # -- what syncs on this device
-    def entries(self, categories: set[str] | None = None) -> list[Entry]:
+    def entries(self, categories: set[str] | None = None, watch: bool = False) -> list[Entry]:
+        """The keys that sync. ``watch``: also those that stay here only until the person changes them (_apart)."""
         out: dict[str, Entry] = {}
         kept_here = self.choices.device_only()          # keys the person keeps on this device only
+        if watch:
+            kept_here -= set(self.local.get("foreign:settings", {}))
         for table in self._tables if self._tables is not None else allow_list():
             category, schema = table.get("category"), table.get("schema")
             classes = tuple(c for c in table.get("classes", CLASSES) if c in CLASSES)
@@ -322,18 +329,18 @@ class SystemSettings:
     def watched(self) -> dict[str, set[str]]:
         """Every key that may sync here, by schema, whichever categories are on."""
         out: dict[str, set[str]] = {}
-        for entry in self.entries():
+        for entry in self.entries(watch=True):
             out.setdefault(entry.schema, set()).add(entry.key)
         return out
 
     def categories_of(self, names: set[str]) -> set[str]:
         """The categories these "schema/key" names belong to."""
-        return {entry.category for entry in self.entries() if entry.name in names}
+        return {entry.category for entry in self.entries(watch=True) if entry.name in names}
 
     def fingerprint(self, categories: set[str]) -> str:
         """Cheap, no Hub request: every synced key's current value here."""
         parts = []
-        for entry in sorted(self.entries(categories), key=lambda e: e.name):
+        for entry in sorted(self.entries(categories, watch=True), key=lambda e: e.name):
             parts.append(f"{entry.name}={self.backend.read(entry.schema, entry.key)}")
         return hashlib.sha256("\n".join(parts).encode()).hexdigest()
 
@@ -402,16 +409,37 @@ class SystemSettings:
         return "'" + target.as_uri() + "'"
 
     # -- one pass
-    _back: set[str] = set()
+    def _apart(self, compared: set[str] | None) -> dict[str, dict]:
+        """The marks of what stays here since another account was signed in (``foreign:settings``: name -> value), and the
+        names that were changed since by the person: theirs now, so they sync again."""
+        marks = dict(self.local.get("foreign:settings", {}) if compared is not None else {})
+        kept, edited = self.choices.device_only(), {}
+        for name, was in list(marks.items()):
+            schema, _, key = name.partition("/")
+            now = self.backend.read(schema, key)
+            if name not in kept:
+                marks.pop(name)                 # "this device only" turned off in Settings
+            elif now is not None and now[1] != was:
+                if self._starting({}, {}, name):
+                    marks[name] = now[1]        # a program's default at login, not the person
+                else:
+                    edited[name] = marks.pop(name)
+        if edited:
+            self.choices.set_device_only(set(edited), False)
+        if marks != self.local.get("foreign:settings", {}):
+            self.local.put("foreign:settings", marks)
+        return edited
 
     def run(self, categories: set[str], listed: bool = False) -> dict[str, int]:
         """Send what changed here, take what is newer elsewhere. Returns counts: sent, applied, skipped.
         ``listed``: the zones were just listed for the Hub's current sequence (Sync.list_zones); no second listing."""
         counts = {"sent": 0, "applied": 0, "skipped": 0}
         self.changes = []
-        # Which categories still have to be compared after another account was signed in here (device_data.py).
-        done = set(self.local.get("returned:settings", []))
-        self._back = set(categories) - done if device_data.returning(self.local, "settings") else set()
+        # The keys compared since another account was signed in here (device_data.py), None where nobody was. A key not
+        # among them (its app wasn't installed, this version is the first to sync it) is compared when it is first seen.
+        compared = self.local.get("compared:settings", [] if device_data.returning(self.local, "settings") else None)
+        self._compared = compared = set(compared) if compared is not None else None
+        edited = self._apart(compared)
         entries = self.entries(categories)
         zones = sorted({self.zone_of(entry) for entry in entries})
         self._migrate_dock(entries)
@@ -433,6 +461,9 @@ class SystemSettings:
         seed_dock = self.local.get("dock_seed") == "device" and any(entry.category == "dock" for entry in entries)
         for entry in entries:
             zone = self.zone_of(entry)
+            if entry.name in edited:
+                record = remote.get(f"{zone}\0{entry.name}")
+                self.local.put(f"setting:{entry.category}:{entry.name}", {"v": edited[entry.name], "c": record["c"] if self._valid(record) else [0, 0, ""]})
             try:
                 if seed_dock and entry.category == "dock":
                     result = self._seed(entry, zone, remote.get(f"{zone}\0{entry.name}"))
@@ -466,9 +497,10 @@ class SystemSettings:
                 counts["sent" if saved else "skipped"] += 1     # not saved: tried again at the next cycle
         if seed_dock:
             self.local.delete("dock_seed")
-        if self._back:
-            self.local.put("returned:settings", sorted(done | self._back))
-            self._back = set()
+        if compared is not None and self._compared != set(self.local.get("compared:settings", [])):
+            self.local.put("compared:settings", sorted(self._compared))
+        if device_data.returning(self.local, "settings") and set(CATEGORIES) <= set(categories):
+            device_data.returned(self.local, "settings")
         return counts
 
     def _seed(self, entry: Entry, zone: str, record) -> tuple | str | None:
@@ -515,14 +547,17 @@ class SystemSettings:
         state_key = f"setting:{entry.category}:{entry.name}"
         state = self.local.get(state_key)
         record = record if self._valid(record) else None
-        if state is None and entry.category in self._back:
-            # First pass after another account was signed in here: a value this account didn't leave here stays, on
-            # this device only (Settings lists it), and isn't sent.
+        if self._compared is not None and entry.name not in self._compared:
+            # First look after another account was signed in here: a value this account didn't leave here stays, on
+            # this device only (Settings lists it), and isn't sent. One nobody ever set isn't anybody's.
             base = self.local.get(f"base:{state_key}") or {}
-            if base.get("v") != text and not (record is not None and record.get("v") == text):
+            if state is None and base.get("v") != text and not (record is not None and record.get("v") == text) and \
+                    (base or self.backend.chosen(entry.schema, entry.key)):
+                self.local.put("foreign:settings", {**self.local.get("foreign:settings", {}), entry.name: text})
                 self.choices.set_device_only({entry.name}, True)
-                self.local.put("foreign:settings", sorted({*self.local.get("foreign:settings", []), entry.name}))
+                self._compared.add(entry.name)
                 return None
+            self._compared.add(entry.name)
         local_changed = state is None or state.get("v") != text
         remote_newer = record is not None and (state is None or record["c"] > state.get("c", [0, 0, ""]))
 
