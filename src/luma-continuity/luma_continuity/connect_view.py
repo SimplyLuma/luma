@@ -36,8 +36,20 @@ COUNT_WORDS={'notes':('note','notes'),'contacts':('contact','contacts'),'photos'
     'world-clocks':('city','cities'),'weather-places':('place','places'),'tide-sources':('server','servers'),
     'calendar':('calendar','calendars'),'leaf-books':('book','books'),'messages':('message','messages'),'calls':('call','calls')}
 
+PAUSED='Paused on this device'     # as connect_overview.category_line says it
+
+def paused_services(services):
+    """Those that are on and don't sync because of whose things they hold."""
+    return [item for item in services or [] if item.get('enabled') and item.get('held_reason')]
+
+def not_synced_text(services):
+    """For an account nothing has synced with yet."""
+    on=[item for item in services or [] if item.get('enabled')]
+    return PAUSED if on and len(paused_services(on))==len(on) else 'Waiting for the first sync'
+
 def service_subtitle(item):
     if not item.get('enabled'):return 'Off'
+    if item.get('held_reason'):return PAUSED
     parts=[]
     if item.get('last_success_at'):parts.append(when_text(item['last_success_at'],prefix='Synced '))
     else:parts.append('Waiting for the first sync')
@@ -98,9 +110,9 @@ def paused_question(services,name,device,later=False):
         'services':sorted(item['id'] for item in services)}
 
 def held_rows(services,device,name=None):
-    """Their rows under Needs a look (connect_overview.issues). ``device``: "this computer", "this phone"…
+    """Their rows under Needs a look, on the Overview and on the plain Syncing page (ConnectWindow._held_rows). ``device``: "this computer", "this phone"…
     ``name``: whose account is signed in.
-    The notification about the first two says the same (prairie_apps/connect_notice.py). ``withheld_count``: things of a
+    The notification about the first two names the same things (prairie_apps/connect_notice.py). ``withheld_count``: things of a
     service that syncs which are only here, because the account doesn't have them and nobody can tell whose they are."""
     def row(title,detail):return {'k':'wait','icon':'cloud-off','title':title,'detail':detail,'action':None,'do':None}
     def paused(words,one):return f"One {words} is paused" if one else f"{words[0].upper()}{words[1:]} are paused"

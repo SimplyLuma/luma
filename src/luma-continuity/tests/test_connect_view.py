@@ -2,7 +2,7 @@ import unittest
 
 from luma_continuity.connect_view import (device_icon, discoverable_subtitle, format_phone, held_rows, held_things, held_types, paused_question,
                                          profile_subtitles,
-                                         service_subtitle, sign_in_subtitle, stable, when_text)
+                                         not_synced_text, paused_services, service_subtitle, sign_in_subtitle, stable, when_text)
 
 
 class ConnectViewTest(unittest.TestCase):
@@ -158,6 +158,16 @@ class ConnectViewTest(unittest.TestCase):
         self.assertEqual(len(held_rows(self.held('photos', reason='checking', count=0), 'this computer')), 1)
         self.assertEqual(len(held_rows(self.held('notes', reason='checking') + self.held('contacts')
                                        + self.held('photos', reason='other-account'), 'this computer')), 3)
+
+    def test_a_paused_service_waits_for_no_sync(self):
+        on = [{**item, 'enabled': True} for item in self.held('notes', 'contacts')]
+        self.assertEqual([service_subtitle(item) for item in on], ['Paused on this device'] * 2 + ['Waiting for the first sync'])
+        self.assertEqual(service_subtitle({**on[0], 'enabled': False, 'last_success_at': 1789435408}), 'Off')
+        self.assertEqual(service_subtitle({**on[0], 'last_success_at': 1789435408}), 'Paused on this device')
+        self.assertEqual([item['id'] for item in paused_services([*on, {**on[0], 'id': 'calls', 'enabled': False}])], ['notes', 'contacts'])
+        self.assertEqual(not_synced_text(on), 'Waiting for the first sync')
+        self.assertEqual(not_synced_text([*on[:2], {'id': 'photos', 'enabled': False}]), 'Paused on this device')
+        self.assertEqual(not_synced_text(None), 'Waiting for the first sync')
 
     def test_an_older_host_and_an_empty_library_show_no_row(self):
         for services in (None, [{'id': 'notes', 'held': 'x'}], self.held('notes', count=0)):
