@@ -184,6 +184,39 @@ class DesktopTests(Window):
         self.assertEqual(w.page.serialize()[0], before.body)
         self.assertEqual(self.stored(self.hills), before)
 
+    def test_a_canvas_page_keeps_its_layout_and_its_blocks(self):
+        w = self.open()
+        w._open_note(w.store.get_note(self.kept.id))
+        w._set_ink_layout('canvas')
+        w.page.ink.place_text(120, 160)
+        w.buffer.insert_at_cursor('Beside')
+        pump(.5)
+        w.delete_current()
+        before = self.stored(self.kept)
+        w._show_deleted(self.kept.id)
+        pump(.5)
+        ink = w.page.ink
+        self.assertEqual(ink.layout, 'canvas')
+        boxes = ink.block_boxes()
+        self.assertTrue(boxes)
+        scale, (dx, dy) = ink.frame.scale, ink.frame.offset
+        gesture = mock.Mock(get_current_button=lambda: 1, get_device=lambda: None)
+        edges = [(box[2] - 4, box[5] + box[7] + 8) for box in boxes]
+        self.assertTrue(any(ink.block_edge(*edge) for edge in edges), 'a page that can be changed has a handle here')
+        for vx, vy in edges + [(300, 400), (130, 165)]:
+            point = ink.frame.from_sheet(vx + dx, vy + dy)
+            ink._edge_begin(gesture, *point)
+            self.assertIn(ink._edge and ink._edge[0], (None, 'select'))
+            ink._edge_update(gesture, 40, 40)
+            ink._edge_end(gesture, 0, 0)
+            ink._edge_hover(None, *point)
+            self.assertIsNone(ink.frame.handle)
+            ink.touch_tap(*point)
+        pump(.5)
+        self.assertEqual([box[:4] for box in ink.block_boxes()], [box[:4] for box in boxes])
+        self.assertEqual(self.stored(self.kept), before)
+        self.assertFalse(ink.tools_shown())
+
     def test_restore_opens_the_page_in_its_folder(self):
         w = self.open()
         w._show_deleted(self.hills.id)
