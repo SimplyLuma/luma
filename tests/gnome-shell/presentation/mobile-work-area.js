@@ -59,7 +59,7 @@ const window = ({fullscreen = false, maximized = false, asked = false, mutter004
         unmaximize() { this.calls.push('unmaximize'); this.maximized = false; },
         make_fullscreen() { this.calls.push('make_fullscreen'); this.fullscreen = true; },
         unmake_fullscreen() { this.calls.push('unmake_fullscreen'); this.fullscreen = false; },
-        maximize(flags) { this.calls.push(`maximize:${flags}`); this.maximized = true; }};
+        maximize(...args) { this.calls.push(['maximize', ...args].join(':')); this.maximized = true; }};
     if (mutter0049) w.get_client_fullscreen = () => asked;
     return w;
 };
@@ -86,20 +86,24 @@ assert.equal(fixture('mobile')._placesInWorkArea(window({wmClass: 'Waydroid.org.
     'mobile: a Waydroid window class stays full screen');
 
 // How they are placed.
-assert.equal(placed('mobile', {}), 'maximize:3', 'mobile: an ordinary window is maximized into the work area');
+assert.equal(placed('mobile', {}), 'maximize', 'mobile: an ordinary window is maximized into the work area');
 assert.equal(placed('mobile', {maximized: true}), '', 'mobile: an already maximized window is left alone');
 assert.equal(placed('mobile', {fullscreen: true, asked: true}), '',
     'mobile: a window that asked for fullscreen (a video) keeps it');
-assert.equal(placed('mobile', {fullscreen: true}), 'unmake_fullscreen,maximize:3',
+assert.equal(placed('mobile', {fullscreen: true}), 'unmake_fullscreen,maximize',
     'mobile: fullscreen the Shell gave a window (Tablet, before this rule) becomes the work area');
 assert.equal(placed('mobile', {fullscreen: true, mutter0049: false}), '',
     'mobile: without client-fullscreen a fullscreen window keeps it (it may have asked)');
 assert.equal(placed('mobile', {}, 'waydroid.org.example.game'), 'make_fullscreen',
     'mobile: an Android task window is made full screen');
-assert.equal(placed('tablet', {}), 'maximize:3', 'tablet: an ordinary window is maximized, not made fullscreen');
-assert.equal(placed('tablet', {fullscreen: true}), 'unmake_fullscreen,maximize:3',
+assert.equal(placed('tablet', {}), 'maximize', 'tablet: an ordinary window is maximized, not made fullscreen');
+assert.equal(placed('tablet', {fullscreen: true}), 'unmake_fullscreen,maximize',
     'tablet: fullscreen the Shell gave a window before this rule becomes maximized');
 assert.equal(placed('tablet', {fullscreen: true, asked: true}), '', 'tablet: a window that asked for fullscreen keeps it');
+assert.equal(placed('tablet', {maximized: true, asked: true}), 'make_fullscreen',
+    'tablet: a window that asked and lost fullscreen to the Shell gets it back');
+assert.match(source, /get_action\('Window unfullscreen top drag'\);\n\s+if \(unfullscreen\) this\._connect\(unfullscreen, 'may-recognize', \(\) => this\.mode === 'desktop'\);/,
+    'the top edge takes fullscreen from a window on the Desktop only');
 assert.equal(placed('tablet', {}, 'waydroid.org.example.game'), 'make_fullscreen',
     'tablet: an Android task window is made full screen');
 
@@ -115,7 +119,7 @@ const earlier = (mode, options) => {
 };
 assert.equal(earlier('tablet', {maximized: true}), 'make_fullscreen,unmaximize,make_fullscreen',
     'tablet: a window of an earlier LumaUI is fullscreen and not maximized');
-assert.equal(earlier('mobile', {}), 'maximize:3', 'mobile: a window of an earlier LumaUI uses the work area');
+assert.equal(earlier('mobile', {}), 'maximize', 'mobile: a window of an earlier LumaUI uses the work area');
 
 // The toolkit answers from the window's own actions.
 for (const [actions, expected] of [

@@ -6,7 +6,7 @@
                 else set_immersive_fullscreen(True) + fullscreen()
 Each state change writes one JSON line to --log: the window size, GTK's
 fullscreen state, and the content's bounds inside the window (the insets
-LumaUI's frame takes).
+LumaUI's frame takes) and, for lumaui, the status_inset its pages keep.
 """
 import argparse
 import json
@@ -18,6 +18,7 @@ from gi.repository import Adw, Gio, GLib, Gtk
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--kind", choices=("gtk", "lumaui"), default="gtk")
+parser.add_argument("--edge", action="store_true", help="lumaui: the page runs edge to edge")
 parser.add_argument("--log", default="/tmp/fullscreen-probe.log")
 args = parser.parse_args()
 
@@ -39,7 +40,7 @@ def report(window, content, tag):
     line = {"tag": tag, "kind": args.kind, "width": width, "height": height,
             "fullscreen": window.is_fullscreen(), "maximized": window.is_maximized(),
             "classes": [c for c in window.get_css_classes() if c.startswith(("lumaui", "fullscreen", "maximized"))],
-            "content_inset": inset}
+            "status_inset": getattr(window, "status_inset", None), "content_inset": inset}
     with open(args.log, "a", encoding="utf-8") as stream:
         stream.write(json.dumps(line) + "\n")
 
@@ -55,6 +56,7 @@ def activate(app):
         island = Island()
         island.append(content)
         window.set_body(island)
+        window.set_edge_to_edge(args.edge)
 
         def enter(on):
             if hasattr(window, "set_immersive"):
