@@ -30,6 +30,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
+from . import device_data
+
 log = logging.getLogger("luma-connect-sync")
 
 CATEGORIES = ("settings", "appearance", "wallpaper", "keyboard", "dock")
@@ -400,11 +402,16 @@ class SystemSettings:
         return "'" + target.as_uri() + "'"
 
     # -- one pass
+    _back: set[str] = set()
+
     def run(self, categories: set[str], listed: bool = False) -> dict[str, int]:
         """Send what changed here, take what is newer elsewhere. Returns counts: sent, applied, skipped.
         ``listed``: the zones were just listed for the Hub's current sequence (Sync.list_zones); no second listing."""
         counts = {"sent": 0, "applied": 0, "skipped": 0}
         self.changes = []
+        # Which categories still have to be compared after another account was signed in here (device_data.py).
+        done = set(self.local.get("returned:settings", []))
+        self._back = set(categories) - done if device_data.returning(self.local, "settings") else set()
         entries = self.entries(categories)
         zones = sorted({self.zone_of(entry) for entry in entries})
         self._migrate_dock(entries)
@@ -459,6 +466,9 @@ class SystemSettings:
                 counts["sent" if saved else "skipped"] += 1     # not saved: tried again at the next cycle
         if seed_dock:
             self.local.delete("dock_seed")
+        if self._back:
+            self.local.put("returned:settings", sorted(done | self._back))
+            self._back = set()
         return counts
 
     def _seed(self, entry: Entry, zone: str, record) -> tuple | str | None:
@@ -505,6 +515,14 @@ class SystemSettings:
         state_key = f"setting:{entry.category}:{entry.name}"
         state = self.local.get(state_key)
         record = record if self._valid(record) else None
+        if state is None and entry.category in self._back:
+            # First pass after another account was signed in here: a value this account didn't leave here stays, on
+            # this device only (Settings lists it), and isn't sent.
+            base = self.local.get(f"base:{state_key}") or {}
+            if base.get("v") != text and not (record is not None and record.get("v") == text):
+                self.choices.set_device_only({entry.name}, True)
+                self.local.put("foreign:settings", sorted({*self.local.get("foreign:settings", []), entry.name}))
+                return None
         local_changed = state is None or state.get("v") != text
         remote_newer = record is not None and (state is None or record["c"] > state.get("c", [0, 0, ""]))
 

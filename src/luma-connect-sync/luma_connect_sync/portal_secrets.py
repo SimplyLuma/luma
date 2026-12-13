@@ -154,11 +154,49 @@ def _stamp(app: str) -> list[int]:
 
 def changed(engine, local, target) -> bool:
     """Cheap: the app's keyring file moved since we last read it."""
+    if engine.refuses(ZONE, target.keychain_name) or local.get(f"foreign:sign_ins:{target.zone}"):
+        return False
     seen = local.get(f"portal:{target.zone}", {})
     return bool(_stamp(target.app)) and seen.get("stamp") != _stamp(target.app)
 
 
+def look_back(local, target) -> None:
+    """The first pass after another account was signed in here: are this app's sign-ins as this account last had them?"""
+    stamp, base = _stamp(target.app), local.get(f"base:portal:{target.zone}") or {}
+    if stamp and stamp == base.get("stamp"):
+        local.put(f"portal:{target.zone}", base)
+    elif stamp:
+        local.put(f"foreign:sign_ins:{target.zone}", {"stamp": None})
+
+
+def kept_apart(engine, local, target) -> bool:
+    """After another account was signed in here: this app's sign-ins aren't as this account last had them here, so they
+    were made meanwhile. They stay in the app; nothing is sent, and nothing stored over them, until they are the
+    account's again."""
+    if engine.refuses(ZONE, target.keychain_name):
+        return True
+    mark = f"foreign:sign_ins:{target.zone}"
+    stamp = _stamp(target.app)
+    held = local.get(mark)
+    if not held:
+        return False
+    if not stamp:
+        local.delete(mark)                     # the app's sign-ins were deleted here: the account's come back
+        return False
+    if held["stamp"] != stamp:
+        here = {fingerprint([entry]) for entry in read(target.app)}
+        _version, record = engine.get(ZONE, target.keychain_name)
+        theirs = {fingerprint([entry]) for entry in (record or {}).get("items") or []}
+        if here and here <= theirs:
+            local.delete(mark)
+            return False
+        local.put(mark, {"stamp": stamp})
+    return True
+
+
 def publish(engine, local, target) -> None:
+    if kept_apart(engine, local, target):
+        return
     if not changed(engine, local, target) or not uses_portal(target.app):
         return
     entries = read(target.app)
@@ -184,6 +222,8 @@ def restore(engine, local, target) -> None:
     """Store the synced sign-ins in this device's copy of the app's keyring, as the app."""
     if engine.zone(ZONE, create=False) is not None:
         engine.fetch(ZONE)
+    if kept_apart(engine, local, target):
+        return
     _version, record = engine.get(ZONE, target.keychain_name)
     items = (record or {}).get("items") or []
     state = local.get(f"portal:{target.zone}", {})

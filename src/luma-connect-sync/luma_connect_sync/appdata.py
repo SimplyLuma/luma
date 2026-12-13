@@ -1155,6 +1155,10 @@ class AppData:
             self.engine.fetch(target.zone)
         _version, head = self.engine.get(target.zone, "head")
         info = self.info(app)
+        back = app in self.local.get("foreign:app_data", [])
+        if back and quiet:
+            self._adopt(target)
+            info = self.info(app)
         base_id = info.get("base") if info.get("owner") == target.owner else None
         remote_new = bool(head) and head["snapshot"] != base_id
         if not quiet:
@@ -1165,13 +1169,17 @@ class AppData:
             return self._state(app, "over_budget")
         if remote_new and apps.newer_build(head, version, version_date):
             return self._state(app, "waiting_update")
+        if back and base_id is None and not self._set_aside(target, head):
+            return self._state(app, "local_only")
         base = self.base_manifest(target) if base_id else None
         opened_here = self.opened_since_sync(app)
-        local_new = self.local_changed(target, base) or (target.kind == "flatpak" and portal_secrets.changed(self.engine, self.local, target))
+        back = back and base_id is None         # what was here is set aside: only the account's copy counts
+        local_new = not back and self.local_changed(target, base) or (target.kind == "flatpak" and portal_secrets.changed(self.engine, self.local, target))
         if target.kind == "flatpak" and not remote_new:
             # A sign-in can change without the folder changing (the keyring file never syncs).
             portal_secrets.restore(self.engine, self.local, target)
         if not local_new and not remote_new:
+            self._returned(app, back)
             return self._state(app, "synced")
         if remote_new and not local_new:
             remote = self.remote_manifest(target, head)
@@ -1179,6 +1187,7 @@ class AppData:
             total = sum(e.get("s", 0) for e in remote["files"].values() if e["t"] == "f")
             self._set_progress(app, "restoring", 0.0, total=total)
             self.apply(target, remote, progress=lambda value: self._set_progress(app, "restoring", value))
+            self._returned(app, back)
             log.info("%s: state from %s applied", app, head.get("device_name") or head.get("device"))
             if target.kind == "flatpak":
                 portal_secrets.restore(self.engine, self.local, target)
@@ -1239,6 +1248,53 @@ class AppData:
             if not remote_new:
                 return self._state(app, "synced")
         return self._state(app, "waiting")
+
+    # -- after another account was signed in here (device_data.py)
+    def look_back(self, apps_here: set[str]) -> None:
+        """The first pass after it: every app with a folder here is compared before anything of it syncs."""
+        left = Path.home() / ".var/app"
+        folders = {path.name for path in left.iterdir()} if left.is_dir() else set()
+        self.local.put("foreign:app_data", sorted(apps_here | folders))
+
+    def _adopt(self, target: Target) -> None:
+        """A folder that is still as this account last synced it here goes on from there."""
+        old = self.local.get(f"base:app:{target.app}") or {}
+        base = self.base_manifest(target)
+        if old.get("base") and old.get("owner") == target.owner and base is not None and not self.local_changed(target, base):
+            self.set_info(target.app, base=old["base"], owner=target.owner)
+            self._returned(target.app, True)
+
+    def _set_aside(self, target: Target, head: dict | None) -> bool:
+        """The folder was changed while another account was signed in. What isn't as this account left it is copied to the
+        kept versions (Settings lists them for VERSION_DAYS), then the account's copy is applied over it. False while
+        the account has no copy of this app: the folder stays as it is and isn't sent."""
+        here = quick_state(target.folder, self.patterns_for(target))
+        dconf = {path: dump for path in (dconf_paths(target.app) if target.kind == "flatpak" else []) if (dump := dconf_dump(path))}
+        if not here and not dconf:
+            return True
+        if not head:
+            return False
+        left = manifest_state(self.base_manifest(target), self.arch)
+        changed = [rel for rel, state in here.items() if left.get(rel) != state]
+        who = f"{self.device_name or 'this device'} (another account)"
+        for rel in changed:
+            source = target.folder / rel
+            if source.is_file() and not source.is_symlink():
+                self.keep_version(target, rel, source, who)
+        if dconf:
+            folder = self.versions_root / target.app
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            for number, (path, dump) in enumerate(sorted(dconf.items())):
+                kept = folder / f"{time.strftime('%Y%m%d-%H%M%S')} settings {number}.dconf"
+                kept.write_text(f"# dconf load {path}\n{dump}")
+                kept.chmod(0o600)
+        log.info("%s: changed while another account was signed in here; %d files kept as a version", target.app, len(changed))
+        return True
+
+    def _returned(self, app: str, back: bool) -> None:
+        if back:
+            self.local.put("foreign:app_data", [other for other in self.local.get("foreign:app_data", []) if other != app])
+            self.local.delete(f"base:app:{app}")
 
     def _state(self, app: str, state: str, **extra) -> str:
         values = {"state": state, "progress": None, **extra}

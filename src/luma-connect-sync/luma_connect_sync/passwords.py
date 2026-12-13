@@ -44,7 +44,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import clock
+from . import clock, device_data
 
 log = logging.getLogger("luma-connect-sync")
 
@@ -260,9 +260,14 @@ class Passwords:
         if before - set(items):
             before &= set(items)
             self.local.put(key, sorted(before))
+        back = device_data.returning(self.local, "passwords")
         outgoing: dict[str, tuple[dict, dict]] = {}
         for name in sorted(set(items) | set(remote) | set(states)):
-            result = self._one(name, items.get(name), remote.get(name), states.get(name), before, outgoing)
+            state = self._kept_apart(name, items.get(name), remote.get(name), states.get(name), back)
+            if state and state.get("foreign"):
+                counts["kept"] += 1
+                continue
+            result = self._one(name, items.get(name), remote.get(name), state, before, outgoing)
             if result:
                 counts[result] += 1
         if outgoing:
@@ -274,7 +279,27 @@ class Passwords:
                     counts["sent"] += 1
                 else:
                     counts["skipped"] += 1
+        if back:
+            device_data.returned(self.local, "passwords")
         return counts
+
+    def _kept_apart(self, name, item, record, state, back: bool) -> dict | None:
+        """The item's state. After another account was signed in here (``back``, the first pass), an item that isn't as this
+        account last had it here was added or changed meanwhile: it stays as it is, marked ``foreign``, and isn't sent. The
+        mark goes when the item is the account's again, or is deleted here (then the account's copy comes back)."""
+        if state is None and back and item is not None:
+            here = fingerprint(item["label"], item["attributes"], item["secret"], item.get("type") or "text/plain")
+            base = self.local.get(f"base:password:{self.zone}:{name}") or {}
+            if not (base.get("synced") and not base.get("gone") and base.get("fp") == here):
+                state = {"foreign": True, "attrs": item["attributes"]}
+                self._put_state(name, state)
+        if not (state and state.get("foreign")):
+            return state
+        here = item and fingerprint(item["label"], item["attributes"], item["secret"], item.get("type") or "text/plain")
+        if item is not None and not (record and not record.get("gone") and record_fingerprint(record) == here):
+            return state
+        self._put_state(name, None)
+        return None
 
     def _one(self, name, item, record, state, before, outgoing) -> str | None:
         if item is not None and never(item["attributes"], item["label"]):

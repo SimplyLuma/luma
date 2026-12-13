@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 
-from . import apps, apps_used, appdata, camera, clipboard, glide, hop, nearby, passwords, portal_secrets, profile, sessions, settings_sync, wifi
+from . import apps, apps_used, appdata, camera, clipboard, device_data, glide, hop, nearby, passwords, portal_secrets, profile, sessions, settings_sync, wifi
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
@@ -129,7 +129,31 @@ def _own_apps(method):
     return call
 
 
+def _held(sync, kind: str) -> bool:
+    """What is here of this data type is another account's: its pass doesn't run (device_data.py)."""
+    owners = getattr(sync, "owners", None)
+    return owners is not None and bool(owners.held(kind))
+
+
+def _apps_apart(local, here: set[str], published: dict) -> set[str]:
+    """Apps added here while another account was signed in: they stay, and this account isn't told about them."""
+    apart = set(local.get("foreign:apps", []))
+    if device_data.returning(local, "apps"):
+        apart |= here - set(local.get("base:apps_seen") or []) - set(published)
+    apart &= here
+    if sorted(apart) != local.get("foreign:apps", []):
+        local.put("foreign:apps", sorted(apart))
+    if device_data.returning(local, "apps"):
+        device_data.returned(local, "apps")
+        local.delete("base:apps_seen")
+    seen = sorted(here - apart)
+    if seen != local.get("apps_seen"):
+        local.put("apps_seen", seen)
+    return apart
+
+
 class Sync:
+    owners: "device_data.Owners | None" = None     # whose the data on this device is
     apps_binding = None                 # this sign-in, as the apps API knows it (apps_api/accounts.py)
     previous: "Sync | None" = None      # the sign-in this one replaced: its last cycle ends before this one's first begins
     heard_seq = 0                       # the newest account sequence the service's long-poll heard of
@@ -159,6 +183,9 @@ class Sync:
         self.device_class = self._device_class(service)
         self.account = Account(self.hub, self.keystore, self.local, self.device_class)
         self.engine = Engine(self.hub, self.account, self.local)
+        self.owners = device_data.Owners(self.local, registration.device, self.account.bundle)
+        self.owners.signed_in()
+        self.engine.refuses = self.owners.refuses
         self.appdata = appdata.AppData(self.engine, self.local, registration.device, registration.name or socket.gethostname())
         # Checked again, live, right before a snapshot is published or an update swapped in (review M3).
         self.appdata.still_quiet = lambda app: app not in quiet_points.running()
@@ -184,6 +211,16 @@ class Sync:
         self.apps_api, self.apps_cycle = apps if apps is not None else make_apps()
         if self.apps_api is not None:
             self.apps_binding = self.apps_api.attach(self)
+
+    def claim_device_data(self, kind: str = "") -> list[str]:
+        try:
+            done = self.owners.claim(kind)
+        except ValueError as error:
+            raise SyncStateError("unknown_category", str(error)) from None
+        if done:
+            self.local.delete("cycle_seq")          # the next cycle isn't idle
+            self.emit("StateChanged")
+        return done
 
     def clipboard_on(self) -> bool:
         settings = self.settings()
@@ -369,6 +406,8 @@ class Sync:
                 return self._record("paused", "Sync is off on this device.")
             if self.last.get("state") == "new":
                 self._record("syncing", "")         # the first cycle after turning Sync on can take a while
+            if self.owners is not None:
+                self.owners.settle()
             self.engine.listing_fresh = True
             listing = self._listed()
             if only_app is None and remote_seq is not None and self._only_light_zones_changed():
@@ -588,11 +627,16 @@ class Sync:
         return strip(a) == strip(b)
 
     def sync_apps(self) -> None:
+        if _held(self, "apps"):
+            return
         self.engine.fetch(apps.ZONE)
         published = self.engine.all(apps.ZONE)
         self._send_targets(published)
         used = apps_used.local_records(self.hub.device, self.device_class)
         mine = apps.local_records(self.hub.device, self.device_class)
+        apart = _apps_apart(self.local, set(mine) | set(used), published)
+        mine = {name: value for name, value in mine.items() if name not in apart}
+        used = {name: value for name, value in used.items() if name not in apart}
         for name, value in {**mine, **used}.items():
             current = published.get(name)
             if current is None or not self._same(current[1], value):
@@ -871,7 +915,17 @@ class Sync:
 
     # ------------------------------------------------------------ app data
     def sync_appdata(self, only_app: str | None = None) -> None:
+        if _held(self, "app_data"):
+            return
         targets = appdata.targets(self.hub.device)
+        if device_data.returning(self.local, "app_data"):
+            self.appdata.look_back(set(targets))
+            self.local.delete("return:app_data")
+        if not _held(self, "sign_ins") and device_data.returning(self.local, "sign_ins"):
+            for target in targets.values():
+                if target.kind == "flatpak":
+                    portal_secrets.look_back(self.local, target)
+            device_data.returned(self.local, "sign_ins")
         waiting: set[str] = set()
         for app, target in sorted(targets.items()):
             if only_app and app != only_app:
@@ -939,6 +993,8 @@ class Sync:
 
     def sync_settings(self, categories: set[str] | None = None, listed: bool = False) -> dict | None:
         self._after_previous()
+        if _held(self, "settings"):
+            return None
         choices = self.system_settings.choices
         if choices.ask_if_new(fresh=not self._kv_prefix("setting:")):
             self.emit("StateChanged")           # Settings and Connect show the one join question
@@ -964,7 +1020,7 @@ class Sync:
     # ------------------------------------------------------------ Wi-Fi and passwords
     def _parts(self) -> list[tuple[str, object]]:
         categories = self.settings()["categories"]
-        return [(name, getattr(self, name)) for name in ("wifi", "passwords") if categories.get(name) and hasattr(self, name)]
+        return [(name, getattr(self, name)) for name in ("wifi", "passwords") if categories.get(name) and hasattr(self, name) and not _held(self, name)]
 
     def _run_part(self, name: str, part) -> None:
         try:
@@ -1206,6 +1262,7 @@ class Sync:
                 "recovery": {"saved_at": self.local.get("recovery_saved_at")},
                 "enabled": settings["enabled"], "categories": settings["categories"], "apps_follow": settings.get("apps_follow", "on"),
                 "phase_one": sorted(PHASE_ONE),
+                "other_account": self.owners.status() if getattr(self, "owners", None) is not None else {},
                 "storage": {"used": usage.get("bytes", 0), "quota": usage.get("quota_bytes", 0)},
                 "devices": len([d for d in hub.get("devices", []) if d["state"] == "member"]), "this_device": self.hub.device,
                 "join_requests_held": self.local.get("join_requests_held", 0),

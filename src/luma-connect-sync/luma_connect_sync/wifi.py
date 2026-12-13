@@ -53,7 +53,7 @@ import pwd
 import time
 import uuid as uuidlib
 
-from . import clock
+from . import clock, device_data
 
 log = logging.getLogger("luma-connect-sync")
 
@@ -349,9 +349,17 @@ class Wifi:
             self.engine.fetch(ZONE)
         remote = {name: value for name, (_v, value, _w) in self.engine.all(ZONE).items() if valid(value)}
         active = self.backend.active_uuids()
+        back, unread = device_data.returning(self.local, "wifi"), False
         outgoing: dict[str, dict] = {}
         for name in sorted(set(profiles) | set(remote) | set(states)):
-            result = self._one(name, profiles.get(name, []), remote.get(name), states.get(name), before, active, outgoing)
+            state = states.get(name)
+            if (state or {}).get("foreign") or (back and state is None and profiles.get(name)):
+                state = self._kept_apart(name, profiles.get(name, []), remote.get(name), state)
+                unread = unread or state == {}
+                if state is not None:
+                    counts["kept"] += 1
+                    continue
+            result = self._one(name, profiles.get(name, []), remote.get(name), state, before, active, outgoing)
             if result:
                 counts[result] += 1
         if outgoing:
@@ -363,7 +371,30 @@ class Wifi:
                     counts["sent"] += 1
                 else:
                     counts["skipped"] += 1              # another device wrote it meanwhile: settled next cycle
+        if back and not unread:
+            device_data.returned(self.local, "wifi")
         return counts
+
+    def _kept_apart(self, name, profiles, record, state) -> dict | None:
+        """As for passwords: a network added or changed here while another account was signed in stays as it is and isn't
+        sent. None when it is this account's; {} when its secrets can't be read now, so nobody can tell yet."""
+        if not profiles:
+            self._put_state(name, None)
+            return None
+        if stays_here(profiles[0]["settings"], profiles[0].get("flags", 0), self.user) is not None:
+            return None
+        read = self._secrets(profiles[0])
+        if read is None:
+            return state or {}
+        body = describe(profiles[0]["settings"], *read)
+        base = self.local.get(f"base:wifi:{name}") or {}
+        if (record and not record.get("gone") and content(record) == body) or \
+                (state is None and base.get("synced") and not base.get("gone") and base.get("fp") == fingerprint(body)):
+            if state is not None:
+                self._put_state(name, None)
+            return None
+        self._put_state(name, {"foreign": True})
+        return {"foreign": True}
 
     def _state_names(self) -> list[str]:
         with self.local.lock:
