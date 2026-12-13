@@ -154,13 +154,6 @@ class Adopt(Case):
         (self.root / "same.jpg").unlink(); self.sync()
         self.assertFalse(any(device != "another device" for key, device in self.pictures["A"].holders if key == sha(jpeg("same"))))
 
-    def test_the_ordinary_pass_loses(self):
-        self.prepare(); self.assertTrue(self.say())
-        with mock.patch.object(adopt, "adopting", lambda *_a: False), mock.patch.object(photos, "MAX_DOWNLOADS_PER_ROUND", 1):
-            for _round in range(8):
-                self.sync(fails=True)
-        self.assertNotIn(sha(jpeg("there")), self.pictures["A"].names(), "hidden: no device lists it any more")
-
     def test_old_state_and_trash_delete_nothing(self):
         """The state of an earlier sign-in lists photos that are gone here, some by way of the Trash."""
         self.prepare()
@@ -250,13 +243,6 @@ class Adopt(Case):
         self.assertEqual(set(self.pictures["A"].names()), want | {sha(jpeg("edited by A")), sha(jpeg("B too"))})
         self.assertNotIn("withheld_count", self.row()); self.assertEqual(len(self.here()), 7)
 
-    def test_the_ordinary_pass_sends_another_accounts(self):
-        self.put("old.jpg", "old"); self.update(); self.join("A"); self.sync(fails=True); self.switch("B"); self.sync(fails=True)
-        self.put("of B.jpg", "of B"); self.switch("A"); self.sync(fails=True); self.assertTrue(self.say())
-        with mock.patch.object(adopt, "adopting", lambda *_a: False):
-            self.sync()
-        self.assertIn(sha(jpeg("of B")), self.pictures["A"].names())
-
     def test_replaced_without_signing_out(self):
         self.put("old.jpg", "old"); self.update(); self.join("A"); self.sync(fails=True); self.join("B"); self.put("of B.jpg", "of B"); self.sync(fails=True)
         self.join("A"); self.sync(fails=True); self.assertTrue(self.say()); self.until_done()
@@ -269,7 +255,7 @@ class Adopt(Case):
         self.assertTrue(self.say())
         with mock.patch.object(photos, "MAX_MANIFEST_ITEMS", 8):
             self.sync(fails=True)
-            self.assertEqual((self.pictures["A"].manifests, self.row()["held_reason"] if library.lasting("photos", self.env) else ""), ([], library.CHECKING))
+            self.assertEqual((self.pictures["A"].manifests, self.row()["held_reason"] if library.lasting("photos", self.env) else ""), ([], library.TOO_MANY))
 
     def test_read_once_and_in_rounds(self):
         """The others don't wait for the photos, and no photo is read a second time."""

@@ -90,23 +90,25 @@ def sniff(head: bytes) -> str | None:
     return None
 
 
-def _walk(root: Path, unreadable=None):
+def _walk(root: Path, unreadable=None, folders: set | None = None):
     for directory, subdirectories, files in os.walk(root, onerror=unreadable, followlinks=False):
         subdirectories[:] = [name for name in subdirectories if not name.startswith(".")]
+        if folders is not None:
+            folders.add(Path(directory))
         for name in files:
             if name.startswith(".") or Path(name).suffix.casefold() not in MEDIA_SUFFIXES:
                 continue
             yield Path(directory) / name
 
 
-def photos_here(root: Path) -> list[Path]:
-    """Every photo under ``root``. PhotoSyncError when the library or a folder in it isn't there or can't be read:
+def photos_here(root: Path, folders: set | None = None) -> list[Path]:
+    """Every photo under ``root``, and in ``folders`` every folder. PhotoSyncError when the library or a folder in it isn't there or can't be read:
     what is missing then says nothing about what the person has."""
     def unreadable(error):
         raise PhotoSyncError(f"The Pictures library can’t be read ({error}). Nothing was sent.") from error
     if not root.is_dir():
         raise PhotoSyncError(f"The Pictures library at {root} is not available. Nothing was sent.")
-    return list(_walk(root, unreadable))
+    return list(_walk(root, unreadable, folders))
 
 
 def _exif_taken(head: bytes) -> str | None:
@@ -294,10 +296,11 @@ def manifest_mark(shas) -> str:
 
 def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, scope: str,
                 environment: dict[str, str] | None, remote_changed: bool, accept_drop: bool = False) -> str:
-    from .connect_adopt import adopting, merge_photos
+    from .connect_adopt import adopting, merge_photos, withhold
     if adopting(state, scope, "photos"):
         return merge_photos(address=address, token=token, device_id=device_id, http=http, state=state, scope=scope,
                             environment=environment)
+    from .connect_library import _load, look
     root = library_directory(environment)
     key = f"{scope}|photos"
     record = state.get(key, {})
@@ -308,7 +311,9 @@ def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, 
     previous = record.get("cache", {})
     taken = dict(record.get("taken", {}))
     items, cache = scan(root, previous, taken)
-    withheld = set(state.get(f"{scope}|photos-withheld", ()))
+    withheld, unknown = withhold(state, scope, environment, cache)
+    if unknown:
+        raise PhotoSyncError("Photos arrived that Luma hasn’t checked yet. Nothing was sent; the next pass looks again.")
     items = [item for item in items if item["sha256"] not in withheld]
     local = {item["sha256"] for item in items}
     held = {entry[2] for entry in previous.values()} - withheld
@@ -339,9 +344,10 @@ def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, 
     if listing is not None:
         # Only what the account still has can be taken back.
         carry &= set(by_listing)
-    known = sorted(withheld & by_listing.keys())
-    if known:       # another device sent it: it is the account's, and this device's from the next round on
-        state[f"{scope}|photos-withheld"] = sorted(withheld.difference(known))
+        if "downloaded" not in record and len(local | by_listing.keys()) <= MAX_MANIFEST_ITEMS:
+            carry |= by_listing.keys() - local - withheld      # a new sign-in: what is gone from here since the last one isn't deleted
+    if withheld & by_listing.keys():    # another device sent it: it is the account's, and this device's from the next round on
+        withhold(state, scope, environment, cache, by_listing)
     carried = [{field: by_listing[sha][field] for field in ("sha256", "name", "size", "mime", "taken_at")}
                for sha in sorted(carry)]
     manifest_print = manifest_mark(local | carry)
@@ -385,6 +391,8 @@ def sync_photos(*, address: str, token: str, device_id: str, http, state: dict, 
     if downloaded:
         # The new files belong in this device's manifest; the next round sends it.
         record["manifest"] = ""
+        if signed := _load(environment):
+            look(signed, environment)       # this account's, also when their drive goes before the next pass
     state[key] = record
     return f"photos: {len(items)} in library, uploaded {uploaded}, downloaded {downloaded}" + (
         ", more next round" if more else "") + note
