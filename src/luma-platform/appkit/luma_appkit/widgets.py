@@ -22,7 +22,7 @@ gi.require_version("Gsk", "4.0")
 gi.require_version("Graphene", "1.0")
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Graphene, Gsk, Gtk, Pango, LumaAppearance, LumaUI  # noqa: E402
 
-from . import lumaui_tokens, window_frame, window_policy
+from . import _popovers, lumaui_tokens, window_frame, window_policy
 from ._weakly import weakly
 from .commands import CommandRegistry
 # The menu is one component, defined once, in menus.py.
@@ -193,6 +193,7 @@ def _portal_prefers_dark() -> bool:
 
 
 def install_appkit() -> None:
+    _popovers.install()
     display = Gdk.Display.get_default()
     if display is None or display in _appkit_providers:
         return

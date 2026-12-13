@@ -249,7 +249,7 @@ deaf.update(name for name, owner in owners if owner() is None)
 failures += [f"a handler of {name} is gone while the widget shows" for name in sorted(deaf)]
 
 # An app's own menu on a bar button, as Disks does, and the bar replaced under it: the menu comes
-# off the button that goes, and closing it afterwards is safe.
+# off the button that goes, and closing it afterwards is safe. The same for a plain box.
 for make in (lambda: menus.Menu(registry()), lambda: Gtk.Popover(child=label())):
     center = kit.ActionCenter()
     holder.append(center)
@@ -267,6 +267,15 @@ for make in (lambda: menus.Menu(registry()), lambda: Gtk.Popover(child=label()))
             break
         popover.popdown()
         popover.unparent()
+    box = Gtk.Box()
+    holder.append(box)
+    popover = make()
+    popover.set_parent(box)
+    holder.remove(box)
+    box = None
+    collect()
+    if popover.get_parent() is not None:
+        failures.append(f"a {type(popover).__name__} is still on a box that has gone")
     popover = None
     holder.remove(center)
     center = None

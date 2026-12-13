@@ -32,12 +32,13 @@ def lets_go(widget: Gtk.Widget) -> None:
     widget.connect("destroy", _let_go)
 
 
-def _parent_changed(popover: Gtk.Popover, _property: object) -> None:
-    parent = popover.get_parent()
-    if parent is not None:
+def install() -> None:
+    """Every popover an app puts on a widget leaves with it, GTK's own and the kit's alike."""
+    if "set_parent" in Gtk.Popover.__dict__:
+        return
+    set_parent = Gtk.Widget.set_parent
+
+    def set_popover_parent(popover: Gtk.Popover, parent: Gtk.Widget) -> None:
+        set_parent(popover, parent)
         lets_go(parent)
-
-
-def leaves_with_parent(popover: Gtk.Popover) -> None:
-    """The same for whichever widget the popover is put on."""
-    popover.connect("notify::parent", _parent_changed)
+    Gtk.Popover.set_parent = set_popover_parent

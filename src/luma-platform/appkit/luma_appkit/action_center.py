@@ -62,7 +62,6 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, GLib, GObject, Graphene, Gtk, Pango  # noqa: E402
 
-from ._popovers import lets_go
 from ._weakly import kept, weakly
 from . import icons, lumaui  # noqa: E402
 from . import lumaui_tokens as tokens  # noqa: E402
@@ -383,7 +382,6 @@ def make_control(item: object, *, size: str = "bar") -> Gtk.Widget:
     if item.dropdown_size not in ("regular", "compact", "view", "chip"):
         raise ValueError("dropdown_size is regular, compact, view or chip")
     button = Gtk.Button(valign=Gtk.Align.CENTER, sensitive=item.sensitive)
-    lets_go(button)
     button.add_css_class("lumaui-bar-button")
     button.add_css_class(size)
     if item.text_glyph:
