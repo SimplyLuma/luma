@@ -133,11 +133,13 @@ class AppStore:
 
     def keep_unsent(self) -> None:
         """Everything that is on the Hub goes; what never left stays, as the person's data on this device. It is offered
-        again once the account syncs here again (cycle._reoffer)."""
+        again once the account syncs here again (cycle._reoffer). An on-demand file this device gave is the only copy:
+        it stays too, and the record finds it again when it comes back from the Hub."""
         with self.lock:
             self.keep_pending_local()
+            only_here = self.held_files()
             for label in self.labels():
-                self.reset_zone(label, self.zone(label, create=False)["epoch"])
+                self.reset_zone(label, self.zone(label, create=False)["epoch"], only_here)
 
     def destroy(self) -> None:
         """Everything this app has on this device: mirror, outbox, leases, files (§9.3)."""
@@ -181,11 +183,11 @@ class AppStore:
             self.recount()
         return sorted(assets)
 
-    def reset_zone(self, label: str, epoch: int) -> None:
+    def reset_zone(self, label: str, epoch: int, keep_files: frozenset[str] | set[str] = frozenset()) -> None:
         """The zone moved to another epoch elsewhere (deleted, restored or purged): synced copies go, local-only writes stay."""
         with self.lock:
             keep = [row for lbl, row in self.pending(label) if row["pending"].get("local")]
-            kept_assets = {a for row in keep for a in model.asset_ids(row["pending"].get("vs", []))}
+            kept_assets = {a for row in keep for a in model.asset_ids(row["pending"].get("vs", []))} | keep_files
             for asset in self.drop_zone(label):
                 if asset not in kept_assets:
                     self.drop_file(asset)
@@ -513,6 +515,11 @@ class AppStore:
         with self.lock:
             self.db.execute("DELETE FROM files WHERE asset=?", (name,))
         self.unlink(name)
+
+    def held_files(self) -> set[str]:
+        """On-demand files this device gave: the Hub never has them, so this may be the only copy."""
+        with self.lock:
+            return {row[0] for row in self.db.execute("SELECT asset FROM files WHERE kind='held'")}
 
     def held_bytes(self) -> int:
         """On-demand bytes held on this device (never on the Hub); a device-local cap applies (review L1)."""

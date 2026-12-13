@@ -130,7 +130,10 @@ class Service(OverviewMethods, RecordsMethods):
 
     def next_sign_in(self) -> None:
         """For a thread that loops: from here on it works for the account signed in now."""
-        self._try_sign_in()
+        try:
+            self._try_sign_in()
+        except Exception:  # noqa: BLE001 - logged; the thread goes on, and a Hub whose sign-in ended sends nothing
+            log.exception("Following the sign-in failed")
         self._pins.service, self._pins.sync = self, self._sync
 
     def __init__(self, sync: Sync | None = None) -> None:
@@ -181,6 +184,7 @@ class Service(OverviewMethods, RecordsMethods):
         self.clipboard_wake = threading.Event()
         self._sign_in_lock = threading.Lock()     # the sync thread and a D-Bus call may both notice a sign-in
         self.registration_moved = threading.Event()
+        self.switched = threading.Event()         # another sign-in since the long-poll began its own
         if sync is not None:
             self._equip(sync)
         else:
@@ -311,6 +315,7 @@ class Service(OverviewMethods, RecordsMethods):
 
     def poller(self) -> None:
         attempt, poll = 0, LongPoll()
+        self.switched.clear()
         while not self.stop.is_set() and self.sync is self._sync:
             if self.sync is None or not self.sync.account.activated():
                 # Nothing to wait for on the Hub until Sync is turned on here (the sync thread says when it is).
@@ -352,10 +357,10 @@ class Service(OverviewMethods, RecordsMethods):
                     self.clipboard_wake.set()           # after the listing, so the clipboard reads it
                     self.wake.set()
                     self._pace()
-                self.stop.wait(poll.hold(started, timeout, news))
+                self._pause(poll.hold(started, timeout, news))
             except Offline:
                 attempt += 1
-                self.stop.wait(backoff(attempt))
+                self._pause(backoff(attempt))
             except HubError as error:
                 attempt += 1
                 pause = error.retry_after or backoff(attempt)
@@ -363,11 +368,15 @@ class Service(OverviewMethods, RecordsMethods):
                     pause = min(pause, REFUSED_RETRY)
                     if not self.sync.hub_refuses():
                         self._ask_account()
-                self.stop.wait(pause)
+                self._pause(pause)
             except Exception:  # noqa: BLE001 - an answer that makes no sense: this thread outlives it
                 attempt += 1
                 log.exception("The Hub's answer to a wait couldn't be read")
-                self.stop.wait(backoff(attempt))
+                self._pause(backoff(attempt))
+
+    def _pause(self, seconds: float) -> None:
+        """The long-poll's pauses are for one sign-in: the next one's first wait starts at once."""
+        self.switched.wait(seconds)
 
     def _pace(self) -> None:
         """Past half the Hub's hourly allowance, changes elsewhere gather for a while before the next wait: a busy
@@ -379,7 +388,7 @@ class Service(OverviewMethods, RecordsMethods):
             log.info("Hub requests: %d in the last hour; changes from other devices are gathered for %.0f s",
                      self.sync.hub.last_hour(), delay)
         self._pacing = True
-        self.stop.wait(delay)
+        self._pause(delay)
         if self.sync.hub.pace() <= 0:
             self._pacing = False
 
@@ -460,6 +469,7 @@ class Service(OverviewMethods, RecordsMethods):
             self.stop.set()
             self.settings_wake.set()
             self.registration_moved.set()
+            self.switched.set()
             if self.sync is not None:
                 self.sync.cameras.shutdown()      # streams end with the service; asks are withdrawn
             self.watcher.stop()
@@ -995,18 +1005,22 @@ class Service(OverviewMethods, RecordsMethods):
         signed in. Asked before every D-Bus call and cycle and when the file changes; cheap while nothing did: one stat.
 
         Whatever this answers, a request never goes out for a sign-in that has ended: the old Sync's Hub asks the same
-        file before each one (Hub.signed_in). Work under way keeps the Sync it began with and ends at its next request."""
-        sign_in = self.sign_in
-        if sign_in is None or self._is_for(self._sync, sign_in.now()):
+        file before each one (Hub.signed_in). Work under way keeps the Sync it began with and ends at its next request.
+        Raises when it can't tell who is signed in, or can't take the apps' data away from the one who was: then no call
+        is answered, rather than with another person's data."""
+        if self.sign_in is None or self._follows(self.sign_in.look()):
             return self._sync is not None
         with self._sign_in_lock:
-            old = self._sync
-            if self._is_for(old, sign_in.now()):
+            old, now = self._sync, self.sign_in.look()
+            if self._follows(now):
                 return old is not None
             if old is not None:
                 old.hub.retire()
-            sync, now = None, sign_in.now()
-            device = now.device if now is not None else ""
+            api, device, moved = self.apps[0], now.device if now is not None else "", False
+            if api is not None and api.binding.device != device:
+                api.detach(device)          # before anything can fail: from here on apps have this sign-in's own data
+                moved = True
+            sync = None
             if now is not None:
                 try:
                     sync = Sync(apps=self.apps, service=True)
@@ -1015,16 +1029,21 @@ class Service(OverviewMethods, RecordsMethods):
                         log.warning("Sync can't start yet: %s", error)
                 except Exception:  # noqa: BLE001 - logged; signed out until it can start
                     log.exception("Sync can't start for this sign-in")
-            if sync is None and old is None:
+            if sync is None and old is None and not moved:
                 return False
             if sync is not None:
                 self._equip(sync, old)
-            elif self.apps[0] is not None:
-                self.apps[0].detach(device)     # signed out, or a sign-in Sync can't start for: nothing leaves
+            elif api is not None and api.binding.engine is not None:
+                api.detach(device)          # Sync got as far as the apps before it failed
             self._sync = sync               # published last: other threads only see a ready Sync
         log.info("Signed in to Luma Connect: Sync is ready" if sync is not None else "Signed out of Luma Connect: Sync waits")
         self._signed_in(old)
         return sync is not None
+
+    def _follows(self, registration) -> bool:
+        """Sync and the apps' data are those of this registration."""
+        api, device = self.apps[0], registration.device if registration is not None else ""
+        return self._is_for(self._sync, registration) and (api is None or api.binding.device == device)
 
     @staticmethod
     def _is_for(sync: Sync | None, registration) -> bool:
@@ -1054,7 +1073,8 @@ class Service(OverviewMethods, RecordsMethods):
             for name in ("StateChanged", "AppsChanged", "ContinueOfferChanged", "CamerasChanged", "GlidePeersChanged",
                          "HopPeersChanged", "NearbyPeersChanged"):
                 GLib.idle_add(self._signal, name, ())
-            self._apps_status_changed()
+        self._apps_status_changed()
+        self.switched.set()
         self.poll_wake.set()
         self.wake.set()                     # the first cycle runs now
 

@@ -90,7 +90,7 @@ class TwoAccounts(Case):
 
     def test_the_account_handle_is_the_apps_own(self) -> None:
         a, b = (d.api.get_status(d.ctx())["account"] for d in (self.a, self.b))
-        self.assertEqual(a, b)
+        self.assertNotEqual(a, b)               # it is for one device: it says nothing about the person anywhere else
         self.assertRegex(a, r"^[0-9a-f]{32}$")
         other = dataclasses.replace(self.a.ctx(), app="org.example.Notes")
         self.assertNotEqual(self.a.api._account_handle(other), a)

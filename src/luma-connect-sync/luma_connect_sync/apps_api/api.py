@@ -28,7 +28,7 @@ from .. import crypto
 from . import assets as asset_io
 from . import directory as dirmod
 from . import identity, model
-from .accounts import Accounts, Binding, in_account
+from .accounts import LOCAL, Accounts, Binding, in_account, owned
 from .limits import (MAX_ASSETS_PER_RECORD, MAX_HELD_PER_APP, MAX_INLINE_ASSET, MAX_LEASE_SECONDS, MAX_LEASES, MAX_LIST,
                      MAX_ON_DEMAND_ASSET, MAX_RECORDS_PER_CALL, MAX_VERSIONS, OPEN_BYTES, OPEN_COPIES, OUTBOX_CAP, REREQUESTS_PER_DAY,
                      ApiError, Bucket, CallGate, check_base, check_label, check_name, check_options, check_value)
@@ -186,10 +186,13 @@ class AppsApi(Accounts):
     # ------------------------------------------------------------ stores
     def store(self, owner: str, app: str, scope: str | None = None) -> AppStore:
         """The app's store for the account signed in (or the one named by ``scope``)."""
-        scope = scope or self.now.scope
-        key, name = self.store_key(scope, owner, app), app_key(owner, app)
-        with self.lock:
+        with self.lock:                                 # the scope too: the stores may have just moved to another
+            scope = scope or self.now.scope
+            key, name = self.store_key(scope, owner, app), app_key(owner, app)
             existing = self.stores.get(key)
+            if existing is None and self._from_before(scope, name):
+                self._move(LOCAL, scope, owner, app)
+                existing = self.stores.get(key)
             if existing is None:
                 existing = self.stores[key] = AppStore(self._root(scope), owner, app, key)
                 index = self._index(scope)
@@ -197,13 +200,17 @@ class AppsApi(Accounts):
                     self._put_index(scope, {**index, name: {"owner": owner, "app": app}})
             return existing
 
+    def _from_before(self, scope: str, name: str) -> bool:
+        """The store is from before any sign-in, and this is the first sign-in the app is used under."""
+        return owned(scope) and name in self._index(LOCAL) and name not in self._index(scope)
+
     def known_stores(self) -> list[tuple[str, str]]:
         return [(v["owner"], v["app"]) for v in self._index(self.now.scope).values()]
 
     def forget_store(self, owner: str, app: str, scope: str | None = None) -> None:
-        scope = scope or self.now.scope
         name = app_key(owner, app)
         with self.lock:
+            scope = scope or self.now.scope
             store = self.stores.pop(self.store_key(scope, owner, app), None) \
                 or (AppStore(self._root(scope), owner, app) if (self._root(scope) / name).is_dir() else None)
             if store is not None:
@@ -220,9 +227,10 @@ class AppsApi(Accounts):
 
     def _migrate(self, fingerprint: str, owner: str, app: str) -> None:
         """Writes kept under the signing key while the app wasn't approved move to the approved owner's store."""
-        if not (self._root(self.now.scope) / app_key(f"key:{fingerprint}", app)).is_dir():
-            return
         with self.lock:
+            scope, name = self.now.scope, app_key(f"key:{fingerprint}", app)
+            if not (self._root(scope) / name).is_dir() and not self._from_before(scope, name):
+                return
             self._merge(self.store(f"key:{fingerprint}", app), self.store(owner, app))
             self.forget_store(f"key:{fingerprint}", app)
 

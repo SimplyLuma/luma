@@ -113,7 +113,11 @@ def load_registration(path: Path | None = None) -> Registration | None:
 
 
 class SignIn:
-    """Who is signed in on this device now: the registration file, read again only when it changed (one ``stat``)."""
+    """Who is signed in on this device now: the registration file, read again only when it changed (one ``stat``).
+
+    No file, or one that can't be used (damaged, not private): signed out. An error that says nothing about the file (no
+    free descriptor, no memory, an I/O error) is neither: it isn't remembered, and until a look succeeds nobody is
+    answered or sent for."""
 
     def __init__(self, path: Path | None = None) -> None:
         self.path = path or connect_directory() / "device.json"
@@ -121,22 +125,30 @@ class SignIn:
         self._seen: object = ()
         self._now: Registration | None = None
 
-    def now(self) -> Registration | None:
-        """None: signed out, or the file can't be used (then nothing is sent for anyone until it can)."""
+    def look(self) -> Registration | None:
+        """Who is signed in, or OSError: it can't be told now."""
         with self._lock:
             try:
                 info = self.path.stat()
                 stamp = (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size, self.path.parent.stat().st_mode)
-            except OSError:
+            except (FileNotFoundError, NotADirectoryError, PermissionError):
                 stamp = None
             if stamp != self._seen:
                 try:
                     self._now = load_registration(self.path) if stamp else None
-                except (HubError, OSError, ValueError) as error:
+                except (HubError, PermissionError, ValueError) as error:
                     log.warning("The Luma Connect registration can't be used: %s", error)
                     self._now = None
                 self._seen = stamp
             return self._now
+
+    def now(self) -> Registration | None:
+        """None: signed out, or it can't be told now (then nothing is sent for anyone until it can)."""
+        try:
+            return self.look()
+        except OSError as error:
+            log.warning("The Luma Connect registration can't be read now: %s", error)
+            return None
 
     def holds(self, registration) -> bool:
         """``registration`` is still the sign-in of this device. Its name may have changed."""

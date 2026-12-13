@@ -562,15 +562,15 @@ class AppsPortal:
     def _follow_account(self, api) -> None:
         """Subscriptions go on with the store of the account signed in now. An app that was told about another one hears
         StatusChanged, and Changed with ``reset`` for its zones; nothing of the other account's is signalled to it."""
-        with self.lock:
+        api.settle_account()                # it may have joined Sync: the stores move before the signals go out
+        with self.lock, api.lock:
             moved = []
             for sender, sub in self.subs.items():
-                key = api.store_key(api.binding.scope, sub["owner"], sub["caller"].app)
+                key = api.store(sub["owner"], sub["caller"].app).key
                 if key != sub["key"]:
                     sub["key"] = key
                     if not api.knows(sender):
                         moved.append((key, sorted(sub["zones"])))
-        with api.lock:
             for key, zones in moved:
                 api.events.append((key, "StatusChanged", "", {}))
                 api.events.extend((key, "Changed", zone, {"reset": True}) for zone in zones)
