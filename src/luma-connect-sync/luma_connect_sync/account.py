@@ -43,6 +43,7 @@ from .keystore import KeystoreError
 
 log = logging.getLogger("luma-connect-sync")
 STEPS = "account-key-steps"          # the zone that keeps each account key for the members that were away
+MAX_MISSING_KEYS = 1000              # zone keys made at once for a zone that counts from 1 again (as Engine's)
 MAX_CHECKS, MAX_COMPARED = 2000, 50_000      # of the steps a device takes after it was away
 
 
@@ -597,6 +598,7 @@ class Account:
             # One more than the newest this device knows of. A zone that was deleted and made again counts from 1 on the
             # Hub, which takes the keys only in order: those in between go along.
             fresh = max(zone["generation"], self.local.get("zone_generations", {}).get(zone["zone"], 0), floor.get(zone["zone"], 0)) + 1
+            fresh = min(fresh, zone["generation"] + MAX_MISSING_KEYS)
             fresh_generations[zone["zone"]] = fresh
             zone_keys += [{"zone": zone["zone"], "generation": generation,
                            "envelope": b64(new.wrap_zone_key(zone["zone"], generation, secrets.token_bytes(32)))}
@@ -616,6 +618,12 @@ class Account:
             if error.code == "epoch_conflict":   # another device replaced it first; adopt it only if it passes every check
                 self._take_envelope(bundle)
                 return self.bundle().epoch, None  # type: ignore[union-attr]
+            if words and not isinstance(error, Offline) and error.status < 500:         # refused: these words never count
+                if before:
+                    self.keystore.put(self.device, "recovery-next", "\n".join(before).encode())
+                else:
+                    self.local.delete("recovery_next")
+                    self.keystore.delete(self.device, "recovery-next")
             raise
         self._keep(new)
         self.local.put("zone_floor", {**self.zone_floor(), **fresh_generations})
