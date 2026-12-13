@@ -1413,7 +1413,7 @@ def set_service(service: str, on: bool, *, environment: dict[str, str] | None = 
 
 def sign_out(*, device_id: str = "", environment: dict[str, str] | None = None, http=None, out=None) -> str:
     """Sign a device out of Luma Connect. For this device, keep every local file."""
-    from .connect_library import after_sign_out, settle_owners
+    from .connect_library import after_sign_out, settle_owners, signed_out
     from .connect_services import disconnect_calendar, stop_units
     stream = sys.stdout if out is None else out
     identity = load_identity(environment)
@@ -1436,6 +1436,7 @@ def sign_out(*, device_id: str = "", environment: dict[str, str] | None = None, 
                     raise ConnectError(f"The hub could not sign this device out: {error}") from None
             stop_units()
             # Whose the libraries are, and what was last acknowledged, stay for the next sign-in.
+            signed_out(environment)
             _save_state(after_sign_out(state), environment)
             device_file(environment).unlink(missing_ok=True)
             # The cache of other devices' history is cloud data, not this device's.

@@ -98,7 +98,8 @@ def answer(choice: str, *, account: str, device: str, services, environment=None
 
 
 def _merging(entry: dict, account: str) -> bool:
-    return entry.get("away", {}).get("adopt") == account or entry.get("account") == account
+    away = entry.get("away", {})
+    return away["adopt"] == account and not away.get("ended") if "adopt" in away else entry.get("account") == account
 
 
 # ----------------------------------------------------------------- hooks of Libraries
@@ -107,7 +108,7 @@ def pending(libraries, service: str) -> bool:
     """Whether this library is being taken into the account signed in now. What earlier sign-ins acknowledged
     goes once, before the first pass; what is withheld stays."""
     away = libraries.data["libraries"].get(service, {}).get("away") or {}
-    if not libraries.account or away.get("adopt") != libraries.account:
+    if not libraries.account or away.get("adopt") != libraries.account or away.get("ended"):
         return False
     if away.get("start"):
         _forget(libraries, service)
