@@ -23,7 +23,8 @@ service. A service missing from ``RETURN`` is never let through.
 ``libraries.json`` beside the sync state, kept through a sign-out. It names no account, only hashes:
 ``signed_in`` {registration, account, first, before}; ``accounts`` {account: its registrations here};
 ``libraries`` {service: {account, away: {before, after}, left: [items still held], different: registration compared
-in vain (connect_recognise)}}; ``held`` {service: reason} for every service,
+in vain (connect_recognise), empty: the photo folder
+that had nothing in it (connect_empty)}}; ``held`` {service: reason} for every service,
 on or off: what ``status``, the apps (``why_held``) and luma-coeditd go by; ``lasting``: those of them held by
 the pass before as well. ``before`` and ``after`` name files next to it with a mark for every page and photo
 (``_remember``); ``before`` is null when it wasn't taken as the other account signed in. ``signed_in`` also has
@@ -295,9 +296,19 @@ def why_held(service: str, environment=None, item: str = "") -> str:
     return sentence(service, reason, environment) if reason else ""
 
 
+def ask_held(service: str, answer, item: str = "") -> None:
+    """``answer(why_held(...))`` for an app's window, which never waits for Connect: at once, or in a sandbox from the
+    main loop when the host has answered. Until then nothing is known: what is saved is saved here, and nothing opens live."""
+    if os.environ.get("FLATPAK_ID"):
+        from .collaboration_transport import ask_library_notice
+        ask_library_notice(answer)
+    else:
+        answer(why_held(service, item=item))
+
+
 def held_row(service: str, environment=None) -> dict:
     """What ``status`` says of a service that is on: ``held``, the sentence or "". A library of another or of no
-    known account also has ``held_reason`` and, where it is cheap to know, ``local_count``: how much of it is here.
+    known account also has ``held_reason`` and, where it is cheap to know, ``local_count``: how much of it is here, never 0.
     Any other reason is left out while it is new. Once it lasts it is ``changed-meanwhile`` for what doesn't end by
     itself (messages, calls, photos added or removed meanwhile), else ``checking``."""
     reason = _reason_held(service, environment)
@@ -309,7 +320,7 @@ def held_row(service: str, environment=None) -> dict:
     if reason in (OTHER, OWNER_UNKNOWN):
         row["held_reason"] = reason
         count = _local_count(service, environment)
-        if count is not None:
+        if count:       # none to be seen, and still not known to be empty: shown without a number
             row["local_count"] = count
     return row
 
@@ -360,62 +371,6 @@ def _local_count(service: str, environment) -> int | None:
     except Exception:  # noqa: BLE001 - a count is extra: status never fails over it
         pass
     return None
-
-
-def _tables(path: Path, *, but=()) -> bool:
-    """Whether a database has a row in any table, those named in ``but`` left out."""
-    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)) as database:
-        names = [row[0] for row in database.execute("SELECT name FROM sqlite_master WHERE type='table'")]
-        if not names:
-            raise ValueError("not set up yet")
-        return any(database.execute(f'SELECT 1 FROM "{name}" LIMIT 1').fetchone() for name in names
-                   if name not in but and not name.startswith("sqlite_"))
-
-
-def _empty(service: str, environment) -> bool:
-    """Whether nothing of this service is on this device for certain: its store is there, can be read, and holds
-    no item, nothing deleted and nothing waiting to be sent."""
-    try:
-        if service == "notes":
-            from .connect_sync import notes_store_path
-            return not _tables(notes_store_path(environment), but=("metadata", "kept_versions", "note_crdt"))
-        if service == "photos":
-            return False    # an empty folder looks the same as one whose drive isn't mounted
-        if service in ("messages", "calls"):
-            from .connect_messages import _store
-            return not _tables(_store(service, environment)[0], but=("meta", "metadata"))
-        if service == "calendar":
-            from .calendar_backend import export_ics, list_sources, task_lists
-            from .connect_calendar import LOCAL_CALENDAR
-            from .connect_tasks import LOCAL_TASK_LIST
-            uids = {*(source.uid for source in list_sources()), *task_lists()[0]}
-            return ({LOCAL_CALENDAR, LOCAL_TASK_LIST} <= uids and not any(uid.startswith("luma-connect-") for uid in uids)
-                    and "BEGIN:VEVENT" not in export_ics(LOCAL_CALENDAR)
-                    and "BEGIN:VTODO" not in export_ics(LOCAL_TASK_LIST, tasks=True))
-        if service == "contacts":
-            from .connect_contacts import LOCAL_BOOK, _all_cards, _client, _modules
-            data_server, book, _contacts, _glib = _modules()
-            registry = data_server.SourceRegistry.new_sync(None)
-            uids = {source.get_uid() for source in registry.list_sources(data_server.SOURCE_EXTENSION_ADDRESS_BOOK)}
-            return (LOCAL_BOOK in uids and not any(uid.startswith("luma-connect-") for uid in uids)
-                    and not _all_cards(_client(registry, LOCAL_BOOK, book)))
-        if service == "tide-sources":
-            from .connect_tide import library
-            with closing(sqlite3.connect(f"file:{library(environment)[0]}?mode=ro", uri=True, timeout=5)) as database:
-                return not any(database.execute(f"SELECT 1 FROM {rows} LIMIT 1").fetchone() for rows in (
-                    "sources WHERE local=0", "tracks WHERE favorite=1", "playlists"))
-        from .connect_collections import COLLECTIONS
-        collection = next(entry for entry in COLLECTIONS if entry.name == service)
-        path = collection.path(environment)
-        if service == "leaf-books":
-            found = collection.read(path)
-            return path.is_file() and found is not None and not found[0]
-        value = json.loads(path.read_text(encoding="utf-8"))
-        # As the file has it, also what connect_collections wouldn't send.
-        return not value if isinstance(value, list) else not any(
-            value[name] for name in (("places",) if service == "weather-places" else ("world", "alarms")))
-    except Exception:  # noqa: BLE001 - not there yet, or not readable: that is not empty
-        return False
 
 
 def settle_owners(**how) -> None:
@@ -627,11 +582,18 @@ class Libraries:
         if service not in RETURN:
             return OWNER_UNKNOWN
         entry = self.data["libraries"].setdefault(service, {"account": ""})
+        if entry.get("empty"):
+            from .connect_empty import same_folder
+            if not same_folder(entry["empty"], self.environment):
+                return OWNER_UNKNOWN    # this account's only because the folder was empty; it is a drive's or another one now
         if not entry["account"]:
             if not self._first_owner(service):
+                from .connect_empty import empty, photo_folder
                 from .connect_recognise import recognised
-                if _empty(service, self.environment):
+                if empty(service, self):
                     self.start_over(service)
+                    if service == "photos":
+                        entry["empty"] = photo_folder(self.environment)
                 elif not (enabled and recognised(self, service)):
                     return OWNER_UNKNOWN
                 entry.pop("away", None)
@@ -668,7 +630,7 @@ class Libraries:
                 self.state[f"{self.scope}|{suffix}"] = record
         for suffix in ("revision", "revision-held"):       # everything is fetched, whatever another service saw
             self.state.pop(f"{self.scope}|{suffix}", None)
-        if service == "notes" and agreed is None:
+        if service == "notes" and agreed is None and notes_store_path(self.environment).exists():
             from .notes_backend import NotesStore
             store = NotesStore(notes_store_path(self.environment))
             try:
