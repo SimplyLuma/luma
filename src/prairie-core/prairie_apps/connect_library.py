@@ -730,10 +730,26 @@ def returning(state: dict, scope: str, service: str) -> bool:
 _VOLATILE = re.compile(r"(LAST-MODIFIED|DTSTAMP|CREATED|SEQUENCE|REV|PRODID|X-EVOLUTION[^:;]*)[:;]", re.IGNORECASE)
 
 
+_HEAD = re.compile(r'((?:[^":]|"[^"]*")*):(.*)', re.DOTALL)
+_PARAMETER = re.compile(r';((?:[^";]|"[^"]*")*)')
+
+
+def _said(line: str) -> str:
+    """One line, its parameters in one order and without the quotes a server may leave out, its value without the
+    backslashes one may add (an address with a ";"). Evolution's own parameters go: it adds one to every phone number."""
+    found = _HEAD.fullmatch(line)
+    if not found:
+        return line
+    name = found[1].split(";", 1)[0]
+    parameters = sorted(entry.replace('"', "") for entry in _PARAMETER.findall(found[1][len(name):])
+                        if not entry.upper().startswith("X-EVOLUTION"))
+    return ";".join((name, *parameters)) + ":" + re.sub(r"\\([;,])", r"\1", found[2])
+
+
 def contents(text: str) -> str:
     """What a card, event or task says, however and whenever it was written down."""
     lines = re.sub(r"\r?\n[ \t]", "", text).splitlines()
-    return _hash("\n".join(sorted(line for line in lines if line and not _VOLATILE.match(line))))
+    return _hash("\n".join(sorted(_said(line) for line in lines if line and not _VOLATILE.match(line))))
 
 
 def copied(state: dict, scope: str, kind: str, items: dict[str, str], theirs) -> None:
