@@ -297,6 +297,7 @@ class CutOff(Dav):
                 None if forced else self.leave, lambda: self.join("A"), run, run, run]
 
     def play(self, forced, at):
+        self.doCleanups()       # of the run before: its stores would stay open
         self.setUp()
         left = [at]
         def counted(real, after=False):
