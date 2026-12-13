@@ -202,7 +202,8 @@ def follow_records(sync, store: NotesStore, remote: dict, revision, *, cut_short
     if not cut_short:
         sync.held |= present   # Written there since the list was read: the next pass takes it.
     if owed:
-        finished = record.get("finished", isinstance(record.get("pulled_revision"), int))
+        finished = (record.get("finished", isinstance(record.get("pulled_revision"), int))
+                    and not getattr(sync, "other_library", False))
         sync.held |= {i for i in wanted - gone.keys() if i in acked or not finished}
     seen = {}
     for note_id in gone.keys() & trashed.keys():
