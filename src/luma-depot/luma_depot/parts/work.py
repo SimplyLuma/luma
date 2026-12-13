@@ -58,8 +58,7 @@ def work_line(store: Store, item_id: str, words: Gtk.Label) -> Gtk.Label:
         words.add_css_class("dq-work")
         if work.failed:
             words.set_wrap(True)
-            words.set_lines(2)
-            words.set_tooltip_text(work.failed)  # a narrow row cuts a long sentence
+            words.set_lines(4)  # the whole sentence on a phone
         else:
             follow(words, store, item_id, lambda now: words.set_label(rules.work_line(now)))
     return words
