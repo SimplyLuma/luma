@@ -1007,6 +1007,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         self.page_key=key
         page={'account':self._account_page,'sync':self._sync_page,'devices':self._devices_page,'phones':self._phones_page}[panel]()
         page.panel=panel
+        if self.compact and self.shape=='account' and panel!='account':page.box.set_margin_top(102)   # under the floating Back, as box.cn-pagebox
         self.content_bin.set_child(page)
         if scroll:GLib.idle_add(lambda:(page.get_vadjustment().set_value(scroll),False)[1])
 
