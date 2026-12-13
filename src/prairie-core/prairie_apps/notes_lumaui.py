@@ -53,7 +53,7 @@ class _ToastBridge:
 class _SaveStatusBridge:
     """The existing save controller reports through Notes' visible kit parts."""
     def __init__(self, window):
-        self.window, self.error = window, None
+        self.window, self.error, self.held = window, None, ''
 
     def pending(self):
         if self.window.fixture and self.window.current:
@@ -65,6 +65,22 @@ class _SaveStatusBridge:
 
     def saved(self, *_args):
         self.error = None
+        if self.window.fixture:
+            return
+        from .connect_library import ask_held
+        ask_held('notes', self._held)
+
+    def _held(self, held):
+        """Saved here but not synced: said once, when a page opens or is saved. May come later than the save."""
+        from .connect_library import passing
+        if getattr(self.window, '_closed', False):
+            return
+        if held and held != self.held and not passing('notes', held):
+            Toast.show(self.window.document_host, held, kind='error')
+        self.held = held
+        if held and getattr(self.window, 'live', None) is not None:
+            # A page open in live editing when another account signed in: it goes on as a saved page only.
+            GLib.idle_add(lambda: self.window.live.close_page() and GLib.SOURCE_REMOVE)
 
     def failed(self, message):
         if message != self.error:

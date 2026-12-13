@@ -82,7 +82,7 @@ SERVICES = (
 SERVICE_IDS = tuple(service.id for service in SERVICES)
 # Sync steps that ride another service's switch: tasks share the calendar's
 # account; alarms are Clock's, like world clocks.
-SERVICE_OF = {"tasks": "calendar",
+SERVICE_OF = {"tasks": "calendar", "tide-library": "tide-sources",
               **{f"clock-alarms-{klass}": "world-clocks" for klass in ("computer", "handheld", "tv")}}
 
 
@@ -157,12 +157,15 @@ def forget_state(state: dict, scope: str, service: str) -> None:
         for field in ("manifest", "count"):
             record.pop(field, None)
         state[f"{scope}|photos"] = record
-    state.pop(f"{scope}|revision", None)
+    for key in ("revision", "revision-held"):
+        state.pop(f"{scope}|{key}", None)
 
 
-def disconnect_calendar(state: dict, scope: str) -> str:
-    """Copy the Luma calendar and task list into Personal on this device, then remove them here."""
-    from .calendar_backend import CalendarUnavailable, export_ics, import_ics, list_sources, remove_calendar
+def disconnect_calendar(state: dict, scope: str, environment=None, save=lambda: None) -> str:
+    """Copy the Luma calendar and task list into Personal on this device, then remove them here. ``save``
+    writes the state: what was copied is on disk before its source goes."""
+    from .calendar_backend import CalendarUnavailable, list_sources, remove_calendar
+    from .connect_calendar import LOCAL_CALENDAR, copy_home, login, server_event_versions
     from .connect_tasks import disconnect_tasks
     record = state.get(f"{scope}|calendar", {})
     try:
@@ -173,11 +176,42 @@ def disconnect_calendar(state: dict, scope: str) -> str:
     if not uid or uid not in sources:
         events = "no Luma calendar on this device"
     else:
-        text = export_ics(uid)
-        copied = import_ics("system-calendar", text) if "BEGIN:VEVENT" in text and "system-calendar" in sources else 0
-        remove_calendar(uid)
-        events = f"copied {copied} event(s) into Personal and disconnected the Luma calendar"
-    return f"{events}; {disconnect_tasks(state, scope)}"
+        copied = copy_home(state, scope, "calendar", uid, LOCAL_CALENDAR, lambda: server_event_versions(
+            *login(record, scope, uid)), environment) if LOCAL_CALENDAR in sources else 0
+        if copied is None:
+            events = "Personal did not accept the events; the Luma calendar was kept"
+        else:
+            save()
+            remove_calendar(uid)
+            events = f"copied {copied} event(s) into Personal and disconnected the Luma calendar"
+    return f"{events}; {disconnect_tasks(state, scope, environment, save)}"
+
+
+def disconnect_earlier(state: dict, scope: str, libraries, environment=None, save=lambda: None) -> list[str]:
+    """Take away the Luma calendar, task list and address book of an earlier registration that was replaced
+    without signing out (enrol --force): the Hub still accepts it, so this device would go on syncing them
+    with its account. Done as signing out does; what can't be reached now is taken away on the next pass.
+    Only another account's: those of the same person signing in again stay as they are, and aren't copied."""
+    from .connect_contacts import disconnect_contacts
+    device = scope.rsplit("|", 1)[-1]
+    earlier = {key.rsplit("|", 1)[0] for key, record in state.items()
+               if key.rsplit("|", 1)[-1] in ("calendar", "tasks", "contacts-dav") and isinstance(record, dict)
+               and record.get("source_uid")}
+    lines = []
+    for other in sorted(other for other in earlier if other.rsplit("|", 1)[-1] != device):
+        for keys, disconnect in ((("calendar", "tasks"), disconnect_calendar), (("contacts-dav",), disconnect_contacts)):
+            keys = [f"{other}|{key}" for key in keys if state.get(f"{other}|{key}", {}).get("source_uid")]
+            if not keys or libraries.own(other.rsplit("|", 1)[-1]) is not False:
+                continue
+            try:
+                said = disconnect(state, other, environment, save)
+            except Exception as error:  # noqa: BLE001 - another program's service: the pass goes on without it
+                said = f"unavailable ({error})"
+            if "unavailable" not in said and "did not accept" not in said:
+                # The key stays: it says which registration the library was synced under (connect_library.py).
+                state.update({key: {"removed": True} for key in keys})
+                lines.append(f"earlier sign-in: {said}")
+    return lines
 
 
 def stop_units() -> None:
