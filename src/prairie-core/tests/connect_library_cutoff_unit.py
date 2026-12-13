@@ -134,6 +134,15 @@ class Empty(LibraryCase):
         self.assertIsNone(store.connection.execute("SELECT 1 FROM kept_versions").fetchone())
         self.assertFalse(any(key.startswith(old) for key in json.loads(sync.state_file(self.env).read_text())))
 
+    def test_a_card_as_the_server_gives_it_back(self):
+        """Seen with Evolution and Radicale: the parameter Evolution adds to a phone number loses its quotes there."""
+        card = 'BEGIN:VCARD\r\nFN:One\r\nTEL;TYPE=CELL;X-EVOLUTION-E164=30555,"+49":+49 30 555\r\nREV:1\r\nEND:VCARD'
+        same = lambda *change: library.contents(card) == library.contents(card.replace(*change))
+        self.assertTrue(same('"+49"', "+49")); self.assertTrue(same(';X-EVOLUTION-E164=30555,"+49"', ""))
+        self.assertTrue(same("TYPE=CELL", 'TYPE="CELL"'))
+        for change in (("30 555\r", "30 556\r"), ("CELL", "HOME"), ("FN:One", 'FN:"One"')):
+            self.assertFalse(same(*change), change)
+
     def test_what_is_not_certainly_empty_is_held(self):
         def held(prepare):
             self.setUp()
@@ -147,9 +156,19 @@ class Empty(LibraryCase):
             path().parent.mkdir(parents=True); path().write_bytes(b"not a database" * 99)
         def bare():
             path().parent.mkdir(parents=True); path().touch()
-        for prepare in (lambda: None, in_the_trash, unreadable, bare, lambda: self.store().create_folder("x")):
+        def backup():
+            path().parent.mkdir(parents=True); path().with_name(path().name + ".before-v70").touch()
+        def link():
+            path().parent.mkdir(parents=True); path().symlink_to("/nowhere/notes.sqlite3")
+        def other_install():
+            from prairie_apps.app_installs import NOTES, flatpak_data_home
+            there = flatpak_data_home(NOTES, self.env) / path().relative_to(self.env["XDG_DATA_HOME"])
+            there.parent.mkdir(parents=True); there.touch()
+        for prepare in (backup, link, other_install, unreadable, bare, lambda: self.store().create_folder("x")):
             self.assertEqual(held(prepare), "owner-unknown")
         self.assertIsNone(held(self.store))
+        self.assertIsNone(held(lambda: None), "never made")
+        self.assertIsNone(held(in_the_trash), "deleted pages are never sent")
 
 
 class Live(LibraryCase):
