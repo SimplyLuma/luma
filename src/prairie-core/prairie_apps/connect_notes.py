@@ -652,7 +652,8 @@ class NotesDeltaSync:
                         page = trashed[note_id]
                         etag = local_etag(page) if isinstance(page, Note) else page.etag
                         done[note_id] = {"scope": self.scope, "rev": reply["revision"], "at": page.deleted_at,
-                                         "etag": etag, "kept": "edited" if bases.get(note_id) != etag else ""}
+                                         "etag": etag, "kept": "edited" if bases.get(note_id) != etag else "",
+                                         "synced": bases.get(note_id)}
             for item in reply.get("conflicts", []):
                 note_id = item.get("id") if isinstance(item, dict) else None
                 if note_id in trashed and item.get("etag") != bases.get(note_id):

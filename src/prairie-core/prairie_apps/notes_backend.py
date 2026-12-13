@@ -508,7 +508,8 @@ class NotesStore:
 
     def account_deletion(self, note_id: str) -> dict | None:
         """{"scope", "rev", "etag", "at", "kept"}: the last deletion record followed for this page, the page's
-        version then, when it was deleted here, and what Notes said of text that was never synced ("" if none)."""
+        version then, when it was deleted here, and what Notes said of text that was never synced ("" if none).
+        Also "synced", the version this device last had in common with the account (connect_notes_deletions.in_common)."""
         row = self.connection.execute("SELECT value FROM metadata WHERE key=?", (DELETION_KEY + note_id,)).fetchone()
         return json.loads(row[0]) if row else None
 
