@@ -20,9 +20,14 @@
 //!
 //! ## When another Luma account signs in
 //!
-//! Nothing an app wrote for one account reaches another: its writes fail with [`ErrorKind::AccountChanged`] until it has
-//! fetched the zone from `""` to the end, or called [`Store::status`] (then for every zone). [`Event::Changed`] with
-//! `reset` and [`Changes::reset`] tell it to start over. An app with data of its own looks at [`StatusInfo::account`].
+//! What an app holds belongs to the account it got it from. Its calls for a zone fail with
+//! [`ErrorKind::AccountChanged`], and its next fetch answers a [reset](Changes::reset). Then look at
+//! [`StatusInfo::account`]: put the copy aside under the old value, open the new account's or start empty, and fetch.
+//! Unsent changes wait with the old copy until that account is back. `examples/accounts.rs` does it in full.
+//!
+//! The app's calls go through again once it has read the zone from `""` to the end ([`Store::fetch_changes`] or
+//! [`Store::list`]), or called [`Store::status`] (then for every zone). One that only uses `get` and `put` has to call
+//! `status`. From there on what it writes is the new account's, so change the copy first.
 //!
 //! ## Without the portal
 //!

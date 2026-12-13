@@ -919,11 +919,9 @@ fn a_token_kept_from_an_earlier_run_of_the_app() {
     app.put("theirs").unwrap();
 }
 
-// ---- review of #655
-
-/// Two windows of one app, each with its own fetch loop, as the guide has it. More than two pages of records.
+/// Two windows of one app, each with its own fetch loop, and more than two pages of records.
 #[test]
-fn review_two_loops_over_one_zone_get_to_the_end() {
+fn two_loops_over_one_zone_get_to_the_end() {
     let fake = Fake::new();
     let desk = fake.device("Desk", DeviceClass::Computer);
     let store = desk.client().store("saves").unwrap();
@@ -932,84 +930,89 @@ fn review_two_loops_over_one_zone_get_to_the_end() {
     for i in 0..6 {
         store.put(&[Put { name: &format!("r{i}"), value: b"x", base: "" }], OnConflict::KeepBoth).unwrap();
     }
-    for switch in [false, true] {
-        if switch {
-            desk.sign_in("");
-            store.status().unwrap();
-            store.fetch_changes("", 0).unwrap();
-            desk.sign_in("other");
+    desk.sign_in("");
+    store.status().unwrap();
+    store.fetch_changes("", 0).unwrap();
+    desk.sign_in("other");
+    let mut loops = [(String::new(), false), (String::new(), false)];
+    let mut calls = 0;
+    while loops.iter().any(|l| !l.1) {
+        for (token, done) in loops.iter_mut().filter(|l| !l.1) {
+            let changes = store.fetch_changes(token, 2).unwrap();
+            (*token, *done) = (changes.next_token.clone(), !changes.more);
+            calls += 1;
+            assert!(calls < 20, "neither loop ends");
         }
-        let (first, second) = (store.clone(), store.clone());
-        let mut loops = [(&first, String::new(), false), (&second, String::new(), false)];
-        let mut calls = 0;
-        while loops.iter().any(|l| !l.2) && calls < 10_000 {
-            for (store, token, done) in loops.iter_mut().filter(|l| !l.2) {
-                let changes = store.fetch_changes(token, 2).unwrap(); // three pages
-                (*token, *done) = (changes.next_token.clone(), !changes.more);
-                calls += 1;
-            }
-        }
-        assert!(calls < 10_000, "after a switch: {switch}: neither loop ever ends");
-        store.put(&[Put { name: "mine", value: b"x", base: "" }], OnConflict::KeepBoth).unwrap();
     }
+    store.put(&[Put { name: "mine", value: b"x", base: "" }], OnConflict::KeepBoth).unwrap();
 }
 
-/// The service answers `Subscribe` whoever is signed in (dbus.py, the guide); so must the fake.
+/// An app without tokens hears it once; a list from the start to the end is a fetch.
 #[test]
-fn review_subscribe_after_a_switch() {
+fn an_app_that_lists_goes_on() {
     let fake = Fake::new();
     let desk = fake.device("Desk", DeviceClass::Computer);
     let store = desk.client().store("saves").unwrap();
-    store.put(&[Put { name: "a", value: b"x", base: "" }], OnConflict::KeepBoth).unwrap();
+    let put = |name: &str| store.put(&[Put { name, value: b"x", base: "" }], OnConflict::KeepBoth).map(drop);
+    ["a", "b", "c"].iter().for_each(|name| put(name).unwrap());
     desk.sign_in("other");
-    store.subscribe().map(drop).expect("subscribe");
+    let changed = |e: luma_sync::Error| e.kind() == ErrorKind::AccountChanged;
+    assert!(store.list("", 2).is_err_and(changed));
+    assert!(store.list("", 2).unwrap().records.is_empty());
+    put("a").unwrap();
+    desk.sign_in("");
+    assert!(store.list("", 2).is_err_and(changed));
+    let next = store.list("", 2).unwrap().next;
+    assert!(put("late").is_err_and(changed), "the app has half of it");
+    assert_eq!(store.list(&next, 2).unwrap().next, "");
+    put("d").unwrap();
 }
 
-/// The guide's fetch loop ("keep", "forget", save the token), and an edit of a record the app shows, over its version.
 #[test]
-fn review_the_guides_loop_keeps_accounts_apart() {
+fn what_was_written_before_anybody_signed_in_is_the_first_ones() {
     let fake = Fake::new();
     let desk = fake.device("Desk", DeviceClass::Computer);
+    desk.nobody_yet();
     let store = desk.client().store("saves").unwrap();
-    let (mut kept, mut token) = (std::collections::BTreeMap::new(), String::new());
-    let mut fetch = |kept: &mut std::collections::BTreeMap<String, (Vec<u8>, String)>| loop {
-        let changes = store.fetch_changes(&token, 0).unwrap();
-        for r in &changes.records {
-            if r.version.is_empty() {
-                kept.remove(&r.name);
-            } else {
-                kept.insert(r.name.clone(), (r.value.clone(), r.version.clone()));
-            }
-        }
-        token = changes.next_token;
-        if !changes.more {
-            return;
-        }
-    };
-    store.put(&[Put { name: "diary", value: b"ann's", base: "" }], OnConflict::KeepBoth).unwrap();
-    fetch(&mut kept);
-    desk.sign_in("other");
-    fetch(&mut kept);
-    // The person sees "diary" in the app still, adds a word and saves.
-    if let Some((value, base)) = kept.get("diary") {
-        let value = [value, &b" day"[..]].concat();
-        let _ = store.put(&[Put { name: "diary", value: &value, base }], OnConflict::KeepBoth);
-    }
-    assert_eq!(store.get("diary").unwrap().map(|r| String::from_utf8(r.value).unwrap()), None, "in the other account");
+    let (status, put) = (store.status().unwrap(), [Put { name: "a", value: b"x", base: "" }]);
+    assert_eq!((status.status, status.account.as_deref()), (Status::NoAccount, Some("")));
+    store.put(&put, OnConflict::KeepBoth).unwrap();
+    desk.sign_in("ann");
+    store.put(&[Put { name: "b", value: b"x", base: "" }], OnConflict::KeepBoth).unwrap();
+    assert_eq!(store.list("", 0).unwrap().records.len(), 2);
+    desk.sign_in("ben");
+    assert!(store.put(&put, OnConflict::KeepBoth).is_err());
 }
 
-/// An app without tokens: it reads with `list`, all of it, and writes.
+#[path = "../examples/accounts.rs"]
+mod accounts;
+
+/// The guide's example, over A, B and A again, with an edit that each switch catches on its way.
 #[test]
-fn review_an_app_that_lists_goes_on() {
+fn the_guides_app_keeps_accounts_apart() {
     let fake = Fake::new();
     let desk = fake.device("Desk", DeviceClass::Computer);
-    let store = desk.client().store("saves").unwrap();
-    store.list("", 0).unwrap();
-    store.put(&[Put { name: "a", value: b"x", base: "" }], OnConflict::KeepBoth).unwrap();
-    desk.sign_in("other");
-    let mut last = None;
-    for _ in 0..100 {
-        last = store.list("", 0).err(); // on every Event::Changed
+    let mut app = accounts::App::new(desk.client().store("saves").unwrap());
+    let names = |app: &accounts::App| app.copy.records.keys().cloned().collect::<Vec<_>>().join(" ");
+    app.fetch().unwrap();
+    app.save("diary", b"ann's").unwrap();
+    for round in 0..2 {
+        desk.sign_in("ben");
+        assert_eq!(app.save("diary", b"ann's day").unwrap_err().kind(), ErrorKind::AccountChanged);
+        app.fetch().unwrap();
+        assert_eq!(names(&app), if round == 0 { "" } else { "ben's late" });
+        app.save("ben's", b"1").unwrap();
+        desk.sign_in("");
+        assert_eq!(app.save("late", b"ben's").unwrap_err().kind(), ErrorKind::AccountChanged);
+        app.fetch().unwrap();
+        assert_eq!((names(&app).as_str(), &app.copy.records["diary"].0[..]), ("diary", &b"ann's day"[..]));
     }
-    assert!(last.is_none(), "{last:?}");
+}
+
+/// The guide shows what is compiled here.
+#[test]
+fn the_guide_has_the_example() {
+    let Ok(guide) = std::fs::read_to_string("../../docs/developer/platform/connect-sync.md") else { return };
+    let example = include_str!("../examples/accounts.rs").split("// [guide]\n").nth(1).unwrap();
+    assert!(guide.contains(example.split("// [/guide]").next().unwrap()));
 }

@@ -111,8 +111,8 @@ pub(super) struct Machine {
     account: String,
     /// Nobody has signed in yet.
     nobody: bool,
-    /// The store is from before anybody had, so `""` stays right for it.
-    nobodys: bool,
+    /// Whose store is from before anybody had: `""` stays right for it.
+    nobodys: Option<String>,
     kept: HashMap<String, Kept>,
     name: String,
     class: DeviceClass,
@@ -247,7 +247,7 @@ impl World {
         self.devices.push(Machine {
             account: String::new(),
             nobody: false,
-            nobodys: false,
+            nobodys: None,
             kept: HashMap::new(),
             name: name.to_owned(),
             class,
@@ -404,6 +404,7 @@ impl World {
         if std::mem::take(&mut self.devices[d].nobody) {
             // What the app wrote until now is theirs: for the app nothing changes but the status.
             let before = std::mem::replace(&mut self.devices[d].account, account.to_owned());
+            self.devices[d].nobodys = Some(account.to_owned());
             for named in self.named.values_mut().filter(|named| **named == Some(before.clone())) {
                 *named = Some(account.to_owned());
             }
@@ -437,7 +438,8 @@ impl World {
     /// The call says whose data it is about.
     pub fn name(&mut self, d: usize, connection: u64, account: &str) -> Result<()> {
         let device = &self.devices[d];
-        let right = self.status(d, None).account.as_deref() == Some(account) || (device.nobodys && account.is_empty());
+        let right = self.status(d, None).account.as_deref() == Some(account)
+            || (account.is_empty() && device.nobodys.as_ref() == Some(&device.account));
         self.named.insert(connection, right.then(|| device.account.clone()));
         if right {
             Ok(())
@@ -459,7 +461,8 @@ impl World {
 
     /// As on a new device: `account` is `""`.
     pub fn nobody_yet(&mut self, d: usize) {
-        (self.devices[d].nobody, self.devices[d].nobodys) = (true, true);
+        let device = &mut self.devices[d];
+        (device.nobody, device.nobodys) = (true, Some(device.account.clone()));
         self.set_status(d, Status::NoAccount);
     }
 

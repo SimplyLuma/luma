@@ -28,8 +28,8 @@ pub enum ErrorKind {
     Quota,
     /// Too many calls or writes; try later. [`Error::limit`] names the limit.
     RateLimited,
-    /// Another Luma account is signed in than the one whose data the app holds for the zone; nothing was written. Put
-    /// that data aside, then fetch the zone from `""` to the end, or ask for [`crate::Store::status`].
+    /// Another Luma account is signed in than the one whose data the app holds for the zone; nothing was written
+    /// or read. Put that data aside, then fetch the zone from `""` to the end, or ask for [`crate::Store::status`].
     AccountChanged,
     /// Something else went wrong.
     Failed,

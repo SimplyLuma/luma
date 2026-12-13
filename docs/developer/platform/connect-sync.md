@@ -70,12 +70,14 @@ who the person is, reach another person, or send anything but its own records.
   advances it. Save the next token only after you have applied the records, so
   a crash just fetches the same records again. Your own writes come back too,
   sometimes more than once: skip a version you already have.
-- **Reset**: when a zone was deleted, restored from Settings, or lost on this
-  device, a token from before can't say what went. `FetchChanges` then answers
-  no records, `next_token` `""` and `more` true, so fetching on from the next
-  token starts over. A record you have that doesn't come isn't in Sync any
-  more. Stop showing it as synced and keep your own copy; when it next changes,
-  write it with base `""`.
+- **Reset**: when another account signed in, or a zone was deleted, restored from
+  Settings, or lost on this device, a token from before can't say what went.
+  `FetchChanges` then answers no records, `next_token` `""` and `more` true, so
+  fetching on from the next token starts over. First look whose data it is now:
+  [another account's copy is put aside](#when-the-account-changes). Only if the
+  account is the same is a record you have that doesn't come simply not in Sync
+  any more. Stop showing it as synced and keep your own copy; when it next
+  changes, write it with base `""`.
 
 ### What your app does
 
@@ -209,28 +211,31 @@ What happens next depends on which one it is:
 Another Luma account can sign in while your app runs. Each account has its own
 data, its own unsent writes and its own permission on the device.
 
-What your app holds of one account is never written to another's. The Rust, C and
-GObject libraries see to that; you need no code for it:
+The rule for your app: **what it holds belongs to the account it got it from.** On
+a [reset](#how-it-works) or `AccountChanged`, look at `account`. When it is another
+one:
 
-- A write to a zone fails with `AccountChanged`, and so does `get`. Nothing is
-  stored. Don't try the same value again: it is the other account's.
-- `changed` comes for each subscribed zone, with `reset`. Whatever token you fetch
-  from, you are told to [start over](#what-changed-tells-you): no records, the
-  token `""` and `more`.
-- Once you have fetched the zone from `""` to the end, you hold the new account's
-  data, and your writes to that zone go through. Calling `status()`
-  (`refresh_status` in C and Python) yourself does the same at once, for every zone.
+- Put your copy aside under the old `account`. Don't delete it.
+- Open the copy you have of the new account, or start empty, and fetch.
+- Changes that Sync hasn't taken yet stay with the old copy. Send them when that
+  account is back.
+- Never write the old copy to the new account, unless the person asks for exactly
+  that.
 
-So call `status()` only where you look at its `account` too.
+The Rust, C and GObject libraries hold back what comes too late:
 
-If your app keeps its own copy of the data, keep `account` beside it, and compare
-the two at start and after every `StatusChanged` (`notify::account`):
+- Writes and reads fail with `AccountChanged`, and nothing is stored. The first
+  fetch answers a reset, whatever its token; the first `list` fails.
+- After that, a fetch from `""` to the end gives your app the new account's data
+  and lets its calls for that zone through. So does a `list` from the start to the
+  end. Calling `status()` (`refresh_status` in C and Python) does it at once, for
+  every zone.
+- An app that only uses `get` and `put` has to call `status()`: until then it
+  stays refused, unless the first account comes back.
 
-- **The same:** go on.
-- **You have none, and now there is one:** your data belongs to it. Store it.
-- **Another one:** put this account's data aside (by `account`, for when it comes
-  back), forget change tokens and base versions, and fetch every zone from `""`.
-  Don't write the old data into the new account.
+They can't know what your app shows or has on disk. After one of these, what you
+write goes to the new account. So change the copy first, or in the same step.
+
 - **`""`:** nobody has signed in on this device yet. Go on as usual: your writes
   wait, and go to the first person who signs in and uses your app.
 
@@ -247,45 +252,131 @@ it can't be compared with another device's or another app's.
 Rust:
 
 ```rust
-let now = saves.status()?.account.unwrap_or_default();
-if now != game.account && !game.account.is_empty() {
-    game.put_aside();                   // your files, by game.account
-    game.start_empty();
+/// What the app keeps of one account. A real app has a file for each.
+#[derive(Default)]
+pub struct Copy {
+    account: String,
+    token: String,
+    pub records: BTreeMap<String, (Vec<u8>, String)>, // name: value and version
+    unsent: BTreeMap<String, Vec<u8>>,
 }
-game.account = now;
-game.fetch_from_the_start(&saves)?;     // fetch_changes from ""
+
+pub struct App {
+    saves: Store,
+    pub copy: Copy,
+    aside: HashMap<String, Copy>, // the other accounts'
+}
+
+impl App {
+    /// Takes the copy of the account signed in now; another account's is put aside.
+    fn open(&mut self) -> Result<()> {
+        let Some(now) = self.saves.status()?.account else { return Ok(()) }; // no portal, or an older Luma
+        if self.copy.account.is_empty() {
+            self.copy.account = now; // made before anybody had signed in: theirs
+        } else if self.copy.account != now {
+            let next = self.aside.remove(&now).unwrap_or(Copy { account: now, ..Copy::default() });
+            let last = std::mem::replace(&mut self.copy, next);
+            self.aside.insert(last.account.clone(), last);
+        }
+        Ok(())
+    }
+
+    /// On start, on every `Changed` and `StatusChanged`, and after `AccountChanged`.
+    pub fn fetch(&mut self) -> Result<()> {
+        self.open()?;
+        loop {
+            let changes = self.saves.fetch_changes(&self.copy.token, 0)?;
+            if changes.reset() {
+                self.open()?;
+                self.copy.token.clear();
+                continue;
+            }
+            for r in changes.records {
+                match r.version.is_empty() {
+                    true => self.copy.records.remove(&r.name),
+                    false => self.copy.records.insert(r.name, (r.value, r.version)),
+                };
+            }
+            self.copy.token = changes.next_token; // and save the copy
+            if !changes.more {
+                return self.send();
+            }
+        }
+    }
+
+    /// The person changed something. It stays with this account's copy until Sync has it.
+    pub fn save(&mut self, name: &str, value: &[u8]) -> Result<()> {
+        self.copy.unsent.insert(name.to_owned(), value.to_vec());
+        self.send()
+    }
+
+    fn send(&mut self) -> Result<()> {
+        for (name, value) in self.copy.unsent.clone() {
+            let base = self.copy.records.get(&name).map(|(_, version)| version.clone()).unwrap_or_default();
+            let result =
+                self.saves.put(&[Put { name: &name, value: &value, base: &base }], OnConflict::KeepBoth)?.remove(0);
+            if result.outcome != Outcome::TooManySiblings {
+                self.copy.unsent.remove(&name);
+                self.copy.records.insert(name, (result.record.value, result.record.version));
+            }
+        }
+        Ok(())
+    }
+}
 ```
 
 C:
 
 ```c
+/* Takes the copy of the account signed in now; the last one's stays in its file. */
 static void
-on_notify_account (LumaSyncStore *store, GParamSpec *pspec, Game *game)
+game_open (Game *game)
 {
-  g_autofree char *now = luma_sync_store_get_account (store);   /* NULL: an older Luma */
+  g_autofree char *now = NULL;
 
-  if (game->account && *game->account && g_strcmp0 (now, game->account) != 0)
-    game_put_aside (game);
-  g_set_str (&game->account, now);
-  game_fetch_from_the_start (game, store);
+  luma_sync_store_refresh_status_sync (game->store, NULL, NULL);
+  now = luma_sync_store_get_account (game->store);      /* NULL: no portal, or an older Luma */
+  if (now != NULL && g_strcmp0 (now, game->copy->account) != 0)
+    game->copy = game_copy_for (game, now);
+}
+
+static void
+game_fetch (Game *game)
+{
+  gboolean more = TRUE;
+
+  game_open (game);
+  while (more)
+    {
+      g_autoptr(LumaSyncChanges) changes = luma_sync_store_fetch_changes (game->store, game->copy->token, NULL, NULL);
+
+      if (changes == NULL)
+        return;
+      if (luma_sync_changes_get_reset (changes))
+        {
+          game_open (game);
+          g_clear_pointer (&game->copy->token, g_free);
+          continue;
+        }
+      game_apply (game, luma_sync_changes_get_records (changes));
+      g_set_str (&game->copy->token, luma_sync_changes_get_token (changes));    /* and save the copy */
+      more = luma_sync_changes_get_more (changes);
+    }
+  game_send_unsent (game);
 }
 ```
 
-With the GObject library in Python that is `store.connect('notify::account', …)`
-and `store.get_account()`. Without a library, through the portal:
+The same in Python is [below](#python). Without a library, through the portal:
 
 ```python
-def status_changed(bus, game):
+def open_copy(bus, game):
     status, = bus.call_sync('org.freedesktop.portal.Desktop',
                             '/org/freedesktop/portal/desktop',
                             'org.projectluma.portal.Sync', 'GetStatus', None,
                             None, Gio.DBusCallFlags.NONE, 15000, None).unpack()
-    now = status.get('account', '')
-    if now != game.account and game.account:
-        game.put_aside()
-        game.start_empty()
-    game.account = now
-    game.fetch_from_the_start()
+    now = status.get('account')
+    if now is not None and now != game.copy.account:
+        game.copy = game.copy_for(now)  # a file for each account
 ```
 
 Without a library, also name the account: pass that value as the option `account`
@@ -562,25 +653,40 @@ if result.get_outcome() == LumaSync.SyncOutcome.CONFLICT:
 In changes, a deleted record has an empty version:
 
 ```python
+def open_copy():
+    """The copy of the account signed in now; the last one's stays in its file."""
+    global copy
+    store.refresh_status_sync(None)
+    now = store.get_account()           # None: no portal, or an older Luma
+    if copy is None or now not in (None, copy.account):
+        copy = copy_for(now or '')
+
 def fetch():
-    global saved_token
+    open_copy()
     while True:
-        changes = store.fetch_changes(saved_token, None)
+        changes = store.fetch_changes(copy.token, None)
+        if changes.get_reset():
+            open_copy()
+            copy.token = None
+            continue
         for record in changes.get_records():
             if record.get_version():
-                keep(record)
+                copy.keep(record)
             else:
-                forget(record.get_name())
-        saved_token = changes.get_token()   # save it now
+                copy.forget(record.get_name())
+        copy.token = changes.get_token()
+        copy.save()
         if not changes.get_more():
             return
 
+copy = None
 store.connect('changed', lambda store: fetch())
 store.connect('notify::status', lambda *_: fetch())
+store.connect('notify::account', lambda *_: fetch())
 ```
 
-If your app keeps its own copy of the data, compare `account` before it fetches
-from the start ([When the account changes](#when-the-account-changes)).
+`copy_for` is yours: it loads the copy you keep for that account, or an empty one
+([When the account changes](#when-the-account-changes)).
 
 **Files.** In the order of [Records with files](#records-with-files):
 
@@ -639,10 +745,8 @@ let stopper = signals.stopper();
 std::thread::spawn(move || {
     for event in signals {
         match event {
-            // On your main thread: fetch_changes from the saved token, or from "" if `reset`.
-            Event::Changed { zone, reset, .. } => fetch(zone, reset),
-            // Maybe another account's: compare `account`, then fetch.
-            Event::StatusChanged(_) => status_changed(),
+            // On your main thread: `fetch` from "When the account changes", for both.
+            Event::Changed { .. } | Event::StatusChanged(_) => ask_main_thread_to_fetch(),
             _ => {}
         }
     }
@@ -665,7 +769,7 @@ All languages get the same signal, but not the same details:
 
 | Language | `changed` carries | So, when it comes |
 | --- | --- | --- |
-| C, Python, JavaScript, Vala | Nothing. `siblings` follows, once for each record that gained or lost siblings. | Fetch from your saved token, and read again (`get_lease`) every lease you show. |
+| C, Python, JavaScript, Vala | The detail `reset` (connect to `changed::reset` to hear only those). `siblings` follows, once for each record that gained or lost siblings. | Fetch from your saved token, and read again (`get_lease`) every lease you show. |
 | Rust | `siblings`, `leases`, `reset` and `missed` | Fetch. Read the leases it names, or every lease you show if `missed`. |
 | D-Bus | `siblings`, `leases` and `reset` | Fetch. Read the leases it names. |
 

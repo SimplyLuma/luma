@@ -751,6 +751,101 @@ test_accounts_loops (void)
   portal_down (&fake, bus);
 }
 
+/* An app with a copy for each account. From here to the end mark it is the guide's example (connect-sync.md). */
+typedef struct { char *account, *token; int applied, unsent; } Copy;
+typedef struct { LumaSyncStore *store; Copy *copy; Copy copies[2]; } Game;
+
+static Copy *
+game_copy_for (Game *game, const char *now)
+{
+  Copy *copy = &game->copies[now[0] == 'b'];
+  g_set_str (&copy->account, now);
+  return copy;
+}
+
+static void game_apply (Game *game, GPtrArray *records) { game->copy->applied += records->len == 0; }
+
+static void
+game_send_unsent (Game *game)
+{
+  while (game->copy->unsent && !put_is_refused (game->store))
+    game->copy->unsent--;
+}
+
+/* [guide] */
+/* Takes the copy of the account signed in now; the last one's stays in its file. */
+static void
+game_open (Game *game)
+{
+  g_autofree char *now = NULL;
+
+  luma_sync_store_refresh_status_sync (game->store, NULL, NULL);
+  now = luma_sync_store_get_account (game->store);      /* NULL: no portal, or an older Luma */
+  if (now != NULL && g_strcmp0 (now, game->copy->account) != 0)
+    game->copy = game_copy_for (game, now);
+}
+
+static void
+game_fetch (Game *game)
+{
+  gboolean more = TRUE;
+
+  game_open (game);
+  while (more)
+    {
+      g_autoptr(LumaSyncChanges) changes = luma_sync_store_fetch_changes (game->store, game->copy->token, NULL, NULL);
+
+      if (changes == NULL)
+        return;
+      if (luma_sync_changes_get_reset (changes))
+        {
+          game_open (game);
+          g_clear_pointer (&game->copy->token, g_free);
+          continue;
+        }
+      game_apply (game, luma_sync_changes_get_records (changes));
+      g_set_str (&game->copy->token, luma_sync_changes_get_token (changes));    /* and save the copy */
+      more = luma_sync_changes_get_more (changes);
+    }
+  game_send_unsent (game);
+}
+/* [/guide] */
+
+static void
+test_accounts_guide (void)
+{
+  g_autoptr(GTestDBus) bus = g_test_dbus_new (G_TEST_DBUS_NONE);
+  FakePortal fake = { 0 };
+  Game game = { .copy = &game.copies[0] };
+
+  account = "a";
+  writes[0] = writes[1] = 0;
+  portal_up (&fake, bus);
+  game.store = luma_sync_store_new ("saves", NULL);
+  game_fetch (&game);
+  account = "b";
+  game.copy->unsent = 1;        /* made under a, and too late for it */
+  g_assert_true (put_is_refused (game.store));
+  game_fetch (&game);
+  g_assert_true (game.copy == &game.copies[1]);
+  g_assert_cmpint (writes[0] + writes[1], ==, 0);
+  account = "a";
+  game_fetch (&game);
+  g_assert_true (game.copy == &game.copies[0]);
+  g_assert_cmpint (game.copy->unsent, ==, 0);
+  g_assert_cmpint (writes[0], ==, 1);
+  g_assert_cmpint (writes[1], ==, 0);
+
+  for (int i = 0; i < 2; i++)
+    {
+      g_free (game.copies[i].account);
+      g_free (game.copies[i].token);
+    }
+  account = NULL;
+  g_clear_object (&game.store);
+  portal_down (&fake, bus);
+}
+
 /* What the app asked for while it held a's data stays a's, however long it waits for one of the pool's threads. */
 static void
 test_accounts_queued (void)
@@ -819,6 +914,7 @@ main (int argc, char **argv)
   g_test_add_func ("/sync/portal", test_portal);
   g_test_add_func ("/sync/accounts", test_accounts);
   g_test_add_func ("/sync/accounts-loops", test_accounts_loops);
+  g_test_add_func ("/sync/accounts-guide", test_accounts_guide);
   g_test_add_func ("/sync/accounts-queued", test_accounts_queued);
   return g_test_run ();
 }

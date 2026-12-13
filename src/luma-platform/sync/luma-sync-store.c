@@ -152,8 +152,8 @@ luma_sync_store_class_init (LumaSyncStoreClass *klass)
    * Something changed on another device, or a queued write has an outcome: fetch from your token.
    *
    * The detail is "reset" when the zone was deleted or restored, another Luma account signed in, or the service
-   * restarted: a handler connected to
-   * "changed" hears it like any other, one connected to "changed::reset" only then.
+   * restarted: a handler connected to "changed" hears it like any other, one connected to "changed::reset" only then.
+   * Look at luma_sync_store_get_account(): another account's copy is put aside, not written.
    */
   signals[SIGNAL_CHANGED] = g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST | G_SIGNAL_DETAILED, 0,
                                           NULL, NULL, NULL, G_TYPE_NONE, 0);
@@ -683,8 +683,9 @@ luma_sync_store_get_status (LumaSyncStore *self)
  * and every device; "" before anybody signed in. Keep it beside the data you keep. When it is another one than that
  * data's, put the data aside and fetch from the start; from "" to a value nothing changes.
  *
- * Knowing it isn't needed for safety: after another account signed in, writes fail with %LUMA_SYNC_ERROR_ACCOUNT_CHANGED
- * until the app has fetched the zone from the start to the end, or asked for the status itself.
+ * After another account signed in, calls for a zone fail with %LUMA_SYNC_ERROR_ACCOUNT_CHANGED and the first fetch is a
+ * reset, until the app has read the zone from the start to the end, or asked for the status itself. An app that only
+ * gets and puts has to ask. From there on what it writes is the new account's: change the copy first.
  *
  * Returns: (transfer full) (nullable): the account, or %NULL until it is known, without a portal and on an older Luma
  */

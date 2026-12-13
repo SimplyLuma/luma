@@ -136,14 +136,6 @@ class Named(AnotherAccount):
         self.changed(self.put, "late", self.first)
         self.call(self.frontend, "Subscribe", "as", (["saves"],), "()")
 
-    def test_an_edit_over_a_version_of_the_other_account(self):
-        base = self.put("diary", self.first)["record"]["version"]
-        self.switch()
-        second = self.status()
-        self.assertEqual(self.fetch("", second), (set(), self.fetch("", second)[1], False))
-        result = self.put("diary", second, base)
-        self.assertEqual((result["outcome"], self.here()), ("conflict", set()))
-
     def test_a_long_name_is_refused_and_not_kept(self):
         for account in ("x" * 1_000_000, "", "-", "\U0001f600", self.first + " "):
             self.changed(self.fetch, PROBE, account)
