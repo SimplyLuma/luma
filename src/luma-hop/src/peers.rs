@@ -6,6 +6,7 @@
 //! and LAN addresses. For bring-up without Connect, `$XDG_CONFIG_HOME/luma-hop/peers.json` lists peers by hand
 //! (development only; it holds public keys, nothing secret). A device found only there is not known to be an
 //! account member, so the host keeps asking someone at it before letting it in (security.md A-1).
+use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -50,12 +51,30 @@ pub fn config_dir() -> std::path::PathBuf {
         .join("luma-hop")
 }
 
+/// Who is allowed now: the one place every step that gives a device something asks (`allows`).
 #[derive(Clone, Default)]
-pub struct Directory { peers: Arc<Mutex<Vec<Peer>>> }
+pub struct Directory { now: Arc<Mutex<Now>> }
+
+#[derive(Default)]
+struct Now {
+    peers: Vec<Peer>,
+    /// Devices removed from the account, whatever their offers say.
+    removed: HashSet<String>,
+    /// The sign-in this run belongs to ended: nobody, for good.
+    over: bool,
+}
 
 impl Directory {
-    pub fn set(&self, v: Vec<Peer>) { *self.peers.lock().unwrap() = v; }
-    pub fn list(&self) -> Vec<Peer> { self.peers.lock().unwrap().clone() }
+    pub fn set(&self, v: Vec<Peer>) { self.now.lock().unwrap().peers = v; }
+    pub fn list(&self) -> Vec<Peer> {
+        let now = self.now.lock().unwrap();
+        if now.over { return vec![]; }
+        now.peers.iter().filter(|p| !p.member || !now.removed.contains(&p.device)).cloned().collect()
+    }
+    /// This device, with this key, is on the list right now.
+    pub fn allows(&self, peer: &Peer) -> bool { self.by_key(&peer.key).is_some_and(|p| p.device == peer.device) }
+    /// The sign-in ended: an answer still on its way changes nothing any more.
+    pub fn close(&self) { self.now.lock().unwrap().over = true; }
     pub fn find(&self, device: &str) -> Option<Peer> {
         self.list().into_iter().find(|p| p.device == device || p.name.eq_ignore_ascii_case(device))
     }
@@ -76,23 +95,29 @@ impl Directory {
         }
     }
 
-    /// Connect Sync's offers, else the hand-written file. Called at start and whenever Connect says the zone changed.
-    /// Falling back is logged every time, with the reason: a silent fallback once hid a Connect Sync bug.
-    pub async fn refresh(&self, bus: Option<&zbus::Connection>) {
-        let why = match bus {
-            None => "no session bus".to_string(),
-            Some(bus) => match bus.call_method(Some("org.projectluma.ConnectSync1"), "/org/projectluma/ConnectSync1",
-                                               Some("org.projectluma.ConnectSync1"), "HopPeers", &()).await {
-                Err(e) => format!("HopPeers call failed: {e}"),
-                Ok(reply) => match reply.body().deserialize::<String>() {
-                    Err(e) => format!("HopPeers reply is not a string: {e}"),
-                    Ok(json) => match from_connect(&json) {
-                        Ok(peers) => { self.set(peers); return; }
-                        Err(e) => format!("HopPeers reply does not parse: {e}"),
-                    },
-                },
-            },
-        };
+    /// These are the removed devices now. True when one that was removed is back: the offers may have been read without it.
+    pub fn remove(&self, gone: HashSet<String>) -> bool {
+        let was = std::mem::replace(&mut self.now.lock().unwrap().removed, gone.clone());
+        !was.is_subset(&gone)
+    }
+
+    /// Connect Sync's offers; an answer it can't give now (restarting, offline) leaves the list as it is.
+    pub async fn refresh(&self, bus: &zbus::Connection) -> bool {
+        match crate::account::ask(bus, "HopPeers").await.map_err(|e| e.to_string()).and_then(|j| from_connect(&j).map_err(|e| e.to_string())) {
+            Ok(peers) => { self.set(peers); true }
+            Err(e) => { eprintln!("luma-hop: HopPeers: {e}"); false }
+        }
+    }
+
+    /// Once, for the command line: Connect Sync's offers, else the hand-written file.
+    pub async fn load(&self, bus: Option<&zbus::Connection>) {
+        let read = match bus { Some(bus) => self.refresh(bus).await, None => false };
+        if !read { self.by_hand("no answer"); }
+    }
+
+    /// Without Connect Sync: the hand-written file, else nobody. Logged every time, with the reason: a silent
+    /// fallback once hid a Connect Sync bug.
+    pub fn by_hand(&self, why: &str) {
         let file = config_dir().join("peers.json");
         match std::fs::read_to_string(&file) {
             Ok(text) => {
