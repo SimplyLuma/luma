@@ -88,6 +88,7 @@ class _KeptToast:
         text = self.toast.get_first_child().get_next_sibling()
         text.set_ellipsize(Pango.EllipsizeMode.NONE)    # It must be readable on a phone too.
         text.set_wrap(True)
+        text.add_css_class("nt-notice-text")
         close = Gtk.Button(child=icons.image("x"), valign=Gtk.Align.CENTER, tooltip_text="Dismiss")
         close.update_property([Gtk.AccessibleProperty.LABEL], ["Dismiss"])
         close.add_css_class("lumaui-toast-undo")
@@ -702,7 +703,8 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
     def _caret_back(self) -> bool:
         self._caret_held = 0
         page = self.page
-        page.view.set_cursor_visible(getattr(page, "chosen", None) is None)   # (a chosen picture keeps it away)
+        # A chosen picture keeps it away, and a deleted page has none.
+        page.view.set_cursor_visible(getattr(page, "chosen", None) is None and self.deleted is None)
         return GLib.SOURCE_REMOVE
 
     # ── handwriting (notes_ink) ──
@@ -2639,6 +2641,8 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
         Toast.show(self.document_host, 'Restored “' + note.display_title + '”', kind='undone')
 
     def _show_empty(self):
+        if self._keep_typed_in_sight():
+            return
         super()._show_empty()
         # A hidden canvas does not hide its expanding scroller. Leaving the
         # scroller here steals the empty state's space and pushes it down.

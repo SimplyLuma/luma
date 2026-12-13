@@ -130,7 +130,39 @@ class DesktopTests(Window):
         w._delete_specific(w.store.get_note(self.paint.id))
         self.assertIsNotNone(self.entry())
 
-    def test_the_list_and_show_all(self):
+    def test_rows_breathe_on_one_edge_and_can_be_read_in_the_dark(self):
+        w = self.open()
+        w._show_deleted(self.hills.id)
+        pump(.5)
+        row = w.sidebar_list.get_selected_row()
+        labels = {name: next(part for part in _descendants(row) if part.has_css_class('lumaui-row-' + name))
+                  for name in ('title', 'subtitle', 'meta')}
+        box = {name: label.compute_bounds(row)[1] for name, label in labels.items()}
+        whole = row.compute_bounds(row)[1]
+        self.assertGreaterEqual(box['title'].get_x() - whole.get_x(), 8)
+        self.assertGreaterEqual(box['title'].get_y() - whole.get_y(), 6)
+        self.assertGreaterEqual(whole.get_y() + whole.get_height() - box['subtitle'].get_y() - box['subtitle'].get_height(), 6)
+        glyph = w.deleted_heading.back_glyph.compute_bounds(w)[1]
+        self.assertAlmostEqual(glyph.get_x() + glyph.get_width() * 9 / 24,     # the chevron's own left edge
+                               labels['title'].compute_bounds(w)[1].get_x(), delta=1.5)
+
+        def light(colour):
+            return sum(share * (part / 12.92 if part <= .04045 else ((part + .055) / 1.055) ** 2.4)
+                       for share, part in zip((.2126, .7152, .0722), (colour.red, colour.green, colour.blue)))
+        manager = Adw.StyleManager.get_default()
+        for scheme in (Adw.ColorScheme.FORCE_LIGHT, Adw.ColorScheme.FORCE_DARK):
+            manager.set_color_scheme(scheme)
+            pump(.4)
+            for ground in ('luma_chip', 'luma_window'):     # the selected row, the others
+                found, colour = row.get_style_context().lookup_color(ground)
+                self.assertTrue(found)
+                for name in ('subtitle', 'meta'):
+                    dark, bright = sorted((light(labels[name].get_color()), light(colour)))
+                    self.assertGreaterEqual((bright + .05) / (dark + .05), 4.5, (scheme, ground, name))
+        manager.set_color_scheme(Adw.ColorScheme.FORCE_LIGHT)
+        pump(.2)
+
+    def test_the_list_and_back(self):
         w = self.open()
         self.assertEqual(w.current.id, self.kept.id)
         w.sidebar_list.emit('row-activated', self.entry())
@@ -140,7 +172,7 @@ class DesktopTests(Window):
         self.assertEqual(w.deleted.open_id, self.hills.id)
         self.assertEqual(w.sidebar_list.get_selected_row().deleted_id, self.hills.id)
         self.assertEqual(self.bar(), ['Restore'])
-        w.deleted_heading.show_all.emit('clicked')
+        w.deleted_heading.back.emit('clicked')
         pump()
         self.assertIsNone(w.deleted)
         self.assertEqual(w.current.id, self.kept.id)
@@ -525,30 +557,93 @@ class PhoneNoticeTests(NoticeTests):
         _ok, box = toast.compute_bounds(w)
         self.assertGreaterEqual(box.get_x(), 0)
         self.assertLessEqual(box.get_x() + box.get_width(), w.get_width())
+        text = toast.get_first_child().get_next_sibling()
+        for scale in (1, 1.3):                  # the box grows with its lines, and with larger text
+            Gtk.Settings.get_default().props.gtk_xft_dpi = int(96 * 1024 * scale)
+            pump(.4)
+            inner = text.compute_bounds(toast)[1]
+            self.assertGreater(inner.get_height(), 36)
+            self.assertGreaterEqual(inner.get_y(), 10)
+            self.assertGreaterEqual(toast.get_height() - inner.get_y() - inner.get_height(), 10)
+        Gtk.Settings.get_default().props.gtk_xft_dpi = 96 * 1024
 
 
-class TypingNoticeTests(NoticeTests):
+class OpenPageDeletedTests(NoticeTests):
+    """The open page goes on another device."""
     test_waiting_at_the_start_and_show_opens_the_page = test_show_opens_the_list_for_several = test_dismiss = None
     test_most_of_the_library_without_changes = None
 
-    def test_the_page_being_typed_in_is_deleted_elsewhere(self):
+    def type_while_it_goes(self, note):
         w = self.open()
-        w._open_note(w.store.get_note(self.kept.id))
+        w._phone_open(w.store.get_note(note.id)) if w.phone else w._open_note(w.store.get_note(note.id))
+        pump(.3)
         w.editor.grab_focus()
         w.buffer.place_cursor(w.buffer.get_end_iter())
         w.editor.emit('insert-at-cursor', ', typed before')
-        self.deleted_elsewhere(self.kept, '')
+        self.deleted_elsewhere(note, '')
         w.editor.emit('insert-at-cursor', ' and after')
         self.assertTrue(pump_until(lambda: w.current is None))
         w.editor.emit('insert-at-cursor', ' later')
         pump(1.2)
         self.assertIsNone(w.current)            # no other page under the typing
-        self.assertEqual(self.stored(self.kept).body, 'Still here, typed before and after')
-        self.assertEqual({note.id for note in self.seed.list_notes()}, {self.hills.id, self.paint.id})
-        self.one_notice()[1]['Show'].emit('clicked')
-        pump(.5)
+        self.assertFalse(w.empty_state.get_mapped())
+        self.assertEqual(self.stored(note).body, note.body + ', typed before and after')
+        self.assertEqual(len(self.seed.list_notes()), 2)
+        return w
+
+    def test_typed_in(self):
+        """It stays in sight with what was typed, read only, in the view."""
+        w = self.type_while_it_goes(self.kept)
+        self.assertEqual(w.deleted.open_id, self.kept.id)
         self.assertEqual(w.page.serialize()[0], 'Still here, typed before and after')
         self.assertFalse(w.editor.get_editable())
+        self.one_notice()
+        pump(.5)
+        toast = next(part for part in _descendants(w) if isinstance(part, Toast) and part.get_mapped())
+        notice, bar = (part.compute_bounds(w)[1] for part in (toast, w.format_toolbar))
+        self.assertLessEqual(notice.get_y() + notice.get_height(), bar.get_y() + 1, 'Restore is not covered')
+        w._caret_back()                         # what a scroll just before does
+        self.assertFalse(w.editor.get_cursor_visible())
+        self.one_notice()[1]['Show'].emit('clicked')
+        pump(.5)
+        self.assertEqual((w.deleted.open_id, self.seed.deletion_notices(), self.notices()), (self.kept.id, {}, {}))
+        w._restore_deleted()
+        pump(.5)
+        self.assertEqual((w.current.id, w.current.body), (self.kept.id, 'Still here, typed before and after'))
+        self.assertTrue(w.editor.get_editable())
+
+    def test_only_read(self):
+        """Nothing was being written: the next page, as when one is deleted here."""
+        w = self.open()
+        w._open_note(w.store.get_note(self.kept.id))
+        w.set_focus(None)
+        self.deleted_elsewhere(self.kept, '')
+        self.assertTrue(pump_until(lambda: w.current is None or w.current.id != self.kept.id))
+        pump(.3)
+        self.assertEqual((w.deleted, w.current is None), (None, False))
+
+
+class PhoneOpenPageDeletedTests(OpenPageDeletedTests):
+    size = (402, 874)
+    test_only_read = None
+
+    def test_typed_in(self):
+        """Back to the list, where the notice is."""
+        w = self.type_while_it_goes(self.hills)
+        self.assertEqual((w.phone_page, w.layout.showing, w.deleted), ('list', 'list', None))
+        self.assertTrue(w.phone_list_host.get_mapped())
+        self.one_notice()[1]['Show'].emit('clicked')
+        pump(.5)
+        self.assertEqual((w.deleted.open_id, w.phone_page), (self.hills.id, 'note'))
+        self.assertEqual(w.page.serialize()[0], self.stored(self.hills).body)
+
+    def test_read_on_the_phone(self):
+        w = self.open()
+        w._phone_open(w.store.get_note(self.hills.id))
+        pump(.3)
+        self.deleted_elsewhere(self.hills)
+        self.assertTrue(pump_until(lambda: w.phone_page == 'list'))
+        self.one_notice()
 
 
 if __name__ == '__main__':

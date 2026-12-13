@@ -30,6 +30,28 @@
 /* Kit components own their appearance; Notes only supplies document layout. */
 #nt-sidebar-empty { padding: 10px 12px; }
 #nt-sidebar-empty label { color: @luma_muted; }
+/* A notice that wraps keeps above and below its text what one line (20) has in the toast's height. */
+label.nt-notice-text { margin: calc((var(--lumaui-toast-height) - 20px) / 2) 0; }
+
+/* Recently Deleted in the sidebar: the kit's two-line rows at its two-line height, in the tree's radius, under
+ * the kit's trail at the size of a sidebar heading; chevron, titles and second lines on one left edge. */
+.luma-navigation-sidebar.lumaui-sidebar-tree .luma-navigation-list > row.lumaui-row.nt-deleted-row {
+  min-height: var(--lumaui-sidebar-row-content-height);
+  padding: var(--lumaui-sidebar-row-padding-y) var(--lumaui-sidebar-row-padding-x);
+}
+row.lumaui-row.nt-deleted-row label.lumaui-row-meta,
+row.lumaui-row.nt-deleted-row label.lumaui-row-subtitle { color: @luma_ink_secondary; }
+#nt-deleted-heading {
+  margin: var(--lumaui-nav-tree-heading-first-top) 0 var(--lumaui-nav-tree-heading-bottom); border-spacing: 4px;
+}
+#nt-deleted-heading button.lumaui-trail-back {
+  min-width: var(--lumaui-nav-tree-heading-action); min-height: var(--lumaui-nav-tree-heading-action);
+  margin-left: 2px; color: @luma_ink_secondary;
+}
+#nt-deleted-heading button.lumaui-trail-back image { -gtk-icon-size: var(--lumaui-trail-icon); }
+#nt-deleted-heading label.lumaui-trail-title {
+  font-size: var(--lumaui-nav-tree-title-size); font-weight: var(--lumaui-nav-tree-folder-weight); letter-spacing: 0;
+}
 
 /* v71 phone: the list-first home (?phone=1&app=notes, .nlist2). Layout and tokens only. */
 #nt-phone-list { margin: 12px 16px 0; }

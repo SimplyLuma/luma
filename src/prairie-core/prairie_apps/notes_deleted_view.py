@@ -2,13 +2,13 @@
 """Recently Deleted in the Notes window.
 
 The sidebar ends with a "Recently Deleted" row while there are deleted pages. It turns the sidebar into
-their list, under the kit's filter heading (Show all goes back); on a phone the row is in the folder
+their list, under the kit's navigation trail (its chevron goes back, as Esc does); on a phone the row is in the folder
 dropdown and the list is a screen of its own, the page another, with Back in the title island.
 
 A deleted page shows on the note's own surface, so it looks as it did. Nothing can reach the library from
 it: no page is current (`current` and `_page_note_id` are None), so there is no autosave, no live document
 and no page command; the text, the title and the ink (NoteInk.read_only) take no input. Opening any page
-(`_open_note`: Restore, New note, Show all, a search) leaves the view.
+(`_open_note`: Restore, New note, Back, a search) leaves the view.
 """
 from __future__ import annotations
 
@@ -16,8 +16,8 @@ import sqlite3
 
 from gi.repository import Gdk, GLib, Gtk, Pango
 
-from luma_appkit import BarAction, MarkButton, PanelRow, RowLead, ScrollView, SidebarRow, apply_type, icons
-from luma_appkit.structure_sidebar import FilterHeading
+from luma_appkit import (BarAction, MarkButton, NavigationTrail, NavigationTrailBar, PanelRow, Place, RowLead, ScrollView,
+                         SidebarRow, apply_type, icons)
 
 from .notes_deleted import DeletedView, count_deleted, deleted_day, deleted_line
 
@@ -69,7 +69,9 @@ class NotesDeleted:
     # ── setup ─────────────────────────────────────────────────────────────
 
     def _build_deleted_heading(self) -> None:
-        self.deleted_heading = FilterHeading(TITLE, on_show_all=self._close_deleted)
+        self._deleted_trail = NavigationTrail(Place('notes', 'Notes'))
+        self._deleted_trail.add_listener(lambda _place, way: self._close_deleted() if way == 'back' else None)
+        self.deleted_heading = NavigationTrailBar(self._deleted_trail)
         self.deleted_heading.set_name('nt-deleted-heading')
         self.deleted_heading.set_visible(False)
         self.sidebar.append_header(self.deleted_heading)
@@ -108,6 +110,7 @@ class NotesDeleted:
         self._leave_live_page()
         self._page_note_id = self.current = self.current_folder = None
         self.deleted = view
+        self._deleted_trail.open(Place('deleted', TITLE))
         self.deleted_heading.set_visible(True)
         if self.search.get_text():
             self.search.set_text('')
@@ -156,6 +159,7 @@ class NotesDeleted:
         self.deleted, self._deleted_from = None, None
         self._deleted_rows.stop()
         self._deleted_cards.stop()
+        self._deleted_trail.start(Place('notes', 'Notes'))
         self.deleted_heading.set_visible(False)
         self.kids.set_visible(True)
         self.mark.set_can_target(True)
@@ -194,7 +198,25 @@ class NotesDeleted:
     def _take_change_from_elsewhere(self) -> None:
         if self.deleted is not None:
             self._follow_deleted()
-        super()._take_change_from_elsewhere()
+        before = self.current
+        writing = before is not None and (self._has_local_edits() or self._in_body())
+        self._typed_in = before.id if writing and not self.phone else None
+        try:
+            super()._take_change_from_elsewhere()
+        finally:
+            self._typed_in = None
+        if before is None or self.current is not None and self.current.id == before.id:
+            return
+        if self.phone and self.phone_page == 'note':    # its page went: the list, where the notice is
+            self.phone_page = 'list'
+            self._show_phone_page()
+
+    _typed_in: str | None = None
+
+    def _keep_typed_in_sight(self) -> bool:
+        """The page being written in went on another device: instead of an empty window it stays, read only,
+        with what was typed. Before the notice, which takes its place above the bar."""
+        return self._typed_in is not None and self.current is None and self._show_deleted(self._typed_in)
 
     def _sidebar_signature(self) -> tuple:
         return (*super()._sidebar_signature(),
@@ -309,6 +331,7 @@ class NotesDeleted:
     def _deleted_row(self, page) -> Gtk.Widget:
         row = SidebarRow(page.display_title, meta=deleted_day(page.deleted_at), subtitle=page.text[:80] or 'No text')
         row.set_name('nt-deleted-' + page.id)
+        row.add_css_class('nt-deleted-row')
         row.deleted_id = page.id
         return row
 
