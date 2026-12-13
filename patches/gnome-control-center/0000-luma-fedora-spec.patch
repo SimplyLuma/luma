@@ -1,6 +1,6 @@
 --- a/gnome-control-center.spec
 +++ b/gnome-control-center.spec
-@@ -28,14 +28,155 @@
+@@ -28,14 +28,156 @@
  
  Name:           gnome-control-center
  Version:        50.4
@@ -144,6 +144,7 @@
 +Patch1125:      0126-about-arm-processor-name.patch
 +Patch1126:      0127-luma-background-activity-first-party-always-allowed.patch
 +Patch1127:      0128-settings-bluetooth-own-bluez-client.patch
++Patch1128:      0129-lumaui-phone-scroll-hint-fade.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.150
@@ -157,7 +158,7 @@
  BuildRequires:  desktop-file-utils
  BuildRequires:  docbook-style-xsl libxslt
  BuildRequires:  gcc
-@@ -85,6 +226,14 @@
+@@ -85,6 +227,14 @@
  %endif
  
  # Versioned library deps
@@ -172,7 +173,7 @@
  Requires: libadwaita%{?_isa} >= %{libadwaita_version}
  Requires: glib2%{?_isa} >= %{glib2_version}
  Requires: gnome-desktop4%{?_isa} >= %{gnome_desktop_version}
-@@ -170,16 +319,10 @@
+@@ -170,16 +320,10 @@
  
  %build
  %meson \
@@ -191,7 +192,7 @@
  %if %{with malcontent}
    -Dmalcontent=true \
  %else
-@@ -200,6 +343,58 @@
+@@ -200,6 +344,58 @@
  
  %find_lang %{name} --all-name --with-gnome
  
