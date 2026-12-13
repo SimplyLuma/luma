@@ -222,11 +222,18 @@ start and after every `StatusChanged`:
 - **Another one:** put this account's data aside (by `account`, for when it comes
   back), forget change tokens and base versions, and fetch every zone from `""`.
   Don't write the old data into the new account.
-- **`""`:** the account isn't known yet. If you had one, treat it as another.
+- **`""`:** nobody has signed in on this device yet. Go on as usual: your writes
+  wait, and go to the first person who signs in and uses your app.
+
+Every sign-in has its own value, whether Sync is on for it or not, and keeps it
+when the person turns Sync on later. One exception: someone who signs out and in
+again is a new sign-in until they join Sync, because the device can't tell who it
+is before. When they join, `account` goes back to the value they had, and what
+was written in between is among their records.
 
 Signed out, `account` stays the last one, and writes wait for that account. The
-value is made for your app alone: it doesn't say who the person is, and it is
-the same on each of their devices.
+value is made for your app on this device: it doesn't say who the person is, and
+it can't be compared with another device's or another app's.
 
 Rust:
 
@@ -769,7 +776,7 @@ version and both are kept.
 | `device_class` | `s` | `computer`, `handheld` or `tv` |
 | `usage` | `a{sv}` | `record_bytes`, `asset_bytes`, `records`, `assets`, `zones`, `held`, `outbox_bytes` (`x`), `limited_by` (`s`, the limit holding writes back, or `""`) |
 | `limits` | `a{sv}` | `record_bytes`, `asset_bytes`, `zones`, `records`, `transit_bytes`, `relay_bytes_month`, `writes_per_hour`, `upload_bytes_per_hour`, `outbox_bytes` (`x`) |
-| `account` | `s` | Changes when [another account](#when-the-account-changes) signs in; `""` until the account is known |
+| `account` | `s` | Changes when [another account](#when-the-account-changes) signs in; `""` until somebody has signed in on this device |
 | `labels` | `as` | Zone labels Luma approved for your app |
 | `zones` | `a{sv}` | Each of your zones on this device and its status (`s`) |
 
