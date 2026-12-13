@@ -362,15 +362,21 @@ class Recognised(Case):
                 found = real(path, *args, **kw)
                 return os.stat_result((*found[:2], found[2] + 1, *found[3:10])) if str(path) == there else found
             patch = mock.patch.object(connect_empty.os, "stat", stat); patch.start(); self.addCleanup(patch.stop)
+        def unreadable():       # for root too
+            real, there = os.scandir, str(folder())
+            def scandir(path="."):
+                if str(path) == there:
+                    raise PermissionError(there)
+                return real(path)
+            patch = mock.patch.object(os, "scandir", scandir); patch.start(); self.addCleanup(patch.stop)
         def remembered():
             sync._save_state({f"{base.HUB}|99999999-0000-4000-8000-000000000000|photos": {"cache": {"a.jpg": [1, 2, "x"]}, "library": [1, 2]}}, self.env)
         for prepare in (listed(folder), listed(lambda: folder() / "My drive"), listed(lambda: folder(), "x {} autofs"), user_unit, link, gone_link,
-                        other_filesystem, remembered, lambda: folder().chmod(0)):
+                        other_filesystem, remembered, unreadable):
             with self.subTest(prepare):
                 self.photos_gone(False); prepare(); a = self.everything("A"); self.join("A"); self.sent.clear(); self.sync(); self.sync()
                 self.assertEqual((self.waiting(), self.sent, self.everything("A")), ({"photos"}, [], a))
                 self.assertEqual(library.held_row("photos", self.env).get("local_count"), None)
-                folder().is_symlink() or folder().chmod(0o700)
                 self.doCleanups()
 
     def test_nothing_was_ever_opened_here(self):
