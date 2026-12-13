@@ -210,7 +210,7 @@ class PhoneNativeVoiceTests(unittest.TestCase):
                 patch("prairie_apps.phone_control.ModemCallMonitor", ModemCallMonitor), \
                 patch("prairie_apps.phone_control.IncomingCallMonitor", IncomingCallMonitor):
             self.voice._discovered((None, PhoneCapability(True, "Ready to call", modem_count=1)))
-        self.assertEqual(started, ["ModemCallMonitor"])
+        self.assertEqual(started, ["IncomingCallMonitor", "ModemCallMonitor"])
         self.assertEqual(restores, [])
 
     def test_modemmanager_calls_are_logged_with_their_start_time(self):
