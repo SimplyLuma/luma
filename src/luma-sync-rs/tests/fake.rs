@@ -737,6 +737,8 @@ fn another_account_signs_in() {
     let desk = fake.device("Desk", DeviceClass::Computer);
     let den = fake.device("Den", DeviceClass::Computer);
     let app = desk.client();
+    let there = den.client().store("saves").unwrap();
+    let _hears = den.client().subscribe(&["saves"]).unwrap();
     let store = app.store("saves").unwrap();
     let mut signals = app.subscribe(&["saves"]).unwrap();
     let first = store.status().unwrap().account;
@@ -755,7 +757,6 @@ fn another_account_signs_in() {
     put(b"second").unwrap();
     fake.sync_all();
     // The write of the first account waited on the desk; nothing of the second reached the den.
-    let there = den.client().store("saves").unwrap();
     assert!(there.get("slot").unwrap().is_none());
     desk.sign_in("");
     fake.sync_all();
