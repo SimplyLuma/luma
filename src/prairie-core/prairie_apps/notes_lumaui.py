@@ -556,13 +556,14 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
         self.light.set_name("nt-light")
         self.document_layers = Gtk.Overlay(hexpand=True, vexpand=True)
         island.append(self.document_layers)
-        document = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        self.document_layers.set_child(document)
-        self.document_layers.add_overlay(self.light)
-        self.document_layers.set_measure_overlay(self.light, False)
+        # An overlay's layers are drawn in the order they are added: the page's light and grain first, so the text,
+        # the pictures and the ink over them keep their own colours. Only the document says how big it must be.
+        self.document_layers.set_child(Gtk.Box())
         self.grain = _NotesGrain()
-        self.document_layers.add_overlay(self.grain)
-        self.document_layers.set_measure_overlay(self.grain, False)
+        document = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        for layer in (self.light, self.grain, document):
+            self.document_layers.add_overlay(layer)
+            self.document_layers.set_measure_overlay(layer, layer is document)
         self.canvas = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True,
                               margin_top=32, margin_bottom=140, margin_start=40, margin_end=40)
         self.canvas.set_name("nt-page")

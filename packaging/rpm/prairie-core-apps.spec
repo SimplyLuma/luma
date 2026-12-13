@@ -577,6 +577,20 @@ dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x900x24" \
     LUMA_NOTES_STYLE_PATH=%{buildroot}%{_datadir}/prairie-core/notes.css \
     PYTHONPATH=%{buildroot}%{python3_sitelib} \
   python3 tests/notes_deleted_runtime.py
+# The light at the top of a note lies under its title, text, pictures and ink.
+for appearance in light dark; do
+  scheme=""
+  [ "$appearance" = dark ] && scheme="-dark"
+  dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x900x24" \
+    env GSK_RENDERER=cairo PRAIRIE_EDS_MODE=disabled HOME=$(mktemp -d) \
+      NOTES_TEST_APPEARANCE=$appearance \
+      LUMA_APPKIT_TOKENS_PATH=%{_datadir}/luma-appkit/luma-appkit$scheme-tokens.css \
+      LUMA_APPKIT_STYLE_PATH=%{_datadir}/luma-appkit/luma-appkit$scheme.css \
+      PRAIRIE_STYLE_PATH=%{buildroot}%{_datadir}/prairie-core/prairie.css \
+      LUMA_NOTES_STYLE_PATH=%{buildroot}%{_datadir}/prairie-core/notes.css \
+      PYTHONPATH=%{buildroot}%{python3_sitelib} \
+    python3 tests/notes_light_runtime.py
+done
 # Undo in an open note ends at the note as it was opened.
 dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x900x24" \
   env GSK_RENDERER=cairo PRAIRIE_EDS_MODE=disabled HOME=$(mktemp -d) \
