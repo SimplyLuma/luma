@@ -612,6 +612,20 @@ def manifest_state(manifest: dict | None, arch: str | None = None) -> dict[str, 
     return out
 
 
+def with_unlisted(manifest: dict, base: dict | None) -> dict:
+    """Another device's manifest with the files it lacks only because its device doesn't sync them: its never-sync list
+    names them (another Luma version, or the app's own list there). They are as they were, not deleted."""
+    listed = manifest.get("excludes")
+    if not base or not isinstance(listed, list) or not all(isinstance(p, str) for p in listed):
+        return manifest
+
+    def added(files: dict, before: dict) -> dict:
+        return {**{rel: entry for rel, entry in before.items() if rel not in files and is_excluded(rel, listed)}, **files}
+    arch_files, before = manifest.get("arch_files") or {}, base.get("arch_files") or {}
+    return {**manifest, "files": added(manifest.get("files") or {}, base.get("files") or {}),
+            "arch_files": {arch: added(arch_files.get(arch) or {}, before.get(arch) or {}) for arch in {*arch_files, *before}}}
+
+
 def remove_tree(folder: Path) -> None:
     """Delete a folder of this service's own, read-only folders in it too: what stayed would keep its files' space."""
     for root, dirs, _files in os.walk(folder):
@@ -855,7 +869,7 @@ class AppData:
             if own:
                 arch_files[self.arch] = own
             manifest = {"v": 2, "app": target.app, "owner": target.owner, "kind": target.kind, "files": files,
-                        "arch_files": arch_files,
+                        "arch_files": arch_files, "excludes": self.patterns_for(target),
                         "dconf": {path: dconf_state(path) for path in (dconf_paths(target.app) if target.kind == "flatpak" else [])},
                         "version_date": version_date, "version": version, "device": self.device, "created": int(time.time())}
             manifest = self.store_manifest(zone, manifest, parent, uploads)
@@ -1348,7 +1362,7 @@ class AppData:
         if not local_new and not remote_new:
             return self._state(app, "synced")
         if remote_new and not local_new:
-            remote = self.remote_manifest(target, head)
+            remote = with_unlisted(self.remote_manifest(target, head), base)
             # Valet's restore row shows "180 of 410 MB": the size of what is being brought over.
             total = sum(e.get("s", 0) for e in remote["files"].values() if e["t"] == "f")
             self._set_progress(app, "restoring", 0.0, total=total)
@@ -1367,7 +1381,7 @@ class AppData:
                     return self._state(app, "synced")
                 _version, head = self.engine.get(target.zone, "head")
                 remote_new = True
-            remote = self.remote_manifest(target, head)  # type: ignore[arg-type]
+            remote = with_unlisted(self.remote_manifest(target, head), base)  # type: ignore[arg-type]
             merged, kept = self.merge(target, base, manifest, remote, head.get("device_name") or "another device")  # type: ignore[union-attr]
             zone = self.engine.zone(target.zone, create=False)["zone"]  # type: ignore[index]
             who = head.get("device_name") or head.get("device") or "another device"  # type: ignore[union-attr]

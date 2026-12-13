@@ -132,6 +132,37 @@ os._exit(0)"""], check=True)
         self.sync(self.b, self.a)
         self.assertTrue(link.is_symlink())
 
+    def test_a_never_sync_list_that_differs(self) -> None:
+        """B syncs less than A (a newer Luma, or the app's own list there): A's files aren't deleted, whoever changes what."""
+        self.put(self.a, "data/list", b"1")
+        mine = self.put(self.a, "data/index/one", b"one")
+        self.sync(self.a, self.b)
+        self.b.appdata.patterns = [*self.b.appdata.patterns, "index"]
+        for number in range(3):
+            self.put(self.b, "data/list", b"b%d" % number)
+            self.sync(self.b, self.a, self.b)
+            self.put(self.a, "data/own", b"a%d" % number)
+            self.put(self.b, "data/theirs", b"b%d" % number)
+            self.sync(self.b, self.a, self.b, self.a)
+        self.assertEqual(mine.read_bytes(), b"one")
+        self.assertEqual(self.at(self.a, "data/theirs").read_bytes(), b"b2")
+        self.assertEqual(self.at(self.b, "data/own").read_bytes(), b"a2")
+        self.assertEqual(self.at(self.b, "data/index/one").read_bytes(), b"one")       # B's own copy, as it was
+        mine.unlink()
+        mine.parent.rmdir()
+        self.put(self.b, "data/list", b"last")
+        self.sync(self.a, self.b, self.a)
+        self.assertFalse(mine.exists())                                                 # deleted by the person
+
+    def test_a_never_sync_list_that_differs_and_a_deletion(self) -> None:
+        self.put(self.a, "data/list", b"1")
+        theirs = self.put(self.a, "data/one", b"one")
+        self.sync(self.a, self.b)
+        self.b.appdata.patterns = [*self.b.appdata.patterns, "index"]
+        self.at(self.b, "data/one").unlink()
+        self.sync(self.b, self.a)
+        self.assertFalse(theirs.exists(), "a file that does sync there was deleted there")
+
     def test_an_abort_that_repeats(self) -> None:
         """A folder that can't be applied: nothing may pile up, cycle after cycle."""
         self.put(self.a, "data/list", b"1")
