@@ -55,4 +55,4 @@ depot_in_signer python3 scripts/depot/generate-remote-files.py \
 
 # A remote that fails its own verification must never be synced.
 "$(dirname -- "$0")/verify-remote.sh"
-depot_log "remote updated: $(du -sh "$depot_repo" | cut -f1)"
+depot_log "remote updated"
