@@ -122,8 +122,9 @@ cmp /tmp/luma-app-input.json /tmp/luma-app-installed-input.json || fail 'the com
 install -m 0644 "$baseline/roles.json" /usr/share/luma/first-party-app-roles.json
 systemctl enable luma-app-baseline.service
 # The helper uses luma-mods' repository functions: prove it loads here.
-/usr/libexec/luma-app-baseline-bundles --help 2>&1 | grep -Fq 'prepare|fetch|cleanup' ||
-  fail 'luma-app-baseline-bundles does not run'
+# It ends with status 1 after its usage line, so it can't start a pipe here.
+usage=$(/usr/libexec/luma-app-baseline-bundles --help 2>&1 || true)
+grep -Fq 'prepare|fetch|cleanup' <<<"$usage" || fail "luma-app-baseline-bundles does not run: $usage"
 systemctl enable luma-selinux-homedirs.service
 
 # The Luma OS Release public key (the only key the luma remote trusts) and the
