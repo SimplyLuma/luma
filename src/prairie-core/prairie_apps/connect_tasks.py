@@ -28,10 +28,10 @@ import time
 from pathlib import Path
 
 from . import connect_calendar
-from .connect_library import back_home, keep_back, moved, to_move
+from .connect_library import back_home, changed_here, keep_back, moved, to_move
 from .connect_sources import left_over, ready
 from .connect_calendar import (CalendarSyncError, _backup, _event_uids, _source_password, _source_uid, moves,
-                               copy_home, item_contents, login, only_components, server_event_uids, server_event_versions)
+                               copy_home, item_contents, login, only_components, stamped, server_event_uids, server_event_versions)
 
 COLLECTION = "luma-tasks"
 LOCAL_TASK_LIST = "system-task-list"
@@ -103,6 +103,7 @@ def sync_tasks(*, address: str, token: str, http, state: dict, scope: str,
             versions = lambda: server_event_versions(record["url"], username, password, component="VTODO", label=LABEL)
             held = versions()
             stay, known = keep_back(state, scope, "tasks", {item: items[item] for item in uids}, held)
+            text = stamped(text, "VTODO", changed_here(state, scope, "tasks", items) & held.keys() - stay - known)
             ordered, send = moves(text, held, "VTODO")
             uids, send = [task_uid for task_uid in ordered if task_uid in uids - stay], send & uids - stay - known
             if send:

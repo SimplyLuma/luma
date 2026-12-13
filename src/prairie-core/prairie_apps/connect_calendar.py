@@ -31,7 +31,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
-from .connect_library import contents, copied, keep_back, keep_here, moved, to_move
+from .connect_library import changed_here, contents, copied, keep_back, keep_here, moved, to_move
 from .connect_sources import left_over
 
 COLLECTION = "luma"
@@ -105,6 +105,20 @@ def component_versions(text: str, component: str = "VEVENT") -> dict[str, str]:
             if line.startswith("LAST-MODIFIED") or not stamp:
                 stamp = max(stamp, value) if line.startswith("DTSTAMP") else value
     return versions
+
+
+def stamped(text: str, component: str, uids: set[str]) -> str:
+    """The calendar text with these UIDs' components as changed now: they replace the account's (connect_library.changed_here)."""
+    now = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+    def put(found):
+        block = re.sub(r"\r?\n[ \t]", "", found[0])
+        uid = re.search(r"^UID:(.*?)\r?$", block, re.MULTILINE)
+        if not uid or uid[1].strip() not in uids:
+            return found[0]
+        return re.sub(rf"^END:{component}", f"LAST-MODIFIED:{now}\r\nEND:{component}",
+                      re.sub(r"^LAST-MODIFIED[^\r\n]*\r?\n", "", block, flags=re.MULTILINE), flags=re.MULTILINE)
+    return re.sub(rf"^BEGIN:{component}\r?$.*?^END:{component}\r?$", put, text, flags=re.MULTILINE | re.DOTALL) if uids else text
 
 
 def only_components(text: str, component: str, keep: set[str]) -> str:
@@ -188,7 +202,7 @@ def copy_home(state: dict, scope: str, kind: str, uid: str, home: str, versions,
         late = behind(kind, record, login(record, scope, uid)[2], changed)
     except Exception:  # noqa: BLE001 - not reachable, or this registration isn't accepted any more
         theirs = None
-    copied(state, scope, kind, {item: here[item] for item in items}, theirs, late)
+    copied(state, scope, kind, {item: here[item] for item in items}, theirs, late, changed)
     return len(items)
 
 
@@ -342,6 +356,7 @@ def sync_calendar(*, address: str, token: str, http, state: dict, scope: str,
             # account already has in a newer version is not sent at all.
             held = server_event_versions(record["url"], username, password)
             stay, known = keep_back(state, scope, "calendar", {item: items[item] for item in uids}, held)
+            text = stamped(text, "VEVENT", changed_here(state, scope, "calendar", items) & held.keys() - stay - known)
             ordered, send = moves(text, held)
             uids, send = [event_uid for event_uid in ordered if event_uid in uids - stay], send & uids - stay - known
             if send:

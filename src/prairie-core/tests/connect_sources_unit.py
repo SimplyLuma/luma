@@ -129,6 +129,12 @@ class LeftOver(ret.DavReturn):
             self.assertEqual((self.here(kind), self.said(kind)), (["Made meanwhile", "One", "Two"],) * 2)
             self.assertEqual(self.evo.personal[kind], {})
 
+    def test_a_sign_out_while_the_hub_is_away_moves_nothing(self):
+        self.account({"one": "One"}); self.join("A"); self.pass_(); self.hub.offline = True
+        with self.assertRaises(sync.ConnectError):
+            self.leave()
+        self.assertEqual((len(self.evo.sources), self.evo.personal), (3, {kind: {} for kind in KINDS}))
+
     def test_a_sign_out_cut_off_anywhere(self):
         """Then a pass, or the sign-out again and a sign-in: everything is there once, and back where it was."""
         steps = [(connect_contacts, "_client"), (connect_contacts, "_all_cards"), (connect_contacts, "server_cards"), (sync, "_save_state"),
@@ -177,7 +183,7 @@ class LeftOver(ret.DavReturn):
         for there, said in ((False, True), (True, True), (False, False)):
             self.setUp(); self.account({"one": "One", "two": "Two"}); self.join("A"); self.pass_()
             for uid in [uid for uid in self.evo.sources]:
-                self.evo.sources[uid] = {**self.evo.sources[uid], "one": ("One, changed", "20261213080000"), "new": ("New", "20261213080000")}
+                self.evo.sources[uid] = {**self.evo.sources[uid], "one": ("One, changed", "20261213070000" if said else "20261213080000"), "new": ("New", "20261213080000")}
                 self.evo.owners[uid], self.evo.unsent[uid] = "A", {"one", "new"} if said else set()
             self.leave()
             if there:
@@ -322,6 +328,19 @@ class Text(unittest.TestCase):
         card = "BEGIN:VCARD\r\nFN:One\r\nNICKNAME:{}\r\nCATEGORIES:{}\r\nEND:VCARD".format
         self.assertEqual(library.contents(card("A\\, b", "x")), library.contents(card("A, b", "x")))
         self.assertNotEqual(library.contents(card("A", "x\\,y")), library.contents(card("A", "x,y")))
+
+    def test_changed_now(self):
+        """A card or event that goes over the account's has a later time than it, and is the same otherwise."""
+        from prairie_apps import connect_calendar
+        card = "BEGIN:VCARD\r\nREV:20251213T000000Z\r\nFN:One\r\nEND:VCARD"
+        self.assertGreater(connect_contacts._rev(connect_contacts._stamped(card)), "20261200000000")
+        self.assertEqual(library.contents(connect_contacts._stamped(card)), library.contents(card))
+        event = "BEGIN:VEVENT\r\nUID:{}\r\nLAST-MODIFIED:20251213T000000Z\r\nBEGIN:VALARM\r\nACTION:AUDIO\r\nEND:VALARM\r\nEND:VEVENT\r\n"
+        text = "BEGIN:VCALENDAR\r\n" + event.format("a") + event.format("b") + "END:VCALENDAR\r\n"
+        now = connect_calendar.stamped(text, "VEVENT", {"a"})
+        versions = connect_calendar.component_versions(now)
+        self.assertGreater(versions["a"], "20261200000000"); self.assertEqual(versions["b"], "20251213000000")
+        self.assertEqual(library.contents(now), library.contents(text))
 
     def test_what_an_item_says_whatever_its_uid(self):
         event = "BEGIN:VEVENT\r\nUID:{0}\r\nSUMMARY:S\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:{0}\r\nRECURRENCE-ID:1\r\nSUMMARY:{1}\r\nEND:VEVENT\r\n"

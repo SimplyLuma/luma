@@ -1434,6 +1434,12 @@ def sign_out(*, device_id: str = "", environment: dict[str, str] | None = None, 
     target = device_id or identity.device_id
     if target == identity.device_id:
         with _sync_lock(environment):
+            try:
+                _account(http, identity, address)
+            except AuthorisationError:
+                pass        # signed out elsewhere: the rest is done here
+            except ConnectError as error:       # before anything is moved: this device stays signed in
+                raise ConnectError(f"The hub could not sign this device out: {error}") from None
             state = _load_state(environment)
             settle_owners(environment=environment, identity=identity, address=address, http=http, state=state,
                           scope=f"{address}|{identity.device_id}")

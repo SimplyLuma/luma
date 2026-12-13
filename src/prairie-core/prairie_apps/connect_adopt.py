@@ -467,7 +467,7 @@ def _nothing_to_split(state, scope, service: str, kind: str) -> bool:
 def _both_changed(state, scope, kind, mine: dict[str, str], read) -> list[str]:
     """Those copied at a sign-out and changed since, here and in the account. ``read``: the account's contents.
     After another account was signed in here this device's isn't sent; what the account says word for word is its own."""
-    from .connect_library import returning
+    from .connect_library import changed_here, returning
     record = state.get(f"{scope}|dav-withheld", {}).get(kind, {})
     if returning(state, scope, "contacts" if kind == "contacts" else "calendar"):
         new = [uid for uid, now in mine.items() if uid not in record or record[uid][0] != now]
@@ -476,7 +476,7 @@ def _both_changed(state, scope, kind, mine: dict[str, str], read) -> list[str]:
             if theirs.get(uid) == mine[uid]:
                 state.setdefault(f"{scope}|dav-withheld", {}).setdefault(kind, {})[uid] = [mine[uid], True]
         return []
-    here = {uid: record[uid][0] for uid, now in mine.items() if uid in record and record[uid][1] and record[uid][0] != now}
+    here = {uid: record[uid][0] for uid in changed_here(state, scope, kind, mine)}
     theirs = read() if here else {}
     return [uid for uid, then in here.items() if theirs.get(uid) not in (None, then, mine[uid])]
 

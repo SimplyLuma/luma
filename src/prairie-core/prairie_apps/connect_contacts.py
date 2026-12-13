@@ -25,7 +25,7 @@ import time
 from urllib.parse import unquote, urlsplit
 
 from .connect_dav import DavError, credential, ensure_collection
-from .connect_library import back_home, contents, copied, keep_back, keep_here, moved, to_move
+from .connect_library import back_home, changed_here, contents, copied, keep_back, keep_here, moved, to_move
 from .connect_sources import behind, left_over, unsent
 
 COLLECTION = "contacts"
@@ -177,9 +177,11 @@ def sync_contacts(*, address: str, token: str, http, state: dict, scope: str,
                 raise ContactsSyncError(str(error)) from None
             stay, known = keep_back(state, scope, "contacts", {item: items[item] for item in moving}, held)
             texts = {card_uid: text for card_uid, text in texts.items() if card_uid in moving - stay}
+            changed = changed_here(state, scope, "contacts", items)
             fresh = [card_uid for card_uid in texts if card_uid not in held]
             newer = [card_uid for card_uid in texts if card_uid in held and card_uid not in known
-                     and _newer(_rev(texts[card_uid]), held[card_uid])]
+                     and (_newer(_rev(texts[card_uid]), held[card_uid]) or card_uid in changed)]
+            texts.update({card_uid: _stamped(texts[card_uid]) for card_uid in newer if card_uid in changed})
             remote = _client(registry, uid, book)
             if fresh:
                 ok, _uids = remote.add_contacts_sync(
@@ -240,6 +242,13 @@ def _rev(text: str) -> str:
     """A card's REV as digits only (20261127T101500Z and 2026-11-27T10:15:00Z compare alike)."""
     found = re.search(r"^REV[^:\r\n]*:([^\r\n]*)", re.sub(r"\r?\n[ \t]", "", text), re.MULTILINE | re.IGNORECASE)
     return re.sub(r"\D", "", found.group(1))[:14] if found else ""
+
+
+def _stamped(text: str) -> str:
+    """The card as one changed now: it replaces the account's, and the server's list tells when it has."""
+    text = re.sub(r"^REV[^:\r\n]*:[^\r\n]*\r?\n", "", re.sub(r"\r?\n[ \t]", "", text), flags=re.MULTILINE | re.IGNORECASE)
+    now = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return re.sub(r"^END:VCARD", f"REV:{now}\r\nEND:VCARD", text, flags=re.MULTILINE | re.IGNORECASE)
 
 
 def _newer(mine: str, theirs: str) -> bool:
@@ -321,7 +330,7 @@ def disconnect_contacts(state: dict, scope: str, environment=None, save=lambda: 
             late = behind("contacts", record, password, changed)
         except Exception:  # noqa: BLE001 - not reachable, or this registration isn't accepted any more
             theirs = None
-        copied(state, scope, "contacts", {card_uid: contents(here[card_uid]) for card_uid in cards}, theirs, late)
+        copied(state, scope, "contacts", {card_uid: contents(here[card_uid]) for card_uid in cards}, theirs, late, changed)
         save()
         default = registry.ref_default_address_book()
         if default is None or default.get_uid() == uid:

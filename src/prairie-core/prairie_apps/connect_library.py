@@ -954,14 +954,17 @@ def contents(text: str) -> str:
     return _hash(json.dumps([sorted(part) for part in parts]))
 
 
-def copied(state: dict, scope: str, kind: str, items: dict[str, str], theirs, behind: dict[str, str] = {}) -> None:
+def copied(state: dict, scope: str, kind: str, items: dict[str, str], theirs, behind: dict[str, str] = {},
+           changed: set[str] | None = None) -> None:
     """``items`` {uid: contents} are in Personal now as copies of the account's. ``theirs``: what the account
     has, None when it can't be asked: only what an earlier copy says is known then. One it never got isn't deleted
-    there: it stays the person's to send. ``behind``: what the account still says of those changed here last."""
+    there: it stays the person's to send. ``behind``: what the account still says of those ``changed`` here last."""
+    changed = changed or set()
     record = state.setdefault(f"{scope}|dav-withheld", {}).setdefault(kind, {})
     for uid, now in items.items():
         if theirs is None:
-            record[uid] = [now, True if record.get(uid) == [now, True] else None]
+            # "": changed here, and what the account says isn't known.
+            record[uid] = ["", True] if uid in changed else [now, True if record.get(uid) == [now, True] else None]
         elif uid in theirs:
             record[uid] = [behind.get(uid, now), True]
         else:
@@ -998,6 +1001,13 @@ def moved(state: dict, scope: str, kind: str, uids) -> None:
     """The account has these, and Personal no longer does."""
     for uid in uids:
         state.get(f"{scope}|dav-withheld", {}).get(kind, {}).pop(uid, None)
+
+
+def changed_here(state: dict, scope: str, kind: str, items: dict[str, str]) -> set[str]:
+    """Of ``items``, in Personal: those copied at a sign-out that say something else than the account did then. Their time
+    doesn't tell: Evolution leaves a card's REV as it was when it is changed in the account's address book."""
+    record = state.get(f"{scope}|dav-withheld", {}).get(kind, {})
+    return {uid for uid, now in items.items() if uid in record and record[uid][1] and record[uid][0] != now}
 
 
 def back_home(state: dict, scope: str, suffix: str) -> None:
