@@ -130,6 +130,11 @@ class ConnectViewTest(unittest.TestCase):
         self.assertEqual(row['title'], 'This note belongs to another Luma account')
         self.assertEqual(row['detail'], 'It stays on this TV and doesn’t sync. Sign in to that account again to sync it.')
 
+    def test_what_may_hold_another_accounts_changes(self):
+        row, = held_rows(self.held('messages', 'calls', reason='changed-meanwhile', count=None), 'this computer')
+        self.assertEqual((row['title'], row['detail']), ('Messages and calls are paused',
+                         'They may include changes made while another Luma account was signed in.'))
+
     def test_being_checked_and_any_reason_not_known_here(self):
         for reason in ('checking', 'made-up-later'):
             row, = held_rows(self.held('notes', reason=reason), 'this computer')
