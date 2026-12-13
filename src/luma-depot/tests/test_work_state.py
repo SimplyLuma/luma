@@ -16,8 +16,9 @@ from luma_depot.providers import App, Catalogue, InstalledApp, Progress, Provide
 try:
     import gi
     gi.require_version("Gtk", "4.0")
-    from gi.repository import Gtk
-    DISPLAY = Gtk.init_check()
+    from gi.repository import Gdk, Gtk
+    # init_check() answers True without a display; widgets then crash in the package build.
+    DISPLAY = Gtk.init_check() and Gdk.Display.get_default() is not None
 except (ImportError, ValueError):
     DISPLAY = False
 
