@@ -560,7 +560,7 @@ class NotePicture(Gtk.Widget):
     def _released(self, gesture: Gtk.GestureClick, _count: int, _x: float, _y: float) -> None:
         # A normal click selects the image. Only a secondary click opens its
         # context menu, so a resize release cannot turn into a menu request.
-        if gesture.get_current_button() == Gdk.BUTTON_PRIMARY:
+        if gesture.get_current_button() == Gdk.BUTTON_PRIMARY and self.page.view.get_editable():
             self.page.choose_picture(self, show_bar=False)
 
     def _resize_begins(self, gesture, _x: float, _y: float) -> None:

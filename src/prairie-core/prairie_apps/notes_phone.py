@@ -66,8 +66,9 @@ class NotesPhone:
         self.phone_folder = None
         self.phone_query = ''
         self._build_phone_list()
-        self.lists.append(self.phone_list_host)
-        self.phone_list_host.set_visible(False)
+        self.phone_lists = self._build_deleted_phone()
+        self.lists.append(self.phone_lists)
+        self.phone_lists.set_visible(False)
         self.phone_island = TitleIsland('Notes', '', lead='back', lead_label='All notes',
                                         on_lead=self._phone_back, grow=self._phone_details, grows='details')
         self.phone_island.set_name('nt-title-island')
@@ -285,6 +286,7 @@ class NotesPhone:
                 tree(folder.id, depth + 1)
         tree(None, 0)
         rows.append(PanelRow('New folder', icon='folder-plus', on_activate=self._new_folder_form))
+        rows.extend(self._deleted_phone_rows())
         self.phone_list_bar.grow('folders', panel_list(rows, label='Folders'), anchor=self.phone_folder_button)
 
     def _phone_pick_folder(self, folder_id):
@@ -487,7 +489,7 @@ class NotesPhone:
 
     def _show_phone_page(self):
         listing = self.phone and self.phone_page == 'list'
-        self.phone_list_host.set_visible(self.phone)
+        self.phone_lists.set_visible(self.phone)
         # On a phone the list is v71's #n-side; the folder tree steps aside under another name.
         self.sidebar.set_name('nt-tree' if self.phone else 'nt-sidebar')
         self.lists.set_name('nt-sidebar' if self.phone else 'nt-lists')

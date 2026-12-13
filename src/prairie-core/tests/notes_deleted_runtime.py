@@ -1,0 +1,400 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: Apache-2.0
+"""Recently Deleted in a real Notes window: the row, the list, a page read only, Restore, what sync does meanwhile."""
+import os
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+os.environ.setdefault('GSK_RENDERER', 'cairo')
+os.environ.setdefault('PRAIRIE_EDS_MODE', 'disabled')
+_home = tempfile.mkdtemp(prefix='notes-deleted-')
+for variable, leaf in (('HOME', ''), ('XDG_DATA_HOME', 'data'), ('XDG_STATE_HOME', 'state'),
+                       ('XDG_CONFIG_HOME', 'config'), ('XDG_CACHE_HOME', 'cache')):
+    os.environ[variable] = os.path.join(_home, leaf)
+    os.makedirs(os.environ[variable], exist_ok=True)
+
+import gi  # noqa: E402
+
+gi.require_version('Gtk', '4.0')
+gi.require_version('Adw', '1')
+from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
+
+from prairie_apps import notes as notes_module  # noqa: E402
+from prairie_apps.notes_attachments import store_picture  # noqa: E402
+from prairie_apps.notes_backend import NotesStore  # noqa: E402
+from prairie_apps.notes_lumaui import NotesLumaWindow, _children  # noqa: E402
+
+mock.patch('luma_appkit.widgets._prefers_dark', lambda: Adw.StyleManager.get_default().get_dark()).start()
+context = GLib.MainContext.default()
+app = None
+
+
+def pump(seconds=.3):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        while context.pending():
+            context.iteration(False)
+        time.sleep(.005)
+
+
+def pump_until(condition, seconds=6.0):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end and not condition():
+        pump(.02)
+    return condition()
+
+
+def picture() -> str:
+    pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 320, 200)
+    pixbuf.fill(0x6f9f86ff)
+    ok, data = pixbuf.save_to_bufferv('png', [], [])
+    assert ok
+    return store_picture(bytes(data))
+
+
+class Window(unittest.TestCase):
+    size = (1100, 760)
+    live = '0'
+
+    def setUp(self):
+        global app
+        if app is None:
+            app = notes_module.NotesApplication()
+            app.set_flags(Gio.ApplicationFlags.NON_UNIQUE | Gio.ApplicationFlags.HANDLES_OPEN)
+            assert app.register(None)
+            notes_module.install_appkit()
+            notes_module._install_notes_style()
+        os.environ['XDG_DATA_HOME'] = tempfile.mkdtemp(prefix='library-', dir=_home)
+        os.environ['LUMA_NOTES_LIVE'] = self.live
+        self.seed = NotesStore()
+        self.folder = self.seed.create_folder('Trips')
+        self.kept = self.seed.create_note(title='Kept', body='Still here')
+        body = 'Pack\n\ufffc\nThe stove\nDry socks\n'
+        self.hills = self.seed.create_note(folder_id=self.folder.id, title='Hills', body=body)
+        runs = ({'start': 0, 'end': 4, 'style': 'bold'},
+                {'start': 5, 'end': 6, 'style': 'image', 'src': picture(), 'width': 300},
+                {'start': 7, 'end': 16, 'style': 'checklist'}, {'start': 17, 'end': 26, 'style': 'checklist'})
+        self.seed.update_note(self.hills.id, title='Hills', body=body, runs=runs)
+        self.paint = self.seed.create_note(title='Paint', body='Two litres')
+        self.fill()
+        self.window = None
+
+    def fill(self):
+        self.delete(self.paint, '2026-12-01T10:00:00.000000+00:00')
+        self.delete(self.hills, '2026-12-02T10:00:00.000000+00:00')
+
+    def delete(self, note, at=None):
+        self.seed.soft_delete_note(note.id)
+        if at:
+            with self.seed.connection:
+                self.seed.connection.execute('UPDATE notes SET deleted_at=? WHERE id=?', (at, note.id))
+
+    def open(self):
+        self.window = w = NotesLumaWindow(app)
+        w.set_default_size(*self.size)
+        w.present()
+        pump(.9)
+        return w
+
+    def tearDown(self):
+        if self.window is not None:
+            self.window._close_notes(self.window)
+            self.window.destroy()
+        self.seed.close()
+        pump(.1)
+
+    def rows(self):
+        return [row.deleted_id for row in _children(self.window.sidebar_list) if hasattr(row, 'deleted_id')]
+
+    def entry(self):
+        return next((row for row in _children(self.window.sidebar_list) if getattr(row, 'opens_deleted', False)), None)
+
+    def bar(self):
+        return [c.bar_item.label for c in _children(self.window.format_toolbar.bar_row) if getattr(c, 'bar_item', None)]
+
+    def stored(self, note):
+        return self.seed.get_note(note.id)
+
+
+class DesktopTests(Window):
+    def test_the_row_is_last_and_only_while_something_is_deleted(self):
+        w = self.open()
+        row = self.entry()
+        self.assertIsNotNone(row)
+        self.assertIsNone(row.get_next_sibling())
+        w._undo_delete(self.paint.id); w._undo_delete(self.hills.id)
+        self.assertIsNone(self.entry())
+        w._delete_specific(w.store.get_note(self.paint.id))
+        self.assertIsNotNone(self.entry())
+
+    def test_the_list_and_show_all(self):
+        w = self.open()
+        self.assertEqual(w.current.id, self.kept.id)
+        w.sidebar_list.emit('row-activated', self.entry())
+        pump()
+        self.assertEqual(self.rows(), [self.hills.id, self.paint.id])
+        self.assertTrue(w.deleted_heading.get_visible())
+        self.assertEqual(w.deleted.open_id, self.hills.id)
+        self.assertEqual(w.sidebar_list.get_selected_row().deleted_id, self.hills.id)
+        self.assertEqual(self.bar(), ['Restore'])
+        w.deleted_heading.show_all.emit('clicked')
+        pump()
+        self.assertIsNone(w.deleted)
+        self.assertEqual(w.current.id, self.kept.id)
+        self.assertFalse(w.deleted_heading.get_visible())
+        self.assertTrue(w.editor.get_editable() and w.title_entry.get_editable() and w.kids.get_visible())
+        self.assertIsNotNone(self.entry())
+
+    def test_the_page_shows_as_it_was_and_takes_no_input(self):
+        w = self.open()
+        before = self.stored(self.hills)
+        w._show_deleted(self.hills.id)
+        pump()
+        self.assertEqual(w.title_entry.get_text(), 'Hills')
+        self.assertEqual(w.page.serialize()[0], before.body)
+        self.assertEqual(len(w.page.pictures), 1)
+        line = w.meta.get_first_child()
+        self.assertTrue(line.get_label().startswith('Deleted '))
+        self.assertIsNone(line.get_next_sibling())
+        self.assertIsNone(w.corner)
+        self.assertFalse(w.kids.get_visible())
+        # Typing, a tick, a picture, a pen, a finger, a paste and every command of a page: nothing.
+        self.assertFalse(w.editor.get_editable() or w.title_entry.get_editable())
+        w.editor.grab_focus()
+        w.editor.emit('insert-at-cursor', 'typed')
+        w.page._check_clicked(mock.Mock(), 1, 4, w.editor.get_iter_location(
+            w.buffer.get_iter_at_line(2)[1]).y + 4)
+        w.page.ink.set_markup(True)
+        w.page.ink._pen(True)
+        self.assertFalse(w.page.ink.tools_shown())
+        x, y = w.page.ink.frame.get_width() / 2, 60
+        self.assertEqual(w.page.ink.touch_tap(x, y), 'none')
+        w.page.pictures[0]._released(mock.Mock(get_current_button=lambda: Gdk.BUTTON_PRIMARY), 1, 5, 5)
+        self.assertIsNone(w.page.chosen)
+        for command in (w._start_recording, w._toggle_draw, w._insert_menu, lambda: w._tool('bold'),
+                        lambda: w._set_block_style('heading'), w.delete_current):
+            command()
+        for key in (Gdk.KEY_z, Gdk.KEY_b, Gdk.KEY_s):
+            w._key_pressed(None, key, 0, Gdk.ModifierType.CONTROL_MASK)
+        pump(1.2)
+        w._flush_save()
+        self.assertEqual(w.page.serialize()[0], before.body)
+        self.assertEqual(self.stored(self.hills), before)
+
+    def test_restore_opens_the_page_in_its_folder(self):
+        w = self.open()
+        w._show_deleted(self.hills.id)
+        button = w.format_toolbar.bar_row.get_first_child()
+        self.assertEqual(button.get_name(), 'nt-restore')
+        button.emit('clicked')
+        pump()
+        self.assertIsNone(w.deleted)
+        self.assertEqual((w.current.id, w.current.folder_id), (self.hills.id, self.folder.id))
+        self.assertTrue(w.editor.get_editable())
+        self.assertIn(self.hills.id, w.note_rows)
+        self.assertIsNone(self.stored(self.hills).deleted_at)
+        self.assertIsNotNone(w.corner)
+        self.assertGreater(len(self.bar()), 4)
+
+    def test_restore_when_the_folder_is_gone(self):
+        self.seed.delete_folder(self.folder.id)
+        w = self.open()
+        w._show_deleted(self.hills.id)
+        w._restore_deleted()
+        pump()
+        self.assertEqual((w.current.id, w.current.folder_id), (self.hills.id, None))
+
+    def test_arrows_enter_and_escape(self):
+        w = self.open()
+        w._show_deleted()
+        pump()
+        first, second = [row for row in _children(w.sidebar_list) if hasattr(row, 'deleted_id')]
+        self.assertTrue(first.is_focus() or first.has_focus() or w.get_focus() is first)
+        w.sidebar_list.emit('move-cursor', Gtk.MovementStep.DISPLAY_LINES, 1, False, False)
+        self.assertIs(w.sidebar_list.get_focus_child(), second)
+        w.sidebar_list.emit('activate-cursor-row')
+        pump()
+        self.assertEqual(w.deleted.open_id, self.paint.id)
+        self.assertEqual(w.title_entry.get_text(), 'Paint')
+        self.assertTrue(w._key_pressed(None, Gdk.KEY_Escape, 0, Gdk.ModifierType(0)))
+        self.assertIsNone(w.deleted)
+
+    def test_a_search_is_of_the_pages(self):
+        w = self.open()
+        w._show_deleted()
+        w.search.set_text('Two litres')
+        pump()
+        self.assertIsNone(w.deleted)
+        self.assertEqual((self.rows(), list(w.note_rows), self.entry()), ([], [], None))
+
+    def test_a_new_page_leaves_the_view(self):
+        w = self.open()
+        w._show_deleted()
+        w.create_note()
+        pump()
+        self.assertIsNone(w.deleted)
+        self.assertTrue(w.editor.get_editable())
+        self.assertIn(w.current.id, w.note_rows)
+
+    def test_sync_restores_the_open_page_and_then_the_last(self):
+        w = self.open()
+        w._show_deleted(self.hills.id)
+        self.seed.restore_note(self.hills.id)
+        self.assertTrue(pump_until(lambda: w.deleted is not None and w.deleted.open_id == self.paint.id))
+        self.assertEqual((self.rows(), w.title_entry.get_text()), ([self.paint.id], 'Paint'))
+        self.seed.restore_note(self.paint.id)
+        self.assertTrue(pump_until(lambda: w.deleted is None))
+        self.assertEqual(w.current.id, self.kept.id)
+        self.assertIsNone(self.entry())
+
+    def test_sync_deletes_another_page_meanwhile(self):
+        w = self.open()
+        w._show_deleted(self.hills.id)
+        self.delete(self.kept)
+        self.assertTrue(pump_until(lambda: len(self.rows()) == 3))
+        self.assertEqual((self.rows()[0], w.deleted.open_id), (self.kept.id, self.hills.id))
+        w._close_deleted()
+        pump()
+        self.assertIsNone(w.current)
+        self.assertTrue(w.empty_state.get_visible())
+        self.assertIsNotNone(self.entry())
+
+    def test_restore_of_a_page_sync_already_restored(self):
+        w = self.open()
+        w._show_deleted(self.hills.id)
+        self.seed.restore_note(self.hills.id)
+        w._restore_deleted()
+        self.assertEqual(w.deleted.open_id, self.paint.id)
+
+    def test_what_was_being_written_is_saved_before(self):
+        w = self.open()
+        w.buffer.insert(w.buffer.get_end_iter(), ' and more')
+        w._show_deleted()
+        self.assertEqual(self.stored(self.kept).body.strip(), 'Still here and more')
+
+    def test_closing_the_window_in_the_view(self):
+        w = self.open()
+        before = self.stored(self.hills)
+        w._show_deleted(self.hills.id)
+        pump()
+        self.assertFalse(w._close_notes(w))
+        self.assertEqual(self.stored(self.hills), before)
+        w.destroy()
+        self.window = None
+
+
+class ManyTests(Window):
+    def fill(self):
+        at = '2026-12-01T10:00:00.000000+00:00'
+        with self.seed.connection:
+            self.seed.connection.executemany(
+                'INSERT INTO notes(id,title,body,created_at,modified_at,sort_order,deleted_at) VALUES(?,?,?,?,?,?,?)',
+                [(f'p{n}', f'Page {n:03d}', 'One line of text\nand another', at, at, n, at) for n in range(600)])
+
+    def test_six_hundred_pages(self):
+        w = self.open()
+        started = time.monotonic()
+        w._show_deleted()
+        opened = time.monotonic() - started
+        self.assertLess(len(self.rows()), 100)
+        self.assertTrue(pump_until(lambda: len(self.rows()) == 600, 20))
+        print(f'600 deleted pages: open in {opened * 1000:.0f} ms, all rows after '
+              f'{(time.monotonic() - started) * 1000:.0f} ms', file=sys.stderr)
+        self.assertLess(opened, 1.0)
+        w._close_deleted()
+        self.assertEqual(self.rows(), [])
+
+
+class LiveTests(Window):
+    live = '1'
+
+    def test_no_live_document_for_a_deleted_page(self):
+        with mock.patch('prairie_apps.notes_live.LiveNotes.start') as start:
+            w = self.open()
+            live = start.return_value
+            live.active.return_value = None
+            opened = [call.args[0].id for call in live.open.call_args_list]
+            w._show_deleted(self.hills.id)
+            w._open_deleted(self.paint.id)
+            pump()
+            self.assertEqual([call.args[0].id for call in live.open.call_args_list], opened)
+            self.assertTrue(live.close_page.called)
+            w._restore_deleted()
+            self.assertEqual(live.open.call_args.args[0].id, self.paint.id)
+
+
+class PhoneTests(Window):
+    size = (402, 874)
+
+    def cards(self):
+        return [c.get_name() for c in _children(self.window.deleted_cards)]
+
+    def test_row_list_page_and_back(self):
+        w = self.open()
+        self.assertTrue(w.phone)
+        w._phone_folders()
+        pump()
+        self.assertEqual([row.get_name() for row in w._deleted_phone_rows() if row], ['nt-phone-deleted'])
+        w._show_deleted()
+        pump(.6)
+        self.assertEqual(w.phone_lists.get_visible_child_name(), 'deleted')
+        self.assertEqual(self.cards(), ['nt-deleted-card-' + self.hills.id, 'nt-deleted-card-' + self.paint.id])
+        self.assertTrue(w.phone_island.get_visible())
+        self.assertEqual((w.phone_island.title, w.phone_island.lead), ('Recently Deleted', 'back'))
+        self.assertEqual(w.layout.showing, 'list')
+        w.deleted_cards.get_first_child().emit('clicked')
+        pump(.6)
+        self.assertEqual((w.layout.showing, w.deleted.open_id), ('detail', self.hills.id))
+        self.assertTrue(w.phone_island.subtitle.startswith('Deleted '))
+        self.assertFalse(w.meta.get_visible())
+        self.assertEqual(self.bar(), ['Restore'])
+        w.phone_island.title_button.emit('clicked')
+        self.assertFalse(w.phone_island.grown)
+        w.phone_island.lead_button.emit('clicked')
+        pump(.6)
+        self.assertEqual((w.layout.showing, w.deleted.open_id), ('list', None))
+        w.phone_island.lead_button.emit('clicked')
+        pump(.6)
+        self.assertIsNone(w.deleted)
+        self.assertEqual(w.phone_lists.get_visible_child_name(), 'notes')
+        self.assertFalse(w.phone_island.get_visible())
+
+    def test_restore_shows_the_page(self):
+        w = self.open()
+        w._show_deleted()
+        w._phone_open_deleted(self.hills.id)
+        w._restore_deleted()
+        pump(.5)
+        self.assertEqual((w.layout.showing, w.phone_page, w.current.id), ('detail', 'note', self.hills.id))
+        self.assertEqual(w.phone_island.title, 'Trips')
+        w.phone_island.lead_button.emit('clicked')
+        pump(.5)
+        self.assertEqual((w.phone_lists.get_visible_child_name(), w.layout.showing), ('notes', 'list'))
+
+    def test_the_open_page_leaves(self):
+        w = self.open()
+        w._show_deleted()
+        w._phone_open_deleted(self.hills.id)
+        self.seed.restore_note(self.hills.id)
+        self.assertTrue(pump_until(lambda: w.layout.showing == 'list'))
+        self.assertEqual(self.cards(), ['nt-deleted-card-' + self.paint.id])
+        self.seed.restore_note(self.paint.id)
+        self.assertTrue(pump_until(lambda: w.deleted is None))
+        self.assertEqual(w.phone_lists.get_visible_child_name(), 'notes')
+        self.assertEqual(w._deleted_phone_rows(), [])
+
+    def test_the_window_grows_and_shrinks_in_the_view(self):
+        w = self.open()
+        w._show_deleted()
+        w._set_phone(False)
+        self.assertEqual((w.deleted.open_id, self.rows()), (self.hills.id, [self.hills.id, self.paint.id]))
+        self.assertTrue(w.meta.get_visible())
+        w._set_phone(True)
+        self.assertEqual((w.deleted.open_id, w.phone_lists.get_visible_child_name()), (None, 'deleted'))
+
+
+if __name__ == '__main__':
+    unittest.main()
