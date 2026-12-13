@@ -59,6 +59,16 @@ struct World {
     /// Every offer: the sign-in it went to and its "my devices" token.
     offers: Vec<(String, Vec<u8>)>,
     asked: usize,
+    /// ListDevices' answer; none: the devices with an offer.
+    devices: Option<serde_json::Value>,
+    /// NearbyPeers waits for the Hub and doesn't come back.
+    stuck: bool,
+}
+
+/// ListDevices as the service gives it: every device of the account, with an offer or without.
+fn account(me: &str, others: &[&str]) -> serde_json::Value {
+    let row = |d: &str, this: bool| serde_json::json!({"device": d, "name": d, "class": "computer", "state": "member", "this_device": this, "last_sync": 1});
+    std::iter::once(row(me, true)).chain(others.iter().map(|d| row(d, false))).collect()
 }
 
 struct FakeSync(Arc<Mutex<World>>);
@@ -96,7 +106,19 @@ impl FakeSync {
 
     fn withdraw_nearby_offer(&self) {}
 
-    fn nearby_peers(&self) -> Result<String, SyncError> {
+    fn list_devices(&self) -> Result<String, SyncError> {
+        let w = self.0.lock().unwrap();
+        match (&w.answer, &w.devices) {
+            (Answer::Joined(..) | Answer::Offline(_), Some(list)) => Ok(list.to_string()),
+            (Answer::Joined(me, peers), None) => Ok(account(me, &peers.as_array().unwrap().iter().map(|p| p["device"].as_str().unwrap()).collect::<Vec<_>>()).to_string()),
+            _ => Err(SyncError::Offline("Can't reach Luma's server.".into())),
+        }
+    }
+
+    async fn nearby_peers(&self) -> Result<String, SyncError> {
+        if self.0.lock().unwrap().stuck {
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
         let w = self.0.lock().unwrap();
         match &w.answer {
             Answer::SignedOut => Err(SyncError::SignedOut("Sign in to Luma Connect first.".into())),
@@ -127,6 +149,10 @@ impl Sync {
     async fn becomes(&self, answer: Answer) {
         self.world.lock().unwrap().answer = answer;
         self.conn.as_ref().unwrap().emit_signal(None::<&str>, SYNC_PATH, SYNC, "NearbyPeersChanged", &()).await.unwrap();
+    }
+
+    async fn says(&self, signal: &str) {
+        self.conn.as_ref().unwrap().emit_signal(None::<&str>, SYNC_PATH, SYNC, signal, &()).await.unwrap();
     }
 
     /// Wait until the daemon asked again, then long enough for it to act on the answer.
@@ -328,7 +354,7 @@ async fn lab(test: &str) -> Lab {
     std::fs::create_dir_all(&root).unwrap();
     let (mut desk, mut tv, phone) = (Node::new(&root, "Desk"), Node::new(&root, "TV"), Node::new(&root, "Phone"));
     desk.trusts(&[], &[&phone]);
-    let world = World { answer: Answer::Joined("desk-a", serde_json::json!([tv.offer(), phone.offer()])), offers: vec![], asked: 0 };
+    let world = World { answer: Answer::Joined("desk-a", serde_json::json!([tv.offer(), phone.offer()])), offers: vec![], asked: 0, devices: None, stuck: false };
     let mut sync = Sync { world: Arc::new(Mutex::new(world)), bus: desk.bus.clone(), conn: None };
     sync.start().await;
     desk.up().await;
@@ -444,6 +470,147 @@ async fn a_passing_error_drops_nothing() {
     desk.up().await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(known(&desk), want, "started without the service");
+    drop((desk, tv, phone));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// TV's Beam into Desk, then Desk's into TV: TV is removed from the account while it runs.
+async fn removed(into_desk: bool) -> Vec<String> {
+    let Lab { root, mut desk, mut tv, phone, mut sync } = lab(if into_desk { "goes-in" } else { "goes-out" }).await;
+    let cast = if into_desk {
+        desk.try_cli(&["receiver", "on"]).unwrap();
+        tv.discover();
+        let screen = until(30, "TV finds Desk", || tv.screen("Desk")).await;
+        tv.cast(&screen)
+    } else {
+        tv.try_cli(&["receiver", "on"]).unwrap();
+        desk.discover();
+        let screen = until(30, "Desk finds TV", || desk.screen("TV")).await;
+        desk.cast(&screen)
+    };
+    let seen = line(&cast, 20, "active").await;
+    assert!(!seen.iter().any(|l| l.starts_with("waiting")), "one of my devices beams without being asked for: {seen:?}");
+
+    // Offline for longer than an offer lives, then removed: its offer is gone first, and that ends nothing.
+    sync.world.lock().unwrap().devices = Some(account("desk-a", &["TV", "Phone"]));
+    sync.becomes(Answer::Joined("desk-a", serde_json::json!([phone.offer()]))).await;
+    sync.asked_again().await;
+    assert!(!cast.try_iter().any(|l| l.starts_with("ended")), "a missing offer ends nothing");
+
+    sync.world.lock().unwrap().devices = Some(account("desk-a", &["Phone"]));
+    let at = Instant::now();
+    sync.says("StateChanged").await;
+    let mut still = vec![];
+    let mut ended = false;
+    while !ended && at.elapsed() < Duration::from_secs(8) {
+        ended = cast.try_iter().any(|l| l.starts_with("ended"));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    if ended {
+        eprintln!("removed: the session ended after {:?}", at.elapsed());
+    } else {
+        still.push("the session goes on".to_string());
+    }
+    if desk.known() != [("Phone".to_string(), "mine".to_string())] {
+        still.push(format!("known: {:?}", desk.known()));
+    }
+    if into_desk {
+        // A new Beam has to be allowed.
+        if let Some(screen) = tv.screen("Desk") {
+            let again = tv.cast(&screen);
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            if again.try_iter().any(|l| l.starts_with("active")) {
+                still.push("a new session".into());
+            }
+        }
+    }
+    sync.stop().await;
+    drop((desk, tv, phone));
+    let _ = std::fs::remove_dir_all(&root);
+    still
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_device_is_out() {
+    let (a, b) = tokio::join!(removed(true), removed(false));
+    assert!(a.is_empty() && b.is_empty(), "TV after it was removed: {a:?}, {b:?}");
+}
+
+/// It was removed while this service was down: what trust.json still says doesn't let it in.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_removed_meanwhile_is_out_at_the_start() {
+    let Lab { root, mut desk, tv, phone, sync } = lab("meanwhile").await;
+    desk.kill();
+    sync.world.lock().unwrap().devices = Some(account("desk-a", &["Phone"]));
+    // The offers can't be read yet; the list of devices can.
+    sync.world.lock().unwrap().answer = Answer::Offline("desk-a");
+    desk.up().await;
+    until(8, "without TV", || (desk.known() == [("Phone".to_string(), "mine".to_string())]).then_some(())).await;
+    assert!(!desk.stored().iter().any(|(name, _)| name == "TV"));
+    drop((desk, tv, phone, sync));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// No Hub for an hour: every offer has expired, the service starts again, and it answers oddly on the way. Nothing
+/// of that says TV was removed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_missing_offer_or_an_odd_list_ends_nothing() {
+    let Lab { root, mut desk, mut tv, phone, mut sync } = lab("odd").await;
+    desk.try_cli(&["receiver", "on"]).unwrap();
+    tv.discover();
+    let screen = until(30, "TV finds Desk", || tv.screen("Desk")).await;
+    let cast = tv.cast(&screen);
+    line(&cast, 20, "active").await;
+    let known = account("desk-a", &["TV", "Phone"]);
+    let none = serde_json::json!([]);
+    for (what, answer, devices) in [
+        ("no Hub", Answer::Offline("desk-a"), known.clone()),
+        ("offers expired", Answer::Joined("desk-a", none.clone()), known.clone()),
+        ("an empty list", Answer::Joined("desk-a", none.clone()), none.clone()),
+        ("a list without this device", Answer::Joined("desk-a", none.clone()), serde_json::json!([account("x", &["Laptop"])[1]])),
+        ("no list", Answer::Joined("desk-a", none.clone()), serde_json::json!({})),
+    ] {
+        sync.world.lock().unwrap().devices = Some(devices);
+        sync.becomes(answer).await;
+        sync.says("StateChanged").await;
+        sync.asked_again().await;
+        assert!(!cast.try_iter().any(|l| l.starts_with("ended")), "{what}: the session goes on");
+    }
+    sync.stop().await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    sync.world.lock().unwrap().devices = Some(known);
+    sync.world.lock().unwrap().answer = Answer::Joined("desk-a", serde_json::json!([tv.offer(), phone.offer()]));
+    sync.start().await;
+    let both = ["Phone", "TV"].map(|name| (name.to_string(), "mine".to_string()));
+    until(8, "the service started again", || (desk.known() == both).then_some(())).await;
+    assert!(!cast.try_iter().any(|l| l.starts_with("ended")), "the session goes on");
+    assert_eq!(sync.last_offer().unwrap().1, desk.mine_token, "the same token");
+    drop((desk, tv, phone));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Connect Sync can wait a minute for the Hub with one answer; a sign-out meanwhile counts at once. The keyring was
+/// locked then: what it still has at the next start isn't used.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hanging_call_and_a_locked_keyring_keep_nothing() {
+    let Lab { root, mut desk, mut tv, phone, mut sync } = lab("locked").await;
+    desk.try_cli(&["receiver", "on"]).unwrap();
+    tv.discover();
+    until(30, "TV finds Desk", || tv.screen("Desk")).await;
+    let keys = std::fs::read(desk.state.join("keys.json")).unwrap();
+    sync.world.lock().unwrap().stuck = true;
+    sync.says("NearbyPeersChanged").await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    sync.world.lock().unwrap().answer = Answer::SignedOut;
+    sync.says("StateChanged").await;
+    desk.knows("signed out", PAIRED).await;
+
+    sync.stop().await;
+    desk.kill();
+    std::fs::write(desk.state.join("keys.json"), keys).unwrap();
+    desk.up().await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(tv.screen("Desk").is_none(), "the token from before the sign-out is back");
     drop((desk, tv, phone));
     let _ = std::fs::remove_dir_all(&root);
 }
