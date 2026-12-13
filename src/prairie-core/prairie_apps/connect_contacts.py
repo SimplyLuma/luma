@@ -135,6 +135,10 @@ def sync_contacts(*, address: str, token: str, http, state: dict, scope: str,
     if registry.ref_source(LOCAL_BOOK) is not None and (
             first or state.get(f"{scope}|dav-withheld", {}).get("contacts")):
         local = _client(registry, LOCAL_BOOK, book)
+        from .connect_adopt import split_contacts
+        from .connect_dav import stored_password
+        split_contacts(state, scope, record, stored_password(device_id, address) or "", local, contacts_api,
+                       contacts_api.BookOperationFlags.NONE)
         texts = {card.get_property("id"): _vcard(contacts_api, card) for card in _all_cards(local)}
         items = {card_uid: contents(text) for card_uid, text in texts.items()}
         moving = to_move(state, scope, "contacts", items, first)

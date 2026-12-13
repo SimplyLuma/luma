@@ -49,8 +49,8 @@ from .phone_contract import BUS,PATH
 from .connect_pages import OverviewMixin,style as overview_style
 from .cloud_sync import CloudSync,DEFAULT_HUB,HUB_CONNECT_PAGE,device_name
 from .companion_contract import DEFAULT_DESKTOP_TO_PHONE,DEFAULT_PHONE_TO_DESKTOP
-from .connect_view import (COUNT_WORDS,device_icon,discoverable_subtitle,profile_subtitles,provider_name,
-    format_phone as connect_format_phone,not_synced_text,paused_services,
+from .connect_view import (COUNT_WORDS,answerable,device_icon,discoverable_subtitle,held_things,profile_subtitles,provider_name,
+    format_phone as connect_format_phone,not_synced_text,paused_question,paused_services,
     service_subtitle,sign_in_subtitle,stable,when_text)
 
 APP_ID='org.projectluma.Connect'
@@ -583,7 +583,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         if self.panel in {'sync','devices'}:self.panel='home'
         self.cloud_sync=CloudSync();self.cloud=None;self.cloud_problem='';self.cloud_loading=False;self.cloud_busy=set()
         self.syncing_now=False;self.phones_only=False;self.pairing_dialog=None;self.reply_dialog=None;self.reply_shown=None
-        self.paused_wanted=False
+        self.paused_dialog=None;self.paused_offered=None;self.paused_wanted=False
         self.shape=None;self.page_key=None;self.rows={};self.email_text=''
         self.add_css_class('cn')
         self.toasts=Adw.ToastOverlay()
@@ -688,6 +688,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
             if report is not None:self.cloud=report
             self.cloud_problem=problem or ((report or {}).get('problem') or '')
             self._update()
+            self._offer_paused()
         self.cloud_sync.status(received)
     def _cloud_connected(self):
         return bool(self.cloud and self.cloud.get('signed_in'))
@@ -1243,6 +1244,42 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
                 self.cloud_sync.sign_out('',done)
         dialog.connect('response',answered);dialog.present(self)
 
+    def _offer_paused(self):
+        """Opens the question by itself, once, while it has no answer."""
+        cloud=self.cloud or {}
+        items=answerable(cloud.get('services'),unanswered=True)
+        key=((cloud.get('library_question') or {}).get('account'),tuple(sorted(item['id'] for item in items)))
+        if items and held_things(items)[0] and key!=self.paused_offered and not self.cloud_busy and self.is_visible():
+            self.paused_offered=key
+            self._ask_paused()
+
+    def _ask_paused(self):
+        """Whose are these? Nothing is sent, received or deleted before an answer; closing keeps them here."""
+        cloud=self.cloud or {}
+        question=paused_question(cloud.get('services'),(cloud.get('account') or {}).get('name'),
+            device_noun() if device_noun else here(),later=True)
+        shown=cloud.get('library_question') or {}
+        if question is None or not shown.get('account') or self.paused_dialog is not None:return None
+        dialog=Adw.AlertDialog(heading=question['title'],body=question['body'])
+        dialog.add_response('sync',question['sync']);dialog.add_response('keep',question['keep'])
+        dialog.set_response_appearance('keep',Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response('keep');dialog.set_close_response('keep')
+        def answered(_dialog,response):
+            self.paused_dialog=None
+            def done(problem):
+                self.cloud_busy.discard('paused')
+                if self.closed:return
+                if problem:self._say(problem)
+                self.paused_offered=None
+                self._refresh_cloud()
+            self.cloud_busy.add('paused')
+            # HERE: the same answer for luma-connect-syncd (passwords, app sign-ins, settings, Wi-Fi, installed apps),
+            # ConnectSync1.ClaimDeviceData, once its GetState says which of them have no known account.
+            self.cloud_sync.answer('adopt' if response=='sync' else 'keep',shown,question['services'],done)
+        dialog.connect('response',answered);self.paused_dialog=dialog
+        dialog.present(self)
+        return dialog
+
     # Syncing ──────────────────────────────────────────────────────────────
     def _sync_page(self):
         refresh=None
@@ -1269,6 +1306,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
                     row=self._row(look,issue['title'],issue['detail'],f"lumaui-{issue['icon']}-symbolic")
                     if issue['action']:row.add_suffix(self._suffix_button(issue['action'],lambda do=issue['do']:self._ov_do(do)))
             group=Adw.PreferencesGroup();page.add(group)
+            asked={item['id'] for item in answerable(self.cloud.get('services'))}
             for item in self.cloud.get('services',[]):
                 row=Adw.ActionRow(title=item['name'],subtitle=service_subtitle(item),use_markup=False)
                 row.add_prefix(self._app_icon(SERVICE_APPS.get(item['id'],''),'luma-connect-cloud-symbolic'))
@@ -1278,7 +1316,10 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
                     switch=Gtk.Switch(active=bool(item.get('enabled')),valign=Gtk.Align.CENTER)
                     switch.update_property([Gtk.AccessibleProperty.LABEL],[item['name']])
                     switch.connect('notify::active',self._service_toggled,item)
-                    row.add_suffix(switch);row.set_activatable_widget(switch)
+                    row.add_suffix(switch)
+                    if item['id'] in asked:     # as ov_select: paused until that is answered, or answered with Keep and asked again
+                        row.set_activatable(True);row.connect('activated',lambda *_:self._ask_paused())
+                    else:row.set_activatable_widget(switch)
                 group.add(row)
         # Settings the relay account carries, when it has any this computer can use.
         state=self.state or {}

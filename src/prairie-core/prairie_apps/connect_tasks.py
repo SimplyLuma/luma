@@ -87,6 +87,9 @@ def sync_tasks(*, address: str, token: str, http, state: dict, scope: str,
     # without a backup and the server listing every moved task by UID.
     first = not record.get("migrated")
     if LOCAL_TASK_LIST in lists and (first or state.get(f"{scope}|dav-withheld", {}).get("tasks")):
+        from .connect_adopt import split_items
+        from .connect_dav import stored_password
+        split_items(state, scope, "tasks", record, stored_password(device_id, address) or _source_password(uid) or "", LOCAL_TASK_LIST)
         text = export_ics(LOCAL_TASK_LIST, tasks=True)
         items = item_contents(text, "VTODO")
         uids = to_move(state, scope, "tasks", items, first)

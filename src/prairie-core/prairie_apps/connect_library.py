@@ -301,7 +301,10 @@ def _away(data: dict, account: str, before: str | None) -> None:
     """``account`` ("" for not known) was signed in, and ``before`` is what was here when it did: every
     other account's library was away."""
     for entry in data["libraries"].values():
-        if not account or entry.get("account") != account:
+        if merging := entry.get("away", {}).get("adopt"):
+            # The answer was for what was here then, and nothing says what came since: asked again.
+            entry["away"] = {"adopt": merging, "ended": True}
+        elif not account or entry.get("account") != account:
             entry.pop("left", None)
             entry["away"] = {"before": entry.get("away", {}).get("before", before)}
 
@@ -422,6 +425,11 @@ def held_row(service: str, environment=None) -> dict:
         count = _local_count(service, environment)
         if count:       # none to be seen, and still not known to be empty: shown without a number
             row["local_count"] = count
+        from .connect_adopt import READY, kept
+        if reason == OWNER_UNKNOWN and service in READY:
+            row["answers"] = True       # Luma Connect can ask about it
+            if kept(service, environment):
+                row["answer"] = "keep"
     return row
 
 
@@ -630,6 +638,7 @@ class Libraries:
 
     def gate(self, enabled: dict[str, bool]) -> dict[str, str]:
         """Turns off in ``enabled`` every service whose library isn't this account's. Returns why, per service."""
+        from . import connect_adopt
         from .connect_sync import AuthorisationError, ConnectError
         self._identify()
         self.data["signed_in"].pop("ended", None)       # the sign-out was cut off
@@ -658,7 +667,12 @@ class Libraries:
         if self.account:
             self._carry()
         self.state[f"{self.scope}|returning"] = sorted(
-            service for service, entry in self.data["libraries"].items() if enabled.get(service) and entry.get("away"))
+            service for service, entry in self.data["libraries"].items() if enabled.get(service) and entry.get("away")
+            and "adopt" not in entry["away"])
+        merging = sorted(service for service in self.data["libraries"] if connect_adopt.pending(self, service))
+        self.state.pop(f"{self.scope}|adopting", None)
+        if merging:
+            self.state[f"{self.scope}|adopting"] = merging
         self._save()
         self._forget()
         return stopped
@@ -687,6 +701,11 @@ class Libraries:
         if service not in RETURN:
             return OWNER_UNKNOWN
         entry = self.data["libraries"].setdefault(service, {"account": ""})
+        from . import connect_adopt
+        if connect_adopt.pending(self, service):
+            return ""
+        if half := (entry.get("away") or {}).get("adopt"):
+            return OWNER_UNKNOWN if half == self.account else OTHER     # its items are in that account now
         if entry["account"] not in ("", self.account):
             return OTHER
         if not entry["account"]:
@@ -797,6 +816,12 @@ class Libraries:
         for suffix in {"contacts": ("contacts-dav",), "calendar": ("calendar", "tasks")}.get(service, ()):
             if not self.state.get(f"{self.scope}|{suffix}", {}).keys() & {"migrated", "sorted"}:
                 return
+        if "adopt" in (self.away(service) or {}):
+            from .connect_adopt import finished
+            if left or not finished(self, service):
+                return
+            self.data["libraries"][service]["account"] = self.account
+            self.data["libraries"][service].pop("empty", None)
         if left:
             self.data["libraries"][service]["left"] = sorted(left)
             self.data["held"].pop(service, None)

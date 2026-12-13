@@ -93,6 +93,26 @@ assert all(w.compute_bounds(window)[1].get_y()>=back.get_y()+back.get_height() f
 for label in (w for w in descendants(row) if isinstance(w,Gtk.Label) and w.get_mapped()):
     assert not label.get_layout().is_ellipsized(),label.get_label()
 
+# Its question: opens by itself, then from the row, and after Keep from each paused service's own line.
+ANSWERS=[]
+cloud_sync.CloudSync.answer=lambda self,choice,shown,services,done:(ANSWERS.append((choice,services)),done(None))
+REPORT.clear();REPORT.update(report(answers=True));window._refresh_cloud();pump()
+def closes(response):
+    dialog=window.paused_dialog;assert dialog is not None and dialog.get_heading()=='Sync what’s on this computer?'
+    next(w for w in descendants(dialog) if isinstance(w,Gtk.Button) and w.get_label()==response).emit('clicked')
+    pump(.5);assert window.paused_dialog is None
+REPORT.update(report(answers=True,answer='keep'))
+closes('Keep Them Here');assert ANSWERS==[('keep',['calendar','contacts','notes'])]
+assert 'Needs a look' not in words(window) and window.sidebar_shape[0][2]==('count',0)
+REPORT.update(report(answers=True));window.paused_offered=(REPORT['library_question']['account'],('calendar','contacts','notes'));window._refresh_cloud();pump()
+assert window.paused_dialog is None
+choose=next(w for w in descendants(rows(window)['Notes, contacts and calendars are paused']) if isinstance(w,Gtk.Button))
+assert choose.get_label()=='Choose…';choose.emit('clicked');pump()
+REPORT.update(report(answers=True,answer='keep'));closes('Sync Them');assert ANSWERS[-1][0]=='adopt'
+shown=rows(window);shown['Photos'].emit('activated');assert window.paused_dialog is None
+assert shown['Contacts'].get_subtitle()=='Paused on this device' and shown['Contacts'].get_activatable_widget() is None
+shown['Contacts'].activate();pump();closes('Keep Them Here')
+
 # Nothing paused: nothing added.
 REPORT.clear();REPORT.update(report(None,NOW));window._refresh_cloud();pump()
 assert 'Needs a look' not in words(window) and window.sidebar_shape[0][2]==('count',0)
