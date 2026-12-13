@@ -585,6 +585,8 @@ class Libraries:
         if not self.account:
             signed = self.data["signed_in"]
             used.update(entry.get("before") for entry in (signed, *signed.get("unnamed", ())))
+        if any(not self.data["libraries"].get(service, {}).get("account") for service in ("notes", "photos")):
+            used.add(self.data["signed_in"].get("before"))      # connect_empty: what was here is gone since
         for path in _file(self.environment).parent.glob("library-*.json"):
             if path.name not in used:
                 path.unlink(missing_ok=True)
