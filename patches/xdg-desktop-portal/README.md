@@ -89,3 +89,10 @@ from the SRPM pinned in `config/desktop/inputs.env` (desktop-components group
   and answers of the wrong type become `Failed`; the implementation's
   signals go to the app connection they name only. Tests:
   `tests/test_luma_sync.py`. Luma-specific.
+- `0007-app-info-tell-luma-when-a-stored-no-refuses.patch`: the Camera and
+  Location portals answer a stored "no" without asking again. They now call
+  `org.projectluma.AppPermissions1.ReportBlocked(app ID, kind)` on the name's
+  verified owner (as `Identify`, patch 0005), which may offer the person a way
+  back (`luma_installer.app_blocked`). Nothing waits for it, the application's
+  answer is the same, and a "no" given in the dialog just now is not reported.
+  Tests: `tests/test_luma_app_info.py`. Luma-specific.

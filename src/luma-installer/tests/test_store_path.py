@@ -206,6 +206,10 @@ class FakeStore:
         self.refs_now.pop(self.app_ref(app), None)
 
 
+def _raise(error):
+    raise error
+
+
 class Refresh(Home):
     APP = "deb-vendor-abababababab"
 
@@ -213,15 +217,24 @@ class Refresh(Home):
         super().setUp()
         FakeStore.refs_now = {f"app/{self.APP}/x86_64": "c1"}
         FakeStore.parents = {"c2": "c1"}
+        self.notify = patch.object(store_refresh.launch_guard, "notify").start()
+        self.addCleanup(patch.stopall)
         for module in (store_refresh, store_migration):
             patcher = patch.object(module, "Store", FakeStore)
             patcher.start()
             self.addCleanup(patcher.stop)
-        for target, value in ((store_refresh.closure_launcher, "deployment"), (store_refresh.closure, "remove_tree"),
-                              (store_refresh, "require_free_space")):
+        for target, value in ((store_refresh.closure, "remove_tree"),
+                              (store_refresh, "require_free_space"), (store_refresh.closure, "settle_like_new"),
+                              (store_refresh.subprocess, "run")):
             patcher = patch.object(target, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        patcher = patch.object(store_refresh.closure_launcher, "deployment", return_value=(Path("/checkout"), TREE))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        patcher = patch.object(store_refresh.closure, "behind", return_value=[])
+        self.behind = patcher.start()
+        self.addCleanup(patcher.stop)
         write_record(self.APP, {"format": "deb", "name": "Vendor", "sha256": SHA, "store": {"id": self.APP, "commit": "c1"}})
 
     def refresh(self, changes, running=False, works=True, **options):
@@ -318,6 +331,101 @@ class Refresh(Home):
             status, built = self.refresh([])
         built.assert_called_once()
         self.assertEqual(status, "updated")
+
+    def test_a_tree_of_an_older_builder_is_built_again_once(self):
+        record = {**read_record(self.APP), "permissions": {"files": "all"}}
+        write_record(self.APP, record)
+        self.assertTrue(store_refresh.older_builder(record))
+        self.behind.return_value = ["32-bit game-libs-i386"]
+        status, built = self.refresh([])
+        built.assert_called_once()
+        self.assertEqual(status, "updated")
+        record = read_record(self.APP)
+        self.assertEqual(record["permissions"], {"files": "all"})
+        self.assertFalse(store_refresh.older_builder(record))
+        self.assertFalse(capsule_refresh.due(record))
+        self.behind.return_value = []
+        _status, built = self.refresh([])
+        built.assert_not_called()
+
+    def test_an_older_tree_is_looked_at_before_its_daily_check(self):
+        capsule_refresh._save(self.APP, checked_unix=int(time.time()))
+        self.assertTrue(capsule_refresh.due(read_record(self.APP)))
+        record = read_record(self.APP)
+        self.assertEqual(store_refresh.prepared(record), record)
+        store_refresh.subprocess.run.assert_called_once()
+        self.assertIn("luma-capsule-refresh.service", store_refresh.subprocess.run.call_args.args[0])
+        store_refresh.subprocess.run.reset_mock()
+        capsule_refresh.hold(self.APP)
+        self.assertFalse(capsule_refresh.due(read_record(self.APP)))
+        self.assertTrue(store_refresh.prepared(read_record(self.APP)))
+        capsule_refresh.hold(self.APP, False)
+        self.refresh([])
+        self.assertTrue(store_refresh.prepared(read_record(self.APP)))
+        store_refresh.subprocess.run.assert_not_called()
+        self.notify.assert_not_called()
+
+    def test_one_that_cannot_open_is_built_when_it_is_opened(self):
+        self.behind.return_value = ["32-bit game-libs-i386", "helper /usr/bin/steamdeps set aside"]
+
+        def built(_app):
+            capsule_refresh._save(self.APP, builder=closure.BUILDER, status="updated")
+            return "updated"
+        runtime = patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(Path.home())})
+        runtime.start()
+        self.addCleanup(runtime.stop)
+        with patch.object(store_refresh, "refresh", side_effect=InstallerError("Could not resolve deb.example.org")):
+            self.assertIsNone(store_refresh.prepared(read_record(self.APP)))
+        self.assertEqual([call.args[0] for call in self.notify.call_args_list], ["Preparing Vendor", "Vendor couldn't be prepared"])
+        self.assertIn("Check this computer's network", self.notify.call_args_list[1].args[1])
+        with open(Path.home() / f"luma-prepare-{self.APP}", "w") as first, patch.object(store_refresh, "refresh") as second:
+            store_refresh.fcntl.flock(first, store_refresh.fcntl.LOCK_EX)
+            self.assertIsNone(store_refresh.prepared(read_record(self.APP)))
+            second.assert_not_called()
+        busy = iter([True])
+        with patch.object(store_refresh.time, "sleep"), patch.object(store_refresh, "refresh", side_effect=lambda app: (
+                _raise(capsule_refresh.AlreadyUpdating("the daily check")) if next(busy, False) else built(app))):
+            self.assertEqual(store_refresh.prepared(read_record(self.APP))["refresh"]["status"], "updated")
+        with patch.object(store_refresh, "refresh") as again:
+            store_refresh.prepared(read_record(self.APP))
+        again.assert_not_called()
+        # Others open without what they miss.
+        self.assertFalse(closure.cannot_open(["32-bit other-i386"]) or closure.cannot_open(["program which"]))
+
+    def test_bringing_a_tree_up_to_the_builder_is_tried_again_after_a_failed_build(self):
+        self.behind.return_value = ["32-bit game-libs-i386"]
+        failure = store_install.Fallback("build", "Could not resolve deb.example.org")
+        with patch.object(store_refresh.closure, "resolve_changes", return_value={"changes": [], "download_bytes": 0}), \
+                patch.object(store_refresh.closure, "spec_from_record"), \
+                patch.object(store_refresh.store_install, "build_tree", side_effect=failure):
+            self.assertEqual(capsule_refresh.refresh(self.APP), "update failed")
+        self.assertTrue(store_refresh.older_builder(read_record(self.APP)))  # the next time it is opened asks again
+        status, built = self.refresh([])
+        built.assert_called_once()
+        self.assertEqual(status, "updated")
+
+    def test_no_network_for_the_question_itself(self):
+        with patch.object(store_refresh.closure, "resolve_changes", side_effect=InstallerError("no network")):
+            self.assertEqual(capsule_refresh.main([self.APP]), 1)
+        self.assertTrue(capsule_refresh.due(read_record(self.APP)))
+        self.assertEqual(FakeStore.refs_now, {f"app/{self.APP}/x86_64": "c1"})
+
+    def test_what_an_interrupted_build_left_is_deleted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            for name in (f"refresh-{self.APP}-old", f"{self.APP}-debian-13-old", f"refresh-{self.APP}-new", "refresh-other-old"):
+                (work / name).mkdir()
+                if name.endswith("old"):
+                    os.utime(work / name, (1, 1))
+            store_refresh._forget_interrupted(work, self.APP)
+            removed = {call.args[0].name for call in store_refresh.closure.remove_tree.call_args_list}
+            self.assertEqual(removed, {f"refresh-{self.APP}-old", f"{self.APP}-debian-13-old"})
+
+    def test_one_that_does_not_start_is_not_tried_again(self):
+        self.behind.return_value = ["32-bit game-libs-i386"]
+        self.assertEqual(self.refresh([], works=False)[0], "update failed")
+        _status, built = self.refresh([])
+        built.assert_not_called()
 
     def test_a_failed_first_start_goes_back_and_starts_the_tree_that_worked(self):
         self.refresh([["libssl3", "3.0.1", "3.0.2"]])
@@ -472,7 +580,8 @@ class Boundary(unittest.TestCase):
             inside = Path("/run/user/1000")
             session = session_boundary.view(runtime, inside, {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0", "XAUTHORITY": "/x"},
                                             accessibility=runtime / "a.a11y", bus_socket=runtime / "a.bus")
-            sources = {mount.source.name: str(mount.inside) for mount in session.mounts}
+            devices = [mount.source.name for mount in session_boundary.device_mounts()]  # this machine's own
+            sources = {mount.source.name: str(mount.inside) for mount in session.mounts if mount.source.name not in devices}
             # Never the session's PulseAudio socket (app_sound gives an application its own).
             self.assertEqual(sources, {"wayland-0": "/run/user/1000/wayland-0", "pipewire-0-application": "/run/user/1000/pipewire-0",
                                        "a.a11y": "/run/user/1000/at-spi/bus", "a.bus": "/run/user/1000/a.bus"})
@@ -484,7 +593,7 @@ class Boundary(unittest.TestCase):
             self.assertNotIn("XAUTHORITY", session.environment)
             self.assertEqual(session_boundary.cleaned({"XAUTHORITY": "/x", "DISPLAY": ":0", "LANG": "C"}), {"LANG": "C"})
             quiet = session_boundary.view(runtime, inside, {"WAYLAND_DISPLAY": "wayland-0"}, sound=False)
-            self.assertEqual([mount.source.name for mount in quiet.mounts], ["wayland-0"])
+            self.assertEqual([mount.source.name for mount in quiet.mounts], [*devices, "wayland-0"])
 
 class TwoArchitectures(unittest.TestCase):
     def test_a_32_bit_debian_package_is_let_through_only_when_the_store_can_take_it(self):

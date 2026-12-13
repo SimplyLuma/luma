@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import os
+import time
 from pathlib import Path
 
 import gi
@@ -26,6 +27,7 @@ from luma_appkit import (  # noqa: E402
     SidebarToggle, Toast, ToastHost, Tooltip, add_style_sheet, icons,
 )
 
+from .model import rules  # noqa: E402
 from .model.world import World, load_fixture  # noqa: E402
 
 __all__ = ["DepotShell", "PLACES"]
@@ -44,6 +46,9 @@ PLACES: tuple[tuple[str, str, str, str], ...] = (
     ("updates", "Updates", "refresh-cw", "Yours"),
     ("mods", "Mods", "component", "Yours"),
 )
+
+
+_BUTTONS = Gdk.ModifierType.BUTTON1_MASK | Gdk.ModifierType.BUTTON2_MASK | Gdk.ModifierType.BUTTON3_MASK
 
 
 @dataclass
@@ -84,7 +89,7 @@ class DepotShell(AppWindow):
                                                   here=here))
         else:
             from .model.live import LiveStore
-            self.store = LiveStore(self._world_changed)
+            self.store = LiveStore.of(application, self._world_changed)
         self.world = self.store.world
         self.tv = None  # Depot's TV presentation while the shell is in TV posture (_apply_posture)
         super().__init__(application=application, app_id=application.get_application_id() or "org.projectluma.Depot",
@@ -124,10 +129,18 @@ class DepotShell(AppWindow):
         keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
         keys.connect("key-pressed", self._key)
         self.add_controller(keys)
+        self._pressed = self._body_waits = False
+        self._body_source = 0
+        presses = Gtk.EventControllerLegacy(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        presses.connect("event", self._pointer)
+        self.add_controller(presses)
         self.show_place("today")
         # TV posture: the same world and store drawn for the room (tv_views), followed live, since a
         # sandbox learns the posture just after it starts.
         self.connect("notify::tv-posture", lambda *_a: self._apply_posture())
+        self._came_back_at = time.monotonic()
+        self.connect("notify::is-active", lambda *_a: self._came_back())
+        GLib.timeout_add_seconds(20, self._at_updates)
         self._apply_posture()
         if os.environ.get("LUMA_DEPOT_STATE"):
             GLib.idle_add(self._stage_state, os.environ["LUMA_DEPOT_STATE"])
@@ -332,16 +345,61 @@ class DepotShell(AppWindow):
         GLib.idle_add(lambda: (self.scroller.get_vadjustment().set_value(scroll), False)[1])
 
     def _set_body(self, widget: Gtk.Widget) -> None:
+        self._body_waits = False
         while (child := self.frame.get_first_child()) is not None:
             self.frame.remove(child)
         self.frame.append(widget)
+        self._pointer_finds_body()
+
+    def _pointer_finds_body(self) -> None:
+        """A pointer that rests finds the new page. After a layout GTK looks for what is under the pointer once
+        the compositor has shown the frame; a page drawn the same again sends no frame, GTK never looks, and the
+        next press goes to the page that is gone. So GTK is told to look, after the layout and after the scroll."""
+        frames = iter(range(3))
+
+        def look(_widget, clock) -> bool:
+            clock.request_phase(Gdk.FrameClockPhase.FLUSH_EVENTS)
+            return next(frames, None) is not None
+        self.add_tick_callback(look)
 
     def refresh_body(self) -> None:
         """Rebuild only the page body: the bar, its open menu and the search field's focus stay (3.11)."""
+        if self._pressed:
+            self._body_waits = True  # a new page under the finger would swallow the press
+            return
         adjustment = self.scroller.get_vadjustment()
         scroll = adjustment.get_value()
         self._set_body(self.current_page.build())
         GLib.idle_add(lambda: (adjustment.set_value(min(scroll, adjustment.get_upper())), False)[1])
+
+    def _body_soon(self) -> None:
+        """The same, once, for however many changes come together (Update all starts every update at once)."""
+        self._body_waits = True
+        if not self._body_source:
+            self._body_source = GLib.idle_add(self._body_now)
+
+    def _body_now(self) -> bool:
+        self._body_source = 0
+        if self._body_waits and self.get_application() is not None:
+            self.refresh_body()
+        return GLib.SOURCE_REMOVE
+
+    def _pointer(self, controller, _event) -> bool:
+        event = controller.get_current_event()  # the signal's own argument is None in Python
+        if event is None:
+            return False
+        kind = event.get_event_type()
+        if kind in (Gdk.EventType.BUTTON_PRESS, Gdk.EventType.TOUCH_BEGIN):
+            self._pressed = True
+        elif self._pressed and (
+                kind in (Gdk.EventType.BUTTON_RELEASE, Gdk.EventType.TOUCH_END, Gdk.EventType.TOUCH_CANCEL,
+                         Gdk.EventType.GRAB_BROKEN)
+                or kind in (Gdk.EventType.MOTION_NOTIFY, Gdk.EventType.ENTER_NOTIFY)
+                and not event.get_modifier_state() & _BUTTONS):  # let go where this window heard nothing
+            self._pressed = False
+            if self._body_waits:
+                self._body_soon()  # after the button has had its press
+        return False
 
     def refresh_bar(self) -> None:
         page = self.current_page
@@ -500,14 +558,20 @@ class DepotShell(AppWindow):
         self.go({"home": "today", "mine": "library", "updates": "updates", "mods": "mods"}.get(view, "today"))
 
     def done(self, world: World, words: str = "") -> None:
-        """An action finished: the world changes, the bar follows (a key may flip), then the toast."""
+        """An action finished: the world changes, the bar follows (a key may flip), then the toast.
+        One that ends after this window closed is for the window opened since, if there is one."""
+        if self.get_application() is None:
+            shown = self.store.application.shown_window() if getattr(self.store, "application", None) else None
+            if isinstance(shown, DepotShell) and shown is not self:
+                (shown.tv or shown).done(world, words)
+            return
         self.set_world(world)
         if self.center.grown is not None:
             self.center.fold_panel()
         self.refresh_bar()
-        self.refresh_body()
+        self._body_soon()
         if words:
-            self.toast(words)
+            self.toast(words, kind=rules.toast_kind(words))
 
     def app_updates_changed(self, run) -> None:
         """The background app update (autoupdate.AppUpdateRun) moved on: once an app is done, or the
@@ -524,7 +588,7 @@ class DepotShell(AppWindow):
             return
         if self.place == "updates" and self.item is None and self.center.grown is None:
             self.refresh_bar()
-            self.refresh_body()
+            self._body_soon()
 
     def app_update_run(self):
         """The background app update running in this process, if one is."""
@@ -532,16 +596,32 @@ class DepotShell(AppWindow):
         run = getattr(application, "app_updates", None) if application is not None else None
         return run if run is not None and run.active else None
 
+    def _came_back(self) -> None:
+        """The person is back at this window, or stays at Updates: Luma's own service updates apps too, and
+        what it has done leaves the list by itself."""
+        check = getattr(self.store, "check_installed", None)
+        now = time.monotonic()
+        if check is not None and self.is_active() and now - self._came_back_at > 10:
+            self._came_back_at = now
+            check()
+
+    def _at_updates(self) -> bool:
+        if self.get_application() is None:
+            return GLib.SOURCE_REMOVE
+        if self.place == "updates":
+            self._came_back()
+        return GLib.SOURCE_CONTINUE
+
     def _world_changed(self, world: World) -> None:
         """The live store reloaded: redraw what shows, unless the person is typing or a panel is grown."""
-        if not hasattr(self, "pages"):
+        if not hasattr(self, "pages") or self.get_application() is None:
             return
         self.set_world(world)
         if self.tv is not None:
             self.tv.changed()
             return
         if self.center.grown is None and self.place != "search":
-            self.refresh_body()
+            self._body_soon()
 
     def set_world(self, world: World) -> None:
         """The world changed (an install, an update): the badge and the page follow; the bar is redrawn

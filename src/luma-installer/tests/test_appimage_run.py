@@ -21,8 +21,24 @@ class OwnBusNameTests(unittest.TestCase):
         root = self.payload("io.github.nmcmil.Tiles.desktop", "AppRun")
         record = {"format": "appimage", "root": str(root)}
         self.assertEqual(capsule_runtime.own_bus_names(record), ["io.github.nmcmil.Tiles"])
-        self.assertEqual(capsule_runtime.own_bus_arguments(record),
+        self.assertEqual(capsule_runtime.own_bus_arguments(record)[-2:],
                          ["--own=io.github.nmcmil.Tiles", "--own=io.github.nmcmil.Tiles.*"])
+
+    def test_the_name_steams_downloaded_client_registers(self):
+        steam = {"format": "rpm", "desktop_path": "/usr/share/applications/steam.desktop",
+                 "mime_types": ["x-scheme-handler/steam"]}
+        wanted = "--own=com.steampowered.PressureVessel.*"
+        self.assertIn(wanted, capsule_runtime.own_bus_arguments(steam))
+        self.assertNotIn(wanted, capsule_runtime.own_bus_arguments({**steam, "mime_types": ["text/plain"]}))
+
+    def test_the_session_services_every_desktop_app_uses(self):
+        """A screen that stays on: by call, never the whole service."""
+        arguments = capsule_runtime.own_bus_arguments({"format": "appimage", "root": "/nonexistent"})
+        for call in ("org.freedesktop.ScreenSaver=org.freedesktop.ScreenSaver.Inhibit",
+                     "org.gnome.SessionManager=org.gnome.SessionManager.Inhibit"):
+            self.assertIn(f"--call={call}", arguments)
+        self.assertFalse([argument for argument in arguments if argument.startswith(("--talk=", "--own="))])
+        self.assertFalse([argument for argument in arguments if "SessionManager.*" in argument or "Logout" in argument])
 
     def test_appstream_id_and_window_class_count(self):
         root = self.payload("tool.desktop", "usr/share/metainfo/org.example.Tool.metainfo.xml")

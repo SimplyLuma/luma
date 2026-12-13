@@ -202,6 +202,7 @@ class Installation:
     def system_change(self,app,action,on_progress,callback,cancellable=None):
         self.client.call('SystemChange',{'app_id':app.app_id,'action':action},callback,on_progress,cancellable)
     def launch(self,app_id,_context):self._intent('Launch',app_id)
+    def open(self,app_id,callback):self.client.call('Launch',{'app_id':app_id},callback)
     def review_removal(self,app_id):self._intent('ReviewRemoval',app_id)
     def _intent(self,operation,app_id):
         self.client.sync(operation,{'app_id':app_id})

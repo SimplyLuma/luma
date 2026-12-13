@@ -22,7 +22,7 @@ gi.require_version("Gdk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
-from luma_appkit import (ActionCenter, AppIcon, BarAction, BarProgress, ScrollView, Switch, ToastHost,
+from luma_appkit import (ActionCenter, AppIcon, BarAction, BarProgress, ScrollView, ToastHost,
                          apply_type, icons)
 from luma_appkit import lumaui_tokens as kit_tokens
 from luma_appkit.structure_adapt import WidthWatch
@@ -81,7 +81,7 @@ _STYLE = """
 .valet-phone-home-icon { border-radius: 24px; min-width: 72px; min-height: 72px; color: @luma_ink_secondary; }
 .valet-phone-home-copy { color: @luma_muted; }
 /* ADR-052 step 3 (app-perms ap.js sheetPhone): the facts strip between hairlines, Files as
-   Settings' radio rows, Uses as switch rows, the Never line. */
+   Settings' radio rows, the Never line. */
 .valet-phone-strip { margin-top: 0; padding: 12px 0; box-shadow: inset 0 1px 0 @luma_border, inset 0 -1px 0 @luma_border; }
 .valet-phone-strip > box { padding: 0 4px; box-shadow: inset -1px 0 0 @luma_border; }
 .valet-phone-strip > box:last-child { box-shadow: none; }
@@ -245,7 +245,7 @@ class ValetPhone(Gtk.Box):
             return
         self._draw_head()
         if t.access is not None and not t.removing:
-            # app-perms sheetPhone: header, facts, Files, Uses, Never; the decision in the bar.
+            # app-perms sheetPhone: header, facts, Files, Never; the decision in the bar.
             self._draw_access()
             if t.access_locked():
                 child = self.column.get_first_child()
@@ -438,41 +438,17 @@ class ValetPhone(Gtk.Box):
     def _draw_permissions(self) -> None:
         t = self.ticket
         rows = t.phone_permissions()
-        editable = any(row["editable"] for row in rows)
-        self._heading("What it can use", "Tap to allow or block" if editable else "")
+        self._heading("What it can use", "")
         listing = self._list("vl-phone-permissions")
         for row in rows:
-            control = row["control"]
-            allowed = control.get_active()
             line = Gtk.Box(spacing=12)
             line.append(icons.image(row["icon"], pixel_size=18))
             line.append(self._row_words(row["label"], row["detail"]))
-            if row["editable"]:
-                # v71: the whole row is the switch (`button.vlp-row` with its `.cfsw`); the kit's
-                # switch draws the state and the row takes the tap, so there is one control.
-                item = Gtk.Button(accessible_role=Gtk.AccessibleRole.SWITCH)
-                switch = Switch(active=allowed)
-                switch.set_halign(Gtk.Align.END)
-                switch.set_can_target(False)
-                switch.set_can_focus(False)
-                switch.update_state([Gtk.AccessibleState.HIDDEN], [True])
-                line.append(switch)
-                item.set_child(line)
-                item.update_property([Gtk.AccessibleProperty.LABEL], [row["label"]])
-                item.update_state([Gtk.AccessibleState.CHECKED], [_tristate(allowed)])
-
-                def toggled(_button, c=control, s=switch):
-                    c.set_active(not c.get_active())
-                    s.set_active(c.get_active())
-                    _button.update_state([Gtk.AccessibleState.CHECKED], [_tristate(c.get_active())])
-
-                item.connect("clicked", toggled)
-            else:
-                item = Gtk.Box(accessible_role=Gtk.AccessibleRole.GROUP)
-                item.append(line)
-                line.set_hexpand(True)
-                if row["state"]:
-                    line.append(_label("Allowed" if allowed else "Not allowed", "meta", css="valet-phone-row-state"))
+            line.set_hexpand(True)
+            if row["state"]:
+                line.append(_label("Allowed" if row["allowed"] else "Not allowed", "meta", css="valet-phone-row-state"))
+            item = Gtk.Box(accessible_role=Gtk.AccessibleRole.GROUP)
+            item.append(line)
             item.add_css_class("valet-phone-row")
             listing.append(item)
 
@@ -540,7 +516,7 @@ class ValetPhone(Gtk.Box):
         return dot
 
     def _draw_access(self) -> None:
-        from .valet_access import LEVELS, NEVER, USES, DEVICE_PHONE_DETAIL
+        from .valet_access import LEVELS, NEVER
         t = self.ticket
         access = t.access
         self._draw_facts_strip(t.phone_facts())
@@ -566,28 +542,6 @@ class ValetPhone(Gtk.Box):
                     chip.connect("toggled", lambda b, n=name: access.set_folder(n, b.get_active()))
                     chips.append(chip)
                 levels.append(chips)
-        words = {key: (title, icon) for key, title, icon in USES}
-        if access.uses or access.device:
-            self._access_heading("Uses")
-            uses = self._list("vl-phone-uses")
-            for use in access.uses:
-                title, icon = words[use]
-                on = access.allowed.get(use, True)
-                switch = Switch(active=on)
-                switch.update_state([Gtk.AccessibleState.HIDDEN], [True])
-                row = self._choice_row(icon, title, "", switch, role=Gtk.AccessibleRole.SWITCH, checked=on,
-                                       on_click=lambda use=use: access.set_use(use, not access.allowed.get(use, True)))
-                row.set_name("vl-phone-use-" + use)
-                uses.append(row)
-            if access.device:
-                switch = Switch(active=access.device_granted)
-                switch.update_state([Gtk.AccessibleState.HIDDEN], [True])
-                row = self._choice_row(str(access.device.get("icon") or "usb"), str(access.device.get("name") or "Devices"),
-                                       DEVICE_PHONE_DETAIL, switch, role=Gtk.AccessibleRole.SWITCH,
-                                       checked=access.device_granted,
-                                       on_click=lambda: access.set_device(not access.device_granted))
-                row.set_name("vl-phone-device-request")
-                uses.append(row)
         never = Gtk.Box(spacing=8)
         never.set_name("vl-phone-never")
         never.add_css_class("valet-phone-never")

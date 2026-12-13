@@ -64,7 +64,7 @@ class ValetPermissionTests(unittest.TestCase):
                                       {"network": False}, data_home=root)
             self.assertEqual(list(root.iterdir()), [])
 
-    def test_workflow_passes_only_explicit_choice_after_install(self):
+    def test_an_install_never_takes_the_network_away(self):
         report = PackageReport(Path("bundle.flatpak"), "flatpak", "App", "", 1, "a" * 64)
         record = {"format": "flatpak", "flatpak_id": "org.example.App", "application_id": "flatpak-org.example.App",
                   "sha256": "a" * 64}
@@ -75,9 +75,9 @@ class ValetPermissionTests(unittest.TestCase):
              patch("luma_installer.valet_permissions.apply_flatpak_choices") as apply:
             workflow.install(report)
             apply.assert_not_called()
+            self.assertEqual(write.call_count, 1)
+        with self.assertRaises(TypeError):
             workflow.install(report, {"network": False})
-            apply.assert_called_once_with(record, {"network": False})
-            self.assertEqual(write.call_count, 2)
 
 
 if __name__ == "__main__":

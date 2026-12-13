@@ -5,7 +5,7 @@ Called by every Luma launcher (store trees, capsules, AppImages) right before
 the sandbox is built: the folder view (``permission_views``), whether it has a
 network, and the device nodes its granted device requests name. An
 application installed before permissions existed is given what it had then
-(the person's usual folders, network), so nothing works worse after the
+(the person's files, network), so nothing works worse after the
 change; the record says so and Settings can narrow it.
 """
 from __future__ import annotations
@@ -55,6 +55,7 @@ class Access:
     gate: list[str] = field(default_factory=list)
     nsenter: list[str] = field(default_factory=list)
     view: permission_views.View | None = None
+    places: list[str] = field(default_factory=list)
 
     def close(self) -> None:
         if self.view is not None:
@@ -81,11 +82,11 @@ def model():
 
 
 def seed_earlier(permissions, app: str) -> None:
-    """An application from before permissions: the folders it could use then."""
+    """An application from before permissions: what any desktop application gets (Amendment 3)."""
     if permissions.store.lookup("luma", "files").get(app):
         return
     present = [name for name in EARLIER_FOLDERS if name in permissions.visible_folders()]
-    permissions.install(app, {"files": {"level": "folders", "folders": present, "suggested_level": "folders"}},
+    permissions.install(app, {"files": {"level": "all", "folders": present, "suggested_level": "all", "reason": "desktop-app"}},
                         by="earlier")
 
 
@@ -105,6 +106,7 @@ def for_start(application_id: str, record: dict[str, object], *, backend: str = 
         return Access(key)
     access = Access(key, network=network, devices=device_requests.nodes(requests))
     view = permission_views.View(key, instance or str(os.getpid()), granted, backend=backend)
+    access.places = list(view.places)
     if view.prepare():
         access.binds = view.binds()
         if backend == "bwrap":

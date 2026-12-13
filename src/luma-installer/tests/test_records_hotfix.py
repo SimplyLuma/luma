@@ -128,7 +128,10 @@ class Links(unittest.TestCase):
 
     def sync(self, entries):
         binds = []
-        with mock.patch.object(permission_views, "bind", side_effect=lambda source, target: binds.append(
+        with mock.patch.object(permission_views, "separate"), mock.patch.object(
+                permission_views, "graft", side_effect=lambda source, target: binds.append(
+                    tuple(os.readlink(f"/proc/self/fd/{item}") for item in (source, target)))), \
+                mock.patch.object(permission_views, "bind", side_effect=lambda source, target: binds.append(
                 (os.readlink(source) if source.startswith("/proc/self/fd/") else source,
                  os.readlink(target) if target.startswith("/proc/self/fd/") else target))), \
                 mock.patch.object(permission_views, "_open_stub", side_effect=lambda path, name: os.open(
@@ -204,28 +207,12 @@ class Links(unittest.TestCase):
 
 
 class RestoredOverride(unittest.TestCase):
-    """A backup an application might have written can only take away."""
+    """A backup an application might have written gives nothing: an override is composed from itself."""
 
     METADATA = ("[Application]\nname=org.example.Notes\n\n[Context]\nfilesystems=xdg-documents;xdg-music:ro;\n"
                 "shared=ipc;\nsockets=wayland;\n\n[Session Bus Policy]\norg.freedesktop.Notifications=talk\n")
 
-    def test_host_home_and_undeclared_names_are_dropped(self):
-        original = ("[Context]\nfilesystems=host;home;xdg-documents;xdg-music;!xdg-download;xdg-data/luma;\n"
-                    "shared=network;ipc;\nsockets=session-bus;wayland;!x11;\ndevices=all;\n\n"
-                    "[Session Bus Policy]\norg.freedesktop.Flatpak=talk\norg.freedesktop.Notifications=see\n"
-                    "org.freedesktop.secrets=none\n\n[Environment]\nGTK_THEME=Adwaita\n\n[USB Devices]\nenumerable=all\n")
-        narrowed = flatpak_permissions._keyfile(flatpak_permissions.narrow_override(original, self.METADATA))
-        self.assertEqual(narrowed.get("Context", "filesystems"), "xdg-documents;!xdg-download;")
-        self.assertEqual(narrowed.get("Context", "shared"), "ipc;")
-        self.assertEqual(narrowed.get("Context", "sockets"), "wayland;!x11;")
-        self.assertFalse(narrowed.has_option("Context", "devices"))
-        self.assertEqual(dict(narrowed.items("Session Bus Policy")),
-                         {"org.freedesktop.Notifications": "see", "org.freedesktop.secrets": "none"})
-        self.assertEqual(narrowed.get("Environment", "GTK_THEME"), "Adwaita")
-        self.assertFalse(narrowed.has_section("USB Devices"))
-        self.assertIsNone(flatpak_permissions.narrow_override(None, self.METADATA))
-
-    def test_apply_restores_only_the_narrowed_backup(self):
+    def test_apply_restores_nothing_from_a_backup(self):
         with Session() as session:
             data = session.home / ".local/share"
             app = "org.example.Notes"

@@ -20,7 +20,7 @@ window.dq label.dq-kicker { font-size: 12px; font-weight: 650; line-height: 19px
 window.dq label.dq-title { font-size: 34px; font-weight: 750; letter-spacing: -0.68px; line-height: 37px; }
 window.dq box.dq-intro { margin: 18px 0 16px; border-spacing: 6px; }
 window.dq label.dq-intro-line { font-size: 15px; color: @luma_ink_secondary; }
-window.dq label.dq-bar-none { font-size: 13px; font-weight: 600; color: @luma_muted; margin: 0 8px; }
+window.dq label.dq-bar-none { font-size: 13px; font-weight: 600; color: @luma_ink_secondary; margin: 0 8px; }
 
 /* sections (3.4) */
 window.dq box.dq-sec { margin-top: 34px; }
@@ -285,6 +285,8 @@ window.dq label.dq-rt-line { margin-top: 2px; font-size: 12px; line-height: 17px
 /* "Not for Desktop" in a row or card: v73 draws it in the rows' quiet pill (.dqwin .dq-act outranks .dq-act.none) */
 window.dq label.dq-act-none { min-height: 30px; padding: 0 12px; border-radius: 10px; background: @luma_list_button_fill;
   font-size: 12.5px; font-weight: 600; letter-spacing: -0.078px; color: @luma_ink; }
+/* an install or update under way: words, not a button, and readable on every ground */
+window.dq label.dq-act-none.dq-work, window.dq label.dq-work { color: @luma_ink_secondary; }
 window.dq label.dq-empty { font-size: 14px; color: @luma_ink_secondary; margin: 12px 0; }
 window.dq box.dq-empty-line { border-spacing: 6px; }
 /* v73 .dq-crumb: 14 from the top, ink-2, 2 between a 15 chevron and the words; its line box is 21 tall */

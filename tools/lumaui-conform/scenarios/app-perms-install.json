@@ -1,7 +1,7 @@
 {
  "app": "app-perms-install",
  "title": "App permissions: the install sheet",
- "about": "The install sheet (Valet, luma-application-installer) against design-center 8bd4ccf mockups/app-perms/install.html. Pixel mode: the app PNGs are crops of the VM (2x) from the Valet fixture tests/fixtures/valet-app-perms.json (LUMA_VALET_STATE=kiln|polychrome|cli). The reference's inline actions are left out: Valet keeps Install and Cancel at the window's foot. Valet keeps its own header (spec section 1), so the verdict is over the permission blocks (accepted deviation valet-keeps-its-header). The reference's flat window fill is replaced with Valet's main-column surface as measured in the VM (dark rgb(28,27,31), light rgb(220,222,225)), so the comparison measures the sheet, not the window. Glyphs: the reference's Lucide SVGs at LumaUI's 1.6 stroke (Prairie's adaptation of every Lucide glyph), not Lucide's 2. The reference is captured at 2x (spec.scale) to match. Valet's lit header wash is the app's own material (review 3): its band, the window's top 380 px (LIT_HEADER wash_height), is left out of every score.",
+ "about": "The install sheet (Valet, luma-application-installer) against design-center 7fe715e mockups/app-perms/install.html. Pixel mode: the app PNGs are crops of the VM (2x) from the Valet fixture tests/fixtures/valet-app-perms.json (LUMA_VALET_STATE=kiln|polychrome|cli). The reference's inline actions are left out: Valet keeps Install and Cancel at the window's foot. Valet keeps its own header (spec section 1), so the verdict is over the permission blocks (accepted deviation valet-keeps-its-header). The reference's flat window fill is replaced with Valet's main-column surface as measured in the VM (dark rgb(28,27,31), light rgb(220,222,225)), so the comparison measures the sheet, not the window. Glyphs: the reference's Lucide SVGs at LumaUI's 1.6 stroke (Prairie's adaptation of every Lucide glyph), not Lucide's 2. The reference is captured at 2x (spec.scale) to match. Valet's lit header wash is the app's own material (review 3): its band, the window's top 380 px (LIT_HEADER wash_height), is left out of every score.",
  "spec": {
   "root": "design-center",
   "url": "mockups/app-perms/install.html?app=kiln",
@@ -95,7 +95,7 @@
  "groups": [
   {
    "name": "fills",
-   "spec": "#stage .ap-opt, #stage .ap-tick, #stage .ap-sug, #stage .vtcan, #stage .ap-req, #stage .ap-cli, #stage .vlhero .vlic, #stage .vlp-list, #stage .cfsw, #stage .cfrd"
+   "spec": "#stage .ap-opt, #stage .ap-tick, #stage .ap-sug, #stage .ap-cli, #stage .vlhero .vlic, #stage .vlp-list, #stage .cfrd"
   },
   {
    "name": "content",
@@ -103,7 +103,7 @@
   },
   {
    "name": "body",
-   "spec": "#stage .ap-sec > h6, #stage .ap-opt, #stage .vtcan, #stage .ap-req, #stage .ap-cli, #stage .ap-never, #stage .vlp-facts > div, #stage .vlp-h, #stage .vlp-list, #stage .vlp-hd"
+   "spec": "#stage .ap-sec > h6, #stage .ap-opt, #stage .ap-cli, #stage .ap-never, #stage .vlp-facts > div, #stage .vlp-h, #stage .vlp-list, #stage .vlp-hd"
   },
   {
    "name": "art",
@@ -111,7 +111,7 @@
   },
   {
    "name": "controls",
-   "spec": "#stage .cfsw, #stage .cfrd, #stage .vtcan, #stage .ap-tick, #stage .bt"
+   "spec": "#stage .cfsw, #stage .cfrd, #stage .ap-tick, #stage .bt"
   },
   {
    "name": "wash",

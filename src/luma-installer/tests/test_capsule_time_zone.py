@@ -67,6 +67,11 @@ class CapsuleLaunchArguments(unittest.TestCase):
         argv = launched[0]
         return argv[:argv.index(RECORD['image'])], followed
 
+    def test_the_home_folder_is_there_under_every_name(self):
+        self.assertEqual(launcher.home_spellings(Path('/var/home/sam')), ['/home/sam', '/home/luma'])
+        self.assertEqual(launcher.home_spellings(Path('/home/sam')), ['/home/luma'])
+        self.assertEqual(launcher.home_spellings(Path('/home/luma')), [])
+
     def test_capsule_runs_in_the_host_zone_by_name(self):
         options, followed = self.launch('America/Chicago')
         self.assertIn('--tz=America/Chicago', options)

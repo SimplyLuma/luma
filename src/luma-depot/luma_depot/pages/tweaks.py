@@ -47,7 +47,7 @@ class TweaksPage(Page):
         cards = Grid(lambda w: 1 if shell.is_compact() or w < 640 else 2, column_gap=12, row_gap=12, css="dq-tgrid")
         for item in items:
             cards.append(tweak_card(world, item, on_open=opener(shell, "tweak", item.id),
-                                    on_install=install_here(shell, "tweak", item.id)))
+                                    on_install=install_here(shell, "tweak", item.id), store=shell.store))
         page.append(cards if items else empty())
         return page
 

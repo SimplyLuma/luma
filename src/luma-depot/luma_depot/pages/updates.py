@@ -10,7 +10,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import Gtk  # noqa: E402
 
-from luma_appkit import (BarWidget, Button, Changelog, Confirm, Disclosure, Inset, MenuSection, ProgressLine,
+from luma_appkit import (BarWidget, Button, Changelog, Confirm, Disclosure, Inset, MenuSection,
                          RichMenuItem, Switch, Tooltip, icons)
 from luma_appkit.menus import bar_menu
 
@@ -18,6 +18,7 @@ from ..assets import data_file, wallpaper
 from ..model import rules
 from ..parts.face import Backdrop, face, paint_gradient
 from ..parts.grid import Grid
+from ..parts.work import follow, progress_line, work_button, work_line
 from .base import Page, intro, label, section
 from .common import opener
 
@@ -44,9 +45,6 @@ class UpdatesPage(Page):
         #: Whether this window has asked the remotes about app updates: unchecked · checking · checked · failed.
         #: Until a check comes back the page never says the apps are up to date.
         self.apps = "unchecked" if getattr(shell.store, "installer", None) is not None else "checked"
-        #: The progress line of each card updating now, moved in place as the update reports.
-        self._progress_lines: dict = {}
-        shell.store.on_progress = self._progress
 
     @property
     def channel(self) -> str:
@@ -111,7 +109,6 @@ class UpdatesPage(Page):
 
     def build(self) -> Gtk.Widget:
         shell, world = self.shell, self.world
-        self._progress_lines = {}
         if self.apps == "unchecked":
             self.apps = "checking"
             from gi.repository import GLib
@@ -220,14 +217,24 @@ class UpdatesPage(Page):
             progress = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
             progress.add_css_class("dq-lprog")
             words = Gtk.Box()
-            words.append(label("Downloading in the background…", "dq-lprog-title"))
+            store = self.shell.store
+            title = label(rules.system_line(store.system_progress), "dq-lprog-title")
+            words.append(title)
             later = label("You can keep working", "dq-lprog-note")
             later.set_hexpand(True)
             later.set_xalign(1)
             words.append(later)
             progress.append(words)
-            bar = Gtk.ProgressBar(fraction=0.42)
+            bar = Gtk.ProgressBar(fraction=store.system_progress)
             bar.add_css_class("dq-lbar")
+
+            bar.set_visible(0 < store.system_progress < 1)
+
+            def moved(_work) -> None:
+                bar.set_fraction(store.system_progress)
+                bar.set_visible(0 < store.system_progress < 1)
+                title.set_label(rules.system_line(store.system_progress))
+            follow(bar, store, "luma", moved)
             progress.append(bar)
             body.append(progress)
         elif self.system_state == "downloaded":
@@ -346,26 +353,19 @@ class UpdatesPage(Page):
         version.add_css_class("dq-ver")
         version.append(label(pending.change))
         meta.append(version)
-        meta.append(label(pending.size, "dq-ucard-size"))
+        meta.append(work_line(shell.store, item.id, label(pending.size, "dq-ucard-size", ellipsize=True)))
         words.append(meta)
         head.append(words)
 
         devices = (world.here,) if here else pending.devices
-        run = shell.app_update_run()
-        updating = item.id in shell.store.busy
-        if updating or (run is not None and here and run.busy(item.id)):
-            # Updating now (here, or the background run has it): no second update of the same app.
-            button = Button("Updating…", variant=Button.FILL, size=Button.SM, sensitive=False)
-        else:
-            button = Button("Update", variant=Button.FILL if here else Button.PLAIN, size=Button.SM,
-                            on_click=lambda: self.update_app(item, devices, button))
+        # Updating now (here, or the background run has it): no second update of the same app.
+        button = work_button(shell.store, item.id, "Update", lambda: self.update_app(item, devices, button),
+                             variant=Button.FILL if here else Button.PLAIN, size=Button.SM)
         head.append(button)
         card.append(head)
-        if updating:
-            line = ProgressLine(shell.store.progress.get(item.id, 0.0), label=f"Updating {item.name}")
-            line.add_css_class("dq-ucard-progress")
+        line = progress_line(shell.store, item.id, f"Updating {item.name}", "dq-ucard-progress")
+        if line is not None:
             card.append(line)
-            self._progress_lines[item.id] = line
         notes = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         notes.add_css_class("dq-unotes")
         for note in pending.notes:
@@ -406,11 +406,6 @@ class UpdatesPage(Page):
                           lambda: update_approval_panel(item, shell.store.permission_changes(item.id),
                                                         on_cancel=shell.center.fold_panel, on_confirm=confirm),
                           anchor=anchor)
-
-    def _progress(self, app_id: str, fraction: float) -> None:
-        line = self._progress_lines.get(app_id)
-        if line is not None and line.get_root() is not None:
-            line.set_fraction(fraction)
 
     # ── folds (11.7) ──────────────────────────────────────────────────────
 
@@ -498,11 +493,10 @@ class UpdatesPage(Page):
 
     def bar_items(self) -> list:
         items = [BarWidget(Button("Check now", icon="refresh-cw", on_click=self.check_now))]
-        _system, up_to_date = self._system()
         run = self.shell.app_update_run()
         if run is not None and run.queue:
             items.append(BarWidget(Button("Update now", variant=Button.KEY, icon="download", on_click=self.update_now)))
-        elif run is None and (self.world.pending or not up_to_date):
+        elif run is None and self.shell.store.waiting():  # what it would start; Luma's card has its own button
             items.append(BarWidget(Button("Update all", variant=Button.KEY, icon="download", on_click=self.update_all)))
         return items
 

@@ -43,6 +43,12 @@ SERVICE_FOLDERS = ("/usr/share/dbus-1/services", "/usr/local/share/dbus-1/servic
 METAINFO_FOLDERS = ("/usr/share/metainfo", "/usr/share/appdata")
 
 
+# Names of programs an application downloads for itself, which its package therefore does not
+# have, by the link type the package opens. Steam starts its client in its own runtime since
+# November 2026, and the runtime ends when it may not own its name.
+FETCHED = {"x-scheme-handler/steam": ("com.steampowered.PressureVessel",)}
+
+
 def allowed(name: str) -> bool:
     return (len(name) <= 200 and bool(NAME.fullmatch(name))
             and not any(name == prefix.rstrip(".") or name.startswith(prefix) for prefix in RESERVED_PREFIXES))
@@ -120,6 +126,19 @@ def select(*groups: Iterable[str]) -> list[str]:
             if name and allowed(name) and name not in names:
                 names.append(name)
     return names[:LIMIT]
+
+
+#: What any desktop application may ask of the session, beside the portals and
+#: notifications: the calls it makes for itself, never the rest of the service.
+#: Refused, they failed in silence: the screen went dark in the middle of a film.
+SESSION_CALLS = (
+    ("org.freedesktop.ScreenSaver", ("org.freedesktop.ScreenSaver.Inhibit", "org.freedesktop.ScreenSaver.UnInhibit")),
+    ("org.gnome.SessionManager", ("org.gnome.SessionManager.Inhibit", "org.gnome.SessionManager.Uninhibit")),
+)
+
+
+def session_arguments() -> list[str]:
+    return [f"--call={service}={call}" for service, calls in SESSION_CALLS for call in calls]
 
 
 def proxy_arguments(names: Iterable[str]) -> list[str]:

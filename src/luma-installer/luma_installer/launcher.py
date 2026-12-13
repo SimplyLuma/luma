@@ -12,7 +12,7 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
-from . import capsule_display, capsule_identity, capsule_refresh, capsule_scope, capsule_secrets, sandbox_permissions
+from . import capsule_display, capsule_identity, capsule_refresh, capsule_scope, capsule_secrets, permission_views, sandbox_permissions
 from . import app_identity, sandbox_seccomp, session_boundary
 from . import capsule_runtime as runtime_policy
 from . import launch_guard
@@ -355,15 +355,22 @@ def _launch_deb(record: dict[str, object], extra: list[str] | None = None) -> in
     # same thing on both sides of a file chooser, and at /home/luma for settings
     # written before. Their own folders are shared over it at the same paths.
     home = Path.home().resolve()
-    arguments.extend(("--volume", f"{data}:{home}:rw,Z", "--volume", f"{data}:/home/luma:rw",
-                      "--env", f"HOME={home}", "--workdir", str(home)))
+    arguments.extend(("--volume", f"{data}:{home}:rw,Z"))
+    for spelling in home_spellings(home):
+        arguments.extend(("--volume", f"{data}:{spelling}:rw"))
+    arguments.extend(("--env", f"HOME={home}", "--workdir", str(home)))
     # The person's folders (sandbox_permissions): granted ones real, the rest refusal stubs, at
     # their real paths; podman's own namespace keeps them, so a grant reaches a running capsule.
     access = sandbox_permissions.for_start(str(record.get("application_id") or record["sha256"]), record,
                                            backend="podman", instance=instance)
+    permission_views.link_folders(Path(data), access.places)
     propagation = "rslave" if access.view is not None else "rw"
     for source, destination in access.binds if access.binds is not None else [(str(f), str(f)) for f in _person_folders()]:
         arguments.extend(("--volume", f"{source}:{destination}:{propagation}"))
+        if Path(destination).parent == home:
+            # podman cannot make a link: the folder is bound at the other spellings as well.
+            for spelling in home_spellings(home):
+                arguments.extend(("--volume", f"{source}:{spelling}/{Path(destination).name}:{propagation}"))
     if not access.network:
         arguments[arguments.index("--network=host")] = "--network=none"
     for node in access.devices:
@@ -564,6 +571,13 @@ def _guarded(record: dict[str, object], arguments: list[str], env: dict[str, str
     return status
 
 
+def home_spellings(home: Path) -> list[str]:
+    """Other paths of the home folder inside a sandbox: ``/home/NAME``, as a file manager or the
+    person's session writes it where /home is a link (to var/home), and ``/home/luma``, which
+    settings written before 2026-09 name."""
+    return [path for path in dict.fromkeys((f"/home/{home.name}", "/home/luma")) if path != str(home)]
+
+
 def _person_folders() -> list[Path]:
     """The folders a person saves into and opens from: Documents, Downloads, ...
 
@@ -624,6 +638,7 @@ def _confine_host_payload(arguments: list[str], record: dict[str, object], root:
 
 def _launch_appimage(record: dict[str, object], extra: list[str] | None = None) -> int:
     root = Path(str(record["root"])).absolute()
+    home = Path.home().resolve()
     uid = os.getuid()
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{uid}"))
     capsule_runtime = Path(f"/run/user/{uid}")
@@ -637,12 +652,13 @@ def _launch_appimage(record: dict[str, object], extra: list[str] | None = None) 
         "--ro-bind", "/usr", "/usr", "--ro-bind", "/etc", "/etc", "--ro-bind", "/sys", "/sys",
         "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
         "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--dir", "/home",
-        "--bind", str(data), "/home/luma", "--bind", str(data), str(Path.home().resolve()),
+        "--bind", str(data), str(home), *(item for name in home_spellings(home) for item in ("--symlink", str(home), name)),
         "--ro-bind", str(root), "/app",
         "--dir", "/run", "--dir", "/run/user", "--dir", str(capsule_runtime),
         "--dir", str(capsule_runtime / "pulse"), "--dir", str(capsule_runtime / "at-spi"),
     ]
     access = sandbox_permissions.for_start(str(record.get("application_id") or record["sha256"]), record)
+    permission_views.link_folders(data, access.places)
     for source, destination in access.binds if access.binds is not None else [(str(f), str(f)) for f in _person_folders()]:
         arguments.extend(("--bind", source, destination))
     if not access.network:
@@ -732,6 +748,10 @@ def main(argv: list[str] | None = None) -> int:
             # has been tried and waits for it to be closed.
             from . import closure_launcher, store_refresh
             record = store_refresh.before_start(record)
+            ready = store_refresh.prepared(record)
+            if ready is None:
+                return 1
+            record = ready
             if record.get("store"):
                 try:
                     from .backends import adopt_own_schemes
