@@ -137,10 +137,46 @@ class LivePages(LibraryCase):
     def test_an_older_host_holds_nothing_back(self):
         seen = {"HOME": self.env["HOME"], "FLATPAK_ID": "org.projectluma.Notes"}
         for answer, said in ((sync.ConnectError("no such method"), ""), ({"held": "These notes …"}, "These notes …"), ({"held": 1}, "")):
-            broker._notice.invalidate()
             how = {"side_effect": answer} if isinstance(answer, Exception) else {"return_value": answer}
-            with mock.patch.object(broker, "call", **how), mock.patch.object(broker, "_subscribe_invalidations"):
+            with mock.patch.object(broker, "call", **how):
                 self.assertEqual(library.why_held("notes", seen), said)
+
+    def test_a_window_never_waits_for_the_host(self):
+        import sys, threading
+        from prairie_apps.connect_library import ask_held
+        loop, main, asked, heard = [], threading.current_thread(), [], []
+        go, done = threading.Event(), threading.Semaphore(0)
+        def call(*_a, **_k):
+            asked.append(threading.current_thread() is main); go.wait(5); return {"held": f"notice {len(asked)}"}
+        idle = NS(GLib=NS(idle_add=lambda *task: (loop.append(task), done.release())))
+        def turn():
+            self.assertTrue(done.acquire(timeout=5)); function, *values = loop.pop(0); function(*values)
+        with mock.patch.dict(os.environ, {"FLATPAK_ID": "org.projectluma.Notes"}), mock.patch.object(broker, "call", call), \
+                mock.patch.object(broker, "_subscribe_invalidations"), mock.patch.object(broker, "_notice", broker._Notice()), \
+                mock.patch.dict(sys.modules, {"gi": NS(repository=idle), "gi.repository": idle}):
+            ask_held("notes", heard.append); ask_held("notes", heard.append)
+            self.assertEqual(heard, [], "not known yet, and nobody waited")
+            broker._invalidated()       # another account signed in before the answer came
+            go.set(); turn(); self.assertEqual(heard, []); turn()
+            self.assertEqual((heard, asked), (["notice 2"], [False, False]))
+            ask_held("notes", heard.append)
+            self.assertEqual((heard, len(asked)), (["notice 2"] * 2, 2), "known for a while")
+
+    def test_a_page_opens_live_only_once_the_host_has_answered(self):
+        try:
+            from prairie_apps.notes_live import LiveNotes
+        except ImportError as error:
+            self.skipTest(str(error))
+        answers = []
+        live = LiveNotes.__new__(LiveNotes); live.page = None
+        live.window = NS(current=NS(id="x"), _flush_save=mock.Mock())
+        with mock.patch.object(library, "ask_held", lambda _s, answer, item="": answers.append(answer)), \
+                mock.patch("prairie_apps.notes_live.LivePage") as page:
+            live.open(NS(id="x")); page.assert_not_called()
+            answers[-1](""); page.assert_called_once(); live.window._flush_save.assert_called_once()
+            live.open(NS(id="x")); answers[-1]("held"); page.assert_called_once()
+            live.open(NS(id="x")); live.close_page(); answers[-1](""); page.assert_called_once()
+            live.open(NS(id="x")); live.window.current = NS(id="y"); answers[-1](""); page.assert_called_once()
 
 
 class WrongClock(LibraryCase):
