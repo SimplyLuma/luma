@@ -375,7 +375,7 @@ class NotesDeleted:
         line = Gtk.Label(xalign=0, wrap=True, wrap_mode=Pango.WrapMode.WORD_CHAR, lines=2,
                          ellipsize=Pango.EllipsizeMode.END)
         line.set_markup(f'<span weight="600">{GLib.markup_escape_text(day)}</span>  '
-                        + GLib.markup_escape_text(page.text[:90] or 'No text'))
+                        + GLib.markup_escape_text(page.text[:200] or 'No text'))
         line.add_css_class('nt-phone-card-text')
         box.append(line)
         card.set_child(box)
