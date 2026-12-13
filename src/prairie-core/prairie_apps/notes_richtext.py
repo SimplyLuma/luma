@@ -1992,9 +1992,11 @@ class RichTextPage:
         self._invalidate()
 
     def load(self, body: str, runs: tuple[dict[str, object], ...]) -> None:
-        """Show a saved note: its text, its pictures, then its formatting."""
+        """Show a saved note: its text, its pictures, then its formatting. Undo ends here: it takes back what
+        is typed from now on, never the note itself."""
         self.clear()
         self.loading = True
+        self.buffer.begin_irreversible_action()
         try:
             pictures = sorted(
                 (run for run in runs if run.get("style") in ('image', 'file')
@@ -2040,6 +2042,7 @@ class RichTextPage:
             if trailing and self._content_is_empty(last):
                 self.set_line_block(last, frozenset(trailing))
         finally:
+            self.buffer.end_irreversible_action()
             self.loading = False
         self.buffer.place_cursor(self.buffer.get_start_iter())
         self._invalidate()
