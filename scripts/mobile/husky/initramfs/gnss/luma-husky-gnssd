@@ -1,0 +1,267 @@
+#!/usr/bin/python3
+# SPDX-License-Identifier: Apache-2.0
+"""Pixel 8 Pro GNSS for GeoClue.
+
+While GeoClue is connected to SOCKET (it connects when an app wants an exact
+location and disconnects when none does), start the BCM47765 receiver: load
+its patch, send the setup that asks for on-chip fixes reported as each one
+is made, and serve every fix as NMEA GGA + RMC. With no reader the device is
+closed, which puts the receiver in standby.
+
+Only the geoclue user may open the socket: GeoClue does the per-app
+authorisation, so positions must reach no one else.
+"""
+
+import argparse
+import os
+import pwd
+import socket
+import sys
+import threading
+import time
+from functools import reduce
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import transport as t  # noqa: E402
+from meif import PacketStream, decode_onchip_fix  # noqa: E402
+
+PASSTHROUGH_TX, PASSTHROUGH_RX = 0x1E, 0x1F
+BRI, POWER_STATS, FIX = 0x8002, 0x8104, 0x8101
+POSITION, ALTITUDE = 0x01, 0x02
+WINDOW = 32      # reliable frames in flight; the receiver ACKs alongside its next frame
+MAX_GAP = 1.0    # the captured setup's pauses, capped
+# GeoClue turns HDOP into fixed accuracy steps (<=2: 1 m, <=5: 3 m, <=10: 50 m,
+# <=20: 100 m, else 300 m); pick the step that never claims better than the chip.
+HDOP_STEPS = ((1, 2.0), (3, 5.0), (50, 10.0), (100, 20.0))
+
+
+def log(message):
+    print(message, file=sys.stderr, flush=True)
+
+
+def read_setup(path):
+    """Setup steps: (time, reliable, RPC payload, (BRI bytes, control replies))."""
+    steps = []
+    with open(path) as source:
+        for line in source:
+            stamp, reliable, payload, bri, ctl = line.split()
+            steps.append((float(stamp), reliable == "1", bytes.fromhex(payload), (int(bri), int(ctl))))
+    if not steps:
+        raise ValueError("empty setup")
+    start, last, compressed = steps[0][0], steps[0][0], []
+    for stamp, *rest in steps:
+        start += min(stamp - last, MAX_GAP)
+        last = stamp
+        compressed.append((start - steps[0][0], *rest))
+    return compressed
+
+
+def nmea(body):
+    return f"${body}*{reduce(lambda a, c: a ^ c, body.encode(), 0):02X}\r\n"
+
+
+def angle(degrees, width, positive, negative):
+    whole, minutes = divmod(abs(degrees) * 60, 60)
+    return f"{int(whole):0{width}d}{minutes:08.5f},{positive if degrees >= 0 else negative}"
+
+
+def sentences(fix):
+    """GGA + RMC for one on-chip fix, or nothing without position and time."""
+    if not (fix.flags & POSITION) or fix.utc_ms is None or fix.position is None:
+        return []
+    lat, lon, alt = fix.position
+    seconds, ms = divmod(fix.utc_ms, 1000)
+    when = time.gmtime(seconds)
+    hms = time.strftime("%H%M%S", when) + f".{ms // 10:02d}"
+    where = f"{angle(lat, 2, 'N', 'S')},{angle(lon, 3, 'E', 'W')}"
+    hdop = next((h for limit, h in HDOP_STEPS if fix.horizontal_accuracy_m <= limit), 50.0)
+    # shortcut: altitude goes out as the receiver reports it (datum unverified).
+    height = f"{alt:.1f}" if fix.flags & ALTITUDE and alt is not None else ""
+    return [nmea(f"GPGGA,{hms},{where},1,{fix.sv_count or 0:02d},{hdop:.1f},{height},M,,M,,"),
+            nmea(f"GPRMC,{hms},A,{where},,,{time.strftime('%d%m%y', when)},,,A")]
+
+
+class Server:
+    """NMEA socket; `wanted` is set while at least one reader is connected."""
+
+    def __init__(self, path, user):
+        if os.path.lexists(path):
+            os.unlink(path)
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.bind(path)
+        entry = pwd.getpwnam(user)
+        os.chown(path, entry.pw_uid, entry.pw_gid)
+        os.chmod(path, 0o600)
+        self.sock.listen(4)
+        self.clients, self.lock = [], threading.Lock()
+        self.wanted = threading.Event()
+        threading.Thread(target=self.accept, daemon=True).start()
+
+    def accept(self):
+        while True:
+            client, _ = self.sock.accept()
+            client.settimeout(1.0)
+            with self.lock:
+                self.clients.append(client)
+                self.wanted.set()
+            threading.Thread(target=self.watch, args=(client,), daemon=True).start()
+
+    def watch(self, client):
+        """Readers send nothing; EOF or an error means they left."""
+        while True:
+            try:
+                if not client.recv(64):
+                    break
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+        self.drop(client)
+
+    def drop(self, client):
+        with self.lock:
+            if client in self.clients:
+                self.clients.remove(client)
+                client.close()
+            if not self.clients:
+                self.wanted.clear()
+
+    def send(self, lines):
+        data = "".join(lines).encode()
+        with self.lock:
+            clients = self.clients[:]
+        for client in clients:
+            try:
+                client.sendall(data)
+            except OSError:
+                self.drop(client)
+
+
+class Pipe:
+    """Drain the device on a thread so the driver's read FIFO keeps moving
+    while the protocol code writes; the protocol code reads the pipe."""
+
+    def __init__(self, fd):
+        self.fd, self.stopped = fd, threading.Event()
+        self.read_end, self.write_end = os.pipe()
+        self.thread = threading.Thread(target=self.loop, daemon=True)
+        self.thread.start()
+
+    def loop(self):
+        import select
+        while not self.stopped.is_set():
+            if not select.select([self.fd], [], [], 0.2)[0]:
+                continue
+            try:
+                data = os.read(self.fd, 65536)
+            except BlockingIOError:
+                continue
+            except OSError:
+                break
+            if not data:
+                break
+            os.write(self.write_end, data)
+        os.close(self.write_end)
+
+    def close(self):
+        self.stopped.set()
+        self.thread.join()
+        os.close(self.read_end)
+
+
+def session(fd, patch, steps, keep_going, publish):
+    """One receiver session: download, gated setup, then fixes until keep_going() fails."""
+    pipe = Pipe(fd)
+    reader = t.Reader
+    t.Reader = lambda _fd: reader(pipe.read_end)  # transport writes to fd, reads the pipe
+    try:
+        rx, (seq, tx_id, peer_id) = t.load(fd, patch)
+    finally:
+        t.Reader = reader
+    try:
+        stream, pending, bri, ctl, i = PacketStream(), set(), 0, 0, 0
+        base = time.monotonic()
+        while keep_going():
+            now = time.monotonic() - base
+            # Send each setup frame once its time has come and the receiver has
+            # answered as far as it had when stock sent it.
+            while (i < len(steps) and now >= steps[i][0] and bri >= steps[i][3][0]
+                   and ctl >= steps[i][3][1] and len(pending) < WINDOW):
+                _, reliable, payload, _ = steps[i]
+                if reliable:
+                    t.os_write_frame(fd, t.frame(seq, 2, bytes((tx_id,)), payload))
+                    pending.add(tx_id)
+                    tx_id = (tx_id + 1) & 0xFF
+                else:
+                    t.os_write_frame(fd, t.frame(seq, 0, payload=payload))
+                seq, i = (seq + 1) & 0xFF, i + 1
+            try:
+                peer_seq, fields, payload = rx.packet(time.monotonic() + 0.2)
+            except t.ProtocolError as exc:
+                if str(exc) == "reply timeout":
+                    continue
+                raise
+            if 8 in fields:
+                raise t.ProtocolError("transport NAK")
+            if 4 in fields:
+                pending.discard(fields[4])
+            if 2 in fields:
+                if fields[2] != peer_id:
+                    raise t.ProtocolError("unexpected reliable sequence from the receiver")
+                t.os_write_frame(fd, t.frame(seq, 5, bytes((peer_seq, peer_id))))
+                seq, peer_id = (seq + 1) & 0xFF, (peer_id + 1) & 0xFF
+            for rpc_id, data in (t.split_rpcs(payload) if payload else ()):
+                if rpc_id != PASSTHROUGH_RX:
+                    continue
+                for packet in stream.feed(0, data[2:]):
+                    if packet.command == BRI:
+                        bri += int.from_bytes(packet.body[6:8], "little")
+                    elif packet.command != POWER_STATS:
+                        ctl += 1
+                    if packet.command == FIX:
+                        fix = decode_onchip_fix(packet, include_position=True)
+                        if fix:
+                            publish(fix)
+    finally:
+        pipe.close()
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("patch", help="receiver patch (SensorHub.patch)")
+    p.add_argument("setup", help="setup script")
+    p.add_argument("--socket", default="/run/luma-gnss/nmea.sock")
+    p.add_argument("--user", default="geoclue")
+    a = p.parse_args()
+    steps = read_setup(a.setup)
+    t.parse_patch(a.patch)  # refuse a patch we cannot send before anyone waits on it
+    os.makedirs(os.path.dirname(a.socket), mode=0o755, exist_ok=True)
+    server = Server(a.socket, a.user)
+    fixes = 0
+
+    def publish(fix):
+        nonlocal fixes
+        lines = sentences(fix)
+        if lines:
+            server.send(lines)
+            fixes += 1
+            if fixes == 1:
+                log(f"first fix: {fix.sv_count} satellites, {fix.horizontal_accuracy_m} m")
+
+    while True:
+        server.wanted.wait()
+        log("reader connected: receiver on")
+        fixes = 0
+        fd = os.open(t.DEVICE, os.O_RDWR | os.O_NONBLOCK | os.O_NOFOLLOW)
+        try:
+            session(fd, a.patch, steps, server.wanted.is_set, publish)
+            log("no reader: receiver in standby")
+        except (t.ProtocolError, OSError, ValueError) as exc:
+            log(f"receiver error: {exc}; retrying in 10 s")
+            time.sleep(10)  # closing the device resets the receiver to standby
+        finally:
+            os.close(fd)
+
+
+if __name__ == "__main__":
+    main()
