@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 #include "luma-context.h"
 #include <gio/gio.h>
+#include "luma-context-private.h"
 #include "luma-ui-kit.h"
 
 /* What one source says about the session; NULL / -1 is "does not say". */
@@ -8,6 +9,7 @@ typedef struct {
   const char *presentation; /* desktop, tablet or mobile (interned) */
   const char *posture;      /* the effective posture; "tv" matters (interned) */
   int touch;
+  GStrv desktop_outputs;    /* connectors of Desktop displays in a Tablet session */
 } SessionFacts;
 
 struct _LumaContext {
@@ -32,6 +34,12 @@ struct _LumaContext {
   int status_height;
   int gesture_height;
   gboolean client_fullscreen;
+  int session_status_height;
+  int session_gesture_height;
+  /* The displays the window drawn from this context is on; NULL before its
+   * first frame. A window on a Desktop display is a Desktop window. */
+  GStrv outputs;
+  gboolean opening_windowed;
 };
 G_DEFINE_FINAL_TYPE(LumaContext, luma_context, G_TYPE_OBJECT)
 G_DEFINE_ENUM_TYPE(LumaPresentationMode, luma_presentation_mode,
@@ -61,6 +69,17 @@ static void set_int(LumaContext *self, int *field, int value, guint prop) {
   }
 }
 
+static gboolean on_desktop_output(LumaContext *self, GStrv desktop) {
+  if (desktop == NULL || desktop[0] == NULL)
+    return FALSE;
+  if (self->outputs == NULL)
+    return self->opening_windowed;
+  for (guint i = 0; self->outputs[i]; i++)
+    if (g_strv_contains((const char *const *)desktop, self->outputs[i]))
+      return TRUE;
+  return FALSE;
+}
+
 /* One place decides, so a late or vanished source never leaves a mix. */
 static void resolve(LumaContext *self) {
   g_object_freeze_notify(G_OBJECT(self));
@@ -73,6 +92,14 @@ static void resolve(LumaContext *self) {
                                                        : LUMA_PRESENTATION_FULLSCREEN_MOBILE;
   else
     experience = self->base_experience;
+  const gboolean windowed = g_strcmp0(experience, "tablet") == 0 && g_strcmp0(facts->posture, "tv") != 0 &&
+                            on_desktop_output(self, facts->desktop_outputs);
+  if (windowed) {
+    experience = g_intern_static_string("desktop");
+    presentation = LUMA_PRESENTATION_WINDOWED;
+  }
+  set_int(self, &self->status_height, windowed ? 0 : self->session_status_height, PROP_STATUS_HEIGHT);
+  set_int(self, &self->gesture_height, windowed ? 0 : self->session_gesture_height, PROP_GESTURE_HEIGHT);
   if (g_strcmp0(self->experience, experience) != 0) {
     self->experience = experience;
     g_object_notify_by_pspec(G_OBJECT(self), properties[PROP_EXPERIENCE]);
@@ -98,7 +125,7 @@ static void resolve(LumaContext *self) {
 }
 
 static void apply_session(LumaContext *self) {
-  SessionFacts facts = { NULL, NULL, -1 };
+  SessionFacts facts = { NULL, NULL, -1, NULL };
   g_autoptr(GVariant) mode = g_dbus_proxy_get_cached_property(self->session, "Presentation");
   if (mode && g_variant_is_of_type(mode, G_VARIANT_TYPE_STRING))
     facts.presentation = known_presentation(g_variant_get_string(mode, NULL));
@@ -111,6 +138,10 @@ static void apply_session(LumaContext *self) {
   if (capabilities && g_variant_is_of_type(capabilities, G_VARIANT_TYPE("a{sb}")) &&
       g_variant_lookup(capabilities, "touchscreen", "b", &touch))
     facts.touch = touch;
+  g_autoptr(GVariant) outputs = g_dbus_proxy_get_cached_property(self->session, "DesktopOutputs");
+  if (outputs && g_variant_is_of_type(outputs, G_VARIANT_TYPE_STRING_ARRAY))
+    facts.desktop_outputs = g_variant_dup_strv(outputs, NULL);
+  g_strfreev(self->from_shell.desktop_outputs);
   self->from_shell = facts;
   resolve(self);
 }
@@ -146,14 +177,17 @@ static void portal_setting(LumaContext *self, const char *key, GVariant *value) 
   } else if (g_str_equal(key, "touchscreen") && g_variant_is_of_type(value, G_VARIANT_TYPE_BOOLEAN)) {
     self->from_portal.touch = g_variant_get_boolean(value);
   } else if (g_str_equal(key, "status-height") && g_variant_is_of_type(value, G_VARIANT_TYPE_UINT32)) {
-    set_int(self, &self->status_height, (int)MIN(g_variant_get_uint32(value), (guint32)G_MAXINT), PROP_STATUS_HEIGHT);
+    self->session_status_height = (int)MIN(g_variant_get_uint32(value), (guint32)G_MAXINT);
   } else if (g_str_equal(key, "gesture-height") && g_variant_is_of_type(value, G_VARIANT_TYPE_UINT32)) {
-    set_int(self, &self->gesture_height, (int)MIN(g_variant_get_uint32(value), (guint32)G_MAXINT), PROP_GESTURE_HEIGHT);
+    self->session_gesture_height = (int)MIN(g_variant_get_uint32(value), (guint32)G_MAXINT);
   } else if (g_str_equal(key, "client-fullscreen") && g_variant_is_of_type(value, G_VARIANT_TYPE_BOOLEAN)) {
     if (self->client_fullscreen != g_variant_get_boolean(value)) {
       self->client_fullscreen = !self->client_fullscreen;
       g_object_notify_by_pspec(G_OBJECT(self), properties[PROP_CLIENT_FULLSCREEN]);
     }
+  } else if (g_str_equal(key, "desktop-outputs") && g_variant_is_of_type(value, G_VARIANT_TYPE_STRING_ARRAY)) {
+    g_strfreev(self->from_portal.desktop_outputs);
+    self->from_portal.desktop_outputs = g_variant_dup_strv(value, NULL);
   }
 }
 
@@ -216,6 +250,9 @@ static void luma_context_dispose(GObject *object) {
   LumaContext *self = LUMA_CONTEXT(object);
   g_clear_object(&self->session);
   g_clear_object(&self->portal);
+  g_clear_pointer(&self->from_portal.desktop_outputs, g_strfreev);
+  g_clear_pointer(&self->from_shell.desktop_outputs, g_strfreev);
+  g_clear_pointer(&self->outputs, g_strfreev);
   G_OBJECT_CLASS(luma_context_parent_class)->dispose(object);
 }
 static void luma_context_get_property(GObject *o, guint id, GValue *v,
@@ -300,12 +337,21 @@ static void luma_context_init(LumaContext *s) {
   s->presentation = LUMA_PRESENTATION_WINDOWED;
   s->input = LUMA_INPUT_POINTER;
   s->experience = s->base_experience = "desktop";
-  s->from_portal = (SessionFacts){ NULL, NULL, -1 };
-  s->from_shell = (SessionFacts){ NULL, NULL, -1 };
+  s->from_portal = (SessionFacts){ NULL, NULL, -1, NULL };
+  s->from_shell = (SessionFacts){ NULL, NULL, -1, NULL };
 }
 LumaContext *luma_context_new(LumaPresentationMode p, LumaInputMode i) {
   return g_object_new(LUMA_TYPE_CONTEXT, "presentation", p, "input", i, NULL);
 }
+
+void luma_context_set_outputs(LumaContext *self, const char *const *outputs, gboolean opening_windowed) {
+  g_return_if_fail(LUMA_IS_CONTEXT(self));
+  g_strfreev(self->outputs);
+  self->outputs = g_strdupv((char **)outputs);
+  self->opening_windowed = opening_windowed;
+  resolve(self);
+}
+
 static gboolean is_touch_profile(void) {
   const char *d = g_getenv("LUMA_DEVICE_CLASS");
   if (g_strcmp0(d, "desktop") == 0)

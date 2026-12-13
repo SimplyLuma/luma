@@ -2,7 +2,7 @@
 """One asynchronous session context subscription per native application."""
 import weakref
 
-from gi.repository import Gio, GLib
+from gi.repository import Gdk, Gio, GLib
 
 from .context import AppContext, InputMode, PresentationMode, context_from_session, _set_session_context
 
@@ -12,7 +12,7 @@ PRESENTATION_NAMESPACE = "org.projectluma.presentation"
 
 
 def session_facts(portal, shell):
-    """The session as (mode, capabilities, posture, status, gesture), or None.
+    """The session as (mode, capabilities, posture, status, gesture, outputs), or None.
 
     Sources in order (ADR-058): the Settings portal's
     org.projectluma.presentation keys, which a sandboxed app reads without a
@@ -28,10 +28,11 @@ def session_facts(portal, shell):
         return (portal["presentation"],
                 {"touchscreen": touch} if type(touch) is bool else {},
                 portal.get("mode"),
-                portal.get("status-height", 0), portal.get("gesture-height", 0))
+                portal.get("status-height", 0), portal.get("gesture-height", 0),
+                portal.get("desktop-outputs") or ())
     if shell is not None and shell.get("Presentation") is not None:
         return (shell["Presentation"], shell.get("InputCapabilities") or {},
-                shell.get("Posture"), 0, 0)
+                shell.get("Posture"), 0, 0, shell.get("DesktopOutputs") or ())
     return None
 
 
@@ -64,6 +65,66 @@ def _apply_window_context(window, context):
                           ("lumaui-tablet-mode", context.device_class == "tablet"),
                           ("luma-touch", context.input_mode is InputMode.TOUCH)):
         (window.add_css_class if enabled else window.remove_css_class)(name)
+
+
+class WindowOutputs:
+    """The displays a window is on, for the form it takes there."""
+
+    def __init__(self, window, changed):
+        self._changed = changed
+        self._monitors = {}
+        self._last = None
+        self._surface = None
+        self._signals = []
+        window.connect("realize", self._realized)
+        window.connect("unrealize", self._unrealized)
+        if window.get_realized():
+            self._realized(window)
+
+    @property
+    def connectors(self):
+        """Their connectors, or None for a window that is about to appear and
+        that the Shell did not open maximized, as it does in Tablet."""
+        # An unplugged display need not be left.
+        present = {name for monitor, name in self._monitors.items() if monitor.is_valid()}
+        if present:
+            return present
+        if self._last is not None:
+            return self._last
+        # No state is no configure yet: nothing is known.
+        state = self._surface.get_state() if self._surface is not None else 0
+        filled = Gdk.ToplevelState.FULLSCREEN | Gdk.ToplevelState.MAXIMIZED
+        return None if state and not state & filled else set()
+
+    def _realized(self, window):
+        self._surface = window.get_surface()
+        self._signals = [self._surface.connect("enter-monitor", self._entered),
+                         self._surface.connect("leave-monitor", self._left),
+                         self._surface.connect("notify::state", self._state_changed)]
+
+    def _unrealized(self, _window):
+        for identifier in self._signals:
+            self._surface.disconnect(identifier)
+        self._surface, self._signals = None, []
+        self._monitors.clear()
+
+    def _state_changed(self, *_args):
+        if not self._monitors and self._last is None:
+            self._changed()
+
+    def _entered(self, _surface, monitor):
+        self._last = None
+        self._monitors[monitor] = monitor.get_connector() or ""
+        self._changed()
+
+    def _left(self, _surface, monitor):
+        # Between two displays a window is on neither: it keeps its form until
+        # it arrives.
+        connector = self._monitors.pop(monitor, None)
+        if connector is not None and not self._monitors:
+            self._last = {connector}
+        elif connector is not None:
+            self._changed()
 
 
 class SessionContext:
@@ -129,7 +190,7 @@ class SessionContext:
         if self._proxy is None:
             return None
         values = {}
-        for name in ("Presentation", "InputCapabilities", "Posture"):
+        for name in ("Presentation", "InputCapabilities", "Posture", "DesktopOutputs"):
             value = self._proxy.get_cached_property(name)
             if value is not None:
                 values[name] = value.unpack()
@@ -139,10 +200,11 @@ class SessionContext:
         facts = session_facts(self._portal_settings, self._shell_properties())
         if facts is None:
             return
-        mode, capabilities, posture, status, gesture = facts
+        mode, capabilities, posture, status, gesture, outputs = facts
         context = context_from_session(self.context, mode, capabilities, posture,
                                        status_height=status, gesture_height=gesture,
-                                       client_fullscreen=self._portal_settings.get("client-fullscreen") is True)
+                                       client_fullscreen=self._portal_settings.get("client-fullscreen") is True,
+                                       desktop_outputs=outputs)
         if context == self.context:
             return
         self.context = context

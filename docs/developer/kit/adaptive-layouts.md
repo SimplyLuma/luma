@@ -21,6 +21,11 @@ A narrow desktop window gets the phone layout with a title row and pointer
 targets. A tablet held landscape gets the desktop layout without a title row and
 with touch targets. Both are correct.
 
+Presentation mode belongs to a window, not to the session. With a display
+attached to a tablet, a window on that display has a title row and one on the
+tablet does not, and it changes when the window moves. Read it from the window's
+context and react to the change; don't keep a copy from start-up.
+
 ## Test widths
 
 Your app must work at these logical widths, which `luma-app.toml` declares and

@@ -2139,8 +2139,10 @@ class AppWindow(Adw.ApplicationWindow):
         tablet_maximized = Gio.SimpleAction.new("luma-tablet-maximized", None)
         tablet_maximized.set_enabled(False)
         self.add_action(tablet_maximized)
-        from .session_context import session_context
-        self._context_unsubscribe = session_context().watch(self._apply_session_context)
+        from .session_context import WindowOutputs, session_context
+        self._session_context = self.context
+        self._outputs = WindowOutputs(self, self._sync_window_context)
+        self._context_unsubscribe = session_context().watch(self._session_context_changed)
         # Maximized on a handheld means below the Shell's status bar: re-apply,
         # so the frame and every status_inset reader follow.
         self.connect("notify::maximized", lambda *_args: self._apply_session_context(self.context))
@@ -2161,7 +2163,17 @@ class AppWindow(Adw.ApplicationWindow):
     def _resume_session_context(self, *_args) -> None:
         if self._context_unsubscribe is None:
             from .session_context import session_context
-            self._context_unsubscribe = session_context().watch(self._apply_session_context)
+            self._context_unsubscribe = session_context().watch(self._session_context_changed)
+
+    def _session_context_changed(self, context: AppContext) -> None:
+        self._session_context = context
+        self._apply_session_context(context.on_outputs(self._outputs.connectors))
+
+    def _sync_window_context(self) -> None:
+        """The window reached another display, which may have another form."""
+        context = self._session_context.on_outputs(self._outputs.connectors)
+        if context != self.context:
+            self._apply_session_context(context)
 
     def _apply_session_context(self, context: AppContext) -> None:
         from .session_context import _apply_window_context
