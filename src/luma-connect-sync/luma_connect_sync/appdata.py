@@ -29,7 +29,9 @@ written through a symlink, no symlink may point out of the folder or use
 """
 from __future__ import annotations
 
+import filecmp
 import fnmatch
+import glob
 import hashlib
 import json
 import os
@@ -48,16 +50,22 @@ from pathlib import Path
 
 from . import apps, crypto
 from .engine import Engine, LocalState
+from .hub import HubError
 
 BLOCK = 1024 * 1024              # large files are cut into blocks of exactly this size
 LARGE = 1024 * 1024              # files above this are blocks; smaller ones are packed
 PACK_LIMIT = 3 * 1024 * 1024 + 512 * 1024   # a pack is flushed before it would pass this (its Padmé length stays under 4 MiB)
 MANIFEST_PIECE = 1024 * 1024
 MAX_FILE = 1024 ** 3             # ADR-054 §4.2: files over 1 GB never sync
-BUDGET = 2 * 1024 ** 3           # §4.6: 2 GB per app folder unless the person opts in
+BUDGET = 2 * 1024 ** 3           # §4.6: 2 GB per app folder unless the person opts in; the largest files stay out then
+RETURN = 0.95                    # a file that stayed out comes back once the rest is this far below the budget with it
 QUIET_SECONDS = 20
+LONG_AWAY = 14 * 86400           # after this long the Hub is asked whether it still has what was sent before
 VERSION_DAYS = 30
 SQLITE_SUFFIXES = ("-wal", "-shm", "-journal")
+# Game saves and save states, by the folders and endings emulators and games use: with databases, the last to stay out.
+SAVES = re.compile(r"(?:^|/)(?:battery ?saves?|save ?(?:data|files|games|states)?|saves|saved ?(?:games|states)?|states|memcards?)/"
+                   r"|\.(?:sav|save|srm|state\d*|eep|fla|sra|mcr|mcd|ps2|dsv)$", re.IGNORECASE)
 DEFAULT_EXCLUDES = [
     "cache", ".cache", "tmp", "*.lock", "lock", "Singleton*", "*.pid", ".flatpak-info",
     "GPUCache", "ShaderCache", "GrShaderCache", "DawnCache", "shader-cache", "mesa_shader_cache*", "*.sock", ".luma-sync-*",
@@ -548,8 +556,6 @@ def walk(folder: Path, patterns: list[str]):
                 yield rel, info
                 stack.append((rel, parts))
             elif stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
-                if stat.S_ISREG(info.st_mode) and info.st_size > MAX_FILE:
-                    continue
                 yield rel, info
 
 
@@ -577,6 +583,42 @@ def manifest_state(manifest: dict | None, arch: str | None = None) -> dict[str, 
         else:
             out[rel] = ["f", entry.get("ds", entry["s"]), entry["mt"], entry["m"]]
     return out
+
+
+def leave_out(folder: Path, patterns: list[str], before=(), large_ok: bool = False) -> dict[str, int]:
+    """The files that stay on this device, {unit: bytes}: those over MAX_FILE always and, over BUDGET, the largest until
+    the rest fits. By size, then name, the same on every device with these files; a database or a save only when the
+    other files over LARGE aren't enough, and a SQLite database always with its -wal. ``before`` (what stayed out last
+    time) keeps a file from going in and out at the limit."""
+    units: dict[str, list[int]] = {}
+    for rel, info in walk(folder, patterns):
+        if stat.S_ISREG(info.st_mode):
+            units.setdefault(unit_of(rel), []).append(info.st_size)
+    out = {unit: sum(sizes) for unit, sizes in units.items() if max(sizes) > MAX_FILE}
+    rest = {unit: sum(sizes) for unit, sizes in units.items() if unit not in out}
+    total = sum(rest.values())
+    if large_ok or total <= BUDGET * RETURN or total <= BUDGET and not before:
+        return out
+
+    def prized(unit: str) -> bool:
+        if SAVES.search(unit) or any(os.path.lexists(folder / (unit + suffix)) for suffix in SQLITE_SUFFIXES):
+            return True
+        try:
+            with open(os.open(folder / unit, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC), "rb") as stream:
+                return stream.read(16) == b"SQLite format 3\0"
+        except OSError:
+            return False
+    for unit in sorted(rest, key=lambda u: (2 if rest[u] <= LARGE else int(prized(u)), -rest[u], u)):
+        if total <= BUDGET * RETURN:
+            break
+        if total > BUDGET or unit in before:
+            out[unit] = rest[unit]
+        total -= rest[unit]
+    return out
+
+
+def in_play(files: dict[str, object], left) -> dict[str, object]:
+    return {rel: value for rel, value in files.items() if unit_of(rel) not in left} if left else files
 
 
 def folder_bytes(folder: Path, patterns: list[str]) -> int:
@@ -620,6 +662,10 @@ class Uploads:
 
 # ---------------------------------------------------------------- the sync of one app
 
+def _inode(folder: Path) -> int:
+    return folder.stat().st_ino if folder.is_dir() else 0
+
+
 class AppData:
     def __init__(self, engine: Engine, local: LocalState, device: str, device_name: str = "") -> None:
         self.engine = engine
@@ -661,6 +707,16 @@ class AppData:
     def enabled(self, app: str) -> bool:
         return self.info(app).get("enabled", True) and not denied(app)
 
+    def leaves(self, target: Target) -> dict[str, int]:
+        """What stays on this device (leave_out), noted for ListApps."""
+        info = self.info(target.app)
+        noted = info.get("large") or {}
+        left = leave_out(target.folder, self.patterns_for(target), set(noted.get("units") or ()), bool(info.get("large_ok")))
+        units = sorted(left, key=lambda unit: (-left[unit], unit))
+        if units != (noted.get("units") or []) or sum(left.values()) != noted.get("bytes", 0):
+            self.set_info(target.app, large={"units": units, "bytes": sum(left.values())} if units else None)
+        return left
+
     def _manifest_path(self, target: Target) -> Path:
         return self.root / "manifests" / f"{hashlib.sha256(target.zone.encode()).hexdigest()[:24]}.json"
 
@@ -676,25 +732,70 @@ class AppData:
         temporary.write_text(json.dumps(manifest))
         os.chmod(temporary, 0o600)
         temporary.replace(path)
-        self.set_info(target.app, base=snapshot, owner=target.owner)
+        self.set_info(target.app, base=snapshot, owner=target.owner, folder=_inode(target.folder))
 
-    def local_changed(self, target: Target, base: dict | None) -> bool:
+    def _away(self, target: Target, base: dict) -> bool:
+        """The app's folder is missing, or another one than was synced last and without a file in it, while files were
+        synced: a disk that isn't there, a reinstall, a copy on its way. Nothing is sent or applied then, so what comes
+        back is compared with what it was. Empty in the next cycle too, it counts as emptied; missing, it never does.
+        Emptied in the very folder synced last, its files were deleted."""
+        here, info = _inode(target.folder), self.info(target.app)
+        if not any(entry["t"] != "d" for entry in view(base, self.arch).values()) or target.folder.is_symlink() or \
+                any(not stat.S_ISDIR(entry.st_mode) for _rel, entry in walk(target.folder, self.patterns_for(target))):
+            if info.get("empty") is not None:
+                self.set_info(target.app, empty=None)
+            return False
+        if here and (info.get("folder") in (None, here) or info.get("empty") == here):
+            return False
+        self.set_info(target.app, empty=here)
+        return True
+
+    def _keep_replaced(self, target: Target, base: dict | None, local: dict, account: dict | None) -> None:
+        """Before this device's files go out: what they delete or replace on the account is kept as a version if this is
+        another folder than was synced last (set up anew, or from before), and what is replaced by an older file always."""
+        files, theirs = view(local, self.arch), view(account, self.arch)
+        moved = self.info(target.app).get("folder") not in (None, _inode(target.folder))
+        cache: dict[str, bytes] = {}
+        for rel, entry in view(base, self.arch).items():
+            now = files.get(rel, {})
+            if entry["t"] != "f" or now.get("h") == entry["h"] or theirs.get(rel, {}).get("h") != entry["h"] or \
+                    not (moved or now and now.get("mt", 0) < entry["mt"]):
+                continue
+            temporary = self.root / f".version-{secrets.token_hex(4)}"
+            try:
+                self._assemble(self.engine.zone(target.zone, create=False)["zone"], entry, temporary, cache)  # type: ignore[index]
+                if not any(filecmp.cmp(temporary, kept / rel, shallow=False) for kept in (self.versions_root / target.app).glob("*") if (kept / rel).is_file()):
+                    self.keep_version(target, rel, temporary, f"{self.device_name or 'this device'} (replaced)")
+            except (SnapshotAborted, crypto.CryptoError, HubError) as error:
+                if isinstance(error, HubError) and error.status != 404:
+                    raise
+                log.warning("%s: a file can't be kept as a version, the account hasn't all of it: %s", target.app, error)
+            finally:
+                temporary.unlink(missing_ok=True)
+
+    def local_changed(self, target: Target, base: dict | None, left=None) -> bool:
+        left = self.leaves(target) if left is None else left
         dconf = dconf_paths(target.app) if target.kind == "flatpak" else []
         if base is None:
-            return bool(quick_state(target.folder, self.patterns_for(target))) or any(dconf_dump(p) for p in dconf)
-        if quick_state(target.folder, self.patterns_for(target)) != manifest_state(base, self.arch):
+            return bool(in_play(quick_state(target.folder, self.patterns_for(target)), left)) or any(dconf_dump(p) for p in dconf)
+        if in_play(quick_state(target.folder, self.patterns_for(target)), left) != in_play(manifest_state(base, self.arch), left):
             return True
         return any(dconf_state(path) != dump for path, dump in (base.get("dconf") or {}).items()) or \
             bool(set(dconf) - set((base.get("dconf") or {}).keys()))
 
     # -- snapshot (upload)
     def snapshot(self, target: Target, parent: str | None, base: dict | None, version_date: int = 0,
-                 version: str = "") -> tuple[str, dict]:
-        """Read the closed app's folder and upload what is new. Returns (snapshot id, manifest)."""
+                 version: str = "", left=None, checked: bool = False) -> tuple[str, dict]:
+        """Read the closed app's folder and upload what is new. Returns (snapshot id, manifest). What stays on this device
+        (``left``) is in the manifest as the account last had it, or not at all: no device reads it as deleted.
+        ``checked``: pieces sent before are asked for first, and sent again when the Hub no longer has them."""
+        left = self.leaves(target) if left is None else left
         if target.folder.is_symlink():
             raise SnapshotAborted("the app's data folder is a symlink")
         zone = self.engine.zone(target.zone)["zone"]  # type: ignore[index]
         previous = {rel: entry for rel, entry in view(base, self.arch).items() if entry["t"] == "f"}
+        sent = sorted({part[0] for entry in previous.values() for part in entry.get("p") or []}) if checked else []
+        gone = self.engine.missing(zone, sent) if sent else set()
         files: dict[str, dict] = {}
         uploads = Uploads(self.engine, zone, self.root / f".spool-{secrets.token_hex(4)}")
         pack: list[tuple[str, bytes]] = []
@@ -723,10 +824,13 @@ class AppData:
                 if stat.S_ISLNK(info.st_mode):
                     files[rel] = {"t": "l", "to": os.readlink(target.folder / rel)}
                     continue
+                if unit_of(rel) in left:
+                    continue
                 units.setdefault(unit_of(rel), []).append(rel)
                 old = previous.get(rel)
                 key = _stat_key(info)
-                if old and [old.get("ds", old["s"]), old["mt"], old["m"]] == key and old.get("p") is not None:
+                if old and [old.get("ds", old["s"]), old["mt"], old["m"]] == key and old.get("p") is not None \
+                        and not any(part[0] in gone for part in old["p"]):
                     files[rel] = dict(old)
                     if "arch" not in old and maybe_binary(rel, info.st_mode):
                         # Sent before binaries were told apart: look once, so other CPUs keep their own.
@@ -787,6 +891,7 @@ class AppData:
                 if len(members) > 1:
                     for rel in members:
                         files[rel]["u"] = unit
+            files.update({rel: dict(entry) for rel, entry in previous.items() if unit_of(rel) in left})
             if not self.still_quiet(target.app):
                 raise SnapshotAborted("the app opened while it was read")
             # Native binaries per CPU: this device's from the walk, the other CPUs' as they were.
@@ -888,8 +993,10 @@ class AppData:
             elif entry.is_dir(follow_symlinks=False):
                 self._carry_excluded(folder, staging, path, patterns)
 
-    def apply(self, target: Target, manifest: dict, *, local_keep: set[str] | None = None, progress=None) -> dict:
-        """Build the folder described by manifest beside the current one and swap it in. Returns the manifest as applied."""
+    def apply(self, target: Target, manifest: dict, *, local_keep: set[str] | None = None, progress=None, keep_base: bool = True,
+              hold: bool = True) -> dict:
+        """Build the folder described by manifest beside the current one and swap it in. Returns the manifest as applied.
+        A file that stays out of sync here and isn't what the account had stays in place (``hold``)."""
         zone = self.engine.zone(target.zone, create=False)["zone"]  # type: ignore[index]
         manifest = check_manifest(target, manifest)
         folder = target.folder
@@ -905,6 +1012,10 @@ class AppData:
         mine = view(manifest, self.arch)
         cache: dict[str, bytes] = {}
         total = sum(e.get("s", 0) for e in mine.values() if e["t"] == "f") or 1
+        if shutil.disk_usage(staging).free < total + 64 * 1024 * 1024:
+            staging.rmdir()
+            raise SnapshotAborted("there is no room for the update on this device")
+        held, apart = self._held_here(target, current, known, mine) if hold else (set(), {})
         done = 0
         foreign: set[str] = set()          # another CPU's binary from a device that doesn't tag them yet
         disk: dict[str, int] = {}          # settings keyfiles as written here (with this device's window state)
@@ -921,7 +1032,7 @@ class AppData:
                 if entry["t"] == "l":
                     os.symlink(entry["to"], path)
                     continue
-                if entry["t"] != "f":
+                if entry["t"] != "f" or unit_of(rel) in held:
                     continue
                 here = current.get(rel)
                 same = here is not None and stat.S_ISREG(here.st_mode) and (
@@ -970,7 +1081,7 @@ class AppData:
             # sent this one yet: it stays (and goes out tagged at the next snapshot), never deleted.
             for rel, entry in sorted((manifest.get("files") or {}).items()):
                 here = current.get(rel)
-                if rel in mine or not entry.get("arch") or entry["arch"] == self.arch or here is None \
+                if rel in mine or unit_of(rel) in held or not entry.get("arch") or entry["arch"] == self.arch or here is None \
                         or not stat.S_ISREG(here.st_mode) or root is None:
                     continue
                 path = staging / rel
@@ -990,19 +1101,16 @@ class AppData:
             for rel, entry in entries:
                 if entry["t"] == "d":
                     os.chmod(staging / rel, (int(entry["m"]) & 0o777) | 0o700)
-            # What never syncs (caches, locks, the app's own keyring file) stays as it was on this device, at any
-            # depth: data/keyrings/default.keyring holds this device's sign-ins under its own portal secret.
-            if folder.is_dir():
-                self._carry_excluded(folder, staging, patterns=self.patterns_for(target))
             if not self.still_quiet(target.app):
                 raise SnapshotAborted("the app opened during the update; it applies at the next quiet point")
             for path, dump in (manifest.get("dconf") or {}).items():
                 dconf_load(path, carry_window_state(dump, dconf_dump(path)))
+            self.set_info(target.app, folder=_inode(staging), held=sorted(held), apart=apart)
             if folder.exists():
                 old = folder.parent / f".{folder.name}.luma-sync-old-{secrets.token_hex(4)}"
                 os.rename(folder, old)
                 os.rename(staging, folder)
-                shutil.rmtree(old, ignore_errors=True)
+                self._settle(target)
             else:
                 os.rename(staging, folder)
         except BaseException:
@@ -1021,19 +1129,83 @@ class AppData:
         if foreign:
             # Not what the folder holds: left out of the base, so this device's own copy goes out tagged next time.
             applied["files"] = {rel: entry for rel, entry in applied["files"].items() if rel not in foreign}
+        if self.local.get(f"hollow:app_data:{target.app}") is not None:
+            self.local.put(f"hollow:app_data:{target.app}", [_inode(folder.parent), _inode(folder)])
         # The folder now holds exactly the manifest (mtimes included), so it becomes the base.
-        self._keep_base(target, applied, manifest["_snapshot"])
+        if keep_base:
+            self._keep_base(target, applied, manifest["_snapshot"])
         return applied
 
+    def _held_here(self, target: Target, current: dict, known: dict, mine: dict) -> tuple[set[str], dict]:
+        """(units that stay as they are here, {unit: its files as last the same here and on the account}) of what is left
+        out. The second only for one that another device changed too: both stay, and they are merged like any file
+        changed on two devices once there is room (sync_app)."""
+        def of(files: dict, unit: str) -> dict:
+            return {rel: files[rel] for rel in (unit, *(unit + suffix for suffix in SQLITE_SUFFIXES)) if rel in files}
+        held, apart = set(), dict(self.info(target.app).get("apart") or {})
+        for unit in self.leaves(target):
+            was, theirs = of(known, unit), of(mine, unit)
+            if {rel: _stat_key(info) for rel, info in of(current, unit).items()} == \
+                    {rel: [e.get("ds", e["s"]), e["mt"], e["m"]] for rel, e in was.items()}:
+                continue                                    # as the account had it: what is there now counts
+            held.add(unit)
+            if theirs and {rel: e.get("h") for rel, e in theirs.items()} != {rel: e.get("h") for rel, e in was.items()}:
+                apart.setdefault(unit, {rel: {key: e[key] for key in ("t", "h", "m", "s", "mt", "arch") if key in e} for rel, e in was.items()})
+        return held, apart
+
+    def _settle(self, target: Target) -> None:
+        """The last step of an update, also when it was stopped before: what never syncs (caches, locks, the app's own
+        keyring file) stays as it was on this device, at any depth: data/keyrings/default.keyring holds this device's
+        sign-ins under its own portal secret."""
+        folder = target.folder
+        held = set(self.info(target.app).get("held") or ())
+        for old in list(folder.parent.glob(f".{glob.escape(folder.name)}.luma-sync-old-*")):
+            if not os.path.lexists(folder):
+                os.rename(old, folder)                      # stopped before the new one was in place
+                continue
+            if _inode(folder) != self.info(target.app).get("folder"):
+                # Stopped there too, and the app has made itself another one since: what wasn't sent is kept.
+                sent = manifest_state(self.base_manifest(target), self.arch)
+                for rel, state in quick_state(old, self.patterns_for(target)).items():
+                    if state[0] == "f" and state != sent.get(rel) and unit_of(rel) not in held:
+                        self.keep_version(target, rel, old / rel, f"{self.device_name or 'this device'} (replaced)")
+            for rel, info in list(walk(old, self.patterns_for(target))) if held else ():
+                if stat.S_ISREG(info.st_mode) and unit_of(rel) in held:
+                    try:
+                        if (folder / rel).parent.resolve() != folder.resolve() / Path(rel).parent or os.path.lexists(folder / rel):
+                            raise FileExistsError(rel)
+                        (folder / rel).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                        os.rename(old / rel, folder / rel)
+                    except OSError:                         # something else is in its place now
+                        self.keep_version(target, rel, old / rel, f"{self.device_name or 'this device'} (replaced)")
+            self._carry_excluded(old, folder, patterns=self.patterns_for(target))
+            shutil.rmtree(old, ignore_errors=True)
+
     # -- conflicts
-    def keep_version(self, target: Target, rel: str, source: Path, who: str) -> Path:
+    def keep_version(self, target: Target, rel: str, source: Path, who: str, into: Path | None = None) -> Path:
+        """``into``: the version (_new_version) that files kept together go to: a database and its -wal."""
         if not safe_relative(rel):
             raise SnapshotAborted("a kept version names a path outside the app's folder")
         stamp = time.strftime("%Y%m%d-%H%M")
-        destination = self.versions_root / target.app / f"{stamp} {who}" / rel
+        if into is not None and not os.path.lexists(into / rel):
+            (into / rel).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            shutil.copy2(source, into / rel, follow_symlinks=False)
+            return into / rel
+        # A copy already kept is never replaced: another one in the same minute goes into a folder of its own.
+        for number in range(1, 10_000):
+            destination = self.versions_root / target.app / f"{stamp} {who}{f' {number}' if number > 1 else ''}" / rel
+            if not os.path.lexists(destination):
+                break
+            if destination.is_file() and source.is_file() and filecmp.cmp(source, destination, shallow=False):
+                return destination
         destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         shutil.copy2(source, destination, follow_symlinks=False)
         return destination
+
+    def _new_version(self, target: Target, who: str) -> Path:
+        label = f"{time.strftime('%Y%m%d-%H%M')} {who}"
+        return next(path for number in range(1, 10_000) if not os.path.lexists(
+            path := self.versions_root / target.app / f"{label}{f' {number}' if number > 1 else ''}"))
 
     def kept_versions(self, app: str) -> list[dict]:
         """The copies of an app's files kept on this device after a conflict, newest first:
@@ -1061,6 +1233,7 @@ class AppData:
         if not label or "/" in label or label.startswith(".") or version.parent != root or not version.is_dir() or version.is_symlink():
             raise SnapshotAborted("That copy isn't kept on this device any more.")
         replaced = []
+        into = self._new_version(target, self.device_name or "this device")
         for source in sorted(p for p in version.rglob("*") if p.is_file() and not p.is_symlink()):
             rel = source.relative_to(version).as_posix()
             if not safe_relative(rel):
@@ -1069,10 +1242,16 @@ class AppData:
             if current.is_symlink():
                 raise SnapshotAborted("a kept version would write through a link")
             if current.is_file():
-                self.keep_version(target, rel, current, self.device_name or "this device")
+                self.keep_version(target, rel, current, self.device_name or "this device", into)
             current.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, current, follow_symlinks=False)
             replaced.append(rel)
+            if rel == unit_of(rel):
+                # Another copy's -wal beside this database would be read into it.
+                for other in (rel + suffix for suffix in SQLITE_SUFFIXES):
+                    if (target.folder / other).is_file() and not (version / other).exists():
+                        self.keep_version(target, other, target.folder / other, self.device_name or "this device", into)
+                        (target.folder / other).unlink()
         shutil.rmtree(version, ignore_errors=True)
         return replaced
 
@@ -1143,7 +1322,7 @@ class AppData:
     def sync_app(self, target: Target, *, quiet: bool, version_date: int = 0, version: str = "", progress=None) -> str:
         """Upload, apply or merge one app's folder. ``quiet``: closed long enough to touch.
 
-        Returns the app's state: off | local_only | over_budget | waiting | waiting_update | synced.
+        Returns the app's state: off | local_only | waiting | waiting_update | synced.
         """
         from . import portal_secrets
         app = target.app
@@ -1154,31 +1333,53 @@ class AppData:
         if self.engine.zone(target.zone, create=False) is not None:
             self.engine.fetch(target.zone)
         _version, head = self.engine.get(target.zone, "head")
+        self._turned_up(target)
+        if quiet:
+            self._settle(target)
         info = self.info(app)
+        back = app in self.local.get("foreign:app_data", [])
+        if back and quiet:
+            self._adopt(target)
+            info = self.info(app)
         base_id = info.get("base") if info.get("owner") == target.owner else None
         remote_new = bool(head) and head["snapshot"] != base_id
         if not quiet:
             if remote_new:
                 log.info("%s: newer state waits until the app closes", app)
             return self._state(app, "waiting" if remote_new else info.get("state", "synced"))
-        if folder_bytes(target.folder, self.patterns_for(target)) > BUDGET and not info.get("large_ok"):
-            return self._state(app, "over_budget")
         if remote_new and apps.newer_build(head, version, version_date):
             return self._state(app, "waiting_update")
+        if back and base_id is None and not self._set_aside(target, head):
+            return self._state(app, "local_only")
         base = self.base_manifest(target) if base_id else None
+        if base and self._away(target, base):
+            log.info("%s: its folder is missing or empty; nothing is changed this time", app)
+            return self._state(app, "waiting") if remote_new else info.get("state", "synced")
         opened_here = self.opened_since_sync(app)
-        local_new = self.local_changed(target, base) or (target.kind == "flatpak" and portal_secrets.changed(self.engine, self.local, target))
+        back = back and base_id is None         # what was here is set aside: only the account's copy counts
+        left = self.leaves(target)
+        local_new = not back and self.local_changed(target, base, left) or (target.kind == "flatpak" and portal_secrets.changed(self.engine, self.local, target))
         if target.kind == "flatpak" and not remote_new:
             # A sign-in can change without the folder changing (the keyring file never syncs).
             portal_secrets.restore(self.engine, self.local, target)
+        apart = info.get("apart") or {}
+        room = {unit for unit in apart if unit not in left}
+        if base and head and room:
+            # Files changed here and elsewhere while they stayed out here: from what both had, as any other file.
+            base = {**base, "files": {**in_play(base["files"], room), **{rel: e for unit in room for rel, e in apart[unit].items()}}}
+            local_new = remote_new = True
         if not local_new and not remote_new:
+            self._returned(app, back)
+            if base and info.get("folder") != _inode(target.folder):
+                self.set_info(app, folder=_inode(target.folder))
             return self._state(app, "synced")
         if remote_new and not local_new:
             remote = self.remote_manifest(target, head)
             # Valet's restore row shows "180 of 410 MB": the size of what is being brought over.
             total = sum(e.get("s", 0) for e in remote["files"].values() if e["t"] == "f")
             self._set_progress(app, "restoring", 0.0, total=total)
-            self.apply(target, remote, progress=lambda value: self._set_progress(app, "restoring", value))
+            self.apply(target, remote, progress=lambda value: self._set_progress(app, "restoring", value), hold=not back)
+            self._returned(app, back)
             log.info("%s: state from %s applied", app, head.get("device_name") or head.get("device"))
             if target.kind == "flatpak":
                 portal_secrets.restore(self.engine, self.local, target)
@@ -1186,18 +1387,22 @@ class AppData:
         for _attempt in range(3):
             if target.kind == "flatpak":
                 portal_secrets.publish(self.engine, self.local, target)
-            snapshot, manifest = self.snapshot(target, base_id, base, version_date, version)
+            snapshot, manifest = self.snapshot(target, base_id, base, version_date, version, left,
+                                               checked=time.time() - (info.get("last_synced") or 0) > LONG_AWAY)
             if not remote_new:
+                self._keep_replaced(target, base, manifest, base)
                 if self.publish(target, snapshot, manifest):
                     self._keep_base(target, {k: v for k, v in manifest.items() if not k.startswith("_")}, snapshot)
                     return self._state(app, "synced")
                 _version, head = self.engine.get(target.zone, "head")
                 remote_new = True
             remote = self.remote_manifest(target, head)  # type: ignore[arg-type]
+            self._keep_replaced(target, base, manifest, remote)
             merged, kept = self.merge(target, base, manifest, remote, head.get("device_name") or "another device")  # type: ignore[union-attr]
             zone = self.engine.zone(target.zone, create=False)["zone"]  # type: ignore[index]
             who = head.get("device_name") or head.get("device") or "another device"  # type: ignore[union-attr]
             stamp = time.strftime("%-d %b")
+            into = self._new_version(target, self.device_name or "this device"), self._new_version(target, who)
             for item in kept:
                 side, rel = item.split(":", 1)
                 # The losing copy stays in the zone as a labelled sibling every device can list and restore
@@ -1208,20 +1413,23 @@ class AppData:
                     "path": rel, "label": f"Version from {owner}, {stamp}", "device": self.device if side == "local" else head.get("device"),
                     "at": int(time.time()), "file": entry, "current": head["snapshot"]})  # type: ignore[index,union-attr]
                 if side == "local":
-                    self.keep_version(target, rel, target.folder / rel, self.device_name or "this device")
+                    self.keep_version(target, rel, target.folder / rel, self.device_name or "this device", into[0])
                 else:
                     temporary = self.root / f".version-{secrets.token_hex(4)}"
                     try:
                         self._assemble(zone, remote["files"][rel], temporary, {})
-                        self.keep_version(target, rel, temporary, who)
+                        self.keep_version(target, rel, temporary, who, into[1])
                     finally:
                         temporary.unlink(missing_ok=True)
             if target.kind == "flatpak":
                 portal_secrets.restore(self.engine, self.local, target)
             merged = self.store_manifest(zone, merged, head["snapshot"])  # type: ignore[index]
             local_keep = {rel for rel, entry in merged["files"].items() if manifest["files"].get(rel) == entry}
-            self.apply(target, merged, local_keep=local_keep)
-            if self.publish(target, merged["_snapshot"], merged):
+            # Not the base before the Hub has it: what was changed here would count as sent.
+            merged_id, applied = merged["_snapshot"], self.apply(target, merged, local_keep=local_keep, keep_base=False)
+            self.set_info(app, apart={unit: was for unit, was in (self.info(app).get("apart") or {}).items() if unit not in room})
+            if self.publish(target, merged_id, merged):
+                self._keep_base(target, applied, merged_id)
                 # Both copies are kept either way; the card only when the person used the app on both devices.
                 # A device before this field counts as opened (the card it always had).
                 if kept and opened_here and head.get("opened", True):  # type: ignore[union-attr]
@@ -1233,12 +1441,94 @@ class AppData:
                     log.info("%s: changed by the app on two devices; the newest copy is in use, the other kept for %d days",
                              app, VERSION_DAYS)
                 return self._state(app, "synced", conflict=bool(kept) and opened_here and bool(head.get("opened", True)))  # type: ignore[union-attr]
-            base_id, base = merged["_snapshot"], self.base_manifest(target)
+            base_id, base = head["snapshot"], remote        # what is here now is that and the changes made here  # type: ignore[index]
             _version, head = self.engine.get(target.zone, "head")
-            remote_new = bool(head) and head["snapshot"] != base_id
+            remote_new = bool(head) and head["snapshot"] != merged_id
             if not remote_new:
+                self._keep_base(target, applied, merged_id)
                 return self._state(app, "synced")
         return self._state(app, "waiting")
+
+    # -- after another account was signed in here (device_data.py)
+    def look_back(self, kind: str, apps_here: set[str]) -> None:
+        """After another account was signed in here: every app with a folder here, installed or not, is compared before
+        anything of it syncs (``foreign:app_data``, ``pending:sign_ins``). An app without one made nothing meanwhile."""
+        root = Path.home() / ".var/app"
+        folders = {path.name for path in root.iterdir()} if root.is_dir() else set()
+        inode = _inode(root) or (-1 if root.is_symlink() else 0)
+        was = self.local.get(f"empty:{kind}")
+        if folders and was == inode:
+            folders = set()                                 # the same folder was empty then: what is in it came after
+        elif not folders and inode:
+            self.local.put(f"empty:{kind}", inode)          # maybe a disk that isn't there now: look again
+        if kind == "app_data":
+            if was is None:
+                stores = Path.home() / ".local/share/luma/apps-data"
+                folders |= {path.name for path in stores.iterdir()} if stores.is_dir() else set()
+                folders |= {spec["id"] for spec in native_apps() if native_folder(spec).exists()} | apps_here
+            folders -= {app for app in folders if self.info(app).get("base")}       # compared by an earlier look
+        mark = "foreign:app_data" if kind == "app_data" else "pending:sign_ins"
+        self.local.put(mark, sorted({*self.local.get(mark, []), *folders}))
+        if self.local.get(f"empty:{kind}") != inode or was == inode and any(root.iterdir()):
+            self.local.delete(f"return:{kind}")
+            self.local.delete(f"empty:{kind}")
+
+    def _turned_up(self, target: Target) -> None:
+        """The app's folder was empty when it was compared and is another folder now: its disk is there again."""
+        key = f"hollow:app_data:{target.app}"
+        was = self.local.get(key)
+        if was is None or not target.folder.is_dir() or _inode(target.folder) == was[1]:
+            return
+        if not was[1] and _inode(target.folder.parent) == was[0]:
+            self.local.delete(key)          # made since, where nothing was
+            return
+        self.local.put("foreign:app_data", sorted({*self.local.get("foreign:app_data", []), target.app}))
+        self.local.put("pending:sign_ins", sorted({*self.local.get("pending:sign_ins", []), target.app}))
+        self.set_info(target.app, base=None)
+        self.local.delete(key)
+
+    def _adopt(self, target: Target) -> None:
+        """A folder that is still as this account last synced it here goes on from there."""
+        old = self.local.get(f"base:app:{target.app}") or {}
+        base = self.base_manifest(target)
+        if old.get("base") and old.get("owner") == target.owner and base is not None and not self.local_changed(target, base):
+            self.set_info(target.app, base=old["base"], owner=target.owner)
+            self._returned(target.app, True)
+
+    def _set_aside(self, target: Target, head: dict | None) -> bool:
+        """The folder was changed while another account was signed in. What isn't as this account left it is copied to the
+        kept versions (Settings lists them for VERSION_DAYS), then the account's copy is applied over it. False while
+        the account has no copy of this app: the folder stays as it is and isn't sent."""
+        here = quick_state(target.folder, self.patterns_for(target))
+        dconf = {path: dump for path in (dconf_paths(target.app) if target.kind == "flatpak" else []) if (dump := dconf_dump(path))}
+        if not here and not dconf:
+            if not target.folder.is_dir() or not os.listdir(target.folder):
+                # Nothing at all: maybe a disk that isn't there now. The inodes tell when it is (_turned_up).
+                self.local.put(f"hollow:app_data:{target.app}", [_inode(target.folder.parent), _inode(target.folder)])
+            return True
+        if not head:
+            return False
+        left = manifest_state(self.base_manifest(target), self.arch)
+        changed = [rel for rel, state in here.items() if left.get(rel) != state]
+        who = f"{self.device_name or 'this device'} (another account)"
+        for rel in changed:
+            source = target.folder / rel
+            if source.is_file() and not source.is_symlink():
+                self.keep_version(target, rel, source, who)
+        if dconf:
+            folder = self.versions_root / target.app
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            for number, (path, dump) in enumerate(sorted(dconf.items())):
+                kept = folder / f"{time.strftime('%Y%m%d-%H%M%S')} settings {number}.dconf"
+                kept.write_text(f"# dconf load {path}\n{dump}")
+                kept.chmod(0o600)
+        log.info("%s: changed while another account was signed in here; %d files kept as a version", target.app, len(changed))
+        return True
+
+    def _returned(self, app: str, back: bool) -> None:
+        if back:
+            self.local.put("foreign:app_data", [other for other in self.local.get("foreign:app_data", []) if other != app])
+            self.local.delete(f"base:app:{app}")
 
     def _state(self, app: str, state: str, **extra) -> str:
         values = {"state": state, "progress": None, **extra}

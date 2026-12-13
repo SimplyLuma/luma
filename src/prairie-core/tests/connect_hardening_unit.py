@@ -92,6 +92,7 @@ class DeviceClassTests(Temp):
     def test_a_declared_tv_is_a_tv(self):
         self.assertEqual(device_class({}, root=self.chassis(declared="tv\n")), "tv", "a Pi TV has no DMI or chassis-type")
         self.assertEqual(device_class({}, root=self.chassis(experience="tv")), "tv")
+        self.assertEqual(device_class({}, root=self.chassis(experience="tablet", dmi="32")), "computer")
         self.assertEqual(device_class({}, root=self.chassis(declared="phone", dmi="10")), "handheld", "declared beats DMI")
         self.assertEqual(device_class({}, root=self.chassis(declared="unknown", dmi="30")), "handheld")
 

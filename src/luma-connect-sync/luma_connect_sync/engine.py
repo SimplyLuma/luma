@@ -23,6 +23,7 @@ from pathlib import Path
 
 from . import crypto
 from .crypto import CryptoError, b64, unb64
+from .device_data import Held
 from .hub import Hub, HubError
 
 MAX_BLOB = 4 * 1024 * 1024          # the Hub's limit for one stored piece (review M5)
@@ -111,6 +112,8 @@ class Engine:
         self.hub_seq: int | None = None
         self.listed_for: int | None = None
         self._seq_lock = threading.Lock()
+        # Whose the data of a zone is on this device (device_data.py): why it doesn't sync for this account, or "".
+        self.refuses = lambda label, name="": ""
 
     # ------------------------------------------------------------ zones
     def bundle(self):
@@ -118,6 +121,11 @@ class Engine:
         if bundle is None:
             raise HubError(403, "This device has not joined Sync.", "not_member")
         return bundle
+
+    def _allow(self, label: str, name: str = "") -> None:
+        reason = self.refuses(label, name)
+        if reason:
+            raise Held(reason)
 
     def zone_id(self, label: str) -> str:
         return self.bundle().zone_id(label)
@@ -170,6 +178,10 @@ class Engine:
         return self._zones.get(self.zone_id(label))
 
     def zone(self, label: str, create: bool = True, owner: str | None = None) -> dict | None:
+        if create:
+            self._allow(label)
+        elif self.refuses(label):
+            return None         # another account's data is on this device: as if the zone weren't there
         zone = self.zone_id(label)
         if zone not in self._zones and not create and self.listing_current():
             return None         # not in a current listing: there is no such zone yet (no request to find that out again)
@@ -219,6 +231,7 @@ class Engine:
         return generation, self.key(zone, generation)
 
     def delete_zone(self, label: str) -> None:
+        self._allow(label)
         zone = self.zone_id(label)
         try:
             self.hub.delete(f"zones/{zone}")
@@ -274,13 +287,18 @@ class Engine:
         return changed
 
     def get(self, label: str, name: str) -> tuple[int, object | None]:
+        if self.refuses(label, name):
+            return 0, None
         return self.local.mirror(self.zone_id(label), name)
 
     def all(self, label: str) -> dict[str, tuple[int, object, str]]:
+        if self.refuses(label):
+            return {}
         return self.local.mirror_all(self.zone_id(label))
 
     def save(self, label: str, name: str, value, *, owner: str | None = None) -> tuple[bool, object | None]:
         """Write one record on top of the version this device last saw. (False, current) on a conflict."""
+        self._allow(label, name)
         info = self.zone(label, owner=owner)
         zone = info["zone"]  # type: ignore[index]
         base, _ = self.local.mirror(zone, name)
@@ -352,6 +370,8 @@ class Engine:
 
     def save_many(self, label: str, values: dict[str, object]) -> dict[str, tuple[bool, object | None]]:
         """``save`` for many records of one zone, 200 to a request: name -> (saved, the value now)."""
+        for name in values:
+            self._allow(label, name)
         info = self.zone(label)
         zone = info["zone"]  # type: ignore[index]
         out: dict[str, tuple[bool, object | None]] = {}

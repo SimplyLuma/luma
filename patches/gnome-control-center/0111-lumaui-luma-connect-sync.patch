@@ -521,7 +521,7 @@ new file mode 100644
 index 0000000..31be4d7
 --- /dev/null
 +++ b/shell/cc-luma-view-sync.c
-@@ -0,0 +1,2521 @@
+@@ -0,0 +1,2529 @@
 +/* SPDX-License-Identifier: GPL-2.0-or-later */
 +/* Luma account › Sync (ADR-054; design-center 38858a5, mockups/connect-sync:
 + * settings.html, sheet.html, cs.css, cs.js). The hero with the main switch
@@ -661,6 +661,9 @@ index 0000000..31be4d7
 +  const char *state = str (app, "state");
 +  gint64 last = num (app, "last_synced", 0);
 +  if (flag (app, "uses_api", FALSE)) return g_strdup_printf ("%s · its own sync", size);
++  /* The service's own words: off on this device, files that stay here, a copy from another source. */
++  const char *note = str (app, "note");
++  if (note && *note) return g_strdup_printf ("%s · %s", size, note);
 +  if (!flag (app, "enabled", TRUE)) return g_strdup_printf ("%s · not syncing", size);
 +  if (g_strcmp0 (state, "restoring") == 0) return g_strdup_printf ("%s · bringing over its data", size);
 +  if (g_strcmp0 (state, "synced") == 0 && last > 0)
@@ -2632,7 +2635,10 @@ index 0000000..31be4d7
 +  /* App data: its own switch, and the row opens the full list. */
 +  g_autoptr (GPtrArray) apps = apps_sorted (sync);
 +  g_autofree char *size = cc_luma_sync_size (apps_storage (sync));
-+  g_autofree char *line = g_strdup_printf ("%u %s · %s", apps->len, apps->len == 1 ? "app" : "apps", size);
++  JsonObject *off = obj (obj (obj (sync, "state"), "off_here"), "app_data");
++  const char *note = off ? str (off, "note") : NULL;
++  g_autofree char *line = note && *note ? g_strdup (note)
++    : g_strdup_printf ("%u %s · %s", apps->len, apps->len == 1 ? "app" : "apps", size);
 +  GtkWidget *sw = switch_button ("App data", flag (cats, "app_data", TRUE), flip_category, "cs-cat-app_data");
 +  g_object_set_data_full (G_OBJECT (sw), "cs-key", g_strdup ("app_data"), g_free);
 +  gtk_button_set_child (GTK_BUTTON (sw), g_object_get_data (G_OBJECT (sw), "cf-switch"));
@@ -2968,7 +2974,9 @@ index 0000000..31be4d7
 +      g_object_set_data_full (G_OBJECT (button), "cs-key", g_strdup (id), g_free);
 +      GtkWidget *t = cf_text (title, "cf-title");
 +      luma_ui_apply_type (t, "row-title");
-+      custom_row (card, app_lead (v, app, 30), t, NULL, g_object_get_data (G_OBJECT (button), "cf-switch"), button);
++      const char *app_note = str (app, "note");
++      custom_row (card, app_lead (v, app, 30), t, app_note && *app_note ? wrap (sub_label (app_note)) : NULL,
++                  g_object_get_data (G_OBJECT (button), "cf-switch"), button);
 +    }
 +}
 +

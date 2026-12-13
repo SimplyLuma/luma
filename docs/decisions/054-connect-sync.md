@@ -68,12 +68,12 @@ Everything is Hub-mediated over TLS and **nothing is end-to-end encrypted**. Not
 
 ### 3. Whole-device scope
 
-The form-factor classes are **Computer** (desktop and laptop), **Handheld** (phone and tablet) and **TV**. A category syncs by default only between the classes marked here. Every row is a switch in Settings > Connect > Sync.
+The form-factor classes are **Computer** (desktop and laptop), **Handheld** (phone and tablet) and **TV**. A category syncs by default only between the classes marked here. What a device is comes from lasting facts (`/etc/luma-device-class`, machine-info, DMI, the device tree), never from the mode it is in; only a boot declared as a TV also counts. Every row is a switch in Settings > Connect > Sync.
 
 | Category | Computer ↔ Computer | Handheld ↔ Handheld | TV ↔ TV | Across classes |
 | --- | --- | --- | --- | --- |
 | Apps installed (ADR-052 records) | Yes | Yes | Yes | Offered, never installed automatically |
-| Per-app state (data folder; opt-out per app) | Yes | Phase 3 | No | Only through the Connect Sync API |
+| Per-app state (data folder; opt-out per app) | Yes | Tablets; phones in Phase 3 | No | Tablet and Computer; else only through the Connect Sync API |
 | Settings (gsettings schema allow-list) | Yes | Yes | Yes | Shared keys only: language, region, clock format, units, accessibility |
 | Appearance (dark, accent, text scale) | Yes | Yes | Yes | Dark mode and accent |
 | Wallpaper | Yes | Yes | No | "Same wallpaper everywhere" switch, off by default |
@@ -97,6 +97,49 @@ The form-factor classes are **Computer** (desktop and laptop), **Handheld** (pho
 - **Secrets never reach a TV.** TVs get Wi-Fi and their own apps' sign-ins, never the password vault.
 - **An app that uses the Connect Sync API is not also folder-snapshotted** unless its store record asks for both.
 
+### 3a. Whose the data on a device is
+
+Sync's state is kept per registration, so a new sign-in starts with an empty one. What is on the device outlives it, and
+belongs to the account it was synced with. `luma_connect_sync/device_data.py` keeps that per data type in `owners.json`
+(mode 0600), as a hash of the Hub's address and the account's name there, the identity `connect_library.py` uses. The
+first cycle of a sign-in asks the Hub for it; until it answers nothing is sent. The engine asks it before it touches a zone; a zone that is in
+neither of its tables can't be used.
+
+| Data type | Another account is signed in | Back on its own account, what was made meanwhile |
+| --- | --- | --- |
+| saved passwords, Wi-Fi networks | held | stays, isn't sent, until it is edited here, equals the account's copy or is deleted here |
+| sign-ins stored inside apps | held | the app keeps them; nothing is sent or stored over them until they are gone from the app |
+| app folders | held | the account's copy applies; the files changed here are kept as a version (30 days, Settings) |
+| settings, appearance, wallpaper, keyboard, dock | held | stays, on this device only (Settings lists it), until it is changed here |
+| installed apps | held | stay; this account isn't told about them |
+| Continue (what is open) | held | a new snapshot replaces the last |
+| live clipboard, Glide, Hop, Nearby, camera offers | go on | live, sealed to the devices on now; nothing stored |
+| device profile | goes on | describes the device |
+| Sync for apps, coediting, records of Luma's own apps | go on | each account has its own stores (ADR-057 §1.8), or the app is refused until it asks whose records they are |
+
+Held means that a read finds nothing and a write is refused, both ways. A deletion made meanwhile isn't one for the
+account: its copy comes back. The first account that syncs on a device gets all types. A new sign-in to the same account
+goes on, also after one that never joined Sync in between: the Hub lists an account's own registrations to it.
+
+What was made meanwhile is told from what the account last had here, item by item. A store that didn't answer in full (a
+locked keyring, NetworkManager starting, an app not listed, an empty folder where a disk belongs) is compared once it
+does, and its contents are remembered, so an item that disappears and comes back isn't new. An item first seen after its
+store answered in full was made by the account signed in, and syncs. Where that can't be told, it stays: an item made
+before the store answered, new secrets under the same attributes inside an app (apps renew tokens by themselves).
+
+`GetState` gives the held types under `other_account`, a sentence each, and under `held` as Luma Connect's other services
+say it: `held`, `held_reason` (`other-account`, `owner-unknown`, `checking`) and, where cheap, `local_count`;
+a type there is nothing of here has no row. `only_here`
+counts what stayed on this device per type. A device's category state is `held`.
+
+A version before this one sends what is held once it runs again. Marked passwords, networks, settings and sign-ins are
+written so that it leaves them alone while they don't change; app folders and the list of apps can't be.
+
+A device that syncs already when this version starts tells the owner from the state folders of its earlier registrations:
+the Hub lists them as the account's, or their zone ids, a keyed hash no other account shares, are. Where two accounts synced a type, or a folder can't be read, the type
+is held for everybody. `ClaimDeviceData` (`luma-connect-sync claim`) then gives it to the account signed in; it is refused
+for data known to be another account's.
+
 ### 4. App state for apps that know nothing about Luma
 
 1. **What is synced.** The app's ADR-052 data folder (for a Flatpak, `~/.var/app/<id>`). For apps that write host dconf, also their dconf path. For Flatpak apps using the secret portal, also their per-app portal secret, so that `data/keyrings/` opens on the other device.
@@ -107,12 +150,20 @@ The form-factor classes are **Computer** (desktop and laptop), **Handheld** (pho
    - Fast-forward when the parent is the local base.
    - When both devices changed, merge file by file: a file changed on one side only takes that side. A file changed on both sides takes the newer version (SQLite units are treated as one file), and the other is kept for 30 days as "Version from Dell, 21 Nov".
    - If an app's state comes from a newer app version than the one installed, the app is updated first; the state is never applied to an older version.
-6. **Budget.** 2 GB per app folder by default. Larger apps sync only after the person opts in.
+6. **Budget.** 2 GB per app folder by default. Over it the app goes on syncing without its largest files, databases and saves last, until the person opts in; the app's page names them. The manifest keeps such a file as the account last had it, so no device reads it as deleted; changed on another device too, both copies stay until there is room and are then merged like any file.
 7. **The snapshot path is the system's, never the app's.**
    - **Reading.** The daemon walks the folder only while the app's scope is gone, reads with `O_NOFOLLOW` beneath the folder, and records symlinks as text, never following them.
    - **Applying.** Every path is relative and normalised, with no `..` and nothing below a symlink. Symlinks whose target is absolute or leaves the folder are dropped.
    - **dconf.** Limited to the app's own exact path, and checked again on apply. App IDs whose path is or contains a system prefix (`/org/gnome/desktop/`, `/org/gnome/shell/`, `/org/gnome/mutter/`, `/org/gnome/settings-daemon/`, `/org/freedesktop/`, `/org/projectluma/`, `/ca/desrt/`, `/system/`) have no dconf sync.
    - **State directory.** The daemon's state directory is on ADR-052's protected-path list.
+
+**A folder that goes away** (2026-12). While an app's folder is missing, nothing of that app is sent or applied and its
+base stays, so what comes back is compared with what it was. The same where another folder than the one synced last
+(its inode, in the app's local state) is there without a file in it; found so again in the next cycle, it counts as
+emptied. In the very folder synced last, missing files were deleted. What another folder deletes or replaces on the
+account, and what is replaced by an older file, is kept on this device as a version for 30 days; after a reinstall with
+the app's data deleted that is everything the app had, downloaded once more. A merge becomes the base when the Hub has
+it, not before.
 
 ### 5. The Connect Sync API (third-party)
 
