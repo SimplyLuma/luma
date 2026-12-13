@@ -133,6 +133,7 @@ class Overview:
         here_services = {s["id"]: s for s in status.get("services", [])}
         local_marks = profile.category_states(self.sync)
         settings = self.sync.settings()
+        off = self.sync.off_here() if hasattr(self.sync, "off_here") else {}
         last = self.sync.local.get("last", {})
         app_infos = {app: self.sync.appdata.info(app) for app in profile._local_apps(self.sync)}
         attention = self.sync.state().get("attention") if self.sync.account.activated() else None
@@ -167,6 +168,9 @@ class Overview:
                 else:
                     row["enabled"] = bool(settings["categories"].get(cid)) and settings["enabled"]
                     row["state"] = local_marks.get(cid, "soon")
+                    here = off.get(cid)
+                    if here and row["state"] != "soon":
+                        row["off_here"], row["note"] = here["why"], here["note"]
                     for m in members:
                         theirs = local_marks if m["this_device"] else (profiles.get(m["device"]) or {}).get("categories", {})
                         row["devices"][m["device"]] = theirs.get(cid)

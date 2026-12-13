@@ -165,6 +165,8 @@ def category_line(row: dict, devices: list[dict], now: float | None = None) -> t
         return "Not syncing yet", ""
     parts = []
     me = next((d for d in devices if d.get("this_device")), {})
+    if row["state"] == "own" and row.get("off_here") in {"handheld", "phone", "tv"}:
+        return row["note"], ""              # this kind of device, not the person, keeps it off
     if row["state"] == "own":
         parts.append(f"This {noun(me)} keeps its own")
     elif row["state"] == "paused":
@@ -174,7 +176,7 @@ def category_line(row: dict, devices: list[dict], now: float | None = None) -> t
     elif row["state"] == "new":
         parts.append("Not synced yet")
     count, noun_ = row.get("item_count"), ITEMS.get(row["id"])
-    if count and noun_:
+    if count and noun_ and row["state"] != "own":
         parts.append(f"{count:,} {noun_ if count != 1 else noun_.rstrip('s')}")
     if row.get("waiting_count"):
         parts.append(f"{row['waiting_count']} waiting")

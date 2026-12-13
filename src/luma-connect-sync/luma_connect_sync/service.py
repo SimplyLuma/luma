@@ -770,6 +770,8 @@ class Service(OverviewMethods, RecordsMethods):
     def m_GetAppState(self, _sender, app):
         row = next((r for r in self.sync.restore() if r["app"] == app), None)
         info = self.sync.appdata.info(app)
+        if row is None and (off := self.sync.off_here().get("app_data")) and info:
+            return self._json({"app": app, "state": "off", "reason": off["note"], "progress": None})
         return self._json(row or {"app": app, "state": "ready" if info.get("state") == "synced" else info.get("state", "none"),
                                   "progress": info.get("progress")})
 

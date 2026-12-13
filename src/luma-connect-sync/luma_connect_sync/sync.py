@@ -105,6 +105,14 @@ def device_class() -> str:
     return "computer"
 
 
+def short_day(at: float) -> str:
+    return time.strftime("%-d %b", time.localtime(at))
+
+
+def last_synced_words(text: str, at: float | None) -> str:
+    return f"{text} · Last synced {short_day(at)}" if at else text
+
+
 def recovery_notice(replaced: dict) -> dict:
     """The "new recovery key" notice. why: "asked" (recovery-key --replace, Settings' Replace…) or "removed" (the
     device that kept it went; older notices carry no why)."""
@@ -297,11 +305,34 @@ class Sync:
         off = DEFAULT_OFF | DEFAULT_OFF_BY_CLASS.get(getattr(self, "device_class", ""), set())
         categories = {name: values.get("categories", {}).get(name, name not in off or (name, self.device_class) in DEFAULT_ON_FOR)
                       for name in CATEGORIES}
-        if getattr(self, "device_class", "computer") not in APP_DATA_CLASSES:
+        if Sync.no_app_data(self):
             categories["app_data"] = False      # not on this kind of device, whatever was stored
         follow = values.get("apps_follow") if values.get("apps_follow") in {"on", "ask"} else "on"
         return {"enabled": values.get("enabled", True), "categories": categories,
                 "apps_follow": follow if categories["apps"] else "off"}
+
+    def no_app_data(self) -> str:
+        """The kind of device that app data doesn't sync on, "" where it may (APP_DATA_CLASSES)."""
+        klass = getattr(self, "device_class", "computer")
+        return "" if klass in APP_DATA_CLASSES else klass
+
+    def off_here(self) -> dict[str, dict]:
+        """What doesn't sync on this device and why, for every surface that shows a state: {category: {why, note,
+        last_synced}}. why: sync (Sync is off here) | tv | handheld (this kind of device) | here (its switch)."""
+        settings, out = self.settings(), {}
+        for name in sorted(PHASE_ONE):
+            if settings["enabled"] and settings["categories"].get(name):
+                continue
+            chosen = self.local.get("settings", {}).get("categories", {}).get(name)
+            why = "sync" if not settings["enabled"] else Sync.no_app_data(self) if name == "app_data" and Sync.no_app_data(self) else \
+                "tv" if name in DEFAULT_OFF_BY_CLASS.get(getattr(self, "device_class", ""), ()) and chosen is None else "here"
+            if name == "app_data":
+                last = max((value.get("last_synced") or 0 for value in Sync._kv_prefix(self, "app:").values()), default=0)
+            else:
+                last = (self.local.get("settings_last" if name in settings_sync.CATEGORIES else f"{name}_last") or {}).get("at")
+            text = {"sync": "Sync is off on this device", "tv": "Off on this device: it stays off a TV"}.get(why, "Off on this device")
+            out[name] = {"why": why, "note": last_synced_words(text, last), "last_synced": last or None}
+        return out
 
     def set_setting(self, *, enabled: bool | None = None, category: str | None = None, on: bool | None = None,
                     apps_follow: str | None = None) -> None:
@@ -785,8 +816,32 @@ class Sync:
         said = set((before[1] or {}).get("apps") or []) if before else set()
         kept = {app for app in said if app.split(":", 1)[0] not in listable}
         now = sorted(mine | kept)
-        if before is None or sorted(said) != now:
-            self.engine.save(apps.ZONE, name, {"apps": now})
+        # Where each app whose data could sync comes from, so another device can say why two copies don't share data. Sealed
+        # like the list itself: the Hub reads neither.
+        sources = Sync._app_sources(self)
+        if before is None or sorted(said) != now or (before[1] or {}).get("sources", {}) != sources:
+            self.engine.save(apps.ZONE, name, {"apps": now, **({"sources": sources} if sources else {})})
+
+    def _app_sources(self) -> dict[str, str]:
+        try:
+            found = appdata.targets(self.hub.device)
+        except Exception as error:  # noqa: BLE001 - the list of apps goes out without it
+            log.debug("Where the apps come from isn't known now: %s", error)
+            return {}
+        return {app: target.owner if target.syncs else "local" for app, target in sorted(found.items()) if not appdata.denied(app)}
+
+    def _elsewhere(self) -> dict[str, dict[str, str]]:
+        """{app: {another device's name: where its copy comes from}}, from the last cycle; devices of older versions say
+        nothing unless the app's own record names them and another address."""
+        names = {d["device"]: d.get("name") or "another device" for d in (self.account.known_state() or {}).get("devices", [])
+                 if d.get("state") == "member" and d.get("device") != self.hub.device}
+        out: dict[str, dict[str, str]] = {}
+        for name, (_version, value, writer) in self.engine.all(apps.ZONE).items():
+            device = name[len(PRESENCE):] if name.startswith(PRESENCE) else ""
+            if device in names and writer == device and isinstance(value, dict) and isinstance(value.get("sources"), dict):
+                for app, source in value["sources"].items():
+                    out.setdefault(str(app), {})[names[device]] = str(source)
+        return out
 
     def _member_devices(self) -> set[str] | None:
         """The account's current devices, or None when that isn't known (nothing is retired then)."""
@@ -1310,7 +1365,7 @@ class Sync:
                 "device_name": self.hub.registration.name,
                 "recovery": {"saved_at": self.local.get("recovery_saved_at")},
                 "enabled": settings["enabled"], "categories": settings["categories"], "apps_follow": settings.get("apps_follow", "on"),
-                "phase_one": sorted(PHASE_ONE),
+                "phase_one": sorted(PHASE_ONE), "off_here": Sync.off_here(self),
                 **_whose(getattr(self, "owners", None)),
                 "storage": {"used": usage.get("bytes", 0), "quota": usage.get("quota_bytes", 0)},
                 "devices": len([d for d in hub.get("devices", []) if d["state"] == "member"]), "this_device": self.hub.device,
@@ -1343,13 +1398,40 @@ class Sync:
                 for d in hub["devices"] if d["state"] != "revoked"]
 
     def app_list(self) -> list[dict]:
+        """Every app with a data folder here. Only an app that syncs on this device is ever "synced"; ``note`` says in one
+        line what its state alone doesn't ("" when there is nothing to add), ``last_synced`` stays what it was."""
         out = []
+        off = Sync.off_here(self).get("app_data")
+        held = self.owners.reason("app_data") if self.owners is not None else ""
+        try:
+            elsewhere = self._elsewhere()
+        except Exception as error:  # noqa: BLE001 - signed out of Sync, or nothing heard yet
+            log.debug("The other devices' apps aren't known now: %s", error)
+            elsewhere = {}
         for app, target in sorted(appdata.targets(self.hub.device).items()):
             info = self.appdata.info(app)
+            enabled, denied, last = self.appdata.enabled(app), appdata.denied(app), info.get("last_synced")
+            theirs = elsewhere.get(app, {})
+            differs = sorted(name for name, source in theirs.items() if source != (target.owner if target.syncs else "local"))
+            state, note = info.get("state", "waiting"), ""
+            if denied:
+                state, note = "off", "Syncs on its own"
+            elif not enabled or off:
+                state = "off"
+                note = last_synced_words("Off for this app", last) if not enabled else \
+                    last_synced_words(str(off["note"]).split(" · Last synced")[0], last)  # type: ignore[index]
+            elif held or not target.syncs:
+                state = "local_only"
+                note = held or "This copy isn’t from a signed source, so its data stays on this device."
+            if differs and not denied and enabled:
+                note = f"This copy comes from another source than the one on {differs[0]}, so they don’t share data."
+            elif state == "over_budget":
+                note = last_synced_words("Its data is over 2 GB and stays on this device", last)
             out.append({"app": app, "name": target.name or app, "kind": target.kind,
                         "size": self._size(app, target),
-                        "enabled": self.appdata.enabled(app), "denied": appdata.denied(app), "uses_api": False,
-                        "state": info.get("state", "waiting"), "last_synced": info.get("last_synced"),
+                        "enabled": enabled, "denied": denied, "uses_api": False,
+                        "state": state, "last_synced": last, "note": note,
+                        "off_here": off["why"] if off else "" if enabled else "app", "other_source": differs,
                         "syncs_when_closed": True})
         return out
 

@@ -13,6 +13,8 @@ from types import SimpleNamespace
 from test_sync import Base
 
 from luma_connect_sync import sync
+from luma_connect_sync import appdata  # noqa: E402
+from luma_connect_sync.engine import LocalState  # noqa: E402
 from luma_connect_sync.sync import Sync
 
 
@@ -67,6 +69,59 @@ class OpenedTests(Base):
         self.assertTrue(a.appdata.opened_since_sync("org.gnome.Nautilus"))
         a.appdata.set_info("org.gnome.Nautilus", last_synced=int(time.time()) + 5)
         self.assertFalse(a.appdata.opened_since_sync("org.gnome.Nautilus"))
+
+
+class ShownTests(unittest.TestCase):
+    """What ListApps and GetState say about what doesn't sync here: never "synced"."""
+    AT = int(time.mktime((2026, 11, 28, 12, 0, 0, 0, 0, -1)))
+
+    def device(self, device_class: str, kind: str, stored: dict | None = None, info: dict | None = None, sources: dict | None = None, owner="flatpak:x"):
+        kv = {"settings": stored or {}, "app:org.example.Kiln": {"state": "synced", "last_synced": self.AT, **(info or {})}}
+        made = Sync.__new__(Sync)
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        made.local = LocalState(Path(root.name, "state.sqlite"))
+        for key, value in kv.items():
+            made.local.put(key, value)
+        made.device_class, made.device_kind = device_class, kind
+        made._size = lambda _app, _target: 1
+        made.hub = SimpleNamespace(device="tablet")
+        made.account = SimpleNamespace(known_state=lambda: {"devices": [{"device": "z", "name": "Zenbook", "state": "member"}]})
+        made.engine = SimpleNamespace(all=lambda _zone: {"presence:z": (1, {"apps": [], "sources": sources or {}}, "z")})
+        made.appdata = SimpleNamespace(info=lambda app: kv[f"app:{app}"], enabled=lambda app: kv[f"app:{app}"].get("enabled", True))
+        target = appdata.Target("org.example.Kiln", "flatpak", Path("/nowhere"), "Kiln", owner)
+        with unittest.mock.patch.object(appdata, "targets", lambda _device: {"org.example.Kiln": target}):
+            return made, made.app_list()[0]
+
+    def test_a_computer_syncs_app_data(self) -> None:
+        made, row = self.device("computer", "")
+        self.assertEqual((row["state"], row["note"], "app_data" in made.off_here()), ("synced", "", False))
+
+    def test_off_says_so(self) -> None:
+        for args, stored, state, why, note in (
+                (("handheld", "phone"), {"categories": {"app_data": True}}, "off", "handheld", "Off on this device · Last synced 28 Nov"),
+                (("tv", "tv"), {"categories": {"app_data": True}}, "off", "tv", "Off on this device: it stays off a TV · Last synced 28 Nov"),
+                (("computer", "computer"), {"categories": {"app_data": False}}, "off", "here", "Off on this device · Last synced 28 Nov"),
+                (("computer", "computer"), {"enabled": False}, "off", "sync", "Sync is off on this device · Last synced 28 Nov")):
+            with self.subTest(why):
+                made, row = self.device(*args, stored)
+                self.assertEqual((row["state"], row["off_here"], row["note"], row["last_synced"]), (state, why, note, self.AT))
+                self.assertEqual(made.off_here()["app_data"]["note"], note)
+        self.assertEqual(self.device("tv", "tv")[0].off_here()["passwords"]["why"], "tv")
+        _made, row = self.device("computer", "computer", info={"enabled": False})
+        self.assertEqual((row["state"], row["note"]), ("off", "Off for this app · Last synced 28 Nov"))
+
+    def test_another_source_says_why(self) -> None:
+        words = "This copy comes from another source than the one on Zenbook, so they don’t share data."
+        for owner, theirs in (("local:tablet", "flatpak:y"), ("flatpak:x", "flatpak:y"), ("flatpak:x", "local")):
+            _made, row = self.device("computer", "computer", sources={"org.example.Kiln": theirs}, owner=owner)
+            self.assertEqual((row["note"], row["other_source"]), (words, ["Zenbook"]))
+        _made, row = self.device("computer", "computer", sources={"org.example.Kiln": "flatpak:x"})
+        self.assertEqual((row["note"], row["other_source"]), ("", []))
+        _made, row = self.device("computer", "computer", owner="local:tablet")
+        self.assertEqual((row["state"], row["note"]), ("local_only", "This copy isn’t from a signed source, so its data stays on this device."))
+        _made, row = self.device("computer", "computer", info={"state": "over_budget"})
+        self.assertEqual((row["state"], row["note"]), ("over_budget", "Its data is over 2 GB and stays on this device · Last synced 28 Nov"))
 
 
 if __name__ == "__main__":
