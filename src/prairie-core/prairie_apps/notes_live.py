@@ -645,6 +645,7 @@ def notes_crdt_state(text: str) -> bytes | None:
 
 class LiveNotes:
     """The live side of one Notes window: at most one open page at a time."""
+    wanted, late = None, False      # the page that opens once the host has said whose these notes are
 
     def __init__(self, window) -> None:
         self.window = window
@@ -665,13 +666,27 @@ class LiveNotes:
 
     def open(self, note) -> None:
         self.close_page()
-        from .connect_library import why_held
-        if why_held("notes", item=note.id):
-            return      # these notes aren't the signed-in account's (connect_library.py)
+        from .connect_library import ask_held
+        self.wanted, self.late = note, False
+        ask_held("notes", self._may_open, item=note.id)
+        self.late = True
+
+    def _may_open(self, held: str) -> None:
+        note, self.wanted = self.wanted, None
+        if note is None or held:
+            return      # closed meanwhile, or these notes aren't the signed-in account's (connect_library.py)
+        if self.late:
+            # What was typed while the host was asked is in the page's row first, as when nothing is live.
+            current = self.window.current
+            if current is None or current.id != note.id:
+                return
+            self.window._flush_save()
+            note = self.window.current
         self.page = LivePage(self, note)
         self.page.open()
 
     def close_page(self, *, wait: bool = False) -> None:
+        self.wanted = None
         if self.page is not None:
             self.page.close(wait=wait)
             self.page = None

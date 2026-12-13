@@ -44,6 +44,8 @@
         "printf '#!/bin/sh\\nexec python3 -m luma_appkit.migration_startup luma-connect-real \"$@\"\\n' > /app/bin/luma-connect",
         "chmod 755 /app/bin/luma-connect",
         "install -Dm644 src/luma-continuity/data/org.projectluma.Connect.desktop /app/share/applications/org.projectluma.Connect.desktop",
+        "install -d /app/share/dbus-1/services",
+        "sed 's|/usr/bin/|/app/bin/|' src/luma-continuity/data/org.projectluma.Connect.service > /app/share/dbus-1/services/org.projectluma.Connect.service",
         "cp -a src/luma-continuity/data/icons /app/share/",
         "install -d /app/share/luma-tv && mv /app/share/icons/hicolor/scalable/apps/org.projectluma.Connect-tv.svg /app/share/luma-tv/",
         "install -Dm644 depot.metainfo.xml /app/share/metainfo/org.projectluma.Connect.metainfo.xml",

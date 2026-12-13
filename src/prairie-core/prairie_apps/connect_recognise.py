@@ -11,8 +11,8 @@ that goes from the account afterwards is deleted there, one changed here afterwa
 One item the account lacks or has otherwise, or a store that can't be read: nothing is changed, and the library stays
 held (``recognised`` is False). An account that can't be reached raises: the next pass tries again.
 
-Not counted: pages in Recently Deleted that the account doesn't have (never sent), and the clock this device's
-own city gave it. A page in Recently Deleted that the account still has, the same, comes back from there.
+Not counted: pages in Recently Deleted that the account doesn't have (never sent, unless the person signed in now takes one out
+of there), the clock this device's own city gave it, and an address book that is only a copy of this account's (connect_empty). A page in Recently Deleted that the account still has, the same, comes back from there.
 Music isn't compared: its sign-ins can't be without opening every one.
 """
 
@@ -115,7 +115,6 @@ def _notes(libraries, _service) -> dict:
             acknowledged[note.id] = {"etag": item["etag"], "sent": sync._sent(store, note, names),
                                      **notes._meta_fields(None, item.get("meta"))}
         deleted = store.list_notes(deleted=True)
-        _need(acknowledged or not deleted)      # only deleted pages: nothing says whose they were
         for note in deleted:
             if item := theirs.get(note.id):
                 details, meta = notes._details(store, note) or {}, item.get("meta") or {}
@@ -184,9 +183,11 @@ def _contacts(libraries, _service) -> dict:
     registry = data_server.SourceRegistry.new_sync(None)
     own = book.source_uid(libraries.identity.device_id)
     uids = [source.get_uid() for source in registry.list_sources(data_server.SOURCE_EXTENSION_ADDRESS_BOOK)]
+    from .connect_empty import own_copy
     read = lambda uid: {card.get_property("id"): contents(book._vcard(contacts_api, card))
                         for card in book._all_cards(book._client(registry, uid, api))}
-    stores = [read(uid) for uid in (book.LOCAL_BOOK, *(uid for uid in uids if uid.startswith("luma-connect-") and uid != own))]
+    stores = [read(uid) for uid in (book.LOCAL_BOOK, *(uid for uid in uids if uid.startswith("luma-connect-") and uid != own
+                                                 and not own_copy(libraries, uid)))]
     return {"dav-withheld": {"contacts": _all_there(libraries, _login(libraries), book.COLLECTION, "CARD", stores,
                                                     lambda _uid, text: contents(text))}}
 

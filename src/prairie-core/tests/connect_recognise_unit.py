@@ -4,6 +4,7 @@
 import contextlib
 import hashlib
 import json
+import os
 from pathlib import Path
 import sqlite3
 import sys
@@ -245,7 +246,7 @@ class Recognised(Case):
             self.sync()
         data = library._load(self.env)
         self.assertEqual(self.waiting(), set(self.ON))
-        self.assertEqual({entry["account"] for entry in data["libraries"].values()} | {*data["held"].values()} - {library.OWNER_UNKNOWN}, {"", library.ACCOUNT_UNKNOWN})
+        self.assertEqual({data["libraries"][name]["account"] for name in self.ON} | {*data["held"].values()} - {library.OWNER_UNKNOWN}, {"", library.ACCOUNT_UNKNOWN})
         self.assertFalse(any("different" in entry for entry in data["libraries"].values()))
         self.assertNotIn(library.OWNER_UNKNOWN, {data["held"][name] for name in self.ON})
         self.sync(); self.sync()
@@ -272,6 +273,19 @@ class Recognised(Case):
                     self.assertEqual(self.everything("A"), a)
         self.sync(); self.sync()
         self.assertEqual((self.waiting(), self.everything("A")), (set(), a))
+
+    def test_what_is_kept_back_of_another_service_stays_so(self):
+        """An event that another account's person made here is kept back. Contacts, found to be the account's at the next
+        sign-in, start a record of their own: the event's still counts."""
+        self.fill(); self.switch("B"); self.sync(); self.evo.personal["VEVENT"]["b"] = ("made under B", "20261213120000")
+        self.switch("A"); self.sync(); self.sync(); a = self.everything("A")
+        self.assertIn("b", self.evo.personal["VEVENT"]); self.leave()
+        data = library._load(self.env); data["libraries"]["contacts"] = {"account": ""}; library._save(data, self.env)
+        self.evo.sources = {uid: items for uid, items in self.evo.sources.items() if uid not in self.of("CARD")}
+        self.evo.personal["CARD"] = {"one": self.evo.server["A", "CARD"]["one"]}
+        self.join("A"); self.sync(); self.sync(); self.sync()
+        self.assertEqual((self.waiting() - {"messages", "calls", "photos"}, self.everything("A")[1]), (set(), a[1]))
+        self.assertIn("b", self.evo.personal["VEVENT"])
 
     def test_an_unsent_deletion_is_discarded(self):
         """Deleted here before the update without being sent: the account's comes back, nothing is deleted there."""
@@ -306,16 +320,109 @@ class Recognised(Case):
         self.assertEqual((self.waiting(), self.everything("A")), (set(), a))
         self.assertEqual([row["uid"] for row in json.loads(CLOCKS.path(self.env).read_text())["world"]], ["w1"])
 
-    def test_an_empty_or_missing_photo_folder_decides_nothing(self):
+    def photos_gone(self, gone):
+        self.setUp(); self.fill(); self.release_leaves()
+        for path in self.pictures:
+            path.unlink()
+        if gone:
+            library_directory(self.env).rmdir()
+
+    def test_an_empty_or_missing_photo_folder_of_this_home_takes_the_accounts_photos(self):
         for gone in (False, True):
-            self.setUp(); self.fill(); self.release_leaves()
-            for path in self.pictures:
-                path.unlink()
-            if gone:
-                library_directory(self.env).rmdir()
-            a = self.everything("A"); self.join("A"); self.sync(); self.sync()
-            self.assertEqual((self.waiting(), self.everything("A")), ({"photos"}, a))
+            self.photos_gone(gone)
+            a = self.everything("A"); self.join("A"); self.sent.clear()
+            with mock.patch.object(base.Account, "download", create=True, side_effect=sync.ConnectError("no blobs here")):
+                self.sync(); self.sync()
+            self.assertEqual((self.waiting(), self.sent, self.everything("A")), (set(), [], a))
+            self.assertTrue(library_directory(self.env).is_dir())
+            # The folder is another one now: a drive that no list names was mounted after all.
+            folder = library_directory(self.env); folder.rename(folder.with_name("was")); self.photo("of the drive")
+            self.sync(); self.sync()
+            self.assertEqual((self.waiting(), self.sent, self.everything("A")), ({"photos"}, [], a))
             self.doCleanups()
+
+    def test_an_empty_photo_folder_that_may_be_a_drives_decides_nothing(self):
+        from prairie_apps import connect_empty
+        folder = lambda: library_directory(self.env)
+        def listed(point, text="UUID=1 {} ext4 noauto 0 0"):
+            def add():
+                table = Path(self.env["HOME"]) / "fstab"; table.write_text("# x\n" + text.format(str(point()).replace(" ", "\\040")) + "\n")
+                patch = mock.patch.object(connect_empty, "MOUNTS", (str(table.resolve()),)); patch.start(); self.addCleanup(patch.stop)
+            return add
+        def user_unit():
+            unit = Path(self.env["XDG_CONFIG_HOME"]) / "systemd/user/pictures.mount"; unit.parent.mkdir(parents=True)
+            unit.write_text("[Mount]\nWhat=nas:/p\nWhere=%h/Pictures\n")
+        def link():
+            folder().rmdir(); (Path(self.env["HOME"]).parent / "drive").mkdir(); folder().symlink_to(Path(self.env["HOME"]).parent / "drive")
+        def gone_link():
+            folder().rmdir(); folder().symlink_to("/run/media/nobody/drive")
+        def other_filesystem():
+            real, there = os.stat, os.path.realpath(folder())
+            def stat(path, *args, **kw):
+                found = real(path, *args, **kw)
+                return os.stat_result((*found[:2], found[2] + 1, *found[3:10])) if str(path) == there else found
+            patch = mock.patch.object(connect_empty.os, "stat", stat); patch.start(); self.addCleanup(patch.stop)
+        def unreadable():       # for root too
+            real, there = os.scandir, str(folder())
+            def scandir(path="."):
+                if str(path) == there:
+                    raise PermissionError(there)
+                return real(path)
+            patch = mock.patch.object(os, "scandir", scandir); patch.start(); self.addCleanup(patch.stop)
+        def remembered():
+            sync._save_state({f"{base.HUB}|99999999-0000-4000-8000-000000000000|photos": {"cache": {"a.jpg": [1, 2, "x"]}, "library": [1, 2]}}, self.env)
+        for prepare in (listed(folder), listed(lambda: folder() / "My drive"), listed(lambda: folder(), "x {} autofs"), user_unit, link, gone_link,
+                        other_filesystem, remembered, unreadable):
+            with self.subTest(prepare):
+                self.photos_gone(False); prepare(); a = self.everything("A"); self.join("A"); self.sent.clear(); self.sync(); self.sync()
+                self.assertEqual((self.waiting(), self.sent, self.everything("A")), ({"photos"}, [], a))
+                self.assertEqual(library.held_row("photos", self.env).get("local_count"), None)
+                self.doCleanups()
+
+    def test_photos_that_were_here_at_the_sign_in(self):
+        """Noted as the account signed in, gone at its first pass: their drive may be away."""
+        self.fill(); self.release_leaves(); a = self.everything("A"); self.join("A"); self.sent.clear()
+        for path in self.pictures:
+            path.unlink()
+        self.sync(); self.sync()
+        self.assertEqual((self.waiting(), self.sent, self.everything("A")), ({"photos"}, [], a))
+
+    def test_nothing_was_ever_opened_here(self):
+        """No store of any service: the account's items arrive, and nothing is sent."""
+        self.fill(); self.release_leaves(); a = self.everything("A")
+        import shutil
+        for path in (Path(self.env["XDG_DATA_HOME"]) / "prairie", sync.notes_store_path(self.env).parent, library_directory(self.env)):
+            shutil.rmtree(path, ignore_errors=True)
+        self.evo.sources.clear()
+        for kind in self.evo.personal:
+            self.evo.personal[kind].clear()
+        self.join("A"); self.sent.clear()
+        with mock.patch.object(base.Account, "download", create=True, side_effect=sync.ConnectError("no blobs here")):
+            self.sync(); self.sync()
+        self.assertEqual((self.waiting(), self.sent, self.everything("A")), (set(), [], a))
+        self.assertEqual(self.bodies(), ["one of A", "two of A"])
+        self.assertEqual([len(json.loads(WEATHER.path(self.env).read_text())), len(json.loads(CLOCKS.path(self.env).read_text())["world"])], [2, 1])
+        self.assertEqual({name for name, entry in library._load(self.env)["libraries"].items() if not entry["account"]}, set(), "music and books too")
+
+    def test_an_old_copy_of_this_accounts_address_book(self):
+        """The released version leaves the address book at a sign-out. A card deleted in the account since is still in it."""
+        from prairie_apps import connect_empty
+        for unsent, held in ((False, set()), (True, {"contacts"})):
+            self.setUp(); self.fill(); self.release_leaves()
+            self.evo.server["A", "CARD"].pop("two"); a = self.everything("A")
+            uid = self.of("CARD")[0]; path = Path(self.env["HOME"]) / ".cache/evolution/addressbook" / uid / "cache.db"
+            path.parent.mkdir(parents=True)
+            with contextlib.closing(sqlite3.connect(path)) as database, database:
+                database.execute("CREATE TABLE ECacheObjects(ECacheUID TEXT PRIMARY KEY, ECacheREV, ECacheOBJ, ECacheState INTEGER)")
+                database.executemany("INSERT INTO ECacheObjects VALUES(?,'','',?)", [("one", 0), ("two", 2 * unsent)])
+            self.assertEqual(connect_empty.unsent(uid, self.env), unsent)
+            self.join("A"); self.sync(); self.sync()
+            self.assertEqual((self.waiting(), self.everything("A")), (held, a))
+            self.doCleanups()
+        self.setUp(); self.fill(); self.release_leaves(); self.evo.server["A", "CARD"].pop("two"); self.same_in_b()
+        with mock.patch.object(connect_empty, "unsent", return_value=False):
+            self.join("B"); self.sync(); self.sync()
+        self.assertEqual(self.waiting(), {"contacts"}, "another account's book")
 
 
 class Counted(Case):
