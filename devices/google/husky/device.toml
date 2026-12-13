@@ -1,0 +1,101 @@
+# SPDX-License-Identifier: Apache-2.0
+schema = 1
+vendor = "google"
+codename = "husky"
+name = "Google Pixel 8 Pro"
+marketing_name = "Pixel 8 Pro"
+form_factor = "phone"
+year = 2023
+soc = "google/zuma"
+tier = "experimental"
+maintainers = ["@Joshndroid"]
+fastboot_product = "husky"
+
+[kernel]
+# Not yet published: the tag is created on SimplyLuma/linux branch `zuma`
+# when the husky work there is pushed. Working on the phone: 9 CPUs, UFS,
+# watchdogs, s2mpg14/15 PMICs, the HK3 panel through DECON/DSIM (120 Hz
+# default), FTM5 touch with double-tap wake, buttons, USB peripheral, the
+# Mali-G715 GPU (panthor), cpufreq and thermal (ACPM DVFS, TMU zones held at
+# 70 C), the MAX77759 fuel gauge, USB-C (sink) and charging, CS40L26 haptics,
+# BCM4398 Wi-Fi, and through the AoC the sensors, speakers, microphones and
+# Bluetooth.
+#
+# cpufreq/thermal: the OPP tables come from the phone's ECT (levels) and
+# ACPM's fvmap (voltages, Energy Model only; ACPM sets the real voltage);
+# luma/husky/tools/ect-decode.py and fvmap-decode.py in the kernel tree
+# regenerate them. Thermal budgets are downstream zuma's (LITTLE 200, BIG
+# 2000 mW) or measured on the phone (MID 2500, GPU 1300 mW).
+tag = "luma-kernel-7.2.15-zuma"
+release = "7.2.15-zuma"
+config = "luma/config/zuma.fragment"
+# Relative to the SoC's dts_directory (arch/arm64/boot/dts/exynos): the
+# schema allows one directory level and Exynos boards sit at exynos/google/.
+dtb = "google/zuma-husky.dtb"
+# The modules of this kernel (packaging/rpm/kernel-modules-luma-husky.spec,
+# built from scripts/mobile/husky/build-boot.sh output by
+# scripts/packages/build-kernel-modules-luma-husky.sh). It carries no boot
+# image: that holds Google's firmware and starts from RAM. No device
+# repository serves it yet, so there is no nightly build script.
+package = "kernel-modules-luma-husky"
+
+[boot]
+config = "boot.toml"
+
+[firmware]
+# Google's firmware for the Pixel 8 Pro, not redistributable and never in git:
+# scripts/mobile/husky/firmware.py extracts it from the vendor image of
+# Google's factory image husky-cp4a.261105.040.a1-factory-03e02c8b.zip
+# (Android 17, CP4A.261105.040.A1; SHA-256
+# 03e02c8b011c39546f058af2f9195a7ed0494b74e9dd253c37c576adc8b1a277), and
+# scripts/mobile/husky/build-boot.sh refuses any tree that differs from this
+# manifest. It covers the CS40L26 haptics, the BCM4398 Wi-Fi (firmware, NVRAM,
+# CLM and TX-cap blobs for every SKU of the retail d0 chip), the Bluetooth patch
+# file, the AoC image and sensor registry, the CS35L41 speaker-protection
+# firmware, and the BCM47765 GNSS receiver's patch and setup. The setup is
+# generated (scripts/mobile/husky/gnss_setup.py) from our template and the
+# receiver firmware inside the vendor image's gpsd, which is read at
+# extraction and not kept. The boot image carries it in its initramfs, as on the Pixel 9.
+# The speakers' factory calibration is per phone and is read on the phone,
+# read-only, from persist. The GPU's CSF firmware
+# (arm/mali/arch11.8/mali_csffw.bin.xz) comes from Luma's linux-firmware.
+manifest = "firmware.manifest"
+manifest_sha256 = "b46dff421621860faa641a15d90fc454d2c1e766a96985ca3632a98b1712d0d6"
+files = 36
+# Where a device package would install it; until husky has one, the files
+# travel in the boot image and the initramfs points the loader at a copy.
+store = "/usr/lib/firmware"
+
+[install]
+guide = "INSTALL.md"
+method = "fastboot"
+# Every partition on the phone except userdata, as listed by its GPT on
+# the CP4A firmware. The install only writes userdata and starts the boot
+# image from RAM; nothing else may ever be erased or written: modem,
+# radio calibration and identity (IMEI) data, the bootloader chain, and
+# everything Google's factory image needs to restore the phone.
+preserve = [
+  "abl_a", "abl_b", "bl1_a", "bl1_b", "bl2_a", "bl2_b", "bl31_a", "bl31_b",
+  "blenv", "boot_a", "boot_b", "devinfo", "dpm_a", "dpm_b", "dram_train_a",
+  "dram_train_b", "dtbo_a", "dtbo_b", "efs", "efs_backup", "fips", "frp",
+  "gcf_a", "gcf_b", "gsa_a", "gsa_b", "gsa_bl1_a", "gsa_bl1_b",
+  "init_boot_a", "init_boot_b", "klog", "ldfw_a", "ldfw_b", "metadata",
+  "mfg_data", "misc", "modem_a", "modem_b", "modem_userdata", "pbl_a",
+  "pbl_b", "persist", "pinfo", "pvmfw_a", "pvmfw_b", "super",
+  "trusty_persist", "trusty_userdata", "tzsw_a", "tzsw_b", "ufs_internal",
+  "vbmeta_a", "vbmeta_b", "vbmeta_system_a", "vbmeta_system_b",
+  "vbmeta_vendor_a", "vbmeta_vendor_b", "vendor_boot_a", "vendor_boot_b",
+  "vendor_kernel_boot_a", "vendor_kernel_boot_b",
+]
+
+[updates]
+# The one ARM OS commit, unchanged.
+ostree_ref = "luma/1/aarch64/nightly"
+
+[kit]
+compatible = ["google,zuma-husky"]
+# The boot image is started from RAM, never written to boot_a/boot_b.
+flash = [
+  "flash userdata {userdata}",
+  "boot {boot}",
+]
