@@ -47,7 +47,7 @@ from . import coedit, crypto  # noqa: E402
 from .account import Account  # noqa: E402
 from .crypto import CryptoError  # noqa: E402
 from .engine import Engine, LocalState, state_directory  # noqa: E402
-from .hub import Hub, HubError, connect_directory, load_registration  # noqa: E402
+from .hub import Hub, HubError, SignIn, connect_directory, load_registration  # noqa: E402
 from .keystore import open_keystore  # noqa: E402
 
 BUS_NAME = "org.projectluma.Coedit1"
@@ -127,8 +127,8 @@ def check_library(app: str, doc: str, registration, *, joining: bool = False) ->
 class Keys:
     """The device's registration and the account bundle, read when needed; nothing here is ever written."""
 
-    def __init__(self) -> None:
-        self.registration = load_registration()
+    def __init__(self, registration=None) -> None:
+        self.registration = registration or load_registration()
         self.hub = Hub(self.registration) if self.registration else None
         self.keystore = open_keystore() if self.registration else None
         self.local = LocalState(state_directory(self.registration.device) / "coedit.sqlite") if self.registration else None
@@ -169,6 +169,7 @@ class Relay:
         self.attempt = 0
         self.retry_source = 0
         self.cancellable: Gio.Cancellable | None = None
+        self.ended = False              # the sign-in it was opened for is over: what still arrives goes nowhere
 
     @property
     def open(self) -> bool:
@@ -201,6 +202,8 @@ class Relay:
         try:
             self.connection = session.websocket_connect_finish(result)
         except GLib.Error as error:
+            if self.ended:
+                return
             status = message.get_status()
             retry = message.get_response_headers().get_one("Retry-After")
             log.info("live relay refused (%s %s)", status, error.message)
@@ -209,6 +212,9 @@ class Relay:
                       429: "Sync is resting for a while.", 503: "The relay is busy."}.get(int(status), "The relay can't be reached.")
             self.service.channel("unavailable" if int(status) in (401, 403) else "offline", reason)
             self.later(int(retry) if retry and retry.isdigit() else None, permanent=int(status) in (401, 403))
+            return
+        if self.ended:
+            self.close()
             return
         self.attempt = 0
         self.connection.set_keepalive_interval(PING)
@@ -238,6 +244,8 @@ class Relay:
     def _closed(self, connection) -> None:
         code = connection.get_close_code()
         self.connection = None
+        if self.ended:
+            return
         if code == 4409:          # another connection of this device took over (a second service): it holds the rooms
             self.service.channel("offline", "Another copy of the live channel took over.")
             return
@@ -268,7 +276,7 @@ class Relay:
         self.connection = None
 
     def _message(self, _connection, kind, data) -> None:
-        if kind != Soup.WebsocketDataType.TEXT:
+        if kind != Soup.WebsocketDataType.TEXT or self.ended:
             return
         try:
             frame = json.loads(bytes(data.get_data()).decode())
@@ -280,6 +288,8 @@ class Relay:
 class Service:
     def __init__(self) -> None:
         self.loop = GLib.MainLoop()
+        self.sign_in = SignIn()
+        self.sign_in_file: Gio.FileMonitor | None = None
         self.keys = Keys()
         self.rooms = coedit.Rooms()
         self.relay = Relay(self)
@@ -293,9 +303,19 @@ class Service:
     # ------------------------------------------------------------ D-Bus
     def run(self) -> int:
         Gio.bus_own_name(Gio.BusType.SESSION, BUS_NAME, Gio.BusNameOwnerFlags.NONE, self._bus, None, lambda *_: self.loop.quit())
+        self.watch_sign_in()
         self._idle()
         self.loop.run()
         return 0
+
+    def watch_sign_in(self) -> None:
+        """A page that only listens asks nothing of this service when the sign-in changes: the file says so."""
+        try:
+            self.sign_in_file = Gio.File.new_for_path(str(self.sign_in.path)).monitor_file(Gio.FileMonitorFlags.WATCH_MOVES, None)
+        except GLib.Error as error:
+            log.warning("the sign-in is looked at on calls only: %s", error.message)
+            return
+        self.sign_in_file.connect("changed", lambda *_: self.follow_sign_in())
 
     def _bus(self, connection, _name) -> None:
         self.connection = connection
@@ -309,8 +329,8 @@ class Service:
                 return invocation.return_value(GLib.Variant("(s)", (self.status(),)))
             doc = parameters.unpack()[0]
             coedit.check_doc(app, doc)
-            if method == "Join":
-                self.follow_sign_in()
+            if method != "Leave" and self.follow_sign_in() and method in ("Send", "SetPresence", "Commit"):
+                raise PermissionError("This device signed in again since the document was opened.")
             if method in ("Join", "Send", "SetPresence", "Commit"):
                 try:
                     check_library(app, doc, self.keys.registration, joining=method == "Join")
@@ -354,11 +374,26 @@ class Service:
         for subscriber in {s for room in self.rooms.all() for s in room.subscribers}:
             self._signal(subscriber, "Channel", GLib.Variant("(s)", (self.state,)))
 
-    def follow_sign_in(self) -> None:
-        """Signed in again since this service started: nothing goes on under the registration before."""
-        if load_registration() != self.keys.registration:
-            self.relay.close()
-            self.rooms, self.keys = coedit.Rooms(), Keys()
+    def follow_sign_in(self) -> bool:
+        """Signed out, or signed in again, since this service read its keys: nothing goes on under the registration
+        before. Its rooms close here and at the relay, and what was asked of the Hub for it isn't sent any more.
+        An app joins again for the sign-in there is now. True when that happened."""
+        try:
+            now = self.sign_in.look()
+        except OSError:
+            return False                # it can't be told now; the next call or change of the file looks again
+        was = self.keys.registration
+        if (now and (now.device, now.token, now.hub)) == (was and (was.device, was.token, was.hub)):
+            return False
+        self.relay.ended = True
+        self.relay.close()
+        if self.keys.hub is not None:
+            self.keys.hub.retire()
+        self.channel("unavailable", "This device signed in again." if now else "This device isn't signed in to Luma Connect.")
+        self.rooms, self.keys, self.relay = coedit.Rooms(), Keys(now), Relay(self)
+        self.state = coedit.status_json("offline")
+        self._idle()
+        return True
 
     def join(self, app: str, doc: str, sender: str, invocation) -> None:
         bundle = self.keys.bundle(fresh=True)
@@ -375,16 +410,20 @@ class Service:
                       "peers": sorted(room.peers)}
             return invocation.return_value(GLib.Variant("(s)", (json.dumps(answer),)))
 
+        keys, durable = self.keys, self.keys_durable()      # this sign-in's, whenever the request runs
+
         def fetch():
             try:
-                return (*self.keys_durable().fetch(app, doc), True)
+                return (*durable.fetch(app, doc), True)
             except (HubError, CryptoError, OSError) as error:
                 log.info("durable copy of a document not read: %s", error)
                 return 0, None, False
 
         def done(future) -> None:
             version, state, fetched = future.result()
-            reg = self.keys.registration
+            if self.keys is not keys:
+                return invocation.return_dbus_error("org.freedesktop.DBus.Error.AccessDenied", "This device signed in again.")
+            reg = keys.registration
             answer = {"room": room.room, "device": reg.device, "name": reg.name, "version": version, "fetched": fetched,
                       "state": coedit.b64u(state) if state else "", "channel": json.loads(self.state)["state"],
                       "peers": sorted(room.peers)}
@@ -442,9 +481,11 @@ class Service:
         if app == coedit.HOP_APP:
             raise ValueError("Hop keeps no copy.")
 
+        durable = self.keys_durable()           # this sign-in's, whenever the request runs
+
         def write():
             try:
-                saved, stored = self.keys_durable().commit(app, doc, state)
+                saved, stored = durable.commit(app, doc, state)
                 return {"saved": saved, "state": coedit.b64u(stored) if stored else ""}
             except (HubError, CryptoError, OSError) as error:
                 return {"saved": False, "state": "", "error": str(error), "retry_after": getattr(error, "retry_after", 0) or 30}
@@ -469,7 +510,8 @@ class Service:
             # The relay refused updates for a moment: send what went out in the last second again (Yjs updates are
             # idempotent), after a pause.
             frames = list(room.last_update)
-            GLib.timeout_add(1000, lambda: [self.relay.send({"t": "u", "r": room.room, "d": f}) for f in frames] and GLib.SOURCE_REMOVE)
+            relay = self.relay
+            GLib.timeout_add(1000, lambda: [relay.send({"t": "u", "r": room.room, "d": f}) for f in frames if not relay.ended] and GLib.SOURCE_REMOVE)
             return
         if kind not in ("u", "p"):
             return
