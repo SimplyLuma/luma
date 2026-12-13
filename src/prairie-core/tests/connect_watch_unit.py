@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import threading
 import unittest
@@ -51,6 +52,7 @@ class WatchTests(unittest.TestCase):
         delta.run.return_value = 'notes: unchanged'
         delta.revision = None
         delta.record = {'notes': {}}
+        self.delta = delta
         stack.enter_context(mock.patch('prairie_apps.connect_notes.NotesDeltaSync', return_value=delta))
         stack.enter_context(mock.patch('prairie_apps.connect_tasks.sync_tasks', return_value='tasks: connected'))
         cal = stack.enter_context(mock.patch('prairie_apps.connect_calendar.sync_calendar',
@@ -61,6 +63,8 @@ class WatchTests(unittest.TestCase):
         parent = self
         class Client:
             def get_json(self, url, **kw):
+                if url.endswith('/api/hub/sync/account'):
+                    return {'account': {'id': 'account-of-tests'}}
                 parent.events.append(url)
                 return next(replies)
         return Client()
@@ -147,6 +151,137 @@ class WatchTests(unittest.TestCase):
         cal = self.seams()
         self.run_watch(self.client(iter([{'revision': 5}, {'revision': 6}])), 2)
         self.assertEqual(cal.call_count, 2)
+
+    def test_a_notes_event_fetches_only_notes(self):
+        cal = self.seams(calendar=lambda **kw: 'calendar: connected')
+        self.run_watch(self.client(iter([{'revision': 5}, {'revision': 6, 'services': ['notes']},
+                                         {'revision': 7, 'services': ['photos', 'notes-layout']}])), 3)
+        self.assertEqual(cal.call_count, 1, 'only the first, whole pass reaches the calendar')
+        self.assertEqual(len(self.updates), 1, 'shared documents are not refetched for a personal page')
+        self.assertEqual(self.delta.run.call_count, 3)
+        self.assertEqual(sync._load_state(self.env)[self.scope + '|revision'], 7)
+        self.assertTrue(self.events[-1].endswith('after=6'))
+
+    def test_changes_that_were_all_this_devices_own_fetch_nothing(self):
+        cal = self.seams(calendar=lambda **kw: 'calendar: connected')
+        self.run_watch(self.client(iter([{'revision': 5}, {'revision': 6, 'services': []},
+                                         {'revision': 6, 'services': []}])), 3)
+        self.assertEqual((cal.call_count, self.delta.run.call_count), (1, 1))
+        self.assertTrue(self.events[-1].endswith('after=6'))
+
+    def test_any_other_service_or_a_stale_full_pull_runs_everything(self):
+        cal = self.seams(calendar=lambda **kw: 'calendar: connected')
+        self.run_watch(self.client(iter([{'revision': 5}, {'revision': 6, 'services': ['notes', 'world-clocks']},
+                                         {'revision': 7, 'services': ['*']}])), 3)
+        self.assertEqual(cal.call_count, 3)
+        state = sync._load_state(self.env)
+        state[self.scope + '|pulled-at'] = 0
+        sync._save_state(state, self.env)
+        self.run_watch(self.client(iter([{'revision': 8, 'services': ['notes']}])), 1)
+        self.assertEqual(cal.call_count, 4, 'the quarter-hourly full pull is kept')
+
+    def test_debounce_sends_once_quiet_and_keeps_passes_apart(self):
+        naps = []
+        stamps = iter([1, 2, 3, 3])
+        with mock.patch.object(sync, 'connect_data_directory', return_value=Path(self.tmp.name) / 'connect'):
+            sync._debounce(lambda: next(stamps), 2, 15, naps.append, lambda: 1000.0, self.env)
+            self.assertEqual(naps, [2, 2, 2], 'waits for one quiet interval after the last change')
+            for _ in range(sync.PASS_BURST):
+                naps.clear()
+                sync._debounce(lambda: 9, 2, 15, naps.append, lambda: 1000.0, self.env)
+                self.assertEqual(naps, [2], 'a short burst of passes goes at once')
+                sync._pass_budget(self.env, lambda: 1000.0, 15, take=True)
+            naps.clear()
+            sync._debounce(lambda: 9, 2, 15, naps.append, lambda: 1005.0, self.env)
+            self.assertEqual([round(nap, 6) for nap in naps], [10, 2], 'then one pass per spacing while edits continue')
+            naps.clear()
+            busy = iter(range(100))
+            sync._debounce(lambda: next(busy), 2, 0, naps.append, lambda: 2000.0, self.env)
+            self.assertEqual(sum(naps), sync.DEBOUNCE_LONGEST_SECONDS, 'busy sources still go out')
+
+    def test_a_send_only_pass_leaves_other_devices_changes_to_the_watch(self):
+        cal = self.seams(calendar=lambda **kw: 'calendar: connected')
+        seen = []
+        cal.side_effect = lambda **kw: seen.append(kw['remote_changed']) or 'calendar: connected'
+        http = self.client(iter([{'revision': 5}, {'revision': 9}]))
+        sync.push(environment=self.env, http=http, out=io.StringIO())
+        self.assertEqual(sync._load_state(self.env)[self.scope + '|revision'], 5)
+        sync.push(environment=self.env, http=http, out=io.StringIO(), pull=False)
+        self.assertEqual(seen, [True, False], 'a send-only pass fetches nothing for other devices')
+        self.assertEqual(sync._load_state(self.env)[self.scope + '|revision'], 5,
+                         'and does not claim revision 9 was fetched')
+
+    def test_capped_photo_rounds_follow_at_once(self):
+        cal = self.seams(calendar=lambda **kw: 'calendar: connected')
+        rounds = []
+        def photos(**kw):
+            rounds.append(kw['remote_changed'])
+            state = kw['state']
+            state[f"{kw['scope']}|photos"] = {'more': len(rounds) < 3}
+            return 'photos: some'
+        with mock.patch('prairie_apps.connect_photos.sync_photos', side_effect=photos), \
+                mock.patch('prairie_apps.connect_services.enabled_services',
+                           return_value={'notes': True, 'calendar': True, 'contacts': False, 'photos': True,
+                                         'world-clocks': False, 'weather-places': False, 'messages': False,
+                                         'calls': False, 'tide-sources': False, 'leaf-books': False}):
+            self.run_watch(self.client(iter([{'revision': 5}, {'revision': 5}, {'revision': 5},
+                                             {'revision': 5, 'services': []}])), 4)
+        self.assertEqual(len(rounds), 3, 'rounds continue while the account has more')
+        self.assertEqual(cal.call_count, 1, 'follow-up rounds fetch photos only')
+        self.assertTrue(self.events[1].endswith('after=5&wait=0'), 'no long wait while photos are owed')
+        self.assertTrue(self.events[-1].endswith('after=5'), 'then the watch waits again')
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'inotify')
+    def test_local_changes_see_edits_in_the_folders_push_reads_only(self):
+        with mock.patch.dict(os.environ, self.env):
+            notes = sync.notes_store_path(self.env).parent  # the install in use (host or Flatpak)
+            notes.mkdir(parents=True)
+            monitor = sync.LocalChanges(self.env)
+            self.addCleanup(monitor.close)
+            monitor.refresh()
+            self.assertFalse(monitor.wait(0.2))
+            (Path(self.tmp.name) / 'elsewhere.txt').write_text('x')
+            self.assertFalse(monitor.wait(0.2), 'a change outside the sources is ignored')
+            (notes / 'notes.sqlite3').write_text('x')
+            self.assertTrue(monitor.wait(1))
+            photos = Path(self.tmp.name) / 'Photos'
+            photos.mkdir()
+            with mock.patch('prairie_apps.connect_photos.library_directory', return_value=photos):
+                monitor.refresh()
+                (photos / 'a.png').write_bytes(b'x')
+                self.assertTrue(monitor.wait(1), 'a folder made later is watched after a refresh')
+
+    def test_local_edits_are_pushed_from_the_watch_process_and_retried(self):
+        import threading
+        stop = threading.Event()
+        events = iter([True, False, True, True])
+        class Monitor:
+            def refresh(self):
+                pass
+            def wait(self, timeout):
+                try:
+                    return next(events)
+                except StopIteration:
+                    stop.set()
+                    return False
+        calls = []
+        def fake_push(**kw):
+            calls.append(kw)
+            if len(calls) == 2:
+                raise sync.ConnectError('offline')
+        stamps = iter([0, 1, 1, 2, 2, 2, 3, 3])
+        with mock.patch.object(sync, 'push', side_effect=fake_push), \
+                mock.patch.object(stop, 'wait', return_value=False), contextlib.redirect_stderr(io.StringIO()):
+            sync._local_pushes(self.env, io.StringIO(), stop, monitor=Monitor(), stamp=lambda: next(stamps))
+        self.assertEqual(len(calls), 3, 'one push per change; a failed one is retried')
+        self.assertEqual((calls[0]['debounce'], calls[0]['spacing'], calls[0]['pull']),
+                         (sync.LOCAL_DEBOUNCE_SECONDS, sync.LOCAL_SPACING_SECONDS, False))
+        events = iter([True, True])
+        stop.clear()
+        calls.clear()
+        with mock.patch.object(sync, 'push', side_effect=fake_push), contextlib.redirect_stderr(io.StringIO()):
+            sync._local_pushes(self.env, io.StringIO(), stop, monitor=Monitor(), stamp=lambda: 7)
+        self.assertEqual(calls, [], 'events that change no source (a sync opening the store) push nothing')
 
     def test_invalid_cursor_never_overwrites_a_checkpoint(self):
         for value in (-1, True, '7', None):

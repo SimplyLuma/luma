@@ -84,6 +84,18 @@ EXIT_REENROL = 3
 MAX_SETTLE_ROUNDS = 5
 # How long the watcher lets a burst of changes on the hub gather before it syncs.
 WATCH_COALESCE_SECONDS = 0.25
+# --debounce never holds edits back longer than this, however busy the sources.
+DEBOUNCE_LONGEST_SECONDS = 20.0
+# --spacing is a budget, not a fixed gap: this many passes may go at once
+# (an edit, the pass that follows a received change, another edit), then
+# one per --spacing seconds while edits continue.
+PASS_BURST = 3
+# Services the hub may name in a change event that a pass can fetch on their
+# own. Any other name, or none, means a whole pass.
+TARGETED_SERVICES = frozenset({"notes", "notes-layout", "photos"})
+# The watch process sends local edits itself (LocalChanges).
+LOCAL_DEBOUNCE_SECONDS = 2.0
+LOCAL_SPACING_SECONDS = 15.0
 
 
 class HubResponseError(ConnectError):
@@ -588,19 +600,37 @@ def source_stamp(environment: dict[str, str] | None = None) -> int:
         newest = max(newest, source_marker(environment).stat().st_mtime_ns)
     except OSError:
         pass
+    # The Photos catalog (albums, favourites, edits, Recently Deleted): its database and WAL,
+    # never -shm, which every reader writes.
+    from .connect_photo_library import catalog_path, trash_folders
+    catalog = catalog_path(environment)
+    # Emptying or restoring from a Trash changes only the folder itself.
+    for path in (catalog, catalog.with_name(catalog.name + "-wal"), *trash_folders(environment)):
+        try:
+            newest = max(newest, path.stat().st_mtime_ns)
+        except OSError:
+            continue
     return newest
 
 
 def push(*, hub: str = "", dry_run: bool = False, environment: dict[str, str] | None = None,
          transport=send_json, contacts_loader=None, notes_path: Path | None = None,
          out=None, force: bool = False, settle: float = 0.0, sleep=time.sleep,
-         stamp=None, http=None, observed_revision=None, collaboration_only=False) -> int:
+         stamp=None, http=None, observed_revision=None, collaboration_only=False,
+         debounce: float = 0.0, spacing: float = 0.0, clock=time.time,
+         only: frozenset | None = None, pull: bool = True) -> int:
     """Push Contacts and Notes snapshots that changed since the last success.
 
-    ``settle`` waits for a burst of edits to finish before reading. If the
-    sources are written again while a push is under way, the push repeats
-    (a bounded number of times) so the last edit is never left behind until
-    the next timer. Prints counts and field names only.
+    ``settle`` waits a fixed time for a burst of edits to finish before
+    reading. ``debounce`` instead waits until the sources have been quiet that
+    long (at most DEBOUNCE_LONGEST_SECONDS), and ``spacing`` keeps passes that
+    far apart, so one edit goes out in seconds while steady typing costs a
+    pass every ``spacing`` seconds after a short burst. If the sources are written again while a
+    push is under way, the push repeats (a bounded number of times) so the
+    last edit is never left behind until the next timer. ``only`` limits the
+    pass to the services the hub said moved (TARGETED_SERVICES). Without
+    ``pull`` the pass only sends: what other devices changed is left to the
+    watch, which fetches exactly that. Prints counts and field names only.
     """
     stamp = stamp or (lambda: source_stamp(environment))
     # Shared lists and photos need more than a JSON POST; they run with the
@@ -614,20 +644,65 @@ def push(*, hub: str = "", dry_run: bool = False, environment: dict[str, str] | 
     for _round in range(MAX_SETTLE_ROUNDS):
         if settle > 0:
             sleep(settle)
+        if debounce > 0 and not dry_run:
+            _debounce(stamp, debounce, spacing, sleep, clock, environment)
         before = stamp()
         with _sync_lock(environment):
+            if debounce > 0 and spacing > 0 and not dry_run:
+                _pass_budget(environment, clock, spacing, take=True)
             _push_once(hub=hub, dry_run=dry_run, environment=environment, transport=transport,
                        contacts_loader=contacts_loader, notes_path=notes_path, out=out, force=force,
                        http=http, observed_revision=observed_revision,
-                       collaboration_only=collaboration_only)
-        if dry_run or settle <= 0 or stamp() == before:
+                       collaboration_only=collaboration_only, only=only, pull=pull)
+        if dry_run or (settle <= 0 and debounce <= 0) or stamp() == before:
             return 0
     return 0
 
 
+def _pass_budget(environment: dict[str, str] | None, clock, spacing: float, take: bool = False) -> float:
+    """Passes this device may start now (--spacing), refilled one per
+    ``spacing`` seconds up to PASS_BURST. Kept beside the sync state; not a
+    source, so it never retriggers a sync."""
+    path = connect_data_directory(environment) / "pass-budget"
+    now = clock()
+    try:
+        tokens, updated = (float(value) for value in path.read_text().split())
+    except (OSError, ValueError):
+        tokens, updated = float(PASS_BURST), now
+    tokens = min(float(PASS_BURST), tokens + max(0.0, now - updated) / spacing)
+    if take:
+        try:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            path.write_text(f"{max(0.0, tokens - 1)} {now}\n")
+        except OSError:
+            pass
+    return tokens
+
+
+def _debounce(stamp, quiet: float, spacing: float, sleep, clock, environment) -> None:
+    """Wait until the sources stop changing for ``quiet`` seconds, and until
+    the --spacing budget allows another pass."""
+    waited = 0.0
+    if spacing > 0:
+        tokens = _pass_budget(environment, clock, spacing)
+        if tokens < 1:
+            gap = (1 - tokens) * spacing
+            sleep(gap)
+            waited += gap
+    previous = stamp()
+    while waited < DEBOUNCE_LONGEST_SECONDS:
+        sleep(quiet)
+        waited += quiet
+        current = stamp()
+        if current == previous:
+            return
+        previous = current
+
+
 def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, transport,
                contacts_loader, notes_path: Path | None, out, force: bool, http=None,
-               observed_revision=None, collaboration_only=False) -> None:
+               observed_revision=None, collaboration_only=False, only: frozenset | None = None,
+               pull: bool = True) -> None:
     stream = sys.stdout if out is None else out
     identity = load_identity(environment)
     if identity is None:
@@ -667,9 +742,17 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
     if not profile_ready(NOTES, environment):
         enabled['notes'] = False
         print('Notes: open the app to finish the native profile handoff before syncing.', file=stream)
+    if only is not None:
+        # The hub named what moved; everything else is as this device left it.
+        notes_moved = bool(only & {"notes", "notes-layout"})
+        enabled = {name: on and (name in only or (name == "notes" and notes_moved))
+                   for name, on in enabled.items()}
+        enabled.setdefault("notes", notes_moved)
+        enabled.setdefault("contacts", False)
     # Collaboration uses the same live-change owner and local file invalidation
     # as personal sync; memberships are rechecked on every operation.
-    if http is not None and not dry_run and enabled.get("notes", True) and transport is send_json:
+    if (http is not None and not dry_run and enabled.get("notes", True) and transport is send_json
+            and only is None):
         from .collaboration import sync_notes_collaboration
         try:
             result = sync_notes_collaboration(environment=environment, http=http, store_path=notes_store)
@@ -687,7 +770,7 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
                 problems.append(error)
         except ConnectError as error:
             problems.append(error)
-    if http is not None and not dry_run and transport is send_json:
+    if http is not None and not dry_run and transport is send_json and only is None:
         from .tasks_collaboration import sync_tasks_collaboration
         try:
             count = sync_tasks_collaboration(environment=environment, http=http)
@@ -851,7 +934,7 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
     if http is not None:
         _sync_shared(identity=identity, address=address, http=http, state=state, scope=scope,
                      environment=environment, stream=stream, problems=problems, own_bumps=own_bumps,
-                     observed_revision=observed_revision, force=force)
+                     observed_revision=observed_revision, force=force, only=only, pull=pull)
     if problems:
         if observed_revision is not None:
             raise PartialSyncError(problems[0], observed_revision)
@@ -967,9 +1050,33 @@ def _remote_changed(state: dict, scope: str, revision: int, own_bumps: int) -> b
     return revision not in (previous, previous + own_bumps)
 
 
+def _still_signed_in(environment: dict[str, str] | None, scope: str) -> bool:
+    """Whether ``scope``'s registration is still this device's: another sign-in replaces device.json."""
+    identity = load_identity(environment)
+    return identity is not None and scope.endswith(f"|{identity.device_id}")
+
+
+def _photo_account(state: dict, scope: str, *, http, address: str, token: str) -> str:
+    """The account of this registration, as connect_photo_owner.py knows it. The first time, what this device
+    remembered of the photo files under an earlier registration of the same account comes along."""
+    from .connect_photo_owner import registration_account
+    account = registration_account(state, scope, http=http, address=address, token=token)
+    if f"{scope}|photos" not in state:
+        earlier = [key[:-len("|photos")] for key in state if key.endswith("|photos")]
+        earlier = [other for other in earlier if state.get(f"{other}|account") == account]
+        for other in earlier:
+            record = state.pop(f"{other}|photos")
+            state.pop(f"{other}|account", None)
+            # As forget_state(): never again what was deleted here, and the library is sent whole.
+            state[f"{scope}|photos"] = {key: value for key, value in record.items()
+                                        if key not in ("manifest", "count", "pending", "more")}
+    return account
+
+
 def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, scope: str,
                  environment: dict[str, str] | None, stream, problems: list, own_bumps: int = 0,
-                 observed_revision=_UNOBSERVED_REVISION, force: bool = False) -> None:
+                 observed_revision=_UNOBSERVED_REVISION, force: bool = False,
+                 only: frozenset | None = None, pull: bool = True) -> None:
     """World clocks, Weather places and Photos. Each stands alone."""
     from .connect_collections import active_collections, sync_collection
     from .connect_photos import PhotoSyncError, sync_photos
@@ -985,11 +1092,35 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
     except ConnectError as error:
         problems.append(error)
         return
-    remote_changed = revision is None or _remote_changed(state, scope, revision, own_bumps)
-    complete = revision is not None and not problems
+    remote_changed = pull and (revision is None or _remote_changed(state, scope, revision, own_bumps))
+    # A pass that only sent has not fetched what moved: the watch still will.
+    complete = pull and revision is not None and not problems
     from .connect_services import SERVICE_OF, enabled_services
     enabled = enabled_services(connect_data_directory(environment))
-    tasks = [(collection.name, lambda c=collection: sync_collection(
+    # Deletions, albums, edits and favourites (end-to-end encrypted, connect_photo_library.py):
+    # first, so an edit in Photos goes out before the slower services, and before the files, so
+    # nothing deleted elsewhere is downloaded; again after the files, for what just arrived.
+    from .connect_photo_library import PhotoLibrarySyncError, sync_photo_library
+
+    def photo_account() -> str:
+        return _photo_account(state, scope, http=http, address=address, token=identity.token)
+
+    def photo_library(fetch: bool) -> str:
+        photo_account()
+        return sync_photo_library(environment=environment, state=state, scope=scope, fetch=fetch, accept_drop=force,
+                                  signed_in=lambda: _still_signed_in(environment, scope))
+
+    def photo_files() -> str:
+        # The files aren't divided by account: another account than the library's sends and gets none.
+        from .connect_photo_owner import held
+        from .connect_photos import library_directory
+        why = held(environment, library_directory(environment), account=photo_account())
+        return f"photos: {why}" if why else sync_photos(
+            address=address, token=identity.token, device_id=identity.device_id, http=http, state=state,
+            scope=scope, environment=environment, remote_changed=remote_changed, accept_drop=force)
+
+    tasks = [("photo-library", lambda: photo_library(pull))]
+    tasks += [(collection.name, lambda c=collection: sync_collection(
         c, address=address, token=identity.token, http=http, state=state, scope=scope,
         environment=environment, remote_changed=remote_changed)) for collection in active_collections(environment)]
     from .connect_calendar import CalendarSyncError, sync_calendar
@@ -1026,10 +1157,11 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
     tasks.append(("tide-sources", lambda: sync_tide(
         address=address, token=identity.token, http=http, state=state, scope=scope,
         environment=environment, remote_changed=remote_changed)))
-    tasks.append(("photos", lambda: sync_photos(
-        address=address, token=identity.token, device_id=identity.device_id, http=http, state=state,
-        scope=scope, environment=environment, remote_changed=remote_changed, accept_drop=force)))
+    tasks.append(("photos", photo_files))
+    tasks.append(("photo-library", lambda: photo_library(False)))
     for label, task in tasks:
+        if only is not None and label not in only and not (label == "photo-library" and "photos" in only):
+            continue
         if not enabled.get(SERVICE_OF.get(label, label), True):
             continue
         try:
@@ -1040,7 +1172,8 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
             _note_backoff(state, scope, error, environment)
             complete = False
             problems.append(ConnectError(f"The hub refused {label}: {error}"))
-        except (ConnectError, PhotoSyncError, CalendarSyncError, ContactsSyncError, TideSyncError, OSError) as error:
+        except (ConnectError, PhotoSyncError, PhotoLibrarySyncError, CalendarSyncError, ContactsSyncError,
+                TideSyncError, OSError) as error:
             complete = False
             problems.append(ConnectError(f"{label}: {error}"))
         except Exception as error:  # one service failing must not stop the others
@@ -1051,9 +1184,213 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
         # The revision read before pulling, so a change made meanwhile is
         # still seen as new next time.
         state[f"{scope}|revision"] = revision
-        if remote_changed:
+        if remote_changed and only is None:
             state[f"{scope}|pulled-at"] = time.time()
         _save_state(state, environment)
+
+
+class LocalChanges:
+    """inotify on exactly the folders push reads (the installs in use, the
+    Photos library and its Screenshots folder, Tide's sources marker).
+
+    Replaces the path unit's static list as the live trigger: systemd watches
+    the parent of every listed path that does not exist and, on any event
+    there, closes and re-adds all of the unit's watches, so a change in a real
+    folder at that moment was lost (measured: 3 of 6 photos added on the
+    Surface never triggered). Folders that appear later are picked up on the
+    next refresh.
+    """
+
+    _IN_NONBLOCK, _IN_CLOEXEC = 0o4000, 0o2000000
+    _MASK = (0x2 | 0x4 | 0x8 | 0x40 | 0x80 | 0x100 | 0x200)  # modify attrib close_write moved create delete
+
+    def __init__(self, environment: dict[str, str] | None = None) -> None:
+        import ctypes
+        import ctypes.util
+        self.environment = environment
+        self.libc = ctypes.CDLL(ctypes.util.find_library("c") or None, use_errno=True)
+        self.fd = self.libc.inotify_init1(self._IN_NONBLOCK | self._IN_CLOEXEC)
+        if self.fd < 0:
+            raise OSError(ctypes.get_errno(), "inotify is not available")
+        self.watched: dict[int, tuple[Path, str | None]] = {}
+
+    def wanted(self) -> list[tuple[Path, str | frozenset | None]]:
+        """(folder, only this name (or these) or None for any) for every source."""
+        from .connect_photos import library_directory
+        from .connect_tide import source_marker
+        found = [(directory, None) for directory in source_directories(self.environment)]
+        found.append((library_directory(self.environment) / "Screenshots", None))
+        from .connect_photo_library import catalog_path, trash_folders
+        catalog = catalog_path(self.environment)
+        found.append((catalog.parent, frozenset({catalog.name, catalog.name + "-wal"})))
+        found += [(folder, None) for folder in trash_folders(self.environment)]
+        try:
+            marker = source_marker(self.environment)
+            found.append((marker.parent, marker.name))
+        except Exception:  # Tide's library could not be resolved: nothing to watch
+            pass
+        return found
+
+    def refresh(self) -> None:
+        known = {(str(folder), name) for folder, name in self.watched.values()}
+        for folder, name in self.wanted():
+            if (str(folder), name) in known or not folder.is_dir():
+                continue
+            descriptor = self.libc.inotify_add_watch(self.fd, os.fsencode(folder), self._MASK)
+            if descriptor >= 0:
+                self.watched[descriptor] = (folder, name)
+
+    def wait(self, timeout: float) -> bool:
+        """True once a source changed; False after ``timeout`` with none."""
+        import select
+        import struct
+        ready, _, _ = select.select([self.fd], [], [], timeout)
+        if not ready:
+            return False
+        changed = False
+        while True:
+            try:
+                data = os.read(self.fd, 64 * 1024)
+            except BlockingIOError:
+                break
+            offset = 0
+            while offset + 16 <= len(data):
+                descriptor, mask, _cookie, length = struct.unpack_from("iIII", data, offset)
+                name = data[offset + 16:offset + 16 + length].split(b"\0", 1)[0].decode(errors="replace")
+                offset += 16 + length
+                if mask & 0x8000:  # IN_IGNORED: the folder went away
+                    self.watched.pop(descriptor, None)
+                    continue
+                wanted = self.watched.get(descriptor, (None, None))[1]
+                if wanted is None or name == wanted or (isinstance(wanted, frozenset) and name in wanted):
+                    changed = True
+        return changed
+
+    def close(self) -> None:
+        os.close(self.fd)
+
+
+def _local_pushes(environment: dict[str, str] | None, stream, stop, monitor=None,
+                  refresh_seconds: float = 30.0, stamp=None) -> None:
+    """Push local edits from inside the watch process: --debounce 2 and the
+    --spacing 15 budget, as the push service does."""
+    stamp = stamp or (lambda: source_stamp(environment))
+    try:
+        monitor = monitor or LocalChanges(environment)
+    except OSError as error:
+        print(f"luma-connect-sync: local changes are left to the timer ({error})", file=sys.stderr)
+        return
+    delay = 60.0
+    pending = False
+    # A sync opens the Notes store too (SQLite makes and removes its -wal and
+    # -shm files): an event that left the sources as the last push did is not
+    # an edit, or every push would start the next one.
+    last = stamp()
+    while not stop.is_set():
+        monitor.refresh()
+        if monitor.wait(refresh_seconds) and stamp() != last:
+            pending = True
+        if not pending or stop.is_set():
+            continue
+        try:
+            push(environment=environment, out=stream, debounce=LOCAL_DEBOUNCE_SECONDS,
+                 spacing=LOCAL_SPACING_SECONDS, pull=False)
+            pending, delay = False, 60.0
+            last = stamp()
+        except AuthorisationError as error:
+            print(f"luma-connect-sync: {error}", file=sys.stderr)
+            return
+        except PartialSyncError as error:
+            # The rest went; the service that failed is retried by the timer.
+            print(f"luma-connect-sync: {error}", file=sys.stderr)
+            pending, delay = False, 60.0
+        except ConnectError as error:
+            # Offline, rate-limited or hub trouble: the edit waits on disk.
+            print(f"luma-connect-sync: {error}; local changes retry in {int(delay)}s", file=sys.stderr)
+            stop.wait(delay)
+            delay = min(delay * 2, 1800.0)
+
+
+def _zone_wakes(environment: dict[str, str] | None, scope: str, stream, stop, *, http, address: str, token: str,
+                wait_seconds: int = 290) -> None:
+    """Fetch the photos-library zone as soon as Sync's Hub says the account moved.
+
+    Its records are Connect Sync's (end-to-end encrypted, read through
+    luma-connect-syncd), so the prairie event stream never names them; this
+    waits on Sync's long-poll (a read: the device token, no key). A wake
+    costs one request; the library is read only when the zone changed.
+    """
+    from .connect_photo_library import AccountChanged, PhotoLibrarySyncError, ZoneUnavailable, Zone, sync_photo_library
+
+    def wait(after: int, seconds: int) -> int:
+        return int(http.get_json(f"{address}/api/sync/v1/wait?after={after}&timeout={seconds}",
+                                 token=token, timeout=seconds + 30)["seq"])
+
+    def again() -> None:
+        nonlocal zone
+        zone, old = None, zone
+        if old is not None:
+            old.close()
+
+    zone, after, delay = None, None, 60.0
+    while not stop.is_set():
+        try:
+            if not _still_signed_in(environment, scope):
+                again()
+                return      # this token is another sign-in's; its own watch follows the zone
+            if zone is None:
+                zone = Zone(environment)
+                after = None
+            if after is None:
+                after = wait(0, 0)
+            seq = wait(after, wait_seconds)
+            if seq == after:
+                continue
+            after = seq
+            stop.wait(WATCH_COALESCE_SECONDS)
+            from .connect_services import enabled_services
+            if not enabled_services(connect_data_directory(environment)).get("photos", True):
+                continue
+            with _sync_lock(environment):
+                if not _still_signed_in(environment, scope):
+                    continue
+                try:
+                    moved = bool(zone.fetch())
+                except AccountChanged:      # the service restarted, or another sign-in: from the start
+                    moved = None
+                if moved is False:
+                    continue
+                state = _load_state(environment)
+                _photo_account(state, scope, http=http, address=address, token=token)
+                line = sync_photo_library(environment=environment, state=state, scope=scope, fetch=moved is None,
+                                          zone=zone, signed_in=lambda: _still_signed_in(environment, scope))
+                _save_state(state, environment)
+            print(line, file=stream)
+            delay = 60.0
+        except ZoneUnavailable as error:
+            print(f"luma-connect-sync: photo library not synced ({error}); trying again in 10 min", file=sys.stderr)
+            again()
+            stop.wait(600)
+        except PhotoLibrarySyncError as error:
+            print(f"luma-connect-sync: {error}", file=sys.stderr)
+            stop.wait(delay)
+            delay = min(delay * 2, 1800.0)
+        except Exception as error:  # offline, rate-limited: wait and start over
+            print(f"luma-connect-sync: photo library wake: {type(error).__name__}: {error}; "
+                  f"retrying in {int(delay)}s", file=sys.stderr)
+            again()
+            stop.wait(max(delay, float(getattr(error, "retry_after", 0) or 0)))
+            delay = min(delay * 2, 1800.0)
+
+
+def _targeted(services, state: dict, scope: str) -> frozenset | None:
+    """The services a pass fetches when the hub named only these, or None
+    for a whole pass. The quarter-hourly full pull still happens."""
+    if not services or not set(services) <= TARGETED_SERVICES:
+        return None
+    if time.time() - float(state.get(f"{scope}|pulled-at", 0) or 0) > FULL_PULL_SECONDS:
+        return None
+    return frozenset(services)
 
 
 def wake_aware_sleep(seconds: float, *, clock=time.time, monotonic=time.monotonic, step=time.sleep) -> bool:
@@ -1074,15 +1411,26 @@ def wake_aware_sleep(seconds: float, *, clock=time.time, monotonic=time.monotoni
 
 
 def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sleep=wake_aware_sleep,
-          rounds: int | None = None) -> int:
-    """Wait on the hub for account changes and sync as soon as one lands."""
+          rounds: int | None = None, local_changes: bool = False) -> int:
+    """Wait on the hub for account changes and sync as soon as one lands.
+    With ``local_changes``, also send this device's edits as they happen."""
     stream = sys.stdout if out is None else out
     http = http or HubClient()
     identity = load_identity(environment)
     if identity is None:
         raise ConnectError("This device is not enrolled with a Connect hub.")
+    if local_changes:
+        import threading
+        stop = threading.Event()
+        threading.Thread(target=_local_pushes, args=(environment, stream, stop),
+                         name="local-changes", daemon=True).start()
     address = hub_url(identity.hub)
     scope = f"{address}|{identity.device_id}"
+    if rounds is None:
+        import threading
+        threading.Thread(target=_zone_wakes, args=(environment, scope, stream, threading.Event()),
+                         kwargs={"http": http, "address": address, "token": identity.token},
+                         name="photo-library", daemon=True).start()
     after = -1
     delay = 5.0
     retry_pending = False
@@ -1090,31 +1438,51 @@ def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sle
         if rounds is not None:
             rounds -= 1
         try:
+            services = None
+            # Photos download in capped rounds; the next round follows at once
+            # instead of after the next change or the quarter-hourly timer.
+            more_photos = (after >= 0 and not retry_pending and
+                           bool(_load_state(environment).get(f"{scope}|photos", {}).get("more")))
             if after < 0:
                 revision = -2
                 collaboration_only = False
             else:
-                event = http.get_json(f"{address}/api/hub/sync/events?after={after}",
+                event = http.get_json(f"{address}/api/hub/sync/events?after={after}"
+                                      + ("&wait=0" if more_photos else ""),
                                       token=identity.token, timeout=80)
                 revision = _event_revision(event)
                 # Existing Hub protocol identifies cross-account document
                 # changes. They do not need a personal-library or DAV pass.
                 collaboration_only = event.get('services') == ['collaboration']
+                services = event.get('services') if isinstance(event.get('services'), list) else None
+                if more_photos and revision == after:
+                    push(environment=environment, http=http, out=stream, observed_revision=revision,
+                         only=frozenset({"photos"}))
+                    delay = 5.0
+                    continue
             if revision != after or retry_pending:
                 if after >= 0:
                     # Changes come in bursts (another device typing, or this
                     # device's own push still finishing); let them gather.
                     sleep(WATCH_COALESCE_SECONDS)
-                    known = _load_state(environment).get(f"{scope}|revision")
+                    state = _load_state(environment)
+                    known = state.get(f"{scope}|revision")
                     if not retry_pending and not collaboration_only and isinstance(known, int) and known >= revision:
                         # The change was this device's own, or the push service
                         # already brought this device up to it: nothing to fetch.
                         after = known
                         delay = 5.0
                         continue
+                    if not retry_pending and services == [] and revision > after:
+                        # Every change since was this device's own (the hub
+                        # leaves those out): nothing to fetch.
+                        after = revision
+                        delay = 5.0
+                        continue
+                only = _targeted(services, state if after >= 0 else {}, scope) if not retry_pending else None
                 push(environment=environment, http=http, out=stream,
                      observed_revision=revision if revision >= 0 else None,
-                     collaboration_only=collaboration_only)
+                     collaboration_only=collaboration_only, only=only)
                 after = max(after, revision if collaboration_only else
                             int(_load_state(environment).get(f"{scope}|revision", max(revision, 0))))
                 if not collaboration_only:
@@ -1182,11 +1550,15 @@ def status(*, environment: dict[str, str] | None = None, http=None) -> dict:
         except ConnectError as error:
             result["problem"] = str(error)
     reported = {item.get("id"): item for item in remote_row.get("services", [])}
+    from .connect_photo_owner import choice_open
     for service in SERVICES:
         remote = reported.get(service.id, {})
         services.append({"id": service.id, "name": service.name, "enabled": enabled[service.id],
                          "last_success_at": remote.get("last_success_at"), "item_count": remote.get("item_count"),
                          "on": service.on, "off": service.off})
+        if service.id == "photos":
+            # Another account's library: nothing syncs until the person says what happens to it.
+            services[-1]["choice_open"] = identity is not None and choice_open(environment)
     result["services"] = services
     return result
 
@@ -1365,8 +1737,15 @@ def sign_out(*, device_id: str = "", environment: dict[str, str] | None = None, 
                 if error.status not in (401, 404):
                     raise ConnectError(f"The hub could not sign this device out: {error}") from None
             stop_units()
-            for path in (device_file(environment), state_file(environment)):
-                path.unlink(missing_ok=True)
+            device_file(environment).unlink(missing_ok=True)
+            # Only what the photo files need when this account is back (_photo_account): what was deleted here
+            # isn't brought again.
+            kept = {key: value for key, value in state.items() if key.endswith("|photos")}
+            kept.update({key: state[key] for key in (f"{name[:-len('|photos')]}|account" for name in list(kept)) if key in state})
+            if any(key.endswith("|account") for key in kept):
+                _save_state(kept, environment)
+            else:
+                state_file(environment).unlink(missing_ok=True)
             # The cache of other devices' history is cloud data, not this device's.
             from .connect_messages import forget_cloud_history
             forget_cloud_history("all", environment)
@@ -1430,6 +1809,10 @@ def build_parser() -> argparse.ArgumentParser:
                          help="send every snapshot even if it has not changed")
     pushing.add_argument("--settle", type=float, default=0.0, metavar="SECONDS",
                          help="wait for edits to settle, and repeat if they continue")
+    pushing.add_argument("--debounce", type=float, default=0.0, metavar="SECONDS",
+                         help="wait until the sources are quiet this long, and repeat if they change")
+    pushing.add_argument("--spacing", type=float, default=0.0, metavar="SECONDS",
+                         help="with --debounce, keep passes at least this far apart")
     return parser
 
 
@@ -1441,7 +1824,7 @@ def main(argv: list[str] | None = None) -> int:
                   force=arguments.force)
             return 0
         if arguments.command == "watch":
-            return watch()
+            return watch(local_changes=True)
         if arguments.command == "status":
             report = status()
             if arguments.json:
@@ -1454,7 +1837,8 @@ def main(argv: list[str] | None = None) -> int:
                     for line in profile_lines(report["profile"]):
                         print(f"  {line}")
                 for item in report["services"]:
-                    print(f"  {item['name']}: {'on' if item['enabled'] else 'off'}")
+                    waits = " · not synced: these photos were synced with another Luma account" if item.get("choice_open") else ""
+                    print(f"  {item['name']}: {'on' if item['enabled'] else 'off'}{waits}")
                 for device in report["devices"]:
                     print(f"  device {device['name']} ({device['id']}){' · signed out' if device.get('revoked') else ''}")
             return 0
@@ -1494,7 +1878,8 @@ def main(argv: list[str] | None = None) -> int:
             sign_out(device_id=arguments.device)
             return 0
         return push(hub=arguments.hub, dry_run=arguments.dry_run, force=arguments.force,
-                    settle=max(0.0, arguments.settle))
+                    settle=max(0.0, arguments.settle), debounce=max(0.0, arguments.debounce),
+                    spacing=max(0.0, arguments.spacing))
     except AuthorisationError as error:
         print(f"luma-connect-sync: {error}", file=sys.stderr)
         return EXIT_REENROL

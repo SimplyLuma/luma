@@ -82,7 +82,7 @@ SERVICES = (
 SERVICE_IDS = tuple(service.id for service in SERVICES)
 # Sync steps that ride another service's switch: tasks share the calendar's
 # account; alarms are Clock's, like world clocks.
-SERVICE_OF = {"tasks": "calendar",
+SERVICE_OF = {"tasks": "calendar", "photo-library": "photos",
               **{f"clock-alarms-{klass}": "world-clocks" for klass in ("computer", "handheld", "tv")}}
 
 

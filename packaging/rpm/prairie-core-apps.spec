@@ -328,7 +328,7 @@ timeout 120s xvfb-run -a --server-args="-screen 0 1920x1080x24" dbus-run-session
 rm -rf "$username_root"
 # Luma Hub sync engine: exporter, shared lists/photos, Tide sources, messages/calls logs,
 # and which install (system package or Flatpak) of each synced app it targets.
-for unit in connect_sync_unit connect_profile_unit connect_shared_unit connect_tide_unit connect_messages_unit messages_cloud_unit connect_leaf_unit messages_accounts_unit connect_installs_unit connect_notes_unit connect_watch_unit notes_model_unit notes_layout_sync_unit notes_crdt_unit connect_calendar_unit connect_tasks_unit connect_hardening_unit collaboration_recipients_unit collaboration_ownership_unit collaboration_transport_unit collaboration_generation_unit phone_shared_data_unit; do
+for unit in connect_sync_unit connect_profile_unit connect_shared_unit connect_tide_unit connect_messages_unit messages_cloud_unit connect_leaf_unit messages_accounts_unit connect_installs_unit connect_notes_unit connect_watch_unit connect_photo_library_unit connect_photo_accounts_unit notes_model_unit notes_layout_sync_unit notes_crdt_unit connect_calendar_unit connect_tasks_unit connect_hardening_unit collaboration_recipients_unit collaboration_ownership_unit collaboration_transport_unit collaboration_generation_unit phone_shared_data_unit; do
   env PYTHONPATH=%{buildroot}%{python3_sitelib} HOME=$(mktemp -d) python3 tests/$unit.py
 done
 # Notes invitation kinds, readonly recovery and live metadata invalidation.
@@ -636,9 +636,15 @@ python3 tests/connect_native_session.py -- python3 tests/calls_connect_runtime_s
 %post
 update-desktop-database %{_datadir}/applications >/dev/null 2>&1 || :
 gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 || :
+# The preset is only read when it is applied: without this, images and fresh
+# installs never start Connect sync for Notes, Photos, Contacts and the rest.
+%systemd_user_post luma-connect-sync.timer luma-connect-sync.path luma-connect-sync-watch.service
 
 %posttrans
 systemctl --global enable prairie-messages-daemon.service >/dev/null 2>&1 || :
+
+%preun
+%systemd_user_preun luma-connect-sync.timer luma-connect-sync.path luma-connect-sync-watch.service
 
 %postun
 %systemd_user_postun_with_restart luma-app-host.service
@@ -733,6 +739,17 @@ gtk-update-icon-cache --force --quiet %{_datadir}/icons/hicolor >/dev/null 2>&1 
   has is replaced only by a newer copy.
 - Connect: Tide playlists and favourite songs follow (tide-library); Notes
   page details (formatting, icon, place) and folders follow on Luma devices.
+- Connect: sync starts on every install: the package applies its preset, so
+  the path, watch and timer units are enabled in images too.
+- Connect: Notes pictures are read and kept beside the Notes library in use
+  (the Flatpak's), so pictures added on one device reach the others.
+- Connect: edits go out about 2 s after the sources go quiet (was a fixed
+  20 s), from the watch service, which watches exactly the folders sync reads
+  (the path unit lost changes beside folders that do not exist); passes stay
+  within a small budget while edits continue, and only send.
+- Connect: a change the hub names as Notes or Photos fetches only that
+  service; capped photo download rounds follow one another at once.
+- Connect: contacts refresh no longer waits 30 s for the address book.
 * Wed Nov 25 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-1.luma.139
 - Photos: the photo is the edit bar's target (ActionEditor target=, this
   platform release), so dragging the crop frame works and keeps the editor open.

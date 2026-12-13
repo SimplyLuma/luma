@@ -8,9 +8,11 @@ StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
-# --settle lets a burst of edits finish and repeats if edits land mid-push.
-# Unchanged snapshots are skipped locally, so timer runs cost no network.
-ExecStart=/usr/bin/luma-connect-sync push --settle 20
+# --debounce sends once the sources are quiet for 2 s and repeats if edits land
+# mid-push; --spacing keeps passes 15 s apart while edits continue, inside the
+# hub's per-device request budget. Unchanged snapshots are skipped locally, so
+# timer runs cost no network.
+ExecStart=/usr/bin/luma-connect-sync push --debounce 2 --spacing 15
 # Offline, rate-limited or hub trouble (exit 1): back off from 1 to 30 minutes.
 # A revoked device (exit 3) must be enrolled again; retrying cannot help.
 Restart=on-failure
