@@ -12,6 +12,7 @@ import {fitPlace, matchDisplay, relativePlace, restack, samePlace, tabletIndex, 
 
 // How long a launch from the tablet waits for its window.
 const LAUNCH_MS = 15000;
+const MOVE_MS = 10000;
 // How often, and how many times, a window is asked for its place.
 const SETTLE_MS = 100, SETTLE_TRIES = 15;
 const CHANGE_MS = 1500;
@@ -30,6 +31,7 @@ export class Displays {
         this._origins = new Map();
         this._returned = new Map();
         this._launches = [];
+        this._bound = new Map(); // window -> {index, at}: the display it is on its way to
         this._reported = null;
         this._used = null;
         this._usedIndex = -1;
@@ -43,6 +45,7 @@ export class Displays {
         this._changedAt = Date.now();
         // Counts from when arrange() sees it: under the lock that is much later.
         this._missed = true;
+        this._bound.clear();
         this._layout = this._readLayout();
         this._tabletIndex = tabletIndex(this.list, Main.layoutManager.primaryIndex);
     }
@@ -77,8 +80,19 @@ export class Displays {
     }
 
     onTablet(window) {
-        return !this.split || window?.get_monitor() === this._tabletIndex ||
-            Boolean(this._settling.get(window)?.kept);
+        if (!this.split) return true;
+        const monitor = this._monitorOf(window);
+        return monitor === this._tabletIndex || Boolean(this._settling.get(window)?.kept);
+    }
+    // A Wayland window is on its new display only once its application has
+    // answered. Until then it still reports the one it was created on, and
+    // filling that one would hold it there. One that never answers, or was
+    // moved again meanwhile, counts where it is.
+    _monitorOf(window) {
+        const bound = this._bound.get(window);
+        if (bound && window.get_monitor() !== bound.index && Date.now() - bound.at < MOVE_MS) return bound.index;
+        this._bound.delete(window);
+        return window?.get_monitor();
     }
 
     report() {
@@ -109,12 +123,12 @@ export class Displays {
     used(window) {
         if (window && !ordinary(window)) return;
         this._used = window;
-        this._usedIndex = window?.get_monitor() ?? this._tabletIndex;
+        this._usedIndex = this._monitorOf(window) ?? this._tabletIndex;
     }
     created(window) {
         if (!this.split) return;
         // It may have moved since, or be gone.
-        if (this._used?.get_compositor_private()) this._usedIndex = this._used.get_monitor();
+        if (this._used?.get_compositor_private()) this._usedIndex = this._monitorOf(this._used);
         this._origins.set(window, this._usedIndex);
         const forget = () => {
             window.disconnect(id);
@@ -139,7 +153,13 @@ export class Displays {
         if (!this.split || !ordinary(window) || window.get_transient_for()) return;
         const id = this.home._tasks._appId(window);
         this._launches = this._launches.filter(launch => launch.id !== id);
-        if (window.get_monitor() !== target) window.move_to_monitor(target);
+        if (window.get_monitor() === target) return;
+        this._bound.set(window, {index: target, at: Date.now()});
+        const gone = window.connect('unmanaged', () => {
+            window.disconnect(gone);
+            this._bound.delete(window);
+        });
+        window.move_to_monitor(target);
     }
 
     // The app's own window on the tablet, or the one it has on another display.
@@ -158,6 +178,7 @@ export class Displays {
         }
         this._forget(window);
         window.unminimize();
+        this._bound.delete(window);
         window.move_to_monitor(this._tabletIndex);
         // A Wayland window is there only once its application has answered.
         if (then) {

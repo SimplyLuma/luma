@@ -188,6 +188,28 @@ for (const [pointer, inUse, opens] of [[0, 1, 1], [1, 1, 1], [0, 0, 0], [1, 0, 0
     s.displayRules.arrange();
     equal(s.home._windows.has(opening), opens === 0, `${name}: the tablet has only its own apps`);
 }
+// Its application answers the move later: until then the window still reports
+// the tablet. Filled there, it stayed there.
+{
+    const s = scene(), other = s.window('other', 1);
+    s.displayRules.used(other);
+    const slow = s.window('slow', 0), {move_to_monitor: move} = slow;
+    slow.move_to_monitor = () => {};
+    s.displayRules.created(slow);
+    s.displayRules.place(slow);
+    equal([slow.monitor, s.displayRules.onTablet(slow)], [0, false], 'on its way to the monitor: not a tablet window');
+    s.displayRules.arrange();
+    equal([slow.full, s.home._windows.has(slow)], [false, false], 'nor taken by the next arrangement');
+    s.displayRules.used(slow);
+    const next = s.window('next', 0);
+    s.displayRules.created(next);
+    s.displayRules.place(next);
+    equal(next.monitor, 1, 'an app opened from it meanwhile opens beside it');
+    move(1);
+    equal(s.displayRules.onTablet(slow), false, 'there');
+    move(0);
+    equal(s.displayRules.onTablet(slow), true, 'and brought back later: a tablet window');
+}
 // One that opens minimized is never shown.
 {
     const s = scene(), opening = s.window('opening', 0, {minimized: true});
