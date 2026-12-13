@@ -223,8 +223,12 @@ class Adopt(Case):
 
     def test_nothing_here(self):
         self.update(); self.join("A"); self.sync(fails=True)
+        self.assertNotIn("held_reason", self.row(), "an empty folder of this home: the account's photos arrive")
+
+    def test_a_folder_that_was_not_empty_before(self):
+        self.put("old.jpg", "old"); self.update(); self.join("A"); (self.root / "old.jpg").unlink(); self.sync(fails=True); self.sync(fails=True)
         row = self.row()
-        self.assertEqual((row["held_reason"], row["local_count"], "answers" in row), (library.OWNER_UNKNOWN, 0, False))
+        self.assertEqual((row["held_reason"], "local_count" in row, "answers" in row), (library.OWNER_UNKNOWN, False, False))
         self.assertFalse(self.say())
 
     def test_another_accounts_stay(self):
@@ -351,7 +355,7 @@ class Rounds(Case):
         """The service goes on by itself until the photos are in, and a page written meanwhile goes with the next round."""
         for number in range(6):
             self.put(f"{number}.jpg", f"photo {number}")
-        self.update(); self.join("A"); self.sync(fails=True); self.assertTrue(self.say(services=self.ON))
+        self.update(); self.join("A"); self.sync(fails=True); self.assertTrue(self.say(services={"photos"}), "no page was here")
         sent, calls = [], []
         real = photos.scan
         def scan(*args, **kw):
