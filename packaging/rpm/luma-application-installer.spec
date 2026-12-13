@@ -36,6 +36,7 @@ BuildRequires:  glib2
 # test_application_socket starts a PipeWire server with the socket file.
 BuildRequires:  pipewire
 BuildRequires:  pipewire-utils
+BuildRequires:  pulseaudio-utils
 Requires:       cpio
 Requires:       bubblewrap
 Requires:       dpkg
