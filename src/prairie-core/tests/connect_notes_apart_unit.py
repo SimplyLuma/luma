@@ -558,6 +558,35 @@ class Apart(Devices):
                     self.assertIn("one", self.live(0))
                     self.assertIn("a long text", self.live(0) + [n.body for n in self.open(0).list_notes(deleted=True)])
 
+    def link(self, note, word, d=0):
+        store = self.open(d); mine = store.get_note(note)
+        store.update_note(note, title=mine.title, body=mine.body, runs=(
+            {"start": 0, "end": 2, "style": "link", "href": "https://x.example/" + word},))
+
+    def links(self, d=0):
+        return {run["href"].rpartition("/")[2] for deleted in (False, True) for n in self.open(d).list_notes(deleted=deleted) for run in n.runs}
+
+    def test_unsent_formatting_on_a_page_touched_under_another_account(self):
+        """A's own link, not sent yet when B signs in, on a page then only moved, or deleted."""
+        for gone in (False, True):
+            with self.subTest(deleted=gone):
+                self.begin(0, 1, "AB")
+                self.act("join", 0, "A"); one = self.page(0, "one"); self.act("sync", 0); self.link(one, "mine")
+                self.act("join", 0, "B"); self.act("sync", 0)
+                self.open(0).soft_delete_note(one) if gone else self.open(0).set_note_favorite(one, True)
+                self.act("join", 0, "A"); self.act("sync", 0); self.act("sync", 0)
+                self.assertEqual(self.links(), {"mine"})
+
+    def test_the_list_of_folders_is_reset_after_the_return(self):
+        self.act("join", 0, "A"); self.page(0, "one"); self.open(0).create_folder("Of A"); self.act("sync", 0)
+        self.act("join", 0, "B"); self.act("sync", 0)
+        self.page_in(self.open(0).create_folder("Only for B").id, "of B")
+        self.act("join", 0, "A"); self.act("sync", 0); self.act("sync", 0)
+        self.assertNotIn("Only for B", str(self.hub.accounts["A"].layout))
+        self.hub.accounts["A"].layout.clear(); self.hub.accounts["A"].layout_revision += 1
+        self.act("sync", 0); self.act("sync", 0)
+        self.assertNotIn("Only for B", str(self.hub.accounts["A"].layout))
+
 
 class Histories(unittest.TestCase):
     def test_histories(self):

@@ -802,11 +802,11 @@ class Libraries:
                 self.state[f"{self.scope}|{suffix}"] = record
         for suffix in ("revision", "revision-held"):       # everything is fetched, whatever another service saw
             self.state.pop(f"{self.scope}|{suffix}", None)
-        if service == "notes" and agreed is None and notes_store_path(self.environment).exists():
+        if service == "notes" and notes_store_path(self.environment).exists():
             from .notes_backend import NotesStore
             store = NotesStore(notes_store_path(self.environment))
             try:
-                store.forget_sync()
+                store.forget_sync() if agreed is None else store.forget_versions()
             finally:
                 store.close()
         _save_state(self.state, self.environment)       # before the library has an owner

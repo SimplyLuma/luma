@@ -6,7 +6,8 @@ from pathlib import Path
 import time
 import uuid
 
-from .connect_notes import note_etag
+from . import notes_versions
+from .connect_notes import CONFLICT_SUFFIX, kept_version, note_etag, placed_here
 from .connect_notes_deletions import brought_back, follow_records, forget_listed, still_deleted
 from .connect_sync import ConnectError, HubResponseError
 from .notes_account import NotesBlobClient
@@ -79,7 +80,9 @@ class NotesLibrarySync:
         return json.loads(row[0]) if row else None
 
     @staticmethod
-    def _remember(store, note_id, value):
+    def _remember(store, note_id, value, at):
+        """``at``: when this version was written. The versions before it are kept with it (notes_versions)."""
+        value = {**value, **notes_versions.following(NotesLibrarySync._ack(store, note_id), value['etag'], at)}
         store.connection.execute('INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)',
                                  ('cloud-ack:' + note_id, json.dumps(value, allow_nan=False)))
 
@@ -189,8 +192,13 @@ class NotesLibrarySync:
     def _content(item):
         return digest({key:item[key] for key in ('title','body','folder_id','favorite','attachments','meta')})
 
-    def _write(self, store, item, expected, *, copy=False, guard=None):
-        """Keep page content, formatting, mark, order and receipt atomically."""
+    def _write(self, store, item, expected, *, copy=False, guard=None, placed=None):
+        """Keep page content, formatting, mark, order and receipt atomically. ``placed``: where this device moved
+        the page (connect_notes.placed_here); it goes up after."""
+        synced = item
+        if placed:
+            item = {**item,**{key:placed[key] for key in ('folder_id','favorite') if key in placed},
+                    'meta':{**item['meta'],**{key:placed[key] for key in ('mark','order','parent') if key in placed}}}
         self._attachments(item, upload=False)
         store._backup_before_v70_write()
         if any(run['style']=='file' for run in item['meta']['runs']):
@@ -230,7 +238,8 @@ class NotesLibrarySync:
                                ('cloud-parent:' + target_id,json.dumps(None if copy else item['meta']['parent'])))
             if not copy:
                 self._remember(store, target_id, {'etag':item['etag'],'meta_etag':item['meta_etag'],
-                                                 'sent':self._fingerprint(item),'content':self._content(item)})
+                                                 'sent':'' if placed else self._fingerprint(item),
+                                                 'content':self._content(synced)},item['modified_at'])
             if guard:
                 connection.execute('INSERT OR IGNORE INTO kept_versions(version,kept_at) VALUES(?,?)',
                                    (guard, item['modified_at']))
@@ -289,7 +298,7 @@ class NotesLibrarySync:
                 if mine is not None and mine.deleted_at is not None:
                     if still_deleted(records,store,mine,item,back=note_id in back):
                         with store.connection:     # The deletion goes up below.
-                            self._remember(store,note_id,{'etag':item['etag'],'meta_etag':item['meta_etag'],'sent':expected,'content':self._content(item)})
+                            self._remember(store,note_id,{'etag':item['etag'],'meta_etag':item['meta_etag'],'sent':expected,'content':self._content(item)},item['modified_at'])
                         continue
                     try:
                         self._write(store,item,expected)
@@ -298,22 +307,39 @@ class NotesLibrarySync:
                     continue
                 mine_content = self._content(payload(store,mine)) if mine else None
                 try:
-                    if mine and mine_content != (known or {}).get('content') and mine_content != self._content(item):
+                    if mine and known and mine_content != self._content(item) and notes_versions.is_past(known,item):
+                        # The Hub is behind this page (it went back, or was sent an older copy): it goes up again.
+                        with store.connection:
+                            self._remember(store,note_id,dict(known,etag=item['etag'],meta_etag=item['meta_etag'],sent=''),item['modified_at'])
+                    elif mine and not known and records.etag_here(mine) != item['etag']:
+                        # Nothing says which is the later one: the Hub's is the page, this one stays beside it.
+                        self._attachments(item,upload=False)
+                        if store.get_note(note_id) != mine:
+                            continue
+                        store.keep_other_copy(kept_version(note_id,records.etag_here(mine)),title=mine.title[:227]+CONFLICT_SUFFIX,
+                                              body=mine.body,runs=mine.runs,folder_id=mine.folder_id)
+                        self._write(store,item,expected)
+                    elif mine and mine_content != (known or {}).get('content') and mine_content != self._content(item):
+                        meta = payload(store,mine)['meta']
+                        placed = placed_here(mine,meta,listed_attachments(meta),known and {'etag':known['etag'],'meta':known['meta_etag']},
+                                             item,[folder.id for folder in store.list_folders()])
+                        if placed is not None:
+                            self._write(store,item,expected,placed=placed)
+                            continue
                         # Keep the remote version exactly before rebasing local changes.
                         guard = note_id + '|' + item['etag'] + '|' + (item['meta_etag'] or 'plain')
                         if not store.has_kept_version(guard):
                             if not self._write(store,item,expected,copy=True,guard=guard):
                                 continue
                         with store.connection:
-                            self._remember(store,note_id,{'etag':item['etag'],'meta_etag':item['meta_etag'],'sent':'','content':self._content(item)})
+                            self._remember(store,note_id,{'etag':item['etag'],'meta_etag':item['meta_etag'],'sent':'','content':self._content(item)},item['modified_at'])
                     elif mine is None or expected != self._fingerprint(item):
                         self._write(store,item,expected)
+                    else:
+                        with store.connection:
+                            self._remember(store,note_id,{'etag':item['etag'],'meta_etag':item['meta_etag'],'sent':expected,'content':self._content(item)},item['modified_at'])
                 except BlobLater:
                     held.add(note_id)
-                    continue
-                else:
-                    with store.connection:
-                        self._remember(store,note_id,{'etag':item['etag'],'meta_etag':item['meta_etag'],'sent':expected,'content':self._content(item)})
             self._parents(store)
             # Pages the Hub has a deletion record for, the same way the system's sync follows them.
             follow_records(records,store,{**remote,**dict.fromkeys(held)},None,cut_short=False)
@@ -331,7 +357,7 @@ class NotesLibrarySync:
                     # Changed here, or the Hub has neither the page nor a deletion of it (it went back to an
                     # earlier copy): it goes up against the version last seen, never as a new page.
                     with store.connection:
-                        self._remember(store,note.id,dict(known,sent=''))
+                        self._remember(store,note.id,dict(known,sent=''),known.get('at') or note.modified_at)
                     continue
                 store.soft_delete_note(note.id)
                 with store.connection:
@@ -381,7 +407,7 @@ class NotesLibrarySync:
                             or receipt.get('etag') != note_etag(change['title'],change['body'],change['folder_id'],change['favorite'],change['attachments'])):
                         raise ConnectError('The Hub did not confirm this Notes page.')
                     with store.connection:
-                        self._remember(store,note_id,{'etag':receipt['etag'],'meta_etag':receipt['meta_etag'],'sent':sent,'content':self._content(change)})
+                        self._remember(store,note_id,{'etag':receipt['etag'],'meta_etag':receipt['meta_etag'],'sent':sent,'content':self._content(change)},change['modified_at'])
                 batch, batch_bytes = [], 0
             for note in store.list_notes():
                 if note.id in held:
@@ -431,7 +457,8 @@ class NotesLibrarySync:
                 except KeyError:
                     raise ConnectError('A cloud page is waiting for its parent. It has not been uploaded.') from None
                 if ancestor.deleted_at is not None or ancestor.folder_id != note.folder_id:
-                    raise ConnectError('The cloud Notes hierarchy has incompatible page locations.')
+                    desired[child] = None     # Deleted or moved away meanwhile: the page is in its folder itself.
+                    parents.pop(child,None)
             current,visited = child,set()
             while current in parents:
                 if current in visited:

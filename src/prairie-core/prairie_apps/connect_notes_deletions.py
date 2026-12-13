@@ -151,7 +151,8 @@ def _ask(sync, wanted: set[str], recent: set[str], first: bool) -> tuple[dict[st
     complete = False
     for since in dict.fromkeys((0, pulled) if first else (pulled, 0)):
         open_questions = wanted - gone.keys() - present
-        if not (open_questions if since or first else open_questions - recent):
+        # (With nothing pulled yet, from the beginning is since the last look.)
+        if not (open_questions if since or first or not pulled else open_questions - recent):
             break
         try:
             items = _changes(sync, since)
@@ -216,7 +217,8 @@ def follow_records(sync, store: NotesStore, remote: dict, revision, *, cut_short
     if not cut_short:
         sync.held |= present   # Written there since the list was read: the next pass takes it.
     if owed:
-        finished = record.get("finished", isinstance(record.get("pulled_revision"), int))
+        finished = (record.get("finished", isinstance(record.get("pulled_revision"), int))
+                    and not getattr(sync, "other_library", False))
         sync.held |= {i for i in wanted - gone.keys() if i in acked or not finished}
     seen = {}
     for note_id in gone.keys() & trashed.keys():

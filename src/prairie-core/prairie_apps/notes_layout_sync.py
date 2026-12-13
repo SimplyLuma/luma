@@ -110,7 +110,7 @@ class NotesLayoutSync:
 
     @staticmethod
     def _apart(store,pages):
-        """Folders that were here when this account came back and had no layout of its own yet: they may be another
+        """Folders that were here when this account came back and not in its layout: they may be another
         account's. One that holds a page the account has is the account's."""
         row = store.connection.execute("SELECT value FROM metadata WHERE key='cloud-layout-apart'").fetchone()
         apart,parents = set(json.loads(row[0]) if row else ()),store.folder_parents()
@@ -224,10 +224,9 @@ class NotesLayoutSync:
             return
         if account_wins:
             with store.connection:
-                if 'root' not in remote:
-                    # Later runs have nothing to tell these from the account's own by.
-                    store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('cloud-layout-apart',?)",
-                                             (json.dumps(sorted(key for key in self.snapshot(store) if key!='root')),))
+                # Where the account has no layout, now or after a reset, nothing else tells these from its own.
+                store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('cloud-layout-apart',?)",
+                                         (json.dumps(sorted(key for key in self.snapshot(store) if key!='root' and key not in remote)),))
                 store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('cloud-layout',?)",(json.dumps(self.snapshot(store),allow_nan=False),))
             return
         current = self.snapshot(store)
