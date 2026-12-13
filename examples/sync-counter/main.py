@@ -6,8 +6,8 @@ The count is the record "count" in the zone "counter". Pressing the button
 writes the next number over the version this app last saw. Another device's
 write arrives as a "changed" nudge; the app fetches from its saved token. When
 two devices counted at once, both versions are kept and the person picks one.
-When another Luma account signs in, the app asks for the status and starts over
-with that account's count.
+When another Luma account signs in, the same fetch starts over and the app shows
+that account's count; until then the library refuses its writes.
 """
 import sys
 from pathlib import Path
@@ -101,7 +101,7 @@ class Counter(Adw.Application):
 
     def on_status_changed(self):
         self.show_status()
-        self.apply_changes()                # fails if it is another account's: start_over
+        self.apply_changes()
 
     def on_status(self, store, result):
         try:
@@ -116,18 +116,7 @@ class Counter(Adw.Application):
         except GLib.Error as error:
             print(f'subscribe: {error.message}', file=sys.stderr)
 
-    def start_over(self):
-        """Another account may be signed in: calls fail until the app asks for the status. Nothing kept of the last
-        one, its token and the version on screen, counts for this one."""
-        self.token_file.unlink(missing_ok=True)
-        self.record = None
-
-        def asked(store, result):
-            self.on_status(store, result)
-            self.apply_changes(asked_status=True)
-        self.store.refresh_status(None, asked)
-
-    def apply_changes(self, asked_status=False):
+    def apply_changes(self):
         """Fetch what changed since the saved token; save the next token only after applying it."""
         token = self.token_file.read_text() if self.token_file.exists() else None
         try:
@@ -139,8 +128,6 @@ class Counter(Adw.Application):
                     break
         except GLib.Error as error:
             print(f'fetch: {error.message}', file=sys.stderr)
-            if not asked_status and error.matches(LumaSync.sync_error_quark(), LumaSync.SyncError.FAILED):
-                self.start_over()
             return
         self.token_file.parent.mkdir(parents=True, exist_ok=True)
         self.token_file.write_text(token or '')

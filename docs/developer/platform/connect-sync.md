@@ -209,15 +209,22 @@ What happens next depends on which one it is:
 Another Luma account can sign in while your app runs. Each account has its own
 data, its own unsent writes and its own permission on the device.
 
-Your app gets `StatusChanged`, and `Changed` with `reset` for each subscribed
-zone. Until it calls `GetStatus`, its other calls answer `Failed`, and
-`FetchChanges` answers no records, the token `""` and `more` true; asked again
-from `""`, it answers `Failed` too. So a save loaded under one account can't be
-written under the next by mistake. This also holds when the first account comes
-back before your app has asked.
+What your app holds of one account is never written to another's. The Rust, C and
+GObject libraries see to that; you need no code for it:
 
-Keep the `account` value of `GetStatus` beside your own data, and compare it at
-start and after every `StatusChanged`:
+- A write to a zone fails with `AccountChanged`, and so does `get`. Nothing is
+  stored. Don't try the same value again: it is the other account's.
+- `changed` comes for each subscribed zone, with `reset`. Whatever token you fetch
+  from, you are told to [start over](#what-changed-tells-you): no records, the
+  token `""` and `more`.
+- Once you have fetched the zone from `""` to the end, you hold the new account's
+  data, and your writes to that zone go through. Calling `status()`
+  (`refresh_status` in C and Python) yourself does the same at once, for every zone.
+
+So call `status()` only where you look at its `account` too.
+
+If your app keeps its own copy of the data, keep `account` beside it, and compare
+the two at start and after every `StatusChanged` (`notify::account`):
 
 - **The same:** go on.
 - **You have none, and now there is one:** your data belongs to it. Store it.
@@ -249,11 +256,23 @@ game.account = now;
 game.fetch_from_the_start(&saves)?;     // fetch_changes from ""
 ```
 
-Your fetch loop ends up here as well: when it answers `Failed`, ask for the
-status, then fetch from `""`. An app that only fetches from its saved token stays
-on `Failed` until it does.
+C:
 
-Python, through the portal:
+```c
+static void
+on_notify_account (LumaSyncStore *store, GParamSpec *pspec, Game *game)
+{
+  g_autofree char *now = luma_sync_store_get_account (store);   /* NULL: an older Luma */
+
+  if (game->account && *game->account && g_strcmp0 (now, game->account) != 0)
+    game_put_aside (game);
+  g_set_str (&game->account, now);
+  game_fetch_from_the_start (game, store);
+}
+```
+
+With the GObject library in Python that is `store.connect('notify::account', …)`
+and `store.get_account()`. Without a library, through the portal:
 
 ```python
 def status_changed(bus, game):
@@ -268,6 +287,21 @@ def status_changed(bus, game):
     game.account = now
     game.fetch_from_the_start()
 ```
+
+Without a library, also name the account: pass that value as the option `account`
+to `Save`, `Delete`, `PutAsset` and `FetchChanges`. When another one is signed in,
+the call answers `AccountChanged`. From the first such call on, the calls without
+options that change something (`DeleteZone`, `RemoveAsset`, `ResolveSiblings`,
+`Lease`, `Release`, `PinAsset`, `EvictAsset`) answer it too, until a call has named
+the new account. An app that names none gets `Failed` for every call but
+`GetStatus`, `Subscribe` and `FetchChanges` until it asks for the status.
+
+Nobody can see for you:
+
+- values you computed from the old data and write after you called `status()` or
+  fetched everything, for example on another thread;
+- your own files from an earlier run, written before you fetched or compared
+  `account`.
 
 ## Declare that your app syncs
 
@@ -528,25 +562,18 @@ if result.get_outcome() == LumaSync.SyncOutcome.CONFLICT:
 In changes, a deleted record has an empty version:
 
 ```python
-def fetch(asked=False):
+def fetch():
     global saved_token
-    try:
-        while True:
-            changes = store.fetch_changes(saved_token, None)
-            for record in changes.get_records():
-                if record.get_version():
-                    keep(record)
-                else:
-                    forget(record.get_name())
-            saved_token = changes.get_token()   # save it now
-            if not changes.get_more():
-                return
-    except GLib.Error as error:
-        if asked or not error.matches(LumaSync.sync_error_quark(), LumaSync.SyncError.FAILED):
-            raise
-    store.refresh_status_sync(None)     # another account may have signed in
-    saved_token = None
-    fetch(asked=True)
+    while True:
+        changes = store.fetch_changes(saved_token, None)
+        for record in changes.get_records():
+            if record.get_version():
+                keep(record)
+            else:
+                forget(record.get_name())
+        saved_token = changes.get_token()   # save it now
+        if not changes.get_more():
+            return
 
 store.connect('changed', lambda store: fetch())
 store.connect('notify::status', lambda *_: fetch())
@@ -613,9 +640,8 @@ std::thread::spawn(move || {
     for event in signals {
         match event {
             // On your main thread: fetch_changes from the saved token, or from "" if `reset`.
-            // On ErrorKind::Failed: `saves.status()`, then fetch from "".
             Event::Changed { zone, reset, .. } => fetch(zone, reset),
-            // Maybe another account's: ask for the status, compare `account`, then fetch.
+            // Maybe another account's: compare `account`, then fetch.
             Event::StatusChanged(_) => status_changed(),
             _ => {}
         }
@@ -727,6 +753,9 @@ that orders versions.
 | `GetLease(s zone, s record) → a{sv} lease` | Reads it without taking it |
 | `ResolveSiblings(s zone, s record, s keep) → a{sv} result` | `keep` is the version the person chose. `conflict` when there is a version your app hasn't been given |
 | `DeleteZone(s zone)` | On every device; restorable in Settings for 30 days |
+
+`Save`, `Delete`, `PutAsset` and `FetchChanges` also take the option `account`
+(`s`): [whose data](#when-the-account-changes) the call is for.
 
 Property `version` (`u`): `1`.
 
@@ -852,6 +881,7 @@ message starts with the limit's name: `record_bytes: …`.
 | `Refused` | Your app's status doesn't allow it (`unverified`) |
 | `Quota` | Over a quota: `record_bytes`, `asset_bytes`, `zones`, `records`, `outbox_bytes`, `held_bytes` |
 | `RateLimited` | Too many calls or writes; try later |
+| `AccountChanged` | [Another account](#when-the-account-changes) is signed in than the one the call is for; nothing was stored |
 | `Failed` | Something else went wrong |
 | `NotSupported` | An option this Luma doesn't keep yet, such as `classes` |
 
