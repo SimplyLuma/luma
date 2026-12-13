@@ -110,6 +110,9 @@ class Specs(unittest.TestCase):
 
             def run(self, name, arguments, check=True):
                 self.steps.append((name, arguments[-1], check))
+                return self.answer
+
+            answer = closure.subprocess.CompletedProcess([], 0, "", "")
 
         with tempfile.TemporaryDirectory() as folder:
             root, log = Path(folder), Log()
@@ -117,10 +120,45 @@ class Specs(unittest.TestCase):
             with patch.object(closure, "userns_prefix", return_value=[]), patch.object(closure, "_resolver", return_value=[]):
                 closure._settle_deb(root, spec, [], log)
                 self.assertEqual(log.steps, [("32-bit libraries game-libs-i386", "game-libs-i386", False)])
+                log.answer = closure.subprocess.CompletedProcess([], 100, "", "E: Unable to locate package game-libs-i386")
+                closure._settle_deb(root, spec, [], log)
+                log.answer = closure.subprocess.CompletedProcess([], 100, "", "E: Failed to fetch http://deb.example.org/x.deb")
+                with self.assertRaises(closure.InstallerError):
+                    closure._settle_deb(root, spec, [], log)
+                log.answer = closure.subprocess.CompletedProcess([], 0, "", "")
                 (root / "usr/bin").mkdir(parents=True)
                 (root / "usr/bin/steamdeps").touch()
                 closure._settle_deb(root, spec, [], log)
             self.assertEqual(log.steps[-1], ("disable /usr/bin/steamdeps", "/usr/bin/steamdeps", True))
+
+    STATUS = ("Package: libc6\nStatus: install ok installed\nArchitecture: amd64\nVersion: 2.41-12\n\n"
+              "Package: game-launcher\nStatus: install ok installed\nArchitecture: amd64\nVersion: 1\n"
+              "Depends: libc6 (>= 2.15), xz-utils\nRecommends: game-libs-amd64, game-libs-i386, xdg-utils\n"
+              "Description: a launcher\n Recommends: nothing-i386\n\n")
+
+    def test_what_an_older_builder_left_out_of_a_deb(self):
+        record = {"userland": "debian-13", "origin": {"package": "game-launcher"}, "packages": []}
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            self.assertEqual(closure.behind(record, root), [])
+            (root / "var/lib/dpkg").mkdir(parents=True)
+            (root / "var/lib/dpkg/status").write_text(self.STATUS)
+            (root / "usr/bin").mkdir(parents=True)
+            (root / "usr/bin/steamdeps").touch(0o755)
+            self.assertEqual(closure.behind(record, root), ["32-bit game-libs-i386", "helper /usr/bin/steamdeps set aside"])
+            spec = closure.Spec("game-launcher", "deb", "debian-13", package="game-launcher")
+            closure.settle_like_new(spec, root)
+            self.assertEqual((spec.foreign_architectures, spec.foreign_packages), (("i386",), ("game-libs-i386",)))
+            (root / "usr/bin/steamdeps").chmod(0o644)
+            self.assertEqual(closure.behind({**record, "foreign_packages": list(spec.foreign_packages)}, root), [])
+            self.assertEqual(closure.behind({**record, "origin": {"package": "libc6"}}, root), [])
+
+    def test_what_an_older_builder_left_out_of_a_fedora_tree(self):
+        record = {"userland": "fedora-44", "origin": {"package": "app"}, "format": "appimage",
+                  "packages": [[name, "1", "x86_64"] for name in closure.RPM_BASE if name != "util-linux"]}
+        self.assertEqual(closure.behind(record, Path("/nonexistent")), ["program util-linux"])
+        record["packages"].append(["util-linux", "1", "x86_64"])
+        self.assertEqual(closure.behind(record, Path("/nonexistent")), [])
 
     def test_a_name_with_an_architecture_adds_that_architecture(self):
         spec = closure.spec_for_name("zsnes:i386", "debian-12")

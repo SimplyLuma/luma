@@ -261,6 +261,59 @@ def foreign_packages(facts: PackageFacts) -> tuple[str, tuple[str, ...]]:
     return (wanted, tuple(dict.fromkeys(names))) if names else ("", ())
 
 
+# Raised when the builder settles something in a tree that it left out before (`behind` says
+# what). An application whose last check was made by an older builder is checked at once.
+BUILDER = 2
+
+
+def _described_in_tree(root: Path, package: str) -> PackageFacts | None:
+    """What the dpkg in a tree says about an installed package; its .deb may no longer be kept."""
+    name, _, architecture = package.partition(":")
+    try:
+        paragraphs = (root / "var/lib/dpkg/status").read_text(errors="replace").split("\n\n")
+    except OSError:
+        return None
+    for paragraph in paragraphs:
+        fields = dict(line.split(": ", 1) for line in paragraph.splitlines() if line[:1].isalpha() and ": " in line)
+        if fields.get("Package") == name and architecture in {"", fields.get("Architecture")}:
+            return PackageFacts("deb", name, fields.get("Version", ""), fields.get("Architecture", ""),
+                                split_dependencies(fields.get("Pre-Depends", "")) + split_dependencies(fields.get("Depends", "")),
+                                "", split_dependencies(fields.get("Recommends", "")))
+    return None
+
+
+def behind(record: dict[str, object], root: Path) -> list[str]:
+    """What today's builder settles in a tree and the one that built this tree left out.
+
+    ``root`` is a copy of the tree. Empty once it was built again, also where a wanted package does not exist."""
+    if USERLANDS[str(record["userland"])].family != "deb":
+        present = {row[0] for row in record.get("packages") or []}  # type: ignore[union-attr]
+        return [f"program {name}" for name in RPM_BASE if name not in present]
+    facts = _described_in_tree(root, str(dict(record["origin"])["package"]))  # type: ignore[arg-type]
+    asked = record.get("foreign_packages") or []
+    missing = [f"32-bit {name}" for name in (foreign_packages(facts)[1] if facts else ()) if name not in asked]  # type: ignore[operator]
+    for helper in DEB_PACKAGE_HELPERS:
+        path = root / helper[1:]
+        if path.is_file() and path.stat().st_mode & 0o111:
+            missing.append(f"helper {helper} set aside")
+    return missing
+
+
+def cannot_open(missing: list[str]) -> bool:
+    """Whether what `behind` found keeps the application from opening: it needs 32-bit packages so much that it
+    brings a program to install them, which can do nothing here. Others recommend some and open without them."""
+    return any(item.startswith("32-bit ") for item in missing) and any(item.startswith("helper ") for item in missing)
+
+
+def settle_like_new(spec: Spec, root: Path) -> None:
+    """Give a spec made from an older tree's record what a new installation of its package would get."""
+    facts = _described_in_tree(root, spec.package) if spec.kind == "deb" else None
+    architecture, packages = foreign_packages(facts) if facts else ("", ())
+    if packages:
+        spec.foreign_architectures = tuple(dict.fromkeys((*spec.foreign_architectures, architecture)))
+        spec.foreign_packages = tuple(dict.fromkeys((*spec.foreign_packages, *packages)))
+
+
 def glibc_floor(facts: PackageFacts) -> tuple[int, int]:
     """The newest glibc the package says it needs, or (0, 0)."""
     floor = (0, 0)
@@ -438,6 +491,8 @@ apt-get -q -y --no-install-recommends -o Dpkg::Options::=--force-confold install
 # it is built again, so the terminal would come back at every start. Steam's
 # launcher does without its own when it cannot be executed.
 DEB_PACKAGE_HELPERS = ("/usr/bin/steamdeps",)
+
+_NOT_FETCHED = re.compile(r"Failed to fetch|Unable to fetch|Some index files failed|No space left|not enough free space")
 
 # One package per line, tab separated; the lockfile.
 DEB_LOCK = ["dpkg-query", "-W", "-f", "${Package}\t${Version}\t${Architecture}\t${db:Status-Abbrev}\n"]
@@ -815,8 +870,12 @@ def _archives_bind(cache: Path, userland: Userland) -> tuple[str, str, bool]:
 def _settle_deb(root: Path, spec: Spec, binds: list[tuple[str, str, bool]], log: BuildLog) -> None:
     """What a .deb's author leaves to the person's system: its 32-bit libraries, and no program that asks for them."""
     for name in spec.foreign_packages:
-        log.run(f"32-bit libraries {name}", sandbox_in_tree(root, ["sh", "-c", DEB_INSTALL_SCRIPT, "sh", name], binds=binds),
-                check=False)
+        done = log.run(f"32-bit libraries {name}",
+                       sandbox_in_tree(root, ["sh", "-c", DEB_INSTALL_SCRIPT, "sh", name], binds=binds), check=False)
+        output = done.stderr + done.stdout
+        if done.returncode and _NOT_FETCHED.search(output):
+            # Not a package that does not exist: the tree would be recorded as complete without it.
+            raise InstallerError(f"{name} could not be fetched: {output.strip()[-1800:]}")
     for helper in DEB_PACKAGE_HELPERS:
         if os.path.lexists(root / helper[1:]):
             log.run(f"disable {helper}", sandbox_in_tree(root, ["chmod", "a-x", helper], network=False))

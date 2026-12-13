@@ -10,9 +10,11 @@ of commands (`luma-appctl hold | release | rollback | updates`) serve both.
    package manager says what would change, against its repositories and the
    ones the package added for itself at install (recorded with their keys in
    the tree's record: a vendor's own updates arrive the same way).
-2. **Build a new tree** from the record when something changed, or when the
-   recorded baseline moved. It is committed beside the tree in use, on a
-   waiting ref, with the tree in use as its parent.
+2. **Build a new tree** from the record when something changed, when the
+   recorded baseline moved, or when the tree lacks something today's builder
+   settles (`closure.behind`). Identity, data and permissions are the
+   record's and stay. It is committed beside the tree in use, on a waiting
+   ref, with the tree in use as its parent.
 3. **Hidden start** of the new tree. One that fails is deleted and not
    offered again.
 4. **Swap between runs.** The application's ref moves to the new tree only
@@ -26,17 +28,23 @@ of commands (`luma-appctl hold | release | rollback | updates`) serve both.
 """
 from __future__ import annotations
 
+import fcntl
 import hashlib
+import os
+import subprocess
 import tempfile
 import time
 from collections.abc import Callable
 from pathlib import Path
 
-from . import capsule_refresh, closure, closure_launcher, launch_guard, store_install
+from . import capsule_refresh, closure, closure_launcher, launch_guard, network, store_install
 from .app_store import Store
 from .desktop import read_record, safe_id, write_record
 from .errors import InstallerError
 from .safety import require_free_space
+
+
+INTERRUPTED_AFTER = 6 * 3600  # seconds; longer than any build
 
 
 def managed(record: dict[str, object]) -> bool:
@@ -51,8 +59,18 @@ def is_running(record: dict[str, object]) -> bool:
     return closure_launcher.is_running(app_id(record))
 
 
-def changes_fingerprint(changes: list[str], baseline_version: int) -> str:
-    return hashlib.sha256("\n".join([*sorted(changes), f"baseline {baseline_version}"]).encode()).hexdigest()[:24]
+def older_builder(record: dict[str, object]) -> bool:
+    """Whether no check by today's builder has looked at this tree yet, and one may."""
+    if not managed(record):
+        return False
+    current = capsule_refresh.state(record)
+    known = max(int(current.get("builder") or 0), int(dict(record["store"]).get("builder") or 0))  # type: ignore
+    return not current.get("held") and known < closure.BUILDER
+
+
+def changes_fingerprint(changes: list[str], baseline_version: int, behind: list[str] | None = None) -> str:
+    lines = [*sorted(changes), f"baseline {baseline_version}", *(f"builder {item}" for item in behind or [])]
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:24]
 
 
 def _payload(store: Store, tree: dict[str, object], commit: str, holder: Path) -> Path | None:
@@ -62,6 +80,18 @@ def _payload(store: Store, tree: dict[str, object], commit: str, holder: Path) -
     destination = holder / "payload"
     store._ostree("checkout", "--user-mode", f"--subpath=/opt/{tree['id']}", commit, str(destination), userns=True)
     return destination
+
+
+def _forget_interrupted(work: Path, app: str) -> None:
+    """Delete what a build of this application left when the computer went off in the middle of it."""
+    started = time.time() - time.clock_gettime(getattr(time, "CLOCK_BOOTTIME", time.CLOCK_MONOTONIC))
+    before = max(started, time.time() - INTERRUPTED_AFTER)
+    for left in (*work.glob(f"refresh-{app}-*"), *(path for name in closure.USERLANDS for path in work.glob(f"{app}-{name}-*"))):
+        try:
+            if left.stat().st_mtime < before:
+                closure.remove_tree(left)
+        except (InstallerError, OSError):
+            continue
 
 
 def refresh(application_id: str, *, force: bool = False,
@@ -84,6 +114,7 @@ def refresh(application_id: str, *, force: bool = False,
             raise InstallerError("The application's tree is missing from the store.")
         tree = store.read_record(base)
         work, cache = store_install.scratch()
+        _forget_interrupted(work, app)
         log = closure.BuildLog(store_install.log_path(application_id))
         holder = Path(tempfile.mkdtemp(prefix=f"refresh-{app}-", dir=work))
         try:
@@ -96,17 +127,20 @@ def refresh(application_id: str, *, force: bool = False,
             changes = [f"{name} {old or 'absent'} -> {new}" for name, old, new in resolved["changes"]]  # type: ignore[misc]
             wanted_baseline = int(closure.baseline_for(str(tree["userland"]))["version"])  # type: ignore[call-overload]
             stale = bool(tree.get("windowed", True)) and int(tree.get("baseline_version") or 0) < wanted_baseline
-            checked = {"checked_unix": int(time.time()), "vendor_repositories": store_install.vendor_repositories(tree)}
-            if not changes and not stale:
+            behind = closure.behind(tree, holder / "root")
+            checked = {"checked_unix": int(time.time()), "builder": closure.BUILDER,
+                       "vendor_repositories": store_install.vendor_repositories(tree)}
+            if not changes and not stale and not behind:
                 capsule_refresh._save(application_id, **checked, status=current.get("status") or "current", detail="")
                 return str(current.get("status") or "current")
-            fingerprint = changes_fingerprint(changes, wanted_baseline)
+            fingerprint = changes_fingerprint(changes, wanted_baseline, behind)
             if current.get("refused") == fingerprint:
                 # The same packages that already failed here; nothing new to try.
                 capsule_refresh._save(application_id, **checked)
                 return str(current.get("status") or "current")
             require_free_space(store.root, 2 * 1024 ** 3, "update this application")
             spec = closure.spec_from_record(tree, store.kept_package(tree))
+            closure.settle_like_new(spec, holder / "root")
             if spec.package_file and any(name.partition(":")[0] == spec.package.partition(":")[0]
                                          for name, _old, _new in resolved["changes"]):  # type: ignore[misc]
                 # A repository of the tree now carries a newer build of the package itself. Its package
@@ -119,8 +153,14 @@ def refresh(application_id: str, *, force: bool = False,
                                                  payload=_payload(store, tree, base, holder), record=record,
                                                  ref=pending, parent=in_use, start=start)
             except store_install.Fallback as failure:
-                capsule_refresh._save(application_id, **checked, status="update failed", refused=fingerprint,
-                                      detail=f"The updated application was not used ({failure.stage}): {failure.reason}"[:400])
+                again = bool(behind) and failure.stage == "build"
+                if again:
+                    # The network went, or the disk is full: nothing is wrong with the tree, and nothing would change
+                    # the fingerprint. The next check, or the next time the application is opened, tries again.
+                    checked["builder"] = int(current.get("builder") or 0)
+                capsule_refresh._save(application_id, **checked, status="update failed", refused=None if again else fingerprint,
+                                      detail=network.friendly(failure.__cause__ or failure, "its packages")
+                                      or f"The updated application was not used ({failure.stage}): {failure.reason}"[:400])
                 return "update failed"
         finally:
             closure.remove_tree(holder)
@@ -191,6 +231,50 @@ def before_start(record: dict[str, object]) -> dict[str, object]:
     except (InstallerError, OSError, KeyError):
         pass  # opening what is installed never waits on housekeeping
     return record
+
+
+def prepared(record: dict[str, object]) -> dict[str, object] | None:
+    """The record to start, or None when the application cannot open yet.
+
+    An older builder's tree that only misses something is started as it is, and the daily check is asked for
+    now (mains power, no metered connection). One that cannot open without what it misses is built first, on
+    any connection: the person opened it, is told, and it opens when it is ready."""
+    if not older_builder(record) or is_running(record):
+        return record
+    application_id, name = str(record["application_id"]), str(record.get("name") or record["application_id"])
+    icon = str(record.get("icon") or "")
+    try:
+        checkout, tree = closure_launcher.deployment(Store(), app_id(record))
+        if not closure.cannot_open(closure.behind(tree, checkout)):
+            subprocess.run(["systemctl", "--user", "start", "--no-block", "luma-capsule-refresh.service"],
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=5, check=False)
+            return record
+    except (InstallerError, OSError, KeyError, subprocess.SubprocessError):
+        return record
+    launch_guard.end_startup(dict(os.environ))
+    launch_guard.notify(f"Preparing {name}", f"Luma is adding parts {name} needs. This can take a few minutes; "
+                        f"{name} opens when it is ready.", icon)
+    why = None
+    with open(Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")) / f"luma-prepare-{application_id}", "w") as opening:
+        try:
+            fcntl.flock(opening, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return None  # opened twice: the first one opens it
+        while older_builder(read_record(application_id)):
+            try:
+                if refresh(application_id) == "update failed":
+                    why = str(capsule_refresh.state(read_record(application_id)).get("detail") or "")
+                break
+            except capsule_refresh.AlreadyUpdating:
+                time.sleep(2)  # the daily check is at it
+            except (InstallerError, OSError) as error:
+                why = network.friendly(error, "its packages") or (str(error).strip().splitlines() or [""])[-1]
+                break
+    if why is not None:
+        launch_guard.notify(f"{name} couldn't be prepared",
+                            why[:300] if "etwork" in why or "space" in why else "Luma tries again later, or when you open it.", icon)
+        return None
+    return read_record(application_id)
 
 
 def unconfirmed(record: dict[str, object]) -> bool:
