@@ -134,6 +134,15 @@ class Empty(LibraryCase):
         self.assertIsNone(store.connection.execute("SELECT 1 FROM kept_versions").fetchone())
         self.assertFalse(any(key.startswith(old) for key in json.loads(sync.state_file(self.env).read_text())))
 
+    def test_a_card_as_the_server_gives_it_back(self):
+        """Seen with Evolution and Radicale: the parameter Evolution adds to a phone number loses its quotes there."""
+        card = 'BEGIN:VCARD\r\nFN:One\r\nTEL;TYPE=CELL;X-EVOLUTION-E164=30555,"+49":+49 30 555\r\nREV:1\r\nEND:VCARD'
+        same = lambda *change: library.contents(card) == library.contents(card.replace(*change))
+        self.assertTrue(same('"+49"', "+49")); self.assertTrue(same(';X-EVOLUTION-E164=30555,"+49"', ""))
+        self.assertTrue(same("TYPE=CELL", 'TYPE="CELL"'))
+        for change in (("30 555\r", "30 556\r"), ("CELL", "HOME"), ("FN:One", 'FN:"One"')):
+            self.assertFalse(same(*change), change)
+
     def test_what_is_not_certainly_empty_is_held(self):
         def held(prepare):
             self.setUp()
