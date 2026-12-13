@@ -119,10 +119,13 @@ class Opened(unittest.TestCase):
         self.assertEqual(self.users, [])
 
     def test_again_and_again_is(self):
-        script = "[os.close(os.open(sys.argv[1], 0)) or time.sleep(0.05) for _ in range(20)] and 0"
-        self.other(self.dev / "video0", 0, script)
-        self.run_for(1.5)
-        self.assertEqual(len(self.users), 1)
+        script = "[os.close(os.open(sys.argv[1], 0)) or time.sleep({}) for _ in range({})] and 0"
+        self.other(self.dev / "video0", 0, script.format(0.05, 20))  # PipeWire trying a new device
+        self.run_for(1.8)
+        self.assertEqual(self.users, [])
+        self.other(self.dev / "video0", 0, script.format(0.25, 20))
+        self.run_for(5)
+        self.assertEqual(self.users[:1], [[("camera", 0)]])
 
     def test_a_mapping_is_enough_without_a_descriptor(self):
         how = ("os.open(sys.argv[1], os.O_RDWR); m = mmap.mmap(fd, 0, mmap.MAP_SHARED); os.close(fd); fd = m")

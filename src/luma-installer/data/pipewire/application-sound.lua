@@ -466,12 +466,19 @@ films_om = ObjectManager {
   Interest { type = "node", Constraint { "media.class", "=", "Stream/Input/Video" } },
 }
 
-function films (node, state)
+-- (whether the connection is the camera portal's, the application's ID or nil)
+function filmer (node)
   local client = client_of (node)
   local properties = client ~= nil and client.properties or {}
-  if tostring (properties ["pipewire.access.portal.media_roles"]):find ("Camera", 1, true) then
-    local app = properties ["pipewire.access.portal.app_id"]
-    set_use (app ~= "" and app or nil, "camera", node ["bound-id"], state == "running")
+  local app = properties ["pipewire.access.portal.app_id"]
+  return tostring (properties ["pipewire.access.portal.media_roles"]):find ("Camera", 1, true) ~= nil,
+      app ~= "" and app or nil
+end
+
+function films (node, state)
+  local films_now, app = filmer (node)
+  if films_now then
+    set_use (app, "camera", node ["bound-id"], state == "running")
   end
 end
 
@@ -510,6 +517,12 @@ if pps ~= nil then
       camera = (not deleted and permissions) or {}
       if camera_pm ~= nil then
         camera_pm:update_permissions ()
+      end
+      for node in films_om:iterate () do
+        local films_now, app = filmer (node)
+        if films_now and app ~= nil and not films_allowed (app) then
+          node:request_destroy ()
+        end
       end
     end
     if id ~= "microphone" then

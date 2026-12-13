@@ -19,7 +19,8 @@ cannot see, as ``AppPermissions1.InUse`` (kind, application, name):
 
 An application looking for cameras opens each one for a moment. That is not
 shown; holding one longer than ``GRACE``, mapping its pictures, or opening it
-again and again is. An open whose process cannot be found is shown without a
+again and again for seconds is (PipeWire tries a device that is plugged in, or
+all of them when it starts, many times in one or two). An open whose process cannot be found is shown without a
 name, never left out.
 
 The first use is stored as allowed, so Settings lists the application and the
@@ -46,7 +47,7 @@ METADATA = "luma-application-uses"
 KINDS = ("camera", "microphone", "location")
 GRACE = 0.3
 SHOWN = 2.0
-BURST, BURST_IN = 8, 10.0
+BURST, BURST_IN, BURST_OVER = 8, 10.0, 4  # opens, within seconds, in so many different ones of them
 
 IN_OPEN, IN_CLOSE, IN_ATTRIB, IN_CREATE, IN_IGNORED = 0x20, 0x18, 0x4, 0x100, 0x8000
 _QUERYCAP = 0x80685600
@@ -320,8 +321,9 @@ class Devices:
             for pid, mapped in found.get(node, {}).items():
                 if mapped or waited or now - opens[0] >= GRACE * 0.9:
                     users.add((kind, pid))
-            if node not in found and (node in self.unfinished and waited or
-                                        sum(now - at < BURST_IN for at in opens) >= BURST):
+            recent = [at for at in opens if now - at < BURST_IN]
+            again = len(recent) >= BURST and len({int(at) for at in recent}) >= BURST_OVER
+            if node not in found and (node in self.unfinished and waited or again):
                 users.add((kind, 0))
         before = set(self.shown)
         for user in users:
