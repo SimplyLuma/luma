@@ -74,8 +74,7 @@ def held_rows(services,device,name=None):
     def paused(words,one):return f"One {words} is paused" if one else f"{words[0].upper()}{words[1:]} are paused"
     out=[]
     words,one=held_things(services)
-    if words:out.append(row(paused(words,one),f"Luma can’t tell which account {'it belongs' if one else 'they belong'} to. "
-        f"Sign in to the account you used here before to sync {'it' if one else 'them'}."))
+    if words:out.append(row(paused(words,one),f"Luma can’t tell which account {'it belongs' if one else 'they belong'} to."))
     words,one=held_things(services,'other-account')
     if words:
         out.append(row(f"This {words} belongs to another Luma account" if one else f"These {words} belong to another Luma account",

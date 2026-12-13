@@ -81,9 +81,9 @@ class ConnectViewTest(unittest.TestCase):
     def test_things_whose_account_is_not_known(self):
         row, = held_rows(self.held('notes', 'contacts', 'calendar'), 'this phone')
         self.assertEqual((row['title'], row['detail']), ('Notes, contacts and calendars are paused',
-                                                         'Luma can’t tell which account they belong to. Sign in to the account you used here before to sync them.'))
+                                                         'Luma can’t tell which account they belong to.'))
         row, = held_rows(self.held('notes', count=1), 'this phone')
-        self.assertEqual((row['title'], row['detail']), ('One note is paused', 'Luma can’t tell which account it belongs to. Sign in to the account you used here before to sync it.'))
+        self.assertEqual((row['title'], row['detail']), ('One note is paused', 'Luma can’t tell which account it belongs to.'))
         self.assertEqual(held_things(self.held('notes', 'leaf-books'))[0], 'notes and books')
 
     def test_things_only_on_this_device(self):
