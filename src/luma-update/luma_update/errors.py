@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-__all__ = ("TransactionError", "BusyError")
+__all__ = ("TransactionError", "BusyError", "StalledError")
 
 
 class TransactionError(Exception):
@@ -12,3 +12,8 @@ class TransactionError(Exception):
 
 class BusyError(TransactionError):
     error_class = "busy"
+
+
+class StalledError(TransactionError):
+    """The download was stopped because almost nothing arrived."""
+    error_class = "network"

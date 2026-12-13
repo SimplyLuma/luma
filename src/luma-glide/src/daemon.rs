@@ -2,7 +2,7 @@
 //! The Glide session daemon: one task, one UDP socket, Mutter capture on the controlling device,
 //! Mutter injection on the controlled one. Everything runs on one thread; a datagram is sent the
 //! moment Mutter's EIS frame for it arrives.
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex};
@@ -54,6 +54,10 @@ pub enum Role { Controller, Controlled }
 pub enum Command {
     Start { device: String, edge: u8, reply: oneshot::Sender<Result<(), String>> },
     Stop { reply: oneshot::Sender<()> },
+    /// Stop, and use this private key from now on.
+    NewKey { key: Vec<u8>, reply: oneshot::Sender<()> },
+    /// These devices were removed from the account: end what is open with them, either way.
+    Removed { devices: HashSet<String> },
     Bench { device: String, seconds: u32, rate: u32, reply: oneshot::Sender<Result<String, String>> },
     Stats { reply: oneshot::Sender<String> },
 }
@@ -238,6 +242,8 @@ impl Daemon {
         loop {
             tokio::select! {
                 biased;
+                // Before the socket: a device whose session is to end can't put that off by sending without a pause.
+                Some(cmd) = commands.recv() => self.on_command(cmd, &mut st).await,
                 r = self.sock.recv_from(&mut buf) => {
                     if let Ok((n, from)) = r { let pkt = buf[..n].to_vec(); self.on_datagram(&pkt, from, &mut st).await; }
                 }
@@ -252,7 +258,6 @@ impl Daemon {
                 }
                 Some(_) = next_of(&mut st.cap_closed) => { log("capture session closed by Mutter"); self.end_capture(&mut st).await; }
                 Some(_) = next_of(&mut st.inj_closed) => { log("injection session closed by Mutter"); self.end_inject(&mut st).await; }
-                Some(cmd) = commands.recv() => self.on_command(cmd, &mut st).await,
                 // 4 ms while anything is connected; idle, one wake a second (no radio, no battery cost).
                 _ = tick.tick(), if self.busy() => self.on_tick(&mut st).await,
                 _ = idle.tick(), if !self.busy() => self.on_tick(&mut st).await,
@@ -305,12 +310,34 @@ impl Daemon {
                 }
             }
             Command::Stop { reply } => {
-                self.stop_controller(st).await;
-                if self.controlled.is_some() { self.drop_controlled(st).await; }
+                self.stop_all(st).await;
                 let _ = reply.send(());
+            }
+            Command::NewKey { key, reply } => {
+                self.stop_all(st).await;
+                self.key = key;
+                let _ = reply.send(());
+            }
+            Command::Removed { devices } => {
+                let gone = |l: &Link| devices.contains(&l.peer.device);
+                if let Some(l) = self.controller.as_ref().filter(|l| gone(l)) {
+                    log(&format!("{} was removed from the account: its session ends", l.peer.name));
+                    self.stop_controller(st).await;
+                } else if self.pending.as_ref().is_some_and(|p| devices.contains(&p.peer.device)) {
+                    self.stop_controller(st).await;
+                }
+                if let Some(l) = self.controlled.as_ref().filter(|l| gone(l)) {
+                    log(&format!("{} was removed from the account: its session ends", l.peer.name));
+                    self.drop_controlled(st).await;
+                }
             }
             Command::Stats { reply } => { let _ = reply.send(self.stats.report()); }
         }
+    }
+
+    async fn stop_all(&mut self, st: &mut Streams) {
+        self.stop_controller(st).await;
+        if self.controlled.is_some() { self.drop_controlled(st).await; }
     }
 
     async fn initiate(&mut self, peer: Peer, edge: u8, reply: Option<oneshot::Sender<Result<(), String>>>,

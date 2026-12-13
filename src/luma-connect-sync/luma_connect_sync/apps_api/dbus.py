@@ -141,12 +141,14 @@ class AppsPortal:
         self.api_provider = api_provider
         self.roots = roots                            # tests only: Flatpak installations to accept
         self.wake = wake or (lambda: None)
+        self.follow = lambda: None                    # the service: take up a sign-in that changed, before a call is answered
         self.proc = proc
         self.trust_any_portal = trust_any_portal      # tests only: a session bus without a real portal service
         self.connection: Gio.DBusConnection | None = None
         self.lock = threading.Lock()
         self.pools: dict[tuple, ThreadPoolExecutor] = {}
         self.subs: dict[str, dict] = {}               # app connection -> {"key", "caller", "zones"}
+        self.heard: dict[str, str] = {}               # app connection -> the scope of the last StatusChanged to it
         self.kept = kept if kept is not None else Kept()
         self.bus_id = ""
         self.missed = False                           # signals had no portal to go to: told when it is back
@@ -162,6 +164,7 @@ class AppsPortal:
         connection.signal_subscribe("org.freedesktop.DBus", "org.freedesktop.DBus", "NameOwnerChanged", "/org/freedesktop/DBus",
                                     None, Gio.DBusSignalFlags.NONE, self._name_owner_changed)
         GLib.timeout_add_seconds(60, self._reclaim_copies)
+        self._recall_told()
 
     def _reclaim_copies(self) -> bool:
         """Once a minute: free the asset copies apps have let go of (review N9)."""
@@ -182,9 +185,10 @@ class AppsPortal:
         elif name.startswith(":") and not new:
             with self.lock:
                 self.subs.pop(name, None)
+            self.heard.pop(name, None)
             api = self.api_provider()
-            for store in list(api.stores.values()) if api is not None else ():
-                store.given.forget(name)
+            if api is not None:
+                api.forget_connection(name)
 
     # ------------------------------------------------------------ subscriptions over a restart
     def _bus_id(self) -> str:
@@ -193,6 +197,21 @@ class AppsPortal:
             self.bus_id = self.connection.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetId",
                                                     None, GLib.VariantType("(s)"), Gio.DBusCallFlags.NONE, 2000, None).unpack()[0]
         return self.bus_id
+
+    def _recall_told(self) -> None:
+        """Before any call: which account each connection was last told about. An app that ran on while another account
+        signed in must not be taken for a new one."""
+        api, told = self.api_provider(), (self.kept.value or {}).get("told")
+        try:
+            if api is None or not isinstance(told, dict) or self.kept.value.get("bus") != self._bus_id():
+                return
+            here = set(self.connection.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "ListNames",
+                                                 None, GLib.VariantType("(as)"), Gio.DBusCallFlags.NONE, 2000, None).unpack()[0])
+        except GLib.Error:
+            return
+        with api.lock:
+            api.told.update({str(sender): [str(value[0]), str(value[1])] for sender, value in told.items()
+                             if isinstance(value, list) and len(value) == 2 and sender in here})
 
     def _keep(self) -> None:
         """Hand the subscriptions to the user manager for the next start (kept.py). Called with the lock held."""
@@ -203,8 +222,13 @@ class AppsPortal:
             if count[caller.app] <= KEPT_PER_APP:
                 out.append({"sender": sender, "app": caller.app, "kind": caller.kind, "installation": str(caller.installation),
                             "commit": caller.commit, "zones": sorted(sub["zones"])[:MAX_SUBSCRIBED]})
+        api = self.api_provider()
+        told = {}
+        if api is not None:
+            with api.lock:
+                told, api.told_changed = dict(api.told), False
         try:
-            self.kept.save({"bus": self._bus_id(), "subscriptions": out[::-1]})
+            self.kept.save({"bus": self._bus_id(), "subscriptions": out[::-1], "told": told})
         except GLib.Error as error:
             log.warning("Subscriptions won't outlive a restart of this service: %s", error.message)
 
@@ -235,7 +259,7 @@ class AppsPortal:
                 log.exception("A subscription couldn't be restored")
                 continue
             with self.lock:
-                entry = self.subs.setdefault(caller.sender, {"key": ctx.store.key, "caller": caller, "zones": set()})
+                entry = self.subs.setdefault(caller.sender, {"key": ctx.store.key, "owner": ctx.owner, "caller": caller, "zones": set()})
                 entry["zones"] |= zones
         with self.lock:
             self._keep()
@@ -382,7 +406,7 @@ class AppsPortal:
             for gives in (ctx.answer or ()) if ctx is not None else ():
                 ctx.store.given.record(caller.sender, *gives)      # before the app can act on it; never for a late answer
             fn(*a)
-            return False
+            return True
 
         def timeout() -> bool:
             reply(invocation.return_dbus_error, f"{ERROR}.TimedOut", "The call ran past its deadline.")
@@ -404,14 +428,22 @@ class AppsPortal:
         source.attach(self.main_context)
 
         def run() -> None:
-            api = self.api_provider()
-            ctx = None
+            api = ctx = None
             try:
+                self.follow()
+                api = self.api_provider()
                 if api is None:
                     raise ApiError("failed", "Sync for apps isn't ready on this device.")
                 ctx = api.context(caller)
                 ctx.answer = []
-                variant, out_fds = self._dispatch(api, ctx, method, args, extra_fd, sender)
+                if method == "GetStatus":
+                    if ctx.store is not None:
+                        api.metrics.call(ctx.owner, ctx.app, method)
+                    self._answer_status(api, caller, ctx, lambda variant: reply(invocation.return_value, variant))
+                    return
+                with api.pinned(ctx.binding):
+                    variant, out_fds = self._dispatch(api, ctx, method, args, extra_fd, sender)
+                self._keep_told(api)
                 if ctx.store is not None:
                     api.metrics.call(ctx.owner, ctx.app, method)
                 self._flush(api)
@@ -451,8 +483,6 @@ class AppsPortal:
             reply(invocation.return_dbus_error, f"{ERROR}.Failed", "The service is stopping.")
 
     def _dispatch(self, api, ctx, method: str, args: list, fd: int, portal_sender: str) -> tuple[GLib.Variant | None, list[int]]:
-        if method == "GetStatus":
-            return GLib.Variant("(a{sv})", (v_status(api.get_status(ctx)),)), []
         if ctx.store is None:
             raise ApiError("refused", "This app's publisher can't be verified, so Sync keeps nothing for it.")
         if method == "Subscribe":
@@ -466,7 +496,7 @@ class AppsPortal:
                     ctx.store.zone(label, epoch=dirmod.Directory.epoch(api.directory.get(ctx.owner, ctx.app), label))
             with self.lock:
                 known = self.subs.get(ctx.caller.sender)
-                entry = self.subs.setdefault(ctx.caller.sender, {"key": ctx.store.key, "caller": ctx.caller, "zones": set()})
+                entry = self.subs.setdefault(ctx.caller.sender, {"key": ctx.store.key, "owner": ctx.owner, "caller": ctx.caller, "zones": set()})
                 if known is None or not entry["zones"].issuperset(zones):
                     entry["zones"] |= set(zones)
                     self._keep()
@@ -531,10 +561,89 @@ class AppsPortal:
             return None, []
         raise ApiError("not_supported", method)
 
+    # ------------------------------------------------------------ whose data a connection was told it works with
+    def _keep_told(self, api) -> None:
+        """What was told is in the user manager's hands when this returns, also when another thread hands it over."""
+        if self.kept.notify:
+            with self.lock:
+                if api.told_changed:
+                    self._keep()
+
+    def _answer_status(self, api, caller, ctx, send) -> None:
+        """GetStatus. The answer goes out only while it is about the sign-in of that moment: one that a switch overtook
+        would reach the app after the signal about the next one. An app that goes by the signals has the one about this
+        sign-in first. The connection knows once the answer has left."""
+        signalled = api.told.get(caller.sender, ["", ""])[1] == "" or caller.sender in self.subs
+        while True:
+            scope = ctx.binding.scope
+            variant = GLib.Variant("(a{sv})", (v_status(api.status_out(ctx)),))
+            if ctx.store is None:
+                self._flush(api)
+                send(variant)
+                return
+            api.unsettle(caller.sender, caller.app, scope)
+            self._keep_told(api)
+            self._flush(api)
+            with api.lock:
+                now = scope == api.binding.scope
+                owed = signalled and api.told.get(caller.sender, ["", ""])[1] == "" and self.heard.get(caller.sender) != scope
+                if now and not owed:
+                    if send(variant):
+                        api.tell(ctx)
+                    break
+            if now:
+                self._signal_status(api, self._current_portal(), caller)
+            ctx = api.context(caller)
+        self._keep_told(api)
+
+    def _signal_status(self, api, portal: str, caller: identity.Caller) -> None:
+        """StatusChanged to one connection, about the sign-in of the moment it goes out. If that is another one than the
+        connection asked about, it knows nothing from here on, and that is kept before it can hear."""
+        while True:
+            api.unsettle(caller.sender, caller.app, api.told.get(caller.sender, ["", ""])[1])      # forgotten: it must ask
+            try:
+                ctx = api.context(caller)
+                scope = ctx.binding.scope
+                args = GLib.Variant("(sa{sv})", (caller.sender, v_status(api.status_out(ctx))))
+            except ApiError:
+                return
+            if ctx.store is not None:
+                api.unsettle(caller.sender, caller.app, scope)
+                self._keep_told(api)
+            with api.lock:
+                if ctx.store is None or (scope == api.binding.scope and api.told.get(caller.sender, ["", ""])[1] in ("", scope)):
+                    self._emit(portal, "StatusChanged", args)
+                    self.heard[caller.sender] = scope
+                    return
+
     # ------------------------------------------------------------ signals
+    def _emit(self, portal: str, signal: str, args: GLib.Variant) -> None:
+        try:
+            self.connection.emit_signal(portal, OBJECT_PATH, INTERFACE, signal, args)
+        except GLib.Error:
+            pass
+
+    def _follow_account(self, api) -> None:
+        """Subscriptions go on with the store of the account signed in now. Every change is signalled with StatusChanged,
+        and to an app that hasn't asked since also with Changed and ``reset`` for its zones; nothing of the other
+        account's is signalled to it."""
+        api.settle_account()                # it may have joined Sync: the stores move before the signals go out
+        with self.lock, api.lock:
+            moved = []
+            for sender, sub in self.subs.items():
+                key = api.store(sub["owner"], sub["caller"].app).key
+                if key != sub["key"]:
+                    sub["key"] = key
+                    moved.append((key, () if api.knows(sender) else sorted(sub["zones"])))
+            for key, zones in moved:
+                if (key, "StatusChanged", "", {}) not in api.events:
+                    api.events.append((key, "StatusChanged", "", {}))
+                api.events.extend((key, "Changed", zone, {"reset": True}) for zone in zones)
+
     def _flush(self, api) -> None:
         if api is None or self.connection is None:
             return
+        self._follow_account(api)
         with api.lock:
             events, api.events = api.events, []
         with self.lock:
@@ -551,12 +660,9 @@ class AppsPortal:
                 if sub["key"] != key:
                     continue
                 if signal == "StatusChanged":
-                    try:
-                        status = api.get_status(api.context(sub["caller"]))
-                    except ApiError:
-                        continue
-                    args = GLib.Variant("(sa{sv})", (destination, v_status(status)))
-                elif zone not in sub["zones"]:
+                    self._signal_status(api, portal, sub["caller"])
+                    continue
+                if zone not in sub["zones"]:
                     continue
                 elif signal in ("Changed", "ChangedHere"):
                     # ChangedHere: a write through one of the app's connections here, for its other ones.
@@ -566,10 +672,7 @@ class AppsPortal:
                 else:
                     progress = {k: v_plain(v) for k, v in details.items() if k not in ("record", "name")}
                     args = GLib.Variant("(ssssa{sv})", (destination, zone, details.get("record", ""), details.get("name", ""), progress))
-                try:
-                    self.connection.emit_signal(portal, OBJECT_PATH, INTERFACE, "Changed" if signal == "ChangedHere" else signal, args)
-                except GLib.Error:
-                    pass
+                self._emit(portal, "Changed" if signal == "ChangedHere" else signal, args)
 
     def flush(self) -> None:
         """Called after each sync cycle: send what the cycle found to subscribed apps."""

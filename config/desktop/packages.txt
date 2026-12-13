@@ -110,8 +110,8 @@ luma-install-commands-0.1.0-1.luma.8.fc44.noarch
 luma-search-0.1.0-1.luma.10.fc44.noarch
 luma-home-widgets-0.1.0-1.luma.6.fc44.x86_64
 luma-shell-state-0.2.0-1.luma.48.fc44.noarch
-luma-os-remote-1.0.0-1.luma.38.fc44.noarch
-luma-update-1.0.0-1.luma.38.fc44.noarch
+luma-os-remote-1.0.0-1.luma.39.fc44.noarch
+luma-update-1.0.0-1.luma.39.fc44.noarch
 prairie-core-apps-0.1.0-1.luma.147.fc44.noarch
 luma-messages-bridges-0.1.0-0.11.experiment.fc44.x86_64
 prairie-icon-theme-0.1.0-1.luma.53.fc44.noarch
@@ -121,7 +121,7 @@ luma-calls-0.1.0-1.luma.3.fc44.noarch
 luma-charlie-0.2.14-1.luma.7.creator20261118.1.fc44.noarch
 luma-continuity-0.1.0-0.71.experiment.fc44.noarch
 # Connect Sync (ADR-054): off until the person turns it on; no Hub contact before that.
-luma-connect-sync-0.2.1-1.luma.46.fc44.noarch
+luma-connect-sync-0.2.1-1.luma.47.fc44.noarch
 luma-media-bridge-0.1.0-1.luma.3.fc44.noarch
 luma-portal-0.1.0-1.luma.14.fc44.noarch
 luma-wifi-guard-0.1.0-1.luma.1.fc44.noarch
@@ -164,9 +164,9 @@ luma-vitals-power-guard-0.1.0-1.luma.20.fc44.noarch
 luma-vitals-wifi-power-0.1.0-1.luma.20.fc44.noarch
 viola-browser-stable-151.0.7922.72-15.viola8210.native57.creator20261211.1.fc44.x86_64
 luma-messages-e2ee-0.1.0-1.luma.2.creator20261007.1.fc44.x86_64
-luma-glide-0.1.0-1.luma.5.fc44.x86_64
+luma-glide-0.1.0-1.luma.6.fc44.x86_64
 luma-beam-0.1.0-1.luma.4.fc44.x86_64
-luma-nearbyd-0.1.0-1.luma.10.fc44.x86_64
+luma-nearbyd-0.1.0-1.luma.12.fc44.x86_64
 luma-nearby-hand-0.2.0-1.luma.2.fc44.noarch
 luma-nearby-bridge-localsend-0.1.0-1.luma.1.fc44.noarch
 luma-nearby-bridge-quickshare-0.1.0-1.luma.2.fc44.x86_64

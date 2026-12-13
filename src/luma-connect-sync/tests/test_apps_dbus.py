@@ -16,6 +16,7 @@ import unittest.mock
 from pathlib import Path
 
 import apps_testkit as kit
+from apps_accounts import AccountsBase  # noqa: E402
 from apps_harness import APP, AppsBase
 
 try:
@@ -63,6 +64,8 @@ class ServiceManager:
 
 @unittest.skipIf(Gio is None or not shutil.which("dbus-daemon"), "needs GLib and a D-Bus daemon")
 class OnTheBus(AppsBase):
+    PATIENCE = 30                           # seconds for one call
+
     def setUp(self):
         super().setUp()
         self.ready(self.a)
@@ -130,7 +133,7 @@ class OnTheBus(AppsBase):
                   "sender": GLib.Variant("s", sender or self.app_name)}
         variant = GLib.Variant(f"(a{{sv}}{signature})", (caller, *args))
         result, out = conn.call_with_unix_fd_list_sync(*IMPL, method, variant, GLib.VariantType(reply), Gio.DBusCallFlags.NONE,
-                                                       30000, fd_list, None)
+                                                       self.PATIENCE * 1000, fd_list, None)
         return result.unpack() if unpack else result, out
 
 
@@ -285,7 +288,26 @@ class Restart(OnTheBus):
         self.got.clear()
         return out
 
+    def settled(self) -> list:
+        """The signals the portal got, once the service has sent all it had to: nothing here depends on time."""
+        for thread in threading.enumerate():
+            if thread.name == "luma-sync-restore":
+                thread.join()
+        context = GLib.MainContext.default()
+        while context.iteration(False):                 # AppsPortal.flush runs here
+            pass
+        for connection in (self.portal.connection, self.frontend):      # the bus has them all; then so has the portal
+            connection.call_sync("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetId", None, None,
+                                 Gio.DBusCallFlags.NONE, -1, None)
+        while context.iteration(False):
+            pass
+        out = list(self.got)
+        self.got.clear()
+        return out
+
     def restart(self, meanwhile=lambda: None):
+        for pool in self.portal.pools.values():
+            pool.shutdown(wait=True)                    # a call may still have work to do after its answer
         self.stop_service()
         meanwhile()
         self.start_service()
@@ -383,6 +405,80 @@ class Restart(OnTheBus):
                                 GLib.Variant("(su)", ("org.freedesktop.portal.Desktop", 4)), None, Gio.DBusCallFlags.NONE, -1, None)
         self.assertIn(("Changed", self.app_name, "saves", {"reset": True}), self.heard())
 
+
+class AnotherAccount(AccountsBase, Restart):
+    """The app keeps its connection and its subscription while another account signs in."""
+
+    PATIENCE = 3600
+
+    def setUp(self):
+        # Not about the deadline of a call, which a busy disk can pass.
+        deadline = unittest.mock.patch("luma_connect_sync.apps_api.dbus.CALL_DEADLINE", self.PATIENCE)
+        deadline.start()
+        self.addCleanup(deadline.stop)
+        super().setUp()
+        self.subscribe()
+        self.call(self.frontend, "GetStatus", "", (), "(a{sv})")
+        self.call(self.frontend, "Save", "sa(says)a{sv}", ("saves", [("of-a", b"A", "")], {}), "(aa{sv})")
+        self.settled()
+        self.other = self.new_account()
+
+    def switch(self):
+        self.enrol(self.a, self.other)
+
+    def save(self):
+        self.call(self.frontend, "Save", "sa(says)a{sv}", ("saves", [("late", b"made under A", "")], {}), "(aa{sv})")
+
+    def check(self):
+        """It is told to start over, with nothing of the other account's in it, and every other call fails until then."""
+        told = self.settled()
+        self.assertEqual({t[0] for t in told}, {"Changed", "StatusChanged"})
+        for signal, _destination, *rest in told:
+            if signal == "Changed":
+                self.assertEqual(rest, ["saves", {"reset": True}])
+        with self.assertRaises(GLib.Error) as refused:
+            self.save()
+        self.assertIn(".Failed", refused.exception.message)
+        (records, token, more), _ = self.call(self.frontend, "FetchChanges", "ssa{sv}", ("saves", "", {}), "(aa{sv}sb)")
+        self.assertEqual((records, token, more), ([], "", True))
+        self.call(self.frontend, "GetStatus", "", (), "(a{sv})")
+        self.save()
+
+    def test_a_subscribed_app_is_told_and_starts_over(self):
+        self.switch()
+        self.portal.flush()
+        self.check()
+
+    def test_over_a_restart_too(self):
+        self.restart(self.switch)
+        self.check()
+
+    def test_what_a_connection_was_told_outlives_a_restart(self):
+        self.switch()
+        self.call(self.frontend, "GetStatus", "", (), "(a{sv})")
+        self.restart(self.a.api.told.clear)     # the next process begins empty
+        self.assertEqual([known[1] for known in self.a.api.told.values()], [self.a.api.binding.scope])
+        self.save()
+
+    def test_another_bus_or_a_connection_that_left_counts_for_nothing(self):
+        self.stop_service()
+        kept = self.service_options()["kept"]
+        bus = kept.value["bus"]
+        told = {self.app_name: [APP, "a" * 33], ":1.99999": [APP, "a" * 33]}
+        self.a.api.told.clear()
+        kept.save({**kept.value, "told": told, "bus": "another"})
+        self.start_service()
+        self.assertEqual(self.a.api.told, {})
+        self.stop_service()
+        kept = self.service_options()["kept"]
+        kept.save({**kept.value, "told": told, "bus": bus})
+        self.a.api.told.clear()
+        self.start_service()
+        self.assertEqual(set(self.a.api.told), {self.app_name})
+
+
+for _name in [n for n in dir(Restart) if n.startswith("test_")]:
+    setattr(AnotherAccount, _name, None)        # they run in Restart
 
 if __name__ == "__main__":
     unittest.main()

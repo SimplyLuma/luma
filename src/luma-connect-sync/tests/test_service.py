@@ -368,6 +368,10 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(records(a, "GetZone", "photos-library")["state"], "available")
         put = records(a, "Put", "photos-library", json.dumps([{"name": "p:00", "value": {"x": "luma-records-canary"}, "base": 0}]))
         self.assertEqual([r["name"] for r in put["saved"]], ["p:00"])
+        with self.assertRaises(GLib.Error) as refused:
+            records(b, "FetchChanges", "photos-library", 0)
+        self.assertIn("ConnectSync1.Error.AccountChanged", refused.exception.message)
+        records(b, "GetZone", "photos-library")
         page = records(b, "FetchChanges", "photos-library", 0)
         self.assertEqual([(r["name"], r["value"]) for r in page["records"]], [("p:00", {"x": "luma-records-canary"})])
         self.assertEqual(records(b, "FetchChanges", "photos-library", page["token"])["records"], [])

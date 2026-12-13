@@ -730,3 +730,66 @@ fn a_restarted_portal_tells_subscribers_to_fetch() {
     assert_eq!(missed.len(), 2);
     assert_eq!(values(&store, "slot1"), ["a"]);
 }
+
+#[test]
+fn another_account_signs_in() {
+    let fake = Fake::new();
+    let desk = fake.device("Desk", DeviceClass::Computer);
+    let den = fake.device("Den", DeviceClass::Computer);
+    let app = desk.client();
+    let there = den.client().store("saves").unwrap();
+    let _hears = den.client().subscribe(&["saves"]).unwrap();
+    let store = app.store("saves").unwrap();
+    let mut signals = app.subscribe(&["saves"]).unwrap();
+    let first = store.status().unwrap().account;
+    let put = |value: &[u8]| store.put(&[Put { name: "slot", value, base: "" }], OnConflict::KeepBoth).map(|_| ());
+    put(b"first").unwrap();
+    assert_ne!(first, there.status().unwrap().account, "the value is for one device");
+    let token = store.fetch_changes("", 0).unwrap().next_token;
+    desk.sign_in("other");
+    let events: Vec<Event> = std::iter::from_fn(|| signals.recv_timeout(Duration::ZERO).ok()).collect();
+    assert!(events.iter().any(|e| matches!(e, Event::Changed { reset: true, .. })));
+    assert!(events.iter().any(|e| matches!(e, Event::StatusChanged(s) if s.account != first)));
+    assert_eq!(put(b"made under the first").unwrap_err().kind(), ErrorKind::Failed);
+    let page = store.fetch_changes(&token, 0).unwrap();
+    assert!(page.records.is_empty() && page.next_token.is_empty() && page.more);
+    assert_ne!(store.status().unwrap().account, first);
+    assert!(store.get("slot").unwrap().is_none());
+    put(b"second").unwrap();
+    fake.sync_all();
+    // The write of the first account waited on the desk; nothing of the second reached the den.
+    assert!(there.get("slot").unwrap().is_none());
+    desk.sign_in("");
+    fake.sync_all();
+    assert_eq!(there.get("slot").unwrap().unwrap().value, b"first");
+    assert_eq!(store.status().unwrap().account, first);
+    den.sign_in("other");
+    there.status().unwrap();
+    assert!(there.get("slot").unwrap().is_none());
+    fake.sync_all();
+    assert_eq!(there.get("slot").unwrap().unwrap().value, b"second");
+}
+
+#[test]
+fn the_first_account_is_back_before_the_app_has_asked() {
+    let fake = Fake::new();
+    let desk = fake.device("Desk", DeviceClass::Computer);
+    let app = desk.client();
+    let store = app.store("saves").unwrap();
+    let mut signals = app.subscribe(&["saves"]).unwrap();
+    let first = store.status().unwrap().account;
+    let put = || store.put(&[Put { name: "slot", value: b"1", base: "" }], OnConflict::KeepBoth).map(|_| ());
+    let mut told = || {
+        let heard = std::iter::from_fn(|| signals.recv_timeout(Duration::ZERO).ok());
+        heard.filter_map(|e| if let Event::StatusChanged(s) = e { Some(s.account) } else { None }).last()
+    };
+    desk.sign_in("other");
+    assert!(told().is_some_and(|account| account != first));
+    desk.sign_in("");
+    assert_eq!(told(), Some(first.clone()));
+    assert_eq!(put().unwrap_err().kind(), ErrorKind::Failed);
+    assert!(store.fetch_changes("", 0).unwrap().more);
+    assert_eq!(store.fetch_changes("", 0).unwrap_err().kind(), ErrorKind::Failed);
+    assert_eq!(store.status().unwrap().account, first);
+    put().unwrap();
+}
