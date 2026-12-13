@@ -250,11 +250,12 @@ def look(data: dict, environment, *, synced: dict | None = None, all_here: bool 
     here: dict[str, str] = {}
     complete = True
     try:
-        paths, store = photos_here(root), _stores(root)
+        folders: set[Path] = set()
+        paths, store = photos_here(root, folders), _stores(root)
         for path in paths:
             found = path.lstat()
             here[_mark(path.name, found.st_size, found.st_mtime_ns)] = store(path.parent)
-        stores = {store(root), *here.values()}
+        stores = {store(folder) for folder in folders}     # also one without a photo: its first is new then
     except (OSError, PhotoSyncError):
         here, stores, complete = {}, set(), False
     seen = _seen(environment)
