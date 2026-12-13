@@ -91,7 +91,7 @@ class Accounts:
         self.answering = threading.RLock()              # one write to the permission store at a time; taken before ``lock``
         self.turn = 0                                   # grows with every sign-in and answer: what was read before is old
         self.setting: dict[str, tuple[str, str]] = {}   # app -> the row being written
-        self.unstamped: dict[str, str] = {}             # app -> its row's value, the account still to be written to it
+        self.watched = False                            # a sign-in was here since this process began
         # App connection -> [app, the scope it asked about]; "": it heard of another one and hasn't asked since.
         self.told: dict[str, list[str]] = {}
         self.told_changed = False
@@ -198,6 +198,8 @@ class Accounts:
                     scope = LOCAL                       # that sign-in ended before any app was used under it
             if last != scope or self.local.get("apps_rows_of"):
                 self.turn += 1
+                if last != scope and (rows is None or not self.watched):
+                    self.local.put("apps_rows_unsure", True)
                 if rows is not None:
                     self._own_rows(rows, last)          # rows without an account were written while ``last`` was here
                 else:                                   # not reachable now: until it is, no app has an answer
@@ -221,6 +223,7 @@ class Accounts:
             if binding.device and before != scope:      # last: after a crash above, the next start does it all again
                 self.local.put("apps_devices", {**devices, binding.device: scope})
             binding.scope, binding.account_id = scope, account
+            self.watched = self.watched or bool(binding.device)
             if account and self._index(UNCLAIMED):
                 self._claim(binding, here)
             if last != scope:
@@ -266,9 +269,10 @@ class Accounts:
                 if scope != self.binding.scope:         # an answer for an account that has left is only remembered
                     return
                 self.setting[app] = (value, scope)      # what the row is about to say
-                self.unstamped.pop(app, None)
             try:
                 self.permissions.set(app, value, scope)
+                with self.lock:
+                    self._stamped(app)                  # whatever the row was before, this answer took its place
             finally:
                 with self.lock:
                     self.setting.pop(app, None)
@@ -289,45 +293,62 @@ class Accounts:
 
     def _own_rows(self, rows: dict[str, tuple[str, str]], scope: str) -> dict[str, tuple[str, str]]:
         """``rows``, each with an account. One without is an answer for the account signed in when it was written:
-        ``scope``, or the one before while a change is still owed to the store (``apps_rows_of``)."""
-        rows.update(self.setting)
-        owed = self.local.get("apps_rows_of")
-        fresh = {app: value for app, (value, whose) in rows.items() if not whose}
-        if fresh:
-            answers = self.local.get("apps_answers", {})
-            answers.setdefault(owed or scope, {}).update(fresh)
+        ``scope``, or the one before if the store couldn't be read when that one left (``apps_rows_of``). Once found, it
+        is that account's only until the row changes (``apps_rows_found``: app -> [value, account still to be written to
+        the row]). Unsure who was signed in (this service didn't run, or an older one did): a no counts, a yes the
+        account hasn't given before is nobody's."""
+        rows = {**rows, **self.setting}                 # _bind looks at the same ones twice
+        owed, before, found = self.local.get("apps_rows_of"), self.local.get("apps_rows_found", {}), {}
+        answers, unsure = self.local.get("apps_answers", {}), self.local.get("apps_rows_unsure")
+        for app, (value, whose) in list(rows.items()):
+            if whose:
+                continue
+            whose = owed or scope
+            if unsure and whose != LOCAL and value != "off" and answers.get(whose, {}).get(app) != value:
+                whose = UNCLAIMED
+            found[app] = before[app] if before.get(app, [None])[0] == value else [value, whose]
+            if found[app] is not before.get(app):
+                answers.setdefault(found[app][1], {})[app] = value
+            rows[app] = (value, found[app][1])
+        if found != before:
             self.local.put("apps_answers", answers)
-            self.local.put("apps_rows_of", owed or scope)       # until the rows say it themselves (_stamp)
-            self.unstamped.update(fresh)
-            rows.update({app: (value, owed or scope) for app, value in fresh.items()})
-        elif owed is not None and not self.unstamped:
+            self.local.put("apps_rows_found", found)
+        if owed is not None:
             self.local.delete("apps_rows_of")
+        if unsure:
+            self.local.delete("apps_rows_unsure")
         return rows
 
     def _stamp(self) -> None:
         """Writes to the rows ``_own_rows`` gave an account whose they are."""
-        if not self.unstamped:
+        if not self.local.get("apps_rows_found"):
             return
         with self.answering:
             try:
-                for app, value in list(self.unstamped.items()):
-                    whose = self.local.get("apps_rows_of")
-                    if whose and self.unstamped.get(app) == value:      # else answered anew
-                        self.permissions.set(app, value, whose)
+                for app, row in self.local.get("apps_rows_found", {}).items():
+                    if self.local.get("apps_rows_found", {}).get(app) == row:      # else answered anew
+                        self.permissions.set(app, *row)
                         with self.lock:
-                            self.unstamped.pop(app, None)
-            except Exception as error:  # noqa: BLE001 - still owed: the next look at the rows finds them again
+                            self._stamped(app, row)
+            except Exception as error:  # noqa: BLE001 - still to be written: the next look at the rows tries again
                 log.info("The permission store doesn't answer: %s", error)
-                self.unstamped.clear()
             with self.lock:
                 self.turn += 1
+
+    def _stamped(self, app: str, row: list[str] | None = None) -> None:
+        """Under the lock: the row says itself whose answer it is. The next one without an account is a new answer."""
+        found = self.local.get("apps_rows_found", {})
+        if app in found and row in (None, found[app]):
+            del found[app]
+            self.local.put("apps_rows_found", found)
 
     def _move_answers(self, source: str, target: str) -> None:
         """The rows may go on naming ``source``: an answer for another account than the row's is the remembered one."""
         answers = self.local.get("apps_answers", {})
         moving = answers.pop(source, None)
         if moving:
-            answers[target] = {**moving, **answers.get(target, {})}
+            before = answers.get(target, {})            # the person's answer since signing in again is the newer one
+            answers[target] = {**before, **moving} if source.startswith("d") else {**moving, **before}
             self.local.put("apps_answers", answers)
 
     def _account_handle(self, ctx) -> str:

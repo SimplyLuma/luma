@@ -10,6 +10,7 @@ import shutil
 import threading
 import unittest
 from dataclasses import replace
+from unittest import mock
 
 from apps_harness import APP
 from luma_connect_sync.apps_api import accounts, model
@@ -304,7 +305,7 @@ class Kept(SignedOut):
         shutil.rmtree(d.api.folder)
         shutil.move(d.api._root(scope), d.api.folder)
         d.api.local.put("apps_index", d.api._index(scope))
-        for key in (d.api._index_key(scope), "apps_scope", "apps_devices", "apps_accounts", "apps_answers", "apps_rows_of"):
+        for key in (d.api._index_key(scope), "apps_scope", "apps_devices", "apps_accounts", "apps_answers", "apps_rows_of", "apps_rows_found"):
             d.api.local.delete(key)
 
     def test_what_is_written_signed_out_after_an_upgrade_goes_to_the_next_sign_in(self) -> None:
@@ -427,10 +428,78 @@ class PermissionStoreHangs(Case):
         self.assertEqual(self.a.ctx().status, "not-allowed")
 
 
+class AnsweredByHand(SignedOut):
+    """``flatpak permission-set luma sync APP on``: an answer for the person signed in when it is given."""
+
+    def by_hand(self, value: str) -> None:
+        self.a.permissions.set("luma", "sync", APP, [value])
+
+    def two(self) -> tuple:
+        first, second = self.a.dev, self.enrol(self.a, self.new_account(), allow=False)
+        self.attach(self.a, first)
+        return first, second
+
+    def answers(self, first: str, second: str, devs) -> None:
+        for dev, status in zip((devs[1], devs[0], devs[1]), (second, first, second)):
+            self.attach(self.a, dev)
+            self.assertEqual(self.a.ctx().status, status)
+
+    def test_each_persons_answer_is_their_own(self) -> None:
+        devs = self.two()
+        self.by_hand("off")
+        self.attach(self.a, devs[1])                    # finds the first one's "off" and writes whose it is
+        self.by_hand("on")
+        self.answers("not-allowed", "available", devs)
+
+    def test_also_for_a_sign_in_that_has_not_joined(self) -> None:
+        first = self.a.dev
+        self.by_hand("off")
+        second = self.enrol(self.a, self.other, setup=False, allow=False)
+        self.a.ctx()                                    # the app is used; no account yet, so nobody asks for the answer
+        self.by_hand("on")
+        self.join(second)
+        self.assertEqual(self.a.ctx().status, "available")
+        self.answers("not-allowed", "available", (first, second))
+
+    def test_the_row_could_not_be_written_before_the_second_answer(self) -> None:
+        for answer in (self.by_hand, lambda value: self.a.api.set_answer(APP, value)):
+            with self.subTest(answer=answer):
+                devs = self.two()
+                self.by_hand("off")
+                with mock.patch.object(self.a.permissions, "set", side_effect=OSError("gone")):
+                    self.attach(self.a, devs[1])
+                self.assertEqual(self.a.ctx().status, "offered")
+                with mock.patch.object(self.a.permissions, "set", side_effect=OSError("gone")):
+                    self.attach(self.a, devs[1])
+                answer("on")
+                self.answers("not-allowed", "available", devs)
+                self.attach(self.a, devs[0])
+
+    def test_a_yes_given_while_nobody_watched_is_not_the_one_befores(self) -> None:
+        devs = self.two()
+        self.a.api.set_answer(APP, "off")
+        self.by_hand("on")                              # the second person, while an older version ran
+        self.a.api = self.rebuilt(self.a, account=None, device="", here=dict)
+        self.answers("not-allowed", "offered", devs)
+        self.attach(self.a, devs[0])
+        with mock.patch.object(self.a.permissions, "lookup", side_effect=OSError("gone")):
+            self.attach(self.a, devs[1])
+        self.by_hand("on")
+        self.answers("not-allowed", "offered", devs)
+
+    def test_the_answer_since_signing_in_again_counts_once_joined(self) -> None:
+        self.a.api.set_answer(APP, "on")
+        again = self.enrol(self.a, self.account, setup=False, allow=False)
+        self.a.api.set_answer(APP, "off")
+        self.join(again, self.b.dev)
+        self.assertEqual(self.a.ctx().status, "not-allowed")
+
+
 for _name in [n for n in dir(AnotherAccount) if n.startswith("test_")]:
     setattr(ThereAndBack, _name, None)
 for _name in [n for n in dir(SignedOut) if n.startswith("test_")]:
     setattr(Kept, _name, None)
+    setattr(AnsweredByHand, _name, None)
 del AnotherAccount, Case, SignedOut         # they run in their own files
 
 if __name__ == "__main__":
