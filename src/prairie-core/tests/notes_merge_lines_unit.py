@@ -82,6 +82,7 @@ class Merge(unittest.TestCase):
         self.lists(base, ["- cheese", "- eggs"], ["- oat milk", "- eggs"], None)
         self.lists(base, ["- oat milk", "- eggs"], ["- oat milk", "x eggs"], ["- oat milk", "x eggs"])
         self.lists([""], ["one"], ["two"], None)
+        self.lists(["one", "two"], ["one", "two more"], ["another text"], None)
 
     def test_lines_moved(self):
         self.lists(["- milk", "- eggs", "- tea"], ["- tea", "- milk", "- eggs"], ["- milk", "- eggs", "x tea"],
@@ -135,6 +136,12 @@ class Merge(unittest.TestCase):
         self.assertIsNone(self.merged(page("- milk", "_ ", "tea"), page("- milk", "tea"), page("x milk", "_ ", "_ ", "tea")))
         placed = [{"start": 0, "end": 4, "style": "place", "x": 1, "y": 1, "w": 9}]
         self.assertIsNone(self.merged(page("milk"), page("milk", runs=placed), page("milk", "tea")))
+
+    def test_the_cursor_stays_on_its_line(self):
+        old = "milk\neggs\nbread"
+        for at, new, expected in ((7, "tea\nmilk\neggs\nbread", 11), (7, "milk\nsix eggs\nbread", 11), (9, "eggs\nbread", 4),
+                                  (2, "eggs\nbread", 0), (12, "milk\neggs", 9), (14, old + "\ntea", 14), (0, "", 0)):
+            self.assertEqual(notes_merge.moved(old, new, at), expected, (at, new))
 
     def test_random(self):
         first, count = int(os.environ.get("LUMA_NOTES_FIRST_SEED", 0)), int(os.environ.get("LUMA_NOTES_HISTORIES", 1500))

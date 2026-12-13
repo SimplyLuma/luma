@@ -270,9 +270,10 @@ def _body(base: list[_Line], one: list[_Line], other: list[_Line], settle: list[
         ends = [side[pairs[i]].token if i in pairs else None for side, (pairs, _moved) in zip(sides, found)]
         if None in ends or ends[0] != ends[1]:
             raise _Unclear          # The same line, with other words on both sides.
-    if not any(line.filled() for line in base) and not all(
-            "checklist" in line.block for side in sides for line in side if line.filled()):
-        raise _Unclear              # Two texts begun apart.
+    for side, (pairs, moved) in zip(sides, found):
+        if not any(base[i].filled() for i in (*pairs, *moved)) and not all(
+                "checklist" in line.block for line in side if line.filled()):
+            raise _Unclear          # Another text altogether.
     came: list[list[list[tuple[_Line, str]]]] = [[[] for _ in range(len(base) + 1)] for _ in sides]
     where: dict[int, tuple[int, int]] = {}      # Of a moved line: (the side, its gap).
     for which, (side, (pairs, moved)) in enumerate(zip(sides, found)):
@@ -374,6 +375,28 @@ def merge(base: dict | None, mine: dict, theirs: dict, *, settle: bool = False, 
     elif (body, runs) == written[0]:
         runs = tuple(mine["runs"])
     return {"title": title, "body": body, "runs": [dict(run) for run in runs], **_place(base, mine, theirs, place)}
+
+
+def moved(old: str, new: str, at: int) -> int:
+    """Where a cursor at ``at`` in ``old`` belongs in ``new``: on the same line, after the same letters."""
+    if old == new:
+        return at
+    lines = [[_Line(text, frozenset(), {}) for text in body.split("\n")] for body in (old, new)]
+    line, column = old.count("\n", 0, at), at - old.rfind("\n", 0, at) - 1
+    if max(map(len, lines)) > MAX_LINES:
+        return min(at, len(new))
+    pairs, elsewhere = _matched(*lines)
+    target = {**elsewhere, **pairs}.get(line)
+    if target is None:
+        # The line went: the next one that is still there, or the end.
+        later = min((i for i in pairs if i > line), default=None)
+        if later is None:
+            return len(new)
+        target, column = pairs[later], 0
+    else:
+        places = _positions(lines[0][line].text, lines[1][target].text)
+        column = next((places[i] + 1 for i in range(column - 1, -1, -1) if i in places), 0)
+    return sum(len(text.text) + 1 for text in lines[1][:target]) + column
 
 
 def items(base: dict | None, mine: dict, theirs: dict, **how) -> dict | None:
