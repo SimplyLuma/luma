@@ -299,20 +299,72 @@ static const char portal_xml[] =
   "<arg type='aa{sv}' direction='out'/></method>"
   "<method name='Delete'><arg type='s' direction='in'/><arg type='a(ss)' direction='in'/><arg type='a{sv}' direction='in'/>"
   "<arg type='aa{sv}' direction='out'/></method>"
+  "<method name='FetchChanges'><arg type='s' direction='in'/><arg type='s' direction='in'/><arg type='a{sv}' direction='in'/>"
+  "<arg type='aa{sv}' direction='out'/><arg type='s' direction='out'/><arg type='b' direction='out'/></method>"
+  "<method name='Get'><arg type='s' direction='in'/><arg type='s' direction='in'/>"
+  "<arg type='b' direction='out'/><arg type='a{sv}' direction='out'/></method>"
+  "<method name='DeleteZone'><arg type='s' direction='in'/></method>"
   "<property name='version' type='u' access='read'/>"
   "</interface></node>";
+
+/* The account signed in, and the one the app's connection named last; NULL: a Luma that doesn't say. The thread that
+ * changes them waits for no call. */
+static const char *account, *named;
+static int writes[2];
+
+static gboolean
+fake_refuses (const char *method, GVariant *params, GDBusMethodInvocation *inv)
+{
+  gboolean options = g_str_equal (method, "Save") || g_str_equal (method, "FetchChanges");
+  const char *name = NULL;
+
+  if (account == NULL || g_str_equal (method, "GetStatus") || g_str_equal (method, "Subscribe"))
+    return FALSE;
+  if (options)
+    {
+      g_autoptr(GVariant) last = g_variant_get_child_value (params, g_variant_n_children (params) - 1);
+      g_assert_true (g_variant_lookup (last, "account", "&s", &name));
+      named = g_str_equal (name, account) ? account : "another";
+    }
+  if (g_strcmp0 (named, account) == 0)
+    return FALSE;
+  g_dbus_method_invocation_return_dbus_error (inv, "org.projectluma.portal.Sync.Error.AccountChanged", "changed");
+  return TRUE;
+}
 
 static void
 fake_call (GDBusConnection *c G_GNUC_UNUSED, const char *sender G_GNUC_UNUSED, const char *path G_GNUC_UNUSED,
            const char *iface G_GNUC_UNUSED, const char *method, GVariant *params, GDBusMethodInvocation *inv,
            gpointer data G_GNUC_UNUSED)
 {
-  if (g_str_equal (method, "GetStatus"))
+  if (fake_refuses (method, params, inv))
+    return;
+  if (g_str_equal (method, "FetchChanges"))
+    {
+      /* Two pages; a token names its account. */
+      const char *token;
+      g_autofree char *second = g_strdup_printf ("%s.2", account), *end = g_strdup_printf ("%s.3", account);
+      g_variant_get_child (params, 1, "&s", &token);
+      if (*token && !g_str_has_prefix (token, account))
+        g_dbus_method_invocation_return_value (inv, g_variant_new ("(aa{sv}sb)", NULL, "", TRUE));
+      else
+        g_dbus_method_invocation_return_value (inv, g_variant_new ("(aa{sv}sb)", NULL, *token ? end : second, !*token));
+    }
+  else if (g_str_equal (method, "Get"))
+    g_dbus_method_invocation_return_value (inv, g_variant_new ("(ba{sv})", FALSE, NULL));
+  else if (g_str_equal (method, "DeleteZone"))
+    {
+      writes[account[0] == 'b']++;
+      g_dbus_method_invocation_return_value (inv, NULL);
+    }
+  else if (g_str_equal (method, "GetStatus"))
     {
       g_auto(GVariantBuilder) s = G_VARIANT_BUILDER_INIT (G_VARIANT_TYPE_VARDICT);
       const char *labels[] = { "saves", NULL };
       g_variant_builder_add (&s, "{sv}", "status", g_variant_new_string ("available"));
       g_variant_builder_add (&s, "{sv}", "labels", g_variant_new_strv (labels, -1));
+      if (account)
+        g_variant_builder_add (&s, "{sv}", "account", g_variant_new_string (account));
       g_dbus_method_invocation_return_value (inv, g_variant_new ("(@a{sv})", g_variant_builder_end (&s)));
     }
   else if (g_str_equal (method, "Subscribe"))
@@ -325,6 +377,8 @@ fake_call (GDBusConnection *c G_GNUC_UNUSED, const char *sender G_GNUC_UNUSED, c
       g_autoptr(GVariant) records = g_variant_get_child_value (params, 1);
       const char *name;
       g_variant_get_child (records, 0, "(&s@ays)", &name, NULL, NULL);
+      if (account)
+        writes[account[0] == 'b']++;
       g_variant_builder_add (&rec, "{sv}", "name", g_variant_new_string (name));
       g_variant_builder_add (&rec, "{sv}", "version", g_variant_new_string ("0123456789abcdef0123456789abcdef"));
       g_variant_builder_add (&rec, "{sv}", "flags", g_variant_new_uint32 (LUMA_SYNC_RECORD_QUEUED | LUMA_SYNC_RECORD_MINE));
@@ -396,6 +450,31 @@ static void on_reset (LumaSyncStore *s G_GNUC_UNUSED, gpointer d G_GNUC_UNUSED) 
 static void on_siblings (LumaSyncStore *s G_GNUC_UNUSED, const char *r, gpointer d G_GNUC_UNUSED) { if (g_str_equal (r, "slot1")) siblings_count++; }
 
 static void
+portal_up (FakePortal *fake, GTestDBus *bus)
+{
+  g_unsetenv ("LUMA_SYNC_LOCAL_ONLY");
+  g_test_dbus_up (bus);
+  fake->address = g_strdup (g_test_dbus_get_bus_address (bus));
+  fake->context = g_main_context_new ();
+  fake->loop = g_main_loop_new (fake->context, FALSE);
+  fake->thread = g_thread_new ("fake-portal", fake_thread, fake);
+  wait_for_name ();
+}
+
+static void
+portal_down (FakePortal *fake, GTestDBus *bus)
+{
+  g_main_loop_quit (fake->loop);
+  g_thread_join (fake->thread);
+  g_clear_object (&fake->connection);
+  g_main_loop_unref (fake->loop);
+  g_main_context_unref (fake->context);
+  g_free (fake->address);
+  g_test_dbus_down (bus);
+  g_setenv ("LUMA_SYNC_LOCAL_ONLY", "1", TRUE);
+}
+
+static void
 test_portal (void)
 {
   g_autoptr(GTestDBus) bus = g_test_dbus_new (G_TEST_DBUS_NONE);
@@ -405,14 +484,7 @@ test_portal (void)
   g_autoptr(LumaSyncWriteResult) result = NULL;
   g_autoptr(GBytes) value = b ("v");
 
-  g_unsetenv ("LUMA_SYNC_LOCAL_ONLY");
-  g_test_dbus_up (bus);
-  fake.address = g_strdup (g_test_dbus_get_bus_address (bus));
-  fake.context = g_main_context_new ();
-  fake.loop = g_main_loop_new (fake.context, FALSE);
-  fake.thread = g_thread_new ("fake-portal", fake_thread, &fake);
-  wait_for_name ();
-
+  portal_up (&fake, bus);
   store = luma_sync_store_new ("saves", &error);
   other = luma_sync_store_new ("telemetry", &error);
   g_signal_connect (store, "changed", G_CALLBACK (on_changed), NULL);
@@ -475,14 +547,126 @@ test_portal (void)
 
   g_clear_object (&store);
   g_clear_object (&other);
-  g_main_loop_quit (fake.loop);
-  g_thread_join (fake.thread);
-  g_clear_object (&fake.connection);
-  g_main_loop_unref (fake.loop);
-  g_main_context_unref (fake.context);
-  g_free (fake.address);
-  g_test_dbus_down (bus);
-  g_setenv ("LUMA_SYNC_LOCAL_ONLY", "1", TRUE);
+  portal_down (&fake, bus);
+}
+
+/* Another account is refused what was made for the one before, until the app fetched the zone or asked itself. */
+static gboolean
+put_is_refused (LumaSyncStore *store)
+{
+  g_autoptr(GError) error = NULL;
+  g_autoptr(GBytes) value = b ("v");
+  g_autoptr(LumaSyncWriteResult) result = luma_sync_store_put_sync (store, "slot1", value, NULL, LUMA_SYNC_CONFLICT_KEEP_BOTH,
+                                                                    NULL, &error);
+  if (result != NULL)
+    return FALSE;
+  g_assert_error (error, LUMA_SYNC_ERROR, LUMA_SYNC_ERROR_ACCOUNT_CHANGED);
+  return TRUE;
+}
+
+static gboolean
+forget_is_refused (LumaSyncStore *store)
+{
+  g_autoptr(GError) error = NULL;
+  if (luma_sync_store_delete_zone (store, NULL, &error))
+    return FALSE;
+  g_assert_error (error, LUMA_SYNC_ERROR, LUMA_SYNC_ERROR_ACCOUNT_CHANGED);
+  return TRUE;
+}
+
+/* One page from *token on; whether it says to start over. */
+static gboolean
+page (LumaSyncStore *store, char **token, gboolean *more)
+{
+  g_autoptr(GError) error = NULL;
+  g_autoptr(LumaSyncChanges) changes = luma_sync_store_fetch_changes (store, *token, NULL, &error);
+
+  g_assert_no_error (error);
+  g_set_str (token, luma_sync_changes_get_token (changes));
+  *more = luma_sync_changes_get_more (changes);
+  return luma_sync_changes_get_reset (changes);
+}
+
+static void on_account (LumaSyncStore *s G_GNUC_UNUSED, GParamSpec *p G_GNUC_UNUSED, gpointer count) { (*(int *) count)++; }
+static void on_done (GObject *s G_GNUC_UNUSED, GAsyncResult *r, gpointer out) { *(GAsyncResult **) out = g_object_ref (r); }
+
+static void
+test_accounts (void)
+{
+  g_autoptr(GTestDBus) bus = g_test_dbus_new (G_TEST_DBUS_NONE);
+  FakePortal fake = { 0 };
+  g_autoptr(GError) error = NULL;
+  g_autoptr(LumaSyncStore) store = NULL, other = NULL;
+  g_autoptr(GAsyncResult) done = NULL;
+  g_autofree char *token = NULL, *shown = NULL;
+  gboolean more = FALSE;
+  int notified = 0;
+
+  account = "a";
+  portal_up (&fake, bus);
+  store = luma_sync_store_new ("saves", NULL);
+  other = luma_sync_store_new ("library", NULL);
+  g_signal_connect (store, "notify::account", G_CALLBACK (on_account), &notified);
+  g_assert_null (luma_sync_store_get_account (store));
+  g_assert_false (put_is_refused (store));
+  g_assert_false (forget_is_refused (other));
+  g_assert_cmpint (writes[0], ==, 2);
+
+  /* What the library asks and what is shown moves nothing. */
+  account = "b";
+  g_assert_true (put_is_refused (store));
+  luma_sync_store_subscribe (store, NULL, on_done, &done);
+  while (done == NULL)
+    g_main_context_iteration (NULL, TRUE);
+  g_assert_true (luma_sync_store_subscribe_finish (store, done, NULL));
+  while (notified == 0)
+    g_main_context_iteration (NULL, TRUE);
+  g_object_get (store, "account", &shown, NULL);
+  g_assert_cmpstr (shown, ==, "b");
+  g_assert_true (put_is_refused (store));
+  g_assert_true (forget_is_refused (store));
+  g_assert_null (luma_sync_store_get (store, "slot1", NULL, &error));
+  g_assert_error (error, LUMA_SYNC_ERROR, LUMA_SYNC_ERROR_ACCOUNT_CHANGED);
+  g_clear_error (&error);
+
+  /* A fetch from the start to the end does, for its zone. */
+  g_assert_false (page (store, &token, &more));
+  g_assert_true (more);
+  g_assert_true (put_is_refused (store));
+  account = "a";
+  g_assert_true (put_is_refused (store));
+  g_assert_true (page (store, &token, &more));
+  account = "b";
+  g_assert_false (page (store, &token, &more));
+  g_assert_false (page (store, &token, &more));
+  g_assert_false (more);
+  g_assert_cmpint (writes[1], ==, 0);
+  g_assert_false (put_is_refused (store));
+  g_assert_false (forget_is_refused (store));
+  g_assert_true (forget_is_refused (other));
+  g_assert_false (forget_is_refused (store));
+  g_assert_cmpint (writes[1], ==, 3);
+
+  /* So does asking, for every zone, once the app has the answer. */
+  g_clear_object (&done);
+  luma_sync_store_refresh_status (store, NULL, on_done, &done);
+  while (done == NULL)
+    g_main_context_iteration (NULL, TRUE);
+  g_assert_true (put_is_refused (other));
+  luma_sync_store_refresh_status_finish (store, done, NULL);
+  g_assert_false (put_is_refused (other));
+  account = "a";
+  g_assert_true (page (store, &token, &more));
+  g_assert_true (put_is_refused (store));
+  luma_sync_store_refresh_status_sync (store, NULL, NULL);
+  g_assert_false (put_is_refused (store));
+  g_assert_cmpint (writes[0], ==, 3);
+
+  account = NULL;
+  g_clear_object (&done);
+  g_clear_object (&store);
+  g_clear_object (&other);
+  portal_down (&fake, bus);
 }
 
 int
@@ -500,5 +684,6 @@ main (int argc, char **argv)
   g_test_add_func ("/sync/local/assets-and-leases", test_local_assets_and_leases);
   g_test_add_func ("/sync/local/async", test_local_async);
   g_test_add_func ("/sync/portal", test_portal);
+  g_test_add_func ("/sync/accounts", test_accounts);
   return g_test_run ();
 }

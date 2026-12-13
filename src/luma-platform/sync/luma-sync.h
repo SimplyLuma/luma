@@ -267,6 +267,10 @@ typedef enum /*< flags >*/ {
  *   memfd or a regular file outside FUSE, or that changed while copied.
  * @LUMA_SYNC_ERROR_TIMED_OUT: a call or a copy ran past its deadline.
  * @LUMA_SYNC_ERROR_NOT_SUPPORTED: an option this Luma doesn't keep yet.
+ * @LUMA_SYNC_ERROR_ACCOUNT_CHANGED: another Luma account is signed in than the
+ *   one whose data the app holds for the zone; nothing was written. Put that
+ *   data aside, then fetch the zone from the start to the end, or ask for the
+ *   status.
  */
 typedef enum {
   LUMA_SYNC_ERROR_FAILED,
@@ -279,6 +283,7 @@ typedef enum {
   LUMA_SYNC_ERROR_BAD_DESCRIPTOR,
   LUMA_SYNC_ERROR_TIMED_OUT,
   LUMA_SYNC_ERROR_NOT_SUPPORTED,
+  LUMA_SYNC_ERROR_ACCOUNT_CHANGED,
 } LumaSyncError;
 
 #define LUMA_SYNC_ERROR (luma_sync_error_quark ())
@@ -493,6 +498,11 @@ gboolean luma_sync_store_get_local_only (LumaSyncStore *self);
 /* Status: this store's last known status (the app's, or NOT_APPROVED for a
  * label Luma hasn't approved), updated by notify::status. */
 LumaSyncStatus luma_sync_store_get_status (LumaSyncStore *self);
+/* Whose data this is; NULL until known and on an older Luma, "" before anybody
+ * signed in. After another account signed in, writes fail with
+ * LUMA_SYNC_ERROR_ACCOUNT_CHANGED until the app has fetched the zone from the
+ * start to the end, or refreshed the status itself. */
+char *luma_sync_store_get_account (LumaSyncStore *self);
 LumaSyncDevice *luma_sync_store_get_device (LumaSyncStore *self);
 LumaSyncUsage *luma_sync_store_get_usage (LumaSyncStore *self);
 void luma_sync_store_refresh_status (LumaSyncStore *self, GCancellable *cancellable,

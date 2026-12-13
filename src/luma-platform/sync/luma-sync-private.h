@@ -22,6 +22,17 @@ LumaSyncUsage *luma_sync_usage_new_from_variant (GVariant *usage, GVariant *limi
 
 gboolean luma_sync_label_is_valid (const char *label);
 
+/* Whose data the app holds (luma-sync-account.c). */
+typedef struct _LumaSyncHeld LumaSyncHeld;
+G_GNUC_INTERNAL LumaSyncHeld *luma_sync_held_for (GDBusConnection *connection);
+G_GNUC_INTERNAL gboolean luma_sync_held_get (LumaSyncHeld *held, const char *label, const char *token, char **account);
+G_GNUC_INTERNAL void luma_sync_held_asked (LumaSyncHeld *held, const char *account, gboolean seen);
+G_GNUC_INTERNAL void luma_sync_held_fetched (LumaSyncHeld *held, const char *label, const char *token, const char *account,
+                                             const char *next, gboolean more);
+G_GNUC_INTERNAL gboolean luma_sync_held_is_mixed (const char *account);
+G_GNUC_INTERNAL void luma_sync_held_set_now (LumaSyncHeld *held, const char *account);
+G_GNUC_INTERNAL gboolean luma_sync_held_is_now (LumaSyncHeld *held, const char *account);
+
 /* The store's data when there is no portal: the portal's methods, answered from files in the app's data folder
  * (luma-sync-local.c). Arguments and answers are exactly the portal's, so one parser serves both. */
 typedef struct _LumaSyncLocal LumaSyncLocal;

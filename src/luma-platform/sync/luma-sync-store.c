@@ -31,6 +31,7 @@ struct _LumaSyncStore
   LumaSyncStatus status;
   LumaSyncDevice *device;
   LumaSyncUsage *usage;
+  char *account;
 };
 
 static void luma_sync_store_initable_iface_init (GInitableIface *iface);
@@ -38,7 +39,7 @@ static void luma_sync_store_initable_iface_init (GInitableIface *iface);
 G_DEFINE_FINAL_TYPE_WITH_CODE (LumaSyncStore, luma_sync_store, G_TYPE_OBJECT,
                                G_IMPLEMENT_INTERFACE (G_TYPE_INITABLE, luma_sync_store_initable_iface_init))
 
-enum { PROP_0, PROP_ZONE, PROP_STATUS, PROP_LOCAL_ONLY, N_PROPS };
+enum { PROP_0, PROP_ZONE, PROP_STATUS, PROP_LOCAL_ONLY, PROP_ACCOUNT, N_PROPS };
 enum { SIGNAL_CHANGED, SIGNAL_SIBLINGS, SIGNAL_ASSET_CHANGED, N_SIGNALS };
 
 static GParamSpec *props[N_PROPS];
@@ -71,6 +72,7 @@ luma_sync_store_finalize (GObject *object)
   g_clear_pointer (&self->local, luma_sync_local_free);
   g_clear_pointer (&self->context, g_main_context_unref);
   g_free (self->zone);
+  g_free (self->account);
   g_mutex_clear (&self->lock);
   G_OBJECT_CLASS (luma_sync_store_parent_class)->finalize (object);
 }
@@ -85,6 +87,7 @@ luma_sync_store_get_property (GObject *object, guint id, GValue *value, GParamSp
     case PROP_ZONE: g_value_set_string (value, self->zone); break;
     case PROP_STATUS: g_value_set_enum (value, luma_sync_store_get_status (self)); break;
     case PROP_LOCAL_ONLY: g_value_set_boolean (value, luma_sync_store_get_local_only (self)); break;
+    case PROP_ACCOUNT: g_value_take_string (value, luma_sync_store_get_account (self)); break;
     default: G_OBJECT_WARN_INVALID_PROPERTY_ID (object, id, pspec);
     }
 }
@@ -132,6 +135,13 @@ luma_sync_store_class_init (LumaSyncStoreClass *klass)
    */
   props[PROP_LOCAL_ONLY] = g_param_spec_boolean ("local-only", NULL, NULL, FALSE,
                                                  G_PARAM_READABLE | G_PARAM_STATIC_STRINGS | G_PARAM_EXPLICIT_NOTIFY);
+  /**
+   * LumaSyncStore:account: (getter get_account)
+   *
+   * Whose data this is, as far as the store was told last: see luma_sync_store_get_account().
+   */
+  props[PROP_ACCOUNT] = g_param_spec_string ("account", NULL, NULL, NULL,
+                                             G_PARAM_READABLE | G_PARAM_STATIC_STRINGS | G_PARAM_EXPLICIT_NOTIFY);
   g_object_class_install_properties (object_class, N_PROPS, props);
 
   /**
@@ -140,7 +150,8 @@ luma_sync_store_class_init (LumaSyncStoreClass *klass)
    *
    * Something changed on another device, or a queued write has an outcome: fetch from your token.
    *
-   * The detail is "reset" when the zone was deleted or restored, or the service restarted: a handler connected to
+   * The detail is "reset" when the zone was deleted or restored, another Luma account signed in, or the service
+   * restarted: a handler connected to
    * "changed" hears it like any other, one connected to "changed::reset" only then.
    */
   signals[SIGNAL_CHANGED] = g_signal_new ("changed", G_TYPE_FROM_CLASS (klass), G_SIGNAL_RUN_LAST | G_SIGNAL_DETAILED, 0,
@@ -372,9 +383,9 @@ ensure_backend (LumaSyncStore *self, GCancellable *cancellable, GError **error G
   return TRUE;
 }
 
-/* A portal call (zone included by the caller), answered by the portal or the local store. */
+/* One call, answered by the portal or the local store. */
 static GVariant *
-call (LumaSyncStore *self, const char *method, GVariant *params, GUnixFDList *fds, GUnixFDList **out_fds, const char *reply_type,
+send_call (LumaSyncStore *self, const char *method, GVariant *params, GUnixFDList *fds, GUnixFDList **out_fds, const char *reply_type,
       GCancellable *cancellable, GError **error)
 {
   g_autoptr(GVariant) owned = g_variant_ref_sink (params);
@@ -403,6 +414,140 @@ call (LumaSyncStore *self, const char *method, GVariant *params, GUnixFDList *fd
       g_set_error (error, LUMA_SYNC_ERROR, LUMA_SYNC_ERROR_FAILED, "Sync for apps answered unexpectedly");
       return NULL;
     }
+  return reply;
+}
+
+/* GetStatus, and the account in its answer. */
+static GVariant *
+ask (LumaSyncStore *self, char **account, GCancellable *cancellable, GError **error)
+{
+  LumaSyncHeld *held = luma_sync_held_for (self->connection);
+  g_autoptr(GVariant) status = NULL;
+  GVariant *reply;
+
+  luma_sync_held_set_now (held, NULL);
+  reply = send_call (self, "GetStatus", g_variant_new ("()"), NULL, NULL, "(a{sv})", cancellable, error);
+  if (reply == NULL)
+    return NULL;
+  status = g_variant_get_child_value (reply, 0);
+  g_variant_lookup (status, "account", "s", account);
+  luma_sync_held_asked (held, *account, FALSE);
+  return reply;
+}
+
+/* A call whose last argument is its options, with the account in them. */
+static GVariant *
+send_named (LumaSyncStore *self, const char *method, GVariant *params, const char *account, GUnixFDList *fds,
+            GUnixFDList **out_fds, const char *reply_type, GCancellable *cancellable, GError **error)
+{
+  LumaSyncHeld *held = luma_sync_held_for (self->connection);
+  gsize n = g_variant_n_children (params);
+  g_autoptr(GPtrArray) args = g_ptr_array_new_with_free_func ((GDestroyNotify) g_variant_unref);
+  GVariant *reply;
+
+  if (account == NULL)
+    return send_call (self, method, params, fds, out_fds, reply_type, cancellable, error);
+  for (gsize i = 0; i < n; i++)
+    g_ptr_array_add (args, g_variant_get_child_value (params, i));
+  {
+    g_autoptr(GVariant) before = g_ptr_array_steal_index (args, n - 1);
+    g_auto(GVariantDict) options = G_VARIANT_DICT_INIT (before);
+    g_variant_dict_insert (&options, "account", "s", account);
+    g_ptr_array_add (args, g_variant_ref_sink (g_variant_dict_end (&options)));
+  }
+  luma_sync_held_set_now (held, NULL);
+  reply = send_call (self, method, g_variant_new_tuple ((GVariant * const *) args->pdata, n), fds, out_fds, reply_type,
+                     cancellable, error);
+  if (reply != NULL)
+    luma_sync_held_set_now (held, account);
+  return reply;
+}
+
+/* Names the account for a call without options: a well-formed token of no store gives nothing. */
+static gboolean
+name_account (LumaSyncStore *self, const char *account, GCancellable *cancellable, GError **error)
+{
+  g_autoptr(GVariant) reply = NULL;
+  g_autoptr(GVariant) params = g_variant_ref_sink (g_variant_new ("(ssa{sv})", self->zone, "v1.-.0", NULL));
+
+  if (account == NULL)
+    return TRUE;
+  reply = send_named (self, "FetchChanges", params, account, NULL, NULL, "(aa{sv}sb)", cancellable, error);
+  return reply != NULL;
+}
+
+static GVariant *
+fetch (LumaSyncStore *self, GVariant *params, const char *token, const char *account, GCancellable *cancellable, GError **error)
+{
+  g_autoptr(GError) local_error = NULL;
+  GVariant *reply = send_named (self, "FetchChanges", params, account, NULL, NULL, "(aa{sv}sb)", cancellable, &local_error);
+  const char *next;
+  gboolean more;
+
+  if (g_error_matches (local_error, LUMA_SYNC_ERROR, LUMA_SYNC_ERROR_ACCOUNT_CHANGED))
+    reply = g_variant_ref_sink (g_variant_new ("(aa{sv}sb)", NULL, "", TRUE));          /* as for any token from before */
+  else if (reply == NULL)
+    {
+      g_propagate_error (error, g_steal_pointer (&local_error));
+      return NULL;
+    }
+  g_variant_get (reply, "(@aa{sv}&sb)", NULL, &next, &more);
+  luma_sync_held_fetched (luma_sync_held_for (self->connection), self->zone, token, account, next, more);
+  return reply;
+}
+
+/* A portal call (zone included by the caller) that says whose data it is about. */
+static GVariant *
+call (LumaSyncStore *self, const char *method, GVariant *params, GUnixFDList *fds, GUnixFDList **out_fds, const char *reply_type,
+      GCancellable *cancellable, GError **error)
+{
+  static const char * const options[] = { "Save", "Delete", "PutAsset", NULL };
+  static const char * const reads[] = { "Get", "List", "OpenAsset", "RequestAsset", "GetLease", NULL };
+  g_autoptr(GVariant) owned = g_variant_ref_sink (params);
+  g_autoptr(GVariant) status = NULL;
+  g_autoptr(GError) local_error = NULL;
+  g_autofree char *account = NULL;
+  const char *token = NULL;
+  LumaSyncHeld *held;
+  GVariant *reply;
+  gboolean named;
+
+  if (!ensure_backend (self, cancellable, error))
+    return NULL;
+  if (self->local != NULL || g_str_equal (method, "Subscribe"))
+    return send_call (self, method, owned, fds, out_fds, reply_type, cancellable, error);
+  held = luma_sync_held_for (self->connection);
+  if (g_str_equal (method, "FetchChanges"))
+    g_variant_get_child (owned, 1, "&s", &token);
+  if ((token && !*token) || !luma_sync_held_get (held, self->zone, token, &account))
+    {
+      status = ask (self, &account, cancellable, error);
+      if (status == NULL)
+        return NULL;
+    }
+  if (token != NULL)
+    return fetch (self, owned, token, account, cancellable, error);
+  if (g_strv_contains (options, method))
+    return send_named (self, method, owned, account, fds, out_fds, reply_type, cancellable, error);
+  if (account == NULL || !g_strv_contains (reads, method))
+    return name_account (self, account, cancellable, error)
+           ? send_call (self, method, owned, fds, out_fds, reply_type, cancellable, error) : NULL;
+
+  /* A read gives nothing of another account's: what the app makes of it could be written once the first is back. */
+  named = luma_sync_held_is_mixed (account) || luma_sync_held_is_now (held, account);
+  if (!named && !name_account (self, account, cancellable, error))
+    return NULL;
+  reply = send_call (self, method, owned, fds, out_fds, reply_type, cancellable, &local_error);
+  if (named && !luma_sync_held_is_mixed (account)
+      && g_error_matches (local_error, LUMA_SYNC_ERROR, LUMA_SYNC_ERROR_ACCOUNT_CHANGED))
+    {
+      /* Another one was here since; perhaps the first is back. */
+      g_clear_error (&local_error);
+      return name_account (self, account, cancellable, error)
+             ? send_call (self, method, owned, fds, out_fds, reply_type, cancellable, error) : NULL;
+    }
+  if (local_error != NULL)
+    g_propagate_error (error, g_steal_pointer (&local_error));
   return reply;
 }
 
@@ -448,9 +593,12 @@ set_status_from_variant (LumaSyncStore *self, GVariant *status)
   g_autoptr(GVariant) usage = g_variant_lookup_value (status, "usage", G_VARIANT_TYPE_VARDICT);
   g_autoptr(GVariant) limits = g_variant_lookup_value (status, "limits", G_VARIANT_TYPE_VARDICT);
   LumaSyncStatus value = status_value (self, status);
-  gboolean changed;
+  const char *account = NULL;
+  gboolean changed, switched;
 
+  g_variant_lookup (status, "account", "&s", &account);
   g_mutex_lock (&self->lock);
+  switched = g_set_str (&self->account, account);
   changed = value != self->status;
   self->status = value;
   if (device != NULL)
@@ -466,6 +614,8 @@ set_status_from_variant (LumaSyncStore *self, GVariant *status)
   g_mutex_unlock (&self->lock);
   if (changed)
     g_object_notify_by_pspec (G_OBJECT (self), props[PROP_STATUS]);
+  if (switched)
+    g_object_notify_by_pspec (G_OBJECT (self), props[PROP_ACCOUNT]);
 }
 
 /**
@@ -479,6 +629,29 @@ luma_sync_store_get_status (LumaSyncStore *self)
 {
   g_return_val_if_fail (LUMA_IS_SYNC_STORE (self), LUMA_SYNC_STATUS_UNAVAILABLE);
   return self->status;
+}
+
+/**
+ * luma_sync_store_get_account:
+ * @self: a store
+ *
+ * Whose data this is: one value for each sign-in on this device, the same once it joins Sync, and another for every app
+ * and every device; "" before anybody signed in. Keep it beside the data you keep. When it is another one than that
+ * data's, put the data aside and fetch from the start; from "" to a value nothing changes.
+ *
+ * Knowing it isn't needed for safety: after another account signed in, writes fail with %LUMA_SYNC_ERROR_ACCOUNT_CHANGED
+ * until the app has fetched the zone from the start to the end, or asked for the status itself.
+ *
+ * Returns: (transfer full) (nullable): the account, or %NULL until it is known, without a portal and on an older Luma
+ */
+char *
+luma_sync_store_get_account (LumaSyncStore *self)
+{
+  g_autoptr(GMutexLocker) locker = NULL;
+
+  g_return_val_if_fail (LUMA_IS_SYNC_STORE (self), NULL);
+  locker = g_mutex_locker_new (&self->lock);
+  return g_strdup (self->account);
 }
 
 /**
@@ -523,24 +696,17 @@ status_on_context (gpointer data)
   return G_SOURCE_REMOVE;
 }
 
-/**
- * luma_sync_store_refresh_status_sync:
- * @self: a store
- * @cancellable: (nullable): a #GCancellable
- * @error: a #GError
- *
- * Asks for the app's status now (GetStatus) and updates #LumaSyncStore:status.
- *
- * Returns: the status
- */
-LumaSyncStatus
-luma_sync_store_refresh_status_sync (LumaSyncStore *self, GCancellable *cancellable, GError **error)
+/* Asks for the status; the app has seen @account only once it is told (saw_account). */
+static LumaSyncStatus
+refresh_status (LumaSyncStore *self, char **account, GCancellable *cancellable, GError **error)
 {
   g_autoptr(GVariant) reply = NULL;
   g_autoptr(GVariant) status = NULL;
 
-  g_return_val_if_fail (LUMA_IS_SYNC_STORE (self), LUMA_SYNC_STATUS_UNAVAILABLE);
-  reply = call (self, "GetStatus", g_variant_new ("()"), NULL, NULL, "(a{sv})", cancellable, error);
+  if (!ensure_backend (self, cancellable, error))
+    return self->status;
+  reply = self->local ? send_call (self, "GetStatus", g_variant_new ("()"), NULL, NULL, "(a{sv})", cancellable, error)
+                      : ask (self, account, cancellable, error);
   if (reply == NULL)
     return self->status;
   status = g_variant_get_child_value (reply, 0);
@@ -555,6 +721,40 @@ luma_sync_store_refresh_status_sync (LumaSyncStore *self, GCancellable *cancella
       g_main_context_invoke_full (self->context, G_PRIORITY_DEFAULT, status_on_context, carrier, status_notify);
     }
   return status_value (self, status);
+}
+
+static void
+saw_account (LumaSyncStore *self, const char *account)
+{
+  if (self->connection != NULL)
+    luma_sync_held_asked (luma_sync_held_for (self->connection), account, TRUE);
+}
+
+/**
+ * luma_sync_store_refresh_status_sync:
+ * @self: a store
+ * @cancellable: (nullable): a #GCancellable
+ * @error: a #GError
+ *
+ * Asks for the app's status now (GetStatus) and updates #LumaSyncStore:status and #LumaSyncStore:account. From here on
+ * the app's writes, to every zone, are for that account.
+ *
+ * Returns: the status
+ */
+LumaSyncStatus
+luma_sync_store_refresh_status_sync (LumaSyncStore *self, GCancellable *cancellable, GError **error)
+{
+  g_autoptr(GError) local_error = NULL;
+  g_autofree char *account = NULL;
+  LumaSyncStatus status;
+
+  g_return_val_if_fail (LUMA_IS_SYNC_STORE (self), LUMA_SYNC_STATUS_UNAVAILABLE);
+  status = refresh_status (self, &account, cancellable, &local_error);
+  if (local_error == NULL)
+    saw_account (self, account);
+  else
+    g_propagate_error (error, g_steal_pointer (&local_error));
+  return status;
 }
 
 /* ------------------------------------------------------------------ async on a worker thread */
@@ -616,7 +816,8 @@ static GObject *
 status_fn (LumaSyncStore *self, gpointer args G_GNUC_UNUSED, GCancellable *cancellable, GError **error)
 {
   GError *local_error = NULL;
-  LumaSyncStatus status = luma_sync_store_refresh_status_sync (self, cancellable, &local_error);
+  char *account = NULL;
+  LumaSyncStatus status = refresh_status (self, &account, cancellable, &local_error);
   GObject *box;
 
   if (local_error)
@@ -626,6 +827,7 @@ status_fn (LumaSyncStore *self, gpointer args G_GNUC_UNUSED, GCancellable *cance
     }
   box = g_object_new (G_TYPE_OBJECT, NULL);
   g_object_set_data (box, "status", GINT_TO_POINTER (status + 1));
+  g_object_set_data_full (box, "account", account, g_free);
   return box;
 }
 
@@ -636,7 +838,8 @@ status_fn (LumaSyncStore *self, gpointer args G_GNUC_UNUSED, GCancellable *cance
  * @callback: (scope async): called when done
  * @user_data: data for @callback
  *
- * Asks for the app's status now.
+ * Asks for the app's status now. From luma_sync_store_refresh_status_finish() on the app's writes, to every zone, are
+ * for #LumaSyncStore:account.
  */
 void
 luma_sync_store_refresh_status (LumaSyncStore *self, GCancellable *cancellable, GAsyncReadyCallback callback, gpointer user_data)
@@ -658,6 +861,8 @@ luma_sync_store_refresh_status_finish (LumaSyncStore *self, GAsyncResult *result
 {
   g_autoptr(GObject) box = finish_pointer (self, result, luma_sync_store_refresh_status, error);
 
+  if (box != NULL)
+    saw_account (self, g_object_get_data (box, "account"));
   return box ? (LumaSyncStatus) (GPOINTER_TO_INT (g_object_get_data (box, "status")) - 1) : self->status;
 }
 
@@ -674,11 +879,12 @@ static GObject *
 subscribe_fn (LumaSyncStore *self, gpointer args G_GNUC_UNUSED, GCancellable *cancellable, GError **error)
 {
   const char *zones[] = { self->zone, NULL };
+  g_autofree char *account = NULL;
   g_autoptr(GVariant) reply = call (self, "Subscribe", g_variant_new ("(^as)", zones), NULL, NULL, "()", cancellable, error);
 
   if (reply == NULL)
     return NULL;
-  luma_sync_store_refresh_status_sync (self, cancellable, NULL);
+  refresh_status (self, &account, cancellable, NULL);
   g_main_context_invoke_full (self->context, G_PRIORITY_DEFAULT, nudge, g_object_ref (self), g_object_unref);
   return g_object_new (G_TYPE_OBJECT, NULL);
 }

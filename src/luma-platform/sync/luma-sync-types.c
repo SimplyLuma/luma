@@ -72,7 +72,8 @@ G_DEFINE_ENUM_TYPE (LumaSyncError, luma_sync_error,
   G_DEFINE_ENUM_VALUE (LUMA_SYNC_ERROR_NOT_FOUND, "not-found"),
   G_DEFINE_ENUM_VALUE (LUMA_SYNC_ERROR_BAD_DESCRIPTOR, "bad-descriptor"),
   G_DEFINE_ENUM_VALUE (LUMA_SYNC_ERROR_TIMED_OUT, "timed-out"),
-  G_DEFINE_ENUM_VALUE (LUMA_SYNC_ERROR_NOT_SUPPORTED, "not-supported"))
+  G_DEFINE_ENUM_VALUE (LUMA_SYNC_ERROR_NOT_SUPPORTED, "not-supported"),
+  G_DEFINE_ENUM_VALUE (LUMA_SYNC_ERROR_ACCOUNT_CHANGED, "account-changed"))
 
 static const GDBusErrorEntry sync_error_entries[] = {
   { LUMA_SYNC_ERROR_FAILED, LUMA_SYNC_DBUS_ERROR ".Failed" },
@@ -85,6 +86,7 @@ static const GDBusErrorEntry sync_error_entries[] = {
   { LUMA_SYNC_ERROR_BAD_DESCRIPTOR, LUMA_SYNC_DBUS_ERROR ".BadDescriptor" },
   { LUMA_SYNC_ERROR_TIMED_OUT, LUMA_SYNC_DBUS_ERROR ".TimedOut" },
   { LUMA_SYNC_ERROR_NOT_SUPPORTED, LUMA_SYNC_DBUS_ERROR ".NotSupported" },
+  { LUMA_SYNC_ERROR_ACCOUNT_CHANGED, LUMA_SYNC_DBUS_ERROR ".AccountChanged" },
 };
 
 /**
