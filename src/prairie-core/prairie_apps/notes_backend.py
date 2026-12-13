@@ -271,7 +271,7 @@ class NotesStore:
     def forget_versions(self) -> None:
         """Which versions were synced (notes_versions) says nothing of another account's pages."""
         with self.connection:
-            self.connection.execute("DELETE FROM metadata WHERE key='sync-library' OR key LIKE 'sync-version:%'")
+            self.connection.execute("DELETE FROM metadata WHERE key IN ('sync-library','sync-apart') OR key LIKE 'sync-version:%'")
 
     def drop_page_state(self, note_id: str) -> None:
         """The page's live document is another account's work: the next one comes from the account."""

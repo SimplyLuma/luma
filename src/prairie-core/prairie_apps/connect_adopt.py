@@ -152,12 +152,15 @@ def _forget(libraries, service: str) -> None:
         path = notes_store_path(libraries.environment)
         state[f"{scope}|notes-delta"] = {"store": str(path), "notes": {}, "bootstrapped": False, "withheld": withheld}
         if path.exists():
+            from . import notes_versions
             from .notes_backend import NotesStore
             store = NotesStore(path)
             try:
                 with store.connection:
                     store.connection.execute("DELETE FROM note_crdt")       # of documents at the other account
                     store.connection.execute("DELETE FROM metadata WHERE key IN ('cloud-layout','cloud-layout-apart')")
+                withheld.update({**notes_versions.apart(store), **withheld})
+                store.forget_versions()
             finally:
                 store.close()
     for kind in {"contacts": ("contacts",), "calendar": ("calendar", "tasks")}.get(service, ()):

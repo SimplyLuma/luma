@@ -385,6 +385,7 @@ class NotesDeltaSync:
                     break
             self.left = set(self._waiting)
             self._keep_versions()
+            self._keep_apart()
             self._check_host_pictures()
             totals["uploaded"] += self._upload_pending()
         finally:
@@ -415,6 +416,9 @@ class NotesDeltaSync:
         store = NotesStore(self.store_path)
         try:
             self.versions, here = notes_versions.rows(store), notes_versions.library(store)
+            for note_id, written in notes_versions.apart(store).items():
+                if note_id not in acked:
+                    record["withheld"].setdefault(note_id, written)
             self.other_library = here != mine
             older = bool(mine) and (here is None or here[0] <= mine[0] and here != mine)
             live = {row[0] for row in store.connection.execute("SELECT id FROM notes WHERE deleted_at IS NULL")}
@@ -471,6 +475,15 @@ class NotesDeltaSync:
                     acked[note.id] = {"etag": known["etag"], "sent": self._sent(store, note, names)}
         finally:
             store.close()
+
+    def _keep_apart(self, store: NotesStore | None = None) -> None:
+        """The library says which pages are not this account's, too."""
+        library = store or NotesStore(self.store_path)
+        try:
+            notes_versions.put_apart(library, self.record["withheld"])
+        finally:
+            if store is None:
+                library.close()
 
     def _keep_versions(self, accepted: dict[str, str] | None = None) -> None:
         """Keep in the library which version of each page the host has too; nothing is written when none changed.
@@ -999,6 +1012,7 @@ class NotesDeltaSync:
                     kept += 1
                 if not self._take(store, item, mine, ink=False):
                     self._waiting.add(mine.id)
+            self._keep_apart(store)
         finally:
             store.close()
         return kept
