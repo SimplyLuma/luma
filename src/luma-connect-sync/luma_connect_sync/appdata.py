@@ -60,7 +60,11 @@ MAX_FILE = 1024 ** 3             # ADR-054 §4.2: files over 1 GB never sync
 BUDGET = 2 * 1024 ** 3           # §4.6: 2 GB per app folder unless the person opts in
 QUIET_SECONDS = 20
 VERSION_DAYS = 30
+KEEP_SMALL = 256 * 1024 ** 2     # small files of versions older than that: the largest go first once an app has more
 SQLITE_SUFFIXES = ("-wal", "-shm", "-journal")
+# Game saves and save states, by the folders and endings emulators and games use.
+SAVES = re.compile(r"(?:^|/)(?:battery ?saves?|save ?(?:data|files|games|states)?|saves|saved ?(?:games|states)?|states|memcards?)/"
+                   r"|\.(?:sav|save|srm|state\d*|eep|fla|sra|mcr|mcd|ps2|dsv)$", re.IGNORECASE)
 DEFAULT_EXCLUDES = [
     "cache", ".cache", "tmp", "*.lock", "lock", "Singleton*", "*.pid", ".flatpak-info",
     "GPUCache", "ShaderCache", "GrShaderCache", "DawnCache", "shader-cache", "mesa_shader_cache*", "*.sock", ".luma-sync-*",
@@ -253,6 +257,21 @@ def unit_of(relative: str) -> str:
         if relative.endswith(suffix):
             return relative[: -len(suffix)]
     return relative
+
+
+def unit_files(unit: str) -> list[str]:
+    return [unit, *(unit + suffix for suffix in SQLITE_SUFFIXES)]
+
+
+def precious(folder: Path, unit: str) -> bool:
+    """A SQLite database or a save: what a person can't get again anywhere else."""
+    if SAVES.search(unit) or any(os.path.lexists(folder / rel) for rel in unit_files(unit)[1:]):
+        return True
+    try:
+        with open(os.open(folder / unit, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC), "rb") as stream:
+            return stream.read(16) == b"SQLite format 3\0"
+    except OSError:
+        return False
 
 
 # ---------------------------------------------------------------- owners (review H4)
@@ -706,23 +725,30 @@ class AppData:
         another folder than was synced last (set up anew, or from before), and what is replaced by an older file always."""
         files, theirs = view(local, self.arch), view(account, self.arch)
         moved = self.info(target.app).get("folder") not in (None, _inode(target.folder))
-        cache: dict[str, bytes] = {}
-        for rel, entry in view(base, self.arch).items():
+        was = {rel: entry for rel, entry in view(base, self.arch).items() if entry["t"] == "f"}
+        units = set()
+        for rel, entry in was.items():
             now = files.get(rel, {})
-            if entry["t"] != "f" or now.get("h") == entry["h"] or theirs.get(rel, {}).get("h") != entry["h"] or \
-                    not (moved or now and now.get("mt", 0) < entry["mt"]):
-                continue
-            temporary = self.root / f".version-{secrets.token_hex(4)}"
-            try:
-                self._assemble(self.engine.zone(target.zone, create=False)["zone"], entry, temporary, cache)  # type: ignore[index]
-                if not any(filecmp.cmp(temporary, kept / rel, shallow=False) for kept in (self.versions_root / target.app).glob("*") if (kept / rel).is_file()):
-                    self.keep_version(target, rel, temporary, f"{self.device_name or 'this device'} (replaced)")
-            except (SnapshotAborted, crypto.CryptoError, HubError) as error:
-                if isinstance(error, HubError) and error.status != 404:
-                    raise
-                log.warning("%s: a file can't be kept as a version, the account hasn't all of it: %s", target.app, error)
-            finally:
-                temporary.unlink(missing_ok=True)
+            if now.get("h") != entry["h"] and theirs.get(rel, {}).get("h") == entry["h"] and \
+                    (moved or now and now.get("mt", 0) < entry["mt"]):
+                units.add(unit_of(rel))
+        who, cache = f"{self.device_name or 'this device'} (replaced)", {}
+        into = self._new_version(target, who)
+        for unit in sorted(units):
+            with tempfile.TemporaryDirectory(prefix=".version-", dir=self.root) as made:
+                members = {rel: Path(made, str(number)) for number, rel in enumerate(unit_files(unit)) if rel in was}
+                try:
+                    for rel, temporary in members.items():
+                        self._assemble(self.engine.zone(target.zone, create=False)["zone"], was[rel], temporary, cache)  # type: ignore[index]
+                except (SnapshotAborted, crypto.CryptoError, HubError) as error:
+                    if isinstance(error, HubError) and error.status != 404:
+                        raise
+                    log.warning("%s: a file can't be kept as a version, the account hasn't all of it: %s", target.app, error)
+                    continue
+                if not any(all((kept / rel).is_file() and filecmp.cmp(temporary, kept / rel, shallow=False) for rel, temporary in members.items())
+                           for kept in (self.versions_root / target.app).glob("*")):
+                    for rel, temporary in members.items():
+                        self.keep_version(target, rel, temporary, who, into)
 
     def local_changed(self, target: Target, base: dict | None) -> bool:
         dconf = dconf_paths(target.app) if target.kind == "flatpak" else []
@@ -1083,26 +1109,36 @@ class AppData:
             if _inode(folder) != self.info(target.app).get("folder"):
                 # Stopped there too, and the app has made itself another one since: what wasn't sent is kept.
                 sent = manifest_state(self.base_manifest(target), self.arch)
-                for rel, state in quick_state(old, self.patterns_for(target)).items():
-                    if state[0] == "f" and state != sent.get(rel):
-                        self.keep_version(target, rel, old / rel, f"{self.device_name or 'this device'} (replaced)")
+                now = quick_state(old, self.patterns_for(target))
+                units = {unit_of(rel) for rel, state in now.items() if state[0] == "f" and state != sent.get(rel)}
+                who = f"{self.device_name or 'this device'} (replaced)"
+                into = self._new_version(target, who)
+                for rel in (rel for rel, state in now.items() if state[0] == "f" and unit_of(rel) in units):
+                    self.keep_version(target, rel, old / rel, who, into)
             self._carry_excluded(old, folder, patterns=self.patterns_for(target))
             shutil.rmtree(old, ignore_errors=True)
 
     # -- conflicts
-    def keep_version(self, target: Target, rel: str, source: Path, who: str) -> Path:
+    def _new_version(self, target: Target, who: str) -> Path:
+        """A version folder nothing is in yet. What is replaced together goes into one: a database and its -wal."""
+        label = f"{time.strftime('%Y%m%d-%H%M')} {who}"
+        return next(path for number in range(1, 10_000) if not os.path.lexists(
+            path := self.versions_root / target.app / f"{label}{f' {number}' if number > 1 else ''}"))
+
+    def keep_version(self, target: Target, rel: str, source: Path, who: str, into: Path | None = None, digest: str = "") -> Path:
+        """Copy a file into ``into`` (_new_version), never over a copy already kept. ``digest``: what it must still be."""
         if not safe_relative(rel):
             raise SnapshotAborted("a kept version names a path outside the app's folder")
-        stamp = time.strftime("%Y%m%d-%H%M")
-        # A copy already kept is never replaced: another one in the same minute goes into a folder of its own.
-        for number in range(1, 10_000):
-            destination = self.versions_root / target.app / f"{stamp} {who}{f' {number}' if number > 1 else ''}" / rel
-            if not os.path.lexists(destination):
-                break
-            if destination.is_file() and source.is_file() and filecmp.cmp(source, destination, shallow=False):
-                return destination
+        destination = (into or self._new_version(target, who)) / rel
+        if os.path.lexists(destination):
+            destination = self._new_version(target, who) / rel
         destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         shutil.copy2(source, destination, follow_symlinks=False)
+        if digest:
+            with open(destination, "rb") as stream:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+                    destination.unlink()
+                    raise SnapshotAborted(f"{rel} changed while its copy was kept")
         return destination
 
     def kept_versions(self, app: str) -> list[dict]:
@@ -1121,7 +1157,8 @@ class AppData:
             except ValueError:
                 at = int(version.stat().st_mtime)
             files = sorted(p.relative_to(version).as_posix() for p in version.rglob("*") if p.is_file() and not p.is_symlink())
-            out.append({"label": version.name, "device": device, "at": at, "kept_until": at + VERSION_DAYS * 86400, "files": files[:50]})
+            old = version.stat().st_mtime + VERSION_DAYS * 86400 < time.time()         # still here: a library or a save this is the only copy of
+            out.append({"label": version.name, "stays": old, "device": device, "at": at, "kept_until": at + VERSION_DAYS * 86400, "files": files[:50]})
         return sorted(out, key=lambda v: -v["at"])
 
     def use_version(self, target: Target, label: str) -> list[str]:
@@ -1131,6 +1168,8 @@ class AppData:
         if not label or "/" in label or label.startswith(".") or version.parent != root or not version.is_dir() or version.is_symlink():
             raise SnapshotAborted("That copy isn't kept on this device any more.")
         replaced = []
+        who = self.device_name or "this device"
+        into = self._new_version(target, who)
         for source in sorted(p for p in version.rglob("*") if p.is_file() and not p.is_symlink()):
             rel = source.relative_to(version).as_posix()
             if not safe_relative(rel):
@@ -1139,10 +1178,15 @@ class AppData:
             if current.is_symlink():
                 raise SnapshotAborted("a kept version would write through a link")
             if current.is_file():
-                self.keep_version(target, rel, current, self.device_name or "this device")
+                self.keep_version(target, rel, current, who, into)
             current.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, current, follow_symlinks=False)
             replaced.append(rel)
+            for other in unit_files(rel)[1:] if rel == unit_of(rel) else ():
+                # Another copy's -wal beside this database would be read into it.
+                if (target.folder / other).is_file() and not (version / other).exists():
+                    self.keep_version(target, other, target.folder / other, who, into)
+                    (target.folder / other).unlink()
         shutil.rmtree(version, ignore_errors=True)
         return replaced
 
@@ -1151,10 +1195,47 @@ class AppData:
         if not root.is_dir():
             return
         cutoff = time.time() - VERSION_DAYS * 86400
+        folders = {target.app: target.folder for target in targets(self.device).values()}
         for app in root.iterdir():
+            small: list[tuple[int, Path]] = []
             for version in app.iterdir():
                 if version.stat().st_mtime < cutoff:
-                    shutil.rmtree(version, ignore_errors=True)
+                    small += self._prune_version(version, folders.get(app.name))
+            total = sum(size for size, _path in small)
+            for size, path in sorted(small, reverse=True):
+                if total <= KEEP_SMALL:
+                    break
+                path.unlink(missing_ok=True)
+                total -= size
+
+    def _prune_version(self, version: Path, folder: Path | None) -> list[tuple[int, Path]]:
+        """An old version keeps only what may be the last copy of something: a database or a save whole, and small files,
+        that aren't the same in the app's folder. (The zone has a losing file too, until the app's synced data is deleted,
+        but no screen brings that one back.) Returns the small files, which are bounded."""
+        if not version.is_dir() or version.is_symlink():
+            version.unlink(missing_ok=True)
+            return []
+        at, small, units = version.stat(), [], {}
+        for path in version.rglob("*"):
+            if path.is_file() and not path.is_symlink():
+                units.setdefault(unit_of(path.relative_to(version).as_posix()), []).append(path)
+        for unit, paths in units.items():
+            here = {rel for rel in unit_files(unit) if folder is not None and (folder / rel).is_file()}
+            if here == {path.relative_to(version).as_posix() for path in paths} and \
+                    all(filecmp.cmp(path, folder / path.relative_to(version), shallow=False) for path in paths):  # type: ignore[operator]
+                keep = False
+            elif precious(version, unit):
+                keep = True
+            else:
+                keep = all(path.stat().st_size <= LARGE for path in paths)
+                small += [(path.stat().st_size, path) for path in paths if keep]
+            for path in paths if not keep else ():
+                path.unlink(missing_ok=True)
+        if not any(path.is_file() for path in version.rglob("*")):
+            shutil.rmtree(version, ignore_errors=True)
+            return []
+        os.utime(version, ns=(at.st_atime_ns, at.st_mtime_ns))
+        return small
 
     def merge(self, target: Target, base: dict | None, local: dict, remote: dict, remote_name: str) -> tuple[dict, list[str]]:
         """File-by-file merge of two snapshots over their common base. Returns (merged manifest, kept versions)."""
@@ -1287,6 +1368,8 @@ class AppData:
             zone = self.engine.zone(target.zone, create=False)["zone"]  # type: ignore[index]
             who = head.get("device_name") or head.get("device") or "another device"  # type: ignore[union-attr]
             stamp = time.strftime("%-d %b")
+            who = f"{who} (another device)" if who == (self.device_name or "this device") else who
+            into = {name: self._new_version(target, name) for name in (self.device_name or "this device", who)}
             for item in kept:
                 side, rel = item.split(":", 1)
                 # The losing copy stays in the zone as a labelled sibling every device can list and restore
@@ -1297,12 +1380,12 @@ class AppData:
                     "path": rel, "label": f"Version from {owner}, {stamp}", "device": self.device if side == "local" else head.get("device"),
                     "at": int(time.time()), "file": entry, "current": head["snapshot"]})  # type: ignore[index,union-attr]
                 if side == "local":
-                    self.keep_version(target, rel, target.folder / rel, self.device_name or "this device")
+                    self.keep_version(target, rel, target.folder / rel, owner, into[owner], "" if "ds" in entry else entry["h"])
                 else:
                     temporary = self.root / f".version-{secrets.token_hex(4)}"
                     try:
                         self._assemble(zone, remote["files"][rel], temporary, {})
-                        self.keep_version(target, rel, temporary, who)
+                        self.keep_version(target, rel, temporary, who, into[who])
                     finally:
                         temporary.unlink(missing_ok=True)
             if target.kind == "flatpak":
@@ -1394,10 +1477,11 @@ class AppData:
         left = manifest_state(self.base_manifest(target), self.arch)
         changed = [rel for rel, state in here.items() if left.get(rel) != state]
         who = f"{self.device_name or 'this device'} (another account)"
-        for rel in changed:
+        into, units = self._new_version(target, who), {unit_of(rel) for rel in changed}
+        for rel in [rel for rel in here if unit_of(rel) in units]:
             source = target.folder / rel
             if source.is_file() and not source.is_symlink():
-                self.keep_version(target, rel, source, who)
+                self.keep_version(target, rel, source, who, into)
         if dconf:
             folder = self.versions_root / target.app
             folder.mkdir(mode=0o700, parents=True, exist_ok=True)

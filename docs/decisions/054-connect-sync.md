@@ -148,7 +148,7 @@ for data known to be another account's.
 4. **Apply.** An incoming snapshot is staged beside the folder and swapped in by rename while the app isn't running. The ADR-052 launcher applies a staged snapshot before it starts the app, so a launch always opens the newest state. A running app is never touched. Its update applies at the next launch.
 5. **Conflicts.** Each snapshot names its parent.
    - Fast-forward when the parent is the local base.
-   - When both devices changed, merge file by file: a file changed on one side only takes that side. A file changed on both sides takes the newer version (SQLite units are treated as one file), and the other is kept for 30 days as "Version from Dell, 21 Nov".
+   - When both devices changed, merge file by file: a file changed on one side only takes that side. A file changed on both sides takes the newer version (SQLite units are treated as one file), and the other is kept for 30 days as "Version from Dell, 21 Nov". A kept version holds a SQLite database and its `-wal` together, in a folder of its own. After 30 days a database, a save or a small file stays while it differs from the app's own: it may be the only copy left.
    - If an app's state comes from a newer app version than the one installed, the app is updated first; the state is never applied to an older version.
 6. **Budget.** 2 GB per app folder by default. Larger apps sync only after the person opts in.
 7. **The snapshot path is the system's, never the app's.**
