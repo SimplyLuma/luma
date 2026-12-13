@@ -69,17 +69,21 @@ def deleted_here_since(sync, store: NotesStore, gone: Note, item: dict, revision
 
 
 def keep_text_of_deleted(sync, store: NotesStore, gone: Note, item: dict, revision) -> None:
-    """The host's version is about to take the place of a page in Recently Deleted here. Text in it that no
-    other device has (written here after it was last synced) is kept as a page of its own: live when the
-    page comes back, in Recently Deleted when it stays deleted."""
+    """The host's version is about to take the place of a page in Recently Deleted here. Other text in it is
+    kept as a page of its own: live when the page comes back and this text was written here after it was last
+    synced (no other device has it), in Recently Deleted otherwise (the device that brought the page back
+    may never have seen this version)."""
     from .connect_notes import keep_other_copy, note_attachments
     known, memory = sync.record["notes"].get(gone.id), followed(sync, store, gone.id, revision)
     unknown = known is None and (memory is None or memory.get("at") != gone.deleted_at)
-    if not (unknown or written_here(sync, store, gone, known)) or (gone.title, gone.body, note_attachments(gone)) == (
+    if (gone.title, gone.body, note_attachments(gone)) == (
             item.get("title"), item.get("body"), sorted(item.get("attachments") or [])):
         return
+    if known and not written_here(sync, store, gone, known):
+        return   # The host's version was made from this very one.
     copy = keep_other_copy(store, gone)
-    if copy is not None and (known or deleted_here_since(sync, store, gone, item, revision)):
+    if copy is not None and (known or not (unknown or written_here(sync, store, gone, known))
+                             or deleted_here_since(sync, store, gone, item, revision)):
         store.soft_delete_note(copy.id)
 
 

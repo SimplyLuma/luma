@@ -732,6 +732,9 @@ class History:
             page = pick.choice(trash)
             store.restore_note(page)
             self.note(device, "back", page)
+            if store.account_deletion(page) is None and page in self.case.hub.rows and not any(
+                    page in value.get("notes", {}) for value in device.state.values() if isinstance(value, dict)):
+                self.open_to_both({len(self.moves) - 1})        # as "again": the account's record is news here
         elif move == "detail" and live:
             if pick.random() < .5:
                 store.set_mark("note", pick.choice(live), {"kind": "dot", "hue": pick.choice((20, 220))})
