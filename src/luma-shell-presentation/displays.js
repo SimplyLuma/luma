@@ -339,16 +339,21 @@ export class Displays {
     // An application answers each change in its own time, and a late answer to
     // leaving full screen brings the old size or place back. The new place is
     // asked for until the window keeps it; `whole`: with no shadow around it.
+    // Its tries count once it is on the display: after a slow wake it may take
+    // seconds to get there.
     _settle(window, rect, {then = () => {}, kept = false, whole = false} = {}) {
         this._stopSettling(window);
-        let tries = 0, held = 0;
+        let tries = 0, held = 0, waits = 0;
+        const on = Main.layoutManager.monitors.findIndex(({x, y, width, height}) =>
+            rect.x >= x && rect.x < x + width && rect.y >= y && rect.y < y + height);
         const ask = () => window.move_resize_frame(false, rect.x, rect.y, rect.width, rect.height);
         ask();
         const source = GLib.timeout_add(GLib.PRIORITY_DEFAULT, SETTLE_MS, () => {
             const usable = window.get_compositor_private() && this.split && !global.display.is_grabbed();
             held = usable && samePlace(window.get_frame_rect(), rect) &&
                 (!whole || samePlace(window.get_buffer_rect(), rect)) ? held + 1 : 0;
-            if (usable && held < 3 && ++tries < SETTLE_TRIES) {
+            const coming = usable && window.get_monitor() !== on && ++waits < MOVE_MS / SETTLE_MS;
+            if (usable && held < 3 && (coming || ++tries < SETTLE_TRIES)) {
                 if (!held) ask();
                 return GLib.SOURCE_CONTINUE;
             }

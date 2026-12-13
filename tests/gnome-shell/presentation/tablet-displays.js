@@ -327,6 +327,41 @@ for (const [asked, max] of [[false, 0], [true, 3]]) {
     equal([far.monitor, s.home._windows.has(far)], [0, true], 'and moved by the person since: it stays');
 }
 
+// Its application answers late, as after a slow wake: the window has its place
+// when it does, and is not taken for one that was moved there.
+{
+    const s = scene(), far = s.window('far', 1), place = {...far.rect};
+    s.displayRules.arrange();
+    s.settle();
+    far.monitor = 0;
+    far.rect = {x: 100, y: 80, width: 700, height: 500};
+    s.attach([PANEL]);
+    s.displayRules.refresh();
+    s.displayRules.arrange();
+    const {move_to_monitor: move, move_resize_frame: resize} = far;
+    far.move_to_monitor = far.move_resize_frame = () => {};
+    s.attach([PANEL, MONITOR]);
+    s.displayRules.refresh();
+    s.displayRules.arrange();
+    for (let turn = 0; turn < 30; turn++) {
+        s.now += 100;
+        [...s.timers].forEach(([id, run]) => run() || s.timers.delete(id));
+        s.displayRules.arrange();
+    }
+    equal([far.monitor, s.home._windows.has(far)], [0, false], 'no answer for 3 s: still on its way');
+    Object.assign(far, {move_to_monitor: move, move_resize_frame: resize});
+    move(1);
+    s.displayRules.arrange();
+    s.settle();
+    equal([far.monitor, far.rect, s.home._windows.has(far)], [1, place, false], 'a late answer: its own place');
+    far.move_to_monitor = far.move_resize_frame = () => {};
+    far.monitor = 0;
+    s.displayRules.refresh();
+    s.displayRules.arrange();
+    s.settle();
+    equal(s.timers.size, 0, 'one that never answers is not asked for ever');
+}
+
 // Brought from the other display into a pair: whole first, so that it has left
 // that display before it takes its half.
 {
