@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest import mock
 
-from harness import enrol_fake
+from harness import enrol_fake, make_device
 from test_coedit import Devices
 
 try:
@@ -251,6 +251,26 @@ class SignInTests(Devices):
             coedit.open_frame(self.b.account.bundle(), TABS, "tabs", "u", self.a.hub.device, sent)
         self.assertEqual(self.arrives(TABS, "tabs", b"still typing"), [])
         self.assertEqual(self.socket.state, Soup.WebsocketState.OPEN, "this device goes on")
+
+    def test_a_device_removed_and_added_again_is_heard(self) -> None:
+        self.opened()
+        self.a.account.revoke(self.b.hub.device)
+        self.service.follow_sync()
+        # The same device id signs in again and is let in with a code; that makes no new account key.
+        device, token = enrol_fake(self.url, self.account, "Surface", self.b.hub.device)
+        self.b = make_device("Surface", self.url, device, token, self.root / "Surface")
+        self.b.account.register()
+        self.b.account.request_join()
+        self.a.account.join_requests()
+        code = self.b.account.join_view().code
+        self.a.account.approve(self.a.account.join_requests()[0]["id"], code)
+        self.b.account.confirm_join(True)
+        self.b.account.refresh()
+        self.assertIn(device, self.a.account.members())
+        self.service.follow_sync()
+        self.service.keys.read_at = -100
+        self.assertIsNotNone(self.call(NOTES, "Join", "page").value)
+        self.assertEqual(len(self.arrives(NOTES, "page", b"typed on it")), 1)
 
     def test_this_device_is_removed_while_a_page_is_open(self) -> None:
         self.opened()

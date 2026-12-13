@@ -560,9 +560,9 @@ class Service:
         if kind not in ("u", "p"):
             return
         device, payload = str(frame.get("f", "")), str(frame.get("d", ""))
-        if device in self._removed():
-            return              # removed from the account: what it still sends with the key before is nobody's
         try:
+            if coedit.frame_epoch(payload) < max(self.keys.bundles, default=0) and device in self._removed():
+                return          # removed from the account: what it still sends with the key before is nobody's
             plain = self._open(room, kind, device, payload)
         except (CryptoError, ValueError):
             return              # not sealed for this room by a device of this account: dropped, never applied
