@@ -11,6 +11,8 @@
 - The cargo feature `fake`: Sync in memory, with several devices, for an app's tests.
 - `resolve_siblings` and `delete` answer `Conflict` when a version came that this client hasn't been given; nothing
   is lost.
+- After another Luma account signed in, writes to a zone fail with `ErrorKind::AccountChanged` until the app has fetched
+  the zone from `""` to the end or called `Store::status`; a token from before starts over. Nothing to do in the app.
 - `StatusInfo::account`: changes when another Luma account signs in on the device, joined to Sync or not. The fake's
   `FakeDevice::sign_in` does that, with the service's rules. An `Event::StatusChanged` read after a later answer of
   `Store::status` carries that one.

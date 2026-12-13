@@ -22,6 +22,7 @@ const OFFLINE_AFTER_MS: i64 = 10 * 60_000;
 const MAX_ZONES: usize = 16;
 const MAX_LEASES: usize = 64;
 const REQUESTS_A_DAY: u32 = 3;
+const ANOTHER: &str = "Another Luma account is signed in on this device now.";
 /// Keeps device handles apart from version ids, which count up from 1.
 const HANDLES: u128 = 0xd << 124;
 
@@ -156,6 +157,8 @@ pub(super) struct World {
     /// was told to start over for.
     told: HashMap<u64, Option<String>>,
     restarted: HashMap<u64, String>,
+    /// The connections that name the account in their calls: the one they named last, `None` once it was another one's.
+    named: HashMap<u64, Option<String>>,
     pub devices: Vec<Machine>,
     pub labels: Option<Vec<String>>,
     now: i64,
@@ -176,6 +179,7 @@ impl Default for World {
             stores: 1 << 32,
             told: HashMap::new(),
             restarted: HashMap::new(),
+            named: HashMap::new(),
             devices: vec![],
             labels: None,
             now: START_MS,
@@ -435,7 +439,29 @@ impl World {
         if self.told.entry(connection).or_insert_with(|| Some(account.clone())).as_ref() == Some(account) {
             return Ok(());
         }
-        Err(Error::new(ErrorKind::Failed, "Another Luma account is signed in on this device now."))
+        let kind = if self.named.contains_key(&connection) { ErrorKind::AccountChanged } else { ErrorKind::Failed };
+        Err(Error::new(kind, ANOTHER))
+    }
+
+    /// The call says whose data it is about.
+    pub fn name(&mut self, d: usize, connection: u64, account: &str) -> Result<()> {
+        let right = self.status(d, None).account.as_deref() == Some(account);
+        self.named.insert(connection, right.then(|| self.devices[d].account.clone()));
+        if !right {
+            return Err(Error::new(ErrorKind::AccountChanged, ANOTHER));
+        }
+        self.told(d, connection);
+        Ok(())
+    }
+
+    /// Before a call that changes something and can't say whose data it is about.
+    pub fn check_named(&self, d: usize, connection: u64) -> Result<()> {
+        match self.named.get(&connection) {
+            Some(named) if named.as_ref() != Some(&self.devices[d].account) => {
+                Err(Error::new(ErrorKind::AccountChanged, ANOTHER))
+            }
+            _ => Ok(()),
+        }
     }
 
     /// `fetch_changes` from a connection that hasn't asked since the change: told to start over, it knows once it does.

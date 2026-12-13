@@ -28,6 +28,9 @@ pub enum ErrorKind {
     Quota,
     /// Too many calls or writes; try later. [`Error::limit`] names the limit.
     RateLimited,
+    /// Another Luma account is signed in than the one whose data the app holds for the zone; nothing was written. Put
+    /// that data aside, then fetch the zone from `""` to the end, or ask for [`crate::Store::status`].
+    AccountChanged,
     /// Something else went wrong.
     Failed,
     /// An option this Luma doesn't keep yet (for example zone `classes`).
@@ -49,6 +52,7 @@ impl ErrorKind {
             "Refused" => ErrorKind::Refused,
             "Quota" => ErrorKind::Quota,
             "RateLimited" => ErrorKind::RateLimited,
+            "AccountChanged" => ErrorKind::AccountChanged,
             "Failed" => ErrorKind::Failed,
             "NotSupported" => ErrorKind::NotSupported,
             _ => return None,

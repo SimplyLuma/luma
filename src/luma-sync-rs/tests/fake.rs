@@ -750,7 +750,7 @@ fn another_account_signs_in() {
     let events: Vec<Event> = std::iter::from_fn(|| signals.recv_timeout(Duration::ZERO).ok()).collect();
     assert!(events.iter().any(|e| matches!(e, Event::Changed { reset: true, .. })));
     assert!(events.iter().any(|e| matches!(e, Event::StatusChanged(s) if s.account != first)));
-    assert_eq!(put(b"made under the first").unwrap_err().kind(), ErrorKind::Failed);
+    assert_eq!(put(b"made under the first").unwrap_err().kind(), ErrorKind::AccountChanged);
     let page = store.fetch_changes(&token, 0).unwrap();
     assert!(page.records.is_empty() && page.next_token.is_empty() && page.more);
     assert_ne!(store.status().unwrap().account, first);
@@ -787,9 +787,134 @@ fn the_first_account_is_back_before_the_app_has_asked() {
     assert!(told().is_some_and(|account| account != first));
     desk.sign_in("");
     assert_eq!(told(), Some(first.clone()));
-    assert_eq!(put().unwrap_err().kind(), ErrorKind::Failed);
-    assert!(store.fetch_changes("", 0).unwrap().more);
-    assert_eq!(store.fetch_changes("", 0).unwrap_err().kind(), ErrorKind::Failed);
-    assert_eq!(store.status().unwrap().account, first);
-    put().unwrap();
+    put().unwrap(); // it never had anything of the other's
+}
+
+/// An app that never looks at accounts: it keeps a token and what came with it.
+struct Simple {
+    store: Store,
+    token: String,
+    has: Vec<String>,
+}
+
+impl Simple {
+    fn new(client: &Client, zone: &str) -> Simple {
+        Simple { store: client.store(zone).unwrap(), token: String::new(), has: vec![] }
+    }
+
+    fn page(&mut self, limit: u32) -> bool {
+        let page = self.store.fetch_changes(&self.token, limit).unwrap();
+        if page.reset() {
+            self.has.clear();
+        }
+        self.has.extend(page.records.into_iter().map(|r| r.name));
+        self.token = page.next_token;
+        page.more
+    }
+
+    fn fetch(&mut self) -> Vec<String> {
+        while self.page(0) {}
+        self.has.sort();
+        self.has.clone()
+    }
+
+    fn put(&self, name: &str) -> std::result::Result<(), ErrorKind> {
+        let put = [Put { name, value: b"1", base: "" }];
+        self.store.put(&put, OnConflict::KeepBoth).map(drop).map_err(|e| e.kind())
+    }
+}
+
+const CHANGED: std::result::Result<(), ErrorKind> = Err(ErrorKind::AccountChanged);
+
+#[test]
+fn an_app_that_never_looks_at_accounts_starts_over_and_goes_on() {
+    let desk = Fake::new().device("Desk", DeviceClass::Computer);
+    let client = desk.client();
+    let (mut app, mut other) = (Simple::new(&client, "saves"), Simple::new(&client, "library"));
+    app.put("mine").unwrap();
+    other.put("mine").unwrap();
+    assert_eq!((app.fetch(), other.fetch()), (vec!["mine".to_owned()], vec!["mine".to_owned()]));
+    desk.sign_in("other");
+    assert_eq!(app.put("late"), CHANGED);
+    assert_eq!(app.store.get("mine").unwrap_err().kind(), ErrorKind::AccountChanged);
+    assert!(app.fetch().is_empty());
+    app.put("theirs").unwrap();
+    // What was fetched of one zone says nothing about another, and one zone's refusal doesn't hold up the other.
+    for _ in 0..2 {
+        assert_eq!(other.put("late"), CHANGED);
+        assert_eq!(other.store.get("mine").unwrap_err().kind(), ErrorKind::AccountChanged);
+        assert_eq!(other.store.delete_zone().unwrap_err().kind(), ErrorKind::AccountChanged);
+        app.store.lease("theirs", 60, false).unwrap();
+        assert!(app.store.get("theirs").unwrap().is_some());
+    }
+    desk.sign_in("");
+    assert_eq!(app.put("late"), CHANGED);
+    other.put("more").unwrap(); // the first one's again, and that is what it has
+    assert_eq!((app.fetch(), other.fetch()), (vec!["mine".to_owned()], vec!["mine".to_owned(), "more".to_owned()]));
+    app.put("more").unwrap();
+}
+
+#[test]
+fn every_write_waits_until_the_zone_was_fetched_or_the_app_asked() {
+    let desk = Fake::new().device("Desk", DeviceClass::Computer);
+    let app = Simple::new(&desk.client(), "saves");
+    app.put("slot").unwrap();
+    desk.sign_in("other");
+    let (store, file) = (&app.store, std::fs::File::open("Cargo.toml").unwrap());
+    let kinds = || {
+        [
+            store.put_asset("slot", "a", &file, "", false).map(drop),
+            store.remove_asset("slot", "a", "").map(drop),
+            store.pin_asset("slot", "a", true).map(drop),
+            store.evict_asset("slot", "a").map(drop),
+            store.lease("slot", 60, false).map(drop),
+            store.release("slot").map(drop),
+            store.resolve_siblings("slot", "x").map(drop),
+            store.delete(&[Delete { name: "slot", base: "" }]).map(drop),
+            store.delete_zone(),
+        ]
+        .map(|answer| answer.map_err(|e| e.kind()))
+    };
+    assert_eq!(kinds(), [CHANGED; 9]);
+    store.status().unwrap();
+    assert!(!kinds().contains(&CHANGED));
+    app.put("slot").unwrap();
+}
+
+#[test]
+fn a_fetch_crosses_a_switch() {
+    let desk = Fake::new().device("Desk", DeviceClass::Computer);
+    let mut app = Simple::new(&desk.client(), "saves");
+    for name in ["a", "b", "c"] {
+        app.put(name).unwrap();
+    }
+    assert!(app.page(1));
+    desk.sign_in("other");
+    Simple::new(&desk.client(), "saves").put("x").unwrap();
+    Simple::new(&desk.client(), "saves").put("y").unwrap();
+    assert!(app.page(1) && app.has.is_empty(), "told to start over");
+    assert!(app.page(1) && app.has == ["x"]);
+    // It has some of the other one's data and not all: its writes are nobody's, whoever signs in.
+    assert_eq!(app.put("late"), CHANGED);
+    desk.sign_in("");
+    assert_eq!(app.put("late"), CHANGED);
+    assert_eq!(app.fetch(), ["a", "b", "c"]);
+    app.put("d").unwrap();
+    desk.sign_in("other");
+    assert_eq!(app.fetch(), ["x", "y"]);
+    app.put("z").unwrap();
+}
+
+#[test]
+fn a_token_kept_from_an_earlier_run_of_the_app() {
+    let desk = Fake::new().device("Desk", DeviceClass::Computer);
+    let mut before = Simple::new(&desk.client(), "saves");
+    before.put("mine").unwrap();
+    before.fetch();
+    desk.sign_in("other");
+    let mut app = Simple { store: desk.client().store("saves").unwrap(), ..before };
+    assert!(app.page(0));
+    assert_eq!(app.put("late"), CHANGED);
+    assert!(app.fetch().is_empty());
+    app.put("theirs").unwrap();
 }

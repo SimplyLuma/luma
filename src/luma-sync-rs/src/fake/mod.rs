@@ -48,6 +48,7 @@ use std::os::fd::BorrowedFd;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use crate::account::{Account, Held};
 use crate::client::{Backend, Client, Delete, Put};
 use crate::error::{Error, Result};
 use crate::signals::{Mailbox, Signals};
@@ -111,7 +112,7 @@ impl FakeDevice {
     /// [`Event::Changed`] for what the other writes. Clone a client for more of the same copy.
     pub fn client(&self) -> Client {
         let connection = lock(&self.world).connect();
-        Client::new(Arc::new(App { world: self.world.clone(), device: self.index, connection }))
+        Client::new(Arc::new(App { world: self.world.clone(), device: self.index, connection, held: Arc::default() }))
     }
 
     /// One sync cycle of this device: it fetches what others sent, then sends what waits here.
@@ -146,9 +147,9 @@ impl FakeDevice {
     /// Another Luma account signs in on this device, named as the test likes (every device begins with `""`). It has
     /// its own data, its own writes waiting and its own devices; signing in to the first again brings its back.
     ///
-    /// Subscribers get [`Event::StatusChanged`] and [`Event::Changed`] with `reset`. As on a device, until a client
-    /// asks for the status its other calls fail with [`ErrorKind::Failed`](crate::ErrorKind::Failed), and
-    /// `fetch_changes` answers no records, an empty token and `more`, and fails when it is asked from `""` again.
+    /// Subscribers get [`Event::StatusChanged`] and [`Event::Changed`] with `reset`. As on a device, a client's writes
+    /// to a zone fail with [`ErrorKind::AccountChanged`](crate::ErrorKind::AccountChanged) until it has fetched the zone
+    /// from `""` to the end or asked for the status; a token from before starts over.
     pub fn sign_in(&self, account: &str) {
         lock(&self.world).sign_in(self.index, account);
     }
@@ -177,6 +178,7 @@ struct App {
     world: Shared,
     device: usize,
     connection: u64,
+    held: Arc<Mutex<Held>>,
 }
 
 impl App {
@@ -201,6 +203,29 @@ impl App {
         self.call(|world| {
             world.check_verified(self.device)?;
             world.check_account(self.device, self.connection)?;
+            work(world)
+        })
+    }
+
+    /// What the library asks by itself: a fault waits for the app's own call.
+    fn own<T>(&self, work: impl FnOnce(&mut World) -> Result<T>) -> Result<T> {
+        let mut world = lock(&self.world);
+        match world.devices[self.device].status {
+            Status::Unavailable => Err(Error::unavailable()),
+            _ => work(&mut world),
+        }
+    }
+
+    /// A call that says whose data it is about.
+    fn named(&self, account: Account) -> Result<()> {
+        let Some(account) = account else { return Ok(()) };
+        self.own(|w| w.name(self.device, self.connection, &account))
+    }
+
+    /// A call on the app's data that changes something and can't say whose it is about.
+    fn unnamed<T>(&self, work: impl FnOnce(&mut World) -> Result<T>) -> Result<T> {
+        self.data(|world| {
+            world.check_named(self.device, self.connection)?;
             work(world)
         })
     }
@@ -238,6 +263,21 @@ impl Backend for App {
         Arc::new(self.clone())
     }
 
+    fn held(&self) -> MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn account(&self) -> Result<Account> {
+        self.own(|w| {
+            w.told(self.device, self.connection);
+            Ok(w.status(self.device, None).account)
+        })
+    }
+
+    fn name(&self, _: &str, account: &str) -> Result<()> {
+        self.named(Some(account.to_owned()))
+    }
+
     fn status(&self, zone: &str) -> Result<StatusInfo> {
         self.call(|w| {
             w.told(self.device, self.connection);
@@ -245,11 +285,19 @@ impl Backend for App {
         })
     }
 
-    fn put(&self, zone: &str, records: &[Put<'_>], on_conflict: OnConflict) -> Result<Vec<WriteResult>> {
+    fn put(
+        &self,
+        zone: &str,
+        records: &[Put<'_>],
+        on_conflict: OnConflict,
+        account: Account,
+    ) -> Result<Vec<WriteResult>> {
+        self.named(account)?;
         self.results(zone, |w| w.put(self.device, self.connection, zone, records, on_conflict))
     }
 
-    fn delete(&self, zone: &str, records: &[Delete<'_>]) -> Result<Vec<WriteResult>> {
+    fn delete(&self, zone: &str, records: &[Delete<'_>], account: Account) -> Result<Vec<WriteResult>> {
+        self.named(account)?;
         self.results(zone, |w| w.delete(self.device, self.connection, zone, records))
     }
 
@@ -261,7 +309,8 @@ impl Backend for App {
         self.records(zone, |w| Ok(w.list(self.device, zone, after, limit)), |page| page.records.iter().collect())
     }
 
-    fn fetch_changes(&self, zone: &str, token: &str, limit: u32) -> Result<Changes> {
+    fn fetch_changes(&self, zone: &str, token: &str, limit: u32, account: Account) -> Result<Changes> {
+        self.named(account)?;
         let reset = self.call(|w| w.starts_over(self.device, self.connection, token));
         match reset {
             Ok(true) => return Ok(Changes { more: true, ..Changes::default() }),
@@ -275,17 +324,21 @@ impl Backend for App {
     fn put_asset(
         &self,
         zone: &str,
-        record: &str,
-        name: &str,
+        (record, name): (&str, &str),
         file: BorrowedFd<'_>,
         base: &str,
         on_demand: bool,
+        account: Account,
     ) -> Result<WriteResult> {
+        self.named(account)?;
         self.result(zone, |w| w.put_asset(self.device, self.connection, zone, (record, name), file, base, on_demand))
     }
 
     fn remove_asset(&self, zone: &str, record: &str, name: &str, base: &str) -> Result<WriteResult> {
-        self.result(zone, |w| w.remove_asset(self.device, self.connection, zone, record, name, base))
+        self.result(zone, |w| {
+            w.check_named(self.device, self.connection)?;
+            w.remove_asset(self.device, self.connection, zone, record, name, base)
+        })
     }
 
     fn open_asset(&self, zone: &str, record: &str, name: &str, version: &str) -> Result<AssetState> {
@@ -297,19 +350,19 @@ impl Backend for App {
     }
 
     fn pin_asset(&self, zone: &str, record: &str, name: &str, pinned: bool) -> Result<AssetReply> {
-        self.data(|w| Ok(w.pin_asset(self.device, zone, record, name, pinned)))
+        self.unnamed(|w| Ok(w.pin_asset(self.device, zone, record, name, pinned)))
     }
 
     fn evict_asset(&self, zone: &str, record: &str, name: &str) -> Result<AssetReply> {
-        self.data(|w| Ok(w.evict_asset(self.device, zone, record, name)))
+        self.unnamed(|w| Ok(w.evict_asset(self.device, zone, record, name)))
     }
 
     fn lease(&self, zone: &str, record: &str, seconds: u32, take_over: bool) -> Result<Lease> {
-        self.data(|w| w.lease(self.device, zone, record, seconds, take_over))
+        self.unnamed(|w| w.lease(self.device, zone, record, seconds, take_over))
     }
 
     fn release(&self, zone: &str, record: &str) -> Result<Lease> {
-        self.data(|w| w.release(self.device, zone, record))
+        self.unnamed(|w| w.release(self.device, zone, record))
     }
 
     fn get_lease(&self, zone: &str, record: &str) -> Result<Lease> {
@@ -317,11 +370,14 @@ impl Backend for App {
     }
 
     fn resolve_siblings(&self, zone: &str, record: &str, keep: &str) -> Result<WriteResult> {
-        self.result(zone, |w| w.resolve_siblings(self.device, self.connection, zone, record, keep))
+        self.result(zone, |w| {
+            w.check_named(self.device, self.connection)?;
+            w.resolve_siblings(self.device, self.connection, zone, record, keep)
+        })
     }
 
     fn delete_zone(&self, zone: &str) -> Result<()> {
-        self.data(|w| w.delete_zone(self.device, self.connection, zone))
+        self.unnamed(|w| w.delete_zone(self.device, self.connection, zone))
     }
 
     fn subscribe(&self, zones: &[&str]) -> Result<Signals> {
