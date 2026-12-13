@@ -40,6 +40,7 @@ class HubFake:
                 self.layout={'items':list(items.values()),'revision':self.layout['revision']+1}
             return self.layout
         if path.endswith('/notes') and method=='GET':return {'items':self.client.items}
+        if '/notes?since=' in path:return {'items':[],'complete':True,'revision':0}
         if path.endswith('/notes/changes'):
             from prairie_apps.connect_notes import note_etag
             from prairie_apps.notes_sync_metadata import blob_references, digest
@@ -229,6 +230,69 @@ class HandwritingTests(unittest.TestCase):
         finally:
             store.close()
         self.assertNotIn(sent['id'],[c['id'] for change in self.hub.changes[before:] for c in change['upserts']])
+
+
+class DeletionTests(unittest.TestCase):
+    """Two devices with the app, and the Hub of connect_notes_deletions_unit."""
+    def setUp(self):
+        from connect_notes_deletions_unit import Hub
+        self.temp=TemporaryDirectory()
+        self.hub=Hub(refuses=True)
+        self.stores={}
+        self.syncs={name:self.device(name,number) for number,name in enumerate('ab',1)}
+    def tearDown(self):
+        for store in self.stores.values():store.close()
+        self.temp.cleanup()
+    def device(self,name,number):
+        directory=Path(self.temp.name)/name
+        directory.mkdir()
+        self.stores[name]=NotesStore(directory/'notes.sqlite3')
+        client=FixtureClient()
+        client.request=self.request
+        session=NotesSession(f'00000000-0000-0000-0000-00000000000{number}','synthetic-notes-token','a'*64,'Notes fixture',client.origin)
+        return NotesLibrarySync(session,client,directory)
+    def request(self,method,path,*,token,payload=None):
+        from prairie_apps.notes_sync_metadata import digest
+        url='https://hub.example'+path
+        if path.endswith('/capabilities'):return {'notes_delta':1,'notes_meta':2,'notes_files':1,'notes_layout':2,'notes_deletions':1}
+        if method=='GET':
+            reply=self.hub.get_json(url)
+            if '/sync/notes' in path:
+                reply['items']=[item if item.get('deleted') else dict(item,meta_etag=digest(item['meta'])) for item in reply['items']]
+            return reply
+        reply=self.hub.post_json(url,payload)
+        for row in reply.get('accepted',[]):row['meta_etag']=digest(self.hub.rows[row['id']]['meta'])
+        return reply
+    def round(self,names='abab'):
+        for name in names:self.assertEqual(self.syncs[name].run(),'Notes synced')
+    def live(self,name):return {note.id for note in self.stores[name].list_notes()}
+    def test_deleted_on_one_is_deleted_on_the_other_with_what_was_written_there(self):
+        from prairie_apps.connect_notes_deletions import deletion_notice
+        a,b=self.stores['a'],self.stores['b']
+        ids=[a.create_note(title=f'Page {index}',body='text').id for index in range(30)]
+        self.round()
+        for note_id in ids[:28]:a.soft_delete_note(note_id)
+        self.round('a')
+        b.update_note(ids[0],title='Page 0',body='text and more')
+        b.set_mark('note',ids[1],{'kind':'dot','hue':220})
+        self.round('ba')
+        for name in 'ab':self.assertEqual(self.live(name),set(ids[28:]),name)
+        self.assertEqual(b.get_note(ids[0]).body,'text and more')
+        self.assertEqual(deletion_notice(b)[0],'“Page 0” was deleted on another device; your changes are in Recently Deleted')
+        b.restore_note(ids[0])
+        self.round('ba')
+        for name in 'ab':self.assertEqual(self.live(name),{ids[0],*ids[28:]},name)
+        self.assertEqual(a.get_note(ids[0]).body,'text and more')
+    def test_deleted_here_and_changed_elsewhere_stays_deleted_with_the_change(self):
+        a,b=self.stores['a'],self.stores['b']
+        ids=[a.create_note(title=f'Page {index}',body='text').id for index in range(3)]
+        self.round()
+        b.update_note(ids[0],title='Page 0',body='from b')
+        self.round('b')
+        a.soft_delete_note(ids[0])
+        self.round('ab')
+        for name in 'ab':self.assertEqual(self.live(name),set(ids[1:]),name)
+        self.assertEqual(a.get_note(ids[0]).body,'from b')
 
 
 if __name__=='__main__':unittest.main()
