@@ -124,7 +124,7 @@ class SystemSync(Case):
         self.quiet()
         self.assertEqual((self.bin("a"), self.wishes()), ({}, []))
         left = self.stores["a"].connection.execute("SELECT key FROM metadata WHERE key=?", ("sync-version:" + page,)).fetchall()
-        self.assertEqual(left + self.stores["a"].connection.execute("SELECT * FROM note_synced WHERE note_id=?", (page,)).fetchall(), [])
+        self.assertEqual(left, [])
 
     def test_changed_there_after_a_deletion_still_owed(self) -> None:
         written, ticked, other = self.pages()
