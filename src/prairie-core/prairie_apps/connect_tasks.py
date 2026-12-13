@@ -102,7 +102,6 @@ def sync_tasks(*, address: str, token: str, http, state: dict, scope: str,
             versions = lambda: server_event_versions(record["url"], username, password, component="VTODO", label=LABEL)
             held = versions()
             stay, known = keep_back(state, scope, "tasks", {item: items[item] for item in uids}, held)
-            record["sorted"] = True       # what is kept back is written down; the rest only waits
             ordered, send = moves(text, held, "VTODO")
             uids, send = [task_uid for task_uid in ordered if task_uid in uids - stay], send & uids - stay - known
             if send:
@@ -119,6 +118,7 @@ def sync_tasks(*, address: str, token: str, http, state: dict, scope: str,
                 status += (f", {len(uids) - len(missing)} of {len(uids)} task(s) from Personal "
                            f"confirmed by the Luma task list, waiting for the rest; they stay in "
                            f"Personal for now (backup: {backup})")
+                record["sorted"] = True       # what stays here is written down; the rest only waits
                 state[key] = record
                 return status
             for task_uid in uids:

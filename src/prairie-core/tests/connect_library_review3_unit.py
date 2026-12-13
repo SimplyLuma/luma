@@ -78,6 +78,22 @@ class OnePerson(ret.DavReturn):
                 self.assertEqual([bool(self.held(service)) for service in ("notes", "calendar", "contacts")], [held] * 3)
                 self.assertEqual((self.evo.all("A"), self.hub.holds("B")), (a, ({}, {})))
 
+    def test_one_event_the_server_does_not_take_does_not_hold_the_calendar(self):
+        self.start()
+        for uid, items in self.evo.sources.items():
+            self.evo.sources[uid] = dict(items)
+            self.evo.sources[uid]["new"] = ("made offline", "20261213090700")
+        with mock.patch("prairie_apps.connect_calendar.server_event_versions", side_effect=OSError("offline")):
+            self.leave()
+        self.join("B"); self.passes(); self.evo.put("VEVENT", "b", "made under B", 8); self.join("A")
+        real = self.evo.take
+        with mock.patch("prairie_apps.calendar_backend.import_ics", lambda uid, text, **kw: 0 if "UID:new" in text else real(uid, text, **kw)), \
+                mock.patch("prairie_apps.connect_calendar.CONFIRM_SECONDS", -1):
+            self.passes()
+            self.assertEqual((self.held("calendar"), sorted(self.evo.server["A", "VEVENT"])), ("", ["one"]))
+        self.passes()
+        self.assertEqual((sorted(self.evo.server["A", "VEVENT"]), sorted(self.evo.personal["VEVENT"])), (["new", "one"], ["b"]))
+
 
 class OneItem(LibraryCase):
     def test_a_page_that_cannot_be_taken_yet_holds_only_itself(self):

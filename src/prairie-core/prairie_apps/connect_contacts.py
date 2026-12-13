@@ -156,7 +156,6 @@ def sync_contacts(*, address: str, token: str, http, state: dict, scope: str,
             except DavError as error:
                 raise ContactsSyncError(str(error)) from None
             stay, known = keep_back(state, scope, "contacts", {item: items[item] for item in moving}, held)
-            record["sorted"] = True       # what is kept back is written down; the rest only waits
             texts = {card_uid: text for card_uid, text in texts.items() if card_uid in moving - stay}
             fresh = [card_uid for card_uid in texts if card_uid not in held]
             newer = [card_uid for card_uid in texts if card_uid in held and card_uid not in known
@@ -191,6 +190,7 @@ def sync_contacts(*, address: str, token: str, http, state: dict, scope: str,
                 # Not a failure: nothing was lost, and the next pass tries again.
                 status += (f", {len(confirmed)} of {len(texts)} contact(s) from Personal confirmed by the Luma "
                            f"address book, waiting for the rest; they stay in Personal for now (backup: {backup})")
+                record["sorted"] = True       # what stays here is written down; the rest only waits
                 state[key] = record
                 return status
             sent = len(fresh) + len(newer)
