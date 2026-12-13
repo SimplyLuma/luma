@@ -596,6 +596,10 @@ def source_stamp(environment: dict[str, str] | None = None) -> int:
     return newest
 
 
+NOT_ENROLLED = ("This device is not enrolled with a Connect hub. Run: "
+                "luma-connect-sync enrol --code CODE --hub https://your-hub")
+
+
 def push(*, hub: str = "", dry_run: bool = False, environment: dict[str, str] | None = None,
          transport=send_json, contacts_loader=None, notes_path: Path | None = None,
          out=None, force: bool = False, settle: float = 0.0, sleep=time.sleep,
@@ -620,6 +624,8 @@ def push(*, hub: str = "", dry_run: bool = False, environment: dict[str, str] | 
         if settle > 0:
             sleep(settle)
         before = stamp()
+        if load_identity(environment) is None:
+            raise ConnectError(NOT_ENROLLED)    # before the lock file, which says that this device has synced
         with _sync_lock(environment):
             _push_once(hub=hub, dry_run=dry_run, environment=environment, transport=transport,
                        contacts_loader=contacts_loader, notes_path=notes_path, out=out, force=force,
@@ -636,10 +642,7 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
     stream = sys.stdout if out is None else out
     identity = load_identity(environment)
     if identity is None:
-        raise ConnectError(
-            "This device is not enrolled with a Connect hub. Run: "
-            "luma-connect-sync enrol --code CODE --hub https://your-hub"
-        )
+        raise ConnectError(NOT_ENROLLED)
     address = hub_url(hub or identity.hub)
     observed_at = _observed_at()
     state = _load_state(environment)
@@ -683,7 +686,7 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
         if libraries.problem is not None:
             problems.append(libraries.problem)
         from .connect_services import disconnect_earlier
-        for line in disconnect_earlier(state, scope):
+        for line in disconnect_earlier(state, scope, libraries, environment, lambda: _save_state(state, environment)):
             print(line, file=stream)
         _save_state(state, environment)
     # Collaboration uses the same live-change owner and local file invalidation
@@ -986,6 +989,12 @@ def _note_backoff(state: dict, scope: str, error: "HubResponseError", environmen
         _save_state(state, environment)
 
 
+def _seen_revision(state: dict, scope: str):
+    """``revision`` says that every service here has synced under this registration; a pass that held one back
+    (connect_library.py) notes how far it looked under another name."""
+    return state.get(f"{scope}|revision", state.get(f"{scope}|revision-held"))
+
+
 def _remote_changed(state: dict, scope: str, revision: int, own_bumps: int) -> bool:
     """Whether someone else changed the account since this device last pulled.
 
@@ -993,7 +1002,7 @@ def _remote_changed(state: dict, scope: str, revision: int, own_bumps: int) -> b
     counted out, so pushing a note does not make every other service pull.
     A full pull still happens at least every quarter of an hour.
     """
-    previous = state.get(f"{scope}|revision")
+    previous = _seen_revision(state, scope)
     if not isinstance(previous, int):
         return True
     if time.time() - float(state.get(f"{scope}|pulled-at", 0) or 0) > FULL_PULL_SECONDS:
@@ -1092,7 +1101,9 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
     if complete:
         # The revision read before pulling, so a change made meanwhile is
         # still seen as new next time.
-        state[f"{scope}|revision"] = revision
+        state.pop(f"{scope}|revision", None)
+        state.pop(f"{scope}|revision-held", None)
+        state[f"{scope}|revision-held" if libraries.data["held"] else f"{scope}|revision"] = revision
         if remote_changed:
             state[f"{scope}|pulled-at"] = time.time()
         _save_state(state, environment)
@@ -1147,7 +1158,7 @@ def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sle
                     # Changes come in bursts (another device typing, or this
                     # device's own push still finishing); let them gather.
                     sleep(WATCH_COALESCE_SECONDS)
-                    known = _load_state(environment).get(f"{scope}|revision")
+                    known = _seen_revision(_load_state(environment), scope)
                     if not retry_pending and not collaboration_only and isinstance(known, int) and known >= revision:
                         # The change was this device's own, or the push service
                         # already brought this device up to it: nothing to fetch.
@@ -1157,8 +1168,8 @@ def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sle
                 push(environment=environment, http=http, out=stream,
                      observed_revision=revision if revision >= 0 else None,
                      collaboration_only=collaboration_only)
-                after = max(after, revision if collaboration_only else
-                            int(_load_state(environment).get(f"{scope}|revision", max(revision, 0))))
+                seen = _seen_revision(_load_state(environment), scope)
+                after = max(after, revision if collaboration_only or not isinstance(seen, int) else seen)
                 if not collaboration_only:
                     retry_pending = False
             delay = 5.0
@@ -1365,10 +1376,10 @@ def set_service(service: str, on: bool, *, environment: dict[str, str] | None = 
     with _sync_lock(environment):
         state = _load_state(environment)
         if not on and service == "calendar":
-            detail = disconnect_calendar(state, scope)
+            detail = disconnect_calendar(state, scope, environment, lambda: _save_state(state, environment))
         if not on and service == "contacts":
             from .connect_contacts import disconnect_contacts
-            detail = disconnect_contacts(state, scope)
+            detail = disconnect_contacts(state, scope, environment, lambda: _save_state(state, environment))
         try:
             http.post_json(f"{address}/api/hub/sync/services/{service}", {"enabled": on}, token=identity.token)
         except HubResponseError as error:
@@ -1405,7 +1416,8 @@ def sign_out(*, device_id: str = "", environment: dict[str, str] | None = None, 
     if target == identity.device_id:
         with _sync_lock(environment):
             state = _load_state(environment)
-            detail = disconnect_calendar(state, f"{address}|{identity.device_id}")
+            detail = disconnect_calendar(state, f"{address}|{identity.device_id}", environment,
+                                         lambda: _save_state(state, environment))
             try:
                 http.post_json(f"{address}/api/hub/sync/devices/{target}/revoke", {}, token=identity.token)
             except HubResponseError as error:

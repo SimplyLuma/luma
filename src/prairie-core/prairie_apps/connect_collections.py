@@ -367,7 +367,7 @@ def sync_collection(collection: Collection, *, address: str, token: str, http, s
     back = (returning(state, scope, SERVICE_OF.get(collection.name, collection.name))
             and collection.name not in state.get(f"{scope}|returned", ()))
     done = [*state.get(f"{scope}|returned", ()), collection.name]
-    if back and base and holds_all(base, local, ordered=False):
+    if back and base and holds_all(base, local, ordered=collection.ordered):
         state[f"{scope}|returned"], back = done, False      # nothing was changed here meanwhile
     if back:
         # Changed here while another account was signed in: never this account's changes. The
