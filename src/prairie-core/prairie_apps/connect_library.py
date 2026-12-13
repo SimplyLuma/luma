@@ -315,8 +315,22 @@ def held_row(service: str, environment=None) -> dict:
 
 
 def _local_count(service: str, environment) -> int | None:
-    """None for what can't be counted cheaply (messages, calls) or can't be read now."""
+    """None for what can't be counted cheaply or can't be read now."""
     try:
+        if service in ("messages", "calls"):
+            from .connect_messages import LUMA_TRANSPORT, _read_rows, _store
+            sent = f" WHERE coalesce(transport_id,'') NOT LIKE '{LUMA_TRANSPORT}%'" if service == "messages" else ""
+            rows = _read_rows(_store(service, environment)[0], f"SELECT count(*) FROM {service}{sent}")
+            return rows[0][0] if rows else 0
+        if service == "tide-sources":
+            from .connect_tide import library
+            path = library(environment)[0]
+            if not path.exists():
+                return 0
+            with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)) as database:
+                servers, other = (database.execute(f"SELECT count(*) FROM {rows}").fetchone()[0] for rows in (
+                    "sources WHERE local=0", "(SELECT 1 FROM tracks WHERE favorite=1 UNION ALL SELECT 1 FROM playlists)"))
+            return servers or (None if other else 0)
         if service == "notes":
             from .connect_sync import notes_store_path
             from .notes_backend import NotesStore
