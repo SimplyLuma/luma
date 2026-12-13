@@ -151,6 +151,12 @@ ostree remote add --repo="$repo" --set=gpg-verify=true --set=gpg-verify-summary=
   --set=gpgkeypath="$work/release.gpg" luma "$payload_url"
 ostree pull --repo="$repo" luma "$ref" >/dev/null
 [ "$(ostree --repo="$repo" rev-parse "luma:$ref")" = "$commit" ] || fail "pulled commit differs from $commit"
+# The first-boot apps: the commit names them, the signed data commit beside it
+# holds them. A card without them would start with no apps while offline.
+apps=$(python3 "$repo_root/scripts/os/lib/app_baseline_ref.py" place --repo "$repo" --source "$payload" \
+  --os-commit "$commit" --os-ref "$ref" --remote luma --key "$work/release.gpg") ||
+  fail "the payload's first-boot apps are missing"
+echo "First-boot apps: $apps"
 # Kernel arguments: the release's (/usr/lib/bootc/kargs.d), for the record. The
 # Titan kernel takes its command line from its built-in device tree; the
 # initramfs adds only ostree=.

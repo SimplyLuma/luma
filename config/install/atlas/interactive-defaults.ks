@@ -137,6 +137,33 @@ ostree --repo="$target" remote delete --if-exists "$temporary"
 exit 0
 %end
 
+%post --nochroot --erroronfail --interpreter=/usr/bin/bash
+# The first-boot apps are one of those data refs
+# (luma/mods/<major>/<arch>/app-baseline/<channel>); the installed commit
+# carries only their inventory. From a medium they must be there: without them
+# an offline computer would start with no apps, so the installation stops. An
+# online installation goes on; its first boot downloads them.
+set -u
+payload=/run/luma-atlas/payload.json
+media=/usr/share/luma-installer-atlas/media.env
+repo="${ANA_INSTALL_PATH:-/mnt/sysroot}/ostree/repo"
+folder="${ANA_INSTALL_PATH:-/mnt/sysroot}/usr/share/luma/app-baseline"
+[ -s "$folder/manifest.json" ] || exit 0
+if compgen -G "$folder/*.flatpak" >/dev/null; then exit 0; fi
+read -r source ref < <(python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(d["source"], d["ref"])' "$payload") || exit 0
+app_ref="$(sed -n 's/^remote=//p' "$media"):luma/mods/$(printf '%s' "$ref" | cut -d/ -f2,3)/app-baseline/$(printf '%s' "$ref" | cut -d/ -f4-)"
+named=$(sha256sum "$folder/manifest.json" | cut -d' ' -f1)
+copied=$(ostree --repo="$repo" show --print-metadata-key=org.projectluma.app-baseline.manifest-sha256 "$app_ref" 2>/dev/null | tr -d "'")
+if [ "$copied" = "$named" ]; then
+    echo "atlas: first-boot apps are in place ($app_ref)"
+elif [ "$source" = medium ]; then
+    echo "atlas: the medium's first-boot apps were not copied ($app_ref: ${copied:-missing}, expected $named)" >&2
+    exit 1
+else
+    echo "atlas: first-boot apps not copied from the $source; the first boot downloads them" >&2
+fi
+%end
+
 # Atlas's "Sign me in automatically". Anaconda's Users module has no property
 # for it, so Atlas records the choice in the installer's memory and this
 # script applies it to the installed system's display manager. The username is

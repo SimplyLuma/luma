@@ -120,7 +120,8 @@ for module in "${modules[@]}"; do
   grep -q "usr/lib/modules/$release/$module" "$work/stage2.lst" || missing+=("$module")
 done
 repo="$work/iso/luma/repo"
-ref=$(ostree --repo="$repo" refs | grep -vx ostree-metadata || true)
+# Data refs (luma/mods/...) ride beside the one OS ref.
+ref=$(ostree --repo="$repo" refs | grep -vx ostree-metadata | grep -v '^luma/mods/' || true)
 [ -n "$ref" ] && [ "$(printf '%s\n' "$ref" | wc -l)" = 1 ] || fail "ISO payload ref is ambiguous: $ref"
 compat_updates=no
 if [ "${#missing[@]}" -gt 0 ]; then

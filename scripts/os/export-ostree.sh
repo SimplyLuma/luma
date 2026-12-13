@@ -276,6 +276,24 @@ for mod in json.load(open(sys.argv[1])):
 ' "$build_dir/mods-builtin.json")
   luma_os_podman image unmount "$LUMA_IMAGE_ID" >/dev/null
 fi
+# The first-boot app bundles whose inventory is in the tree: one commit on its
+# own ref, the same commit while the sealed baseline is the same.
+app_ref=$(luma_os_app_baseline_ref "$ref")
+app_source=${LUMA_OS_APP_BASELINE:-$(cat "$build_dir/app-baseline-source" 2>/dev/null || true)}
+[ -d "$app_source" ] || luma_os_die "the build's app baseline folder is missing: ${app_source:-not recorded}"
+app_args=()
+[ ! -f "$published_repo/config" ] || app_args+=(--reuse-repo "$published_repo")
+for app_channel in $LUMA_OS_CHANNELS; do app_args+=(--bind-ref "${app_ref%/*}/$app_channel"); done
+app_policy_root=$(luma_os_podman image mount "$LUMA_IMAGE_ID")
+app_commit=$(python3 "$luma_os_repo_root/scripts/os/lib/app_baseline_ref.py" export \
+  --repo "$candidate_repo" --baseline "$app_source" --arch "$LUMA_OS_ARCH" --policy-root "$app_policy_root" \
+  --ref "$app_ref" --collection-id "$LUMA_OS_COLLECTION_ID" --timestamp "$timestamp" \
+  --work "$LUMA_OS_ROOT/tmp" "${app_args[@]}" 2>>"$log" | tail -n 1)
+luma_os_podman image unmount "$LUMA_IMAGE_ID" >/dev/null
+[[ "$app_commit" =~ ^[0-9a-f]{64}$ ]] || luma_os_die "app baseline commit failed (see $log)"
+luma_os_app_baseline_check "$candidate_repo" "$candidate" "$app_commit" >>"$log"
+printf '%s %s\n' "$app_ref" "$app_commit" >>"$build_dir/mod-data.env"
+luma_os_log "first-boot apps: $app_commit on $app_ref"
 if [ "$prepare_only" = 1 ]; then
   [ ! -e "$build_dir/export.env" ] || luma_os_die 'build already has a completed signed export'
   root_dirtree=$(python3 "$luma_os_repo_root/scripts/os/lib/ostree_metadata.py" root-dirtree "$candidate_repo" "$candidate")

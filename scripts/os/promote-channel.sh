@@ -135,6 +135,10 @@ if [ -n "$head_version" ]; then
 fi
 [ ! -e "$to_repo/luma/releases/$version" ] || luma_os_die "release $version already exists on $to"
 
+# The release's first-boot apps move with it: online installs and a first boot
+# without a medium read them on the target channel's ref.
+app_commit=$(luma_os_app_baseline_check "$from_repo" "$source_commit" "$from_ref")
+
 if [ "$dry_run" -eq 1 ]; then
   cat <<EOF
 would promote:
@@ -189,6 +193,10 @@ promoted=$(ostree commit --repo="$to_repo" "${parent_args[@]}" \
 meta same-tree "$to_repo" "$source_commit" "$promoted" ||
   luma_os_die 'promoted commit does not carry the source tree exactly'
 ostree gpg-sign --repo="$to_repo" --gpg-homedir="$(luma_os_gpg_home)" "$promoted" "$(luma_os_gpg_fingerprint)"
+if [ "$app_commit" != carried ]; then
+  [ "$from_repo" = "$to_repo" ] || ostree pull-local --repo="$to_repo" --untrusted "$from_repo" "$app_commit" >/dev/null
+  ostree refs --repo="$to_repo" --create="$(luma_os_app_baseline_ref "$to_ref")" --force "$app_commit" >/dev/null
+fi
 deltas=$(luma_os_advance_channel "$to_repo" "$to_ref" "$promoted" | tail -n 1)
 
 published_utc=$(date -u +%Y-%m-%dT%H:%M:%SZ)

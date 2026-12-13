@@ -125,6 +125,11 @@ parent=$(ostree rev-parse --repo="$candidate_repo" "$candidate^" 2>/dev/null || 
 [ "$parent" = "$head" ] ||
   luma_os_die "candidate parent ${parent:-none} is not the channel head ${head:-none}; re-export and re-gate"
 
+# Online installs and a first boot without the medium's copy read this ref.
+app_ref=$(luma_os_app_baseline_ref "$ref")
+app_commit=$(printf '%s\n' "${mod_data[@]}" | sed -n "s#^$app_ref=##p")
+luma_os_app_baseline_check "$candidate_repo" "$candidate" "${app_commit:-unlisted}" >/dev/null
+
 version=$LUMA_OS_VERSION
 release_dir="$(luma_os_releases_path "$repo")/$version"
 [ ! -e "$release_dir" ] || luma_os_die "release metadata already exists: $release_dir"
@@ -159,8 +164,9 @@ for entry in "${mod_data[@]}"; do
   ostree pull-local --repo="$repo" --untrusted "$candidate_repo" "$data_commit" >/dev/null
   # A desktop Mod's layer is a compressed image rebuilt for each OS commit: a
   # delta from the previous build saves little and costs its own size again.
-  if [ -n "$previous" ] && [ "$(ostree show --repo="$repo" --print-metadata-key=org.projectluma.mod.kind \
-      "$data_commit" 2>/dev/null)" != "'desktop'" ]; then
+  # No installed system updates the first-boot apps, so nothing reads a delta.
+  kind=$(ostree show --repo="$repo" --print-metadata-key=org.projectluma.mod.kind "$data_commit" 2>/dev/null || true)
+  if [ -n "$previous" ] && [ "$kind" != "'desktop'" ] && [ "$kind" != "'app-baseline'" ]; then
     ostree static-delta generate --repo="$repo" --from="$previous" --to="$data_commit" >/dev/null
   fi
   ostree refs --repo="$repo" --create="$data_ref" --force "$data_commit" >/dev/null
