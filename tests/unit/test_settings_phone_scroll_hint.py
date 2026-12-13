@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: Apache-2.0
-"""The CSS that 0129-lumaui-phone-scroll-hint-fade.patch adds to Settings must parse under GTK 4 and
+"""The CSS that 0133-lumaui-phone-scroll-hint-fade.patch adds to Settings must parse under GTK 4 and
 use only colours the shared appkit token sheets define. Needs no display. It cannot show the fade on screen."""
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ except (ImportError, ValueError):
 ROOT = Path(__file__).resolve().parents[2]
 PATCHES = ROOT / "patches/gnome-control-center"
 TOKENS = ROOT / "src/luma-platform/appkit"
-HINT = (PATCHES / "0129-lumaui-phone-scroll-hint-fade.patch").read_text()
+HINT = (PATCHES / "0133-lumaui-phone-scroll-hint-fade.patch").read_text()
 
 
 def added_css() -> str:

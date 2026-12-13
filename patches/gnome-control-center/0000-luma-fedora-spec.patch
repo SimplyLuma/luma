@@ -148,7 +148,7 @@
 +Patch1129:      0130-settings-power-button-hold-for-menu.patch
 +Patch1130:      0131-lumaui-bluetooth-discovery-only-while-shown.patch
 +Patch1131:      0132-lumaui-reopen-apps-choice.patch
-+Patch1128:      0129-lumaui-phone-scroll-hint-fade.patch
++Patch1132:      0133-lumaui-phone-scroll-hint-fade.patch
  
  BuildRequires:  blueprint-compiler >= %{blueprint_compiler_version}
 +BuildRequires:  luma-developer-platform-devel >= 0.1.0-1.luma.150
