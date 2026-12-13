@@ -215,6 +215,23 @@ class ReturnTests(base.DeviceDataTests):
                 self.assertIn("note changed under B", kept)
                 self.assertEqual(self.file("note.txt"), "note of A")
 
+    def test_what_does_not_sync_stays_in_the_folder_and_the_rest_goes_to_the_kept_versions(self) -> None:
+        """Back on its own account: an update takes away only what is kept elsewhere, and nothing of the other account is sent."""
+        with mock.patch.object(appdata, "MAX_FILE", 1000):
+            self.first_account()
+            self.sign_in(self.other)
+            self.cycles()
+            self.changes_under_the_other()
+            self.file("film.mp4", "film under B " * 100)
+            self.cycles()
+            self.sign_in(self.account)
+            self.cycles(3)
+            self.assertEqual(self.file("note.txt"), "note of A")
+            self.assertEqual(self.file("film.mp4"), "film under B " * 100)
+            kept = [p.read_text() for p in self.sync.appdata.versions_root.rglob("*") if p.is_file()]
+            self.assertIn("note changed under B", kept)
+            self.assertNotIn("under B", self.a_holds())
+
     def test_an_app_the_account_installs_after_the_return_syncs(self) -> None:
         self.a_then_b_then_a()
         folder = self.home / ".var/app" / base.APP

@@ -51,6 +51,7 @@ from pathlib import Path
 
 from . import apps, crypto
 from .engine import Engine, LocalState
+from .hub import HubError
 
 BLOCK = 1024 * 1024              # large files are cut into blocks of exactly this size
 LARGE = 1024 * 1024              # files above this are blocks; smaller ones are packed
@@ -751,7 +752,46 @@ class AppData:
         temporary.write_text(json.dumps(manifest))
         os.chmod(temporary, 0o600)
         temporary.replace(path)
-        self.set_info(target.app, base=snapshot, owner=target.owner)
+        self.set_info(target.app, base=snapshot, owner=target.owner, folder=_inode(target.folder))
+
+    def _away(self, target: Target, base: dict) -> bool:
+        """The app's folder is missing, or another one than was synced last and without a file in it, while files were
+        synced: a disk that isn't there, a reinstall, a copy on its way. Nothing is sent or applied then, so what comes
+        back is compared with what it was. Empty in the next cycle too, it counts as emptied; missing, it never does.
+        Emptied in the very folder synced last, its files were deleted."""
+        here, info = _inode(target.folder), self.info(target.app)
+        if not any(entry["t"] != "d" for entry in view(base, self.arch).values()) or target.folder.is_symlink() or \
+                any(not stat.S_ISDIR(entry.st_mode) for _rel, entry in walk(target.folder, self.patterns_for(target))):
+            if info.get("empty") is not None:
+                self.set_info(target.app, empty=None)
+            return False
+        if here and (info.get("folder") in (None, here) or info.get("empty") == here):
+            return False
+        self.set_info(target.app, empty=here)
+        return True
+
+    def _keep_replaced(self, target: Target, base: dict | None, local: dict, account: dict | None) -> None:
+        """Before this device's files go out: what they delete or replace on the account is kept as a version if this is
+        another folder than was synced last (set up anew, or from before), and what is replaced by an older file always."""
+        files, theirs = view(local, self.arch), view(account, self.arch)
+        moved = self.info(target.app).get("folder") not in (None, _inode(target.folder))
+        cache: dict[str, bytes] = {}
+        for rel, entry in view(base, self.arch).items():
+            now = files.get(rel, {})
+            if entry["t"] != "f" or now.get("h") == entry["h"] or theirs.get(rel, {}).get("h") != entry["h"] or \
+                    not (moved or now and now.get("mt", 0) < entry["mt"]):
+                continue
+            temporary = self.root / f".version-{secrets.token_hex(4)}"
+            try:
+                self._assemble(self.engine.zone(target.zone, create=False)["zone"], entry, temporary, cache)  # type: ignore[index]
+                if not any(filecmp.cmp(temporary, kept / rel, shallow=False) for kept in (self.versions_root / target.app).glob("*") if (kept / rel).is_file()):
+                    self.keep_version(target, rel, temporary, f"{self.device_name or 'this device'} (replaced)")
+            except (SnapshotAborted, crypto.CryptoError, HubError) as error:
+                if isinstance(error, HubError) and error.status != 404:
+                    raise
+                log.warning("%s: a file can't be kept as a version, the account hasn't all of it: %s", target.app, error)
+            finally:
+                temporary.unlink(missing_ok=True)
 
     def local_changed(self, target: Target, base: dict | None) -> bool:
         dconf = dconf_paths(target.app) if target.kind == "flatpak" else []
@@ -1013,6 +1053,7 @@ class AppData:
 
     def _finish(self, target: Target, old: Path, whole: list[str]) -> None:
         """After the swap: the folders that never sync move over, then the old folder goes. What can't move keeps it."""
+        self.set_info(target.app, folder=_inode(target.folder))
         stays = False
         for rel in whole:
             source, destination = old / rel, target.folder / rel
@@ -1041,12 +1082,19 @@ class AppData:
 
     def _recover(self, target: Target) -> None:
         """An update that was stopped between its two renames left the app without its folder: the old one goes back."""
-        folder, swap = target.folder, self.info(target.app).get("swap")
+        folder, before = target.folder, self.local.get(f"base:app:{target.app}") or {}
+        if before.get("swap"):              # stopped under an earlier sign-in of this account
+            self.set_info(target.app, swap=before["swap"])
+            self.local.put(f"base:app:{target.app}", {**before, "swap": None})
+        swap, last = (self.info(target.app).get(name) for name in ("swap", "folder"))
         for left in folder.parent.glob(f".{glob.escape(folder.name)}.luma-sync-[0-9a-f]*"):
             # A folder that was being built when the service was stopped: copies and links, nothing of its own.
             if left.is_dir() and not left.is_symlink() and time.time() - left.stat().st_ctime > 86400:
                 remove_tree(left)
         if not swap:
+            olds = [old for old in folder.parent.glob(f".{glob.escape(folder.name)}.luma-sync-old-*") if old.is_dir() and not old.is_symlink()]
+            if len(olds) == 1 and not os.path.lexists(folder) and last in (None, _inode(olds[0])):
+                os.rename(olds[0], folder)      # the version before didn't note the swap
             return
         old = folder.parent / str(swap[0])
         if old.parent == folder.parent and old.is_dir() and not old.is_symlink():
@@ -1058,6 +1106,10 @@ class AppData:
             else:
                 # What isn't in the app's new folder was never deleted by anyone: without a base it comes back.
                 log.warning("%s: an update was stopped and the app made a new folder since; the one before is %s", target.app, old.name)
+                sent = manifest_state(self.base_manifest(target), self.arch)
+                for rel, state in quick_state(old, self.patterns_for(target)).items():
+                    if state[0] == "f" and state != sent.get(rel):      # Settings lists it: only there and in the old folder
+                        self.keep_version(target, rel, old / rel, f"{self.device_name or 'this device'} (replaced)")
                 self.set_info(target.app, base=None)
         self.set_info(target.app, swap=None)
 
@@ -1065,8 +1117,9 @@ class AppData:
               account: dict | None = None, progress=None) -> dict:
         """Build the folder described by manifest beside the current one and swap it in. Returns the manifest as applied.
 
-        ``sent``: what this device had when it was merged, kept by the merge, or what _set_aside kept. ``account``: what the account has while the
-        merged state isn't published. It becomes the base: what only this device has is new then, not deleted there."""
+        ``sent``: what this device had when it was merged, kept by the merge, or what _set_aside kept. ``account``: what the
+        account has while the merged state isn't published. It becomes the base: what only this device has is new then, not
+        deleted there."""
         zone = self.engine.zone(target.zone, create=False)["zone"]  # type: ignore[index]
         manifest = check_manifest(target, manifest)
         folder = target.folder
@@ -1384,6 +1437,9 @@ class AppData:
         if aside is None:
             return self._state(app, "local_only")
         base = self.base_manifest(target) if base_id else None
+        if base and self._away(target, base):
+            log.info("%s: its folder is missing or empty; nothing is changed this time", app)
+            return self._state(app, "waiting") if remote_new else info.get("state", "synced")
         unseen = set(info.get("unseen") or ()) if base else set()
         if unseen:
             # What others put where this device had a file too large to sync never arrived here. Now that the file syncs
@@ -1398,6 +1454,8 @@ class AppData:
             portal_secrets.restore(self.engine, self.local, target)
         if not local_new and not remote_new:
             self._returned(app, back)
+            if base and info.get("folder") != _inode(target.folder):
+                self.set_info(app, folder=_inode(target.folder))
             return self._state(app, "synced")
         if remote_new and not local_new:
             remote = self.remote_manifest(target, head)
@@ -1415,12 +1473,14 @@ class AppData:
                 portal_secrets.publish(self.engine, self.local, target)
             snapshot, manifest = self.snapshot(target, base_id, base, version_date, version)
             if not remote_new:
+                self._keep_replaced(target, base, manifest, base)
                 if self.publish(target, snapshot, manifest):
                     self._keep_base(target, {k: v for k, v in manifest.items() if not k.startswith("_")}, snapshot)
                     return self._state(app, "synced")
                 _version, head = self.engine.get(target.zone, "head")
                 remote_new = True
             remote = self.remote_manifest(target, head)  # type: ignore[arg-type]
+            self._keep_replaced(target, base, manifest, remote)
             merged, kept = self.merge(target, base, manifest, remote, head.get("device_name") or "another device")  # type: ignore[union-attr]
             zone = self.engine.zone(target.zone, create=False)["zone"]  # type: ignore[index]
             who = head.get("device_name") or head.get("device") or "another device"  # type: ignore[union-attr]
@@ -1464,6 +1524,9 @@ class AppData:
             # Another device was faster: what was merged here is this device's change to the state it was merged with.
             base_id, base = remote["_snapshot"], self.base_manifest(target)
             _version, head = self.engine.get(target.zone, "head")
+            if head and head["snapshot"] == merged["_snapshot"]:        # it was sent, only the answer was lost
+                self._keep_base(target, applied, merged["_snapshot"])
+                return self._state(app, "synced")
             remote_new = bool(head) and head["snapshot"] != base_id
         return self._state(app, "waiting")
 

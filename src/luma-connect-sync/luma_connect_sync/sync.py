@@ -382,9 +382,11 @@ class Sync:
         return self.local_fingerprint() == self.local.get("cycle_local")
 
     def waiting_and_quiet(self) -> bool:
-        """Newer state waited on an app that is quiet now (it may have closed while the last cycle ran)."""
+        """Newer state waited on an app that is quiet now (it may have closed while the last cycle ran), or its folder was
+        found empty and has to be so again (AppData._away). A missing one changes local_fingerprint when it is back."""
         for app in appdata.targets(self.hub.device):
-            if self.appdata.info(app).get("state") == "waiting" and (self.watcher.quiet(app) if self.watcher else app not in quiet_points.running()):
+            state, empty = (self.appdata.info(app).get(name) for name in ("state", "empty"))
+            if (state == "waiting" and empty != 0 or state == "synced" and empty) and (self.watcher.quiet(app) if self.watcher else app not in quiet_points.running()):
                 return True
         return False
 
