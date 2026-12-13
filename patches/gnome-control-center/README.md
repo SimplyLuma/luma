@@ -652,3 +652,10 @@ lease up immediately instead of after the 30 s lapse.
 `reopen-apps` (Shell 0438, key `reopenApps`): All apps, Luma and Linux apps
 (Android apps don't reopen) or Android apps. A Shell without the key shows no
 choice.
+
+`0129-lumaui-phone-scroll-hint-fade.patch`: on a phone a Settings page with
+more below its last visible row gave no sign that it scrolled, because
+overlay scroll bars are hidden at rest. A Bluetooth headset listed below the
+first few nearby devices was never seen. While the page can scroll down, its
+foot now fades darker (GTK's own `undershoot` indicator, styled in
+`luma-settings.css`); the fade goes at the end of the page. Phone width only.

@@ -2,7 +2,18 @@
 
 Fedora's iio-sensor-proxy, rebuilt by `scripts/packages/build-iio-sensor-proxy.sh`
 from the SRPM pinned in `config/desktop/inputs.env` (desktop-components group
-`iio-sensor-proxy`, both architectures).
+`iio-sensor-proxy`, both architectures). The SRPM is Fedora's 3.9-3 (built for
+Fedora 45; Fedora 44 ships 3.8, which has no SSC code). The same script builds
+libssc first (`packaging/rpm/libssc.spec`, tarball pinned in `inputs.env`) and
+the group's output is both packages.
+
+- Qualcomm SSC: Fedora builds with `-Dssc-support=disabled`. The spec patch
+  turns it on and adds `BuildRequires: pkgconfig(libssc)`, so the daemon links
+  `libssc.so.2` and carries the ssc-light, ssc-compass, ssc-accel and
+  ssc-proximity drivers. Upstream's own udev rule enables ssc-light and
+  ssc-compass on `fastrpc-adsp*`/`fastrpc-sdsp*`; ssc-accel and ssc-proximity
+  are experimental and need `IIO_SENSOR_PROXY_TYPE` from a device package, as
+  does permission to open the `fastrpc` node and the QRTR socket.
 
 - `0001-poll-light-no-faster-than-default.patch`: the polled ambient light
   driver used the sensor's integration time as its polling interval. On a

@@ -1,0 +1,86 @@
+From: Project Luma <builds@project-luma.local>
+Subject: [PATCH] brightnessManager: ignore read-backs of our own backlight writes
+
+MonitorBrightnessScale.syncWithBacklight() treats any backlight value that
+differs from the last value setBacklight() stored as a change made by the
+system, and copies it into the slider.
+
+mutter's MetaBacklightSysfs re-reads the sysfs brightness on every udev
+change event and makes it the backlight's target, also while a later write
+is still in flight (meta_backlight_update_brightness_target()). While the
+slider is dragged, the value read back is therefore one of our own earlier
+writes. Without auto brightness this only moves the slider back by a step.
+With auto brightness the value written is abTarget + slider - 0.5, so
+copying it into the slider and writing it again adds the bias
+(abTarget - 0.5) once more on every read-back, and the backlight jumps
+between the slider position and a run-away series towards full brightness.
+
+Remember the values written in the last second and do not treat a read-back
+of one of them as a system change. _sync() writes the intended value right
+after, which also restores mutter's target. A value the shell did not write
+in that window still reaches the slider.
+
+diff --git a/js/misc/brightnessManager.js b/js/misc/brightnessManager.js
+--- a/js/misc/brightnessManager.js
++++ b/js/misc/brightnessManager.js
+@@ -1,4 +1,5 @@
+ import Gio from 'gi://Gio';
++import GLib from 'gi://GLib';
+ import GObject from 'gi://GObject';
+ import Meta from 'gi://Meta';
+ import Shell from 'gi://Shell';
+@@ -11,6 +12,10 @@ const SCALE_VALUE_CHANGE_EPSILON = 0.001;
+ const KEYBINDING_SCHEMA = 'org.gnome.shell.keybindings';
+ const POWER_SCHEMA = 'org.gnome.settings-daemon.plugins.power';
+ 
++// How long a value we wrote to the backlight may still come back from mutter
++// as a change made by the system (logind write + udev read-back)
++const OWN_WRITE_ECHO_WINDOW_US = 1000 * 1000;
++
+ export const BrightnessManager = GObject.registerClass({
+     Signals: {
+         'changed': {},
+@@ -357,6 +362,7 @@ const MonitorBrightnessScale = GObject.registerClass({
+ 
+         this._monitor = monitor;
+         this._currentBacklightBrightness = -1;
++        this._recentWrites = new Map();
+         this._scaleFactor = 1.0;
+ 
+         for (const backlight of this._getBacklights()) {
+@@ -391,6 +397,15 @@ const MonitorBrightnessScale = GObject.registerClass({
+ 
+         if (backlight.brightness === this._currentBacklightBrightness)
+             return false;
++        // mutter re-reads the sysfs value on every udev event and makes it
++        // the new target, even while a later write is still in flight. That
++        // reports one of our own earlier writes as a system change. Taking it
++        // as the new slider position makes the manager apply the auto
++        // brightness bias to its own output again, and the backlight runs
++        // away from the slider. Ignore it: _sync() writes the intended value
++        // right after, which also puts mutter's target back.
++        if (this._isRecentOwnWrite(backlight.brightness))
++            return false;
+         this._currentBacklightBrightness = backlight.brightness;
+ 
+         this.value = this._getRelativeBrightness(backlight);
+@@ -407,6 +422,19 @@ const MonitorBrightnessScale = GObject.registerClass({
+             this._setRelativeBrightness(backlight, brightness);
+ 
+         this._currentBacklightBrightness = backlights[0].brightness;
++
++        const now = GLib.get_monotonic_time();
++        for (const [written, time] of this._recentWrites) {
++            if (now - time > OWN_WRITE_ECHO_WINDOW_US)
++                this._recentWrites.delete(written);
++        }
++        this._recentWrites.set(this._currentBacklightBrightness, now);
++    }
++
++    _isRecentOwnWrite(brightness) {
++        const time = this._recentWrites.get(brightness);
++        return time !== undefined &&
++            GLib.get_monotonic_time() - time <= OWN_WRITE_ECHO_WINDOW_US;
+     }
+ 
+     updateScaleFactor(max) {
