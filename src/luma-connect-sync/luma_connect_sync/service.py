@@ -1433,10 +1433,11 @@ class Service(OverviewMethods, RecordsMethods):
         self.offers_pool.submit(self._offers_try, why, self._offers_round, 0, time.monotonic())
 
     def _offers_try(self, why: str, round_: int, attempt: int, started: float) -> None:
-        if round_ != self._offers_round or self.sync is None or not self.network.is_set():
+        sync = self.sync                    # another account may sign in meanwhile
+        if round_ != self._offers_round or sync is None or not self.network.is_set():
             return
         try:
-            results = self.sync.refresh_offers()
+            results = sync.refresh_offers()
         except Exception:  # noqa: BLE001 - logged; the clients' own renewals still come
             log.exception("offers: offering again after the %s failed", why)
             return
