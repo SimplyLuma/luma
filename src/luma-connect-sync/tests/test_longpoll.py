@@ -173,6 +173,14 @@ class LoopTests(AppsBase):
         self.until(lambda: self.status() == "available", "taken back", 6)
         self.until(lambda: self.told() == 2, "apps are told again")
 
+    def test_a_long_refusal_is_asked_about_every_minute_at_least(self) -> None:
+        self.fake.admitted = {"someone-else"}
+        with unittest.mock.patch.object(service, "backoff", lambda _attempt: 300.0), \
+                unittest.mock.patch.object(service, "REFUSED_RETRY", 0.5):
+            self.until(lambda: self.status() == "no-account", "the refusal", 6)
+            before = self.sync.hub.requests
+            self.until(lambda: self.sync.hub.requests >= before + 3, "asked again")
+
     def test_an_idle_device_hears_that_it_was_removed_from_connect(self) -> None:
         token = self.a.dev.hub.registration.token
         self.fake.tokens[token]["revoked"] = True

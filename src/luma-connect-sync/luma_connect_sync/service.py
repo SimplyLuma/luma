@@ -40,6 +40,7 @@ ERROR = "org.projectluma.ConnectSync1.Error"
 REVEAL_ACTION = "org.projectluma.connect-sync.reveal-recovery-key"
 MANAGE_ACTION = "org.projectluma.connect-sync.manage"      # approve a device, remove one, delete synced data, turn Sync off
 IDLE_WAIT = 240           # long-poll: about 15 requests an hour while nothing happens
+REFUSED_RETRY = 60.0      # the longest pause before asking again while the Hub turns this device away
 BURST_SETTLE = 1.0        # a burst of wakes (one Hub notice per change of a slider drag) is one full cycle,
 BURST_MAX = 5.0           # BURST_SETTLE after the last, at most BURST_MAX after the first
 log = logging.getLogger("luma-connect-sync")
@@ -289,9 +290,12 @@ class Service(OverviewMethods):
                 self.stop.wait(backoff(attempt))
             except HubError as error:
                 attempt += 1
-                if hub_turns_away(error) and not self.sync.hub_refuses():
-                    self._ask_account()
-                self.stop.wait(error.retry_after or backoff(attempt))
+                pause = error.retry_after or backoff(attempt)
+                if hub_turns_away(error):
+                    pause = min(pause, REFUSED_RETRY)
+                    if not self.sync.hub_refuses():
+                        self._ask_account()
+                self.stop.wait(pause)
             except Exception:  # noqa: BLE001 - an answer that makes no sense: this thread outlives it
                 attempt += 1
                 log.exception("The Hub's answer to a wait couldn't be read")
