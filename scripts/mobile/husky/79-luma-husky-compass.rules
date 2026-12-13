@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
+# Calibrate the same physical instance. Both streams use AoC boottime timestamps.
+ACTION!="remove", SUBSYSTEM=="iio", KERNEL=="iio:device*", ATTR{name}=="usf_magn", ATTR{label}=="MMC56X3X Magnetometer 1", ENV{LUMA_COMPASS_MAGNETOMETER}="MMC56X3X Magnetometer 1", TAG+="systemd", ENV{SYSTEMD_WANTS}+="iio-sensor-proxy.service"
+ACTION!="remove", SUBSYSTEM=="iio", KERNEL=="iio:device*", ATTR{name}=="usf_accel", ENV{LUMA_COMPASS_ACCEL}="1"

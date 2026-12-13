@@ -35,7 +35,7 @@ class LongPoll:
         early = now - started < (min(EARLY, timeout / 2) if timeout else EARLY)
         self.empty = self.empty + 1 if early and not news else 0
         # The first one costs nothing: news can come and be read by a cycle before the wait says so.
-        pause = min(EMPTY_MAX, 2.0 ** (self.empty - 1)) * random.uniform(0.8, 1.2) if self.empty > 1 else 0.0
+        pause = min(EMPTY_MAX, 2.0 ** min(self.empty - 1, 10)) * random.uniform(0.8, 1.2) if self.empty > 1 else 0.0
         return max(pause, -self.tokens * REFILL)
 
     def ask(self, held: int, longest: int) -> tuple[int, int, bool]:

@@ -17,6 +17,11 @@ import time
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from . import connect_overview as V
+from .connect_view import answerable, held_rows, held_types
+
+# A category here → the services behind it, where the names differ.
+SERVICES = {"messages": ("messages", "calls"), "clocks": ("world-clocks",), "weather": ("weather-places",),
+            "books": ("leaf-books",), "music": ("tide-sources",)}
 
 SYNC_BUS = "org.projectluma.ConnectSync1"
 SYNC_PATH = "/org/projectluma/ConnectSync1"
@@ -357,10 +362,22 @@ class OverviewMixin:
                     "line": "On" if on else "Off"}
             at = next((n for n, r in enumerate(rows) if r["id"] == "continue"), len(rows))
             rows.insert(at, clip)
-        return rows
+        held = {i["id"] for i in self._ov_held() if i.get("held_reason")}
+        paused = {r["id"] for r in rows if held & set(SERVICES.get(r["id"], (r["id"],)))}
+        me = self._ov_me()["device"]
+        return [{**r, "state": "paused", "devices": {**r["devices"], me: "wait"}} if r["id"] in paused else r for r in rows]
+
+    def _ov_held(self) -> list[dict]:
+        """The services, and what luma-connect-syncd holds back itself."""
+        return [*((self.cloud or {}).get("services") or []), *held_types((self.ov or {}).get("state"))]
+
+    def _held_rows(self) -> list[dict]:
+        """What isn't syncing because of whose it is: first under Needs a look here, and on the plain Syncing page."""
+        from luma_appkit import device_noun
+        return held_rows(self._ov_held(), device_noun(), ((self.cloud or {}).get("account") or {}).get("name"))
 
     def _ov_issues(self) -> list[dict]:
-        return V.issues(self.ov["state"], self.ov["categories"], self.ov["devices"])
+        return [*self._held_rows(), *V.issues(self.ov["state"], self.ov["categories"], self.ov["devices"])]
 
     def _ov_mode(self) -> str:
         if self.compact:
@@ -610,7 +627,7 @@ class OverviewMixin:
                 lead = face("cn-ri", issue["icon"], 16)
                 lead.add_css_class(issue["k"])
                 self._ov_row(card, lead, issue["title"], issue["detail"],
-                             trail=[self._ov_button(issue["action"], lambda i=issue: self._ov_do(i["do"]))])
+                             trail=[self._ov_button(issue["action"], lambda i=issue: self._ov_do(i["do"]))] if issue["action"] else [])
         groups = V.groups(self._ov_categories())
         for index, (title, rows) in enumerate(groups):
             section = self._ov_group(box, title, cols=True)
@@ -797,6 +814,9 @@ class OverviewMixin:
         self.select_panel(place)
 
     def ov_select(self, category: str | None) -> None:
+        if category and {i["id"] for i in answerable((self.cloud or {}).get("services"))} & set(SERVICES.get(category, (category,))):
+            self._ask_paused()      # paused until that is answered, or answered with Keep and asked about again
+            return
         self.ov_selected = category
         self.page_key = None
         self._render_page()
@@ -806,8 +826,7 @@ class OverviewMixin:
             self._invoke("SetSyncEnabled", "(sb)", ("clipboard", on))
             return
         if row["engine"] == "prairie":
-            services = {"messages": ("messages", "calls")}.get(row["id"]) or {"clocks": ("world-clocks",),
-                        "weather": ("weather-places",), "books": ("leaf-books",), "music": ("tide-sources",)}.get(row["id"], (row["id"],))
+            services = SERVICES.get(row["id"], (row["id"],))
             pending = list(services)
 
             def next_one(problem=None):
@@ -883,6 +902,8 @@ class OverviewMixin:
             self.ov_go(value)
         elif kind == "sync":
             self._ov_sync_now()
+        elif kind == "paused":
+            self._ask_paused()
         else:
             self._ov_settings("recovery" if kind == "recovery" else "sync")
 

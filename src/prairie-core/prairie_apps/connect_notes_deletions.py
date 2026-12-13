@@ -151,7 +151,8 @@ def _ask(sync, wanted: set[str], recent: set[str], first: bool) -> tuple[dict[st
     complete = False
     for since in dict.fromkeys((0, pulled) if first else (pulled, 0)):
         open_questions = wanted - gone.keys() - present
-        if not (open_questions if since or first else open_questions - recent):
+        # (With nothing pulled yet, from the beginning is since the last look.)
+        if not (open_questions if since or first or not pulled else open_questions - recent):
             break
         try:
             items = _changes(sync, since)
@@ -177,14 +178,24 @@ def _looked(sync) -> str:
     return datetime.fromtimestamp(float(sync.record.get("pulled_at", 0) or 0), timezone.utc).isoformat(timespec="microseconds")
 
 
+def _apart(sync) -> set[str]:
+    """Pages from another account's time here (connect_notes._set_aside): they stay, whatever this account's
+    records say, until they are edited again or the account's version could be taken."""
+    return set(sync.record.get("withheld", ())) | getattr(sync, "_waiting", set())
+
+
 def library_changed(sync) -> bool:
-    """Whether the library holds a page older than the last look that this device has no record of: another
-    copy of the library is in place. The host is asked about it before anything goes up."""
-    looked, acked = _looked(sync), sync.record["notes"]
+    """Whether the library holds a page older than the last look that this device has no record of, or lacks one
+    it has a record of: another copy of the library is in place, or none. The host is asked before anything goes up."""
+    looked, acked, apart = _looked(sync), sync.record["notes"], _apart(sync)
     store = NotesStore(sync.store_path)
     try:
-        return any(note.created_at <= looked and note.id not in acked and followed(sync, store, note.id) is None
-                   for note in store.list_notes())
+        live, waiting = store.list_notes(), (sync.record.get("waiting") or {}).get("pages", ())
+        if acked.keys() - {note.id for note in (*live, *store.list_notes(deleted=True))} - set(waiting):
+            return True
+        return any(note.created_at <= looked and note.id not in acked and note.id not in apart
+                   and followed(sync, store, note.id) is None
+                   for note in live)
     finally:
         store.close()
 
@@ -196,7 +207,7 @@ def follow_records(sync, store: NotesStore, remote: dict, revision, *, cut_short
     live = {note.id: note for note in store.list_notes()}
     trashed = {note.id: note for note in store.list_notes(deleted=True)}
     wanted = {note_id for note_id in live.keys() | (trashed.keys() if first else trashed.keys() & acked.keys())
-              if note_id not in remote}
+              if note_id not in remote} - _apart(sync)
     if not wanted:
         return 0, False
     looked = _looked(sync)
@@ -206,7 +217,8 @@ def follow_records(sync, store: NotesStore, remote: dict, revision, *, cut_short
     if not cut_short:
         sync.held |= present   # Written there since the list was read: the next pass takes it.
     if owed:
-        finished = record.get("finished", isinstance(record.get("pulled_revision"), int))
+        finished = (record.get("finished", isinstance(record.get("pulled_revision"), int))
+                    and not getattr(sync, "other_library", False))
         sync.held |= {i for i in wanted - gone.keys() if i in acked or not finished}
     seen = {}
     for note_id in gone.keys() & trashed.keys():

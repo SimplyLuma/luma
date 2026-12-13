@@ -234,6 +234,48 @@ class LiveReloadTests(unittest.TestCase):
         self.assertTrue(pump_until(lambda: copies[0].id in self.window.note_rows, 2.0),
                         "the copy is listed")
 
+    def list_from_elsewhere(self, *boxes) -> None:
+        body, runs, at = "\n".join(text for _tick, text in boxes), [], 0
+        for tick, text in boxes:
+            end = min(at + len(text) + 1, len(body))
+            runs += [{"start": at, "end": end, "style": style} for style in ("checklist", *(("checked",) if tick else ()))]
+            at = end
+        title = self.sync.get_note(self.opened).title
+        self.sync.update_note(self.opened, title=title, body=body, runs=tuple(runs))
+        self.assertTrue(pump_until(lambda: self.editor_text() == body))
+
+    def ticked(self, note) -> list[str]:
+        return [note.body[run["start"]:run["end"]].strip() for run in note.runs if run["style"] == "checked"]
+
+    def test_a_list_changed_elsewhere_while_a_line_is_written(self) -> None:
+        self.list_from_elsewhere((False, "milk"), (False, "eggs"))
+        buffer, window = self.window.buffer, self.window
+        self.assertTrue(pump_until(lambda: not window._has_local_edits()))
+        buffer.place_cursor(buffer.get_end_iter())
+        buffer.insert_at_cursor(" and tea")
+        self.assertTrue(window._has_local_edits())
+        title = self.sync.get_note(self.opened).title
+        runs = ({"start": 0, "end": 4, "style": "checklist"}, {"start": 4, "end": 13, "style": "checklist"},
+                {"start": 4, "end": 9, "style": "checked"})
+        self.sync.update_note(self.opened, title=title, body="jam\nmilk\neggs", runs=runs)
+        self.assertTrue(pump_until(lambda: self.sync.get_note(self.opened).body == "jam\nmilk\neggs and tea", 6.0),
+                        self.sync.get_note(self.opened).body)
+        self.assertEqual(self.editor_text(), "jam\nmilk\neggs and tea")
+        self.assertEqual(self.ticked(self.sync.get_note(self.opened)), ["milk"])
+        self.assertEqual(self.copies(), [])
+        buffer.insert_at_cursor("!")
+        self.assertEqual(self.editor_text(), "jam\nmilk\neggs and tea!", "typing goes on where it was")
+        self.assertFalse(buffer.get_can_undo() and (buffer.undo(), buffer.undo(), "jam" not in self.editor_text())[2],
+                         "undo ends at the merged page")
+
+    def test_the_caret_stays_on_its_line(self) -> None:
+        self.list_from_elsewhere((False, "milk"), (False, "eggs"))
+        buffer = self.window.buffer
+        buffer.place_cursor(buffer.get_iter_at_offset(7))
+        self.list_from_elsewhere((False, "jam"), (True, "milk"), (False, "eggs"))
+        self.assertEqual(buffer.get_iter_at_mark(buffer.get_insert()).get_offset(), 11)
+        self.assertFalse(buffer.get_can_undo())
+
     def test_no_refresh_loop(self) -> None:
         loads = self.load_count()
         self.take_from_elsewhere(self.ids[30], "Changed once elsewhere", "once")

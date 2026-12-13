@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 import os
 from pathlib import Path
@@ -32,6 +33,7 @@ from luma_appkit import (
     InlineRenameField, Island, command_actions, command_menu, command_popover,
     install_appkit, command_menu_model, add_style_sheet,
 )
+from . import notes_merge
 from .connect_notes import keep_other_copy
 from .connect_notes_deletions import deletion_notice
 from .notes_backend import Folder, Note, NotesStore, _clean_note_title, _content
@@ -1229,12 +1231,13 @@ class NotesWindow(AppWindow):
         If it changed elsewhere since it was opened here (sync took another
         device's version while the person was typing), their text is still
         what gets saved, and the other version is kept beside it as one
-        "(other copy)". The copy goes through the guard sync uses, so a save
+        "(other copy)", unless both merge into one page for certain
+        (notes_merge), which is then shown and saved. The copy goes through the guard sync uses, so a save
         retried after a failure never makes a second one.
 
         Handwriting never makes a copy: the other version's ink layer merges
         into this page's (notes_ink), and only different text keeps a copy.
-        True when ink was merged (the page state changed).
+        True when something was merged (the page state changed).
         """
         from .notes_ink import ink_run, without_ink
         base = self.current
@@ -1260,6 +1263,17 @@ class NotesWindow(AppWindow):
         if (stored.title, stored.body, without_ink(stored.runs)) == (_clean_note_title(title), body,
                                                                      without_ink(runs)):
             return merged  # The same text in both places (their ink, if any, is merged in).
+        if self.store.page_state(base.id) is None:
+            # Line by line, as sync does: a box ticked there and a line being written here are one page.
+            place = {"folder_id": None, "favorite": False, "mark": None, "order": 0, "parent": None}
+            page = notes_merge.merge(*({"title": title, "body": body, "runs": list(runs), **place} for title, body, runs in (
+                (base.title, base.body, base.runs), (_clean_note_title(title), body, runs),
+                (stored.title, stored.body, stored.runs))))
+            if page is not None:
+                self._reload_open_note(replace(stored, title=page["title"], body=page["body"], runs=tuple(page["runs"])), body)
+                # Not saved yet: this is what the library has.
+                self.current, self._saved_state = stored, (stored.title, stored.body, stored.runs)
+                return True
         copy = keep_other_copy(self.store, stored)
         if copy is None:
             print(f"prairie-notes: the other version of page {base.id} is already kept", file=sys.stderr)
@@ -1440,12 +1454,13 @@ class NotesWindow(AppWindow):
         self._say_deleted_elsewhere()
         self._refresh_semantics()
 
-    def _reload_open_note(self, stored: Note) -> None:
-        """Show the page's new version where the old one was: same caret,
+    def _reload_open_note(self, stored: Note, shown: str | None = None) -> None:
+        """Show the page's new version where the old one (``shown``, its text) was: the caret stays on its line,
         same scroll, and nothing to save."""
+        shown = self.current.body if shown is None else shown
         adjustment = self.body_scroll.get_vadjustment()
         scrolled = adjustment.get_value()
-        caret = self.buffer.get_iter_at_mark(self.buffer.get_insert()).get_offset()
+        caret = self.page.body_index(self.buffer.get_iter_at_mark(self.buffer.get_insert()).get_offset())
         title_caret = self.title_entry.get_position()
         self.loading = True
         self._page_note_id = None
@@ -1455,6 +1470,7 @@ class NotesWindow(AppWindow):
             self.title_entry.set_text("" if stored.title == UNTITLED else stored.title)
             self.page.load(stored.body, stored.runs)
             self._sync_editor_tag_colors()
+            caret = self.page.buffer_offset(notes_merge.moved(shown, stored.body, min(caret, len(shown))))
             self.buffer.place_cursor(self.buffer.get_iter_at_offset(min(caret, self.buffer.get_char_count())))
             self.title_entry.set_position(min(title_caret, len(self.title_entry.get_text())))
         finally:
