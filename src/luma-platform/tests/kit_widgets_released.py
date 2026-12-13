@@ -248,6 +248,30 @@ collect()
 deaf.update(name for name, owner in owners if owner() is None)
 failures += [f"a handler of {name} is gone while the widget shows" for name in sorted(deaf)]
 
+# An app's own menu on a bar button, as Disks does, and the bar replaced under it: the menu comes
+# off the button that goes, and closing it afterwards is safe.
+for make in (lambda: menus.Menu(registry()), lambda: Gtk.Popover(child=label())):
+    center = kit.ActionCenter()
+    holder.append(center)
+    for turn in range(3):
+        center.show_bar([kit.BarAction("ellipsis", tooltip="More", on_activate=nothing)])
+        popover = make()
+        popover.set_parent(center.bar_row.get_last_child())
+        popover.popup()
+        settle(0.05)
+        center.show_bar([kit.BarAction("folder", "Open", nothing)])
+        settle(0.4)
+        collect()
+        if popover.get_parent() is not None:
+            failures.append(f"a {type(popover).__name__} is still on a bar button that has left the bar")
+            break
+        popover.popdown()
+        popover.unparent()
+    popover = None
+    holder.remove(center)
+    center = None
+    collect()
+
 print(f"{released} kit widgets released; not built here: {', '.join(unbuilt)}")
 if failures:
     sys.exit("\n".join(failures))

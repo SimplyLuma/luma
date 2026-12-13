@@ -23,6 +23,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from . import lumaui  # noqa: E402
+from ._popovers import lets_go  # noqa: E402
 
 __all__ = ["Tooltip"]
 
@@ -31,15 +32,6 @@ def _touch(controller: Gtk.EventController) -> bool:
     """Whether the event being handled comes from a touchscreen (GTK synthesizes crossings for it)."""
     device = controller.get_current_event_device()
     return device is not None and device.get_source() == Gdk.InputSource.TOUCHSCREEN
-
-
-def _let_go(widget: Gtk.Widget) -> None:
-    child = widget.get_first_child()
-    while child is not None:
-        following = child.get_next_sibling()
-        if child.has_css_class("lumaui-tooltip"):
-            child.unparent()
-        child = following
 
 
 class Tooltip(Gtk.Popover):
@@ -80,10 +72,7 @@ class Tooltip(Gtk.Popover):
         click = Gtk.GestureClick()
         click.connect("pressed", lambda *_a: tip.hide_now())
         widget.add_controller(click)
-        # The popover is the widget's child: let go of it while the widget is disposed, or it
-        # outlives its parent ("Finalizing ... still has children left") holding a stale parent.
-        # A module function: when the collector frees the widget, a lambda is already emptied.
-        widget.connect("destroy", _let_go)
+        lets_go(widget)
         widget.connect("unrealize", lambda *_a: tip.hide_now())
         return tip
 

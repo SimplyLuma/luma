@@ -42,6 +42,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
+from ._popovers import lets_go
 from ._weakly import kept
 from . import bar_tokens, icons, lumaui  # noqa: E402
 from .action_bubble import FloatingMenu, MenuItem  # noqa: E402
@@ -69,6 +70,7 @@ def _clear(box: Gtk.Box) -> None:
 
 def _plain_button(css: str, *, tooltip: str | None = None) -> Gtk.Button:
     button = Gtk.Button(valign=Gtk.Align.CENTER)
+    lets_go(button)
     button.add_css_class(css)
     if tooltip:
         button.set_tooltip_text(tooltip)

@@ -25,6 +25,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Graphene", "1.0")
 from gi.repository import Gdk, Gio, GLib, GObject, Graphene, Gtk, Pango  # noqa: E402
 
+from ._popovers import leaves_with_parent
 from ._weakly import kept, weakly
 from . import icons  # noqa: E402
 from .commands import Command, CommandRegistry  # noqa: E402
@@ -209,6 +210,7 @@ class Menu(Gtk.PopoverMenu):
         # first and print a shortcut as one label unless GTK itself is patched.
         model = command_menu(registry, custom=self._custom, decorations=decorations, own_rows=True)
         super().__init__(menu_model=model, flags=Gtk.PopoverMenuFlags.NESTED)
+        leaves_with_parent(self)
         self._actions = command_actions(registry, before_invoke=weakly(self._close_then))
         # Below the point it opens from, whichever way a caller pops it up.
         self.set_position(Gtk.PositionType.BOTTOM)
