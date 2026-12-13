@@ -75,7 +75,7 @@ from typing import Callable
 
 from .connect_guard import mass_drop
 from .connect_notes_deletions import (
-    deleted_after, follow_records, followed, forget_listed, move_to_recently_deleted,
+    deleted_here_since, follow_records, forget_listed, move_to_recently_deleted, not_brought_back,
 )
 from .notes_attachments import (
     MIME_TYPES, STORAGE_FULL, TOO_LARGE, PictureError, attachments_directory, picture_digest,
@@ -381,6 +381,12 @@ class NotesDeltaSync:
         done: dict[str, dict] = {}
         capable = self.state.get(f"{self.scope}|capabilities", {}).get("notes_deletions", 0)
         for batch_upserts, batch_deletes in self._batches(upserts, deletes):
+            for item in batch_upserts:
+                if not item["base_etag"]:
+                    # If the answer is lost, the host may have this version, and another device may delete
+                    # it before this one asks again: the repeat then names it, so it is not a new page.
+                    acked[item["id"]] = {"etag": note_etag(item["title"], item["body"], item["folder_id"],
+                                                           item["favorite"], item["attachments"]), "sent": ""}
             reply = self.http.post_json(
                 f"{self.address}/api/hub/sync/notes/changes",
                 {"device_id": self.device_id, "observed_at": self.observed_at,
@@ -401,7 +407,7 @@ class NotesDeltaSync:
                     counts["deleted"] += 1
                     if note_id in trashed and isinstance(reply.get("revision"), int):
                         done[note_id] = {"scope": self.scope, "rev": reply["revision"],
-                                         "etag": local_etag(trashed[note_id])}
+                                         "etag": local_etag(trashed[note_id]), "at": trashed[note_id].deleted_at}
             for item in reply.get("conflicts", []):
                 note_id = item.get("id") if isinstance(item, dict) else None
                 if note_id in trashed and item.get("etag") != bases.get(note_id):
@@ -413,6 +419,7 @@ class NotesDeltaSync:
                     rev = item.get("rev", reply.get("revision"))
                     if bases.get(note_id) and type(rev) is int:
                         records[note_id] = rev
+                        counts["conflicts"] += 1
                     else:
                         self.held.add(note_id)
                 else:
@@ -422,14 +429,15 @@ class NotesDeltaSync:
             store = NotesStore(self.store_path)
             try:
                 store.remember_account_deletions(done)
-                counts["removed"] = move_to_recently_deleted(self, store, records)
+                counts["removed"] = move_to_recently_deleted(
+                    self, store, not_brought_back(self, store, records))
             finally:
                 store.close()
         if conflicts:
             live_by_id = {note.id: note for note in live}
             refused = [item for item in conflicts if self._refused(item, bases, pending_sent, trashed)]
             conflicts = [item for item in conflicts if item not in refused]
-            counts["conflicts"] = len(conflicts)
+            counts["conflicts"] += len(conflicts)
             counts["kept"] = self._keep_conflicts(conflicts, live_by_id, trashed, bases)
         return counts
 
@@ -515,7 +523,7 @@ class NotesDeltaSync:
                 if gone is not None:
                     if known and known.get("etag") == etag:
                         continue  # Deleted here; the deletion goes up.
-                    if known or (followed(self, store, note_id, revision) is None and deleted_after(gone, item)):
+                    if known or deleted_here_since(self, store, gone, item, revision):
                         # Deleted here, and the host does not know yet. A version written elsewhere
                         # meanwhile is kept in the deleted page; then the deletion goes up.
                         if local_etag(gone) != etag and not self._take(store, item, gone, keep_deleted=True):
@@ -559,15 +567,21 @@ class NotesDeltaSync:
                          "not removing any here")
                     missing = []
             for note_id in missing:
-                known = acked.pop(note_id)
+                known = acked[note_id]
                 mine = live.get(note_id)
                 if mine is None:
+                    del acked[note_id]
                     continue
                 if (known.get("sent") in (self._sent(store, mine, names), _sent_hash(_item(mine, names)))
                         and not known.get("refused")):
                     store.soft_delete_note(note_id)
+                    del acked[note_id]
                     counts["removed"] += 1
                 else:
+                    # It goes up against the version last seen, never as a new page: a host that does have
+                    # a record of its deletion answers with it.
+                    acked[note_id] = dict(known, sent="")
+                    acked[note_id].pop("refused", None)
                     _log(f"notes: page {note_id} was deleted elsewhere but changed here since; "
                          "keeping it and sending it again")
             self._settle_parents(store)

@@ -480,7 +480,8 @@ class NotesStore:
     # brings its own.
 
     def account_deletion(self, note_id: str) -> dict | None:
-        """{"scope", "rev", "etag"}: the last deletion record followed for this page."""
+        """{"scope", "rev", "etag", "at"}: the last deletion record followed for this page, the page's version
+        then and when it was deleted here."""
         row = self.connection.execute("SELECT value FROM metadata WHERE key=?", (DELETION_KEY + note_id,)).fetchone()
         return json.loads(row[0]) if row else None
 
@@ -511,7 +512,7 @@ class NotesStore:
             if _content(_note(row) if row is not None else None) != _content(expected):
                 raise NoteChangedError(note_id)
             self.connection.execute("UPDATE notes SET deleted_at=?,modified_at=? WHERE id=?", (now, now, note_id))
-            self._put_account_deletion(note_id, deletion)
+            self._put_account_deletion(note_id, dict(deletion, at=now))
             if notice:
                 self._add_deletion_notice(note_id, notice)
 

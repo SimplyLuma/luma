@@ -49,8 +49,13 @@ def followed(sync, store: NotesStore, note_id: str, revision: int | None = None)
     return memory
 
 
-def deleted_after(gone: Note, item: dict) -> bool:
-    """Deleted here after the host last wrote the page (only asked when nothing else says which came first)."""
+def deleted_here_since(sync, store: NotesStore, gone: Note, item: dict, revision) -> bool:
+    """A page in Recently Deleted here that the host lists: whether it was deleted here and the host does not
+    know yet (True), or was brought back elsewhere after the deletion this device knows of."""
+    memory = followed(sync, store, gone.id, revision)
+    if memory is not None and memory.get("at") == gone.deleted_at:
+        return False
+    # Nothing says which came first (lost sync state, or deleted again before it was sent): the times do.
     try:
         here = datetime.fromisoformat(str(gone.deleted_at)).timestamp()
     except ValueError:
@@ -117,25 +122,33 @@ def follow_records(sync, store: NotesStore, remote: dict, revision, *, cut_short
         sync.held |= present   # Written there since the list was read: the next pass takes it.
     if owed:
         sync.held |= wanted - gone.keys()
-    moves, seen = {}, {}
-    for note_id, rev in gone.items():
-        if note_id in trashed:
-            seen[note_id] = {"scope": sync.scope, "rev": rev, "etag": sync.etag_here(trashed[note_id])}
-            acked.pop(note_id, None)
-            continue
-        before = followed(sync, store, note_id, revision)
-        if (before is not None and rev <= before["rev"]) or (acked.get(note_id) or {}).get("deleting"):
-            # Brought back here by the person after that deletion: it goes up as a page of its own.
-            acked.pop(note_id, None)
-            if before is None:
-                store.remember_account_deletions(
-                    {note_id: {"scope": sync.scope, "rev": rev, "etag": sync.etag_here(live[note_id])}})
-            continue
-        moves[note_id] = rev
+    seen = {}
+    for note_id in gone.keys() & trashed.keys():
+        page = trashed[note_id]
+        seen[note_id] = {"scope": sync.scope, "rev": gone[note_id], "etag": sync.etag_here(page), "at": page.deleted_at}
+        acked.pop(note_id, None)
     if seen:
         store.remember_account_deletions(seen)
+    moves = not_brought_back(sync, store, {i: rev for i, rev in gone.items() if i not in trashed}, revision)
     moved = move_to_recently_deleted(sync, store, moves)
     return moved, owed or moved < len(moves) or (bool(present) and not cut_short)
+
+
+def not_brought_back(sync, store: NotesStore, records: dict[str, int], revision=None) -> dict[str, int]:
+    """The records still to follow. A page whose record was followed before (or whose deletion was this
+    device's own, its answer lost) is here because the person brought it back: it goes up as a new page."""
+    acked, moves = sync.record["notes"], {}
+    for note_id, rev in records.items():
+        before = followed(sync, store, note_id, revision)
+        if before is not None and rev <= before["rev"]:
+            acked.pop(note_id, None)
+        elif (acked.get(note_id) or {}).get("deleting"):
+            acked.pop(note_id)
+            store.remember_account_deletions({note_id: {
+                "scope": sync.scope, "rev": rev, "etag": sync.etag_here(store.get_note(note_id))}})
+        else:
+            moves[note_id] = rev
+    return moves
 
 
 def move_to_recently_deleted(sync, store: NotesStore, records: dict[str, int]) -> int:
