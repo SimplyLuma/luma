@@ -19,9 +19,17 @@ a removal needs; a page merely missing from the host's list is not (connect_guar
   synced goes to Recently Deleted with those changes, and Notes says so until
   the person answers: bring it back (everywhere), or let it go.
   Other details (formatting, icon, place, parent) go along without a word.
+- A page the host has no record of, though it answered from the beginning, was
+  never there, or the host went back to an earlier copy of its data: it is sent
+  again.
 - While the host cannot answer (busy, unreachable), the pages it no longer
-  lists are held: neither removed nor sent. A host that does not keep records
-  (404, or ``complete: false``) proves nothing, and the mass guard decides.
+  lists are held: neither removed nor sent. Pages never sent from here are held
+  only by a device that has not finished a pull yet, which cannot tell them from
+  deleted ones. A host that does not keep records (404, or ``complete: false``)
+  proves nothing: only then do the guards of connect_notes decide.
+- Where connect_guard would have kept the pages (most of the library at once),
+  Notes says that they went, changed here or not: the record may come from an
+  older client's snapshot rather than from the person.
 - Before the first full look at the records moves anything, the library is
   copied beside itself (``notes.sqlite3.before-deletions-…``). Without room for
   the copy nothing is moved, and the next sync tries again.
@@ -32,6 +40,7 @@ from datetime import datetime, timezone
 import sqlite3
 import sys
 
+from .connect_guard import MASS_DROP_FLOOR, mass_drop
 from .notes_backend import Note, NoteChangedError, NotesStore
 
 
@@ -49,20 +58,47 @@ def followed(sync, store: NotesStore, note_id: str, revision: int | None = None)
     return memory
 
 
-def written_here(sync, store: NotesStore, page: Note, known: dict | None) -> bool:
-    """Whether a page in Recently Deleted has text written here that was never synced."""
+def written_here(sync, store: NotesStore, page: Note, known: dict | None) -> str:
+    """Whether a page in Recently Deleted has text written here that was never synced ("" if not)."""
     memory = store.account_deletion(page.id) or {}
-    return bool(memory.get("kept")) or bool(known) and known.get("etag") != sync.etag_here(page)
+    return memory.get("kept") or ("edited" if known and known.get("etag") != sync.etag_here(page) else "")
 
 
-def still_deleted(sync, store: NotesStore, gone: Note, item: dict, revision=None) -> bool:
+def brought_back(sync, store: NotesStore, trashed: dict[str, Note], remote, revision=None) -> set[str]:
+    """Pages in Recently Deleted that the host lists, where the sync state reads as if the deletion had yet to go
+    up, but the library remembers that the host had it: the state was lost (a new registration) or never saved.
+    The host is asked for what was written after those deletions: such a page was brought back elsewhere. One
+    that was not has been live all along in the copy the host went back to, and the deletion goes up again.
+    Pages nobody can say this about now are held."""
+    asked, address = {}, sync.scope.rpartition("|")[0]
+    for note_id in trashed.keys() & remote.keys():
+        memory = store.account_deletion(note_id)
+        if (memory is not None and memory.get("at") == trashed[note_id].deleted_at
+                and str(memory.get("scope")).rpartition("|")[0] == address
+                and (memory["scope"] != sync.scope or note_id in sync.record["notes"])):
+            asked[note_id] = memory["rev"]
+    if not asked:
+        return set()
+    try:
+        items = _changes(sync, min(asked.values()))
+    except _Later:
+        sync.held |= asked.keys()
+        return set()
+    if items is None:    # No way to know. Not deleting there loses nothing.
+        return {note_id for note_id, rev in asked.items() if not isinstance(revision, int) or rev <= revision}
+    return {item["id"] for item in items if item.get("id") in asked and not item.get("deleted")
+            and type(item.get("rev")) is int and item["rev"] > asked[item["id"]]}
+
+
+def still_deleted(sync, store: NotesStore, gone: Note, item: dict, revision=None, *, back: bool = False) -> bool:
     """A page in Recently Deleted here that the host lists. True: the person deleted this very text here and the
     host does not know yet, so the deletion goes up (another folder or favourite there is not other text).
     False: it comes back, as it was written elsewhere since, or brought back there after the deletion this
     device knows of. What was written here and never synced is then kept as a page of its own; that one stays
-    in Recently Deleted if it was the person who deleted it."""
+    in Recently Deleted if it was the person who deleted it. ``back``: see brought_back."""
     from .connect_notes import keep_other_copy, note_attachments, note_etag
-    known, memory = sync.record["notes"].get(gone.id), followed(sync, store, gone.id, revision)
+    known = sync.record["notes"].get(gone.id)
+    memory = store.account_deletion(gone.id) if back else followed(sync, store, gone.id, revision)
     if memory is not None and memory.get("at") != gone.deleted_at:
         memory = None
     title, body, pictures = item.get("title"), item.get("body"), sorted(item.get("attachments") or [])
@@ -77,36 +113,49 @@ def still_deleted(sync, store: NotesStore, gone: Note, item: dict, revision=None
     return False
 
 
+class _Later(Exception):
+    """The host could not answer this time."""
+
+
+def _changes(sync, since: int) -> list[dict] | None:
+    """What the host wrote after this revision, deletions as records. None: it has no such list, or not all of it."""
+    from .connect_sync import ConnectError, HubResponseError
+    try:
+        reply = sync.http.get_json(f"{sync.address}/api/hub/sync/notes?since={since}", token=sync.token)
+    except ConnectError as error:
+        status = error.status if isinstance(error, HubResponseError) else 0
+        if status == 401:
+            raise
+        if status and status != 429 and status < 500:
+            return None   # A host without the route.
+        _log(f"notes: the host could not say which pages were deleted ({error}); asking again later")
+        raise _Later from None
+    items = reply.get("items") if isinstance(reply, dict) else None
+    if not isinstance(items, list) or reply.get("complete") is not True:
+        return None
+    return [item for item in items if isinstance(item, dict)]
+
+
 def _ask(sync, wanted: set[str], recent: set[str], first: bool) -> tuple[dict[str, int], set[str], bool]:
     """What the host says about pages it does not list: {id: revision of its deletion}, the ones it has
-    after all, and whether it still owes an answer. ``recent`` pages were made here after the last look,
-    so a record from before that look is not about them."""
-    from .connect_sync import ConnectError, HubResponseError
+    after all, and whether it still owes an answer; ``sync.unrecorded`` are those it knows nothing of.
+    ``recent`` pages were made here after the last look, so a record from before that look is not about them."""
     pulled = sync.record.get("pulled_revision")
     pulled = pulled if isinstance(pulled, int) and pulled > 0 else 0
     gone: dict[str, int] = {}
     present: set[str] = set()
+    complete = False
     for since in dict.fromkeys((0, pulled) if first else (pulled, 0)):
         open_questions = wanted - gone.keys() - present
         if not (open_questions if since or first else open_questions - recent):
             break
         try:
-            reply = sync.http.get_json(f"{sync.address}/api/hub/sync/notes?since={since}", token=sync.token)
-        except HubResponseError as error:
-            if error.status == 401:
-                raise
-            if error.status == 429 or error.status >= 500:
-                _log(f"notes: the host could not say which pages were deleted ({error}); asking again later")
-                return gone, present, True
-            break   # A host without the route.
-        except ConnectError as error:
-            _log(f"notes: the host could not say which pages were deleted ({error}); asking again later")
+            items = _changes(sync, since)
+        except _Later:
             return gone, present, True
-        items = reply.get("items") if isinstance(reply, dict) else None
-        if not isinstance(items, list) or reply.get("complete") is not True:
-            continue
-        for item in items:
-            note_id = item.get("id") if isinstance(item, dict) else None
+        complete = complete or not since and items is not None
+        for item in items or ():
+            note_id = item.get("id")
             if note_id not in wanted:
                 continue
             if item.get("deleted") is True and type(item.get("rev")) is int:
@@ -115,6 +164,8 @@ def _ask(sync, wanted: set[str], recent: set[str], first: bool) -> tuple[dict[st
             elif not item.get("deleted"):
                 present.add(note_id)
                 gone.pop(note_id, None)
+    if complete:
+        sync.unrecorded = wanted - gone.keys() - present
     return gone, present, False
 
 
@@ -151,7 +202,8 @@ def follow_records(sync, store: NotesStore, remote: dict, revision, *, cut_short
     if not cut_short:
         sync.held |= present   # Written there since the list was read: the next pass takes it.
     if owed:
-        sync.held |= wanted - gone.keys()
+        finished = record.get("finished", isinstance(record.get("pulled_revision"), int))
+        sync.held |= {i for i in wanted - gone.keys() if i in acked or not finished}
     seen = {}
     for note_id in gone.keys() & trashed.keys():
         page = trashed[note_id]
@@ -194,7 +246,10 @@ def move_to_recently_deleted(sync, store: NotesStore, records: dict[str, int]) -
                  f"copied first ({error}); nothing was moved, trying again later")
             sync.held |= records.keys()
             return 0
-    acked, moved = sync.record["notes"], 0
+    acked, moved, many = sync.record["notes"], 0, False
+    if len(records) >= MASS_DROP_FLOOR:
+        synced = sum(1 for note in store.list_notes() if note.id in acked or note.id in records)
+        many = mass_drop(synced, synced - len(records))
     for note_id, rev in sorted(records.items()):
         for _attempt in range(3):
             mine = store.get_note(note_id)
@@ -205,10 +260,12 @@ def move_to_recently_deleted(sync, store: NotesStore, records: dict[str, int]) -
             last = (known or before or {}).get("etag")
             if not last:
                 notice = "unsynced"   # Nothing says whether it changed here since.
+            elif not known and before.get("kept"):
+                notice = before["kept"]   # Text the host never had; told once, brought back here, deleted again.
             elif last != etag or (known and sync.handwriting_or_voice_changed(store, mine, known)):
                 notice = "edited"
             else:
-                notice = ""
+                notice = "many" if many else ""
             try:
                 store.trash_synced_note(note_id, expected=mine, notice=notice,
                                         deletion={"scope": sync.scope, "rev": rev, "etag": etag})
@@ -233,8 +290,8 @@ def forget_listed(store: NotesStore, remote: dict, live: dict) -> None:
 # ------------------------------------------------------------- what Notes says
 
 def deletion_notice(store: NotesStore) -> tuple[str, list[str]] | None:
-    """What to say about the pages deleted elsewhere that had changes here, and those pages: one sentence for
-    all that wait, until the person answers it (NotesStore.answer_deletion_notices)."""
+    """What to say about the pages deleted elsewhere that had changes here, or were most of the library, and
+    those pages: one sentence for all that wait, until the person answers it (NotesStore.answer_deletion_notices)."""
     waiting = store.deletion_notices()
     if not waiting:
         return None
@@ -245,5 +302,5 @@ def deletion_notice(store: NotesStore) -> tuple[str, list[str]] | None:
         text, them = f"“{title}” was deleted on another device.", "it"
     else:
         text, them = f"{count} pages were deleted on another device.", "them" if edited == count else "some of them"
-    # "unsynced": nothing here says whether it was changed, so that is not said either.
+    # "unsynced": nothing here says whether it was changed, so that is not said either. "many": it was not.
     return f"{text} You had changes in {them} here." if edited else text, ids

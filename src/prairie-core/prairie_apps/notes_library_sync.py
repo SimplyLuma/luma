@@ -7,7 +7,7 @@ import time
 import uuid
 
 from .connect_notes import note_etag
-from .connect_notes_deletions import follow_records, still_deleted
+from .connect_notes_deletions import brought_back, follow_records, still_deleted
 from .connect_sync import ConnectError, HubResponseError
 from .notes_account import NotesBlobClient
 from .notes_attachments import store_picture
@@ -27,7 +27,9 @@ class _Records:
                        'deletions_read':bool(store.connection.execute(
                            "SELECT 1 FROM metadata WHERE key='cloud-deletions-read'").fetchone()),
                        'pulled_at':time.time()}     # every look goes back to the beginning
-        self.known = set(self.record['notes'])
+        self.known, self.unrecorded = set(self.record['notes']), set()
+        # Acknowledgements are in the library itself: one that has any has finished a sync of this account.
+        self.record['finished'] = bool(self.known) or self.record['deletions_read']
 
     def get_json(self, url, *, token=''):
         return self.sync._request('GET', url.removeprefix('/api/hub/sync/'))
@@ -271,7 +273,10 @@ class NotesLibrarySync:
                 self._attachments({'meta':{'runs':[run]}},upload=True,store=store,force=True)
             from .notes_layout_sync import NotesLayoutSync
             NotesLayoutSync(self._request).run(store,publish=False)
+            back = brought_back(records,store,{note.id:note for note in store.list_notes(deleted=True)},remote)
             for note_id,item in remote.items():
+                if note_id in records.held:
+                    continue
                 try:
                     mine = store.get_note(note_id)
                 except KeyError:
@@ -279,10 +284,10 @@ class NotesLibrarySync:
                 expected = self._fingerprint(payload(store,mine)) if mine else None
                 known = self._ack(store,note_id)
                 changed_remote = not known or (known['etag'],known['meta_etag']) != (item['etag'],item['meta_etag'])
-                if not changed_remote:
+                if not changed_remote and note_id not in back:
                     continue
                 if mine is not None and mine.deleted_at is not None:
-                    if still_deleted(records,store,mine,item):
+                    if still_deleted(records,store,mine,item,back=note_id in back):
                         with store.connection:     # The deletion goes up below.
                             self._remember(store,note_id,{'etag':item['etag'],'meta_etag':item['meta_etag'],'sent':expected,'content':self._content(item)})
                         continue
@@ -313,15 +318,17 @@ class NotesLibrarySync:
             # Pages the Hub has a deletion record for, the same way the system's sync follows them.
             follow_records(records,store,{**remote,**dict.fromkeys(held)},None,cut_short=False)
             records.save(store)
+            waiting = held - unreadable
             held |= records.held
             live = store.list_notes()
             missing = [note for note in live if note.id not in remote and note.id not in held and self._ack(store,note.id)]
-            if not remote and len(missing) >= 3:
+            if not remote and sum(note.id not in records.unrecorded for note in missing) >= 3:
                 raise ConnectError('The cloud returned an empty library unexpectedly. No local pages were removed.')
             for note in missing:
                 known = self._ack(store,note.id)
-                if known['sent'] != self._fingerprint(payload(store,note)):
-                    # Changed here: it goes up against the version last seen, never as a new page.
+                if note.id in records.unrecorded or known['sent'] != self._fingerprint(payload(store,note)):
+                    # Changed here, or the Hub has neither the page nor a deletion of it (it went back to an
+                    # earlier copy): it goes up against the version last seen, never as a new page.
                     with store.connection:
                         self._remember(store,note.id,dict(known,sent=''))
                     continue
@@ -339,7 +346,7 @@ class NotesLibrarySync:
                     if type(result.get('revision')) is int:
                         etag = records.etag_here(note)
                         store.remember_account_deletions({note.id:{'scope':records.scope,'rev':result['revision'],
-                            'etag':etag,'at':note.deleted_at,'kept':etag!=known['etag']}})
+                            'etag':etag,'at':note.deleted_at,'kept':'edited' if etag!=known['etag'] else ''}})
                     with store.connection:
                         store.connection.execute('DELETE FROM metadata WHERE key=?',('cloud-ack:'+note.id,))
             batch, batch_bytes = [], 0
@@ -397,8 +404,10 @@ class NotesLibrarySync:
                 count = len(unreadable)
                 return (f'Notes synced. {count} cloud page{"s" if count != 1 else ""} need{"s" if count == 1 else ""} '
                         'a newer version of Notes and stay as they are.')
-            if held:
+            if waiting:
                 return 'Notes synced. Some pages are waiting for attachments from another device.'
+            if records.held:
+                return 'Notes synced. Some pages are waiting for an answer from Luma Hub.'
             return 'Notes synced'
         finally:
             store.close()

@@ -8,6 +8,7 @@ Hub served there instead; LUMA_NOTES_HISTORIES sets how many random histories ru
 """
 from __future__ import annotations
 
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
@@ -16,6 +17,7 @@ import random
 import shutil
 import sqlite3
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import redirect_stderr
@@ -81,7 +83,9 @@ class Hub:
                 {"id": row["id"], "deleted": True, "rev": row["rev"]} if row["deleted"] else dict(row)
                 for row in sorted(rows, key=lambda row: row["rev"])]}
         assert url.split("?")[0].endswith("/sync/notes"), url
-        return {"items": [dict(row) for row in self.rows.values() if not row["deleted"]][:self.LIMIT]}
+        # Without "rev", as mirrorNotes: only the changes say how new a page is.
+        return {"items": [{key: value for key, value in row.items() if key not in ("rev", "deleted")}
+                          for row in self.rows.values() if not row["deleted"]][:self.LIMIT]}
 
     def post_json(self, url: str, payload: dict, *, token: str = "") -> dict:
         payload = json.loads(json.dumps(payload))
@@ -168,7 +172,42 @@ class ServedHub:
         return {item["id"] for item in self.get_json("https://hub.example/api/hub/sync/notes", token="web")["items"]}
 
 
+class HttpHub:
+    """A host's answers over real HTTP on this computer, for the clients the apps ship with."""
+    def __init__(self, get, post) -> None:
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_args) -> None:
+                pass
+
+            def answer(self, call, *args) -> None:
+                try:
+                    status, body = 200, json.dumps(call("https://hub.example" + self.path, *args)).encode()
+                except HubResponseError as error:
+                    status, body = error.status, b"{}"
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self) -> None:
+                self.answer(get)
+
+            def do_POST(self) -> None:
+                self.answer(post, json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.address = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
 class Device:
+    address = "https://hub.example"
+
     def __init__(self, root: Path, name: str, hub, client=NotesDeltaSync) -> None:
         self.name, self.hub, self.state, self.client = name, hub, {}, client
         self.path = root / name / "notes.sqlite3"
@@ -176,8 +215,8 @@ class Device:
         self.log = ""
 
     def sync(self) -> None:
-        delta = self.client(address="https://hub.example", token=self.name, device_id=self.name, http=self.hub,
-                            state=self.state, scope=f"https://hub.example|{self.name}", store_path=self.path,
+        delta = self.client(address=self.address, token=self.name, device_id=self.name, http=self.hub,
+                            state=self.state, scope=f"{self.address}|{self.name}", store_path=self.path,
                             observed_at=1, attachments=self.path.parent / "attachments")
         said = io.StringIO()
         with redirect_stderr(said):
@@ -190,9 +229,13 @@ class Device:
                 self.log = said.getvalue()
 
     def _layout(self, method: str, path: str, value=None) -> dict:
-        url = f"https://hub.example/api/hub/sync/{path}"
+        url = f"{self.address}/api/hub/sync/{path}"
         return (self.hub.get_json(url, token=self.name) if method == "GET"
                 else self.hub.post_json(url, value, token=self.name))
+
+    @property
+    def record(self) -> dict:
+        return self.state[f"{self.address}|{self.name}|notes-delta"]
 
     def wipe_library(self) -> None:
         self.store.close()
@@ -303,8 +346,99 @@ class DeletionTests(Case):
         self.b.sync()
         self.assertEqual(self.b.live(), set(ids[46:]))
         self.assertEqual(set(self.b.trash()), set(ids[:46]), "in Recently Deleted, where they can be brought back")
-        self.assertIsNone(self.b.says(), "nothing was changed here, so nothing is said")
+        self.assertEqual(self.b.says(), "46 pages were deleted on another device.", "most of the library")
         self.settled(ids[46:])
+        self.assertIsNone(self.a.says(), "the person did it here")
+        self.b.restore_said()
+        self.settled(ids)
+        self.assertIsNone(self.b.says())
+
+    def test_fewer_pages_go_without_a_word(self) -> None:
+        ids = self.fill(30)
+        self.delete(self.a, ids[:19])
+        self.round()
+        self.assertIsNone(self.b.says())
+        self.settled(ids[19:])
+
+    def test_most_of_the_library_with_a_change_in_one_is_one_line(self) -> None:
+        ids = self.fill(30)
+        self.delete(self.a, ids[:28])
+        self.a.sync()
+        self.b.write(ids[0], "text 0 and more")
+        self.b.sync()
+        self.assertEqual(self.b.says(), "28 pages were deleted on another device. You had changes in some of them here.")
+        self.b.restore_said()
+        self.settled(ids)
+        self.assertEqual(self.a.store.get_note(ids[0]).body, "text 0 and more")
+
+    def test_unsent_text_is_told_again_when_the_page_is_deleted_again(self) -> None:
+        page, other = self.fill(2)
+        self.b.write(page, "text 0 and more")
+        self.delete(self.a, [page])
+        self.a.sync()
+        self.b.sync()
+        said = self.b.says()
+        self.assertIn("You had changes in it", said)
+        self.b.restore_said()
+        self.a.store.restore_note(page)         # Brought back there too, and deleted again, before B looks.
+        self.a.sync()
+        self.delete(self.a, [page])
+        self.a.sync()
+        self.b.sync()
+        self.assertEqual((self.b.trash()[page], self.b.says()), ("text 0 and more", said))
+        self.settled([other])
+
+    def test_stopped_before_the_state_was_kept(self) -> None:
+        """B follows a deletion, or makes one, and ends before its state is written; the page is brought back on A."""
+        for deleting in (self.a, self.b):
+            with self.subTest(deleted_on=deleting.name):
+                page, other = self.fill(2) if deleting is self.a else (page, other)
+                self.b.sync()
+                before = json.loads(json.dumps(self.b.state))
+                self.delete(deleting, [page])
+                deleting.sync()
+                self.b.sync()
+                self.a.sync()
+                self.b.state = before
+                self.a.store.restore_note(page)
+                self.a.sync()
+                self.b.sync()
+                self.settled([page, other])
+
+    def test_signed_in_again_after_it_was_brought_back_elsewhere(self) -> None:
+        page, other = self.fill(2)
+        self.delete(self.a, [page])
+        self.round(1)
+        self.assertIn(page, self.b.trash())
+        self.a.store.restore_note(page)
+        self.a.sync()
+        self.b.state, self.b.name = {}, "b-again"      # A new registration, the same library.
+        self.b.sync()
+        self.settled([page, other])
+
+    def test_a_deletion_that_could_not_be_sent_and_was_undone_does_not_undo_a_later_one(self) -> None:
+        page, other = self.fill(2)
+        self.delete(self.b, [page])
+        with mock.patch.object(self.hub, "post_json", side_effect=HubResponseError(502, "bad gateway")), \
+                self.assertRaises(HubResponseError):
+            self.b.sync()
+        self.b.store.restore_note(page)
+        self.settled([page, other])
+        self.delete(self.a, [page])
+        self.a.sync()
+        self.settled([other])
+
+    def test_the_copy_made_first_is_a_way_back(self) -> None:
+        ids = self.fill(30)
+        self.delete(self.a, ids[:28])
+        self.a.sync()
+        self.b.record.pop("deletions_read")
+        self.b.sync()
+        self.assertEqual(len(self.b.live()), 2)
+        self.b.put_back(self.b.copies()[0])
+        self.b.sync()
+        self.b.restore_said()
+        self.settled(ids)
 
     def test_a_device_the_guard_stopped_before_heals_after_the_update(self) -> None:
         ids = self.fill()
@@ -601,11 +735,14 @@ class DeletionTests(Case):
 @unittest.skipIf(REAL, "needs a host that misbehaves")
 class HostTests(Case):
     def test_without_records_the_guards_hold(self) -> None:
-        for records, limit in ((False, 5000), (True, 60)):
+        for records, limit in ((False, 5000), (True, 1)):
             with self.subTest(records=records):
                 self.setUp()
                 ids = self.fill(30)
                 self.hub.records = records
+                get = self.hub.get_json
+                self.hub.get_json = lambda url, **options: (
+                    {"complete": False, "items": []} if limit == 1 and "?since=" in url else get(url, **options))
                 for note_id in ids[:28]:
                     del self.hub.rows[note_id]           # gone without a deletion
                 self.hub.revision += 1
@@ -615,6 +752,128 @@ class HostTests(Case):
                 self.hub.revision += 1
                 self.b.sync()
                 self.assertEqual(self.b.live(), set(ids))
+
+    def test_pages_the_host_lost_go_up_again(self) -> None:
+        """It went back to an earlier copy of its data, or was emptied: it answers in full, and has no record."""
+        ids = self.fill(30)
+        for lost in (ids[:3], ids):
+            with self.subTest(lost=len(lost)):
+                for page in lost:
+                    del self.hub.rows[page]
+                self.hub.revision = 1 if lost is ids else self.hub.revision + 1
+                self.round()
+                self.settled(ids)
+                self.assertEqual((self.a.trash(), self.b.trash()), ({}, {}))
+
+    def test_an_older_text_from_the_host_does_not_replace_the_newer_one(self) -> None:
+        page, gone, _other = self.fill(3)
+        earlier = json.loads(json.dumps([self.hub.rows, self.hub.revision]))
+        self.a.write(page, "a day of writing")
+        self.a.write(gone, "a morning of writing")
+        self.round()
+        self.delete(self.b, [gone])
+        self.hub.rows, self.hub.revision = earlier
+        self.b.sync()
+        self.assertIn("a morning of writing", self.b.trash().values(), "deleted here, and nowhere else by now")
+        self.round(3)
+        for device in (self.a, self.b):
+            self.assertLessEqual({"a day of writing", "text 0"}, {note.body for note in device.store.list_notes()})
+
+    def test_a_deletion_the_host_lost_goes_up_again(self) -> None:
+        page, other = self.fill(2)
+        earlier = json.loads(json.dumps(self.hub.rows))
+        self.delete(self.b, [page])
+        before = json.loads(json.dumps(self.b.state))
+        self.b.sync()
+        self.hub.rows, self.b.state = earlier, before       # The page is listed as it was all along.
+        self.hub.revision += 1
+        self.b.sync()
+        self.assertEqual(self.hub.live(), {other})
+
+    def test_pages_never_sent_wait_only_for_a_device_that_knows_nothing_yet(self) -> None:
+        ids = self.fill(3)
+        self.delete(self.a, ids[:1])
+        self.a.sync()
+        for fault, waits in ((HubResponseError(503, "busy"), True), (ConnectError("no route"), True),
+                             (HubResponseError(404, "none"), False)):
+            with self.subTest(fault=str(fault)):
+                self.hub.fail["?since="] = fault
+                new = self.b.store.create_note(title="New", body="written here").id
+                self.b.sync()
+                self.assertIn(new, self.hub.live(), "its state says what was sent from here")
+                lost = self.device(f"lost {waits} {fault}")
+                theirs = lost.store.create_note(title="Theirs", body="perhaps deleted elsewhere").id
+                lost.sync()
+                self.assertEqual(theirs in self.hub.live(), not waits)
+                self.hub.fail.clear()
+                lost.sync()
+                self.assertIn(theirs, self.hub.live())
+
+    def test_a_restored_page_waits_while_the_host_cannot_say(self) -> None:
+        page, other = self.fill(2)
+        before = json.loads(json.dumps(self.b.state))
+        self.delete(self.a, [page])
+        self.round(1)
+        self.a.store.restore_note(page)
+        self.a.sync()
+        self.b.state = before
+        self.hub.fail["?since="] = HubResponseError(503, "busy")
+        self.b.sync()
+        self.assertEqual((self.b.live(), self.hub.live()), ({other}, {page, other}), "neither taken nor deleted")
+        self.hub.fail.clear()
+        self.settled([page, other])
+
+    def test_a_page_that_can_never_be_taken_does_not_keep_the_rest_open(self) -> None:
+        ids = self.fill(5)
+        self.delete(self.a, ids[:1])
+        self.round()
+        odd = dict(self.hub.rows[ids[1]], id="odd", title="  odd ", rev=self.hub.revision + 1)
+        self.hub.rows["odd"] = dict(odd, etag=note_etag(odd["title"], odd["body"], None, False, []))
+        self.hub.revision += 1
+        self.b.record.pop("deletions_read")      # Just updated.
+        self.b.sync()
+        self.hub.urls.clear()
+        for _ in range(5):
+            self.b.sync()
+        pulls = [url for url in self.hub.urls if "/sync/notes" in url]
+        self.assertEqual(len(pulls), 1, "tried once more at once, then later")
+        self.b.record["waiting"]["at"] -= 600
+        self.b.sync()
+        self.assertEqual(len([url for url in self.hub.urls if "/sync/notes" in url]), 2)
+        self.assertFalse(any("since=0" in url for url in self.hub.urls))
+        self.hub.rows["odd"].update(title="odd", etag=note_etag("odd", odd["body"], None, False, []))
+        self.hub.revision += 1
+        self.b.sync()
+        self.assertIn("odd", self.b.live())
+        self.assertNotIn("waiting", self.b.record)
+
+    def test_a_deleted_folder_stays_deleted_when_the_records_could_not_be_read_once(self) -> None:
+        folder = self.a.store.create_folder("Trips").id
+        for index in range(3):
+            self.a.store.create_note(title=f"T{index}", body="t", folder_id=folder)
+        keep = self.a.store.create_note(title="K", body="k").id
+        self.round()
+        self.a.store.trash_folder(folder)
+        self.a.sync()
+        self.hub.fail["?since="] = HubResponseError(503, "busy")
+        self.b.sync()
+        self.hub.fail.clear()
+        self.b.sync()
+        self.settled([keep])
+        self.assertEqual([len(device.store.list_folders()) for device in self.devices], [0, 0])
+
+    def test_through_the_client_it_ships_with(self) -> None:
+        from prairie_apps.connect_sync import HubClient
+        ids = self.fill(6)
+        server = HttpHub(self.hub.get_json, self.hub.post_json)
+        self.addCleanup(server.close)
+        for device in self.devices:
+            device.hub, device.address, device.state = HubClient(), server.address, {}
+        self.delete(self.a, ids[:2])
+        new = self.b.store.create_note(title="New", body="written here").id
+        self.hub.urls.clear()
+        self.settled([*ids[2:], new])
+        self.assertTrue(any("?since=" in url for url in self.hub.urls))
 
     def test_more_changes_than_the_host_lists(self) -> None:
         ids = self.fill(30)
