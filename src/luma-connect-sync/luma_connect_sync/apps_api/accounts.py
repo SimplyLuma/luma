@@ -438,7 +438,7 @@ class Accounts:
             self._put_index(target, {**self._index(target), key: {"owner": owner, "app": app}})
             if merge:
                 store = store or AppStore(self._root(source), owner, app)
-                self._merge(store, self.store(owner, app, target))
+                self._merge(store, self.store(owner, app, target), self.device)
             elif old.is_dir():
                 new.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
                 if store is not None:
@@ -464,9 +464,10 @@ class Accounts:
                 shutil.rmtree(self._root(source), ignore_errors=True)
 
     @staticmethod
-    def _merge(source: AppStore, target: AppStore) -> None:
-        """``source``'s unsent writes, with the files they name, and every file that is only on this device go into
-        ``target`` beside what it has; then ``source`` goes. Doing it twice changes nothing."""
+    def _merge(source: AppStore, target: AppStore, device: str) -> None:
+        """``source``'s unsent writes, with the files they name, every file that is only on this device and the leases
+        asked for later than ``target``'s go into ``target`` beside what it has; then ``source`` goes. Doing it twice
+        changes nothing. ``device``: this sign-in's ("": not known yet); a lease of one before it ended with that one."""
         def bring(asset: str) -> None:
             f = source.file(asset)
             if f:
@@ -504,6 +505,12 @@ class Accounts:
                         op["left"] = bool(op.get("left") or (waits or {}).get("left"))
                 target.put_row(label, row["name"], pending=op, flags=row["flags"] & ~HELD,
                                size=max(row["size"], (there or {}).get("size", 0)))
+            for label, lease in source.own_leases():
+                there, clock = target.lease(label, lease["record"]), (lease["t"], lease["c"])
+                if (not device or lease["holder"] == device) and clock > ((there["t"], there["c"]) if there else (0, 0)):
+                    target.zone(label)
+                    # The target may not know what the Hub has: it goes out (again), and the answer tells.
+                    target.set_lease(label, lease["record"], lease["holder"], lease["until"], clock, pending=True, take_over=lease["take_over"])
             source.destroy()
 
     # ------------------------------------------------------------ stores of the version before, one per app for everyone

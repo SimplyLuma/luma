@@ -225,11 +225,21 @@ class Upgrade(SignedOut):
         for name in ("rom/down", "rom/waits"):
             version = model.version(b"older version", self.a.dev.hub.device, (1, 0), assets={}, supersedes=set())
             old.put_row("saves", name, pending={"op": "put", "vs": [version], "local": False}, flags=QUEUED, size=1024)
+        me, now = self.a.dev.hub.device, self.a.api.wall()
+        self.assertTrue(self.a.api.lease(self.a.ctx(), "saves", "rom/waits", 3600, False)["mine"])
+        old.set_lease("saves", "rom/down", me, now + 600_000, (now, 0), pending=False)          # sent by it
+        old.set_lease("saves", "rom/old", "a-device-before", now + 600_000, (now, 0), pending=True)
+        old.set_lease("saves", "rom/waits", me, now, (now - 60_000, 0), pending=True)           # released before it was taken again
         old.close()
         self.a.api.local.put("apps_index", {app_key(self.keys.owner, APP): {"owner": self.keys.owner, "app": APP}})
         self.a.api = self.rebuilt(self.a, here=here)
         self.assertEqual(self.seen(self.a), {"rom/old": b"A synced", "rom/waits": b"A waits", "rom/down": b"older version"})
         self.assertEqual(len(self.a.api.get(self.a.ctx(), "saves", "rom/waits")["siblings"]), 1)
+        lease = lambda device, name: device.api.get_lease(device.ctx(), "saves", name)  # noqa: E731
+        self.assertEqual([lease(self.a, f"rom/{name}")["mine"] for name in ("down", "waits", "old")], [True, True, False])
+        self.a.sync()
+        self.b.sync()
+        self.assertEqual([lease(self.b, f"rom/{name}")["active"] for name in ("down", "waits", "old")], [True, True, False])
 
 
 class Removal(Case):

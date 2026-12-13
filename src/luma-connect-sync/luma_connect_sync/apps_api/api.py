@@ -234,7 +234,7 @@ class AppsApi(Accounts):
             if not (self._root(scope) / name).is_dir() and not self._from_before(scope, name):
                 return
             self._keep_handle(scope, f"key:{fingerprint}", owner, app)
-            self._merge(self.store(f"key:{fingerprint}", app), self.store(owner, app))
+            self._merge(self.store(f"key:{fingerprint}", app), self.store(owner, app), self.device)
             self.forget_store(f"key:{fingerprint}", app)
 
     # ------------------------------------------------------------ status

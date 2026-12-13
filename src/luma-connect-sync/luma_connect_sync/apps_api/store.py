@@ -431,9 +431,16 @@ class AppStore:
         with self.lock:
             return int(self.db.execute("SELECT COUNT(*) FROM leases WHERE holder=? AND until>?", (device, now_ms)).fetchone()[0])
 
+    def own_leases(self) -> list[tuple[str, dict]]:
+        """The leases this device asked for or released itself, sent or not."""
+        return self._leases("t>0")
+
     def pending_leases(self) -> list[tuple[str, dict]]:
+        return self._leases("pending=1")
+
+    def _leases(self, which: str) -> list[tuple[str, dict]]:
         with self.lock:
-            rows = self.db.execute("SELECT label, record FROM leases WHERE pending=1").fetchall()
+            rows = self.db.execute(f"SELECT label, record FROM leases WHERE {which}").fetchall()
         return [(label, self.lease(label, record)) for label, record in rows]
 
     # ------------------------------------------------------------ asset files
