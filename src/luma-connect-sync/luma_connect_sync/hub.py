@@ -136,6 +136,8 @@ class SignIn:
             if stamp != self._seen:
                 try:
                     self._now = load_registration(self.path) if stamp else None
+                except FileNotFoundError:           # signed out since the stat
+                    self._now = stamp = None
                 except (HubError, PermissionError, ValueError) as error:
                     log.warning("The Luma Connect registration can't be used: %s", error)
                     self._now = None
