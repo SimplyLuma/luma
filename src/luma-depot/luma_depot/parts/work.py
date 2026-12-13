@@ -45,6 +45,7 @@ def work_button(store: Store, item_id: str, label: str, on_click: Callable[[], N
         return Button("Try again", on_click=on_click, **style)
     doing = text(rules.work_word(work), quiet, xalign=0.5)
     doing.set_valign(Gtk.Align.CENTER)
+    doing.add_css_class("dq-work")
     follow(doing, store, item_id, lambda now: doing.set_label(rules.work_word(now)))
     return doing
 
@@ -54,6 +55,7 @@ def work_line(store: Store, item_id: str, words: Gtk.Label) -> Gtk.Label:
     work = store.work.get(item_id)
     if work is not None:
         words.set_label(rules.work_line(work))
+        words.add_css_class("dq-work")
         if work.failed:
             words.set_tooltip_text(work.failed)  # a row cuts a long sentence
         else:
