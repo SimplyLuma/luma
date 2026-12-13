@@ -520,10 +520,11 @@ def _stat_key(info: os.stat_result) -> list[int]:
     return [info.st_size, info.st_mtime_ns, stat.S_IMODE(info.st_mode)]
 
 
-def walk(folder: Path, patterns: list[str]):
+def walk(folder: Path, patterns: list[str], large: set[str] | None = None):
     """(relative path, lstat) for everything that may sync, in a stable order. Never follows a symlink.
 
-    An excluded folder is never entered, so each entry checks only its own name (and its path at that depth)."""
+    An excluded folder is never entered, so each entry checks only its own name (and its path at that depth).
+    ``large`` collects the files over MAX_FILE, which it leaves out."""
     if folder.is_symlink() or not folder.is_dir():
         return
     matcher = _matcher(patterns)
@@ -549,8 +550,19 @@ def walk(folder: Path, patterns: list[str]):
                 stack.append((rel, parts))
             elif stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
                 if stat.S_ISREG(info.st_mode) and info.st_size > MAX_FILE:
+                    if large is not None:
+                        large.add(rel)
                     continue
                 yield rel, info
+
+
+def too_large(folder: Path, patterns: list[str]) -> set[str]:
+    """The files here that don't sync for their size, with the rest of their unit (a database's -wal). They stay as they
+    are on this device: never deleted or replaced by an update, never read as deleted."""
+    large: set[str] = set()
+    seen = [rel for rel, _info in walk(folder, patterns, large)]
+    units = {unit_of(rel) for rel in large}
+    return large | {rel for rel in seen if unit_of(rel) in units} if units else large
 
 
 def quick_state(folder: Path, patterns: list[str]) -> dict[str, list]:
@@ -682,7 +694,10 @@ class AppData:
         dconf = dconf_paths(target.app) if target.kind == "flatpak" else []
         if base is None:
             return bool(quick_state(target.folder, self.patterns_for(target))) or any(dconf_dump(p) for p in dconf)
-        if quick_state(target.folder, self.patterns_for(target)) != manifest_state(base, self.arch):
+        here, there = quick_state(target.folder, self.patterns_for(target)), manifest_state(base, self.arch)
+        for rel in too_large(target.folder, self.patterns_for(target)):
+            here.pop(rel, None), there.pop(rel, None)
+        if here != there:
             return True
         return any(dconf_state(path) != dump for path, dump in (base.get("dconf") or {}).items()) or \
             bool(set(dconf) - set((base.get("dconf") or {}).keys()))
@@ -716,7 +731,11 @@ class AppData:
         try:
             root = open_folder(target.folder) if target.folder.is_dir() else None
             units: dict[str, list[str]] = {}
-            for rel, info in walk(target.folder, self.patterns_for(target)):
+            stay, large = too_large(target.folder, self.patterns_for(target)), set()
+            files.update({rel: dict(previous[rel]) for rel in stay if rel in previous})    # as the account has them
+            for rel, info in walk(target.folder, self.patterns_for(target), large):
+                if rel in stay:
+                    continue
                 if stat.S_ISDIR(info.st_mode):
                     files[rel] = {"t": "d", "m": stat.S_IMODE(info.st_mode)}
                     continue
@@ -783,6 +802,8 @@ class AppData:
             flush_pack()
             if root is not None:
                 os.close(root)
+            if large - stay:
+                raise SnapshotAborted("a file grew too large to sync while the folder was read")
             for unit, members in units.items():
                 if len(members) > 1:
                     for rel in members:
@@ -888,6 +909,24 @@ class AppData:
             elif entry.is_dir(follow_symlinks=False):
                 self._carry_excluded(folder, staging, path, patterns)
 
+    def _keep_here(self, root: int | None, folder: Path, staging: Path, rel: str) -> None:
+        """A file that doesn't sync for its size is linked into the new folder, so it is never without a name, whenever
+        the update stops. Where it can't be, the update doesn't apply."""
+        path = staging / rel
+        try:
+            here = os.lstat(folder / rel)
+            source = open_verified(root, rel, here)  # type: ignore[arg-type]
+            os.close(source)
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if path.parent.resolve() != staging.resolve() / Path(rel).parent:
+                raise SnapshotAborted("the manifest would write through a symlink")
+            os.link(folder / rel, path, follow_symlinks=False)
+            there = os.lstat(path)
+        except OSError as error:
+            raise SnapshotAborted(f"a file that stays on this device can't be kept: {error.strerror}") from None
+        if (there.st_dev, there.st_ino) != (here.st_dev, here.st_ino):
+            raise SnapshotAborted("the folder changed during the update")
+
     def apply(self, target: Target, manifest: dict, *, local_keep: set[str] | None = None, progress=None) -> dict:
         """Build the folder described by manifest beside the current one and swap it in. Returns the manifest as applied."""
         zone = self.engine.zone(target.zone, create=False)["zone"]  # type: ignore[index]
@@ -899,6 +938,7 @@ class AppData:
         staging = folder.parent / f".{folder.name}.luma-sync-{secrets.token_hex(4)}"
         staging.mkdir(mode=0o700)
         current = {rel: info for rel, info in walk(folder, self.patterns_for(target))}
+        stay = too_large(folder, self.patterns_for(target))
         root = open_folder(folder) if folder.is_dir() else None
         base = self.base_manifest(target) or {}
         known = {rel: e for rel, e in view(base, self.arch).items() if e["t"] == "f"}
@@ -909,7 +949,7 @@ class AppData:
         foreign: set[str] = set()          # another CPU's binary from a device that doesn't tag them yet
         disk: dict[str, int] = {}          # settings keyfiles as written here (with this device's window state)
         try:
-            entries = sorted(mine.items())
+            entries = sorted((rel, entry) for rel, entry in mine.items() if rel not in stay)
             for rel, entry in entries:
                 if entry["t"] == "d":
                     (staging / rel).mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -990,6 +1030,8 @@ class AppData:
             for rel, entry in entries:
                 if entry["t"] == "d":
                     os.chmod(staging / rel, (int(entry["m"]) & 0o777) | 0o700)
+            for rel in sorted(stay):
+                self._keep_here(root, folder, staging, rel)
             # What never syncs (caches, locks, the app's own keyring file) stays as it was on this device, at any
             # depth: data/keyrings/default.keyring holds this device's sign-ins under its own portal secret.
             if folder.is_dir():
