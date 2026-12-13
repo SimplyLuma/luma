@@ -100,7 +100,12 @@
     <!-- outcome: approved | denied | answered (on another device) | expired -->
     <signal name="JoinCleared"><arg name="join" type="s"/><arg name="outcome" type="s"/></signal>
 
-    <!-- App data: [{app, name, kind, size, enabled, denied, uses_api, state, last_synced, syncs_when_closed}] -->
+    <!-- App data: [{app, name, kind, size, enabled, denied, uses_api, state, last_synced, syncs_when_closed,
+         note, off_here, other_source, stays_here, stays_here_count, stays_here_bytes}]. state is synced only for an app
+         that syncs here; off when it or app data is off on this device (off_here: app | here | sync | phone | tv), and
+         last_synced is then when it last did. note: the one line to show ("" for none). other_source: devices whose copy
+         of the app has another publisher or source, so the two share no data. stays_here: [{file}], the largest files,
+         left out because the folder is over 2 GB or a file over 1 GB; the rest syncs. -->
     <method name="ListApps"><arg name="json" type="s" direction="out"/></method>
     <method name="SetAppEnabled"><arg name="app" type="s" direction="in"/><arg name="on" type="b" direction="in"/></method>
     <method name="DeleteAppData"><arg name="app" type="s" direction="in"/></method>

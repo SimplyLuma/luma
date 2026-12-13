@@ -68,12 +68,12 @@ Everything is Hub-mediated over TLS and **nothing is end-to-end encrypted**. Not
 
 ### 3. Whole-device scope
 
-The form-factor classes are **Computer** (desktop and laptop), **Handheld** (phone and tablet) and **TV**. A category syncs by default only between the classes marked here. Every row is a switch in Settings > Connect > Sync.
+The form-factor classes are **Computer** (desktop and laptop), **Handheld** (phone and tablet) and **TV**. A category syncs by default only between the classes marked here. What a device is comes from lasting facts (`/etc/luma-device-class`, machine-info, DMI, the device tree), never from the mode it is in; only a boot declared as a TV also counts. Every row is a switch in Settings > Connect > Sync.
 
 | Category | Computer ↔ Computer | Handheld ↔ Handheld | TV ↔ TV | Across classes |
 | --- | --- | --- | --- | --- |
 | Apps installed (ADR-052 records) | Yes | Yes | Yes | Offered, never installed automatically |
-| Per-app state (data folder; opt-out per app) | Yes | Phase 3 | No | Only through the Connect Sync API |
+| Per-app state (data folder; opt-out per app) | Yes | Tablets; phones in Phase 3 | No | Tablet and Computer; else only through the Connect Sync API |
 | Settings (gsettings schema allow-list) | Yes | Yes | Yes | Shared keys only: language, region, clock format, units, accessibility |
 | Appearance (dark, accent, text scale) | Yes | Yes | Yes | Dark mode and accent |
 | Wallpaper | Yes | Yes | No | "Same wallpaper everywhere" switch, off by default |
@@ -150,7 +150,7 @@ for data known to be another account's.
    - Fast-forward when the parent is the local base.
    - When both devices changed, merge file by file: a file changed on one side only takes that side. A file changed on both sides takes the newer version (SQLite units are treated as one file), and the other is kept for 30 days as "Version from Dell, 21 Nov".
    - If an app's state comes from a newer app version than the one installed, the app is updated first; the state is never applied to an older version.
-6. **Budget.** 2 GB per app folder by default. Larger apps sync only after the person opts in.
+6. **Budget.** 2 GB per app folder by default. Over it the app goes on syncing without its largest files, databases and saves last, until the person opts in; the app's page names them. The manifest keeps such a file as the account last had it, so no device reads it as deleted; changed on another device too, both copies stay until there is room and are then merged like any file.
 7. **The snapshot path is the system's, never the app's.**
    - **Reading.** The daemon walks the folder only while the app's scope is gone, reads with `O_NOFOLLOW` beneath the folder, and records symlinks as text, never following them.
    - **Applying.** Every path is relative and normalised, with no `..` and nothing below a symlink. Symlinks whose target is absolute or leaves the folder are dropped.
