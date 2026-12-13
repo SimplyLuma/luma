@@ -458,6 +458,12 @@ def _differing(state, scope, kind, mine: dict[str, str], theirs: dict[str, str])
             and (record.get(uid, (None, None))[0] != now or record[uid][1] is None)]
 
 
+def _nothing_to_split(state, scope, service: str, kind: str) -> bool:
+    from .connect_library import returning
+    return not (adopting(state, scope, service) or returning(state, scope, service)
+                or state.get(f"{scope}|dav-withheld", {}).get(kind))
+
+
 def _both_changed(state, scope, kind, mine: dict[str, str], read) -> list[str]:
     """Those copied at a sign-out and changed since, here and in the account. ``read``: the account's contents.
     After another account was signed in here this device's isn't sent; what the account says word for word is its own."""
@@ -489,6 +495,8 @@ def _renamed(text: str, uid: str, new: str) -> str:
 def split_contacts(state, scope, record, password, client, contacts_api, book_flags) -> None:
     """A card in Personal that says something else than the account's card of the same id gets an id of its own: in a
     merge, and when it was changed on both sides while signed out."""
+    if _nothing_to_split(state, scope, "contacts", "contacts"):
+        return
     from .connect_contacts import _all_cards, _vcard
     texts = {card.get_property("id"): _vcard(contacts_api, card) for card in _all_cards(client)}
     mine = {uid: contents(text) for uid, text in texts.items()}
@@ -506,11 +514,13 @@ def split_contacts(state, scope, record, password, client, contacts_api, book_fl
 
 def split_items(state, scope, kind, record, password, local: str) -> None:
     """The same for events ("calendar") and tasks, a series with its exceptions."""
-    from .calendar_backend import delete_event, delete_task, export_ics, import_ics
+    if _nothing_to_split(state, scope, "calendar", kind):
+        return
+    from . import calendar_backend as backend
     from .connect_calendar import item_contents, only_components
     tasks = kind == "tasks"
     component = "VTODO" if tasks else "VEVENT"
-    text = export_ics(local, tasks=tasks)
+    text = backend.export_ics(local, tasks=tasks)
     mine = item_contents(text, component)
     read = lambda: {uid: item_contents(found, component).get(uid) for uid, found in server_texts(
         component, record["url"], record.get("username") or "", password).items()}
@@ -519,8 +529,8 @@ def split_items(state, scope, kind, record, password, local: str) -> None:
         new = _other_id(uid, mine[uid])
         if new not in mine:
             unfolded = re.sub(r"\r?\n[ \t]", "", only_components(text, component, {uid}))
-            import_ics(local, _renamed(unfolded, uid, new), tasks=tasks)
-        (delete_task if tasks else delete_event)(local, uid)
+            backend.import_ics(local, _renamed(unfolded, uid, new), tasks=tasks)
+        (backend.delete_task if tasks else backend.delete_event)(local, uid)
         _of_its_own(state, scope, kind, uid, new)
 
 
