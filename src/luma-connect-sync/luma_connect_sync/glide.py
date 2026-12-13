@@ -11,6 +11,11 @@ identity key:
                       minutes; luma-glide renews it every five while it runs, offers it again within seconds when
                       this device's addresses change, and withdraws it when it stops.
 
+Renewals reach this device through the Hub. While the Hub doesn't answer there are none to see, so an offer is judged at
+the Hub's last answer (Hub.current_to), for AWAY_HOLD at most: the person's devices still find each other in an outage.
+A removal can't be heard of then either; AWAY_HOLD is how long a device removed meanwhile can still be taken for a member.
+Once the Hub answers, the list of devices says it, whatever the offer's age.
+
 luma-glide accepts a Noise IK handshake only from a static key that is in a verified, unexpired offer here, so
 only the account's current devices can control one another. The Hub sees an opaque zone change every five
 minutes (and when a device changes networks): never who controls whom, an address or a key.
@@ -35,6 +40,7 @@ log = logging.getLogger("luma-connect-sync")
 
 ZONE = "glide"
 OFFER_TTL = 10 * 60
+AWAY_HOLD = 4 * 3600
 CLASSES = {"computer", "handheld", "tv"}
 MAX_ADDRESSES = 6
 # A name nobody chose: the image's or GNOME's default host name ("Luma's Computer" -> lumas-computer), the Hub's
@@ -244,6 +250,11 @@ class Glide:
             if current:
                 self.engine.save(self.ZONE, offer_name(self.device), None)
 
+    def _as_of(self) -> float:
+        """When offers are judged: now, or the Hub's last answer while it doesn't answer (not longer than AWAY_HOLD)."""
+        now, seen = time.time(), self.engine.hub.current_to()
+        return seen if 0 <= now - seen <= AWAY_HOLD else now
+
     def peers(self, fetch: bool = True) -> list[dict]:
         """The other devices with a current offer: device, name, class, addresses, port, key (base64), expires, and
         same_network: one of its addresses is in one of this device's subnets (it is on this LAN, so reachable)."""
@@ -253,6 +264,7 @@ class Glide:
                 self.engine.fetch(self.ZONE)
             listed = self._listed()
             members = self.account.members(cached=True)
+            as_of = self._as_of()           # after the reads above: they say whether the Hub answers
             out = []
             for name, (_version, record, writer) in self.engine.all(self.ZONE).items():
                 if not name.startswith("offer.") or not isinstance(record, dict):
@@ -262,7 +274,7 @@ class Glide:
                     continue
                 try:
                     payload = unseal(record, name, account=self.account.account, reader=self.device,
-                                     private=self.account.keys().box, members=members, domain=self.DOMAIN)
+                                     private=self.account.keys().box, members=members, now=as_of, domain=self.DOMAIN)
                 except (CryptoError, ValueError, KeyError):
                     continue
                 try:
@@ -282,5 +294,4 @@ class Glide:
                             "class": cls if cls in CLASSES else "computer", "addresses": addresses,
                             "port": int(payload.get("port", 0)), "key": payload["key"], **extra, "expires": int(record["expires"]),
                             "same_network": camera.on_my_networks(addresses, networks)})
-            now = time.time()
-            return sorted((p for p in out if p["expires"] > now), key=lambda p: p["name"].lower())
+            return sorted((p for p in out if p["expires"] > as_of), key=lambda p: p["name"].lower())
