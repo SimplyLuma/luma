@@ -15,8 +15,10 @@
 # ostree's default deployment (scripts/mobile/common/initramfs). The initramfs
 # grows LumaRoot to fill userdata on the first boot.
 #
-# usage: build-phone-userdata.sh --repo REPO --ref REF --output FILE [--size SIZE]
+# usage: build-phone-userdata.sh --repo REPO --ref REF --output FILE [--size SIZE] [--key FILE]
 #
+# REPO also carries the commit's first-boot apps (luma/mods/<major>/aarch64/
+# app-baseline/<channel>), verified with --key (the Luma OS release key).
 # REF (luma/<major>/aarch64/<channel>) is deployed from the OSTree repository
 # REPO with origin luma:REF; a commit carrying a hardware target is refused.
 # /ostree/root.a and root.b point at the deployment (the aboot slot links).
@@ -47,13 +49,14 @@ if [ -z "${LUMA_PHONE_USERDATA_NS:-}" ]; then
 fi
 root_uuid=03797c05-cf87-4eda-adc4-6ce111baf2d3
 boot_uuid=032D-57AD
-repo="" ref="" output="" size=12G
+repo="" ref="" output="" size=12G key=$repo_root/config/os/keys/luma-os-release.asc
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --repo) repo=$(realpath -e "${2:?}"); shift 2 ;;
     --ref) ref=${2:?}; shift 2 ;;
     --output) output=${2:?}; shift 2 ;;
     --size) size=${2:?}; shift 2 ;;
+    --key) key=$(realpath -e "${2:?}"); shift 2 ;;
     *) sed -n 's/^# usage: /usage: /p' "$0" >&2; exit 2 ;;
   esac
 done
@@ -92,6 +95,11 @@ ostree admin init-fs "$mnt" >/dev/null
 ostree admin os-init --sysroot="$mnt" luma >/dev/null
 ostree --repo="$mnt/ostree/repo" pull-local "$repo" "$commit" >/dev/null
 ostree --repo="$mnt/ostree/repo" refs --create="luma:$ref" "$commit"
+# The first-boot apps: the commit names them, the signed data commit beside it
+# holds them. A phone without them would start with no apps while offline.
+apps=$(python3 "$repo_root/scripts/os/lib/app_baseline_ref.py" place --repo "$mnt/ostree/repo" --source "$repo" \
+  --os-commit "$commit" --os-ref "$ref" --remote luma --key "$key") || fail "the payload's first-boot apps are missing"
+echo "First-boot apps: $apps"
 printf '[origin]\nrefspec=luma:%s\n' "$ref" >"$work/origin"
 ostree admin deploy --sysroot="$mnt" --os=luma --origin-file="$work/origin" "$commit" >/dev/null
 deploys=("$mnt/ostree/deploy/luma/deploy/"*.0)

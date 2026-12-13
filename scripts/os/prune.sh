@@ -28,6 +28,7 @@
 
 set -euo pipefail
 . "$(dirname -- "$0")/lib/common.sh"
+. "$(dirname -- "$0")/lib/channel.sh"
 
 apply=0
 keep_builds=5
@@ -174,29 +175,15 @@ if [ -f "$preview/config" ]; then
   fi
 fi
 
-# Static deltas the delta contract no longer wants (release.env: deltas from
-# the previous LUMA_OS_DELTA_PREDECESSORS heads, a from-empty delta only for the
-# head when LUMA_OS_EMPTY_DELTA=1), and deltas to or from commits retention
-# removed. A summary lists the deltas, so any change re-signs it.
+# Static deltas the delta contract no longer wants (release.env and
+# luma_os_deltas_wanted: the last LUMA_OS_DELTA_PREDECESSORS heads to the head,
+# and the previous head from its own parent), and deltas to or from commits
+# retention removed. Any change re-signs the summary and rewrites the indexes.
 for channel_repo in "$(luma_os_channel_repo nightly)" "$(luma_os_channel_repo stable)"; do
   [ -f "$channel_repo/config" ] || continue
   mapfile -t wanted < <(
     for ref in $(ostree refs --repo="$channel_repo"); do
-      commit=$(ostree rev-parse --repo="$channel_repo" "$ref")
-      [ "$LUMA_OS_EMPTY_DELTA" = 1 ] && printf '%s\n' "$commit"
-      # Every commit keeps the delta from its own parent(s), so a device a few
-      # releases behind still updates release by release.
-      while [ -n "$commit" ]; do
-        parent=$(ostree rev-parse --repo="$channel_repo" "$commit^" 2>/dev/null || true)
-        n=0 base=$parent
-        while [ -n "$base" ] && [ "$n" -lt "$LUMA_OS_DELTA_PREDECESSORS" ]; do
-          ostree ls --repo="$channel_repo" "$base" / >/dev/null 2>&1 && printf '%s-%s\n' "$base" "$commit"
-          n=$((n + 1))
-          base=$(ostree rev-parse --repo="$channel_repo" "$base^" 2>/dev/null || true)
-        done
-        ostree ls --repo="$channel_repo" "$parent" / >/dev/null 2>&1 || break
-        commit=$parent
-      done
+      [ "$ref" = ostree-metadata ] || luma_os_deltas_wanted "$channel_repo" "$ref"
     done | sort -u)
   changed=0
   while read -r delta; do

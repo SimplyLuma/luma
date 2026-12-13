@@ -26,17 +26,15 @@ def register(connection, object_path: str, call) -> int:
 class RecordsMethods:
     """Mixed into the service: the handlers its dispatcher finds as m_<Method>. The dispatcher has already refused
     sandboxed callers (callers.py); none of these is TRUSTED_ONLY."""
-    _records = None
-
     @property
     def records(self):
-        if self._records is None or self._records.sync is not self.sync:
-            from .records import Records
-            self._records = Records(self.sync)
-        return self._records
+        """The records of this call's sign-in. Calls of two may run at once: each Sync has its own."""
+        from .records import Records
+        sync = self.sync
+        return vars(sync).get("records") or vars(sync).setdefault("records", Records(sync))
 
-    def m_GetZone(self, _sender, zone):
-        return self._json(self.records.status(zone))
+    def m_GetZone(self, sender, zone):
+        return self._json(self.records.status(sender, zone))
 
     def m_FetchChanges(self, sender, zone, token):
         return self._json(self.records.fetch_changes(sender, zone, int(token)))

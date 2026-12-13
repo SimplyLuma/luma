@@ -123,15 +123,15 @@ class Engine:
         return self.bundle().zone_id(label)
 
     def refresh_zones(self) -> dict[str, dict]:
-        self._zones = {zone["zone"]: zone for zone in self.hub.get("zones")["zones"]}
+        zones = self._zones = {zone["zone"]: zone for zone in self.hub.get("zones")["zones"]}
         # Every zone's generation is remembered, not only those this device wrote, so the floor set at the next
         # account key change covers them all (review S3).
         seen = self.local.get("zone_generations", {})
-        grown = {zone: info["generation"] for zone, info in self._zones.items()
+        grown = {zone: info["generation"] for zone, info in zones.items()
                  if isinstance(info.get("generation"), int) and info["generation"] > seen.get(zone, 0)}
         if grown:
             self.local.put("zone_generations", {**seen, **grown})
-        return self._zones
+        return zones
 
     def listing_current(self) -> bool:
         """The zones were listed for the newest sequence the long-poll heard of: a zone whose listed sequence this
@@ -184,7 +184,8 @@ class Engine:
             except HubError as error:
                 if error.code != "zone_exists":
                     raise
-            self.refresh_zones()
+            # Another thread's listing, asked for before this zone was made, may arrive last and lack it.
+            return self.refresh_zones().get(zone)
         return self._zones.get(zone)
 
     def key(self, zone: str, generation: int) -> bytes:

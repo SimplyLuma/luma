@@ -7,6 +7,7 @@
 //!   luma-glide stop                        end every session
 //!   luma-glide bench DEVICE [SECS] [HZ]    synthetic motion to DEVICE, then the latency report
 //!   luma-glide pubkey                      this device's Glide key (development peers.json)
+mod account;
 mod daemon;
 mod edges;
 mod mutter;
@@ -125,24 +126,77 @@ trait ConnectSync {
     fn publish_glide_offer(&self, port: u32, key: &[u8]) -> zbus::Result<String>;
     fn withdraw_glide_offer(&self) -> zbus::Result<()>;
     fn glide_peers(&self) -> zbus::Result<String>;
+    fn get_state(&self) -> zbus::Result<String>;
+    fn list_devices(&self) -> zbus::Result<String>;
     #[zbus(signal)]
     fn glide_peers_changed(&self) -> zbus::Result<()>;
+    #[zbus(signal)]
+    fn state_changed(&self) -> zbus::Result<()>;
+}
+
+/// The sign-in in a GetState reply: this device's id in the account, "" when signed out or removed from the account
+/// ("revoked"; the service may still run for it). An error when the reply doesn't say (not running, offline, busy).
+fn sign_in(reply: zbus::Result<String>) -> zbus::Result<String> {
+    #[derive(serde::Deserialize)]
+    struct State { this_device: String, attention: Option<Attention> }
+    #[derive(serde::Deserialize)]
+    struct Attention { reason: String }
+    let json = match reply {
+        Err(zbus::Error::MethodError(name, _, _)) if name.as_str() == "org.projectluma.ConnectSync1.Error.SignedOut" => return Ok(String::new()),
+        reply => reply?,
+    };
+    match serde_json::from_str::<State>(&json) {
+        Ok(s) if s.attention.as_ref().is_some_and(|a| a.reason == "revoked") => Ok(String::new()),
+        Ok(s) if !s.this_device.is_empty() => Ok(s.this_device),
+        _ => Err(zbus::Error::Failure("GetState names no device".into())),
+    }
+}
+
+async fn set_peers(bus: &zbus::Connection, dir: &peers::Directory, list: Vec<peers::Peer>) {
+    if list == dir.list() { return; }
+    daemon::log(&format!("devices: {}", list.iter().map(|p| {
+        let ips: Vec<String> = p.addrs.iter().map(|a| a.ip().to_string()).collect();
+        format!("{} [{}]{}", p.name, ips.join(" "), if p.same_network { "" } else { " (other network)" })
+    }).collect::<Vec<_>>().join(", ")));
+    dir.set(list);
+    if let Ok(iface) = bus.object_server().interface::<_, Service>(PATH).await {
+        let _ = Service::peers_changed(iface.signal_emitter()).await;
+    }
 }
 
 /// After an address change, wait this long for the burst to settle (DHCP, IPv6 DAD and temporary addresses).
 const ADDRESS_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
 
-enum Wake { Renew, Read, Addresses, Settled, WatchFailed }
+enum Wake { Renew, Read, State, Addresses, Settled, WatchFailed, Again(bool, bool) }
+
+/// Connect Sync's answer, or None when StateChanged comes before it: a call can wait a minute for the Hub, the end of a
+/// sign-in or a removal can't wait for the call.
+async fn unless_changed<T>(state: &mut Option<StateChangedStream>, call: impl std::future::Future<Output = T>) -> Option<T> {
+    use futures_util::StreamExt;
+    tokio::select! {
+        biased;
+        Some(_) = async { match state.as_mut() { Some(s) => s.next().await, None => std::future::pending().await } } => None,
+        answer = call => Some(answer),
+    }
+}
 
 /// Keep this device's offer in Connect Sync's glide zone and the list of devices it may reach. The offer is renewed
 /// every five minutes and offered again ADDRESS_SETTLE after this device's addresses change, so the other devices
 /// dial where it is now (Connect Sync writes it only when it says something new).
-async fn connect_task(bus: zbus::Connection, dir: peers::Directory, port: u16, public: Vec<u8>, mut wake: mpsc::Receiver<()>) {
+///
+/// The list, the sessions and this device's key are one Connect sign-in's (GetState's this_device). When that ends or
+/// is another, the list is emptied, every session ends and a new key is made: the last account's devices have the old one.
+/// A device that ListDevices no longer names was removed: its session ends and it leaves the list.
+async fn connect_task(bus: zbus::Connection, dir: peers::Directory, port: u16, mut public: Vec<u8>, mut wake: mpsc::Receiver<()>,
+                      daemon: mpsc::Sender<Command>) {
     use futures_util::StreamExt;
     let proxy = loop {
         match ConnectSyncProxy::new(&bus).await { Ok(p) => break p, Err(_) => tokio::time::sleep(std::time::Duration::from_secs(10)).await }
     };
     let mut changed = proxy.receive_glide_peers_changed().await.ok();
+    let mut state = proxy.receive_state_changed().await.ok();
+    let mut signed_in: Option<String> = None;
+    let mut seen = account::Seen::default();
     let mut watch = match netwatch::AddrWatch::new() {
         Ok(w) => Some(w),
         Err(e) => { daemon::log(&format!("cannot watch addresses ({e}): offering every five minutes only")); None }
@@ -151,22 +205,25 @@ async fn connect_task(bus: zbus::Connection, dir: peers::Directory, port: u16, p
     let mut renew = tokio::time::interval(std::time::Duration::from_secs(300));
     let mut reread = tokio::time::interval(std::time::Duration::from_secs(60));
     let mut offered = String::new();
+    let mut again = None;
     loop {
-        let w = tokio::select! {
+        let w = if let Some((publish, read)) = again.take() { Wake::Again(publish, read) } else { tokio::select! {
             _ = renew.tick() => Wake::Renew,
             _ = reread.tick() => Wake::Read,
             Some(_) = wake.recv() => {
-                if !options::get().allow_control { let _ = proxy.withdraw_glide_offer().await; }
+                if !options::get().allow_control { let p = proxy.clone(); tokio::spawn(async move { p.withdraw_glide_offer().await }); }
                 Wake::Read
             }
             Some(_) = async { match changed.as_mut() { Some(c) => c.next().await, None => std::future::pending().await } } => Wake::Read,
+            Some(_) = async { match state.as_mut() { Some(s) => s.next().await, None => std::future::pending().await } } => Wake::State,
             r = async { match watch.as_ref() { Some(w) => w.changed().await, None => std::future::pending().await } } =>
                 if r.is_ok() { Wake::Addresses } else { Wake::WatchFailed },
             _ = async { match settle { Some(t) => tokio::time::sleep_until(t).await, None => std::future::pending().await } } => Wake::Settled,
-        };
-        let (publish, read) = match w {
+        } };
+        let (mut publish, mut read) = match w {
             Wake::Renew => (true, false),
             Wake::Read => (false, true),
+            Wake::State => (false, false),
             Wake::Addresses => {
                 if settle.is_none() { daemon::debug("addresses changing"); }
                 settle = Some(tokio::time::Instant::now() + ADDRESS_SETTLE);
@@ -175,31 +232,51 @@ async fn connect_task(bus: zbus::Connection, dir: peers::Directory, port: u16, p
             Wake::WatchFailed => { daemon::log("address watch failed: offering every five minutes only"); watch = None; (false, false) }
             // My subnets changed too: read again for the same-network flags.
             Wake::Settled => { settle = None; (true, true) }
+            Wake::Again(publish, read) => (publish, read),
         };
+        if !publish && !read && !matches!(w, Wake::State | Wake::Again(..)) { continue; }
+        let now = match sign_in(proxy.get_state().await) {
+            Ok(now) => now,
+            Err(e) => { daemon::debug(&format!("GetState: {e}")); continue; }
+        };
+        if signed_in.as_ref() != Some(&now) {
+            if signed_in.is_some() {
+                daemon::log(if now.is_empty() { "signed out of Luma Connect" } else { "another Luma Connect sign-in" });
+                set_peers(&bus, &dir, vec![]).await;   // before the sessions end: none of them comes back
+                let (key, new) = load_key(false);
+                let (reply, done) = oneshot::channel();
+                if daemon.send(Command::NewKey { key, reply }).await.is_err() || done.await.is_err() { return; }
+                public = new;
+            }
+            (publish, read) = (true, true);
+            signed_in = Some(now);
+            seen = Default::default();
+        }
+        if signed_in.as_deref() == Some("") { continue; }
+        let Some(listed) = unless_changed(&mut state, proxy.list_devices()).await else { again = Some((publish, read)); continue };
+        if let Some(members) = account::devices(listed) {
+            let devices = seen.gone(&members);
+            if !devices.is_empty() {
+                // The list first: then no handshake brings back a session that ends here.
+                set_peers(&bus, &dir, dir.list().into_iter().filter(|p| !devices.contains(&p.device)).collect()).await;
+                if daemon.send(Command::Removed { devices }).await.is_err() { return; }
+            }
+        }
         if publish {
             let t = std::time::Instant::now();
-            let r = if options::get().allow_control { proxy.publish_glide_offer(port as u32, &public).await }
-                    else { proxy.withdraw_glide_offer().await.map(|_| "withdrawn".to_string()) };
+            let Some(r) = unless_changed(&mut state, async {
+                if options::get().allow_control { proxy.publish_glide_offer(port as u32, &public).await }
+                else { proxy.withdraw_glide_offer().await.map(|_| "withdrawn".to_string()) }
+            }).await else { again = Some((true, read)); continue };
             let raw = match r { Ok(s) => s, Err(e) => e.to_string() };
             if matches!(w, Wake::Settled) { daemon::log(&format!("addresses changed: offer {raw} ({} ms)", t.elapsed().as_millis())); }
             let now = if raw == "unchanged" { offered.clone() } else { raw };
             if now != offered { daemon::log(&format!("offer: {now}")); offered = now; }
         }
         if read {
-            match proxy.glide_peers().await {
-                Ok(json) => {
-                    let list = peers::from_connect(&json);
-                    if list != dir.list() {
-                        daemon::log(&format!("devices: {}", list.iter().map(|p| {
-                            let ips: Vec<String> = p.addrs.iter().map(|a| a.ip().to_string()).collect();
-                            format!("{} [{}]{}", p.name, ips.join(" "), if p.same_network { "" } else { " (other network)" })
-                        }).collect::<Vec<_>>().join(", ")));
-                        dir.set(list);
-                        if let Ok(iface) = bus.object_server().interface::<_, Service>(PATH).await {
-                            let _ = Service::peers_changed(iface.signal_emitter()).await;
-                        }
-                    }
-                }
+            let Some(peers) = unless_changed(&mut state, proxy.glide_peers()).await else { again = Some((false, true)); continue };
+            match peers {
+                Ok(json) => set_peers(&bus, &dir, peers::from_connect(&json)).await,
                 Err(e) => daemon::debug(&format!("GlidePeers: {e}")),
             }
         }
@@ -228,7 +305,7 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
     let (tx, rx) = mpsc::channel(16);
     let status = Arc::new(Mutex::new(Status { state: "idle".into(), ..Default::default() }));
     let (status_tx, mut status_rx) = mpsc::unbounded_channel::<Event>();
-    let service = Service { tx, status: status.clone(), dir: dir.clone() };
+    let service = Service { tx: tx.clone(), status: status.clone(), dir: dir.clone() };
     let bus = zbus::connection::Builder::session()?.name(BUS_NAME)?.serve_at(PATH, service)?.build().await?;
     let emit_bus = bus.clone();
     tokio::spawn(async move {
@@ -241,7 +318,7 @@ async fn run_daemon() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     let port = sock.local_addr()?.port();
-    if connect { tokio::spawn(connect_task(bus.clone(), dir.clone(), port, public.clone(), wake_rx)); }
+    if connect { tokio::spawn(connect_task(bus.clone(), dir.clone(), port, public.clone(), wake_rx, tx)); }
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let wd_bus = bus.clone();
     tokio::select! {
@@ -299,4 +376,18 @@ fn main() {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("runtime");
     let res = if args.first().map(String::as_str) == Some("daemon") { rt.block_on(run_daemon()) } else { rt.block_on(client(&args)) };
     if let Err(e) = res { eprintln!("luma-glide: {e}"); std::process::exit(1); }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sign_in_from_get_state() {
+        let ok = |json: &str| super::sign_in(Ok(json.into()));
+        assert_eq!(ok(r#"{"state": "off", "this_device": "d1", "attention": null}"#).unwrap(), "d1");
+        assert_eq!(ok(r#"{"this_device": "d1", "attention": {"reason": "quota", "used": 1}}"#).unwrap(), "d1");
+        assert_eq!(ok(r#"{"this_device": "d1", "attention": {"reason": "revoked"}}"#).unwrap(), "");
+        assert!(ok(r#"{"this_device": ""}"#).is_err());
+        assert!(ok("not json").is_err());
+        assert!(super::sign_in(Err(zbus::Error::Failure("busy".into()))).is_err());
+    }
 }

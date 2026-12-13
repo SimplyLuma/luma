@@ -19,7 +19,8 @@ Every phone installs the same two-part download:
 
 1. The generic phone userdata image of an ARM build
    (`scripts/mobile/build-phone-userdata.sh`): the one ARM OS commit
-   (`luma/1/aarch64/<channel>`), nothing device-specific. A GPT with 4096-byte
+   (`luma/1/aarch64/<channel>`) with its first-boot apps
+   (`luma/mods/1/aarch64/app-baseline/<channel>`), nothing device-specific. A GPT with 4096-byte
    sectors: `LumaBoot` (FAT32, 480 MiB at 1 MiB, volume ID `032D-57AD`, empty)
    and `LumaRoot` (ext4, UUID `03797c05-cf87-4eda-adc4-6ce111baf2d3`).
 2. The device kit (`scripts/devices/build-device-kit.py`, from `device.toml`):

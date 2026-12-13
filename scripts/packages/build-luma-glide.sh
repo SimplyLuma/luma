@@ -24,7 +24,7 @@ install -m 0755 "$repo_root/scripts/packages/build-luma-glide-source.sh" \
 install -m 0644 "$repo_root/packaging/rpm/luma-glide.spec" "$rpmbuild_dir/SPECS/"
 "$repo_root/scripts/packages/run-in-rpm-builder.sh" "$rpmbuild_dir" "$builder_container" '
   set -euo pipefail
-  dnf5 -q -y install cargo rust gcc systemd-rpm-macros rpm-build
+  dnf5 -q -y install cargo rust gcc dbus-daemon systemd-rpm-macros rpm-build
   source-repo/scripts/packages/build-luma-glide-source.sh "$PWD/SOURCES/luma-glide.tar.gz"
   rpmbuild -ba --define "_topdir $PWD" SPECS/luma-glide.spec
 '

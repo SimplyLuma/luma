@@ -9,6 +9,9 @@ Type=dbus
 BusName=org.projectluma.Hop1
 ExecStart=/usr/libexec/luma-hop daemon
 Restart=on-failure
+# The Luma Connect sign-in this run belonged to ended: start again with a new key.
+SuccessExitStatus=75
+RestartForceExitStatus=75
 RestartSec=2
 
 [Install]

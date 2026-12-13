@@ -3,6 +3,7 @@
 what was deleted stays deleted."""
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import os
 import random
@@ -10,9 +11,11 @@ import threading
 import time
 import unittest
 
-from apps_harness import APP
+from apps_accounts import AccountsBase
+from apps_harness import APP, Device, value_of
 from test_apps_unseen import Unseen
 from luma_connect_sync.apps_api import model
+from luma_connect_sync.apps_api.limits import ApiError
 from luma_connect_sync.apps_api.store import HELD, QUEUED, AppStore
 from luma_connect_sync.hub import Offline
 
@@ -643,6 +646,193 @@ class Stress(Races):
                 for asset, data in [(n, d) for n, d in assets.items() if n not in gone]:
                     got = self.asset(device, asset, name, version)
                     self.assertTrue(got is not None and data in (None, got), (device.name, asset, got, data))
+
+
+class AccountSwitches(AccountsBase):
+    """Two accounts on the same two devices, switched at random, also from inside the Hub's answers. Each window of the
+    app writes values that carry whose they are. Other people sign in too and never join Sync, or join late; for some
+    sign-ins Sync can't start; and a switch or a join comes in between a call's look at the sign-in and its store.
+    Nothing written under one is ever read under another, here or on a third device of each account, ``account`` never
+    names two of them, and every write that was answered is there at the end."""
+
+    SEED = 58
+    CALLS = 500
+    LIVELY = True                       # this seed does all of it; another one may not
+
+    def test_random_switches_during_random_calls_and_sends(self):
+        rng = random.Random(self.SEED)
+        self.ready()
+        first = {d: d.dev for d in (self.a, self.b)}
+        other, one = self.new_account(), self.enrol
+        second = {self.a: one(self.a, other)}
+        second[self.b] = one(self.b, other, second[self.a])
+        signs = [first, second]
+        windows = [(d, dataclasses.replace(d.callers[APP], sender=f":8.{n}")) for d in (self.a, self.b) for n in (1, 2)]
+        handle: dict[int, str] = {}                 # window -> the account it was last told about
+        people = {sign[d].hub.device: f"p{n}" for n, sign in enumerate(signs) for d in sign}    # device id -> whose sign-in
+        joined_as: dict[str, str] = {}              # whose sign-in -> the account it joined
+        named: dict[tuple, str] = {}                # (device, account value) -> whose
+        guests: list[tuple] = []                    # (device, sign-in, whose): never joined so far
+        joins, own = [0], []                        # own: guests who joined an account of their own
+        last: dict[int, dict[str, str]] = {n: {} for n in range(4)}
+        written: dict[str, str] = {}                # record -> whose
+        refused, numbers, busy, calm, died = [0], itertools.count(), [], [False], [0]
+
+        class Died(BaseException):
+            """The service's process ends here."""
+
+        def whose(person: str) -> str:
+            return joined_as.get(person, person)
+
+        def check(window: int, ctx, record: dict | None) -> None:
+            for item in [record, *record["siblings"]] if record and record["version"] else []:
+                self.assertEqual(whose(value_of(item).split(b":")[0].decode()), whose(people[ctx.binding.device]))
+                last[window][record["name"]] = item["version"]
+
+        def call() -> None:
+            window = rng.randrange(4)
+            device, caller = windows[window]
+            api = device.api
+            identity = api.resolver.identity
+
+            def in_the_gap(*args):
+                found = identity(*args)
+                api.resolver.identity = identity
+                if not calm[0] and rng.random() < 0.1:
+                    rng.choice((switch, switch, join_late))(device)
+                return found
+            api.resolver.identity = in_the_gap
+            try:
+                ctx = api.context(caller)
+            finally:
+                api.resolver.identity = identity
+            person = people[ctx.binding.device]
+            kind = rng.choices(("new", "over", "get", "fetch", "lease", "file", "status", "enabled"), (6, 4, 4, 2, 1, 2, 1, 1))[0]
+            if kind == "status" or window not in handle:
+                before, handle[window] = handle.get(window), api.get_status(ctx)["account"]
+                self.assertTrue(handle[window])
+                self.assertEqual(whose(named.setdefault((device, handle[window]), person)), whose(person))
+                if before != handle[window]:
+                    last[window].clear()
+                return
+            name, value = f"n{next(numbers)}", person.encode() + b":%d" % next(numbers)
+            try:
+                if kind == "new":
+                    check(window, ctx, api.save(ctx, "saves", [[name, value, ""]], {})[0]["record"])
+                    written[name] = person
+                elif kind == "over" and last[window]:
+                    old = rng.choice(sorted(last[window]))
+                    check(window, ctx, api.save(ctx, "saves", [[old, value, last[window][old]]], {})[0]["record"])
+                elif kind == "get" and last[window]:
+                    check(window, ctx, api.get(ctx, "saves", rng.choice(sorted(last[window]))))
+                elif kind == "file" and last[window]:
+                    old = rng.choice(sorted(last[window]))
+                    check(window, ctx, api.put_asset(ctx, "saves", old, "x", self.memfd(value), last[window][old], {})["record"])
+                elif kind == "fetch":
+                    for record in api.fetch_changes(ctx, "saves", "", 20)["records"] if ctx.knows else ():
+                        check(window, ctx, record)
+                elif kind == "lease":
+                    api.lease(ctx, "saves", name, 60, False)
+                elif kind == "enabled":
+                    device.settings["enabled"] = not device.settings["enabled"]
+            except ApiError as error:
+                self.assertEqual(error.kind, "failed")
+                self.assertFalse(ctx.knows)
+                refused[0] += 1
+                handle[window] = api.get_status(api.context(caller))["account"]
+                last[window].clear()
+
+        def sync(device) -> None:
+            if device not in busy:
+                busy.append(device)
+                try:
+                    device.sync()
+                except Offline:
+                    pass
+                except Died:
+                    self.next_process(device)
+                    died[0] += 1
+                finally:
+                    busy.remove(device)
+
+        def meanwhile() -> None:
+            while not calm[0] and rng.random() < 0.4:
+                rng.choice((call, call, call, lambda: switch(rng.choice((self.a, self.b)))))()
+
+        def switch(device) -> None:
+            if rng.random() < 0.15:
+                guest = self.enrol(device, self.new_account(), setup=False, attach_first=False, allow=False)
+                people[guest.hub.device] = f"g{next(numbers)}"
+                guests.append((device, guest, people[guest.hub.device]))
+                return
+            dev = rng.choice([signs[0][device], signs[1][device], *(g[1] for g in guests if g[0] is device)])
+            device.api.detach(dev.hub.device)       # what the service does first
+            if rng.random() < 0.8:                  # else Sync can't start for this sign-in
+                self.attach(device, dev)
+
+        def join_late(device) -> None:
+            """Somebody who has used the device for a while joins Sync: an account that is known here, or a new one."""
+            mine = [g for g in guests if g[0] is device and g[1] is device.dev and device.api.binding.engine is not None]
+            if not mine or busy:
+                return
+            guests.remove(mine[0])
+            joins[0] += 1
+            self.join(mine[0][1])
+            if rng.random() < 0.5:
+                device.api.settle_account()
+            own.append(mine[0])
+
+        def watch(engine) -> None:
+            write, upload = engine.write, engine.upload
+
+            def racing(*args, **options):
+                meanwhile()
+                answer = write(*args, **options)
+                meanwhile()
+                if not calm[0] and rng.random() < 0.05:
+                    raise Offline("the connection was lost")
+                if not calm[0] and rng.random() < 0.05 and len(busy) == 1:
+                    raise Died                  # in the middle of a send, the answer not read
+                return answer
+            engine.write = racing
+            engine.upload = lambda *args: (meanwhile(), upload(*args))[1]
+        for sign in signs:
+            for dev in sign.values():
+                watch(dev.engine)
+        for _ in range(self.CALLS):
+            rng.choices((lambda: join_late(rng.choice((self.a, self.b))), call, lambda: sync(rng.choice((self.a, self.b))), lambda: switch(rng.choice((self.a, self.b))),
+                         lambda: self.next_process(rng.choice((self.a, self.b)))), (1, 24, 6, 2, 1))[0]()
+        calm[0] = True
+        if self.LIVELY:
+            self.assertGreater(refused[0], 5)
+            self.assertGreater(died[0], 1)
+            self.assertGreater(joins[0], 1)
+            self.assertGreater(len(guests), 5)
+        handles = set()
+        for number, sign in enumerate(signs):
+            for device in (self.a, self.b):
+                device.settings["enabled"] = True
+                self.attach(device, sign[device])
+            for device in (self.a, self.b) * 3:
+                device.sync()
+            third = Device(self, f"Third {number}")
+            third.install()
+            third.allow()
+            self.enrol(third, self.account if sign is first else other, sign[self.a])
+            third.sync()
+            third.sync()
+            for device in (self.a, self.b, third):
+                mine = device.api.get_status(device.ctx())["account"]
+                rows = device.api.store(self.keys.owner, APP).names("saves", "", 1 << 30)
+                values = {model.unb64(v["v"]).split(b":")[0].decode() for row in rows for v in AppStore.view(row)}
+                self.assertLessEqual({whose(v) for v in values}, {f"p{number}"})
+                self.assertEqual({r["name"] for r in rows}, {n for n, p in written.items() if whose(p) == f"p{number}"})
+                handles.add((device.name, mine))
+        self.assertEqual(len(handles), 6)
+        for device, guest, person in guests + own:          # joined an account of their own, or never joined: all still here
+            self.attach(device, guest)
+            rows = device.api.store(self.keys.owner, APP).names("saves", "", 1 << 30)
+            self.assertEqual({r["name"] for r in rows}, {n for n, p in written.items() if p == person})
 
 
 if __name__ == "__main__":

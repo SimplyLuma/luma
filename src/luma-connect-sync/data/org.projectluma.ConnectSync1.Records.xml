@@ -5,10 +5,14 @@
      (luma_connect_sync/records.py). Callers: unsandboxed programs only, as ConnectSync1; apps in a sandbox use the
      Sync portal (ADR-057). Zones: only those declared in /usr/share/luma/sync/records.d/*.json.
      A record is {name (1-255 bytes), value (JSON, at most 256 KiB), version}. Errors are
-     org.projectluma.ConnectSync1.Error.<Code>: UnknownZone, Off, NotMember, SignedOut, Invalid, Offline, RateLimited. -->
+     org.projectluma.ConnectSync1.Error.<Code>: UnknownZone, Off, NotMember, SignedOut, AccountChanged, Invalid, Offline, RateLimited.
+     Another Luma account may sign in at any time: a connection calls GetZone before anything else, and again after
+     AccountChanged (also after the service restarted). Copies, versions and tokens count for one "account" only. -->
 <node>
   <interface name="org.projectluma.ConnectSync1.Records">
-    <!-- {zone, app, state: available|off|not-member|unknown-zone} -->
+    <!-- {zone, app, state: available|off|not-member|unknown-zone, account}. account names the Luma account the zone is
+         of: opaque, the same whenever that account is signed in, "" unless available. Keep it beside the copy and the
+         token; when it is another one, start a copy of its own from token 0 and send nothing made for the first. -->
     <method name="GetZone">
       <arg name="zone" type="s" direction="in"/>
       <arg name="json" type="s" direction="out"/>

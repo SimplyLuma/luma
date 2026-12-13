@@ -6,14 +6,15 @@
 //! luma-hop-auth's (L-1). The session is always visible here with a Stop (V-1, the shell's indicator).
 use crate::proto::{recv, send, Msg};
 use crate::transport::Route;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use tokio::io::AsyncWriteExt;
-use tokio::sync::{oneshot, Notify};
+use tokio::sync::oneshot;
 
 const ATTEMPTS_PER_CONNECTION: u32 = 3;
 const APPROVAL_WAIT: Duration = Duration::from_secs(30);
+/// From the handshake to Hello: a viewer says it at once.
+const HELLO_WAIT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug)]
 pub struct Session {
@@ -29,9 +30,21 @@ pub struct AuthInfo { pub target: String, pub error: String, pub attempts_left: 
 
 pub enum Event { Changed(Session), Ended(String, &'static str), Approval(String, String, String), Withdrawn(String) }
 
+/// Ends one session. Once asked it stays asked, for everyone who waits or looks, whatever the session is doing.
+#[derive(Clone)]
+pub struct Stop(Arc<tokio::sync::watch::Sender<bool>>);
+impl Default for Stop { fn default() -> Self { Stop(Arc::new(tokio::sync::watch::channel(false).0)) } }
+impl Stop {
+    pub fn ask(&self) { self.0.send_replace(true); }
+    pub fn asked(&self) -> bool { *self.0.borrow() }
+    pub async fn wait(&self) { let _ = self.0.subscribe().wait_for(|s| *s).await; }
+}
+
 #[derive(Default)]
 pub struct State {
-    pub sessions: Mutex<HashMap<String, (Session, Arc<Notify>)>>,
+    pub sessions: Mutex<HashMap<String, (Session, Stop)>>,
+    /// Who may have a session: asked again at every step (serve, viewer::start).
+    pub dir: crate::peers::Directory,
     pub approvals: Mutex<HashMap<String, oneshot::Sender<bool>>>,
     /// Outgoing sessions waiting for Hop1.Authenticate.
     pub passwords: Mutex<HashMap<String, tokio::sync::mpsc::Sender<String>>>,
@@ -53,8 +66,8 @@ impl State {
         if let Some(s) = s { self.emit(Event::Changed(s)); }
         self.sync_wifi();
     }
-    pub fn add(&self, s: Session) -> Arc<Notify> {
-        let stop = Arc::new(Notify::new());
+    pub fn add(&self, s: Session) -> Stop {
+        let stop = Stop::default();
         self.sessions.lock().unwrap().insert(s.id.clone(), (s.clone(), stop.clone()));
         self.emit(Event::Changed(s));
         self.sync_wifi();
@@ -65,8 +78,23 @@ impl State {
         if self.sessions.lock().unwrap().remove(id).is_some() { self.emit(Event::Ended(id.into(), reason)); }
         self.sync_wifi();
     }
-    pub fn stop(&self, id: &str) { if let Some((_, n)) = self.sessions.lock().unwrap().get(id) { n.notify_one(); } }
+    pub fn stop(&self, id: &str) { if let Some((_, n)) = self.sessions.lock().unwrap().get(id) { n.ask(); } }
     pub fn list(&self) -> Vec<Session> { self.sessions.lock().unwrap().values().map(|(s, _)| s.clone()).collect() }
+    /// These devices were removed from the account: their sessions end.
+    pub fn end_removed(&self, gone: &HashSet<String>) {
+        for s in self.list() {
+            if gone.contains(&s.device) { audit(&format!("{} was removed from the account: its session ends", s.name)); self.stop(&s.id); }
+        }
+    }
+    pub fn end_all(&self) { for s in self.list() { self.stop(&s.id); } }
+    /// Ends every session and waits until each has been closed on both sides and relocked (S-3).
+    pub async fn stop_and_wait(&self) {
+        for _ in 0..100 {
+            if self.list().is_empty() { return; }
+            self.end_all();
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
     fn sync_wifi(&self) {
         let mut with: Vec<String> = self.sessions.lock().unwrap().values()
             .filter(|(s, _)| s.state == "active").map(|(s, _)| s.name.clone()).collect();
@@ -98,7 +126,12 @@ fn needs_approval(reply: &crate::auth::Reply) -> bool {
     }
 }
 
-/// One incoming tunnel, already TLS-authenticated as `peer`.
+/// How long the peer gets to read why a session ended; nothing waits for it.
+const GOODBYE: Duration = Duration::from_secs(1);
+
+/// One incoming tunnel, already TLS-authenticated as `peer`. The peer must be on the list (`State::dir`) at every step
+/// that gives it something, not only at the handshake; a stop (Stop here, a removal, the end of the sign-in) cuts in
+/// anywhere and ends what it had here before anybody is told.
 pub async fn serve<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send>(
     state: Arc<State>, peer: crate::peers::Peer, route: Route,
     tls: S, rtt: Option<Box<dyn Fn() -> Option<f64> + Send + Sync>>) {
@@ -110,120 +143,121 @@ pub async fn serve<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Sen
     // One Hop session per target at a time (A-2).
     let Ok(_guard) = state.busy.try_lock() else {
         crate::auth::audit("tunnel-refused", &ids, "busy").await;
-        let _ = send(&mut io, &Msg::End { reason: "busy".into() }).await;
+        let _ = tokio::time::timeout(GOODBYE, send(&mut io, &Msg::End { reason: "busy".into() })).await;
         return;
     };
-    match tokio::time::timeout(Duration::from_secs(15), recv(&mut io)).await {
+    match tokio::time::timeout(HELLO_WAIT, recv(&mut io)).await {
         Ok(Ok(Msg::Hello { v: 1, .. })) => {}
         _ => return,
     }
+    // Registered first, then looked up: a removal after this line stops it, one before shows in `still`.
     let stop = state.add(Session { id: id.clone(), direction: "incoming", device: dev.clone(), name: peer.name.clone(),
                                    state: "authenticating", route, rtt_ms: rtt.as_ref().and_then(|f| f()).unwrap_or(0.0), started: now_us(),
                                    auth: AuthInfo::default() });
-    crate::auth::audit("tunnel-open", &ids, "").await;
-    let user = user_name();
-    let mut verified = false;
-    let result = async {
-        // Password first, on every connection (P-1).
-        let target = match crate::auth::request(&[("op", "state")], None).await.ok().and_then(|r| r.get("target").cloned()).as_deref() {
-            Some("locked") => "locked", Some("signed-out") => "login", Some("active" | "attended") => "unlocked", _ => "",
-        };
-        send(&mut io, &Msg::Auth { method: "password".into(), user: user.clone(), target: target.into() }).await?;
-        let mut tries = 0;
-        let approval = loop {
-            let Msg::Password { password } = tokio::time::timeout(Duration::from_secs(120), recv(&mut io)).await
-                .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))?? else { return Ok(Err("closed")) };
-            let reply = match crate::auth::verify(&ids, password).await {
-                Ok(r) => r,
-                Err(e) => { audit(&format!("{}: luma-hop-auth unavailable: {e}", peer.name)); return Ok(Err("auth-failed")); }
+    let still = || state.dir.allows(&peer) && !stop.asked();
+    // `unlocked`: luma-hop-auth may have opened this device for this connection. `creds`: grd has its credentials.
+    let (mut unlocked, mut creds, mut open) = (false, false, false);
+    let reason = {
+        let run = async {
+            if !still() { return Ok("stopped"); }
+            crate::auth::audit("tunnel-open", &ids, "").await;
+            let user = user_name();
+            // Password first, on every connection (P-1).
+            let target = match crate::auth::request(&[("op", "state")], None).await.ok().and_then(|r| r.get("target").cloned()).as_deref() {
+                Some("locked") => "locked", Some("signed-out") => "login", Some("active" | "attended") => "unlocked", _ => "",
             };
-            match reply.get("result").map(String::as_str).unwrap_or("error") {
-                "ok" => { verified = true; break needs_approval(&reply); }
-                "wrong" => {
-                    tries += 1;
-                    if tries >= ATTEMPTS_PER_CONNECTION { return Ok(Err("auth-failed")); }
-                    send(&mut io, &Msg::Retry { left: ATTEMPTS_PER_CONNECTION - tries }).await?;
+            send(&mut io, &Msg::Auth { method: "password".into(), user: user.clone(), target: target.into() }).await?;
+            let mut tries = 0;
+            let approval = loop {
+                let Msg::Password { password } = tokio::time::timeout(Duration::from_secs(120), recv(&mut io)).await
+                    .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))?? else { return Ok("closed") };
+                if !still() { return Ok("stopped"); }
+                // Until its answer says otherwise; a stop withdraws the check and op=end follows (auth.rs Withdraw).
+                unlocked = true;
+                let reply = match crate::auth::verify(&ids, password).await {
+                    Ok(r) => r,
+                    Err(e) => { audit(&format!("{}: luma-hop-auth unavailable: {e}", peer.name)); return Ok("auth-failed"); }
+                };
+                let result = reply.get("result").map(String::as_str).unwrap_or("error");
+                unlocked = result == "ok";
+                match result {
+                    "ok" => break needs_approval(&reply),
+                    "wrong" => {
+                        tries += 1;
+                        if tries >= ATTEMPTS_PER_CONNECTION { return Ok("auth-failed"); }
+                        send(&mut io, &Msg::Retry { left: ATTEMPTS_PER_CONNECTION - tries }).await?;
+                    }
+                    "locked-out" => return Ok("locked-out"),
+                    "paused" => return Ok("paused"),
+                    "off" => return Ok("off"),
+                    "approval-limit" => return Ok("denied"),
+                    _ => return Ok("auth-failed"),
                 }
-                "locked-out" => return Ok(Err("locked-out")),
-                "paused" => return Ok(Err("paused")),
-                "off" => return Ok(Err("off")),
-                "approval-limit" => return Ok(Err("denied")),
-                _ => return Ok(Err("auth-failed")),
+            };
+            if !still() { return Ok("stopped"); }
+            // luma-hop-auth wants someone at this device to allow it as well (A-1), default Deny after 30 s.
+            if approval {
+                state.update(&id, |s| s.state = "awaiting-approval");
+                send(&mut io, &Msg::Auth { method: "approval".into(), user: user.clone(), target: String::new() }).await?;
+                let (tx, rx) = oneshot::channel();
+                state.approvals.lock().unwrap().insert(id.clone(), tx);
+                state.emit(Event::Approval(id.clone(), dev.clone(), peer.name.clone()));
+                crate::auth::audit("approval-asked", &ids, "").await;
+                let answer = tokio::time::timeout(APPROVAL_WAIT, rx).await;
+                if !matches!(answer, Ok(Ok(true))) {
+                    crate::auth::audit("approval-denied", &ids, if answer.is_err() { "timeout" } else { "" }).await;
+                    return Ok("denied");
+                }
+                crate::auth::audit("approval-granted", &ids, "").await;
+                send(&mut io, &Msg::Approved).await?;
+            }
+            creds = true;
+            let (rdp_user, rdp_password) = match crate::grd::rotate().await {
+                Ok(c) => c,
+                Err(e) => { audit(&format!("grd credentials: {e}")); return Ok("error"); }
+            };
+            let cert = state.cert_sha256.lock().unwrap().clone();
+            let bus = zbus::Connection::session().await.ok();
+            let mode = crate::grd::prepare_session(bus.as_ref()).await;
+            let mut grd = match tokio::net::UnixStream::connect(crate::grd::socket()).await {
+                Ok(s) => s,
+                Err(e) => { audit(&format!("grd socket: {e}")); return Ok("error"); }
+            };
+            // Screen, input, clipboard and files are all RDP: they start with this and stop with `grd`.
+            if !still() { return Ok("stopped"); }
+            open = true;
+            send(&mut io, &Msg::Ready { rdp_user, rdp_password, cert_sha256: cert }).await?;
+            state.update(&id, |s| s.state = "active");
+            crate::auth::audit("session-start", &ids, "").await;
+            // Anything the viewer sent after its last control line is already RDP; `io` still has it.
+            let pump = tokio::io::copy_bidirectional(&mut io, &mut grd);
+            tokio::pin!(pump);
+            let mut tick = tokio::time::interval(Duration::from_secs(1));
+            // A mirrored screen that goes away (the TV switched off) leaves grd nothing to stream: end the session at
+            // once rather than leave a frozen picture; Hop in again gets a virtual monitor.
+            let gone = async { if mode == crate::grd::ShareMode::Mirror { crate::grd::screens_gone(bus).await } else { std::future::pending().await } };
+            tokio::pin!(gone);
+            loop {
+                tokio::select! {
+                    r = &mut pump => { r?; return Ok::<_, std::io::Error>("closed"); }
+                    _ = &mut gone => { audit("the mirrored screen went away: session ended"); return Ok("closed"); }
+                    _ = tick.tick() => if let Some(ms) = rtt.as_ref().and_then(|f| f()) { state.update(&id, |s| s.rtt_ms = ms); },
+                }
             }
         };
-        // luma-hop-auth wants someone at this device to allow it as well (A-1), default Deny after 30 s.
-        if approval {
-            state.update(&id, |s| s.state = "awaiting-approval");
-            send(&mut io, &Msg::Auth { method: "approval".into(), user: user.clone(), target: String::new() }).await?;
-            let (tx, rx) = oneshot::channel();
-            state.approvals.lock().unwrap().insert(id.clone(), tx);
-            state.emit(Event::Approval(id.clone(), dev.clone(), peer.name.clone()));
-            crate::auth::audit("approval-asked", &ids, "").await;
-            let answer = tokio::time::timeout(APPROVAL_WAIT, rx).await;
-            state.approvals.lock().unwrap().remove(&id);
-            if !matches!(answer, Ok(Ok(true))) {
-                if answer.is_err() { state.emit(Event::Withdrawn(id.clone())); }
-                crate::auth::audit("approval-denied", &ids, if answer.is_err() { "timeout" } else { "" }).await;
-                return Ok(Err("denied"));
-            }
-            crate::auth::audit("approval-granted", &ids, "").await;
-            send(&mut io, &Msg::Approved).await?;
-        }
-        Ok::<_, std::io::Error>(Ok(()))
+        tokio::select! { biased; _ = stop.wait() => "stopped", r = run => r.unwrap_or("closed") }
     };
-    let outcome = tokio::select! { r = result => r, _ = stop.notified() => Ok(Err("stopped")) };
-    match outcome {
-        Ok(Ok(())) => {}
-        Ok(Err(reason)) => {
-            let _ = send(&mut io, &Msg::End { reason: reason.into() }).await;
-            if verified { crate::auth::end(&id).await; }
-            crate::auth::audit("tunnel-closed", &ids, reason).await;
-            state.end(&id, reason);
-            return;
-        }
-        Err(_) => { if verified { crate::auth::end(&id).await; } state.end(&id, "closed"); return; }
-    }
-    let (rdp_user, rdp_password) = match crate::grd::rotate().await {
-        Ok(c) => c,
-        Err(e) => { audit(&format!("grd credentials: {e}")); let _ = send(&mut io, &Msg::End { reason: "error".into() }).await; crate::auth::end(&id).await; state.end(&id, "error"); return; }
-    };
-    let cert = state.cert_sha256.lock().unwrap().clone();
-    let bus = zbus::Connection::session().await.ok();
-    let mode = crate::grd::prepare_session(bus.as_ref()).await;
-    let mut grd = match tokio::net::UnixStream::connect(crate::grd::socket()).await {
-        Ok(s) => s,
-        Err(e) => { audit(&format!("grd socket: {e}")); let _ = send(&mut io, &Msg::End { reason: "error".into() }).await; crate::auth::end(&id).await; state.end(&id, "error"); return; }
-    };
-    if send(&mut io, &Msg::Ready { rdp_user, rdp_password, cert_sha256: cert }).await.is_err() {
-        crate::auth::end(&id).await; state.end(&id, "closed"); return;
-    }
-    state.update(&id, |s| s.state = "active");
-    crate::auth::audit("session-start", &ids, "").await;
-    // Anything the viewer sent after its last control line is already RDP.
-    let pending = io.buffer().to_vec();
-    let mut tls = io.into_inner();
-    let reason = async {
-        if !pending.is_empty() { grd.write_all(&pending).await?; }
-        let pump = tokio::io::copy_bidirectional(&mut tls, &mut grd);
-        tokio::pin!(pump);
-        let mut tick = tokio::time::interval(Duration::from_secs(1));
-        // A mirrored screen that goes away (the TV switched off) leaves grd nothing to stream: end the session at
-        // once rather than leave a frozen picture; Hop in again gets a virtual monitor.
-        let gone = async { if mode == crate::grd::ShareMode::Mirror { crate::grd::screens_gone(bus).await } else { std::future::pending().await } };
-        tokio::pin!(gone);
-        loop {
-            tokio::select! {
-                r = &mut pump => { r?; return Ok::<_, std::io::Error>("closed"); }
-                _ = stop.notified() => return Ok("stopped"),
-                _ = &mut gone => { audit("the mirrored screen went away: session ended"); return Ok("closed"); }
-                _ = tick.tick() => if let Some(ms) = rtt.as_ref().and_then(|f| f()) { state.update(&id, |s| s.rtt_ms = ms); },
-            }
-        }
-    }.await.unwrap_or("closed");
-    // The session's credentials stop working now.
-    let _ = crate::grd::rotate().await;
-    crate::auth::end(&id).await;
-    crate::auth::audit("session-stop", &ids, reason).await;
+    // Nothing is carried any more. Lock and void the credentials; the goodbye waits for neither and neither for it.
+    if state.approvals.lock().unwrap().remove(&id).is_some() { state.emit(Event::Withdrawn(id.clone())); }
+    tokio::join!(
+        async { if unlocked { crate::auth::end(&id).await; } },
+        async { if creds { let _ = crate::grd::rotate().await; } },
+        async {
+            if !open { let _ = tokio::time::timeout(GOODBYE, send(&mut io, &Msg::End { reason: reason.into() })).await; }
+            drop(io);
+        },
+    );
+    crate::auth::audit(if open { "session-stop" } else { "tunnel-closed" }, &ids, reason).await;
     state.end(&id, reason);
 }
 
@@ -232,6 +266,7 @@ pub async fn serve<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Sen
 mod tests {
     use super::*;
     use std::sync::Mutex as StdMutex;
+    use tokio::io::AsyncWriteExt;
 
     #[test]
     fn no_screen_means_a_virtual_monitor() {
@@ -302,6 +337,8 @@ mod tests {
         crate::peers::Peer { device: "dev1".into(), name: "Viewer".into(), class: String::new(), addrs: vec![], key: [7; 32],
                              same_network: true, member: false }
     }
+    /// Signed in, with this device on the list.
+    fn listed(p: crate::peers::Peer) -> Arc<State> { let s = Arc::new(State::default()); s.dir.set(vec![p]); s }
     fn own_device() -> crate::peers::Peer { crate::peers::Peer { member: true, ..peer() } }
 
     /// A stand-in grd: `grdctl` on PATH that accepts the session credentials, and the RDP socket in
@@ -353,7 +390,7 @@ mod tests {
         let _env = crate::auth::TEST_SOCKET.lock().await;
         let (path, seen) = fake_auth(vec!["wrong", "ok"]);
         std::env::set_var("LUMA_HOP_AUTH_SOCKET", &path);
-        let state = Arc::new(State::default());
+        let state = listed(peer());
         let (viewer, host) = tokio::io::duplex(1 << 16);
         let task = tokio::spawn(serve(state.clone(), peer(), Route::Local, host, None));
         let mut v = tokio::io::BufReader::new(viewer);
@@ -383,7 +420,7 @@ mod tests {
         let _env = crate::auth::TEST_SOCKET.lock().await;
         let (path, seen) = fake_auth(vec!["locked-out"]);
         std::env::set_var("LUMA_HOP_AUTH_SOCKET", &path);
-        let state = Arc::new(State::default());
+        let state = listed(own_device());
         let (viewer, host) = tokio::io::duplex(1 << 16);
         let task = tokio::spawn(serve(state.clone(), own_device(), Route::Direct, host, None));
         let mut v = tokio::io::BufReader::new(viewer);
@@ -404,7 +441,7 @@ mod tests {
         let (path, seen) = fake_auth_with("attended", "result=ok\naction=none\npresence=attended\napproval=none\n", vec!["ok"]);
         std::env::set_var("LUMA_HOP_AUTH_SOCKET", &path);
         let _grd = fake_grd();
-        let state = Arc::new(State::default());
+        let state = listed(own_device());
         *state.cert_sha256.lock().unwrap() = "ab".repeat(32);
         let (viewer, host) = tokio::io::duplex(1 << 16);
         let task = tokio::spawn(serve(state.clone(), own_device(), Route::Local, host, None));
@@ -440,7 +477,7 @@ mod tests {
         let (path, _seen) = fake_auth_with("attended", "result=ok\naction=none\npresence=attended\napproval=none\n", vec!["ok"]);
         std::env::set_var("LUMA_HOP_AUTH_SOCKET", &path);
         let _grd = fake_grd();
-        let state = Arc::new(State::default());
+        let state = listed(own_device());
         let mut calls = record(&state.wifi, false);
         *state.cert_sha256.lock().unwrap() = "ab".repeat(32);
         let (viewer, host) = tokio::io::duplex(1 << 16);
@@ -511,7 +548,7 @@ mod tests {
             let (path, seen) = fake_auth_with(target, ok, vec!["ok"]);
             std::env::set_var("LUMA_HOP_AUTH_SOCKET", &path);
             let _grd = fake_grd();
-            let state = Arc::new(State::default());
+            let state = listed(own_device());
             let (viewer, host) = tokio::io::duplex(1 << 16);
             let task = tokio::spawn(serve(state.clone(), own_device(), Route::Direct, host, None));
             let mut v = tokio::io::BufReader::new(viewer);
@@ -532,7 +569,7 @@ mod tests {
             let _env = crate::auth::TEST_SOCKET.lock().await;
             let (path, seen) = fake_auth_with("attended", ok, vec!["ok"]);
             std::env::set_var("LUMA_HOP_AUTH_SOCKET", &path);
-            let state = Arc::new(State::default());
+            let state = listed(peer());
             let (viewer, host) = tokio::io::duplex(1 << 16);
             let task = tokio::spawn(serve(state.clone(), peer(), Route::Local, host, None));
             let mut v = tokio::io::BufReader::new(viewer);

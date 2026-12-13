@@ -536,6 +536,13 @@ class Metrics:
             self._mark(day, owner, app, "", retry_in=random.uniform(1800, 7200))
             return "later"
 
+    def account_changed(self) -> None:
+        """Another account signed in: no report mixes what two accounts did. The remembered random answers stay."""
+        with self.lock:
+            self.buffer.clear()
+            self.db.execute("DELETE FROM counters")
+            self.db.execute("UPDATE reports SET state='skipped' WHERE state='due'")
+
     def forget(self, owner: str, app: str) -> None:
         with self.lock:
             self.db.execute("DELETE FROM counters WHERE owner=? AND app=?", (owner, app))

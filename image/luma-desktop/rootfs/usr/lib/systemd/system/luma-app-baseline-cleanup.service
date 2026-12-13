@@ -1,0 +1,17 @@
+# SPDX-License-Identifier: Apache-2.0
+# Started by luma-app-baseline.service only, once the first-boot apps are in.
+[Unit]
+Description=Delete the first-boot app bundles after their installation
+Documentation=file:///usr/libexec/luma-app-baseline-bundles
+ConditionPathExists=/var/lib/luma/app-baseline/installed-v1.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/luma-app-baseline-bundles cleanup
+Nice=10
+IOSchedulingClass=idle
+UMask=0022
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes
+ProtectHome=yes

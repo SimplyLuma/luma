@@ -2,7 +2,7 @@
 //! The daemon's state: keys, trust, settings, the device table, incoming and outgoing sessions,
 //! and one-time code pairing.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -76,6 +76,45 @@ pub struct State {
     discovery_refs: HashMap<String, u32>,
     advert: Option<Advert>,
     advert_epoch: u64,
+    /// Sessions open because the other end is one of my devices, with its id in the account; they end when the sign-in
+    /// does, or when that device is removed.
+    mine_links: Vec<(quinn::Connection, String)>,
+    /// The sign-in changed and not all of it is on disk yet.
+    sign_in_unsaved: bool,
+}
+
+impl State {
+    fn rests_on_mine(&mut self, conn: &quinn::Connection, key: &[u8; 32]) {
+        let device = self.trust.by_key(key).map(|p| p.device.clone()).unwrap_or_default();
+        self.mine_links.retain(|(c, _)| c.close_reason().is_none());
+        self.mine_links.push((conn.clone(), device));
+    }
+
+    /// My devices are exactly `members`. The devices in view whose trust that changed.
+    fn set_mine(&mut self, members: Vec<Peer>) -> std::io::Result<Vec<Device>> {
+        let was = self.trust.mine();
+        let same = |m: &Peer| was.get(&m.id()).is_some_and(|p| p.token_keys == m.token_keys && p.name == m.name && p.device == m.device);
+        if was.len() == members.len() && members.iter().all(same) {
+            return Ok(vec![]);
+        }
+        self.trust.replace_mine(members)?;
+        let mut changed = vec![];
+        for (id, d) in self.devices.iter_mut() {
+            let (trust, name) = match self.trust.get(id) {
+                Some(p) => (p.trust, Some(p.name.clone())),
+                None => (Trust::Everyone, None),
+            };
+            if d.trust != trust && (trust == Trust::Mine || d.trust == Trust::Mine) {
+                d.trust = trust;
+                d.verified = trust != Trust::Everyone;
+                if let Some(n) = name {
+                    d.name = n;
+                }
+                changed.push(d.clone());
+            }
+        }
+        Ok(changed)
+    }
 }
 
 pub struct Core {
@@ -83,6 +122,8 @@ pub struct Core {
     pub endpoint: quinn::Endpoint,
     discovery: Mutex<Radios>,
     pub lan_available: bool,
+    /// The keys are in the Secret Service, not keys.json.
+    keys_in_secret: bool,
     notices: mpsc::UnboundedSender<Notice>,
     /// Bumped on every devices (.0) and settings (.1) notice; Beam follows it.
     pub changes: tokio::sync::watch::Sender<(u64, u64)>,
@@ -157,9 +198,14 @@ impl Core {
                 }
             }
         };
-        let (keys, source) = crate::secret::load(backend.as_ref(), &dir).await?;
+        let (mut keys, source) = crate::secret::load(backend.as_ref(), &dir).await?;
         eprintln!("luma-nearbyd: device keys: {source:?}");
+        let keys_in_secret = !matches!(source, crate::secret::Source::File(_));
         let trust = TrustStore::load(&dir)?;
+        let stale = trust.mine_for.as_ref().filter(|now| keys.mine_for.as_ref() != Some(now)).cloned();
+        if let Some(now) = &stale {
+            keys.renew_mine(now);
+        }
         let kind = Kind::detect();
         let (mut settings, settings_path) = Settings::load(&dir, kind)?;
         settings.expire(now());
@@ -186,10 +232,13 @@ impl Core {
                 discovery_refs: HashMap::new(),
                 advert: None,
                 advert_epoch: 0,
+                mine_links: vec![],
+                sign_in_unsaved: stale.is_some(),
             }),
             endpoint,
             discovery: Mutex::new(backend),
             lan_available,
+            keys_in_secret,
             notices,
             changes: tokio::sync::watch::channel((0, 0)).0,
             beam_in: std::sync::OnceLock::new(),
@@ -447,6 +496,9 @@ impl Core {
         }
         let changed = {
             let mut s = self.state.lock().await;
+            if device.trust == Trust::Mine && s.trust.get(&device.id).map(|p| p.trust) != Some(Trust::Mine) {
+                return; // the sign-in changed meanwhile
+            }
             s.instances.insert(rec.instance.clone(), device.id.clone());
             device.radios = radios_of(&s.instances, &device.id);
             if device.addrs.is_empty() {
@@ -514,6 +566,14 @@ impl Core {
                         return Err(CoreError::Failed("the device's key changed".into()));
                     }
                     let hello = self.exchange_hello(&conn).await.map_err(CoreError::Failed)?;
+                    if device.trust == Trust::Mine {
+                        let mut s = self.state.lock().await;
+                        if s.trust.trust_of(&key) != Trust::Mine {
+                            conn.close(close::BYE.into(), b"");
+                            return Err(CoreError::NotFound(device_id.into()));
+                        }
+                        s.rests_on_mine(&conn, &key);
+                    }
                     return Ok((conn, key, hello));
                 }
                 Err(e) => last = e,
@@ -540,8 +600,12 @@ impl Core {
             return;
         };
         let (trust, reach) = {
-            let s = self.state.lock().await;
-            (s.trust.trust_of(&key), s.settings.reach)
+            let mut s = self.state.lock().await;
+            let trust = s.trust.trust_of(&key);
+            if trust == Trust::Mine {
+                s.rests_on_mine(&conn, &key);
+            }
+            (trust, s.settings.reach)
         };
         if trust == Trust::Blocked {
             conn.close(close::BLOCKED.into(), b"blocked");
@@ -757,6 +821,7 @@ impl Core {
                     kind: p.kind,
                     token_keys: p.token_key.map(|k| vec![store::b64(&k)]).unwrap_or_default(),
                     source: "saved".into(),
+                    device: String::new(),
                 }
             } else if let Some(existing) = s.trust.get(device_id).cloned() {
                 if existing.trust == Trust::Mine {
@@ -767,6 +832,7 @@ impl Core {
                 return Err(CoreError::NotFound("pair with the device first".into()));
             };
             s.trust.put(peer.clone()).map_err(|e| CoreError::Failed(e.to_string()))?;
+            let level = s.trust.get(device_id).map(|p| p.trust).unwrap_or(level);
             match s.devices.get_mut(device_id) {
                 Some(d) => {
                     d.verified = true;
@@ -806,7 +872,7 @@ impl Core {
                 let known = s.trust.get(device_id).cloned();
                 let key = known.as_ref().and_then(|p| p.public()).or_else(|| s.devices.get(device_id).and_then(|d| d.key)).ok_or_else(|| CoreError::NotFound(device_id.into()))?;
                 let name = known.as_ref().map(|p| p.name.clone()).or_else(|| s.devices.get(device_id).map(|d| d.name.clone())).unwrap_or_default();
-                let peer = Peer { key: store::b64(&key), name, trust: Trust::Blocked, contact: String::new(), kind: String::new(), token_keys: vec![], source: "saved".into() };
+                let peer = Peer { key: store::b64(&key), name, trust: Trust::Blocked, contact: String::new(), kind: String::new(), token_keys: vec![], source: "saved".into(), device: String::new() };
                 s.trust.put(peer).map_err(|e| CoreError::Failed(e.to_string()))?;
                 s.devices.remove(device_id).map(|_| device_id.to_string())
             } else {
@@ -824,40 +890,90 @@ impl Core {
     /// My devices from Connect Sync's nearby offers (connect.rs): exactly these transport keys are trust "mine".
     /// Devices in view that joined or left the set change trust at once.
     pub async fn set_mine(&self, members: Vec<Peer>) -> std::io::Result<()> {
+        let changed = self.state.lock().await.set_mine(members)?;
+        if !changed.is_empty() {
+            self.notify(Notice::DevicesChanged { changed, removed: vec![] });
+        }
+        Ok(())
+    }
+
+    /// The account's devices now, by their ids there, with an offer or without. One of mine that isn't among them was
+    /// removed from the account: it stops being mine and its sessions end. A missing offer alone ends no session.
+    pub async fn keep_members(&self, members: &HashSet<String>) -> std::io::Result<()> {
+        let gone = |device: &str| !device.is_empty() && !members.contains(device);
         let changed = {
             let mut s = self.state.lock().await;
-            let before: Vec<String> = s.trust.peers().filter(|p| p.source == "connect-sync").map(|p| p.id()).collect();
-            let mut after: Vec<String> = members.iter().map(|p| p.id()).collect();
-            after.sort();
-            let mut was = before.clone();
-            was.sort();
-            if was == after && members.iter().all(|m| s.trust.get(&m.id()).map(|p| p.token_keys == m.token_keys && p.name == m.name).unwrap_or(false)) {
-                return Ok(());
-            }
-            s.trust.replace_mine(members)?;
-            let mut changed = vec![];
-            let ids: Vec<String> = s.devices.keys().cloned().collect();
-            for id in ids {
-                let (trust, name) = match s.trust.get(&id) {
-                    Some(p) => (p.trust, Some(p.name.clone())),
-                    None => (Trust::Everyone, None),
-                };
-                let d = s.devices.get_mut(&id).unwrap();
-                if d.trust != trust && (trust == Trust::Mine || d.trust == Trust::Mine) {
-                    d.trust = trust;
-                    d.verified = trust != Trust::Everyone;
-                    if let Some(n) = name {
-                        d.name = n;
-                    }
-                    changed.push(d.clone());
+            s.mine_links.retain(|(conn, device)| {
+                if gone(device) && conn.close_reason().is_none() {
+                    eprintln!("luma-nearbyd: a device was removed from the account: its session ends");
+                    conn.close(close::REACH_DENIED.into(), b"reach");
                 }
-            }
-            changed
+                !gone(device)
+            });
+            let left = s.trust.mine().values().filter(|p| !gone(&p.device)).cloned().collect();
+            s.set_mine(left)?
         };
         if !changed.is_empty() {
             self.notify(Notice::DevicesChanged { changed, removed: vec![] });
         }
         Ok(())
+    }
+
+    /// The Connect sign-in this device has now: its device id there, "" when signed out. My devices, and the token
+    /// they find this one by, are that sign-in's alone. At another one the list is emptied, the sessions that rest on
+    /// it end and the token is renewed; what the person paired stays. What could not be written is tried again at the
+    /// next call; until then the next start sees the old sign-in and does all of this again.
+    pub async fn set_sign_in(&self, sign_in: &str) -> Result<(), String> {
+        let (keys, emptied, rescan) = {
+            let mut s = self.state.lock().await;
+            let changed = s.keys.mine_for.as_deref() != Some(sign_in);
+            if !changed && !s.sign_in_unsaved {
+                return Ok(());
+            }
+            let had = !s.trust.mine().is_empty();
+            let emptied = if changed {
+                s.sign_in_unsaved = true;
+                s.keys.renew_mine(sign_in);
+                for (conn, _) in s.mine_links.drain(..) {
+                    conn.close(close::REACH_DENIED.into(), b"reach");
+                }
+                s.trust.mine_for = Some(sign_in.to_string());
+                s.trust.replace_mine(vec![])
+            } else {
+                s.trust.save()
+            };
+            (s.keys.clone(), emptied, changed.then_some(had))
+        };
+        if let Some(had) = rescan {
+            self.republish().await;
+            if had {
+                self.rescan().await;
+            }
+        }
+        // The list before the keys: the keys say which sign-in the list is for.
+        emptied.map_err(|e| e.to_string())?;
+        crate::secret::save(&keys, &store::state_dir(), self.keys_in_secret).await?;
+        self.state.lock().await.sign_in_unsaved = false;
+        Ok(())
+    }
+
+    /// Look at everything around again, as the devices known now.
+    async fn rescan(&self) {
+        let mut radios = self.discovery.lock().await;
+        if !self.discovering().await {
+            return;
+        }
+        radios.browse(false).await;
+        let removed: Vec<String> = {
+            let mut s = self.state.lock().await;
+            s.instances.clear();
+            std::mem::take(&mut s.devices).into_keys().collect()
+        };
+        radios.browse(true).await;
+        drop(radios);
+        if !removed.is_empty() {
+            self.notify(Notice::DevicesChanged { changed: vec![], removed });
+        }
     }
 }
 
