@@ -520,11 +520,11 @@ def _stat_key(info: os.stat_result) -> list[int]:
     return [info.st_size, info.st_mtime_ns, stat.S_IMODE(info.st_mode)]
 
 
-def walk(folder: Path, patterns: list[str], large: set[str] | None = None):
+def walk(folder: Path, patterns: list[str], left: dict[str, str] | None = None):
     """(relative path, lstat) for everything that may sync, in a stable order. Never follows a symlink.
 
     An excluded folder is never entered, so each entry checks only its own name (and its path at that depth).
-    ``large`` collects the files over MAX_FILE, which it leaves out."""
+    ``left`` collects what it can't take along: {path: "large" | "unreadable"}."""
     if folder.is_symlink() or not folder.is_dir():
         return
     matcher = _matcher(patterns)
@@ -535,6 +535,8 @@ def walk(folder: Path, patterns: list[str], large: set[str] | None = None):
         try:
             entries = sorted(os.scandir(base), key=lambda entry: entry.name)
         except OSError:
+            if left is not None and relative:
+                left[relative] = "unreadable"
             continue
         for entry in entries:
             parts = above + [entry.name]
@@ -550,19 +552,34 @@ def walk(folder: Path, patterns: list[str], large: set[str] | None = None):
                 stack.append((rel, parts))
             elif stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode):
                 if stat.S_ISREG(info.st_mode) and info.st_size > MAX_FILE:
-                    if large is not None:
-                        large.add(rel)
+                    if left is not None:
+                        left[rel] = "large"
                     continue
                 yield rel, info
 
 
-def too_large(folder: Path, patterns: list[str]) -> set[str]:
-    """The files here that don't sync for their size, with the rest of their unit (a database's -wal). They stay as they
-    are on this device: never deleted or replaced by an update, never read as deleted."""
-    large: set[str] = set()
-    seen = [rel for rel, _info in walk(folder, patterns, large)]
+def left_out(folder: Path, patterns: list[str], known=()) -> set[str]:
+    """The files that don't sync now though nothing excludes them: too large (with the rest of their unit, a database's
+    -wal), or, of those in ``known``, in a folder that can't be read. Never read as deleted, never replaced here."""
+    left: dict[str, str] = {}
+    seen = [rel for rel, _info in walk(folder, patterns, left)]
+    large = {rel for rel, why in left.items() if why == "large"}
     units = {unit_of(rel) for rel in large}
-    return large | {rel for rel in seen if unit_of(rel) in units} if units else large
+    folders = tuple(f"{rel}/" for rel, why in left.items() if why == "unreadable")
+    return large | {rel for rel in seen if unit_of(rel) in units} | {rel for rel in known if unit_of(rel) in units or rel.startswith(folders)}
+
+
+def everything(folder: Path, rel: str = ""):
+    """(path, lstat) of all there is in the folder, parents first. Raises SnapshotAborted where it can't look."""
+    try:
+        for entry in sorted(os.scandir(folder / rel if rel else folder), key=lambda entry: entry.name):
+            path = f"{rel}/{entry.name}" if rel else entry.name
+            info = entry.stat(follow_symlinks=False)
+            yield path, info
+            if stat.S_ISDIR(info.st_mode):
+                yield from everything(folder, path)
+    except OSError as error:
+        raise SnapshotAborted(f"{rel or 'the folder'} can't be read: {error.strerror}") from None
 
 
 def quick_state(folder: Path, patterns: list[str]) -> dict[str, list]:
@@ -695,7 +712,7 @@ class AppData:
         if base is None:
             return bool(quick_state(target.folder, self.patterns_for(target))) or any(dconf_dump(p) for p in dconf)
         here, there = quick_state(target.folder, self.patterns_for(target)), manifest_state(base, self.arch)
-        for rel in too_large(target.folder, self.patterns_for(target)):
+        for rel in left_out(target.folder, self.patterns_for(target), there):
             here.pop(rel, None), there.pop(rel, None)
         if here != there:
             return True
@@ -731,9 +748,9 @@ class AppData:
         try:
             root = open_folder(target.folder) if target.folder.is_dir() else None
             units: dict[str, list[str]] = {}
-            stay, large = too_large(target.folder, self.patterns_for(target)), set()
+            stay, left = left_out(target.folder, self.patterns_for(target), previous), {}
             files.update({rel: dict(previous[rel]) for rel in stay if rel in previous})    # as the account has them
-            for rel, info in walk(target.folder, self.patterns_for(target), large):
+            for rel, info in walk(target.folder, self.patterns_for(target), left):
                 if rel in stay:
                     continue
                 if stat.S_ISDIR(info.st_mode):
@@ -802,7 +819,7 @@ class AppData:
             flush_pack()
             if root is not None:
                 os.close(root)
-            if large - stay:
+            if {rel for rel, why in left.items() if why == "large"} - stay:
                 raise SnapshotAborted("a file grew too large to sync while the folder was read")
             for unit, members in units.items():
                 if len(members) > 1:
@@ -887,48 +904,82 @@ class AppData:
         if digest.hexdigest() != entry["h"]:
             raise SnapshotAborted("a file did not match its manifest")
 
-    def _carry_excluded(self, folder: Path, staging: Path, rel: str = "", patterns: list[str] | None = None) -> None:
-        patterns = self.patterns if patterns is None else patterns
-        base = staging.resolve()
-        try:
-            entries = list(os.scandir(folder / rel if rel else folder))
-        except OSError:
-            return
-        for entry in entries:
-            path = f"{rel}/{entry.name}" if rel else entry.name
-            if is_excluded(path, patterns):
-                destination = staging / path
-                if os.path.lexists(destination):
-                    continue
-                destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-                # Never into a link the manifest made: the parent must resolve inside the staging folder.
-                parent = destination.parent.resolve()
-                if parent != base and base not in parent.parents:
-                    continue
-                os.rename(entry.path, destination)
-            elif entry.is_dir(follow_symlinks=False):
-                self._carry_excluded(folder, staging, path, patterns)
+    def _keep_rest(self, folder: Path, staging: Path, current: dict[str, os.stat_result], synced: dict[str, dict],
+                   own: set[str]) -> None:
+        """What is in the folder and not in the new state stays, whatever the reason it isn't there. Only what may sync and
+        was synced exactly as it is now (``synced``) is left behind: then it was deleted or replaced on another device.
+        ``own``: this device's copies that are in the new state already.
 
-    def _keep_here(self, root: int | None, folder: Path, staging: Path, rel: str) -> None:
-        """A file that doesn't sync for its size is linked into the new folder, so it is never without a name, whenever
-        the update stops. Where it can't be, the update doesn't apply."""
-        path = staging / rel
-        try:
-            here = os.lstat(folder / rel)
-            source = open_verified(root, rel, here)  # type: ignore[arg-type]
-            os.close(source)
-            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            if path.parent.resolve() != staging.resolve() / Path(rel).parent:
+        Files are linked, so nothing is without a name whenever the update stops. What can't be kept stops the update."""
+        base, new = staging.resolve(), dict(everything(staging))
+        units = {unit_of(rel) for rel, info in new.items() if not stat.S_ISDIR(info.st_mode)}
+        folders: list[tuple[str, os.stat_result]] = []
+
+        def room(rel: str) -> Path:
+            try:
+                (staging / rel).parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            except OSError as error:
+                raise SnapshotAborted(f"{rel} stays on this device, and the new state has no room for it: {error.strerror}") from None
+            if (staging / rel).parent.resolve() != base / Path(rel).parent:
                 raise SnapshotAborted("the manifest would write through a symlink")
-            os.link(folder / rel, path, follow_symlinks=False)
-            there = os.lstat(path)
-        except OSError as error:
-            raise SnapshotAborted(f"a file that stays on this device can't be kept: {error.strerror}") from None
-        if (there.st_dev, there.st_ino) != (here.st_dev, here.st_ino):
-            raise SnapshotAborted("the folder changed during the update")
+            return staging / rel
 
-    def apply(self, target: Target, manifest: dict, *, local_keep: set[str] | None = None, progress=None) -> dict:
-        """Build the folder described by manifest beside the current one and swap it in. Returns the manifest as applied."""
+        for rel, info in everything(folder):
+            entry, special = synced.get(rel), False
+            if stat.S_ISDIR(info.st_mode):
+                folders.append((rel, info))
+                if not (rel in current and entry and entry["t"] == "d") and not os.path.lexists(staging / rel):
+                    room(rel).mkdir(mode=0o700)
+                continue                        # where a file is now, whatever stays in this folder stops the update
+            if stat.S_ISREG(info.st_mode):
+                same = bool(entry) and entry["t"] == "f" and [entry.get("ds", entry["s"]), entry["mt"], entry["m"]] == _stat_key(info)
+            elif stat.S_ISLNK(info.st_mode):
+                same = bool(entry) and entry["t"] == "l" and entry["to"] == os.readlink(folder / rel)
+            else:
+                same, special = False, True     # a socket or pipe holds nothing
+            if rel in own or rel in current and same:
+                continue
+            taken = os.path.lexists(staging / rel)
+            if special and taken:
+                continue
+            if taken or rel in current and unit_of(rel) in units:
+                raise SnapshotAborted(f"{rel} isn't synced as it is here")
+            try:
+                os.link(folder / rel, room(rel), follow_symlinks=False)
+                now = os.lstat(staging / rel)
+            except OSError as error:
+                if special:
+                    continue
+                raise SnapshotAborted(f"{rel} stays on this device and can't be kept: {error.strerror}") from None
+            if (now.st_dev, now.st_ino, now.st_size, now.st_mtime_ns) != (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns):
+                raise SnapshotAborted("the folder changed during the update")
+        for rel, info in reversed(folders):
+            if rel not in new and os.path.isdir(staging / rel):
+                os.chmod(staging / rel, stat.S_IMODE(info.st_mode) | 0o700)
+                os.utime(staging / rel, ns=(info.st_mtime_ns, info.st_mtime_ns))
+
+    def _recover(self, target: Target) -> None:
+        """An update that was stopped between its two renames left the app without its folder: the old one goes back."""
+        folder, swap = target.folder, self.info(target.app).get("swap")
+        if not swap:
+            return
+        old = folder.parent / str(swap[0])
+        if old.parent == folder.parent and old.is_dir() and not old.is_symlink():
+            if not os.path.lexists(folder):
+                os.rename(old, folder)
+            elif folder.stat().st_ino == swap[1]:
+                shutil.rmtree(old, ignore_errors=True)      # the new one is in place and holds all that stays
+            else:
+                # What isn't in the app's new folder was never deleted by anyone: without a base it comes back.
+                log.warning("%s: an update was stopped and the app made a new folder since; the one before is %s", target.app, old.name)
+                self.set_info(target.app, base=None)
+        self.set_info(target.app, swap=None)
+
+    def apply(self, target: Target, manifest: dict, *, local_keep: set[str] | None = None, sent: dict | None = None,
+              progress=None) -> dict:
+        """Build the folder described by manifest beside the current one and swap it in. Returns the manifest as applied.
+
+        ``sent``: what this device had when it was merged, kept by the merge."""
         zone = self.engine.zone(target.zone, create=False)["zone"]  # type: ignore[index]
         manifest = check_manifest(target, manifest)
         folder = target.folder
@@ -938,11 +989,11 @@ class AppData:
         staging = folder.parent / f".{folder.name}.luma-sync-{secrets.token_hex(4)}"
         staging.mkdir(mode=0o700)
         current = {rel: info for rel, info in walk(folder, self.patterns_for(target))}
-        stay = too_large(folder, self.patterns_for(target))
         root = open_folder(folder) if folder.is_dir() else None
         base = self.base_manifest(target) or {}
         known = {rel: e for rel, e in view(base, self.arch).items() if e["t"] == "f"}
         mine = view(manifest, self.arch)
+        stay = left_out(folder, self.patterns_for(target), mine)
         cache: dict[str, bytes] = {}
         total = sum(e.get("s", 0) for e in mine.values() if e["t"] == "f") or 1
         done = 0
@@ -1030,25 +1081,25 @@ class AppData:
             for rel, entry in entries:
                 if entry["t"] == "d":
                     os.chmod(staging / rel, (int(entry["m"]) & 0o777) | 0o700)
-            for rel in sorted(stay):
-                self._keep_here(root, folder, staging, rel)
-            # What never syncs (caches, locks, the app's own keyring file) stays as it was on this device, at any
-            # depth: data/keyrings/default.keyring holds this device's sign-ins under its own portal secret.
             if folder.is_dir():
-                self._carry_excluded(folder, staging, patterns=self.patterns_for(target))
+                self._keep_rest(folder, staging, {rel: info for rel, info in current.items() if rel not in stay},
+                                {**view(base, self.arch), **view(sent, self.arch)}, foreign & set(current))
             if not self.still_quiet(target.app):
                 raise SnapshotAborted("the app opened during the update; it applies at the next quiet point")
             for path, dump in (manifest.get("dconf") or {}).items():
                 dconf_load(path, carry_window_state(dump, dconf_dump(path)))
             if folder.exists():
                 old = folder.parent / f".{folder.name}.luma-sync-old-{secrets.token_hex(4)}"
+                self.set_info(target.app, swap=[old.name, staging.stat().st_ino])
                 os.rename(folder, old)
                 os.rename(staging, folder)
                 shutil.rmtree(old, ignore_errors=True)
+                self.set_info(target.app, swap=None)
             else:
                 os.rename(staging, folder)
         except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
+            self._recover(target)
             raise
         finally:
             if root is not None:
@@ -1193,6 +1244,7 @@ class AppData:
             return self._state(app, "off")
         if not target.syncs:
             return self._state(app, "local_only")
+        self._recover(target)
         if self.engine.zone(target.zone, create=False) is not None:
             self.engine.fetch(target.zone)
         _version, head = self.engine.get(target.zone, "head")
@@ -1262,7 +1314,7 @@ class AppData:
                 portal_secrets.restore(self.engine, self.local, target)
             merged = self.store_manifest(zone, merged, head["snapshot"])  # type: ignore[index]
             local_keep = {rel for rel, entry in merged["files"].items() if manifest["files"].get(rel) == entry}
-            self.apply(target, merged, local_keep=local_keep)
+            self.apply(target, merged, local_keep=local_keep, sent=manifest)
             if self.publish(target, merged["_snapshot"], merged):
                 # Both copies are kept either way; the card only when the person used the app on both devices.
                 # A device before this field counts as opened (the card it always had).
