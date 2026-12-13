@@ -222,6 +222,15 @@ class Updating(StoreCase):
         self.store.reload()
         self.assertEqual(self.pending(), [CHESS])
 
+    def test_a_look_that_finds_nothing_new_draws_nothing(self):
+        drawn = len(self.worlds)
+        self.store.check_installed()
+        self.assertEqual(len(self.worlds), drawn)
+        self.installer.records[TIDE] = installed(TIDE, "Tide")
+        self.store.check_installed()
+        self.assertEqual(len(self.worlds), drawn + 1)
+        self.assertEqual(self.pending(), [CHESS])
+
     def test_an_update_something_else_made_is_not_a_failure(self):
         self.store.update_all(self.done)
         self.installer.records[CHESS] = installed(CHESS, "Chess")

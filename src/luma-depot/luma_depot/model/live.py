@@ -290,16 +290,14 @@ class LiveStore(Store):
                     self._set_work(app_id, None)  # it got there another way
             self.rebuild()
 
-    def check_installed(self, callback: Callable[[Result], None] | None = None) -> None:
+    def check_installed(self) -> None:
         """Read what is installed. When the remotes were to be asked and could not be reached, what is
         installed here is still read, so an app updated meanwhile never stays in the list."""
         def read(result: Result) -> None:
-            if result.ok:
-                self._installed(result)
-            else:
+            if not result.ok:
                 self.installer.installed(self._installed)
-            if callback is not None:
-                callback(result)
+            elif self.installed != {record.app_id: record for record in result.value}:
+                self._installed(result)  # asked often: the page is drawn again only for a change
         self.installer.installed(read)
 
     def _load_listings(self) -> None:

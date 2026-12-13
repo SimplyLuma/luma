@@ -131,6 +131,7 @@ class DepotShell(AppWindow):
         self.connect("notify::tv-posture", lambda *_a: self._apply_posture())
         self._came_back_at = time.monotonic()
         self.connect("notify::is-active", lambda *_a: self._came_back())
+        GLib.timeout_add_seconds(20, self._at_updates)
         self._apply_posture()
         if os.environ.get("LUMA_DEPOT_STATE"):
             GLib.idle_add(self._stage_state, os.environ["LUMA_DEPOT_STATE"])
@@ -542,12 +543,20 @@ class DepotShell(AppWindow):
         return run if run is not None and run.active else None
 
     def _came_back(self) -> None:
-        """The person is back at this window: apps may have been updated or installed elsewhere since."""
+        """The person is back at this window, or stays at Updates: Luma's own service updates apps too, and
+        what it has done leaves the list by itself."""
         check = getattr(self.store, "check_installed", None)
         now = time.monotonic()
         if check is not None and self.is_active() and now - self._came_back_at > 10:
             self._came_back_at = now
             check()
+
+    def _at_updates(self) -> bool:
+        if self.get_application() is None:
+            return GLib.SOURCE_REMOVE
+        if self.place == "updates":
+            self._came_back()
+        return GLib.SOURCE_CONTINUE
 
     def _world_changed(self, world: World) -> None:
         """The live store reloaded: redraw what shows, unless the person is typing or a panel is grown."""
