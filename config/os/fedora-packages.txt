@@ -59,3 +59,9 @@ python3-pyspellchecker
 # the image (KDE Plasma) cannot install them. The payload is the same 16
 # directories in every one of these builds.
 kf6-filesystem-6.32.0-1.fc44.x86_64
+# Device rules for game controllers and headsets (Valve, MIT). Steam asks for
+# them, and Wine, emulators and SDL games read a DualShock, DualSense or Switch
+# Pro controller through its hidraw node, which is root only without them. They
+# also open /dev/uinput to the person at the machine: Steam Input presents every
+# controller to a game through it. An application cannot bring these itself.
+steam-devices
