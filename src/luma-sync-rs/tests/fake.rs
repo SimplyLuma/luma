@@ -918,3 +918,98 @@ fn a_token_kept_from_an_earlier_run_of_the_app() {
     assert!(app.fetch().is_empty());
     app.put("theirs").unwrap();
 }
+
+// ---- review of #655
+
+/// Two windows of one app, each with its own fetch loop, as the guide has it. More than two pages of records.
+#[test]
+fn review_two_loops_over_one_zone_get_to_the_end() {
+    let fake = Fake::new();
+    let desk = fake.device("Desk", DeviceClass::Computer);
+    let store = desk.client().store("saves").unwrap();
+    desk.sign_in("other");
+    store.status().unwrap();
+    for i in 0..6 {
+        store.put(&[Put { name: &format!("r{i}"), value: b"x", base: "" }], OnConflict::KeepBoth).unwrap();
+    }
+    for switch in [false, true] {
+        if switch {
+            desk.sign_in("");
+            store.status().unwrap();
+            store.fetch_changes("", 0).unwrap();
+            desk.sign_in("other");
+        }
+        let (first, second) = (store.clone(), store.clone());
+        let mut loops = [(&first, String::new(), false), (&second, String::new(), false)];
+        let mut calls = 0;
+        while loops.iter().any(|l| !l.2) && calls < 10_000 {
+            for (store, token, done) in loops.iter_mut().filter(|l| !l.2) {
+                let changes = store.fetch_changes(token, 2).unwrap(); // three pages
+                (*token, *done) = (changes.next_token.clone(), !changes.more);
+                calls += 1;
+            }
+        }
+        assert!(calls < 10_000, "after a switch: {switch}: neither loop ever ends");
+        store.put(&[Put { name: "mine", value: b"x", base: "" }], OnConflict::KeepBoth).unwrap();
+    }
+}
+
+/// The service answers `Subscribe` whoever is signed in (dbus.py, the guide); so must the fake.
+#[test]
+fn review_subscribe_after_a_switch() {
+    let fake = Fake::new();
+    let desk = fake.device("Desk", DeviceClass::Computer);
+    let store = desk.client().store("saves").unwrap();
+    store.put(&[Put { name: "a", value: b"x", base: "" }], OnConflict::KeepBoth).unwrap();
+    desk.sign_in("other");
+    store.subscribe().map(drop).expect("subscribe");
+}
+
+/// The guide's fetch loop ("keep", "forget", save the token), and an edit of a record the app shows, over its version.
+#[test]
+fn review_the_guides_loop_keeps_accounts_apart() {
+    let fake = Fake::new();
+    let desk = fake.device("Desk", DeviceClass::Computer);
+    let store = desk.client().store("saves").unwrap();
+    let (mut kept, mut token) = (std::collections::BTreeMap::new(), String::new());
+    let mut fetch = |kept: &mut std::collections::BTreeMap<String, (Vec<u8>, String)>| loop {
+        let changes = store.fetch_changes(&token, 0).unwrap();
+        for r in &changes.records {
+            if r.version.is_empty() {
+                kept.remove(&r.name);
+            } else {
+                kept.insert(r.name.clone(), (r.value.clone(), r.version.clone()));
+            }
+        }
+        token = changes.next_token;
+        if !changes.more {
+            return;
+        }
+    };
+    store.put(&[Put { name: "diary", value: b"ann's", base: "" }], OnConflict::KeepBoth).unwrap();
+    fetch(&mut kept);
+    desk.sign_in("other");
+    fetch(&mut kept);
+    // The person sees "diary" in the app still, adds a word and saves.
+    if let Some((value, base)) = kept.get("diary") {
+        let value = [value, &b" day"[..]].concat();
+        let _ = store.put(&[Put { name: "diary", value: &value, base }], OnConflict::KeepBoth);
+    }
+    assert_eq!(store.get("diary").unwrap().map(|r| String::from_utf8(r.value).unwrap()), None, "in the other account");
+}
+
+/// An app without tokens: it reads with `list`, all of it, and writes.
+#[test]
+fn review_an_app_that_lists_goes_on() {
+    let fake = Fake::new();
+    let desk = fake.device("Desk", DeviceClass::Computer);
+    let store = desk.client().store("saves").unwrap();
+    store.list("", 0).unwrap();
+    store.put(&[Put { name: "a", value: b"x", base: "" }], OnConflict::KeepBoth).unwrap();
+    desk.sign_in("other");
+    let mut last = None;
+    for _ in 0..100 {
+        last = store.list("", 0).err(); // on every Event::Changed
+    }
+    assert!(last.is_none(), "{last:?}");
+}

@@ -147,11 +147,17 @@ impl FakeDevice {
     /// Another Luma account signs in on this device, named as the test likes (every device begins with `""`). It has
     /// its own data, its own writes waiting and its own devices; signing in to the first again brings its back.
     ///
-    /// Subscribers get [`Event::StatusChanged`] and [`Event::Changed`] with `reset`. As on a device, a client's writes
-    /// to a zone fail with [`ErrorKind::AccountChanged`](crate::ErrorKind::AccountChanged) until it has fetched the zone
-    /// from `""` to the end or asked for the status; a token from before starts over.
+    /// Subscribers get [`Event::StatusChanged`] and [`Event::Changed`] with `reset`. What a client does next answers as
+    /// on a device: [the crate](crate#when-another-luma-account-signs-in) has the rules.
     pub fn sign_in(&self, account: &str) {
         lock(&self.world).sign_in(self.index, account);
+    }
+
+    /// Nobody has signed in on this device yet, as on a new one: [`StatusInfo::account`] is `""` and writes wait
+    /// ([`Status::NoAccount`]). Whoever [signs in](FakeDevice::sign_in) first takes them over. Call it before the app
+    /// uses the device.
+    pub fn nobody_yet(&self) {
+        lock(&self.world).nobody_yet(self.index);
     }
 
     /// The Sync service stopped and came back, as with an update: subscribers get [`Event::Changed`] with `reset` and
@@ -178,7 +184,7 @@ struct App {
     world: Shared,
     device: usize,
     connection: u64,
-    held: Arc<Mutex<Held>>,
+    held: Arc<Held>,
 }
 
 impl App {
@@ -222,14 +228,6 @@ impl App {
         self.own(|w| w.name(self.device, self.connection, &account))
     }
 
-    /// A call on the app's data that changes something and can't say whose it is about.
-    fn unnamed<T>(&self, work: impl FnOnce(&mut World) -> Result<T>) -> Result<T> {
-        self.data(|world| {
-            world.check_named(self.device, self.connection)?;
-            work(world)
-        })
-    }
-
     /// A call whose answer gives the app records: from then on this connection may resolve over them.
     fn records<T>(
         &self,
@@ -263,15 +261,12 @@ impl Backend for App {
         Arc::new(self.clone())
     }
 
-    fn held(&self) -> MutexGuard<'_, Held> {
-        self.held.lock().unwrap_or_else(|e| e.into_inner())
+    fn held(&self) -> &Held {
+        &self.held
     }
 
     fn account(&self) -> Result<Account> {
-        self.own(|w| {
-            w.told(self.device, self.connection);
-            Ok(w.status(self.device, None).account)
-        })
+        self.own(|w| Ok(w.status(self.device, None).account))
     }
 
     fn name(&self, _: &str, account: &str) -> Result<()> {
@@ -279,10 +274,7 @@ impl Backend for App {
     }
 
     fn status(&self, zone: &str) -> Result<StatusInfo> {
-        self.call(|w| {
-            w.told(self.device, self.connection);
-            Ok(w.status(self.device, Some(zone)))
-        })
+        self.call(|w| Ok(w.status(self.device, Some(zone))))
     }
 
     fn put(
@@ -311,12 +303,6 @@ impl Backend for App {
 
     fn fetch_changes(&self, zone: &str, token: &str, limit: u32, account: Account) -> Result<Changes> {
         self.named(account)?;
-        let reset = self.call(|w| w.starts_over(self.device, self.connection, token));
-        match reset {
-            Ok(true) => return Ok(Changes { more: true, ..Changes::default() }),
-            Ok(false) => {}
-            Err(error) => return Err(error),
-        }
         let fetch = |w: &mut World| w.fetch_changes(self.device, self.connection, zone, token, limit);
         self.records(zone, fetch, |changes| changes.records.iter().collect())
     }
@@ -335,10 +321,7 @@ impl Backend for App {
     }
 
     fn remove_asset(&self, zone: &str, record: &str, name: &str, base: &str) -> Result<WriteResult> {
-        self.result(zone, |w| {
-            w.check_named(self.device, self.connection)?;
-            w.remove_asset(self.device, self.connection, zone, record, name, base)
-        })
+        self.result(zone, |w| w.remove_asset(self.device, self.connection, zone, record, name, base))
     }
 
     fn open_asset(&self, zone: &str, record: &str, name: &str, version: &str) -> Result<AssetState> {
@@ -350,19 +333,19 @@ impl Backend for App {
     }
 
     fn pin_asset(&self, zone: &str, record: &str, name: &str, pinned: bool) -> Result<AssetReply> {
-        self.unnamed(|w| Ok(w.pin_asset(self.device, zone, record, name, pinned)))
+        self.data(|w| Ok(w.pin_asset(self.device, zone, record, name, pinned)))
     }
 
     fn evict_asset(&self, zone: &str, record: &str, name: &str) -> Result<AssetReply> {
-        self.unnamed(|w| Ok(w.evict_asset(self.device, zone, record, name)))
+        self.data(|w| Ok(w.evict_asset(self.device, zone, record, name)))
     }
 
     fn lease(&self, zone: &str, record: &str, seconds: u32, take_over: bool) -> Result<Lease> {
-        self.unnamed(|w| w.lease(self.device, zone, record, seconds, take_over))
+        self.data(|w| w.lease(self.device, zone, record, seconds, take_over))
     }
 
     fn release(&self, zone: &str, record: &str) -> Result<Lease> {
-        self.unnamed(|w| w.release(self.device, zone, record))
+        self.data(|w| w.release(self.device, zone, record))
     }
 
     fn get_lease(&self, zone: &str, record: &str) -> Result<Lease> {
@@ -370,18 +353,16 @@ impl Backend for App {
     }
 
     fn resolve_siblings(&self, zone: &str, record: &str, keep: &str) -> Result<WriteResult> {
-        self.result(zone, |w| {
-            w.check_named(self.device, self.connection)?;
-            w.resolve_siblings(self.device, self.connection, zone, record, keep)
-        })
+        self.result(zone, |w| w.resolve_siblings(self.device, self.connection, zone, record, keep))
     }
 
     fn delete_zone(&self, zone: &str) -> Result<()> {
-        self.unnamed(|w| w.delete_zone(self.device, self.connection, zone))
+        self.data(|w| w.delete_zone(self.device, self.connection, zone))
     }
 
     fn subscribe(&self, zones: &[&str]) -> Result<Signals> {
-        self.data(|w| {
+        self.call(|w| {
+            w.check_verified(self.device)?;
             let mailbox = Arc::new(Mailbox::default());
             let zones = zones.iter().map(|z| (*z).to_owned()).collect();
             w.subscribe(self.device, Subscription { connection: self.connection, zones, mailbox: mailbox.clone() });

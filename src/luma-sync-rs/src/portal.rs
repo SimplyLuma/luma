@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::future::{pending, Future};
 use std::os::fd::{AsFd, BorrowedFd};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use async_io::Timer;
@@ -56,7 +56,7 @@ fn newest_status() -> Option<StatusInfo> {
     STATUS.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(_, status)| status.clone())
 }
 
-static HELD: LazyLock<Mutex<Held>> = LazyLock::new(Mutex::default);
+static HELD: LazyLock<Held> = LazyLock::new(Held::default);
 /// A well-formed token of no store: the service checks the account and gives nothing.
 const NOTHING: &str = "v1.-.0";
 
@@ -145,8 +145,8 @@ impl Backend for Portal {
         Arc::new(Portal { timeout })
     }
 
-    fn held(&self) -> MutexGuard<'_, Held> {
-        HELD.lock().unwrap_or_else(|e| e.into_inner())
+    fn held(&self) -> &Held {
+        &HELD
     }
 
     fn account(&self) -> Result<Account> {
@@ -381,7 +381,6 @@ impl Pump {
             return false;
         };
         self.owner = Some(owner);
-        HELD.lock().unwrap_or_else(|e| e.into_inner()).now = None;
         let status = within(DEFAULT_TIMEOUT, method(&self.conn, "GetStatus", &())).await;
         if let Ok((reply, (status,))) = status.and_then(|reply| parse::<(Dict,)>(&reply).map(|status| (reply, status)))
         {

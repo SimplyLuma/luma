@@ -51,7 +51,9 @@ class Named(AnotherAccount):
         return (("RemoveAsset", "ssss", (zone, "of-a", "f", "")), ("ResolveSiblings", "sss", (zone, "of-a", version)),
                 ("Lease", "ssub", (zone, "of-a", 60, False)), ("Release", "ss", (zone, "of-a")),
                 ("PinAsset", "sssb", (zone, "of-a", "f", True)), ("EvictAsset", "sss", (zone, "of-a", "f")),
-                ("DeleteZone", "s", (zone,)))
+                ("DeleteZone", "s", (zone,)), ("Get", "ss", (zone, "of-a")), ("List", "ssu", (zone, "", 0)),
+                ("OpenAsset", "ssss", (zone, "of-a", "f", "")), ("RequestAsset", "sss", (zone, "of-a", "f")),
+                ("GetLease", "ss", (zone, "of-a")))
 
     def forget_zone(self):
         self.call(self.frontend, "DeleteZone", "s", ("saves",), "()")
@@ -127,6 +129,26 @@ class Named(AnotherAccount):
         with self.assertRaises(GLib.Error) as caught:
             self.call(self.frontend, "FetchChanges", "ssa{sv}", ("saves", "", {"account": GLib.Variant("x", 1)}), "(aa{sv}sb)")
         self.assertIn(".Invalid", caught.exception.message)
+
+    def test_subscribe_is_answered_whoever_is_signed_in(self):
+        self.put("named", self.first)
+        self.switch()
+        self.changed(self.put, "late", self.first)
+        self.call(self.frontend, "Subscribe", "as", (["saves"],), "()")
+
+    def test_an_edit_over_a_version_of_the_other_account(self):
+        base = self.put("diary", self.first)["record"]["version"]
+        self.switch()
+        second = self.status()
+        self.assertEqual(self.fetch("", second), (set(), self.fetch("", second)[1], False))
+        result = self.put("diary", second, base)
+        self.assertEqual((result["outcome"], self.here()), ("conflict", set()))
+
+    def test_a_long_name_is_refused_and_not_kept(self):
+        for account in ("x" * 1_000_000, "", "-", "\U0001f600", self.first + " "):
+            self.changed(self.fetch, PROBE, account)
+            self.assertNotIn(account or "-", [item for known in self.a.api.told.values() for item in known])
+        self.assertEqual(self.put("named", self.first)["outcome"], "saved")
 
 
 class Nobody(Case):

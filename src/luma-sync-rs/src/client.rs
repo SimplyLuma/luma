@@ -2,7 +2,7 @@
 //! [`Client`] and [`Store`]: what an app holds, whatever answers behind them.
 
 use std::os::fd::{AsFd, BorrowedFd};
-use std::sync::{Arc, MutexGuard};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::account::{Account, Held};
@@ -16,7 +16,7 @@ use crate::types::*;
 pub(crate) trait Backend: Send + Sync {
     fn with_timeout(&self, timeout: Duration) -> Arc<dyn Backend>;
     /// Whose data the app holds: one for the connection.
-    fn held(&self) -> MutexGuard<'_, Held>;
+    fn held(&self) -> &Held;
     /// The library's own question whose data this is, which tells the app nothing.
     fn account(&self) -> Result<Account>;
     /// Names the account for the calls that have no options to do it in.
@@ -182,7 +182,6 @@ impl Store {
     /// The store's status, this device and the app's usage. Never fails for lack of a portal: that is
     /// [`Status::Unavailable`].
     pub fn status(&self) -> Result<StatusInfo> {
-        self.backend.held().now = None;
         match self.backend.status(&self.zone) {
             Err(e) if e.kind() == ErrorKind::Unavailable => Ok(StatusInfo::unavailable()),
             Ok(status) => {
@@ -195,7 +194,6 @@ impl Store {
 
     /// The library's own question whose data this is.
     fn ask(&self) -> Result<Account> {
-        self.backend.held().now = None;
         let account = self.backend.account()?;
         self.backend.held().first(&account);
         Ok(account)
@@ -203,41 +201,67 @@ impl Store {
 
     /// Whose data of this zone the app holds.
     fn held(&self) -> Result<Account> {
-        let held = self.backend.held().of(&self.zone);
-        held.map_or_else(|| self.ask(), Ok)
+        self.backend.held().of(&self.zone).map_or_else(|| self.ask(), Ok)
     }
 
-    /// A call that says whose data it is about.
-    fn named<T>(&self, account: Account, call: impl FnOnce(Account) -> Result<T>) -> Result<T> {
-        self.backend.held().now = None;
-        let answer = call(account.clone())?;
-        self.backend.held().now = Some(account);
-        Ok(answer)
-    }
-
-    /// Before a call that changes something and can't say whose data it is about.
-    fn name(&self) -> Result<()> {
-        match self.held()? {
-            None => Ok(()),
-            account => self.named(account, |account| self.backend.name(&self.zone, &account.unwrap_or_default())),
+    /// A call that can't say whose data it is about, while the service knows that from another. With another account
+    /// signed in than `account` nothing happens, and nothing is read.
+    fn bound<T>(&self, account: Account, call: impl Fn() -> Result<T>) -> Result<T> {
+        let Some(name) = &account else { return call() };
+        let now = &self.backend.held().now;
+        let answer = {
+            let now = now.read().unwrap_or_else(|e| e.into_inner());
+            (now.as_ref() == Some(&account)).then(&call)
+        };
+        match answer {
+            // Not named yet, or another one was here since and perhaps this one is back.
+            None => {}
+            Some(Err(e)) if e.kind() == ErrorKind::AccountChanged => {}
+            Some(answer) => {
+                if answer.is_err() {
+                    *now.write().unwrap_or_else(|e| e.into_inner()) = None; // the next call may need a new connection
+                }
+                return answer;
+            }
         }
+        let mut now = now.write().unwrap_or_else(|e| e.into_inner());
+        *now = None;
+        self.backend.name(&self.zone, name)?;
+        *now = Some(account);
+        call()
+    }
+
+    /// A call that says whose data it is about, once no call that relies on another name is under way.
+    fn named<T>(&self, account: Account, call: impl FnOnce(Account) -> Result<T>) -> Result<T> {
+        self.bound(account.clone(), || Ok(()))?;
+        call(account)
     }
 
     /// A read gives nothing of another account's: what the app makes of it could be written once the first is back.
     fn read<T>(&self, read: impl Fn() -> Result<T>) -> Result<T> {
-        let held = self.held()?;
-        if held.is_none() || Held::is_mixed(&held) {
-            return read();
+        let account = self.backend.held().reading(&self.zone);
+        self.bound(account.map_or_else(|| self.ask(), Ok)?, read)
+    }
+
+    /// A part of the zone from `from` on, and where it goes on: see [`Held::read`].
+    fn part<T>(
+        &self,
+        from: &str,
+        read: impl FnOnce(Account) -> Result<T>,
+        next: impl FnOnce(&T) -> Option<String>,
+    ) -> Result<T> {
+        let held = self.backend.held();
+        let account = held.at(&self.zone, from).map_or_else(|| self.ask(), Ok)?;
+        let answer = read(account.clone());
+        match &answer {
+            Ok(part) => match next(part) {
+                Some(next) => held.read(&self.zone, from, account, &next),
+                None => held.starts_over(&self.zone, &account, false),
+            },
+            Err(e) if e.kind() == ErrorKind::AccountChanged => held.starts_over(&self.zone, &account, true),
+            Err(_) => {}
         }
-        let named = self.backend.held().now == Some(held);
-        if !named {
-            self.name()?;
-        }
-        match read() {
-            // Another one was here since; perhaps the first is back.
-            Err(e) if named && e.kind() == ErrorKind::AccountChanged => self.name().and_then(|()| read()),
-            answer => answer,
-        }
+        answer
     }
 
     /// Writes up to 100 records. Each gets its own [`WriteResult`].
@@ -277,29 +301,23 @@ impl Store {
     }
 
     /// Records after `after` (`""`: from the start) in name order, at most `limit` (0: the service's default).
-    /// Local read.
+    /// Local read. After [`ErrorKind::AccountChanged`] start over from `""`: that gives the new account's records.
     pub fn list(&self, after: &str, limit: u32) -> Result<Page> {
-        self.read(|| self.backend.list(&self.zone, after, limit))
+        let at = |name: &str| if name.is_empty() { String::new() } else { format!("\n{name}") }; // no token is like that
+        let list = |account| self.bound(account, || self.backend.list(&self.zone, after, limit));
+        self.part(&at(after), list, |page| Some(at(&page.next)))
     }
 
     /// What changed since `token` (`""`: everything), at most `limit` records (0: the service's default of 200; it
     /// gives at most 500). The token is the app's: save `next_token` only once the records are applied, and call
     /// again while `more` is true. The app's own writes are in it too. Local read.
     pub fn fetch_changes(&self, token: &str, limit: u32) -> Result<Changes> {
-        let account = match token {
-            "" => self.ask()?,
-            _ => {
-                let held = self.held()?;
-                self.backend.held().named(&self.zone, token).unwrap_or(held)
-            }
-        };
-        let fetch = |account| self.backend.fetch_changes(&self.zone, token, limit, account);
-        let changes = match self.named(account.clone(), fetch) {
-            Err(e) if e.kind() == ErrorKind::AccountChanged => Changes { more: true, ..Changes::default() },
-            answer => answer?,
-        };
-        self.backend.held().fetched(&self.zone, token, account, &changes);
-        Ok(changes)
+        let fetch = |account| self.named(account, |a| self.backend.fetch_changes(&self.zone, token, limit, a));
+        let next = |c: &Changes| (!c.reset()).then(|| if c.more { c.next_token.clone() } else { String::new() });
+        match self.part(token, fetch, next) {
+            Err(e) if e.kind() == ErrorKind::AccountChanged => Ok(Changes { more: true, ..Changes::default() }),
+            answer => answer,
+        }
     }
 
     /// Adds or replaces asset `name` of `record`. `file` must be a sealed memfd or a regular file outside
@@ -323,8 +341,7 @@ impl Store {
     pub fn remove_asset(&self, record: &str, name: &str, base: &str) -> Result<WriteResult> {
         check_name(record)?;
         check_name(name)?;
-        self.name()?;
-        self.backend.remove_asset(&self.zone, record, name, base)
+        self.bound(self.held()?, || self.backend.remove_asset(&self.zone, record, name, base))
     }
 
     /// Opens asset `name` of `record`. `version` `""` means the current version; it may name any live sibling.
@@ -346,16 +363,14 @@ impl Store {
     pub fn pin_asset(&self, record: &str, name: &str, pinned: bool) -> Result<AssetReply> {
         check_name(record)?;
         check_name(name)?;
-        self.name()?;
-        self.backend.pin_asset(&self.zone, record, name, pinned)
+        self.bound(self.held()?, || self.backend.pin_asset(&self.zone, record, name, pinned))
     }
 
     /// Lets asset `name`'s bytes on this device go. The only copy never goes: it answers [`AssetPlace::Here`].
     pub fn evict_asset(&self, record: &str, name: &str) -> Result<AssetReply> {
         check_name(record)?;
         check_name(name)?;
-        self.name()?;
-        self.backend.evict_asset(&self.zone, record, name)
+        self.bound(self.held()?, || self.backend.evict_asset(&self.zone, record, name))
     }
 
     /// Marks `record` as in use on this device for `seconds` (1 to 3600), renewable. The record needn't exist. With
@@ -365,15 +380,13 @@ impl Store {
         if seconds == 0 || seconds > MAX_LEASE_SECONDS {
             return Err(Error::new(ErrorKind::Invalid, "A lease lasts 1 to 3600 seconds."));
         }
-        self.name()?;
-        self.backend.lease(&self.zone, record, seconds, take_over)
+        self.bound(self.held()?, || self.backend.lease(&self.zone, record, seconds, take_over))
     }
 
     /// Gives up this device's lease on `record`.
     pub fn release(&self, record: &str) -> Result<Lease> {
         check_name(record)?;
-        self.name()?;
-        self.backend.release(&self.zone, record)
+        self.bound(self.held()?, || self.backend.release(&self.zone, record))
     }
 
     /// Reads `record`'s lease without taking it ("Playing on Living room TV"). Local read.
@@ -392,14 +405,12 @@ impl Store {
     /// conflict with nothing new in it.
     pub fn resolve_siblings(&self, record: &str, keep: &str) -> Result<WriteResult> {
         check_name(record)?;
-        self.name()?;
-        self.backend.resolve_siblings(&self.zone, record, keep)
+        self.bound(self.held()?, || self.backend.resolve_siblings(&self.zone, record, keep))
     }
 
     /// Deletes this zone on every device. Settings keeps it 30 days, where the person can restore it.
     pub fn delete_zone(&self) -> Result<()> {
-        self.name()?;
-        self.backend.delete_zone(&self.zone)
+        self.bound(self.held()?, || self.backend.delete_zone(&self.zone))
     }
 
     /// Subscribes to this store's zone: see [`Client::subscribe`].

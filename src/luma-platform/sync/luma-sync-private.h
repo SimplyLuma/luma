@@ -23,15 +23,17 @@ LumaSyncUsage *luma_sync_usage_new_from_variant (GVariant *usage, GVariant *limi
 gboolean luma_sync_label_is_valid (const char *label);
 
 /* Whose data the app holds (luma-sync-account.c). */
-typedef struct _LumaSyncHeld LumaSyncHeld;
-G_GNUC_INTERNAL LumaSyncHeld *luma_sync_held_for (GDBusConnection *connection);
-G_GNUC_INTERNAL gboolean luma_sync_held_get (LumaSyncHeld *held, const char *label, const char *token, char **account);
-G_GNUC_INTERNAL void luma_sync_held_asked (LumaSyncHeld *held, const char *account, gboolean seen);
-G_GNUC_INTERNAL void luma_sync_held_fetched (LumaSyncHeld *held, const char *label, const char *token, const char *account,
-                                             const char *next, gboolean more);
-G_GNUC_INTERNAL gboolean luma_sync_held_is_mixed (const char *account);
-G_GNUC_INTERNAL void luma_sync_held_set_now (LumaSyncHeld *held, const char *account);
-G_GNUC_INTERNAL gboolean luma_sync_held_is_now (LumaSyncHeld *held, const char *account);
+G_GNUC_INTERNAL void luma_sync_held_use (GDBusConnection *connection);
+G_GNUC_INTERNAL gboolean luma_sync_held_of (const char *label, gboolean reading, char **account);
+G_GNUC_INTERNAL gboolean luma_sync_held_first (char **account);
+G_GNUC_INTERNAL gboolean luma_sync_held_at (const char *label, const char *from, char **account);
+G_GNUC_INTERNAL void luma_sync_held_asked (const char *account, gboolean by_app);
+G_GNUC_INTERNAL void luma_sync_held_read (const char *label, const char *from, const char *account, const char *next);
+G_GNUC_INTERNAL void luma_sync_held_starts_over (const char *label, const char *account, gboolean refused);
+
+/* The account the service was told last. Nobody names another one while a call without options relies on it. */
+extern G_GNUC_INTERNAL GRWLock luma_sync_naming;
+extern G_GNUC_INTERNAL char *luma_sync_named;
 
 /* The store's data when there is no portal: the portal's methods, answered from files in the app's data folder
  * (luma-sync-local.c). Arguments and answers are exactly the portal's, so one parser serves both. */

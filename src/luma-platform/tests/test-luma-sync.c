@@ -303,6 +303,7 @@ static const char portal_xml[] =
   "<arg type='aa{sv}' direction='out'/><arg type='s' direction='out'/><arg type='b' direction='out'/></method>"
   "<method name='Get'><arg type='s' direction='in'/><arg type='s' direction='in'/>"
   "<arg type='b' direction='out'/><arg type='a{sv}' direction='out'/></method>"
+  "<method name='List'><arg type='s' direction='in'/><arg type='s' direction='in'/><arg type='u' direction='in'/><arg type='aa{sv}' direction='out'/><arg type='s' direction='out'/></method>"
   "<method name='DeleteZone'><arg type='s' direction='in'/></method>"
   "<property name='version' type='u' access='read'/>"
   "</interface></node>";
@@ -311,6 +312,8 @@ static const char portal_xml[] =
  * changes them waits for no call. */
 static const char *account, *named;
 static int writes[2];
+static GSList *slow_calls;
+static int slow_count;
 
 static gboolean
 fake_refuses (const char *method, GVariant *params, GDBusMethodInvocation *inv)
@@ -341,14 +344,23 @@ fake_call (GDBusConnection *c G_GNUC_UNUSED, const char *sender G_GNUC_UNUSED, c
     return;
   if (g_str_equal (method, "FetchChanges"))
     {
-      /* Two pages; a token names its account. */
+      /* Three pages; a token names its account and its page. */
       const char *token;
-      g_autofree char *second = g_strdup_printf ("%s.2", account), *end = g_strdup_printf ("%s.3", account);
+      g_autofree char *next = NULL;
+      int at;
       g_variant_get_child (params, 1, "&s", &token);
+      at = *token ? token[strlen (token) - 1] - '0' : 0;
+      next = g_strdup_printf ("%s.%d", account, MIN (at + 1, 3));
       if (*token && !g_str_has_prefix (token, account))
         g_dbus_method_invocation_return_value (inv, g_variant_new ("(aa{sv}sb)", NULL, "", TRUE));
       else
-        g_dbus_method_invocation_return_value (inv, g_variant_new ("(aa{sv}sb)", NULL, *token ? end : second, !*token));
+        g_dbus_method_invocation_return_value (inv, g_variant_new ("(aa{sv}sb)", NULL, next, at < 2));
+    }
+  else if (g_str_equal (method, "List"))
+    {
+      const char *after;
+      g_variant_get_child (params, 1, "&s", &after);
+      g_dbus_method_invocation_return_value (inv, g_variant_new ("(aa{sv}s)", NULL, *after ? "" : "half"));
     }
   else if (g_str_equal (method, "Get"))
     g_dbus_method_invocation_return_value (inv, g_variant_new ("(ba{sv})", FALSE, NULL));
@@ -377,6 +389,12 @@ fake_call (GDBusConnection *c G_GNUC_UNUSED, const char *sender G_GNUC_UNUSED, c
       g_autoptr(GVariant) records = g_variant_get_child_value (params, 1);
       const char *name;
       g_variant_get_child (records, 0, "(&s@ays)", &name, NULL, NULL);
+      if (g_str_equal (name, "slow"))     /* the service takes its time for it: never answered */
+        {
+          slow_calls = g_slist_prepend (slow_calls, inv);
+          g_atomic_int_inc (&slow_count);
+          return;
+        }
       if (account)
         writes[account[0] == 'b']++;
       g_variant_builder_add (&rec, "{sv}", "name", g_variant_new_string (name));
@@ -587,6 +605,33 @@ page (LumaSyncStore *store, char **token, gboolean *more)
   return luma_sync_changes_get_reset (changes);
 }
 
+/* Pages from *token on to the end; how often it was told to start over. */
+static int
+pages (LumaSyncStore *store, char **token)
+{
+  gboolean more = TRUE;
+  int resets = 0;
+
+  for (int i = 0; more; i++)
+    {
+      g_assert_cmpint (i, <, 20);
+      resets += page (store, token, &more);
+    }
+  return resets;
+}
+
+static gboolean
+list_is_refused (LumaSyncStore *store, const char *after)
+{
+  g_autoptr(GError) error = NULL;
+  g_autoptr(GPtrArray) records = luma_sync_store_list (store, after, 0, NULL, &error);
+
+  if (records != NULL)
+    return FALSE;
+  g_assert_error (error, LUMA_SYNC_ERROR, LUMA_SYNC_ERROR_ACCOUNT_CHANGED);
+  return TRUE;
+}
+
 static void on_account (LumaSyncStore *s G_GNUC_UNUSED, GParamSpec *p G_GNUC_UNUSED, gpointer count) { (*(int *) count)++; }
 static void on_done (GObject *s G_GNUC_UNUSED, GAsyncResult *r, gpointer out) { *(GAsyncResult **) out = g_object_ref (r); }
 
@@ -629,7 +674,8 @@ test_accounts (void)
   g_assert_error (error, LUMA_SYNC_ERROR, LUMA_SYNC_ERROR_ACCOUNT_CHANGED);
   g_clear_error (&error);
 
-  /* A fetch from the start to the end does, for its zone. */
+  /* A fetch from the start to the end does, for its zone; first the app hears that it has to start over. */
+  g_assert_true (page (store, &token, &more));
   g_assert_false (page (store, &token, &more));
   g_assert_true (more);
   g_assert_true (put_is_refused (store));
@@ -637,9 +683,7 @@ test_accounts (void)
   g_assert_true (put_is_refused (store));
   g_assert_true (page (store, &token, &more));
   account = "b";
-  g_assert_false (page (store, &token, &more));
-  g_assert_false (page (store, &token, &more));
-  g_assert_false (more);
+  g_assert_cmpint (pages (store, &token), ==, 0);
   g_assert_cmpint (writes[1], ==, 0);
   g_assert_false (put_is_refused (store));
   g_assert_false (forget_is_refused (store));
@@ -669,6 +713,95 @@ test_accounts (void)
   portal_down (&fake, bus);
 }
 
+/* Two fetch loops, each with its own token, and a list: all get to the end, and then the zone is the new account's. */
+static void
+test_accounts_loops (void)
+{
+  g_autoptr(GTestDBus) bus = g_test_dbus_new (G_TEST_DBUS_NONE);
+  FakePortal fake = { 0 };
+  g_autoptr(LumaSyncStore) store = NULL;
+  char *tokens[2] = { NULL, NULL };
+  gboolean more[2] = { TRUE, TRUE };
+
+  account = "a";
+  portal_up (&fake, bus);
+  store = luma_sync_store_new ("saves", NULL);
+  pages (store, &tokens[0]);
+  pages (store, &tokens[1]);
+  account = "b";
+  for (int i = 0; more[0] || more[1]; i++)
+    {
+      g_assert_cmpint (i, <, 20);
+      if (more[i % 2])
+        page (store, &tokens[i % 2], &more[i % 2]);
+    }
+  g_assert_false (put_is_refused (store));
+
+  account = "a";
+  g_assert_true (list_is_refused (store, NULL));
+  g_assert_false (list_is_refused (store, NULL));
+  g_assert_true (put_is_refused (store));
+  g_assert_false (list_is_refused (store, "half"));
+  g_assert_false (put_is_refused (store));
+
+  account = NULL;
+  g_free (tokens[0]);
+  g_free (tokens[1]);
+  g_clear_object (&store);
+  portal_down (&fake, bus);
+}
+
+/* What the app asked for while it held a's data stays a's, however long it waits for one of the pool's threads. */
+static void
+test_accounts_queued (void)
+{
+  g_autoptr(GTestDBus) bus = g_test_dbus_new (G_TEST_DBUS_NONE);
+  FakePortal fake = { 0 };
+  g_autoptr(LumaSyncStore) store = NULL;
+  g_autoptr(GCancellable) cancel = g_cancellable_new ();
+  g_autoptr(GBytes) value = b ("a's value");
+  g_autoptr(GError) error = NULL;
+  g_autofree char *token = NULL;
+  GAsyncResult *slow[10] = { NULL }, *put = NULL, *opened = NULL;
+
+  account = "a";
+  writes[0] = writes[1] = 0;
+  portal_up (&fake, bus);
+  store = luma_sync_store_new ("saves", NULL);
+  g_assert_false (put_is_refused (store));
+  for (guint i = 0; i < G_N_ELEMENTS (slow); i++)
+    luma_sync_store_put (store, "slow", value, NULL, LUMA_SYNC_CONFLICT_KEEP_BOTH, cancel, on_done, &slow[i]);
+  while (g_atomic_int_get (&slow_count) < (int) G_N_ELEMENTS (slow))
+    g_usleep (1000);
+  luma_sync_store_put (store, "slot1", value, NULL, LUMA_SYNC_CONFLICT_KEEP_BOTH, NULL, on_done, &put);
+  luma_sync_store_open_asset (store, "slot1", "f", NULL, NULL, on_done, &opened);
+
+  account = "b";
+  pages (store, &token);
+  while (put == NULL || opened == NULL)
+    g_main_context_iteration (NULL, TRUE);
+  g_assert_null (luma_sync_store_put_finish (store, put, &error));
+  g_assert_error (error, LUMA_SYNC_ERROR, LUMA_SYNC_ERROR_ACCOUNT_CHANGED);
+  g_clear_error (&error);
+  g_assert_null (luma_sync_store_open_asset_finish (store, opened, &error));
+  g_assert_error (error, LUMA_SYNC_ERROR, LUMA_SYNC_ERROR_ACCOUNT_CHANGED);
+  g_assert_cmpint (writes[1], ==, 0);
+  g_assert_false (put_is_refused (store));
+
+  g_cancellable_cancel (cancel);
+  for (guint i = 0; i < G_N_ELEMENTS (slow); i++)
+    {
+      while (slow[i] == NULL)
+        g_main_context_iteration (NULL, TRUE);
+      g_object_unref (slow[i]);
+    }
+  g_object_unref (put);
+  g_object_unref (opened);
+  account = NULL;
+  g_clear_object (&store);
+  portal_down (&fake, bus);
+}
+
 int
 main (int argc, char **argv)
 {
@@ -685,5 +818,7 @@ main (int argc, char **argv)
   g_test_add_func ("/sync/local/async", test_local_async);
   g_test_add_func ("/sync/portal", test_portal);
   g_test_add_func ("/sync/accounts", test_accounts);
+  g_test_add_func ("/sync/accounts-loops", test_accounts_loops);
+  g_test_add_func ("/sync/accounts-queued", test_accounts_queued);
   return g_test_run ();
 }

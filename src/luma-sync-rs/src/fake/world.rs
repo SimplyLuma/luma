@@ -109,6 +109,10 @@ struct HubZone {
 
 pub(super) struct Machine {
     account: String,
+    /// Nobody has signed in yet.
+    nobody: bool,
+    /// The store is from before anybody had, so `""` stays right for it.
+    nobodys: bool,
     kept: HashMap<String, Kept>,
     name: String,
     class: DeviceClass,
@@ -153,11 +157,7 @@ pub(super) struct World {
     mounted: String,
     hubs: HashMap<String, Hub>,
     stores: u64,
-    /// The account each connection asked about (`None`: it heard of another one and hasn't asked since), and the one it
-    /// was told to start over for.
-    told: HashMap<u64, Option<String>>,
-    restarted: HashMap<u64, String>,
-    /// The connections that name the account in their calls: the one they named last, `None` once it was another one's.
+    /// Whose data each connection works with: the account it named last, `None` once that was another one than signed in.
     named: HashMap<u64, Option<String>>,
     pub devices: Vec<Machine>,
     pub labels: Option<Vec<String>>,
@@ -177,8 +177,6 @@ impl Default for World {
             mounted: String::new(),
             hubs: HashMap::new(),
             stores: 1 << 32,
-            told: HashMap::new(),
-            restarted: HashMap::new(),
             named: HashMap::new(),
             devices: vec![],
             labels: None,
@@ -248,6 +246,8 @@ impl World {
     pub fn add_device(&mut self, name: &str, class: DeviceClass) -> usize {
         self.devices.push(Machine {
             account: String::new(),
+            nobody: false,
+            nobodys: false,
             kept: HashMap::new(),
             name: name.to_owned(),
             class,
@@ -312,7 +312,7 @@ impl World {
             return info;
         }
         info.usage = Some(self.usage(d));
-        info.account = Some(format!("account:{d}:{}", device.account));
+        info.account = Some(if device.nobody { String::new() } else { format!("account:{d}:{}", device.account) });
         info.labels = if device.status == Status::NotApproved { Some(vec![]) } else { self.labels.clone() };
         info.zones = device.zones.keys().map(|label| (label.clone(), info.for_zone(label))).collect();
         info.status = zone.map_or(device.status, |zone| info.for_zone(zone));
@@ -401,6 +401,14 @@ impl World {
     }
 
     pub fn sign_in(&mut self, d: usize, account: &str) {
+        if std::mem::take(&mut self.devices[d].nobody) {
+            // What the app wrote until now is theirs: for the app nothing changes but the status.
+            let before = std::mem::replace(&mut self.devices[d].account, account.to_owned());
+            for named in self.named.values_mut().filter(|named| **named == Some(before.clone())) {
+                *named = Some(account.to_owned());
+            }
+            return self.set_status(d, Status::Available);
+        }
         if self.devices[d].account == account {
             return;
         }
@@ -421,65 +429,38 @@ impl World {
         let left = std::mem::replace(&mut device.account, account.to_owned());
         device.kept.insert(left, before);
         let zones: Vec<String> = device.subscriptions.iter().flat_map(|sub| sub.zones.iter().cloned()).collect();
-        self.told.extend(device.subscriptions.iter().map(|sub| (sub.connection, None)));
         self.mount(d);
         self.open_subscribed(d, &zones);
         self.service_is_back(d);
     }
 
-    /// From this answer on the connection knows whose data it works with.
-    pub fn told(&mut self, d: usize, connection: u64) {
-        self.told.insert(connection, Some(self.devices[d].account.clone()));
-        self.restarted.remove(&connection);
-    }
-
-    /// A connection that asked about another account does nothing; a new one has nothing from before.
-    pub fn check_account(&mut self, d: usize, connection: u64) -> Result<()> {
-        let account = &self.devices[d].account;
-        if self.told.entry(connection).or_insert_with(|| Some(account.clone())).as_ref() == Some(account) {
-            return Ok(());
-        }
-        let kind = if self.named.contains_key(&connection) { ErrorKind::AccountChanged } else { ErrorKind::Failed };
-        Err(Error::new(kind, ANOTHER))
-    }
-
     /// The call says whose data it is about.
     pub fn name(&mut self, d: usize, connection: u64, account: &str) -> Result<()> {
-        let right = self.status(d, None).account.as_deref() == Some(account);
-        self.named.insert(connection, right.then(|| self.devices[d].account.clone()));
-        if !right {
-            return Err(Error::new(ErrorKind::AccountChanged, ANOTHER));
-        }
-        self.told(d, connection);
-        Ok(())
-    }
-
-    /// Before a call that changes something and can't say whose data it is about.
-    pub fn check_named(&self, d: usize, connection: u64) -> Result<()> {
-        match self.named.get(&connection) {
-            Some(named) if named.as_ref() != Some(&self.devices[d].account) => {
-                Err(Error::new(ErrorKind::AccountChanged, ANOTHER))
-            }
-            _ => Ok(()),
+        let device = &self.devices[d];
+        let right = self.status(d, None).account.as_deref() == Some(account) || (device.nobodys && account.is_empty());
+        self.named.insert(connection, right.then(|| device.account.clone()));
+        if right {
+            Ok(())
+        } else {
+            Err(Error::new(ErrorKind::AccountChanged, ANOTHER))
         }
     }
 
-    /// `fetch_changes` from a connection that hasn't asked since the change: told to start over, it knows once it does.
-    /// Not if the change was signalled to it: then only the status says whose the records are.
-    pub fn starts_over(&mut self, d: usize, connection: u64, token: &str) -> Result<bool> {
-        let Err(error) = self.check_account(d, connection) else {
-            return Ok(false);
-        };
-        let account = self.devices[d].account.clone();
-        if token.is_empty() && self.restarted.get(&connection) == Some(&account) {
-            if self.told.get(&connection) == Some(&None) {
-                return Err(error);
-            }
-            self.told(d, connection);
-            return Ok(false);
+    /// A call that can't say whose data it is about gets the account's that the connection named last.
+    pub fn check_account(&mut self, d: usize, connection: u64) -> Result<()> {
+        let account = &self.devices[d].account;
+        let named = self.named.entry(connection).or_insert_with(|| Some(account.clone()));
+        if named.as_ref() == Some(account) {
+            Ok(())
+        } else {
+            Err(Error::new(ErrorKind::AccountChanged, ANOTHER))
         }
-        self.restarted.insert(connection, account);
-        Ok(true)
+    }
+
+    /// As on a new device: `account` is `""`.
+    pub fn nobody_yet(&mut self, d: usize) {
+        (self.devices[d].nobody, self.devices[d].nobodys) = (true, true);
+        self.set_status(d, Status::NoAccount);
     }
 
     pub fn portal_is_back(&mut self, d: usize) {

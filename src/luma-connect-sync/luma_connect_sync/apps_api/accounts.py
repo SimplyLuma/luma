@@ -49,10 +49,6 @@ MAX_READS = 10
 CHANGED = "Another Luma account is signed in on this device now. Ask for the status, then fetch from the start."
 
 
-# What changes something and has no options to name an account in.
-UNNAMED = {"delete_zone", "remove_asset", "resolve_siblings", "lease", "release", "pin_asset", "evict_asset"}
-
-
 def scope_of(kind: str, name: str) -> str:
     return kind[0] + hashlib.sha256(crypto.lp("luma-sync-app-scope-v1", kind, name)).hexdigest()[:32]
 
@@ -78,8 +74,8 @@ def in_account(method):
     @wraps(method)
     def call(self, ctx, *args, **kwargs):
         with self.pinned(ctx.binding):
-            if ctx.store is not None and (method.__name__ in UNNAMED or not ctx.knows):
-                self.check_told(ctx, method.__name__)
+            if method.__name__ != "fetch_changes" and ctx.store is not None:
+                self.check_told(ctx)
             return method(self, ctx, *args, **kwargs)
     return call
 
@@ -431,12 +427,10 @@ class Accounts:
         if not right:
             raise ApiError("account_changed", CHANGED)
 
-    def check_told(self, ctx, method: str) -> None:
+    def check_told(self, ctx) -> None:
         with self.lock:
             names = self.told.get(ctx.caller.sender, [])[2:]
-            if names and method in UNNAMED and names != [ctx.binding.scope]:
-                raise ApiError("account_changed", CHANGED)
-        if not ctx.knows and method != "fetch_changes":
+        if not ctx.knows or names not in ([], [ctx.binding.scope]):
             raise ApiError("account_changed" if names else "failed", CHANGED)
 
     def _starts_over(self, ctx, token: str) -> bool:

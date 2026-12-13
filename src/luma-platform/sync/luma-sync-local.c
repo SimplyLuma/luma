@@ -217,7 +217,7 @@ read_variant (const char *path, const GVariantType *type)
     return NULL;
   bytes = g_bytes_new_take (data, size);
   value = g_variant_new_from_bytes (type, bytes, FALSE);
-  return g_variant_ref_sink (g_variant_get_normal_form (value));
+  return g_variant_take_ref (g_variant_get_normal_form (value));
 }
 
 /* (epoch, seq) of a zone. */
@@ -468,7 +468,7 @@ version_out (LumaSyncLocal *local, const char *zone, const char *name, GVariant 
     }
   g_variant_builder_add (&b, "{sv}", "name", g_variant_new_string (name));
   g_variant_builder_add (&b, "{sv}", "version", g_variant_new_string (v_id (v)));
-  g_variant_builder_add (&b, "{sv}", "value", value ? g_variant_ref (value) : g_variant_new_bytestring (""));
+  g_variant_builder_add (&b, "{sv}", "value", value ? value : g_variant_new_bytestring (""));
   g_variant_builder_add (&b, "{sv}", "time_ms", g_variant_new_int64 (v_time (v)));
   g_variant_builder_add (&b, "{sv}", "flags", g_variant_new_uint32 (flags | F_MINE));
   g_variant_builder_add (&b, "{sv}", "writer", device_local ());
