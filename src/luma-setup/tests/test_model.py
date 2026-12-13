@@ -12,14 +12,14 @@ from luma_setup.model import (Setup, host_name, mismatch, slug, strength,  # noq
 class Names(unittest.TestCase):
     def test_username_follows_the_first_name(self):
         s = Setup()
-        s.set_name("Nick McMillan")
-        self.assertEqual(s.username, "nick")
+        s.set_name("Robin Hale")
+        self.assertEqual(s.username, "robin")
         s.set_name("Zoë Ångström")
         self.assertEqual(s.username, "zoe")
 
     def test_an_edited_username_stays(self):
         s = Setup()
-        s.set_name("Nick")
+        s.set_name("Robin")
         self.assertEqual(s.set_username("N.Mc-Millan"), "nmcmillan")
         s.set_name("Nicholas")
         self.assertEqual(s.username, "nmcmillan")
@@ -27,16 +27,16 @@ class Names(unittest.TestCase):
     def test_device_name_and_host(self):
         s = Setup()
         self.assertEqual(s.device_name, "Luma")
-        s.set_name("Nick McMillan")
-        self.assertEqual(s.device_name, "Nick’s Luma")
-        self.assertEqual(host_name(s.device_name), "nicks-luma")
+        s.set_name("Robin Hale")
+        self.assertEqual(s.device_name, "Robin’s Luma")
+        self.assertEqual(host_name(s.device_name), "robins-luma")
         s.set_device("Living Room TV")
         s.set_name("Someone Else")
         self.assertEqual(host_name(s.device_name), "living-room-tv")
         self.assertEqual(host_name("   "), "luma")
         self.assertEqual(host_name("Atlas’s Luma"), "atlas-luma")
         self.assertEqual(host_name("James's TV"), "james-tv")
-        self.assertEqual(host_name("Nick’s Luma"), "nicks-luma")
+        self.assertEqual(host_name("Robin’s Luma"), "robins-luma")
         self.assertEqual(host_name("Café's Tablet!"), "cafes-tablet")
 
     def test_slug(self):
@@ -47,8 +47,8 @@ class Names(unittest.TestCase):
         self.assertTrue(username_problem("root"))
         self.assertTrue(username_problem("luma"))
         self.assertTrue(username_problem("9lives"))
-        self.assertTrue(username_problem("nick", taken=lambda n: n == "nick"))
-        self.assertEqual(username_problem("nick", taken=lambda n: False), "")
+        self.assertTrue(username_problem("robin", taken=lambda n: n == "robin"))
+        self.assertEqual(username_problem("robin", taken=lambda n: False), "")
 
 
 class Passwords(unittest.TestCase):
@@ -67,7 +67,7 @@ class Passwords(unittest.TestCase):
     def test_ready_gates(self):
         s = Setup()
         self.assertFalse(s.ready("you", taken=lambda n: False))
-        s.set_name("Nick")
+        s.set_name("Robin")
         s.password = "x"
         s.again = "x"
         self.assertTrue(s.ready("you", taken=lambda n: False))
@@ -92,12 +92,12 @@ class Pages(unittest.TestCase):
 
     def test_payload(self):
         s = Setup()
-        s.set_name("Nick McMillan")
+        s.set_name("Robin Hale")
         s.password = s.again = "pw"
         p = s.payload()
-        self.assertEqual(p["username"], "nick")
-        self.assertEqual(p["static_hostname"], "nicks-luma")
-        self.assertEqual(p["pretty_hostname"], "Nick’s Luma")
+        self.assertEqual(p["username"], "robin")
+        self.assertEqual(p["static_hostname"], "robins-luma")
+        self.assertEqual(p["pretty_hostname"], "Robin’s Luma")
         self.assertFalse(p["ntp"])
 
 

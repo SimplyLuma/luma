@@ -22,9 +22,9 @@ class ComputerName(unittest.TestCase):
         (self.dmi / field).write_text(text)
 
     def test_explicit_pretty_hostname_precedes_firmware_and_static(self):
-        self.info.write_text('PRETTY_HOSTNAME="Nick’s Spectre"\n')
+        self.info.write_text('PRETTY_HOSTNAME="Robin’s Spectre"\n')
         self.firmware('product_version', 'Type1ProductConfigId')
-        self.assertEqual(self.name('nicks-spectre'), 'Nick’s Spectre')
+        self.assertEqual(self.name('robins-spectre'), 'Robin’s Spectre')
 
     def test_explicit_static_name_is_kept(self):
         self.firmware('product_version', 'ThinkPad T14s')

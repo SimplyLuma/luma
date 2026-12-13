@@ -216,11 +216,11 @@ class Plans(unittest.TestCase):
             camera_media.sender_plan("cam", lambda f: not f.endswith("enc"))
 
     def test_receiver_is_a_pipewire_camera(self) -> None:
-        decoder, steps = camera_media.receiver_plan("Nick's\x07 Surface", "ab" * 32, lambda f: f != "vah264dec")
+        decoder, steps = camera_media.receiver_plan("Robin's\x07 Surface", "ab" * 32, lambda f: f != "vah264dec")
         self.assertEqual(decoder, "openh264dec")
         props = dict(steps)["pipewiresink"]["stream-properties"]
         self.assertEqual((props["media.class"], props["media.role"]), ("Video/Source", "Camera"))
-        self.assertEqual(props["node.description"], "Nick's Surface Camera")
+        self.assertEqual(props["node.description"], "Robin's Surface Camera")
         self.assertNotIn("ab" * 8, props["node.name"], "the node name does not show the pin")
         with self.assertRaisesRegex(camera_media.Unavailable, "camera-sink"):
             camera_media.receiver_plan("x", "y", lambda f: f != "pipewiresink")

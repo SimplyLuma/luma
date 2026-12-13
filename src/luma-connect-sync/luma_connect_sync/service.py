@@ -25,11 +25,14 @@ from gi.repository import Gio, GLib  # noqa: E402
 from . import appdata, callers, camera_media, crypto, handoff  # noqa: E402
 from .account import SyncStateError  # noqa: E402
 from .hub import HubError, Offline  # noqa: E402
+from .hub import refuses as hub_turns_away  # noqa: E402
 from .logind_lock import LockedHintWatch  # noqa: E402
+from .longpoll import LongPoll  # noqa: E402
 from .quiet import Watcher  # noqa: E402
 from .sync import Sync, make_apps  # noqa: E402
 from .apps_api.dbus import AppsPortal  # noqa: E402
 from .overview_dbus import OverviewMethods, register as register_overview  # noqa: E402
+from .records_dbus import RecordsMethods, register as register_records  # noqa: E402
 
 BUS_NAME = "org.projectluma.ConnectSync1"
 OBJECT_PATH = "/org/projectluma/ConnectSync1"
@@ -38,6 +41,7 @@ ERROR = "org.projectluma.ConnectSync1.Error"
 REVEAL_ACTION = "org.projectluma.connect-sync.reveal-recovery-key"
 MANAGE_ACTION = "org.projectluma.connect-sync.manage"      # approve a device, remove one, delete synced data, turn Sync off
 IDLE_WAIT = 240           # long-poll: about 15 requests an hour while nothing happens
+REFUSED_RETRY = 60.0      # the longest pause before asking again while the Hub turns this device away
 BURST_SETTLE = 1.0        # a burst of wakes (one Hub notice per change of a slider drag) is one full cycle,
 BURST_MAX = 5.0           # BURST_SETTLE after the last, at most BURST_MAX after the first
 log = logging.getLogger("luma-connect-sync")
@@ -50,6 +54,11 @@ TRUSTED_ONLY = {"ReplaceRecoveryKey", "ProbeAccount", "ConfirmJoin", "Acknowledg
 # Join approvals: also Luma's approvals agent (luma-approvals, Approvers= in /usr/lib/luma-os/session-shells.d), which
 # shows them in sessions whose shell has no Luma approval card. It reaches nothing else here.
 APPROVAL_METHODS = {"ListJoinRequests", "ApproveJoin", "DenyJoin"}
+# Calls on the offers thread (see Service.offers_pool).
+OFFER_METHODS = {"PublishGlideOffer", "WithdrawGlideOffer", "PublishHopOffer", "WithdrawHopOffer", "PublishNearbyOffer",
+                 "WithdrawNearbyOffer"}
+# Seconds between tries to offer again while the Hub can't be reached after the network came back (about a minute).
+OFFER_RETRY = (1, 2, 4, 8, 15, 30)
 # Universal Clipboard: only the Shell reads and writes the clipboard (clipboard.py).
 TRUSTED_ONLY |= {"PublishClipboard", "GetClipboard", "TakeClipboard", "CopiedHere"}
 # Continuity Camera: only the Shell and Settings turn a camera on another device on.
@@ -71,7 +80,7 @@ def introspection() -> str:
     raise FileNotFoundError("org.projectluma.ConnectSync1.xml")
 
 
-class Service(OverviewMethods):
+class Service(OverviewMethods, RecordsMethods):
     def __init__(self, sync: Sync | None = None) -> None:
         self.apps = (sync.apps_api, sync.apps_cycle) if sync is not None else make_apps()
         try:
@@ -89,6 +98,10 @@ class Service(OverviewMethods):
         self.poll_wake = threading.Event()  # set once Sync is on here: the long-poll starts
         self.stop = threading.Event()
         self.pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="dbus")
+        # Glide, Hop and Nearby offers never wait behind other calls (a Continue snapshot, a camera offer): a device
+        # waking up is listed on the others as soon as its offer is out. One thread keeps publish and withdraw in order.
+        self.offers_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="offers")
+        self._offers_round = 0
         self.connection: Gio.DBusConnection | None = None
         self.setup = None
         self.seq = 0
@@ -232,8 +245,14 @@ class Service(OverviewMethods):
         except Exception:  # noqa: BLE001 - logged; the next look tries again
             log.exception("continue: the 5-minute look failed")
 
+    def _ask_account(self) -> None:
+        """The Hub turned a wait away, or takes them again: the next cycle asks for the account, however idle this
+        device is. Only that second answer changes the status."""
+        self.sync.recheck = True
+        self.wake.set()
+
     def poller(self) -> None:
-        attempt = 0
+        attempt, poll = 0, LongPoll()
         while not self.stop.is_set():
             if self.sync is None or not self.sync.account.activated():
                 # Nothing to wait for on the Hub until Sync is turned on here (the sync thread says when it is).
@@ -241,18 +260,25 @@ class Service(OverviewMethods):
                 self.poll_wake.clear()
                 continue
             try:
-                registry = self.apps[0].registry.version if self.apps[0] is not None else -1
-                answer = self.sync.hub.get(f"wait?after={self.seq}&timeout={IDLE_WAIT}&registry={registry}", timeout=IDLE_WAIT + 30)
+                query, timeout = f"after={self.seq}", IDLE_WAIT
+                if self.apps[1] is not None:
+                    version, timeout, fetch = poll.ask(self.apps[0].registry.version, IDLE_WAIT)
+                    query += f"&registry={version}"
+                    if fetch:
+                        self.apps[1].hint = poll.registry   # the registry changed: fetch it now, not in 6 hours (§10.3)
+                        self.wake.set()
+                if self.sync.hub_refuses():
+                    timeout = 0                         # answered at once when the Hub takes this device again
+                started = time.monotonic()
+                answer = self.sync.hub.get(f"wait?{query}&timeout={timeout}", timeout=timeout + 30)
                 seq = int(answer["seq"])
                 attempt = 0
-                hinted = answer.get("registry")
-                if isinstance(hinted, int) and self.apps[1] is not None and hinted != registry:
-                    self.apps[1].hint = hinted          # the registry changed: fetch it now, not in 6 hours (§10.3)
-                    self.wake.set()
+                news = poll.told(answer.get("registry")) or seq > self.seq
+                if self.sync.hub_refuses():
+                    self._ask_account()
                 if self.sync.engine.heard(seq):
                     self.seq = max(self.seq, seq)       # only this device's own writes since the last listing
-                    continue
-                if seq != self.seq:
+                elif seq != self.seq:
                     first = self.seq == 0
                     self.seq = seq
                     # One zone listing for this sequence, shared by the settings pass, the light cycle below and every
@@ -268,12 +294,22 @@ class Service(OverviewMethods):
                     self.clipboard_wake.set()           # after the listing, so the clipboard reads it
                     self.wake.set()
                     self._pace()
+                self.stop.wait(poll.hold(started, timeout, news))
             except Offline:
                 attempt += 1
                 self.stop.wait(backoff(attempt))
             except HubError as error:
                 attempt += 1
-                self.stop.wait(error.retry_after or backoff(attempt))
+                pause = error.retry_after or backoff(attempt)
+                if hub_turns_away(error):
+                    pause = min(pause, REFUSED_RETRY)
+                    if not self.sync.hub_refuses():
+                        self._ask_account()
+                self.stop.wait(pause)
+            except Exception:  # noqa: BLE001 - an answer that makes no sense: this thread outlives it
+                attempt += 1
+                log.exception("The Hub's answer to a wait couldn't be read")
+                self.stop.wait(backoff(attempt))
 
     def _pace(self) -> None:
         """Past half the Hub's hourly allowance, changes elsewhere gather for a while before the next wait: a busy
@@ -339,6 +375,7 @@ class Service(OverviewMethods):
             self.connection = connection
             connection.register_object(OBJECT_PATH, node.interfaces[0], self._call, None, None)
             register_overview(connection, OBJECT_PATH, self._call)
+            register_records(connection, OBJECT_PATH, self._call)
             self.portal.register(connection)
             connection.signal_subscribe("org.freedesktop.Notifications", "org.freedesktop.Notifications", "ActionInvoked",
                                         "/org/freedesktop/Notifications", None, Gio.DBusSignalFlags.NONE, self._offer_answered)
@@ -399,7 +436,7 @@ class Service(OverviewMethods):
                 return
             self._flush_events()
             GLib.idle_add(invocation.return_value, result)
-        self.pool.submit(run)
+        (self.offers_pool if method in OFFER_METHODS else self.pool).submit(run)
 
     @staticmethod
     def _json(value) -> GLib.Variant:
@@ -1209,6 +1246,8 @@ class Service(OverviewMethods):
         if self._monitor is None or self._monitor.get_network_available():
             self.network.set()
         self.pool.submit(self._publish_continue, "resume")      # a session that didn't go out before sleep
+        if self.network.is_set():
+            self._offers_back("resume")
         self.wake.set()
 
     def _before_sleep(self) -> None:
@@ -1226,10 +1265,42 @@ class Service(OverviewMethods):
             return
         was = self.network.is_set()
         self.network.set()
+        if not was:
+            self._offers_back("network")
         if self.handoff.pending:
             self.pool.submit(self._publish_continue, "network")
         if not was:
             self.wake.set()
+
+    def _offers_back(self, why: str) -> None:
+        """The network is (maybe) back: this device's offers go out again now, on their own thread, and again after
+        OFFER_RETRY while the Hub can't be reached yet (Wi-Fi up a moment before DNS). A newer round replaces this one."""
+        self._offers_round += 1
+        self.offers_pool.submit(self._offers_try, why, self._offers_round, 0, time.monotonic())
+
+    def _offers_try(self, why: str, round_: int, attempt: int, started: float) -> None:
+        if round_ != self._offers_round or self.sync is None or not self.network.is_set():
+            return
+        try:
+            results = self.sync.refresh_offers()
+        except Exception:  # noqa: BLE001 - logged; the clients' own renewals still come
+            log.exception("offers: offering again after the %s failed", why)
+            return
+        self._flush_events()
+        waiting = sorted(zone for zone, result in results.items() if result in ("offline", "paused"))
+        if not waiting:
+            if any(result == "published" for result in results.values()):
+                log.info("offers: %s after the %s (%d ms)", ", ".join(f"{z} {r}" for z, r in sorted(results.items())),
+                         why, (time.monotonic() - started) * 1000)
+            return
+        if attempt >= len(OFFER_RETRY):
+            log.info("offers: %s still waiting for the Hub after the %s; the clients renew them", ", ".join(waiting), why)
+            return
+
+        def again() -> bool:
+            self.offers_pool.submit(self._offers_try, why, round_, attempt + 1, started)
+            return False
+        GLib.timeout_add(int(OFFER_RETRY[attempt] * 1000), again)
 
     # ------------------------------------------------------------ callers and polkit
     def _pid(self, sender: str) -> int:

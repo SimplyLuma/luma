@@ -23,7 +23,7 @@ from . import apps, apps_used, appdata, camera, clipboard, glide, hop, nearby, p
 from . import quiet as quiet_points
 from .account import Account, SyncStateError
 from .engine import Engine, LocalState, state_directory
-from .hub import OFFLINE, Hub, HubError, Offline, load_registration
+from .hub import OFFLINE, Hub, HubError, Offline, load_registration, refuses
 from .keystore import KeystoreError, open_keystore
 from .settings_choice import Choices
 
@@ -130,6 +130,8 @@ class Sync:
         if self.local.get("device_class") != own:
             self.local.put("device_class", own)
         return own
+
+    recheck = False                         # the next cycle asks the Hub for the account, idle or not (service.poller)
 
     def __init__(self, apps=None, *, service: bool = False) -> None:
         registration = load_registration()
@@ -265,7 +267,7 @@ class Sync:
 
     def idle(self, remote_seq: int | None) -> bool:
         """Nothing new on the Hub since the last full cycle, and nothing new here: skip the cycle entirely."""
-        if remote_seq is None or remote_seq != self.local.get("cycle_seq"):
+        if self.recheck or remote_seq is None or remote_seq != self.local.get("cycle_seq"):
             return False
         if self.apps_cycle is not None and self.apps_cycle.has_work():
             return False
@@ -300,7 +302,8 @@ class Sync:
             # Off until the person turns it on here: no Hub request, no network at all.
             return self._record("new", "Sync is off on this device.")
         with self.exclusive():
-            if (only_app is None and self._listed_for(remote_seq) and self.last.get("state") == "up_to_date"
+            recheck, self.recheck = self.recheck, False
+            if (only_app is None and not recheck and self._listed_for(remote_seq) and self.last.get("state") == "up_to_date"
                     and settings["enabled"] and self._only_light_zones_changed()):
                 # The wait's own listing shows only Continue or settings zones moved: no account or zone request.
                 return self._light(listing=self._listed(), seq=remote_seq, started=started, requests_at_start=requests_at_start)
@@ -315,9 +318,10 @@ class Sync:
             except Offline as error:
                 return self._offline(error)
             except HubError as error:
-                if error.status == 401:
-                    return self._record("revoked", "This device was removed from Luma Connect.")
-                if error.code == "not_enabled":     # the Hub lets only some accounts use Sync (owner-only for now)
+                refused = refuses(error)
+                if refused == "not_enrolled":
+                    return self._record("revoked", "This device was removed from Luma Connect.", code=refused)
+                if refused == "not_enabled":     # the Hub lets only some accounts use Sync (owner-only for now)
                     return self._record("attention", "Sync isn't open to this account yet. Everything on this device stays.",
                                         code="not_enabled")
                 if error.status == 429:
@@ -467,6 +471,24 @@ class Sync:
             except (Offline, HubError) as error:
                 log.info("%s: the offer is sealed again on the next cycle (%s)", offers.ZONE, error)
 
+    def refresh_offers(self) -> dict[str, str]:
+        """The network is back (a resume, a new Wi-Fi): this device's Glide, Hop and Nearby offers go out again first,
+        so the other devices can list it within seconds instead of after the cycle or the clients' next renewal.
+        What became of each ("published", "unchanged", "offline", ...); "offline" or "paused" asks for another try."""
+        out = {}
+        for offers in (self.glide, self.hop, self.nearby):
+            try:
+                result = offers.republish()
+            except Offline:
+                result = "offline"
+            except HubError as error:
+                result = "paused" if error.status == 429 else "failed"
+                if result == "failed":
+                    log.warning("%s: the offer didn't go out after the network came back (%s)", offers.ZONE, error)
+            if result is not None:
+                out[offers.ZONE] = result
+        return out
+
     def _only_light_zones_changed(self) -> bool:
         """Every zone with something new since this device last read it is the Continue, Glide, Hop or Nearby zone or a settings zone,
         nothing changed here, and the sequence moved because of one (not a join, a device or a key change)."""
@@ -506,7 +528,11 @@ class Sync:
 
     def hub_refuses(self) -> bool:
         """The Hub doesn't let this account use Sync (any more): nothing leaves, whatever this device still holds."""
-        return (self.last or {}).get("code") == "not_enabled"
+        return bool(self._refused(self.last or {}))
+
+    @staticmethod
+    def _refused(last: dict) -> str:
+        return str(last.get("refused") or (last.get("code") if last.get("code") in ("not_enabled", "not_enrolled") else ""))
 
     def _record(self, state: str, detail: str, **extra) -> dict:
         prev = self.local.get("last", {})
@@ -516,8 +542,13 @@ class Sync:
             self.last["last_sync"] = int(time.time())
         else:
             self.last["last_sync"] = self.local.get("last", {}).get("last_sync")
+        # Only the Hub's word ends a refusal, not an outage or a pause that comes after it.
+        refused = self._refused(self.last) or (self._refused(prev) if state == "offline" or extra.get("code") == "rate_limited" else "")
+        if refused:
+            self.last["refused"] = refused
         self.local.put("last", self.last)
-        if (prev.get("code") == "not_enabled") != self.hub_refuses() and getattr(self, "apps_api", None) is not None:
+        blocked = lambda last: bool(self._refused(last)) or last.get("state") == "revoked"  # noqa: E731
+        if blocked(prev) != blocked(self.last) and getattr(self, "apps_api", None) is not None:
             api = self.apps_api             # the apps' status follows (``no-account``): the service sends it after the cycle
             api.events.extend((key, "StatusChanged", "", {}) for key in list(api.status_seen))
         self.emit("StateChanged")

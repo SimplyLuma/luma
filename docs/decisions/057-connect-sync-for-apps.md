@@ -206,3 +206,12 @@ The API is gated. An app gets sync only after Luma approves it, Luma can withdra
    - *Review:* an adversarial security review of section 10 and the API before it ships, as for Connect Sync.
 2. **Phase 2:** ADR-052 applications (the proxy in the app's SELinux level); class-limited zones; on-demand bytes over the peer lane; Depot `sync.*` fields and the install chip; Settings rows (#543); developer mode; developer docs.
 3. **Phase 3:** `Document` (Automerge), `sync.group`, publisher continuity, the Android and web libraries.
+
+## Amendment 1 (2026-11-28): Luma's own apps on the host
+
+Section 1 refuses callers the portal names as the host. Some of Luma's own apps sync from the host: prairie-core-apps' sync worker (a user service, no sandbox) carries Photos' library and Notes. It used to run the engine itself with luma-connect-syncd's keys, which section 2.2 forbids.
+
+1. **Records interface.** luma-connect-syncd serves `org.projectluma.ConnectSync1.Records` beside the management interface: `GetZone`, `FetchChanges(zone, token)`, `Put(zone, records)`, `Delete(zone, records)`. Records are plaintext JSON over the caller's D-Bus connection; the service seals, pads (section 2.4) and opens them. No key leaves the service. Writes name the version they replace, a stale one answers a conflict with the current value, and the caller keeps its own copy and token, as `FetchChanges` in section 3.4.
+2. **Callers.** Judged as on `org.projectluma.ConnectSync1`: every sandboxed caller is refused, an unsandboxed program of the person's is allowed. Such a program could already read the keystore; the interface keeps keys out of its memory. There is no list of programs.
+3. **Zones.** Only zones declared in root-owned `/usr/share/luma/sync/records.d/*.json` (`{"app", "zones"}`), shipped in Luma's packages and so approved by the release process (section 10.2). A declaration that names a system zone is ignored whole. Zones keep their plain labels (`photos-library`), not `api:` names: the Hub still sees only keyed hashes.
+4. **Not for other apps.** Sandboxed apps, Luma's included, use the portal. A host app that moves into a sandbox moves to the portal and its `api:` zones.

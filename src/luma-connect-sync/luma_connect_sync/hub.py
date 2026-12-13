@@ -66,6 +66,17 @@ class Offline(HubError):
         super().__init__(0, message, "offline")
 
 
+def refuses(error: HubError) -> str:
+    """Why the Hub itself turns this device away: ``not_enabled`` (Sync isn't open to its account), ``not_enrolled`` (it was
+    removed from Luma Connect), or "" for everything else: no connection, a Hub that is restarting or busy, another
+    server's answer, a request the Hub couldn't check (``signature_required``: often a wrong clock here)."""
+    if error.status == 403 and error.code == "not_enabled":
+        return "not_enabled"
+    if error.status == 401 and error.body.get("error") and error.code != "signature_required":
+        return "not_enrolled"
+    return ""
+
+
 @dataclass
 class Registration:
     device: str
@@ -234,7 +245,10 @@ class Hub:
             except (TimeoutError, socket.timeout, ssl.SSLError, http.client.HTTPException, OSError) as error:
                 connection.close()
                 why = getattr(error, "reason", None) or str(error) or type(error).__name__
-                if attempt + 1 < tries and method in ("GET", "HEAD", "PUT") and "wait?" not in target:
+                # The Hub's name doesn't resolve: no network yet (just after a resume) rather than a lossy link. Asking
+                # again only holds the caller (each try waits on the resolver), so it is Offline now; whoever asked
+                # tries again when the network is back.
+                if not isinstance(error, socket.gaierror) and attempt + 1 < tries and method in ("GET", "HEAD", "PUT") and "wait?" not in target:
                     time.sleep(random.uniform(1.0, 3.0))
                     continue
                 self.warn("connection", f"{method} {parsed.path}: {why}")

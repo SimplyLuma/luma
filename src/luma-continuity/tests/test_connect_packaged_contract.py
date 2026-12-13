@@ -24,6 +24,9 @@ class ConnectPackagedContract(unittest.TestCase):
                 if len(parts)==4 and parts[:2]==['install','-Dm644'] and parts[2].endswith('.py'):
                     source=ROOT/parts[2]
                     if not source.is_file():
+                        # The RPM's source has only luma-continuity; Connect also ships shared prairie_apps modules.
+                        if not Path(parts[2]).is_relative_to('src/luma-continuity'):
+                            continue
                         source=SOURCE/Path(parts[2]).relative_to('src/luma-continuity')
                     destination=site/Path(parts[3]).relative_to('/app/lib/python3.14/site-packages')
                     destination.parent.mkdir(parents=True,exist_ok=True)

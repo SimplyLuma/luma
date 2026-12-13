@@ -220,11 +220,13 @@ class FakeHub:
                 return 201, {"state": "pending", "created": True}
             if rest == "wait" and method == "GET":
                 after, timeout = int(query.get("after", ["0"])[0]), int(query.get("timeout", ["0"])[0])
-                known = int(query.get("registry", [str(self.registry_version)])[0])
+                known = int(query.get("registry", [str(max(0, self.registry_version))])[0])
+                if known < 0:
+                    raise Refused(400, "fields", "registry must be a number from 0.")
                 end = time.monotonic() + timeout
-                while a["seq"] <= after and known == self.registry_version and time.monotonic() < end:
+                while a["seq"] <= after and known == max(0, self.registry_version) and time.monotonic() < end:
                     self.changed.wait(max(0.05, end - time.monotonic()))
-                return 200, {"seq": a["seq"], "registry": self.registry_version}
+                return 200, {"seq": a["seq"], "registry": max(0, self.registry_version)}
             if rest == "metrics/tokens" and method == "POST":
                 self.member(a, device)
                 return self.issue_tokens(device, data)

@@ -27,7 +27,7 @@ def as_sync(device, device_class: str = "computer") -> Sync:
 
 class OverviewTests(Base):
     def members(self):
-        a, b = self.device("nicks-xps"), self.device("nicks-surface")
+        a, b = self.device("robins-xps"), self.device("robins-surface")
         pending = a.account.begin_setup()
         a.account.finish_setup(pending, {i: pending.words[i - 1] for i in pending.check})
         self.joined(a, b)
@@ -48,12 +48,12 @@ class OverviewTests(Base):
                                 {"id": "calls", "enabled": False, "last_success_at": None, "item_count": None}]}
         overview = Overview(a, prairie=lambda: prairie)
         devices = {d["name"]: d for d in overview.devices()}
-        surface = devices["nicks-surface"]
+        surface = devices["robins-surface"]
         self.assertEqual((surface["form"], surface["online"]), ("tablet", True))
         self.assertEqual(surface["arch"], os.uname().machine)
         self.assertEqual(surface["categories"]["wallpaper"], "own", "a device that turned it off keeps its own")
         self.assertEqual(surface["categories"]["notes"], "ok")
-        self.assertIsNone(devices["nicks-xps"]["categories"]["notes"], "a device Prairie doesn't list hasn't said")
+        self.assertIsNone(devices["robins-xps"]["categories"]["notes"], "a device Prairie doesn't list hasn't said")
         cats = {c["id"]: c for c in overview.categories()}
         self.assertEqual(list(cats)[:2], ["notes", "photos"])
         self.assertEqual((cats["notes"]["item_count"], cats["notes"]["last_success_at"], cats["notes"]["state"]), (32, 7, "ok"))
