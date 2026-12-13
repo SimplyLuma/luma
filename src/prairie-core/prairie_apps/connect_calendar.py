@@ -32,6 +32,7 @@ from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
 from .connect_library import contents, copied, keep_back, keep_here, moved, to_move
+from .connect_sources import left_over
 
 COLLECTION = "luma"
 LOCAL_CALENDAR = "system-calendar"
@@ -140,6 +141,24 @@ def item_contents(text: str, component: str = "VEVENT") -> dict[str, str]:
         elif block is not None:
             block.append(line)
     return {uid: contents("\n".join(found)) for uid, found in blocks.items()}
+
+
+def item_texts(text: str, component: str = "VEVENT") -> dict[str, str]:
+    """UID -> a calendar of its own with that event or task, a series with its exceptions, and every time zone."""
+    around, blocks, block = [], {}, None
+    for line in re.sub(r"\r?\n[ \t]", "", text).splitlines():
+        if line == f"BEGIN:{component}":
+            block = []
+        if block is None:
+            around.append(line)
+            continue
+        block.append(line)
+        if line == f"END:{component}":
+            uid = next((entry[4:].strip() for entry in block if entry.startswith("UID:")), "")
+            if uid:
+                blocks.setdefault(uid, []).extend(block)
+            block = None
+    return {uid: "\r\n".join((*around[:-1], *found, *around[-1:])) + "\r\n" for uid, found in blocks.items()}
 
 
 def copy_home(state: dict, scope: str, kind: str, uid: str, home: str, versions, environment=None) -> int | None:
@@ -284,7 +303,7 @@ def sync_calendar(*, address: str, token: str, http, state: dict, scope: str,
                             tone="blue", refresh_minutes=15)
         record.update({"source_uid": uid, "url": url, "username": username})
         default = next((source for source in sources.values() if source.is_default), None)
-        if default is None or default.uid == LOCAL_CALENDAR:
+        if default is None or default.uid == LOCAL_CALENDAR or left_over(default.uid, uid):
             set_default_calendar(uid)
         state[key] = record
         sources = {source.uid: source for source in list_sources()}

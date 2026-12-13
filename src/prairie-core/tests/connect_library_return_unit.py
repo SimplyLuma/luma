@@ -202,6 +202,7 @@ class Evolution:
 
     def __init__(self, hub):
         self.hub, self.sources, self.drop = hub, {}, True
+        self.default, self.owners, self.unsent = dict.fromkeys(("VEVENT", "VTODO", "CARD")), {}, {}
         self.personal = {"VEVENT": {}, "VTODO": {}, "CARD": {}}
         self.server = {(a, k): {} for a in "AB" for k in self.personal}
 
@@ -221,6 +222,43 @@ class Evolution:
 
     def create(self, _name, *, url, uid, tasks=False, **_kw):
         self.sources[uid] = self.server[url.split("|")[0], "VTODO" if tasks else "VEVENT"]
+
+    def store(self, kind, _present=None):
+        """connect_sources.store"""
+        name = {"contacts": "CARD", "calendar": "VEVENT", "tasks": "VTODO"}[kind]
+        home = {"CARD": "system-address-book", "VEVENT": "system-calendar", "VTODO": "system-task-list"}[name]
+        if not self.drop:
+            raise RuntimeError("away")
+        of = lambda uid: "CARD" if uid.startswith("luma-connect-contacts-") else "VTODO" if uid.endswith("-tasks") else "VEVENT"
+        uids = [home, *(uid for uid in self.sources if of(uid) == name)]
+        show = (lambda u, t, s: json.dumps([t, s])) if name == "CARD" else (
+            lambda u, t, s: f"BEGIN:{name}\r\nUID:{u}\r\nSUMMARY:{t}\r\nLAST-MODIFIED:{s}\r\nEND:{name}\r\n")
+        def add(uid, texts):
+            for item, text in texts.items():
+                said = lambda field: re.search(rf"{field}:(.*)", text)[1].strip()
+                self.where(uid, name)[item] = tuple(json.loads(text)) if name == "CARD" else (said("SUMMARY"), said("LAST-MODIFIED"))
+        owner = lambda uid: (base.HUB, "u1" if self.owners.get(uid, next((a for (a, _k), items in self.server.items()
+                                                                         if items is self.sources[uid]), "")) == "A" else "u2")
+        default = self.default[name]
+        return NS(uids=uids, default=default if default in uids else home, personal=home, owner=owner, add=add,
+                  choose=lambda uid: self.default.__setitem__(name, uid), whole=lambda uid: "a copy",
+                  read=lambda uid: {u: show(u, t, s) for u, (t, s) in self.where(uid, name).items()}, remove=self.sources.pop)
+
+    def texts(self, component, url, *_a):
+        """connect_recognise.server_texts"""
+        if self.hub.offline:
+            raise OSError("offline")
+        kind = {"CARD": "contacts", "VEVENT": "calendar", "VTODO": "tasks"}[component]
+        self.sources["luma-connect-server"] = items = self.server[url.split("|")[0], component]
+        try:
+            return self.store(kind).read("luma-connect-server") if items else {}
+        finally:
+            del self.sources["luma-connect-server"]
+
+    def leave_behind(self, kind, uid, account, items, unsent=()):
+        """A source of an earlier sign-in that nothing syncs any more: {id: text}, and the ids that never went out."""
+        self.sources[uid] = {item: (text, "20261213070000") for item, text in items.items()}
+        self.owners[uid], self.unsent[uid], self.default[kind] = account, set(unsent), uid
 
     def versions(self, url, *_a, component="VEVENT", **_kw):
         return {u: s for u, (_t, s) in self.server[url.split("|")[0], component].items()}
@@ -252,12 +290,15 @@ class Evolution:
                 raise CalendarUnavailable("away")
             return [NS(uid=u, is_default=False) for u in ("system-calendar", *self.sources)]
         lists = lambda: (calendars() and [LOCAL_TASK_LIST, *self.sources], None)
+        from prairie_apps.connect_sources import unsent
         from prairie_apps.connect_tasks import LOCAL_TASK_LIST
         fakes = {
             b + "list_sources": calendars, b + "create_calendar": self.create, b + "export_ics": self.export, b + "import_ics": self.take,
             b + "set_default_calendar": lambda _u: None, b + "set_default_task_list": lambda _u: None,
             b + "delete_event": lambda _c, u: self.personal["VEVENT"].pop(u), b + "delete_task": lambda _c, u: self.personal["VTODO"].pop(u),
             b + "remove_calendar": lambda u, **_k: self.sources.pop(u), b + "task_lists": lists,
+            "prairie_apps.connect_sources.store": self.store, "prairie_apps.connect_recognise.server_texts": self.texts,
+            "prairie_apps.connect_sources.unsent": lambda kind, uid, env: self.unsent[uid] if uid in self.unsent else unsent(kind, uid, env),
             "prairie_apps.connect_dav.credential": login, "prairie_apps.connect_dav.stored_password": lambda *_a: "x",
             c + "ensure_collection": lambda home, *_a, **_k: home, c + "server_event_versions": self.versions, t + "server_event_versions": self.versions,
             k + "credential": login, k + "ensure_collection": lambda url, *_a: url, k + "_modules": self.modules, k + "_client": self.client,

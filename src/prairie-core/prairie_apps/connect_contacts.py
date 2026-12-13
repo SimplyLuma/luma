@@ -16,14 +16,17 @@ it — after a backup, and only once the server confirms it holds every one.
 
 from __future__ import annotations
 
+import base64
 from datetime import datetime, timezone
 import os
 from pathlib import Path
 import re
 import time
+from urllib.parse import unquote, urlsplit
 
 from .connect_dav import DavError, credential, ensure_collection
 from .connect_library import contents, copied, keep_back, keep_here, moved, to_move
+from .connect_sources import left_over
 
 COLLECTION = "contacts"
 LOCAL_BOOK = "system-address-book"
@@ -62,9 +65,26 @@ def _vcard(contacts, card) -> str:
     """A card as vCard text. EDS 3.60 writes the card in its own version;
     older bindings took the version as an argument."""
     try:
-        return card.to_string()
+        text = card.to_string()
     except TypeError:
-        return card.to_string(getattr(contacts.VCardVersion, "30"))
+        text = card.to_string(getattr(contacts.VCardVersion, "30"))
+    return _with_pictures(text)
+
+
+_PICTURE = re.compile(r"^(PHOTO|LOGO)[;:][^\r\n]*?(file://[^\r\n]*)", re.MULTILINE | re.IGNORECASE)
+
+
+def _with_pictures(text: str) -> str:
+    """Evolution keeps a picture as a file of the address book the card is in, which goes with the book."""
+    def inline(found):
+        path = Path(unquote(urlsplit(found[2].replace("\\", "")).path))
+        try:
+            data = base64.b64encode(path.read_bytes()).decode()
+        except OSError:
+            return found[0]
+        return f"{found[1].upper()};ENCODING=b;TYPE={path.suffix[1:].upper() or 'JPEG'}:{data}"
+    unfolded = re.sub(r"\r?\n[ \t]", "", text)
+    return _PICTURE.sub(inline, unfolded) if "file:" in unfolded else text
 
 
 def _all_cards(client) -> list:
@@ -119,7 +139,7 @@ def sync_contacts(*, address: str, token: str, http, state: dict, scope: str,
                              password=login["password"])
         record.update({"source_uid": uid, "url": url, "username": login["username"]})
         default = registry.ref_default_address_book()
-        if default is None or default.get_uid() == LOCAL_BOOK:
+        if default is None or default.get_uid() == LOCAL_BOOK or left_over(default.get_uid(), uid):
             registry.set_default_address_book(registry.ref_source(uid))
         state[key] = record
         status = "contacts: Luma address book added"

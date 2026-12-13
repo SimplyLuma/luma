@@ -682,8 +682,10 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
         libraries = Libraries(environment=environment, identity=identity, address=address, http=http,
                               state=state, scope=scope)
         stopped = libraries.gate(enabled)
+        from .connect_sources import held
         for service, reason in stopped.items():
             print(f"{service}: {sentence(service, reason, environment)}", file=stream)
+            held(service, state, scope)
         if libraries.problem is not None:
             problems.append(libraries.problem)
         from .connect_services import disconnect_earlier
@@ -1038,17 +1040,20 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
     tasks = [(collection.name, lambda c=collection: sync_collection(
         c, address=address, token=identity.token, http=http, state=state, scope=scope,
         environment=environment, remote_changed=remote_changed)) for collection in active_collections(environment)]
+    from .connect_sources import take_in
+    left_over = lambda kind: take_in(kind, libraries, connect_data_directory(environment),
+                                     lambda: _save_state(state, environment))
     from .connect_calendar import CalendarSyncError, sync_calendar
     tasks.append(("calendar", lambda: sync_calendar(
         address=address, token=identity.token, http=http, state=state, scope=scope,
         environment=environment, remote_changed=remote_changed,
-        data_directory=connect_data_directory(environment))))
+        data_directory=connect_data_directory(environment)) + left_over("calendar")))
     # Tasks share the calendar's CalDAV account and its switch (connect_tasks.py).
     from .connect_tasks import sync_tasks
     tasks.append(("tasks", lambda: sync_tasks(
         address=address, token=identity.token, http=http, state=state, scope=scope,
         environment=environment, remote_changed=remote_changed,
-        data_directory=connect_data_directory(environment))))
+        data_directory=connect_data_directory(environment)) + left_over("tasks")))
     # Messages and call history: prairie_apps.connect_messages provides
     # sync_messages() and sync_calls() with the same keyword arguments as the
     # other services. Absent module or switched off (the default): skipped.
@@ -1067,7 +1072,7 @@ def _sync_shared(*, identity: DeviceIdentity, address: str, http, state: dict, s
     tasks.append(("contacts", lambda: sync_contacts(
         address=address, token=identity.token, http=http, state=state, scope=scope,
         environment=environment, remote_changed=remote_changed,
-        data_directory=connect_data_directory(environment))))
+        data_directory=connect_data_directory(environment)) + left_over("contacts")))
     from .connect_tide import TideSyncError, sync_tide
     tasks.append(("tide-sources", lambda: sync_tide(
         address=address, token=identity.token, http=http, state=state, scope=scope,
@@ -1417,6 +1422,7 @@ def set_service(service: str, on: bool, *, environment: dict[str, str] | None = 
 
 def sign_out(*, device_id: str = "", environment: dict[str, str] | None = None, http=None, out=None) -> str:
     """Sign a device out of Luma Connect. For this device, keep every local file."""
+    from .connect_contacts import disconnect_contacts
     from .connect_library import after_sign_out, settle_owners, signed_out
     from .connect_services import disconnect_calendar, stop_units
     stream = sys.stdout if out is None else out
@@ -1433,6 +1439,11 @@ def sign_out(*, device_id: str = "", environment: dict[str, str] | None = None, 
                           scope=f"{address}|{identity.device_id}")
             detail = disconnect_calendar(state, f"{address}|{identity.device_id}", environment,
                                          lambda: _save_state(state, environment))
+            try:
+                detail += "; " + disconnect_contacts(state, f"{address}|{identity.device_id}", environment,
+                                                     lambda: _save_state(state, environment))
+            except Exception as error:  # noqa: BLE001 - the address book stays; the next sign-in looks after it
+                detail += f"; the Luma address book was kept ({getattr(error, 'message', error)})"
             try:
                 http.post_json(f"{address}/api/hub/sync/devices/{target}/revoke", {}, token=identity.token)
             except HubResponseError as error:

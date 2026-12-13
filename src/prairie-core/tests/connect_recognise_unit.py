@@ -157,7 +157,10 @@ class Case(ret.DavReturn):
     def release_leaves(self):
         """As the released version leaves a device that signed out: no sync state, the lock file, events and tasks copied
         into Personal, the address book still there (a cache: its password isn't accepted any more)."""
-        self.leave()
+        self.evo.owners.update({uid: next(a for (a, _k), items in self.evo.server.items() if items is self.evo.sources[uid])
+                                for uid in self.of("CARD")})
+        with mock.patch("prairie_apps.connect_contacts.disconnect_contacts", return_value="kept"):
+            self.leave()
         self.evo.sources = {uid: dict(self.evo.sources[uid]) for uid in self.of("CARD")}
         self.evo.personal["CARD"].update(one=next(iter(self.evo.sources.values()))["one"])   # from turning Contacts off once
         directory = sync.connect_data_directory(self.env)

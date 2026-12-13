@@ -29,6 +29,7 @@ from pathlib import Path
 
 from . import connect_calendar
 from .connect_library import keep_back, moved, to_move
+from .connect_sources import left_over
 from .connect_calendar import (CalendarSyncError, _backup, _event_uids, _source_password, _source_uid, moves,
                                copy_home, item_contents, login, only_components, server_event_uids, server_event_versions)
 
@@ -75,7 +76,7 @@ def sync_tasks(*, address: str, token: str, http, state: dict, scope: str,
             create_calendar("Luma", kind="luma", url=url, user=username, password=password, uid=uid,
                             tone="blue", refresh_minutes=15, tasks=True)
         record.update({"source_uid": uid, "url": url, "username": username})
-        if not default or default == LOCAL_TASK_LIST:
+        if not default or default == LOCAL_TASK_LIST or left_over(default, uid):
             set_default_task_list(uid)
         state[key] = record
         lists, _default = task_lists()

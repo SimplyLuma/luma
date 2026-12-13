@@ -359,7 +359,7 @@ def held_row(service: str, environment=None) -> dict:
     row: dict = {"held": sentence(service, reason, environment) if reason else ""}
     if reason in (OTHER, OWNER_UNKNOWN):
         row["held_reason"] = reason
-        count = _local_count(service, environment)
+        count = _local_count(service, environment, account=_account_of(service, reason, environment))
         if count:       # none to be seen, and still not known to be empty: shown without a number
             row["local_count"] = count
         from .connect_adopt import kept, taken_on
@@ -377,7 +377,12 @@ def held_row(service: str, environment=None) -> dict:
     return row
 
 
-def _local_count(service: str, environment) -> int | None:
+def _account_of(service: str, reason: str, environment) -> str:
+    data = _load(environment)
+    return (data["libraries"].get(service, {}) if reason == OTHER else data["signed_in"]).get("account") or ""
+
+
+def _local_count(service: str, environment, account: str = "") -> int | None:
     """None for what can't be counted cheaply or can't be read now."""
     try:
         if service in ("messages", "calls"):
@@ -412,12 +417,11 @@ def _local_count(service: str, environment) -> int | None:
                 return None
             return len(paths) or (None if _had_photos(environment) else 0)
         if service == "contacts":
-            from .connect_sync import load_contacts
-            return len(load_contacts()) or None     # none and unreachable read the same
+            from .connect_sources import count
+            return count(service, account) or None
         if service == "calendar":
-            from .calendar_backend import export_ics
-            from .connect_calendar import LOCAL_CALENDAR, _event_uids
-            return len(_event_uids(export_ics(LOCAL_CALENDAR)))
+            from .connect_sources import count
+            return count(service, account)
         from .connect_collections import active_collections
         for collection in active_collections(environment):
             if collection.name == service:
