@@ -268,7 +268,8 @@ typedef enum /*< flags >*/ {
  * @LUMA_SYNC_ERROR_TIMED_OUT: a call or a copy ran past its deadline.
  * @LUMA_SYNC_ERROR_NOT_SUPPORTED: an option this Luma doesn't keep yet.
  * @LUMA_SYNC_ERROR_ACCOUNT_CHANGED: another Luma account is signed in than the
- *   one whose data the app holds for the zone; nothing was written. Put that
+ *   one whose data the app holds for the zone; nothing was written or
+ *   read. Put that
  *   data aside, then fetch the zone from the start to the end, or ask for the
  *   status.
  */
@@ -382,11 +383,13 @@ LumaSyncRecord *luma_sync_write_result_get_record (LumaSyncWriteResult *self);
  * %LUMA_SYNC_RECORD_DELETED and no value. The next token is the app's to
  * keep: save it once the records are applied.
  *
- * Reset: a token from before the zone was deleted, restored or lost on this
- * device can't say what went. The answer then has no records, the token ""
- * and more: an app that goes on fetching from the next token starts over and
- * gets everything there is now. A record it has that doesn't come isn't in
- * Sync any more; its own copy stays its own.
+ * Reset: a token from before another account signed in, or the zone was
+ * deleted, restored or lost on this device, can't say what went. The answer
+ * then has no records, the token "" and more. Ask for the status and look at
+ * the account first: what the app holds of another one is put aside, with its
+ * unsent changes, and never written to this one. Then fetch from the next
+ * token: that gives everything there is now. With the same account, a record
+ * the app has that doesn't come isn't in Sync any more.
  */
 #define LUMA_TYPE_SYNC_CHANGES (luma_sync_changes_get_type ())
 G_DECLARE_FINAL_TYPE (LumaSyncChanges, luma_sync_changes, LUMA, SYNC_CHANGES, GObject)
@@ -474,8 +477,9 @@ const char *luma_sync_usage_get_limited_by (LumaSyncUsage *self);
  *   (saved, kept-both, held, delete-dropped). The app calls
  *   luma_sync_store_fetch_changes() with its token. Never fired for a write
  *   answered while the app waited. The detail "reset" (connect to
- *   "changed::reset") says the zone was deleted or restored, or the service
- *   restarted; luma_sync_changes_get_reset() tells which.
+ *   "changed::reset") says another account signed in, the zone was deleted or
+ *   restored, or the service restarted; luma_sync_changes_get_reset() and
+ *   luma_sync_store_get_account() tell which.
  * - #LumaSyncStore::siblings (record name): a record gained or lost siblings
  *   through a remote write or a queued write of this device; the person may
  *   want to choose. Never fired for a %LUMA_SYNC_OUTCOME_KEPT_BOTH answered
@@ -499,8 +503,8 @@ gboolean luma_sync_store_get_local_only (LumaSyncStore *self);
  * label Luma hasn't approved), updated by notify::status. */
 LumaSyncStatus luma_sync_store_get_status (LumaSyncStore *self);
 /* Whose data this is; NULL until known and on an older Luma, "" before anybody
- * signed in. After another account signed in, writes fail with
- * LUMA_SYNC_ERROR_ACCOUNT_CHANGED until the app has fetched the zone from the
+ * signed in. After another account signed in, calls for a zone fail with
+ * LUMA_SYNC_ERROR_ACCOUNT_CHANGED until the app has read the zone from the
  * start to the end, or refreshed the status itself. */
 char *luma_sync_store_get_account (LumaSyncStore *self);
 LumaSyncDevice *luma_sync_store_get_device (LumaSyncStore *self);
