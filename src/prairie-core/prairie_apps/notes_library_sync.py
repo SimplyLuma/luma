@@ -7,12 +7,44 @@ import time
 import uuid
 
 from .connect_notes import note_etag
+from .connect_notes_deletions import deleted_here_since, follow_records, keep_text_of_deleted
 from .connect_sync import ConnectError, HubResponseError
 from .notes_account import NotesBlobClient
 from .notes_attachments import store_picture
 from .notes_backend import NotesStore
 from .notes_sync_metadata import (IDENTIFIER, blob_mime, blob_references, detail_blobs, digest, encoded, identifier,
                                   listed_attachments, payload, validate, SHA256)
+
+
+class _Records:
+    """What connect_notes_deletions asks of a sync, for this app's library and its acknowledgements."""
+    address = token = ''
+
+    def __init__(self, sync, store):
+        self.sync, self.http, self.held, self.scope = sync, self, set(), f'notes-app|{sync.session.device_id}'
+        rows = store.connection.execute("SELECT key,value FROM metadata WHERE key LIKE 'cloud-ack:%'").fetchall()
+        self.record = {'notes':{key.removeprefix('cloud-ack:'):json.loads(value) for key,value in rows},
+                       'deletions_read':bool(store.connection.execute(
+                           "SELECT 1 FROM metadata WHERE key='cloud-deletions-read'").fetchone()),
+                       'pulled_at':time.time()}     # every look goes back to the beginning
+        self.known = set(self.record['notes'])
+
+    def get_json(self, url, *, token=''):
+        return self.sync._request('GET', url.removeprefix('/api/hub/sync/'))
+
+    def etag_here(self, note):
+        return note_etag(note.title,note.body,note.folder_id,note.favorite,listed_attachments({'runs':list(note.runs)}))
+
+    def handwriting_or_voice_changed(self, store, mine, known):
+        return bool(detail_blobs(mine.runs)) and known.get('sent') != self.sync._fingerprint(payload(store,mine))
+
+    def save(self, store):
+        """Acknowledgements of pages whose deletion was followed are done with."""
+        with store.connection:
+            store.connection.executemany('DELETE FROM metadata WHERE key=?',
+                                         [('cloud-ack:'+note_id,) for note_id in self.known-set(self.record['notes'])])
+            if not self.held:
+                store.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES('cloud-deletions-read','1')")
 
 
 class BlobLater(ConnectError):
@@ -155,7 +187,7 @@ class NotesLibrarySync:
     def _content(item):
         return digest({key:item[key] for key in ('title','body','folder_id','favorite','attachments','meta')})
 
-    def _write(self, store, item, expected, *, copy=False, guard=None):
+    def _write(self, store, item, expected, *, copy=False, guard=None, keep_deleted=False):
         """Keep page content, formatting, mark, order and receipt atomically."""
         self._attachments(item, upload=False)
         store._backup_before_v70_write()
@@ -177,6 +209,8 @@ class NotesLibrarySync:
             target_id = str(uuid.uuid4()) if copy else item['id']
             title = item['title'][:227] + ' (other copy)' if copy else item['title']
             folder = item.get('folder_id')
+            if keep_deleted and folder not in {entry.id for entry in store.list_folders()}:
+                folder = None   # A page that stays deleted never brings its folder back.
             if folder is not None:
                 connection.execute('INSERT OR IGNORE INTO folders(id,name,favorite,sort_order,expanded) VALUES(?,?,0,0,1)',
                                    (folder, item['folder_name'].strip()[:240] or 'Notes'))
@@ -185,7 +219,8 @@ class NotesLibrarySync:
             connection.execute('''INSERT INTO notes(id,title,body,runs_json,created_at,modified_at,folder_id,favorite,sort_order)
                 VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,body=excluded.body,
                 runs_json=excluded.runs_json,created_at=excluded.created_at,modified_at=excluded.modified_at,
-                folder_id=excluded.folder_id,favorite=excluded.favorite,sort_order=excluded.sort_order,deleted_at=NULL''', values)
+                folder_id=excluded.folder_id,favorite=excluded.favorite,sort_order=excluded.sort_order,
+                deleted_at=CASE WHEN ? THEN deleted_at END''', (*values, int(keep_deleted)))
             mark_key = 'mark:note:' + target_id
             if item['meta']['mark'] is None:
                 connection.execute('DELETE FROM metadata WHERE key=?', (mark_key,))
@@ -231,6 +266,7 @@ class NotesLibrarySync:
         if len(remote) + len(held) != len(items) or remote.keys() & held:
             raise ConnectError('The Hub returned duplicate Notes identifiers.')
         store = NotesStore(self.directory / 'notes.sqlite3')
+        records = _Records(self,store)
         pending = 0
         try:
             for key,value in store.connection.execute("SELECT key,value FROM metadata WHERE key LIKE 'cloud-blob-pending:%'").fetchall():
@@ -249,8 +285,12 @@ class NotesLibrarySync:
                 if not changed_remote:
                     continue
                 if mine is not None and mine.deleted_at is not None:
+                    keep_text_of_deleted(records,store,mine,item,None)
+                    stays = bool(known) or deleted_here_since(records,store,mine,item,None)
                     try:
-                        self._write(store,item,expected)
+                        if self._write(store,item,expected,keep_deleted=stays) and stays and (
+                                (mine.title,mine.body) != (item['title'],item['body'])):
+                            store.add_deletion_notice(note_id,'changed')
                     except BlobLater:
                         held.add(note_id)
                     continue
@@ -273,14 +313,22 @@ class NotesLibrarySync:
                     with store.connection:
                         self._remember(store,note_id,{'etag':item['etag'],'meta_etag':item['meta_etag'],'sent':expected,'content':self._content(item)})
             self._parents(store)
+            # Pages the Hub has a deletion record for, the same way the system's sync follows them.
+            follow_records(records,store,{**remote,**dict.fromkeys(held)},None,cut_short=False)
+            records.save(store)
+            held |= records.held
             live = store.list_notes()
             missing = [note for note in live if note.id not in remote and note.id not in held and self._ack(store,note.id)]
             if not remote and len(missing) >= 3:
                 raise ConnectError('The cloud returned an empty library unexpectedly. No local pages were removed.')
             for note in missing:
                 known = self._ack(store,note.id)
-                if known['sent'] == self._fingerprint(payload(store,note)):
-                    store.soft_delete_note(note.id)
+                if known['sent'] != self._fingerprint(payload(store,note)):
+                    # Changed here: it goes up against the version last seen, never as a new page.
+                    with store.connection:
+                        self._remember(store,note.id,dict(known,sent=''))
+                    continue
+                store.soft_delete_note(note.id)
                 with store.connection:
                     store.connection.execute('DELETE FROM metadata WHERE key=?',('cloud-ack:'+note.id,))
             # Only explicit local trash entries become remote deletions.
@@ -291,6 +339,10 @@ class NotesLibrarySync:
                 result = self._request('POST','notes/changes',{'device_id':self.session.device_id,'observed_at':int(time.time()*1000),
                     'upserts':[],'deletes':[{'id':note.id,'base_etag':known['etag'],'base_meta_etag':known['meta_etag']}]})
                 if note.id in result.get('deleted',[]):
+                    if type(result.get('revision')) is int:
+                        etag = records.etag_here(note)
+                        store.remember_account_deletions({note.id:{'scope':records.scope,'rev':result['revision'],
+                            'etag':etag,'at':note.deleted_at,'kept':etag!=known['etag']}})
                     with store.connection:
                         store.connection.execute('DELETE FROM metadata WHERE key=?',('cloud-ack:'+note.id,))
             batch, batch_bytes = [], 0
@@ -299,7 +351,7 @@ class NotesLibrarySync:
                 if not batch:
                     return
                 result = self._request('POST','notes/changes',{'device_id':self.session.device_id,'observed_at':int(time.time()*1000),
-                    'upserts':[change for change,_sent in batch],'deletes':[]})
+                    'upserts':[change for change,_sent in batch],'deletes':[],**({'deletions':1} if cap.get('notes_deletions') else {})})
                 accepted,conflicts,missing = result.get('accepted'),result.get('conflicts',[]),result.get('missing_blobs',[])
                 if not isinstance(accepted,list) or not isinstance(conflicts,list) or not isinstance(missing,list):
                     raise ConnectError('The Hub returned an invalid Notes receipt.')

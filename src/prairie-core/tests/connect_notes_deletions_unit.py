@@ -594,7 +594,6 @@ class HostTests(Case):
         self.assertIn(folder, self.hub.layout)
 
 
-@unittest.skipIf(REAL, "the same cases, with the host's refusal")
 class RefusingHostTests(DeletionTests):
     hub_options = {"refuses": True}
 
@@ -610,6 +609,8 @@ class RefusingHostTests(DeletionTests):
             return real(delta)
         with mock.patch.object(NotesDeltaSync, "_exchange", race):
             self.b.sync()
+        if "notes_deletions" not in self.hub.get_json("https://hub.example/api/hub/sync/capabilities", token="b"):
+            self.skipTest("this host does not refuse")
         self.assertEqual(self.hub.live(), set(ids[1:]))
         self.assertEqual(self.b.trash()[ids[0]], "edited on b")
         self.assertIn("your changes are in Recently Deleted", self.b.says())
