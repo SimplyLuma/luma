@@ -1093,6 +1093,8 @@ class EngineTests(unittest.TestCase):
         ), mock.patch.object(engine, "available", return_value=True), mock.patch.object(
             engine, "status", side_effect=lambda: next(states)
         ), mock.patch("subprocess.Popen") as popen, mock.patch(
+            "subprocess.run"
+        ) as systemctl, mock.patch(
             "time.sleep"
         ), mock.patch.object(engine, "wait_for_boot_completion") as boot, mock.patch.object(
             engine, "wait_for_application_service"
@@ -1102,12 +1104,26 @@ class EngineTests(unittest.TestCase):
             engine, "_run_as_android_package_manager"
         ) as policy:
             engine.ensure_ready(multi_window=True, timeout=2, detached=True)
-        popen.assert_called_once()
-        self.assertTrue(popen.call_args.kwargs["start_new_session"])
+        # The resident user unit owns the packaged runtime (setsid would not
+        # leave the caller's cgroup), so no session process is spawned here.
+        popen.assert_not_called()
+        systemctl.assert_called_once_with(
+            ["/usr/bin/systemctl", "--user", "start", "--no-block",
+             "luma-android-session.service"],
+            check=True, capture_output=True, text=True, timeout=2,
+        )
         boot.assert_called_once()
         wait.assert_called_once()
+        # Display geometry properties (bar heights, density) are read and
+        # set as well; their values here would only echo the mocked _run.
+        checked = {
+            "persist.waydroid.suspend", "persist.luma.device_class",
+            "persist.waydroid.multi_windows", "persist.luma.host_window_chrome",
+            "persist.luma.color_scheme", "persist.luma.surface_treatment",
+        }
         self.assertEqual(
-            run.call_args_list,
+            [call for call in run.call_args_list
+             if call.args[:2] == ("prop", "set") and call.args[2] in checked],
             [
                 mock.call("prop", "set", "persist.waydroid.suspend", "false", timeout=30),
                 mock.call(
@@ -1130,6 +1146,32 @@ class EngineTests(unittest.TestCase):
             ],
         )
         policy.assert_called_once_with(["input-policy", "desktop"], timeout=45)
+
+    def test_alternative_engine_session_starts_in_its_own_session(self) -> None:
+        engine = WaydroidEngine("/opt/luma-test/waydroid-alt")
+        states = iter(({"session": "STOPPED"}, {"session": "RUNNING"}))
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(
+            os.environ, {"XDG_STATE_HOME": directory}
+        ), mock.patch.object(engine, "available", return_value=True), mock.patch.object(
+            engine, "status", side_effect=lambda: next(states)
+        ), mock.patch("subprocess.Popen") as popen, mock.patch(
+            "subprocess.run"
+        ) as systemctl, mock.patch("time.sleep"), mock.patch.object(
+            engine, "wait_for_boot_completion"
+        ), mock.patch.object(
+            engine, "wait_for_application_service"
+        ), mock.patch.object(engine, "_run"), mock.patch(
+            "luma_android.engine.surface_treatment", return_value="light"
+        ), mock.patch.object(
+            engine, "_run_as_android_package_manager"
+        ):
+            engine.ensure_ready(timeout=2, detached=True)
+        systemctl.assert_not_called()
+        popen.assert_called_once()
+        self.assertEqual(
+            popen.call_args.args[0], ["/opt/luma-test/waydroid-alt", "session", "start"]
+        )
+        self.assertTrue(popen.call_args.kwargs["start_new_session"])
 
     def test_desktop_input_policy_failure_does_not_block_ready_runtime(self) -> None:
         engine = WaydroidEngine("waydroid")
@@ -1432,7 +1474,7 @@ class EngineTests(unittest.TestCase):
             engine, "stop_session"
         ) as stop, mock.patch.object(engine, "available", return_value=True), mock.patch(
             "subprocess.Popen"
-        ), mock.patch("time.sleep"), mock.patch.object(
+        ), mock.patch("subprocess.run") as systemctl, mock.patch("time.sleep"), mock.patch.object(
             engine, "wait_for_boot_completion"
         ), mock.patch.object(
             engine, "wait_for_application_service"
@@ -1441,6 +1483,8 @@ class EngineTests(unittest.TestCase):
         ):
             engine.ensure_ready(timeout=2, detached=True)
         stop.assert_called_once()
+        systemctl.assert_called_once()
+        self.assertIn("luma-android-session.service", systemctl.call_args.args[0])
 
     def test_single_apk_uses_verified_package_manager_transaction(self) -> None:
         engine = WaydroidEngine("waydroid")
