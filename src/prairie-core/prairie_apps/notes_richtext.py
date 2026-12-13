@@ -1801,6 +1801,8 @@ class RichTextPage:
             files = value.get_files() if hasattr(value, "get_files") else []
             return self.import_files([file for file in files if _looks_like_picture(file)], at) > 0
 
+    caret = True                    # False: the page is only looked at, and has none
+
     def choose_picture(self, picture: NotePicture | None, *, show_bar: bool = True) -> None:
         if not show_bar and self.picture_bar is not None:
             self.picture_bar.popdown()
@@ -1808,7 +1810,7 @@ class RichTextPage:
             self.chosen.select(False)
         changed, self.chosen = self.chosen is not picture, picture
         # A chosen picture takes the keys (notes_picture_edit.install_keys): no caret blinks beside it.
-        self.view.set_cursor_visible(picture is None)
+        self.view.set_cursor_visible(picture is None and self.caret)
         if changed:
             self.on_chosen()
         if picture is None:

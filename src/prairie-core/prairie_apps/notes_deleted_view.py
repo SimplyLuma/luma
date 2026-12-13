@@ -164,6 +164,7 @@ class NotesDeleted:
         self.kids.set_visible(True)
         self.mark.set_can_target(True)
         self.mark.set_focusable(True)
+        self.page.caret = True
         self.editor.set_cursor_visible(True)
         self.editor.set_editable(True)
         self.title_entry.set_editable(True)
@@ -242,9 +243,9 @@ class NotesDeleted:
             return
         self.deleted.open_id = self._deleted_shown = note.id
         self.page.ink.set_markup(False)
+        self.page.caret = False
         self.page.choose_picture(None)
         self.editor.set_editable(False)
-        self.editor.set_cursor_visible(False)
         self.title_entry.set_editable(False)
         self.empty_state.set_visible(False)
         self.canvas.set_visible(True)

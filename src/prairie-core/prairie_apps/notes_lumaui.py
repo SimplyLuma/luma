@@ -704,7 +704,7 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
         self._caret_held = 0
         page = self.page
         # A chosen picture keeps it away, and a deleted page has none.
-        page.view.set_cursor_visible(getattr(page, "chosen", None) is None and self.deleted is None)
+        page.view.set_cursor_visible(getattr(page, "chosen", None) is None and page.caret)
         return GLib.SOURCE_REMOVE
 
     # ── handwriting (notes_ink) ──

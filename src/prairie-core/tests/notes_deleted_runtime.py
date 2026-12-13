@@ -602,7 +602,9 @@ class OpenPageDeletedTests(NoticeTests):
         toast = next(part for part in _descendants(w) if isinstance(part, Toast) and part.get_mapped())
         notice, bar = (part.compute_bounds(w)[1] for part in (toast, w.format_toolbar))
         self.assertLessEqual(notice.get_y() + notice.get_height(), bar.get_y() + 1, 'Restore is not covered')
-        w._caret_back()                         # what a scroll just before does
+        self.assertFalse(w.editor.get_cursor_visible())
+        w._caret_back()                         # a scroll just before
+        w.page.choose_picture(None)             # a press on the page
         self.assertFalse(w.editor.get_cursor_visible())
         self.one_notice()[1]['Show'].emit('clicked')
         pump(.5)
