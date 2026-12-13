@@ -366,10 +366,13 @@ class OverviewMixin:
         """The services, and what luma-connect-syncd holds back itself."""
         return [*((self.cloud or {}).get("services") or []), *held_types((self.ov or {}).get("state"))]
 
-    def _ov_issues(self) -> list[dict]:
+    def _held_rows(self) -> list[dict]:
+        """What isn't syncing because of whose it is: first under Needs a look here, and on the plain Syncing page."""
         from luma_appkit import device_noun
-        return [*held_rows(self._ov_held(), device_noun(), ((self.cloud or {}).get("account") or {}).get("name")),
-                *V.issues(self.ov["state"], self.ov["categories"], self.ov["devices"])]
+        return held_rows(self._ov_held(), device_noun(), ((self.cloud or {}).get("account") or {}).get("name"))
+
+    def _ov_issues(self) -> list[dict]:
+        return [*self._held_rows(), *V.issues(self.ov["state"], self.ov["categories"], self.ov["devices"])]
 
     def _ov_mode(self) -> str:
         if self.compact:

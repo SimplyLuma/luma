@@ -3,7 +3,8 @@
 
 The data mirrors the Design Center mockup's (mockups/apps/connect/data.js: fictional devices and counts) as
 ConnectSync1.GetState and the Overview interface would answer, so the comparison measures layout, not content.
-LUMA_CONFORM_CONNECT_STATE: home | sel | syncing | device | account | paused. Nothing talks to D-Bus or the network.
+LUMA_CONFORM_CONNECT_STATE: home | sel | syncing | device | account | paused | plain-paused | plain-account
+(plain-: the places of an account without Connect Sync). Nothing talks to D-Bus or the network.
 """
 from __future__ import annotations
 
@@ -97,6 +98,16 @@ def paused(window, phone: bool) -> None:
                  "state": {"state": "idle", "member": True, "last_sync": NOW - 2 * MIN, "recovery": {"saved_at": NOW}, "enabled": True}}
 
 
+def plain(window) -> None:
+    """The same for an account without Connect Sync: no Overview, every service has its line on the Syncing page."""
+    names = {"notes": "Notes", "contacts": "Contacts", "calendar": "Calendar", "photos": "Photos", "world-clocks": "Clocks",
+             "weather-places": "Weather", "leaf-books": "Books", "tide-sources": "Music", "messages": "Messages", "calls": "Call history"}
+    held = {item["id"]: {**item, "name": names[item["id"]]} for item in window.cloud["services"]}
+    window.ov = None
+    window.cloud = {**window.cloud, "devices": [{"id": "dell", "name": "Laptop"}, {"id": "fold", "name": "Phone"}], "services": [
+        held.get(i) or {"id": i, "name": name, "enabled": True, "last_success_at": NOW - 2 * MIN, "item_count": 5} for i, name in names.items()]}
+
+
 def build(app: Adw.Application) -> None:
     A.install_appkit()
     A.install_style()
@@ -110,10 +121,15 @@ def build(app: Adw.Application) -> None:
                     "sync": {"items": [{"id": "clipboard", "label": "Clipboard", "enabled": True, "available": True}]}}
     window.cloud = CLOUD
     window.ov = {"state": STATE, "devices": DEVICES, "categories": CATEGORIES, "storage": STORAGE, "progress": {"items": []}}
-    if which.startswith("paused"):
+    if which.startswith(("paused", "plain-")):
         paused(window, A.AppContext.from_environment().device_class == "handheld")
+    if which.startswith("plain-"):
+        plain(window)
+        which = which.removeprefix("plain-")
     window._update()
-    if which == "device":
+    if window.ov is None:
+        window.select_panel("account" if which == "account" else "sync")
+    elif which == "device":
         window.ov_go("dev:surface")
     elif which == "account":
         window.ov_go("account")

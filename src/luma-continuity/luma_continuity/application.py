@@ -50,7 +50,7 @@ from .connect_pages import OverviewMixin,style as overview_style
 from .cloud_sync import CloudSync,DEFAULT_HUB,HUB_CONNECT_PAGE,device_name
 from .companion_contract import DEFAULT_DESKTOP_TO_PHONE,DEFAULT_PHONE_TO_DESKTOP
 from .connect_view import (COUNT_WORDS,device_icon,discoverable_subtitle,profile_subtitles,provider_name,
-    format_phone as connect_format_phone,
+    format_phone as connect_format_phone,not_synced_text,paused_services,
     service_subtitle,sign_in_subtitle,stable,when_text)
 
 APP_ID='org.projectluma.Connect'
@@ -719,7 +719,8 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
             {'account':self._build_account_shell,'phones-only':self._build_phones_only,'welcome':self._build_welcome}[shape]()
             return
         if shape=='account':
-            self._sync_sidebar();self._render_page()
+            self._sync_sidebar()
+            self._render_page()
             if getattr(self,'relay_refresh',None):self.relay_refresh()
         elif shape=='phones-only':
             self._render_page()
@@ -900,7 +901,8 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
     def _panels(self):
         if self.ov:return [(key,label,icon,'',trailing) for key,label,icon,trailing in self.ov_rows()]
         glyphs={'sync':'refresh-cw','devices':'laptop','phones':'smartphone'}
-        return [(key,label,glyphs.get(key,'circle'),'','') for key,label,_icon in PANELS if key!='account']
+        found=len(self._held_rows()) if self._cloud_connected() else 0
+        return [(key,label,glyphs.get(key,'circle'),'',('count',found) if key=='sync' else '') for key,label,_icon in PANELS if key!='account']
 
     def _fill_sidebar(self):
         from luma_appkit import SidebarRow,RowLead
@@ -959,7 +961,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         if self.ov:text=''
         elif self._cloud_connected():
             last=self._last_sync()
-            text=when_text(last,prefix='Synced ') if last else 'Waiting for the first sync'
+            text=when_text(last,prefix='Synced ') if last else not_synced_text((self.cloud or {}).get('services'))
             if not (self.cloud or {}).get('reachable',True):text='Offline · '+text.lower() if last else 'Offline'
         elif self._relay_signed_in():text='Luma Connect isn’t connected'
         else:text=''
@@ -1075,7 +1077,8 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         services=[item for item in (self.cloud or {}).get('services',[])]
         on=sum(1 for item in services if item.get('enabled'))
         if self._cloud_connected():
-            self._link_row(overview,'Syncing',f'{on} of {len(services)} on' if services else 'Nothing to sync yet','luma-connect-sync-symbolic',lambda:self.select_panel('sync'))
+            paused=len(paused_services(services))
+            self._link_row(overview,'Syncing',f'{on} of {len(services)} on'+(f' · {paused} paused' if paused else '') if services else 'Nothing to sync yet','luma-connect-sync-symbolic',lambda:self.select_panel('sync'))
             count=len(self._cloud_devices())
             self._link_row(overview,'Devices','1 device' if count==1 else f'{count} devices','luma-connect-laptop-symbolic',lambda:self.select_panel('devices'))
         phones=(self.state or {}).get('companion_devices') or []
@@ -1244,6 +1247,12 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
             if self.cloud_problem:
                 notice=Adw.PreferencesGroup();page.add(notice)
                 self._row(notice,'Needs attention',self.cloud_problem,'dialog-warning-symbolic')
+            found=self._held_rows()
+            if found:
+                look=Adw.PreferencesGroup(title='Needs a look');page.add(look)
+                for issue in found:
+                    row=self._row(look,issue['title'],issue['detail'],f"lumaui-{issue['icon']}-symbolic")
+                    if issue['action']:row.add_suffix(self._suffix_button(issue['action'],lambda do=issue['do']:self._ov_do(do)))
             group=Adw.PreferencesGroup();page.add(group)
             for item in self.cloud.get('services',[]):
                 row=Adw.ActionRow(title=item['name'],subtitle=service_subtitle(item),use_markup=False)
@@ -1272,7 +1281,8 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         self.syncing_now=True;self._render_page()
         def done(problem):
             self.syncing_now=False
-            self._say(f'Sync didn’t finish: {problem}' if problem else 'Everything is in step.')
+            self._say(f'Sync didn’t finish: {problem}' if problem else 'Everything that isn’t paused is in step.'
+                if paused_services((self.cloud or {}).get('services')) else 'Everything is in step.')
             self._refresh_cloud();self._render_page()
         self.cloud_sync.sync_now(done)
 
