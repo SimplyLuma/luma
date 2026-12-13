@@ -36,9 +36,14 @@ def words(rows: list[dict], reason: str, device: str) -> tuple[str, str] | None:
                     f"It stays on this {device} and doesn’t sync. Sign in to that account again to sync it.")
         return (f"These {things} belong to another Luma account",
                 f"They stay on this {device} and don’t sync. Sign in to that account again to sync them.")
+    if any(row.get("answers") for row in held):     # Luma Connect asks what to do with them
+        return ((f"One {things} is paused", "Luma can’t tell which account it belongs to.") if one else
+                (f"{things[0].upper()}{things[1:]} are paused", "Luma can’t tell which account they belong to."))
     if one:
-        return f"One {things} is paused", "Luma can’t tell which account it belongs to."
-    return f"{things[0].upper()}{things[1:]} are paused", "Luma can’t tell which account they belong to."
+        return f"One {things} is paused", ("Luma can’t tell which account it belongs to."
+                                        " Sign in to the account you used here before to sync it.")
+    return f"{things[0].upper()}{things[1:]} are paused", (
+        "Luma can’t tell which account they belong to. Sign in to the account you used here before to sync them.")
 
 
 def show(title: str, text: str) -> bool:

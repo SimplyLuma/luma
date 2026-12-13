@@ -17,7 +17,11 @@ import time
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from . import connect_overview as V
-from .connect_view import held_rows
+from .connect_view import answerable, held_rows
+
+# A category here → the services behind it, where the names differ.
+SERVICES = {"messages": ("messages", "calls"), "clocks": ("world-clocks",), "weather": ("weather-places",),
+            "books": ("leaf-books",), "music": ("tide-sources",)}
 
 SYNC_BUS = "org.projectluma.ConnectSync1"
 SYNC_PATH = "/org/projectluma/ConnectSync1"
@@ -358,13 +362,14 @@ class OverviewMixin:
                     "line": "On" if on else "Off"}
             at = next((n for n, r in enumerate(rows) if r["id"] == "continue"), len(rows))
             rows.insert(at, clip)
-        paused = {i["id"] for i in (self.cloud or {}).get("services") or [] if i.get("held_reason")}
+        held = {i["id"] for i in (self.cloud or {}).get("services") or [] if i.get("held_reason")}
+        paused = {r["id"] for r in rows if held & set(SERVICES.get(r["id"], (r["id"],)))}
         me = self._ov_me()["device"]
         return [{**r, "state": "paused", "devices": {**r["devices"], me: "wait"}} if r["id"] in paused else r for r in rows]
 
     def _ov_issues(self) -> list[dict]:
         from luma_appkit import device_noun
-        return [*held_rows((self.cloud or {}).get("services"), device_noun()),
+        return [*held_rows((self.cloud or {}).get("services"), device_noun(), ((self.cloud or {}).get("account") or {}).get("name")),
                 *V.issues(self.ov["state"], self.ov["categories"], self.ov["devices"])]
 
     def _ov_mode(self) -> str:
@@ -802,6 +807,9 @@ class OverviewMixin:
         self.select_panel(place)
 
     def ov_select(self, category: str | None) -> None:
+        if category and {i["id"] for i in answerable((self.cloud or {}).get("services"))} & set(SERVICES.get(category, (category,))):
+            self._ask_paused()      # paused until that is answered, or answered with Keep and asked about again
+            return
         self.ov_selected = category
         self.page_key = None
         self._render_page()
@@ -811,8 +819,7 @@ class OverviewMixin:
             self._invoke("SetSyncEnabled", "(sb)", ("clipboard", on))
             return
         if row["engine"] == "prairie":
-            services = {"messages": ("messages", "calls")}.get(row["id"]) or {"clocks": ("world-clocks",),
-                        "weather": ("weather-places",), "books": ("leaf-books",), "music": ("tide-sources",)}.get(row["id"], (row["id"],))
+            services = SERVICES.get(row["id"], (row["id"],))
             pending = list(services)
 
             def next_one(problem=None):

@@ -3,7 +3,7 @@
 
 The data mirrors the Design Center mockup's (mockups/apps/connect/data.js: fictional devices and counts) as
 ConnectSync1.GetState and the Overview interface would answer, so the comparison measures layout, not content.
-LUMA_CONFORM_CONNECT_STATE: home | sel | syncing | device | account | paused. Nothing talks to D-Bus or the network.
+LUMA_CONFORM_CONNECT_STATE: home | sel | syncing | device | account | paused | question | kept. Nothing talks to D-Bus or the network.
 """
 from __future__ import annotations
 
@@ -91,7 +91,9 @@ def paused(window, phone: bool) -> None:
             if r["id"] == "app_data" else r for r in CATEGORIES]
     held = os.environ.get("LUMA_CONFORM_CONNECT_HELD", "notes contacts calendar").split()
     window.cloud = {**CLOUD, "account": {"name": "Alex"}, "profile": {**CLOUD["profile"], "name": "Alex", "email": "alex@example.com"},
-                    "services": [{"id": i, "name": i.title(), "enabled": True, "held_reason": os.environ.get("LUMA_CONFORM_CONNECT_REASON", "owner-unknown"),
+                    "library_question": {"account": "0" * 64, "device": "fixture"},
+                    "services": [{"id": i, "name": i.title(), "enabled": True, "answers": True,
+                                  **({"answer": "keep"} if os.environ.get("LUMA_CONFORM_CONNECT_STATE") == "kept" else {}), "held_reason": os.environ.get("LUMA_CONFORM_CONNECT_REASON", "owner-unknown"),
                                   "local_count": int(os.environ.get("LUMA_CONFORM_CONNECT_COUNT", "12"))} for i in held]}
     window.ov = {**window.ov, "devices": devices, "categories": rows,
                  "state": {"state": "idle", "member": True, "last_sync": NOW - 2 * MIN, "recovery": {"saved_at": NOW}, "enabled": True}}
@@ -110,7 +112,7 @@ def build(app: Adw.Application) -> None:
                     "sync": {"items": [{"id": "clipboard", "label": "Clipboard", "enabled": True, "available": True}]}}
     window.cloud = CLOUD
     window.ov = {"state": STATE, "devices": DEVICES, "categories": CATEGORIES, "storage": STORAGE, "progress": {"items": []}}
-    if which.startswith("paused"):
+    if which.startswith(("paused", "question", "kept")):
         paused(window, A.AppContext.from_environment().device_class == "handheld")
     window._update()
     if which == "device":
@@ -119,6 +121,8 @@ def build(app: Adw.Application) -> None:
         window.ov_go("account")
     else:
         window.ov_go("home")
+    if which == "question":
+        GLib.idle_add(lambda: window._ask_paused() and False)
     if which == "sel":
         window.ov_select("wallpaper")
     if which == "syncing":

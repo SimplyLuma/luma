@@ -92,9 +92,10 @@ class NoticeTests(LibraryCase):
         view = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(view)
         self.assertEqual(view.KINDS, notice.KINDS)
-        for reason in ("owner-unknown", "other-account"):
+        for reason, answers in (("owner-unknown", False), ("owner-unknown", True), ("other-account", False)):
             for kinds, count in ((("notes",), 1), (("notes",), 7), (("notes", "calendar", "photos"), 2), (("notes",), 0)):
-                rows = [{"id": kind, "held_reason": reason, "local_count": count} for kind in kinds]
+                rows = [{"id": kind, "held_reason": reason, "local_count": count,
+                         **({"answers": True} if answers else {})} for kind in kinds]
                 said = notice.words(rows, reason, "tablet")
                 self.assertEqual([(row["title"], row["detail"]) for row in view.held_rows(rows, "this tablet")],
                                  [said] if said else [])

@@ -81,23 +81,45 @@ class ConnectViewTest(unittest.TestCase):
     def test_things_whose_account_is_not_known(self):
         row, = held_rows(self.held('notes', 'contacts', 'calendar'), 'this phone')
         self.assertEqual((row['title'], row['detail']), ('Notes, contacts and calendars are paused',
-                                                         'Luma can’t tell which account they belong to.'))
+                                                         'Luma can’t tell which account they belong to. Sign in to the account you used here before to sync them.'))
         row, = held_rows(self.held('notes', count=1), 'this phone')
-        self.assertEqual((row['title'], row['detail']), ('One note is paused', 'Luma can’t tell which account it belongs to.'))
+        self.assertEqual((row['title'], row['detail']), ('One note is paused', 'Luma can’t tell which account it belongs to. Sign in to the account you used here before to sync it.'))
         self.assertEqual(held_things(self.held('notes', 'leaf-books'))[0], 'notes and books')
 
+    def test_the_question_is_only_for_what_this_host_takes_an_answer_for(self):
+        ask = lambda *ids, **more: [{**item, 'answers': True, **more} for item in self.held(*ids)[:-1]]
+        self.assertIsNone(paused_question(self.held('notes'), 'Alex', 'this computer'), 'an older host')
+        rows = ask('notes') + self.held('messages')
+        self.assertEqual(paused_question(rows, 'Alex', 'this computer')['services'], ['notes'])
+        self.assertEqual([(row['title'], row['action'], row['do']) for row in held_rows(rows, 'this computer')],
+                         [('Notes are paused', 'Choose…', ('paused', None)), ('Messages are paused', None, None)])
+        self.assertEqual(held_rows(rows, 'this computer')[0]['detail'], 'Luma can’t tell which account they belong to.')
+        self.assertIn('Sign in to the account you used here before', held_rows(rows, 'this computer')[1]['detail'])
+        kept = ask('notes', answer='keep')
+        self.assertEqual(held_rows(kept, 'this computer'), [])
+        self.assertEqual(paused_question(kept, 'Alex', 'this computer')['services'], ['notes'])
+
     def test_the_question(self):
-        three = paused_question(self.held('notes', 'contacts', 'calendar'), 'Alex', 'this phone')
+        asked = lambda *ids, **more: [{**item, 'answers': True} for item in self.held(*ids, **more)]
+        three = paused_question(asked('notes', 'contacts', 'calendar'), 'Alex', 'this phone')
         self.assertEqual(three['title'], 'Sync what’s on this phone?')
         self.assertEqual(three['body'], 'Luma can’t tell which account these notes, contacts and calendars belong to, so they’re '
                          'paused. If they’re yours, Luma can sync them with Alex’s account.')
         self.assertEqual((three['keep'], three['sync']), ('Keep Them Here', 'Sync Them'))
         self.assertEqual(three['services'], ['calendar', 'contacts', 'notes'])
-        one = paused_question(self.held('notes', count=1), '', 'this computer', later=True)
+        one = paused_question(asked('notes', count=1), '', 'this computer', later=True)
         self.assertEqual(one['body'], 'Luma can’t tell which account this note belongs to, so it’s paused. '
                          'If it’s yours, Luma can sync it with your account. You can change this later in Luma Connect.')
         self.assertEqual((one['keep'], one['sync']), ('Keep It Here', 'Sync It'))
-        self.assertIsNone(paused_question(self.held('notes', reason='other-account'), 'Alex', 'this computer'))
+        self.assertIsNone(paused_question(asked('notes', reason='other-account'), 'Alex', 'this computer'))
+
+    def test_things_only_on_this_device(self):
+        def said(count, name='Alex', **more):
+            return [(row['title'], row['detail']) for row in held_rows([{'id': 'notes', 'withheld_count': count, **more}], 'this computer', name)]
+        self.assertEqual(said(3), [('3 notes are only on this computer', 'They aren’t in Alex’s account. Edit one to sync it.')])
+        self.assertEqual(said(1, None), [('1 note is only on this computer', 'It isn’t in your account. Edit it to sync it.')])
+        self.assertEqual(said(0) + said(None), [])
+        self.assertEqual(len(said(3, held_reason='owner-unknown')), 1)
 
     def test_another_accounts_things(self):
         row, = held_rows(self.held('notes', reason='other-account'), 'this computer')
