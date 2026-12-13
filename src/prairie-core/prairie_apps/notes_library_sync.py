@@ -456,7 +456,8 @@ class NotesLibrarySync:
                 except KeyError:
                     raise ConnectError('A cloud page is waiting for its parent. It has not been uploaded.') from None
                 if ancestor.deleted_at is not None or ancestor.folder_id != note.folder_id:
-                    raise ConnectError('The cloud Notes hierarchy has incompatible page locations.')
+                    desired[child] = None     # Deleted or moved away meanwhile: the page is in its folder itself.
+                    parents.pop(child,None)
             current,visited = child,set()
             while current in parents:
                 if current in visited:

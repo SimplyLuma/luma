@@ -284,6 +284,33 @@ class DeletionTests(unittest.TestCase):
         self.round('ba')
         for name in 'ab':self.assertEqual(self.live(name),{ids[0],*ids[28:]},name)
         self.assertEqual(a.get_note(ids[0]).body,'text and more')
+    def test_a_page_only_moved_here_takes_the_newer_text(self):
+        a,b=self.stores['a'],self.stores['b']
+        moved,marked=(a.create_note(title=f'Page {index}',body='text').id for index in range(2))
+        self.round()
+        folder=b.create_folder('place').id
+        b.move_note(moved,folder)
+        b.set_mark('note',marked,{'kind':'dot','hue':220})
+        for note_id in (moved,marked):a.update_note(note_id,title='Page',body='newer')
+        self.round('aba')
+        for name in 'ab':
+            store=self.stores[name]
+            self.assertEqual({note.id:note.body for note in store.list_notes()},{moved:'newer',marked:'newer'},name)
+            self.assertEqual(store.get_note(moved).folder_id,folder,name)
+            self.assertEqual(store.get_mark('note',marked),{'kind':'dot','hue':220},name)
+        sent=len(self.hub.sent)
+        self.round()
+        self.assertEqual(len(self.hub.sent),sent)
+    def test_a_page_inside_one_that_moved_away_does_not_stop_the_sync(self):
+        a,b=self.stores['a'],self.stores['b']
+        parent,child=(a.create_note(title=f'Page {index}',body='text').id for index in range(2))
+        self.round()
+        a.move_note(child,None,parent_id=parent)
+        b.move_note(parent,b.create_folder('place').id)
+        self.round('abab')
+        for name in 'ab':self.assertEqual(self.live(name),{parent,child},name)
+        self.assertEqual(a.get_note(parent).folder_id,b.get_note(parent).folder_id)
+        self.assertEqual(a.parent_of(child),b.parent_of(child))
     def test_the_client_takes_the_one_question_with_a_query(self):
         client=NotesHubClient(self.server.address)
         self.assertEqual(client.request('GET','/api/hub/sync/notes?since=0',token='t')['items'],[])
