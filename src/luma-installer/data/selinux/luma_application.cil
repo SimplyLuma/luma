@@ -121,9 +121,11 @@
     (allow process proc_t (filesystem (mount unmount)))
     (allow process devpts_t (filesystem (mount unmount)))
     (allow process container_file_t (filesystem (unmount)))
-    (allow process tmpfs_t (dir (getattr search open read write add_name remove_name create rmdir setattr mounton)))
-    (allow process tmpfs_t (file (getattr open read write create unlink setattr mounton)))
-    (allow process tmpfs_t (lnk_file (getattr read create unlink)))
+    ; Steam's runtime (pressure-vessel) replaces its linker configuration there
+    ; with a rename and watches /etc.
+    (allow process tmpfs_t (dir (getattr search open read write add_name remove_name create rename reparent rmdir setattr mounton watch)))
+    (allow process tmpfs_t (file (getattr open read write append create link rename unlink setattr lock mounton watch)))
+    (allow process tmpfs_t (lnk_file (getattr read create rename unlink)))
     ; -- The application store (ADR-052) --------------------------------------
     ; An application from the store runs on its own tree: a read-only checkout
     ; of hard links into the store, labelled container_ro_file_t (file
