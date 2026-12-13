@@ -36,7 +36,26 @@ class Adopt(cut.Dav):
 
     def setUp(self):
         super().setUp()
-        patch = mock.patch.object(adopt, "server_texts", self.texts); patch.start(); self.addCleanup(patch.stop)
+        self.layouts, self.layout_posts = {"A": {}, "B": {}}, []
+        real_get, real_post = base.TwoAccounts.get_json, base.TwoAccounts.post_json
+        def layout(hub, token):
+            return {"revision": len(self.layout_posts), "items": [{"uid": k, "data": v} for k, v in self.layouts[hub.tokens[token]].items()]}
+        def get(hub, url, *, token="", timeout=None):
+            if url.endswith("/collections/notes-layout"):
+                return layout(hub, token)
+            found = real_get(hub, url, token=token, timeout=timeout)
+            return {**found, "notes_layout": 2} if url.endswith("/capabilities") else found
+        def post(hub, url, payload, *, token=""):
+            if not url.endswith("/collections/notes-layout"):
+                return real_post(hub, url, payload, token=token)
+            self.layout_posts.append(payload)
+            for change in payload["changes"]:
+                self.assertEqual(change["op"], "upsert", "no folder is deleted in the account")
+                self.layouts[hub.tokens[token]][change["uid"]] = change["data"]
+            return layout(hub, token)
+        for patch in (mock.patch.object(adopt, "server_texts", self.texts), mock.patch.object(base.TwoAccounts, "get_json", get),
+                      mock.patch.object(base.TwoAccounts, "post_json", post)):
+            patch.start(); self.addCleanup(patch.stop)
 
     def sync(self, env=None, fails=True):
         return super().sync(env, fails)
@@ -71,6 +90,18 @@ class Adopt(cut.Dav):
             there.put_synced_note(page, title=name, body="other text" if name in ("differs", "oldtrash") else note.body, runs=(),
                                   folder_id=None, folder_name="", favorite=False, created_at=note.created_at, modified_at=note.modified_at)
         self.write("there", "there text", self.other)
+        mine = self.store()
+        self.folders = {name: mine.create_folder(name, mark={"kind": "emoji", "value": "🌊"} if name == "Differs" else None).id
+                        for name in ("Here", "Differs", "Same")}
+        with mine.connection:
+            mine.connection.execute("UPDATE notes SET folder_id=? WHERE id=?", (self.folders["Here"], self.ids["here"]))
+        with there.connection:
+            for name, folder in self.folders.items():
+                if name != "Here":
+                    row = mine.connection.execute("SELECT sort_order FROM folders WHERE id=?", (folder,)).fetchone()
+                    there.connection.execute("INSERT INTO folders(id,name,favorite,sort_order,expanded) VALUES(?,?,0,?,1)",
+                                             (folder, "Renamed" if name == "Differs" else name, row[0]))
+        there.create_folder("There")
         self.store().set_mark("note", self.ids["icon"], {"kind": "emoji", "value": "🌊"})
         for name in ("trash", "oldtrash"):
             self.store().soft_delete_note(self.ids[name])
@@ -97,6 +128,13 @@ class Adopt(cut.Dav):
         self.assertEqual([(n.title, n.body) for n in store.list_notes(deleted=True)], [("oldtrash (other copy)", "oldtrash text")])
         copy = next(n for n in store.list_notes() if n.title == "icon (other copy)")
         self.assertEqual(store.get_mark("note", copy.id), {"kind": "emoji", "value": "🌊"})
+        folders = {f.id: f.name for f in store.list_folders()}
+        self.assertEqual(sorted(folders.values()), ["Differs (other copy)", "Here", "Renamed", "Same", "There"])
+        sent = self.layouts["A"]
+        self.assertEqual({k: v["name"] for k, v in sent.items() if k != "root"}, folders)
+        self.assertEqual((sent[self.folders["Differs"]]["name"], sent[self.folders["Differs"]]["mark"]), ("Renamed", None))
+        self.assertEqual([v["mark"] for v in sent.values() if v.get("name") == "Differs (other copy)"], [{"kind": "emoji", "value": "🌊"}])
+        self.assertEqual(self.hub.accounts["A"].notes[self.ids["here"]]["folder_id"], self.folders["Here"])
         for kind in self.evo.personal:
             self.assertEqual(sorted(t for t, _s in self.evo.server["A", kind].values()),
                              ["here", "mine", "mine", "same", "theirs", "theirs", "there"], kind)
