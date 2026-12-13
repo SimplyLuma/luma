@@ -279,7 +279,8 @@ def updates_lead(world: World, *, system_waiting: bool, checked: str) -> str:
         total += _megabytes(world.system.size)
     if not count:
         return f"Everything is up to date · checked {checked}"
-    return f"{count} update{'s' if count != 1 else ''} · {size_words(total)} · checked {checked}"
+    size = f" · {size_words(total)}" if round(total) else ""  # the service knows none once it is all here
+    return f"{count} update{'s' if count != 1 else ''}{size} · checked {checked}"
 
 
 #: How a device of each form calls itself ("up to date on this computer").
