@@ -1415,6 +1415,25 @@ class OwnWidening(Machine, unittest.TestCase):
     """A person gives a Flatpak more (flatpak override, Flatseal, Settings): it stays, all but the
     closed list, and Luma's record follows."""
 
+    def test_the_systems_disk_mounted_again_is_closed_until_it_goes(self):
+        with Session("Music", "Games") as session:
+            mine = ("8:3", "/", "/", "/dev/sda3")
+            self.machine(session, mounts=[mine])
+            before = self.now()
+            table = flatpak_places.MOUNTINFO
+            alone = table.read_text()
+            for change in (lambda: None, lambda: self.give("~/Games")):  # also when the person changes something meanwhile
+                table.write_text(alone + "21 1 8:3 / /run/media/sam/sys rw - ext4 /dev/sda3 rw\n")
+                change()
+                for _run in range(2):
+                    self.guard()
+                    self.assertIn("!/run/media/sam/sys", self.now())
+                table.write_text(alone)
+                for _run in range(2):
+                    self.guard()
+                    self.assertNotIn("!/run/media/sam/sys", self.now())
+            self.assertEqual(set(self.now()) - {"~/Games"}, set(before))
+
     def test_a_drive_stays_across_runs_updates_and_settings(self):
         with Session("Music", "Games") as session:
             self.machine(session)
