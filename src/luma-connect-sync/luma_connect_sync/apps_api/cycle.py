@@ -40,6 +40,13 @@ class Stop(Exception):
         self.limit = limit
 
 
+def _one_account(method):
+    def call(self, *args):
+        with self.api.pinned():
+            return method(self, *args)
+    return call
+
+
 class AppsCycle:
     def __init__(self, api: AppsApi, *, installed=None, metered=None) -> None:
         self.api = api
@@ -48,11 +55,14 @@ class AppsCycle:
         self.installed = installed or _installed_flatpaks
         self.metered = metered or _metered
         self.hint: int | None = None
-        self.purged_seen: set[tuple[str, str]] = set()
 
     @property
     def engine(self):
         return self.api.engine
+
+    @property
+    def purged_seen(self) -> set[tuple[str, str]]:
+        return self.api.now.purged
 
     # ------------------------------------------------------------ the cycle
     def has_work(self) -> bool:
@@ -71,6 +81,12 @@ class AppsCycle:
         return False
 
     def run(self) -> dict:
+        """One cycle, for the account signed in now to its end: another one that signs in meanwhile gets its own."""
+        with self.api.pinned():
+            self.api.settle_account()
+            return self._run()
+
+    def _run(self) -> dict:
         api = self.api
         summary = {"apps": 0, "sent": 0, "fetched": 0}
         if not api.account_ready() or not api.settings().get("enabled", True):
@@ -142,7 +158,7 @@ class AppsCycle:
         entry = self._approved_entry(owner, app)
         if entry is None or not api.settings().get("enabled", True):
             return None
-        if dirmod.Directory.off(api.directory.get(owner, app)) or api.permissions.get(app) != "on":
+        if dirmod.Directory.off(api.directory.get(owner, app)) or api.answer(app) != "on":
             return None
         return entry
 
@@ -799,6 +815,7 @@ class AppsCycle:
             if owner.startswith("flatpak:") and api.directory.get(owner, app):
                 api.directory.update(owner, app, lambda rec: rec["devices"].__setitem__(api.device, {"on": False, "t": now}))
         api.local.put("apps_missing", misses)
+        api.release_others()
         self._installed_here(installed, now)
         for (owner, app), record in list(api.directory.cache.items()):
             # The bin: zones deleted by the app more than 30 days ago are removed for good (§9.2).
@@ -816,11 +833,13 @@ class AppsCycle:
                 self._purge(owner, app, reason="abandoned")
 
     # ------------------------------------------------------------ Settings (management interface)
+    @_one_account
     def delete_synced(self, owner: str, app: str) -> None:
         """Settings › Delete synced data: every zone of the app, everywhere (§9.2)."""
         self.purged_seen.discard((owner, app))
         self._purge(owner, app, reason="deleted")
 
+    @_one_account
     def restore_zone(self, owner: str, app: str, label: str, epoch: int) -> None:
         api = self.api
         now = api.wall()
@@ -836,11 +855,12 @@ class AppsCycle:
             zones["current"] = {"epoch": epoch, "t": now}
         api.directory.update(owner, app, change)
 
+    @_one_account
     def set_enabled(self, owner: str, app: str, on: bool) -> None:
         api = self.api
         now = api.wall()
         api.directory.update(owner, app, lambda rec: rec.__setitem__("off", {"v": not on, "t": now}))
-        api.permissions.set(app, "on" if on else "off")
+        api.set_answer(app, "on" if on else "off")
 
 
 def _installed_flatpaks() -> dict[str, tuple[Path, str]] | None:

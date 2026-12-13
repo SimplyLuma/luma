@@ -28,10 +28,11 @@ from .. import crypto
 from . import assets as asset_io
 from . import directory as dirmod
 from . import identity, model
+from .accounts import LOCAL, Accounts, Binding, in_account, owned
 from .limits import (MAX_ASSETS_PER_RECORD, MAX_HELD_PER_APP, MAX_INLINE_ASSET, MAX_LEASE_SECONDS, MAX_LEASES, MAX_LIST,
                      MAX_ON_DEMAND_ASSET, MAX_RECORDS_PER_CALL, MAX_VERSIONS, OPEN_BYTES, OPEN_COPIES, OUTBOX_CAP, REREQUESTS_PER_DAY,
                      ApiError, Bucket, CallGate, check_base, check_label, check_name, check_options, check_value)
-from .store import DELETE_DROPPED, DELETED, HELD, QUEUED, AppStore
+from .store import DELETE_DROPPED, DELETED, HELD, QUEUED, AppStore, app_key
 
 log = logging.getLogger("luma-connect-sync")
 
@@ -53,6 +54,8 @@ class Ctx:
     status: str
     entry: dict | None
     store: AppStore | None
+    binding: Binding | None = None                           # the sign-in this call is for (accounts.py)
+    knows: bool = True                                       # the connection knows whose data this is (Accounts.contact)
     label: str = ""                                          # the zone of this call
     answer: list[tuple[str, str, frozenset]] | None = None   # what the answer gives, noted when it goes out; None: at once
 
@@ -88,7 +91,8 @@ def app_version(caller: identity.Caller) -> str:
 
 
 class Permissions:
-    """The ADR-052 permission row ``luma / sync``: on, off or absent (§4.1)."""
+    """The ADR-052 permission row ``luma / sync``: on, off or absent (§4.1), and, when this service wrote it, the scope
+    of the account it was answered for (accounts.Accounts.answer)."""
 
     def __init__(self, store=None) -> None:
         self.store = store
@@ -99,15 +103,13 @@ class Permissions:
             self.store = _PortalPermissions()
         return self.store
 
-    def get(self, app: str) -> str | None:
-        try:
-            values = self._store().lookup("luma", "sync").get(app)
-        except Exception:  # noqa: BLE001 - no permission store: as if absent
-            return None
-        return values[0] if values and values[0] in ("on", "off") else None
+    def rows(self) -> dict[str, tuple[str, str]]:
+        """app -> (on or off, the scope it was answered for; "" when someone else wrote the row)."""
+        return {app: (values[0], values[1] if len(values) > 1 else "") for app, values in self._store().lookup("luma", "sync").items()
+                if values and values[0] in ("on", "off")}
 
-    def set(self, app: str, value: str) -> None:
-        self._store().set("luma", "sync", app, [value])
+    def set(self, app: str, value: str, scope: str) -> None:
+        self._store().set("luma", "sync", app, [value, scope])
 
 
 class _PortalPermissions:
@@ -123,8 +125,10 @@ class _PortalPermissions:
         try:
             result = self.bus.call_sync(self.NAME, self.PATH, self.NAME, "Lookup", GLib.Variant("(ss)", (table, entry)),
                                         GLib.VariantType("(a{sas}v)"), Gio.DBusCallFlags.NONE, 5000, None)
-        except GLib.Error:
-            return {}
+        except GLib.Error as error:
+            if "NotFound" in (Gio.DBusError.get_remote_error(error) or ""):
+                return {}               # nobody answered anything yet
+            raise
         return {app: list(v) for app, v in result.unpack()[0].items()}
 
     def set(self, table: str, entry: str, app: str, values: list[str]) -> None:
@@ -133,20 +137,18 @@ class _PortalPermissions:
                            None, Gio.DBusCallFlags.NONE, 5000, None)
 
 
-class AppsApi:
+class AppsApi(Accounts):
     def __init__(self, *, engine, account, local, device: str, device_name: str, device_class: str, folder: Path, registry,
                  metrics, permissions: Permissions | None = None, settings: Callable[[], dict] | None = None,
                  devices: Callable[[], dict] | None = None, wake: Callable[[], None] | None = None,
-                 offer: Callable[[str, str], None] | None = None, wall: Callable[[], int] | None = None) -> None:
-        self.engine, self.account, self.local = engine, account, local
-        self.device, self.device_name, self.device_class = device, device_name, device_class
+                 offer: Callable[[str, str], None] | None = None, wall: Callable[[], int] | None = None,
+                 accounts_here: Callable[[], dict[str, str | None]] | None = None) -> None:
+        """``accounts_here``: every device id this person signed in with here, and its account (None: not known)."""
+        self.local = local
         self.folder = folder
         self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.registry, self.metrics = registry, metrics
         self.permissions = permissions or Permissions()
-        self.settings = settings or (lambda: {"enabled": True})
-        self.hub_refuses = lambda: False             # attach(): the Hub answered not_enabled in the last cycle
-        self.devices = devices or (lambda: {})
         self.wake = wake or (lambda: None)
         self.offer = offer or (lambda app, name: None)
         self.wall = wall or (lambda: int(time.time() * 1000))
@@ -158,85 +160,82 @@ class AppsApi:
         self.events: list[tuple[str, str, str, dict]] = []     # (store key, signal, zone, details)
         self.online_at = 0.0
         self.limited: dict[str, str] = {}                       # store key -> the limit holding its writes back
-        self.directory = dirmod.Directory(engine)
         self.status_seen: dict[str, str] = {}
         self.cycle = None
         self.open_budget: dict[str, Bucket] = {}
         self.copies = asset_io.OpenCopies(*OPEN_COPIES)
+        self._start_accounts(Binding(engine=engine, account=account, device=device, device_name=device_name, device_class=device_class,
+                                     settings=settings or (lambda: {"enabled": True}), hub_refuses=lambda: False,
+                                     devices=devices or (lambda: {}), directory=dirmod.Directory(engine)), accounts_here)
 
-    def attach(self, sync) -> None:
-        """Signed in (or the Sync object was rebuilt): use its Hub, account and device from now on."""
-        with self.lock:
-            self.engine = sync.engine
-            self.account = sync.account
-            self.device = sync.registration.device
-            self.device_name = sync.registration.name or self.device_name
-            self.device_class = sync.device_class
-            self.settings = sync.settings
-            self.hub_refuses = sync.hub_refuses
-            self.devices = sync.device_map
-            self.directory = dirmod.Directory(sync.engine)
+    def attach(self, sync) -> Binding:
+        """Signed in (or the Sync object was rebuilt): from now on its Hub, account and device, and that account's stores.
+        A call or a cycle that began before ends on the sign-in it began with."""
+        return self._bind(Binding(engine=sync.engine, account=sync.account, device=sync.registration.device,
+                                  device_name=sync.registration.name or self.binding.device_name, device_class=sync.device_class,
+                                  settings=sync.settings, hub_refuses=sync.hub_refuses, devices=sync.device_map,
+                                  directory=dirmod.Directory(sync.engine)))
+
+    def detach(self, device: str = "") -> Binding:
+        """Signed out: the stores of the account that was here go on, and nothing leaves. ``device``: a sign-in there is
+        no Sync for yet; its writes wait for its own account."""
+        return self._bind(Binding(engine=None, account=None, device=device, device_name=self.binding.device_name,
+                                  device_class=self.binding.device_class, settings=lambda: {"enabled": True},
+                                  hub_refuses=lambda: False, devices=lambda: {}, directory=dirmod.Directory(None)))
 
     # ------------------------------------------------------------ stores
-    def store(self, owner: str, app: str) -> AppStore:
-        from .store import app_key
-        key = app_key(owner, app)
-        with self.lock:
+    def store(self, owner: str, app: str, scope: str | None = None) -> AppStore:
+        """The app's store for the account signed in (or the one named by ``scope``)."""
+        with self.lock:                                 # the scope too: the stores may have just moved to another
+            scope = scope or self.now.scope
+            key, name = self.store_key(scope, owner, app), app_key(owner, app)
             existing = self.stores.get(key)
+            if existing is None and self._from_before(scope, name):
+                self._move(LOCAL, scope, owner, app)
+                existing = self.stores.get(key)
             if existing is None:
-                existing = self.stores[key] = AppStore(self.folder, owner, app)
-                index = self.local.get("apps_index", {})
-                if key not in index:
-                    index[key] = {"owner": owner, "app": app}
-                    self.local.put("apps_index", index)
+                existing = self.stores[key] = AppStore(self._root(scope), owner, app, key)
+                index = self._index(scope)
+                if name not in index:
+                    self._put_index(scope, {**index, name: {"owner": owner, "app": app}})
             return existing
 
-    def known_stores(self) -> list[tuple[str, str]]:
-        return [(v["owner"], v["app"]) for v in self.local.get("apps_index", {}).values()]
+    def _from_before(self, scope: str, name: str) -> bool:
+        """The store is from before any sign-in, and this is the first sign-in the app is used under. Listed without a
+        folder: the process ended while ``_move`` took it."""
+        return owned(scope) and name in self._index(LOCAL) \
+            and (name not in self._index(scope) or (not (self._root(scope) / name).is_dir() and (self._root(LOCAL) / name).is_dir()))
 
-    def forget_store(self, owner: str, app: str) -> None:
-        from .store import app_key
-        key = app_key(owner, app)
+    def known_stores(self) -> list[tuple[str, str]]:
+        return [(v["owner"], v["app"]) for v in self._index(self.now.scope).values()]
+
+    def forget_store(self, owner: str, app: str, scope: str | None = None) -> None:
+        name = app_key(owner, app)
         with self.lock:
-            store = self.stores.pop(key, None) or (AppStore(self.folder, owner, app) if (self.folder / key).is_dir() else None)
+            scope = scope or self.now.scope
+            store = self.stores.pop(self.store_key(scope, owner, app), None) \
+                or (AppStore(self._root(scope), owner, app) if (self._root(scope) / name).is_dir() else None)
             if store is not None:
                 store.destroy()
-            index = self.local.get("apps_index", {})
-            index.pop(key, None)
-            self.local.put("apps_index", index)
+            index = self._index(scope)
+            index.pop(name, None)
+            self._put_index(scope, index)
 
     def forget_all(self) -> None:
-        """This device was removed from the account: every app's mirror, cache, outbox and leases go (§9.5)."""
+        """This device was removed from the account: every app's mirror, cache and leases go (§9.5). What never left
+        stays, for when this device joins the account again."""
         for owner, app in self.known_stores():
-            store = self.store(owner, app)
-            store.purge_synced()            # local-only versions are the person's data on this device and stay
+            self.store(owner, app).keep_unsent()
 
     def _migrate(self, fingerprint: str, owner: str, app: str) -> None:
         """Writes kept under the signing key while the app wasn't approved move to the approved owner's store."""
-        from .store import app_key
-        if not (self.folder / app_key(f"key:{fingerprint}", app)).is_dir():
-            return
-        source = self.store(f"key:{fingerprint}", app)
-        target = self.store(owner, app)
-        with target.lock:               # a file and the version that names it, at once
-            for label, row in source.pending():
-                target.zone(label)
-                if target.row(label, row["name"]) is None:
-                    op = dict(row["pending"])
-                    if op.get("op") == "put":
-                        for version in op["vs"]:
-                            for entry in version.get("a", {}).values():
-                                f = source.file(entry["id"])
-                                if f:
-                                    src_dir, dst_dir = source.files_fd(), target.files_fd()
-                                    try:
-                                        os.rename(f["asset"], f["asset"], src_dir_fd=src_dir, dst_dir_fd=dst_dir)
-                                    finally:
-                                        os.close(src_dir)
-                                        os.close(dst_dir)
-                                    target.add_file(entry["id"], f["size"], f["sha256"], f["kind"])
-                    target.put_row(label, row["name"], pending=op, flags=QUEUED)
-        self.forget_store(f"key:{fingerprint}", app)
+        with self.lock:
+            scope, name = self.now.scope, app_key(f"key:{fingerprint}", app)
+            if not (self._root(scope) / name).is_dir() and not self._from_before(scope, name):
+                return
+            self._keep_handle(scope, f"key:{fingerprint}", owner, app)
+            self._merge(self.store(f"key:{fingerprint}", app), self.store(owner, app), self.device)
+            self.forget_store(f"key:{fingerprint}", app)
 
     # ------------------------------------------------------------ status
     def account_ready(self) -> bool:
@@ -269,7 +268,7 @@ class AppsApi:
         record = self.directory.get(ident.owner, app)
         if dirmod.Directory.off(record):
             return "not-allowed", entry
-        permission = self.permissions.get(app)
+        permission = self.answer(app)
         if permission == "off":
             return "not-allowed", entry
         if permission is None:
@@ -295,6 +294,15 @@ class AppsApi:
         raise ApiError("refused", "This app's publisher can't be verified, so Sync keeps nothing for it.")
 
     def context(self, caller: identity.Caller) -> Ctx:
+        with self.pinned() as binding:
+            self.settle_account()
+            ctx = self._context(caller)
+            ctx.binding = binding
+            if ctx.store is not None:
+                ctx.knows = self.contact(ctx)
+            return ctx
+
+    def _context(self, caller: identity.Caller) -> Ctx:
         ident = self.resolver.identity(caller, self.registry.snapshot)
         status, entry = self.app_status(ident, caller.app)
         store = None
@@ -311,8 +319,8 @@ class AppsApi:
                 store.set_meta("version_commit", caller.commit)
                 store.set_meta("app_version", app_version(caller))
             self.metrics.context(ident.owner, caller.app, store.meta("app_version") or "0")
-            if status == "offered" and not self.local.get(f"apps_offered:{caller.app}"):
-                self.local.put(f"apps_offered:{caller.app}", self.wall())
+            if status == "offered" and not self.local.get(f"apps_offered:{self.now.scope}:{caller.app}"):
+                self.local.put(f"apps_offered:{self.now.scope}:{caller.app}", self.wall())
                 try:
                     self.offer(caller.app, ident.owner)
                 except Exception:  # noqa: BLE001 - the offer is best effort, never blocking
@@ -499,6 +507,16 @@ class AppsApi:
 
     # ------------------------------------------------------------ calls
     def get_status(self, ctx: Ctx) -> dict:
+        """The app's own question: from this answer on its connection is taken to know whose data it works with."""
+        if ctx.store is not None:
+            self.tell(ctx)
+        return self.status_out(ctx)
+
+    def status_out(self, ctx: Ctx) -> dict:
+        with self.pinned(ctx.binding):
+            return self._status_out(ctx)
+
+    def _status_out(self, ctx: Ctx) -> dict:
         out = {"status": ctx.status, "device": self.device_out(ctx, self.device) if ctx.store else
                {"handle": "", "name": self.device_name, "class": self.device_class, "mine": True},
                "device_class": self.device_class}
@@ -508,10 +526,12 @@ class AppsApi:
             out["usage"] = {**usage, "limited_by": self.limited.get(ctx.store.key, "") or waiting,
                             "reoffer_waiting": waiting}
             out["limits"] = {**limits, "outbox_bytes": OUTBOX_CAP}
+            out["account"] = self._account_handle(ctx)
             out["labels"] = list(ctx.entry["labels"]) if ctx.entry else []
             out["zones"] = {label: self.zone_status(ctx, label) for label in ctx.store.labels()}
         return out
 
+    @in_account
     def save(self, ctx: Ctx, label: str, records: list, options: dict) -> list[dict]:
         check_options(options)
         _status, mode = self._store_ctx(ctx, label, write=True)
@@ -569,6 +589,7 @@ class AppsApi:
         self._note(ctx)
         return results
 
+    @in_account
     def delete(self, ctx: Ctx, label: str, items: list) -> list[dict]:
         _status, mode = self._store_ctx(ctx, label, write=True)
         if not isinstance(items, list) or not items or len(items) > MAX_RECORDS_PER_CALL:
@@ -611,9 +632,12 @@ class AppsApi:
         self._note(ctx)
         return results
 
+    @in_account
     def fetch_changes(self, ctx: Ctx, label: str, token: str, limit: int = 200) -> dict:
         self._store_ctx(ctx, label)
         limit = max(1, min(int(limit or 200), MAX_LIST))
+        if self._starts_over(ctx, token):
+            return {"records": [], "token": "", "more": True}
         with ctx.store.lock:
             after = ctx.store.parse_token(label, token or "")
             if after is None:
@@ -626,11 +650,13 @@ class AppsApi:
         records = [self.record_out(ctx, row, row["name"]) for row in rows]
         return {"records": records, "token": ctx.store.token(last), "more": more}
 
+    @in_account
     def get(self, ctx: Ctx, label: str, name: str) -> dict | None:
         self._store_ctx(ctx, label)
         row = ctx.store.row(label, check_name(name))
         return self.record_out(ctx, row, name) if AppStore.view(row) else None
 
+    @in_account
     def list(self, ctx: Ctx, label: str, after: str, limit: int) -> dict:
         self._store_ctx(ctx, label)
         if after:
@@ -642,6 +668,7 @@ class AppsApi:
         return {"records": [self.record_out(ctx, row, row["name"]) for row in rows], "next": rows[-1]["name"] if more and rows else ""}
 
     # ------------------------------------------------------------ assets
+    @in_account
     def put_asset(self, ctx: Ctx, label: str, record: str, name: str, fd: int, base: str, options: dict) -> dict:
         check_options(options)
         _status, mode = self._store_ctx(ctx, label, write=True)
@@ -702,6 +729,7 @@ class AppsApi:
         self._note(ctx)
         return {"name": record, "outcome": self._outcome("saved", mode), "record": self.record_out(ctx, row, record)}
 
+    @in_account
     def remove_asset(self, ctx: Ctx, label: str, record: str, name: str, base: str) -> dict:
         _status, mode = self._store_ctx(ctx, label, write=True)
         record, name, base = check_name(record), check_name(name), check_base(base)
@@ -745,6 +773,7 @@ class AppsApi:
         where = f"On {device['name'] or 'another device'}" + ("" if online else " · offline")
         return device, where
 
+    @in_account
     def open_asset(self, ctx: Ctx, label: str, record: str, name: str, version: str) -> tuple[str, dict, int | None]:
         self._store_ctx(ctx, label)
         record, name = check_name(record), check_name(name)
@@ -778,6 +807,7 @@ class AppsApi:
         self.wake()                     # an inline asset not fetched yet: the next cycle brings it
         return "fetching", info, None
 
+    @in_account
     def request_asset(self, ctx: Ctx, label: str, record: str, name: str) -> tuple[str, dict]:
         self._store_ctx(ctx, label)
         item, entry = self._asset_entry(ctx, label, check_name(record), check_name(name))
@@ -799,6 +829,7 @@ class AppsApi:
         self.wake()
         return "fetching", {}
 
+    @in_account
     def pin_asset(self, ctx: Ctx, label: str, record: str, name: str, pinned: bool) -> tuple[str, dict]:
         self._store_ctx(ctx, label)
         _item, entry = self._asset_entry(ctx, label, check_name(record), check_name(name))
@@ -813,6 +844,7 @@ class AppsApi:
         self.wake()
         return "fetching", {}
 
+    @in_account
     def evict_asset(self, ctx: Ctx, label: str, record: str, name: str) -> tuple[str, dict]:
         self._store_ctx(ctx, label)
         _item, entry = self._asset_entry(ctx, label, check_name(record), check_name(name))
@@ -834,6 +866,7 @@ class AppsApi:
         return {"record": record, "holder": self.device_out(ctx, lease["holder"]), "until_ms": int(lease["until"]),
                 "mine": lease["holder"] == self.device, "active": True}
 
+    @in_account
     def lease(self, ctx: Ctx, label: str, record: str, seconds: int, take_over: bool) -> dict:
         _status, mode = self._store_ctx(ctx, label, write=True)
         record = check_name(record)
@@ -855,6 +888,7 @@ class AppsApi:
         self._note(ctx)
         return out
 
+    @in_account
     def release(self, ctx: Ctx, label: str, record: str) -> dict:
         _status, mode = self._store_ctx(ctx, label, write=True)
         record = check_name(record)
@@ -867,12 +901,14 @@ class AppsApi:
         self._note(ctx)
         return out
 
+    @in_account
     def get_lease(self, ctx: Ctx, label: str, record: str) -> dict:
         self._store_ctx(ctx, label)
         record = check_name(record)
         return self.lease_out(ctx, record, ctx.store.lease_now(label, record, self.device, self.wall()))
 
     # ------------------------------------------------------------ siblings and zones
+    @in_account
     def resolve_siblings(self, ctx: Ctx, label: str, record: str, keep: str) -> dict:
         _status, mode = self._store_ctx(ctx, label, write=True)
         record, keep = check_name(record), check_base(keep)
@@ -895,6 +931,7 @@ class AppsApi:
         self._note(ctx)
         return {"name": record, "outcome": self._outcome("saved", mode), "record": self.record_out(ctx, row, record)}
 
+    @in_account
     def delete_zone(self, ctx: Ctx, label: str) -> None:
         """The app's own data in this zone, on every device; the Hub keeps it 30 days in the bin (§9.2)."""
         _status, mode = self._store_ctx(ctx, label, write=True)

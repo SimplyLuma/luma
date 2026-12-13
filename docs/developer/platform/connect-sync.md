@@ -204,6 +204,71 @@ What happens next depends on which one it is:
   - If you don't register again, ship an update that stops using Sync. Your
     app keeps working from its own files.
 
+## When the account changes
+
+Another Luma account can sign in while your app runs. Each account has its own
+data, its own unsent writes and its own permission on the device.
+
+Your app gets `StatusChanged`, and `Changed` with `reset` for each subscribed
+zone. Until it calls `GetStatus`, its other calls answer `Failed`, and
+`FetchChanges` answers no records, the token `""` and `more` true; asked again
+from `""`, it answers `Failed` too. So a save loaded under one account can't be
+written under the next by mistake. This also holds when the first account comes
+back before your app has asked.
+
+Keep the `account` value of `GetStatus` beside your own data, and compare it at
+start and after every `StatusChanged`:
+
+- **The same:** go on.
+- **You have none, and now there is one:** your data belongs to it. Store it.
+- **Another one:** put this account's data aside (by `account`, for when it comes
+  back), forget change tokens and base versions, and fetch every zone from `""`.
+  Don't write the old data into the new account.
+- **`""`:** nobody has signed in on this device yet. Go on as usual: your writes
+  wait, and go to the first person who signs in and uses your app.
+
+Every sign-in has its own value, whether Sync is on for it or not, and keeps it
+when the person turns Sync on later. One exception: someone who signs out and in
+again is a new sign-in until they join Sync, because the device can't tell who it
+is before. When they join, `account` goes back to the value they had, and what
+was written in between is among their records.
+
+Signed out, `account` stays the last one, and writes wait for that account. The
+value is made for your app on this device: it doesn't say who the person is, and
+it can't be compared with another device's or another app's.
+
+Rust:
+
+```rust
+let now = saves.status()?.account.unwrap_or_default();
+if now != game.account && !game.account.is_empty() {
+    game.put_aside();                   // your files, by game.account
+    game.start_empty();
+}
+game.account = now;
+game.fetch_from_the_start(&saves)?;     // fetch_changes from ""
+```
+
+Your fetch loop ends up here as well: when it answers `Failed`, ask for the
+status, then fetch from `""`. An app that only fetches from its saved token stays
+on `Failed` until it does.
+
+Python, through the portal:
+
+```python
+def status_changed(bus, game):
+    status, = bus.call_sync('org.freedesktop.portal.Desktop',
+                            '/org/freedesktop/portal/desktop',
+                            'org.projectluma.portal.Sync', 'GetStatus', None,
+                            None, Gio.DBusCallFlags.NONE, 15000, None).unpack()
+    now = status.get('account', '')
+    if now != game.account and game.account:
+        game.put_aside()
+        game.start_empty()
+    game.account = now
+    game.fetch_from_the_start()
+```
+
 ## Declare that your app syncs
 
 Add the zone labels your app uses to its AppStream metainfo, separated by
@@ -224,7 +289,8 @@ devices?" Until the person answers, the status is `offered` and writes wait.
 There is never a blocking prompt.
 
 The offer is a notification with **Allow** and **Not now**. It is shown once
-per device; **Not now** turns sync off for your app (`not-allowed`). For a test
+per device and account; **Not now** turns sync off for your app (`not-allowed`).
+The answer counts for the account signed in. For a test
 device you can answer it from a terminal, which sets the same switch:
 
 ```sh
@@ -462,14 +528,32 @@ if result.get_outcome() == LumaSync.SyncOutcome.CONFLICT:
 In changes, a deleted record has an empty version:
 
 ```python
-changes = store.fetch_changes(saved_token, None)
-for record in changes.get_records():
-    if record.get_version():
-        keep(record)
-    else:
-        forget(record.get_name())
-saved_token = changes.get_token()   # save it now; fetch again while changes.get_more()
+def fetch(asked=False):
+    global saved_token
+    try:
+        while True:
+            changes = store.fetch_changes(saved_token, None)
+            for record in changes.get_records():
+                if record.get_version():
+                    keep(record)
+                else:
+                    forget(record.get_name())
+            saved_token = changes.get_token()   # save it now
+            if not changes.get_more():
+                return
+    except GLib.Error as error:
+        if asked or not error.matches(LumaSync.sync_error_quark(), LumaSync.SyncError.FAILED):
+            raise
+    store.refresh_status_sync(None)     # another account may have signed in
+    saved_token = None
+    fetch(asked=True)
+
+store.connect('changed', lambda store: fetch())
+store.connect('notify::status', lambda *_: fetch())
 ```
+
+If your app keeps its own copy of the data, compare `account` before it fetches
+from the start ([When the account changes](#when-the-account-changes)).
 
 **Files.** In the order of [Records with files](#records-with-files):
 
@@ -527,8 +611,13 @@ let signals = sync.subscribe(&["saves", "library"])?;
 let stopper = signals.stopper();
 std::thread::spawn(move || {
     for event in signals {
-        if let Event::Changed { zone, reset, .. } = event {
+        match event {
             // On your main thread: fetch_changes from the saved token, or from "" if `reset`.
+            // On ErrorKind::Failed: `saves.status()`, then fetch from "".
+            Event::Changed { zone, reset, .. } => fetch(zone, reset),
+            // Maybe another account's: ask for the status, compare `account`, then fetch.
+            Event::StatusChanged(_) => status_changed(),
+            _ => {}
         }
     }
 });
@@ -716,10 +805,11 @@ version and both are kept.
 | `device_class` | `s` | `computer`, `handheld` or `tv` |
 | `usage` | `a{sv}` | `record_bytes`, `asset_bytes`, `records`, `assets`, `zones`, `held`, `outbox_bytes` (`x`), `limited_by` (`s`, the limit holding writes back, or `""`) |
 | `limits` | `a{sv}` | `record_bytes`, `asset_bytes`, `zones`, `records`, `transit_bytes`, `relay_bytes_month`, `writes_per_hour`, `upload_bytes_per_hour`, `outbox_bytes` (`x`) |
+| `account` | `s` | Changes when [another account](#when-the-account-changes) signs in; `""` until somebody has signed in on this device |
 | `labels` | `as` | Zone labels Luma approved for your app |
 | `zones` | `a{sv}` | Each of your zones on this device and its status (`s`) |
 
-`usage`, `limits`, `labels` and `zones` are absent for `unverified`.
+`usage`, `limits`, `account`, `labels` and `zones` are absent for `unverified`.
 
 ### Asset states
 

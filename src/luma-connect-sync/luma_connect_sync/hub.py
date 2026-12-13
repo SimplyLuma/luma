@@ -19,6 +19,7 @@ import ssl
 import threading
 import time
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from pathlib import Path
@@ -47,6 +48,7 @@ TIMEOUT = 30
 # A new connection may take long on a poor link (seen: a TLS handshake of ~14 s at 15 % packet loss on 2.4 GHz Wi-Fi).
 CONNECT_TIMEOUT = 45
 OFFLINE = "Can't reach Luma's server."
+SIGNED_IN_ELSE = "The Luma account on this device changed."
 log = logging.getLogger("luma-connect-sync")
 USER_AGENT = "luma-connect-sync/1"
 # The Hub allows 3600 requests an hour per device (a fixed window). Past PACE_FROM in the last hour, wakes from the
@@ -110,6 +112,52 @@ def load_registration(path: Path | None = None) -> Registration | None:
     return Registration(str(data["device_id"]), str(data["token"]), hub, str(data.get("name") or ""))
 
 
+class SignIn:
+    """Who is signed in on this device now: the registration file, read again only when it changed (one ``stat``).
+
+    No file, or one that can't be used (damaged, not private): signed out. An error that says nothing about the file (no
+    free descriptor, no memory, an I/O error) is neither: it isn't remembered, and until a look succeeds nobody is
+    answered or sent for."""
+
+    def __init__(self, path: Path | None = None) -> None:
+        self.path = path or connect_directory() / "device.json"
+        self._lock = threading.Lock()
+        self._seen: object = ()
+        self._now: Registration | None = None
+
+    def look(self) -> Registration | None:
+        """Who is signed in, or OSError: it can't be told now."""
+        with self._lock:
+            try:
+                info = self.path.stat()
+                stamp = (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size, self.path.parent.stat().st_mode)
+            except (FileNotFoundError, NotADirectoryError, PermissionError):
+                stamp = None
+            if stamp != self._seen:
+                try:
+                    self._now = load_registration(self.path) if stamp else None
+                except FileNotFoundError:           # signed out since the stat
+                    self._now = stamp = None
+                except (HubError, PermissionError, ValueError) as error:
+                    log.warning("The Luma Connect registration can't be used: %s", error)
+                    self._now = None
+                self._seen = stamp
+            return self._now
+
+    def now(self) -> Registration | None:
+        """None: signed out, or it can't be told now (then nothing is sent for anyone until it can)."""
+        try:
+            return self.look()
+        except OSError as error:
+            log.warning("The Luma Connect registration can't be read now: %s", error)
+            return None
+
+    def holds(self, registration) -> bool:
+        """``registration`` is still the sign-in of this device. Its name may have changed."""
+        now = self.now()
+        return now is not None and (now.device, now.token, now.hub) == (registration.device, registration.token, registration.hub)
+
+
 def request_kind(method: str, path: str) -> str:
     """A request's kind for the rate log: the method and the path without ids or query ("GET zones/*/changes")."""
     path = path.split("?", 1)[0]
@@ -136,6 +184,11 @@ class Hub:
         self._local = threading.local()
         self._warned: dict[str, float] = {}     # reason -> monotonic time of its last warning
         self._warn_lock = threading.Lock()
+        # This sign-in is still the device's (SignIn.holds, set by the service). Once it isn't, nothing more is sent or
+        # taken for it, in the middle of a cycle too: what is left waits until that account signs in again.
+        self.signed_in: Callable[[], bool] = lambda: True
+        self._retired = False
+        self._waiting: set = set()              # the sockets of open long-polls: retire() ends them
         # The Hub said "too many": every request waits until then (no thread keeps asking), monotonic seconds.
         self.paused_until = 0.0
         # The Hub's clock in its last answer: (its Date in ms, time.monotonic() then).
@@ -146,6 +199,21 @@ class Hub:
     @property
     def device(self) -> str:
         return self.registration.device
+
+    def retire(self) -> None:
+        """Another sign-in took this one's place: no request from now on, and the open long-poll ends."""
+        self._retired = True
+        with self._recent_lock:
+            waiting = list(self._waiting)
+        for sock in waiting:
+            try:
+                socket.socket.shutdown(sock, socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def _check_signed_in(self) -> None:
+        if self._retired or not self.signed_in():
+            raise Offline(SIGNED_IN_ELSE)
 
     def _send(self, method: str, path: str, data: bytes | None, content_type: str, timeout: float | None) -> tuple[int, bytes, str]:
         url = self.registration.hub + (path if path.startswith("/") else PREFIX + path)
@@ -218,6 +286,7 @@ class Hub:
         # connection: on a lossy link one lost exchange shouldn't cost a whole cycle.
         tries = 3 if method in ("GET", "HEAD", "PUT") and "wait?" not in target else 2
         for attempt in range(tries):
+            self._check_signed_in()
             connection = self._connection(fresh=attempt > 0)
             reused = connection.sock is not None
             try:
@@ -225,14 +294,20 @@ class Hub:
                     connection.timeout = max(timeout, CONNECT_TIMEOUT)
                     connection.connect()        # TCP and TLS: CONNECT_TIMEOUT, then the request's own timeout
                 connection.sock.settimeout(timeout)
-                connection.request(method, target, body=data, headers=headers)
-                response = connection.getresponse()
-                raw = response.read(MAX_RESPONSE + 1)
+                with self._long_poll(connection.sock, target):
+                    connection.request(method, target, body=data, headers=headers)
+                    response = connection.getresponse()
+                    raw = response.read(MAX_RESPONSE + 1)
+                if method == "GET":
+                    self._check_signed_in()     # an answer for an account that has left is taken nowhere
                 answer = {key.title(): value for key, value in response.getheaders()}
                 self._note_date(answer.get("Date"))
                 if response.will_close:
                     connection.close()
                 return response.status, raw, answer
+            except Offline:
+                connection.close()
+                raise
             except _STALE as error:
                 connection.close()
                 if reused and attempt == 0:
@@ -254,6 +329,20 @@ class Hub:
                 self.warn("connection", f"{method} {parsed.path}: {why}")
                 raise Offline(f"{OFFLINE} ({why})") from None
         raise Offline(OFFLINE)
+
+    @contextmanager
+    def _long_poll(self, sock, target: str):
+        if "wait?" not in target:
+            yield
+            return
+        with self._recent_lock:
+            self._waiting.add(sock)
+        try:
+            self._check_signed_in()             # retired just before: retire() didn't see this one
+            yield
+        finally:
+            with self._recent_lock:
+                self._waiting.discard(sock)
 
     def _note_date(self, value: str | None) -> None:
         try:
