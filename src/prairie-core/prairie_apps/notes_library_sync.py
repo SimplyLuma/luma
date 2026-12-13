@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 import uuid
 
-from . import notes_versions
+from . import notes_merge, notes_versions
 from .connect_notes import CONFLICT_SUFFIX, kept_version, note_etag, placed_here
 from .connect_notes_deletions import brought_back, follow_records, forget_listed, still_deleted
 from .connect_sync import ConnectError, HubResponseError
@@ -80,9 +80,13 @@ class NotesLibrarySync:
         return json.loads(row[0]) if row else None
 
     @staticmethod
-    def _remember(store, note_id, value, at):
-        """``at``: when this version was written. The versions before it are kept with it (notes_versions)."""
-        value = {**value, **notes_versions.following(NotesLibrarySync._ack(store, note_id), value['etag'], at)}
+    def _remember(store, note_id, value, at, page=None):
+        """``at``: when this version was written. The versions before it are kept with it (notes_versions), and the
+        ``page`` itself for the next merge."""
+        before = NotesLibrarySync._ack(store, note_id)
+        if page is not None or not before or (before['etag'],before['meta_etag']) != (value['etag'],value['meta_etag']):
+            notes_versions.put_page(store.connection, note_id, page, value['etag'], value['meta_etag'])
+        value = {**value, **notes_versions.following(before, value['etag'], at)}
         store.connection.execute('INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)',
                                  ('cloud-ack:' + note_id, json.dumps(value, allow_nan=False)))
 
@@ -192,10 +196,11 @@ class NotesLibrarySync:
     def _content(item):
         return digest({key:item[key] for key in ('title','body','folder_id','favorite','attachments','meta')})
 
-    def _write(self, store, item, expected, *, copy=False, guard=None, placed=None):
+    def _write(self, store, item, expected, *, copy=False, guard=None, placed=None, onto=None):
         """Keep page content, formatting, mark, order and receipt atomically. ``placed``: where this device moved
-        the page (connect_notes.placed_here); it goes up after."""
-        synced = item
+        the page (connect_notes.placed_here); it goes up after. ``onto``: the Hub's version, where ``item`` is
+        that one merged with the page here; it goes up too."""
+        synced = onto or item
         if placed:
             item = {**item,**{key:placed[key] for key in ('folder_id','favorite') if key in placed},
                     'meta':{**item['meta'],**{key:placed[key] for key in ('mark','order','parent') if key in placed}}}
@@ -237,9 +242,9 @@ class NotesLibrarySync:
             connection.execute('INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)',
                                ('cloud-parent:' + target_id,json.dumps(None if copy else item['meta']['parent'])))
             if not copy:
-                self._remember(store, target_id, {'etag':item['etag'],'meta_etag':item['meta_etag'],
-                                                 'sent':'' if placed else self._fingerprint(item),
-                                                 'content':self._content(synced)},item['modified_at'])
+                self._remember(store, target_id, {'etag':synced['etag'],'meta_etag':synced['meta_etag'],
+                                                 'sent':'' if placed or onto else self._fingerprint(item),
+                                                 'content':self._content(synced)},synced['modified_at'],page=synced)
             if guard:
                 connection.execute('INSERT OR IGNORE INTO kept_versions(version,kept_at) VALUES(?,?)',
                                    (guard, item['modified_at']))
@@ -248,6 +253,20 @@ class NotesLibrarySync:
         except Exception:
             connection.rollback()
             raise
+
+    def _merged(self, store, mine, known, item):
+        """The Hub's version with what was changed here since the last one both had, or None (notes_merge). A page
+        edited live merges in its document."""
+        if store.page_state(mine.id) is not None:
+            return None
+        base = notes_versions.page(store,mine.id,known['etag'],known['meta_etag']) if known else None
+        merged = notes_merge.items(base,payload(store,mine),item,place='mine' if known else 'theirs')
+        if merged is None or merged is item:
+            return merged
+        try:
+            return {**merged,'attachments':listed_attachments(validate(merged['body'],merged['meta']))}
+        except (KeyError, TypeError, ValueError):
+            return None
 
     def run(self):
         cap = self._request('GET', 'capabilities')
@@ -326,18 +345,22 @@ class NotesLibrarySync:
                         if placed is not None:
                             self._write(store,item,expected,placed=placed)
                             continue
+                        merged = self._merged(store,mine,known,item)
+                        if merged is not None:
+                            self._write(store,merged,expected,onto=None if merged is item else item)
+                            continue
                         # Keep the remote version exactly before rebasing local changes.
                         guard = note_id + '|' + item['etag'] + '|' + (item['meta_etag'] or 'plain')
                         if not store.has_kept_version(guard):
                             if not self._write(store,item,expected,copy=True,guard=guard):
                                 continue
                         with store.connection:
-                            self._remember(store,note_id,{'etag':item['etag'],'meta_etag':item['meta_etag'],'sent':'','content':self._content(item)},item['modified_at'])
+                            self._remember(store,note_id,{'etag':item['etag'],'meta_etag':item['meta_etag'],'sent':'','content':self._content(item)},item['modified_at'],page=item)
                     elif mine is None or expected != self._fingerprint(item):
                         self._write(store,item,expected)
                     else:
                         with store.connection:
-                            self._remember(store,note_id,{'etag':item['etag'],'meta_etag':item['meta_etag'],'sent':expected,'content':self._content(item)},item['modified_at'])
+                            self._remember(store,note_id,{'etag':item['etag'],'meta_etag':item['meta_etag'],'sent':expected,'content':self._content(item)},item['modified_at'],page=item)
                 except BlobLater:
                     held.add(note_id)
             self._parents(store)
@@ -407,8 +430,10 @@ class NotesLibrarySync:
                             or receipt.get('etag') != note_etag(change['title'],change['body'],change['folder_id'],change['favorite'],change['attachments'])):
                         raise ConnectError('The Hub did not confirm this Notes page.')
                     with store.connection:
-                        self._remember(store,note_id,{'etag':receipt['etag'],'meta_etag':receipt['meta_etag'],'sent':sent,'content':self._content(change)},change['modified_at'])
+                        self._remember(store,note_id,{'etag':receipt['etag'],'meta_etag':receipt['meta_etag'],'sent':sent,'content':self._content(change)},change['modified_at'],page=change)
                 batch, batch_bytes = [], 0
+            # An earlier Notes kept only the acknowledgements: the pages themselves are added, once.
+            first = not store.connection.execute("SELECT 1 FROM metadata WHERE key='cloud-pages-kept'").fetchone()
             for note in store.list_notes():
                 if note.id in held:
                     continue   # This page's cloud version is not here yet: nothing goes up over it.
@@ -416,6 +441,9 @@ class NotesLibrarySync:
                 sent = self._fingerprint(item)
                 known = self._ack(store,note.id)
                 if known and known.get('sent') == sent:
+                    if first and digest(item['meta']) == known['meta_etag']:
+                        with store.connection:
+                            notes_versions.put_page(store.connection,note.id,item,known['etag'],known['meta_etag'])
                     continue
                 change = dict(item,base_etag=(known or {}).get('etag'),base_meta_etag=(known or {}).get('meta_etag'))
                 size = len(encoded(change))
@@ -424,6 +452,8 @@ class NotesLibrarySync:
                 self._attachments(item,upload=True,store=store)
                 batch.append((change,sent));batch_bytes += size
             publish()
+            with store.connection:
+                store.connection.execute("INSERT OR IGNORE INTO metadata(key,value) VALUES('cloud-pages-kept','1')")
             NotesLayoutSync(self._request).run(store)
             if pending:
                 raise ConnectError('Notes changed on another device during sync. The next sync will preserve both versions.')

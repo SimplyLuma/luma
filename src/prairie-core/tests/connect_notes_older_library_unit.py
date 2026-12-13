@@ -371,8 +371,8 @@ class Waiting(Case):
                                    scope=f"{self.b.address}|b", store_path=self.b.path, observed_at=1,
                                    attachments=self.b.path.parent / "attachments", clock=lambda: now[0])
             delta.supported(), delta.run()
-        with mock.patch.object(NotesDeltaSync, "_take", lambda sync, store, item, mine:
-                               not (blocked[0] and item["id"] == ids[0]) and take(sync, store, item, mine)):
+        with mock.patch.object(NotesDeltaSync, "_take", lambda sync, store, item, mine, **kw:
+                               not (blocked[0] and item["id"] == ids[0]) and take(sync, store, item, mine, **kw)):
             self.a.write(ids[0], "waits")
             for index in range(7):
                 self.a.write(ids[1], f"typing {index}")

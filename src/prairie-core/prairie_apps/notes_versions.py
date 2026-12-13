@@ -16,6 +16,14 @@ the host's version.
   records. The state keeps the same; where they differ, the library and the
   state are not of the same time, and the count says which is the older one.
 
+- the table ``note_synced``: that version itself, title, text and formatting, for
+  merging a page changed on two devices against it (notes_merge.py). Only for
+  pages with a checklist and for short ones (KEPT_LIST, KEPT_SHORT): a short page
+  fits in the space its record takes anyway, all of them would be the library a
+  second time. It counts only while it is the version the record names, and the
+  library itself (triggers, so any version of Notes) removes it with that
+  record, and when the page goes to Recently Deleted or for good.
+
 The standalone app keeps ``at`` and ``past`` in its acknowledgements
 (``cloud-ack:``), which are in the library already.
 """
@@ -28,6 +36,21 @@ import os
 ROW, LIBRARY = "sync-version:", "sync-library"
 PAST = 64
 FIELDS = ("etag", "sent", "meta", "lossy")
+# The longest page kept whole, in bytes as written here: with a checklist, and without.
+KEPT_LIST, KEPT_SHORT = 128 * 1024, 2 * 1024
+PAGE = ("title", "body", "folder_id", "favorite", "meta")
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS note_synced (
+    note_id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE,
+    version TEXT NOT NULL,
+    page TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS note_synced_deleted AFTER UPDATE OF deleted_at ON notes WHEN NEW.deleted_at IS NOT NULL
+    BEGIN DELETE FROM note_synced WHERE note_id=NEW.id; END;
+CREATE TRIGGER IF NOT EXISTS note_synced_forgotten AFTER DELETE ON metadata
+    WHEN OLD.key LIKE 'sync-version:%' OR OLD.key LIKE 'cloud-ack:%'
+    BEGIN DELETE FROM note_synced WHERE note_id=substr(OLD.key, instr(OLD.key, ':') + 1); END;
+"""
 
 
 def acknowledgement(entry: dict) -> dict:
@@ -69,9 +92,43 @@ def rows(store) -> dict[str, dict]:
             if isinstance(row, dict) and isinstance(row.get("etag"), str) and isinstance(row.get("past", []), list)}
 
 
-def put_row(connection, note_id: str, row: dict) -> None:
+def put_row(connection, note_id: str, row: dict, page: dict | None = None) -> None:
+    """``page``: that version as it travels, to be kept with its record."""
+    put_page(connection, note_id, page, row["etag"], row.get("meta"))
     connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)",
                        (ROW + note_id, json.dumps(row, sort_keys=True, separators=(",", ":"))))
+
+
+def put_page(connection, note_id: str, page: dict | None, etag: str, meta: str | None) -> None:
+    """Keep the synced version itself, or what is kept of an earlier one goes."""
+    text = None
+    if page is not None and meta and isinstance(page.get("meta"), dict):
+        text = json.dumps({key: page.get(key) for key in PAGE}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        listed = any(run.get("style") == "checklist" for run in page["meta"].get("runs", ()))
+        if len(text.encode()) > (KEPT_LIST if listed else KEPT_SHORT):
+            text = None
+    if text is None:
+        connection.execute("DELETE FROM note_synced WHERE note_id=?", (note_id,))
+    else:
+        connection.execute("INSERT OR REPLACE INTO note_synced(note_id,version,page) SELECT id,?,? FROM notes "
+                           "WHERE id=? AND deleted_at IS NULL", (f"{etag}|{meta}|{_checksum(text)}", text, note_id))
+
+
+def _checksum(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def page(store, note_id: str, etag: str | None, meta: str | None) -> dict | None:
+    """The version last synced, if it is kept here and is that one, whole."""
+    row = store.connection.execute("SELECT version,page FROM note_synced WHERE note_id=?", (note_id,)).fetchone()
+    if row is None or row[0] != f"{etag}|{meta}|{_checksum(row[1])}":
+        return None
+    found = _read(row[1])
+    return found if isinstance(found, dict) and set(found) == set(PAGE) else None
+
+
+def pages(store) -> set[str]:
+    return {row[0] for row in store.connection.execute("SELECT note_id FROM note_synced")}
 
 
 def drop_row(store, note_id: str) -> None:
