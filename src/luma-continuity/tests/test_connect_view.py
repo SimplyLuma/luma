@@ -145,6 +145,23 @@ class ConnectViewTest(unittest.TestCase):
         self.assertEqual((row['title'], row['detail']), ('Messages and calls are paused',
                          'They may include changes made while another Luma account was signed in.'))
 
+    def test_music_servers_come_back_through_tide(self):
+        rows = self.held('messages') + self.held('tide-sources')
+        rows = [{**row, 'reconnect': True} if row['id'] == 'tide-sources' else row for row in rows]
+        self.assertEqual([(row['title'], row['detail']) for row in held_rows(rows, 'this computer')], [
+            ('Messages are paused', 'Luma can’t tell which account they belong to.'),
+            ('Music servers are paused', 'Luma can’t tell which account they belong to. Remove them in Tide and add them again to sync them.')])
+        row, = held_rows([{**self.held('tide-sources', count=1)[0], 'reconnect': True}], 'this phone')
+        self.assertTrue(row['detail'].endswith('it belongs to. Remove it in Tide and add it again to sync it.'))
+        row, = held_rows(self.held('messages', 'tide-sources'), 'this computer')
+        self.assertNotIn('Tide', row['detail'])
+
+    def test_photos_are_named_like_the_others(self):
+        rows = [{**row, 'answers': True} for row in self.held('notes') + self.held('photos')[:1]]
+        question = paused_question(rows, 'Alex', 'this computer')
+        self.assertIn('these notes and photos belong to', question['body'])
+        self.assertEqual(question['services'], ['notes', 'photos'])
+
     def test_being_checked_and_any_reason_not_known_here(self):
         for reason in ('checking', 'made-up-later'):
             row, = held_rows(self.held('notes', reason=reason), 'this computer')

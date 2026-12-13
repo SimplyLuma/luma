@@ -348,6 +348,8 @@ def held_row(service: str, environment=None) -> dict:
             row["answers"] = True       # Luma Connect can ask about it
             if kept(service, environment):
                 row["answer"] = "keep"
+        if reason == OWNER_UNKNOWN and service == "tide-sources" and _only_servers(environment):
+            row["reconnect"] = True     # removed and added again in Tide, they are this account's
     elif service == "photos":
         from .connect_adopt import withheld_photos
         count = withheld_photos(environment)
@@ -405,6 +407,20 @@ def _local_count(service: str, environment) -> int | None:
     except Exception:  # noqa: BLE001 - a count is extra: status never fails over it
         pass
     return None
+
+
+def _only_servers(environment) -> bool:
+    """Whether Tide's library is empty once its servers are removed: no playlist, and no favourite that has a copy
+    in a folder on this device."""
+    from .connect_tide import library
+    try:
+        with closing(sqlite3.connect(f"file:{library(environment)[0]}?mode=ro", uri=True, timeout=5)) as database:
+            return database.execute("SELECT count(*) FROM sources WHERE local=0").fetchone()[0] > 0 and not any(
+                database.execute(f"SELECT 1 FROM {rows} LIMIT 1").fetchone() for rows in (
+                    "playlists", "tracks t JOIN copies c ON c.track_id=t.id JOIN sources s ON s.id=c.source_id "
+                    "WHERE t.favorite=1 AND s.local=1"))
+    except Exception:  # noqa: BLE001 - not known: nothing is promised
+        return False
 
 
 def _had_photos(environment) -> bool:

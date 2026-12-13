@@ -105,13 +105,20 @@ def held_rows(services,device,name=None):
     def row(title,detail):return {'k':'wait','icon':'cloud-off','title':title,'detail':detail,'action':None,'do':None}
     def paused(words,one):return f"One {words} is paused" if one else f"{words[0].upper()}{words[1:]} are paused"
     out=[]
-    def unknown(items,**more):
+    def unknown(items,again='',**more):
         words,one=held_things(items)
-        if words:out.append({**row(paused(words,one),f"Luma can’t tell which account {'it belongs' if one else 'they belong'} to."),**more})
+        if not words:return
+        detail=f"Luma can’t tell which account {'it belongs' if one else 'they belong'} to."
+        if again:detail+=f" Remove {'it' if one else 'them'} in {again} and add {'it' if one else 'them'} again to sync {'it' if one else 'them'}."
+        out.append({**row(paused(words,one),detail),**more})
     asked=[item.get('id') for item in answerable(services)]
     unknown(answerable(services,unanswered=True),action='Choose…',do=('paused',None))
     # Not in the question: its row stays, whatever the answer was.
-    unknown([item for item in services or [] if isinstance(item,dict) and item.get('id') not in asked])
+    rest=[item for item in services or [] if isinstance(item,dict) and item.get('id') not in asked]
+    # ``reconnect``: the host knows that removing and adding them again there is enough. Signing out isn't.
+    again=[item for item in rest if item.get('id')=='tide-sources' and item.get('reconnect') is True]
+    unknown([item for item in rest if item not in again])
+    unknown(again,again='Tide')
     words,one=held_things(services,'other-account')
     if words:
         out.append(row(f"This {words} belongs to another Luma account" if one else f"These {words} belong to another Luma account",
