@@ -60,6 +60,11 @@ class Folder:
     expanded: bool
 
 
+# Metadata rows about deletions the account made known to this library (see account_deletion).
+DELETION_KEY = "sync-deletion:"
+NOTICE_KEY = "sync-deletion-notice:"
+
+
 class NotesStore:
     """Private transactional note/folder storage with explicit stable order."""
 
@@ -297,10 +302,12 @@ class NotesStore:
 
     def put_synced_note(self, note_id: str, *, title: str, body: str, runs: tuple[dict[str, object], ...],
                         folder_id: str | None, folder_name: str, favorite: bool,
-                        created_at: str, modified_at: str, expected: object = ...) -> Note:
+                        created_at: str, modified_at: str, expected: object = ...,
+                        keep_deleted: bool = False) -> Note:
         """Write a page as another device left it, keeping its id and times.
 
-        A page in Recently Deleted comes back. A folder this device does not
+        A page in Recently Deleted comes back, unless ``keep_deleted``: then it
+        takes the text and stays there. A folder this device does not
         have yet is made, with the same id, so the page's version matches.
         With ``expected`` (the page as it was read here, or None for no page),
         nothing is written if the page changed here since: NoteChangedError.
@@ -317,6 +324,9 @@ class NotesStore:
                 row = self.connection.execute("SELECT * FROM notes WHERE id=?", (note_id,)).fetchone()
                 if _content(_note(row) if row is not None else None) != _content(expected):
                     raise NoteChangedError(note_id)
+            if folder_id is not None and self.connection.execute(
+                    "SELECT 1 FROM folders WHERE id=?", (folder_id,)).fetchone() is None and keep_deleted:
+                folder_id = None   # A page that stays deleted never brings its folder back.
             if folder_id is not None and self.connection.execute(
                     "SELECT 1 FROM folders WHERE id=?", (folder_id,)).fetchone() is None:
                 name = " ".join(folder_name.split()).strip()[:240] or "Notes"
@@ -338,15 +348,16 @@ class NotesStore:
                 order = self._next_order("notes", folder_id=folder_id) if moved else None
                 self.connection.execute(
                     """UPDATE notes SET title=?,body=?,runs_json=?,created_at=?,modified_at=?,folder_id=?,
-                       favorite=?,deleted_at=NULL,sort_order=COALESCE(?,sort_order) WHERE id=?""",
-                    (*values, order, note_id))
+                       favorite=?,deleted_at=CASE WHEN ? THEN deleted_at END,
+                       sort_order=COALESCE(?,sort_order) WHERE id=?""",
+                    (*values, int(keep_deleted), order, note_id))
         return self.get_note(note_id)
 
     def _backup_before_v70_write(self, kind: str = "v70") -> None:
         """Take a consistent SQLite snapshot once, before new format/mark writes."""
         if getattr(self, "fixture", False):
             return
-        if kind not in ("v70", "files", "ink"):
+        if kind not in ("v70", "files", "ink", "deletions"):
             raise ValueError("unknown backup kind")
         key = kind + "-write-backup"
         if self.connection.execute("SELECT 1 FROM metadata WHERE key=?", (key,)).fetchone():
@@ -459,6 +470,83 @@ class NotesStore:
         if cursor.rowcount != 1:
             raise KeyError(note_id)
         return self.get_note(note_id)
+
+    # ---- pages deleted on the person's other devices (connect_notes)
+    #
+    # Which of the account's deletion records this library already followed (or
+    # caused) is kept in the library itself, written together with the page: a
+    # page that is here although its record was followed was brought back by
+    # the person. Lost sync state does not lose that, and a replaced library
+    # brings its own.
+
+    def account_deletion(self, note_id: str) -> dict | None:
+        """{"scope", "rev", "etag"}: the last deletion record followed for this page."""
+        row = self.connection.execute("SELECT value FROM metadata WHERE key=?", (DELETION_KEY + note_id,)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def account_deletions(self) -> list[str]:
+        return [row[0].removeprefix(DELETION_KEY) for row in self.connection.execute(
+            "SELECT key FROM metadata WHERE key LIKE ?", (DELETION_KEY + "%",))]
+
+    def _put_account_deletion(self, note_id: str, deletion: dict) -> None:
+        self.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)",
+                                (DELETION_KEY + note_id, json.dumps(deletion, sort_keys=True)))
+
+    def remember_account_deletions(self, deletions: dict[str, dict]) -> None:
+        with self.connection:
+            for note_id, deletion in deletions.items():
+                self._put_account_deletion(note_id, deletion)
+
+    def forget_account_deletions(self, note_ids) -> None:
+        with self.connection:
+            self.connection.executemany("DELETE FROM metadata WHERE key=?", [(DELETION_KEY + i,) for i in note_ids])
+
+    def trash_synced_note(self, note_id: str, *, expected: Note, deletion: dict, notice: str = "") -> None:
+        """Follow a deletion made on another device: the page as it is here goes to Recently Deleted.
+        NoteChangedError when it was saved here since it was read."""
+        now = _now()
+        with self.connection:
+            self.connection.execute("BEGIN IMMEDIATE")
+            row = self.connection.execute("SELECT * FROM notes WHERE id=?", (note_id,)).fetchone()
+            if _content(_note(row) if row is not None else None) != _content(expected):
+                raise NoteChangedError(note_id)
+            self.connection.execute("UPDATE notes SET deleted_at=?,modified_at=? WHERE id=?", (now, now, note_id))
+            self._put_account_deletion(note_id, deletion)
+            if notice:
+                self._add_deletion_notice(note_id, notice)
+
+    def keep_deleted_edit(self, note_id: str, *, title: str, body: str, runs: tuple[dict[str, object], ...],
+                          page_state: tuple[bytes, bytes, dict] | None = None) -> Note:
+        """What was being written on a page when it was deleted elsewhere: kept on it, in Recently Deleted."""
+        _validate_runs(body, runs)
+        with self.connection:
+            cursor = self.connection.execute(
+                "UPDATE notes SET title=?,body=?,runs_json=?,modified_at=? WHERE id=? AND deleted_at IS NOT NULL",
+                (_clean_note_title(title), body, json.dumps(runs, separators=(",", ":")), _now(), note_id))
+            if cursor.rowcount != 1:
+                raise KeyError(note_id)
+            if page_state is not None:
+                self._put_page_state(note_id, *page_state)
+            self._add_deletion_notice(note_id, "edited")
+        return self.get_note(note_id)
+
+    def add_deletion_notice(self, note_id: str, kind: str) -> None:
+        with self.connection:
+            self._add_deletion_notice(note_id, kind)
+
+    def _add_deletion_notice(self, note_id: str, kind: str) -> None:
+        self.connection.execute("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)", (NOTICE_KEY + note_id, kind))
+
+    def take_deletion_notices(self) -> dict[str, str]:
+        """{note id: kind} of the pages the person has not been told about yet, each given once."""
+        with self.connection:
+            rows = self.connection.execute(
+                """SELECT m.key,m.value,n.id FROM metadata m LEFT JOIN notes n
+                   ON m.key = ? || n.id AND n.deleted_at IS NOT NULL WHERE m.key LIKE ?""",
+                (NOTICE_KEY, NOTICE_KEY + "%")).fetchall()
+            if rows:
+                self.connection.execute("DELETE FROM metadata WHERE key LIKE ?", (NOTICE_KEY + "%",))
+        return {row[2]: row[1] for row in rows if row[2] is not None}
 
     def note_parents(self) -> dict[str, str]:
         """Local sidebar relationships whose endpoints are still in one scope.

@@ -89,6 +89,10 @@ class NotesLayoutSync:
             raise ConnectError('The cloud folder revision could not be read.')
         row = store.connection.execute("SELECT value FROM metadata WHERE key='cloud-layout'").fetchone()
         known = json.loads(row[0]) if row else {}
+        if 'root' not in remote:
+            # Every published layout has its root order. A list without one was never published, or was
+            # reset: nothing in it says a folder was deleted, and this device's folders go up again.
+            known = {}
         local = self.snapshot(store)
         incoming = {}
         for key,item in remote.items():
@@ -135,12 +139,13 @@ class NotesLayoutSync:
                         else:
                             store.connection.execute('INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)',
                                 (prefix+key, json.dumps(value) if prefix=='mark:folder:' else value))
-        # An absent previously synchronized folder is removed only if it was
-        # already empty locally. Pages never disappear because a folder did.
+        # A folder this device had exchanged and the account no longer lists was deleted elsewhere: it goes
+        # here too, whatever its name, icon, place or favourite is here. Its pages went to Recently Deleted
+        # on their own records before this; one still in it was not deleted, and keeps the folder here until
+        # it moves or goes. A folder inside it that was not deleted moves to the top level.
         for key,item in known.items():
-            if key not in remote and item.get('kind')=='folder' and local.get(key)==item:
-                if not store.list_notes(folder_id=key) and not any(parent==key for parent in store.folder_parents().values()):
-                    store.delete_folder(key)
+            if key not in remote and item.get('kind')=='folder' and key in local and not store.list_notes(folder_id=key):
+                store.delete_folder(key)
         if not publish:
             return
         current = self.snapshot(store)

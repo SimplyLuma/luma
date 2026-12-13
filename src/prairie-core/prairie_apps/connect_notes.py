@@ -17,8 +17,9 @@ a person's own machine, say) without the device changing how it talks.
   conflict: the host keeps that page for another device. Nothing is copied;
   the change is not resent until the page changes here or there. The same
   version of a page is never kept here twice.
-- A page deleted here is deleted there only if the host still holds the
-  version this device last saw; otherwise the host's newer copy comes back here.
+- A page deleted here stays deleted. If it was changed elsewhere meanwhile,
+  that version is first put into it in Recently Deleted here, Notes says so
+  once, and then it is deleted there.
 - Pictures are sent once. The host names the ones it lacks, by content
   address, after accepting the notes that use them; this device keeps a list
   of what it still owes, so a picture the host could not take yet (rate
@@ -48,8 +49,9 @@ a person's own machine, say) without the device changing how it talks.
   account moved since it last looked; if so it reads the host's pages and
   takes every page added or changed elsewhere, with its pictures. A page
   changed both here and there keeps both versions, once. A page deleted
-  elsewhere goes to Recently Deleted here, unless it was changed here since
-  it was last sent; then this device's version goes up again. A device with
+  elsewhere goes to Recently Deleted here, with any change made here since:
+  the host's record of the deletion is the proof (connect_notes_deletions.py).
+  Without a record, a page changed here since goes up again. A device with
   a library of its own merges by page id on its first pull: nothing is
   duplicated.
 
@@ -72,6 +74,9 @@ import time
 from typing import Callable
 
 from .connect_guard import mass_drop
+from .connect_notes_deletions import (
+    deleted_after, follow_records, followed, forget_listed, move_to_recently_deleted,
+)
 from .notes_attachments import (
     MIME_TYPES, STORAGE_FULL, TOO_LARGE, PictureError, attachments_directory, picture_digest,
     referenced_pictures, store_picture, write_sync_status,
@@ -196,21 +201,25 @@ class NotesDeltaSync:
         self.clock = clock
         self.attachments = attachments or attachments_directory()
         self.revision: int | None = None
+        # Pages this run neither sends nor removes: what happened to them on the host is not known yet.
+        self.held: set[str] = set()
 
     # ------------------------------------------------------------ capability
 
     def supported(self) -> bool:
         """Whether the host speaks this protocol; asked once every few hours."""
-        from .connect_sync import HubResponseError
+        from .connect_sync import ConnectError, HubResponseError
         key = f"{self.scope}|capabilities"
         known = self.state.get(key, {})
-        if known and self.clock() - float(known.get("checked", 0)) < CAPABILITY_TTL_SECONDS:
+        if (known and self.clock() - float(known.get("checked", 0)) < CAPABILITY_TTL_SECONDS
+                and (known.get("notes_delta") or not self._has_spoken_delta())):
             return bool(known.get("notes_delta"))
         try:
             reply = self.http.get_json(f"{self.address}/api/hub/sync/capabilities", token=self.token)
             delta = int(reply.get("notes_delta", 0) or 0) >= 1
             blobs = int(reply.get("notes_blobs", 0) or 0) >= 1
             layout = int(reply.get("notes_layout", 0) or 0)
+            deletions = int(reply.get("notes_deletions", 0) or 0)
             usage = _usage(reply)
         except HubResponseError as error:
             # A host that predates the question answers it however it answers
@@ -220,11 +229,25 @@ class NotesDeltaSync:
             if error.status == 429 or error.status >= 500:
                 raise
             delta = blobs = False
-            layout = 0
+            layout = deletions = 0
             usage = {}
+        if not delta and self._has_spoken_delta():
+            # A whole-library snapshot deletes there what this device lacks. A host that took changes
+            # one by one before is only out of order now: nothing is sent until it answers again.
+            raise ConnectError("The sync host did not answer as before. Notes will sync when it does.")
+        if delta:
+            self.state[f"{self.address}|notes-delta-spoken"] = True
         self.state[key] = {"notes_delta": delta, "notes_blobs": blobs, "notes_layout": layout,
-                           "checked": self.clock(), **usage}
+                           "notes_deletions": deletions, "checked": self.clock(), **usage}
         return delta
+
+    def _has_spoken_delta(self) -> bool:
+        """Whether this host address ever took note changes one by one, for any sign-in on this device."""
+        if self.state.get(f"{self.address}|notes-delta-spoken"):
+            return True
+        return any(isinstance(value, dict) and key.startswith((f"{self.address}|", f"{self.scope}|"))
+                   and (key.endswith("|notes-delta") or (key.endswith("|capabilities") and value.get("notes_delta")))
+                   for key, value in self.state.items())
 
     def _refresh_usage(self) -> None:
         """Ask the host how much picture storage is in use, at most every
@@ -281,6 +304,7 @@ class NotesDeltaSync:
     def run(self) -> str:
         """Send what changed; keep the host's copy of anything it would not
         take, and then send this device's version of it straight away."""
+        self.held = set()
         self._bootstrap()
         totals = {"sent": 0, "deleted": 0, "kept": 0, "uploaded": 0}
         self._referenced: set[str] = set()
@@ -292,6 +316,7 @@ class NotesDeltaSync:
                     break
                 for key in totals:
                     totals[key] += counts[key]
+                pulled["removed"] += counts.get("removed", 0)
                 if not counts["conflicts"]:
                     break
             self._check_host_pictures()
@@ -328,6 +353,8 @@ class NotesDeltaSync:
         self._referenced = {sha for note in live for sha in note_blobs(note)}
         upserts, pending_sent, bases, pending_meta = [], {}, {}, {}
         for note in live:
+            if note.id in self.held:
+                continue
             item = described[note.id]
             sent = _sent_hash(item)
             known = acked.get(note.id)
@@ -342,17 +369,22 @@ class NotesDeltaSync:
         # missing from the library altogether (a replaced or damaged library)
         # is never taken as a deletion.
         deletes = [{"id": note_id, "base_etag": acked[note_id].get("etag")}
-                   for note_id in sorted(acked) if note_id in trashed]
+                   for note_id in sorted(acked) if note_id in trashed and note_id not in self.held]
+        for item in deletes:
+            acked[item["id"]]["deleting"] = True   # If the answer is lost, the host's record is this one.
         bases.update((item["id"], item["base_etag"]) for item in deletes)
         if not upserts and not deletes:
             return None
         counts = {"sent": 0, "deleted": 0, "kept": 0, "uploaded": 0, "conflicts": 0}
         conflicts: list[dict] = []
+        records: dict[str, int] = {}
+        done: dict[str, dict] = {}
+        capable = self.state.get(f"{self.scope}|capabilities", {}).get("notes_deletions", 0)
         for batch_upserts, batch_deletes in self._batches(upserts, deletes):
             reply = self.http.post_json(
                 f"{self.address}/api/hub/sync/notes/changes",
                 {"device_id": self.device_id, "observed_at": self.observed_at,
-                 "upserts": batch_upserts, "deletes": batch_deletes},
+                 "upserts": batch_upserts, "deletes": batch_deletes, **({"deletions": 1} if capable else {})},
                 token=self.token)
             if not isinstance(reply.get("accepted"), list):
                 raise ConnectError("The sync host's answer to the note changes could not be read.")
@@ -367,8 +399,32 @@ class NotesDeltaSync:
             for note_id in reply.get("deleted", []):
                 if acked.pop(note_id, None) is not None:
                     counts["deleted"] += 1
-            conflicts.extend(item for item in reply.get("conflicts", []) if isinstance(item, dict))
+                    if note_id in trashed and isinstance(reply.get("revision"), int):
+                        done[note_id] = {"scope": self.scope, "rev": reply["revision"],
+                                         "etag": local_etag(trashed[note_id])}
+            for item in reply.get("conflicts", []):
+                note_id = item.get("id") if isinstance(item, dict) else None
+                if note_id in trashed and item.get("etag") != bases.get(note_id):
+                    # Changed there this moment: the next pull takes that version into Recently Deleted first.
+                    acked.get(note_id, {}).pop("deleting", None)
+                    self.held.add(note_id)
+                elif item.get("deleted") is True:
+                    # Deleted there since this device last looked: never sent again on top of that.
+                    rev = item.get("rev", reply.get("revision"))
+                    if bases.get(note_id) and type(rev) is int:
+                        records[note_id] = rev
+                    else:
+                        self.held.add(note_id)
+                else:
+                    conflicts.append(item)
             self._owe(reply.get("missing_blobs", []))
+        if done or records:
+            store = NotesStore(self.store_path)
+            try:
+                store.remember_account_deletions(done)
+                counts["removed"] = move_to_recently_deleted(self, store, records)
+            finally:
+                store.close()
         if conflicts:
             live_by_id = {note.id: note for note in live}
             refused = [item for item in conflicts if self._refused(item, bases, pending_sent, trashed)]
@@ -402,6 +458,7 @@ class NotesDeltaSync:
         reply = self.http.get_json(f"{self.address}/api/hub/sync/events?after=0&wait=0", token=self.token)
         revision = reply.get("revision") if isinstance(reply, dict) else None
         if (isinstance(revision, int) and record.get("pulled_revision") == revision and record.get("details_pulled")
+                and record.get("deletions_read")   # Once after an update: pages an earlier version left here.
                 and self.clock() - float(record.get("pulled_at", 0) or 0) < FULL_PULL_SECONDS):
             return counts
         reply = self.http.get_json(f"{self.address}/api/hub/sync/notes", token=self.token)
@@ -458,19 +515,33 @@ class NotesDeltaSync:
                 if gone is not None:
                     if known and known.get("etag") == etag:
                         continue  # Deleted here; the deletion goes up.
-                    if not known and local_etag(gone) == etag:
-                        # Deleted here after this very version: delete it there.
+                    if known or (followed(self, store, note_id, revision) is None and deleted_after(gone, item)):
+                        # Deleted here, and the host does not know yet. A version written elsewhere
+                        # meanwhile is kept in the deleted page; then the deletion goes up.
+                        if local_etag(gone) != etag and not self._take(store, item, gone, keep_deleted=True):
+                            deferred += 1
+                            self.held.add(note_id)
+                            continue
+                        if (gone.title, gone.body, note_attachments(gone)) != (
+                                _clean_note_title(str(item.get("title", ""))), item["body"],
+                                sorted(item.get("attachments") or [])):
+                            store.add_deletion_notice(note_id, "changed")
                         acked[note_id] = {"etag": etag, "sent": self._sent(store, gone, names)}
                         continue
-                    _log(f"notes: page {note_id} was changed elsewhere after it was deleted here; "
-                         "bringing it back")
+                    _log(f"notes: page {note_id} was brought back elsewhere after it was deleted here")
                 if self._take(store, item, gone):
                     counts["received"] += 1
                 else:
                     deferred += 1
+            moved, look_again = follow_records(self, store, remote, revision,
+                                               cut_short=len(items) >= HOST_LIST_LIMIT)
+            counts["removed"] += moved
+            deferred += look_again
             live = {note.id: note for note in store.list_notes()}
             names = {folder.id: folder.name for folder in store.list_folders()}
-            missing = [note_id for note_id in acked if note_id not in remote]
+            forget_listed(store, remote, live)
+            # What is left is gone from the list without a record.
+            missing = [note_id for note_id in acked if note_id not in remote and note_id not in self.held]
             if len(items) >= HOST_LIST_LIMIT:
                 missing = []
             elif not remote and sum(1 for note_id in missing if note_id in live) >= MASS_DELETE_FLOOR:
@@ -504,11 +575,24 @@ class NotesDeltaSync:
             store.close()
         if not deferred and isinstance(revision, int):
             record["details_pulled"] = True
+            record["deletions_read"] = True
             record["pulled_revision"] = revision
             record["pulled_at"] = self.clock()
         return counts
 
-    def _take(self, store: NotesStore, item: dict, mine: Note | None) -> bool:
+    @staticmethod
+    def etag_here(note: Note) -> str:
+        return local_etag(note)
+
+    def handwriting_or_voice_changed(self, store: NotesStore, mine: Note, known: dict) -> bool:
+        """For a page whose text is as last synced: whether its ink or recordings may not be. They are in the
+        page's details, and the host's version does not count them, so any other detail changed here on a page
+        that has some counts too: better told once too often than strokes nobody knows went away."""
+        names = {folder.id: folder.name for folder in store.list_folders()}
+        return (bool(detail_blobs(mine.runs))
+                and known.get("sent") not in (self._sent(store, mine, names), _sent_hash(_item(mine, names))))
+
+    def _take(self, store: NotesStore, item: dict, mine: Note | None, *, keep_deleted: bool = False) -> bool:
         """Write the host's version of a page here, pictures first. False when
         it cannot be written exactly yet (a picture not fetched): it is tried
         again on the next pull and nothing is sent for it meanwhile."""
@@ -550,7 +634,7 @@ class NotesDeltaSync:
                 note_id, title=title, body=body, runs=runs, folder_id=folder,
                 folder_name=str(item.get("folder_name", "") or ""), favorite=favorite,
                 created_at=str(item.get("created_at") or (mine.created_at if mine else now)),
-                modified_at=str(item.get("modified_at") or now), expected=mine)
+                modified_at=str(item.get("modified_at") or now), expected=mine, keep_deleted=keep_deleted)
         except NoteChangedError:
             _log(f"notes: page {note_id} was saved here while it was being taken; not overwriting it")
             return False
@@ -966,11 +1050,6 @@ class NotesDeltaSync:
                     kept_versions.append(version)
                     del kept_versions[:-MAX_KEPT_VERSIONS]
                     kept += 1
-                if note_id in trashed and not conflict.get("deleted"):
-                    # Deleted here, changed there: the change wins the page back
-                    # (as the copy just kept); this device stops deleting it.
-                    acked.pop(note_id, None)
-                    continue
                 if mine is not None and not conflict.get("deleted"):
                     self._merge_host_ink(store, conflict, mine)   # their strokes join ours; no copy for ink
                 # Ours goes up next time on top of the version the host has.

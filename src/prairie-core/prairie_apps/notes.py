@@ -33,6 +33,7 @@ from luma_appkit import (
     install_appkit, command_menu_model, add_style_sheet,
 )
 from .connect_notes import keep_other_copy
+from .connect_notes_deletions import deletion_notice
 from .notes_backend import Folder, Note, NotesStore, _clean_note_title, _content
 from .notes_editor import NotesFormattingToolbar
 from .notes_export import export_markdown
@@ -323,6 +324,7 @@ class NotesWindow(AppWindow):
         self._refresh_semantics()
         if not self.fixture:
             self._watch_store()
+            self._say_deleted_elsewhere()
             self.semantic_publisher = self._create_semantic_publisher(application)
         self.connect("close-request", self._close_notes)
         # Leaving the window writes what is pending, so another app (or a
@@ -1104,6 +1106,8 @@ class NotesWindow(AppWindow):
         title, body, runs = state
         live = self.live.active() if self.live is not None else None
         try:
+            if self._keep_in_recently_deleted(state, live):
+                return GLib.SOURCE_REMOVE
             page_state = None
             if live is not None and live.note_id == self.current.id:
                 # A live page merges what changed elsewhere; there is no other copy to keep.
@@ -1136,6 +1140,62 @@ class NotesWindow(AppWindow):
             self._reload_sidebar_soon(select_id=self.current.id)
         self._refresh_semantics()
         return GLib.SOURCE_REMOVE
+
+    def _keep_in_recently_deleted(self, state: tuple, live) -> bool:
+        """The open page was deleted on another device while it was written here: what was written stays on it,
+        in Recently Deleted, and the page closes (_take_change_from_elsewhere). False when it was not deleted."""
+        base = self.current
+        try:
+            stored = self.store.get_note(base.id)
+        except KeyError:
+            return False
+        if stored.deleted_at is None:
+            return False
+        title, body, runs = state
+        if (stored.title, stored.body) not in ((base.title, base.body), (_clean_note_title(title), body)):
+            # Sync had taken another version before the deletion came: that one is kept deleted beside it.
+            copy = keep_other_copy(self.store, stored)
+            if copy is not None:
+                self.store.soft_delete_note(copy.id)
+        page_state = None
+        if live is not None and live.note_id == base.id:
+            from dataclasses import replace
+            from .connect_notes import local_etag
+            page_state = live.saving(title, body, runs, local_etag(
+                replace(stored, title=_clean_note_title(title), body=body, runs=tuple(runs))))
+        self.store.keep_deleted_edit(base.id, title=title, body=body, runs=runs, page_state=page_state)
+        self._saved_state = state
+        GLib.idle_add(self._close_deleted_page, base.id)
+        return True
+
+    def _close_deleted_page(self, note_id: str) -> bool:
+        if not getattr(self, "_closed", False) and self.current is not None and self.current.id == note_id:
+            self._take_change_from_elsewhere()
+        elif not getattr(self, "_closed", False):
+            self._say_deleted_elsewhere()
+        return GLib.SOURCE_REMOVE
+
+    def _say_deleted_elsewhere(self) -> None:
+        """Once, in one sentence: pages deleted on another device went to Recently Deleted with changes in them."""
+        try:
+            notice = deletion_notice(self.store)
+        except (OSError, sqlite3.Error):
+            return
+        if notice is None:
+            return
+        text, ids = notice
+        toast = Adw.Toast(title=text, button_label="Undo", timeout=12)
+        toast.connect("button-clicked", lambda *_: self._undo_deleted_elsewhere(ids))
+        self.toast_overlay.add_toast(toast)
+
+    def _undo_deleted_elsewhere(self, ids: list[str]) -> None:
+        """Bring those pages back, here and (sync sends them) on every device."""
+        for note_id in ids[1:]:
+            try:
+                self.store.restore_note(note_id)
+            except KeyError:
+                pass
+        self._undo_delete(ids[0])
 
     def _losses(self, state: tuple) -> list[str]:
         """What saving ``state`` would take out of the page as last saved here that the person did not remove
@@ -1181,16 +1241,9 @@ class NotesWindow(AppWindow):
         title, body, runs = state
         theirs = ink_run(stored.runs)
         merged = False
-        if (theirs is not None and theirs != ink_run(base.runs) and stored.deleted_at is None
+        if (theirs is not None and theirs != ink_run(base.runs)
                 and getattr(self.page, "ink", None) is not None):
             merged = self.page.ink.merge_from(theirs)
-        if stored.deleted_at is not None:
-            # Deleted elsewhere while being written here: the page comes back.
-            self.store.restore_note(base.id)
-            print(f"prairie-notes: page {base.id} was deleted elsewhere while being edited here; "
-                  "keeping it", file=sys.stderr)
-            self._reload_sidebar_soon(select_id=base.id)
-            return merged
         if (stored.title, stored.body, without_ink(stored.runs)) == (_clean_note_title(title), body,
                                                                      without_ink(runs)):
             return merged  # The same text in both places (their ink, if any, is merged in).
@@ -1326,7 +1379,7 @@ class NotesWindow(AppWindow):
     def _take_change_from_elsewhere(self) -> None:
         """The list as the library now has it, and the open page too unless
         the person has changed it here since it was last saved."""
-        current, gone = self.current, False
+        current, gone, writing = self.current, False, False
         live = self.live.active() if self.live is not None else None
         if current is not None:
             try:
@@ -1338,12 +1391,24 @@ class NotesWindow(AppWindow):
                 self.current = stored
                 self.current_folder = stored.folder_id
                 live.row_changed(stored)
+            elif stored is not None and stored.deleted_at is not None:
+                # Deleted on another device: what was being written goes to Recently Deleted with it first.
+                writing = self._has_local_edits() or self._in_body()
+                if self._has_local_edits():
+                    if self.save_source:
+                        GLib.source_remove(self.save_source)
+                    self._save()
+                if not self._has_local_edits():
+                    gone = True
+                    self._leave_live_page()
+                    self._page_note_id = None
+                    self.current = None
             elif _content(stored) == _content(current):
                 self.current = stored
                 self.current_folder = stored.folder_id
             elif self._has_local_edits():
                 pass  # Their text stays; saving keeps the other version as a copy.
-            elif stored is None or stored.deleted_at is not None:
+            elif stored is None:
                 gone = True
                 self._leave_live_page()
                 self._page_note_id = None
@@ -1355,10 +1420,11 @@ class NotesWindow(AppWindow):
             if self.live is not None:
                 self.live.close_page()
             first = next(iter(self.store.list_notes()), None)
-            if first is not None:
+            if first is not None and not writing:
                 self._open_note(first)
             else:
-                self._show_empty()
+                self._show_empty()   # Never another page under the person's typing.
+        self._say_deleted_elsewhere()
         self._refresh_semantics()
 
     def _reload_open_note(self, stored: Note) -> None:
