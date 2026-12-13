@@ -140,6 +140,11 @@
     ; Files, links, mount-wide and permission watches stay refused: nothing
     ; asked for them.
     (allow process container_ro_file_t (dir (watch)))
+    ; A controller plugged in while the application runs: SDL and Steam watch
+    ; /dev/input for it, because inside a sandbox udev's messages do not
+    ; arrive ({ watch } on a device_t dir, Steam). Which devices it may open
+    ; does not change.
+    (allow process device_t (dir (watch)))
     ; The device's time zone database is bound over the application's own so
     ; that both agree on today's rules. Chromium-based applications watch
     ; that folder for a change of zone ({ watch } on a locale_t dir, Zoom's
