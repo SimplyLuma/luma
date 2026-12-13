@@ -187,15 +187,20 @@ class Adopt(Case):
         self.assertIn("Luma Hub/same.jpg", self.here())
 
     def test_away_or_unreadable(self):
-        self.prepare(); there = self.pictures["A"]; away = self.root.with_name("away")
+        self.prepare(); there = self.pictures["A"]; away = self.root.with_name("away"); locked, real = [], os.scandir
+        def scandir(path="."):
+            if locked and str(path).endswith("/Album"):
+                raise PermissionError(13, "Permission denied", str(path))
+            return real(path)
+        patch = mock.patch("os.scandir", scandir); patch.start(); self.addCleanup(patch.stop)
         def gone():
             self.root.rename(away)
         def empty():
             self.root.rename(away); self.root.mkdir()
         def closed():
-            (self.root / "Album").chmod(0)
+            locked.append(1)
         def back():
-            (self.root / "Album").chmod(0o755) if not away.exists() else (shutil.rmtree(self.root, ignore_errors=True), away.rename(self.root))
+            locked.clear() if not away.exists() else (shutil.rmtree(self.root, ignore_errors=True), away.rename(self.root))
         self.sync(fails=True)
         for break_it in (gone, empty, closed):      # before the answer: a row, and no question
             break_it()
