@@ -23,6 +23,14 @@ def settle(seconds=.15):
         time.sleep(.002)
 
 
+def wait_for(ready, seconds=10):
+    """A busy builder can need longer than settle() to show a window."""
+    deadline = time.monotonic() + seconds
+    while not ready() and time.monotonic() < deadline:
+        settle(.05)
+    settle(.1)
+
+
 def point(viewport, u, v):
     x, y, w, h = viewport.get_content_bounds()
     dx, dy = (u-.5)*w, (v-.5)*h
@@ -76,6 +84,7 @@ class CropTests(unittest.TestCase):
                     view.set_crop_editing(True, on_change=changes.append)
                     window = Gtk.Window(decorated=False, child=view, default_width=width, default_height=740)
                     window.present(); settle(.3)
+                    wait_for(lambda: window.get_width())
                     self.assertEqual(window.get_width(), width)
                     try:
                         self.drag(window, point(view, .45, .45), point(view, .55, .5))
