@@ -2339,7 +2339,9 @@ window.luma-app-window.luma-treatment-frost:backdrop {
 /* Full screen has no frame to round. Maximized and tiled keep v70's corners;
  * the compositor gives a maximized surface no room for the outer shadow. */
 window.luma-app-window.fullscreen,
-window.luma-app-window.fullscreen:backdrop {
+window.luma-app-window.fullscreen:backdrop,
+window.luma-app-window.lumaui-fills-display,
+window.luma-app-window.lumaui-fills-display:backdrop {
   border-radius: 0;
   box-shadow: none;
 }

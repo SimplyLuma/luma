@@ -90,6 +90,10 @@ static void apply_window_context(GtkWindow *window, GtkWidget *titlebar,
   /* Full screen drops the handheld frame only under a Shell that keeps it for the application's own request. */
   luma_ui_set_css_class(GTK_WIDGET(window), "lumaui-client-fullscreen",
       !decorated && !tv && luma_context_get_client_fullscreen(context));
+  /* Beside another display the Shell gives a maximized window its whole display: a shadow would fall on the next one,
+   * and put the window there too. */
+  luma_ui_set_css_class(GTK_WIDGET(window), "lumaui-fills-display",
+      luma_context_get_beside_desktop(context) && gtk_window_is_maximized(window));
   gtk_window_set_decorated(window, decorated);
   /* set_immersive_fullscreen: while full screen the content is the whole screen, the title row comes back with the
    * window */

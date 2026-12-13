@@ -61,6 +61,9 @@ def _apply_window_context(window, context):
                           ("lumaui-status-reserved", reserved),
                           # Full screen drops the handheld frame only where it is the app's own request.
                           ("lumaui-client-fullscreen", phone and not context.tv and context.client_fullscreen),
+                          # Beside another display the Shell gives a maximized window its whole display:
+                          # a shadow would fall on the next one, and put the window there too.
+                          ("lumaui-fills-display", bool(context.desktop_outputs) and window.is_maximized()),
                           ("lumaui-tv", context.tv),
                           ("lumaui-tablet-mode", context.device_class == "tablet"),
                           ("luma-touch", context.input_mode is InputMode.TOUCH)):
@@ -73,7 +76,7 @@ class WindowOutputs:
     def __init__(self, window, changed):
         self._changed = changed
         self._monitors = {}
-        self._last = None
+        self._on = None
         self._surface = None
         self._signals = []
         window.connect("realize", self._realized)
@@ -83,14 +86,19 @@ class WindowOutputs:
 
     @property
     def connectors(self):
-        """Their connectors, or None for a window that is about to appear and
-        that the Shell did not open maximized, as it does in Tablet."""
+        """The connector of the one it belongs to, or None for a window that
+        is about to appear and that the Shell did not open maximized, as it
+        does in Tablet.
+
+        A window belongs to one display until it has left it: its shadow, which
+        depends on its form, can reach the next one. Between two displays it is
+        on neither and keeps the last."""
         # An unplugged display need not be left.
-        present = {name for monitor, name in self._monitors.items() if monitor.is_valid()}
-        if present:
-            return present
-        if self._last is not None:
-            return self._last
+        present = [name for monitor, name in self._monitors.items() if monitor.is_valid()]
+        if present and self._on not in present:
+            self._on = present[0]
+        if self._on is not None:
+            return {self._on}
         # No state is no configure yet: nothing is known.
         state = self._surface.get_state() if self._surface is not None else 0
         filled = Gdk.ToplevelState.FULLSCREEN | Gdk.ToplevelState.MAXIMIZED
@@ -107,23 +115,23 @@ class WindowOutputs:
             self._surface.disconnect(identifier)
         self._surface, self._signals = None, []
         self._monitors.clear()
+        self._on = None
 
     def _state_changed(self, *_args):
-        if not self._monitors and self._last is None:
+        if self._on is None:
             self._changed()
 
     def _entered(self, _surface, monitor):
-        self._last = None
         self._monitors[monitor] = monitor.get_connector() or ""
-        self._changed()
+        self._moved()
 
     def _left(self, _surface, monitor):
-        # Between two displays a window is on neither: it keeps its form until
-        # it arrives.
-        connector = self._monitors.pop(monitor, None)
-        if connector is not None and not self._monitors:
-            self._last = {connector}
-        elif connector is not None:
+        self._monitors.pop(monitor, None)
+        self._moved()
+
+    def _moved(self):
+        before = self._on
+        if self.connectors != {before}:
             self._changed()
 
 

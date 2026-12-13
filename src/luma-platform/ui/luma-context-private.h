@@ -11,4 +11,7 @@ G_BEGIN_DECLS
  * screen, as it does every Tablet window. */
 void luma_context_set_outputs(LumaContext *self, const char *const *outputs, gboolean opening_windowed);
 
+/* Whether the session is a tablet beside Desktop displays. Any notify of the context follows a change. */
+gboolean luma_context_get_beside_desktop(LumaContext *self);
+
 G_END_DECLS

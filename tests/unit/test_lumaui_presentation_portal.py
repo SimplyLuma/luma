@@ -158,6 +158,10 @@ class DesktopDisplays(unittest.TestCase):
         window.surface.emit("enter-monitor", monitor)
         self.assertEqual(seen[1:], [{"eDP-1"}, {"DP-2"}])
         window.surface.emit("enter-monitor", panel)
+        self.assertEqual(outputs.connectors, {"DP-2"}, "its shadow reaches the next display: it stays where it is")
+        window.surface.emit("leave-monitor", panel)
+        window.surface.emit("enter-monitor", panel)
+        self.assertEqual(len(seen), 3)
         monitor.valid = False
         self.assertEqual(outputs.connectors, {"eDP-1"}, "an unplugged display is not left")
         window.emit("unrealize")

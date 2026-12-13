@@ -8,14 +8,16 @@ from unittest.mock import MagicMock
 from luma_appkit.session_context import InputMode, PresentationMode, _apply_window_context
 
 
-def classes(device_class, maximized=False, tv=False, client_fullscreen=False, presentation=PresentationMode.FULLSCREEN):
+def classes(device_class, maximized=False, tv=False, client_fullscreen=False, presentation=PresentationMode.FULLSCREEN,
+            desktop_outputs=()):
     window, css = MagicMock(), set()
     window.is_maximized.return_value = maximized
     window.add_css_class.side_effect = css.add
     window.remove_css_class.side_effect = css.discard
     _apply_window_context(window, SimpleNamespace(
         presentation=presentation, device_class=device_class, tv=tv,
-        input_mode=InputMode.TOUCH, client_fullscreen=client_fullscreen))
+        input_mode=InputMode.TOUCH, client_fullscreen=client_fullscreen,
+        desktop_outputs=desktop_outputs))
     return css
 
 
@@ -41,6 +43,12 @@ class StatusReserved(unittest.TestCase):
         css = (Path(__file__).parents[2] / 'src/luma-platform/ui/luma-ui.css').read_text()
         for selector in re.findall(r'^window\.luma-app-window\.fullscreen[^,{]*', css, re.M):
             self.assertIn('.lumaui-client-fullscreen', selector)
+
+    def test_maximized_beside_another_display_casts_no_shadow_on_it(self):
+        for device in ('tablet', 'desktop'):
+            self.assertIn('lumaui-fills-display', classes(device, True, desktop_outputs=('DP-2',)))
+            self.assertNotIn('lumaui-fills-display', classes(device, False, desktop_outputs=('DP-2',)))
+            self.assertNotIn('lumaui-fills-display', classes(device, True))
 
 
 if __name__ == '__main__':

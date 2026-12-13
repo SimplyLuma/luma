@@ -40,6 +40,7 @@ struct _LumaContext {
    * first frame. A window on a Desktop display is a Desktop window. */
   GStrv outputs;
   gboolean opening_windowed;
+  gboolean beside_desktop;
 };
 G_DEFINE_FINAL_TYPE(LumaContext, luma_context, G_TYPE_OBJECT)
 G_DEFINE_ENUM_TYPE(LumaPresentationMode, luma_presentation_mode,
@@ -70,8 +71,6 @@ static void set_int(LumaContext *self, int *field, int value, guint prop) {
 }
 
 static gboolean on_desktop_output(LumaContext *self, GStrv desktop) {
-  if (desktop == NULL || desktop[0] == NULL)
-    return FALSE;
   if (self->outputs == NULL)
     return self->opening_windowed;
   for (guint i = 0; self->outputs[i]; i++)
@@ -92,8 +91,13 @@ static void resolve(LumaContext *self) {
                                                        : LUMA_PRESENTATION_FULLSCREEN_MOBILE;
   else
     experience = self->base_experience;
-  const gboolean windowed = g_strcmp0(experience, "tablet") == 0 && g_strcmp0(facts->posture, "tv") != 0 &&
-                            on_desktop_output(self, facts->desktop_outputs);
+  const gboolean beside = g_strcmp0(experience, "tablet") == 0 && g_strcmp0(facts->posture, "tv") != 0 &&
+                          facts->desktop_outputs && facts->desktop_outputs[0];
+  const gboolean windowed = beside && on_desktop_output(self, facts->desktop_outputs);
+  if (self->beside_desktop != beside) {
+    self->beside_desktop = beside;
+    g_object_notify_by_pspec(G_OBJECT(self), properties[PROP_PRESENTATION]); /* applied again by the window */
+  }
   if (windowed) {
     experience = g_intern_static_string("desktop");
     presentation = LUMA_PRESENTATION_WINDOWED;
@@ -342,6 +346,11 @@ static void luma_context_init(LumaContext *s) {
 }
 LumaContext *luma_context_new(LumaPresentationMode p, LumaInputMode i) {
   return g_object_new(LUMA_TYPE_CONTEXT, "presentation", p, "input", i, NULL);
+}
+
+gboolean luma_context_get_beside_desktop(LumaContext *self) {
+  g_return_val_if_fail(LUMA_IS_CONTEXT(self), FALSE);
+  return self->beside_desktop;
 }
 
 void luma_context_set_outputs(LumaContext *self, const char *const *outputs, gboolean opening_windowed) {
