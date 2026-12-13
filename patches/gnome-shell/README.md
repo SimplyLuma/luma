@@ -1379,3 +1379,14 @@ power-key handling inhibited. Where `luma-power-key-broker` reads the PMIC key
 it owns `org.project_luma.PowerKeyBroker` and the Shell leaves the key alone.
 Decisions are in `powerButtonModel.js`, tested by `power-button-policy.js` in
 `%check`; the packaged verification checks main.js and the model.
+
+`0436-handheld-full-screen-window-square-corners.patch`: on a handheld in
+portrait, a window covering the whole work area is the screen and keeps square
+corners (`fillsHandheldScreen()`, used by the mask and `windowCornerRadius()`).
+The status bar above it takes the app's top colour
+(`src/luma-shell-presentation/presentation.js`: `_tintsStatus()` and
+`_tintFrom()`, read in the same `pick_colors` capture as the ink, from the
+app's top row just under the bar); rounded corners would cut notches of
+wallpaper into that seam. Android task windows, a client fullscreen and Home
+are unchanged. Tested by `tests/gnome-shell/presentation/status-ink-capture.js`
+and `tests/gnome-shell/window-corners/first-commit.js`.
