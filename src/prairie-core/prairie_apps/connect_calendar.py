@@ -314,6 +314,7 @@ def sync_calendar(*, address: str, token: str, http, state: dict, scope: str,
             # account already has in a newer version is not sent at all.
             held = server_event_versions(record["url"], username, password)
             stay, known = keep_back(state, scope, "calendar", {item: items[item] for item in uids}, held)
+            record["sorted"] = True       # what is kept back is written down; the rest only waits
             ordered, send = moves(text, held)
             uids, send = [event_uid for event_uid in ordered if event_uid in uids - stay], send & uids - stay - known
             if send:

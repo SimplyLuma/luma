@@ -103,13 +103,14 @@ def check_library(app: str, doc: str, registration, *, joining: bool = False) ->
     try:
         data = json.loads((connect_directory() / "libraries.json").read_text())
         signed, held = data["signed_in"], data["held"]
+        left = data.get("libraries", {}).get("notes", {}).get("left") or ()
         known = (signed.get("account")
                  and signed.get("registration") == hashlib.sha256(registration.device.encode()).hexdigest())
     except FileNotFoundError:
         return
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
-        known, held = False, {}
-    if not known or "notes" in held:
+        known, held, left = False, {}, ()
+    if not known or "notes" in held or doc in left:
         raise PermissionError("These notes don't sync with the Luma account signed in here.")
     if joining:
         try:

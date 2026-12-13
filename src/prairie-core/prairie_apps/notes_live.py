@@ -666,7 +666,7 @@ class LiveNotes:
     def open(self, note) -> None:
         self.close_page()
         from .connect_library import why_held
-        if why_held("notes"):
+        if why_held("notes", item=note.id):
             return      # these notes aren't the signed-in account's (connect_library.py)
         self.page = LivePage(self, note)
         self.page.open()
