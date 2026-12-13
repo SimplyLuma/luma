@@ -73,6 +73,9 @@ class _SaveStatusBridge:
         if held and held != self.held:
             Toast.show(self.window.document_host, held, kind='error')
         self.held = held
+        if held and getattr(self.window, 'live', None) is not None:
+            # A page open in live editing when another account signed in: it goes on as a saved page only.
+            GLib.idle_add(lambda: self.window.live.close_page() and GLib.SOURCE_REMOVE)
 
     def failed(self, message):
         if message != self.error:

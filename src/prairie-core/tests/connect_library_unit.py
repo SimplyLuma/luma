@@ -175,7 +175,8 @@ class SwitchTests(LibraryCase):
                              {"/api/hub/sync/events", "/api/hub/sync/account",
                               "/api/hub/sync/collaboration/documents"},   # B's own shared tasks, off here
                              )
-        sentence = "These notes belong to another Luma account, so they aren’t syncing."
+        sentence = ("These notes belong to another Luma account, so they stay on this computer and don’t sync. "
+                    "Sign in to that account again to sync them.")
         self.assertIn(sentence, out)
         shown = {row["id"]: row for row in sync.status(environment=self.env, http=self.hub)["services"]}
         self.assertEqual(shown["notes"]["held"], sentence)
@@ -358,7 +359,7 @@ class UpgradeTests(LibraryCase):
             self.write("One", "one")
             self.before(old, *([now] if scopes == "both" else []))
             self.sync()
-            self.assertIn("can’t tell which account", self.held())
+            self.assertIn("so they’re paused", self.held())
             self.assertEqual(self.hub.holds("B"), ({}, {}))
 
     def test_never_signed_in_goes_to_the_first_account(self):
@@ -369,23 +370,63 @@ class UpgradeTests(LibraryCase):
 
     def test_signed_out_before_the_update(self):
         self.write("One", "one")
-        old = self.join("A")
+        self.join("A")
         self.before(signed_out=True)
         lock = sync.connect_data_directory(self.env) / ".sync.lock"
         lock.touch()
         os.utime(lock, (time.time() - 9999,) * 2)
         self.join("A")
         self.sync()
-        self.assertIn("can’t tell which account", self.held())
-        # The contacts service still has the old registration's Luma address book: it was this account's.
-        sources = Path(self.env["XDG_CONFIG_HOME"]) / "evolution" / "sources"
-        sources.mkdir(parents=True)
-        short = old.replace("-", "")[:12]
-        (sources / f"luma-connect-contacts-{short}.source").touch()
+        self.assertIn("so they’re paused", self.held())
+
+    def test_a_second_person_cannot_pass_as_the_owner_on_what_a_sign_out_left(self):
+        """A used Notes here and left nothing that says so; B left an address book, a folder of Sync's daemon, or
+        both. All of it is B's own, and still proves nothing about the notes: B gets the question, not them."""
+        for left in ("nothing", "book", "folder", "both", "one of A's as well", "a malformed one as well"):
+            with self.subTest(left):
+                self.setUp()
+                sources, daemon = (Path(self.env["XDG_CONFIG_HOME"]) / "evolution/sources",
+                                   Path(self.env["HOME"]) / ".local/state/luma/connect-sync")
+                sources.mkdir(parents=True)
+                daemon.mkdir(parents=True)
+                a = self.join("A")          # too short for a folder, Contacts off, or the folder was removed
+                self.write("One", "one of A")
+                b = self.join("B")
+                if left in ("book", "both"):
+                    (sources / f"luma-connect-contacts-{b.replace('-', '')[:12]}.source").touch()
+                if left not in ("nothing", "book"):
+                    (daemon / b).mkdir()
+                if left == "one of A's as well":
+                    (daemon / a).mkdir()
+                if left == "a malformed one as well":
+                    (daemon / "..device").mkdir()
+                self.before(signed_out=True)
+                lock = sync.connect_data_directory(self.env) / ".sync.lock"
+                lock.touch()
+                os.utime(lock, (time.time() - 9999,) * 2)
+                self.join("B")
+                self.sync()
+                self.assertIn("so they’re paused", self.held())
+                self.edit(self.store().list_notes()[0].id, "changed by B")
+                self.sync()
+                self.assertEqual(self.hub.holds("B"), ({}, {}))
+
+    def test_a_service_that_was_off_at_the_update_is_not_the_present_accounts_by_default(self):
+        self.join("A")
+        self.write("One", "one of A")
+        lock = sync.connect_data_directory(self.env) / ".sync.lock"
+        lock.touch()
+        os.utime(lock, (time.time() - 9999,) * 2)
+        b = self.join("B")
+        (sync.connect_data_directory(self.env) / "libraries.json").unlink()
+        sync._save_state({f"{HUB}|{b}|revision": 3}, self.env)      # B synced before the update, with Notes off
+        directory = sync.connect_data_directory(self.env)
+        services.save_enabled(directory, {**services.enabled_services(directory), "notes": False}, self.env)
         self.sync()
-        self.assertEqual(self.held(), "")
-        self.assertEqual(self.hub.holds("A"), ({}, {}), "what may be another account's stays on this device")
-        self.assertEqual(self.bodies(), ["one"])
+        services.save_enabled(directory, {**services.enabled_services(directory), "notes": True}, self.env)
+        self.sync()
+        self.assertIn("so they’re paused", self.held())
+        self.assertEqual(self.hub.holds("B"), ({}, {}))
 
     def test_an_unreadable_record_is_not_a_library_without_owner(self):
         self.a_with_two()

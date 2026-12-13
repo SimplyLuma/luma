@@ -28,6 +28,7 @@ connection offers: Join answers at once (no durable copy), Commit is refused.
 from __future__ import annotations
 
 import configparser
+import hashlib
 import json
 import logging
 import os
@@ -46,7 +47,7 @@ from . import coedit, crypto  # noqa: E402
 from .account import Account  # noqa: E402
 from .crypto import CryptoError  # noqa: E402
 from .engine import Engine, LocalState, state_directory  # noqa: E402
-from .hub import Hub, HubError, load_registration  # noqa: E402
+from .hub import Hub, HubError, connect_directory, load_registration  # noqa: E402
 from .keystore import open_keystore  # noqa: E402
 
 BUS_NAME = "org.projectluma.Coedit1"
@@ -88,6 +89,38 @@ def caller_app(connection: Gio.DBusConnection, sender: str) -> str:
     parser = configparser.ConfigParser(interpolation=None)
     parser.read_string(text)
     return parser.get("Application", "name", fallback="")
+
+
+def check_library(app: str, doc: str, registration, *, joining: bool = False) -> None:
+    """Refuse live editing of notes that aren't the signed-in account's, whatever Notes asks for (an older one
+    doesn't look). prairie-core-apps keeps the record, ``libraries.json`` (prairie_apps/connect_library.py); a
+    version without that file holds nothing back."""
+    if app != "org.projectluma.Notes" or registration is None:
+        return
+    current = load_registration()
+    if current is None or current.device != registration.device:
+        raise PermissionError("This device signed in again since the page was opened.")
+    try:
+        data = json.loads((connect_directory() / "libraries.json").read_text())
+        signed, held = data["signed_in"], data["held"]
+        known = (signed.get("account")
+                 and signed.get("registration") == hashlib.sha256(registration.device.encode()).hexdigest())
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        known, held = False, {}
+    if not known or "notes" in held:
+        raise PermissionError("These notes don't sync with the Luma account signed in here.")
+    if joining:
+        try:
+            state = json.loads((connect_directory() / "sync-state.json").read_text())
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError):
+            raise PermissionError("Whose page this is can't be read.") from None
+        if any(doc in (record.get("withheld") or ()) for key, record in state.items()
+               if key.endswith(f"|{registration.device}|notes-delta") and isinstance(record, dict)):
+            raise PermissionError("This page was written under another Luma account and stays on this device.")
 
 
 class Keys:
@@ -276,6 +309,14 @@ class Service:
             doc = parameters.unpack()[0]
             coedit.check_doc(app, doc)
             if method == "Join":
+                self.follow_sign_in()
+            if method in ("Join", "Send", "SetPresence", "Commit"):
+                try:
+                    check_library(app, doc, self.keys.registration, joining=method == "Join")
+                except PermissionError:
+                    self.leave(app, doc, sender)
+                    raise
+            if method == "Join":
                 return self.join(app, doc, sender, invocation)
             if method == "Leave":
                 self.leave(app, doc, sender)
@@ -311,6 +352,12 @@ class Service:
         self.state = coedit.status_json(state, reason, reg.device if reg else "", reg.name if reg else "")
         for subscriber in {s for room in self.rooms.all() for s in room.subscribers}:
             self._signal(subscriber, "Channel", GLib.Variant("(s)", (self.state,)))
+
+    def follow_sign_in(self) -> None:
+        """Signed in again since this service started: nothing goes on under the registration before."""
+        if load_registration() != self.keys.registration:
+            self.relay.close()
+            self.rooms, self.keys = coedit.Rooms(), Keys()
 
     def join(self, app: str, doc: str, sender: str, invocation) -> None:
         bundle = self.keys.bundle(fresh=True)

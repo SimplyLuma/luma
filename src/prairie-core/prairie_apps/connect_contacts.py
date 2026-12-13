@@ -23,7 +23,7 @@ import re
 import time
 
 from .connect_dav import DavError, credential, ensure_collection
-from .connect_library import returning
+from .connect_library import keep_back
 
 COLLECTION = "contacts"
 LOCAL_BOOK = "system-address-book"
@@ -147,10 +147,10 @@ def sync_contacts(*, address: str, token: str, http, state: dict, scope: str,
             texts = {card.get_property("id"): _vcard(contacts, card) for card in cards}
             fresh = [card_uid for card_uid in texts if card_uid not in held]
             newer = [card_uid for card_uid in texts if card_uid in held and _newer(_rev(texts[card_uid]), held[card_uid])]
-            if returning(state, scope, "contacts"):
-                # Cards added or changed here while another account was signed in stay in Personal.
-                texts = {card_uid: text for card_uid, text in texts.items() if card_uid not in (*fresh, *newer)}
-                fresh, newer = [], []
+            # Cards added or changed here while another account was signed in stay in Personal.
+            back = keep_back(state, scope, "contacts", {*fresh, *newer})
+            texts = {card_uid: text for card_uid, text in texts.items() if card_uid not in back}
+            fresh, newer = [u for u in fresh if u not in back], [u for u in newer if u not in back]
             remote = _client(registry, uid, book)
             if fresh:
                 ok, _uids = remote.add_contacts_sync(

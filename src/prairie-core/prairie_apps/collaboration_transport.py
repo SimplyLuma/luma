@@ -10,13 +10,14 @@ BUS = 'org.projectluma.Connect1'
 PATH = '/org/projectluma/Connect'
 
 
-def call(method, values=()):
+def call(method, values=(), *, quick=False):
     from gi.repository import Gio, GLib
     try:
         connection = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         reply = connection.call_sync(BUS, PATH, BUS, method,
             GLib.Variant('(sss)', values) if values else None,
-            GLib.VariantType.new('(s)'), Gio.DBusCallFlags.NONE, 20000, None)
+            GLib.VariantType.new('(s)'),
+            Gio.DBusCallFlags.NO_AUTO_START if quick else Gio.DBusCallFlags.NONE, 1500 if quick else 20000, None)
         result = json.loads(reply.unpack()[0])
         if not isinstance(result, dict): raise ValueError('Invalid Connect response.')
         return result
@@ -64,6 +65,7 @@ class _MetadataCache:
 
 
 _metadata = _MetadataCache()
+_notice = _MetadataCache()
 _invalidation_connection = None
 _invalidation_subscriptions = []
 _invalidation_lock = threading.Lock()
@@ -82,6 +84,7 @@ def remove_invalidation_listener(callback):
 
 def _invalidated(*_args):
     _metadata.invalidate()
+    _notice.invalidate()
     for callback in list(_invalidation_listeners):
         callback()
 
@@ -131,6 +134,20 @@ def identity():
         _metadata.invalidate()
         return _fresh_identity()
     return _metadata.get(_fresh_identity)
+
+
+def library_notice():
+    """Why this app's library isn't syncing (connect_library.why_held, on the host), or "": also when the
+    host doesn't run or is older and doesn't know the question."""
+    try:
+        _subscribe_invalidations()
+    except Exception:
+        _notice.invalidate()
+    try:
+        value = _notice.get(lambda: call('GetLibraryNotice', quick=True))
+    except ConnectError:
+        return ''
+    return value['held'] if isinstance(value.get('held'), str) else ''
 
 
 class BrokerHTTP:

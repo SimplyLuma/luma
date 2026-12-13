@@ -216,6 +216,11 @@ def save_identity(identity: DeviceIdentity, environment: dict[str, str] | None =
         raise
     os.chmod(path, 0o600)
     _verify_private(path)
+    from .connect_library import record_sign_in
+    try:
+        record_sign_in(identity, environment)
+    except (ConnectError, OSError):
+        pass    # the first pass makes the record, or says that it can't be read
     return path
 
 
@@ -674,9 +679,12 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
         libraries = Libraries(environment=environment, identity=identity, address=address, http=http,
                               state=state, scope=scope)
         for service, reason in libraries.gate(enabled).items():
-            print(f"{service}: {sentence(service, reason)}", file=stream)
+            print(f"{service}: {sentence(service, reason, environment)}", file=stream)
         if libraries.problem is not None:
             problems.append(libraries.problem)
+        from .connect_services import disconnect_earlier
+        for line in disconnect_earlier(state, scope):
+            print(line, file=stream)
         _save_state(state, environment)
     # Collaboration uses the same live-change owner and local file invalidation
     # as personal sync; memberships are rechecked on every operation.
@@ -729,7 +737,7 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
         from .connect_notes import NotesDeltaSync
         candidate = NotesDeltaSync(address=address, token=identity.token, device_id=identity.device_id,
                                    http=http, state=state, scope=scope, store_path=notes_store,
-                                   observed_at=observed_at, away=libraries.away("notes"))
+                                   observed_at=observed_at, away=libraries.pages_away())
         try:
             if candidate.supported():
                 notes_delta = candidate

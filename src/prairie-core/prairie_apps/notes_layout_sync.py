@@ -83,7 +83,8 @@ class NotesLayoutSync:
 
     def run(self,store,*,publish=True,account_wins=False):
         """``account_wins``: folders were arranged here while another account was signed in. The account's
-        arrangement is taken, nothing is published, and folders only this device has stay here."""
+        arrangement is taken, nothing is published, and a folder only this device has stays here while it
+        holds pages (an empty one goes on the next run)."""
         reply = self.request('GET','collections/notes-layout')
         account = self.validate(reply.get('items'))
         remote = {key:_known_fields(item) for key,item in account.items()}

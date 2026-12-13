@@ -180,6 +180,32 @@ def disconnect_calendar(state: dict, scope: str) -> str:
     return f"{events}; {disconnect_tasks(state, scope)}"
 
 
+def disconnect_earlier(state: dict, scope: str) -> list[str]:
+    """Take away the Luma calendar, task list and address book of an earlier registration that was replaced
+    without signing out (enrol --force): the Hub still accepts it, so this device would go on syncing them
+    with its account. Done as signing out does; what can't be reached now is taken away on the next pass."""
+    from .connect_contacts import disconnect_contacts
+    device = scope.rsplit("|", 1)[-1]
+    earlier = {key.rsplit("|", 1)[0] for key, record in state.items()
+               if key.rsplit("|", 1)[-1] in ("calendar", "tasks", "contacts-dav") and isinstance(record, dict)
+               and record.get("source_uid")}
+    lines = []
+    for other in sorted(other for other in earlier if other.rsplit("|", 1)[-1] != device):
+        for keys, disconnect in ((("calendar", "tasks"), disconnect_calendar), (("contacts-dav",), disconnect_contacts)):
+            keys = [f"{other}|{key}" for key in keys if state.get(f"{other}|{key}", {}).get("source_uid")]
+            if not keys:
+                continue
+            try:
+                said = disconnect(state, other)
+            except Exception as error:  # noqa: BLE001 - another program's service: the pass goes on without it
+                said = f"unavailable ({error})"
+            if "unavailable" not in said and "did not accept" not in said:
+                # The key stays: it says which registration the library was synced under (connect_library.py).
+                state.update({key: {"removed": True} for key in keys})
+                lines.append(f"earlier sign-in: {said}")
+    return lines
+
+
 def stop_units() -> None:
     for unit in ("luma-connect-sync-watch.service", "luma-connect-sync.path", "luma-connect-sync.timer"):
         try:

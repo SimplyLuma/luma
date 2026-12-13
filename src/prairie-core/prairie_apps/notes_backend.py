@@ -254,6 +254,11 @@ class NotesStore:
         with self.connection:
             self.connection.execute("UPDATE note_crdt SET taken_from=? WHERE note_id=?", (device or None, note_id))
 
+    def drop_page_state(self, note_id: str) -> None:
+        """The page's live document is another account's work: the next one comes from the account."""
+        with self.connection:
+            self.connection.execute("DELETE FROM note_crdt WHERE note_id=?", (note_id,))
+
     def put_page_state(self, note_id: str, state: bytes, sv: bytes, versions: dict) -> None:
         with self.connection:
             self._put_page_state(note_id, state, sv, versions)

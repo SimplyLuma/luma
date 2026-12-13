@@ -63,7 +63,6 @@ Hosts without the capability get the whole-library snapshot, as before.
 
 from __future__ import annotations
 
-from datetime import datetime
 import hashlib
 import json
 import os
@@ -186,7 +185,7 @@ class NotesDeltaSync:
     def __init__(self, *, address: str, token: str, device_id: str, http, state: dict, scope: str,
                  store_path: Path, observed_at: int, clock: Callable[[], float] = time.time,
                  attachments: Path | None = None, away: dict | None = None) -> None:
-        # {since, until}: another account was signed in here (connect_library.py). ``settled`` says
+        # {before, after}: another account was signed in here (Libraries.pages_away). ``settled`` says
         # that every page changed here in that time has been dealt with.
         self.away = away
         self.settled = away is None
@@ -530,13 +529,12 @@ class NotesDeltaSync:
             record["pulled_at"] = self.clock()
         return counts
 
-    def _meanwhile(self, text: str | None) -> bool:
-        """Whether a time Notes wrote falls in the time another account was signed in here."""
-        try:
-            at = datetime.fromisoformat(str(text)).timestamp()
-        except ValueError:
-            return True
-        return int(self.away["since"]) <= at <= self.away.get("until", self.clock())
+    def _meanwhile(self, note: Note) -> bool:
+        """Whether this version of a page was made here while another account was signed in."""
+        from .connect_library import mark
+        before, after = self.away.get("before"), self.away.get("after")
+        now = mark(note)
+        return before is None or (before.get(note.id) != now and (after is None or after.get(note.id) == now))
 
     def _set_aside(self) -> int:
         """Back on this library's account after another was signed in here: what was done on this device
@@ -566,14 +564,16 @@ class NotesDeltaSync:
             names = {folder.id: folder.name for folder in store.list_folders()}
             for gone in store.list_notes(deleted=True):
                 known, item = acked.get(gone.id), remote.get(gone.id)
-                if known and not self._meanwhile(gone.deleted_at):
+                if known and not self._meanwhile(gone):
                     continue    # deleted here under this account, before the other one signed in
                 if item is None:
                     if len(items) < HOST_LIST_LIMIT:
                         acked.pop(gone.id, None)
                     else:
                         self._waiting.add(gone.id)
-                elif not self._take(store, item, gone):
+                elif self._take(store, item, gone):
+                    store.drop_page_state(gone.id)
+                else:
                     self._waiting.add(gone.id)
             for mine in store.list_notes():
                 if withheld.get(mine.id) == mine.modified_at:
@@ -585,7 +585,7 @@ class NotesDeltaSync:
                 same = item is not None and local_etag(mine) == item["etag"]
                 # A copy made below by a pass that was cut off before it could note it.
                 cut_off = not known and item is None and mine.title.endswith(CONFLICT_SUFFIX)
-                if not self._meanwhile(mine.modified_at) and not cut_off and (known or item is None or same):
+                if not self._meanwhile(mine) and not cut_off and (known or item is None or same):
                     continue    # changed here under this account, or not at all
                 if item is None:
                     if known and len(items) >= HOST_LIST_LIMIT:
@@ -606,7 +606,9 @@ class NotesDeltaSync:
                 if copy is not None:
                     withheld[copy.id] = store.get_note(copy.id).modified_at
                     kept += 1
-                if not self._take(store, item, mine, ink=False):
+                if self._take(store, item, mine, ink=False):
+                    store.drop_page_state(mine.id)      # its live document holds what was written meanwhile too
+                else:
                     self._waiting.add(mine.id)
         finally:
             store.close()

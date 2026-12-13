@@ -28,7 +28,7 @@ import time
 from pathlib import Path
 
 from . import connect_calendar
-from .connect_library import returning
+from .connect_library import keep_back
 from .connect_calendar import (CalendarSyncError, _backup, _event_uids, _source_password, _source_uid, moves,
                                only_components, server_event_uids, server_event_versions)
 
@@ -95,8 +95,8 @@ def sync_tasks(*, address: str, token: str, http, state: dict, scope: str,
             # A task the account already has in a newer version is not sent (connect_calendar.moves).
             versions = lambda: server_event_versions(record["url"], username, password, component="VTODO", label=LABEL)
             uids, send = moves(text, versions(), "VTODO")
-            if returning(state, scope, "calendar"):     # as connect_calendar.py
-                uids, send = [task_uid for task_uid in uids if task_uid not in send], set()
+            back = keep_back(state, scope, "tasks", send)     # as connect_calendar.py
+            uids, send = [task_uid for task_uid in uids if task_uid not in back], send - back
             if send:
                 import_ics(uid, only_components(text, "VTODO", send), tasks=True)
             deadline = time.monotonic() + CONFIRM_SECONDS
