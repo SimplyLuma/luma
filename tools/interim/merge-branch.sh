@@ -67,7 +67,7 @@ grep -qxF "$branch" "$HERE/deny-branches" 2>/dev/null && die "$branch is on tool
 if [ $detach = 1 ]; then
   log=$ROOT/logs/merge-$(printf '%s' "$branch" | tr '/' '_')-$(date -u +%Y%m%dT%H%M%SZ).log
   rest=(); for a in "${args[@]}"; do [ "$a" = --detach ] || rest+=("$a"); done
-  (systemd-run --scope --quiet --unit="luma-interim-merge-$(date +%s)" \
+  (systemd-run --scope --quiet --unit="luma-interim-merge-$(date +%s)-$$" \
      setsid nohup "$0" "${rest[@]}" > "$log" 2>&1 < /dev/null &) > /dev/null 2>&1
   echo "$log"; exit 0
 fi
