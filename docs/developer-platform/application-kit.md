@@ -49,8 +49,8 @@ input capabilities. AppKit follows Desktop, Tablet and Mobile changes in the
 same live window. Width continues to choose the application's pane layout.
 
 In Tablet presentation the shared frame paints through the transparent system
-status strip. Sidebars and page islands begin 52 logical pixels below the top;
-the status strip itself occupies 44. Applications must not add a second status
+status strip. Sidebars and page islands begin where it ends, 44 logical pixels
+below the top. Applications must not add a second status
 background, gradient or shadow over this region.
 
 An application with an edge-to-edge background, such as Weather's sky, opts in

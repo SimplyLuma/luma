@@ -31,6 +31,23 @@ window.luma-app-window.lumaui-phone-device.lumaui-status-reserved:not(.lumaui-ta
 window.luma-app-window.lumaui-tablet-mode.lumaui-edge-to-edge .luma-window-body { padding: 0; }
 window.luma-app-window.lumaui-tablet-mode.lumaui-edge-to-edge .luma-island { border-radius: 0; }
 
+/* Full screen on a tablet or phone is the application's own request where the
+ * shell says so (lumaui-client-fullscreen): it maximizes every other window.
+ * The status and home bars step aside for it, so the frame and its safe areas
+ * go too: the content is the whole screen, with no gutter, status inset,
+ * corner or shadow. An older shell makes every window full screen there and
+ * says nothing, and the frame stays. */
+window.luma-app-window.fullscreen.lumaui-client-fullscreen.lumaui-tablet-mode,
+window.luma-app-window.fullscreen.lumaui-client-fullscreen.lumaui-phone-device { border-radius: 0; box-shadow: none; }
+window.luma-app-window.fullscreen.lumaui-client-fullscreen.lumaui-tablet-mode .luma-window-body,
+window.luma-app-window.fullscreen.lumaui-client-fullscreen.lumaui-tablet-mode .luma-window-body.lumaui-frame-sidebar,
+window.luma-app-window.fullscreen.lumaui-client-fullscreen.lumaui-phone-device .luma-window-body,
+window.luma-app-window.fullscreen.lumaui-client-fullscreen.lumaui-phone-device .luma-window-body.lumaui-frame-sidebar { padding: 0; }
+window.luma-app-window.fullscreen.lumaui-client-fullscreen.lumaui-tablet-mode .luma-island,
+window.luma-app-window.fullscreen.lumaui-client-fullscreen.lumaui-phone-device .luma-island {
+  margin: 0; padding-top: 0; border-radius: 0; box-shadow: none;
+}
+
 /* Frost and Glass select libadwaita's light colour scheme for legible ink,
  * but that must never turn an application's title region into an opaque Light
  * slab. The root window owns the one physical translucent material. Every

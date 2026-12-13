@@ -1,6 +1,6 @@
 Name:           luma-desktop-launcher-policy
 Version:        0.1.0
-Release:        33%{?dist}
+Release:        34%{?dist}
 Summary:        Luma desktop launcher visibility policy
 License:        Apache-2.0
 BuildArch:      noarch
@@ -186,6 +186,11 @@ rm -rf "$check"
 %{_userunitdir}/default.target.wants/luma-default-apps-migration.service
 
 %changelog
+* Sat Dec 12 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-34
+- The power button belongs to GNOME Shell: media-keys power-static is empty
+  and power-button-action is 'suspend' (Sleep). A short press sleeps,
+  holding it opens the power menu.
+
 * Fri Dec 11 2026 Project Luma <maintainers@projectluma.org> - 0.1.0-33
 - Mods shows in the app grid and search; the NoDisplay override is gone.
 

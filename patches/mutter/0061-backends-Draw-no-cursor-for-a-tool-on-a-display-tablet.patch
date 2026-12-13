@@ -1,0 +1,268 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Luma <packages@simplyluma.com>
+Date: Thu, 10 Dec 2026 16:01:05 -0500
+Subject: [PATCH] backends: Draw no cursor for a tool on a display tablet
+
+A pen on a display tablet, where the tablet is the screen, points where
+it touches, like a finger on a touchscreen, which gets no cursor. Mutter
+drew whatever cursor the surface under the tool asked for. GTK 4 asks
+for the default shape on proximity_in and only then sends the cursor the
+widget wants, so a pen coming into range over a window that hides the
+cursor showed the arrow until the second request arrived (136 ms for
+the first proximity of a GTK 4 client in a test VM). A client that never
+hides it shows the arrow for as long as the pen hovers.
+
+Mark such devices: MetaInputDevice gets a construct-only "direct"
+property, which the native backend sets for tablet tool devices with
+INPUT_PROP_DIRECT, and meta_input_device_is_direct() also accepts a
+device libwacom knows as a display tablet. The cursor renderer of a
+tablet sprite on such a device draws no cursor, whatever the sprite
+asks for. Clients still get every tablet event and can draw their own
+hover feedback. Tablets mapped to a screen without being on it, mice and
+touchpads keep their cursor.
+---
+ src/backends/meta-cursor-renderer.c           | 22 +++++++++
+ src/backends/meta-input-device-private.h      |  2 +
+ src/backends/meta-input-device.c              | 43 ++++++++++++++++
+ .../native/meta-input-device-native.c         | 49 +++++++++++++++++++
+ 4 files changed, 116 insertions(+)
+
+diff --git a/src/backends/meta-cursor-renderer.c b/src/backends/meta-cursor-renderer.c
+index f41fa7c..10084a0 100644
+--- a/src/backends/meta-cursor-renderer.c
++++ b/src/backends/meta-cursor-renderer.c
+@@ -27,5 +27,6 @@
+ #include <math.h>
+ 
+ #include "backends/meta-backend-private.h"
++#include "backends/meta-input-device-private.h"
+ #include "backends/meta-logical-monitor-private.h"
+ #include "backends/meta-stage-private.h"
+@@ -511,12 +512,33 @@ meta_cursor_renderer_new (MetaBackend *backend)
+                        NULL);
+ }
+ 
++/* A pen or eraser on a display tablet is where it points, like a finger on a
++ * touchscreen, so it draws no cursor whatever the surface under it asks for.
++ * Hover feedback is left to the client, which still gets every event.
++ */
++static gboolean
++sprite_shows_cursor (ClutterSprite *sprite)
++{
++  ClutterInputDevice *device;
++
++  if (!sprite || clutter_sprite_get_role (sprite) != CLUTTER_SPRITE_ROLE_TABLET)
++    return TRUE;
++
++  device = clutter_sprite_get_sprite_device (sprite);
++
++  return !(META_IS_INPUT_DEVICE (device) &&
++           meta_input_device_is_direct (META_INPUT_DEVICE (device)));
++}
++
+ void
+ meta_cursor_renderer_set_cursor (MetaCursorRenderer *renderer,
+                                  ClutterCursor      *cursor)
+ {
+   MetaCursorRendererPrivate *priv = meta_cursor_renderer_get_instance_private (renderer);
+ 
++  if (!sprite_shows_cursor (priv->sprite))
++    cursor = NULL;
++
+   if (priv->displayed_cursor == cursor)
+     return;
+   g_set_object (&priv->displayed_cursor, cursor);
+diff --git a/src/backends/meta-input-device-private.h b/src/backends/meta-input-device-private.h
+index cf0db7f..6fbee51 100644
+--- a/src/backends/meta-input-device-private.h
++++ b/src/backends/meta-input-device-private.h
+@@ -47,3 +47,5 @@ WacomDevice * meta_input_device_get_wacom_device (MetaInputDevice *input_device)
+ #endif
+ 
+ MetaBackend * meta_input_device_get_backend (MetaInputDevice *input_device);
++
++gboolean meta_input_device_is_direct (MetaInputDevice *input_device);
+diff --git a/src/backends/meta-input-device.c b/src/backends/meta-input-device.c
+index 8cbff90..d706a33 100644
+--- a/src/backends/meta-input-device.c
++++ b/src/backends/meta-input-device.c
+@@ -27,6 +27,7 @@ typedef struct _MetaInputDevicePrivate MetaInputDevicePrivate;
+ struct _MetaInputDevicePrivate
+ {
+   MetaBackend *backend;
++  gboolean direct;
+ 
+ #ifdef HAVE_LIBWACOM
+   WacomDevice *wacom_device;
+@@ -42,6 +43,7 @@ enum
+ 
+   PROP_BACKEND,
+   PROP_WACOM_DEVICE,
++  PROP_DIRECT,
+ 
+   N_PROPS
+ };
+@@ -108,6 +110,9 @@ meta_input_device_set_property (GObject      *object,
+     case PROP_BACKEND:
+       priv->backend = g_value_get_object (value);
+       break;
++    case PROP_DIRECT:
++      priv->direct = g_value_get_boolean (value);
++      break;
+     default:
+       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+     }
+@@ -128,6 +133,9 @@ meta_input_device_get_property (GObject    *object,
+     case PROP_WACOM_DEVICE:
+       g_value_set_pointer (value, priv->wacom_device);
+       break;
++    case PROP_DIRECT:
++      g_value_set_boolean (value, priv->direct);
++      break;
+     default:
+       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
+     }
+@@ -153,6 +161,14 @@ meta_input_device_class_init (MetaInputDeviceClass *klass)
+     g_param_spec_pointer ("wacom-device", NULL, NULL,
+                           G_PARAM_READABLE |
+                           G_PARAM_STATIC_STRINGS);
++  /* The device is on the screen it maps to (INPUT_PROP_DIRECT), so what it
++   * points at is under it, like a finger on a touchscreen. */
++  props[PROP_DIRECT] =
++    g_param_spec_boolean ("direct", NULL, NULL,
++                          FALSE,
++                          G_PARAM_READWRITE |
++                          G_PARAM_CONSTRUCT_ONLY |
++                          G_PARAM_STATIC_STRINGS);
+ 
+   g_object_class_install_properties (object_class, N_PROPS, props);
+ }
+@@ -177,3 +193,30 @@ meta_input_device_get_backend (MetaInputDevice *input_device)
+ 
+   return priv->backend;
+ }
++
++/**
++ * meta_input_device_is_direct:
++ * @input_device: a #MetaInputDevice
++ *
++ * Returns: %TRUE if the device is on the screen it maps to: its kernel device
++ *   has INPUT_PROP_DIRECT, or libwacom knows it as a display tablet. A tool
++ *   on such a device points where it touches, so it needs no cursor.
++ */
++gboolean
++meta_input_device_is_direct (MetaInputDevice *input_device)
++{
++  MetaInputDevicePrivate *priv =
++    meta_input_device_get_instance_private (input_device);
++
++  if (priv->direct)
++    return TRUE;
++
++#ifdef HAVE_LIBWACOM
++  if (priv->wacom_device &&
++      (libwacom_get_integration_flags (priv->wacom_device) &
++       WACOM_DEVICE_INTEGRATED_DISPLAY))
++    return TRUE;
++#endif /* HAVE_LIBWACOM */
++
++  return FALSE;
++}
+diff --git a/src/backends/native/meta-input-device-native.c b/src/backends/native/meta-input-device-native.c
+index 9c919ef..e3caece 100644
+--- a/src/backends/native/meta-input-device-native.c
++++ b/src/backends/native/meta-input-device-native.c
+@@ -21,12 +21,15 @@
+ 
+ #include "config.h"
+ 
++#include <linux/input-event-codes.h>
+ #include <math.h>
++#include <string.h>
+ #include <graphene-gobject.h>
+ 
+ #include "backends/meta-backend-private.h"
+ #include "backends/native/meta-input-thread.h"
+ #include "clutter/clutter-mutter.h"
++#include "meta/meta-debug.h"
+ 
+ G_DEFINE_TYPE (MetaInputDeviceNative,
+                meta_input_device_native,
+@@ -346,6 +349,42 @@ has_udev_property (struct udev_device *udev_device,
+   return udev_device_get_property_value (parent_udev_device, property) != NULL;
+ }
+ 
++static gboolean
++is_direct_tablet (struct libinput_device *ldev)
++{
++  struct udev_device *udev_device, *input_udev_device;
++  const char *properties, *last_word;
++  gboolean direct = FALSE;
++
++  if (!libinput_device_has_capability (ldev, LIBINPUT_DEVICE_CAP_TABLET_TOOL))
++    return FALSE;
++
++  udev_device = libinput_device_get_udev_device (ldev);
++  if (!udev_device)
++    return FALSE;
++
++  /* The input device above the event node lists its INPUT_PROP_* bits as a
++   * hex bitmap, most significant word first.
++   */
++  input_udev_device =
++    udev_device_get_parent_with_subsystem_devtype (udev_device, "input", NULL);
++  properties = input_udev_device ?
++    udev_device_get_sysattr_value (input_udev_device, "properties") : NULL;
++  if (properties)
++    {
++      last_word = strrchr (properties, ' ');
++      if (last_word)
++        properties = last_word + 1;
++
++      direct = (g_ascii_strtoull (properties, NULL, 16) &
++                (1ULL << INPUT_PROP_DIRECT)) != 0;
++    }
++
++  udev_device_unref (udev_device);
++
++  return direct;
++}
++
+ static ClutterInputCapabilities
+ translate_device_capabilities (struct libinput_device *ldev)
+ {
+@@ -403,6 +442,7 @@ meta_input_device_native_new_in_impl (MetaSeatImpl           *seat_impl,
+   int n_rings = 0, n_strips = 0, n_dials = 0, n_groups = 1, n_buttons = 0;
+   char *node_path;
+   double width, height;
++  gboolean direct;
+ 
+   capabilities = translate_device_capabilities (libinput_device);
+   type = determine_device_type (libinput_device);
+@@ -410,6 +450,7 @@ meta_input_device_native_new_in_impl (MetaSeatImpl           *seat_impl,
+   product = libinput_device_get_id_product (libinput_device);
+   bustype = libinput_device_get_id_bustype (libinput_device);
+   node_path = g_strdup_printf ("/dev/input/%s", libinput_device_get_sysname (libinput_device));
++  direct = is_direct_tablet (libinput_device);
+ 
+   if (libinput_device_has_capability (libinput_device,
+                                       LIBINPUT_DEVICE_CAP_TABLET_PAD))
+@@ -436,10 +477,18 @@ meta_input_device_native_new_in_impl (MetaSeatImpl           *seat_impl,
+                          "n-buttons", n_buttons,
+                          "device-node", node_path,
+                          "seat", seat_impl->seat_native,
++                         "direct", direct,
+                          NULL);
+ 
+   device->libinput_device = libinput_device;
+ 
++  if (direct)
++    {
++      meta_topic (META_DEBUG_INPUT,
++                  "%s is on the screen it maps to: its tools draw no cursor",
++                  libinput_device_get_name (libinput_device));
++    }
++
+   libinput_device_set_user_data (libinput_device, device);
+   libinput_device_ref (libinput_device);
+   g_free (node_path);
