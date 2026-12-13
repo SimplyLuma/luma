@@ -22,7 +22,7 @@ service. A service missing from ``RETURN`` is never let through.
 ``libraries.json`` beside the sync state, kept through a sign-out. It names no account, only hashes:
 ``signed_in`` {registration, account, first, before}; ``accounts`` {account: its registrations here};
 ``libraries`` {service: {account, away: {before, after}}}; ``held`` {service: reason} for every service,
-on or off: what ``status``, the apps (``why_held``) and luma-coeditd go by. ``before`` and ``after`` name
+on or off: what ``status``, the apps (``why_held``) and luma-coeditd go by; ``told``, see connect_notice.py. ``before`` and ``after`` name
 files next to it with a mark for every page and photo (``_remember``).
 """
 

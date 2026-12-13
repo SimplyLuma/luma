@@ -1,6 +1,7 @@
 import unittest
 
-from luma_continuity.connect_view import (device_icon, discoverable_subtitle, format_phone, profile_subtitles,
+from luma_continuity.connect_view import (device_icon, discoverable_subtitle, format_phone, held_rows, held_things,
+                                         profile_subtitles,
                                          service_subtitle, sign_in_subtitle, stable, when_text)
 
 
@@ -72,6 +73,31 @@ class ConnectViewTest(unittest.TestCase):
     def test_sign_in_names_where_the_password_lives(self):
         self.assertEqual(sign_in_subtitle(self.profile()), 'GitHub · Your password and two-step verification are managed by GitHub')
         self.assertEqual(sign_in_subtitle(self.profile(sign_in={'provider': 'luma-connect', 'name': 'Luma Connect', 'manage_url': None})), 'Luma Connect')
+
+    @staticmethod
+    def held(*ids, reason='owner-unknown', count=5):
+        return [{'id': i, 'held_reason': reason, 'local_count': count} for i in ids] + [{'id': 'photos', 'held_reason': None}]
+
+    def test_things_whose_account_is_not_known(self):
+        row, = held_rows(self.held('notes', 'contacts', 'calendar'), 'this phone')
+        self.assertEqual((row['title'], row['detail']), ('Notes, contacts and calendars are paused',
+                                                         'Luma can’t tell which account they belong to.'))
+        row, = held_rows(self.held('notes', count=1), 'this phone')
+        self.assertEqual((row['title'], row['detail']), ('One note is paused', 'Luma can’t tell which account it belongs to.'))
+        self.assertEqual(held_things(self.held('notes', 'leaf-books'))[0], 'notes and books')
+
+    def test_another_accounts_things(self):
+        row, = held_rows(self.held('notes', reason='other-account'), 'this computer')
+        self.assertIsNone(row['action'])
+        self.assertEqual(row['title'], 'These notes belong to another Luma account')
+        self.assertEqual(row['detail'], 'They stay on this computer and don’t sync. Sign in to that account again to sync them.')
+        row, = held_rows(self.held('notes', reason='other-account', count=1), 'this TV')
+        self.assertEqual(row['title'], 'This note belongs to another Luma account')
+        self.assertEqual(row['detail'], 'It stays on this TV and doesn’t sync. Sign in to that account again to sync it.')
+
+    def test_an_older_host_an_empty_library_and_other_reasons_show_no_row(self):
+        for services in (None, [{'id': 'notes', 'held': 'x'}], self.held('notes', count=0), self.held('notes', reason='changed-meanwhile')):
+            self.assertEqual(held_rows(services, 'this computer'), [])
 
 
 if __name__ == '__main__':

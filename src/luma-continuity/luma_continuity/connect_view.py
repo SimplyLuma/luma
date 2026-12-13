@@ -46,6 +46,38 @@ def service_subtitle(item):
         single,plural=COUNT_WORDS[item['id']];parts.append(f'{count} {single if count==1 else plural}')
     return ' · '.join(parts)
 
+# ── Things that aren't syncing because of whose they are ────────────────────
+KINDS={'notes':('note','notes'),'contacts':('contact','contacts'),'calendar':('calendar','calendars'),
+    'photos':('photo','photos'),'world-clocks':('clock','clocks'),'weather-places':('weather place','weather places'),
+    'leaf-books':('book','books'),'tide-sources':('music server','music servers'),
+    'messages':('message','messages'),'calls':('call','calls')}
+
+def held_things(services,reason='owner-unknown'):
+    """(words, one) for what isn't syncing for ``reason``: "notes, contacts and calendars". Nothing here, nothing said."""
+    held=[item for item in services or [] if isinstance(item,dict) and item.get('held_reason')==reason
+        and item.get('id') in KINDS and item.get('local_count')!=0]
+    one=len(held)==1 and held[0].get('local_count')==1
+    words=[KINDS[item['id']][0 if one else 1] for item in held]
+    return (' and '.join([', '.join(words[:-1]),words[-1]]) if len(words)>1 else ''.join(words)),one
+
+def held_rows(services,device):
+    """Their rows under Needs a look (connect_overview.issues). ``device``: "this computer", "this phone"…
+    The notification about them says the same (prairie_apps/connect_notice.py)."""
+    out=[]
+    words,one=held_things(services)
+    if words:
+        out.append({'k':'wait','icon':'cloud-off','title':f"One {words} is paused" if one else f"{words[0].upper()}{words[1:]} are paused",
+            'detail':f"Luma can’t tell which account {'it belongs' if one else 'they belong'} to.",
+            'action':None,'do':None})
+    words,one=held_things(services,'other-account')
+    if words:
+        out.append({'k':'wait','icon':'cloud-off',
+            'title':f"This {words} belongs to another Luma account" if one else f"These {words} belong to another Luma account",
+            'detail':(f"It stays on {device} and doesn’t sync. Sign in to that account again to sync it." if one else
+                      f"They stay on {device} and don’t sync. Sign in to that account again to sync them."),
+            'action':None,'do':None})
+    return out
+
 def stable(value):
     """A value with its per-refresh bookkeeping removed, for 'did anything visible change?'."""
     if isinstance(value,dict):return {k:stable(v) for k,v in value.items() if k not in VOLATILE}

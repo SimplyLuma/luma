@@ -17,6 +17,7 @@ import time
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
 
 from . import connect_overview as V
+from .connect_view import held_rows
 
 SYNC_BUS = "org.projectluma.ConnectSync1"
 SYNC_PATH = "/org/projectluma/ConnectSync1"
@@ -357,10 +358,14 @@ class OverviewMixin:
                     "line": "On" if on else "Off"}
             at = next((n for n, r in enumerate(rows) if r["id"] == "continue"), len(rows))
             rows.insert(at, clip)
-        return rows
+        paused = {i["id"] for i in (self.cloud or {}).get("services") or [] if i.get("held_reason")}
+        me = self._ov_me()["device"]
+        return [{**r, "state": "paused", "devices": {**r["devices"], me: "wait"}} if r["id"] in paused else r for r in rows]
 
     def _ov_issues(self) -> list[dict]:
-        return V.issues(self.ov["state"], self.ov["categories"], self.ov["devices"])
+        from luma_appkit import device_noun
+        return [*held_rows((self.cloud or {}).get("services"), device_noun()),
+                *V.issues(self.ov["state"], self.ov["categories"], self.ov["devices"])]
 
     def _ov_mode(self) -> str:
         if self.compact:
@@ -610,7 +615,7 @@ class OverviewMixin:
                 lead = face("cn-ri", issue["icon"], 16)
                 lead.add_css_class(issue["k"])
                 self._ov_row(card, lead, issue["title"], issue["detail"],
-                             trail=[self._ov_button(issue["action"], lambda i=issue: self._ov_do(i["do"]))])
+                             trail=[self._ov_button(issue["action"], lambda i=issue: self._ov_do(i["do"]))] if issue["action"] else [])
         groups = V.groups(self._ov_categories())
         for index, (title, rows) in enumerate(groups):
             section = self._ov_group(box, title, cols=True)

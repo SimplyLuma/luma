@@ -3,7 +3,7 @@
 
 The data mirrors the Design Center mockup's (mockups/apps/connect/data.js: fictional devices and counts) as
 ConnectSync1.GetState and the Overview interface would answer, so the comparison measures layout, not content.
-LUMA_CONFORM_CONNECT_STATE: home | sel | syncing | device | account. Nothing talks to D-Bus or the network.
+LUMA_CONFORM_CONNECT_STATE: home | sel | syncing | device | account | paused. Nothing talks to D-Bus or the network.
 """
 from __future__ import annotations
 
@@ -80,6 +80,23 @@ CLOUD = {"signed_in": True, "reachable": True, "account": {"name": "Nick"}, "dev
          "services": []}
 
 
+def paused(window, phone: bool) -> None:
+    """Notes, contacts and calendars whose account can't be told (connect_view.held_rows)."""
+    names = {"dell": "Laptop", "surface": "Tablet", "fold": "Phone", "tv": "Living room TV"}
+    order = ["fold", "dell", "surface", "tv"] if phone else IDS
+    here = order[0]
+    devices = [{**d, "name": names[d["device"]], "this_device": d["device"] == here}
+               for d in sorted(DEVICES, key=lambda d: order.index(d["device"]))]
+    rows = [{**r, "state": "ok", "problem": None, "devices": {**r["devices"], "dell": "ok", "surface": "ok"}}
+            if r["id"] == "app_data" else r for r in CATEGORIES]
+    held = os.environ.get("LUMA_CONFORM_CONNECT_HELD", "notes contacts calendar").split()
+    window.cloud = {**CLOUD, "account": {"name": "Alex"}, "profile": {**CLOUD["profile"], "name": "Alex", "email": "alex@example.com"},
+                    "services": [{"id": i, "name": i.title(), "enabled": True, "held_reason": os.environ.get("LUMA_CONFORM_CONNECT_REASON", "owner-unknown"),
+                                  "local_count": int(os.environ.get("LUMA_CONFORM_CONNECT_COUNT", "12"))} for i in held]}
+    window.ov = {**window.ov, "devices": devices, "categories": rows,
+                 "state": {"state": "idle", "member": True, "last_sync": NOW - 2 * MIN, "recovery": {"saved_at": NOW}, "enabled": True}}
+
+
 def build(app: Adw.Application) -> None:
     A.install_appkit()
     A.install_style()
@@ -93,6 +110,8 @@ def build(app: Adw.Application) -> None:
                     "sync": {"items": [{"id": "clipboard", "label": "Clipboard", "enabled": True, "available": True}]}}
     window.cloud = CLOUD
     window.ov = {"state": STATE, "devices": DEVICES, "categories": CATEGORIES, "storage": STORAGE, "progress": {"items": []}}
+    if which.startswith("paused"):
+        paused(window, A.AppContext.from_environment().device_class == "handheld")
     window._update()
     if which == "device":
         window.ov_go("dev:surface")

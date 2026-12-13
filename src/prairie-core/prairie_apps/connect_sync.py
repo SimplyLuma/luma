@@ -678,7 +678,8 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
         from .connect_library import Libraries, sentence
         libraries = Libraries(environment=environment, identity=identity, address=address, http=http,
                               state=state, scope=scope)
-        for service, reason in libraries.gate(enabled).items():
+        stopped = libraries.gate(enabled)
+        for service, reason in stopped.items():
             print(f"{service}: {sentence(service, reason, environment)}", file=stream)
         if libraries.problem is not None:
             problems.append(libraries.problem)
@@ -686,6 +687,8 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
         for line in disconnect_earlier(state, scope):
             print(line, file=stream)
         _save_state(state, environment)
+        from . import connect_notice
+        connect_notice.tell(libraries, stopped, environment)
     # Collaboration uses the same live-change owner and local file invalidation
     # as personal sync; memberships are rechecked on every operation.
     if http is not None and not dry_run and enabled.get("notes", True) and transport is send_json:
