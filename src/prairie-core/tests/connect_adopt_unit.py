@@ -162,7 +162,7 @@ class Adopt(cut.Dav):
         self.sync(); self.check()
 
     def test_withheld_stays(self):
-        self.prepare(); scope = f"{base.HUB}|{sync.load_identity(self.env).device_id}"
+        self.prepare(); scope = f"{base.HUB}|00000099-0000-4000-8000-000000000000"     # of no account known here
         state = sync._load_state(self.env)
         note = self.store().get_note(self.ids["here"])
         state[f"{scope}|notes-delta"] = {"store": str(sync.notes_store_path(self.env)), "withheld": {note.id: note.modified_at}}

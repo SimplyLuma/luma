@@ -133,6 +133,10 @@ def _forget(libraries, service: str) -> None:
                     store.connection.execute("DELETE FROM metadata WHERE key='cloud-layout'")
             finally:
                 store.close()
+    for kind in {"contacts": ("contacts",), "calendar": ("calendar", "tasks")}.get(service, ()):
+        for key in [key for key in state if key.endswith("|dav-withheld") and key != f"{scope}|dav-withheld"]:
+            for uid, entry in state[key].get(kind, {}).items():
+                state.setdefault(f"{scope}|dav-withheld", {}).setdefault(kind, {}).setdefault(uid, entry)
     if service in ("messages", "calls"):
         from .connect_messages import forget_cloud_history
         forget_cloud_history(service, libraries.environment)    # another account's, as it was last seen here
@@ -200,6 +204,10 @@ def _notes_class(base):
 
         def _same(self, store, mine, item, names) -> bool:
             theirs = notes._details_digest(item)
+            if mine.deleted_at and theirs is not None:      # its place among the others went when it was deleted
+                ours = notes._details(store, mine) or {}
+                return notes.local_etag(mine) == item.get("etag") and all(
+                    (item["meta"].get(name) or None) == (ours.get(name) or None) for name in ("runs", "mark"))
             return notes.local_etag(mine) == item.get("etag") and (
                 theirs is None or theirs == notes._details_digest(self._describe(store, mine, names)))
 
