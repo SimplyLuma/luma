@@ -314,7 +314,6 @@ def sync_calendar(*, address: str, token: str, http, state: dict, scope: str,
             # account already has in a newer version is not sent at all.
             held = server_event_versions(record["url"], username, password)
             stay, known = keep_back(state, scope, "calendar", {item: items[item] for item in uids}, held)
-            record["sorted"] = True       # what is kept back is written down; the rest only waits
             ordered, send = moves(text, held)
             uids, send = [event_uid for event_uid in ordered if event_uid in uids - stay], send & uids - stay - known
             if send:
@@ -333,6 +332,7 @@ def sync_calendar(*, address: str, token: str, http, state: dict, scope: str,
                 status += (f", {len(uids) - len(missing)} of {len(uids)} event(s) from Personal "
                            f"confirmed by the Luma calendar, waiting for the rest; they stay in "
                            f"Personal for now (backup: {backup})")
+                record["sorted"] = True       # what stays here is written down; the rest only waits
                 state[key] = record
                 return status
             for event_uid in uids:
