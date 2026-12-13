@@ -48,9 +48,9 @@ def weakly(owner: object, handler: Callable | None = None) -> Callable:
         raise TypeError("weakly() is for widgets; something else is held with kept()")
     reference = ref(owner)
 
-    def call(*args: object) -> object:
+    def call(*args: object, **named: object) -> object:
         alive = reference()
-        return None if alive is None else handler(alive, *args)
+        return None if alive is None else handler(alive, *args, **named)
     return call
 
 
@@ -65,9 +65,9 @@ def kept(owner: object, handler: Callable) -> Callable:
     owner.__dict__.setdefault("_kept_handlers", []).append(handler)
     reference = weakref.ref(handler)
 
-    def call(*args: object) -> object:
+    def call(*args: object, **named: object) -> object:
         alive = reference()
-        return None if alive is None else alive(*args)
+        return None if alive is None else alive(*args, **named)
     return call
 
 
