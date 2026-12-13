@@ -157,13 +157,13 @@ for data known to be another account's.
    - **dconf.** Limited to the app's own exact path, and checked again on apply. App IDs whose path is or contains a system prefix (`/org/gnome/desktop/`, `/org/gnome/shell/`, `/org/gnome/mutter/`, `/org/gnome/settings-daemon/`, `/org/freedesktop/`, `/org/projectluma/`, `/ca/desrt/`, `/system/`) have no dconf sync.
    - **State directory.** The daemon's state directory is on ADR-052's protected-path list.
 
-**A folder that goes away** (2026-12). The last synced manifest also names the folder it was synced with (inode and
-birth time, and those of the folders right in it). Only what is missing in that very folder was deleted. One that is
-missing, empty or another one deletes nothing: its manifest is put by (`manifests/*.gone-*`, the last eight), and the
-account's copy is applied. The folder from before is compared with its own manifest when it is back; in any other, a
-file equal to one synced from here before is unchanged, so the account's wins, and any other is a change (both kept if
-the account's changed too). Where nothing in it is known the app was set up anew, and the account's files are used. A
-folder that can't be read waits.
+**A folder that goes away** (2026-12). While an app's folder is missing, nothing of that app is sent or applied and its
+base stays, so what comes back is compared with what it was. The same where another folder than the one synced last
+(its inode, in the app's local state) is there without a file in it; found so again in the next cycle, it counts as
+emptied. In the very folder synced last, missing files were deleted. What another folder deletes or replaces on the
+account, and what is replaced by an older file, is kept on this device as a version for 30 days; after a reinstall with
+the app's data deleted that is everything the app had, downloaded once more. A merge becomes the base when the Hub has
+it, not before.
 
 ### 5. The Connect Sync API (third-party)
 
