@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: Apache-2.0
 """Recently Deleted in a real Notes window: the row, the list, a page read only, Restore, what sync does meanwhile."""
+from datetime import datetime, timedelta, timezone
 import os
 import sys
 import tempfile
@@ -22,7 +23,9 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Adw', '1')
 from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
 
+from luma_appkit import DestructiveDialog  # noqa: E402
 from prairie_apps import notes as notes_module  # noqa: E402
+from prairie_apps import notes_clearing  # noqa: E402
 from prairie_apps.notes_attachments import store_picture  # noqa: E402
 from prairie_apps.notes_backend import NotesStore  # noqa: E402
 from prairie_apps.notes_lumaui import NotesLumaWindow, Toast, _children, _descendants  # noqa: E402
@@ -58,9 +61,15 @@ def picture() -> str:
 class Window(unittest.TestCase):
     size = (1100, 760)
     live = '0'
+    clearing = False
 
     def setUp(self):
         global app
+        for name, value in (('CLEARING', self.clearing), ('clock_now', lambda: self.clock)):
+            change = mock.patch.object(notes_clearing, name, value)
+            change.start()
+            self.addCleanup(change.stop)
+        self.clock = notes_clearing.Clock('boot', 1000.0, None)
         if app is None:
             app = notes_module.NotesApplication()
             app.set_flags(Gio.ApplicationFlags.NON_UNIQUE | Gio.ApplicationFlags.HANDLES_OPEN)
@@ -679,6 +688,261 @@ class PhoneOpenPageDeletedTests(OpenPageDeletedTests):
         self.deleted_elsewhere(self.hills)
         self.assertTrue(pump_until(lambda: w.phone_page == 'list'))
         self.one_notice()
+
+
+class ClearingTests(Window):
+    """Pages leave for good: Delete Now, Delete All, and after 30 days (notes_clearing.CLEARING)."""
+    clearing = True
+
+    def days_pass(self, days):
+        self.clock = notes_clearing.Clock('boot', self.clock.running + days * notes_clearing.DAY, None)
+
+    def look(self, days=0):
+        self.days_pass(days)
+        self.window._clear_soon()
+        pump(.3)
+
+    def question(self):
+        return next((part for part in _descendants(self.window) if isinstance(part, DestructiveDialog)
+                     and part.get_mapped()), None)
+
+    def ask(self, button):
+        button.emit('clicked')
+        self.assertTrue(pump_until(lambda: self.question() is not None))
+        return self.question()
+
+    def ask_now(self):
+        return self.ask(next(c for c in _children(self.window.format_toolbar.bar_row) if c.get_name() == 'nt-delete-now'))
+
+    def ask_all(self):
+        return self.ask(self.window.deleted_all if not self.window.phone else
+                        _children(self.window.deleted_list_bar.bar_row)[0])
+
+    def answer(self, button):
+        button.emit('clicked')
+        self.assertTrue(pump_until(lambda: self.question() is None))
+        pump(.2)
+
+    def gone(self, note):
+        return note.id not in self.seed.deleted_stamps()
+
+    def list(self):
+        if self.window.phone:
+            return [card.deleted_id for card in _children(self.window.deleted_cards)]
+        return self.rows()
+
+    def test_delete_now(self):
+        w = self.open()
+        w._show_deleted(self.hills.id)
+        pump()
+        self.assertEqual(self.bar(), ['Restore', 'Delete Now'])
+        question = self.ask_now()
+        self.assertEqual((question.title_label.get_label(), question.body_label.get_label(),
+                          question.action_button.get_label()),
+                         ('Delete \u201cHills\u201d?', 'This can\u2019t be undone.', 'Delete Now'))
+        self.assertTrue(question.cancel_button.has_focus() or w.get_focus() is question.cancel_button)
+        self.answer(question.action_button)
+        self.assertTrue(self.gone(self.hills))
+        self.assertFalse(self.gone(self.paint))
+        self.assertEqual(self.list(), [self.paint.id])
+        if w.phone:
+            self.assertEqual((w.phone_page, w.phone_lists.get_visible_child_name()), ('list', 'deleted'))
+            w._phone_open_deleted(self.paint.id)
+        self.assertEqual(w.title_entry.get_text(), 'Paint')
+        self.answer(self.ask_now().action_button)       # the last one: back to the pages
+        self.assertIsNone(w.deleted)
+        self.assertIsNone(self.entry())
+        self.assertEqual(set(self.seed.cleared_pages()), {self.hills.id, self.paint.id})
+
+    def test_cancel(self):
+        w = self.open()
+        w._show_deleted(self.hills.id)
+        pump()
+        self.answer(self.ask_now().cancel_button)
+        self.assertEqual((w.deleted.open_id, self.gone(self.hills)), (self.hills.id, False))
+        if w.phone:
+            w._phone_back()
+            pump()
+        self.answer(self.ask_all().cancel_button)
+        self.assertEqual(set(self.list()), {self.hills.id, self.paint.id})
+
+    def test_delete_all(self):
+        w = self.open()
+        w._show_deleted()
+        pump()
+        question = self.ask_all()
+        self.assertEqual((question.title_label.get_label(), question.action_button.get_label()),
+                         ('Delete all 2 pages?', 'Delete All'))
+        self.answer(question.action_button)
+        self.assertTrue(self.gone(self.hills) and self.gone(self.paint))
+        self.assertIsNone(w.deleted)
+        self.assertEqual(self.stored(self.kept).body, 'Still here')
+
+    def test_the_question_says_when_it_reaches_the_other_devices(self):
+        w = self.open()
+        w._show_deleted(self.hills.id)
+        pump()
+        with mock.patch.object(notes_clearing, 'reaches_every_device', return_value=True):
+            question = self.ask_now()
+            self.assertEqual(question.body_label.get_label(),
+                             'This deletes it from all your devices. It can\u2019t be undone.')
+            self.answer(question.cancel_button)
+            if w.phone:
+                w._phone_back()
+                pump()
+            question = self.ask_all()
+            self.assertEqual(question.body_label.get_label(),
+                             'This deletes them from all your devices. It can\u2019t be undone.')
+            self.answer(question.cancel_button)
+
+    def test_what_changed_while_asked_stays(self):
+        w = self.open()
+        w._show_deleted()
+        pump()
+        question = self.ask_all()
+        self.seed.restore_note(self.hills.id)           # restored on another device, and one more deleted there
+        self.seed.soft_delete_note(self.kept.id)
+        self.assertTrue(pump_until(lambda: w.deleted.page(self.hills.id) is None))
+        self.answer(question.action_button)
+        self.assertIsNone(self.stored(self.hills).deleted_at)
+        self.assertFalse(self.gone(self.kept))
+        self.assertTrue(self.gone(self.paint))
+        self.assertEqual(self.list(), [self.kept.id])
+        if w.phone:                                     # and one that got other words
+            w._phone_open_deleted(self.kept.id)
+            pump()
+        question = self.ask_now()
+        with self.seed.connection:
+            self.seed.connection.execute("UPDATE notes SET body='New words',modified_at=modified_at||'+' WHERE id=?",
+                                         (self.kept.id,))
+        self.answer(question.action_button)
+        self.assertEqual(self.stored(self.kept).body, 'New words')
+
+    def test_undo_of_a_page_deleted_for_good_says_so(self):
+        w = self.open()
+        self.seed.clear_deleted(self.seed.deleted_stamps())
+        pump()
+        w._undo_delete(self.hills.id)
+        pump()
+        self.assertTrue(any(isinstance(part, Toast) for part in _descendants(w)))
+
+    def test_thirty_days_with_the_page_open(self):
+        w = self.open()
+        w._show_deleted(self.hills.id)
+        pump()
+        self.assertIn('30 days left', w._deleted_said(w.deleted.page(self.hills.id)))
+        self.look(6)
+        self.look(6)
+        self.look(6)
+        self.look(6)
+        self.look(5)
+        page = w.deleted.page(self.hills.id)
+        if not w.phone:
+            line = next(label for label in _children(w.meta) if label.get_name() == 'nt-deleted-line')
+            self.assertTrue(line.get_label().endswith('1 day left'), line.get_label())
+        self.assertTrue(w._deleted_said(page).endswith('1 day left'))
+        question = self.ask_now()                       # it goes while the question about it is open
+        self.look(1)
+        self.assertTrue(self.gone(self.hills) and self.gone(self.paint))
+        self.assertIsNone(w.deleted)
+        if question.get_mapped():
+            self.answer(question.action_button)
+        self.assertEqual([note.title for note in self.seed.list_notes()], ['Kept'])
+
+    def test_the_count_starts_with_the_deletion(self):
+        w = self.open()
+        self.look(20)
+        self.seed.soft_delete_note(self.kept.id)
+        pump(.5)
+        self.assertEqual(notes_clearing.days_left(self.seed)[self.kept.id], 30)
+
+    def test_a_library_that_cannot_be_written(self):
+        w = self.open()
+        w._show_deleted(self.hills.id)
+        pump()
+        w.store.connection.execute('PRAGMA query_only=ON')
+        self.look(1)
+        self.look(1)
+        self.answer(self.ask_now().action_button)
+        self.assertFalse(self.gone(self.hills))
+        self.assertEqual(w.deleted.open_id, self.hills.id)
+        w.store.connection.execute('PRAGMA query_only=OFF')
+
+    def test_the_day_changes(self):
+        with self.seed.connection:
+            self.seed.connection.execute("UPDATE notes SET deleted_at=? WHERE id=?", (
+                datetime.now(timezone.utc).isoformat(timespec='microseconds'), self.hills.id))
+        w = self.open()
+        w._show_deleted(self.hills.id)
+        pump()
+        self.assertTrue(w._deleted_said(w.deleted.page(self.hills.id)).startswith('Deleted today'))
+
+        class Tomorrow(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.now(tz) + timedelta(days=1)
+        with mock.patch('prairie_apps.notes_deleted.datetime', Tomorrow), \
+                mock.patch('prairie_apps.notes_deleted_view.datetime', Tomorrow):
+            self.look()
+            if w.phone:
+                self.assertIn('Yesterday', ' '.join(label.get_label() for label in _descendants(w.deleted_cards)
+                                                    if isinstance(label, Gtk.Label)))
+            else:
+                line = next(label for label in _children(w.meta) if label.get_name() == 'nt-deleted-line')
+                self.assertTrue(line.get_label().startswith('Deleted yesterday'), line.get_label())
+
+
+class PhoneClearingTests(ClearingTests):
+    size = (402, 874)
+
+
+class ManyClearingTests(ClearingTests):
+    """Three thousand deleted pages: no step of it holds the window up."""
+    count = 3000
+    LONGEST = 1.0
+
+    for _name in [name for name in dir(ClearingTests) if name.startswith('test_')]:
+        locals()[_name] = None
+    del _name
+
+    def fill(self):
+        at = '2026-12-01T10:00:00.000000+00:00'
+        with self.seed.connection:
+            self.seed.connection.executemany(
+                'INSERT INTO notes(id,title,body,created_at,modified_at,sort_order,deleted_at) VALUES(?,?,?,?,?,?,?)',
+                [(f'p{n}', f'Page {n:04d}', 'One line of text\nand another', at, at, n, at) for n in range(self.count)])
+
+    def timed(self, what, call):
+        started = time.monotonic()
+        call()
+        took = longest = time.monotonic() - started
+        end = started + took + 1
+        while time.monotonic() < end:           # and what it left for later, the longest the window is held up
+            step = time.monotonic()
+            context.iteration(False)
+            longest = max(longest, time.monotonic() - step)
+        self.took.append((what, round(longest * 1000)))
+        return longest
+
+    def test_no_step_takes_long(self):
+        self.took = []
+        w = self.open()
+        self.timed('first look', self.window._clear_soon)
+        self.timed('open', w._show_deleted)
+        self.assertTrue(pump_until(lambda: len(self.list()) == self.count, 60))
+        self.timed('one page', lambda: w._open_deleted('p1500'))
+        self.timed('look', lambda: self.look(1))
+        self.timed('delete one', lambda: w._delete_for_good({'p1500': self.seed.deleted_stamps()['p1500']}))
+        self.assertEqual(len(self.list()), self.count - 1)
+        self.timed('delete all', lambda: w._delete_for_good(self.seed.deleted_stamps()))
+        self.assertIsNone(w.deleted)
+        self.assertEqual(self.seed.deleted_stamps(), {})
+        print(f'{self.count} deleted pages, longest step in ms: {self.took}', file=sys.stderr)
+        self.assertLess(max(ms for _what, ms in self.took), self.LONGEST * 1000)
+
+
+class PhoneManyClearingTests(ManyClearingTests):
+    size = (402, 874)
 
 
 if __name__ == '__main__':

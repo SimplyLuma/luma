@@ -23,6 +23,11 @@ from pathlib import Path
 import sys
 import time
 
+#: Pages leave Recently Deleted for good only while this is on: after 30 days, by Delete Now and by Delete All. Off,
+#: nothing of it shows and nothing is counted, so the 30 days begin when it is turned on. It stays off until sync
+#: knows cleared pages: without that a page cleared here would come back from the account.
+CLEARING = False
+
 KEEP_DAYS = 30
 DAY = 86400
 #: No look for this long, and nothing is cleared for as long again.
@@ -113,22 +118,31 @@ def _starts(store, elapsed: float) -> dict[str, tuple[str, float]]:
     return found
 
 
+def reaches_every_device(_store) -> bool:
+    """Whether Delete Now here deletes the page from the account and the other devices too: signed in, sync on, and
+    the account takes it (notes_cleared). The question says so only then. Sync does not pass it on yet."""
+    return False
+
+
 def days_left(store, now: Clock | None = None) -> dict[str, int]:
-    """{page: full days it still has}, at least 1 while it is there. Reads only."""
+    """{page: full days it still has}, at least 1 while it is there; nothing while no page is cleared. Reads only."""
+    if not CLEARING:
+        return {}
     clock = _look(store, now)
     least = max(0.0, clock["hold"] - clock["elapsed"])
     return {note_id: max(1, round(max(least, KEEP_DAYS * DAY - (clock["elapsed"] - start)) / DAY))
             for note_id, (_stamp_, start) in _starts(store, clock["elapsed"]).items()}
 
 
-def days_left_line(days: int | None) -> str:
-    days = KEEP_DAYS if days is None else days
+def days_left_line(days: int) -> str:
     return "1 day left" if days == 1 else f"{days} days left"
 
 
 def clear_due(store, now: Clock | None = None) -> list[str]:
     """Count the time that passed and clear the pages whose 30 days are over. Pages with a notice the person
     has not answered stay."""
+    if not CLEARING:
+        return []
     with store.connection:
         store.connection.execute("BEGIN IMMEDIATE")
         known = _read(store, CLOCK_KEY)
@@ -136,11 +150,12 @@ def clear_due(store, now: Clock | None = None) -> list[str]:
         starts = _starts(store, clock["elapsed"])
         kept = {key.removeprefix(SINCE_KEY) for (key,) in store.connection.execute(
             "SELECT key FROM metadata WHERE key LIKE ?", (SINCE_KEY + "%",))}
-        new = kept != starts.keys() or any(start == clock["elapsed"] for _s, start in starts.values())
+        fresh = {i: start for i, start in starts.items() if start[1] == clock["elapsed"]}       # just begun
+        new = fresh or kept != starts.keys()
         if known.get("boot") == clock["boot"] and not new and clock["elapsed"] - float(known["elapsed"]) < WRITE_EVERY:
             return []
         put = [(CLOCK_KEY, json.dumps(clock, sort_keys=True))]
-        put += [(SINCE_KEY + i, json.dumps({"stamp": s, "elapsed": e}, sort_keys=True)) for i, (s, e) in starts.items()]
+        put += [(SINCE_KEY + i, json.dumps({"stamp": s, "elapsed": e}, sort_keys=True)) for i, (s, e) in fresh.items()]
         store.connection.executemany("INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)", put)
         store.connection.executemany("DELETE FROM metadata WHERE key=?", [(SINCE_KEY + i,) for i in kept - starts.keys()])
     if clock["elapsed"] < clock["hold"]:

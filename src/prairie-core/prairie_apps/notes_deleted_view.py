@@ -12,17 +12,20 @@ and no page command; the text, the title and the ink (NoteInk.read_only) take no
 
 Delete Now (the page's bar) and Delete All (the list's heading; on a phone the list's bar) ask once, as nothing
 brings the pages back. A page goes by itself after 30 days (notes_clearing); its line says how many are left.
+All of that only while notes_clearing.CLEARING is on.
 """
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 import sqlite3
+import sys
 
 from gi.repository import Gdk, GLib, Gtk, Pango
 
 from luma_appkit import (ActionCenter, BarAction, DestructiveDialog, MarkButton, NavigationTrail, NavigationTrailBar, PanelRow, Place, RowLead, ScrollView,
-                         SidebarRow, ToastHost, apply_type, icons)
+                         SidebarRow, Toast, ToastHost, apply_type, icons)
 
-from .notes_clearing import days_left
+from . import notes_clearing
 from .notes_deleted import DeletedView, count_deleted, deleted_day, deleted_line
 
 TITLE, ICON = "Recently Deleted", "trash-2"
@@ -30,8 +33,17 @@ TITLE, ICON = "Recently Deleted", "trash-2"
 FIRST_ROWS, MORE_ROWS = 40, 25
 # v71 phone: the list starts under the title island (the list screen is 44 below the window's top).
 PHONE_LIST_TOP = 70
-# The last card clears the bar (it floats 34 up).
-PHONE_LIST_FOOT = 112
+# The last card clears the bar (it floats 34 up), when there is one.
+PHONE_LIST_FOOT, PHONE_LIST_END = 112, 16
+
+
+def _children(widget) -> list:
+    """Its children, as they are now: some may be removed on the way."""
+    found, child = [], widget.get_first_child()
+    while child is not None:
+        found.append(child)
+        child = child.get_next_sibling()
+    return found
 
 
 class _Filler:
@@ -65,6 +77,15 @@ class _Filler:
         self.source = 0
         return GLib.SOURCE_REMOVE
 
+    def drop(self, items, widgets, key) -> None:
+        """Some of the items left: take out their rows and keep the others, however many there are."""
+        here = {item.id for item in items}
+        for widget in widgets:
+            if getattr(widget, key, None) not in here and getattr(widget, key, None) is not None:
+                widget.get_parent().remove(widget)
+                self.done -= 1
+        self.items = tuple(items)
+
 
 class NotesDeleted:
     """Mixed into NotesLumaWindow."""
@@ -84,6 +105,7 @@ class NotesDeleted:
         self.deleted_all = Gtk.Button(label='Delete All', valign=Gtk.Align.CENTER)
         self.deleted_all.add_css_class('lumaui-filter-heading-button')      # the kit's word beside a list's heading
         self.deleted_all.set_name('nt-delete-all')
+        self.deleted_all.set_visible(notes_clearing.CLEARING)
         self.deleted_all.connect('clicked', lambda _b: self._ask_delete_all())
         self.deleted_heading.append(self.deleted_all)
         self.sidebar.append_header(self.deleted_heading)
@@ -92,7 +114,8 @@ class NotesDeleted:
     def _build_deleted_phone(self) -> Gtk.Widget:
         """The phone's list screens: home, and the deleted pages pushed over it."""
         self.deleted_cards = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, margin_start=16, margin_end=16,
-                                     margin_top=PHONE_LIST_TOP, margin_bottom=PHONE_LIST_FOOT)
+                                     margin_top=PHONE_LIST_TOP,
+                                     margin_bottom=PHONE_LIST_FOOT if notes_clearing.CLEARING else PHONE_LIST_END)
         self.deleted_cards.set_name('nt-deleted-cards')
         self._deleted_cards = _Filler(self.deleted_cards.append, self._deleted_card)
         self._deleted_cards_shown = None
@@ -102,8 +125,9 @@ class NotesDeleted:
         self.deleted_list_host.set_hexpand(True)
         self.deleted_list_bar = ActionCenter().attach(self.deleted_list_host)
         self.deleted_list_bar.set_name('nt-deleted-bar')
-        self.deleted_list_bar.show_bar([BarAction('trash-2', 'Delete All', self._ask_delete_all, danger=True,
-                                                  keep_label=True)])
+        if notes_clearing.CLEARING:
+            self.deleted_list_bar.show_bar([BarAction('trash-2', 'Delete All', self._ask_delete_all, danger=True,
+                                                      keep_label=True)])
         self.phone_lists = Gtk.Stack(hexpand=True, vexpand=True,
                                      transition_type=Gtk.StackTransitionType.SLIDE_LEFT_RIGHT,
                                      transition_duration=self.layout.stack.get_transition_duration())
@@ -207,7 +231,7 @@ class NotesDeleted:
             self._show_phone_page()
 
     def _deleted_said(self, page) -> str:
-        return deleted_line(page.deleted_at, days_left(self.store).get(page.id))
+        return deleted_line(page.deleted_at, days=self.deleted.days.get(page.id) if self.deleted is not None else None)
 
     # ── for good ──────────────────────────────────────────────────────────
 
@@ -228,20 +252,104 @@ class NotesDeleted:
     def _ask_for_good(self, where, title, action, ids) -> None:
         """Ask; what is deleted is what was there when asked, so a page that came or changed meanwhile stays."""
         stamps = {i: stamp for i, stamp in self.store.deleted_stamps().items() if i in ids}
-        DestructiveDialog.ask(where, title=title, body=self._for_good_body(len(stamps)), action=action,
+        DestructiveDialog.ask(where, title=title, body=self._for_good_body(len(ids)), action=action,
                               on_confirm=lambda _checked: self._delete_for_good(stamps))
 
     def _for_good_body(self, count: int) -> str:
+        if notes_clearing.reaches_every_device(self.store):
+            return f'This deletes {"it" if count == 1 else "them"} from all your devices. It can\u2019t be undone.'
         return 'This can\u2019t be undone.'
 
     def _delete_for_good(self, stamps: dict[str, str]) -> None:
-        self.store.clear_deleted(stamps, by_person=True)
+        try:
+            self.store.clear_deleted(stamps, by_person=True)
+        except (OSError, sqlite3.Error) as error:
+            Toast.show(self.document_host, f'Not deleted. {error}', kind='error')
         self._say_deleted_elsewhere()           # a notice about one of them is answered
-        if self.deleted is not None:
-            self._follow_deleted()
-        self._reload_sidebar()
-        if self.phone:
-            self._render_phone_list()
+        self._deleted_pages_left()
+
+    def _deleted_pages_left(self) -> None:
+        """Pages were cleared here: the view goes on with the others, whose rows stay as they are."""
+        if self.deleted is None:
+            self._refresh_sidebar_in_place()
+            return
+        self._follow_deleted()
+        if self.deleted is None:                # nothing left: it closed
+            return
+        pages = self.deleted.pages
+        self._deleted_rows.drop(pages, _children(self.sidebar_list), 'deleted_id')
+        self._deleted_cards.drop(pages, _children(self.deleted_cards), 'deleted_id')
+        if self._deleted_cards_shown is not None:
+            self._deleted_cards_shown = self._cards_signature()
+        self._sidebar_seen = self._sidebar_signature()
+
+    # ── after 30 days ─────────────────────────────────────────────────────
+
+    _clear_source = 0
+    _clear_failed = False
+    _deleted_counted = 0                        # how many pages were deleted when the sidebar last said so
+    _deleted_date = None                        # the day the view's lines were written
+
+    def _watch_store(self) -> None:
+        super()._watch_store()
+        self._clear_soon()
+        self.connect('notify::is-active', lambda *_: self._clear_soon()
+                     if self.is_active() and self._deleted_date != datetime.now().date() else None)
+
+    def _clear_soon(self) -> None:
+        """Look once the window is idle: at its start, when the deleted pages changed, after a night."""
+        if getattr(self, '_closed', False) or self.store_watch == '':
+            return                              # a fixture, or not watching yet
+        self._stop_clearing()
+        self._clear_source = GLib.idle_add(self._clear_tick, priority=GLib.PRIORITY_LOW)
+
+    def _stop_clearing(self) -> None:
+        if self._clear_source:
+            GLib.source_remove(self._clear_source)
+            self._clear_source = 0
+
+    def _clear_tick(self) -> bool:
+        """Clear what is due, then again in an hour, or when the day ends and the lines change."""
+        if self._renaming or self._rename_open():       # never under a name being typed
+            self._clear_source = GLib.timeout_add_seconds(5, self._clear_tick)
+            return GLib.SOURCE_REMOVE
+        now = datetime.now()
+        midnight = datetime.combine(now.date() + timedelta(days=1), datetime.min.time())
+        wait = min(notes_clearing.WRITE_EVERY, int((midnight - now).total_seconds()) + 1)
+        self._clear_source = GLib.timeout_add_seconds(wait, self._clear_tick)
+        self._clear_deleted_due()
+        return GLib.SOURCE_REMOVE
+
+    def _clear_deleted_due(self) -> None:
+        try:
+            if min(notes_clearing.days_left(self.store).values(), default=2) < 2:
+                self._flush_save()              # a picture just pasted from a page that may go now is in use
+            cleared = notes_clearing.clear_due(self.store)
+        except (OSError, sqlite3.Error) as error:       # read only, full, or another process writes: the next hour
+            cleared = []
+            if not self._clear_failed:
+                print(f'prairie-notes: Recently Deleted was not looked through: {error}', file=sys.stderr)
+            self._clear_failed = True
+        if cleared:
+            self._deleted_pages_left()
+        self._refresh_deleted_days()
+
+    def _refresh_deleted_days(self) -> None:
+        """The day changed, or a page's count began: the lines of the view say it."""
+        today, before = datetime.now().date(), self._deleted_date
+        self._deleted_date = today
+        if self.deleted is None:
+            return
+        self.deleted.days = notes_clearing.days_left(self.store)
+        page = self.deleted.page(self.deleted.open_id)
+        line = next((label for label in _children(self.meta) if label.get_name() == 'nt-deleted-line'), None)
+        if page is not None and line is not None:
+            line.set_label(self._deleted_said(page))
+        self._render_phone_island()
+        if before not in (None, today):         # Today is Yesterday now
+            self._reload_sidebar()
+            if self.phone:
+                self._render_phone_list()
 
     def _follow_deleted(self) -> None:
         """The library changed: the view shows what is deleted now; with nothing left it closes."""
@@ -264,11 +372,20 @@ class NotesDeleted:
             super()._take_change_from_elsewhere()
         finally:
             self._typed_in = None
+            self._clear_soon()
         if before is None or self.current is not None and self.current.id == before.id:
             return
         if self.phone and self.phone_page == 'note':    # its page went: the list, where the notice is
             self.phone_page = 'list'
             self._show_phone_page()
+
+    def _close_notes(self, window):
+        kept_open = super()._close_notes(window)
+        if not kept_open:
+            self._stop_clearing()
+            self._deleted_rows.stop()
+            self._deleted_cards.stop()
+        return kept_open
 
     _typed_in: str | None = None
 
@@ -358,10 +475,12 @@ class NotesDeleted:
         if self.deleted.open_id is None:
             self.format_toolbar.hide_bar()
         else:
-            self.format_toolbar.show_bar([BarAction('rotate-ccw', 'Restore', self._restore_deleted, primary=True,
-                                                    keep_label=True, fill=self.phone),
-                                          BarAction('trash-2', 'Delete Now', self._ask_delete_now, danger=True,
-                                                    keep_label=True, fill=self.phone)], fill=self.phone)
+            actions = [BarAction('rotate-ccw', 'Restore', self._restore_deleted, primary=True, keep_label=True,
+                                 fill=self.phone and notes_clearing.CLEARING)]
+            if notes_clearing.CLEARING:
+                actions.append(BarAction('trash-2', 'Delete Now', self._ask_delete_now, danger=True, keep_label=True,
+                                         fill=self.phone))
+            self.format_toolbar.show_bar(actions, fill=self.phone and notes_clearing.CLEARING)
             for child, name in zip(self.format_toolbar.bar_row, ('nt-restore', 'nt-delete-now')):
                 child.set_name(name)
         return True
@@ -370,6 +489,9 @@ class NotesDeleted:
 
     def _append_deleted_entry(self) -> None:
         count = count_deleted(self.store)
+        if count != self._deleted_counted:
+            self._deleted_counted = count
+            self._clear_soon()                  # the 30 days of a page deleted just now begin
         if not count:
             return
         row = SidebarRow(TITLE, lead=icons.image(ICON), trail=count)
@@ -438,7 +560,7 @@ class NotesDeleted:
         if self.deleted is None:
             super()._render_phone_list()
             return
-        shown = tuple((page, deleted_day(page.deleted_at)) for page in self.deleted.pages)
+        shown = self._cards_signature()
         if shown == self._deleted_cards_shown and self.deleted_cards.get_first_child() is not None:
             return
         while (child := self.deleted_cards.get_first_child()) is not None:
@@ -446,11 +568,15 @@ class NotesDeleted:
         self._deleted_cards_shown = shown
         self._deleted_cards.fill(self.deleted.pages, self._deleted_cards.done)
 
+    def _cards_signature(self) -> tuple:
+        return tuple((page, deleted_day(page.deleted_at)) for page in self.deleted.pages)
+
     def _deleted_card(self, page) -> Gtk.Widget:
         """A page's card (NotesPhone._phone_card) with the day it was deleted."""
         card = Gtk.Button()
         card.add_css_class('nt-phone-card')
         card.set_name('nt-deleted-card-' + page.id)
+        card.deleted_id = page.id
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         top = Gtk.Box()
         top.add_css_class('nt-phone-card-head')

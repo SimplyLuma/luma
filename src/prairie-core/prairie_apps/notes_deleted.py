@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 
-from .notes_clearing import days_left_line
+from .notes_clearing import days_left, days_left_line
 
 #: Enough of a page's text for its line in a list, read without its formatting or the rest of it.
 PREVIEW_CHARS = 400
@@ -61,11 +61,14 @@ def deleted_day(at: str, now: datetime | None = None) -> str:
     return when.strftime("%b %-d" if when.year == now.year else "%b %-d, %Y")
 
 
-def deleted_line(at: str, days: int | None = None, now: datetime | None = None) -> str:
-    """The page's own line: Deleted today \u00b7 30 days left, Deleted Dec 3 \u00b7 21 days left."""
+def deleted_line(at: str, now: datetime | None = None, days: int | None = None) -> str:
+    """The page's own line: Deleted today \u00b7 30 days left, Deleted Dec 3 \u00b7 21 days left. Without days (no
+    page is cleared): Deleted today at 2:05 PM, Deleted Dec 3."""
     day = deleted_day(at, now)
+    if days is None and day == "Today":
+        return "Deleted today at " + _local(at).strftime("%-I:%M %p")
     said = "Deleted " + (day.lower() if day in ("Today", "Yesterday") else day) if day else "Deleted"
-    return f"{said} \u00b7 {days_left_line(days)}"
+    return said if days is None else f"{said} \u00b7 {days_left_line(days)}"
 
 
 class DeletedView:
@@ -74,6 +77,7 @@ class DeletedView:
     def __init__(self, store) -> None:
         self.store = store
         self.pages: tuple[DeletedPage, ...] = deleted_pages(store)
+        self.days: dict[str, int] = days_left(store)
         self.open_id: str | None = None
 
     def page(self, note_id: str | None) -> DeletedPage | None:
@@ -83,7 +87,7 @@ class DeletedView:
         """Read the pages again. True when the page shown is another one or changed: a page that left
         (restored, or gone) gives its place to the one after it, the last one to the one before it."""
         before, shown = self.pages, self.page(self.open_id)
-        self.pages = deleted_pages(self.store)
+        self.pages, self.days = deleted_pages(self.store), days_left(self.store)
         if self.open_id is None:
             return False
         now = self.page(self.open_id)
