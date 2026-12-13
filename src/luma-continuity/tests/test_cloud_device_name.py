@@ -16,7 +16,7 @@ class ComputerName(unittest.TestCase):
         self.dmi.mkdir()
 
     def name(self, hostname='luma'):
-        return device_name(machine_info=self.info, dmi=self.dmi, hostname=hostname)
+        return device_name(machine_info=self.info, dmi=self.dmi, tree=self.root / 'model', hostname=hostname)
 
     def firmware(self, field, text):
         (self.dmi / field).write_text(text)
@@ -48,6 +48,29 @@ class ComputerName(unittest.TestCase):
         self.firmware('product_name', 'System Product Name')
         self.firmware('product_family', 'Default String')
         self.assertEqual(self.name('localhost-live'), 'This computer')
+
+    def test_a_bare_revision_is_not_a_name(self):
+        # Zenbook A16: product_version "1.0" registered the laptop as "1.0".
+        self.firmware('sys_vendor', 'ASUS')
+        self.firmware('product_name', 'Zenbook A16 UX3607OA')
+        self.firmware('product_version', '1.0       ')
+        self.assertEqual(self.name(), 'Zenbook A16 UX3607OA')
+        self.firmware('product_name', 'System Product Name')
+        self.firmware('product_family', 'Default string')
+        for revision in ('1.0', 'V1.0', 'Rev 1.02', '2'):
+            with self.subTest(revision=revision):
+                self.firmware('product_version', revision)
+                self.assertEqual(self.name(), 'This computer')
+
+    def test_lenovo_keeps_its_model_in_product_version(self):
+        self.firmware('sys_vendor', 'LENOVO')
+        self.firmware('product_name', '21BR001UUS')
+        self.firmware('product_version', 'ThinkPad T14s Gen 3')
+        self.assertEqual(self.name(), 'ThinkPad T14s Gen 3')
+
+    def test_device_tree_model_names_boards_and_phones(self):
+        (self.root / 'model').write_text('Raspberry Pi 5 Model B Rev 1.0\x00')
+        self.assertEqual(self.name(), 'Raspberry Pi 5 Model B')
 
     def test_pretty_hostname_is_data_and_never_a_shell_command(self):
         self.info.write_text('PRETTY_HOSTNAME="Work $(touch never) `literal`"\n')
