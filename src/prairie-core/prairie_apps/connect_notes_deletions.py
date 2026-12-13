@@ -48,10 +48,14 @@ def _log(message: str) -> None:
     print(f"luma-connect-sync: {message}", file=sys.stderr)
 
 
-def followed(sync, store: NotesStore, note_id: str, revision: int | None = None) -> dict | None:
-    """The record last followed here for this page, if it is this account's and this host's."""
+def followed(sync, store: NotesStore, note_id: str, revision: int | None = None, *,
+             any_sign_in: bool = False) -> dict | None:
+    """The record last followed here for this page, if it is this sign-in's, or any at this host."""
     memory = store.account_deletion(note_id)
-    if memory is None or memory.get("scope") != sync.scope:
+    if memory is None:
+        return None
+    scope = str(memory.get("scope"))
+    if scope != sync.scope and not (any_sign_in and scope.rpartition("|")[0] == sync.scope.rpartition("|")[0]):
         return None
     if isinstance(revision, int) and memory["rev"] > revision:
         return None   # The host started over: its revisions are not the ones remembered.
@@ -229,7 +233,7 @@ def not_brought_back(sync, store: NotesStore, records: dict[str, int], revision=
     device's own, its answer lost) is here because the person brought it back: it goes up as a new page."""
     acked, moves = sync.record["notes"], {}
     for note_id, rev in records.items():
-        before = followed(sync, store, note_id, revision)
+        before = followed(sync, store, note_id, revision, any_sign_in=True)
         if before is not None and rev <= before["rev"]:
             acked.pop(note_id, None)
         elif (acked.get(note_id) or {}).get("deleting"):
