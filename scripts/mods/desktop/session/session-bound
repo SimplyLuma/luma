@@ -54,9 +54,16 @@ def main(argv: list[str]) -> int:
              f"--description=End of the desktop Mod's session {session}",
              str(HERE / "session-end"), str(os.getpid()), session], check=False).returncode != 0:
         os.execvp(command[0], command)
-    desktop = subprocess.Popen(command)
+    desktop, early = None, []
+
+    def forward(received, _frame):  # one that arrives while the desktop starts waits for its pid
+        early.append(received) if desktop is None else desktop.send_signal(received)
+
     for number in FORWARDED:
-        signal.signal(number, lambda received, _frame: desktop.send_signal(received))
+        signal.signal(number, forward)
+    desktop = subprocess.Popen(command)
+    for number in early:
+        desktop.send_signal(number)
     status = desktop.wait()
     for number in FORWARDED:
         signal.signal(number, lambda _received, _frame: None)  # the end runs to completion

@@ -63,9 +63,33 @@ class SessionBound(unittest.TestCase):
 
     def test_a_signal_to_the_session_reaches_the_desktop_and_the_session_still_ends(self):
         bound = self.start_bound(f'trap "echo terminated >> {self.log}; exit 0" TERM; echo ready; '
-                                 'while :; do sleep 0.1; done', XDG_SESSION_ID='7')
+                                 'for i in $(seq 200); do sleep 0.1; done', XDG_SESSION_ID='7')
         self.assertEqual(bound.stdout.readline(), 'ready\n')
         bound.send_signal(signal.SIGTERM)
+        self.assertEqual(bound.wait(timeout=20), 0)
+        self.assertEqual(self.calls()[1:], ['terminated', 'systemctl --user stop luma-mod-session-end-7',
+                                            'session-end --ended 7'])
+
+    def test_a_signal_while_the_desktop_starts_reaches_it_too(self):
+        # subprocess.Popen returns late: the signal comes once the desktop runs, before its pid is known.
+        late = ('import os, runpy, signal, subprocess, sys\n'
+                'start = subprocess.Popen\n'
+                'def popen(command, **options):\n'
+                '    child = start(command, **options)\n'
+                '    if command[0] == "sh":\n'
+                '        sys.stdin.readline()\n'
+                '        os.kill(os.getpid(), signal.SIGTERM)\n'
+                '    return child\n'
+                'main = runpy.run_path(sys.argv[1])["main"]\n'
+                'subprocess.Popen = popen\n'
+                'raise SystemExit(main(sys.argv[1:]))\n')
+        desktop = f'trap "echo terminated >> {self.log}; exit 0" TERM; echo ready; for i in $(seq 200); do sleep 0.1; done'
+        bound = subprocess.Popen([sys.executable, '-c', late, str(self.libexec / 'session-bound'), 'sh', '-c', desktop],
+                                 env={'PATH': f'{self.bin}:/usr/bin:/bin', 'XDG_SESSION_ID': '7'},
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.assertEqual(bound.stdout.readline(), 'ready\n')
+        bound.stdin.write('\n')
+        bound.stdin.flush()
         self.assertEqual(bound.wait(timeout=20), 0)
         self.assertEqual(self.calls()[1:], ['terminated', 'systemctl --user stop luma-mod-session-end-7',
                                             'session-end --ended 7'])
