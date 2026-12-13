@@ -2,12 +2,14 @@
 """Who uses the camera, the microphone and the location now (app_in_use)."""
 import mmap
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from luma_installer import app_in_use, app_permissions
 
@@ -149,6 +151,14 @@ class Opened(unittest.TestCase):
         self.other("/mnt/x", 30, prefix=prefix)
         self.run_for(1.2)
         self.assertEqual([kind for kind, pid in self.users[-1] if pid], ["camera"])
+
+    def test_what_pipewire_has_open_is_known_and_no_applications(self):
+        for unit in ("pipewire.service", "wireplumber.service", "wireplumber@video-capture.service"):
+            self.assertTrue(app_in_use._SOUND_SERVERS.search(f"0::/session.slice/{unit}"), unit)
+        with mock.patch.object(app_in_use, "_SOUND_SERVERS", re.compile("")):
+            self.other(self.dev / "video0", 30)
+            self.run_for(1.2)
+        self.assertEqual(self.users, [])
 
     def test_an_open_nobody_can_be_found_for_is_shown(self):
         self.devices.find = lambda nodes: {}

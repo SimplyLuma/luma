@@ -52,7 +52,7 @@ IN_OPEN, IN_CLOSE, IN_ATTRIB, IN_CREATE, IN_IGNORED = 0x20, 0x18, 0x4, 0x100, 0x
 _QUERYCAP = 0x80685600
 _CAPTURE = 0x1 | 0x1000  # VIDEO_CAPTURE, VIDEO_CAPTURE_MPLANE
 _MEM2MEM = 0x8000 | 0x4000  # VIDEO_M2M, VIDEO_M2M_MPLANE: a codec, no camera
-_SOUND_SERVERS = re.compile(r"/(pipewire|wireplumber)\.service\Z")
+_SOUND_SERVERS = re.compile(r"/(pipewire|wireplumber(@[^/]+)?)\.service\Z")
 
 
 # -- WirePlumber's metadata ------------------------------------------------------------
@@ -157,15 +157,15 @@ def holders(nodes: dict[int, Path], proc: Path = Path("/proc")) -> dict[Path, di
     """Which processes have each node (inode -> path) open: pid -> whether its pictures are mapped.
 
     By inode from ``fdinfo``: what a sandbox calls the device does not matter,
-    and no file system is touched that might not answer.
+    and no file system is touched that might not answer. A node only PipeWire
+    has open is there without a process: known, and no application's.
     """
     found: dict[Path, dict[int, bool]] = {}
     for entry in proc.iterdir():
         if not entry.name.isdigit() or int(entry.name) == os.getpid():
             continue
         try:
-            if _SOUND_SERVERS.search((entry / "cgroup").read_text().strip()):
-                continue
+            server = _SOUND_SERVERS.search((entry / "cgroup").read_text().strip())
             descriptors = list((entry / "fdinfo").iterdir())
             maps = (entry / "maps").read_text(errors="replace")
         except OSError:
@@ -178,7 +178,11 @@ def holders(nodes: dict[int, Path], proc: Path = Path("/proc")) -> dict[Path, di
                     continue
             except OSError:
                 continue
-            found.setdefault(node, {}).setdefault(int(entry.name), False)
+            users = found.setdefault(node, {})
+            if not server:
+                users.setdefault(int(entry.name), False)
+        if server:
+            continue
         for inode, node in nodes.items():
             if f" {inode} " in maps and re.search(rf"^\S+ \S+ \S+ 00:\w+ {inode}\s+/.*{re.escape(node.name)}|"
                                                   rf"^\S+ ..s. \S+ 00:\w+ {inode}\s", maps, re.M):
@@ -316,7 +320,7 @@ class Devices:
             for pid, mapped in found.get(node, {}).items():
                 if mapped or waited or now - opens[0] >= GRACE * 0.9:
                     users.add((kind, pid))
-            if not found.get(node) and (node in self.unfinished and waited or
+            if node not in found and (node in self.unfinished and waited or
                                         sum(now - at < BURST_IN for at in opens) >= BURST):
                 users.add((kind, 0))
         before = set(self.shown)
