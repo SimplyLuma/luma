@@ -1132,6 +1132,7 @@ def wake_aware_sleep(seconds: float, *, clock=time.time, monotonic=time.monotoni
 def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sleep=wake_aware_sleep,
           rounds: int | None = None) -> int:
     """Wait on the hub for account changes and sync as soon as one lands."""
+    from .connect_services import enabled_services
     stream = sys.stdout if out is None else out
     http = http or HubClient()
     identity = load_identity(environment)
@@ -1141,7 +1142,7 @@ def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sle
     scope = f"{address}|{identity.device_id}"
     after = -1
     delay = 5.0
-    retry_pending = False
+    retry_pending = more = False
     while rounds is None or rounds > 0:
         if rounds is not None:
             rounds -= 1
@@ -1150,7 +1151,8 @@ def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sle
                 revision = -2
                 collaboration_only = False
             else:
-                event = http.get_json(f"{address}/api/hub/sync/events?after={after}",
+                # Photos still on their way into the account go on at once, each round after everything else.
+                event = http.get_json(f"{address}/api/hub/sync/events?after={after}{'&wait=0' if more else ''}",
                                       token=identity.token, timeout=80)
                 revision = _event_revision(event)
                 # Existing Hub protocol identifies cross-account document
@@ -1171,10 +1173,12 @@ def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sle
                 push(environment=environment, http=http, out=stream,
                      observed_revision=revision if revision >= 0 else None,
                      collaboration_only=collaboration_only)
-                seen = _seen_revision(_load_state(environment), scope)
+                now = _load_state(environment)
+                seen = _seen_revision(now, scope)
                 after = max(after, revision if collaboration_only or not isinstance(seen, int) else seen)
                 if not collaboration_only:
-                    retry_pending = False
+                    retry_pending = more = bool(now.get(f"{scope}|photos-more")) and enabled_services(
+                        connect_data_directory(environment)).get("photos", False)
             delay = 5.0
         except AuthorisationError:
             raise
@@ -1184,7 +1188,7 @@ def watch(*, environment: dict[str, str] | None = None, http=None, out=None, sle
                 delay = 5.0 if sleep(delay) else min(delay * 2, 300.0)
                 continue
             after = max(after, error.observed_revision)
-            retry_pending = True
+            retry_pending, more = True, False
             delay = 5.0
             print(f"luma-connect-sync: {error}; other services remain live; retry on the next event or idle poll.", file=sys.stderr)
             waiting = float(_load_state(environment).get(f"{scope}|backoff-until", 0) or 0) - time.time()

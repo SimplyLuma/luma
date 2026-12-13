@@ -21,7 +21,10 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 
+# The check comes before every service: it reads photos this long in one pass, and goes on in the next.
+READING_SECONDS = 5.0
 COMPARED = frozenset({"notes", "contacts", "calendar", "world-clocks", "weather-places", "leaf-books",
                       "photos", "messages", "calls"})
 
@@ -273,19 +276,37 @@ def _lists(libraries, service: str) -> dict:
 def _photos(libraries, _service) -> dict:
     """By what is in the files. An empty folder isn't compared: it looks like one whose drive isn't mounted."""
     from .connect_guard import file_identity
-    from .connect_photos import _walk, library_directory, scan
+    from .connect_library import CHECKING
+    from .connect_photos import MAX_PHOTO_BYTES, StillReading, library_directory, photos_here, scan, sniff
+    from .connect_sync import ConnectError
     root = library_directory(libraries.environment)
+    paths = photos_here(root)
+    if not paths or not all(os.access(path, os.R_OK) for path in paths):
+        raise OSError("nothing to compare")
     listing = {str(item.get("sha256")): item for item in _get(libraries, "photos")["items"]}
     kept = f"{libraries.scope}|photo-hashes"        # so that a large library is read once
     known = dict(libraries.state.get(kept, {}))
     for key, record in libraries.state.items():
         if key.endswith("|photos") and isinstance(record, dict):
             known.update(record.get("cache", {}))
-    items, cache = scan(root, known)
-    libraries.state[kept] = cache
-    if not items or not all(os.access(path, os.R_OK) for path in _walk(root)):
+    sizes = {item.get("size") for item in listing.values()}
+    for path in paths:      # most differences show without reading a photo
+        size = path.stat(follow_symlinks=False).st_size
+        if 0 < size <= MAX_PHOTO_BYTES and size not in sizes and str(path) not in known and path.exists():
+            with path.open("rb") as stream:
+                _need(sniff(stream.read(64)) is None)
+    try:
+        items, cache = scan(root, known, whole=True, until=time.monotonic() + READING_SECONDS)
+    except StillReading as still:
+        libraries.state[kept] = known
+        error = ConnectError(str(still))
+        error.held_reason = CHECKING
+        raise error from None
+    if not items:
         raise OSError("nothing to compare")
+    libraries.state[kept] = cache
     _need(all(item["sha256"] in listing for item in items))
+    del libraries.state[kept]
     return {"photos": {"cache": cache, "library": file_identity(root),
                        "taken": {item["sha256"]: listing[item["sha256"]]["taken_at"] for item in items
                                  if listing[item["sha256"]].get("taken_at")}}}

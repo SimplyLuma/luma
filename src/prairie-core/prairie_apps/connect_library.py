@@ -68,7 +68,7 @@ TRACES = {
     "calls": ("calls|sent", "calls|store"),
 }
 # What the next registration of the same account goes on from; the rest belongs to one registration.
-CARRIED = ("account-id", "notes", "notes-delta", *(suffix for suffixes in TRACES.values() for suffix in suffixes
+CARRIED = ("account-id", "photos-withheld", "notes", "notes-delta", *(suffix for suffixes in TRACES.values() for suffix in suffixes
                                                   if suffix.startswith("collection|")), "dav-withheld")
 
 NOUNS = {
@@ -77,8 +77,8 @@ NOUNS = {
     "tide-sources": "This music library", "messages": "These messages", "calls": "This call history",
 }
 SINGULAR = frozenset({"calendar", "tide-sources", "calls"})
-OTHER, OWNER_UNKNOWN, ACCOUNT_UNKNOWN, ADDED, OLD_HUB, CHECKING = (
-    "other-account", "owner-unknown", "account-unknown", "changed-meanwhile", "cannot-compare", "checking")
+OTHER, OWNER_UNKNOWN, ACCOUNT_UNKNOWN, ADDED, OLD_HUB, CHECKING, TOO_MANY = (
+    "other-account", "owner-unknown", "account-unknown", "changed-meanwhile", "cannot-compare", "checking", "too-many")
 
 
 def sentence(service: str, reason: str, environment=None) -> str:
@@ -96,6 +96,8 @@ def sentence(service: str, reason: str, environment=None) -> str:
                 "Sign in to that account again to sync them.")
     if reason in (ADDED, OLD_HUB):
         return f"{noun} may include changes made while another Luma account was signed in, {stop}"
+    if reason == TOO_MANY:
+        return f"{noun} are more than Luma Connect can sync yet, {stop}"
     if reason == CHECKING:
         return f"Luma Connect is still checking {noun[0].lower() + noun[1:]}, {stop}"
     if reason == ACCOUNT_UNKNOWN:
@@ -240,9 +242,9 @@ def _proved(data: dict, seen: dict, store: str) -> str:
     return signed["registration"] if signed.get("alone") or seen["last"].get(store) == signed["registration"] else ""
 
 
-def look(data: dict, environment, *, synced: dict | None = None) -> set[str]:
-    """Looks at every photo here, and returns the sign-ins they are of. ``synced`` (the sync state): the library was
-    just found to be this account's, with all that is here and was sent, but for what is of another sign-in."""
+def look(data: dict, environment, *, synced: dict | None = None, all_here: bool = False) -> set[str]:
+    """Looks at every photo here, and returns the sign-ins they are of. ``synced`` (the sync state): what was read of
+    photos the account has. ``all_here``: the library was found, or said, to be this account's: also what nobody knew."""
     from .connect_photos import PhotoSyncError, library_directory, photos_here
     root, registration = library_directory(environment), data["signed_in"]["registration"]
     here: dict[str, str] = {}
@@ -261,10 +263,10 @@ def look(data: dict, environment, *, synced: dict | None = None) -> set[str]:
     was = dict(owner), dict(seen["last"])
     for mark, at in here.items():
         owner.setdefault(mark, _proved(data, seen, at))
-    if synced is not None:
-        sent = {_mark(Path(path).name, *entry[:2]) for key, record in synced.items() if key.endswith("|photos")
-                for path, entry in record.get("cache", {}).items()}
-        owner.update({mark: registration for mark in {*here, *sent} if not owner.get(mark)})
+    owner.update({_mark(Path(path).name, *entry[:2]): registration for key, record in (synced or {}).items()
+                  if key.endswith("|photos") for path, entry in record.get("cache", {}).items()})
+    if all_here:
+        owner.update({mark: registration for mark in here if not owner[mark]})
     seen["last"].update(dict.fromkeys(stores, registration))
     if was != (owner, seen["last"]):
         of: dict[str, list] = {}
@@ -413,11 +415,14 @@ def held_row(service: str, environment=None) -> dict:
     """What ``status`` says of a service that is on: ``held``, the sentence or "". A library of another or of no
     known account also has ``held_reason`` and, where it is cheap to know, ``local_count``: how much of it is here, never 0.
     Any other reason is left out while it is new. Once it lasts it is ``changed-meanwhile`` for what doesn't end by
-    itself (messages, calls, photos added or removed meanwhile), else ``checking``."""
+    itself (messages, calls), ``too-many`` for photos that can't be synced however the question is answered, else ``checking``."""
     reason = _reason_held(service, environment)
     if reason not in ("", OTHER, OWNER_UNKNOWN):
         if not lasting(service, environment):
             return {"held": ""}
+        from .connect_adopt import too_many
+        if reason == CHECKING and service == "photos" and too_many(environment):
+            return {"held": sentence(service, TOO_MANY), "held_reason": TOO_MANY}
         return {"held": sentence(service, reason, environment), "held_reason": reason if reason == ADDED else CHECKING}
     row: dict = {"held": sentence(service, reason, environment) if reason else ""}
     if reason in (OTHER, OWNER_UNKNOWN):
@@ -425,11 +430,21 @@ def held_row(service: str, environment=None) -> dict:
         count = _local_count(service, environment)
         if count:       # none to be seen, and still not known to be empty: shown without a number
             row["local_count"] = count
-        from .connect_adopt import READY, kept
-        if reason == OWNER_UNKNOWN and service in READY:
+        from .connect_adopt import kept, taken_on
+        from .connect_photos import MAX_MANIFEST_ITEMS
+        if reason == OWNER_UNKNOWN and service == "photos" and (count or 0) > MAX_MANIFEST_ITEMS:
+            row.update(held=sentence(service, TOO_MANY), held_reason=TOO_MANY)
+        if reason == OWNER_UNKNOWN and taken_on(service, count):
             row["answers"] = True       # Luma Connect can ask about it
             if kept(service, environment):
                 row["answer"] = "keep"
+        if reason == OWNER_UNKNOWN and service == "tide-sources" and _only_servers(environment):
+            row["reconnect"] = True     # removed and added again in Tide, they are this account's
+    elif service == "photos":
+        from .connect_adopt import withheld_photos
+        count = withheld_photos(environment)
+        if count:
+            row["withheld_count"] = count
     return row
 
 
@@ -462,8 +477,11 @@ def _local_count(service: str, environment) -> int | None:
             finally:
                 store.close()
         if service == "photos":
-            from .connect_photos import _walk, library_directory
-            return sum(1 for _path in _walk(library_directory(environment)))
+            from .connect_photos import library_directory, photos_here
+            paths = photos_here(library_directory(environment))
+            if not all(os.access(path, os.R_OK) for path in paths):
+                return None
+            return len(paths) or (None if _had_photos(environment) else 0)
         if service == "contacts":
             from .connect_sync import load_contacts
             return len(load_contacts()) or None     # none and unreachable read the same
@@ -479,6 +497,29 @@ def _local_count(service: str, environment) -> int | None:
     except Exception:  # noqa: BLE001 - a count is extra: status never fails over it
         pass
     return None
+
+
+def _only_servers(environment) -> bool:
+    """Whether Tide's library is empty once its servers are removed: no playlist, and no favourite that has a copy
+    in a folder on this device."""
+    from .connect_tide import library
+    try:
+        with closing(sqlite3.connect(f"file:{library(environment)[0]}?mode=ro", uri=True, timeout=5)) as database:
+            return database.execute("SELECT count(*) FROM sources WHERE local=0").fetchone()[0] > 0 and not any(
+                database.execute(f"SELECT 1 FROM {rows} LIMIT 1").fetchone() for rows in (
+                    "playlists", "tracks t JOIN copies c ON c.track_id=t.id JOIN sources s ON s.id=c.source_id "
+                    "WHERE t.favorite=1 AND s.local=1"))
+    except Exception:  # noqa: BLE001 - not known: nothing is promised
+        return False
+
+
+def _had_photos(environment) -> bool:
+    """Whether an empty photo folder held any before: its drive may be away."""
+    from .connect_sync import _load_state
+    for key, record in _load_state(environment).items():
+        if key.endswith("|photo-hashes") and record or key.endswith("|photos") and record.get("cache"):
+            return True
+    return bool(_seen(environment)["of"])
 
 
 def settle_owners(**how) -> None:
@@ -652,7 +693,7 @@ class Libraries:
             except AuthorisationError:
                 raise
             except ConnectError as error:
-                reason = ACCOUNT_UNKNOWN
+                reason = getattr(error, "held_reason", ACCOUNT_UNKNOWN)
                 self.problem = error if on else self.problem
             if reason:
                 held[service] = reason
@@ -722,11 +763,11 @@ class Libraries:
                 entry.pop("away", None)
             entry["account"] = self.account
             if service == "photos" and not self.data["signed_in"].get("first"):
-                look(self.data, self.environment, synced=self.state)
+                look(self.data, self.environment, synced=self.state, all_here=True)
         if RETURN[service] == "proof":
             entry.pop("away", None)
             strangers = look(self.data, self.environment) - _own(self.data)
-            return OWNER_UNKNOWN if "" in strangers else ADDED if strangers else ""
+            return OWNER_UNKNOWN if "" in strangers else ""      # another sign-in's are kept back (connect_adopt)
         away = entry.get("away")
         if away:
             if "after" not in away:
