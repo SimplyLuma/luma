@@ -583,6 +583,7 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         if self.panel in {'sync','devices'}:self.panel='home'
         self.cloud_sync=CloudSync();self.cloud=None;self.cloud_problem='';self.cloud_loading=False;self.cloud_busy=set()
         self.syncing_now=False;self.phones_only=False;self.pairing_dialog=None;self.reply_dialog=None;self.reply_shown=None
+        self.paused_wanted=False
         self.shape=None;self.page_key=None;self.rows={};self.email_text=''
         self.add_css_class('cn')
         self.toasts=Adw.ToastOverlay()
@@ -717,13 +718,26 @@ class ConnectWindow(OverviewMixin,PhonesMixin,AppWindow):
         if shape!=self.shape:
             self.shape=shape;self.page_key=None
             {'account':self._build_account_shell,'phones-only':self._build_phones_only,'welcome':self._build_welcome}[shape]()
+            self._open_paused()
             return
         if shape=='account':
             self._sync_sidebar()
-            self._render_page()
+            if self.ov and self.panel in {'sync','devices'}:self.select_panel('home')   # the plain places, until the Overview came
+            self._render_page();self._open_paused()
             if getattr(self,'relay_refresh',None):self.relay_refresh()
         elif shape=='phones-only':
             self._render_page()
+
+    def show_paused(self):
+        """The rows of what isn't syncing because of its account, for a click on their notification: on the Overview,
+        or on the Syncing page of an account without it. As soon as it's known which of the two this account has."""
+        self.paused_wanted=True;self._open_paused()
+
+    def _open_paused(self):
+        if not self.paused_wanted or self.shape!='account' or not (self.ov or self.cloud):return
+        self.paused_wanted=False
+        if self.ov:self.select_panel('home')
+        elif self._cloud_connected():self.select_panel('sync')
 
     def _render(self):
         """Kept for callers and fixtures that set state directly."""
@@ -1626,8 +1640,13 @@ class ConnectApplication(Adw.Application):
             if os.path.isdir(here):Gtk.IconTheme.get_for_display(display).add_search_path(here)
             # The kit owns this sheet, so it follows the surface treatment.
             install_style()
-    def do_activate(self):
-        window=self.props.active_window or ConnectWindow(self);window.present()
+        # What a click on the notification of prairie_apps/connect_notice.py asks for, also of a Connect that isn't
+        # running: D-Bus starts it as a service (data/org.projectluma.Connect.service), without an activation.
+        paused=Gio.SimpleAction.new('paused',None)
+        paused.connect('activate',lambda *_:self.open_window().show_paused());self.add_action(paused)
+    def open_window(self):
+        window=self.props.active_window or ConnectWindow(self);window.present();return window
+    def do_activate(self):self.open_window()
 
 def main():
     import sys
