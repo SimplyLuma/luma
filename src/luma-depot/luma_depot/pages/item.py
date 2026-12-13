@@ -209,7 +209,7 @@ class ItemPage(Page):
                          "icon": button.icon, "tooltip": button.tooltip or None}
                 store, me = self.shell.store, self.item.id
                 if button.variant == "key" and (me in store.busy or button.key in ("install", "update")):
-                    widget = work_button(store, me, button.label, actions[button.key], **style)
+                    widget = work_button(store, me, button.label, actions[button.key], quiet="dq-bar-none", **style)
                 else:
                     widget = Button(button.label, on_click=actions[button.key], **style)
             if button.key == "try":

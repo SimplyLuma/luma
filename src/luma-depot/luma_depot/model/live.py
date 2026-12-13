@@ -366,8 +366,8 @@ class LiveStore(Store):
         def moved(progress) -> None:
             if self._cancellables.get(item.id) is not cancellable:
                 return  # a late word from work that has ended
-            work = Work(kind, progress.fraction, progress.stage)
-            waited = item.id in self.work and self.work[item.id].waiting
+            waited = self.work[item.id].waiting
+            work = self.work[item.id].moved(progress)
             self._set_work(item.id, work)
             if waited != work.waiting:
                 self.on_world(self.world)

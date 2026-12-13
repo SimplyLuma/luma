@@ -96,7 +96,7 @@ class AppUpdateRun:
         store = self._store()
         if store is not None and app_id in self.running:
             from .model.store import Work
-            store.outside(app_id, Work("update", progress.fraction, progress.stage))
+            store.outside(app_id, (store.work.get(app_id) or Work("update")).moved(progress))
 
     def _changed(self) -> None:
         """Tell every window that follows the run (the redesigned shell) that it moved on."""

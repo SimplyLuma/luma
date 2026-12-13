@@ -11,6 +11,7 @@ they report.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+import re
 from typing import Callable
 
 from .world import Item, World
@@ -26,8 +27,23 @@ class Work:
 
     kind: str  # install · update · uninstall
     fraction: float = 0.0
-    stage: str = ""  # the provider's words ("Installing (2 of 7)"), "" before it says anything
+    stage: str = ""  # the provider's words ("Queued", "Installing"), "" before it says anything
     failed: str = ""
+    got: int = 0  # bytes so far, all parts together
+    parts: tuple = ()  # ((part, bytes), …) from a service that reports each part by itself
+
+    def moved(self, progress) -> "Work":
+        """This work after a word from the provider; nothing it shows ever falls back.
+
+        An application service older than this Depot counts each part alone ("Installing (2 of 7)")
+        and does not say how large the rest is. Then there is no share to show, only what has come."""
+        one = re.search(r" \((\d+) of \d+\)$", progress.stage)
+        parts = dict(self.parts)
+        if one:
+            parts[one[1]] = max(parts.get(one[1], 0), progress.transferred_bytes)
+        return replace(self, stage=progress.stage, parts=tuple(parts.items()),
+                       fraction=0.0 if parts else max(self.fraction, progress.fraction),
+                       got=max(self.got, sum(parts.values()) if parts else progress.transferred_bytes))
 
     @property
     def waiting(self) -> bool:

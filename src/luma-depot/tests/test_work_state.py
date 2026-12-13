@@ -7,7 +7,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from luma_depot import autoupdate  # noqa: E402
+from luma_depot import autoupdate, native  # noqa: E402
 from luma_depot.model import live, rules  # noqa: E402
 from luma_depot.model.store import Work  # noqa: E402
 from luma_depot.providers import App, Catalogue, InstalledApp, Progress, ProviderError, Result  # noqa: E402
@@ -101,11 +101,22 @@ class Installing(StoreCase):
         call.progress(Progress(CHESS, 0.0, 0, 0, "Queued"))
         self.assertEqual((rules.work_word(seen[-1]), rules.work_line(seen[-1])),
                          ("Waiting…", "Waiting for another app to finish"))
-        call.progress(Progress(CHESS, 0.214, 5, 9, "Installing (2 of 7)"))
-        self.assertEqual(rules.work_line(seen[-1]), "Installing 2 of 7 · 21%")
+        call.progress(Progress(CHESS, 0.214, 5, 9, "Installing"))
+        self.assertEqual(rules.work_line(seen[-1]), "Installing · 21%")
+        call.progress(Progress(CHESS, 0.1, 5, 9, "Installing"))  # never back
+        self.assertEqual(rules.work_line(seen.pop()), "Installing · 21%")
         stop()
-        call.progress(Progress(CHESS, 0.5, 5, 9, "Installing (4 of 7)"))
+        call.progress(Progress(CHESS, 0.5, 5, 9, "Installing"))
         self.assertEqual(len(seen), 2)
+
+    def test_parts_without_an_overall_size_say_what_has_come(self):
+        call = self.install()
+        said = []
+        for part, got in ((1, 0), (1, 30_000_000), (2, 0), (2, 4_000_000), (3, 1_000_000)):
+            call.progress(Progress(CHESS, 0.2, got, 40_000_000, f"Installing ({part} of 7)"))
+            said.append(rules.work_line(self.store.work[CHESS]))
+        self.assertEqual(said, ["Getting ready", "Installing · 30 MB", "Installing · 30 MB", "Installing · 34 MB",
+                                "Installing · 35 MB"])
 
     def test_a_second_press_never_queues_a_second_install(self):
         self.install()
@@ -143,12 +154,47 @@ class Installing(StoreCase):
     def test_a_closed_window_leaves_the_work_and_the_next_one_shows_it(self):
         call = self.install()
         self.assertEqual(self.application.held, 1)
-        call.progress(Progress(CHESS, 0.4, 5, 9, "Installing (3 of 7)"))
+        call.progress(Progress(CHESS, 0.4, 5, 9, "Installing"))
         again = live.LiveStore.of(self.application, lambda _w: None)
         self.assertIs(again, self.store)
-        self.assertEqual(rules.work_line(again.work[CHESS]), "Installing 3 of 7 · 40%")
+        self.assertEqual(rules.work_line(again.work[CHESS]), "Installing · 40%")
         call.end(Result())
         self.assertEqual(self.application.held, 0)
+
+
+class OneShareOfTheWhole(unittest.TestCase):
+    """The service counts every part by its size."""
+
+    def test_parts_weigh_what_they_download(self):
+        class Part:
+            def __init__(self, ref, size):
+                self.get_ref, self.get_download_size = (lambda: ref), (lambda: size)
+
+        class Transaction:
+            parts = [Part("runtime", 800), Part("locale", 0), Part("app", 199)]
+
+            def connect(self, _signal, handler):
+                self.handler = handler
+
+            def get_operations(self):
+                return self.parts
+
+            def run(self, _cancellable):
+                for part in self.parts:
+                    for done in (0, 50, 100):
+                        value = SimpleNamespace(get_progress=lambda d=done: d, get_bytes_transferred=lambda: 0)
+                        moves = []
+                        self.handler(self, part, SimpleNamespace(
+                            connect=lambda _s, f: moves.append(f), get_progress=value.get_progress,
+                            get_bytes_transferred=value.get_bytes_transferred))
+
+        seen = []
+        with patch.object(native.GLib, "idle_add", lambda f, *a: f(*a)):
+            native.NativeInstallation._run(Transaction(), CHESS, seen.append, None, "Installing")
+        shares = [round(p.fraction, 2) for p in seen]
+        self.assertEqual(shares, sorted(shares))
+        self.assertEqual((shares[1], shares[2], shares[-2]), (0.4, 0.8, 0.9))
+        self.assertEqual({p.stage for p in seen}, {"Installing"})
 
 
 class Updating(StoreCase):
@@ -223,10 +269,10 @@ class Drawn(StoreCase):
     def test_a_row_says_what_its_app_is_doing(self):
         self.assertEqual(self.words(self.row()), ["Games · Example", "Install"])
         call = self.install()
-        call.progress(Progress(CHESS, 0.214, 5, 9, "Installing (2 of 7)"))
+        call.progress(Progress(CHESS, 0.214, 5, 9, "Installing"))
         row = self.row()
-        self.assertEqual(self.words(row), ["Installing 2 of 7 · 21%", "Installing…"])
-        self.assertFalse(row.get_last_child().get_sensitive())
+        self.assertEqual(self.words(row), ["Installing · 21%", "Installing…"])
+        self.assertIsInstance(row.get_last_child(), Gtk.Label)  # words: nothing to press
         call.end(Result(error=ProviderError("x", hint="There is no internet connection.")))
         row = self.row()
         self.assertEqual(self.words(row), ["There is no internet connection.", "Try again"])

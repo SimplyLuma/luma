@@ -133,17 +133,17 @@ def work_word(work) -> str:
 
 
 def work_line(work) -> str:
-    """The line beside the button: the step and how much of it all, why it waits, or why it failed."""
+    """The line beside the button: how much of it all, why it waits, or why it failed."""
     if work.failed:
         return work.failed
     if work.waiting:
         return "Waiting for another app to finish"
-    if not work.stage or work.stage == "Starting":
+    if work.stage.startswith("Waiting"):
+        return work.stage  # for permission: nothing moves until it is given
+    if not work.stage or work.stage == "Starting" or (work.parts and work.got < 100_000):
         return "Getting ready"
-    steps = re.fullmatch(r"(.+) \((\d+) of (\d+)\)", work.stage)
-    words = f"{steps[1]} {steps[2]} of {steps[3]}" if steps else work.stage
-    # A step that waits (for permission) is not on its way anywhere: no share.
-    return words if words.startswith("Waiting") else f"{words} · {int(work.fraction * 100)}%"
+    doing = _WORK_WORDS.get(work.kind, "Working…").rstrip("…")
+    return f"{doing} · {size_words(work.got / 1e6)}" if work.parts else f"{doing} · {int(work.fraction * 100)}%"
 
 
 # ── Today (4.2) ───────────────────────────────────────────────────────────

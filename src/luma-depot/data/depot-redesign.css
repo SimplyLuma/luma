@@ -20,7 +20,7 @@ window.dq label.dq-kicker { font-size: 12px; font-weight: 650; line-height: 19px
 window.dq label.dq-title { font-size: 34px; font-weight: 750; letter-spacing: -0.68px; line-height: 37px; }
 window.dq box.dq-intro { margin: 18px 0 16px; border-spacing: 6px; }
 window.dq label.dq-intro-line { font-size: 15px; color: @luma_ink_secondary; }
-window.dq label.dq-bar-none { font-size: 13px; font-weight: 600; color: @luma_muted; margin: 0 8px; }
+window.dq label.dq-bar-none { font-size: 13px; font-weight: 600; color: @luma_ink_secondary; margin: 0 8px; }
 
 /* sections (3.4) */
 window.dq box.dq-sec { margin-top: 34px; }
