@@ -40,6 +40,7 @@ LISTENER_HARNESS = """
 const doc = {designMode: 'off', addEventListener() {}};
 globalThis.window = globalThis;
 window.top = window;
+window.addEventListener = (name, listener) => { (window.heard ??= {})[name] = listener; };
 window.document = doc;
 globalThis.document = doc;
 globalThis.%s = payload => console.log(JSON.stringify(payload));
@@ -116,6 +117,19 @@ class PageEditingTest(unittest.TestCase):
         self.assertEqual(listener_reports(host % button), 'none')
         self.assertEqual(listener_reports("{tagName: 'SEARCH-BOX', shadowRoot: {activeElement: null}}"),
                          'none')
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_another_sites_frame_taking_focus_is_reported(self):
+        # No focusin reaches the top document then, only the window's blur.
+        script = LISTENER_HARNESS % (BINDING, "{tagName: 'BODY'}", LISTENER) + """
+setTimeout(() => {
+  doc.activeElement = {tagName: 'IFRAME', get contentDocument() { throw new Error('cross-origin'); }};
+  window.heard.blur();
+  setTimeout(() => { doc.activeElement = {tagName: 'BODY'}; window.heard.focus(); }, 5);
+}, 5);
+"""
+        out = subprocess.run(['node', '-e', script], capture_output=True, text=True, check=True)
+        self.assertEqual([json.loads(line) for line in out.stdout.split()], ['none', 'text', 'none'])
 
 
 if __name__ == '__main__':

@@ -53,6 +53,10 @@ LISTENER = """(() => {
   };
   for (const name of ['focusin', 'focusout'])
     document.addEventListener(name, report, true);
+  // A frame from another site takes and gives back focus without a focusin
+  // here: only the window's own blur and focus say so.
+  for (const name of ['blur', 'focus'])
+    window.addEventListener(name, report);
   if (window === window.top) report();
 })()""" % BINDING
 
