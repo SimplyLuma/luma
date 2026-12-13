@@ -584,6 +584,22 @@ class HostTests(Case):
         self.assertTrue(self.hub.sent)
         self.assertFalse([item for item in self.hub.sent if "deletions" in item])
 
+    def test_beside_a_device_with_an_earlier_version(self) -> None:
+        """It sends its edit on top of the deletion and the host takes it: here that is a page that came back."""
+        ids = self.fill(4)
+        row = dict(self.hub.rows[ids[0]])
+        self.delete(self.a, ids[:2])
+        self.a.sync()
+        change = {key: row[key] for key in ("id", "title", "folder_id", "folder_name", "favorite", "created_at",
+                                            "modified_at", "attachments")}
+        self.hub.post_json("https://hub.example/api/hub/sync/notes/changes", {
+            "device_id": "old", "observed_at": 1, "deletes": [],
+            "upserts": [dict(change, body="edited there", base_etag=row["etag"])]})
+        self.settled([ids[0], *ids[2:]])
+        self.assertEqual(self.a.store.get_note(ids[0]).body, "edited there")
+        self.delete(self.b, ids[:1])
+        self.settled(ids[2:])
+
     def test_a_host_that_lost_its_folder_list_gets_it_again(self) -> None:
         folder = self.a.store.create_folder("Recipes").id
         self.round()
@@ -680,6 +696,8 @@ class History:
     def note(self, device: Device, kind: str, page: str) -> None:
         self.moves.append((len(self.moves), kind, page, frozenset(self.seen[device.name])))
         self.seen[device.name].add(len(self.moves) - 1)
+        if not device.state:
+            self.open_to_both({len(self.moves) - 1})    # nothing but times say what it came after (see "state")
 
     def word(self) -> str:
         word = f"w{len(self.words)}."
@@ -793,11 +811,12 @@ class RandomHistories(unittest.TestCase):
     def test_random_histories(self) -> None:
         for seed in range(FIRST_SEED, FIRST_SEED + HISTORIES):
             with self.subTest(seed=seed):
-                case = Case()
+                case, ids = Case(), random.Random(f"ids {seed}")
                 case.hub_options = {"refuses": seed % 2 == 1}
                 case.setUp()
                 try:
-                    History(case, seed).check(30)
+                    with mock.patch("uuid.uuid4", lambda: uuid.UUID(int=ids.getrandbits(128), version=4)):
+                        History(case, seed).check(30)
                 finally:
                     case.doCleanups()
 
