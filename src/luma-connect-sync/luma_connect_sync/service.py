@@ -332,7 +332,7 @@ class Service(OverviewMethods, RecordsMethods):
                         self.wake.set()
                 if self.sync.hub_refuses():
                     timeout = 0                         # answered at once when the Hub takes this device again
-                started = time.monotonic()
+                started = poll.clock()
                 answer = self.sync.hub.get(f"wait?{query}&timeout={timeout}", timeout=timeout + 30)
                 seq = int(answer["seq"])
                 attempt = 0
