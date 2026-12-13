@@ -22,6 +22,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 import threading
+import time
 
 import gi
 
@@ -30,7 +31,7 @@ gi.require_version("GLib", "2.0")
 from gi.repository import Gio, GLib  # noqa: E402
 
 from . import bootmenu  # noqa: E402
-from .errors import BusyError, TransactionError  # noqa: E402
+from .errors import BusyError, StalledError, TransactionError  # noqa: E402
 
 __all__ = ("Deployment", "RpmOstree", "TransactionError", "BusyError", "parse_deployment")
 
@@ -181,7 +182,7 @@ class RpmOstree:
                           progress=None, message=None, cancellable: Gio.Cancellable | None = None,
                           register_driver: bool = True, cache_only: bool = False,
                           download_only: bool = False, no_overrides: bool = False,
-                          uninstall: tuple[str, ...] = ()) -> None:
+                          uninstall: tuple[str, ...] = (), watch_speed: bool = False) -> None:
         modifiers = {"set-revision": GLib.Variant("s", revision)}
         if refspec:
             modifiers["set-refspec"] = GLib.Variant("s", refspec)
@@ -203,7 +204,8 @@ class RpmOstree:
             # Remove every base package override (rpm-ostree reset --overrides); layered packages stay.
             options["no-overrides"] = GLib.Variant("b", True)
         self._run("UpdateDeployment",
-                  GLib.Variant("(a{sv}a{sv})", (modifiers, options)), progress, message, cancellable)
+                  GLib.Variant("(a{sv}a{sv})", (modifiers, options)), progress, message, cancellable,
+                  StallWatch() if watch_speed else None)
 
     def commit_target_metadata(self, revision: str) -> dict:
         """Read typed immutable metadata from the fetched exact commit.
@@ -286,7 +288,8 @@ class RpmOstree:
         """Remove the staged (pending) deployment only."""
         self._run("Cleanup", GLib.Variant("(as)", (["pending-deploy"],)), None, message, None)
 
-    def _run(self, method: str, args: GLib.Variant, progress, message, cancellable) -> None:
+    def _run(self, method: str, args: GLib.Variant, progress, message, cancellable,
+             watch: StallWatch | None = None) -> None:
         if cancellable is not None and cancellable.is_cancelled():
             raise TransactionError("the operation was cancelled before it started")
         self.register()
@@ -300,11 +303,60 @@ class RpmOstree:
             if "Transaction in progress" in text:
                 raise BusyError("another rpm-ostree transaction is in progress") from None
             raise TransactionError(text) from None
-        _TransactionRunner(address, progress, message, cancellable).run()
+        _TransactionRunner(address, progress, message, cancellable, watch).run()
+
+
+#: A pull that gets less than this many bytes in this many seconds is stopped, so
+#: it can be tried again. libostree only drops a request below 1000 B/s for 30 s;
+#: it has no limit for a large file that keeps arriving at 1500 B/s for days.
+STALL_WINDOW_SECONDS = 180.0
+STALL_WINDOW_BYTES = 900_000
+STALL_CHECK_SECONDS = 10
+
+
+def pull_fraction(delta, content, transfer) -> float | None:
+    """How much of a pull is done, from rpm-ostree's DownloadProgress counts.
+
+    delta: (total parts, fetched parts, super blocks, total bytes); the total
+    includes the whole objects fetched beside the parts (delta fallbacks), which
+    can be most of the download. content: (fetched, requested) objects.
+    transfer: (bytes, bytes/s)."""
+    if delta[3]:
+        return min(1.0, transfer[0] / delta[3])
+    if delta[0]:
+        return delta[1] / delta[0]
+    if content[1]:
+        return content[0] / content[1]
+    return None
+
+
+class StallWatch:
+    """Says when a pull with requests open has received too little for too long."""
+
+    def __init__(self, window: float = STALL_WINDOW_SECONDS, least: int = STALL_WINDOW_BYTES,
+                 clock=time.monotonic) -> None:
+        self.window, self.least, self.clock = window, least, clock
+        self.fetching, self.received = 0, 0
+        self.mark = (clock(), 0)
+
+    def update(self, fetching: int, received: int) -> None:
+        if (not self.fetching and fetching) or received < self.mark[1]:
+            self.mark = (self.clock(), received)
+        self.fetching, self.received = fetching, received
+
+    def stalled(self) -> bool:
+        now = self.clock()
+        if not self.fetching or now - self.mark[0] < self.window:
+            return False
+        short = self.received - self.mark[1] < self.least
+        self.mark = (now, self.received)
+        return short
 
 
 class _TransactionRunner:
-    def __init__(self, address: str, progress, message, cancellable) -> None:
+    def __init__(self, address: str, progress, message, cancellable, watch: StallWatch | None = None) -> None:
+        self.watch = watch
+        self.stalled = False
         self.address = address
         self.progress = progress
         self.message = message
@@ -325,18 +377,12 @@ class _TransactionRunner:
                     self.result = (bool(values[0]), str(values[1]))
                     loop.quit()
                 elif name == "DownloadProgress" and self.progress:
-                    # delta: (total parts, fetched parts, total super blocks, total size)
-                    # content: (fetched, requested); transfer: (bytes, bytes/s)
-                    _time, _outstanding, _metadata, delta, content, transfer = values
-                    if delta[0]:
-                        fraction = delta[1] / max(1, delta[0])
-                    elif content[1]:
-                        fraction = content[0] / max(1, content[1])
-                    else:
-                        fraction = None
-                    self.progress(fraction, int(transfer[0]))
+                    _time, outstanding, _metadata, delta, content, transfer = values
+                    if self.watch is not None:
+                        self.watch.update(int(outstanding[0]), int(transfer[0]))
+                    self.progress(pull_fraction(delta, content, transfer), int(transfer[0]), int(delta[3]))
                 elif name == "PercentProgress" and self.progress:
-                    self.progress(values[1] / 100.0, None)
+                    self.progress(values[1] / 100.0, None, 0)
                 elif name == "Message" and self.message:
                     self.message(str(values[0]))
                 elif name == "TaskBegin" and self.message:
@@ -350,20 +396,38 @@ class _TransactionRunner:
             subscription = connection.signal_subscribe(None, TRANSACTION_IFACE, None, "/", None,
                                                        Gio.DBusSignalFlags.NONE, on_signal)
             closed = connection.connect("closed", on_closed)
+
+            def ask_cancel():
+                # Ask without waiting; Finished(false) ends the loop.
+                connection.call(None, "/", TRANSACTION_IFACE, "Cancel", None, None,
+                                Gio.DBusCallFlags.NONE, 10000, None, None)
+
             cancel_id = 0
             if self.cancellable is not None:
-                def on_cancel(_cancellable):
-                    # Runs on the thread that cancelled (luma-updated's main loop for
-                    # Cancel()), so ask without waiting; Finished(false) ends the loop.
-                    connection.call(None, "/", TRANSACTION_IFACE, "Cancel", None, None,
-                                    Gio.DBusCallFlags.NONE, 10000, None, None)
-                cancel_id = self.cancellable.connect(on_cancel)
+                # g_cancellable_connect() calls back without the cancellable, on the
+                # thread that cancelled (luma-updated's main loop for Cancel()).
+                cancel_id = self.cancellable.connect(lambda *_args: ask_cancel())
+
+            def check_speed(_data=None):
+                if self.watch.stalled():
+                    self.stalled = True
+                    ask_cancel()
+                    return GLib.SOURCE_REMOVE
+                return GLib.SOURCE_CONTINUE
+
+            speed_source = None
+            if self.watch is not None:
+                speed_source = GLib.timeout_source_new_seconds(STALL_CHECK_SECONDS)
+                speed_source.set_callback(check_speed)
+                speed_source.attach(context)
             try:
                 connection.call_sync(None, "/", TRANSACTION_IFACE, "Start", None,
                                      GLib.VariantType.new("(b)"), Gio.DBusCallFlags.NONE, -1, None)
                 if self.result is None:
                     loop.run()
             finally:
+                if speed_source is not None:
+                    speed_source.destroy()
                 connection.signal_unsubscribe(subscription)
                 connection.disconnect(closed)
                 if cancel_id and self.cancellable is not None:
@@ -377,5 +441,7 @@ class _TransactionRunner:
         finally:
             context.pop_thread_default()
         success, text = self.result or (False, "no result")
+        if not success and self.stalled:
+            raise StalledError(f"the download was too slow and was stopped ({text})")
         if not success:
             raise TransactionError(text or "rpm-ostree transaction failed")

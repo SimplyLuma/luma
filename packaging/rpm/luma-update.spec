@@ -2,7 +2,7 @@
 
 Name:           luma-update
 Version:        1.0.0
-Release:        1.luma.38%{?dist}
+Release:        1.luma.39%{?dist}
 Summary:        Luma system update agent: signed channels, staged rollouts, rollback
 License:        Apache-2.0
 URL:            https://github.com/ProjectLuma/Luma
@@ -238,6 +238,12 @@ python3 -m unittest discover -v -s tests -p 'test_*.py'
 %{_prefix}/lib/luma-update/graph-keys.d/luma-update-graph.pub
 
 %changelog
+* Sun Dec 13 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.39
+- Cancel and the metered/battery policy stop a running download again: the
+  cancellable callback takes no argument, so rpm-ostree was never asked.
+- An interrupted download goes on by itself with the files already here, and
+  one that gets under 5 kB/s for three minutes is started again.
+- Progress counts bytes, including the whole files beside a static delta.
 * Tue Nov 24 2026 Project Luma <maintainers@projectluma.org> - 1.0.0-1.luma.38
 - A Surface Pro 12-inch (microsoft,sp12in) may follow the generic ARM stream:
   its kernel comes from its device repository as an rpm-ostree override. Its

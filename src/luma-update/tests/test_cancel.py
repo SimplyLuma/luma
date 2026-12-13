@@ -8,6 +8,8 @@ neither Depot nor the command line could stop it.
 
 import io
 import json
+import tempfile
+import threading
 import unittest
 from contextlib import redirect_stdout
 from unittest import mock
@@ -140,6 +142,110 @@ class RpmOstreeCancellable(unittest.TestCase):
         with self.assertRaises(rpmostree.TransactionError):
             client.update_deployment(revision=commit(2), refspec=None, allow_downgrade=False, cancellable=cancellable)
         connection.call_sync.assert_not_called()
+
+
+TRANSACTION_XML = """<node><interface name="org.projectatomic.rpmostree1.Transaction">
+<method name="Start"><arg type="b" direction="out"/></method><method name="Cancel"/>
+<signal name="Finished"><arg type="b"/><arg type="s"/></signal>
+<signal name="DownloadProgress"><arg type="(tt)"/><arg type="(uu)"/><arg type="(uuu)"/><arg type="(uuut)"/>
+<arg type="(uu)"/><arg type="(tt)"/></signal></interface></node>"""
+
+
+@unittest.skipIf(rpmostree is None, "PyGObject is not available")
+class RunningTransaction(unittest.TestCase):
+    """The runner against a peer that behaves like rpm-ostree's transaction socket."""
+
+    def setUp(self):
+        from gi.repository import GLib
+        self.GLib = GLib
+        self.folder = tempfile.TemporaryDirectory()
+        self.cancels = 0
+        self.started = threading.Event()
+        ready = threading.Event()
+
+        def serve():
+            context = GLib.MainContext.new()
+            context.push_thread_default()
+            observer = Gio.DBusAuthObserver.new()
+            self.server = Gio.DBusServer.new_sync("unix:path=" + self.folder.name + "/t", Gio.DBusServerFlags.NONE,
+                                                  Gio.dbus_generate_guid(), observer, None)
+            self.server.connect("new-connection", self.accept)
+            self.server.start()
+            self.loop = GLib.MainLoop.new(context, False)
+            ready.set()
+            self.loop.run()
+            self.server.stop()
+        self.thread = threading.Thread(target=serve, daemon=True)
+        self.thread.start()
+        ready.wait(5)
+
+    def tearDown(self):
+        self.loop.quit()
+        self.thread.join(5)
+        self.folder.cleanup()
+
+    def accept(self, _server, connection):
+        def emit(name, value):
+            connection.emit_signal(None, "/", rpmostree.TRANSACTION_IFACE, name, value)
+
+        def call(_connection, _sender, _path, _iface, method, _params, invocation):
+            if method == "Start":
+                invocation.return_value(self.GLib.Variant("(b)", (True,)))
+                # 7 of 7 parts are here, and 45 MB of 800: the rest are whole files.
+                emit("DownloadProgress", self.GLib.Variant(
+                    "((tt)(uu)(uuu)(uuut)(uu)(tt))",
+                    ((0, 1), (5, 0), (1, 1, 0), (7, 7, 1, 800_000_000), (0, 5), (45_000_000, 1500))))
+                self.started.set()
+            else:
+                self.cancels += 1
+                invocation.return_value(None)
+                emit("Finished", self.GLib.Variant("(bs)", (False, "Operation was cancelled")))
+        node = Gio.DBusNodeInfo.new_for_xml(TRANSACTION_XML)
+        getattr(connection, "register_object_with_closures2", connection.register_object)(
+            "/", node.interfaces[0], call, None, None)
+        self.connection = connection
+        return True
+
+    def runner(self, *, cancellable=None, watch=None):
+        self.progress = []
+        return rpmostree._TransactionRunner(self.server.get_client_address(), lambda *seen: self.progress.append(seen),
+                                            None, cancellable, watch)
+
+    def test_cancel_reaches_the_running_transaction(self):
+        token = Gio.Cancellable.new()
+        threading.Thread(target=lambda: (self.started.wait(5), token.cancel()), daemon=True).start()
+        with self.assertRaisesRegex(rpmostree.TransactionError, "cancelled"):
+            self.runner(cancellable=token).run()
+        self.assertEqual(self.cancels, 1)
+        self.assertEqual(self.progress, [(45 / 800, 45_000_000, 800_000_000)])
+
+    def test_a_pull_that_hardly_moves_is_stopped(self):
+        watch = rpmostree.StallWatch(window=0.0)
+        with mock.patch.object(rpmostree, "STALL_CHECK_SECONDS", 1), \
+                self.assertRaises(rpmostree.StalledError) as caught:
+            self.runner(watch=watch).run()
+        self.assertEqual((self.cancels, caught.exception.error_class), (1, "network"))
+
+
+@unittest.skipIf(rpmostree is None, "PyGObject is not available")
+class StallWatching(unittest.TestCase):
+    def test_only_a_slow_pull_with_open_requests_stalls(self):
+        now = [0.0]
+        watch = rpmostree.StallWatch(window=180, least=900_000, clock=lambda: now[0])
+        now[0] = 1000.0
+        self.assertFalse(watch.stalled())  # nothing is being fetched yet
+        watch.update(5, 0)
+        now[0] += 179
+        self.assertFalse(watch.stalled())
+        watch.update(5, 900_000)
+        now[0] += 1
+        self.assertFalse(watch.stalled())  # 5 kB/s is enough
+        watch.update(5, 1_170_000)
+        now[0] += 180
+        self.assertTrue(watch.stalled())  # 1500 B/s is not
+        watch.update(0, 1_170_000)  # everything is here; rpm-ostree is writing
+        now[0] += 1000
+        self.assertFalse(watch.stalled())
 
 
 if __name__ == "__main__":

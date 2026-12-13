@@ -26,6 +26,7 @@ from . import graph as graphmod
 from . import kargs as kargsmod
 from . import minisign, names, preview, redact, reporting, rpmver, versions
 from .config import CHANNELS, PREVIEW_CHANNELS, Paths, Settings
+from .errors import StalledError
 from .http import HttpError
 from .origin import ChannelOrigin, parse_origin, refspec_for
 from .state import StateStore, atomic_write, barrier_retry_due, load_wariness
@@ -103,6 +104,13 @@ FRIENDLY = {
 }
 
 
+#: What libostree says when a connection failed, after its own five retries: a curl
+#: error by number (resolve, connect, partial file, timeout, TLS connect, empty
+#: reply, send, receive, HTTP/2) or a server that is busy or down.
+_PULL_INTERRUPTED = re.compile(r"While fetching \S+: (?:\[(?:5|6|7|16|18|28|35|52|55|56|92)\]"
+                               r"|Server returned HTTP (?:408|429|5\d\d)\b)")
+
+
 def classify_error(error: BaseException, *, credential_installed: bool = False) -> str:
     error_class = getattr(error, "error_class", None)
     text = str(error)
@@ -115,6 +123,8 @@ def classify_error(error: BaseException, *, credential_installed: bool = False) 
         # HTTP status: with a preview credential that is almost always a refused credential;
         # without one, the public repository could not be reached.
         return "access-denied" if credential_installed else "network"
+    if wrapped and _PULL_INTERRUPTED.search(text):
+        return "network"
     # libostree's min-free-space check: "min-free-space-percent '3%' would be exceeded[, at least
     # 1.2 GB requested]" or "min-free-space-size 500MB would be exceeded" (ostree-repo-commit.c, 2026.4).
     if "No space left" in text or "ENOSPC" in text or ("min-free-space" in text and "would be exceeded" in text):
@@ -300,6 +310,20 @@ class CancelToken:
 POLICY_RECHECK_SECONDS = 15.0
 
 
+#: An interrupted download goes on by itself: libostree keeps every finished file
+#: until the next restart, so each try fetches only what is missing. Waits grow
+#: to the last value; it gives up once nothing has arrived for DOWNLOAD_GIVE_UP.
+DOWNLOAD_RETRY_WAITS = (5.0, 15.0, 30.0, 60.0, 120.0)
+DOWNLOAD_GIVE_UP_SECONDS = 2 * 3600.0
+#: A try that brought this much counts as a working connection. Before the first
+#: such try a failure is final: the server is out of reach, and a new check starts
+#: when the connection is back.
+DOWNLOAD_PROGRESS_BYTES = 1_000_000
+#: After this many tries in a row stopped for being too slow, the next runs on at
+#: whatever speed the line has: stopping it again would only lose its open files.
+DOWNLOAD_SLOW_STOPS = 2
+
+
 @dataclass(frozen=True)
 class SystemView:
     deployments: list
@@ -433,6 +457,7 @@ class Engine:
         self._cancel_reason = ""
         self._policy_checked_at = 0.0
         self.policy_recheck_seconds = POLICY_RECHECK_SECONDS
+        self.download_retry_waits = DOWNLOAD_RETRY_WAITS
         self._decision: graphmod.Decision | None = None
         self._decision_at = 0.0
         self._decision_channel = ""
@@ -1218,9 +1243,22 @@ class Engine:
             self._policy_checked_at = time.monotonic()
         self._set(state=DOWNLOADING, progress=0.0, last_error="", last_error_class="")
 
-        def progress(fraction, _transferred):
+        # Across tries: what is already here, and what this try brought.
+        tries = {"base": 0.0, "shown": 0.0, "bytes": 0}
+
+        def progress(fraction, transferred, total=0):
+            if transferred is not None:
+                tries["bytes"] = max(tries["bytes"], transferred)
+            changes = {}
+            if total and self.status().download_bytes != total:
+                changes["download_bytes"] = total
             if fraction is not None:
-                self._set(progress=round(max(0.0, min(1.0, fraction)), 3))
+                # A later try counts from zero but needs only what is missing.
+                shown = fraction if not tries["base"] else max(tries["base"], min(0.99, tries["base"] + fraction))
+                tries["shown"] = max(0.0, min(1.0, shown))
+                changes["progress"] = round(tries["shown"], 3)
+            if changes:
+                self._set(**changes)
             if not user_initiated and time.monotonic() - self._policy_checked_at >= self.policy_recheck_seconds:
                 self._policy_checked_at = time.monotonic()
                 self.connection_changed()
@@ -1237,6 +1275,41 @@ class Engine:
         # name): kept, and the update waits (see added_packages_in_conflict).
         keeping: list[tuple[str, str]] = []
 
+        def transfer(**options) -> None:
+            """One rpm-ostree update, tried again while only the connection fails."""
+            failures = slow = 0
+            started = False
+            quiet_since = time.monotonic()
+            while True:
+                tries["bytes"] = 0
+                try:
+                    self.backend.update_deployment(progress=progress, cancellable=token,
+                                                   message=lambda text: log.info("rpm-ostree: %s", text),
+                                                   watch_speed=slow < DOWNLOAD_SLOW_STOPS, **options)
+                    return
+                except Exception as error:
+                    installed = preview.read_credential(self.paths) is not None
+                    if token.is_cancelled() or classify_error(error, credential_installed=installed) != "network" \
+                            or preview.pulls_from_preview(self.paths, self.settings):
+                        raise  # stage_from_any_repository() has the public repository for the last one
+                    slow = slow + 1 if isinstance(error, StalledError) else 0
+                    if tries["bytes"] >= DOWNLOAD_PROGRESS_BYTES:
+                        started, failures, quiet_since = True, 0, time.monotonic()
+                    elif not started or time.monotonic() - quiet_since >= DOWNLOAD_GIVE_UP_SECONDS:
+                        raise
+                    wait = self.download_retry_waits[min(failures, len(self.download_retry_waits) - 1)]
+                    failures += 1
+                    tries["base"] = tries["shown"]
+                    log.warning("the download of %s was interrupted after %d MB (%s); going on in %d s",
+                                release.version, tries["bytes"] // 1_000_000, str(error).splitlines()[0][:300], wait)
+                    until = time.monotonic() + wait
+                    while time.monotonic() < until and not token.is_cancelled():
+                        time.sleep(min(1.0, max(0.0, until - time.monotonic())))
+                    if not user_initiated:
+                        self.connection_changed()
+                    if token.is_cancelled():
+                        raise
+
         def stage(allow_downgrade: bool, cache_only: bool = False) -> None:
             options = {"cache_only": True} if cache_only else {}
             if adopting_now:
@@ -1247,18 +1320,12 @@ class Engine:
                 if self.settings.hardware_target:
                     # Fetch without staging first. All retry/cache/preview paths
                     # pass through this boundary and inspect the same checksum.
-                    self.backend.update_deployment(
-                        revision=release.commit, refspec=refspec,
-                        allow_downgrade=allow_downgrade, progress=progress,
-                        message=lambda text: log.info("rpm-ostree: %s", text),
-                        cancellable=token, download_only=True, **options)
+                    transfer(revision=release.commit, refspec=refspec, allow_downgrade=allow_downgrade,
+                             download_only=True, **options)
                     if token.is_cancelled():
                         raise UpdateError("update download was cancelled", "cancelled")
                     self._require_commit_target(release.commit)
-                self.backend.update_deployment(revision=release.commit, refspec=refspec,
-                                               allow_downgrade=allow_downgrade, progress=progress,
-                                               message=lambda text: log.info("rpm-ostree: %s", text),
-                                               cancellable=token, **options)
+                transfer(revision=release.commit, refspec=refspec, allow_downgrade=allow_downgrade, **options)
             except Exception as error:
                 if token.is_cancelled():
                     raise
