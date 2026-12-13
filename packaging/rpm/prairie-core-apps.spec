@@ -577,6 +577,15 @@ dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x900x24" \
     LUMA_NOTES_STYLE_PATH=%{buildroot}%{_datadir}/prairie-core/notes.css \
     PYTHONPATH=%{buildroot}%{python3_sitelib} \
   python3 tests/notes_deleted_runtime.py
+# Undo in an open note ends at the note as it was opened.
+dbus-run-session -- xvfb-run -a --server-args="-screen 0 1280x900x24" \
+  env GSK_RENDERER=cairo PRAIRIE_EDS_MODE=disabled HOME=$(mktemp -d) \
+    LUMA_APPKIT_TOKENS_PATH=%{_datadir}/luma-appkit/luma-appkit-tokens.css \
+    LUMA_APPKIT_STYLE_PATH=%{_datadir}/luma-appkit/luma-appkit.css \
+    PRAIRIE_STYLE_PATH=%{buildroot}%{_datadir}/prairie-core/prairie.css \
+    LUMA_NOTES_STYLE_PATH=%{buildroot}%{_datadir}/prairie-core/notes.css \
+    PYTHONPATH=%{buildroot}%{python3_sitelib} \
+  python3 tests/notes_undo_runtime.py
 
 for fixture in empty_states_runtime_smoke rest_empty_states_runtime_smoke; do
   dbus-run-session -- xvfb-run -a --server-args="-screen 0 1920x1200x24" \
