@@ -1,0 +1,250 @@
+From 7b4543b1560f035d4f2be7173a430a038d86d71a Mon Sep 17 00:00:00 2001
+From: Project Luma <engineering@projectluma.org>
+Date: Sun, 13 Dec 2026 15:06:14 +0100
+Subject: [PATCH] Add the Torch quick toggle
+
+The Quick Options surface has no torch control: the flash LED is only
+reachable through logind on the command line. Add a native quick toggle
+that discovers the torch or flash LED under /sys/class/leds, switches it
+through the session SetBrightness() call, and discloses a brightness
+slider so the level can be regulated like the camera apps do. The toggle
+hides itself on machines without a suitable LED.
+
+---
+ js/js-resources.gresource.xml |   1 +
+ js/ui/panel.js                |   3 +
+ js/ui/status/torch.js         | 172 +**
+ 3 files changed, 162 insertions(+)
+ create mode 100644 js/ui/status/torch.js
+
+diff --git a/js/js-resources.gresource.xml b/js/js-resources.gresource.xml
+index c03e6be..1225a1e 100644
+--- a/js/js-resources.gresource.xml
++++ b/js/js-resources.gresource.xml
+@@ -281,6 +281,7 @@
+     <file>ui/status/rfkill.js</file>
+     <file>ui/status/system.js</file>
+     <file>ui/status/thunderbolt.js</file>
++    <file>ui/status/torch.js</file>
+     <file>ui/status/volume.js</file>
+   </gresource>
+ </gresources>
+diff --git a/js/ui/panel.js b/js/ui/panel.js
+index 808318c..6c2297a 100644
+--- a/js/ui/panel.js
++++ b/js/ui/panel.js
+@@ -44,6 +44,7 @@ import * as AutoRotateStatus from './status/autoRotate.js';
+ import * as BackgroundAppsStatus from './status/backgroundApps.js';
+ import * as CastStatus from './status/cast.js';
+ import * as MobileModeStatus from './status/mobileMode.js';
++import * as TorchStatus from './status/torch.js';
+ import * as CellularStatus from './status/cellular.js';
+ 
+ import {DateMenuButton} from './dateMenu.js';
+@@ -2144,6 +2145,7 @@ class QuickSettings extends PanelMenu.Button {
+         this._backgroundApps = new BackgroundAppsStatus.Indicator();
+         this._cast = new CastStatus.Indicator();
+         this._mobileMode = new MobileModeStatus.Indicator();
++        this._torch = new TorchStatus.Indicator();
+         this._cellular = new CellularStatus.Indicator();
+ 
+         for (const indicator of [this._network, this._bluetooth, this._rfkill])
+@@ -2174,6 +2176,7 @@ class QuickSettings extends PanelMenu.Button {
+             this._indicators.add_child(this._bluetooth);
+         this._indicators.add_child(this._rfkill);
+         this._indicators.add_child(this._mobileMode);
++        this._indicators.add_child(this._torch);
+         this._indicators.add_child(this._autoRotate);
+         this._indicators.add_child(this._volumeOutput);
+         this._indicators.add_child(this._unsafeMode);
+diff --git a/js/ui/status/torch.js b/js/ui/status/torch.js
+new file mode 100644
+index 0000000..4b1aca5
+--- /dev/null
++++ b/js/ui/status/torch.js
+@@ -0,0 +1,182 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++// Torch (flashlight) on devices whose camera flash LED exposes a torch-mode
++// brightness control. logind owns the LED and its authorization (Session
++// SetBrightness on the 'leds' subsystem); the shell only discovers the LED
++// under /sys/class/leds and renders the control. Hidden where no such LED
++// exists, so desktops and TVs are unaffected.
++import Clutter from 'gi://Clutter';
++import Gio from 'gi://Gio';
++import GLib from 'gi://GLib';
++import GObject from 'gi://GObject';
++import St from 'gi://St';
++
++import {QuickMenuToggle, SystemIndicator} from '../quickSettings.js';
++import * as PopupMenu from '../popupMenu.js';
++import {Slider} from '../slider.js';
++
++const LEDS_DIR = '/sys/class/leds';
++
++function _readInt(path) {
++    let ok, contents;
++    try {
++        [ok, contents] = GLib.file_get_contents(path);
++    } catch {
++        return NaN;
++    }
++    if (!ok)
++        return NaN;
++    // GLib hands back a byte array on current GJS, a string on older ones.
++    const text = ArrayBuffer.isView(contents)
++        ? String.fromCharCode(...contents.subarray(0, 32)) : String(contents);
++    return parseInt(text.trim());
++}
++
++// The first LED that carries a torch-mode brightness control: torch-named
++// first, then flash-named, as the camera flash is the fallback torch.
++function _findTorchLed() {
++    try {
++        const dir = Gio.File.new_for_path(LEDS_DIR);
++        const children = dir.enumerate_children('standard::name',
++            Gio.FileQueryInfoFlags.NONE, null);
++        const names = [];
++        let info;
++        while ((info = children.next_file(null)) !== null)
++            names.push(info.get_name());
++        children.close(null);
++        names.sort();
++        for (const suffix of ['torch', 'flash']) {
++            for (const name of names) {
++                if (!name.endsWith(`:${suffix}`))
++                    continue;
++                const max = _readInt(`${LEDS_DIR}/${name}/max_brightness`);
++                if (max > 0)
++                    return {name, max};
++            }
++        }
++    } catch (e) {
++        console.warn(`Torch: ${e.message}`);
++    }
++    return null;
++}
++
++const TorchToggle = GObject.registerClass(
++class TorchToggle extends QuickMenuToggle {
++    _init() {
++        super._init({
++            title: _('Torch'),
++            iconName: 'lumaui-flashlight-symbolic',
++            toggle_mode: true,
++            visible: false,
++            menuButtonAccessibleName: _('Torch brightness'),
++        });
++
++        const led = _findTorchLed();
++        if (!led)
++            return;
++
++        this._ledName = led.name;
++        this._maxLevel = led.max;
++        this._level = led.max;
++        this._sliderBlocked = false;
++        this.visible = true;
++
++        this.menu.setHeader('lumaui-flashlight-symbolic', _('Torch'));
++        this._slider = new Slider(1);
++        this._slider.accessible_name = _('Torch brightness');
++        this._slider.connect('notify::value', () => this._sliderMoved());
++        const sliderBin = new St.Bin({
++            style_class: 'slider-bin',
++            child: this._slider,
++            reactive: true,
++            can_focus: true,
++            x_expand: true,
++            y_align: Clutter.ActorAlign.CENTER,
++        });
++        const sliderMenuItem = new PopupMenu.PopupBaseMenuItem({reactive: false});
++        sliderMenuItem.add_child(sliderBin);
++        this.menu.addMenuItem(sliderMenuItem);
++
++        this.connect('clicked', () => this._toggle());
++        this.menu.connect('open-state-changed', (menu, open) => {
++            if (open)
++                this._syncFromLed();
++        });
++        this._syncFromLed();
++    }
++
++    // The LED is a shared resource (the camera can fire the flash): re-read
++    // the hardware level whenever the menu opens, not only at startup.
++    _syncFromLed() {
++        const level = _readInt(`${LEDS_DIR}/${this._ledName}/brightness`);
++        if (!Number.isFinite(level))
++            return;
++        const current = Math.min(Math.max(level, 0), this._maxLevel);
++        this.checked = current > 0;
++        this._isOn = current > 0;
++        if (current > 0)
++            this._level = current;
++        this._sliderBlocked = true;
++        this._slider.value = this._level / this._maxLevel;
++        this._sliderBlocked = false;
++    }
++
++    _setLevel(level) {
++        level = Math.min(Math.max(Math.round(level), 0), this._maxLevel);
++        if (level > 0)
++            this._level = level;
++        this.checked = level > 0;
++        this._isOn = level > 0;
++        Gio.DBus.system.call('org.freedesktop.login1',
++            '/org/freedesktop/login1/session/auto',
++            'org.freedesktop.login1.Session', 'SetBrightness',
++            new GLib.Variant('(ssu)', ['leds', this._ledName, level]),
++            null, Gio.DBusCallFlags.NONE, -1, null, (bus, result) => {
++                try {
++                    bus.call_finish(result);
++                } catch (e) {
++                    console.warn(`Torch: ${e.message}`);
++                }
++            });
++    }
++
++    _sliderMoved() {
++        if (this._sliderBlocked)
++            return;
++        this._setLevel(this._slider.value * this._maxLevel);
++    }
++
++    // A toggle button flips its own checked state before the click
++    // arrives, so the click cannot trust :checked to say which way it
++    // goes. The level this control last set is the state it owns.
++    _toggle() {
++        this._haptic();
++        this._setLevel(this._isOn ? 0 : this._level);
++    }
++
++    // One short, theme-owned haptic, without sound, polling or a rendering
++    // wait. feedbackd owns device support and the user's feedback policy.
++    _haptic() {
++        if (GLib.get_monotonic_time() < (this._hapticRetryAt ?? 0))
++            return;
++        Gio.DBus.session.call('org.sigxcpu.Feedback', '/org/sigxcpu/Feedback',
++            'org.sigxcpu.Feedback', 'TriggerFeedback',
++            new GLib.Variant('(ssa{sv}i)', ['org.gnome.Shell', 'button-pressed',
++                {profile: new GLib.Variant('s', 'quiet')}, -1]),
++            null, Gio.DBusCallFlags.NONE, 1000, null, (bus, result) => {
++                try {
++                    bus.call_finish(result);
++                } catch {
++                    this._hapticRetryAt = GLib.get_monotonic_time() + 60 * GLib.USEC_PER_SECOND;
++                }
++            });
++    }
++});
++
++export const Indicator = GObject.registerClass(
++class Indicator extends SystemIndicator {
++    _init() {
++        super._init();
++
++        this.quickSettingsItems.push(new TorchToggle());
++    }
++});
+-- 
+2.56.1
+
