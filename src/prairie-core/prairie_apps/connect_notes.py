@@ -652,7 +652,8 @@ class NotesDeltaSync:
             if known.get("sent") and before[1].partition("|")[0] == known["sent"]:
                 return False
             places = {(folder, favorite) for folder in (note.folder_id, item.get("folder_id")) for favorite in (False, True)}
-            had = {known.get("etag"), (store.account_deletion(note.id) or {}).get("etag")}
+            deleted = store.account_deletion(note.id) or {}    # ``kept``: the text here was never sent.
+            had = {known.get("etag"), None if deleted.get("kept") else deleted.get("etag")}
             if not detail_blobs(note.runs) and had & {note_etag(note.title, note.body, *place, note_attachments(note))
                                                       for place in places}:
                 return False

@@ -534,6 +534,30 @@ class Apart(Devices):
                 self.assertIn("more of A", self.live(0) + [n.body for n in self.open(0).list_notes(deleted=True)])
                 self.assertIn("one", self.live(0))
 
+    def test_unsent_text_of_a_deleted_page_that_comes_back_after_another_account(self):
+        """Text device 0 never sent is in Recently Deleted with its page; the page is restored on device 1. ``here``:
+        who deleted it. Between: nothing, or account B signed in on device 0 for a moment."""
+        for here in (True, False):
+            for other in (False, True):
+                with self.subTest(deleted_here=here, other_account_between=other):
+                    self.begin(0, 2, "AB")
+                    self.act("join", 0, "A"); self.act("join", 1, "A")
+                    one, _two = self.page(0, "one"), self.page(0, "two"); self.act("sync", 0); self.act("sync", 1)
+                    self.edit(one, "a long text", self.envs[0])
+                    self.open(0 if here else 1).soft_delete_note(one)
+                    for d in (1, 0, 1):
+                        self.act("sync", d)
+                    self.assertEqual((self.live(0), self.live(1)), (["two"], ["two"]))
+                    self.assertIn("a long text", [n.body for n in self.open(0).list_notes(deleted=True)])
+                    if other:
+                        self.act("join", 0, "B"); self.act("sync", 0)
+                    self.open(1).restore_note(one); self.act("sync", 1)
+                    if other:
+                        self.act("join", 0, "A")
+                    self.act("sync", 0); self.act("sync", 0)
+                    self.assertIn("one", self.live(0))
+                    self.assertIn("a long text", self.live(0) + [n.body for n in self.open(0).list_notes(deleted=True)])
+
 
 class Histories(unittest.TestCase):
     def test_histories(self):
