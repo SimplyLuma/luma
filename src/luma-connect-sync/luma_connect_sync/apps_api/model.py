@@ -22,10 +22,12 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from .limits import MAX_VERSIONS
+from .limits import MAX_LEASE_SECONDS, MAX_VERSIONS
 
 FORMAT = 1
 CLOCK_AHEAD_MS = 60_000           # a version can't claim a time more than this ahead of the Hub's receive time
+MAX_LEASE_MS = MAX_LEASE_SECONDS * 1000
+CLOCKS_AGREE_MS = 5_000             # clocks this close count as the same (the Hub's is known to a second)
 
 
 def new_id() -> str:
@@ -97,6 +99,10 @@ def version(value: bytes, writer: str, clock: tuple[int, int], *, supersedes=(),
     return out
 
 
+def asset_ids(versions: list[dict]) -> set[str]:
+    return {asset["id"] for item in versions for asset in item.get("a", {}).values() if asset.get("id")}
+
+
 def merge(hub: list[dict], new: list[dict]) -> list[dict]:
     """The Hub's versions plus this device's new ones, without any version some version supersedes."""
     by_id: dict[str, dict] = {}
@@ -150,12 +156,13 @@ def decide_put(view: list[dict], base: str, new: dict, *, fail_on_conflict: bool
     return Decision("kept_both", after, new)
 
 
-def decide_delete(view: list[dict], base: str) -> Decision:
-    """A delete wins only over the current version, and then clears the siblings too (§3.5)."""
+def decide_delete(view: list[dict], base: str, *, seen: bool) -> Decision:
+    """A delete wins only over the current version, and then clears the siblings too, so only when the app has
+    ``seen`` (been given) every one of them (§3.5)."""
     top = current(view)
     if top is None:
         return Decision("saved", [])
-    if base != top["i"]:
+    if base != top["i"] or not seen:
         return Decision("conflict", view)
     return Decision("saved", [])
 
@@ -179,16 +186,19 @@ def drain_put(hub: list[dict], new: dict) -> Decision:
     return Decision(outcome, after, new)
 
 
-def drain_delete(hub: list[dict], base: str, supersedes=()) -> Decision:
-    """A queued delete leaving: dropped unless what it deleted is still current on the Hub.
+def deleted_over(view: list[dict], pending: list[dict], base: str) -> list[str]:
+    """Every version a delete over ``base`` is made over besides it: those the device shows, and those its unsent
+    writes replaced, which the Hub may still have."""
+    return sorted(({v["i"] for v in view} | {i for v in pending for i in (v["i"], *v.get("x", []))}) - {base})
 
-    ``supersedes`` are the Hub versions this device's unsent writes had replaced before the delete, so a delete
-    of a version that never left still applies to the Hub version beneath it.
+
+def drain_delete(hub: list[dict], base: str, over=()) -> Decision:
+    """A queued delete leaving: dropped when the Hub has a version it wasn't made over (``base`` and ``over``).
+
+    A delete queued before ``over`` named the siblings is dropped when there are any: nothing is lost, and the app
+    can delete again.
     """
-    top = current(hub)
-    if top is None:
-        return Decision("saved", [])
-    if top["i"] != base and top["i"] not in set(supersedes):
+    if {v["i"] for v in hub} - {base, *over}:
         return Decision("conflict", hub)
     return Decision("saved", [])
 
@@ -269,8 +279,25 @@ def parse_record(value: object) -> list[dict]:
     return out
 
 
-def lease_body(holder: str, until: int, clock: tuple[int, int]) -> dict:
-    return {"k": "lease", "h": holder, "u": until, "t": clock[0], "c": clock[1]}
+def lease_body(holder: str, until: int, clock: tuple[int, int], sent: int) -> dict:
+    """``sent`` is the holder's own clock as the lease goes out: ``until - sent`` is what is left of it, whatever the
+    clocks of the devices that read it say."""
+    return {"k": "lease", "h": holder, "u": until, "t": clock[0], "c": clock[1], "s": sent}
+
+
+def lease_until(lease: dict, received_ms: int, ahead_ms: int) -> int:
+    """When another device's lease ends by this device's clock: what was left of it when the Hub received it, at most an
+    hour. ``ahead_ms`` is how far this device's clock runs ahead of the Hub's."""
+    until, sent = lease["u"], lease.get("s")
+    if not received_ms:
+        return until
+    received = received_ms + ahead_ms
+    if not isinstance(sent, int):       # sent by an older version: its clock isn't known
+        return min(until, received + MAX_LEASE_MS)
+    if until <= sent:
+        return 0                        # released, or over before it went out
+    mine = received + min(until - sent, MAX_LEASE_MS)
+    return until if abs(mine - until) <= CLOCKS_AGREE_MS else mine
 
 
 def parse_lease(value: object) -> dict:

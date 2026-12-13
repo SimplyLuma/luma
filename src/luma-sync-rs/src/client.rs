@@ -77,7 +77,8 @@ pub struct Put<'a> {
 pub struct Delete<'a> {
     /// The record's name.
     pub name: &'a str,
-    /// The version the delete was decided over. A delete on a stale base never wins.
+    /// The version the delete was decided over. A delete on a stale base never wins, nor one of a record with a
+    /// sibling this client hasn't been given.
     pub base: &'a str,
 }
 
@@ -186,7 +187,9 @@ impl Store {
         self.backend.put(&self.zone, records, on_conflict)
     }
 
-    /// Deletes up to 100 records. A delete over a stale base answers [`Outcome::Conflict`] with the current value.
+    /// Deletes up to 100 records, each with its siblings. A delete over a stale base answers [`Outcome::Conflict`]
+    /// with the current record, and so does one of a record with a sibling this client hasn't been given: nothing
+    /// changed, so show the record and let the person decide again.
     pub fn delete(&self, records: &[Delete<'_>]) -> Result<Vec<WriteResult>> {
         if records.is_empty() || records.len() > MAX_RECORDS_PER_CALL {
             return Err(Error::new(ErrorKind::Invalid, "delete takes 1 to 100 records."));
@@ -290,8 +293,14 @@ impl Store {
         self.backend.get_lease(&self.zone, record)
     }
 
-    /// The person chose version `keep` (the current one or a sibling). The kept content gets a new version, and every
-    /// other version on this device goes, one that arrived after you last read the record included.
+    /// The person chose version `keep` (the current one or a sibling). The kept content gets a new version, and the
+    /// others you were given go.
+    ///
+    /// When `keep` was replaced, or a version came that this client hasn't been given, nothing changes and the answer
+    /// is [`Outcome::Conflict`] (or [`Outcome::TooManySiblings`] for a full record) with the record as it is now: show
+    /// it and let the person choose again. Reads, changes and write results all give versions; so does fetching from
+    /// a token that came after them. The service forgets the first three when it restarts, so be ready for a
+    /// conflict with nothing new in it.
     pub fn resolve_siblings(&self, record: &str, keep: &str) -> Result<WriteResult> {
         check_name(record)?;
         self.backend.resolve_siblings(&self.zone, record, keep)

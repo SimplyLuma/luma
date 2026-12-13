@@ -376,8 +376,7 @@ fn changes_come_in_order_with_own_writes_and_from_the_token() {
     assert!(store.get("a").unwrap().is_none());
     put(&store, "d", "1", "");
     fake.sync_all();
-    let again = store.fetch_changes(&sent.next_token, 0).unwrap();
-    assert_eq!(again.records.len(), 4);
+    assert_eq!(start_over(&store, &sent.next_token).0.len(), 4);
 
     let page = store.list("a", 2).unwrap();
     assert_eq!((page.records.len(), page.next.as_str()), (2, "c"));
@@ -554,6 +553,148 @@ fn a_deleted_zone_goes_everywhere_but_keeps_what_was_written_after() {
     assert_eq!(values(&on_tv, "slot2"), ["new"]);
     assert_eq!(events(&mut heard_at_desk), []);
     assert!(matches!(&events(&mut heard_on_tv)[..], [Event::Changed { reset: true, .. }]));
+}
+
+/// The app starts over with a token from before a reset; gives the names it finds and the new token.
+fn start_over(store: &Store, token: &str) -> (Vec<String>, String) {
+    let reset = store.fetch_changes(token, 0).unwrap();
+    assert!(reset.reset() && reset.records.is_empty());
+    let changes = store.fetch_changes(&reset.next_token, 0).unwrap();
+    assert!(!changes.reset() && !changes.more);
+    (changes.records.into_iter().map(|r| r.name).collect(), changes.next_token)
+}
+
+#[test]
+fn a_token_from_before_a_reset_starts_over() {
+    let (fake, [desk, tv], [at_desk, on_tv], _signals) = pair();
+    put(&at_desk, "slot1", "a", "");
+    fake.sync_all();
+    let (mine, theirs) = (at_desk.fetch_changes("", 0).unwrap(), on_tv.fetch_changes("", 0).unwrap());
+    at_desk.delete_zone().unwrap();
+    put(&at_desk, "slot2", "b", "");
+    fake.sync_all();
+    assert_eq!(start_over(&at_desk, &mine.next_token).0, ["slot2"]);
+    let (names, token) = start_over(&on_tv, &theirs.next_token);
+    assert_eq!(names, ["slot2"]);
+    assert_eq!(on_tv.fetch_changes(&token, 0).unwrap().records, []);
+    tv.lose_store();
+    fake.sync_all();
+    assert_eq!(start_over(&on_tv, &token).0, ["slot2"]);
+    desk.restart_service();
+    assert!(!at_desk.fetch_changes("", 0).unwrap().reset());
+}
+
+/// The TV wrote over the base of the desk's save, and the desk's app was given only its own.
+fn unseen_sibling() -> (Fake, [FakeDevice; 2], [Store; 2], [Signals; 2], String) {
+    let (fake, devices, [at_desk, on_tv], signals) = pair();
+    let base = put(&at_desk, "slot1", "a", "").record.version;
+    fake.sync_all();
+    put(&on_tv, "slot1", "tv", &base);
+    let mine = put(&at_desk, "slot1", "desk", &base).record.version;
+    fake.sync_all();
+    (fake, devices, [at_desk, on_tv], signals, mine)
+}
+
+#[test]
+fn resolving_keeps_a_version_the_app_was_never_given() {
+    let (_fake, [desk, _], [at_desk, _], _signals, mine) = unseen_sibling();
+    desk.time_out_next();
+    assert!(at_desk.get("slot1").is_err()); // an answer that came too late gave nothing
+    let answer = at_desk.resolve_siblings("slot1", &mine).unwrap();
+    assert_eq!((answer.outcome, answer.record.siblings.len()), (Outcome::Conflict, 1));
+
+    // Another copy of the app, and this one after the service restarted, have to look first as well.
+    let other = desk.client().store("saves").unwrap();
+    assert_eq!(other.resolve_siblings("slot1", &mine).unwrap().outcome, Outcome::Conflict);
+    desk.restart_service();
+    assert_eq!(at_desk.resolve_siblings("slot1", &mine).unwrap().outcome, Outcome::Conflict);
+    assert_eq!(at_desk.resolve_siblings("slot1", &mine).unwrap().outcome, Outcome::Saved);
+    assert_eq!(values(&at_desk, "slot1"), ["desk"]);
+}
+
+#[test]
+fn deleting_keeps_a_version_the_app_was_never_given() {
+    let (fake, [desk, _], [at_desk, on_tv], _signals, mine) = unseen_sibling();
+    let answer = at_desk.delete(&[Delete { name: "slot1", base: &mine }]).unwrap().remove(0);
+    assert_eq!((answer.outcome, answer.record.siblings.len()), (Outcome::Conflict, 1));
+    let other = desk.client().store("saves").unwrap();
+    assert_eq!(delete(&other, "slot1", &mine), Outcome::Conflict);
+    assert_eq!(delete(&at_desk, "slot1", &mine), Outcome::Saved);
+    fake.sync_all();
+    assert!(on_tv.get("slot1").unwrap().is_none());
+}
+
+#[test]
+fn a_queued_delete_keeps_a_version_that_was_on_its_way() {
+    let (fake, [desk, tv], [at_desk, on_tv], _signals) = pair();
+    let base = put(&at_desk, "slot1", "a", "").record.version;
+    fake.sync_all();
+    put(&on_tv, "slot1", "tv", &base);
+    let mine = put(&at_desk, "slot1", "desk", &base).record.version;
+    desk.sync();
+    desk.set_status(Status::Off);
+    assert_eq!(delete(&at_desk, "slot1", &mine), Outcome::Queued);
+    tv.sync();
+    desk.set_status(Status::Available);
+    fake.sync_all();
+    assert_eq!(
+        (values(&at_desk, "slot1"), values(&on_tv, "slot1")),
+        (vec!["desk".into(), "tv".into()], vec!["desk".into(), "tv".into()])
+    );
+    assert!(flags(&at_desk, "slot1").contains(RecordFlags::DELETE_DROPPED));
+
+    // Over both, queued: both go.
+    desk.set_status(Status::Off);
+    assert_eq!(delete(&at_desk, "slot1", &mine), Outcome::Queued);
+    desk.set_status(Status::Available);
+    fake.sync_all();
+    assert_eq!((values(&at_desk, "slot1"), values(&on_tv, "slot1")), (vec![], vec![]));
+}
+
+#[test]
+fn a_queued_delete_over_unsent_siblings_takes_what_they_replaced() {
+    let (fake, [desk, _], [at_desk, on_tv], _signals) = pair();
+    let base = put(&at_desk, "slot1", "a", "").record.version;
+    fake.sync_all();
+    desk.set_status(Status::Off);
+    put(&at_desk, "slot1", "b", &base);
+    let top = put(&at_desk, "slot1", "c", &base).record.version;
+    assert_eq!(delete(&at_desk, "slot1", &top), Outcome::Queued);
+    desk.set_status(Status::Available);
+    fake.sync_all();
+    assert_eq!((values(&at_desk, "slot1"), values(&on_tv, "slot1")), (vec![], vec![]));
+}
+
+#[test]
+fn a_token_says_what_the_app_has_after_a_restart() {
+    let (_fake, [desk, _], [at_desk, _], _signals, mine) = unseen_sibling();
+    desk.sync();
+    let token = at_desk.fetch_changes("", 0).unwrap().next_token;
+    desk.restart_service();
+    let again = desk.client().store("saves").unwrap();
+    assert_eq!(again.fetch_changes(&token, 0).unwrap().records, []);
+    assert_eq!(again.resolve_siblings("slot1", &mine).unwrap().outcome, Outcome::Saved);
+}
+
+#[test]
+fn giving_up_a_take_over_that_never_left_answers_who_still_holds() {
+    let (fake, _, [at_desk, on_tv], [mut heard, _]) = pair();
+    at_desk.lease("slot1", 600, false).unwrap();
+    fake.sync_all();
+    events(&mut heard);
+    assert!(on_tv.lease("slot1", 60, true).unwrap().mine);
+    let left = on_tv.release("slot1").unwrap();
+    assert!(left.active && !left.mine);
+    assert_eq!(left.holder.unwrap().name, "Test desk");
+    fake.sync_all();
+    assert!(at_desk.get_lease("slot1").unwrap().mine);
+    assert_eq!(events(&mut heard), []);
+
+    // Renewed before it went out, it still takes over.
+    on_tv.lease("slot1", 60, true).unwrap();
+    on_tv.lease("slot1", 60, false).unwrap();
+    fake.sync_all();
+    assert_eq!(at_desk.get_lease("slot1").unwrap().holder.unwrap().name, "Living room TV");
 }
 
 #[test]

@@ -10,7 +10,9 @@ an empty store. A record row holds:
 - ``pending``: this device's write that hasn't left yet (one per record:
   later writes coalesce into it), ``{"op": "put", "vs": [version, …]}`` or
   ``{"op": "delete", "base": id, "x": […]}``, with ``"local": true`` for a
-  write made while Luma had revoked the app (it never leaves) and
+  write made while Luma had revoked the app (it never leaves), ``"left":
+  true`` once a send of the record's first write began (the Hub may have it,
+  whatever this device heard) and
   ``"answered"`` saying what the app was told (a write answered ``queued``
   gets a ``Changed`` when it leaves).
 
@@ -31,6 +33,7 @@ import threading
 from pathlib import Path
 
 from . import beneath, model
+from .given import Given
 from .limits import ApiError
 
 DELETED, QUEUED, HELD, DELETE_DROPPED = 1, 2, 4, 8
@@ -50,9 +53,12 @@ class AppStore:
         self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         (self.folder / "files").mkdir(mode=0o700, exist_ok=True)
         self.lock = threading.RLock()
+        self.given = Given()
         path = self.folder / "store.sqlite"
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
         os.chmod(path, 0o600)
+        older = self.db.execute("SELECT 1 FROM sqlite_master WHERE name='zones'").fetchone() is not None \
+            and self.db.execute("SELECT 1 FROM sqlite_master WHERE name='resets'").fetchone() is None
         self.db.executescript("""
             PRAGMA journal_mode=WAL;
             PRAGMA synchronous=FULL;
@@ -65,18 +71,25 @@ class AppStore:
             CREATE TABLE IF NOT EXISTS leases(label TEXT NOT NULL, record TEXT NOT NULL, holder TEXT NOT NULL,
                 until INTEGER NOT NULL, t INTEGER NOT NULL, c INTEGER NOT NULL, hub_version INTEGER NOT NULL DEFAULT 0,
                 pending INTEGER NOT NULL DEFAULT 0, take_over INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(label, record));
+            CREATE TABLE IF NOT EXISTS hub_leases(label TEXT NOT NULL, record TEXT NOT NULL, holder TEXT NOT NULL,
+                until INTEGER NOT NULL, version INTEGER NOT NULL, PRIMARY KEY(label, record));
             CREATE TABLE IF NOT EXISTS files(asset TEXT PRIMARY KEY, path TEXT NOT NULL, size INTEGER NOT NULL,
                 sha256 TEXT NOT NULL, kind TEXT NOT NULL, pinned INTEGER NOT NULL DEFAULT 0);
             CREATE TABLE IF NOT EXISTS totals(id INTEGER PRIMARY KEY CHECK (id = 1), records INTEGER NOT NULL,
                 record_bytes INTEGER NOT NULL, assets INTEGER NOT NULL, asset_bytes INTEGER NOT NULL, held INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS zones(label TEXT PRIMARY KEY, created INTEGER NOT NULL, token INTEGER NOT NULL DEFAULT 0,
                 deleted INTEGER NOT NULL DEFAULT 0, epoch INTEGER NOT NULL DEFAULT 0);
+            CREATE TABLE IF NOT EXISTS resets(label TEXT PRIMARY KEY, seq INTEGER NOT NULL);
         """)
         if self.db.execute("SELECT 1 FROM totals").fetchone() is None:
             self.recount()
         if self.meta("epoch") is None:
             self.set_meta("epoch", secrets.token_hex(8))
             self.set_meta("seq", 0)
+        if older:
+            # The version before kept no resets, so a token may be from before one: each app starts over once.
+            for label in self.labels():
+                self._reset_tokens(label)
 
     # ------------------------------------------------------------ small values
     def meta(self, key: str, default=None):
@@ -120,6 +133,10 @@ class AppStore:
         with self.lock:
             self.db.execute("UPDATE zones SET token=? WHERE label=?", (token, label))
 
+    def _reset_tokens(self, label: str) -> None:
+        """The zone's records went without a deletion each, so no change says so: earlier tokens start over."""
+        self.db.execute("INSERT OR REPLACE INTO resets VALUES(?,?)", (label, self._next_seq()))
+
     def drop_zone(self, label: str) -> list[str]:
         """Forget a zone here, everything in it; returns the asset ids it referenced (the caller drops their files)."""
         with self.lock:
@@ -128,40 +145,35 @@ class AppStore:
             self.db.execute("BEGIN")
             self.db.execute("DELETE FROM records WHERE label=?", (label,))
             self.db.execute("DELETE FROM leases WHERE label=?", (label,))
+            self.db.execute("DELETE FROM hub_leases WHERE label=?", (label,))
             self.db.execute("DELETE FROM zones WHERE label=?", (label,))
+            self._reset_tokens(label)
             self.db.execute("COMMIT")
             self.recount()
         return sorted(assets)
 
     def reset_zone(self, label: str, epoch: int) -> None:
         """The zone moved to another epoch elsewhere (deleted, restored or purged): synced copies go, local-only writes stay."""
-        keep = []
         with self.lock:
-            for (name,) in self.db.execute("SELECT name FROM records WHERE label=?", (label,)).fetchall():
-                row = self.row(label, name)
-                if row["pending"] and row["pending"].get("local"):
-                    keep.append(row)
-        kept_assets = {a for row in keep for v in row["pending"].get("vs", []) for a in (e["id"] for e in v.get("a", {}).values())}
-        for asset in self.drop_zone(label):
-            if asset not in kept_assets:
-                self.drop_file(asset)
-        self.zone(label, epoch=epoch)
-        for row in keep:
-            self.put_row(label, row["name"], hub=[], hub_version=0, hub_at=0, pending=row["pending"], flags=row["flags"],
-                         size=row["size"])
+            keep = [row for lbl, row in self.pending(label) if row["pending"].get("local")]
+            kept_assets = {a for row in keep for a in model.asset_ids(row["pending"].get("vs", []))}
+            for asset in self.drop_zone(label):
+                if asset not in kept_assets:
+                    self.drop_file(asset)
+            self.zone(label, epoch=epoch)
+            for row in keep:
+                self.put_row(label, row["name"], hub=[], hub_version=0, hub_at=0, pending=row["pending"], flags=row["flags"],
+                             size=row["size"])
 
     def purge_synced(self) -> None:
         """Luma revoked and purged the app, or the person deleted its synced data: every synced copy here goes,
         and every queued write; versions written while the app was stopped stay as the person's local data."""
-        for label in self.labels():
-            zone = self.zone(label, create=False)
-            self.reset_zone(label, zone["epoch"] + 1)
         with self.lock:
-            rows = self.db.execute("SELECT label, name FROM records WHERE pending IS NOT NULL").fetchall()
-        for label, name in rows:
-            row = self.row(label, name)
-            if not row["pending"].get("local"):
-                self.put_row(label, name, pending=None, flags=0, size=0)
+            for label in self.labels():
+                self.reset_zone(label, self.zone(label, create=False)["epoch"] + 1)
+            for label, row in self.pending():
+                if not row["pending"].get("local"):
+                    self.put_row(label, row["name"], pending=None, flags=0, size=0)
 
     # ------------------------------------------------------------ records
     def row(self, label: str, name: str) -> dict | None:
@@ -241,6 +253,22 @@ class AppStore:
         new["name"] = name
         return new
 
+    def sending(self, label: str, name: str, versions: list[dict] = ()) -> None:
+        """The record's pending write is about to go out: from now on only a delete on the Hub deletes it. ``versions``
+        are the ones going out with their assets uploaded; newer ones that carry an asset know its pieces too. An app
+        sees none of this, so the row keeps its sequence number."""
+        with self.lock:
+            row = self.row(label, name)
+            op = row["pending"] if row else None
+            if not op:
+                return
+            new = op if row["hub"] else {**op, "left": True}
+            pieces = {a["id"]: {"p": a["p"], "f": a.get("f", [])} for v in versions for a in v.get("a", {}).values() if a.get("p") is not None}
+            if pieces and op["op"] == "put":
+                new = {**new, "vs": [{**v, "a": {n: {**a, **pieces.get(a["id"], {})} for n, a in v.get("a", {}).items()}} for v in op["vs"]]}
+            if new != op:
+                self.db.execute("UPDATE records SET pending=? WHERE label=? AND name=?", (json.dumps(new), label, name))
+
     def names(self, label: str, after: str, limit: int) -> list[dict]:
         with self.lock:
             rows = self.db.execute("SELECT name FROM records WHERE label=? AND name>? ORDER BY name", (label, after)).fetchall()
@@ -254,13 +282,11 @@ class AppStore:
         return out
 
     def changed_since(self, label: str, seq: int, limit: int) -> tuple[list[dict], int, bool]:
-        with self.lock:
+        with self.lock:             # one view: a write in between would be behind the token without being in the answer
             rows = self.db.execute("SELECT name FROM records WHERE label=? AND seq>? ORDER BY seq LIMIT ?", (label, seq, limit + 1)).fetchall()
-        more = len(rows) > limit
-        out = [self.row(label, name) for (name,) in rows[:limit]]
-        last = out[-1]["seq"] if out else max(seq, int(self.meta("seq", 0)))
-        if not more and out:
-            last = max(last, int(self.meta("seq", 0)))
+            more = len(rows) > limit
+            out = [self.row(label, name) for (name,) in rows[:limit]]
+            last = out[-1]["seq"] if more else max(seq, int(self.meta("seq", 0)))
         return out, last, more
 
     def pending(self, label: str | None = None) -> list[tuple[str, dict]]:
@@ -273,11 +299,11 @@ class AppStore:
         """The app was stopped (§10.4): its unsent writes stay on this device as local-only versions, with the base they
         were written over, like the ones it makes from now on. Nothing is sent, and nothing the person saved is lost."""
         kept = 0
-        for label, row in self.pending():
-            if not row["pending"].get("local"):
-                self.put_row(label, row["name"], pending={**row["pending"], "local": True}, flags=row["flags"] & ~(QUEUED | HELD))
-                kept += 1
         with self.lock:
+            for label, row in self.pending():
+                if not row["pending"].get("local"):
+                    self.put_row(label, row["name"], pending={**row["pending"], "local": True}, flags=row["flags"] & ~(QUEUED | HELD))
+                    kept += 1
             self.db.execute("UPDATE leases SET pending=0 WHERE pending=1")
         return kept
 
@@ -300,16 +326,20 @@ class AppStore:
     def token(self, seq: int) -> str:
         return f"{TOKEN_PREFIX}.{self.meta('epoch')}.{seq}"
 
-    def parse_token(self, token: str) -> int:
-        """A token of this store, or 0 (everything) for none or one from an older store on this device."""
+    def parse_token(self, label: str, token: str) -> int | None:
+        """Where a token of this store stands (0 for none), or None when the app has to start over: the token is from
+        before the zone was reset, or from a store this device no longer has."""
         if not token:
             return 0
         parts = token.split(".")
         if len(parts) != 3 or parts[0] != TOKEN_PREFIX or not parts[2].isdigit():
             raise ApiError("invalid", "That isn't a change token this service gave out.")
-        if parts[1] != self.meta("epoch"):
-            return 0
-        return int(parts[2])
+        seq = int(parts[2])
+        with self.lock:
+            reset = self.db.execute("SELECT seq FROM resets WHERE label=?", (label,)).fetchone()
+            if parts[1] != self.meta("epoch") or seq > int(self.meta("seq", 0)) or (reset and seq < reset[0]):
+                return None
+        return seq
 
     # ------------------------------------------------------------ leases
     def lease(self, label: str, record: str) -> dict | None:
@@ -330,6 +360,41 @@ class AppStore:
                             "until=excluded.until, t=excluded.t, c=excluded.c, hub_version=excluded.hub_version, pending=excluded.pending,"
                             "take_over=excluded.take_over",
                             (label, record, holder, until, clock[0], clock[1], version, int(pending), int(take_over)))
+
+    def set_hub_lease(self, label: str, record: str, holder: str, until: int, version: int) -> None:
+        """What the Hub has for this lease. Kept beside the device's own row, so a lease asked for here never hides
+        whose lease it would replace."""
+        with self.lock:
+            self.db.execute("INSERT OR REPLACE INTO hub_leases VALUES(?,?,?,?,?)", (label, record, holder, until, version))
+            self.db.execute("UPDATE leases SET hub_version=? WHERE label=? AND record=?", (version, label, record))
+
+    def hub_lease(self, label: str, record: str) -> dict | None:
+        """The Hub's lease as last seen ({holder, until, version}; no holder when it has none), or None when only its
+        version is known: an older version of this service wrote the row."""
+        with self.lock:
+            seen = self.db.execute("SELECT holder, until, version FROM hub_leases WHERE label=? AND record=?", (label, record)).fetchone()
+            row = self.db.execute("SELECT hub_version FROM leases WHERE label=? AND record=?", (label, record)).fetchone()
+        version = row[0] if row else (seen[2] if seen else 0)
+        if seen and seen[2] == version:
+            return {"holder": seen[0], "until": seen[1], "version": version}
+        return None if version else {"holder": "", "until": 0, "version": 0}
+
+    def lease_now(self, label: str, record: str, device: str, now_ms: int) -> dict | None:
+        """The lease to show: this device's row, unless it is over here and another device's still runs."""
+        with self.lock:
+            row, hub = self.lease(label, record), self.hub_lease(label, record)
+        if row and row["until"] > now_ms:
+            return row
+        if hub and hub["holder"] not in ("", device) and hub["until"] > now_ms:
+            return {"record": record, "holder": hub["holder"], "until": hub["until"]}
+        return None
+
+    def leases_since(self, label: str, since_ms: int) -> list[str]:
+        """Records whose lease runs, or ended after ``since_ms``."""
+        with self.lock:
+            rows = self.db.execute("SELECT record FROM leases WHERE label=? AND until>? UNION SELECT record FROM hub_leases"
+                                   " WHERE label=? AND until>? ORDER BY record", (label, since_ms, label, since_ms)).fetchall()
+        return [row[0] for row in rows]
 
     def leases_held(self, device: str, now_ms: int) -> int:
         with self.lock:
@@ -366,9 +431,17 @@ class AppStore:
             self.db.execute("INSERT INTO files VALUES(?,?,?,?,?,0) ON CONFLICT(asset) DO UPDATE SET path=excluded.path,"
                             "size=excluded.size, sha256=excluded.sha256, kind=excluded.kind", (asset, asset, size, sha256, kind))
 
-    def set_kind(self, asset: str, kind: str) -> None:
+    def on_hub(self, assets: set[str]) -> None:
+        """The Hub has these assets' bytes: a file that waited to be uploaded is a copy now, and can be evicted."""
         with self.lock:
-            self.db.execute("UPDATE files SET kind=? WHERE asset=?", (kind, asset))
+            self.db.executemany("UPDATE files SET kind='cache' WHERE asset=? AND kind='spool'", [(asset,) for asset in assets])
+
+    def drop_unused_files(self) -> None:
+        """Files of inline assets that no version names any more: replaced, removed or deleted before they left."""
+        with self.lock:
+            files = {row[0] for row in self.db.execute("SELECT asset FROM files WHERE kind<>'held'").fetchall()}
+            for asset in files - self.all_asset_ids() if files else ():
+                self.drop_file(asset)
 
     def file(self, asset: str) -> dict | None:
         try:
@@ -434,4 +507,4 @@ def _asset_ids(hub: list[dict], pending: str | None, local: list[dict]) -> set[s
         op = json.loads(pending)
         if op.get("op") == "put":
             versions.extend(op["vs"])
-    return {entry["id"] for item in versions for entry in item.get("a", {}).values() if entry.get("id")}
+    return model.asset_ids(versions)
