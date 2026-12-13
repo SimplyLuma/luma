@@ -300,6 +300,9 @@ def sync_calendar(*, address: str, token: str, http, state: dict, scope: str,
     # What stays in Personal, and what is only sent once it is changed again: connect_library.keep_back.
     first = not record.get("migrated")
     if LOCAL_CALENDAR in sources and (first or state.get(f"{scope}|dav-withheld", {}).get("calendar")):
+        from .connect_adopt import split_items
+        from .connect_dav import stored_password
+        split_items(state, scope, "calendar", record, stored_password(device_id, address) or _source_password(uid) or "", LOCAL_CALENDAR)
         text = export_ics(LOCAL_CALENDAR)
         items = item_contents(text)
         uids = to_move(state, scope, "calendar", items, first)

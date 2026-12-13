@@ -740,8 +740,8 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
     # whole-library snapshot is for hosts that cannot, and for stub transports.
     notes_delta = None
     if http is not None and not dry_run and enabled.get("notes", True) and transport is send_json:
-        from .connect_notes import NotesDeltaSync
-        candidate = NotesDeltaSync(address=address, token=identity.token, device_id=identity.device_id,
+        from .connect_adopt import notes_sync
+        candidate = notes_sync(libraries)(address=address, token=identity.token, device_id=identity.device_id,
                                    http=http, state=state, scope=scope, store_path=notes_store,
                                    observed_at=observed_at, away=libraries.pages_away())
         try:
@@ -832,7 +832,7 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
             try:
                 if int(state.get(f"{scope}|capabilities", {}).get("notes_layout", 0) or 0) >= 2:
                     returned = state.get(f"{scope}|returned", [])
-                    account_wins = bool(libraries.away("notes")) and "notes-layout" not in returned
+                    account_wins = bool(libraries.away("notes")) and "adopt" not in libraries.away("notes") and "notes-layout" not in returned
                     print(_sync_notes_layout(http, address, identity.token, notes_store,
                                              account_wins=account_wins), file=stream)
                     if account_wins:
@@ -1249,6 +1249,8 @@ def status(*, environment: dict[str, str] | None = None, http=None) -> dict:
                          "kept_here": len(records.get("withheld") or ()) if service.id == "notes" else 0,
                          **(held_row(service.id, environment) if enabled[service.id] else {"held": ""})})
     result["services"] = services
+    from .connect_adopt import question
+    result["library_question"] = question(environment, identity)
     return result
 
 
@@ -1459,6 +1461,11 @@ def build_parser() -> argparse.ArgumentParser:
     enrolment.add_argument("--name", default="", help="device name to show in the hub")
     enrolment.add_argument("--force", action="store_true",
                            help="replace an existing registration")
+    for name, text in (("adopt", "merge libraries of no known account into the account signed in now"),
+                       ("keep", "leave them on this device, unsynced")):
+        choice = commands.add_parser(name, help=text)
+        for option in ("account", "device", "services"):
+            choice.add_argument(f"--{option}", required=True)
     pushing = commands.add_parser("push", help="push full Contacts and Notes snapshots")
     pushing.add_argument("--hub", default="", help="override the enrolled hub URL")
     pushing.add_argument("--dry-run", action="store_true",
@@ -1504,6 +1511,12 @@ def main(argv: list[str] | None = None) -> int:
             enrol(code=arguments.code, hub=arguments.hub, name=arguments.name,
                   force=arguments.force)
             return 0
+        if arguments.command in ("adopt", "keep"):
+            from .connect_adopt import answer
+            if not answer(arguments.command, account=arguments.account, device=arguments.device,
+                          services=arguments.services.split(",")):
+                raise ConnectError("What isn’t syncing has changed since you were asked. Nothing was changed.")
+            return push() if arguments.command == "adopt" else 0
         if arguments.command == "watch":
             return watch()
         if arguments.command == "status":

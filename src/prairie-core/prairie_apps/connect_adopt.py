@@ -1,0 +1,365 @@
+# SPDX-License-Identifier: Apache-2.0
+
+"""The answer to "Sync what's on this computer?", asked for a library whose account nobody can tell.
+
+``answer`` takes it for exactly what was shown: the account and the set of services. ``keep`` is written
+down for that account. ``adopt`` writes an ``away`` of its own, {"adopt": account}, at each library; until
+``finished``, the library stays held ("checking", live editing too) and has no owner.
+
+The passes that follow are the services' ordinary first pass. Before it, what would lose something in one
+is set apart here, under an id made from the old one and the contents, so that a pass that was cut off and
+runs again makes no second copy:
+- the same on both sides: one; only on one side: sent or fetched;
+- different in anything that is sent: the account's keeps the id, this device's becomes an item of its own.
+  A list has one entry per city, book or server: the account's is in the list and this device's list is kept
+  as a file (connect_library.keep_here);
+- in Recently Deleted here: never deleted in the account. The account's page comes back, and a deleted version
+  with other contents stays in Recently Deleted.
+What is withheld as another, known account's (``withheld``, ``dav-withheld``) stays withheld.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import uuid
+
+from .connect_library import CHECKING, OWNER_UNKNOWN, TRACES, contents, keep_here
+
+COPY = " (other copy)"
+
+
+def _other_id(*parts: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_URL, "|".join(("luma-other-copy", *parts))))
+
+
+def adopting(state: dict, scope: str, service: str) -> bool:
+    """Whether this pass merges this library into the account."""
+    return service in state.get(f"{scope}|adopting", ())
+
+
+# ------------------------------------------------------------------ the answer
+
+def question(environment, identity) -> dict:
+    """What an answer has to name, for ``status``: {} while the account isn't known here."""
+    from .connect_library import _load, _registration
+    signed = _load(environment).get("signed_in", {})
+    if identity is None or signed.get("registration") != _registration(identity) or not signed.get("account"):
+        return {}
+    return {"account": signed["account"], "device": identity.device_id}
+
+
+def kept(service: str, environment) -> bool:
+    from .connect_library import _load
+    data = _load(environment)
+    return service in data.get("kept", {}).get(data.get("signed_in", {}).get("account", ""), ())
+
+
+def answer(choice: str, *, account: str, device: str, services, environment=None, http=None) -> bool:
+    """Writes the answer down. False, and nothing is changed, when it isn't what would be asked now."""
+    from . import connect_sync as sync
+    from .connect_library import Libraries
+    from .connect_services import enabled_services
+    if choice not in ("adopt", "keep"):
+        raise ValueError(choice)
+    services = set(services)
+    with sync._sync_lock(environment):
+        identity = sync.load_identity(environment)
+        if identity is None or not account or not services or identity.device_id != device:
+            return False
+        address, state = sync.hub_url(identity.hub), sync._load_state(environment)
+        libraries = Libraries(environment=environment, identity=identity, address=address,
+                              http=http or sync.HubClient(), state=state, scope=f"{address}|{identity.device_id}")
+        enabled = enabled_services(sync.connect_data_directory(environment))
+        shown = {name for name, on in enabled.items() if on}
+        libraries.gate(enabled)
+        sync._save_state(state, environment)
+        if libraries.account != account:
+            return False
+        entries = libraries.data["libraries"]
+        if choice == "adopt" and all(_merging(entries.get(name, {}), account) for name in services):
+            return True     # pressed twice
+        if services != {name for name, reason in libraries.data["held"].items() if reason == OWNER_UNKNOWN and name in shown}:
+            return False
+        for_account = libraries.data.setdefault("kept", {})
+        if choice == "keep":
+            for_account[account] = sorted({*for_account.get(account, ()), *services})
+        else:
+            for_account[account] = sorted(set(for_account.get(account, ())) - services)
+            for name in services:
+                entries[name]["away"] = {"adopt": account, "start": True}
+                libraries.data["held"][name] = CHECKING
+        libraries._save()
+    return True
+
+
+def _merging(entry: dict, account: str) -> bool:
+    return entry.get("away", {}).get("adopt") == account or entry.get("account") == account
+
+
+# ----------------------------------------------------------------- hooks of Libraries
+
+def pending(libraries, service: str) -> bool:
+    """Whether this library is being taken into the account signed in now. What earlier sign-ins acknowledged
+    goes once, before the first pass; what is withheld stays."""
+    away = libraries.data["libraries"].get(service, {}).get("away") or {}
+    if not libraries.account or away.get("adopt") != libraries.account:
+        return False
+    if away.get("start"):
+        _forget(libraries, service)
+        del away["start"]
+        libraries._save()
+    return True
+
+
+def _forget(libraries, service: str) -> None:
+    from .connect_sync import _save_state, notes_store_path
+    state, scope = libraries.state, libraries.scope
+    withheld: dict = {}
+    for key in [key for key in state if key.count("|") >= 2 and key.split("|", 2)[2] in
+                {*TRACES[service], *({"tide-secrets"} if service == "tide-sources" else ())}]:
+        record = state.pop(key)
+        if key.endswith("|notes-delta") and isinstance(record, dict):
+            withheld.update(record.get("withheld") or {})
+    if service == "notes":
+        path = notes_store_path(libraries.environment)
+        state[f"{scope}|notes-delta"] = {"store": str(path), "notes": {}, "bootstrapped": False, "withheld": withheld}
+        if path.exists():
+            from .notes_backend import NotesStore
+            store = NotesStore(path)
+            try:
+                with store.connection:
+                    store.connection.execute("DELETE FROM note_crdt")       # of documents at the other account
+                    store.connection.execute("DELETE FROM metadata WHERE key='cloud-layout'")
+            finally:
+                store.close()
+    if service in ("messages", "calls"):
+        from .connect_messages import forget_cloud_history
+        forget_cloud_history(service, libraries.environment)    # another account's, as it was last seen here
+    _save_state(state, libraries.environment)
+
+
+def finished(libraries, service: str) -> bool:
+    """Whether every part of the service has been through its first pass: one that was skipped left no record."""
+    state, scope = libraries.state, libraries.scope
+    if service == "notes":
+        return "pulled_revision" in state.get(f"{scope}|notes-delta", {})
+    if service in ("contacts", "calendar"):
+        return True     # Libraries.settled asks for "migrated"
+    from .connect_collections import active_collections
+    from .connect_services import SERVICE_OF
+    names = [f"collection|{entry.name}" for entry in active_collections(libraries.environment)
+             if SERVICE_OF.get(entry.name, entry.name) == service]
+    return (all if names else any)(f"{scope}|{suffix}" in state for suffix in names or TRACES[service])
+
+
+# ------------------------------------------------------------------ notes
+
+def notes_sync(libraries):
+    """The notes exchange for this pass."""
+    from .connect_notes import NotesDeltaSync
+    away = libraries.away("notes")
+    return _notes_class(NotesDeltaSync) if away and "adopt" in away else NotesDeltaSync
+
+
+def _notes_class(base):
+    from . import connect_notes as notes
+
+    class Adopting(base):
+        def _set_aside(self) -> int:
+            from .connect_sync import ConnectError
+            if int(self.state.get(f"{self.scope}|capabilities", {}).get("notes_layout", 0) or 0) >= 2:
+                self._folders()
+            reply = self.http.get_json(f"{self.address}/api/hub/sync/notes", token=self.token)
+            items = reply.get("items") if isinstance(reply, dict) else None
+            if not isinstance(items, list):
+                raise ConnectError("The sync host's list of notes could not be read.")
+            acked, copies = self.record["notes"], 0
+            store = notes.NotesStore(self.store_path)
+            try:
+                names = {folder.id: folder.name for folder in store.list_folders()}
+                here = {note.id: note for deleted in (False, True) for note in store.list_notes(deleted=deleted)}
+                for item in items:
+                    mine = here.get(item.get("id")) if isinstance(item, dict) else None
+                    if mine is None or item["id"] in acked or self.record["withheld"].get(mine.id) == mine.modified_at:
+                        continue
+                    if self._same(store, mine, item, names):
+                        if not mine.deleted_at:
+                            acked[mine.id] = {"etag": item["etag"], "sent": self._sent(store, mine, names),
+                                              **notes._meta_fields(None, item.get("meta"))}
+                            continue
+                    else:
+                        self._copy(store, mine, names)
+                        copies += not mine.deleted_at
+                    store.drop_page_state(mine.id)
+                    if not self._take(store, item, mine, ink=False):
+                        self._waiting.add(mine.id)
+            finally:
+                store.close()
+            return copies
+
+        def _same(self, store, mine, item, names) -> bool:
+            theirs = notes._details_digest(item)
+            return notes.local_etag(mine) == item.get("etag") and (
+                theirs is None or theirs == notes._details_digest(self._describe(store, mine, names)))
+
+        def _copy(self, store, mine, names) -> None:
+            """This device's version as a page of its own, with its icon and place; a deleted one stays deleted."""
+            details = notes._details(store, mine)
+            copy = _other_id(mine.id, notes._sent_hash(notes._item(mine, names, details)))
+            made = next((note for deleted in (False, True) for note in store.list_notes(deleted=deleted) if note.id == copy), None)
+            if made is not None and made.modified_at != mine.modified_at:
+                return      # made by a pass that was cut off, and changed by the person since
+            store.put_synced_note(copy, title=f"{mine.title or 'Untitled page'}{COPY}", body=mine.body, runs=mine.runs,
+                                  folder_id=mine.folder_id, folder_name=names.get(mine.folder_id or "", ""),
+                                  favorite=mine.favorite, created_at=mine.created_at, modified_at=mine.modified_at)
+            if details is not None:
+                self._apply_details(store, copy, details)
+            if mine.deleted_at:
+                store.soft_delete_note(copy)
+
+        def _folders(self) -> None:
+            from .notes_layout_sync import NotesLayoutSync, _known_fields
+            reply = self.http.get_json(f"{self.address}/api/hub/sync/collections/notes-layout", token=self.token)
+            layout = NotesLayoutSync(None)
+            theirs = {key: _known_fields(item) for key, item in layout.validate(reply.get("items")).items()}
+            store = notes.NotesStore(self.store_path)
+            try:
+                if store.connection.execute("SELECT 1 FROM metadata WHERE key='cloud-layout'").fetchone():
+                    return
+                mine = layout.snapshot(store)
+                rows = dict(mine)
+                for key, item in theirs.items():
+                    if item["kind"] == "folder":
+                        if key in mine and mine[key] != item:
+                            copy = _other_id(key, json.dumps(mine[key], sort_keys=True))
+                            rows[copy] = {**mine[key], "id": copy, "name": mine[key]["name"][:227] + COPY}
+                        rows[key] = item
+                order = theirs.get("root", {}).get("order", [])
+                if order and mine["root"]["order"] and mine["root"]["order"] != order:
+                    self.away["keep"]({"sidebar": mine["root"]["order"]})
+                order = [*order, *(entry for entry in mine["root"]["order"] if entry not in order)]
+                store._backup_before_v70_write()
+                with store.connection:      # all of it or nothing
+                    put = lambda key, value: store.connection.execute(
+                        "INSERT OR REPLACE INTO metadata(key,value) VALUES(?,?)", (key, value))
+                    for key, item in rows.items():
+                        if item["kind"] != "folder" or mine.get(key) == item:
+                            continue
+                        store.connection.execute(
+                            "INSERT INTO folders(id,name,favorite,sort_order,expanded) VALUES(?,?,?,?,1) ON CONFLICT(id) "
+                            "DO UPDATE SET name=excluded.name,favorite=excluded.favorite,sort_order=excluded.sort_order",
+                            (key, item["name"], int(item["favorite"]), item["order"]))
+                        for prefix, value in (("folder-parent:", item["parent"]),
+                                              ("mark:folder:", item["mark"] and json.dumps(item["mark"]))):
+                            if value is None:
+                                store.connection.execute("DELETE FROM metadata WHERE key=?", (prefix + key,))
+                            else:
+                                put(prefix + key, value)
+                    put("sidebar-root-order", json.dumps(order))
+                    put("cloud-layout", json.dumps(theirs))
+            finally:
+                store.close()
+
+    return Adopting
+
+
+# ------------------------------------------------------------------ lists
+
+def first_list(collection, path, local, raw, *, reply, environment):
+    """The list to go on from: (what the account has, what is here now). Different entries are the account's
+    from here on, and the list as it was here is a file."""
+    from .connect_collections import holds_all
+    theirs = [(str(item["uid"]), dict(item["data"])) for item in reply.get("items", [])]
+    account, mine = dict(theirs), dict(local)
+    common = [uid for uid, _data in theirs if uid in mine]
+    differs = [uid for uid in common if not holds_all([(uid, account[uid])], [(uid, mine[uid])])]
+    if differs or (collection.ordered and common != [uid for uid, _data in local if uid in account]):
+        keep_here(environment, collection.name, [[uid, data] for uid, data in local])
+    merged = theirs + [(uid, data) for uid, data in local if uid not in account]
+    if not holds_all(merged, local, ordered=collection.ordered) and not collection.write(path, merged, raw):
+        raise OSError("changed during sync, will retry")
+    now = collection.read(path)
+    return theirs, now or (merged, raw)
+
+
+# ------------------------------------------------------- contacts, events and tasks in Personal
+
+def _differing(state, scope, kind, mine: dict[str, str], theirs: dict[str, str]) -> list[str]:
+    record = state.get(f"{scope}|dav-withheld", {}).get(kind, {})
+    return [uid for uid, now in mine.items() if uid in theirs and theirs[uid] != now and record.get(uid, (None,))[0] != now]
+
+
+def _renamed(text: str, uid: str, new: str) -> str:
+    return re.sub(rf"^UID([^:\r\n]*):{re.escape(uid)}[ \t]*(?=\r?$)", lambda found: f"UID{found[1]}:{new}", text, flags=re.MULTILINE)
+
+
+def split_contacts(state, scope, record, password, client, contacts_api, book_flags) -> None:
+    """A card in Personal that says something else than the account's card of the same id gets an id of its own."""
+    if not adopting(state, scope, "contacts"):
+        return
+    from .connect_contacts import _all_cards, _vcard
+    texts = {card.get_property("id"): _vcard(contacts_api, card) for card in _all_cards(client)}
+    theirs = {uid: contents(text) for uid, text in server_texts("CARD", record["url"], record.get("username") or "", password).items()}
+    for uid in _differing(state, scope, "contacts", {uid: contents(text) for uid, text in texts.items()}, theirs):
+        new = _other_id(uid, contents(texts[uid]))
+        if new not in texts:
+            client.add_contacts_sync([contacts_api.Contact.new_from_vcard_with_uid(_renamed(texts[uid], uid, new), new)],
+                                     book_flags, None)
+        client.remove_contacts_sync([uid], book_flags, None)
+
+
+def split_items(state, scope, kind, record, password, local: str) -> None:
+    """The same for events ("calendar") and tasks, a series with its exceptions."""
+    if not adopting(state, scope, "calendar"):
+        return
+    from .calendar_backend import delete_event, delete_task, export_ics, import_ics
+    from .connect_calendar import item_contents, only_components
+    tasks = kind == "tasks"
+    component = "VTODO" if tasks else "VEVENT"
+    text = export_ics(local, tasks=tasks)
+    mine, theirs = item_contents(text, component), {}
+    for uid, found in server_texts(component, record["url"], record.get("username") or "", password).items():
+        theirs[uid] = item_contents(found, component).get(uid)
+    for uid in _differing(state, scope, kind, mine, theirs):
+        new = _other_id(uid, mine[uid])
+        if new not in mine:
+            unfolded = re.sub(r"\r?\n[ \t]", "", only_components(text, component, {uid}))
+            import_ics(local, _renamed(unfolded, uid, new), tasks=tasks)
+        (delete_task if tasks else delete_event)(local, uid)
+
+
+def server_texts(component: str, url: str, username: str, password: str) -> dict[str, str]:
+    """UID -> the whole card, event or task the server holds."""
+    from xml.etree import ElementTree
+    from . import connect_calendar, connect_contacts
+    from .connect_dav import DavError, request
+    if component == "CARD":
+        query = re.sub(rb"<card:address-data>.*</card:address-data>", b"<card:address-data/>", connect_contacts.CARD_QUERY)
+        tag = "{urn:ietf:params:xml:ns:carddav}address-data"
+    else:
+        query = connect_calendar.CALENDAR_QUERY.replace(b'name="VEVENT"', f'name="{component}"'.encode())
+        tag = "{urn:ietf:params:xml:ns:caldav}calendar-data"
+    try:
+        status, body = request("REPORT", url, username, password, query, {"Depth": "1"})
+        if status != 207:
+            raise DavError(f"HTTP {status}")
+        root = ElementTree.fromstring(body)
+    except (DavError, ElementTree.ParseError) as error:
+        raise OSError(f"the account's items could not be read ({error})") from None
+    found = {}
+    for data in root.iter(tag):
+        text = re.sub(r"\r?\n[ \t]", "", data.text or "")
+        uid = re.search(r"^UID[^:\r\n]*:([^\r\n]*)", text, re.MULTILINE)
+        if uid:
+            found[uid[1].strip()] = data.text
+    return found
+
+
+# ------------------------------------------------------------------ music sign-ins
+
+def keep_secret(auth: str, name: str, secret: str, code) -> None:
+    """This device's sign-in of a music server, next to the account's in the keyring, never in a file."""
+    from .connect_tide import keyring_lookup, keyring_store
+    if keyring_lookup(f"{auth}:kept", code) != secret:
+        keyring_store(f"{auth}:kept", f"Tide: {name} (from before syncing)", secret, code)

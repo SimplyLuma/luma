@@ -301,6 +301,9 @@ def held_row(service: str, environment=None) -> dict:
         count = _local_count(service, environment)
         if count is not None:
             row["local_count"] = count
+        from .connect_adopt import kept
+        if reason == OWNER_UNKNOWN and kept(service, environment):
+            row["answer"] = "keep"
     return row
 
 
@@ -545,7 +548,10 @@ class Libraries:
         if self.account:
             self._carry()
         self.state[f"{self.scope}|returning"] = sorted(
-            service for service, entry in self.data["libraries"].items() if enabled.get(service) and entry.get("away"))
+            service for service, entry in self.data["libraries"].items() if enabled.get(service) and entry.get("away")
+            and "adopt" not in entry["away"])
+        self.state[f"{self.scope}|adopting"] = sorted(
+            service for service, entry in self.data["libraries"].items() if "adopt" in entry.get("away", {}))
         self._save()
         self._forget()
         return stopped
@@ -571,6 +577,9 @@ class Libraries:
         if service not in RETURN:
             return OWNER_UNKNOWN
         entry = self.data["libraries"].setdefault(service, {"account": ""})
+        from . import connect_adopt
+        if connect_adopt.pending(self, service):
+            return ""
         if not entry["account"]:
             if not self._first_owner(service):
                 if not _empty(service, self.environment):
@@ -663,6 +672,11 @@ class Libraries:
         for suffix in {"contacts": ("contacts-dav",), "calendar": ("calendar", "tasks")}.get(service, ()):
             if not self.state.get(f"{self.scope}|{suffix}", {}).get("migrated"):
                 return
+        if "adopt" in (self.away(service) or {}):
+            from .connect_adopt import finished
+            if not finished(self, service):
+                return
+            self.data["libraries"][service]["account"] = self.account
         if self.data["libraries"].get(service, {}).pop("away", None) is not None:
             key = f"{self.scope}|returning"
             self.state[key] = [name for name in self.state.get(key, []) if name != service]
