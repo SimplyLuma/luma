@@ -416,6 +416,25 @@ class DeletionTests(Case):
         self.b.sync()
         self.settled([page, other])
 
+    def test_restored_here_then_signed_in_again_before_it_was_sent(self) -> None:
+        pages = self.fill(3)
+        for own in (False, True):
+            with self.subTest(own_deletion=own):
+                page = pages[own]
+                self.delete(self.b if own else self.a, [page])
+                self.round()
+                self.b.reopen()
+                NotesStore(self.b.path).restore_note(page)
+                self.b.state, self.b.name = {}, f"b-again-{own}"
+                self.round()
+                self.assertIn(page, self.b.live())
+                self.settled(self.hub.live())
+                self.assertIn(page, self.a.live())
+                self.delete(self.a, [page])         # Deleted again since: that one counts.
+                self.round()
+                self.assertNotIn(page, self.b.live())
+                self.settled(self.hub.live())
+
     def test_a_deletion_that_could_not_be_sent_and_was_undone_does_not_undo_a_later_one(self) -> None:
         page, other = self.fill(2)
         self.delete(self.b, [page])
