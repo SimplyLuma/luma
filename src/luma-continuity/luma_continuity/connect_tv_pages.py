@@ -117,7 +117,7 @@ def _rules() -> str:
 {w} box.cn-tv-row + box.cn-tv-row {{ background-image: linear-gradient(to right, transparent 68tv, rgba(255, 255, 255, 0.08) 68tv);
   background-origin: content-box; background-clip: border-box; background-repeat: no-repeat; background-size: 100% 1.5tv;
   background-position: 0 -12tv; }}
-{w} box.cn-tv-row:focus-visible {{ background-image: {KEY}; background-size: auto; background-position: 0 0; background-origin: border-box;
+{w} box.cn-tv-row:focus-visible, {w} box.cn-tv-row + box.cn-tv-row:focus-visible {{ background-image: {KEY}; background-size: auto; background-position: 0 0; background-origin: border-box;
   color: {KEY_INK}; box-shadow: {KEY_EDGE}; }}
 {w} box.cn-tv-row:focus-visible + box.cn-tv-row {{ background-image: none; }}
 {w} box.cn-tv-row:focus-visible label.cn-tv-sub, {w} box.cn-tv-row:focus-visible label.cn-tv-val {{ color: alpha({KEY_INK}, 0.62); }}
