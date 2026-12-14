@@ -206,7 +206,7 @@ class Files:
         self.pkg = {d: package(self.older if self.name == "today" or d in world.old else "") for d in world.devices}
         self.pkg["Watch"] = package(self.older if self.name == "today" else "")
         for pkg in {id(p.appdata): p for p in self.pkg.values()}.values():
-            self.patches += [mock.patch.object(pkg.appdata, n, v) for n, v in (("MAX_FILE", LIMIT), ("dconf_paths", self.dconf_paths),
+            self.patches += [mock.patch.object(pkg.appdata, n, v) for n, v in (("MAX_FILE", LIMIT), ("targets", self.installed), ("dconf_paths", self.dconf_paths),
                                                                                   ("dconf_dump", self.dconf_dump), ("dconf_load", self.dconf_load)) if hasattr(pkg.appdata, n)]
         self.real_time = time.time
         for patch in self.patches:
@@ -292,6 +292,9 @@ class Files:
 
     def folder(self, d) -> Path:
         return self.root / d / "home/.var/app" / APP
+
+    def installed(self, _device="") -> dict:
+        return {APP: self.target(self.active)} if self.active else {}
 
     def target(self, d):
         return self.pkg[d].appdata.Target(APP, "flatpak", self.folder(d), APP, owner=OWNER)

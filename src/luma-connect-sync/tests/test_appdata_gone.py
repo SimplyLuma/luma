@@ -14,8 +14,9 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import app_state_files  # noqa: E402
 import test_sync  # noqa: E402
-from luma_connect_sync import appdata, portal_secrets  # noqa: E402
+from luma_connect_sync import appdata, engine, hub, portal_secrets  # noqa: E402
 from luma_connect_sync.hub import Offline  # noqa: E402
 from luma_connect_sync.sync import Sync  # noqa: E402
 
@@ -97,6 +98,72 @@ class GoneTests(test_sync.Base):
         self.assertFalse(self.looks_again(), "no full cycle every time until it is back")
         self.back()
         self.both({NOTE: "note 2", OTHER: "changed here before"})
+
+    def installed(self, app: str = APP):
+        """What is installed on both devices now."""
+        return mock.patch.object(appdata, "targets", lambda _device="": {app: None})
+
+    def test_installed_again_and_not_opened_yet(self) -> None:
+        """38: the account's state is there before the first start."""
+        self.both({NOTE: "note 1", OTHER: "other 1"})
+        shutil.rmtree(self.folder)
+        with self.installed("org.example.Another"):
+            self.sync(self.a, self.a, state="waiting")
+            self.assertFalse(self.folder.exists(), "the app isn't here")
+        with self.installed(), mock.patch.object(self.a.appdata, "still_quiet", lambda _app: False), self.assertRaises(appdata.SnapshotAborted):
+            self.sync(self.a)
+        self.assertFalse(self.folder.exists(), "the app runs")
+        with self.installed():
+            self.sync(self.a, state="synced")
+            self.both({NOTE: "note 1", OTHER: "other 1"})
+        self.assertEqual(self.kept(self.a) + self.kept(self.b), [])
+
+    def test_the_folder_above_is_another_one(self) -> None:
+        self.both({NOTE: "note 1", OTHER: "other 1"})
+        above, aside = self.folder.parent, self.folder.parent.with_name("aside")
+        above.rename(aside)
+        with self.installed():
+            self.sync(self.a, self.a, state="waiting")
+            above.mkdir()
+            self.sync(self.a, self.a, state="waiting")
+            self.assertFalse(self.folder.exists())
+            above.rmdir()
+            aside.rename(above)
+            self.both({NOTE: "note 1", OTHER: "other 1"})
+
+    def test_moved_aside_and_put_back_after_the_data_came(self) -> None:
+        self.both({NOTE: "note 1", OTHER: "other 1"})
+        self.folder.rename(self.disk)
+        with self.installed():
+            self.sync(self.a, state="synced")
+            self.put(self.a, NOTE, "note 2")
+            self.both({NOTE: "note 2", OTHER: "other 1"})
+            (self.disk / OTHER).write_text("other 3")           # changed where it lay
+            self.back()
+            self.sync(self.a, self.b, self.a, self.b)
+        self.assertEqual(self.files(self.a), self.files(self.b))
+        target = self.a.target(APP)
+        rows = [self.a.appdata.open_version(target, row["id"]) for row in self.a.appdata.versions(target)]
+        there = [*self.files(self.a).values(), *(path.read_text() for row in rows for path in row.rglob("*") if path.is_file())]
+        self.assertLessEqual({"note 2", "other 1", "other 3"}, set(there))
+
+    def test_stopped_at_each_write_of_putting_it_back(self) -> None:
+        self.both({NOTE: "note 1", OTHER: "other 1"})
+        for at in range(200):
+            shutil.rmtree(self.folder, ignore_errors=True)
+            with self.subTest(at), self.installed():
+                faults = app_state_files.Faults(SimpleNamespace(engine=engine, hub=hub, appdata=appdata), "crash", at)
+                try:
+                    with faults.on():
+                        self.sync(self.a)
+                except app_state_files.Killed:
+                    pass
+                self.sync(self.a, state="synced")
+                self.both({NOTE: "note 1", OTHER: "other 1"})
+                self.assertEqual(self.kept(self.a) + self.kept(self.b), [])
+            if not faults.over:
+                break
+        self.assertGreater(at, 10)
 
     def test_into_another_empty_folder_the_data_comes_back(self) -> None:
         self.put(self.b, NOTE, "note 2")

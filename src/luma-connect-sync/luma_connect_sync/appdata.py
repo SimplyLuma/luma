@@ -388,6 +388,19 @@ class AppData(Journal, Versions, OldPlace):
         self.set_info(target.app, empty=here)
         return True
 
+    @staticmethod
+    def _above(target: Target) -> list[int] | None:
+        """The folder the app's is in, and its disk."""
+        with contextlib.suppress(OSError):
+            info = os.stat(target.folder.parent)
+            return [info.st_ino, info.st_dev]
+        return None
+
+    def _to_be_made(self, target: Target) -> bool:
+        """No disk is missing, the folder alone is: it was deleted, and the app, installed here, makes it at its first start."""
+        return not os.path.lexists(target.folder) and (above := self._above(target)) is not None and \
+            above == self.info(target.app).get("above") and target.app in targets(self.device)
+
     def local_changed(self, target: Target, base: dict | None) -> bool:
         dconf = dconf_paths(target.app) if target.kind == "flatpak" else []
         if base is None:
@@ -1391,8 +1404,10 @@ class AppData(Journal, Versions, OldPlace):
             return self._state(app, "local_only")
         base = self.base_manifest(target) if base_id else None
         if base and self._away(target, base):
-            return self._hold(target, "missing-folder", "waiting")
-        if base and self.info(app).get("empty") is not None and not any(True for _ in walk(target.folder, self.patterns_for(target))):
+            if not self._to_be_made(target):
+                return self._hold(target, "missing-folder", "waiting")
+            base = None                         # installed again and not opened yet: the account's state comes ahead of the first start
+        elif base and self.info(app).get("empty") is not None and not any(True for _ in walk(target.folder, self.patterns_for(target))):
             base = None                         # another folder, and still empty: new here, so the account's state comes back
         if not back:
             self._note_left(target, False)
@@ -1454,6 +1469,8 @@ class AppData(Journal, Versions, OldPlace):
                 self._unsent(target, False)
                 if self._folder_noted(info) != _inode(target.folder):
                     self.set_info(app, folder=_inode(target.folder))
+                if info.get("above") != (above := self._above(target)):
+                    self.set_info(app, above=above)
                 if choice.reason == "missing-folder":
                     return self._hold(target, "missing-folder", "waiting")      # nothing is here, and the account has a state
                 return self._state(app, "synced", reason="", detail={})
