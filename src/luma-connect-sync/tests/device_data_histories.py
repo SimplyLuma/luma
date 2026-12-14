@@ -204,9 +204,17 @@ class History(HELD):
 
     def elsewhere(self, account: str) -> str:
         mine, self.portal = self.portal, getattr(self.members[account], "portal", [])      # the fakes know one portal keyring
+        mark = self.home / ".var/app" / base.APP / "data/keyrings/.luma-sync"                # and one home folder
+        marks = [mark.with_name(name) for name in ("of-the-device", "of-the-other")]
+        for source, to in ((mark, marks[0]), (marks[1], mark)):
+            if source.exists():
+                source.replace(to)
         try:
             return self._elsewhere(account)
         finally:
+            for source, to in ((mark, marks[1]), (marks[0], mark)):
+                if source.exists():
+                    source.replace(to)
             self.members[account].portal, self.portal = self.portal, mine
 
     def _elsewhere(self, account: str) -> str:

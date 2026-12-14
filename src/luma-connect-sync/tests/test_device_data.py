@@ -81,7 +81,8 @@ class DeviceDataTests(AccountsBase):
         raise apps.Unavailable("not in this test")
 
     def _stamp(self) -> list[int]:
-        return [len(json.dumps(self.portal)), hash(json.dumps(self.portal)) & 0xffffffff] if self.portal else []
+        text = json.dumps(self.portal)
+        return [len(text), self.__dict__.setdefault("stamps", {}).setdefault(text, len(self.stamps) + 1)] if self.portal else []
 
     def _portal_write(self, _app: str, entries: list[dict]) -> None:
         names = [e["attributes"] for e in entries]
