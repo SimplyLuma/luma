@@ -27,19 +27,19 @@ def scene(name: str, now: int) -> dict:
     if name == "empty":
         return {"apps": [], "versions": {}, "devices": []}
     if name == "synced":
-        return {"apps": [row("org.example.Sketches", "Sketches", since=now - 240), row("org.example.Recipes", "Recipes", since=now - 3600)],
+        return {"apps": [row("org.example.Sketches", "Sketches", since=now - 240), row("org.projectluma.Tide", "Tide", since=now - 3600)],
                 "versions": {}, "devices": []}
     games = "com.openlator.OpenLator"
     return {
         "apps": [
             row(games, "OpenLator", since=now - 240, notice={"kind": "replaced", "id": "v-games-1", "device": "Zenbook", "time": _days(now, 3)}),
-            row("org.example.Recipes", "Recipes", since=now - 3600),
+            row("org.projectluma.Tide", "Tide", since=now - 3600),
             row("org.example.Films", "Films", "held", "large-files", _days(now, 1), device="Zenbook", count=1, size=int(3.4 * GB)),
             row("org.example.Archive", "Archive", "held", "large-database", _days(now, 6), device="Zenbook", size=int(1.7 * GB)),
             row("org.example.Sketches", "Sketches", "waiting", "app-open", _days(now, 0.2),
                 notice={"kind": "both-open", "id": "both-sketches", "devices": ["Zenbook", "Surface"]}),
             row("org.example.Models", "Models", "problem", "no-room", _days(now, 2), needed=int(3.1 * GB), free=int(1.2 * GB)),
-            row("org.example.Player", "Player", "off", "off", _days(now, 15)),
+            row("org.projectluma.VoiceMemos", "Voice Memos", "off", "off", _days(now, 15)),
             row("org.example.Editor", "Editor", "held", "other-source", None, device="Zenbook"),
             row("org.example.Journal", "Journal", "waiting", "app-update", _days(now, 4)),
             row("org.example.Scans", "Scans", "problem", "unreadable", _days(now, 1), path="data/scans/2026"),
@@ -47,10 +47,10 @@ def scene(name: str, now: int) -> dict:
         "versions": {
             games: [{"id": "v-games-1", "device": "Surface", "time": _days(now, 3), "size": int(412 * MB), "seen": False},
                     {"id": "v-games-2", "device": "Zenbook", "time": _days(now, 18), "size": int(36 * MB), "seen": True}],
-            "org.example.Recipes": [{"id": "v-recipes-1", "device": "Dell", "time": _days(now, 101), "size": 4 * MB, "seen": True}],
+            "org.projectluma.Tide": [{"id": "v-tide-1", "device": "Dell", "time": _days(now, 101), "size": 4 * MB, "seen": True}],
         },
         "devices": [{"device": "d-dell", "name": "Dell", "class": "computer", "last_seen": _days(now, 101),
-                     "apps": [{"app": "org.example.Recipes", "name": "Recipes"}]}],
+                     "apps": [{"app": "org.projectluma.Tide", "name": "Tide"}]}],
     }
 
 

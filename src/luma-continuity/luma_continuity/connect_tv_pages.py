@@ -17,7 +17,9 @@ import re
 
 from gi.repository import Gdk, GLib, Gtk, Pango
 
+from . import connect_apps as W
 from . import connect_overview as V
+from .connect_app_pages import BACK_KEYS, LiveCard, SAYS, _hours24
 from .connect_pages import TOGETHER, ic
 
 # The TV materials (Design Center mockups/tv/lumaui-tv.css, LumaUI's TV tokens) and Connect's marks (tv.html).
@@ -25,6 +27,7 @@ INK, INK2, INK3 = "rgba(247, 248, 250, 1)", "rgba(255, 255, 255, 0.74)", "rgba(2
 BAR, CHIP, WELL = "rgba(34, 36, 40, 0.62)", "rgba(74, 77, 83, 0.9)", "rgba(4, 6, 9, 0.45)"
 KEY = "linear-gradient(180deg, rgba(244, 245, 247, 1), rgba(208, 209, 212, 1))"
 KEY_INK = "rgba(21, 22, 25, 1)"
+BAD_KEY = "rgba(190, 30, 36, 1)"     # on the key
 OK, WARN, BAD, FILL, ON = "#69c27e", "#f2af48", "#f66d67", "#5aa3ec", "#2f8adc"
 BAR_EDGE = "inset 0 1.5tv 0 rgba(255, 255, 255, 0.14), 0 0 0 1.5tv rgba(0, 0, 0, 0.45), 0 18tv 44tv -10tv rgba(0, 0, 0, 0.55)"
 CHIP_EDGE = "inset 0 1.5tv 0 rgba(255, 255, 255, 0.16), 0 0 0 1.5tv rgba(0, 0, 0, 0.32), 0 2tv 5tv rgba(0, 0, 0, 0.35)"
@@ -156,6 +159,19 @@ def _rules() -> str:
 {w} box.cn-tv-switch.on > box {{ margin-left: 30tv; }}
 {w} box.cn-tv-gap {{ min-width: 72tv; }}
 
+/* App data: a reason's glyph before its words, what can be done with a version under it */
+{w} box.cn-tv-said {{ border-spacing: 8tv; }}
+{w} box.cn-tv-said image {{ -gtk-icon-size: 20tv; margin-top: 2tv; color: {INK3}; }}
+{w} box.cn-tv-dhd box.cn-tv-said image {{ -gtk-icon-size: 24tv; margin-top: 8tv; }}
+{w} box.cn-tv-said.bad image, {w} label.cn-tv-dline.bad {{ color: {BAD}; }}
+{w} box.cn-tv-row:focus-visible box.cn-tv-said image {{ color: alpha({KEY_INK}, 0.62); }}
+{w} label.lumaui-dialog-title {{ font-size: 32tv; font-weight: 700; }}
+{w} label.lumaui-dialog-body {{ font-size: 24tv; color: {INK2}; }}
+{w} box.cn-tv-page image.cn-tv-appbig {{ -gtk-icon-size: 110tv; }}
+{w} box.cn-tv-row.act {{ min-height: 48tv; margin-left: 68tv; }}
+{w} box.cn-tv-row.danger, {w} box.cn-tv-row.danger box.cn-tv-lead {{ color: {BAD}; }}
+{w} box.cn-tv-row.danger:focus-visible, {w} box.cn-tv-row.danger:focus-visible box.cn-tv-lead {{ color: {BAD_KEY}; }}
+
 /* a device's page (tv.html .dhd) */
 {w} box.cn-tv-dhd {{ border-spacing: 28tv; }}
 {w} box.cn-tv-dbig {{ min-width: 110tv; min-height: 110tv; border-radius: 32tv; background-color: {BAR}; box-shadow: {BAR_EDGE}; }}
@@ -224,6 +240,66 @@ def screen_unit(window: Gtk.Window) -> float:
         if geometry.width > 0 and geometry.height > 0:
             return tv_unit(geometry.width, geometry.height)
     return tv_unit(window.get_width() or 1920, window.get_height() or 1080) or 1.0
+
+
+class TvLiveRow(Gtk.Box):
+    """_tv_row with words that can change, as connect_app_pages.LiveRow: OK does `activate`."""
+
+    def __init__(self, lead: Gtk.Widget | None, trail: list[Gtk.Widget], activate=None, *css: str) -> None:
+        super().__init__(focusable=True)
+        for name in ("cn-tv-row", *css):
+            self.add_css_class(name)
+        if lead is not None:
+            lead.set_valign(Gtk.Align.CENTER)
+            self.append(lead)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True, valign=Gtk.Align.CENTER)
+        words.add_css_class("cn-tv-txt")
+        self.title, self.line = _label("", "cn-tv-title", wrap=True), _label("", "cn-tv-sub", wrap=True)
+        self.said = _said(self.line)
+        words.append(self.title)
+        words.append(self.said)
+        self.append(words)
+        for widget in trail:
+            widget.set_valign(Gtk.Align.CENTER)
+            self.append(widget)
+        if activate is not None:
+            keys = Gtk.EventControllerKey()
+            keys.connect("key-pressed", lambda _c, key, *_a: key in OK_KEYS and (activate() or True))
+            self.add_controller(keys)
+            click = Gtk.GestureClick()
+            click.connect("released", lambda *_a: activate())
+            self.add_controller(click)
+
+    def place(self, first: bool) -> None:
+        """The hairlines are the sheet's."""
+
+    def say(self, title: str, line: str = "", tone: str = "") -> None:
+        self.title.set_label(title)
+        _say_line(self.said, self.line, line, tone)
+        self.update_property([Gtk.AccessibleProperty.LABEL], [f"{title}, {line}" if line else title])
+
+
+OK_KEYS = (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_ISO_Enter, Gdk.KEY_Select, Gdk.KEY_space)
+
+
+def _said(line: Gtk.Label) -> Gtk.Box:
+    box = Gtk.Box()
+    box.add_css_class("cn-tv-said")
+    box.mark = Gtk.Image(valign=Gtk.Align.START, visible=False)
+    box.append(box.mark)
+    line.set_hexpand(True)
+    box.append(line)
+    return box
+
+
+def _say_line(box: Gtk.Box, line: Gtk.Label, words: str, tone: str = "") -> None:
+    line.set_label(words)
+    box.set_visible(bool(words))
+    box.mark.set_visible(tone in SAYS)
+    if tone in SAYS:
+        box.mark.set_from_icon_name(ic(SAYS[tone]))
+    for widget in (box, line):
+        (widget.add_css_class if tone == "bad" else widget.remove_css_class)("bad")
 
 
 class TvPagesMixin:
@@ -594,8 +670,178 @@ class TvPagesMixin:
                      "Turn it off in Settings › Luma account", trail=[chevron], activate=lambda: self._ov_settings("sync"))
         return scroller
 
+    # ── App data ───────────────────────────────────────────────────────────
+    def _tv_app_icon(self, app: str, size: int, css: str) -> Gtk.Widget:
+        icon = self._app_icon(app, ic("app-window"), self._tv_px(size))
+        if getattr(icon, "app_id", None) is None and not isinstance(icon, Gtk.Image):     # no icon of its own
+            return _tile(css, "app-window")
+        icon.add_css_class("cn-tv-app" if css == "cn-tv-lead" else "cn-tv-appbig")
+        return icon
+
+    def _tv_live(self, box: Gtk.Box, title: str | None, *, top: bool = False) -> LiveCard:
+        section = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        if title:
+            self._tv_heading(section, title)
+        card = self._tv_card(section)
+        if not title and not top:
+            section.set_margin_top(self._tv_px(40))
+        box.append(section)
+        return LiveCard(section, card)
+
+    def _tv_app_header(self, box: Gtk.Box, lead: Gtk.Widget, title: str) -> tuple:
+        header = Gtk.Box()
+        header.add_css_class("cn-tv-dhd")
+        lead.set_valign(Gtk.Align.CENTER)
+        header.append(lead)
+        words = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, valign=Gtk.Align.CENTER, hexpand=True)
+        name, line, under = _label(title, "cn-tv-h1", ellipsize=True), _label("", "cn-tv-dline", wrap=True), _label("", "cn-tv-dline", wrap=True)
+        said = _said(line)
+        for widget in (name, said, under):
+            words.append(widget)
+        header.append(words)
+        box.append(header)
+        return name, said, line, under
+
+    def _tv_start(self, scroller: Gtk.Widget, card: LiveCard, key: str | None, on: bool = True) -> None:
+        """A page opened with OK starts on its row ``key`` (its first, when that is gone); from the island the remote
+        stays there."""
+        def start() -> bool:
+            row = card.rows.get(key) or next((r for r in card.rows.values() if r.get_focusable()), None)
+            if row is not None and row.get_mapped():
+                self.set_focus_visible(True)
+                row.grab_focus()
+            return False
+        if on:
+            GLib.timeout_add(60, start)
+
+    def tv_apps_page(self) -> Gtk.Widget:
+        scroller, box = self._ap_page(None)
+        _name, said, line, _under = self._tv_app_header(box, _tile("cn-tv-dbig", "app-window"), "App data")
+        _under.set_visible(False)
+        cards, only, quiet = self._tv_live(box, None), self._tv_live(box, None), self._ap_quiet(box)
+
+        def make(row: dict) -> TvLiveRow:
+            return TvLiveRow(self._tv_app_icon(row["app"], 48, "cn-tv-lead"), [_label("", "cn-tv-val"), Gtk.Image(icon_name=ic("chevron-right"))],
+                             lambda app=row["app"]: self.ov_go(f"app:{app}"))
+
+        def say(made: TvLiveRow, row: dict) -> None:
+            made.say(row["name"], *W.line(row))
+            count, value = row.get("versions") or 0, made.get_last_child().get_prev_sibling()
+            value.set_label(f"{count} other {'version' if count == 1 else 'versions'}")
+            value.set_visible(bool(count))
+
+        def refresh() -> None:
+            apps, devices = W.ordered(self._ap_rows()), (self.apps or {}).get("devices") or []
+            _say_line(said, line, f"{len(apps)} {'app' if len(apps) == 1 else 'apps'} on this TV" if apps else "")
+            cards.show([(r["app"], r) for r in apps], make, say)
+            only.show([(d["device"], d) for d in devices],
+                      lambda d: TvLiveRow(_tile("cn-tv-lead", self._ap_device_icon(d)), [_label("Remove from List", "cn-tv-val")],
+                                          lambda: self._ap_remove_device(d)),
+                      lambda made, d: made.say(W.only_on(d), W.names(d)))
+            self._ap_say_quiet(quiet, self._ap_list_quiet(apps))
+        scroller.cn_refresh = refresh
+        refresh()
+        came, self.tv_app = getattr(self, "tv_app", None), None
+        self._tv_start(scroller, cards, came, bool(came))
+        return scroller
+
+    def tv_app_page(self, app: str) -> Gtk.Widget:
+        """OK on a version opens what can be done with it under it; Back returns to the list, on this app's row."""
+        scroller, box = self._ap_page(None)
+        self.tv_app = app
+        first = self._ap_row(app) or {"app": app, "name": ""}
+        name, said, line, under = self._tv_app_header(box, self._tv_app_icon(app, 110, "cn-tv-dbig"), first["name"])
+        told, here, kept = self._tv_live(box, None), self._tv_live(box, None), self._tv_live(box, "Other Versions")
+        quiet = self._ap_quiet(box)
+
+        def make_told(item: tuple) -> TvLiveRow:
+            what, found = item
+            if what == "said":
+                return TvLiveRow(_tile("cn-tv-lead", "refresh-cw" if found["kind"] == "replaced" else "app-window"), [])
+            if what == "use":
+                return TvLiveRow(_tile("cn-tv-lead", "history"), [], lambda: self._ap_use(app, found["id"]), "act")
+            return TvLiveRow(_tile("cn-tv-lead", "check"), [], lambda: self._ap_seen(app, found["id"]), "act")
+
+        def say_told(made: TvLiveRow, item: tuple) -> None:
+            what, found = item
+            made.say(*((found["title"], found["body"]) if what == "said" else ("Use This Version",) if what == "use" else ("OK",)))
+            made.set_focusable(what != "said")
+
+        def make_here(key: str) -> TvLiveRow:
+            if key == "room":
+                return TvLiveRow(_tile("cn-tv-lead", "cloud"), [Gtk.Image(icon_name=ic("chevron-right"))], lambda: self.ov_go("account"))
+            return TvLiveRow(_tile("cn-tv-lead", "refresh-cw"), [self._tv_switch({}, self._ap_on(app))],
+                             lambda: self._ap_category_on() and not self.app_setting and self._ap_set(app, not self._ap_on(app)))
+
+        def say_here(made: TvLiveRow, key: str) -> None:
+            if key == "room":
+                made.say("Storage", "See what uses your account")
+                return
+            made.say("Sync on this TV", "" if self._ap_category_on() else "App data is off on this TV")
+            switch, on = made.get_last_child(), self._ap_on(app)
+            (switch.add_css_class if on else switch.remove_css_class)("on")
+            switch.update_state([Gtk.AccessibleState.CHECKED], [int(Gtk.AccessibleTristate.TRUE if on else Gtk.AccessibleTristate.FALSE)])
+
+        def make_version(item: tuple) -> TvLiveRow:
+            what, row = item
+            key = row["id"]
+            if what == "version":
+                return TvLiveRow(_tile("cn-tv-lead", "history"), [Gtk.Image(icon_name=ic("chevron-down"))] if key else [],
+                                 (lambda: self._ap_select(key)) if key else None)
+            do = {"use": ("check", lambda: self._ap_use(app, key)), "files": ("folder-open", lambda: self._ap_files_of(app, key)),
+                  "delete": ("trash-2", lambda: self._ap_delete(app, key))}[what]
+            return TvLiveRow(_tile("cn-tv-lead", do[0]), [], do[1], "act", *(("danger",) if what == "delete" else ()))
+
+        def say_version(made: TvLiveRow, item: tuple) -> None:
+            what, row = item
+            if what != "version":
+                made.say({"use": "Use This Version", "files": "Show Files", "delete": "Delete…"}[what])
+                return
+            if not row["id"]:
+                made.say("No other versions")
+                return
+            words = W.version(row, self._ap_my_name(), hours24=_hours24())
+            made.say(words["title"] + (" (this TV)" if words["me"] else ""), "One moment…" if self.app_busy == (app, row["id"]) else words["line"])
+            made.get_last_child().set_from_icon_name(ic("chevron-up" if self.ov_version == row["id"] else "chevron-down"))
+
+        def refresh() -> None:
+            row, versions = self._ap_row(app), self.app_versions.get(app)
+            known = row is not None
+            name.set_label((row or first)["name"])
+            _say_line(said, line, *(W.line(row) if known else ("", "")))
+            under.set_label(W.under(row) if known else "")
+            under.set_visible(bool(under.get_label()))
+            found = W.notice(row) if known else None
+            told.show([(f"{what}:{found['id']}", (what, found)) for what in ("said", *(("use",) if found["kind"] == "replaced" else ()), "ok")]
+                      if found else [], make_told, say_told)
+            here.show(([("sync", "sync")] if known else []) + ([("room", "room")] if known and row.get("reason") == "no-room" else []),
+                      make_here, say_here)
+            rows = versions or ([{"id": ""}] if known and versions == [] else [])
+            if self.ov_version and not any(v["id"] == self.ov_version for v in rows):
+                self.ov_version = None
+            items = []
+            for version in rows:
+                items.append((f"version:{version['id']}", ("version", version)))
+                if version["id"] and version["id"] == self.ov_version and not self.app_busy:
+                    items += [(f"{what}:{version['id']}", (what, version)) for what in ("use", *(("files",) if self._ap_files() else ()), "delete")]
+            kept.show(items, make_version, say_version)
+            self._ap_say_quiet(quiet, self._ap_app_quiet(known, versions))
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", lambda _c, key, *_a: key in BACK_KEYS and (self.ov_go("apps") or True))
+        scroller.add_controller(keys)
+        scroller.cn_refresh = refresh
+        refresh()
+        if self.app_versions.get(app) is None:
+            self._ap_read_versions(app)
+        self._tv_start(scroller, told if told.rows else here, None)
+        return scroller
+
     def tv_page(self, place: str) -> Gtk.Widget:
         self.tv_style()
+        if place == "apps":
+            return self.tv_apps_page()
+        if place.startswith("app:"):
+            return self.tv_app_page(place[4:])
         if place == "account":
             return self.tv_account_page()
         if place.startswith("dev:"):

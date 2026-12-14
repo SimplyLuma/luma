@@ -172,9 +172,21 @@ def app_data(window, which: str) -> None:
                                 if r["id"] == "app_data" else r for r in CATEGORIES]}
     window.cloud = {**CLOUD, "account": {"name": "Alex"}, "profile": {**CLOUD["profile"], "name": "Alex", "email": "alex@example.com"}}
     window._ap_start()
-    window.ov_go({"app": f"app:{app}", "apps": "apps"}.get(place, "home"))
+    target = {"app": f"app:{app}", "apps": "apps"}.get(place, "home")
+    window.ov_go("apps" if TV and place == "app" else target)
     steps = {"chosen": lambda: window._ap_select("v-games-1"), "delete": lambda: window._ap_delete(app, "v-games-2"),
-             "used": lambda: window._ap_use(app, "v-games-1")}
+             "used": lambda: window._ap_use(app, "v-games-1"),
+             "more": lambda: more(window.content_bin).emit("clicked")}
+
+    def more(widget):
+        """The last version's ⋯."""
+        if widget.has_css_class("luma-icon-button"):
+            return widget
+        child, found = widget.get_first_child(), None
+        while child is not None:
+            found = more(child) or found
+            child = child.get_next_sibling()
+        return found
 
     def changed() -> None:          # the service says Changed while the page is open and scrolled
         rows = window.ov_bus.data.state["apps"]
@@ -198,7 +210,9 @@ def app_data(window, which: str) -> None:
         adjustment.set_value(float(os.environ.get("LUMA_CONFORM_CONNECT_SCROLL", "0")))
         return False
     GLib.timeout_add(300, scroll)
-    GLib.timeout_add(500, later)
+    if TV and place == "app":       # as with a remote: the list, then OK on the app, once the TV frame stands
+        GLib.timeout_add(900, lambda: window.ov_go(target) and False)
+    GLib.timeout_add(1500 if TV else 500, later)
 
 
 def build(app: Adw.Application) -> None:
@@ -206,6 +220,8 @@ def build(app: Adw.Application) -> None:
     A.install_style()
     theme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default())
     theme.add_search_path(str(Path(A.__file__).resolve().parents[1] / "data" / "icons"))
+    if os.environ.get("LUMA_CONFORM_CONNECT_ICONS"):     # an icon theme's folder, as the apps of the list have installed
+        theme.add_search_path(os.environ["LUMA_CONFORM_CONNECT_ICONS"])
     which = os.environ.get("LUMA_CONFORM_CONNECT_STATE", "home")
     window = A.ConnectWindow(app)
     window.set_default_size(*((1920, 1080) if TV else (1180, 820)))

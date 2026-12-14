@@ -77,7 +77,7 @@ class Notices(unittest.TestCase):
         self.notices.changed(GAME)
         self.assertEqual(len(self.shown), 2)            # no second question meanwhile
         self.open.clear()
-        self.notices.closed({GAME, "org.example.Recipes"})
+        self.notices.closed({GAME, "org.projectluma.Tide"})
         self.assertEqual(self.data.calls, [("use", GAME, "v-games-1")])
         self.notices.closed({GAME})
         self.assertEqual(len(self.data.calls), 1)

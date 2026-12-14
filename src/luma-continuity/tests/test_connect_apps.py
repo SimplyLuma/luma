@@ -32,12 +32,24 @@ class Words(unittest.TestCase):
     def test_every_state_says_why_and_since_when(self):
         said = {name: W.line(row, NOW) for name, row in self.rows.items()}
         self.assertEqual(said["OpenLator"], ("Synced 4 min ago", ""))
-        self.assertEqual(said["Player"], ("Off on this device · last synced 28 November", ""))
-        self.assertEqual(said["Editor"], ("This copy comes from another source than the one on Zenbook, so they don’t share data", ""))
-        self.assertEqual(said["Journal"], ("Waits until Journal is updated here · last synced 9 December", "wait"))
-        self.assertEqual(said["Models"], ("No room in your account: 2.9 GB needed, 1.1 GB free · last synced 11 December", "bad"))
-        self.assertEqual(said["Films"], ("1 large file is only on Zenbook · last synced yesterday", ""))
-        self.assertEqual(said["Scans"][0], "A folder of this app can’t be read · last synced yesterday")
+        self.assertEqual(said["Voice Memos"], ("Off on this device", ""))
+        self.assertEqual(said["Editor"], ("Comes from another source than on Zenbook, so it isn’t synced", ""))
+        self.assertEqual(said["Journal"], ("Waits until Journal is updated here", "wait"))
+        self.assertEqual(said["Models"], ("No room in your account: 2.9 GB needed, 1.1 GB free", "bad"))
+        self.assertEqual(said["Films"], ("1 large file is only on Zenbook", ""))
+        self.assertEqual(said["Scans"][0], "A folder of this app can’t be read")
+
+    def test_own_page_says_when_it_last_synced_once(self):
+        said = {r["name"]: W.under(r, NOW) for r in self.full["apps"]}
+        self.assertEqual(said["Scans"], "data/scans/2026 · Last synced yesterday")
+        self.assertEqual(said["Journal"], "Last synced 9 December")
+        self.assertEqual((said["Tide"], said["Editor"]), ("", ""))
+
+    def test_a_reason_is_short_and_repeats_nothing(self):
+        for row in self.full["apps"]:
+            words, _tone = W.line(row, NOW)
+            self.assertLessEqual(len(words), 80, words)         # one line on a desktop, two on a phone
+            self.assertNotIn("last synced", words)
 
     def test_a_missing_detail_makes_it_shorter(self):
         for name, row in self.rows.items():

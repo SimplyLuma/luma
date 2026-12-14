@@ -892,7 +892,7 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
         self.sidebar_status.add_css_class('caption');self.sidebar_status.add_css_class('dim-label')
         self.sidebar.append_footer(self.sidebar_status)
         self.sidebar.list.connect('row-selected',self._selected)
-        self.sidebar.list.connect('row-activated',self._selected)   # App data stays lit on an app's page, and leads back
+        self.sidebar.list.connect('row-activated',self._activated)   # App data stays lit on an app's page, and leads back
         self._fill_sidebar()
         island=Island();island.set_name('cn-island');island.set_hexpand(True)
         overlay=Gtk.Overlay(vexpand=True,hexpand=True)
@@ -1035,8 +1035,13 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
         if self.compact and self.sidebar_toggle is not None and self.sidebar_toggle.shown:self.sidebar_toggle.set_active(False)
         self.page_key=None;self._place_chrome();self._render_page()
 
+    def _activated(self,_list,row):
+        if row is not None and row.panel!=self.panel:self.select_panel(row.panel)
+
     def _selected(self,_list,row):
         if row is None or getattr(self,'marking',False):return
+        # The remote leaving a page for the island lands on the lit row: that opens nothing (Back leads from an app to the list).
+        if row.panel=='apps' and self.panel.startswith('app:') and self.ov_tv():return
         if row.panel!=self.panel:self.select_panel(row.panel)
 
     def _render_page(self):

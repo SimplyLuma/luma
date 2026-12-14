@@ -47,6 +47,7 @@ def style(appearance: dict) -> str:
 @define-color cn_ok #69c27e; @define-color cn_warn #f2af48; @define-color cn_bad #f66d67;
 window.cn box.cn-pagebox { padding: 26px 32px 120px; color: @luma_ink; }
 window.cn.cn-phone box.cn-pagebox { padding: 102px 16px 140px; }
+window.cn.cn-phone box.cn-pagebox.cn-live { padding-bottom: 24px; } /* the kit keeps the bar's room under it */
 window.cn label.cn-dim { color: @luma_muted; }
 window.cn label.cn-mid { color: @luma_ink_secondary; }
 
@@ -88,8 +89,11 @@ window.cn box.cn-row.cat:hover { background: alpha(@cn_fill, 0.6); }
 window.cn box.cn-row.cat.sel { background: @cn_fill; box-shadow: inset 0 0 0 1.5px @cn_prog; }
 window.cn label.cn-row-title { font-size: 13px; font-weight: 500; line-height: 18px; }
 window.cn label.cn-row-sub { margin-top: 2px; font-size: 12px; letter-spacing: 0.12px; line-height: 16px; color: @luma_muted; }
-window.cn label.cn-row-sub.wait { color: @cn_warn; }
-window.cn label.cn-row-sub.bad { color: @cn_bad; }
+window.cn label.cn-row-sub.wait { color: @luma_warning_ink; } /* words: the kit's inks, which read on white too */
+window.cn label.cn-row-sub.bad, window.cn label.cn-dhd-line.bad { color: @luma_danger_ink; }
+window.cn box.cn-said { border-spacing: 5px; }
+window.cn box.cn-said image { margin-top: 2px; color: @luma_muted; }
+window.cn box.cn-said.bad image { color: @luma_danger_ink; }
 window.cn box.cn-row.soon label.cn-row-title, window.cn box.cn-row.soon .cn-lead { opacity: 0.55; }
 window.cn box.cn-ri { min-width: 30px; min-height: 30px; border-radius: 9px; background: @cn_fill; }
 window.cn box.cn-ri image { color: @luma_ink_secondary; }
