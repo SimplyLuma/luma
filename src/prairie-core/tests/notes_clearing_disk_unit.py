@@ -55,14 +55,13 @@ class RemnantTests(Disk):
         """A nearly full disk: the library is never written anew for one page."""
         self.store.create_note(title="Large", body="Quaggawords " * 400_000)
         page = self.page(body="Zebrawords " * 2000)
+        self.store.connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
         reader = sqlite3.connect(self.path, isolation_level=None)       # so the journal stays to be looked at
         self.addCleanup(reader.close)
         reader.execute("BEGIN")
         reader.execute("SELECT count(*) FROM notes").fetchone()
-        self.store.connection.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()
-        before = self.journal().st_size
         self.clear(page)
-        self.assertLess(self.journal().st_size - before, 200_000)
+        self.assertLess(self.journal().st_size, 200_000)
         reader.execute("COMMIT")
         self.look()
         self.assertEqual((self.holding(), self.store.untidy()), (set(), False))
