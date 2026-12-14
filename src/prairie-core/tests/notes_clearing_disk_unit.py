@@ -55,7 +55,6 @@ class RemnantTests(Disk):
         """A nearly full disk: the library is never written anew for one page."""
         self.store.create_note(title="Large", body="Quaggawords " * 400_000)
         page = self.page(body="Zebrawords " * 2000)
-        self.look()
         reader = sqlite3.connect(self.path, isolation_level=None)       # so the journal stays to be looked at
         self.addCleanup(reader.close)
         reader.execute("BEGIN")
