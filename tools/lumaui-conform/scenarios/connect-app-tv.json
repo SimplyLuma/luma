@@ -1,0 +1,135 @@
+{
+ "app": "connect-app-tv",
+ "title": "Luma Connect on TV",
+ "about": "Luma Connect's places (src/luma-continuity) in TV posture through LumaUI's TV frame, against Design Center mockups/apps/connect/tv.html at 1920x1080: the island (Overview, the account, each device), Overview with the remote on Sync now, and a device's page with the remote on its island row. Synthetic data (tools/lumaui-conform/fixtures/connect_app.py with LUMA_POSTURE=tv mirrors data.js; this TV is Living room TV). Dark only.",
+ "spec": {
+  "root": "design-center",
+  "url": "mockups/apps/connect/tv.html",
+  "window": "#stage",
+  "ready": "html[data-ready]",
+  "viewport": {
+   "width": 1920,
+   "height": 1080
+  },
+  "exclude": [
+   ".bg",
+   ".shade",
+   "#clock"
+  ]
+ },
+ "gtk": {
+  "module": "connect_app",
+  "pythonpath": [
+   "src/luma-continuity",
+   "tools/lumaui-conform/fixtures"
+  ],
+  "app_id": "org.projectluma.Connect",
+  "build": {},
+  "env": {
+   "LUMA_POSTURE": "tv",
+   "GSETTINGS_BACKEND": "memory",
+   "LUMAUI_CONFORM_GSETTINGS": "[[\"org.gnome.desktop.background\", \"picture-uri\", \"'file://{run}/fixtures/room-prism.png'\"], [\"org.gnome.desktop.background\", \"picture-uri-dark\", \"'file://{run}/fixtures/room-prism.png'\"]]",
+   "LUMAUI_CONFORM_IGNORE_FADE": "1",
+   "LUMAUI_CONFORM_ICON_DIRS": "{run}/fixtures"
+  },
+  "monitor": "1920x1080",
+  "fixtures": [
+   "assets/wallpapers/prism.png",
+   "tests/fixtures/tv/room-prism.png",
+   "assets/icon-theme/Prairie/symbolic/actions/lumaui-laptop-symbolic.svg",
+   "assets/icon-theme/Prairie/symbolic/actions/lumaui-tablet-symbolic.svg",
+   "assets/icon-theme/Prairie/symbolic/actions/lumaui-tv-symbolic.svg",
+   "assets/icon-theme/Prairie/symbolic/actions/lumaui-smartphone-symbolic.svg",
+   "assets/icon-theme/Prairie/symbolic/actions/lumaui-cloud-symbolic.svg",
+   "assets/icon-theme/Prairie/symbolic/actions/lumaui-cloud-alert-symbolic.svg",
+   "assets/icon-theme/Prairie/symbolic/actions/lumaui-user-symbolic.svg",
+   "assets/icon-theme/Prairie/symbolic/actions/lumaui-key-round-symbolic.svg",
+   "assets/icon-theme/Prairie/symbolic/actions/lumaui-refresh-cw-symbolic.svg",
+   "assets/icon-theme/Prairie/symbolic/actions/lumaui-package-symbolic.svg",
+   "assets/icon-theme/Prairie/symbolic/actions/lumaui-app-window-symbolic.svg",
+   "assets/icon-theme/Prairie/symbolic/actions/lumaui-sliders-horizontal-symbolic.svg",
+   "assets/icon-theme/Prairie/symbolic/actions/lumaui-palette-symbolic.svg",
+   "assets/icon-theme/Prairie/symbolic/actions/lumaui-square-stack-symbolic.svg",
+   "assets/icon-theme/Prairie/symbolic/actions/lumaui-clipboard-symbolic.svg",
+   "assets/icon-theme/Prairie/symbolic/actions/lumaui-radar-symbolic.svg"
+  ],
+  "exclude": [
+   ".lumaui-tv-clock"
+  ]
+ },
+ "pairs": [
+  {
+   "name": "island",
+   "spec": "#island",
+   "gtk": "cn-sidebar"
+  }
+ ],
+ "text_aliases": {
+  "Changed on Surface Pro 11 and Dell XPS 14 before they synced. Both copies are kept.": "Changed on Surface Pro 11 and Living room TV before they synced. Both copies are kept.",
+  "Apps follow me": "Apps installed"
+ },
+ "icon_aliases": {
+  "luma-connect-cast": "cast",
+  "luma-connect-cloud-upload": "cloud-upload"
+ },
+ "states": [
+  {
+   "name": "home",
+   "about": "Overview: state with Sync now (the remote on it) and the quota, devices, needs a look, what syncs",
+   "themes": [
+    "dark"
+   ],
+   "spec": [],
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CONNECT_STATE": "home"
+     }
+    }
+   ]
+  },
+  {
+   "name": "fold",
+   "about": "?place=dev:fold: the phone's page, the remote on its island row",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "location.search = '?place=dev:fold'",
+     "wait": 2500
+    }
+   ],
+   "wait_for": "html[data-ready]",
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CONNECT_STATE": "fold"
+     }
+    }
+   ]
+  },
+  {
+   "name": "tv",
+   "about": "?place=dev:tv: this TV's own page",
+   "themes": [
+    "dark"
+   ],
+   "spec": [
+    {
+     "eval": "location.search = '?place=dev:tv'",
+     "wait": 2500
+    }
+   ],
+   "wait_for": "html[data-ready]",
+   "gtk": [
+    {
+     "env": {
+      "LUMA_CONFORM_CONNECT_STATE": "tv"
+     }
+    }
+   ]
+  }
+ ],
+ "phone_states": []
+}

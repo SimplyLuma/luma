@@ -9,6 +9,9 @@ plain-question | plain-kept | plain-account for an account without Connect Sync.
 App data (the service's own made-up scenes, luma_connect_sync/appdata_fake.py, answered as D-Bus would): apps |
 apps-synced | apps-empty | apps-error | apps-reading | app | app-chosen | app-delete | app-used | app-changed | app-gone,
 with LUMA_CONFORM_CONNECT_APP for the app and LUMA_CONFORM_CONNECT_SCROLL for how far down.
+
+With LUMA_POSTURE=tv (scenario connect-app-tv, mockups/apps/connect/tv.html) the window is this TV ("Living room
+TV", as tv.html sets it): home (the remote on Sync now), fold and tv (a device's page, the remote on its island row).
 """
 from __future__ import annotations
 
@@ -21,7 +24,7 @@ import gi  # noqa: E402
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, GLib, Gio, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 Gio.DBusProxy.new_for_bus = staticmethod(lambda *a, **k: None)
 from luma_continuity import application as A, cloud_sync  # noqa: E402
@@ -42,6 +45,11 @@ DEVICES = [
     {"device": "tv", "name": "Living room TV", "class": "tv", "form": "tv", "cpu": "Raspberry Pi 5", "arch": "aarch64",
      "model": None, "os": {"name": "Luma", "version": "2026.11.24"}, "this_device": False, "last_seen": NOW - 26 * 60 * MIN, "online": None},
 ]
+TV = os.environ.get("LUMA_POSTURE") == "tv"
+if TV:
+    # tv.html: this TV is "me" (seen now), the Dell another device seen 2 min ago.
+    DEVICES[0].update(this_device=False)
+    DEVICES[3].update(this_device=True, last_seen=NOW, online=True)
 IDS = [d["device"] for d in DEVICES]
 
 
@@ -70,6 +78,8 @@ CATEGORIES = [
     row("setup", "appearance", "Appearance", "connect-sync", ["ok"] * 4),
     row("setup", "wallpaper", "Wallpaper", "connect-sync", ["ok", "own", "ok", "ok"]),
     row("setup", "keyboard", "Keyboard", "connect-sync", ["ok", "ok", "ok", "na"]),
+    {**row("setup", "dock", "Dock", "connect-sync", ["ok", "ok", "na", "na"]), "label": "Use the same dock as your other computers",
+     "dock_group": "computer"},
     row("setup", "wifi", "Wi-Fi networks", "connect-sync", ["soon"] * 4, state="soon", enabled=False),
     row("setup", "passwords", "Passwords", "connect-sync", ["soon"] * 3 + ["na"], state="soon", enabled=False),
     row("between", "continue", "Continue", "connect-sync", ["ok"] * 4),
@@ -79,7 +89,7 @@ STATE = {"state": "attention", "member": True, "last_sync": NOW - 2 * MIN, "reco
 STORAGE = {"used": 1615264047, "quota": 10737418240, "measured": True,
            "kinds": [{"kind": "things", "bytes": 920 * 2 ** 20}, {"kind": "app_data", "bytes": 520 * 2 ** 20},
                      {"kind": "settings", "bytes": 180 * 2 ** 20}]}
-CLOUD = {"signed_in": True, "reachable": True, "account": {"name": "Nick"}, "device": {"id": "dell"}, "devices": [],
+CLOUD = {"signed_in": True, "reachable": True, "account": {"name": "Nick"}, "device": {"id": "tv" if TV else "dell"}, "devices": [],
          "profile": {"name": "Nick", "email": "nick@example.com", "email_verified": True, "email_verified_by": "Google",
                      "sign_in": {"method": "google", "name": "Google"}},
          "services": []}
@@ -198,7 +208,7 @@ def build(app: Adw.Application) -> None:
     theme.add_search_path(str(Path(A.__file__).resolve().parents[1] / "data" / "icons"))
     which = os.environ.get("LUMA_CONFORM_CONNECT_STATE", "home")
     window = A.ConnectWindow(app)
-    window.set_default_size(1180, 820)
+    window.set_default_size(*((1920, 1080) if TV else (1180, 820)))
     window.state = {"account_status": "signed_out", "enabled": True,
                     "companion_devices": [{"fingerprint": "fold", "name": "Pixel 9 Pro Fold", "reachable": True}],
                     "sync": {"items": [{"id": "clipboard", "label": "Clipboard", "enabled": True, "available": True}]}}
@@ -217,6 +227,10 @@ def build(app: Adw.Application) -> None:
     window._update()
     if window.ov is None:
         window.select_panel("account" if which == "account" else "sync")
+    elif TV and which in ("fold", "tv"):
+        # ?place=dev:<id>: that device's page, the remote on its row in the island.
+        window.ov_go(f"dev:{which}")
+        GLib.timeout_add(400, lambda: (window.set_focus_visible(True), window.rows[f"dev:{which}"].grab_focus(), False)[2])
     elif which == "device":
         window.ov_go("dev:surface")
     elif which == "account":

@@ -255,7 +255,7 @@
       "id": "tv-page-edge-fade",
       "doc": "lumaui-deviations.md: tv-page-edge-fade",
       "reason": "Nick ruled (2026-11-01) that a TV page's edge fades are longer and eased (about 128 at the bottom) instead of the mockup's 40 linear mask, so a glyph in the bottom strip stands on a different ground. Glyph colour only, in that strip.",
-      "apps": ["tv-connect", "tv-settings"],
+      "apps": ["tv-connect", "tv-settings", "connect-app-tv"],
       "subject": "^icon ",
       "prop": "^colour$",
       "min_y": 952,
@@ -492,6 +492,33 @@
       "subject": "^switch \"",
       "prop": "^surface colour$",
       "max_delta": 5
+    },
+    {
+      "id": "connect-tv-island-rows",
+      "doc": "lumaui-deviations.md: connect-tv-island-rows",
+      "apps": ["connect-app-tv"],
+      "reason": "tv.html draws the island's places (Overview, the account, each device) as plain <div class=\"row\"> without a role; LumaUI's island row is a NavigationRow, one control for the remote and screen readers, as the other TV mockups mark theirs (role=\"button\"). Nothing on screen differs.",
+      "subject": "^button \"[^\"]+\"$",
+      "prop": "^extra$",
+      "max_x": 500
+    },
+    {
+      "id": "connect-tv-island-hairline",
+      "doc": "lumaui-deviations.md: connect-tv-island-hairline",
+      "apps": ["connect-app-tv"],
+      "reason": "The island's section hairline is 1.5 TV units (8 above and below); the kit's frame lays it out on whole pixels, so the island is 1.5 px shorter above it and the device rows under it sit up to 2 px higher. Position of those rows' names and glyphs only, in the island.",
+      "subject": "^(text \"[^\"]+\"|icon (laptop|tablet|smartphone|tv))$",
+      "prop": "^position$",
+      "max_delta": 2.5,
+      "max_x": 500
+    },
+    {
+      "id": "connect-tv-cloud-alert-geometry",
+      "doc": "lumaui-deviations.md: connect-tv-cloud-alert-geometry",
+      "apps": ["connect-app-tv"],
+      "reason": "The Design Center's cloud-alert is lucide-static 0.460 (the cloud's arc ends at y 9); Prairie's lumaui-cloud-alert-symbolic is the later Lucide drawing (the arc ends at y 8), one unit taller. At TV sizes (26, 40) its ink is 1.1 to 1.6 px taller. Ink size of that glyph only.",
+      "subject": "^icon cloud-alert$",
+      "prop": "^size$"
     },
     {
       "id": "depot-identity-chevron",
