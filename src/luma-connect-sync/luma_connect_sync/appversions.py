@@ -2,6 +2,7 @@
 """The other versions of an app's data: kept, listed, used, opened, merged and swept."""
 from __future__ import annotations
 
+import contextlib
 import errno
 import filecmp
 import glob
@@ -220,9 +221,9 @@ class Versions:
                     (self.root / "manifests" / f"opened-{opened.name}.json").unlink(missing_ok=True)
 
     def _keep_state(self, target: Target, manifest: dict, *, winner: str, notice: bool = True, label: str | None = None,
-                    picked: bool = False) -> None:
+                    picked: bool = False) -> bool:
         """Keep a state whole before another takes its place. Nothing else has happened yet: stopped here, it is kept twice
-        under one name at most."""
+        under one name at most. Returns whether it wasn't there, whole, before."""
         state = manifest.get("state") or state_of(manifest, None).id          # type: ignore[union-attr]
         was = self._versions(target, own=True).get(state)
         # A device's versions are in the order they were kept in, whatever its clock did in between.
@@ -234,7 +235,7 @@ class Versions:
             if (again["seen"] is None, again["picked"]) != (was.get("seen") is None, bool(was.get("picked"))) or abs(kept - was["kept"]) > 600:
                 self.engine.save(target.zone, f"version:{state}", again)
                 self.changed(target.app)
-            return
+            return False
         if label and label != target.zone:
             manifest = self._carried(target, {**manifest, "state": state}, label)
         record = {"state": state, "snapshot": manifest["_snapshot"], "manifest": manifest["_blobs"], "device": manifest.get("device", ""),
@@ -245,11 +246,12 @@ class Versions:
                                    for entry in rows.values() if entry.get("large")})[:200]}
         if not travels(manifest) and not any(entry["t"] != "d" for entry in view(manifest, self.arch).values()) and \
                 not any(dump.strip() for dump in (manifest.get("dconf") or {}).values()):
-            return                          # nothing in it
+            return False                    # nothing in it
         ok, current = self.engine.save(target.zone, f"version:{state}", record)
         if not ok and not current:
             raise SnapshotAborted("the state that would be replaced couldn't be kept")
         self.changed(target.app)
+        return ok
 
     def _readable(self, target: Target, state: str) -> bool:
         """Whether every piece of a kept version is in the account: one that was kept while a sweep ran may lack some."""
@@ -378,13 +380,21 @@ class Versions:
         if not re.fullmatch(r"[0-9a-f]{32}", state):
             return self.use_copy(target, state)
         with self._asked(target):
-            for _attempt in range(3):
-                used = self._use_version(target, state)
-                if used is not None:
-                    return used
-            raise SnapshotAborted("The account is busy. Try again in a moment.")
+            made: list[str] = []
+            try:
+                for _attempt in range(3):
+                    used = self._use_version(target, state, made)
+                    if used is not None:
+                        return used
+                raise SnapshotAborted("The account is busy. Try again in a moment.")
+            except (SyncStateError, SnapshotAborted, HubError):
+                # Nothing was replaced. What was kept for it may lack pieces (another device swept meanwhile), and is in the folder.
+                for one in dict.fromkeys(made):
+                    with contextlib.suppress(HubError):
+                        self._forget_version(target, one)
+                raise
 
-    def _use_version(self, target: Target, state: str) -> list[str] | None:
+    def _use_version(self, target: Target, state: str, made: list[str]) -> list[str] | None:
         manifest = self._version(target, state)
         self._recover(target)
         self._settle(target)
@@ -403,11 +413,13 @@ class Versions:
             raise SyncStateError("large_database", "A large database of this version is only on another device.")
         if look["state"] and look["state"] != account.get("state"):
             _snapshot, mine = self.snapshot(target, None, self.base_manifest(target), look=look, now=account)
-            self._keep_state(target, mine, winner=self.device_name, notice=False, picked=True)
+            if self._keep_state(target, mine, winner=self.device_name, notice=False, picked=True):
+                made.append(look["state"])
         self._keep_state(target, {**account, "_blobs": head["manifest"], "_device_name": head.get("device_name")},     # type: ignore[index]
                          winner=self.device_name, notice=False, picked=True)
         if not self._steady(target, at):
             return None
+        made.clear()
         self.apply(target, manifest, sent=look, account={**account, "chosen": {key: value for key, value in manifest.items() if not key.startswith("_")}} if manifest["state"] != account.get("state") else account)
         self.local.delete(f"merged:{target.app}")                   # the account's list stays: what was turned down isn't offered
         self.use_log.seen(target.app, front=True, input=True)       # the person chose it here, now
