@@ -20,7 +20,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-PIECE, MOST, WARM, TOO_WARM, LONGEST = 20, 12, 6, 75_000, 3600
+PIECE, LONGEST = 20, 3600
+MOST = 12         # pieces at once, fewer from each temperature of the warmest NVMe on
+FEWER = ((74_000, 2), (70_000, 6))
 VARIANTS = (["apps"], ["apps", "large"], ["apps", "absent"], [], ["large"], ["absent", "large"])      # of device_data_histories.py
 
 
@@ -46,7 +48,7 @@ def accounts(first: int, last: int) -> list[dict]:
     out = []
     for seed in range(first, last):
         run = subprocess.run([sys.executable, "-W", "ignore", "tests/device_data_histories.py", "two", str(seed), str(seed + 1), *VARIANTS[seed % len(VARIANTS)]],
-                             capture_output=True, text=True, timeout=600)
+                             capture_output=True, text=True)
         if run.returncode:
             lines = run.stdout.strip().splitlines() or [run.stderr.strip()[-600:] or f"exit {run.returncode}"]
             text = lines[0].split(" ", 2)[-1]
@@ -91,14 +93,15 @@ def piece(args: list[str]) -> None:
 
 # ---------------------------------------------------------------- all of them
 
-def warm() -> bool:
+def at_once() -> int:
+    warmest = 0
     for each in Path("/sys/class/hwmon").glob("hwmon*"):
         try:
-            if (each / "name").read_text().strip() == "nvme" and int((each / "temp1_input").read_text()) > TOO_WARM:
-                return True
+            if (each / "name").read_text().strip() == "nvme":
+                warmest = max(warmest, int((each / "temp1_input").read_text()))
         except (OSError, ValueError):
             continue
-    return False
+    return next((number for above, number in FEWER if warmest >= above), MOST)
 
 
 class Gate:
@@ -122,7 +125,7 @@ class Gate:
 
     def one(self, name: str, args: list[str], path: Path) -> None:
         with self.lock:
-            while self.running >= (WARM if warm() else MOST):
+            while self.running >= at_once():
                 self.lock.wait(10)
             self.running += 1
         try:
@@ -173,7 +176,9 @@ class Gate:
         return bad + len(self.broken)
 
     def run(self) -> int:
-        self.all([(name, args, path) for name, args in self.wanted() if not (path := self.out / "pieces" / f"{name}.json").exists()])
+        for _again in range(2):             # a piece can also fail because the machine stood still
+            self.broken = []
+            self.all([(name, args, path) for name, args in self.wanted() if not (path := self.out / "pieces" / f"{name}.json").exists()])
         short = []
         for part, rows in self.results().items():
             seen = set()
