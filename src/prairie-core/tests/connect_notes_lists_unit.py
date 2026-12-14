@@ -298,6 +298,21 @@ class System(Case):
         self.put(1, "x milk", "- eggs", "- bread", "- tea")
         self.one_page("x milk", "- eggs", "- tea", "- rice")
 
+    def test_ticked_there_and_the_line_perhaps_changed_here(self):
+        """The host counts a page with another tick as the same version: it is not sent over unseen."""
+        self.start()
+        self.put(0, "x milk", "- eggs", "- bread")
+        self.put(1, "- eggs", "- bread", "- cream")
+        self.settle()
+        for store in self.stores():
+            there = [shown({"body": note.body, "runs": note.runs}) for note in store.list_notes()]
+            self.assertIn(["x milk", "- eggs", "- bread"], there)
+            self.assertIn(["- eggs", "- bread", "- cream"], there)
+            self.assertEqual(len(there), 2)
+        sent = self.sent()
+        self.settle()
+        self.assertEqual(self.sent(), sent, "at rest")
+
     def kept(self, store):
         return [tuple(row) for row in store.connection.execute("SELECT note_id,page FROM note_synced")]
 

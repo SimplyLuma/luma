@@ -765,6 +765,10 @@ class NotesDeltaSync:
                                 self.held.add(note_id)
                                 look_again = look_again or earlier is None
                             continue
+                        if merged is None and etag != local_etag(mine) and self._formatted_there(store, mine, item):
+                            # Other words here: what was ticked there would go unseen under them.
+                            counts["kept"] += self._keep_conflicts([dict(item, deleted=False)], live, trashed, formatted=True)
+                            continue
                         unchanged_here = merged is item     # What was ticked here is ticked there.
                     if local_etag(mine) == etag:
                         # Already the same here (a first pull, or both sides
@@ -1142,6 +1146,12 @@ class NotesDeltaSync:
             return None
         return item if merged is item else {**merged, "attachments": pictures, "etag": note_etag(
             merged["title"], merged["body"], merged["folder_id"], merged["favorite"], pictures)}
+
+    def _formatted_there(self, store: NotesStore, mine: Note, item: dict) -> bool:
+        known = self.record["notes"].get(mine.id) or {}
+        base = notes_versions.page(store, mine.id, known.get("etag"), known.get("meta"))
+        return (base is not None and store.page_state(mine.id) is None
+                and (base["meta"].get("runs") or []) != (item["meta"].get("runs") or []))
 
     def _merge_refused(self, store: NotesStore, mine: Note | None, item: dict, names: dict) -> bool | None:
         """The host had a newer version of this page when it was sent: merged into it, it goes up again. False: the
@@ -1577,8 +1587,9 @@ class NotesDeltaSync:
         yield batch, deletes
 
     def _keep_conflicts(self, conflicts: list[dict], live: dict[str, Note], trashed: dict[str, Note],
-                        bases: dict | None = None) -> int:
+                        bases: dict | None = None, *, formatted: bool = False) -> int:
         """Keep the host's copy of every page it would not take, then send ours.
+        ``formatted``: a version is its formatting too, not only what its etag counts.
 
         The host's version is saved here as a page of its own, next to this
         device's version, so both survive; this device's version then becomes
@@ -1600,7 +1611,7 @@ class NotesDeltaSync:
                     acked[note_id] = {"etag": theirs_etag, "sent": ""}
                     continue
                 same = mine is not None and local_etag(mine) == theirs_etag
-                version = kept_version(note_id, theirs_etag)
+                version = kept_version(note_id, theirs_etag + (f"|{_details_digest(conflict)}" if formatted else ""))
                 if (not same and not conflict.get("deleted")
                         and (version in kept_versions or store.has_kept_version(version))):
                     # Guard: this version is already kept here; a second copy
