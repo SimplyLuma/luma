@@ -5,10 +5,12 @@ from __future__ import annotations
 import os
 import sys
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from luma_connect_sync import engine  # noqa: E402
 from test_sync import Base  # noqa: E402
 
 
@@ -33,6 +35,91 @@ class WholeWriteTests(Base):
                 self.assertEqual(sorted(listed), sorted(names))
                 a.engine.refresh_zones()
                 self.assertEqual(a.engine.fetch(label), [])
+
+    def missing(self):
+        """a as an earlier version left it: it never saw the end of a long write, and has read on since."""
+        a, b = self.device("a"), self.device("b")
+        a.account.setup(os.urandom(32))
+        self.joined(a, b)
+        b.engine.save_many("passwords", {f"p{i}": {"v": i} for i in range(199)})
+        b.engine.save_many("passwords", {f"q{i}": {"v": i} for i in range(5)})
+        self.look_as_before(a)
+        self.assertEqual(len(a.engine.all("passwords")), 200, "the earlier fault")
+        return a, b
+
+    def look(self, device) -> list[str]:
+        device.engine.refresh_zones()
+        return sorted(name for name, _value, _writer in device.engine.fetch("passwords"))
+
+    def look_as_before(self, device) -> None:
+        """The earlier version's: it kept no word of having read everything."""
+        with mock.patch.object(engine, "whole_writes", lambda page: (page["records"], page["seq"])):
+            self.look(device)
+        device.local.delete(f"read_whole:{device.engine.zone('passwords')['zone']}")
+
+    def test_what_was_missed_comes_once(self) -> None:
+        a, _b = self.missing()
+        self.assertEqual(self.look(a), ["q1", "q2", "q3", "q4"], "nothing that was known is said to have changed")
+        self.assertEqual(len(a.engine.all("passwords")), 204)
+        with mock.patch.object(a.engine.hub, "get", side_effect=a.engine.hub.get) as get:
+            a.engine.refresh_zones()
+            get.reset_mock()
+            self.assertEqual(a.engine.fetch("passwords"), [])
+            self.assertFalse([c for c in get.call_args_list if "after=0" in c.args[0]], "once, not at every look")
+
+    def test_nothing_deleted_comes_back(self) -> None:
+        a, b = self.missing()
+        b.engine.save("passwords", "q1", None)                          # missed here, deleted there since
+        b.engine.save("passwords", "p7", None)
+        self.assertEqual(self.look(a)[:1], ["p7"])
+        self.assertTrue(a.engine.save("passwords", "p3", None)[0])       # deleted here and sent
+        gone = {"q1", "p7", "p3"}
+        self.assertFalse(gone & set(a.engine.all("passwords")))
+        self.look(b)
+        self.assertFalse(gone & set(b.engine.all("passwords")))
+
+    def test_a_deletion_on_its_way_is_not_undone(self) -> None:
+        """Deleted in the store, not sent yet: a store goes by what a look says has changed and by the version it knew."""
+        a, _b = self.missing()
+        known = a.local.mirror(a.engine.zone("passwords")["zone"], "p9")
+        self.assertNotIn("p9", self.look(a))
+        self.assertEqual(a.local.mirror(a.engine.zone("passwords")["zone"], "p9"), known)
+        self.assertTrue(a.engine.save("passwords", "p9", None)[0], "the deletion goes out without a conflict")
+        self.look(a)
+        self.assertNotIn("p9", a.engine.all("passwords"))
+
+    def test_a_deletion_that_was_missed(self) -> None:
+        a, b = self.device("a"), self.device("b")
+        a.account.setup(os.urandom(32))
+        self.joined(a, b)
+        b.engine.save_many("passwords", {f"p{i}": {"v": i} for i in range(199)} | {"y": {"v": 0}, "z": {"v": 0}})
+        self.look(a)
+        b.engine.save_many("passwords", {f"p{i}": {"v": -i} for i in range(199)})
+        b.engine.save_many("passwords", {"y": None, "z": None})
+        self.look_as_before(a)
+        left = {"y", "z"} & set(a.engine.all("passwords"))
+        self.assertEqual(len(left), 1, "the earlier fault")
+        self.assertEqual(self.look(a), sorted(left))
+        self.assertFalse({"y", "z"} & set(a.engine.all("passwords")))
+
+    def test_stopped_in_the_middle(self) -> None:
+        a, _b = self.missing()
+        a.engine.refresh_zones()
+        with mock.patch.object(type(a.local), "set_token", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            a.engine.fetch("passwords")
+        self.look(a)
+        self.assertEqual(len(a.engine.all("passwords")), 204)
+
+    def test_a_short_list_is_not_read_again(self) -> None:
+        a, b = self.device("a"), self.device("b")
+        a.account.setup(os.urandom(32))
+        self.joined(a, b)
+        b.engine.save_many("passwords", {f"p{i}": {"v": i} for i in range(40)})
+        self.look(a)
+        a.local.delete(f"read_whole:{a.engine.zone('passwords')['zone']}")      # as after an earlier version
+        with mock.patch.object(a.engine.hub, "get", side_effect=a.engine.hub.get) as get:
+            self.look(a)
+            self.assertFalse([c for c in get.call_args_list if "after=0" in c.args[0]])
 
 
 if __name__ == "__main__":

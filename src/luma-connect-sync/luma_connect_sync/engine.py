@@ -38,6 +38,8 @@ def state_directory(device: str) -> Path:
 
 MAX_MISSING_KEYS = 1000     # of one zone; more is nobody's real count
 
+LONG_ZONE = 150         # fewer records than a page of changes has: LocalState.read_whole
+
 
 class KeyComes(CryptoError):
     """A zone key is sealed with an account key this device hasn't taken yet. What it seals is read later."""
@@ -99,6 +101,13 @@ class LocalState:
             self.db.execute("INSERT INTO mirror VALUES(?,?,?,?,?,?,?) ON CONFLICT(zone,name) DO UPDATE SET version=excluded.version,"
                             "deleted=excluded.deleted,value=excluded.value,writer=excluded.writer,updated_at=excluded.updated_at",
                             (zone, name, version, 1 if value is None else 0, None if value is None else json.dumps(value), writer, updated))
+
+    def read_whole(self, zone: str) -> bool:
+        """Whether nothing of the zone was missed: earlier versions lost records of a write that a page of 200 changes cut.
+        A zone with few records here never had such a page."""
+        with self.lock:
+            return bool(self.get(f"read_whole:{zone}")) or \
+                self.db.execute("SELECT COUNT(*) FROM mirror WHERE zone=?", (zone,)).fetchone()[0] < LONG_ZONE
 
     def forget_zone(self, zone: str) -> None:
         with self.lock:
@@ -345,8 +354,11 @@ class Engine:
             return []
         zone = info["zone"]
         changed = []
-        after = self.local.token(zone)
-        if (self.listing_fresh or self.listing_current()) and isinstance(info.get("seq"), int) and after >= info["seq"]:
+        before = after = self.local.token(zone)
+        again = bool(before) and not self.local.read_whole(zone)
+        if again:
+            after = 0           # once: what is known here is passed over, so nothing but a missed change comes of it
+        elif (self.listing_fresh or self.listing_current()) and isinstance(info.get("seq"), int) and after >= info["seq"]:
             return changed      # nothing newer in the zone as listed at the start of this cycle, or since the last wake
         read = None             # how far to remember, when a record's key comes with the next account key
         while True:
@@ -360,12 +372,16 @@ class Engine:
                     continue
                 except (CryptoError, ValueError, KeyError):
                     continue        # unreadable or forged: ignored, never applied
+                if again and row["version"] <= self.local.mirror(zone, name)[0]:
+                    continue
                 self.local.set_mirror(zone, name, row["version"], value, writer, row["updated_at"])
                 changed.append((name, value, writer))
             after = upto
             if not page["more"]:
                 break
-        self.local.set_token(zone, after if read is None else read)
+        self.local.set_token(zone, max(before, after if read is None else read))
+        if read is None and (again or not before):
+            self.local.put(f"read_whole:{zone}", True)
         return changed
 
     def get(self, label: str, name: str) -> tuple[int, object | None]:

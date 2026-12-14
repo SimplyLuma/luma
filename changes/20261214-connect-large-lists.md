@@ -5,4 +5,4 @@ packages: [luma-connect-sync]
 highlight: false
 ---
 Summary: Long lists sync completely
-Details: When an account had more than 200 entries of one kind, such as passwords, some could be missing on another device. Now every entry arrives.
+Details: When an account had more than 200 entries of one kind, such as passwords, some could be missing on another device. Now every entry arrives, and what was missed before is fetched once.
