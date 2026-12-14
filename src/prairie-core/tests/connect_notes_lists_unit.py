@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """A list changed on two or three devices between two syncs is one page afterwards (notes_merge), in the system's
 sync and in the Notes app's own. Made-up lists."""
+import copy
 import json
 import sqlite3
 import unittest
@@ -244,6 +245,46 @@ class System(Case):
         self.b.state = json.loads(state)
         self.put(1, *self.lines(1), "- jam")
         self.one_page("x milk", "- eggs", "- bread", "- tea", "- jam")
+
+    def host_went_back(self, writes=1):
+        """Another device wrote there since, without the version this one sent."""
+        self.start()
+        then = copy.deepcopy((self.hub.rows, self.hub.revision))
+        self.put(0, *BASE, "- tea", "- jam")
+        self.sync(0)
+        self.put(0, "x milk", *BASE[1:], "- tea", "- jam", title="Shop")
+        self.sync(0)
+        self.hub.rows, self.hub.revision = then
+        for count in range(writes):
+            self.put(1, *BASE, *["- rice"] * (count + 1))
+            self.sync(1)
+        self.put(0, "x milk", *BASE[1:], "- tea", "- jam", "- oil", title="Shop")
+        self.settle()
+        for store in self.stores():
+            there = {line for note in store.list_notes() for line in note.body.split("\n")}
+            self.assertLessEqual({"tea", "jam", "oil", "rice"}, there)
+
+    def test_the_host_went_back_and_another_device_wrote_there(self):
+        self.host_went_back()
+
+    def test_the_host_went_back_and_is_further_than_before(self):
+        self.host_went_back(writes=6)
+
+    def test_the_last_line_deleted_there_while_this_page_changes(self):
+        """It looks the same as a host that went back: both stay. With another of the last lines there, it is one."""
+        self.start()
+        self.put(0, *BASE, "- tea", "- jam")
+        self.settle()
+        self.put(0, "x milk", *BASE[1:], "- tea", "- jam")
+        self.put(1, *BASE, "- tea")
+        self.one_page("x milk", *BASE[1:], "- tea")
+        self.put(0, "x milk", *BASE[1:], "- tea", "- oil")
+        self.settle()
+        self.put(0, "x milk", "x eggs", "- bread", "- tea", "- oil")
+        self.put(1, "x milk", *BASE[1:], "- tea")
+        self.sync(1)
+        self.settle()
+        self.assertEqual([len(store.list_notes()) for store in self.stores()], [2, 2])
 
     def test_the_answer_was_lost(self):
         self.start()

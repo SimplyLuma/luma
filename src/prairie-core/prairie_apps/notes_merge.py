@@ -490,6 +490,8 @@ def merge(base: dict | None, mine: dict, theirs: dict, *, settle: bool = False, 
         else:
             title = _three(base["title"], mine["title"], theirs["title"])
             old = _lines(base)
+            if yours != old and not _follows(old, yours, base.get("came") or []):
+                return None
             before = _parts(base, old)
             _three(before, *parts)
             ink = _three(before[2], parts[0][2], parts[1][2])
@@ -516,6 +518,26 @@ def merge(base: dict | None, mine: dict, theirs: dict, *, settle: bool = False, 
     elif (body, runs) == written[0]:
         runs = tuple(mine["runs"])
     return {"title": title, "body": body, "runs": [dict(run) for run in runs], **_place(base, mine, theirs, place)}
+
+
+def came(page: dict, before: dict | None) -> list[int]:
+    """With which version the words of each line of a synced version came, counted in versions that brought any.
+    ``before``: the version synced before it, with its ``came``."""
+    try:
+        lines, old = _lines(page), _lines(before) if before else []
+    except _Unclear:
+        return []
+    counts = (before or {}).get("came") or [0] * len(old)
+    known, now = {line.token: count for line, count in zip(old, counts)}, max(counts, default=-1) + 1
+    return [known.get(line.token, now) if line.filled() else 0 for line in lines]
+
+
+def _follows(base: list[_Line], theirs: list[_Line], counts: list[int]) -> bool:
+    """Whether their version was surely written after ``base``: it has one of the last lines that came to it. One
+    that has none may have been written on an earlier version, on a host that went back to a copy of its data; what
+    it lacks was then never deleted."""
+    last, there = max(counts, default=0), {line.token for line in theirs}
+    return not last or any(count == last and line.token in there for line, count in zip(base, counts))
 
 
 def moved(old: str, new: str, at: int) -> int:
@@ -557,7 +579,7 @@ def items(base: dict | None, mine: dict, theirs: dict, **how) -> dict | None:
         sides.append(item and {"title": item["title"], "body": item["body"], "folder_id": item.get("folder_id"),
                                "favorite": bool(item.get("favorite")),
                                **{key: meta.get(key) for key in ("mark", "order", "parent")},
-                               "runs": list(meta.get("runs") or ())})
+                               "runs": list(meta.get("runs") or ()), **({"came": item["came"]} if item is base else {})})
     merged = merge(*sides, **how)
     if merged is None:
         return None

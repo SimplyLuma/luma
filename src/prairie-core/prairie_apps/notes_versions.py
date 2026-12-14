@@ -22,7 +22,7 @@ the host's version.
   merging a page changed on two devices against it (notes_merge.py). Only for
   pages with a checklist and for short ones (KEPT_LIST, KEPT_SHORT): a short page
   fits in the space its record takes anyway, all of them would be the library a
-  second time. It counts only while it is the version the record names, and the
+  second time. With it, when each of its lines came (notes_merge.came). It counts only while it is the version the record names, and the
   library itself (triggers, so any version of Notes) removes it with that
   record, and when the page goes to Recently Deleted or for good.
 
@@ -34,6 +34,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+
+from . import notes_merge
 
 ROW, LIBRARY, APART = "sync-version:", "sync-library", "sync-apart"
 PAST = 64
@@ -105,7 +107,10 @@ def put_page(connection, note_id: str, page: dict | None, etag: str, meta: str |
     """Keep the synced version itself, or what is kept of an earlier one goes."""
     text = None
     if page is not None and meta and isinstance(page.get("meta"), dict):
-        text = json.dumps({key: page.get(key) for key in PAGE}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        _of, before = _kept(connection, note_id)
+        text = json.dumps({**{key: page.get(key) for key in PAGE}, "came": notes_merge.came(*(
+            {"body": each["body"], "runs": each["meta"].get("runs") or [], "came": each.get("came")} if each else None
+            for each in (page, before)))}, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         listed = any(run.get("style") == "checklist" for run in page["meta"].get("runs", ()))
         if len(text.encode()) > (KEPT_LIST if listed else KEPT_SHORT):
             text = None
@@ -122,11 +127,15 @@ def _checksum(text: str) -> str:
 
 def page(store, note_id: str, etag: str | None, meta: str | None) -> dict | None:
     """The version last synced, if it is kept here and is that one, whole."""
-    row = store.connection.execute("SELECT version,page FROM note_synced WHERE note_id=?", (note_id,)).fetchone()
-    if row is None or row[0] != f"{etag}|{meta}|{_checksum(row[1])}":
-        return None
-    found = _read(row[1])
-    return found if isinstance(found, dict) and set(found) == set(PAGE) else None
+    version, found = _kept(store.connection, note_id)
+    return found if version == f"{etag}|{meta}" else None
+
+
+def _kept(connection, note_id: str) -> tuple[str | None, dict | None]:
+    row = connection.execute("SELECT version,page FROM note_synced WHERE note_id=?", (note_id,)).fetchone()
+    version, _bar, checksum = row[0].rpartition("|") if row else ("", "", "")
+    found = _read(row[1]) if row and checksum == _checksum(row[1]) else None
+    return (version, found) if isinstance(found, dict) and set(found) == {*PAGE, "came"} else (None, None)
 
 
 def pages(store) -> set[str]:
