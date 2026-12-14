@@ -199,7 +199,7 @@ class Sync:
         self.device_class = self._device_class(service)
         self.account = Account(self.hub, self.keystore, self.local, self.device_class)
         self.engine = Engine(self.hub, self.account, self.local)
-        self.owners = device_data.Owners(self.local, registration.device, self.account.bundle, self.hub)
+        self.owners = device_data.Owners(self.local, registration.device, self.account.bundle, self.hub, self.account.bundle_to_show)
         self.owners.signed_in()
         self.engine.refuses = self.owners.refuses
         self.appdata = appdata.AppData(self.engine, self.local, registration.device, registration.name or socket.gethostname())
@@ -237,9 +237,8 @@ class Sync:
         if device != self.hub.device or not set(kinds) <= asked:
             raise SyncStateError("changed", "What isn’t syncing has changed since you were asked. Nothing was changed.")
         if answer == "adopt":
-            # What there is nothing of here wasn't shown: it is the account's too, so that the account's comes in.
-            counts = self.local.get("held_counts", {})
-            kinds = [*kinds, *(kind for kind in device_data.TYPES if counts.get(kind) == 0 and self.owners.reason(kind) == device_data.OWNER_UNKNOWN)]
+            if 0 < len(set(kinds) & set(device_data.SECRETS)) < len(set(kinds)):
+                raise SyncStateError("unknown_answer", "Passwords, Wi-Fi networks and app sign-ins are answered on their own.")
             return [one for kind in kinds for one in self.claim_device_data(kind)]
         done = self.owners.keep(kinds)
         if done:
@@ -1169,6 +1168,7 @@ class Sync:
         on = bool(self.settings()["categories"].get("dock"))
         devices = []
         try:
+            self.account.bundle_to_show()
             profiles = profile.read_all(self, fetch=False) if self.account.activated() else {}
             for member in self.devices(fresh=False):
                 if member["this_device"]:

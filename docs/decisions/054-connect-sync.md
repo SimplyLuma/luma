@@ -142,7 +142,8 @@ the Hub lists them as the account's, or their zone ids, a keyed hash no other ac
 is held for everybody. `ClaimDeviceData` (`luma-connect-sync claim`) then gives it to the account signed in; it is refused
 for data known to be another account's.
 Luma Connect asks about it with `AnswerDeviceData("adopt"|"keep", types, device)`, which changes nothing when the types or the device
-aren't the ones it showed; what is kept is listed no more and stays paused until the person takes it with the same question.
+aren't the ones it showed. Passwords, Wi-Fi networks and app sign-ins have their own question, which names the account they go to: neither
+the other answer nor a claim without a type gives them to anybody. What is kept is listed no more and stays paused until the person takes it with the same question.
 
 ### 4. App state for apps that know nothing about Luma
 

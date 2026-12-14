@@ -94,6 +94,7 @@ class Overview:
         if not self.sync.account.activated():
             return {}
         try:
+            self.sync.account.bundle_to_show()
             return profile.read_all(self.sync)
         except KeystoreError:
             return {}                           # GetState says it
@@ -216,7 +217,8 @@ class Overview:
                     if row["state"] == "held":
                         row["problem"] = self._held(cid if cid in device_data.TYPES else "settings")
                     elif cid == "app_data" and row["state"] not in {"soon", "own", "paused"} and not row["problem"] \
-                            and getattr(self.sync, "owners", None) is not None and "sign_ins" in self.sync.owners.rows():
+                            and getattr(self.sync, "owners", None) is not None \
+                            and self.sync.owners.rows().get("sign_ins", {"local_count": 0}).get("local_count") != 0:
                         row["problem"] = self._held("sign_ins")         # they have no category of their own
             if engine == "prairie" and not any(s in here_services for s in services):
                 row["state"], row["devices"] = "soon", {m["device"]: "soon" for m in members}   # this Prairie doesn't sync it yet

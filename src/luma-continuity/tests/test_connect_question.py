@@ -26,7 +26,7 @@ class QuestionTests(unittest.TestCase):
                                                cloud_sync=SimpleNamespace(answer=lambda *a: self.sent.append(a)), cloud=self.cloud(),
                                                ov=None, _ov_answer=lambda *a: self.sent.append(a))
         window._ov_held = lambda: [*((window.cloud or {}).get('services') or []), *held_types((window.ov or {}).get('state'))]
-        window._ask_paused = lambda: application.ConnectWindow._ask_paused(window)
+        window._ask_paused = lambda secrets=False: application.ConnectWindow._ask_paused(window, secrets)
         self.offer = lambda: application.ConnectWindow._offer_paused(window)
         dialogs = patch.object(application.Adw, 'AlertDialog', Dialog); dialogs.start(); self.addCleanup(dialogs.stop)
 
@@ -63,17 +63,41 @@ class QuestionTests(unittest.TestCase):
             'held': '', 'held_reason': 'owner-unknown', 'answers': True, 'local_count': 3, **more} for kind in types}}}
 
     def test_what_the_sync_service_holds_is_in_the_same_question(self):
-        self.window.ov = self.state('passwords', 'wifi')
+        self.window.ov = self.state('app_data', 'settings')
         self.offer(); dialog = self.window.paused_dialog
-        self.assertIn('notes, contacts, passwords and Wi-Fi networks', dialog.body)
-        self.window.ov = self.state('passwords', device='another sign-in')
+        self.assertIn('notes, contacts, apps’ files and settings', dialog.body)
+        self.window.ov = self.state('settings', device='another sign-in')
         dialog.answered(dialog, 'sync')
         self.assertEqual([self.sent[0][0], self.sent[0][2], *self.sent[1][:3]],
-                         ['adopt', ['contacts', 'notes'], 'adopt', ['passwords', 'wifi'], 'd'])
+                         ['adopt', ['contacts', 'notes'], 'adopt', ['app_data', 'settings'], 'd'])
         self.sent[1][3]('Changed.')
         self.assertEqual((self.said, self.window.cloud_busy), ([], {'paused'}), 'waits for both')
         self.sent[0][3](None)
         self.assertEqual((self.said, self.window.cloud_busy, self.refreshed), (['Changed.'], set(), [1]))
+
+    def test_passwords_are_a_question_of_their_own(self):
+        self.window.ov = self.state('app_data', 'passwords', 'wifi')
+        self.offer(); first = self.window.paused_dialog
+        self.assertNotIn('password', first.body + first.heading); self.assertNotIn('Wi-Fi', first.body)
+        first.answered(first, 'sync')
+        self.assertEqual([sent[-2] if sent[-2] == 'd' else sent[2] for sent in self.sent], [['contacts', 'notes'], 'd'])
+        self.assertEqual(self.sent[1][1], ['app_data'], 'and nothing else is given away')
+        for sent in self.sent: sent[-1](None)
+        self.window.cloud, self.window.ov, self.sent[:] = {**self.window.cloud, 'services': []}, self.state('passwords', 'wifi'), []
+        self.offer(); second = self.window.paused_dialog
+        self.assertEqual(second.heading, 'Sync passwords and Wi-Fi networks?')
+        self.assertIn('they go to Alex’s account, the one signed in now, and to all its devices', second.body)
+        self.assertEqual((second.default, second.close), ('keep', 'keep'))
+        second.answered(second, 'sync')
+        self.assertEqual([sent[:3] for sent in self.sent], [('adopt', ['passwords', 'wifi'], 'd')])
+
+    def test_every_kind_the_password_question_is_for_is_named(self):
+        self.window.cloud = {'account': {}, 'services': []}
+        self.window.ov = self.state('passwords', local_count=0)
+        self.offer(); self.assertIsNone(self.window.paused_dialog, 'nothing here: not by itself')
+        dialog = self.window._ask_paused(True)
+        self.assertIn('passwords', dialog.heading); self.assertIn('they go to the account signed in now and', dialog.body)
+        dialog.answered(dialog, 'sync'); self.assertEqual(self.sent[0][1], ['passwords'])
 
     def test_only_what_the_sync_service_holds(self):
         self.window.cloud = {'account': {'name': 'Alex'}, 'services': []}
@@ -84,10 +108,11 @@ class QuestionTests(unittest.TestCase):
         self.sent[0][3](None)
         self.window.ov = self.state('passwords', answer='keep')
         self.offer(); self.assertIsNone(self.window.paused_dialog)
-        self.assertIsNotNone(self.window._ask_paused(), 'but can be opened')
+        self.assertIsNone(self.window._ask_paused(), 'not in the other question')
+        self.assertIsNotNone(self.window._ask_paused(True), 'but can be opened')
         self.window.paused_dialog = None
         self.window.ov = self.state('passwords', answers=False)         # a service from before the question
-        self.assertIsNone(self.window._ask_paused())
+        self.assertIsNone(self.window._ask_paused(True))
 
     def test_nothing_to_answer(self):
         for cloud in (None, self.cloud(answers=False), self.cloud(held_reason='other-account'), self.cloud(held_reason='checking'),

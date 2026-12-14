@@ -51,7 +51,7 @@ from .connect_tv_pages import TvPagesMixin
 from .cloud_sync import CloudSync,DEFAULT_HUB,HUB_CONNECT_PAGE,device_name
 from .companion_contract import DEFAULT_DESKTOP_TO_PHONE,DEFAULT_PHONE_TO_DESKTOP
 from .connect_view import (COUNT_WORDS,answerable,device_icon,discoverable_subtitle,held_things,held_types,profile_subtitles,provider_name,
-    format_phone as connect_format_phone,not_synced_text,paused_question,paused_services,
+    format_phone as connect_format_phone,not_synced_text,paused_question,secrets_question,paused_services,
     service_subtitle,sign_in_subtitle,stable,when_text)
 
 APP_ID='org.projectluma.Connect'
@@ -1280,24 +1280,26 @@ class ConnectWindow(TvPagesMixin,OverviewMixin,PhonesMixin,AppWindow):
         dialog.connect('response',answered);dialog.present(self)
 
     def _offer_paused(self):
-        """Opens the question by itself, once, while it has no answer."""
+        """Opens a question by itself, once, while it has no answer: passwords and the like after the rest."""
         cloud=self.cloud or {}
-        items=answerable(self._ov_held(),unanswered=True)
+        groups=[(secrets,answerable(self._ov_held(),unanswered=True,secrets=secrets)) for secrets in (False,True)]
+        secrets,items=next(((secrets,items) for secrets,items in groups if held_things(items)[0]),(False,[]))
         key=((cloud.get('library_question') or {}).get('account'),((self.ov or {}).get('state') or {}).get('this_device'),
             tuple(sorted(item['id'] for item in items)))
-        if items and held_things(items)[0] and key!=self.paused_offered and not self.cloud_busy and self.is_visible():
+        if items and key!=self.paused_offered and not self.cloud_busy and self.is_visible():
             self.paused_offered=key
-            self._ask_paused()
+            self._ask_paused(secrets)
 
-    def _ask_paused(self):
+    def _ask_paused(self,secrets=False):
         """Whose are these? Nothing is sent, received or deleted before an answer; closing keeps them here."""
         cloud=self.cloud or {}
         shown=cloud.get('library_question') or {}
-        # What luma-connect-syncd holds itself (passwords, app sign-ins, settings, Wi-Fi, installed apps) is in the same
-        # question; its part of the answer goes there, for the sign-in it was shown for.
+        # What luma-connect-syncd holds itself (apps, their files, settings) is in the same question; its part of the answer
+        # goes there, for the sign-in it was shown for. ``secrets``: the other question, about passwords, Wi-Fi networks and
+        # app sign-ins. "Sync Them" in the first one never gives those to an account.
         state=(self.ov or {}).get('state') or {}
         types={item['id'] for item in held_types(state)}
-        question=paused_question([item for item in self._ov_held() if item.get('id') in types or shown.get('account')],(cloud.get('account') or {}).get('name'),
+        question=(secrets_question if secrets else paused_question)([item for item in self._ov_held() if item.get('id') in types or shown.get('account')],(cloud.get('account') or {}).get('name'),
             device_noun() if device_noun else here(),later=True)
         if question is None or self.paused_dialog is not None:return None
         dialog=Adw.AlertDialog(heading=question['title'],body=question['body'])

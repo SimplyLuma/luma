@@ -161,6 +161,8 @@ def build(app: Adw.Application) -> None:
         window.ov_go("home")
     if which == "question":
         GLib.idle_add(lambda: window._ask_paused() and False)
+    if which == "question-secrets":
+        GLib.idle_add(lambda: window._ask_paused(True) and False)
     if which == "sel":
         window.ov_select("wallpaper")
     if which == "syncing":

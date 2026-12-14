@@ -846,9 +846,13 @@ class OverviewMixin:
 
     def ov_select(self, category: str | None) -> None:
         row = next((r for r in (self.ov or {}).get("categories", []) if r["id"] == category), {"id": category})
-        if category and {i["id"] for i in answerable(self._ov_held())} & self._ov_kinds(row):
-            self._ask_paused()      # paused until that is answered, or answered with Keep and asked about again
-            return
+        kinds = self._ov_kinds(row) if category else set()
+        if category == "app_data" and row.get("state") != "held" and row.get("problem"):
+            kinds = {"sign_ins"}    # said there, they have no category of their own
+        for secrets in (False, True):
+            if {i["id"] for i in answerable(self._ov_held(), secrets=secrets)} & kinds:
+                self._ask_paused(secrets)       # paused until that is answered, or answered with Keep and asked about again
+                return
         self.ov_selected = category
         self.page_key = None
         self._render_page()
@@ -976,7 +980,7 @@ class OverviewMixin:
         elif kind == "sync":
             self._ov_sync_now()
         elif kind == "paused":
-            self._ask_paused()
+            self._ask_paused(value == "secrets")
         else:
             self._ov_settings("recovery" if kind == "recovery" else "sync")
 

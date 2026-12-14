@@ -27,7 +27,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import appdata, crypto
+from . import appdata, crypto, device_data
 from .account import SyncStateError
 from .hub import OFFLINE, HubError, Offline
 from .keystore import KeystoreError
@@ -92,7 +92,8 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("status", "devices", "apps", "restore", "offers", "conflicts", "requests", "daemon"):
         commands.add_parser(name)
     claim = commands.add_parser("claim", help="data on this device whose account isn't known belongs to the one signed in now")
-    claim.add_argument("type", nargs="?", default="", help="one data type, as status names it under other_account (default: all)")
+    claim.add_argument("type", nargs="?", default="", help="one data type, as status names it under other_account "
+                       "(default: all but passwords, wifi and sign_ins, which have to be named)")
     overview = commands.add_parser("overview", help="the account at a glance, as Luma Connect reads it (JSON)")
     overview.add_argument("what", choices=("devices", "categories", "storage", "progress"))
     setup = commands.add_parser("setup")
@@ -205,6 +206,10 @@ def main(argv: list[str] | None = None) -> int:
         elif arguments.command == "claim":
             with sync.exclusive():
                 _print({"claimed": sync.claim_device_data(arguments.type), "other_account": sync.owners.status()})
+                left = [kind for kind in device_data.SECRETS if sync.owners.reason(kind) == device_data.OWNER_UNKNOWN]
+                if left and not arguments.type:
+                    print("Not given to this account, name each one to do that: " + ", ".join(f"luma-sync claim {kind}" for kind in left),
+                          file=sys.stderr)
         elif arguments.command == "requests":
             _print(sync.account.join_requests())
         elif arguments.command == "setup":

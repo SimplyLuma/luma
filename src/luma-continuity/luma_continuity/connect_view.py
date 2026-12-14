@@ -67,6 +67,7 @@ KINDS={'notes':('note','notes'),'contacts':('contact','contacts'),'calendar':('c
     'apps':('app','apps'),'app_data':('app’s data','apps’ files'),'sign_ins':('app sign-in','app sign-ins'),
     'passwords':('password','passwords'),'wifi':('Wi-Fi network','Wi-Fi networks'),'settings':('setting','settings'),
     'continue':('open item','open items')}
+SECRETS=('passwords','wifi','sign_ins')     # asked about on their own, never with the rest (luma_connect_sync.device_data)
 WITHHELD={'calendar':('event','events')}     # counted one by one, not as a library
 
 def held_types(state):
@@ -86,15 +87,17 @@ def held_things(services,reason='owner-unknown'):
     words=[KINDS[item['id']][0 if one else 1] for item in held]
     return (' and '.join([', '.join(words[:-1]),words[-1]]) if len(words)>1 else ''.join(words)),one
 
-def answerable(services,unanswered=False):
-    """What the question can be asked about: this host takes an answer for it. ``unanswered``: and has none yet."""
+def answerable(services,unanswered=False,secrets=None):
+    """What a question can be asked about: this host takes an answer for it. ``unanswered``: and has none yet.
+    ``secrets``: True is what the question about SECRETS is for, False the other one."""
     return [item for item in services or [] if isinstance(item,dict) and item.get('held_reason')=='owner-unknown'
-        and item.get('answers') is True and not (unanswered and item.get('answer'))]
+        and item.get('answers') is True and not (unanswered and item.get('answer'))
+        and secrets in (None,item.get('id') in SECRETS)]
 
 def paused_question(services,name,device,later=False):
     """The question about them, or None: {title, body, keep, sync, services}. ``device``: "this computer"…
     ``services`` is what the answer is for; ``later``: it can be changed in Luma Connect."""
-    services=answerable(services)
+    services=answerable(services,secrets=False)
     words,one=held_things(services)
     if not words:return None
     whose=f'{name}’s account' if name else 'your account'
@@ -107,6 +110,19 @@ def paused_question(services,name,device,later=False):
     if later:body+=' You can change this later in Luma Connect.'
     return {'title':f'Sync what’s on {device}?','body':body,
         'keep':'Keep It Here' if one else 'Keep Them Here','sync':'Sync It' if one else 'Sync Them',
+        'services':sorted(item['id'] for item in services)}
+
+def secrets_question(services,name,device,later=False):
+    """The question about passwords, Wi-Fi networks and app sign-ins, as paused_question. It says where they go, and names
+    every kind it is for, also one there is nothing of here: the account's don't come in before it is answered."""
+    services=answerable(services,secrets=True)
+    words,_one=held_things([{**item,'local_count':2} for item in services])
+    if not words:return None
+    whose=f'{name}’s account, the one signed in now,' if name else 'the account signed in now'
+    body=(f'Luma can’t tell which account the {words} on {device} belong to, so they’re paused. '
+          f'If you sync them, they go to {whose} and to all its devices.')
+    if later and any(item['id']!='sign_ins' for item in services):body+=' You can change this later in Luma Connect.'
+    return {'title':f'Sync {words}?','body':body,'keep':'Keep Them Here','sync':'Sync Them',
         'services':sorted(item['id'] for item in services)}
 
 def held_rows(services,device,name=None):
@@ -124,7 +140,8 @@ def held_rows(services,device,name=None):
         if again:detail+=f" Remove {'it' if one else 'them'} in {again} and add {'it' if one else 'them'} again to sync {'it' if one else 'them'}."
         out.append({**row(paused(words,one),detail),**more})
     asked=[item.get('id') for item in answerable(services)]
-    unknown(answerable(services,unanswered=True),action='Choose…',do=('paused',None))
+    unknown(answerable(services,unanswered=True,secrets=False),action='Choose…',do=('paused',None))
+    unknown(answerable(services,unanswered=True,secrets=True),action='Choose…',do=('paused','secrets'))
     # Not in the question: its row stays, whatever the answer was.
     rest=[item for item in services or [] if isinstance(item,dict) and item.get('id') not in asked]
     # ``reconnect``: the host knows that removing and adding them again there is enough. Signing out isn't.

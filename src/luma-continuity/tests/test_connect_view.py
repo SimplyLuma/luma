@@ -123,6 +123,12 @@ class ConnectViewTest(unittest.TestCase):
         for odd in (None, {}, {'held': None}, {'held': []}):
             self.assertEqual(held_types(odd), [])
 
+    def test_passwords_have_a_row_of_their_own(self):
+        held = {kind: {'held_reason': 'owner-unknown', 'answers': True, 'local_count': 2} for kind in ('app_data', 'passwords', 'wifi', 'settings')}
+        rows = held_rows(held_types({'held': held}), 'this computer')
+        self.assertEqual([(row['title'], row['do']) for row in rows], [
+            ('Apps’ files and settings are paused', ('paused', None)), ('Passwords and Wi-Fi networks are paused', ('paused', 'secrets'))])
+
     def test_things_only_on_this_device(self):
         def said(count, name='Alex', **more):
             return [(row['title'], row['detail']) for row in held_rows([{'id': 'notes', 'withheld_count': count, **more}], 'this computer', name)]
