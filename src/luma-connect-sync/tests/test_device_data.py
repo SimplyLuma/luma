@@ -141,7 +141,7 @@ class DeviceDataTests(AccountsBase):
         member = self.members[account]
         member.account.refresh()
         names = {member.engine.zone_id(label): label for label in
-                 ("apps", "keychain", "wifi", "continue", f"appdata:{OWNER}:{APP}", "device-profiles",
+                 ("apps", "keychain", "wifi", "continue", f"appstate:{OWNER}:{APP}", "device-profiles",
                   *(f"settings-{c}-{k}" for c in settings_sync.CATEGORIES for k in ("shared", "computer")))}
         out = {}
         for zone in member.engine.refresh_zones():
@@ -149,7 +149,7 @@ class DeviceDataTests(AccountsBase):
             if label == "device-profiles" and not live:
                 continue
             rows = {name: value for name, value, *_ in member.engine.changes(zone, 0) if name}
-            if label.startswith("appdata:") and rows.get("head"):
+            if label.startswith("appstate:") and rows.get("head"):
                 manifest = member.appdata.remote_manifest(member.target(APP), rows["head"])
                 rows["files"] = {name: self._content(member, zone, entry) for name, entry in manifest["files"].items() if entry["t"] == "f"}
             out[label] = rows
@@ -200,7 +200,7 @@ class DeviceDataTests(AccountsBase):
     # -- 2. another account
     def test_nothing_of_one_account_reaches_the_other_there_and_back(self) -> None:
         a = self.first_account()
-        self.assertEqual(a[f"appdata:{OWNER}:{APP}"]["files"], {"data/note.txt": "note of A", "data/gone.txt": "deleted later"})
+        self.assertEqual(a[f"appstate:{OWNER}:{APP}"]["files"], {"data/note.txt": "note of A", "data/gone.txt": "deleted later"})
         self.assertEqual(sorted(v["secret"] for n, v in a["keychain"].items() if n.startswith("item:") or "secret" in v),
                          ["delete of A", "edit of A", "keep of A"])
         self.sign_in(self.other)
@@ -296,7 +296,7 @@ class DeviceDataTests(AccountsBase):
         self.cycles()
         now = self.held_by(self.account)
         self.assertIn("more of A", json.dumps(now["keychain"]))
-        self.assertEqual(now[f"appdata:{OWNER}:{APP}"]["files"]["data/note.txt"], "note 2 of A")
+        self.assertEqual(now[f"appstate:{OWNER}:{APP}"]["files"]["data/note.txt"], "note 2 of A")
         self.assertEqual(self.sync.state()["other_account"], {})
         self.assertEqual(self.sync.local.get("foreign:app_data"), None)
 
@@ -505,7 +505,7 @@ class EveryZoneTests(unittest.TestCase):
             if path.name != "records.py":
                 labels |= set(re.findall(r'^\w*ZONE\w*(?:, \w+)? = "([^"]+)"', path.read_text(), re.M))
         self.assertGreaterEqual(len(labels), 10)
-        for label in labels | {"keychain-tv", f"appdata:{OWNER}:{APP}", "settings-dock-tv"}:
+        for label in labels | {"keychain-tv", f"appstate:{OWNER}:{APP}", "settings-dock-tv"}:
             device_data.type_of(label)
         for category in set(sync_module.CATEGORIES) - {"browser", "clipboard", *settings_sync.CATEGORIES}:
             self.assertIn(category, device_data.TYPES)

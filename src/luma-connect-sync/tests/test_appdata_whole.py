@@ -144,6 +144,15 @@ class WholeTests(room.one.OneStateTests):
         self.assertEqual(self.b.engine.get(self.b.target(APP).zone, "head")[1]["device"], self.b.appdata.device)
         self.assertEqual(self.b.appdata.base_manifest(self.b.target(APP))["used"], last)
 
+    def test_open_with_what_nobody_else_has(self) -> None:
+        self.sync(self.a)
+        self.put(self.a, "data/list", b"1")
+        self.assertEqual(self.a.appdata.sync_app(self.a.target(APP), quiet=False), "waiting")
+        self.sync(self.a)
+        self.used(self.a)
+        self.assertEqual(self.a.appdata.sync_app(self.a.target(APP), quiet=False), "waiting")
+        self.assertEqual(self.a.appdata.overview()[0]["reason"], "app-open")
+
     def test_a_large_file_s_name_in_a_manifest_is_a_digest(self) -> None:
         self.assertFalse(appdata._file_ok({"t": "f", "s": 5, "h": "../../x", "large": "dev"}, False))
 

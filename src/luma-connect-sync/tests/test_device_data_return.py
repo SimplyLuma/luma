@@ -237,7 +237,7 @@ class ReturnTests(base.DeviceDataTests):
         return self.home / ".var/app" / base.APP / "data" / name
 
     def files_of(self, account: str) -> dict:
-        return self.held_by(account).get(f"appdata:{base.OWNER}:{base.APP}", {}).get("files", {})
+        return self.held_by(account).get(f"appstate:{base.OWNER}:{base.APP}", {}).get("files", {})
 
     def left_here(self) -> list[str]:
         here = self.sync.app_list()[0]["only_here"]
