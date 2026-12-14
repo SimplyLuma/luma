@@ -869,6 +869,35 @@ class TouchTest(InkWindow):
         self.assertIsNone(router._pinch_at)
         self.assertGreater(self.ink.frame.zoom, 1.2, 'the pinch did not settle where it showed')
 
+    def test_a_lift_a_menu_took_leaves_no_finger_behind(self):
+        """A menu opens while fingers rest on the note and takes their lift: one finger pans again after.
+        The third finger matters, one or two never come back to its place."""
+        from gi.repository import Gtk
+        router, (mx, my) = self.ink.touch, self.middle_of_note()
+        menu = Gtk.Popover(autohide=True, child=Gtk.Label(label='Menu'))
+        menu.set_parent(self.w.body_scroll)
+        self.addCleanup(menu.unparent)
+        down = [(k * 30, 'begin', k, mx + 40 * k, my) for k in range(3)]
+        self.play(down + [(120, 'end', 0, mx, my), (150, 'end', 1, mx + 40, my)])
+        self.assertEqual(len(router.fingers), 1)
+        menu.popup()
+        pump(.4)
+        self.play([(0, 'end', 2, mx + 80, my)])
+        menu.popdown()
+        pump(.4)
+        at = self.scroll()
+        self.play([(0, 'begin', 0, mx, my)] + [(16 * k, 'update', 0, mx, my - 8 * k) for k in range(1, 16)]
+                  + [(400, 'end', 0, mx, my - 120)])
+        self.assertGreater(self.scroll()[1], at[1] + 60, 'one finger no longer pans')
+        self.assertEqual(router.fingers, {})
+
+    def test_a_pen_is_known_by_its_tool(self):
+        """GTK gives a pen's events a device whose source is the mouse; only the tool tells."""
+        from types import SimpleNamespace as Event
+        from prairie_apps.notes_touch import TouchRouter
+        self.assertTrue(TouchRouter._is_pen(Event(get_device_tool=lambda: object())))
+        self.assertFalse(TouchRouter._is_pen(Event(get_device_tool=lambda: None)))
+
     def test_a_palm_pan_just_before_the_pen_is_undone(self):
         """The hand lands, the screen takes it for a finger and the note pans; the pen comes near within
         PALM_MS: the note slides back to where it was. A pan older than that stays."""

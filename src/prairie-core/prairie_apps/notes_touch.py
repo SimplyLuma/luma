@@ -89,6 +89,7 @@ class TouchRouter:
         sequence = event.get_event_sequence()
         if kind == Gdk.EventType.TOUCH_BEGIN:
             wx, wy = self._window_point(event)
+            self._drop_lost(sequence)
             if not self.fingers:
                 self._stop_glide()
                 x, y = self._frame_point(wx, wy)
@@ -145,6 +146,30 @@ class TouchRouter:
         if not self.fingers:
             self.mode = None if self.mode != "pinch" else self.mode
         return True
+
+    def _drop_lost(self, new=None) -> None:
+        """Forget fingers that are gone. A menu or dialog that opens while one rests here takes its lift, and
+        no event says so; kept, it counts as down for good and one finger never pans again. GTK clears such
+        a touch from its gestures, where every finger held here is claimed or denied. `new`: the touch that
+        begins now; one held under the same sequence is an older one."""
+        from gi.repository import Gtk
+        lost = [s for s in self.fingers
+                if s == new or self.zoom.get_sequence_state(s) == Gtk.EventSequenceState.NONE]
+        if not lost:
+            return
+        _log("lost", len(lost), "of", len(self.fingers), self.mode)
+        for sequence in lost:
+            del self.fingers[sequence]
+        if self.first in lost:
+            self.first = None
+            if self._inking:
+                self._inking = False
+                self.ink.finger_stroke("cancel")
+        if self.mode in ("picture", "twist"):
+            self.ink.touch_picture("cancel", [])
+            self.mode = "picture-done"
+        if not self.fingers:
+            self.mode = None
 
     def _picture_event(self, kind, sequence, event) -> bool:
         """Fingers on the chosen picture: one moves/scales/turns it by its handles, two twist it."""
@@ -255,9 +280,8 @@ class TouchRouter:
 
     @staticmethod
     def _is_pen(event) -> bool:
-        from gi.repository import Gdk
-        device = event.get_device()
-        return device is not None and device.get_source() == Gdk.InputSource.PEN
+        # Not the device's source: on Wayland GTK gives a pen's events a pointer device that says "mouse".
+        return event.get_device_tool() is not None
 
     def _pen_near(self, ms: int | None = None) -> None:
         """The pen came to the glass. The touch screen drops fingers resting there (the writing hand)
