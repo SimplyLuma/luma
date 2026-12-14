@@ -57,7 +57,8 @@ class _Line:
 
     def __init__(self, text: str, block: frozenset, inline: dict) -> None:
         self.text, self.block, self.inline = text, block, inline
-        objects = sorted((min(at), json.loads(key).get("src", "")) for key, at in inline.items() if _is_object(key))
+        objects = inline and sorted((min(at), json.loads(key).get("src", ""))
+                                    for key, at in inline.items() if _is_object(key))
         self.token = text if not objects else text + "\0" + json.dumps(objects)
         self.objects = [src for _at, src in objects]
         self._words = None
@@ -280,6 +281,10 @@ def _moved(at: set[int], parts: list[tuple[int, int, int]]) -> set[int]:
 
 def _line(base: _Line | None, one: _Line, other: _Line, work: _Work, settle: _Line | None = None) -> _Line:
     """``settle``: where both changed the same formatting differently, this side's."""
+    if one == other or base is not None and other == base:
+        return one
+    if base is not None and one == base:
+        return other
     if base is None:
         if one.token != other.token:
             raise _Unclear

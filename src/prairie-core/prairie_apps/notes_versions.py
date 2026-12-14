@@ -22,9 +22,10 @@ the host's version.
   merging a page changed on two devices against it (notes_merge.py). Only for
   pages with a checklist and for short ones (KEPT_LIST, KEPT_SHORT): a short page
   fits in the space its record takes anyway, all of them would be the library a
-  second time. With it, when each of its lines came (notes_merge.came). It counts only while it is the version the record names, and the
-  library itself (triggers, so any version of Notes) removes it with that
-  record, and when the page goes to Recently Deleted or for good.
+  second time. With it, when each of its lines came (notes_merge.came). It
+  counts only while it is the version the record names, and the library itself
+  (triggers, so any version of Notes) removes it with that record, and when the
+  page goes to Recently Deleted or for good.
 
 The standalone app keeps ``at`` and ``past`` in its acknowledgements
 (``cloud-ack:``), which are in the library already.
