@@ -10,7 +10,7 @@ class LiveDataTests(unittest.TestCase):
     def test_groups_partition_real_processes_without_duplicate_kernel_parent(self):
         def process(pid,name,ppid=1):
             return SimpleNamespace(pid=pid,name=name,ppid=ppid,uid=1000,cpu=None,rss=None,threads=1)
-        groups=process_groups([process(2,'kthreadd'),process(3,'kworker',2),process(8,'pipewire'),process(9,'helper'),process(10,'app')],{10},{1000:'nick'})
+        groups=process_groups([process(2,'kthreadd'),process(3,'kworker',2),process(8,'pipewire'),process(9,'helper'),process(10,'app')],{10},{1000:'sam'})
         self.assertEqual({g['id']:g['total'] for g in groups},{'sys':1,'bg':1,'kern':2})
         self.assertEqual(sorted(p[1] for g in groups for p in g['p']),[2,3,8,9])
         self.assertTrue(all(p[4] is None for g in groups for p in g['p']))
@@ -43,13 +43,13 @@ class LiveDataTests(unittest.TestCase):
     def test_cached_view_keeps_the_list_but_no_process_identities(self):
         apps=[{'id':'app:org.example.Editor','n':'Editor','icon':'org.example.Editor','sub':'2 processes · 9 threads',
                'procs':[['editor',4242,1.5,80.0],['editor-helper',4243,None,20.0]],'th':9,'cpu':1.5,'mem':100.0,'disk':None,'net':None,'en':None}]
-        groups=[{'id':'bg','n':'Background services','why':'Helpers','p':[['indexer',77,'nick',0.0,5.0,1]],'total':1,'kernel':False}]
+        groups=[{'id':'bg','n':'Background services','why':'Helpers','p':[['indexer',77,'sam',0.0,5.0,1]],'total':1,'kernel':False}]
         with tempfile.TemporaryDirectory() as temporary:
             path=Path(temporary)/'cache/luma-monitor/last-view.json'
             self.assertTrue(save_view(path,apps,groups))
             self.assertEqual(path.stat().st_mode&0o777,0o600)
             text=path.read_text()
-            for private in ('editor-helper','4242','indexer','nick'):self.assertNotIn(private,text)
+            for private in ('editor-helper','4242','indexer','sam'):self.assertNotIn(private,text)
             cached_apps,cached_groups=load_view(path)
         self.assertEqual([(a['id'],a['n'],a['sub'],a['cpu'],a['mem'],a['disk'],len(a['procs'])) for a in cached_apps],
                          [('app:org.example.Editor','Editor','2 processes · 9 threads',1.5,100.0,None,2)])
