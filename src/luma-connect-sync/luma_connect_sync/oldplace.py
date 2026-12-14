@@ -11,7 +11,7 @@ import stat
 import time
 from pathlib import Path
 
-from .appfiles import SnapshotAborted, _inode, apart, manifest_state, unit_of, view
+from .appfiles import SnapshotAborted, _inode, apart, manifest_state, pieces, unit_of, view
 from .appstate import Act, Decision
 from .apptargets import Target, native_apps, native_folder
 from .crypto import CryptoError
@@ -20,6 +20,7 @@ from .hub import HubError
 log = logging.getLogger("luma-connect-sync")
 
 OLD_PLACE_DAYS = 90              # the place versions before 3 use is emptied this long after the first state in the new one
+OWN_FOLDER = ".luma-connect-sync"  # in ~/.var/app: opened versions, no app
 OLD_IDS = 200                    # how many settled states of the old place the account's record names
 
 
@@ -46,7 +47,7 @@ class OldPlace:
             mirrored = self.engine.get(target.old_zone, "head")[1] or {}
             if info.get("own") and info["base"] in (mirrored.get("snapshot"), mirrored.get("parent")):
                 # An older Luma ran here again meanwhile. It went on from the old place and from this folder.
-                self.set_info(target.app, base=info["own"], old=info["base"], olds=self._olds(info["base"], mirrored))
+                self.set_info(target.app, base=info["own"], back=info["own"], old=info["base"], olds=self._olds(info["base"], mirrored))
 
     def _moved(self, target: Target, info: dict) -> dict:
         base, old = info.get("base"), self._manifest_path(target, old=True)
@@ -111,6 +112,8 @@ class OldPlace:
         the account's state comes from that, too. Was it sent after the first device moved, it is the one before it, so
         what was sent last counts as this device's change. None where that isn't known: then nothing here gives way unseen."""
         info = self.info(target.app)
+        if base_id and base_id == info.get("back") and info.get("old") in self._settled_olds(target, head)[1]:
+            return self._old_base(target) or base       # an older Luma ran here meanwhile; what it sent is settled already
         if base_id != f"old:{info.get('old')}":
             return base
         old, parent, later = info.get("olds") or [info["old"], None, None]
@@ -144,17 +147,21 @@ class OldPlace:
             values = {"old": old, "snapshot": stored["_snapshot"], "manifest": stored["_blobs"], "era": self._era(target)}
         self.engine.save(target.zone, "old", {**values, "ids": [*dict.fromkeys(one for one in (old, parent, *record.get("ids", ())) if one)][:OLD_IDS]})
 
-    def _old_head(self, target: Target, head: dict | None) -> dict | None:
-        """The old place's state, if this device and the account don't know it yet, and if it can be read."""
+    def _old_copy(self, target: Target) -> dict | None:
+        """The old place's state, if it can be read whole."""
         if self.engine.zone(target.old_zone, create=False) is None:
             if self.engine.get(target.old_zone, "head")[1]:
                 self.engine.local.forget_zone(self.engine.zone_id(target.old_zone))     # emptied while this device was away
             return None
         old = self.engine.get(target.old_zone, "head")[1]
-        if not old or old["snapshot"] == self.info(target.app).get("old") or old["snapshot"] in self._settled_olds(target, head)[1]:
+        if not old:
             return None
         try:
-            self.remote_manifest(target, old, target.old_zone)
+            needed = pieces(self.remote_manifest(target, old, target.old_zone))
+            if self.engine.missing(self.engine.zone_id(target.old_zone), sorted(needed)):
+                # An older Luma that was away made the place again and named pieces only the one before had. Its device has
+                # everything, and is a side of its own once it is updated.
+                raise SnapshotAborted("pieces of it are missing")
         except (SnapshotAborted, CryptoError) as error:
             log.warning("%s: what an older version of Luma sent can't be read: %s", target.app, error)
             return None
@@ -163,6 +170,20 @@ class OldPlace:
                 raise
             return None                     # replaced while it was read, or its place was emptied and made again
         return old
+
+    def _old_head(self, target: Target, head: dict | None) -> dict | None:
+        """The old place's state, if this device and the account don't know it yet."""
+        mirrored = self.engine.get(target.old_zone, "head")[1]
+        if mirrored and mirrored["snapshot"] in {self.info(target.app).get("old"), *self._settled_olds(target, head)[1]}:
+            return None
+        return self._old_copy(target)
+
+    def _take_old(self, target: Target, old: dict, aside: dict | None) -> None:
+        """Signed in again after an update, and no device of the account has moved yet: its state is in the old place."""
+        remote = self.remote_manifest(target, old, target.old_zone)
+        self._old_account(target, old, None, remote, remote, Act.TAKE)
+        self._take(target, old, remote, aside, None, target.old_zone)
+        self._note_old(target, old, remote)
 
     def _old_side(self, target: Target, old: dict, head: dict | None, look: dict) -> tuple[dict, Decision]:
         """What a device from before version 3 wrote in the old place is a side of its own: (its state, what to do with it)."""
@@ -211,7 +232,7 @@ class OldPlace:
         """After another account was signed in here: every app with a folder here, installed or not, is compared before
         anything of it syncs (``foreign:app_data``, ``pending:sign_ins``). An app without one made nothing meanwhile."""
         root = Path.home() / ".var/app"
-        folders = {path.name for path in root.iterdir()} if root.is_dir() else set()
+        folders = {path.name for path in root.iterdir()} - {OWN_FOLDER} if root.is_dir() else set()
         inode = _inode(root) or (-1 if root.is_symlink() else 0)
         was = self.local.get(f"empty:{kind}")
         if folders and was == inode:
@@ -226,7 +247,7 @@ class OldPlace:
             folders -= {app for app in folders if self.info(app).get("base")}       # compared by an earlier look
         mark = "foreign:app_data" if kind == "app_data" else "pending:sign_ins"
         self.local.put(mark, sorted({*self.local.get(mark, []), *folders}))
-        if self.local.get(f"empty:{kind}") != inode or was == inode and any(root.iterdir()):
+        if self.local.get(f"empty:{kind}") != inode or was == inode and any(path.name != OWN_FOLDER for path in root.iterdir()):
             self.local.delete(f"return:{kind}")
             self.local.delete(f"empty:{kind}")
 

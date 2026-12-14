@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Devices that run the released code (0.2.1-1.luma.43 = 78121bf81), 9723d6d8 and this tree against one fake Hub, with real folders.
 
-LUMA_43 and LUMA_97: src/luma-connect-sync of those commits (git archive)."""
+LUMA_43 and LUMA_97: src/luma-connect-sync of those commits (git archive). LUMA_SAFE: of the safety release, when it is given."""
 from __future__ import annotations
 import contextlib, hashlib, json, os, shutil, sqlite3, threading
 from pathlib import Path
@@ -10,7 +10,8 @@ from app_state_files import package
 from fake_hub import FakeHub, serve
 from harness import OWNER, enrol_fake, temporary_root
 APP, LIMIT, DAY = "org.example.App", 150_000, 86400
-TREES = {"43": os.environ.get("LUMA_43", ""), "97": os.environ.get("LUMA_97", ""), "new": ""}
+TREES = {"43": os.environ.get("LUMA_43", ""), "97": os.environ.get("LUMA_97", ""), "new": "",
+         **({"safe": os.environ["LUMA_SAFE"]} if os.environ.get("LUMA_SAFE") else {})}         # 9723d6d8 with the fixes people update from
 
 
 class World:

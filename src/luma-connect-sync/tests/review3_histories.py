@@ -10,13 +10,16 @@ raw: without the mend for finding 1 (an updated device looks at the old place be
 blind: versions aren't kept; the judge has to see it."""
 import collections, random, sys
 from unittest import mock
-from review3_rig import APP, DAY, World, package
+from review3_rig import APP, DAY, TREES, World, package
+
+
+OLDER = ("43", "97", "safe", "safe") if "safe" in TREES else ("43", "97", "97")
 
 
 def trial(seed, kind, raw, blind):
     rng = random.Random(f"{seed}{kind}")
     names = ["Desk", "Lap", "Tab"][:rng.choice((2, 2, 3))]
-    w, log = World(**{d: rng.choice(("43", "97", "97")) for d in names}), []
+    w, log = World(**{d: rng.choice(OLDER) for d in names}), []
     lib, had, words, n = "lib.db" if kind == "db" else "library.json", set(), {}, 0
     key = lambda tree: repr(sorted(tree.items()))
     patches = [mock.patch.object(package("").appdata.AppData, "_keep_state", lambda *_a, **_k: None)] if blind else []
@@ -79,7 +82,7 @@ def trial(seed, kind, raw, blind):
                     for other in [o for o in alive if w.version[o] == "new" and o != d]:
                         if fault := sync(other):
                             return fault, log
-                to = "new" if w.version[d] != "new" else "97"
+                to = "new" if w.version[d] != "new" else OLDER[-1]
                 w.start(d, to); log.append(f"{d} -> {to}")
             else:
                 w.t += (days := rng.choice((1, 10, 40))) * DAY; log.append(f"{days} days")

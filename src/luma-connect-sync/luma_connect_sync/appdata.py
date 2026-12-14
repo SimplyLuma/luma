@@ -1377,7 +1377,7 @@ class AppData(Journal, Versions, OldPlace):
                 else info.get("state", "synced")
         if newest and apps.newer_build(newest, version, version_date):
             return self._state(app, "waiting_update", reason="update")
-        aside = self._set_aside(target, head) if back and base_id is None else None
+        aside = self._set_aside(target, head or self._old_copy(target)) if back and base_id is None else None
         if back and base_id is None and aside is None:
             return self._state(app, "local_only")
         base = self.base_manifest(target) if base_id else None
@@ -1394,6 +1394,8 @@ class AppData(Journal, Versions, OldPlace):
         if back and base_id is None:            # what was here is set aside: only the account's copy counts
             if head:
                 self._take(target, head, self.remote_manifest(target, head), aside, None)
+            elif old := self._old_copy(target):
+                self._take_old(target, old, aside)
             self._returned(app, back)
             return self._state(app, "synced", reason="", from_device=(head or {}).get("device_name", ""))
         for _attempt in range(6):
