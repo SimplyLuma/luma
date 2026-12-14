@@ -139,7 +139,7 @@ class World:
         self.synced: set[str] = set()           # in this step
         self.elsewhere: set[str] = set()        # the file over the limit in their state was on another device when they synced last
         self.old: set[str] = set(history["old"])
-        self.skew, self.boot = Counter(), Counter()
+        self.skew, self.boot, self.empty = Counter(), Counter(), Counter()
         self.booted = {d: START - DAY for d in (*self.devices, "Watch")}
         self.contact: dict[tuple[str, int], int] = {}         # device, boot -> when it last heard the server
         self.uses: list[tuple[int, str, int, int, int]] = []     # when, device, boot, state, how far off that time can be
@@ -242,10 +242,13 @@ class World:
             self.adapter.used(d)
 
     def near(self, d: str) -> int:
-        """A sleep the running time missed shows only between two contacts: before the first one since the start, a use can
-        be as old as the start."""
+        """A sleep the running time missed shows only between two contacts: before the first one since the start, the device
+        knows no more than that it ran this long after the last one before."""
         heard = self.contact.get((d, self.boot[d]))
-        return 5_000 + (self.now - self.booted[d] if heard is None else int((self.now - heard) * 1e-3))     # clocks drift
+        if heard is not None:
+            return 5_000 + int((self.now - heard) * 1e-3)           # clocks drift
+        last = max((at for (other, _boot), at in self.contact.items() if other == d), default=0)
+        return 5_000 + self.booted[d] - last
 
     def sync(self, d: str, where: str, fault: str = "", at: int = 0, other: str = ""):
         if fault == "race" and (other in self.lost or other in self.offline):
@@ -274,7 +277,11 @@ class World:
         if result == "ok" and not was_open and d not in self.offline:
             self.synced.add(d)
         if d in self.bad:
+            if self.bad[d] == "empty":
+                self.empty[d] += 1
+                self.strict = self.strict and self.empty[d] < 2     # taken for a new one by now: what comes back is another folder
             return
+        self.empty[d] = 0
         if first and result == "ok" and d not in self.offline and not was_open and (theirs or self.adapter.account()):
             self.joined.add(d)
             if mine and theirs:

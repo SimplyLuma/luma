@@ -104,7 +104,7 @@ TABLE = [
     # a folder nobody can read
     ("unreadable here, changed there", state("a=1 d/b=1"), state("a=1", left={"d": "unreadable"}), state("a=2 d/b=1"), False, Act.HOLD, "", "unreadable"),
     ("unreadable here, changed here", state("a=1 d/b=1"), state("a=2", left={"d": "unreadable"}), state("a=1 d/b=1"), False, Act.HOLD, "", "unreadable"),
-    ("unreadable and never synced, changed here", state("a=1"), state("a=2", left={"d": "unreadable"}), state("a=1"), False, Act.SEND, "", "one-side"),
+    ("unreadable and never synced, changed here", state("a=1"), state("a=2", left={"d": "unreadable"}), state("a=1"), False, Act.HOLD, "", "unreadable"),
     ("unreadable here, both changed", state("a=1 d/b=1"), state("a=2", HERE, left={"d": "unreadable"}), state("a=3 d/b=1", THERE), False, Act.HOLD, "", "unreadable"),
 ]
 
