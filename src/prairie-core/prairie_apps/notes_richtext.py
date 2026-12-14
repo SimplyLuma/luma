@@ -1956,6 +1956,35 @@ class RichTextPage:
             self.pictures.remove(picture)
         self.changed()
 
+    def without_missing_files(self) -> int:
+        """The page goes on without the files its pictures, recordings and handwriting were in: a picture is written
+        out again from the one shown (handwriting is at every save), and what can't be had leaves the page. How much
+        left it."""
+        lost = 0
+        for picture in list(self.pictures):
+            if picture_path(picture.name).exists():
+                continue
+            try:
+                data = picture.texture.save_to_png_bytes().get_data() if picture.texture is not None else b""
+                picture.name = store_picture(data if len(data) <= MAX_PICTURE_BYTES else shrink_picture(data))
+            except PictureError:
+                self.delete_picture(picture)
+                lost += 1
+        from .notes_files import file_path
+        for entry in [entry for entry in self.files if not file_path(entry[1]["src"]).exists()]:
+            self.files.remove(entry)
+            found = self._anchor_iter(entry[0])
+            if found is not None:
+                end = found.copy()
+                end.forward_char()
+                self.buffer.delete(found, end)
+                lost += 1
+        ink = self.ink
+        if ink is not None and ink.kept_run is not None and not (ink.directory / ink.kept_run["src"]).exists():
+            ink.kept_run = None
+            lost += 1
+        return lost
+
     def replace_picture(self, picture: NotePicture, name: str) -> None:
         if not self.loading and not self.view.get_editable():
             return

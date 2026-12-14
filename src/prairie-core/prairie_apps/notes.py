@@ -32,6 +32,7 @@ from luma_appkit import (
     InlineRenameField, Island, command_actions, command_menu, command_popover,
     install_appkit, command_menu_model, add_style_sheet,
 )
+from . import notes_clearing
 from .connect_notes import keep_other_copy
 from .connect_notes_deletions import deletion_notice
 from .notes_backend import Folder, Note, NotesStore, _clean_note_title, _content
@@ -1085,7 +1086,7 @@ class NotesWindow(AppWindow):
     def _can_edit_note_content(self, note_id: str) -> bool:
         return not (self.current and self.current.id == note_id) or self.editor.get_editable()
 
-    def _save(self) -> bool:
+    def _save(self, again: bool = False) -> bool:
         self.save_source = 0
         self._dirty_since = 0
         if self.current is None or self.current.id != self._page_note_id:
@@ -1116,6 +1117,8 @@ class NotesWindow(AppWindow):
                 # A live page merges what changed elsewhere; there is no other copy to keep.
                 from dataclasses import replace
                 from .connect_notes import local_etag
+                if self.store.get_note(self.current.id).deleted_at is not None:
+                    self._bring_back()
                 saved = replace(self.current, title=_clean_note_title(title), body=body, runs=tuple(runs))
                 page_state = live.saving(title, body, runs, local_etag(saved))
             else:
@@ -1126,9 +1129,11 @@ class NotesWindow(AppWindow):
                                                   page_state=page_state)
         except (OSError, sqlite3.Error) as error:
             return self._save_later(error)
-        except KeyError:
+        except KeyError as error:
+            if self._in_library(self.current.id):       # it went to or left Recently Deleted this moment
+                return self._save_later(error) if again else self._save(again=True)
             # Cleared from the library meanwhile, here or on another device.
-            return self._save_as_own_page(state)
+            return self._save_as_own_page()
         self._saved_state = state
         self._title_cleared_here = False
         removed = getattr(self.page, "removed", None)
@@ -1157,11 +1162,15 @@ class NotesWindow(AppWindow):
             pass
         return True
 
-    def _save_as_own_page(self, state: tuple) -> bool:
+    def _save_as_own_page(self) -> bool:
         """The open page is gone from the library for good: all that is in the editor is saved as a page of its own,
-        which is the open one from here on. The editor is not touched, so the person writes on."""
-        gone, (title, body, runs) = self.current, state
+        which is the open one from here on, and the person writes on. The page's files went with it, now at the latest:
+        what the editor still has of them is written again, and the rest leaves the page."""
+        gone = self.current
         try:
+            self.store.remove_cleared_files()
+            lost = self.page.without_missing_files()
+            state = title, body, runs = self._page_state()
             page = self.store.create_note(folder_id=self._folder_there(gone.folder_id), title=title, body=body,
                                           runs=tuple(runs))
         except (OSError, sqlite3.Error) as error:
@@ -1175,7 +1184,8 @@ class NotesWindow(AppWindow):
         self._title_cleared_here = False
         self.save_status.saved()
         self.toast_overlay.add_toast(Adw.Toast(
-            title=f"“{page.display_title}” was deleted for good. What is open here is kept as a new page.", timeout=6))
+            title=f"“{page.display_title}” was deleted for good. What is open here is kept as a new page"
+                  + (", without the files that are gone." if lost else "."), timeout=6))
         self._reload_sidebar_soon(select_id=page.id)
         self._refresh_semantics()
         if self.live is not None:
@@ -1239,8 +1249,16 @@ class NotesWindow(AppWindow):
         if shown is not None:
             shown.dismiss()
         if notice is not None:
-            self._deletion_toast = self.toast_overlay.keep(notice[0], "Show", self._answer_deleted_elsewhere)
+            self._deletion_toast = self.toast_overlay.keep(notice[0], "Show", self._answer_deleted_elsewhere,
+                                                           lambda: self._deletion_notice_shown(notice[1]))
             self._deletion_toast.notice = notice
+
+    def _deletion_notice_shown(self, ids: list[str]) -> None:
+        """Those pages' time to be looked at begins (notes_clearing)."""
+        try:
+            notes_clearing.notice_shown(self.store, ids)
+        except (OSError, sqlite3.Error) as error:
+            print(f"prairie-notes: {len(ids)} deleted page(s) not marked as told of: {error}", file=sys.stderr)
 
     def _answer_deleted_elsewhere(self, show: bool) -> None:
         """Show opens that page in Recently Deleted, or the list when there are several."""
@@ -1300,11 +1318,7 @@ class NotesWindow(AppWindow):
                 and getattr(self.page, "ink", None) is not None):
             merged = self.page.ink.merge_from(theirs)
         if stored.deleted_at is not None:
-            # Deleted in another window while being written here: the page comes back.
-            self.store.restore_note(base.id)
-            print(f"prairie-notes: page {base.id} was deleted elsewhere while being edited here; "
-                  "keeping it", file=sys.stderr)
-            self._reload_sidebar_soon(select_id=base.id)
+            self._bring_back()
             return merged
         if (stored.title, stored.body, without_ink(stored.runs)) == (_clean_note_title(title), body,
                                                                      without_ink(runs)):
@@ -1320,6 +1334,13 @@ class NotesWindow(AppWindow):
             timeout=6))
         self._reload_sidebar_soon(select_id=base.id)
         return merged
+
+    def _bring_back(self) -> None:
+        """The open page was deleted in another window while being written here: it comes back."""
+        self.store.restore_note(self.current.id)
+        print(f"prairie-notes: page {self.current.id} was deleted elsewhere while being edited here; "
+              "keeping it", file=sys.stderr)
+        self._reload_sidebar_soon(select_id=self.current.id)
 
     # ------------------------------------------------ live co-editing
 

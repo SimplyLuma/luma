@@ -745,6 +745,43 @@ class OpenPageClearedTests(NoticeTests):
         w._note_file_ready('a page cleared while another is open', metadata, None)
         self.assertEqual(sum(run['style'] == 'file' for note in self.seed.list_notes() for run in note.runs), 2)
 
+    def test_its_picture_handwriting_and_recording(self):
+        """The files went with the page: the picture and the handwriting are written again, the recording is gone."""
+        from luma_appkit.ink import InkLayer, StrokeBuilder
+        from prairie_apps.notes_ink import write_run
+        beside = self.seed.path.parent
+        sound = {'src': 'c' * 64 + '.ogg', 'name': 'Recording', 'size': 5, 'mime': 'audio/ogg'}
+        (beside / 'files').mkdir(exist_ok=True)
+        (beside / 'files' / sound['src']).write_bytes(b'sound')
+        layer, stroke = InkLayer(width=600.0), StrokeBuilder('pen', 'ink', 2.0)
+        for step in range(5):
+            stroke.add(10 + step * 3, 10 + step, .5, 0.0, step * 16)
+        layer.add(stroke.finish())
+        page = self.seed.create_note(title='Files', body='A \ufffc and \ufffc end', runs=(
+            {'start': 2, 'end': 3, 'style': 'image', 'src': picture(), 'width': 300},
+            dict(sound, start=8, end=9, style='file'), write_run(layer, beside / 'attachments')))
+        w = self.write(page)
+        w._flush_save()
+        files = lambda: {run['style']: beside / ('files' if run['style'] == 'file' else 'attachments') / run['src']
+                         for run in self.seed.get_note(w.current.id).runs if 'src' in run}
+        before = files()
+        self.assertEqual(before.keys(), {'image', 'file', 'ink'})
+        self.cleared(page)
+        self.assertFalse([path for path in before.values() if path.exists()])
+        w.editor.emit('insert-at-cursor', ' and after')
+        self.assertTrue(pump_until(lambda: w.current is not None and w.current.id != page.id))
+        for later in ('', ' and later'):
+            w.editor.emit('insert-at-cursor', later)
+            w._flush_save()
+            now = files()
+            self.assertEqual(now.keys(), {'image', 'ink'})
+            self.assertTrue(all(path.exists() for path in now.values()))
+            self.assertEqual(self.seed.get_note(w.current.id).body,
+                             'A \ufffc and  end, typed before and after' + later)
+        shown = GdkPixbuf.Pixbuf.new_from_file(str(now['image']))
+        self.assertEqual((shown.get_width(), shown.get_height()), (320, 200))
+        self.assertTrue([text for text in self.notices() if 'without the files that are gone' in text])
+
     def test_a_stroke(self):
         w = self.write(self.kept)
         w._flush_save()
@@ -756,6 +793,28 @@ class OpenPageClearedTests(NoticeTests):
             runs = self.seed.get_note(w.current.id).runs
         self.assertNotEqual(w.current.id, self.kept.id)
         self.assertEqual([run['src'] for run in runs if run['style'] == 'ink'], [ink['src']])
+
+
+class QuietTests(Window):
+    """An open window nobody touches: any write in the library's folder starts a sync."""
+    clearing = True
+
+    def fill(self):
+        pass                                    # nothing in Recently Deleted
+
+    def test_it_writes_nothing(self):
+        w = self.open()
+        w._open_note(w.store.get_note(self.hills.id))
+        pump(1.5)
+        folder = self.seed.path.parent
+        files = lambda: {str(path.relative_to(folder)): (path.stat().st_size, path.stat().st_ctime_ns)
+                         for path in (folder, *folder.rglob('*')) if not path.name.endswith('-shm')}
+        before = files()
+        for _ in range(8):
+            self.clock = notes_clearing.Clock('boot', self.clock.running + 3600, None)
+            w._clear_tick()
+            pump(.4)
+        self.assertEqual(files(), before)
 
 
 class PhoneOpenPageClearedTests(OpenPageClearedTests):

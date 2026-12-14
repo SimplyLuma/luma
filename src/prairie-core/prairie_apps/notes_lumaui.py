@@ -51,15 +51,15 @@ class _ToastBridge:
         undo = (lambda: toast.emit("button-clicked")) if toast.get_button_label() else None
         Toast.show(self.region, toast.get_title(), kind="deleted" if undo else "warning", undo=undo)
 
-    def keep(self, title, word, answer):
-        return _KeptToast(self, title, word, answer)
+    def keep(self, title, word, answer, shown=lambda: None):
+        return _KeptToast(self, title, word, answer, shown)
 
 
 class _KeptToast:
     """A toast that stays until the person answers it: answer(True) from its button, answer(False) from its ✕.
-    A region shows one toast at a time; after another one took its place, this one comes back."""
-    def __init__(self, bridge, title, word, answer):
-        self.bridge, self.title, self.word, self.answer = bridge, title, word, answer
+    A region shows one toast at a time; after another one took its place, this one comes back. shown(): it is there."""
+    def __init__(self, bridge, title, word, answer, shown):
+        self.bridge, self.title, self.word, self.answer, self.shown = bridge, title, word, answer, shown
         self.toast, self.done, self._later = None, False, 0
         self._show()
 
@@ -96,6 +96,7 @@ class _KeptToast:
         self.toast.append(close)
         self.toast.connect("notify::parent", self._look_again)
         self.toast.connect("unmap", self._look_again)
+        self.shown()
         return GLib.SOURCE_REMOVE
 
     def _look_again(self, *_):
@@ -2789,8 +2790,8 @@ class NotesLumaWindow(NotesDeleted, NotesPhone, NotesWindow):
         field.grab_focus()
         self.folder_form = menu
 
-    def _save_as_own_page(self, state):
-        done = super()._save_as_own_page(state)
+    def _save_as_own_page(self):
+        done = super()._save_as_own_page()
         self._render_subject()
         return done
 

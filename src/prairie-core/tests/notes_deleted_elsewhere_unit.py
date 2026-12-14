@@ -11,8 +11,9 @@ import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest import mock
 
-from prairie_apps import connect_notes
+from prairie_apps import connect_notes, notes_clearing
 from prairie_apps.connect_notes import keep_other_copy
 from prairie_apps.connect_notes_deletions import deletion_notice
 from prairie_apps.notes_backend import NotesStore, _clean_note_title, _content
@@ -139,11 +140,11 @@ class WindowTests(unittest.TestCase):
                  "Gtk": SimpleNamespace(Button=FakeWidget, Align=SimpleNamespace(CENTER=0),
                                         AccessibleProperty=SimpleNamespace(LABEL=0)),
                  "Pango": SimpleNamespace(EllipsizeMode=SimpleNamespace(NONE=0)), "sqlite3": sqlite3, "sys": sys,
-                 "deletion_notice": deletion_notice, "keep_other_copy": keep_other_copy, "_content": _content,
+                 "notes_clearing": notes_clearing, "deletion_notice": deletion_notice, "keep_other_copy": keep_other_copy, "_content": _content,
                  "_clean_note_title": _clean_note_title}
         from_source("notes_lumaui.py", {"_ToastBridge": None, "_KeptToast": None}, names)
         from_source("notes.py", {"NotesWindow": {
-            "_say_deleted_elsewhere", "_answer_deleted_elsewhere", "_keep_in_recently_deleted", "_close_deleted_page",
+            "_say_deleted_elsewhere", "_answer_deleted_elsewhere", "_deletion_notice_shown", "_keep_in_recently_deleted", "_close_deleted_page",
             "_take_change_from_elsewhere", "_undo_delete", "_has_local_edits"}}, names)
         case = self
 
@@ -245,10 +246,13 @@ class WindowTests(unittest.TestCase):
         self.phone, self.list.mapped = True, False
         self.window._say_deleted_elsewhere()
         self.assertEqual(self.shown(self.list), [])
+        page = self.store.list_notes(deleted=True)[0].id
+        self.assertEqual(notes_clearing.days_left(self.store), {page: 90}, "nobody was told yet")
         self.list.mapped = True
         self.list.emit("map")
         self.time.pass_time()
         self.assertEqual((len(self.shown(self.list)), self.shown()), (1, []))
+        self.assertEqual(notes_clearing.days_left(self.store), {page: 37})
 
     def test_answered_in_another_window_or_back_by_itself(self) -> None:
         first, second = self.deleted_elsewhere("Plan", "Two")
@@ -285,6 +289,72 @@ class WindowTests(unittest.TestCase):
         self.unsaved = False
         self.region.children[0].press()
         self.assertEqual(self.shown(), [])
+
+
+class SaveTests(unittest.TestCase):
+    """What a save does when the open page is not among the pages any more."""
+    def setUp(self) -> None:
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.store = NotesStore(Path(folder.name) / "notes.sqlite3")
+        self.addCleanup(self.store.close)
+        self.page = self.store.create_note(title="Plan", body="text")
+        methods = {"_save", "_save_later", "_in_library", "_save_as_own_page", "_folder_there", "_bring_back",
+                   "_keep_in_recently_deleted", "_keep_version_from_elsewhere"}
+        names = {"GLib": SimpleNamespace(SOURCE_REMOVE=False), "Adw": mock.MagicMock(), "__name__": "prairie_apps.notes",
+                 "__package__": "prairie_apps", "sqlite3": sqlite3, "sys": sys,
+                 "keep_other_copy": keep_other_copy, "_content": _content, "_clean_note_title": _clean_note_title}
+        from_source("notes.py", {"NotesWindow": methods}, names)
+        self.window = window = mock.MagicMock()
+        for name in methods:
+            setattr(window, name, getattr(names["NotesWindow"], name).__get__(window))
+        window.store, window.current, window._page_note_id = self.store, self.page, self.page.id
+        window._saved_state, window._own_pages = ("Plan", "text", ()), {}
+        window._page_state = lambda: ("Plan", "text and more", ())
+        window._losses = lambda _state: []
+        window.page.without_missing_files = lambda: 0
+        window.live = None
+
+    def live(self) -> None:
+        self.window.live = mock.MagicMock()
+        self.window.live.active.return_value = SimpleNamespace(note_id=self.page.id, saving=lambda *_: None)
+
+    def pages(self) -> list[tuple]:
+        return [(note.id == self.page.id, note.body, note.deleted_at is not None)
+                for note in (*self.store.list_notes(), *self.store.list_notes(deleted=True))]
+
+    def test_only_in_recently_deleted(self) -> None:
+        """Moved there in another window here, the page comes back, live or not: no second page."""
+        for live in (False, True):
+            with self.subTest(live=live):
+                if live:
+                    self.live()
+                    self.window._saved_state = ("Plan", "text", ())
+                self.store.soft_delete_note(self.page.id)
+                self.window._save()
+                self.assertEqual(self.pages(), [(True, "text and more", False)])
+
+    def test_moved_there_while_it_is_saved(self) -> None:
+        real = self.store.update_note
+
+        def update(*arguments, **keywords):
+            self.store.update_note = real
+            self.store.soft_delete_note(self.page.id)
+            return real(*arguments, **keywords)
+        self.store.update_note = update
+        self.window._save()
+        self.assertEqual(self.pages(), [(True, "text and more", False)])
+
+    def test_cleared(self) -> None:
+        for live in (False, True):
+            with self.subTest(live=live):
+                if live:
+                    self.live()
+                    self.window._saved_state = ("Plan", "text", ())
+                self.store.soft_delete_note(self.window.current.id)
+                self.store.clear_deleted(self.store.deleted_stamps())
+                self.window._save()
+                self.assertEqual(self.pages(), [(False, "text and more", False)])
 
 
 if __name__ == "__main__":
