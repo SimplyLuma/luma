@@ -2,11 +2,11 @@
 """The notice when an app opens on a device whose state was replaced, and the one line for an app in use on two devices.
 
     OpenLator now matches Zenbook
-    This device's version from 10 December is kept.          [Use This Version] [OK]
+    This device's version from 10 December is kept.          [Switch Back] [OK]
 
 It is shown when the app opens (quiet.Watcher), as a notification of the desktop, so it is there on a computer, a
 phone and a TV alike. Only an answer counts as seen: one that went by comes back the next time the app opens, and one
-answered elsewhere leaves the screen. An app's folder is never changed while the app runs, so "Use This Version" in an
+answered elsewhere leaves the screen. An app's folder is never changed while the app runs, so "Switch Back" in an
 open app is done when that app closes, and the notice says so.
 """
 from __future__ import annotations
@@ -102,7 +102,7 @@ class AppNotices:
                 return
             actions = [("ok", "OK")]
             if notice["kind"] == "replaced":
-                actions.insert(0, ("use", "Use This Version"))
+                actions.insert(0, ("use", "Switch Back"))
             shown = self.show(app, *said, actions, before[0] if before else 0)
             if shown:
                 self._shown[app] = (shown, notice["id"])

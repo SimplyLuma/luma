@@ -11,7 +11,7 @@ import time
 from .connect_overview import ago, size
 
 MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
-STATUS = {"synced": "Synced", "syncing": "Syncing", "waiting": "Waiting", "off": "Off on this device",
+STATUS = {"synced": "Synced", "syncing": "Syncing", "waiting": "Waiting",
           "held": "Keeps the data it has here", "problem": "Not syncing"}
 DAY = 86400
 
@@ -56,12 +56,12 @@ def both(names: list[str]) -> str:
     return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}" if names else ""
 
 
-def why(row: dict) -> str:
-    """The reason alone, "" for one this Connect doesn't know."""
+def why(row: dict, here: str = "this device") -> str:
+    """The reason alone, "" for one this Connect doesn't know. here: "this TV" on a TV."""
     reason, detail, name = row.get("reason") or "", row.get("detail") or {}, row.get("name") or "this app"
     device = detail.get("device") or ""
     if reason == "off":
-        return STATUS["off"]
+        return f"Off on {here}"
     if reason == "app-open":
         return f"Waits until {name} is closed here"
     if reason == "other-source":
@@ -71,9 +71,9 @@ def why(row: dict) -> str:
     if reason == "device-update":
         names = both(detail.get("devices") or [device])
         return f"Waits until Luma is updated on {names}" if names else "Waits until Luma is updated on another device"
-    if reason == "no-room":
+    if reason in ("no-room", "no-room-here"):
         needed, free = detail.get("needed"), detail.get("free")
-        return "No room in your account" + (f": {size(needed)} needed, {size(free)} free" if needed and free is not None else "")
+        return ("No room in your account" if reason == "no-room" else f"No room on {here}") + (f": {size(needed)} needed, {size(free)} free" if needed and free is not None else "")
     if reason == "unreadable":
         return "A folder of this app can’t be read"
     if reason == "large-files":
@@ -83,11 +83,11 @@ def why(row: dict) -> str:
     if reason == "large-database":
         return f"Keeps its own data because a large database is {f'only on {device}' if device else 'not synced'}"
     if reason == "offline":
-        return "Waits until this device is online"
+        return f"Waits until {here} is online"
     return ""
 
 
-def line(row: dict, now: float | None = None) -> tuple[str, str]:
+def line(row: dict, now: float | None = None, here: str = "this device") -> tuple[str, str]:
     """(sentence, tone) under an app's name: how it is, or the reason alone. tone: '' | wait (it goes on by itself) |
     bad (it needs the person)."""
     status, since = row.get("status"), last(row.get("since"), now)
@@ -95,7 +95,7 @@ def line(row: dict, now: float | None = None) -> tuple[str, str]:
         return f"Synced {since}" if since else "Synced", ""
     if status == "syncing":
         return "Syncing", ""
-    return why(row) or STATUS.get(status, "Not syncing"), {"problem": "bad", "waiting": "wait"}.get(status, "")
+    return why(row, here) or (f"Off on {here}" if status == "off" else STATUS.get(status, "Not syncing")), {"problem": "bad", "waiting": "wait"}.get(status, "")
 
 
 def before(row: dict, now: float | None = None) -> str:
@@ -164,13 +164,13 @@ def problems(apps: list[dict]) -> list[dict]:
     return [r for r in ordered(apps) if r.get("status") == "problem"]
 
 
-def issue(apps: list[dict], now: float | None = None) -> dict | None:
+def issue(apps: list[dict], now: float | None = None, here: str = "this device") -> dict | None:
     """One line for the Overview's Needs a look, however many apps it is about."""
     found = problems(apps)
     if not found:
         return None
     if len(found) == 1:
-        return {"k": "bad", "icon": "cloud-alert", "title": f"{found[0]['name']} isn’t syncing", "detail": why(found[0]) or line(found[0], now)[0],
+        return {"k": "bad", "icon": "cloud-alert", "title": f"{found[0]['name']} isn’t syncing", "detail": line(found[0], now, here)[0],
                 "action": "Show", "do": ("go", f"app:{found[0]['app']}")}
     return {"k": "bad", "icon": "cloud-alert", "title": f"{len(found)} apps aren’t syncing", "detail": both([r["name"] for r in found]) if len(found) < 5 else "",
             "action": "Show", "do": ("go", "apps")}
