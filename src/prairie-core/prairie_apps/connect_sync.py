@@ -621,6 +621,9 @@ def push(*, hub: str = "", dry_run: bool = False, environment: dict[str, str] | 
     if collaboration_only and (dry_run or http is None or transport is not send_json):
         raise ConnectError('Live collaboration requires the authenticated Hub transport.')
     for _round in range(MAX_SETTLE_ROUNDS):
+        if not dry_run and load_identity(environment) is not None:
+            from .connect_library import note_use
+            note_use(environment)       # before any waiting: a backup may be made meanwhile
         if settle > 0:
             sleep(settle)
         before = stamp()
@@ -746,6 +749,7 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
         candidate = notes_sync(libraries)(address=address, token=identity.token, device_id=identity.device_id,
                                    http=http, state=state, scope=scope, store_path=notes_store,
                                    observed_at=observed_at, away=libraries.pages_away())
+        candidate.library_mark = libraries.notes_mark()
         try:
             if candidate.supported():
                 notes_delta = candidate
@@ -840,7 +844,8 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
                     returned = state.get(f"{scope}|returned", [])
                     account_wins = bool(libraries.away("notes")) and "adopt" not in libraries.away("notes") and "notes-layout" not in returned
                     print(_sync_notes_layout(http, address, identity.token, notes_store,
-                                             account_wins=account_wins, pages=notes_delta.account_pages()), file=stream)
+                                             account_wins=account_wins, pages=notes_delta.account_pages(),
+                                             check=notes_delta.same_library), file=stream)
                     if account_wins:
                         state[f"{scope}|returned"] = [*returned, "notes-layout"]
                 if libraries.away("notes"):
@@ -905,7 +910,7 @@ def _push_once(*, hub: str, dry_run: bool, environment: dict[str, str] | None, t
 
 
 def _sync_notes_layout(http, address: str, token: str, store_path: Path, *, account_wins: bool = False,
-                       pages=None) -> str:
+                       pages=None, check=None) -> str:
     """How the person arranged Notes: folders (name, the folder they are in,
     icon, place, favourite) and the sidebar's order, through the account's
     ``notes-layout`` list, as the standalone Notes app keeps them."""
@@ -917,6 +922,8 @@ def _sync_notes_layout(http, address: str, token: str, store_path: Path, *, acco
 
     store = NotesStore(store_path)
     try:
+        if check is not None:
+            check(store)
         NotesLayoutSync(request).run(store, account_wins=account_wins, pages=pages)
     finally:
         store.close()

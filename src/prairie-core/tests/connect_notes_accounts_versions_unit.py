@@ -303,8 +303,8 @@ class PutBack(Gate):
     def test_a_switch_and_back_is_as_before(self):
         self.open(3); self.switch("B"); self.sync(); self.sync()
         self.edit(self.ids[0], "of B"); self.switch("A"); self.sync()
-        self.assertEqual((self.owner(), self.reason()), ({"account": library._load(self.env)["signed_in"]["account"],
-                                                          "sign_ins": [library._load(self.env)["signed_in"]["registration"]]}, ""))
+        said, signed = self.owner(), library._load(self.env)["signed_in"]
+        self.assertEqual((said["account"], said["sign_ins"], self.reason()), (signed["account"], [signed["registration"]], ""))
         self.assertEqual(self.all(), ["text 0", "text 1", "text 2"])
 
     def test_put_back_and_saved_again_while_the_account_is_not_known(self):

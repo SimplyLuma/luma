@@ -247,6 +247,8 @@ class Evidence(LibraryCase):
         path = sync.connect_data_directory(self.env) / "libraries.json"
         self.switch("B"); self.sync(); self.write("Two", "of B")
         data = json.loads(path.read_text()); data["libraries"]["notes"] = {"account": ""}; path.write_text(json.dumps(data))
+        with self.store().connection as database:
+            database.execute("DELETE FROM metadata WHERE key='sync-owner'")
         self.switch("A")
         for _ in range(3):
             self.sync(fails=True)
