@@ -10,6 +10,7 @@ import random
 import shutil
 import stat
 import time
+from collections.abc import Set
 from pathlib import Path
 
 from . import digests
@@ -204,18 +205,41 @@ def part_of(manifest: dict) -> str:
     return "settings" if not names_files(manifest) else "" if names_files({**manifest, "emptied": False}) else "emptied"
 
 
-def decided(version: dict, here: dict, account: dict, arch: str) -> dict:
+def _not_held(manifest: dict, files: dict[str, dict]) -> dict[str, dict[str, dict]]:
+    """{unit: its files} of the large files a state knows of and didn't have when it was made: it says it left them out, or
+    that they are on another device than its own. A state that says neither had them."""
+    left, device, out = manifest.get("left_out") or {}, manifest.get("device"), {}      # type: ignore[var-annotated]
+    for rel, entry in files.items():
+        if entry.get("large") and (rel in left or device and entry["large"] != device):
+            out.setdefault(unit_of(rel), {})[rel] = entry
+    return out
+
+
+def _as_it_is(here: dict, account: dict, arch: str) -> dict[str, dict]:
+    """The files as they are now: what is in this device's folder, and as the account has it what this device only passes on
+    or hasn't taken yet. A large file of its own that isn't in its folder was deleted there."""
+    mine, left = view(here, arch), here.get("left_out") or {}
+    out = {rel: entry for rel, entry in view(account, arch).items()
+           if rel in mine or not names_files(here) or not entry.get("large") or entry["large"] != here.get("device")}
+    out.update({rel: entry for rel, entry in mine.items() if (entry["large"] == here.get("device") and not entry.get("wanted") if entry.get("large") else rel not in left)})
+    return out
+
+
+def decided(version: dict, here: dict, account: dict, arch: str, held: Set[str] = frozenset(), undo: bool = False) -> dict:
     """What a kept version makes of the app's data: it decides about the parts it names, and what it doesn't name stays as it
     is. The parts are the folder (one folder is one state: what a version that names it lacks isn't in it), each CPU's own
-    files, the settings, and every path it says it left out without having it. ``here``: this device's folder (look),
-    ``account``: the account's state; a folder that says nothing itself stays as the account has it."""
+    files and the settings. Every path it says it left out stays as it is now, and so does a large file it didn't have
+    (_not_held) where something else has its place, unless this device has it (``held``: the digests of those). Any other large
+    file comes back: the state names it as "wanted" until a device that has it, this one or another, has put it there.
+    ``undo``: the version was the account's state until the person chose another, so all it names was in use. ``here``: this
+    device's folder (look), ``account``: the account's state; a folder that says nothing itself stays as the account has it."""
     still = here if names_files(here) else account
     out = {**version, "files": dict(version["files"]), "arch_files": dict(version.get("arch_files") or {}), "dconf": dict(version.get("dconf") or {})}
     if version.get("v") != 3:                       # before version 3 a state named the settings it could read, and no others
         out["dconf"] = {**(here.get("dconf") or {}), **out["dconf"]}
     if not names_files(version):
         out.update({key: still.get(key) for key in ("v", "files", "left_out", "tied", "emptied")}, arch_files=dict(still.get("arch_files") or {}))
-        out["tied"] = out["tied"] or []
+        out.update(files=dict(out["files"]), tied=out["tied"] or [])
     files = out["files"]
 
     def free(rel: str) -> bool:
@@ -223,7 +247,26 @@ def decided(version: dict, here: dict, account: dict, arch: str) -> dict:
         return (rel not in files or bool(files[rel].get("arch"))) and all(
             files.get("/".join(above[:i]), {"t": "d"})["t"] == "d" for i in range(1, len(above)))
     absent = {rel for rel in version.get("left_out") or {} if rel not in version["files"]}
-    files.update({rel: entry for rel, entry in (view(account, arch) if absent else {}).items() if covered(rel, absent) and free(rel)})
+    whole, rows = names_files(version), view(out, arch)
+    passed = _not_held(version if whole else still, rows)
+    units: dict[str, dict[str, dict]] = {} if whole else passed
+    for rel, entry in rows.items() if whole else ():
+        if entry.get("large"):
+            units.setdefault(unit_of(rel), {})[rel] = entry
+    now = _as_it_is(here, account, arch) if absent or units else {}
+    places, known = {unit_of(rel) for rel in now}, {entry["h"]: entry["large"] for entry in now.values() if entry.get("large")}
+    for unit, members in units.items():
+        for rel in members:
+            files.pop(rel, None)
+            if rel in out["arch_files"].get(arch, {}):
+                out["arch_files"][arch] = {name: entry for name, entry in out["arch_files"][arch].items() if name != rel}
+        back = undo or unit not in passed or unit not in places or all(entry["h"] in held for entry in members.values())
+        if whole and back and any(now.get(rel, {}).get("h") != entry["h"] for rel, entry in members.items()):
+            files.update({rel: {**entry, "large": here["device"] if entry["h"] in held else known.get(entry["h"], entry["large"]), "wanted": True}
+                          for rel, entry in members.items()})
+        else:
+            absent.add(unit)
+    files.update({rel: entry for rel, entry in now.items() if (covered(rel, absent) or covered(unit_of(rel), absent)) and free(rel)})
     for cpu in {*(still.get("arch_files") or {}), *(account.get("arch_files") or {})} - set(out["arch_files"]):
         rows = ((still if cpu == arch else account).get("arch_files") or {}).get(cpu) or {}
         if rows := {rel: entry for rel, entry in rows.items() if free(rel)}:

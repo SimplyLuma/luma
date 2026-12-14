@@ -82,6 +82,7 @@ class FileEntry(TypedDict, total=False):
     c: str                              # f: digest of a database's content
     u: str                              # f: the unit it belongs to
     large: str                          # f: the device that has it; no pieces
+    wanted: bool                        # f, large: the device was the last known to have it; nobody has shown that it still does
 
 
 class StateRecord(TypedDict, total=False):
@@ -498,7 +499,7 @@ def _parsed(body: bytes) -> object:
 _FILE_RULES: dict[str, Callable[[Any], bool]] = {
     "s": _number, "ds": _number, "h": _id, "m": lambda v: _number(v, 0, 0o7777), "mt": lambda v: _number(v, -MAX_NUMBER),
     "arch": lambda v: type(v) is str and _WORD.match(v) is not None, "k": lambda v: type(v) is str and _WORD.match(v) is not None, "c": _id, "u": path_ok,
-    "large": _device}
+    "large": _device, "wanted": lambda v: type(v) is bool}
 
 
 def _entry(entry: object, missing_ok: bool) -> tuple[FileEntry, int]:

@@ -375,6 +375,7 @@ class AppDataMixin:
         said_by.mark.set_margin_top(5)
         words.insert_child_after(said_by, words.get_first_child())
         told = self._ap_group(box, None)
+        waits = self._ap_group(box, None)
         here = self._ap_group(box, None)
         kept = self._ap_group(box, "Other Versions")
         only = self._ap_group(box, None)
@@ -461,6 +462,9 @@ class AppDataMixin:
             when.set_visible(bool(when.get_label()))
             said = W.notice(row) if known else None
             told.show([(said["id"], said)] if said else [], make_notice, say_notice)
+            waits.show([(one["path"], one) for one in (W.wanted(row) if known else [])],
+                       lambda one: LiveRow(face("cn-ri", "clock", 16), [self._ov_button("Stop Waiting", lambda: self._ap_give_up(app, one))], below=phone),
+                       lambda made, one: made.say(one["line"], one["path"]))
             here.show(([("sync", "sync")] if known else []) + ([("room", "room")] if known and row.get("reason") == "no-room" else []),
                       make_here, say_here)
             rows = versions or []
@@ -538,6 +542,11 @@ class AppDataMixin:
 
     def _ap_seen(self, app: str, notice: str) -> None:
         self._ap_do("SeenNotice", (app, notice), self._ap_name(app))
+
+    def _ap_give_up(self, app: str, one: dict) -> None:
+        from luma_appkit import DestructiveDialog
+        DestructiveDialog.ask(self.content_bin, title="Stop waiting for this file?", body=W.give_up_body(one), action="Stop Waiting",
+                              on_confirm=lambda _also: self._ap_do("GiveUpFile", (app, one["path"]), self._ap_name(app)))
 
     def _ap_files_of(self, app: str, version: str) -> None:
         def got(answer):

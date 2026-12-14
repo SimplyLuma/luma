@@ -93,6 +93,11 @@ class FakeAppData:
         self.state["versions"][app] = [{"id": f"{version}-before", "device": "Zenbook", "time": self.now, "size": used["size"], "seen": True}, *kept]
         row.update(status="synced", reason="", since=self.now, notice=None)
 
+    def give_up(self, app: str, path: str) -> None:
+        self.calls.append(("give-up", app, path))
+        detail = self._app(app)["detail"]
+        detail["wanted"] = [one for one in detail.get("wanted") or [] if one["path"] != path]
+
     def delete_version(self, app: str, version: str) -> None:
         self.calls.append(("delete", app, version))
         self.state["versions"][app].remove(self._version(app, version))

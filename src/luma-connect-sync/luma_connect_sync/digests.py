@@ -679,6 +679,15 @@ def _copy(source: int, new: int, digest: hashlib._Hash | None) -> int:
     return size
 
 
+def copy_open(source: int, new: int, digest: str) -> None:
+    """One file's contents in another, where they are those of ``digest``."""
+    if not _clone(source, new):
+        found = hashlib.sha256()
+        _copy(source, new, found)
+        if found.hexdigest() != digest:
+            raise Changed("a file")
+
+
 @dataclass(frozen=True)
 class Same:
     """A file that stays. ``info``: as ``walk`` found it. ``mode``, ``mtime``: what the copy gets, where that differs."""

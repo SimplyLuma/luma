@@ -15,7 +15,8 @@
          no-room-here (on this device's disk) | failed (tried again by itself) | clock (this device's clock is wrong, and
          the Hub's time didn't help) | unreadable | large-files | large-database | offline. since is when it was last the
          same as the account (null: never). detail holds what the sentence needs: device (a name), devices, needed and
-         free (bytes), count and size (large files), path. A reason without its detail is still true: show the shorter
+         free (bytes), count and size (large files), path, wanted (large files this app waits for: [{path, device}], device being the
+         last known to have it; it comes back by itself once a device that has it syncs). A reason without its detail is still true: show the shorter
          sentence. -->
     <method name="ListApps"><arg name="json" type="s" direction="out"/></method>
     <!-- The other complete states kept for an app, newest first: [{id, device, time, size, seen, until, only,
@@ -36,6 +37,8 @@
     </method>
     <!-- The notice with this id was seen and answered: it isn't shown again on any device. -->
     <method name="SeenNotice"><arg name="app" type="s" direction="in"/><arg name="id" type="s" direction="in"/></method>
+    <!-- Waits no longer for a file of detail.wanted: it goes from the app's data on every device. -->
+    <method name="GiveUpFile"><arg name="app" type="s" direction="in"/><arg name="path" type="s" direction="in"/></method>
     <!-- Devices that hold app data no other device has: [{device, name, class, last_seen, apps: [{app, name}]}] -->
     <method name="Devices"><arg name="json" type="s" direction="out"/></method>
     <!-- Takes a device off that list. It stays in the account; if it returns, what it has enters like any other side. -->
