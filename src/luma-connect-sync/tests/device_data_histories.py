@@ -48,6 +48,7 @@ class History(HELD):
         self.now = "N"              # whose sign-in this is, N while signed out or not joined
         self.snap = None            # A's server as A was left
         self.stores: list = []      # dconf as it was at some time, whoever was signed in
+        self.seen: set = {None}     # the accent colours that a whole pass saw
         self.hook()
         patch = mock.patch("luma_connect_sync.account.Account.JOIN_ANSWERS_PER_DAY", 10_000)
         patch.start()
@@ -142,9 +143,14 @@ class History(HELD):
         if self.rng.random() < .4:
             self.stores.append([path.read_bytes() if path.exists() else None for path in (self.home / name for name in self.DCONF)])
 
+    @staticmethod
+    def accent_in(store: bytes | None) -> str | None:
+        return next((line for line in (store or b"").decode().splitlines() if line.startswith("accent-color=")), None)
+
     def put_settings_back(self) -> None:
-        """dconf from a backup, or a fresh one."""
-        saved = self.rng.choice([*self.stores, [None, None]])
+        """dconf from a backup, or a fresh one. Not one with a value that no pass ever saw: nothing tells it from one that the
+        person chose after it was put back, and it is sent like that one (test_store_mark_settings)."""
+        saved = self.rng.choice([*(s for s in self.stores if self.accent_in(s[0]) in self.seen), [None, None]])
         self.log.append(f"{self.now} dconf {self.stores.index(saved) if saved in self.stores else 'reset'}: {saved[0]}")
         for name, content in zip(self.DCONF, saved):
             (self.home / name).unlink(missing_ok=True)
@@ -223,6 +229,8 @@ class History(HELD):
         if self.offline:
             return False
         self.assertEqual(state, "up_to_date" if self.sync.account.bundle() else "new", self.sync.last)
+        if state == "up_to_date" and (store := self.home / self.DCONF[0]).exists():
+            self.seen.add(self.accent_in(store.read_bytes()))
         return True
 
     def elsewhere(self, account: str) -> str:
