@@ -5,7 +5,11 @@ account (old place, new place, versions) or offered there; what the account's se
 import collections, contextlib, io, random, sys, traceback, unittest
 import test_review3_accounts as t
 from review3_rig import TREES
+from app_state_files import package
 from luma_connect_sync import appdata
+
+for _tree in (TREES["97"], ""):         # more sign-ins in one history than a device answers in a day
+    package(_tree).account.Account.JOIN_ANSWERS_PER_DAY = 10_000
 
 
 def held(u, account) -> str:
@@ -54,6 +58,10 @@ def trial(seed: int, mend: bool = True) -> str:
             u.to(u.new); log.append("other Luma")
         mine = u.A if (owner or "A") == "A" else u.B
         u.case.sign_in(mine); u.cycle(3); u.case.file("f1", "A999"); u.cycle(3)
+        if n and not held(u, mine) and u.row()["state"] == "local_only" and u.case.file("f1") == "A999":
+            # Nothing of the app was there when the owner last synced here: whose the folder is can't be told, so it stays
+            # as it is and isn't sent (_set_aside). As in 9723d6d8.
+            return ""
         if u.row()["state"] != "synced" or "head:data/f1=A999" not in held(u, mine):
             return f"the owner doesn't sync at the end at step: {u.row()} {log}"
         return ""

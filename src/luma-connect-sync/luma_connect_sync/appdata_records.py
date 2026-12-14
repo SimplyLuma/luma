@@ -132,6 +132,16 @@ class VersionRecord(TypedDict, total=False):
     winner: str
     seen: int | None
     picked: bool
+    large: list[list]                   # [[digest, device, size]]: large files that are kept with it, each on its device
+
+
+class OldRecord(TypedDict, total=False):
+    """What of the old place is settled in this one (oldplace.py)."""
+    old: str | None
+    snapshot: str | None                # with ``manifest``: the list of files of the newest settled state
+    manifest: list[list] | None
+    era: dict[str, str] | None
+    ids: list[str]
 
 
 @dataclass(frozen=True)
@@ -143,6 +153,7 @@ class Zone:
     versions: dict[str, VersionRecord] = field(default_factory=dict)        # by state id, the head's own not left out
     marks: dict[str, dict] = field(default_factory=dict)                    # "unsent:<device>", "gone:<device>", "said:<notice>"
     bad: dict[str, BadRecord] = field(default_factory=dict)
+    old: OldRecord | None = None
 
     def stop(self) -> None:
         """Raise the first bad head or version there is."""
@@ -336,7 +347,12 @@ _HEAD = {"snapshot": _state_id, "manifest": _own_pieces, "owner": _text, "device
          "created": _time, "since": _maybe(_time), "version": _text, "version_date": _time, "bytes": _number,
          "old": lambda v: v is None or v == "" or type(v) is str and _PARENT.match(v) is not None, "sweep": _maybe(_sweep)}
 _VERSION = {"state": _state_id, "snapshot": _state_id, "manifest": _own_pieces, "device": lambda v: v == "" or _device(v), "device_name": _text,
-            "time": _time, "kept": _time, "size": _number, "winner": _text, "seen": _maybe(_time), "picked": lambda v: type(v) is bool}
+            "time": _time, "kept": _time, "size": _number, "winner": _text, "seen": _maybe(_time), "picked": lambda v: type(v) is bool,
+            "large": lambda v: type(v) is list and len(v) <= 1000 and all(
+                type(row) is list and len(row) == 3 and type(row[0]) is str and _ID.match(row[0]) is not None and _device(row[1]) and _number(row[2]) for row in v)}
+_OLD = {"old": _maybe(_state_id), "snapshot": _maybe(_state_id), "manifest": _maybe(_own_pieces),
+        "era": _maybe(lambda v: type(v) is dict and len(v) <= 16 and all(_text(key, 64) and _text(one, 64) for key, one in v.items())),
+        "ids": lambda v: type(v) is list and len(v) <= MAX_LINE and all(_state_id(one) for one in v)}
 
 
 def read_head(value: object, *, owner: str | None = None) -> Head:
@@ -353,6 +369,13 @@ def read_version(value: object, *, state: str | None = None) -> VersionRecord:
     if state is not None and row["state"] != state:
         raise BadRecord("version", "lies under another state's name")
     return {"device_name": "", "size": 0, "seen": None, "picked": False, **row}     # type: ignore[typeddict-item,return-value]
+
+
+def read_old(value: object) -> OldRecord:
+    row = _fields(value, "old", _OLD, ("ids",))
+    if row.get("manifest") and not row.get("snapshot"):
+        raise BadRecord("old", "a list of files without its id")
+    return row                                                              # type: ignore[return-value]
 
 
 def read_mark(value: object) -> dict:
@@ -380,11 +403,11 @@ def read_sweep(value: object) -> dict | None:
 def read_zone(records: object, *, owner: str | None = None) -> Zone:
     """All records of an app's zone, as Engine.all() gives them: {name: (version, value, writer)}. Never raises. Names this
     version doesn't know are passed over."""
-    head, versions, marks, bad = None, {}, {}, {}
+    head, old, versions, marks, bad = None, None, {}, {}, {}
     if not isinstance(records, Mapping) or len(records) > MAX_RECORDS:
         return Zone(bad={"*": BadRecord("zone", "too many records, or none that can be read")})
     for name, row in records.items():
-        if type(name) is not str or name != "head" and not name.startswith(("version:", "unsent:", "gone:", "said:")):
+        if type(name) is not str or name not in ("head", "old") and not name.startswith(("version:", "unsent:", "gone:", "said:")):
             continue
         try:
             if not isinstance(row, (tuple, list)) or len(row) < 2:
@@ -393,6 +416,8 @@ def read_zone(records: object, *, owner: str | None = None) -> Zone:
                 continue                                                    # deleted
             if name == "head":
                 head = read_head(row[1], owner=owner)
+            elif name == "old":
+                old = read_old(row[1])
             elif name.startswith("version:"):
                 versions[name[8:]] = read_version(row[1], state=name[8:])
             else:
@@ -401,7 +426,7 @@ def read_zone(records: object, *, owner: str | None = None) -> Zone:
                 marks[name] = read_mark(row[1])
         except BadRecord as error:
             bad[name] = error
-    return Zone(head, versions, marks, bad)
+    return Zone(head, versions, marks, bad, old)
 
 
 def read_presence(value: object) -> dict:

@@ -362,7 +362,7 @@ class AppData(Journal, Versions, OldPlace):
         temporary.write_text(json.dumps(manifest))
         os.chmod(temporary, 0o600)
         temporary.replace(path)
-        self.set_info(target.app, base=snapshot, owner=target.owner, folder=_inode(target.folder), next=None)
+        self.set_info(target.app, base=snapshot, own=snapshot, owner=target.owner, folder=_inode(target.folder), next=None)
 
     def _away(self, target: Target, base: dict) -> bool:
         """The app's folder is missing, or another one than was synced last and without a file in it, while files were
@@ -1368,7 +1368,7 @@ class AppData(Journal, Versions, OldPlace):
                 else info.get("state", "synced")
         if newest and apps.newer_build(newest, version, version_date):
             return self._state(app, "waiting_update", reason="update")
-        aside = self._set_aside(target, head) if back and base_id is None else None
+        aside = self._set_aside(target, head or self._old_copy(target)) if back and base_id is None else None
         if back and base_id is None and aside is None:
             if flatpak:                         # its sign-ins are compared by themselves (portal_secrets.kept_apart)
                 portal_secrets.restore(self.engine, self.local, target)
@@ -1389,12 +1389,16 @@ class AppData(Journal, Versions, OldPlace):
         if back and base_id is None:            # what was here is set aside: only the account's copy counts
             if head:
                 self._take(target, head, self.remote_manifest(target, head), aside, None)
+            elif old := self._old_copy(target):
+                self._take_old(target, old, aside)
             self._returned(app, back)
             return self._state(app, "synced", reason="", from_device=(head or {}).get("device_name", ""))
         for _attempt in range(6):
             info, label = self.info(app), target.zone
             at, head = self.engine.get(target.zone, "head")
             fresh_head = bool(head) and head["snapshot"] != base_id
+            if base and base_id == f"old:{info.get('old')}":
+                base = self.base_manifest(target)
             unseen = {unit for unit in info.get("unseen") or ()} if base else set()
             if unseen:                          # what others put where this device had a file of its own never arrived here
                 unseen -= {unit_of(rel) for rel in self.left_out(target, view(base, self.arch))}
@@ -1403,6 +1407,8 @@ class AppData(Journal, Versions, OldPlace):
             if base and self._fresh(target, base, look):
                 self.local.delete(f"merged:{app}")      # that was in the folder that is gone
                 base, look = None, self.look(target, None)
+            elif base:
+                base = self._common(target, base_id, base, head, look)
             remote = self.remote_manifest(target, head) if head and (fresh_head or unseen or base is None) else base if head else None
             choice, source = self._decide(target, base, look, remote), head
             if choice.act is Act.NOTHING and (not head or head["snapshot"] == base_id or choice.reason in ("same-result", "unchanged") and view(remote, self.arch)):
@@ -1421,7 +1427,7 @@ class AppData(Journal, Versions, OldPlace):
                     continue
             line = [head["snapshot"], *(head.get("line") or [])] if head else []
             told = True
-            if choice.act is Act.TAKE and not choice.keep and base and label == target.zone and base_id not in line and f"old:{head.get('old')}" != base_id:     # type: ignore[union-attr]
+            if choice.act is Act.TAKE and not choice.keep and base and label == target.zone and base_id not in line and f"old:{info.get('old')}" != base_id:     # type: ignore[union-attr]
                 if head["snapshot"] in (info.get("line") or []):        # type: ignore[index]
                     choice = Decision(Act.SEND, reason="one-side")      # the Hub went back to a state this one came from
                 else:                       # it doesn't come from what is here: that stays in the account
@@ -1481,7 +1487,7 @@ class AppData(Journal, Versions, OldPlace):
                     portal_secrets.restore(self.engine, self.local, target)
                 base_id, base = self.info(app)["base"], self.base_manifest(target)
                 if choice.act is Act.TAKE and label == target.zone:
-                    self.set_info(app, use_synced=self._uses, old=head.get("old") or info.get("old"), line=head.get("line") or [])     # type: ignore[union-attr]
+                    self.set_info(app, use_synced=self._uses, line=head.get("line") or [])     # type: ignore[union-attr]
                     self._state(app, "synced", reason="", from_device=source.get("device_name") or source.get("device"))        # type: ignore[union-attr]
         return self._state(app, "waiting")
 
@@ -1537,8 +1543,7 @@ class AppData(Journal, Versions, OldPlace):
         base = {key: value for key, value in manifest.items() if not key.startswith("_")}
         base["files"] = {rel: as_here(rel, entry) for rel, entry in manifest["files"].items()}
         self._keep_base(target, base, head["snapshot"])
-        self.set_info(target.app, use_synced=self._uses, last_synced=int(time.time()), old=head.get("old") or self.info(target.app).get("old"),
-                      line=head.get("line") or [])
+        self.set_info(target.app, use_synced=self._uses, last_synced=int(time.time()), line=head.get("line") or [])
 
     def _combined(self, look: dict, remote: dict, choice: Decision) -> dict:
         """The manifest of both sides' files. No database changed, so a database's parts come with it from where it is."""

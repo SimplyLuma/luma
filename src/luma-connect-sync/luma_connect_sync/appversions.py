@@ -326,10 +326,12 @@ class Versions:
         zone = self._zone(target)
         try:
             zone.stop()                     # what a bad one names can't be known
+            if "old" in zone.bad:
+                raise zone.bad["old"]
         except records.BadRecord as error:
             raise SnapshotAborted(str(error)) from None
-        for record in (zone.head, *zone.versions.values()):
-            if record is None:
+        for record in (zone.head, zone.old, *zone.versions.values()):
+            if not record or not record.get("manifest"):
                 continue
             own = [blob for blob, _generation in record["manifest"]]
             try:

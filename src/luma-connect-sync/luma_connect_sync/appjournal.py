@@ -75,7 +75,7 @@ class Journal:
         path = self._manifest_path(target).with_suffix(".next")
         if path.is_file():                  # else it is in place already
             path.replace(path.with_suffix(".json"))
-        self.set_info(target.app, base=note["snapshot"], owner=note["owner"], folder=note["folder"], next=None,
+        self.set_info(target.app, base=note["snapshot"], own=note["snapshot"], owner=note["owner"], folder=note["folder"], next=None,
                       **({"use_synced": note["uses"]} if note["uses"] is not None else {}))
         log.info("%s: what was stopped halfway is finished", target.app)
 

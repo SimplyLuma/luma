@@ -103,6 +103,10 @@ class WhatIsFine(unittest.TestCase):
         self.assertEqual(sorted(zone.bad), ["gone:d3", f"version:{'6' * 32}"])
         self.assertRaises(BadRecord, zone.stop)
         self.assertIsNone(records.read_zone({"head": (1, a_head(owner="else"), "")}, owner=OWNER).head)
+        for good in ({"ids": []}, {"old": "1" * 32, "snapshot": "2" * 32, "manifest": [["3" * 64, 1]], "era": {"1": "a" * 16}, "ids": ["1" * 32]}):
+            self.assertEqual(records.read_zone({"old": (1, good, "")}).old, good)
+        for bad in ([], {}, {"ids": "1"}, {"ids": [5]}, {"ids": [], "era": {"1": 5}}, {"ids": [], "manifest": [["3" * 64, 1]]}):
+            self.assertEqual(list(records.read_zone({"old": (1, bad, "")}).bad), ["old"])
 
 
 class NamesThatAreNoText(unittest.TestCase):

@@ -3,7 +3,7 @@
 from __future__ import annotations
 import contextlib
 import unittest
-from review3_rig import APP, DAY, World
+from review3_rig import APP, DAY, TREES, World
 
 
 class Move(unittest.TestCase):
@@ -195,6 +195,11 @@ class Move(unittest.TestCase):
 
 class MoveFrom43(Move):
     OLD = "43"
+
+
+@unittest.skipUnless("safe" in TREES, "LUMA_SAFE isn't given")
+class MoveFromSafe(Move):
+    OLD = "safe"
 
 
 class LeftOut(unittest.TestCase):
