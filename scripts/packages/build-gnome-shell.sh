@@ -896,7 +896,7 @@ done < <(sed -n 's/^+Patch[0-9][0-9]*:[[:space:]]*\([^[:space:]]*\.patch\)$/\1/p
       # A held window goes along to another desktop (0440).
       gresource extract usr/lib64/gnome-shell/libshell-18.so \
         /org/gnome/shell/ui/windowManager.js >carry-wm.js
-      grep -Fq "this.windowCarry = new WindowCarry(" carry-wm.js
+      grep -Fq "this.windowCarry = new WindowCarry.WindowCarry(" carry-wm.js
       gresource extract usr/lib64/gnome-shell/libshell-18.so \
         /org/gnome/shell/ui/lumaPresentation/windowCarryModel.js >windowCarryModel.js
       grep -Fq "class EdgePush" windowCarryModel.js
