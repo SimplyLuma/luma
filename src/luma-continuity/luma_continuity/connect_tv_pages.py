@@ -833,7 +833,8 @@ class TvPagesMixin:
         refresh()
         if self.app_versions.get(app) is None:
             self._ap_read_versions(app)
-        self._tv_start(scroller, told if told.rows else here, None)
+        # On the notice's OK: a second press too many changes nothing.
+        self._tv_start(scroller, told if told.rows else here, next((key for key in told.rows if key.startswith("ok:")), None))
         return scroller
 
     def tv_page(self, place: str) -> Gtk.Widget:
