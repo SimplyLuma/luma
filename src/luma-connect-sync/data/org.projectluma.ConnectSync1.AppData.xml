@@ -13,7 +13,9 @@
          reason says why an app isn't synced, "" when it is: off | app-open | missing-folder (the app's folder is gone or
          suddenly empty: nothing is changed) | other-source | app-update | device-update | no-room (in the account) |
          no-room-here (on this device's disk) | failed (tried again by itself) | clock (this device's clock is wrong, and
-         the Hub's time didn't help) | unreadable | large-files | large-database | offline. since is when it was last the
+         the Hub's time didn't help) | unreadable | large-files | large-database | offline |
+         older-device (held: those devices have an older version of Luma. Their changes arrive here, they get new ones only after
+         their update. Said once per device, from State()'s older_devices; an app's line only points to it). since is when it was last the
          same as the account (null: never). detail holds what the sentence needs: device (a name), devices, needed and
          free (bytes), count and size (large files), path, wanted (large files this app waits for: [{path, device}], device being the
          last known to have it; it comes back by itself once a device that has it syncs). A reason without its detail is still true: show the shorter
@@ -25,7 +27,8 @@
          until when it goes by itself, null: not by time (nobody saw its notice, or it is the newest of that device);
          only how many large files nobody else has (the Delete question says so); part "settings": it holds the app's settings
          and none of its files, so using it leaves the files as they are (the row says so); "emptied": the person had deleted
-         the app's files, and using it empties the app on every device (ask first); "": the whole state. -->
+         the app's files, and using it empties the app on every device (ask first); "": the whole state. here true: files
+         an earlier version of Luma kept on this device only; using them leaves the app's others as they are. -->
     <method name="Versions"><arg name="app" type="s" direction="in"/><arg name="json" type="s" direction="out"/></method>
     <!-- Makes a kept state the one on every device; the present one is then kept. -->
     <method name="UseVersion"><arg name="app" type="s" direction="in"/><arg name="id" type="s" direction="in"/></method>

@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import shutil
 import stat
 import time
@@ -308,16 +309,66 @@ def database_digest(folder: Path, rel: str, members: list[str], scratch: Path) -
         remove_tree(scratch)
 
 
-def shares(before: list[str] | None, now: list[str] | None, part: float = 0.5) -> bool | None:
-    """Whether a database came from the one ``before`` was: this part of the rows that can be compared is still in it.
-    None: its sample doesn't tell."""
-    if before is None or now is None:
-        return None
+def share(before: list[str], now: list[str]) -> float | None:
+    """How much of the rows of ``before`` that can be compared is still there. None: the samples don't tell."""
     if len(now) >= digests.SAMPLE:                      # only the smallest are known: what lies above isn't proof of anything
         before = [row for row in before if row <= now[-1]]
         if not before:
             return None
-    return not before or len(set(before) & set(now)) >= part * len(before)
+    return len(set(before) & set(now)) / len(before) if before else 1.0
+
+
+def shares(before: list[str] | None, now: list[str] | None, part: float = 0.5) -> bool | None:
+    """Whether a database came from the one ``before`` was: this part of the rows that can be compared is still in it.
+    None: its sample doesn't tell."""
+    if before is None or now is None or (left := share(before, now)) is None:
+        return None
+    return left >= part
+
+
+ENOUGH = 16             # rows a database has to have had before it says anything by itself (measured: tests/db_shapes.py)
+LOGS = re.compile(r"(?i)(^|/)logs?(/|$)|\.log(\.|$)")
+FEW = 0.25              # of them may be in a new one as well: what the app itself writes into it
+
+
+def replaced_library(known: list | None, now: list | None, whole: int) -> str:
+    """What became of a database, by how much of what was in it is gone:
+    "anew": the app made a new one. "small": the same, but it had few rows, so it says nothing alone; "tiny": and not half of them are gone.
+    "most": most of it, in another file. "much": most of it, deleted in the same one, or a part that may be all the person
+    had, or nobody can read it any more. "" else.
+    ``known``, ``now``: [content, which file, some rows, how many, changes counted, size, what was in the first new file
+    the app was seen to save it as, with most of its rows]; ``whole``: the rows of all the app's databases.
+
+    Another database is one with fewer changes counted (that only grows), another file, or a smaller one: with half of the
+    rows at most the app began anew. Of an app that writes a new file each time it saves only the count tells this; else
+    nearly all of what was its largest has to be gone."""
+    if not known or not known[2] or now is None:
+        return ""
+    if now[2] is None:
+        return "much" if known[3] >= ENOUGH else ""
+    had, has, (count, size, renews), (counts, sizes) = known[3], now[3], known[4:7], now[4:6]
+    left = share(known[2], now[2]) if now[2] else 0.0
+    if left is None:
+        return ""
+    left, fewer = min(left, has / had), 2 * has <= had
+    other = now[1] != known[1] or sizes < size and counts is not None and counts in (count, 1, 2, 3, 4)
+    renews = renews not in (None, now[0])         # the first time nobody can tell
+    proven = count is not None and counts is not None and counts < count or not renews and other
+    if had < ENOUGH:
+        return "" if left > 0.5 or not (proven and not renews or fewer and other) else "small" if fewer and had >= 4 else "tiny"
+    if fewer and (proven or other and left <= FEW and 2 * had >= whole):
+        return "anew"
+    if proven and has + ENOUGH <= had or fewer and (other or sizes < size):
+        return "most"
+    return "much" if fewer or proven and left < 0.5 or other and has + ENOUGH <= had else ""
+
+
+def shrunk_library(before: dict[str, dict], now: dict[str, dict]) -> bool:
+    """Whether the file with most of what the app had beside databases and logs lost nearly all it held. Nothing tells who did
+    that, the app that began anew or the person who deleted the last of it: a change, with the state before kept."""
+    had = {rel: entry["s"] for rel, entry in before.items() if entry["t"] == "f" and not entry.get("k") and not entry.get("arch") and not LOGS.search(rel)}
+    return any(size >= 1024 and 2 * size > sum(had.values()) and now.get(rel, {}).get("t") == "f" and 8 * now[rel]["s"] <= size
+               for rel, size in had.items())
 
 
 def travels(manifest: dict) -> int:

@@ -32,6 +32,8 @@ class OverviewWords(unittest.TestCase):
         self.assertEqual((me["kind"], me["model"], me["seen"]), ("Computer · x86-64", "XPS 14 DA14260", "This device"))
 
     def test_issues_and_hero(self):
+        older = [one["title"] for one in V.issues({**STATE, "older_devices": ["Dell", "Zenbook"]}, [], DEVICES) if "older version" in one["title"]]
+        self.assertEqual(older, ["Dell has an older version of Luma", "Zenbook has an older version of Luma"])
         found = V.issues(STATE, [NOTES, WALLPAPER], DEVICES)
         self.assertEqual([i["title"] for i in found], ["VLC media player changed on two devices", "Recovery key not saved"])
         self.assertIn("laptop-two and laptop-one", found[0]["detail"])

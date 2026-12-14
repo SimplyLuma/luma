@@ -82,7 +82,7 @@ class FakeAppData:
             row["versions"] = len(self.state["versions"].get(row["app"], []))
         return rows
 
-    def versions(self, app: str) -> list[dict]:
+    def listed(self, app: str) -> list[dict]:
         self._app(app)
         return copy.deepcopy(self.state["versions"].get(app, []))
 

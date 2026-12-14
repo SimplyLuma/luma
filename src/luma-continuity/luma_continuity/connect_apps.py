@@ -87,6 +87,11 @@ def why(row: dict, here: str = "this device") -> str:
         return ("No room in your account" if reason == "no-room" else f"No room on {here}") + (f": {size(needed)} needed, {size(free)} free" if needed and free is not None else "")
     if reason == "unreadable":
         return "A folder of this app can’t be read"
+    if reason == "older-device":
+        names = detail.get("devices") or []
+        if len(names) > 1:
+            return f"Changes from here reach {both(names)} after their updates"
+        return f"Changes from here reach {device or 'another device'} after its update"
     if reason == "large-files":
         if found := wanted(row):
             return found[0]["line"] if len(found) == 1 else f"Waiting for {len(found)} files" + (f" from {both(devices)}" if (devices := sorted({one['device'] for one in found if one['device']})) else "")
@@ -150,7 +155,7 @@ def notice(row: dict, now: float | None = None) -> dict | None:
 
 def version(row: dict, me: str = "", now: float | None = None, hours24: bool = True) -> dict:
     parts = [moment(row.get("time"), now, hours24), size(row["size"]) if row.get("size") else "",
-             {"settings": "Settings only", "emptied": "No files"}.get(row.get("part") or "", ""),
+             {"settings": "Settings only", "emptied": "No files"}.get(row.get("part") or "", ""), "On this device only" if row.get("here") else "",
              f"Kept until {date(row['until'], row['until'])}" if row.get("until") else ""]
     return {"id": row["id"], "title": row.get("device") or "Unknown device", "line": " · ".join(p for p in parts if p),
             "me": bool(me) and row.get("device") == me}
@@ -165,7 +170,7 @@ def delete_body(row: dict, now: float | None = None) -> str:
     which = "This version" if not device else f"The version from {device}" + (f", {date(at, now)}," if at else "")
     only = row.get("only") or 0
     lost = f" This is the only copy of {only} large file{'s' if only > 1 else ''}." if only else ""
-    return f"{which} is deleted on every device.{lost} This can’t be undone."
+    return f"{which} is deleted{'' if row.get('here') else ' on every device'}.{lost} This can’t be undone."
 
 
 def only_on(device: dict, now: float | None = None) -> str:

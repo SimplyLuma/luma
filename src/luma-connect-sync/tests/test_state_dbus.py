@@ -43,10 +43,10 @@ class Interface(unittest.TestCase):
 class Fake(unittest.TestCase):
     def test_using_a_version_keeps_the_present_one(self):
         fake = FakeAppData(now=1_800_000_000)
-        before = fake.versions(GAME)
+        before = fake.listed(GAME)
         self.assertEqual({r["app"]: r["versions"] for r in fake.overview()}[GAME], 2)
         fake.use_version(GAME, before[0]["id"])
-        after = fake.versions(GAME)
+        after = fake.listed(GAME)
         self.assertEqual(len(after), 2)
         self.assertNotIn(before[0]["id"], [v["id"] for v in after])
         with self.assertRaises(SyncStateError):
@@ -58,7 +58,7 @@ class Fake(unittest.TestCase):
         self.assertIsNotNone(fake.overview()[0]["notice"])
         fake.seen(GAME, "v-games-1")
         self.assertIsNone(fake.overview()[0]["notice"])
-        self.assertTrue(fake.versions(GAME)[0]["seen"])
+        self.assertTrue(fake.listed(GAME)[0]["seen"])
 
 
 class Reply:

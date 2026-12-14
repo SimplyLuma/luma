@@ -59,6 +59,10 @@ class Words(unittest.TestCase):
             self.assertLessEqual(len(words), 80, words)         # one line on a desktop, two on a phone
             self.assertNotIn("last synced", words)
 
+    def test_a_device_with_an_older_version(self):
+        row = {"status": "held", "reason": "older-device", "detail": {"device": "Dell", "devices": ["Dell"]}}
+        self.assertEqual(W.line(row, NOW)[0], "Changes from here reach Dell after its update")
+
     def test_a_file_that_is_waited_for(self):
         row = {"status": "held", "reason": "large-files", "detail": {"device": "Dell", "count": 2, "wanted": [{"path": "data/disc.iso", "device": "Dell"}]}}
         self.assertEqual(W.line(row, NOW)[0], "Waiting for disc.iso from Dell")
@@ -92,6 +96,9 @@ class Words(unittest.TestCase):
         self.assertIn("the only copy of 2 large files.", W.delete_body({**rows[0], "only": 2}, NOW))
         self.assertIn("Settings only", W.version({**rows[0], "part": "settings"}, now=NOW)["line"])
         self.assertIn("No files", W.version({**rows[0], "part": "emptied"}, now=NOW)["line"])
+        here = {**rows[0], "here": True}
+        self.assertIn("On this device only", W.version(here, now=NOW)["line"])
+        self.assertEqual(W.delete_body(here, NOW), "The version from Surface, 10 December, is deleted. This can’t be undone.")
         self.assertIn("Maps will be empty on every device", W.empty_body("Maps"))
         self.assertNotIn("Settings only", W.version(rows[0], now=NOW)["line"])
         self.assertEqual(W.only_on(dell, NOW), "Only on Dell, last seen 3 September")

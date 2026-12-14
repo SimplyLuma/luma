@@ -13,15 +13,16 @@ import re
 import secrets
 import shutil
 import stat
+import tempfile
 import time
 from pathlib import Path
 
 from . import appdata_records as records, crypto, digests
 from .account import SyncStateError
-from .appdisk import write_note
+from .appdisk import sync_folder, sync_tree, write_note
 from .appfiles import AHEAD, SnapshotAborted, Uploads, _inode, _stat_key, decided, manifest_state, part_of, passed_on, pieces, plain, remove_tree, state_of, travels, unit_of, view
 from .appstate import Act
-from .apptargets import Target, denied, safe_relative
+from .apptargets import SQLITE_SUFFIXES, Target, denied, safe_relative
 from .appuse import boottime
 from .hub import HubError
 
@@ -32,6 +33,19 @@ SWEEP_LEASE = 3600               # nobody uploads to an app's zone this long aft
 SWEEP_SECONDS = 600              # a sweep stops deleting this long after it began
 GONE_DAYS = 7                    # a device not seen this long is named with what only it has
 FLIPS, FLIP_DAYS = 3, 7          # this many states replaced in this time, of two devices: the app is open on both
+
+
+SETTINGS_COPY = ".luma-settings.json"       # in a copy that an earlier version kept of a whole state: the app's settings, {dconf path: dump}
+
+
+HALF = ".luma-sync-half-"           # never part of an app's data (apptargets)
+
+
+def copy_whole(source: Path, destination: Path) -> None:
+    """There under its name once all of it is."""
+    half = destination.with_name(HALF + hashlib.sha256(os.fsencode(destination.name)).hexdigest()[:8])
+    shutil.copy2(source, half, follow_symlinks=False)
+    os.replace(half, destination)
 
 
 class Versions:
@@ -54,25 +68,33 @@ class Versions:
             if destination.is_file() and source.is_file() and filecmp.cmp(source, destination, shallow=False):
                 return destination
         destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        shutil.copy2(source, destination, follow_symlinks=False)
+        copy_whole(source, destination)
         return destination
+
+    def _copies(self, app: str) -> list[Path]:
+        root = self.versions_root / app
+        return [one for one in root.iterdir() if one.is_dir() and not one.is_symlink() and not one.name.startswith(".")] if root.is_dir() else []
+
+    def listed(self, app) -> list[dict]:
+        """versions(), and the copies that earlier versions of Luma kept on this device ({id: the folder's name, here: True}): some of
+        the app's files, or its settings, put back over what is there."""
+        target = self._target(app)
+        return sorted([*self.versions(target), *(
+            {"id": row["label"], "device": row["device"], "time": row["at"], "seen": True, "only": 0, "until": row["kept_until"],
+             "size": sum(p.lstat().st_size for p in (self.versions_root / target.app / row["label"]).rglob("*") if not p.is_dir()),
+             "part": "settings" if row["files"] == ["settings"] else "", "here": True} for row in self.kept_versions(target.app))], key=lambda row: -row["time"])
 
     def kept_versions(self, app: str) -> list[dict]:
         """The copies of an app's files kept on this device after a conflict, newest first:
         [{label, device, at, kept_until, files}] (label is the version's folder name, "<stamp> <device>")."""
-        root = self.versions_root / app
-        if not root.is_dir():
-            return []
         out = []
-        for version in root.iterdir():
-            if not version.is_dir() or version.is_symlink() or version.name.startswith("."):
-                continue
+        for version in self._copies(app):
             stamp, _, device = version.name.partition(" ")
             try:
                 at = int(time.mktime(time.strptime(stamp, "%Y%m%d-%H%M")))
             except ValueError:
                 at = int(version.stat().st_mtime)
-            files = sorted(p.relative_to(version).as_posix() for p in version.rglob("*") if p.is_file() and not p.is_symlink())
+            files = sorted("settings" if p.name == SETTINGS_COPY else p.relative_to(version).as_posix() for p in version.rglob("*") if p.is_file() and not p.is_symlink())
             out.append({"label": version.name, "device": device, "at": at, "files": files[:50]})
         told = self.local.get(f"copies:{app}", {})
         now, agree = {row["label"]: told.get(row["label"]) or self.now() for row in out}, self._clocks_agree()
@@ -83,25 +105,89 @@ class Versions:
         return sorted(out, key=lambda v: -v["at"])
 
     def use_copy(self, target: Target, label: str) -> list[str]:
-        """Put a kept copy back in the app's folder (the app is closed); what it replaces is kept the same way."""
+        """Put a kept copy back in the app's folder (the app is closed); what it replaces is kept the same way. Stopped in the
+        middle, the next pass finishes it before it reads the folder, so nothing that is half of two states is ever sent."""
+        self._finish_copy(target)
+        version = self._copy_folder(target, label)
+        if version is None:
+            raise SnapshotAborted("That copy isn't kept on this device any more.")
+        self.set_info(target.app, copy=[label, _inode(target.folder)])
+        replaced = self._put_copy(target, version)
+        self.use_log.seen(target.app, front=True, input=True)       # the person chose it here, now
+        self._copy_done(target, version)
+        self.changed(target.app)
+        return replaced
+
+    def _copy_folder(self, target: Target, label: str) -> Path | None:
         root = self.versions_root / target.app
         version = root / label
-        if not label or "/" in label or label.startswith(".") or version.parent != root or not version.is_dir() or version.is_symlink():
-            raise SnapshotAborted("That copy isn't kept on this device any more.")
-        replaced = []
-        for source in sorted(p for p in version.rglob("*") if p.is_file() and not p.is_symlink()):
-            rel = source.relative_to(version).as_posix()
+        there = label and "/" not in label and not label.startswith(".") and version.parent == root and version.is_dir() and not version.is_symlink()
+        return version if there else None
+
+    def _finish_copy(self, target: Target) -> None:
+        """use_copy() was stopped. In another folder than it was for, it doesn't count any more."""
+        if not (noted := self.info(target.app).get("copy")):
+            return
+        version = self._copy_folder(target, str(noted[0]))
+        if version is None or noted[1] != _inode(target.folder):
+            self.set_info(target.app, copy=None)
+        elif self.still_quiet(target.app):
+            self._put_copy(target, version)
+            self.use_log.seen(target.app, front=True, input=True)
+            self._copy_done(target, version)
+        else:
+            raise SnapshotAborted("a kept copy is put back once the app is closed")
+
+    def _copy_done(self, target: Target, version: Path) -> None:
+        if target.folder.is_dir():
+            sync_tree(target.folder)
+        away = version.with_name(f".new-{secrets.token_hex(4)}")        # out of the list at once; prune_versions() ends what is left
+        os.rename(version, away)
+        sync_folder(away.parent)
+        self.set_info(target.app, copy=None)
+        shutil.rmtree(away, ignore_errors=True)
+
+    def _put_copy(self, target: Target, version: Path) -> list[str]:
+        replaced, who = [], self.device_name or "this device"
+        sources = {p.relative_to(version).as_posix(): p for p in sorted(version.rglob("*"))
+                   if p.is_file() and not p.is_symlink() and not p.name.startswith(HALF)}
+        for rel in sources:
+            current = target.folder / rel
             if not safe_relative(rel):
                 raise SnapshotAborted("a kept version names a path outside the app's folder")
-            current = target.folder / rel
             if current.is_symlink() or current.parent.resolve() != target.folder.resolve() / Path(rel).parent:
                 raise SnapshotAborted("a kept version would write through a link")
-            if current.is_file():
-                self.keep_version(target, rel, current, self.device_name or "this device")
-            current.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, current, follow_symlinks=False)
+        if settings := sources.pop(SETTINGS_COPY, None):
+            from .appdata import allowed_dconf, carry_window_state, dconf_dump, dconf_load
+            dumps, paths = json.loads(settings.read_text()), sorted(allowed_dconf(target.app)) if target.kind == "flatpak" else []
+            now = {path: dump for path in paths if (dump := dconf_dump(path))}
+            then = {path: carry_window_state(dumps[path], now.get(path, "")) for path in paths if isinstance(dumps.get(path), str)}
+            if now and any(now.get(path, "") != dump for path, dump in then.items()):
+                with tempfile.TemporaryDirectory(dir=self.root) as scratch:
+                    (copy := Path(scratch) / SETTINGS_COPY).write_text(json.dumps(now))
+                    self.keep_version(target, SETTINGS_COPY, copy, who)
+            for path, dump in then.items():
+                dconf_load(path, dump)
+        waiting = {rel for rel, source in sources.items() if not ((here := target.folder / rel).is_file() and filecmp.cmp(source, here, shallow=False))}
+        for rel in sources:
+            for suffix in SQLITE_SUFFIXES:      # the log of the database that goes would be read into this one
+                log_here = target.folder / f"{rel}{suffix}"
+                if f"{rel}{suffix}" not in sources and log_here.is_file() and not log_here.is_symlink():
+                    self.keep_version(target, f"{rel}{suffix}", log_here, who)
+        for rel in sorted(waiting):
+            if (current := target.folder / rel).is_file():
+                self.keep_version(target, rel, current, who)
+        if (self.versions_root / target.app).is_dir():
+            sync_tree(self.versions_root / target.app)         # what goes is kept, on the disk, before it goes
+        for rel in sources:
+            for suffix in SQLITE_SUFFIXES:
+                log_here = target.folder / f"{rel}{suffix}"
+                if f"{rel}{suffix}" not in sources and log_here.is_file() and not log_here.is_symlink():
+                    log_here.unlink()
+            if rel in waiting:
+                (target.folder / rel).parent.mkdir(parents=True, exist_ok=True)
+                copy_whole(sources[rel], target.folder / rel)
             replaced.append(rel)
-        shutil.rmtree(version, ignore_errors=True)
         return replaced
 
     def prune_versions(self) -> None:
@@ -110,6 +196,9 @@ class Versions:
         aged = self._aged()
         cutoff = self.now() - VERSION_DAYS * 86400
         for app, target in targets(self.device).items():
+            for half in (self.versions_root / app).glob(".new-*"):          # an earlier version was stopped while it kept one
+                if half.stat().st_ctime < time.time() - 86400:
+                    remove_tree(half)
             for label, told in self.local.get(f"copies:{app}", {}).items():
                 if aged and told < cutoff and label and "/" not in label and not label.startswith("."):
                     remove_tree(self.versions_root / app / label)
@@ -455,6 +544,8 @@ class Versions:
         time it is given: an app that could write there has no say in what another one merges."""
         target = self._target(app)
         if not re.fullmatch(r"[0-9a-f]{32}", state):
+            if copy := next((one for one in self._copies(target.app) if one.name == state), None):
+                return copy
             raise SyncStateError("no_version", "That version isn't kept any more.")
         place = self._opened(target) / state
         with self._asked(target):
@@ -641,6 +732,8 @@ class Versions:
             wanted = [{"path": records.shown(row["path"]), "device": (names.get(row["device"]) or {}).get("name", "")} for row in large if row["wanted"]]
             return "held", "large-files", {"device": devices[0], "devices": devices, "count": len(large), "size": sum(row["size"] for row in large),
                                            **({"wanted": wanted} if wanted else {})}
+        if (older := self.older_devices()) and self._head(target.old_zone)[1]:     # what is sent here doesn't arrive there
+            return "held", "older-device", {"device": older[0], "devices": older}
         return "synced", "", {}
 
     def overview(self) -> list[dict]:
@@ -653,7 +746,7 @@ class Versions:
             versions = self._versions(target) if target.syncs else {}
             status, reason, detail = self._words(target, info)
             out.append({"app": app, "name": target.name or app, "status": status, "reason": reason, "since": info.get("last_synced") or None,
-                        "detail": detail, "versions": len(versions), "notice": self._notice(target, versions),
+                        "detail": detail, "versions": len(versions) + len(self._copies(app)), "notice": self._notice(target, versions),
                         "until": min((row["until"] for row in self.versions(target) if row["until"]), default=None) if versions else None})
         return out
 

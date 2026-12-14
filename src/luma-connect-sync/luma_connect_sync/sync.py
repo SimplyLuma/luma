@@ -17,7 +17,7 @@ import socket
 import sqlite3
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from functools import wraps
 from pathlib import Path
 
@@ -206,6 +206,7 @@ class Sync:
         self.appdata.changed = lambda app: self.emit("AppDataChanged", app)
         self.appdata.account_state = lambda: self.account.known_state() or {}
         self.appdata.older_luma = self._older_luma
+        self.appdata.older_devices = self._older_devices
         self.uses = self.appdata.use_log        # when a person used which app here (appuse_source.py tells it)
         self.sessions = sessions.Sessions(self.engine, self.account, self.local, registration.device,
                                            lambda: self.devices(fresh=False))   # as of the last cycle: no request per publish
@@ -804,6 +805,25 @@ class Sync:
         if before is None or sorted(said) != now or (before[1] or {}).get("app_data") != appdata.PLACE:
             self.engine.save(apps.ZONE, name, {"apps": now, "app_data": appdata.PLACE})
 
+    def _older_names(self) -> list[str]:
+        """_older_devices() for State(), which answers whatever the Hub does."""
+        known = self.account.known_state() is not None and self.account.activated()
+        return self._older_devices() if known and self.settings()["categories"].get("app_data", True) else []
+
+    def _older_devices(self) -> list[str]:
+        """The names of the devices that still keep app data where versions before 3 do, as their own lists say."""
+        if self._older_luma() is False:
+            return []
+        members, said = self._member_devices() or set(), self.engine.all(apps.ZONE)
+        since, out = (self.appdata.now() - appdata.OLD_PLACE_DAYS * 86400) * 1000, []
+        for row in self.account.state(fresh=False).get("devices") or []:
+            mark = said.get(PRESENCE + str(row.get("device")), (0, None))[1]
+            if row.get("device") in members - {self.hub.device} and mark is not None and not 0 < (row.get("last_seen_at") or 0) < since:
+                with suppress(appdata_records.BadRecord):
+                    if appdata_records.read_presence(mark)["app_data"] != appdata.PLACE:
+                        out.append(str(row.get("name") or ""))
+        return sorted(out)
+
     def _older_luma(self) -> bool:
         """Whether a device of the account may still keep app data where versions before 3 do: its list says otherwise. One
         not seen for OLD_PLACE_DAYS doesn't count. True where the devices aren't known."""
@@ -1351,6 +1371,8 @@ class Sync:
                 "storage": {"used": usage.get("bytes", 0), "quota": usage.get("quota_bytes", 0)},
                 "devices": len([d for d in hub.get("devices", []) if d["state"] == "member"]), "this_device": self.hub.device,
                 "join_requests_held": self.local.get("join_requests_held", 0),
+                # Devices with an older version of Luma: their app data arrives here, what is made here reaches them after their update.
+                "older_devices": self._older_names(),
                 # The one question after joining: "pending" until answered (or 10 minutes pass), then "done".
                 "settings_join": {k: v for k, v in Choices(self.local).join_state().items() if k in {"state", "choice"}},
                 "settings_pass": Sync.settings_pass_view(self, Choices(self.local).last_pass())}

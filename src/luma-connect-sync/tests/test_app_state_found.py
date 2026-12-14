@@ -138,6 +138,12 @@ class Found(unittest.TestCase):
                   '["sync", "Desk"], ["sync", "Lap"], ["pick", "Desk", 0]]',
                   "offers", "both")
 
+    def test_a_large_file_that_came_back_is_deleted(self) -> None:
+        """40b: waited for only until it is in the folder; deleted there before the next sync, it is gone."""
+        self.good('[["edit", "Desk", "add", 1, 1], ["edit", "Lap", "big", 1, 3], ["sync", "Desk"], ["sync", "Lap"], ["pick", "Lap", 0], '
+                  '["edit", "Lap", "del-big", 2, 5], ["edit", "Lap", "add", 1, 6]]',
+                  "largemerges", "library")
+
     def test_settings_changed_on_both_and_the_folder_gone(self) -> None:
         """8: a missing folder is no change, so what is kept is the files and the settings, not the settings alone."""
         self.good('[["edit", "Desk", "doc", 2, 1], ["sync", "Desk"], ["sync", "Lap"], ["edit", "Lap", "set", 1, 3], '
