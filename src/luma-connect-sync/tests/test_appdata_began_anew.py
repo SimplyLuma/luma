@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import shutil
 import sys
 import unittest
 from pathlib import Path
@@ -160,13 +161,55 @@ class BeganAnew(one.OneStateTests):
         at.unlink(); shapes.make(at, app, self.rng, False)
         self.goes_on(1, 1)
 
+    def test_a_small_one_with_nothing_else_left(self) -> None:
+        """A library that was just started, beside one save: the app is installed again or its data deleted, once and again.
+        What it looks like the second time is no habit of the app that writes new files."""
+        def deleted(folder: Path) -> None:
+            shutil.rmtree(folder / "data")
+
+        def installed_again(folder: Path) -> None:
+            aside = folder.rename(folder.with_name("removed"))      # so that the new folder can't get the old one's inode
+            folder.mkdir()
+            shutil.rmtree(aside)
+        for app in (shapes.Tasks(1), shapes.Counter(3), shapes.Prefs(6)):
+            for first, second in ((installed_again, deleted), (deleted, deleted), (deleted, installed_again)):
+                for more in ((0, 0), (1, 0), (1, 1)):
+                    with self.subTest(app=type(app).__name__, first=first.__name__, second=second.__name__, more=more):
+                        self.again()
+                        self.put(self.a, "data/saves/1", b"level 9")
+                        at = self.start(app, (), uses=0)
+                        before = self.files(self.a)
+                        for what, rows in zip((first, second), more):
+                            what(at.parents[1])
+                            at.parent.mkdir()
+                            shapes.make(at, app, self.rng, False, more=rows)
+                            self.assertEqual(self.after()[1], before, "a reset went to another device")
+                            self.assertEqual(self.files(self.b), before, "the account's data isn't back")
+                        self.assertEqual(len(self.told()), 1 if more == (0, 0) else 2)
+
     def test_a_small_one_never_counts(self) -> None:
+        """Beside files that stayed nobody can tell: a change, and the state before is there, without a word."""
         for name in ("Counter", "Prefs"):
             with self.subTest(app=name):
                 self.again()
                 at = self.start(app := shapes.APPS[name](min(shapes.APPS[name].size, 200)), uses=2)
                 at.unlink(); shapes.make(at, app, self.rng, False, more=app.size)
-                self.goes_on(0, 0)
+                self.goes_on(1, 0)
+
+    def test_a_small_one_lost_the_little_there_was(self) -> None:
+        """Most of its rows are the app's own, so most are in the new one, too: the one note goes, but not without a trace."""
+        at = self.start(app := shapes.Tasks(1), uses=0)
+        at.unlink(); shapes.make(at, app, self.rng, False)
+        self.goes_on(1, 0)
+
+    def test_a_habit_that_was_none(self) -> None:
+        """A new file was taken for the app's way of saving; then the app writes into it."""
+        at = self.start(app := shapes.Notes(), uses=1, how="anew")
+        renews = lambda: self.b.appdata.info(APP).get("renews") or {}      # noqa: E731
+        self.assertIn(DB, renews())
+        shapes.change(at, app, self.rng, lambda db: app.add(db, self.rng, 1), "in place")
+        self.after()
+        self.assertNotIn(DB, renews())
 
     def test_a_small_one_alone_that_is_always_a_new_file(self) -> None:
         """Nothing else tells, so the first time it counts as begun anew; from then on it is known to be saved like that."""
