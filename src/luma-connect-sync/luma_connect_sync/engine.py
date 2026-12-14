@@ -144,7 +144,9 @@ class LocalState:
             self.db.execute("INSERT OR REPLACE INTO marks VALUES(?,?,?)", (zone, generation, mark))
 
     def forget_floors(self, zone: str) -> None:
+        """It isn't the zone this device read: everything in it is new."""
         with self.lock:
+            self.db.execute("DELETE FROM tokens WHERE zone=?", (zone,))
             self.db.execute("DELETE FROM floors WHERE zone=?", (zone,))
             self.db.execute("DELETE FROM marks WHERE zone=?", (zone,))
 
@@ -157,7 +159,6 @@ class LocalState:
         self.forget_floors(zone)
         with self.lock:
             self.db.execute("DELETE FROM mirror WHERE zone=?", (zone,))
-            self.db.execute("DELETE FROM tokens WHERE zone=?", (zone,))
 
 
 class Engine:
@@ -281,7 +282,7 @@ class Engine:
                 return
             if mirrored and self.local.token(zone) >= info["seq"]:
                 self.local.set_token(zone, seqs[-1])
-            info["seq"] = seqs[-1]
+            info["seq"], info["updated_at"] = seqs[-1], None
             self.hub_seq = self.listed_for = seqs[-1]
 
     def known(self, label: str) -> dict | None:
@@ -506,13 +507,20 @@ class Engine:
             return []
         zone = info["zone"]
         changed = []
+        made_again = not self._same_zone(zone, info["generation"])     # then nothing of it was read yet, whatever its number
         after = self.local.token(zone)
-        if (self.listing_fresh or self.listing_current()) and isinstance(info.get("seq"), int) and after >= info["seq"]:
+        whole_zone = label.startswith("appstate:")      # few records, and a device is never "synced" beside another one
+        if (self.listing_fresh or self.listing_current()) and isinstance(info.get("seq"), int) and after >= info["seq"] and \
+                (not whole_zone or self._read_as_listed(info)):
             self._again(label)
             return changed      # nothing newer in the zone as listed at the start of this cycle, or since the last wake
+        if whole_zone:
+            after = 0
         read = None             # how far to remember, when a record's key comes with the next account key
         refused: dict[str, int] = {}
-        whole, there = after == 0, set()
+        # What a zone made again lacks was deleted, or lost by a Hub that was restored: nobody can tell. An app's state is in
+        # its folder here and goes out again (appdata.py); anything else may have been deleted by the person.
+        whole, had, there = after == 0 and (not made_again or whole_zone), set(self.local.mirror_all(zone)), set()
         while True:
             page = self.hub.get(f"zones/{zone}/changes?after={after}&limit=200")
             for row in page["records"]:
@@ -530,19 +538,30 @@ class Engine:
                     self.local.set_mirror_version(zone, name, row["version"])
                     refused[name] = row["version"]
                     continue
+                if (row["version"], value) == self.local.mirror(zone, name) and whole_zone:
+                    continue        # as it was read before
                 self.local.set_mirror(zone, name, row["version"], value, writer, row["updated_at"])
                 changed.append((name, value, writer))
             after = page["seq"]
             if not page["more"]:
                 break
         if whole and read is None:      # everything the Hub has was read: what else is here, it has lost
-            for name in set(self.local.mirror_all(zone)) - there:
+            for name in had - there:
                 self.local.set_mirror_version(zone, name, 0)
                 refused[name] = 0
         self._behind(zone, refused, {name for name, _value, _writer in changed})
         self.local.set_token(zone, after if read is None else read)
+        if whole_zone and read is None:
+            info["read"] = True
+            if info.get("updated_at") and self.local.get(f"read:{zone}") != [info["seq"], info["updated_at"]]:
+                self.local.put(f"read:{zone}", [info["seq"], info["updated_at"]])
         self._again(label)
         return changed
+
+    def _read_as_listed(self, info: dict) -> bool:
+        """Whether the zone was read as it is listed. A number alone doesn't say so: a Hub that was restored counts on from an
+        earlier one, and the changes after it may have the numbers of those it lost."""
+        return bool(info.get("read")) or bool(info.get("updated_at")) and self.local.get(f"read:{info['zone']}") == [info["seq"], info["updated_at"]]
 
     def _again(self, label: str) -> None:
         if self.behind(label) and not label.startswith(("appstate:", "appdata:")):      # an app's files have to be there, too (appdata.py)

@@ -18,7 +18,8 @@ from pathlib import Path
 
 from . import appdata_records as records, crypto, digests
 from .account import SyncStateError
-from .appfiles import AHEAD, SnapshotAborted, Uploads, _inode, pieces, remove_tree, state_of, travels, unit_of, view
+from .appdisk import write_note
+from .appfiles import AHEAD, SnapshotAborted, Uploads, _inode, pieces, plain, remove_tree, state_of, travels, unit_of, view
 from .appstate import Act
 from .apptargets import Target, denied, safe_relative
 from .appuse import boottime
@@ -442,8 +443,7 @@ class Versions:
             if sum(entry["s"] for entry in view(manifest, self.arch).values() if entry["t"] == "f" and not entry.get("large")) > \
                     shutil.disk_usage(place.parent).free:
                 raise OSError(errno.ENOSPC, "no room for the version")
-            note.write_text(json.dumps({key: value for key, value in manifest.items() if not key.startswith("_")}))
-            note.chmod(0o600)
+            write_note(note, plain(manifest))
             staging, cache = place.with_name(f"{state}-{secrets.token_hex(4)}"), {}
             staging.mkdir(mode=0o700)
             try:

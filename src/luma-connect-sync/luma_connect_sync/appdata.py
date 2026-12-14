@@ -328,8 +328,17 @@ class AppData(Journal, Versions, OldPlace):
 
     def set_info(self, app: str, **values) -> dict:
         info = {**self.info(app), **values}
+        if "folder" in values:
+            info["folder_of"] = info.get("base")
         self.local.put(f"app:{app}", info)
         return info
+
+    @staticmethod
+    def _folder_noted(info: dict) -> int | None:
+        """The folder synced last, if it was noted with the state synced last: an earlier version, run in between, makes
+        new ones and doesn't note them. "old:": the same state, after the app moved to its new place in the account."""
+        of, base = (str(info.get(key) or "").removeprefix("old:") for key in ("folder_of", "base"))
+        return info.get("folder") if of == base else None
 
     def mark_opened(self, app: str) -> None:
         """The person ran the app here (the quiet watcher saw it close; Sync's own helpers never count)."""
@@ -371,7 +380,7 @@ class AppData(Journal, Versions, OldPlace):
             if info.get("empty") is not None:
                 self.set_info(target.app, empty=None)
             return False
-        if here and (info.get("folder") in (None, here) or info.get("empty") == here):
+        if here and (self._folder_noted(info) in (None, here) or info.get("empty") == here):
             return False
         self.set_info(target.app, empty=here)
         return True
@@ -982,7 +991,7 @@ class AppData(Journal, Versions, OldPlace):
         unseen = {unit for unit in self.info(target.app).get("unseen") or () if unit in {unit_of(rel) for rel in account}}
         large = {unit_of(rel) for rel, why in left.items() if why == "large" and rel not in others} - unseen
         regular = {rel: info for rel, info in here.items() if stat.S_ISREG(info.st_mode) and (rel not in stay or unit_of(rel) in large)}
-        moved = self.info(target.app).get("folder") not in (None, _inode(folder))
+        moved = self._folder_noted(self.info(target.app)) not in (None, _inode(folder))
         files: dict[str, dict] = {}
         reasons: dict[str, str] = {}
         for rel in stay:
@@ -1071,11 +1080,11 @@ class AppData(Journal, Versions, OldPlace):
                 self.set_info(app, **values)
             return False
         if not inode or not any(entry["t"] != "d" for entry in view(base, self.arch).values()):
-            return bool((base or {}).get("emptied")) and info.get("folder") == inode
+            return bool((base or {}).get("emptied")) and self._folder_noted(info) == inode
         if info.get("emptied") == inode:
             return True
         opened, wiped = float(self.local.get(f"opened:{app}", 0) or 0), info.get("wiped")
-        if inode == info.get("folder") and not set(info.get("beside") or ()) - set(beside) and self._ran(app) and (
+        if inode == self._folder_noted(info) and not set(info.get("beside") or ()) - set(beside) and self._ran(app) and (
                 not wiped or opened <= wiped + QUIET_SECONDS * 2):       # the watcher may tell of the close a moment later
             self.set_info(app, emptied=inode, wiped=None)
             return True
@@ -1139,11 +1148,7 @@ class AppData(Journal, Versions, OldPlace):
             elif rel in was and was[rel][0] == entry.get("c"):
                 now[rel] = was[rel]
         if now != was:
-            path = self._manifest_path(target).with_suffix(".rows")
-            temporary = path.with_suffix(".rows-tmp")
-            temporary.write_text(json.dumps(now))
-            temporary.chmod(0o600)
-            temporary.replace(path)
+            write_note(self._manifest_path(target).with_suffix(".rows"), json.dumps(now))
 
     def _ran(self, app: str) -> bool:
         """Whether the app ran here since this device synced it last."""
@@ -1155,13 +1160,14 @@ class AppData(Journal, Versions, OldPlace):
         and how many it had."""
         was, now = view(base, self.arch), view(look, self.arch)
 
-        def what(entry: dict) -> set[str]:
-            return {"l:" + entry["to"]} if entry["t"] == "l" else {entry[key] for key in ("c", "h") if entry.get(key)}
+        def what(rows: dict[str, dict], rel: str) -> set[str]:
+            entry = rows[rel]       # a database's own file says nothing without its log
+            return {"l:" + entry["to"]} if entry["t"] == "l" else {entry["c"], _bytes_key(rows, rel)} if entry.get("c") else {entry["h"]}
         files = {rel: entry for rel, entry in was.items() if entry["t"] != "d" and (unit_of(rel) == rel or unit_of(rel) not in was)}
-        have = {one for entry in now.values() if entry["t"] != "d" for one in what(entry)}
+        have = {one for rel, entry in now.items() if entry["t"] != "d" for one in what(now, rel)}
         there = {rel for rel in files if rel in now and now[rel]["t"] != "d"}
-        return ([rel for rel in files if rel not in there and not what(files[rel]) & have],
-                [rel for rel in there if not what(files[rel]) & what(now[rel]) and rel not in SETTINGS_KEYFILES], len(files))
+        return ([rel for rel in files if rel not in there and not what(was, rel) & have],
+                [rel for rel in there if not what(was, rel) & what(now, rel) and rel not in SETTINGS_KEYFILES], len(files))
 
     def _replaces_older(self, target: Target, base: dict, look: dict) -> str:
         """What goes out is from another folder than was synced last, an older file takes a newer one's place (a copy put
@@ -1169,23 +1175,23 @@ class AppData(Journal, Versions, OldPlace):
         now, gone = view(look, self.arch), self._gone(base, look)
         if 2 * len(gone[0]) > gone[2] and not look["emptied"]:
             return "most"
-        return "older" if self.info(target.app).get("folder") not in (None, _inode(target.folder)) or any(
+        return "older" if self._folder_noted(self.info(target.app)) not in (None, _inode(target.folder)) or any(
             entry["t"] == "f" and rel in now and now[rel].get("h") != entry["h"] and now[rel].get("mt", 0) < entry["mt"]
             for rel, entry in view(base, self.arch).items()) else ""
 
     def _fresh(self, target: Target, base: dict, look: dict) -> bool:
         """Whether the app began anew here (installed again, reset): then nobody deleted what the folder lacks, and there is
         no common state. In another folder than was synced last, everything of that state has to be there, or a database
-        that came from its. In the same one: a database that is another one, or most of the files gone while the app
+        with every row of its (what an app puts into a new library is in both: some of the rows prove nothing). In the same one: a database that is another one, or most of the files gone while the app
         didn't run; an empty one has its own rule (_emptied)."""
         gone, changed, count = self._gone(base, look)
-        moved = self.info(target.app).get("folder") not in (None, _inode(target.folder))
+        moved = self._folder_noted(self.info(target.app)) not in (None, _inode(target.folder))
         if not gone and not changed or not moved and not any(entry["t"] != "d" for entry in view(look, self.arch).values()):
             return False
         now, rows = look.get("_rows") or {}, self._rows(target)
         for rel in changed:
             here, known = now.get(rel), rows.get(rel)
-            same = shares(known[2], here[2]) if known and here else None
+            same = shares(known[2], here[2], 1 if moved else 0.5) if known and here and (known[2] or not moved) else None
             if moved and not same or same is False and here[1] != known[1]:     # type: ignore[index]
                 return True
         return bool(gone) if moved else 2 * len(gone) > count and not self._ran(target.app)
@@ -1432,12 +1438,14 @@ class AppData(Journal, Versions, OldPlace):
             if choice.act is Act.TAKE and not choice.keep and base and label == target.zone and base_id not in line and f"old:{info.get('old')}" != base_id:     # type: ignore[union-attr]
                 if head["snapshot"] in (info.get("line") or []):        # type: ignore[index]
                     choice = Decision(Act.SEND, reason="one-side")      # the Hub went back to a state this one came from
+                elif len(line) <= LINE and later(parse_use(look["used"]), parse_use((self._judged(remote) or {}).get("used"))) == 1:
+                    choice = Decision(Act.SEND, keep="remote", reason="used-last")      # made on top of an older state a restored Hub had
                 else:                       # it doesn't come from what is here: that stays in the account
                     choice, told = replace(choice, keep="local"), len(line) <= LINE
             if choice.act is Act.NOTHING:
                 self._empty_old_place(target, head)
                 self._unsent(target, False)
-                if info.get("folder") != _inode(target.folder):
+                if self._folder_noted(info) != _inode(target.folder):
                     self.set_info(app, folder=_inode(target.folder))
                 if choice.reason == "missing-folder":
                     return self._hold(target, "missing-folder", "waiting")      # nothing is here, and the account has a state

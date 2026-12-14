@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import os
 import random
 import shutil
@@ -170,6 +171,11 @@ def _join(source: Path, destination: Path) -> None:
                 os.rename(source / name, destination / name)
 
 
+def plain(manifest: dict) -> str:
+    """A manifest as this device notes it: without what only counts while it is worked on."""
+    return json.dumps({key: value for key, value in manifest.items() if not key.startswith("_")})
+
+
 def remove_tree(folder: Path) -> None:
     """Delete a folder of this service's own, read-only folders in it too: what stayed would keep its files' space."""
     with contextlib.suppress(OSError):
@@ -210,8 +216,8 @@ def database_digest(folder: Path, rel: str, members: list[str], scratch: Path) -
         remove_tree(scratch)
 
 
-def shares(before: list[str] | None, now: list[str] | None) -> bool | None:
-    """Whether a database came from the one ``before`` was: half of the rows that can be compared are still in it.
+def shares(before: list[str] | None, now: list[str] | None, part: float = 0.5) -> bool | None:
+    """Whether a database came from the one ``before`` was: this part of the rows that can be compared is still in it.
     None: its sample doesn't tell."""
     if before is None or now is None:
         return None
@@ -219,7 +225,7 @@ def shares(before: list[str] | None, now: list[str] | None) -> bool | None:
         before = [row for row in before if row <= now[-1]]
         if not before:
             return None
-    return not before or 2 * len(set(before) & set(now)) >= len(before)
+    return not before or len(set(before) & set(now)) >= part * len(before)
 
 
 def travels(manifest: dict) -> int:

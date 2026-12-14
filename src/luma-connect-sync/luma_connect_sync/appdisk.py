@@ -6,6 +6,7 @@ import ctypes
 import os
 import stat
 import sys
+import threading
 from pathlib import Path
 
 
@@ -20,7 +21,7 @@ def sync_folder(folder: Path) -> None:
 
 def write_note(path: Path, data: str | bytes) -> None:
     """A note of this service's own, 0o600: after a power cut it is the one before or this one, never an empty file."""
-    temporary = path.with_name(f"{path.name}.tmp")
+    temporary = path.with_name(f"{path.name}.{threading.get_ident()}.tmp")       # two threads may note the same
     temporary.unlink(missing_ok=True)
     descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     with os.fdopen(descriptor, "wb") as stream:

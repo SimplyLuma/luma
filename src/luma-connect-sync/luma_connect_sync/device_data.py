@@ -41,6 +41,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .appdisk import write_note
 from .hub import HubError
 
 log = logging.getLogger("luma-connect-sync")
@@ -195,13 +196,7 @@ class Owners:
         return {"v": 1, "types": {kind: {"unknown": True} for kind in TYPES}}
 
     def _save(self, data: dict) -> None:
-        temporary = self.path.with_name(f".owners-{os.getpid()}")
-        handle = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_CLOEXEC, 0o600)
-        with os.fdopen(handle, "w") as file:
-            json.dump(data, file, sort_keys=True)
-            file.flush()
-            os.fsync(file.fileno())
-        temporary.replace(self.path)
+        write_note(self.path, json.dumps(data, sort_keys=True))
 
     def _data(self) -> dict:
         with self._lock:
@@ -449,8 +444,7 @@ class Owners:
         for manifest in (self.root / str(device) / "manifests").glob("*.json"):
             target = self.folder / "manifests" / manifest.name
             if not target.exists():
-                target.write_bytes(manifest.read_bytes())
-                target.chmod(0o600)
+                write_note(target, manifest.read_bytes())
 
     def _begin_return(self, kind: str, device: str | None) -> None:
         """Hand the type's pass what was last synced under this account here. In one transaction; done again after a crash."""

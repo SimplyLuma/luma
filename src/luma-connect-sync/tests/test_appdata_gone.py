@@ -98,7 +98,7 @@ class GoneTests(test_sync.Base):
         self.back()
         self.both({NOTE: "note 2", OTHER: "changed here before"})
 
-    def test_another_empty_folder_counts_the_second_time(self) -> None:
+    def test_into_another_empty_folder_the_data_comes_back(self) -> None:
         self.put(self.b, NOTE, "note 2")
         self.sync(self.b)
         self.folder.rename(self.disk)
@@ -144,6 +144,8 @@ class GoneTests(test_sync.Base):
         want = {NOTE: "note 1", OTHER: "other 1"}
         self.sync(self.a, state="waiting")
         self.both(want)                                 # nobody deleted what a new folder lacks
+        shutil.copytree(self.root / "own", self.folder, dirs_exist_ok=True)
+        self.both(want)
         shutil.copytree(self.root / "own", self.folder, dirs_exist_ok=True)
         self.both(want)
         (self.folder / "trash").mkdir()                 # the app's trash, and back

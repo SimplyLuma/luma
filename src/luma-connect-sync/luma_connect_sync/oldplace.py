@@ -12,7 +12,8 @@ import time
 from pathlib import Path
 
 from . import appdata_records as records
-from .appfiles import SnapshotAborted, _inode, apart, manifest_state, pieces, unit_of, view
+from .appdisk import write_note
+from .appfiles import SnapshotAborted, _inode, apart, manifest_state, pieces, plain, unit_of, view
 from .appstate import Act, Decision
 from .apptargets import Target, native_apps, native_folder
 from .crypto import CryptoError
@@ -54,8 +55,7 @@ class OldPlace:
         base, old = str(info.get("base") or "").removeprefix("old:"), self._manifest_path(target, old=True)     # "old:": signed in anew (device_data.py)
         if not base or info.get("owner") != target.owner or not old.is_file():
             return {}
-        self._manifest_path(target).write_bytes(old.read_bytes())
-        self._manifest_path(target).chmod(0o600)
+        write_note(self._manifest_path(target), old.read_bytes())
         mirrored = self._head(target.old_zone)[1] or {}
         ran = float(self.local.get(f"opened:{target.app}", 0) or 0) >= float(info.get("last_synced") or 0) > 0
         return {"base": f"old:{base}", "old": base, "olds": self._olds(base, mirrored),
@@ -220,11 +220,7 @@ class OldPlace:
         return None
 
     def _note_old(self, target: Target, old: dict, manifest: dict) -> None:
-        path = self._manifest_path(target, old=True)
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps({key: value for key, value in manifest.items() if not key.startswith("_")}))
-        temporary.chmod(0o600)
-        temporary.replace(path)
+        write_note(self._manifest_path(target, old=True), plain(manifest))
         self.set_info(target.app, old=old["snapshot"], olds=[old["snapshot"], old.get("parent"), None])
 
     def _empty_old_place(self, target: Target, head: dict | None) -> None:
@@ -270,6 +266,14 @@ class OldPlace:
         if not was[1] and _inode(target.folder.parent) == was[0]:
             self.local.delete(key)          # made since, where nothing was
             return
+        info = self.info(target.app)
+        noted = self._folder_noted(info)
+        if info.get("base") and (noted == _inode(target.folder) or noted is None and _inode(target.folder.parent) == was[0] and
+                                 target.folder.stat().st_dev == target.folder.parent.stat().st_dev):
+            # No disk that came back: the folder synced last (an update was stopped before it was noted here), or one that
+            # an earlier version made, which doesn't note them.
+            self.local.put(key, [_inode(target.folder.parent), _inode(target.folder)])
+            return
         self.local.put("foreign:app_data", sorted({*self.local.get("foreign:app_data", []), target.app}))
         self.local.put("pending:sign_ins", sorted({*self.local.get("pending:sign_ins", []), target.app}))
         self.set_info(target.app, base=None)
@@ -284,7 +288,8 @@ class OldPlace:
         base = self.base_manifest(target)
         if old.get("base") and old.get("owner") == target.owner and base is not None and not self.local_changed(target, base):
             others = {unit_of(rel) for rel in apart(self.local, target.app)} & {unit_of(rel) for rel in view(base, self.arch)}
-            self.set_info(target.app, base=old["base"], **{key: old.get(key) for key in ("v", "own", "old", "olds", "ran")}, owner=target.owner, unseen=sorted({*(old.get("unseen") or []), *others}))
+            self.set_info(target.app, base=old["base"], **{key: old.get(key) for key in ("v", "own", "old", "olds", "ran")}, owner=target.owner, folder=_inode(target.folder),
+                          unseen=sorted({*(old.get("unseen") or []), *others}))
             self._returned(target.app, True)
 
     def _note_left(self, target: Target, back: bool) -> None:
@@ -364,8 +369,7 @@ class OldPlace:
                 if any(other.read_text() == text for other in folder.glob("* settings *.dconf")):
                     continue                # kept before an update that was stopped
                 kept = folder / f"{time.strftime('%Y%m%d-%H%M%S')} settings {number}.dconf"
-                kept.write_text(text)
-                kept.chmod(0o600)
+                write_note(kept, text)
         log.info("%s: changed while another account was signed in here; %d files kept as a version", target.app, len(changed))
         return {"changed": changed, "files": {rel: {"t": "f", "s": state[1], "mt": state[2], "m": state[3]} if state[0] == "f" else
                           {"t": "l", "to": state[1]} if state[0] == "l" else {"t": "d", "m": state[1]} for rel, state in here.items()}}

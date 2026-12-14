@@ -368,7 +368,7 @@ class FakeHub:
             self.member(a, device)
             if rest == "zones" and method == "GET":
                 return 200, {"zones": [{"zone": z, "owner": v["owner"], "generation": v["generation"], "records": len(v["records"]),
-                                        "bytes": 0, "seq": v["seq"], "keys": sorted(v["keys"].values(), key=lambda k: k["generation"])}
+                                        "bytes": 0, "seq": v["seq"], "updated_at": v.get("updated_at", 0), "keys": sorted(v["keys"].values(), key=lambda k: k["generation"])}
                                        for z, v in sorted(a["zones"].items())]}
             parts = rest.split("/")
             zone_id = parts[1]
@@ -383,7 +383,7 @@ class FakeHub:
                         raise Refused(409, "zone_exists")
                     zone["generation"] = data["generation"]
                     zone["keys"][data["generation"]] = {"generation": data["generation"], "epoch": data["epoch"], "envelope": data["envelope"]}
-                    zone["seq"] = self.bump(a)
+                    zone["seq"], zone["updated_at"] = self.bump(a), int(time.time() * 1000) + self.ahead
                     return 201, {"zone": zone_id}
                 tag = data.get("owner")
                 if isinstance(tag, str) and APP_TAG.fullmatch(tag):
@@ -392,7 +392,7 @@ class FakeHub:
                         raise Refused(413, "quota", allowance="app_tags")
                     if sum(1 for z in a["zones"].values() if z.get("owner") == tag) >= self.app_ceiling["zones"]:
                         raise Refused(413, "quota", allowance="app_zones")
-                a["zones"][zone_id] = {"owner": data.get("owner"), "generation": 1, "seq": self.bump(a), "records": {}, "blobs": {},
+                a["zones"][zone_id] = {"owner": data.get("owner"), "generation": 1, "seq": self.bump(a), "updated_at": int(time.time() * 1000) + self.ahead, "records": {}, "blobs": {},
                                        "keys": {1: {"generation": 1, "epoch": data["epoch"], "envelope": data["envelope"]}}}
                 return 201, {"zone": zone_id}
             zone = a["zones"].get(zone_id)
@@ -433,7 +433,7 @@ class FakeHub:
                            "deleted": bool(record.get("deleted")), "ciphertext": record.get("ciphertext"),
                            "writer": device, "updated_at": int(time.time() * 1000) + self.ahead}
                     zone["records"][record["name"]] = row
-                    zone["seq"] = row["seq"]                # as the Hub does: a zone's newest change
+                    zone["seq"], zone["updated_at"] = row["seq"], row["updated_at"]                # as the Hub does: a zone's newest change
                     saved.append({"name": row["name"], "version": row["version"], "seq": row["seq"]})
                 return 200, {"saved": saved, "conflicts": conflicts}
             if sub == "blobs/check":

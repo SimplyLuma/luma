@@ -13,8 +13,8 @@ import stat
 import time
 from pathlib import Path
 
-from .appdisk import sync_folder
-from .appfiles import SnapshotAborted, _inode, _join, open_folder, open_verified, remove_tree, view
+from .appdisk import sync_folder, write_note
+from .appfiles import SnapshotAborted, _inode, _join, open_folder, open_verified, plain, remove_tree, view
 from .apptargets import carry_window_state, Target
 
 log = logging.getLogger("luma-connect-sync")
@@ -65,9 +65,7 @@ class Journal:
         """The state this device and the account have in common once what comes next is done, whatever stops it after that.
         ``folder``: where it is true; ``uses``: how many uses are in it then; ``sent``: only if the account has it, too
         (_settle)."""
-        path = self._manifest_path(target).with_suffix(".next")
-        path.write_text(json.dumps({key: value for key, value in common.items() if not key.startswith("_")}))
-        path.chmod(0o600)
+        write_note(self._manifest_path(target).with_suffix(".next"), plain(common))
         self.set_info(target.app, next={"folder": folder, "snapshot": snapshot, "owner": target.owner, "sent": sent, "uses": uses})
 
     def _done(self, target: Target, note: dict) -> None:
@@ -75,6 +73,7 @@ class Journal:
         path = self._manifest_path(target).with_suffix(".next")
         if path.is_file():                  # else it is in place already
             path.replace(path.with_suffix(".json"))
+            sync_folder(path.parent)
         self.set_info(target.app, base=note["snapshot"], own=note["snapshot"], back=None, owner=note["owner"], folder=note["folder"], next=None,
                       **({"use_synced": note["uses"]} if note["uses"] is not None else {}))
         log.info("%s: what was stopped halfway is finished", target.app)
@@ -150,7 +149,8 @@ class Journal:
         if before.get("swap"):              # stopped under an earlier sign-in of this account
             self.set_info(target.app, swap=before["swap"])
             self.local.put(f"base:app:{target.app}", {**before, "swap": None})
-        swap, last = (self.info(target.app).get(name) for name in ("swap", "folder"))
+        info = self.info(target.app)
+        swap, last = info.get("swap"), self._folder_noted(info)
         for left in folder.parent.glob(f".{glob.escape(folder.name)}.luma-sync-[0-9a-f]*"):
             # A folder that was being built when the service was stopped: copies and links, nothing of its own.
             if left.is_dir() and not left.is_symlink() and time.time() - left.stat().st_ctime > 86400:
@@ -220,10 +220,7 @@ class Journal:
         was = set(book.get(mine, []))
         if (now := change(was)) != was:
             path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            temporary = path.with_suffix(".tmp")
-            temporary.write_text(json.dumps({**book, mine: sorted(now)}))
-            temporary.chmod(0o600)
-            temporary.replace(path)
+            write_note(path, json.dumps({**book, mine: sorted(now)}))
         return was, {digest for account, digests in book.items() if account != mine for digest in digests}
 
     def _prune_large(self, target: Target) -> None:
