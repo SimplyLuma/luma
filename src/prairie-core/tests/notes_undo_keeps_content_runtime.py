@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Undo on a page no other device is on (signed out, or Sync away) brings back all of an edit: the pictures and
 styles too, in the editor and in what is saved (notes_live.PageHistory; GTK's undo keeps characters only)."""
+import gc
 import os
 import tempfile
 import unittest
+import weakref
 from pathlib import Path
 
 import cairo
@@ -78,6 +80,24 @@ class UndoKeepsContent(unittest.TestCase):
         self.assertEqual(self.saved()[0].strip(), '')
         self.key('z')
         self.assertEqual(self.saved(), before)
+
+    def test_a_closed_note_lets_its_pictures_go(self):
+        # Each open decoded every picture anew and kept it: ~45 MB a note switch, until the app was stopped.
+        other = self.store.create_note(title='Other')
+        note_id = self.w.current.id
+        gone = []
+        for _ in range(4):
+            gone += [weakref.ref(picture) for picture in self.w.page.pictures]
+            gone += [weakref.ref(picture.texture) for picture in self.w.page.pictures]
+            self.w._open_note(self.store.get_note(other.id))
+            pump(.3)
+            self.w._open_note(self.store.get_note(note_id))
+            pump(.3)
+        self.w._open_note(self.store.get_note(other.id))
+        pump(.5)
+        gc.collect()
+        self.assertEqual(len(gone), 8)
+        self.assertEqual([ref() for ref in gone if ref() is not None], [])
 
     def test_undo_stops_at_the_note_as_it_was_opened(self):
         before = self.saved()
