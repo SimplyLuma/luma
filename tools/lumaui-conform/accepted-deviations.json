@@ -485,6 +485,14 @@
       "max_delta": 4.5
     },
     {
+      "id": "connect-readable-tones",
+      "doc": "lumaui-deviations.md: connect-readable-tones",
+      "apps": ["connect-app"],
+      "reason": "A row's waiting and problem words are the mockup's mark colours (#f2af48, #f66d67), too faint as 12 px text on white; Connect uses the kit's inks for words (@luma_warning_ink, @luma_danger_ink). Colour of those words only; the marks keep theirs.",
+      "subject": "^text \"(Waiting|Changed|Needs|Not saved|[0-9]+ )",
+      "prop": "^colour$"
+    },
+    {
       "id": "connect-switch-accent",
       "doc": "lumaui-deviations.md: connect-switch-accent",
       "apps": ["connect-app"],
