@@ -10,8 +10,8 @@
     <!-- [{app, name, status: synced|syncing|waiting|off|held|problem, reason, since, detail: {}, versions (how many are
           kept), notice: null | {kind: replaced, id, device, time} | {kind: both-open, id, devices: [name]}}]
          reason says why an app isn't synced, "" when it is: off | app-open | other-source | app-update | device-update |
-         no-room | unreadable | large-files | large-database | offline. since is when it was last the same as the account
-         (null: never). detail holds what the sentence needs: device (a name), devices, needed and free (bytes),
+         no-room (in the account) | no-room-here (on this device's disk) | unreadable | large-files | large-database |
+         offline. since is when it was last the same as the account (null: never). detail holds what the sentence needs: device (a name), devices, needed and free (bytes),
          count and size (large files), path. A reason without its detail is still true: show the shorter sentence. -->
     <method name="ListApps"><arg name="json" type="s" direction="out"/></method>
     <!-- The other complete states kept for an app, newest first: [{id, device, time, size, seen}]. time is when the app

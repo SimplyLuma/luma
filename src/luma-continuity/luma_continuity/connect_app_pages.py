@@ -232,7 +232,7 @@ class AppDataMixin:
         return next((r for r in self._ap_rows() if r["app"] == app), None)
 
     def _ap_issues(self) -> list[dict]:
-        found = W.issue(self._ap_rows())
+        found = W.issue(self._ap_rows(), here="this TV" if self.ov_tv() else "this device")
         return [found] if found else []
 
     def _ap_icon(self, app: str, size: int) -> Gtk.Widget:
@@ -383,7 +383,7 @@ class AppDataMixin:
         def make_notice(said: dict) -> LiveRow:
             trail = [self._ov_button("OK", lambda i=said["id"]: self._ap_seen(app, i))]
             if said["kind"] == "replaced":
-                trail.insert(0, self._ov_button("Use This Version", lambda i=said["id"]: self._ap_use(app, i)))
+                trail.insert(0, self._ov_button("Switch Back", lambda i=said["id"]: self._ap_use(app, i)))
             made = LiveRow(face("cn-ri", "refresh-cw" if said["kind"] == "replaced" else "app-window", 16), trail, below=phone)
             made.buttons = trail
             return made

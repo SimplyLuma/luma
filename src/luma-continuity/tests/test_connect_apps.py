@@ -36,6 +36,9 @@ class Words(unittest.TestCase):
         self.assertEqual(said["Editor"], ("Comes from another source than on Zenbook, so it isn’t synced", ""))
         self.assertEqual(said["Journal"], ("Waits until Journal is updated here", "wait"))
         self.assertEqual(said["Models"], ("No room in your account: 2.9 GB needed, 1.1 GB free", "bad"))
+        self.assertEqual(said["Maps"], ("No room on this device: 2.9 GB needed, 1.1 GB free", "bad"))
+        self.assertEqual(W.line(self.rows["Maps"], NOW, "this TV"), ("No room on this TV: 2.9 GB needed, 1.1 GB free", "bad"))
+        self.assertEqual(W.line(self.rows["Voice Memos"], NOW, "this TV")[0], "Off on this TV")
         self.assertEqual(said["Films"], ("1 large file is only on Zenbook", ""))
         self.assertEqual(said["Scans"][0], "A folder of this app can’t be read")
 
@@ -82,7 +85,7 @@ class Words(unittest.TestCase):
 
     def test_the_overview_has_one_line_for_them(self):
         found = W.issue(self.full["apps"], NOW)
-        self.assertEqual((found["title"], found["detail"], found["do"]), ("2 apps aren’t syncing", "Models and Scans", ("go", "apps")))
+        self.assertEqual((found["title"], found["detail"], found["do"]), ("3 apps aren’t syncing", "Maps, Models and Scans", ("go", "apps")))
         self.assertEqual(W.issue([self.rows["Scans"]], NOW)["title"], "Scans isn’t syncing")
         self.assertIsNone(W.issue(scene("synced")[0]["apps"], NOW))
 

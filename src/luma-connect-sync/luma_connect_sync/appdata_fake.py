@@ -39,6 +39,7 @@ def scene(name: str, now: int) -> dict:
             row("org.example.Sketches", "Sketches", "waiting", "app-open", _days(now, 0.2),
                 notice={"kind": "both-open", "id": "both-sketches", "devices": ["Zenbook", "Surface"]}),
             row("org.example.Models", "Models", "problem", "no-room", _days(now, 2), needed=int(3.1 * GB), free=int(1.2 * GB)),
+            row("org.example.Maps", "Maps", "problem", "no-room-here", _days(now, 2), needed=int(3.1 * GB), free=int(1.2 * GB)),
             row("org.projectluma.VoiceMemos", "Voice Memos", "off", "off", _days(now, 15)),
             row("org.example.Editor", "Editor", "held", "other-source", None, device="Zenbook"),
             row("org.example.Journal", "Journal", "waiting", "app-update", _days(now, 4)),
