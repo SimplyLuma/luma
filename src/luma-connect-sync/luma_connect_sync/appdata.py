@@ -388,6 +388,18 @@ class AppData(Journal, Versions, OldPlace):
         self.set_info(target.app, empty=here)
         return True
 
+    def _made_anew(self, target: Target, head: dict | None, base: dict) -> tuple[str | None, dict | None]:
+        """The folder is gone and the settings (dconf) aren't, they lie elsewhere. The account's state is put there; settings
+        changed here since the common state stay and go out, unless others changed them, too: then both are kept."""
+        look, common = self.look(target, None), base.get("dconf") or {}
+        remote = self.remote_manifest(target, head) if head else None
+        if remote is None or any(entry["t"] != "d" for entry in view(look, self.arch).values()) or look["left_out"] or look["dconf"] != common != (remote.get("dconf") or {}):
+            return self.info(target.app).get("base"), None
+        changed = look["dconf"] != common
+        self._take(target, head, {**remote, "dconf": look["dconf"]} if changed else remote, look, remote if changed else None)     # type: ignore[arg-type]
+        self.set_info(target.app, line=head.get("line") or [], **({} if changed else {"use_synced": self._uses}))       # type: ignore[union-attr]
+        return self.info(target.app)["base"], self.base_manifest(target)
+
     @staticmethod
     def _above(target: Target) -> list[int] | None:
         """The folder the app's is in, and its disk."""
@@ -1406,9 +1418,9 @@ class AppData(Journal, Versions, OldPlace):
         if base and self._away(target, base):
             if not self._to_be_made(target):
                 return self._hold(target, "missing-folder", "waiting")
-            base = None                         # installed again and not opened yet: the account's state comes ahead of the first start
-        elif base and self.info(app).get("empty") is not None and not any(True for _ in walk(target.folder, self.patterns_for(target))):
-            base = None                         # another folder, and still empty: new here, so the account's state comes back
+            anew = True                         # installed again and not opened yet: the account's state comes ahead of the first start
+        else:                                   # another folder, and still empty: new here, so the account's state comes back
+            anew = bool(base) and self.info(app).get("empty") is not None and not any(True for _ in walk(target.folder, self.patterns_for(target)))
         if not back:
             self._note_left(target, False)
         if flatpak and not newest:
@@ -1422,6 +1434,8 @@ class AppData(Journal, Versions, OldPlace):
                 self._take_old(target, old, aside)
             self._returned(app, back)
             return self._state(app, "synced", reason="", from_device=(head or {}).get("device_name", ""))
+        if anew:
+            base_id, base = self._made_anew(target, head, base)     # type: ignore[arg-type]
         for _attempt in range(6):
             info, label = self.info(app), target.zone
             at, head = self._head(target.zone)

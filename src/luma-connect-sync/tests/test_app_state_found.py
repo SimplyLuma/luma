@@ -65,6 +65,33 @@ class Found(unittest.TestCase):
                   '["edit", "Desk", "play", 3, 10], ["sync", "Desk"], ["hub", "restore"], ["sync", "Lap"]]',
                   "hub", "library")
 
+    def test_reset_in_its_folder_both_empty(self) -> None:
+        """21, 35: the same folder, another library."""
+        self.good('[["edit", "Desk", "start", 1, 1], ["sync", "Desk"], ["sync", "Lap"], ["reinstall", "Lap", "reset", 1, 4]]',
+                  "again", "library")
+
+    def test_installed_again_and_not_opened_yet(self) -> None:
+        """38: the data is there ahead of the first start."""
+        self.good('[["edit", "Desk", "add", 1, 1], ["sync", "Desk"], ["reinstall", "Desk", "none", 1, 3]]',
+                  "again", "library")
+
+    def test_settings_of_a_new_device_go_whole(self) -> None:
+        """1, 32: settings the account's state has none of don't stay."""
+        self.good('[["edit", "Desk", "doc", 3, 1], ["edit", "Desk", "set", 1, 2], ["edit", "Lap", "doc", 1, 5], ["sync", "Lap"]]',
+                  "settings", "settings")
+
+    def test_settings_of_the_side_that_lost(self) -> None:
+        """32: they are kept, not mixed into the other state."""
+        self.good('[["edit", "Desk", "doc", 3, 1], ["sync", "Desk"], ["sync", "Lap"], ["edit", "Desk", "start", 1, 6], '
+                  '["edit", "Lap", "set", 1, 8], ["edit", "Desk", "doc", 1, 9]]',
+                  "settings", "settings")
+
+    def test_settings_changed_and_the_folder_gone(self) -> None:
+        """8, 32: they go out, the files come back."""
+        self.good('[["edit", "Desk", "doc", 2, 1], ["sync", "Desk"], ["sync", "Lap"], ["edit", "Lap", "set", 1, 6], '
+                  '["bad", "Lap", "missing"], ["sync", "Lap"]]',
+                  "settings", "settings")
+
 
 if __name__ == "__main__":
     unittest.main()
