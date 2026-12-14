@@ -237,6 +237,9 @@ class Sync:
         if device != self.hub.device or not set(kinds) <= asked:
             raise SyncStateError("changed", "What isn’t syncing has changed since you were asked. Nothing was changed.")
         if answer == "adopt":
+            # What there is nothing of here wasn't shown: it is the account's too, so that the account's comes in.
+            counts = self.local.get("held_counts", {})
+            kinds = [*kinds, *(kind for kind in device_data.TYPES if counts.get(kind) == 0 and self.owners.reason(kind) == device_data.OWNER_UNKNOWN)]
             return [one for kind in kinds for one in self.claim_device_data(kind)]
         done = self.owners.keep(kinds)
         if done:

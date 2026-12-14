@@ -477,7 +477,8 @@ class DeviceDataTests(AccountsBase):
         self.assertEqual({kind for kind, row in self.sync.state()["held"].items() if row.get("answer") == "keep"}, {"passwords", "wifi"})
         rows = {row["id"]: row for row in Overview(self.sync, prairie=dict).categories()}
         self.assertEqual((rows["passwords"]["state"], rows["passwords"]["problem"]), ("held", None))
-        self.assertEqual(self.sync.answer_device_data("adopt", sorted(held), device), sorted(held))        # changed their mind
+        self.assertNotIn("sign_ins", held)      # there are none here
+        self.assertEqual(set(self.sync.answer_device_data("adopt", sorted(held), device)), {*held, "sign_ins"})       # changed their mind
         self.cycles()
         self.assertFalse([row for row in Overview(self.sync, prairie=dict).categories() if row["state"] == "held" or row["problem"]])
 
