@@ -4,7 +4,7 @@
 Three devices, one change at a time, the library one of db_shapes. A reset (new file or the same inode; empty, with the app's own rows
 or with a few new ones; any of the other files unchanged; another device ahead or not) never reaches another device if half of the rows are gone (of an app that writes new files, most): the
 account's state comes back, what was there is a version, said once. Any other use arrives and says nothing, unless most of a
-library that is written as a new file is gone (where a device sees that for the first time, it may come back). Nothing is ever nowhere: of a library
+library that is written as a new file is gone (a small one that is all there is may come back the first two times a device sees that). Nothing is ever nowhere: of a library
 too small to tell, what a reset takes away is a version, too."""
 from __future__ import annotations
 
@@ -39,8 +39,8 @@ class World(rig.BeganAnew):
         app = shapes.APPS[name](min(shapes.APPS[name].size, rng.choice((60, 200))))
         stayed = rng.sample(tuple(rig.OTHERS), rng.randint(0, 3))
         log, faults, count = [f"{name} {app.size} {how}{' wal' if wal else ''}, {len(stayed)} other files"], [], collections.Counter()
-        self.start(app, stayed, rng.randint(2, 5), how, wal)
-        devices, told = {"a": self.a, "b": self.b}, 0
+        self.start(app, stayed, uses := rng.randint(2, 5), how, wal)
+        devices, told, saves = {"a": self.a, "b": self.b}, 0, {"a": 0, "b": uses}       # how often each saw the app save
         at = {key: device.target(rig.APP).folder / rig.DB for key, device in devices.items()}
 
         def notices() -> int:
@@ -51,6 +51,7 @@ class World(rig.BeganAnew):
             before, kind = self.files(here), rng.choices(("use", "all", "some", "most", "reset"), (5, 1, 1, 1, 4))[0]
             if app.size < 10 and kind in ("some", "most"):
                 kind = "use"
+            had = rows(at[d])
             if kind == "reset":
                 ahead = rng.random() < .3
                 if ahead:
@@ -80,7 +81,14 @@ class World(rig.BeganAnew):
                 faults.append(f"{step} apart")
             what = "taken back" if now == before and mine != before else "goes out" if now == mine else "mixed"
             count[f"{f'reset of {name}' if kind == 'reset' else kind}, {how}: {what}, told {after - told}"] += 1
-            if what == "mixed" or kind not in ("reset", "most") and (what != "goes out" or after != told):
+            # 43 d, 44 a: a small library that is all there is, saved as a new file: the first two times a device sees that, it
+            # can't be told from one begun anew, so it is a version, and said.
+            early = how != "in place" and not stayed and had < 16 and saves[d] < 2 and (what, after, versions) == ("taken back", told + 1, kept + 1)
+            if kind != "reset":
+                saves[d] += 1
+            elif same and saves[d] < 2:
+                saves[d] = 0
+            if what == "mixed" or kind not in ("reset", "most") and (what != "goes out" or after != told) and not early:
                 faults.append(f"{step} {kind}: {what}, told {after - told}")
             again = kind == "reset" and not more and any("reset, 0" in one for one in log[:-1])      # the same empty library is one version
             if kind == "reset" and had >= 16 and (2 * has <= had if how == "in place" else 5 * has <= had) and not (same and what == "goes out" and versions > kept) \
