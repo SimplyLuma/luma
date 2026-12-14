@@ -348,11 +348,39 @@ class RestingPointer(unittest.TestCase):
         from luma_depot.shell import DepotShell
         shell, ticks, asked = DepotShell.__new__(DepotShell), [], []
         shell.frame = Gtk.Box()
-        with patch.object(DepotShell, "add_tick_callback", lambda _s, tick: ticks.append(tick)):
+        with patch.object(DepotShell, "add_tick_callback", lambda _s, tick: ticks.append(tick)), \
+             patch.object(DepotShell, "get_focus", lambda _s: None):
             shell._set_body(Gtk.Box())
         clock = SimpleNamespace(request_phase=asked.append)
         self.assertEqual([ticks[0](None, clock) for _ in range(4)], [True, True, True, False])
         self.assertEqual(asked, [Gdk.FrameClockPhase.FLUSH_EVENTS] * 4)
+
+
+@unittest.skipUnless(DISPLAY, "needs a display")
+class FocusOnANewPage(unittest.TestCase):
+    """GTK gives the focus of a control that goes to the next one: a row's hidden Uninstall, for instance."""
+
+    def test_the_page_itself_takes_the_focus(self):
+        from gi.repository import Gtk
+        from luma_depot.shell import DepotShell
+        shell = DepotShell.__new__(DepotShell)
+        shell.frame, window = Gtk.Box(), Gtk.Window()
+        shell.scroller = Gtk.ScrolledWindow(child=shell.frame)
+        window.set_child(shell.scroller)
+        card, outside = Gtk.Button(), Gtk.Button()
+        shell.frame.append(card)
+        with patch.object(DepotShell, "add_tick_callback", lambda *_a: 0), \
+             patch.object(DepotShell, "get_focus", lambda _s: card):
+            card.grab_focus()
+            self.assertIs(window.get_focus(), card)
+            shell._set_body(Gtk.Button(label="Uninstall"))
+        self.assertIs(window.get_focus(), shell.scroller)
+        with patch.object(DepotShell, "add_tick_callback", lambda *_a: 0), \
+             patch.object(DepotShell, "get_focus", lambda _s: outside), \
+             patch.object(shell.scroller, "grab_focus", create=True) as taken:
+            shell._set_body(Gtk.Box())
+        taken.assert_not_called()  # the search field keeps it while the results change
+        window.destroy()
 
 
 @unittest.skipUnless(DISPLAY, "needs a display")
