@@ -127,7 +127,7 @@ class GoneTests(test_sync.Base):
         self.both({"settings": "set", "albums/one": "1"})
         shutil.rmtree(self.folder / "albums")
         self.both({"settings": "set"})
-        self.assertEqual(self.kept(self.a) + self.kept(self.b), [])
+        self.assertEqual((self.kept(self.a), self.kept(self.b)), ([], ["1", "other 1"]))    # the last one each time
 
     def test_put_back_after_a_reinstall(self) -> None:
         shutil.copytree(self.folder, self.root / "own")

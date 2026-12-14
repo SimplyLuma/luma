@@ -1337,7 +1337,8 @@ class Sync:
             attention = {"reason": "app_data", "detail": f"{failed[0]}{others} couldn’t sync. Luma tries again by itself."}
         conflicts = Sync.recent_conflicts(self)
         if conflicts and not attention:
-            attention = {"reason": "conflict", "detail": f"{conflicts[-1]['name']} changed on two devices",
+            name, lost = conflicts[-1]["name"], conflicts[-1].get("lost")
+            attention = {"reason": "conflict", "detail": f"{name} lost its data on {conflicts[-1]['from']}" if lost else f"{name} changed on two devices",
                          "app": conflicts[-1]["app"], "from": conflicts[-1]["from"], "at": conflicts[-1]["at"]}
         shown = {"up_to_date": "up_to_date", "paused": "paused", "offline": "paused", "syncing": "syncing", "new": "off",
                  "pending": "joining", "revoked": "attention", "attention": "attention"}.get(state, "syncing")
