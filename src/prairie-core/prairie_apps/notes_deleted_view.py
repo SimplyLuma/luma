@@ -309,6 +309,10 @@ class NotesDeleted:
         self._stop_clearing()
         self._clear_source = GLib.idle_add(self._clear_tick, priority=GLib.PRIORITY_LOW)
 
+    def _deletion_notice_shown(self, ids) -> None:
+        super()._deletion_notice_shown(ids)
+        self._clear_soon()                      # their days are others now
+
     def _stop_clearing(self) -> None:
         if self._clear_source:
             GLib.source_remove(self._clear_source)

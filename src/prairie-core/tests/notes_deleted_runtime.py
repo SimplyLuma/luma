@@ -50,9 +50,9 @@ def pump_until(condition, seconds=6.0):
     return condition()
 
 
-def picture() -> str:
+def picture(colour=0x6f9f86ff) -> str:
     pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 320, 200)
-    pixbuf.fill(0x6f9f86ff)
+    pixbuf.fill(colour)
     ok, data = pixbuf.save_to_bufferv('png', [], [])
     assert ok
     return store_picture(bytes(data))
@@ -758,7 +758,7 @@ class OpenPageClearedTests(NoticeTests):
             stroke.add(10 + step * 3, 10 + step, .5, 0.0, step * 16)
         layer.add(stroke.finish())
         page = self.seed.create_note(title='Files', body='A \ufffc and \ufffc end', runs=(
-            {'start': 2, 'end': 3, 'style': 'image', 'src': picture(), 'width': 300},
+            {'start': 2, 'end': 3, 'style': 'image', 'src': picture(0x86506fff), 'width': 300},
             dict(sound, start=8, end=9, style='file'), write_run(layer, beside / 'attachments')))
         w = self.write(page)
         w._flush_save()
@@ -847,6 +847,19 @@ class PhoneOpenPageDeletedTests(OpenPageDeletedTests):
 class ClearingTests(Window):
     """Pages leave for good: Delete Now, Delete All, and after 30 days (notes_clearing.CLEARING)."""
     clearing = True
+
+    def test_a_notice_gives_its_page_a_week_more(self):
+        """In the view at once, and for good."""
+        w = self.open()
+        w._show_deleted(self.hills.id)
+        pump(.3)
+        self.seed.trash_synced_note(self.kept.id, expected=self.seed.get_note(self.kept.id), notice='edited',
+                                    deletion={'scope': 's', 'rev': 1, 'etag': 'e'})
+        self.assertTrue(pump_until(lambda: w.deleted.days.get(self.kept.id) == 37), w.deleted.days)
+        self.look(36)
+        self.assertIn(self.kept.id, self.seed.deleted_stamps())
+        self.look(1)
+        self.assertNotIn(self.kept.id, self.seed.deleted_stamps())
 
     def days_pass(self, days):
         self.clock = notes_clearing.Clock('boot', self.clock.running + days * notes_clearing.DAY, None)
