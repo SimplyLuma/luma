@@ -152,8 +152,8 @@ class Files:
         for patch in reversed(getattr(self, "patches", [])):
             patch.stop()
         if hasattr(self, "server"):
-            self.server.shutdown()
-            self.server.server_close()
+            server = self.server                # its loop looks only twice a second whether to end
+            threading.Thread(target=lambda: (server.shutdown(), server.server_close()), daemon=True).start()
         for path in self.root.rglob("saves") if hasattr(self, "root") else ():
             with contextlib.suppress(OSError):
                 path.chmod(0o700)
@@ -176,6 +176,8 @@ class Files:
         engine = pkg.engine.Engine(hub, account, local)
         data = pkg.appdata.AppData(engine, local, ident, d)
         data.versions_root = root / "versions"
+        data.still_quiet = lambda _app: d not in getattr(self.w, "open", ())
+        data.older_luma = lambda: bool(self.w.old)          # sync.py reads it from the devices' presence records
         if hasattr(data, "use_log"):
             from luma_connect_sync import appuse
             data.use_log = appuse.UseLog(local, ident, lambda: appuse.Moment(f"{d}-{self.w.boot[d]}", self.w.now - self.w.booted[d],
@@ -219,7 +221,7 @@ class Files:
             if rel not in after:
                 path.unlink(missing_ok=True)
             elif is_db(rel):
-                self.write_db(path, json.loads(after[rel][3:]))
+                self.write_db(path, value := json.loads(after[rel][3:]), killed=(value["seq"] + value["starts"] + len(after)) % 2 == 0)
             else:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 fresh = path.with_name(path.name + ".new")          # as apps save
@@ -230,12 +232,14 @@ class Files:
                 if each.exists():
                     os.utime(each, ns=(stamp, stamp))
 
-    def write_db(self, path: Path, value: dict) -> None:
+    def write_db(self, path: Path, value: dict, killed: bool) -> None:
+        """``killed``: the app ended without closing: what it wrote is in the -wal, with half of a change it never finished."""
         path.parent.mkdir(parents=True, exist_ok=True)
         with contextlib.closing(sqlite3.connect(path, isolation_level=None)) as db:
             db.execute("PRAGMA journal_mode=WAL")
             db.executescript("CREATE TABLE IF NOT EXISTS games(id INTEGER PRIMARY KEY, name TEXT, played INT);"
                              "CREATE TABLE IF NOT EXISTS app(key TEXT PRIMARY KEY, value INT); CREATE TABLE IF NOT EXISTS covers(picture BLOB);")
+            db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             db.execute("BEGIN")
             db.execute("DELETE FROM games")
             db.executemany("INSERT INTO games VALUES(?,?,?)", [(int(i), g, p) for i, (g, p) in value["rows"].items()])
@@ -243,6 +247,15 @@ class Files:
             if "fat" in value and not db.execute("SELECT 1 FROM covers").fetchone():
                 db.execute("INSERT INTO covers VALUES(zeroblob(?))", (LIMIT * 2,))
             db.execute("COMMIT")
+            if killed:
+                db.execute("PRAGMA cache_size=1")
+                db.execute("BEGIN")
+                db.execute("DELETE FROM games")
+                db.executemany("INSERT INTO covers VALUES(?)", [(bytes([n]) * 3000,) for n in range(4)])
+                left = {each: each.read_bytes() for each in (path, *(path.with_name(path.name + end) for end in ("-wal", "-shm")))}
+                db.execute("ROLLBACK")
+        for each, data in left.items() if killed else ():
+            each.write_bytes(data)
 
     def vacuum(self, d) -> None:
         with contextlib.closing(sqlite3.connect(self.folder(d) / DB, isolation_level=None)) as db:
@@ -289,7 +302,7 @@ class Files:
         """The files over the limit that are on this device, in the folder or beside it."""
         folder = self.folder(d)
         return {path.read_bytes().split(b"\n")[0].decode() for path in (*(folder / "data").rglob("*.iso"), *folder.parent.glob(f".{APP}.luma-sync-large/*"))
-                if path.is_file() and path.stat().st_size > LIMIT and not path.read_bytes().startswith(b"SQLite")}
+                if path.is_file() and path.stat().st_size > LIMIT and path.read_bytes()[:1] == b"L"}
 
     def own(self, d) -> str:
         path = self.folder(d) / "cache/thumbs"
@@ -311,7 +324,7 @@ class Files:
         return True
 
     def state_in(self, dev, target, record: dict) -> Content | None:
-        """None: its database is too large to travel, or a part couldn't be read, so nobody else can look at it whole."""
+        """None: its database is too large to travel and is on no device, so nobody can look at it whole."""
         try:
             return self.assembled(dev, target, record)
         except dev.hub_error as error:
@@ -334,12 +347,9 @@ class Files:
                     large[rel] = self.tokens.get(entry["h"])
                     continue
                 dev.appdata._assemble(zone, entry, place / rel, pieces)
-            unread = "unreadable" in (manifest.get("left_out") or {}).values()      # the state says itself that a part is missing
             if any(v is None for v in large.values()):
                 return None
             content = {**(self.content(place) or {}), **large}
-            if unread and self.w.oracle.known(content) is None:
-                return None                     # with what the account had of it: no state, and it doesn't pass for one
             self.cache[record["snapshot"]] = content
         return self.cache[record["snapshot"]]
 
@@ -365,6 +375,33 @@ class Files:
                 out.append((entry["id"], content, bool(entry["seen"])))
         return out
 
+    def kept(self, d) -> dict[str, tuple[str, int]]:
+        if self.name == "today" or d in self.w.old or not self.zone(self.dev["Watch"], self.target("Watch")):
+            return {}
+        return {v["id"]: (v["device"], v["time"]) for v in self.dev["Watch"].appdata.versions(self.target("Watch"))}
+
+    def status(self, d) -> tuple[str, str]:
+        """What Luma Connect shows for the app."""
+        if self.name == "today" or d in self.w.old:
+            return "", ""
+        with self.only_app(d):
+            row = self.dev[d].appdata.overview()[0]
+        return row["status"], row["reason"]
+
+    def only_app(self, d):
+        return mock.patch.object(self.pkg[d].appdata, "targets", lambda _device="": {APP: self.target(d)})
+
+    def other(self, d):
+        """The app's OtherState: the other state's id and the content of the folder it gets."""
+        self.zone(self.dev[d], self.target(d))
+        with self.only_app(d):
+            row = self.dev[d].appdata.other_state(self.target(d))
+            content = row and self.content(self.dev[d].appdata.open_version(self.target(d), row["id"]))
+        return (row["id"], content) if content else None
+
+    def merged(self, d, ident) -> None:
+        self.dev[d].appdata.merged(self.target(d), ident)
+
     def size(self):
         """What the account and the devices hold: bytes there, files here."""
         with self.fake.lock:
@@ -375,7 +412,7 @@ class Files:
         self.zone(self.dev[d], self.target(d))
         (kind, at), self.fault, was, self.active = self.fault, ("", 0), self.active, d
         try:
-            return self.guarded(d, Faults(self.pkg[d], kind, at), lambda: call(self.dev[d].appdata, self.target(d)))
+            return self.guarded(d, Faults(self.pkg[d], kind, at, lambda: self.w.meanwhile()), lambda: call(self.dev[d].appdata, self.target(d)))
         finally:
             self.active = was
 
@@ -450,7 +487,15 @@ class Files:
             self.active = was
 
     def one(self, d, faults) -> str:
-        return self.guarded(d, faults, lambda: self.dev[d].appdata.sync_app(self.target(d), quiet=d not in self.w.open))
+        """What the service does once a day comes with every sync: versions past their time go, then the pieces nobody names."""
+        data, target = self.dev[d].appdata, self.target(d)
+
+        def both() -> None:
+            data.sync_app(target, quiet=d not in self.w.open)
+            if self.name != "today" and d not in self.w.old and d not in self.w.offline and d not in self.w.bad:
+                with self.only_app(d):
+                    data.prune_versions()
+        return self.guarded(d, faults, both)
 
     def guarded(self, d, faults, call) -> str:
         pkg, dev = self.pkg[d], self.dev[d]
@@ -476,6 +521,12 @@ class Files:
             return "killed"
         except (pkg.hub.Offline, pkg.appdata.SnapshotAborted):
             return "not now"
+        except pkg.account.SyncStateError as error:
+            if error.code in ("app_running", "no_version", "large_database"):
+                return "refused"
+            if error.code == "failed" or faults.kind == "full" and error.code == "no_room":
+                return "failed"                 # said, and nothing done
+            raise Fault("error", f"{d}: {error.code}: {error}") from error
         except (OSError, sqlite3.OperationalError, pkg.hub.HubError) as error:
             if getattr(error, "code", "") == "signature_required" and abs(self.w.skew[d]) > 600_000:
                 self.w.strict = False           # the Hub takes nothing from a device whose clock is that wrong

@@ -88,6 +88,27 @@ def edit(content: Content, what: str, name: int, n: int) -> Content:
     return out
 
 
+def together(mine: Content, other: Content, n: int) -> Content:
+    """What an app that can merge makes of both: every document and every game with its save, under numbers of its own."""
+    out, taken = dict(mine), 0
+    for rel, value in sorted(other.items()):
+        if rel.startswith("data/doc") and mine.get(rel) != value:
+            taken += 1
+            out[rel if rel not in mine else f"data/trash{n}-{taken}.txt"] = value
+    theirs = rows_of(other)["rows"]
+    db = rows_of(mine)
+    known = {name for name, _played in db["rows"].values()}
+    for _number, (name, played) in sorted(theirs.items(), key=lambda row: int(row[0])):
+        if name not in known:
+            db["seq"] += 1
+            db["rows"][str(db["seq"])] = [name, played]
+            out[save_name(db["seq"])] = f"{name}/{played}"
+    if len(db["rows"]) > len(known):
+        db["starts"] = n
+        out[DB] = as_db(db)
+    return out
+
+
 def torn(content: Content) -> str:
     """The library against its files: each entry's save is the one this library wrote, and no save is without an entry."""
     if DB not in content and not any(rel.startswith("data/saves/") for rel in content):
@@ -274,6 +295,14 @@ class Oracle:
     def edited(self, device: str, content: Content, how: str) -> None:
         """``content``: the folder after the edit, with the large files that are named in it and only elsewhere."""
         self.at[device] = self.add(content, {self.at.get(device, 0)}, device, how)
+
+    def cleared(self, device: str) -> None:
+        """The person deleted everything in the app: a state of its own, made from the one before, and nothing is owed for it."""
+        before = self.at.get(device, 0)
+        for number in self.ancestors(before):
+            self.nodes[number].free = "deleted by the person"
+        self.nodes.append(Node(len(self.nodes), {}, {before}, {device}, f"{device}, cleared", free="deleted by the person"))
+        self.at[device] = self.by[key({})] = self.nodes[-1].number
 
     def content(self, device: str) -> Content:
         return self.nodes[self.at.get(device, 0)].content
