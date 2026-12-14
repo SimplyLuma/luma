@@ -740,8 +740,16 @@ class AppData:
 
     def set_info(self, app: str, **values) -> dict:
         info = {**self.info(app), **values}
+        if "folder" in values:
+            info["folder_of"] = info.get("base")
         self.local.put(f"app:{app}", info)
         return info
+
+    @staticmethod
+    def _folder_noted(info: dict) -> int | None:
+        """The folder synced last, if it was noted with the state synced last: an earlier version, run in between, makes
+        new ones and doesn't note them."""
+        return info.get("folder") if info.get("folder_of") == info.get("base") else None
 
     def mark_opened(self, app: str) -> None:
         """The person ran the app here (the quiet watcher saw it close; Sync's own helpers never count)."""
@@ -787,7 +795,7 @@ class AppData:
             if info.get("empty") is not None:
                 self.set_info(target.app, empty=None)
             return False
-        if here and (info.get("folder") in (None, here) or info.get("empty") == here):
+        if here and (self._folder_noted(info) in (None, here) or info.get("empty") == here):
             return False
         self.set_info(target.app, empty=here)
         return True
@@ -796,7 +804,7 @@ class AppData:
         """Another folder than was synced last, and most of the files of then aren't here as they were: the app was installed
         again after its data was deleted. What it wrote at its first start, or that it wrote nothing yet, replaces and
         deletes nothing of the account's."""
-        if self.info(target.app).get("folder") in (None, _inode(target.folder)):
+        if self._folder_noted(self.info(target.app)) in (None, _inode(target.folder)):
             return False
         here = quick_state(target.folder, self.patterns_for(target))
         synced = {rel: state for rel, state in manifest_state(base, self.arch).items() if state[0] != "d"}
@@ -806,7 +814,7 @@ class AppData:
         """Before this device's files go out: what they delete or replace on the account is kept as a version if this is
         another folder than was synced last (set up anew, or from before), and what is replaced by an older file always."""
         files, theirs = view(local, self.arch), view(account, self.arch)
-        moved = self.info(target.app).get("folder") not in (None, _inode(target.folder))
+        moved = self._folder_noted(self.info(target.app)) not in (None, _inode(target.folder))
         cache: dict[str, bytes] = {}
         for rel, entry in view(base, self.arch).items():
             now = files.get(rel, {})
@@ -1118,7 +1126,8 @@ class AppData:
         if before.get("swap"):              # stopped under an earlier sign-in of this account
             self.set_info(target.app, swap=before["swap"])
             self.local.put(f"base:app:{target.app}", {**before, "swap": None})
-        swap, last = (self.info(target.app).get(name) for name in ("swap", "folder"))
+        info = self.info(target.app)
+        swap, last = info.get("swap"), self._folder_noted(info)
         for left in folder.parent.glob(f".{glob.escape(folder.name)}.luma-sync-[0-9a-f]*"):
             # A folder that was being built when the service was stopped: copies and links, nothing of its own.
             if left.is_dir() and not left.is_symlink() and time.time() - left.stat().st_ctime > 86400:
@@ -1510,7 +1519,7 @@ class AppData:
             portal_secrets.restore(self.engine, self.local, target)
         if not local_new and not remote_new:
             self._returned(app, back)
-            if base and info.get("folder") != _inode(target.folder):
+            if base and self._folder_noted(info) != _inode(target.folder):
                 self.set_info(app, folder=_inode(target.folder))
             return self._state(app, "synced")
         if remote_new and not local_new:

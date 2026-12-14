@@ -73,6 +73,17 @@ class Tests(test_appdata_gone.GoneTests):
         self.put(self.a, WORK, "new work")
         self.both({**OLD, WORK: "new work"})
 
+    def test_an_earlier_version_ran_in_between(self) -> None:
+        """It made a new folder for a state it took and noted only that state: work done since is no reinstall."""
+        self.put(self.b, WORK, "from the other device")
+        self.sync(self.b)
+        noted = {key: self.a.appdata.info(test_appdata_gone.APP)[key] for key in ("folder", "folder_of")}
+        self.sync(self.a)
+        self.a.local.put(f"app:{test_appdata_gone.APP}", {**self.a.appdata.info(test_appdata_gone.APP), **noted})
+        for name in (NOTE, OTHER, WORK):
+            self.put(self.a, name, f"new in {name}")
+        self.both({name: f"new in {name}" for name in (NOTE, OTHER, WORK)})
+
     def test_a_folder_moved_to_another_disk_is_the_same(self) -> None:
         self.folder.rename(self.disk)
         shutil.copytree(self.disk, self.folder, copy_function=shutil.copy2)
