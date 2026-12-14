@@ -33,6 +33,7 @@ from .longpoll import LongPoll  # noqa: E402
 from .quiet import Watcher  # noqa: E402
 from .sync import Sync, make_apps  # noqa: E402
 from .apps_api.dbus import AppsPortal  # noqa: E402
+from .appuse_source import Source  # noqa: E402
 from .overview_dbus import OverviewMethods, register as register_overview  # noqa: E402
 from . import appdata_dbus  # noqa: E402
 from .app_notices import AppNotices  # noqa: E402
@@ -163,6 +164,7 @@ class Service(OverviewMethods, RecordsMethods, appdata_dbus.AppDataMethods):
             self.apps[0].one_state.source = self._app_data_of
             self.apps[0].one_state.folder_of = self._app_folder
             self.apps[0].one_state.changed = self._app_state_changed
+        self.use_source = Source(lambda: self._sync.uses if self._sync is not None else None)      # what the person uses, for "used last"
         self.loop = GLib.MainLoop()
         self.wake = threading.Event()
         self.poll_wake = threading.Event()  # set once Sync is on here: the long-poll starts
@@ -226,6 +228,7 @@ class Service(OverviewMethods, RecordsMethods, appdata_dbus.AppDataMethods):
             self.closed_at[app] = now
             if sync is not None:
                 sync.appdata.mark_opened(app)
+                self.use_source.closed(app)
         self.pool.submit(self._app_notices, "closed", set(apps))
         self.wake.set()
 
@@ -488,6 +491,7 @@ class Service(OverviewMethods, RecordsMethods, appdata_dbus.AppDataMethods):
                                         "/org/freedesktop/Notifications", None, Gio.DBusSignalFlags.NONE,
                                         lambda *a: self.app_notices.closed_notice(int(a[5].unpack()[0])))
             self._watch_continue(connection)
+            self.use_source.start(connection)
 
         def lost(*_args) -> None:
             # Another process holds the name: never queue behind it or take it back silently (review M4).
