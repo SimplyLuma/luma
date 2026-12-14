@@ -262,7 +262,7 @@ class World:
         self.strict_then = True
         self.large_made: set[str] = set()       # every file over the limit there ever was
         self.merged: list[tuple[str, int]] = []         # a version an app took in -> the state that holds both
-        self.turned: list[tuple[str, int]] = []         # a version a person turned down -> the state they chose
+        self.turned: list[tuple[Content, int]] = []     # what a person turned down -> the state they chose
         self.hub_saved: tuple | None = None
         self.hub_lost: tuple[int, int] | None = None    # the account's state when the Hub went back, and how many uses there were
         self.by_person: set[int] = set()        # states the person made something in
@@ -412,16 +412,17 @@ class World:
         """The version the app on this device would be given to merge."""
         if d in self.old | self.open | self.offline | self.dirty | self.lost or d in self.bad:
             return ""
-        return (self.adapter.other(d) or ("",))[0]
+        return (self.adapter.offered(d) or ("",))[0]
 
     def check_offers(self, d: str, where: str) -> None:
         """31, 31a, 31b: merged on one device is merged on those that took a state which holds the result; turned down is turned down."""
         if not (offered := self.offers(d)):
             return
         at = self.oracle.at.get(d, 0)
-        for ident, number in self.turned:
-            if ident == offered and self.oracle.from_(at, number):
-                raise Fault("turned-down", f"{where}: {d}'s app is offered version {ident[:8]}, which the person turned down")
+        content = next((c for i, c, _s in self.adapter.versions(d) if i == offered), None)
+        for other, number in self.turned:
+            if content == other and self.oracle.from_(at, number):
+                raise Fault("turned-down", f"{where}: {d}'s app is offered version {offered[:8]}, which the person turned down")
         for ident, number in self.merged:
             if ident == offered and self.oracle.from_(at, number) and at:
                 content = next((c for i, c, _s in self.adapter.versions(d) if i == ident), {})
@@ -719,7 +720,6 @@ class World:
                 self.meanwhile = lambda: (self.adapter.drop(other, ident), self.free(content, "deleted by the person"))
         before = self.adapter.read(d)
         done = self.adapter.pick(d, ident)
-        chosen = [i for i, c, _s in self.adapter.versions(d) if before and c == before] if done == "ok" and not fault else []
         self.count[f"pick {done}"] += 1
         if done == "refused":                   # the version was deleted meanwhile, or its database is elsewhere
             if self.adapter.read(d) != before:
@@ -735,12 +735,12 @@ class World:
         self.joined.add(d)                      # with the state the person chose
         self.compare(d)
         if done and self.adapter.read(d) is not None:
-            seen, before = self.adapter.read(d), self.oracle.at.get(d, 0)
+            turned, seen, before = before, self.adapter.read(d), self.oracle.at.get(d, 0)
             self.oracle.any_base = True
             if not self.oracle.matches(content, seen):
                 raise Fault("pick", f"Use This Version on {d} gave\n      {show(seen)}\n      not {show(content)}")
             self.oracle.found(d, seen, "Use This Version")
-            self.turned = [row for row in self.turned if row[0] != ident] + [(i, self.oracle.at[d]) for i in chosen if i != ident]
+            self.turned = [row for row in self.turned if row[0] != content] + ([(turned, self.oracle.at[d])] if turned and turned != content and not fault else [])
             for other_one in {before, self.oracle.account} - {self.oracle.at[d]}:       # what it takes the place of, here and there
                 self.oracle.after.setdefault(self.oracle.at[d], set()).add(other_one)
 

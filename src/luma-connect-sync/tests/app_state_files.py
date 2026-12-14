@@ -515,6 +515,16 @@ class Files:
             content = row and self.content(self.dev[d].appdata.open_version(self.target(d), row["id"]))
         return (row["id"], content) if content else None
 
+    def offered(self, d):
+        """What the app would be offered, without its asking: an offer once made stays (other_state), and the judge makes none."""
+        local, key = self.dev[d].local, f"offered:{APP}"
+        was = local.get(key)
+        try:
+            return self.other(d)
+        finally:
+            if was is None:
+                local.delete(key)
+
     def merged(self, d, ident) -> None:
         self.dev[d].appdata.merged(self.target(d), ident)
 
