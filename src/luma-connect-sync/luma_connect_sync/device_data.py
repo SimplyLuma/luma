@@ -216,15 +216,17 @@ class Owners:
             return self._read[1]
 
     # -- sign-ins
-    def signed_in(self) -> None:
-        """A registration is used here. Kept before it does anything, so a switch is known after a crash too."""
+    def signed_in(self) -> bool:
+        """A registration is used here. Kept before it does anything, so a switch is known after a crash too. True when
+        it is a new one."""
         with self._writing() as data:
             before = data.get("current") or {}
             if before.get("device") == self.device:
-                return
+                return False
             data["current"] = {"device": self.device, "account": None}
             if before and not before.get("account"):
                 data["current"]["unnamed"] = [*before.get("unnamed", []), before["device"]]
+        return True
 
     def _account(self, data: dict) -> str:
         """The account signed in now, "" while nobody knows."""
@@ -287,9 +289,10 @@ class Owners:
         return data.get("claimed", {}).get(name.split(":")[0], [])
 
     def own_sign_ins(self, name: str) -> set[str]:
-        data = self._data()
+        data, bundle = self._data(), self.bundle()
+        everywhere = {*bundle.members, *(row.split("/", 1)[0] for row in bundle.removed)} if bundle is not None else set()
         return {store_mark.sign_in(device) for device in
-                {self.device, *data.get("accounts", {}).get(self._account(data), []), *self._claimed(data, name)}}
+                {self.device, *everywhere, *data.get("accounts", {}).get(self._account(data), []), *self._claimed(data, name)}}
 
     def alone(self, name: str) -> bool:
         """No other account was signed in on this device, as far as anyone knows, or the person said that it is all this one's."""
@@ -362,6 +365,22 @@ class Owners:
         for kind in ("passwords", "wifi"):
             count[kind] = sum(bool(row and row.get("foreign")) for row in self.local_rows(TYPES[kind][2][0]).values())
         return {kind: number for kind, number in count.items() if number and not self.reason(kind)}
+
+    def unsure(self) -> str:
+        """What isn't the same here and in the account, and nobody can tell which is the newer one (store_mark.UNSURE)."""
+        rows = {kind: [row["unsure"] for row in self.local_rows(start).values() if isinstance(row, dict) and row.get("unsure")]
+                for kind, start in (("passwords", "password:"), ("wifi", "wifi:"), ("sign_ins", "foreign:sign_ins:"))
+                if self.bundle() is not None and not self.reason(kind)}
+        if items := sorted(rows.get("passwords", []) + rows.get("wifi", [])):
+            one = len(items) == 1
+            names = f"“{items[0]}”" if one else f"“{items[0]}” and “{items[1]}”" if len(items) == 2 else f"“{items[0]}” and {len(items) - 1} more"
+            return f"{names} {'isn’t' if one else 'aren’t'} the same here and in your account. Both were kept. " + \
+                (f"Change {'it' if one else 'them'} here to sync {'it' if one else 'them'}, or remove {'it' if one else 'them'} here to use "
+                 "your account’s.")
+        if apps := sorted(rows.get("sign_ins", [])):
+            return f"Your sign-in in {apps[0]} isn’t the same here and in your account. Both were kept. Sign out of {apps[0]} here to use " \
+                   "your account’s."
+        return ""
 
     def claim(self, kind: str = "") -> list[str]:
         """The person says that this device's data is the signed-in account's. Only where nobody can tell whose it is:
@@ -452,7 +471,7 @@ class Owners:
         """The same account again: what stayed apart stays apart, and everything else goes on as if nothing was."""
         start = TYPES[kind][2][0] if TYPES[kind][2] else ""
         rows = {} if not start else self._old(kind, device, f"apart:{start}", f"left:{start}", f"foreign:{kind}", f"compared:{kind}", f"pending:{kind}",
-                                              f"hollow:{kind}")
+                                              f"hollow:{kind}", f"had:{kind}", f"mark:{kind}")
         if not rows:
             return
         if kind in ("passwords", "wifi"):
@@ -498,7 +517,11 @@ class Owners:
             base = {}                   # nothing to compare with: all of it counts as made meanwhile
         if kind == "app_data":
             self._carry_manifests(device)
-        base.update(self._old(kind, device, f"apart:{starts[0]}", f"left:{starts[0]}"))     # contents that stayed here before still do
+        # Contents that stayed here before still do, and what was here before is still known.
+        if kind == "sign_ins":          # what was another account's then still is
+            for key in self._old(kind, device, "foreign:sign_ins:"):
+                base.pop(f"base:portal:{key[len('foreign:sign_ins:'):]}", None)
+        base.update(self._old(kind, device, f"apart:{starts[0]}", f"left:{starts[0]}", f"had:{kind}"))
         with self.local.lock:
             db = self.local.db
             db.execute("BEGIN IMMEDIATE")
@@ -544,7 +567,7 @@ def apart(local, key: str, here: str, state: dict | None, record: dict | None, t
     base = local.get(f"base:{key}") or {}
     if here not in known:
         if marked:                              # edited since, by the account signed in: its own now, and newer
-            return {name: value for name, value in state.items() if name not in ("foreign", "detached")}
+            return {name: value for name, value in state.items() if name not in ("foreign", "detached", "unsure")}
         if state is not None or not back or (base.get("synced") and not base.get("gone") and base.get("fp") == here):
             return state
         local.put(f"apart:{key}", [*known, here])

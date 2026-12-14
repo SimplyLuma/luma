@@ -171,7 +171,8 @@ class PasswordTests(Base):
         self.assertEqual(self.p["a"].run(), NOTHING)
         self.assertEqual(self.p["a"].fingerprint(), "locked")
         self.keyrings["a"].locked = False
-        self.keyrings["a"].items.clear()                        # then a new, empty keyring: every item gone at once
+        self.keyrings["a"].items.clear()
+        self.keyrings["a"].said.clear()                         # then a new, empty keyring: every item gone at once
         self.assertEqual(self.p["a"].run()["added"], 2, "the keyring started over: it takes the account's items again")
         self.assertEqual(self.secret("a", MAIL), "pw")
         self.p["b"].run()

@@ -8,6 +8,7 @@ import json
 import os
 import random
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -30,9 +31,10 @@ class StoreMarkTests(HELD):
         folder.mkdir(parents=True)
         self.ring_file, self.mark_file, self.time = folder / "default.keyring", folder / ".luma-sync", 1
         self.clock = 1
-        patch = mock.patch.object(portal_secrets, "_stamp", lambda _a: [len(json.dumps(self.portal)), self.time] if self.portal else [])
-        patch.start()
-        self.addCleanup(patch.stop)
+        for patch in (mock.patch.object(portal_secrets, "_stamp", lambda _a: [len(json.dumps(self.portal)), self.time] if self.portal else []),
+                      mock.patch.object(passwords, "Keyring", lambda: self.keyring), mock.patch.object(wifi, "NetworkManager", lambda: self.nm)):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def _portal_write(self, app: str, entries: list[dict]) -> None:
         super()._portal_write(app, entries)
@@ -54,7 +56,8 @@ class StoreMarkTests(HELD):
             self.ring_file.write_text("sealed")
             self.portal = [e for e in self.portal if e["attributes"]["service"] != name]
             if value:
-                self.portal.append({"label": name, "attributes": {"service": name}, "content_type": "text/plain", "secret": value})
+                self.portal.append({"label": name, "attributes": {"service": name}, "content_type": "text/plain", "secret": value,
+                                    "modified": int(time.time()) + 1})
 
     def here(self, kind: str) -> dict:
         if kind == "passwords":
@@ -327,6 +330,148 @@ class StoreMarkTests(HELD):
             self.cycles(3)
             self.assertEqual(self.holds(kind), {n: f"{v} {kind}" for n, v in (("one", "value 2"), ("added", "value 2"), ("two", "value 3"))})
 
+    # -- 3. changes made in a store put back, before a pass looked at it
+    def test_a_change_made_after_the_older_store_was_put_back_counts(self) -> None:
+        self.start_with({"one": "value 1", "two": "value 1", "three": "value 1"})
+        old = self.backup()
+        for kind in KINDS:
+            self.put(kind, "one", f"value 2 {kind}")
+            self.put(kind, "two", f"value 2 {kind}")
+        self.cycles()
+        self.restore(old)
+        for kind in KINDS:
+            self.put(kind, "one", f"value 3 {kind}")
+            self.put(kind, "three", None)                   # it may never have been in there: it comes back
+        self.cycles(3)
+        self.same({"one": "value 3", "two": "value 2", "three": "value 1"})
+        self.assertEqual(self.sync.owners.unsure(), "")
+        self.assertEqual(self.sync.owners.only_here(), {})
+
+    def test_an_item_made_under_a_name_that_was_only_deleted_here(self) -> None:
+        self.start_with({"one": "value 1"})
+        for kind in ("passwords", "wifi"):
+            self.elsewhere(kind, "never here", f"value 1 {kind}")
+            self.elsewhere(kind, "never here", None)
+        self.cycles()
+        for kind in ("passwords", "wifi"):
+            self.put(kind, "never here", f"value 2 {kind}")
+        self.cycles()
+        self.same({"one": "value 1", "never here": "value 2"}, ("passwords", "wifi"))
+        for kind in ("passwords", "wifi"):                  # and it can be deleted like any other
+            self.put(kind, "never here", None)
+        self.cycles()
+        self.same({"one": "value 1"}, ("passwords", "wifi"))
+
+    def unlisted(self, name: str) -> None:
+        """A network in a store from before this version, with a password nobody here has seen."""
+        self.start_with({"one": "value 1", "two": "value 1"})
+        self.nm.said = None
+        self.put("wifi", name, "from before")
+        self.cycles()
+
+    def test_what_nobody_can_tell_stays_on_both_sides_and_is_said(self) -> None:
+        self.unlisted("one")
+        self.assertEqual(self.holds("wifi")["one"], "value 1 wifi")
+        self.assertEqual(self.here("wifi")["one"], "from before")
+        said = self.sync.state()["attention"]
+        self.assertEqual(said, {"reason": "unsure", "detail": "“one” isn’t the same here and in your account. Both were kept. Change it here to "
+                                                              "sync it, or remove it here to use your account’s."})
+        self.put("wifi", "one", "value 2 wifi")
+        self.cycles()
+        self.same({"one": "value 2", "two": "value 1"}, ("wifi",))
+        self.assertIsNone(self.sync.state()["attention"])
+
+    def test_removing_it_here_brings_the_accounts_back(self) -> None:
+        self.unlisted("one")
+        self.put("wifi", "one", None)
+        self.cycles()
+        self.same({"one": "value 1", "two": "value 1"}, ("wifi",))
+        self.assertIsNone(self.sync.state()["attention"])
+
+    def test_how_an_old_value_is_told_from_a_new_one(self) -> None:
+        self.start_with({"one": "value 1"})
+        sync, now = self.sync, time.time()
+        had = store_mark.Had(sync.engine, sync.local, "passwords")
+        mark = sync.passwords.mark()
+        mark.compare()
+        row = sync.local.get("mark:passwords")
+        sync.local.put("mark:passwords", {**row, "at": now - 100})
+        had.saw("item", "before", int(now) + 5000)          # written while the clock was ahead
+        had.saw("item", "stored by a pass")
+        whose = lambda *what: had.whose("item", what[0], [mark], *what[1:])  # noqa: E731
+        self.assertEqual(whose("before", int(now) + 5000), store_mark.OLD)
+        self.assertEqual(whose("before"), store_mark.OLD)
+        self.assertEqual(whose("before", 5), store_mark.OLD)
+        self.assertEqual(whose("before", int(now) - 50), store_mark.NEW)    # set to a former value again
+        self.assertEqual(whose("never seen"), store_mark.NEW)
+        self.assertEqual(whose("never seen", 5), store_mark.NEW)            # a clock that was never set
+        self.assertEqual(whose("never seen", int(now) - 500), store_mark.UNSURE)
+        mark.seen = {"id": "0" * 24, "used": []}                            # no list covers this store
+        self.assertEqual(whose("never seen"), store_mark.UNSURE)
+        self.assertEqual(whose("never seen", int(now) - 500), store_mark.UNSURE)
+        self.assertEqual(whose("never seen", int(now) - 200000), store_mark.OLD)
+        self.assertEqual(whose("never seen", int(now) - 50), store_mark.NEW)
+        for n in range(store_mark.Had.LIMIT + 5):
+            had.saw("many", f"value {n}")
+        self.assertEqual(len(sync.local.get("had:passwords:many")["v"]), store_mark.Had.LIMIT)
+        self.assertTrue(sync.local.get("had:passwords:many")["cut"])
+
+    def test_the_list_holds_no_value_and_no_plain_hash(self) -> None:
+        self.start_with({"one": "value 1"})
+        for rows in (self.sync.owners.local_rows("had:"),):
+            self.assertTrue({"had:passwords", "had:wifi", "had:sign_ins"} <= set(rows))
+            states = [row["fp"] for start in ("password:", "wifi:") for row in self.sync.owners.local_rows(start).values()]
+            for secret in ("value 1", *states):
+                self.assertNotIn(secret[:20], json.dumps(rows))
+
+    # -- 4. switched off
+    def test_switched_off_the_stores_say_nothing_and_come_back_safely(self) -> None:
+        self.start_with({"one": "value 1", "two": "value 1", "three": "value 1"})
+        old = self.backup()
+        for turn in ({"enabled": False}, {"category": "passwords", "on": False}):
+            self.sync.set_setting(**turn)
+            self.sync.recheck = True
+            self.sync.cycle()
+            self.assertNotIn("passwords", self.keyring.said)
+            if "enabled" in turn:
+                self.assertIsNone(self.nm.said)
+                self.assertFalse(self.mark_file.exists())
+            self.put("passwords", "two", None)
+            self.sync.set_setting(**{**turn, "enabled": True} if "enabled" in turn else {**turn, "on": True})
+            self.cycles()
+            self.same({"one": "value 1", "two": "value 1", "three": "value 1"})
+            self.assertTrue(self.keyring.said["passwords"])
+        self.sync.set_setting(enabled=False)
+        self.sync.cycle()
+        self.keyring.items, self.nm.profiles = [], {}           # started over meanwhile, with a new password
+        self.put("passwords", "one", "value 2 passwords")
+        self.keyring.items[-1]["modified"] = int(time.time()) + 1
+        self.sync.set_setting(enabled=True)
+        self.cycles()
+        self.same({"one": "value 2", "two": "value 1", "three": "value 1"}, ("passwords",))
+        self.restore(old)
+        self.cycles()
+        self.same({"one": "value 2", "two": "value 1", "three": "value 1"}, ("passwords",))
+
+    def test_signed_out_then_another_account_then_back(self) -> None:
+        self.start_with({"one": "value 1", "two": "value 1"})
+        self.sync.unmark()
+        self.assertEqual((self.keyring.said, self.nm.said, self.mark_file.exists()), ({}, None, False))
+        self.sign_in(self.other)
+        self.cycles()
+        for kind in KINDS:
+            self.put(kind, "two", f"of B {kind}")
+        self.cycles()
+        of_b = self.backup()
+        self.sync.unmark()
+        self.sign_in(self.account)
+        self.cycles(3)
+        self.restore(of_b)
+        self.cycles(3)
+        for kind in KINDS:
+            self.assertEqual(self.holds(kind), {"one": f"value 1 {kind}", "two": f"value 1 {kind}"}, kind)
+            self.assertEqual(self.holds(kind, self.other), {}, kind)
+
     def history(self, seed: int) -> None:
         """Changes on two devices and stores put back at random: the account always has what was changed last."""
         rng, n, names, saved = random.Random(seed), 0, ("a", "b", "c", "d"), []
@@ -347,7 +492,12 @@ class StoreMarkTests(HELD):
                 self.elsewhere(kind, name, value)
             else:
                 self.restore(rng.choice(saved))
-                value = want[kind].get(name)
+                if value and rng.random() < .6:
+                    self.put(kind, name, value)         # before any pass saw that the store was put back
+                else:
+                    if rng.random() < .3:
+                        self.put(kind, name, None)      # nobody can tell it from what the older store never had
+                    value = want[kind].get(name)
             want[kind].pop(name, None)
             if value:
                 want[kind][name] = value

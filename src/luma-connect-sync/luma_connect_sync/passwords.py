@@ -160,11 +160,19 @@ class Passwords:
 
     def mark(self) -> store_mark.Mark:
         return store_mark.Mark(self.engine, self.local, self.device, "passwords", lambda: self.keyring.mark("passwords"),
-                               lambda said: self.keyring.put_mark("passwords", said))
+                               lambda said: self.keyring.put_mark("passwords", said), self.had())
+
+    def had(self) -> store_mark.Had:
+        return store_mark.Had(self.engine, self.local, "passwords")
 
     def use(self) -> None:
         if self.keyring.available():
             self.mark().use()
+
+    def unmark(self) -> None:
+        """Passwords don't sync here any more: the keyring says nothing about it."""
+        if self.keyring.available():
+            self.mark().clear()
 
     def entries(self) -> list[Entry]:
         return [e for e in (self._entries if self._entries is not None else allow_list()) if self.device_class in e.classes]
@@ -251,6 +259,8 @@ class Passwords:
         if state is None:
             self.local.delete(key)
         else:
+            if state.get("fp"):
+                self.had().saw(f"{self.zone}:{name}", state["fp"])
             self.local.put(key, state)
 
     def run(self) -> dict[str, int]:
@@ -264,29 +274,32 @@ class Passwords:
                   if name.startswith(PREFIX) and valid(value)}
         known = {name: st.get("attrs") or {} for name, st in states.items()}
         known.update({name: rec["attributes"] for name, rec in remote.items() if not rec.get("gone") and name not in known})
-        items = self._local(known)
-        if not self.keyring.available() or device_data.unanswered(self.local, "passwords", not items):
-            return counts                       # it locked while it was read: what isn't in the list isn't gone
-        mark = self.mark()
+        mark, had = self.mark(), self.had()
         found = mark.compare()
-        if not self.keyring.available():
-            return counts
+        items = self._local(known)
+        if not self.keyring.available() or mark.moved() or device_data.unanswered(self.local, "passwords", not items):
+            return counts                       # it locked or was put back while it was read: what isn't in the list isn't gone
+        contents = {name: fingerprint(item["label"], item["attributes"], item["secret"], item.get("type") or "text/plain")
+                    for name, item in items.items()}
         if found == store_mark.OTHER and self.engine.owners is not None:
             self.engine.owners.put_back("passwords")
             states = self._state_names()
         elif found == store_mark.OLDER:
             log.info("Passwords: this keyring isn't the one synced last; the account's items count")
-            for name, state in list(states.items()):
-                item = items.get(name)
-                if name in self._unread or (item and state.get("local_only") and never(item["attributes"], item["label"])):
+            for name in {**states, **items}:
+                item, state, here = items.get(name), states.get(name), contents.get(name)
+                if name in self._unread or (item and (state or {}).get("local_only") and never(item["attributes"], item["label"])):
                     continue
-                here = item and fingerprint(item["label"], item["attributes"], item["secret"], item.get("type") or "text/plain")
-                states[name] = store_mark.corrected(state, here, remote.get(name), attrs=(item or {}).get("attributes"))
+                whose = had.whose(f"{self.zone}:{name}", here, [mark], item.get("modified")) if item else store_mark.OLD
+                if state is None and whose != store_mark.OLD:
+                    continue                    # new here
+                states[name] = store_mark.corrected(state or {}, here, remote.get(name), whose, (item or {}).get("label") or "A password",
+                                                    attrs=(item or {}).get("attributes"))
                 if states[name] != state:
                     self._put_state(name, states[name])
             states = {name: state for name, state in states.items() if state is not None}
         synced_here = [n for n, st in states.items() if st.get("synced") and not st.get("gone") and not st.get("detached")]
-        if len(synced_here) > 1 and not items:
+        if len(synced_here) > 1 and not items and not (found == store_mark.SAME and store_mark.valid(mark.seen)):
             # Every synced item gone at once is a keyring that started over (made again, or reset), not deletes: this
             # device takes the account's items again, and nothing is deleted elsewhere.
             log.info("Passwords: this keyring is new; the account's items are stored again")
@@ -326,6 +339,8 @@ class Passwords:
             device_data.returned(self.local, "passwords")
             self.local.put("compared:passwords", [json.dumps(query, sort_keys=True) for query in self._searches()])
         if not device_data.returning(self.local, "passwords"):
+            for name, here in contents.items():
+                had.saw(f"{self.zone}:{name}", here, items[name].get("modified"))
             mark.renew(found != store_mark.SAME)
         return counts
 
@@ -372,7 +387,9 @@ class Passwords:
         kind = item.get("type") or "text/plain"
         here = fingerprint(item["label"], item["attributes"], item["secret"], kind)
         local_changed = state is None or state.get("fp") != here
-        remote_newer = record is not None and (state is None or clock.newer(record["c"], state.get("c")))
+        # Only its deletion was ever here: this one was made here since.
+        made_here = state is None and (record or {}).get("gone") and name not in before and not self.had().listed(f"{self.zone}:{name}", here)
+        remote_newer = record is not None and not made_here and (state is None or clock.newer(record["c"], state.get("c")))
         base = {"attrs": item["attributes"], "made": bool(state and state.get("made"))}
         if record is not None and remote_newer and (state is None or not local_changed or state.get("detached")):
             if record.get("gone"):
@@ -469,7 +486,7 @@ class Keyring:
             value = item.get_secret()
             text = value.get_text() if value is not None else None
             out.append({"label": item.get_label() or "", "attributes": dict(item.get_attributes()), "secret": text,
-                        "type": (value.get_content_type() if value is not None else "") or "text/plain"})
+                        "type": (value.get_content_type() if value is not None else "") or "text/plain", "modified": item.get_modified()})
         return out
 
     def stamps(self, attributes: dict[str, str]) -> list:
@@ -509,7 +526,10 @@ class Keyring:
         except ValueError:
             return None
 
-    def put_mark(self, kind: str, said: dict) -> None:
+    def put_mark(self, kind: str, said: dict | None) -> None:
+        if said is None:
+            self.delete({SCHEMA: MARK_SCHEMA, "kind": kind})
+            return
         self.store("Luma Connect Sync (not a password)", {SCHEMA: MARK_SCHEMA, "kind": kind}, json.dumps(said))
 
     # NetworkManager's secrets kept by the session's agent ("only for this user"), as GNOME Shell stores them.

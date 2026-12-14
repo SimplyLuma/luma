@@ -198,7 +198,7 @@ class Sync:
         self.account = Account(self.hub, self.keystore, self.local, self.device_class)
         self.engine = Engine(self.hub, self.account, self.local)
         self.owners = device_data.Owners(self.local, registration.device, self.account.bundle, self.hub)
-        self.owners.signed_in()
+        new_here = self.owners.signed_in()
         self.engine.refuses = self.owners.refuses
         self.engine.owners = self.owners
         self.appdata = appdata.AppData(self.engine, self.local, registration.device, registration.name or socket.gethostname())
@@ -226,6 +226,8 @@ class Sync:
         self.apps_api, self.apps_cycle = apps if apps is not None else make_apps()
         if self.apps_api is not None:
             self.apps_binding = self.apps_api.attach(self)
+        if new_here:
+            self._say_used()        # before anything is put in a store under this sign-in
 
     def claim_device_data(self, kind: str = "") -> list[str]:
         try:
@@ -242,14 +244,28 @@ class Sync:
     _counted = 0.0
 
     def _say_used(self) -> None:
-        """In the stores whose pass doesn't run now: that they are used under this sign-in (store_mark.py)."""
+        """In the stores whose pass doesn't run now: that they are used under this sign-in (store_mark.py). One that the
+        person turned off here says nothing."""
         running = {name for name, _part in self._parts()} if self.account.activated() and self.owners.settled() else set()
-        for name, use in (("passwords", lambda: self.passwords.use()), ("wifi", lambda: self.wifi.use()), ("sign_ins", self._sign_ins_used)):
-            if name not in running:
+        settings = self.settings()
+        for name, use, unmark, category in (
+                ("passwords", lambda: self.passwords.use(), lambda: self.passwords.unmark(), "passwords"),
+                ("wifi", lambda: self.wifi.use(), lambda: self.wifi.unmark(), "wifi"),
+                ("sign_ins", self._sign_ins_used, portal_secrets.unmark, "app_data")):
+            off = self.account.activated() and not (settings["enabled"] and settings["categories"][category]) and not _held(self, name)
+            if off or name not in running:
                 try:
-                    use()
+                    unmark() if off else use()
                 except Exception as error:  # noqa: BLE001 - locked or not running: asked again by the next cycle
                     log.debug("%s can't say that it was used: %s", name, type(error).__name__)
+
+    def unmark(self) -> None:
+        """This device isn't in Sync any more (removed, or signed out): its stores say nothing about it."""
+        for unmark in (self.passwords.unmark, self.wifi.unmark, portal_secrets.unmark):
+            try:
+                unmark()
+            except Exception as error:  # noqa: BLE001 - locked or not running: the mark names nobody and is never sent
+                log.info("A mark stays in its store: %s", type(error).__name__)
 
     def _sign_ins_used(self) -> None:
         for app, target in appdata.targets(self.hub.device).items():
@@ -463,6 +479,7 @@ class Sync:
                 return self._record("attention", str(error), code="keys_unreadable")
             if standing == "revoked":
                 self.account.forget()
+                self.unmark()
                 if self.apps_api is not None:
                     self.apps_api.forget_all()       # §9.5: a removed device drops every app mirror
                 return self._record("revoked", "This device no longer syncs. Everything on it stays.")
@@ -1315,6 +1332,9 @@ class Sync:
         if conflicts and not attention:
             attention = {"reason": "conflict", "detail": f"{conflicts[-1]['name']} changed on two devices",
                          "app": conflicts[-1]["app"], "from": conflicts[-1]["from"], "at": conflicts[-1]["at"]}
+        unsure = self.owners.unsure() if getattr(self, "owners", None) is not None else ""
+        if unsure and not attention:
+            attention = {"reason": "unsure", "detail": unsure}
         shown = {"up_to_date": "up_to_date", "paused": "paused", "offline": "paused", "syncing": "syncing", "new": "off",
                  "pending": "joining", "revoked": "attention", "attention": "attention"}.get(state, "syncing")
         if attention and shown == "up_to_date":

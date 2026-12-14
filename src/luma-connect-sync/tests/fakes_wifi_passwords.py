@@ -74,7 +74,7 @@ class FakeNetworkManager:
             raise wifi.BackendError("it is starting")
         return copy.deepcopy(self.said)
 
-    def put_mark(self, said: dict) -> None:
+    def put_mark(self, said: dict | None) -> None:
         self.said = copy.deepcopy(said)
 
     def active_uuids(self) -> set[str]:
@@ -142,7 +142,7 @@ class FakeKeyring:
     def search(self, attributes: dict) -> list[dict]:
         if self.locked:
             return []
-        return [copy.deepcopy({k: v for k, v in i.items() if k != "modified"}) for i in self.find(attributes)]
+        return [copy.deepcopy(i) for i in self.find(attributes)]
 
     def stamps(self, attributes: dict) -> list:
         return sorted([sorted(i["attributes"].items()), i["modified"]] for i in self.find(attributes))
@@ -166,9 +166,11 @@ class FakeKeyring:
         assert not self.locked
         return copy.deepcopy(self.said.get(kind))
 
-    def put_mark(self, kind: str, said: dict) -> None:
+    def put_mark(self, kind: str, said: dict | None) -> None:
         assert not self.locked
         self.said[kind] = copy.deepcopy(said)
+        if said is None:
+            del self.said[kind]
 
     def nm_secret(self, uuid: str, setting: str, key: str) -> str | None:
         found = self.find({SCHEMA: NM_SCHEMA, "connection-uuid": uuid, "setting-name": setting, "setting-key": key})

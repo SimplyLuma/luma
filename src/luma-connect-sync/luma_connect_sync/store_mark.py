@@ -6,22 +6,30 @@ store carries a mark: ``id``, random and renewed after every pass that changed s
 this device it was used under since it was last synced (hashes of their random ids). The state keeps the same ``id``.
 
 * The same id: everything as usual. What is missing was deleted here, what differs was changed here.
-* Another id, or none: the store proves nothing. What is missing in it comes back, and where it differs from the
-  account's the account's counts, a deletion too (``corrected``). New items in it are new.
+* Another id, or none: the store proves nothing. What is missing in it comes back, and where it has a value this device
+  had before the account's counts, a deletion too (``corrected``). A value it never had was made here since the store was
+  put back: an edit as any other. ``Had`` tells them apart. New items in it are new.
 * Used under another account's sign-in, or without a mark on a device other accounts were on: compared as after a
   return to this account (device_data.py). What isn't as this account last had it stays here and isn't sent.
 
-A mark is no item of the store: it never syncs and nothing here lists or counts it.
+A mark is no item of the store: it never syncs and nothing here lists or counts it. It is taken out when the person turns
+the type or Sync off, and at a sign-out. The store then proves nothing when it syncs again: what was deleted in between
+comes back.
 """
 from __future__ import annotations
 
 import hashlib
+import hmac
 import logging
 import secrets
+import time
+
+from .keystore import value_key
 
 log = logging.getLogger("luma-connect-sync")
 UNSEEN = object()
 SAME, OLDER, OTHER = "same", "older", "other"
+OLD, NEW, UNSURE = "old", "new", "unsure"
 
 
 def sign_in(device: str) -> str:
@@ -32,10 +40,74 @@ def valid(said) -> bool:
     return isinstance(said, dict) and isinstance(said.get("id"), str) and isinstance(said.get("used"), list)
 
 
-class Mark:
-    """``read()`` gives what the store says (None: nothing) and raises when it can't be asked; ``write(said)`` puts it."""
+class Had:
+    """The values each entry of a data type had on this device: the last ``LIMIT``, as hashes with a random key that is kept
+    with Sync's other secrets (keystore.py), and when the store says each was written, where it does. The rows are
+    ``had:<type>`` (the list's own random id) and ``had:<type>:<entry>``; they follow the account to its next sign-in."""
 
-    def __init__(self, engine, local, device: str, name: str, read, write) -> None:
+    LIMIT, DAY, EARLIEST = 32, 86400, 1577836800        # a clock before 2020 isn't set
+
+    def __init__(self, engine, local, kind: str) -> None:
+        self.local, self.row, self.key = local, f"had:{kind}", value_key(engine.account.keystore)
+        known = local.get(self.row) or {}
+        self.list = known.get("list", "")
+        if not self.list or known.get("check") != self._hash("list"):      # none yet, or of a key that is gone
+            with local.lock:
+                local.db.execute("DELETE FROM kv WHERE substr(key,1,?)=?", (len(self.row) + 1, f"{self.row}:"))
+            self.list = secrets.token_hex(8)
+            local.put(self.row, {"list": self.list, "check": self._hash("list")})
+
+    def _hash(self, *what: str) -> str:
+        return hmac.new(self.key, "\0".join((self.list, *what)).encode(), hashlib.sha256).hexdigest()[:24]
+
+    def new_id(self) -> str:
+        """For a mark: a store that carries it was compared while this list was kept, so its values are in it."""
+        some = secrets.token_hex(8)
+        return some + self._hash("mark", some)
+
+    def covers(self, said) -> bool:
+        return valid(said) and hmac.compare_digest(said["id"][16:], self._hash("mark", said["id"][:16]))
+
+    def value(self, name: str, contents: str) -> str:
+        return self._hash("value", name, contents)
+
+    def saw(self, name: str, contents: str, modified: int | None = None) -> None:
+        row = self.local.get(f"{self.row}:{name}") or {"v": {}}
+        values, this = row["v"], self.value(name, contents)
+        if this in values and modified in (None, values[this]):
+            return
+        values.pop(this, None)
+        values[this] = modified
+        if len(values) > self.LIMIT:
+            values.pop(next(iter(values)))
+            row["cut"] = True
+        self.local.put(f"{self.row}:{name}", row)
+
+    def listed(self, name: str, contents: str, modified: int | None = None) -> bool:
+        """It was here before; with ``modified``: this very item."""
+        values = (self.local.get(f"{self.row}:{name}") or {"v": {}})["v"]
+        this = self.value(name, contents)
+        return this in values and modified in (None, values[this])
+
+    def whose(self, name: str, contents: str, marks: list[Mark], modified: int | None = None) -> str:
+        """Of contents in a store that isn't the one synced last: an OLD value, a NEW one made here since, or UNSURE.
+        The time decides alone only for a store that no list covers; an old value then needs a day, clocks being hours off."""
+        at, now = max((mark.local.get(f"mark:{mark.name}") or {}).get("at", 0) for mark in marks), time.time()
+        told = bool(modified and at and self.EARLIEST < modified <= now + 1 and now >= at)
+        later, before = told and modified > int(at), told and modified < int(at)
+        if self.listed(name, contents):
+            return NEW if later and not self.listed(name, contents, modified) else OLD
+        if all(self.covers(mark.seen) for mark in marks) and not (self.local.get(f"{self.row}:{name}") or {}).get("cut"):
+            return UNSURE if before else NEW
+        return NEW if later else OLD if before and modified < at - self.DAY else UNSURE
+
+
+class Mark:
+    """``read()`` gives what the store says (None: nothing) and raises when it can't be asked; ``write(said)`` puts it,
+    None takes it out. ``had``: the list of values that its ids vouch for."""
+
+    def __init__(self, engine, local, device: str, name: str, read, write, had: Had | None = None) -> None:
+        self.had = had
         self.owners, self.local, self.device = getattr(engine, "owners", None), local, device
         self.name, self.read, self.write, self.seen = name, read, write, UNSEEN
 
@@ -50,6 +122,10 @@ class Mark:
             return OTHER
         return SAME if not row.get("now") or said["id"] in (row["now"], row.get("next")) else OLDER
 
+    def moved(self) -> bool:
+        """Another store was put in place since it was compared."""
+        return self.seen is not UNSEEN and self.read() != self.seen
+
     def due(self) -> None:
         """Something synced changed: the mark is renewed when the pass ends, or by the next one."""
         row = self.local.get(f"mark:{self.name}") or {}
@@ -60,22 +136,21 @@ class Mark:
         row = self.local.get(f"mark:{self.name}") or {}
         if not always and row.get("now") and not row.get("due"):
             return
-        if self.seen is not UNSEEN:
-            try:
-                if self.read() != self.seen:
-                    return              # put back while the pass ran: this one was never compared
-            except Exception:  # noqa: BLE001 - it can't say now: the next pass does it
-                return
-        said = {"id": secrets.token_hex(12), "used": [sign_in(self.device)]}
+        try:
+            if self.moved():
+                return                  # while the pass ran: this one was never compared
+        except Exception:  # noqa: BLE001 - it can't say now: the next pass does it
+            return
+        said = {"id": self.had.new_id() if self.had else secrets.token_hex(12), "used": [sign_in(self.device)]}
         # Both are the store's until it has the new one: a process that ends in between knows it again.
         now = row["next"] if row.get("next") and self._says(row["next"]) else row.get("now")
-        self.local.put(f"mark:{self.name}", {"now": now, "next": said["id"], "due": True})
+        self.local.put(f"mark:{self.name}", {**row, "now": now, "next": said["id"], "due": True})
         try:
             self.write(said)
         except Exception as error:  # noqa: BLE001 - locked or not allowed meanwhile: the next pass does it
             log.info("The mark of %s wasn't written: %s", self.name.split(":")[0], type(error).__name__)
             return
-        self.local.put(f"mark:{self.name}", {"now": said["id"]})
+        self.local.put(f"mark:{self.name}", {"now": said["id"], "at": time.time()})
         if self.owners is not None and not self.name.startswith("sign_ins:"):      # an app installed again has none
             self.owners.mark(self.name)
 
@@ -88,18 +163,31 @@ class Mark:
     def use(self) -> None:
         """The store is used under this sign-in, and its own pass doesn't run: it may be another account's."""
         said, me = self.read(), sign_in(self.device)
-        if valid(said) and me not in said["used"]:
+        if not valid(said):
+            said = {"id": secrets.token_hex(12), "used": []}
+        if me not in said["used"]:
             self.write({**said, "used": [*said["used"], me]})
 
 
-def corrected(state: dict, here: str | None, record: dict | None, **more) -> dict | None:
-    """The state of an item in a store that isn't the one synced last, so that the pass takes the account's copy.
+    def clear(self) -> None:
+        if self.read() is not None:
+            self.write(None)
+
+
+def corrected(state: dict, here: str | None, record: dict | None, whose: str = OLD, called: str = "", **more) -> dict | None:
+    """The state of an item in a store that isn't the one synced last, so that the pass takes the account's copy of an old
+    value and sends a new one. One that nobody can tell stays here and isn't sent (``unsure``: what the person calls it).
     ``here``: the hash of its contents, None when it isn't in the store."""
     stays = state.get("gone") or state.get("detached") or state.get("local_only")
     if here is None:
         return state if stays or not state.get("synced") else None
     if state.get("fp") == here:
         return state
-    if state.get("local_only") or (state.get("detached") and not state.get("foreign")):
+    detached = state.get("detached") and not state.get("foreign")
+    if whose == NEW and not state.get("local_only"):
+        return state if not detached else {**{k: v for k, v in state.items() if k != "detached"}, "c": (record or {}).get("c") or state.get("c")}
+    if whose == UNSURE and not state.get("local_only") and not detached:
+        return {**more, "foreign": True, "detached": True, "unsure": called, "fp": here, "c": (record or {}).get("c")}
+    if state.get("local_only") or detached:
         return {**more, "fp": here, "c": (record or {}).get("c") or state.get("c"), "detached": True}
     return {**more, "fp": here, "c": None, "made": bool(state.get("made") or state.get("gone"))}

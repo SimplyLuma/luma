@@ -48,7 +48,7 @@ for item in items[:%d]:
     if value is None:
         continue
     out.append({"label": item.get_label(), "attributes": dict(item.get_attributes()), "content_type": value.get_content_type() or "text/plain",
-                "secret": base64.b64encode(bytes(value.get())).decode()})
+                "secret": base64.b64encode(bytes(value.get())).decode(), "modified": item.get_modified()})
 print(json.dumps(sorted(out, key=lambda e: sorted(e["attributes"].items()))))
 """ % (MAX_ITEMS, MAX_ITEMS, MAX_ITEMS)
 
@@ -129,11 +129,18 @@ def _helper(app: str, code: str, stdin: str = "") -> str:
     return lines[-1] if lines else ""
 
 
+UNREAD = (RuntimeError, ValueError, OSError, subprocess.SubprocessError)        # nobody can tell what the app has
+
+
 def read(app: str) -> list[dict[str, object]]:
-    try:
-        return json.loads(_helper(app, EXPORT) or "[]")
-    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError):
-        return []
+    return json.loads(_helper(app, EXPORT))
+
+
+def _read(app: str) -> tuple[list[dict[str, object]], dict[str, int]]:
+    """Its sign-ins, and when each was written."""
+    entries = read(app)
+    times = {_who([entry]).pop(): entry.get("modified") for entry in entries}
+    return [{key: value for key, value in entry.items() if key != "modified"} for entry in entries], times
 
 
 def write(app: str, entries: list[dict[str, object]]) -> None:
@@ -172,14 +179,27 @@ def mark(engine, local, target) -> store_mark.Mark:
             json.dump(said, file)
         temporary.replace(path)
 
-    return store_mark.Mark(engine, local, engine.hub.device, f"sign_ins:{target.zone}", read, write)
+    return store_mark.Mark(engine, local, engine.hub.device, f"sign_ins:{target.zone}", read, write,
+                           store_mark.Had(engine, local, "sign_ins"))
 
 
-def _keep(engine, local, target, items, entries) -> None:
-    """These are in the app now. ``had``: the secrets it has, to tell later which were renewed here."""
-    local.put(f"portal:{target.zone}", {"stamp": _stamp(target.app), "applied": fingerprint(items),
-                                        "had": {_who([entry]).pop(): fingerprint([entry]) for entry in entries}})
-    mark(engine, local, target).renew(True)
+def unmark() -> None:
+    """Apps' sign-ins don't sync here any more."""
+    for path in (Path.home() / ".var/app").glob("*/data/keyrings/.luma-sync"):
+        path.unlink(missing_ok=True)
+
+
+def _keep(engine, local, target, items, entries, said=None, stamp=None, before=(), times=None) -> None:
+    """These are in the app now, and ``before`` were. ``said``: the mark as compared before its file was read, with ``stamp``. ``had``: the secrets it has, to tell later which were renewed here."""
+    had = store_mark.Had(engine, local, "sign_ins")
+    values = {_who([entry]).pop(): fingerprint([entry]) for entry in entries}
+    for entry in before:
+        had.saw(f"{target.zone}:{_who([entry]).pop()}", fingerprint([entry]), (times or {}).get(_who([entry]).pop()))
+    for who, value in values.items():
+        had.saw(f"{target.zone}:{who}", value)
+    local.put(f"portal:{target.zone}", {"stamp": stamp or _stamp(target.app), "applied": fingerprint(items), "list": had.list,
+                                        "had": {who: had.value(who, value) for who, value in values.items()}})
+    (said or mark(engine, local, target)).renew(True)
 
 
 def _put_back(engine, local, target) -> str:
@@ -252,7 +272,10 @@ def kept_apart(engine, local, target) -> bool:
         local.delete(row)                      # the app's sign-ins were deleted here: the account's come back
         return False
     if held["stamp"] != stamp:
-        entries = read(target.app)
+        try:
+            entries, _times = _read(target.app)
+        except UNREAD:
+            return True
         here = {fingerprint([entry]) for entry in entries}
         _version, record = engine.get(ZONE, target.keychain_name)
         theirs = {fingerprint([entry]) for entry in (record or {}).get("items") or []}
@@ -265,31 +288,56 @@ def kept_apart(engine, local, target) -> bool:
             local.delete(f"portal:{target.zone}")
             return False
         if here:                                # nothing read is an app that can't be asked now: looked at again
-            local.put(row, {"stamp": stamp, "who": sorted(apart)})
+            local.put(row, {**held, "stamp": stamp, "who": sorted(apart)})
             # What a version before this one goes by: nothing to send, nothing to store.
             local.put(f"portal:{target.zone}", {"stamp": stamp, "applied": fingerprint((record or {}).get("items") or [])})
     return True
 
 
 def publish(engine, local, target) -> None:
+    if not engine.refuses(ZONE, target.keychain_name) and engine.zone(ZONE, create=False) is not None:
+        engine.fetch(ZONE)
     if kept_apart(engine, local, target):
         return
     if not changed(engine, local, target) or not uses_portal(target.app):
         return
-    entries = read(target.app)
+    put_back = mark(engine, local, target)
+    put_back.compare()
+    stamp = _stamp(target.app)
+    try:
+        entries, times = _read(target.app)
+    except UNREAD as error:
+        log.info("%s: its sign-ins can't be read now: %s", target.app, type(error).__name__)
+        return
     state = local.get(f"portal:{target.zone}", {})
     _version, record = engine.get(ZONE, target.keychain_name)
     synced = ((record or {}).get("items") or []) if (record or {}).get("owner") == target.owner else []
     # One for each sign-in: the account's, unless the app renewed its own since they were last the same here. An older
     # version adds a renewed one behind the one before it, so the last one counts.
-    had, same = state.get("had", {}), state.get("stamp") and _put_back(engine, local, target) == store_mark.SAME
+    had, found, unsure = store_mark.Had(engine, local, "sign_ins"), _put_back(engine, local, target), []
+    last = state.get("had", {}) if state.get("list") == had.list else None
     merged = {_who([e]).pop(): e for e in synced}
     for who, entry in {_who([e]).pop(): e for e in entries}.items():
-        if who not in merged or (same and had.get(who) != fingerprint([entry])):
+        here, name = fingerprint([entry]), f"{target.zone}:{who}"
+        if who not in merged:
             merged[who] = entry
+        elif here == fingerprint([merged[who]]) or not local.get(f"mark:sign_ins:{target.zone}"):
+            continue                            # the same, or never compared here: the account's
+        elif found == store_mark.SAME and last is not None:
+            if last.get(who) != had.value(who, here) and not (times.get(who) and had.listed(name, here, times[who])):
+                merged[who] = entry             # renewed here; the very one from before is the file without its mark
+        elif (whose := had.whose(name, here, [put_back], times.get(who))) == store_mark.NEW:
+            merged[who] = entry
+        elif whose == store_mark.UNSURE:
+            unsure.append(who)
+    if unsure:
+        local.put(f"foreign:sign_ins:{target.zone}", {"stamp": _stamp(target.app), "who": unsure, "unsure": target.name or target.app})
+        return
     items = sorted(merged.values(), key=lambda e: sorted(dict(e["attributes"]).items()))[:MAX_ITEMS]
     if items and (record or {}).get("items") != items:
-        engine.save(ZONE, target.keychain_name, {"items": items, "owner": target.owner})
+        saved, _now = engine.save(ZONE, target.keychain_name, {"items": items, "owner": target.owner})
+        if not saved:
+            return                              # another device wrote it meanwhile: merged by the next cycle
         log.info("%s: %d sign-ins published", target.app, len(items))
     # "applied" means in this device's keyring: synced items it doesn't have yet are stored now (the app is closed),
     # e.g. when the app made a fresh keyring file before the synced ones arrived.
@@ -298,7 +346,7 @@ def publish(engine, local, target) -> None:
     if missing:
         write(target.app, missing)
         log.info("%s: %d sign-ins stored", target.app, len(missing))
-    _keep(engine, local, target, items, items)
+    _keep(engine, local, target, items, items, put_back, None if missing else stamp, entries, times)
 
 
 def restore(engine, local, target) -> None:
@@ -306,6 +354,9 @@ def restore(engine, local, target) -> None:
     if engine.zone(ZONE, create=False) is not None:
         engine.fetch(ZONE)
     if kept_apart(engine, local, target):
+        return
+    if ((local.get(f"portal:{target.zone}") or {}).get("stamp") or local.get(f"mark:sign_ins:{target.zone}")) and uses_portal(target.app) and changed(engine, local, target):
+        publish(engine, local, target)          # what was changed in the app isn't stored over
         return
     _version, record = engine.get(ZONE, target.keychain_name)
     items = (record or {}).get("items") or []

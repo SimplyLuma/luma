@@ -8,6 +8,9 @@ Three secrets, each tied to this device's Connect device id:
 * ``recovery``: the 24 words, only on the device that made the current
   recovery key, so Settings can show them behind a password check.
 
+And one for every sign-in on this device, ``any-sign-in.values``: the random
+key of the hashes by which old values are known again (store_mark.Had).
+
 They are *not* in the Secret Service: any app allowed to talk to it could
 read them. Each is a file in ``~/.local/share/luma/sync/keys`` sealed with
 ``systemd-creds --user`` to this user on this machine (and its TPM when it
@@ -23,12 +26,14 @@ from __future__ import annotations
 import base64
 import json
 import os
+import secrets
 import subprocess
 import time
 from pathlib import Path
 
 SCHEMA = "org.projectluma.ConnectSync"
-KINDS = ("device-keys", "bundle", "recovery", "recovery-next", "camera-tls")
+KINDS = ("device-keys", "bundle", "recovery", "recovery-next", "camera-tls", "values")
+ANY = "any-sign-in"
 
 
 class KeystoreError(Exception):
@@ -139,7 +144,7 @@ class CredsKeystore:
     def get(self, device: str, kind: str) -> bytes | None:
         path = self._path(device, kind)
         if not path.is_file():
-            return self._migrate(device, kind)
+            return self._migrate(device, kind) if kind != "values" else None
         return self._creds("decrypt", f"--name=luma-sync-{kind}", str(path), "-")
 
     def put(self, device: str, kind: str, secret: bytes) -> None:
@@ -171,6 +176,15 @@ class CredsKeystore:
         except KeystoreError:
             pass
         return value
+
+
+def value_key(keystore) -> bytes:
+    key = getattr(keystore, "values", None)
+    if key is None:
+        if not keystore.get(ANY, "values"):
+            keystore.put(ANY, "values", secrets.token_bytes(32))
+        key = keystore.values = keystore.get(ANY, "values")
+    return key
 
 
 def open_keystore():
