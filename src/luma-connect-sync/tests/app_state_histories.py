@@ -140,7 +140,7 @@ class World:
         self.old: set[str] = set(history["old"])
         self.skew, self.boot = Counter(), Counter()
         self.booted = {d: START - DAY for d in (*self.devices, "Watch")}
-        self.contact: set[tuple[str, int]] = set()
+        self.contact: dict[tuple[str, int], int] = {}         # device, boot -> when it last heard the server
         self.uses: list[tuple[int, str, int, int, int]] = []     # when, device, boot, state, how far off that time can be
         self.seen_at: dict[str, tuple[int, Content]] = {}
         self.saved: dict[str, int] = {}
@@ -241,7 +241,8 @@ class World:
     def near(self, d: str) -> int:
         """A sleep the running time missed shows only between two contacts: before the first one since the start, a use can
         be as old as the start."""
-        return 5_000 if (d, self.boot[d]) in self.contact else 5_000 + self.now - self.booted[d]
+        heard = self.contact.get((d, self.boot[d]))
+        return 5_000 + (self.now - self.booted[d] if heard is None else int((self.now - heard) * 1e-3))     # clocks drift
 
     def sync(self, d: str, where: str, fault: str = "", at: int = 0, other: str = ""):
         if fault == "race" and (other in self.lost or other in self.offline):
@@ -251,7 +252,7 @@ class World:
         mine, first = self.oracle.at.get(d, 0), d not in self.joined and d not in self.old
         theirs = [c for c in self.adapter.account()[:1] if c] if first else []
         if d not in self.offline:
-            self.contact.add((d, self.boot[d]))
+            self.contact[d, self.boot[d]] = self.now
         result = self.adapter.sync(d, fault, at, other)
         self.count[f"sync {result}"] += 1
         if result == "killed":
@@ -269,7 +270,7 @@ class World:
             self.joined.add(d)
             if mine and theirs:
                 self.strict = False             # no common state: the account's wins, whoever was used last
-                number, now = self.oracle.known(theirs[0]), self.adapter.account()[0]
+                number, now = self.oracle.known(theirs[0]), next(iter(self.adapter.account()), theirs[0])
                 if number is not None and key(now) != key(theirs[0]) and fault != "race" and not any(
                         key(now) == key(c) for c, _l in combined({}, self.oracle.nodes[mine].content, theirs[0])):
                     raise Fault("newcomer", f"{where}: {d} was never synced before and replaced the account's state\n"
@@ -283,7 +284,7 @@ class World:
 
     def between(self, other: str) -> None:
         """Another device syncs while one is in the middle of it."""
-        self.contact.add((other, self.boot[other]))
+        self.contact[other, self.boot[other]] = self.now
         if self.adapter.sync(other, "", 0, "") == "ok" and other not in self.bad and other not in self.old:
             for content in self.adapter.account():
                 self.known(content, f"{other} in between: the account")
@@ -703,6 +704,10 @@ def trial(history: dict, name: str, count: Counter | None = None) -> Fault | Non
         world.run()
     except Fault as fault:
         return fault
+    except Exception as error:      # the code under test, or the harness: either way it is to be looked at, and the run goes on
+        import traceback
+        at = traceback.extract_tb(error.__traceback__)[-1]
+        return Fault(f"exception-{type(error).__name__}", f"{error} at {Path(at.filename).name}:{at.lineno}")
     finally:
         if count is not None and "world" in locals():
             count.update(world.count)
